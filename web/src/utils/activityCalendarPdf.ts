@@ -37,11 +37,14 @@ export function generateActivityCalendarPDF(
   const contentWidth = pageWidth - 2 * margin;
   let yPos = margin;
 
+  const safeMonth = monthStr || 'Calendar';
+  const safeEmployee = employeeName || 'All';
+
   // Header
   pdf.setFontSize(16);
   pdf.text('Activity Calendar', margin, yPos);
   pdf.setFontSize(10);
-  pdf.text(monthStr, pageWidth - margin - 40, yPos);
+  pdf.text(safeMonth, pageWidth - margin - 40, yPos);
   yPos += 8;
 
   pdf.setDrawColor(0);
@@ -56,7 +59,7 @@ export function generateActivityCalendarPDF(
   pdf.setFontSize(8);
   pdf.setFillColor(240, 240, 240);
   pdf.rect(margin, yPos, contentWidth, 3, 'F');
-  pdf.text(`Employee: ${employeeName}`, margin + 2, yPos + 2);
+  pdf.text(`Employee: ${safeEmployee}`, margin + 2, yPos + 2);
   yPos += 6;
 
   // Calendar Type
@@ -87,7 +90,8 @@ export function generateActivityCalendarPDF(
     return pdf;
   }
 
-  const [yStr, mStr] = parts;
+  const yStr = parts[0] || '2026';
+  const mStr = parts[1] || '07';
   const y = parseInt(yStr, 10);
   const m = parseInt(mStr, 10);
   const daysInMonth = new Date(y, m, 0).getDate();
@@ -145,7 +149,7 @@ export function generateActivityCalendarPDF(
           pdf.setTextColor(0, 0, 0);
 
           for (let i = 0; i < Math.min(3, visits.length); i++) {
-            const agency = visits[i].agencyName;
+            const agency = visits[i].agencyName || '';
             const short = agency.length > 12 ? agency.substring(0, 10) + '..' : agency;
             pdf.text(short, cellX + 1, cellY + 6 + i * 3);
           }
@@ -203,6 +207,7 @@ export async function generateActivityCalendarPDFPerPerson(
 ): Promise<jsPDF> {
   const pdf = new jsPDF('p', 'mm', 'a4');
   let isFirst = true;
+  const safeMonth = monthStr || '2026-07';
 
   for (const sale of sales) {
     const data = allData[sale.id];
@@ -214,12 +219,13 @@ export async function generateActivityCalendarPDFPerPerson(
     const pageWidth = pdf.internal.pageSize.getWidth();
     const margin = 10;
     let yPos = margin;
+    const saleName = sale.name || 'Employee';
 
     // Header
     pdf.setFontSize(14);
-    pdf.text(`Activity Calendar - ${sale.name}`, margin, yPos);
+    pdf.text(`Activity Calendar - ${saleName}`, margin, yPos);
     pdf.setFontSize(10);
-    pdf.text(monthStr, pageWidth - margin - 30, yPos);
+    pdf.text(safeMonth, pageWidth - margin - 30, yPos);
     yPos += 8;
 
     pdf.setDrawColor(0);
@@ -227,10 +233,11 @@ export async function generateActivityCalendarPDFPerPerson(
     yPos += 4;
 
     // Calendar grid
-    const parts = monthStr.split('-');
+    const parts = safeMonth.split('-');
     if (parts.length !== 2) continue;
 
-    const [yStr, mStr] = parts;
+    const yStr = parts[0] || '2026';
+    const mStr = parts[1] || '07';
     const y = parseInt(yStr, 10);
     const m = parseInt(mStr, 10);
     const daysInMonth = new Date(y, m, 0).getDate();
@@ -266,7 +273,7 @@ export async function generateActivityCalendarPDFPerPerson(
         if (row === 0 && col < firstDayOfMonth) {
           // Empty
         } else if (currentDay <= daysInMonth) {
-          const dateStr = `${monthStr}-${String(currentDay).padStart(2, '0')}`;
+          const dateStr = `${safeMonth}-${String(currentDay).padStart(2, '0')}`;
           const visits = data.days[dateStr] || [];
 
           if (visits.length > 0) {
@@ -281,7 +288,8 @@ export async function generateActivityCalendarPDFPerPerson(
           pdf.setFontSize(7);
           pdf.setFont(undefined, 'normal');
           for (let i = 0; i < Math.min(2, visits.length); i++) {
-            const short = visits[i].agencyName.substring(0, 10);
+            const agencyName = visits[i].agencyName || '';
+            const short = agencyName.substring(0, 10);
             pdf.text(short, cellX + 2, cellY + 7 + i * 3);
           }
 
@@ -314,7 +322,8 @@ export async function generateActivityCalendarPDFPerPerson(
     pdf.setFontSize(8);
     pdf.setFont(undefined, 'normal');
     for (const [type, count] of Object.entries(byType).slice(0, 5)) {
-      pdf.text(`${type}: ${count}`, margin, yPos);
+      const safeType = type || 'Unknown';
+      pdf.text(`${safeType}: ${count}`, margin, yPos);
       yPos += 3;
     }
     pdf.text(`Total: ${total}`, margin, yPos);
