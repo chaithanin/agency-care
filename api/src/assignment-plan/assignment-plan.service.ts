@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { AssignmentPlanStatus, VisitStatus } from '@prisma/client';
+import { AssignmentPlanStatus, VisitStatus, TaskType, TaskStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { ApprovePlanDto, GeneratePlanDto, SaveVersionDto, SubmitPlanDto } from './assignment-plan.dto';
@@ -325,6 +325,24 @@ export class AssignmentPlanService {
       // สร้าง VisitPlan ใหม่จากแผน
       if (visitPlanData.length > 0) {
         await tx.visitPlan.createMany({ data: visitPlanData });
+      }
+
+      // สร้าง Task records สำหรับแต่ละ sales (งานที่ sales จะเห็น)
+      if (visitPlanData.length > 0) {
+        const taskData = visitPlanData.map((vp) => ({
+          id: randomUUID(),
+          title: `Visit Scheduled`,
+          description: `Assigned from assignment plan ${plan.period}`,
+          dueDate: vp.planDate,
+          priority: 'medium' as const,
+          status: TaskStatus.pending,
+          type: 'auto' as TaskType,
+          assignedToId: vp.employeeId,
+          agencyId: vp.agencyId,
+          tag: 'visit',
+          createdById: user.id,
+        }));
+        await tx.task.createMany({ data: taskData });
       }
 
       // update plan status
