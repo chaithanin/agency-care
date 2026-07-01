@@ -135,13 +135,41 @@ export default function CalendarPage() {
   const isSales = user?.role === 'sales';
   const DOW = [t('cal.dowSun'), t('cal.dowMon'), t('cal.dowTue'), t('cal.dowWed'), t('cal.dowThu'), t('cal.dowFri'), t('cal.dowSat')];
 
-  // PDF: มุมมองปัจจุบัน (ทั้งหมด หรือเซลส์ที่เลือก)
+  // PDF: มุมมองปัจจุบัน (ทั้งหมด หรือเซลส์ที่เลือก) - Full width print style
   const exportCurrent = async () => {
     if (!pdfRef.current) return;
     setExporting(true);
     try {
-      const who = empId ? data?.sales.find((s) => s.id === empId)?.name ?? 'seller' : t('cal.everyone');
-      await exportElementToPdf(pdfRef.current, `${t('cal.pdfFilename')}-${who}-${month}.pdf`);
+      // สร้าง container ชั่วคราวสำหรับ export แบบเต็มหน้า
+      const container = document.createElement('div');
+      container.style.cssText = `
+        position: fixed;
+        left: -9999px;
+        top: 0;
+        width: 1400px;
+        background: white;
+        padding: 20px;
+        font-family: Arial, sans-serif;
+      `;
+
+      // เพิ่มหัวข้อ
+      const title = document.createElement('h2');
+      title.textContent = t('cal.title') || 'Site Visit Plans';
+      title.style.cssText = 'margin: 0 0 20px 0; font-size: 24px; text-align: center;';
+      container.appendChild(title);
+
+      // Clone content และใส่ใน container
+      const clonedContent = pdfRef.current.cloneNode(true) as HTMLElement;
+      clonedContent.style.cssText = 'width: 100%; border: 1px solid #ddd; border-radius: 4px;';
+      container.appendChild(clonedContent);
+
+      document.body.appendChild(container);
+      try {
+        const who = empId ? data?.sales.find((s) => s.id === empId)?.name ?? 'seller' : t('cal.everyone');
+        await exportElementToPdf(container, `${t('cal.pdfFilename')}-${who}-${month}.pdf`, 'Site Visit Plans');
+      } finally {
+        document.body.removeChild(container);
+      }
     } finally { setExporting(false); }
   };
 
