@@ -1,5 +1,4 @@
 import jsPDF from 'jspdf';
-import html2canvas from 'html2canvas';
 
 interface DayVisit {
   agencyName: string;
@@ -37,7 +36,6 @@ export async function generateActivityCalendarPDF(
 ) {
   const pdf = new jsPDF('p', 'mm', 'a4');
   const pageWidth = pdf.internal.pageSize.getWidth();
-  const pageHeight = pdf.internal.pageSize.getHeight();
   const margin = 10;
   const contentWidth = pageWidth - 2 * margin;
   let yPos = margin;
@@ -46,7 +44,7 @@ export async function generateActivityCalendarPDF(
   pdf.setFontSize(16);
   pdf.text('Activity Calendar', margin, yPos);
   pdf.setFontSize(10);
-  pdf.text(`${monthStr}`, pageWidth - margin - 40, yPos);
+  pdf.text(monthStr || 'Calendar', pageWidth - margin - 40, yPos);
   yPos += 8;
 
   // Separator line
@@ -64,7 +62,7 @@ export async function generateActivityCalendarPDF(
   const filterY = yPos;
   pdf.setFillColor(240, 240, 240);
   pdf.rect(margin, filterY, contentWidth, filterBoxHeight, 'F');
-  pdf.text(`Employee: ${employeeName}`, margin + 2, filterY + 2);
+  pdf.text(`Employee: ${employeeName || 'All'}`, margin + 2, filterY + 2);
   yPos += 6;
 
   // Calendar Type Checkboxes
@@ -89,7 +87,7 @@ export async function generateActivityCalendarPDF(
   pdf.text('Date Range', margin, yPos);
   yPos += 4;
   pdf.setFontSize(9);
-  pdf.text(`${monthStr}`, margin, yPos);
+  pdf.text(monthStr || 'N/A', margin, yPos);
   yPos += 6;
 
   // View Mode
@@ -102,6 +100,7 @@ export async function generateActivityCalendarPDF(
   yPos += 4;
 
   // ============== CALENDAR GRID ==============
+  if (!monthStr) throw new Error('Month string is required');
   const [y, m] = monthStr.split('-').map(Number);
   const daysInMonth = new Date(y, m, 0).getDate();
   const firstDayOfMonth = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
@@ -123,7 +122,6 @@ export async function generateActivityCalendarPDF(
   // Calendar cells
   pdf.setFont(undefined, 'normal');
   let currentDay = 1;
-  let weekCount = 0;
 
   for (let row = 0; row < 6; row++) {
     for (let col = 0; col < 7; col++) {
@@ -189,7 +187,7 @@ export async function generateActivityCalendarPDF(
   yPos += 6 * cellHeight + 4;
 
   // ============== SELECTED DAY DETAIL ==============
-  if (selectedDate) {
+  if (selectedDate && monthStr) {
     pdf.line(margin, yPos, pageWidth - margin, yPos);
     yPos += 4;
 
@@ -199,18 +197,21 @@ export async function generateActivityCalendarPDF(
     yPos += 5;
 
     const visits = data.days[selectedDate] || [];
-    const [yy, mm, dd] = selectedDate.split('-').map(Number);
-    const dateObj = new Date(Date.UTC(yy, mm - 1, dd));
-    const dateFormatted = dateObj.toLocaleDateString('th-TH', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-    });
+    const parts = selectedDate.split('-');
+    if (parts.length === 3) {
+      const [yy, mm, dd] = parts.map(Number);
+      const dateObj = new Date(Date.UTC(yy, mm - 1, dd));
+      const dateFormatted = dateObj.toLocaleDateString('th-TH', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+      });
 
-    pdf.setFontSize(9);
-    pdf.setFont(undefined, 'normal');
-    pdf.text(`วันที่: ${dateFormatted}`, margin, yPos);
-    yPos += 5;
+      pdf.setFontSize(9);
+      pdf.setFont(undefined, 'normal');
+      pdf.text(`วันที่: ${dateFormatted}`, margin, yPos);
+      yPos += 5;
+    }
 
     pdf.setFillColor(240, 240, 240);
     pdf.rect(margin, yPos, contentWidth, 3, 'F');

@@ -8,10 +8,7 @@ import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
 import DownloadIcon from '@mui/icons-material/Download';
-import jsPDF from 'jspdf';
-import html2canvas from 'html2canvas';
 import { api } from '../api/client';
-import { exportElementToPdf } from '../utils/pdf';
 import { generateActivityCalendarPDF, generateActivityCalendarPDFPerPerson } from '../utils/activityCalendarPdf';
 import { useAuth } from '../auth/AuthContext';
 import { useT } from '../i18n';
@@ -29,29 +26,6 @@ type View = 'day' | 'week' | 'biweek' | 'month';
 
 const thisMonth = () => new Date().toISOString().slice(0, 7);
 const fmt = (d: Date) => d.toISOString().slice(0, 10);
-
-// สร้าง HTML ปฏิทินเดือน (สำหรับ PDF รายคน)
-function buildMonthHTML(d: CalData, title: string, month: string, dow: string[], holLabel: string): string {
-  const [y, m] = month.split('-').map(Number);
-  const dim = new Date(y, m, 0).getDate();
-  const lead = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
-  const empHol = new Set(d.empHolidays ?? []);
-  let cells = '<tr>';
-  let col = 0;
-  for (let i = 0; i < lead; i++) { cells += '<td style="border:1px solid #ddd"></td>'; col++; }
-  for (let day = 1; day <= dim; day++) {
-    const ds = `${month}-${String(day).padStart(2, '0')}`;
-    const visits = d.days[ds] ?? [];
-    const hol = empHol.has(ds);
-    const list = visits.slice(0, 8).map((v) => `<div style="font-size:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${v.agencyName}</div>`).join('');
-    cells += `<td style="border:1px solid #ddd;vertical-align:top;height:78px;width:14%;padding:2px;background:${hol ? '#fdecea' : '#fff'}"><b>${day}</b> ${visits.length ? `<span style="color:#1565c0">(${visits.length})</span>` : ''} ${hol ? `<span style="color:#c00;font-size:8px">${holLabel}</span>` : ''}${list}</td>`;
-    col++;
-    if (col % 7 === 0) cells += '</tr><tr>';
-  }
-  cells += '</tr>';
-  const head = dow.map((x) => `<th style="border:1px solid #ddd;background:#f2f2f2;font-size:11px">${x}</th>`).join('');
-  return `<div style="font-family:sans-serif"><h3 style="margin:0 0 6px">${title} — ${month}</h3><table style="width:100%;border-collapse:collapse;table-layout:fixed"><tr>${head}</tr>${cells}</table></div>`;
-}
 
 const todayStr2 = () => new Date().toISOString().slice(0, 10);
 
