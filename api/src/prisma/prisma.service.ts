@@ -22,8 +22,19 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // Prisma connects on the first actual query, which happens after Cloud Run
     // health check passes and the old revision's connections are released.
     // This prevents "too many connections" on Neon free tier during rolling deploy.
-    this.applyPendingMigrations().catch((err) =>
+
+    // Run migrations with timeout to prevent startup hanging
+    const migrationPromise = this.applyPendingMigrations().catch((err) =>
       this.logger.warn(`Broadcast migration deferred: ${String(err).slice(0, 200)}`),
+    );
+
+    // Add 30 second timeout for migrations
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('Migration timeout')), 30000),
+    );
+
+    Promise.race([migrationPromise, timeoutPromise]).catch((err) =>
+      this.logger.error(`Migration error: ${err.message}`),
     );
   }
 
