@@ -103,7 +103,7 @@ export function generateActivityCalendarPDF(
 
   // Days header
   pdf.setFontSize(9);
-  pdf.setFont(undefined, 'bold');
+  pdf.setFont(undefined, 'bold' as any);
   for (let i = 0; i < 7; i++) {
     pdf.setFillColor(242, 242, 242);
     pdf.rect(margin + i * cellWidth, yPos, cellWidth, 5, 'F');
@@ -112,7 +112,7 @@ export function generateActivityCalendarPDF(
   yPos += 5;
 
   // Calendar cells
-  pdf.setFont(undefined, 'normal');
+  pdf.setFont(undefined, 'normal' as any);
   let currentDay = 1;
 
   for (let row = 0; row < 6; row++) {
@@ -138,12 +138,12 @@ export function generateActivityCalendarPDF(
         pdf.rect(cellX, cellY, cellWidth, cellHeight, 'F');
 
         pdf.setFontSize(10);
-        pdf.setFont(undefined, 'bold');
+        pdf.setFont(undefined, 'bold' as any);
         pdf.text(String(currentDay), cellX + 1, cellY + 3);
 
         if (visits.length > 0) {
           pdf.setFontSize(7);
-          pdf.setFont(undefined, 'normal');
+          pdf.setFont(undefined, 'normal' as any);
           pdf.setTextColor(21, 101, 192);
           pdf.text(`(${visits.length})`, cellX + 12, cellY + 3);
           pdf.setTextColor(0, 0, 0);
@@ -156,7 +156,7 @@ export function generateActivityCalendarPDF(
         }
 
         if (isHoliday) {
-          pdf.setFont(undefined, 'bold');
+          pdf.setFont(undefined, 'bold' as any);
           pdf.setFontSize(6);
           pdf.setTextColor(192, 0, 0);
           pdf.text('HOLIDAY', cellX + 1, cellY + cellHeight - 1);
@@ -175,7 +175,7 @@ export function generateActivityCalendarPDF(
   yPos += 4;
 
   pdf.setFontSize(10);
-  pdf.setFont(undefined, 'bold');
+  pdf.setFont(undefined, 'bold' as any);
   pdf.text('Summary', margin, yPos);
   yPos += 5;
 
@@ -189,7 +189,7 @@ export function generateActivityCalendarPDF(
   }
 
   pdf.setFontSize(8);
-  pdf.setFont(undefined, 'normal');
+  pdf.setFont(undefined, 'normal' as any);
   for (const [type, count] of Object.entries(visitsByType).slice(0, 6)) {
     const emoji = ACTIVITY_TYPES[type]?.emoji || '○';
     pdf.text(`${emoji} ${type}: ${count}`, margin, yPos);
@@ -250,7 +250,7 @@ export async function generateActivityCalendarPDFPerPerson(
 
     // Days header
     pdf.setFontSize(9);
-    pdf.setFont(undefined, 'bold');
+    pdf.setFont(undefined, 'bold' as any);
     for (let i = 0; i < 7; i++) {
       pdf.setFillColor(200, 200, 200);
       pdf.rect(margin + i * cellWidth, yPos, cellWidth, 4, 'F');
@@ -259,7 +259,7 @@ export async function generateActivityCalendarPDFPerPerson(
     yPos += 4;
 
     // Calendar cells
-    pdf.setFont(undefined, 'normal');
+    pdf.setFont(undefined, 'normal' as any);
     let currentDay = 1;
 
     for (let row = 0; row < 6; row++) {
@@ -282,11 +282,11 @@ export async function generateActivityCalendarPDFPerPerson(
           pdf.rect(cellX, cellY, cellWidth, cellHeight, 'F');
 
           pdf.setFontSize(11);
-          pdf.setFont(undefined, 'bold');
+          pdf.setFont(undefined, 'bold' as any);
           pdf.text(String(currentDay), cellX + 2, cellY + 4);
 
           pdf.setFontSize(7);
-          pdf.setFont(undefined, 'normal');
+          pdf.setFont(undefined, 'normal' as any);
           for (let i = 0; i < Math.min(2, visits.length); i++) {
             const agencyName = visits[i].agencyName || '';
             const short = agencyName.substring(0, 10);
@@ -306,7 +306,7 @@ export async function generateActivityCalendarPDFPerPerson(
 
     // Summary
     pdf.setFontSize(9);
-    pdf.setFont(undefined, 'bold');
+    pdf.setFont(undefined, 'bold' as any);
     pdf.text('Summary', margin, yPos);
     yPos += 4;
 
@@ -320,7 +320,7 @@ export async function generateActivityCalendarPDFPerPerson(
     }
 
     pdf.setFontSize(8);
-    pdf.setFont(undefined, 'normal');
+    pdf.setFont(undefined, 'normal' as any);
     for (const [type, count] of Object.entries(byType).slice(0, 5)) {
       const safeType = type || 'Unknown';
       pdf.text(`${safeType}: ${count}`, margin, yPos);
