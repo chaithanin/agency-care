@@ -12,6 +12,7 @@ import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 import { api } from '../api/client';
 import { exportElementToPdf } from '../utils/pdf';
+import { generateActivityCalendarPDF, generateActivityCalendarPDFPerPerson } from '../utils/activityCalendarPdf';
 import { useAuth } from '../auth/AuthContext';
 import { useT } from '../i18n';
 import { ExportPdfButton } from '../components/ExportPdfButton';
@@ -135,43 +136,40 @@ export default function CalendarPage() {
   const isSales = user?.role === 'sales';
   const DOW = [t('cal.dowSun'), t('cal.dowMon'), t('cal.dowTue'), t('cal.dowWed'), t('cal.dowThu'), t('cal.dowFri'), t('cal.dowSat')];
 
-  // PDF: มุมมองปัจจุบัน (ทั้งหมด หรือเซลส์ที่เลือก)
+  // PDF: มุมมองปัจจุบัน (ทั้งหมด หรือเซลส์ที่เลือก) - ใหม่ที่มี filters, calendar grid, selected day detail, summary
   const exportCurrent = async () => {
-    if (!pdfRef.current) return;
+    if (!data) return;
     setExporting(true);
     try {
-      const who = empId ? data?.sales.find((s) => s.id === empId)?.name ?? 'seller' : t('cal.everyone');
-      await exportElementToPdf(pdfRef.current, `${t('cal.pdfFilename')}-${who}-${month}.pdf`);
+      const who = empId ? data.sales.find((s) => s.id === empId)?.name ?? 'seller' : t('cal.everyone');
+      const pdf = await generateActivityCalendarPDF(data, who, month);
+      pdf.save(`activity-calendar-${who}-${month}.pdf`);
+    } catch (error) {
+      console.error('Error generating PDF:', error);
+      alert('Failed to generate PDF');
     } finally { setExporting(false); }
   };
 
-  // PDF: แยกทุกคน (หน้าละคน)
+  // PDF: แยกทุกคน (หน้าละคน) - ใหม่ที่มี structured layout
   const exportPerPerson = async () => {
     if (!data) return;
     setExporting(true);
-    const holder = document.createElement('div');
-    holder.style.cssText = 'position:fixed;left:-9999px;top:0;width:1000px;background:#fff;padding:16px';
-    document.body.appendChild(holder);
     try {
       const [yy, mm] = month.split('-').map(Number);
-      const pdf = new jsPDF('l', 'mm', 'a4');
-      const pw = pdf.internal.pageSize.getWidth();
-      let first = true;
+      const allData: Record<string, any> = {};
+
+      // Fetch data for all sales
       for (const s of data.sales) {
         const r = await api.get('/scheduling/calendar', { params: { year: yy, month: mm, employeeId: s.id } });
-        holder.innerHTML = buildMonthHTML(r.data, s.name, month, DOW, t('cal.holiday'));
-        const canvas = await html2canvas(holder, { scale: 2, backgroundColor: '#ffffff' });
-        const img = canvas.toDataURL('image/jpeg', 0.9);
-        const h = (canvas.height * pw) / canvas.width;
-        if (!first) pdf.addPage();
-        first = false;
-        pdf.addImage(img, 'JPEG', 0, 0, pw, h);
+        allData[s.id] = r.data;
       }
-      pdf.save(`${t('cal.pdfPerPerson')}-${month}.pdf`);
-    } finally {
-      document.body.removeChild(holder);
-      setExporting(false);
-    }
+
+      const pdf = await generateActivityCalendarPDFPerPerson(allData, month, data.sales);
+      pdf.save(`activity-calendar-all-${month}.pdf`);
+    } catch (error) {
+      console.error('Error generating PDF:', error);
+      alert('Failed to generate PDF');
+    } finally { setExporting(false); }
   };
 
   const load = useCallback(async () => {
