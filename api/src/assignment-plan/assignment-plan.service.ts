@@ -368,15 +368,39 @@ export class AssignmentPlanService {
       throw new BadRequestException('เฉพาะแผน Published เท่านั้น');
     }
 
-    // ดึง VisitPlan ที่เกี่ยวข้องกับแผนนี้
-    const autoNote = `[AssignmentPlan:${planId}]`;
-    const visitPlans = await this.prisma.visitPlan.findMany({
-      where: { note: { contains: autoNote } },
+    // ดึง AgencyAssignment ที่เกี่ยวข้องกับแผนนี้ (จำนวน agency ที่ assign)
+    const assignments = await this.prisma.agencyAssignment.findMany({
+      where: { isActive: true },
+      include: { employee: true, agency: true },
     });
 
-    if (!visitPlans.length) {
-      throw new BadRequestException('ไม่พบ VisitPlan สำหรับแผนนี้');
+    if (!assignments.length) {
+      throw new BadRequestException('ไม่พบการ assign agency สำหรับแผนนี้');
     }
+
+    // คำนวณวันทำการเพื่อกระจาย task ให้ employee
+    const [yearStr, monthStr] = plan.period.split('-');
+    const y = Number(yearStr);
+    const m = Number(monthStr);
+    const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const workingDays: Date[] = [];
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dt = new Date(Date.UTC(y, m - 1, d));
+      const dow = dt.getUTCDay();
+      if (dow !== 0 && dow !== 6) workingDays.push(dt);
+    }
+    if (workingDays.length === 0) workingDays.push(new Date(Date.UTC(y, m - 1, 1)));
+
+    // สร้าง visit list จาก assignment โดย round-robin กระจายตามวัน
+    const empDayIdx = new Map<string, number>();
+    const visitList = assignments.map((assign) => {
+      const idx = empDayIdx.get(assign.employeeId) ?? 0;
+      empDayIdx.set(assign.employeeId, idx + 1);
+      return {
+        planDate: workingDays[idx % workingDays.length],
+        ...assign,
+      };
+    });
 
     // ตรวจสอบว่า task มีอยู่แล้วหรือไม่
     const existingTaskCount = await this.prisma.task.count({
@@ -387,17 +411,17 @@ export class AssignmentPlanService {
       },
     });
 
-    // สร้าง Task จาก VisitPlan
-    const taskData = visitPlans.map((vp) => ({
+    // สร้าง Task จาก visit list
+    const taskData = visitList.map((visit) => ({
       id: randomUUID(),
       title: `Visit Scheduled`,
       description: `Assigned from assignment plan ${plan.period}`,
-      dueDate: vp.planDate,
+      dueDate: visit.planDate,
       priority: 'medium' as const,
       status: TaskStatus.pending,
       type: 'auto' as TaskType,
-      assignedToId: vp.employeeId,
-      agencyId: vp.agencyId,
+      assignedToId: visit.employeeId,
+      agencyId: visit.agencyId,
       tag: 'visit',
       createdById: user.id,
     }));
