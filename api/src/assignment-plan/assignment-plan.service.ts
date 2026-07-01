@@ -355,6 +355,65 @@ export class AssignmentPlanService {
     return { published: true, applied: items.length, visitPlansCreated: visitPlanData.length };
   }
 
+  // ─── สร้าง Task สำหรับแผนที่ published แล้ว (sync/สร้างงานใหม่) ──────────
+  async createTasksForPlan(user: RequestUser, planId: string) {
+    if (!['admin', 'super_admin'].includes(user.role)) {
+      throw new ForbiddenException('เฉพาะ Admin เท่านั้น');
+    }
+    const plan = await this.prisma.assignmentPlan.findUnique({
+      where: { id: planId },
+    });
+    if (!plan) throw new NotFoundException('ไม่พบแผน');
+    if (!['published', 'active'].includes(plan.status)) {
+      throw new BadRequestException('เฉพาะแผน Published เท่านั้น');
+    }
+
+    // ดึง VisitPlan ที่เกี่ยวข้องกับแผนนี้
+    const autoNote = `[AssignmentPlan:${planId}]`;
+    const visitPlans = await this.prisma.visitPlan.findMany({
+      where: { note: { contains: autoNote } },
+    });
+
+    if (!visitPlans.length) {
+      throw new BadRequestException('ไม่พบ VisitPlan สำหรับแผนนี้');
+    }
+
+    // ตรวจสอบว่า task มีอยู่แล้วหรือไม่
+    const existingTaskCount = await this.prisma.task.count({
+      where: {
+        tag: 'visit',
+        description: { contains: plan.period },
+        status: TaskStatus.pending,
+      },
+    });
+
+    // สร้าง Task จาก VisitPlan
+    const taskData = visitPlans.map((vp) => ({
+      id: randomUUID(),
+      title: `Visit Scheduled`,
+      description: `Assigned from assignment plan ${plan.period}`,
+      dueDate: vp.planDate,
+      priority: 'medium' as const,
+      status: TaskStatus.pending,
+      type: 'auto' as TaskType,
+      assignedToId: vp.employeeId,
+      agencyId: vp.agencyId,
+      tag: 'visit',
+      createdById: user.id,
+    }));
+
+    await this.prisma.task.createMany({
+      data: taskData,
+      skipDuplicates: true,
+    });
+
+    return {
+      synced: true,
+      tasksCreated: taskData.length,
+      existingTaskCount,
+    };
+  }
+
   // ─── Rollback ไป version เก่า (สร้าง version ใหม่จาก version นั้น) ──────
   async rollback(user: RequestUser, planId: string, targetVersionId: string) {
     const plan = await this.prisma.assignmentPlan.findUnique({ where: { id: planId } });

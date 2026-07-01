@@ -59,6 +59,11 @@ export class AssignmentPlanController {
     return this.svc.publish(user, id);
   }
 
+  @Post(':id/create-tasks')
+  createTasks(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.svc.createTasksForPlan(user, id);
+  }
+
   @Post(':id/rollback/:versionId')
   rollback(
     @CurrentUser() user: RequestUser,
