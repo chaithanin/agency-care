@@ -17,8 +17,18 @@ async function bootstrap() {
   app.getHttpAdapter().getInstance().set('trust proxy', 1);
 
   app.setGlobalPrefix('api');
+
+  // CORS: if CORS_ORIGIN is set, use it (comma-separated); otherwise allow all origins
+  // This works for:
+  // - Production (same-origin): frontend served from API /public, no CORS needed but doesn't hurt
+  // - Development: API and frontend on different ports, need CORS
+  const corsOrigin = config.get<string>('CORS_ORIGIN', '*');
+  const origin = corsOrigin === '*'
+    ? true  // Allow all origins (same-origin always allowed)
+    : corsOrigin.split(',').map(s => s.trim());
+
   app.enableCors({
-    origin: config.get<string>('CORS_ORIGIN', 'http://localhost:5173'),
+    origin,
     credentials: true,
   });
   app.useGlobalPipes(
