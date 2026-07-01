@@ -1,9 +1,12 @@
 import { useState, useEffect } from 'react';
 import {
   Box, Stack, Typography, Chip, CircularProgress,
+  Dialog, DialogTitle, DialogContent, DialogActions,
+  TextField, FormControl, InputLabel, Select, MenuItem,
+  Button, IconButton,
 } from '@mui/material';
 import {
-  Add, Refresh,
+  Add, Refresh, Close,
   CalendarMonth, ViewList, Dashboard as DashboardIcon,
 } from '@mui/icons-material';
 import { PremiumCard, KPICard } from '../components/premium/PremiumCard';
@@ -33,11 +36,44 @@ const STATUS_CONFIG: Record<string, { label: string; color: 'default' | 'primary
   no_show: { label: 'No Show', color: 'default' },
 };
 
+// ─── Form Type ────────────────────────────────────────────────────────────
+interface NewAppointmentForm {
+  agencyName: string;
+  agencyId: string;
+  contactPerson: string;
+  contactPhone: string;
+  apptDate: string;
+  startTime: string;
+  endTime: string;
+  meetingType: string;
+  apptType: string;
+  purpose: string;
+  notes: string;
+}
+
+const blankForm = (): NewAppointmentForm => ({
+  agencyName: '',
+  agencyId: '',
+  contactPerson: '',
+  contactPhone: '',
+  apptDate: '',
+  startTime: '',
+  endTime: '',
+  meetingType: 'follow_up',
+  apptType: 'showroom',
+  purpose: '',
+  notes: '',
+});
+
 // ─── Main Component ───────────────────────────────────────────────────────
 export default function AppointmentPagePremium() {
   const [viewMode, setViewMode] = useState<'overview' | 'calendar' | 'list'>('overview');
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [loading, setLoading] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [form, setForm] = useState<NewAppointmentForm>(blankForm());
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
 
   // Stats
   const stats = {
@@ -64,6 +100,37 @@ export default function AppointmentPagePremium() {
       console.error('Failed to load appointments', e);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleCreateAppointment = async () => {
+    if (!form.agencyId || !form.apptDate) {
+      setError('กรุณากรอก Agency และ Date');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      await api.post('/appointments', {
+        agencyId: form.agencyId,
+        agencyName: form.agencyName,
+        contactPerson: form.contactPerson,
+        contactPhone: form.contactPhone,
+        apptDate: form.apptDate,
+        startTime: form.startTime,
+        endTime: form.endTime,
+        meetingType: form.meetingType,
+        apptType: form.apptType,
+        purpose: form.purpose,
+        notes: form.notes,
+      });
+      setAddOpen(false);
+      setForm(blankForm());
+      loadAppointments();
+    } catch (e: any) {
+      setError(e.response?.data?.message ?? 'ไม่สามารถสร้าง appointment ได้');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -211,7 +278,7 @@ export default function AppointmentPagePremium() {
               <Refresh sx={{ fontSize: 18 }} />
               Refresh
             </PremiumButton>
-            <PremiumButton variant="primary" size="md">
+            <PremiumButton variant="primary" size="md" onClick={() => { setForm(blankForm()); setAddOpen(true); setError(''); }}>
               <Add sx={{ fontSize: 18 }} />
               New Appointment
             </PremiumButton>
@@ -246,6 +313,201 @@ export default function AppointmentPagePremium() {
       ) : (
         renderOverview()
       )}
+
+      {/* Add Appointment Modal */}
+      <Dialog
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        maxWidth="sm"
+        fullWidth
+        PaperProps={{
+          sx: {
+            background: 'linear-gradient(135deg, rgba(15, 23, 42, 0.95) 0%, rgba(30, 27, 75, 0.95) 100%)',
+            backdropFilter: 'blur(20px)',
+            border: '1px solid rgba(255, 255, 255, 0.1)',
+            borderRadius: '20px',
+          }
+        }}
+      >
+        <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'white' }}>
+          <Typography variant="h6" fontWeight={700}>➕ New Appointment</Typography>
+          <IconButton onClick={() => setAddOpen(false)} size="small" sx={{ color: 'white' }}>
+            <Close />
+          </IconButton>
+        </DialogTitle>
+
+        <DialogContent dividers sx={{ borderColor: 'rgba(255,255,255,0.1)', pt: 2 }}>
+          {error && (
+            <Typography color="error" sx={{ mb: 2, fontSize: '0.9rem' }}>
+              {error}
+            </Typography>
+          )}
+          <Stack spacing={2}>
+            <TextField
+              label="Agency Name *"
+              size="small"
+              fullWidth
+              value={form.agencyName}
+              onChange={(e) => setForm(f => ({ ...f, agencyName: e.target.value }))}
+              InputProps={{ sx: { color: 'white' } }}
+              InputLabelProps={{ sx: { color: 'rgba(255,255,255,0.7)' } }}
+              sx={{
+                '& .MuiOutlinedInput-root': {
+                  color: 'white',
+                  '& fieldset': { borderColor: 'rgba(255,255,255,0.2)' },
+                  '&:hover fieldset': { borderColor: 'rgba(255,255,255,0.4)' },
+                }
+              }}
+            />
+
+            <TextField
+              label="Contact Person"
+              size="small"
+              fullWidth
+              value={form.contactPerson}
+              onChange={(e) => setForm(f => ({ ...f, contactPerson: e.target.value }))}
+              InputProps={{ sx: { color: 'white' } }}
+              InputLabelProps={{ sx: { color: 'rgba(255,255,255,0.7)' } }}
+              sx={{
+                '& .MuiOutlinedInput-root': {
+                  color: 'white',
+                  '& fieldset': { borderColor: 'rgba(255,255,255,0.2)' },
+                  '&:hover fieldset': { borderColor: 'rgba(255,255,255,0.4)' },
+                }
+              }}
+            />
+
+            <TextField
+              label="Phone Number"
+              size="small"
+              fullWidth
+              value={form.contactPhone}
+              onChange={(e) => setForm(f => ({ ...f, contactPhone: e.target.value }))}
+              InputProps={{ sx: { color: 'white' } }}
+              InputLabelProps={{ sx: { color: 'rgba(255,255,255,0.7)' } }}
+              sx={{
+                '& .MuiOutlinedInput-root': {
+                  color: 'white',
+                  '& fieldset': { borderColor: 'rgba(255,255,255,0.2)' },
+                  '&:hover fieldset': { borderColor: 'rgba(255,255,255,0.4)' },
+                }
+              }}
+            />
+
+            <TextField
+              label="Date *"
+              type="date"
+              size="small"
+              fullWidth
+              value={form.apptDate}
+              onChange={(e) => setForm(f => ({ ...f, apptDate: e.target.value }))}
+              InputLabelProps={{ shrink: true, sx: { color: 'rgba(255,255,255,0.7)' } }}
+              InputProps={{ sx: { color: 'white' } }}
+              sx={{
+                '& .MuiOutlinedInput-root': {
+                  color: 'white',
+                  '& fieldset': { borderColor: 'rgba(255,255,255,0.2)' },
+                  '&:hover fieldset': { borderColor: 'rgba(255,255,255,0.4)' },
+                }
+              }}
+            />
+
+            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>
+              <TextField
+                label="Start Time"
+                type="time"
+                size="small"
+                value={form.startTime}
+                onChange={(e) => setForm(f => ({ ...f, startTime: e.target.value }))}
+                InputLabelProps={{ shrink: true, sx: { color: 'rgba(255,255,255,0.7)' } }}
+                InputProps={{ sx: { color: 'white' } }}
+                sx={{
+                  '& .MuiOutlinedInput-root': {
+                    color: 'white',
+                    '& fieldset': { borderColor: 'rgba(255,255,255,0.2)' },
+                    '&:hover fieldset': { borderColor: 'rgba(255,255,255,0.4)' },
+                  }
+                }}
+              />
+              <TextField
+                label="End Time"
+                type="time"
+                size="small"
+                value={form.endTime}
+                onChange={(e) => setForm(f => ({ ...f, endTime: e.target.value }))}
+                InputLabelProps={{ shrink: true, sx: { color: 'rgba(255,255,255,0.7)' } }}
+                InputProps={{ sx: { color: 'white' } }}
+                sx={{
+                  '& .MuiOutlinedInput-root': {
+                    color: 'white',
+                    '& fieldset': { borderColor: 'rgba(255,255,255,0.2)' },
+                    '&:hover fieldset': { borderColor: 'rgba(255,255,255,0.4)' },
+                  }
+                }}
+              />
+            </Box>
+
+            <FormControl size="small" fullWidth>
+              <InputLabel sx={{ color: 'rgba(255,255,255,0.7)' }}>Meeting Type</InputLabel>
+              <Select
+                value={form.meetingType}
+                label="Meeting Type"
+                onChange={(e) => setForm(f => ({ ...f, meetingType: e.target.value }))}
+                sx={{
+                  color: 'white',
+                  '& .MuiOutlinedInput-notchedOutline': { borderColor: 'rgba(255,255,255,0.2)' },
+                  '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: 'rgba(255,255,255,0.4)' },
+                }}
+              >
+                <MenuItem value="follow_up">📞 Follow-up</MenuItem>
+                <MenuItem value="presentation">📊 Presentation</MenuItem>
+                <MenuItem value="contract">📝 Contract</MenuItem>
+                <MenuItem value="training">👨‍🏫 Training</MenuItem>
+              </Select>
+            </FormControl>
+
+            <TextField
+              label="Purpose"
+              size="small"
+              fullWidth
+              multiline
+              rows={2}
+              value={form.purpose}
+              onChange={(e) => setForm(f => ({ ...f, purpose: e.target.value }))}
+              InputProps={{ sx: { color: 'white' } }}
+              InputLabelProps={{ sx: { color: 'rgba(255,255,255,0.7)' } }}
+              sx={{
+                '& .MuiOutlinedInput-root': {
+                  color: 'white',
+                  '& fieldset': { borderColor: 'rgba(255,255,255,0.2)' },
+                  '&:hover fieldset': { borderColor: 'rgba(255,255,255,0.4)' },
+                }
+              }}
+            />
+          </Stack>
+        </DialogContent>
+
+        <DialogActions sx={{ p: 2, gap: 1 }}>
+          <Button
+            onClick={() => setAddOpen(false)}
+            sx={{ color: 'rgba(255,255,255,0.7)', textTransform: 'none' }}
+          >
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            onClick={handleCreateAppointment}
+            disabled={saving || !form.agencyName || !form.apptDate}
+            sx={{
+              background: 'linear-gradient(135deg, #6C63FF 0%, #FF7AC6 100%)',
+              textTransform: 'none',
+              px: 3,
+            }}
+          >
+            {saving ? <CircularProgress size={20} sx={{ mr: 1 }} /> : '✓ Save'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 }
