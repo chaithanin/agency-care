@@ -4,8 +4,6 @@ interface DayVisit {
   agencyName: string;
   status: string;
   employeeName: string;
-  startTime?: string;
-  endTime?: string;
 }
 
 interface CalendarData {
@@ -17,7 +15,7 @@ interface CalendarData {
   sales: { id: string; name: string }[];
 }
 
-const ACTIVITY_TYPES = {
+const ACTIVITY_TYPES: Record<string, { emoji: string; color: string }> = {
   'Site Visit': { emoji: '🟢', color: '#4CAF50' },
   'Showroom': { emoji: '🔵', color: '#2196F3' },
   'Call Confirm': { emoji: '🟡', color: '#FFC107' },
@@ -28,88 +26,78 @@ const ACTIVITY_TYPES = {
   'Leave': { emoji: '⭕', color: '#757575' },
 };
 
-export async function generateActivityCalendarPDF(
+export function generateActivityCalendarPDF(
   data: CalendarData,
   employeeName: string,
-  monthStr: string,
-  selectedDate?: string
-) {
+  monthStr: string
+): jsPDF {
   const pdf = new jsPDF('p', 'mm', 'a4');
   const pageWidth = pdf.internal.pageSize.getWidth();
   const margin = 10;
   const contentWidth = pageWidth - 2 * margin;
   let yPos = margin;
 
-  // ============== HEADER ==============
+  // Header
   pdf.setFontSize(16);
   pdf.text('Activity Calendar', margin, yPos);
   pdf.setFontSize(10);
-  pdf.text(monthStr || 'Calendar', pageWidth - margin - 40, yPos);
+  pdf.text(monthStr, pageWidth - margin - 40, yPos);
   yPos += 8;
 
-  // Separator line
   pdf.setDrawColor(0);
   pdf.line(margin, yPos, pageWidth - margin, yPos);
   yPos += 4;
 
-  // ============== FILTERS SECTION ==============
+  // Filter By
   pdf.setFontSize(10);
   pdf.text('Filter By', margin, yPos);
   yPos += 5;
 
   pdf.setFontSize(8);
-  const filterBoxHeight = 3;
-  const filterY = yPos;
   pdf.setFillColor(240, 240, 240);
-  pdf.rect(margin, filterY, contentWidth, filterBoxHeight, 'F');
-  pdf.text(`Employee: ${employeeName || 'All'}`, margin + 2, filterY + 2);
+  pdf.rect(margin, yPos, contentWidth, 3, 'F');
+  pdf.text(`Employee: ${employeeName}`, margin + 2, yPos + 2);
   yPos += 6;
 
-  // Calendar Type Checkboxes
+  // Calendar Type
   pdf.setFontSize(10);
   pdf.text('Calendar Type', margin, yPos);
   yPos += 4;
 
-  const calendarTypes = ['Site Visit', 'Showroom', 'Call Confirm', 'Training', 'PR', 'Meeting', 'Holiday', 'Leave'];
-  const colWidth = contentWidth / 4;
-  let colIndex = 0;
-  for (const type of calendarTypes) {
-    const xPos = margin + (colIndex % 4) * colWidth;
-    const typeYPos = yPos + Math.floor(colIndex / 4) * 4;
-    const emoji = ACTIVITY_TYPES[type as keyof typeof ACTIVITY_TYPES]?.emoji || '☑️';
-    pdf.text(`☑ ${emoji} ${type}`, xPos, typeYPos);
-    colIndex++;
+  const calTypes = ['Site Visit', 'Showroom', 'Call Confirm', 'Training', 'PR', 'Meeting', 'Holiday', 'Leave'];
+  pdf.setFontSize(8);
+  for (let i = 0; i < calTypes.length; i++) {
+    const col = i % 4;
+    const row = Math.floor(i / 4);
+    const xPos = margin + (col * contentWidth) / 4;
+    const cellYPos = yPos + row * 4;
+    const type = calTypes[i];
+    const emoji = ACTIVITY_TYPES[type]?.emoji || '☑';
+    pdf.text(`☑ ${emoji} ${type}`, xPos, cellYPos);
   }
   yPos += 12;
 
-  // Date Range
-  pdf.setFontSize(10);
-  pdf.text('Date Range', margin, yPos);
-  yPos += 4;
-  pdf.setFontSize(9);
-  pdf.text(monthStr || 'N/A', margin, yPos);
-  yPos += 6;
-
-  // View Mode
-  pdf.setFontSize(10);
-  pdf.text('View: (Month)', margin, yPos);
-  yPos += 6;
-
-  // Separator
   pdf.line(margin, yPos, pageWidth - margin, yPos);
   yPos += 4;
 
-  // ============== CALENDAR GRID ==============
-  if (!monthStr) throw new Error('Month string is required');
-  const [y, m] = monthStr.split('-').map(Number);
+  // Calendar Grid
+  const parts = monthStr.split('-');
+  if (parts.length !== 2) {
+    pdf.text('Invalid month format', margin, yPos);
+    return pdf;
+  }
+
+  const [yStr, mStr] = parts;
+  const y = parseInt(yStr, 10);
+  const m = parseInt(mStr, 10);
   const daysInMonth = new Date(y, m, 0).getDate();
   const firstDayOfMonth = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
 
   const cellWidth = contentWidth / 7;
   const cellHeight = 20;
-
-  // Days of week header
   const daysOfWeek = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+  // Days header
   pdf.setFontSize(9);
   pdf.setFont(undefined, 'bold');
   for (let i = 0; i < 7; i++) {
@@ -128,33 +116,27 @@ export async function generateActivityCalendarPDF(
       const cellX = margin + col * cellWidth;
       const cellY = yPos + row * cellHeight;
 
-      // Draw cell border
       pdf.setDrawColor(200);
       pdf.rect(cellX, cellY, cellWidth, cellHeight);
 
-      let dayNum = '';
       if (row === 0 && col < firstDayOfMonth) {
         // Empty cell
       } else if (currentDay <= daysInMonth) {
-        dayNum = String(currentDay);
         const dateStr = `${monthStr}-${String(currentDay).padStart(2, '0')}`;
         const visits = data.days[dateStr] || [];
         const isHoliday = data.empHolidays?.includes(dateStr);
 
-        // Background color
         if (isHoliday) {
-          pdf.setFillColor(253, 236, 234); // Light red for holiday
+          pdf.setFillColor(253, 236, 234);
         } else if (visits.length > 0) {
-          pdf.setFillColor(240, 248, 255); // Light blue for visits
+          pdf.setFillColor(240, 248, 255);
         }
         pdf.rect(cellX, cellY, cellWidth, cellHeight, 'F');
 
-        // Day number
         pdf.setFontSize(10);
         pdf.setFont(undefined, 'bold');
-        pdf.text(dayNum, cellX + 1, cellY + 3);
+        pdf.text(String(currentDay), cellX + 1, cellY + 3);
 
-        // Visit count
         if (visits.length > 0) {
           pdf.setFontSize(7);
           pdf.setFont(undefined, 'normal');
@@ -162,15 +144,13 @@ export async function generateActivityCalendarPDF(
           pdf.text(`(${visits.length})`, cellX + 12, cellY + 3);
           pdf.setTextColor(0, 0, 0);
 
-          // Agency names (max 3 lines)
           for (let i = 0; i < Math.min(3, visits.length); i++) {
             const agency = visits[i].agencyName;
-            const shortAgency = agency.length > 15 ? agency.substring(0, 12) + '...' : agency;
-            pdf.text(shortAgency, cellX + 1, cellY + 6 + i * 3);
+            const short = agency.length > 12 ? agency.substring(0, 10) + '..' : agency;
+            pdf.text(short, cellX + 1, cellY + 6 + i * 3);
           }
         }
 
-        // Holiday indicator
         if (isHoliday) {
           pdf.setFont(undefined, 'bold');
           pdf.setFontSize(6);
@@ -186,58 +166,7 @@ export async function generateActivityCalendarPDF(
 
   yPos += 6 * cellHeight + 4;
 
-  // ============== SELECTED DAY DETAIL ==============
-  if (selectedDate && monthStr) {
-    pdf.line(margin, yPos, pageWidth - margin, yPos);
-    yPos += 4;
-
-    pdf.setFontSize(10);
-    pdf.setFont(undefined, 'bold');
-    pdf.text('Selected Day Detail', margin, yPos);
-    yPos += 5;
-
-    const visits = data.days[selectedDate] || [];
-    const parts = selectedDate.split('-');
-    if (parts.length === 3) {
-      const [yy, mm, dd] = parts.map(Number);
-      const dateObj = new Date(Date.UTC(yy, mm - 1, dd));
-      const dateFormatted = dateObj.toLocaleDateString('th-TH', {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-      });
-
-      pdf.setFontSize(9);
-      pdf.setFont(undefined, 'normal');
-      pdf.text(`วันที่: ${dateFormatted}`, margin, yPos);
-      yPos += 5;
-    }
-
-    pdf.setFillColor(240, 240, 240);
-    pdf.rect(margin, yPos, contentWidth, 3, 'F');
-    yPos += 3;
-
-    // Activities for the day
-    if (visits.length > 0) {
-      pdf.setFontSize(8);
-      for (let i = 0; i < Math.min(8, visits.length); i++) {
-        const visit = visits[i];
-        const startTime = visit.startTime || `${9 + i}:00`;
-        const endTime = visit.endTime || `${10 + i}:00`;
-        const emoji = ACTIVITY_TYPES[visit.status as keyof typeof ACTIVITY_TYPES]?.emoji || '○';
-
-        pdf.text(`${startTime} - ${endTime}  ${emoji} ${visit.status}  ${visit.agencyName}`, margin + 2, yPos);
-        yPos += 4;
-      }
-    } else {
-      pdf.text('No visits scheduled for this day', margin + 2, yPos);
-      yPos += 4;
-    }
-
-    yPos += 2;
-  }
-
-  // ============== SUMMARY ==============
+  // Summary
   pdf.line(margin, yPos, pageWidth - margin, yPos);
   yPos += 4;
 
@@ -246,9 +175,8 @@ export async function generateActivityCalendarPDF(
   pdf.text('Summary', margin, yPos);
   yPos += 5;
 
-  // Calculate statistics
   let totalVisits = 0;
-  let visitsByType: Record<string, number> = {};
+  const visitsByType: Record<string, number> = {};
   for (const dayVisits of Object.values(data.days)) {
     for (const visit of dayVisits) {
       totalVisits++;
@@ -258,65 +186,33 @@ export async function generateActivityCalendarPDF(
 
   pdf.setFontSize(8);
   pdf.setFont(undefined, 'normal');
-  const summaryItems = Object.entries(visitsByType).slice(0, 6);
-  for (const [type, count] of summaryItems) {
-    const emoji = ACTIVITY_TYPES[type as keyof typeof ACTIVITY_TYPES]?.emoji || '○';
+  for (const [type, count] of Object.entries(visitsByType).slice(0, 6)) {
+    const emoji = ACTIVITY_TYPES[type]?.emoji || '○';
     pdf.text(`${emoji} ${type}: ${count}`, margin, yPos);
     yPos += 4;
   }
-
   pdf.text(`Total Visits: ${totalVisits}`, margin, yPos);
-  yPos += 4;
-  pdf.text(`Working Hours: ${Math.ceil(totalVisits * 1.5)} hrs`, margin, yPos);
-
-  // ============== LEGEND ==============
-  yPos += 4;
-  pdf.line(margin, yPos, pageWidth - margin, yPos);
-  yPos += 4;
-
-  pdf.setFontSize(10);
-  pdf.setFont(undefined, 'bold');
-  pdf.text('Legend', margin, yPos);
-  yPos += 5;
-
-  pdf.setFontSize(8);
-  pdf.setFont(undefined, 'normal');
-  const legendItems = Object.entries(ACTIVITY_TYPES).slice(0, 7);
-  for (const [type, config] of legendItems) {
-    pdf.text(`${config.emoji} ${type}`, margin, yPos);
-    yPos += 4;
-  }
-
-  // Add footer
-  pdf.setFontSize(7);
-  pdf.setTextColor(128, 128, 128);
-  pdf.text(`Generated on ${new Date().toLocaleDateString()} • Activity Calendar Export`, margin, pageHeight - 5);
 
   return pdf;
 }
 
-// For multi-page export (one person per page)
 export async function generateActivityCalendarPDFPerPerson(
   allData: Record<string, CalendarData>,
   monthStr: string,
-  sales: { id: string; name: string }[]
-) {
+  sales: Array<{ id: string; name: string }>
+): Promise<jsPDF> {
   const pdf = new jsPDF('p', 'mm', 'a4');
-  let isFirstPage = true;
+  let isFirst = true;
 
   for (const sale of sales) {
     const data = allData[sale.id];
     if (!data) continue;
 
-    if (!isFirstPage) {
-      pdf.addPage();
-    }
-    isFirstPage = false;
+    if (!isFirst) pdf.addPage();
+    isFirst = false;
 
     const pageWidth = pdf.internal.pageSize.getWidth();
-    const pageHeight = pdf.internal.pageSize.getHeight();
     const margin = 10;
-    const contentWidth = pageWidth - 2 * margin;
     let yPos = margin;
 
     // Header
@@ -330,16 +226,22 @@ export async function generateActivityCalendarPDFPerPerson(
     pdf.line(margin, yPos, pageWidth - margin, yPos);
     yPos += 4;
 
-    // Simplified calendar for per-person view
-    const [y, m] = monthStr.split('-').map(Number);
+    // Calendar grid
+    const parts = monthStr.split('-');
+    if (parts.length !== 2) continue;
+
+    const [yStr, mStr] = parts;
+    const y = parseInt(yStr, 10);
+    const m = parseInt(mStr, 10);
     const daysInMonth = new Date(y, m, 0).getDate();
     const firstDayOfMonth = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
 
+    const contentWidth = pageWidth - 2 * margin;
     const cellWidth = contentWidth / 7;
     const cellHeight = 18;
-
-    // Days of week
     const daysOfWeek = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+    // Days header
     pdf.setFontSize(9);
     pdf.setFont(undefined, 'bold');
     for (let i = 0; i < 7; i++) {
@@ -349,7 +251,7 @@ export async function generateActivityCalendarPDFPerPerson(
     }
     yPos += 4;
 
-    // Calendar grid
+    // Calendar cells
     pdf.setFont(undefined, 'normal');
     let currentDay = 1;
 
@@ -379,12 +281,12 @@ export async function generateActivityCalendarPDFPerPerson(
           pdf.setFontSize(7);
           pdf.setFont(undefined, 'normal');
           for (let i = 0; i < Math.min(2, visits.length); i++) {
-            const shortName = visits[i].agencyName.substring(0, 10);
-            pdf.text(shortName, cellX + 2, cellY + 7 + i * 3);
+            const short = visits[i].agencyName.substring(0, 10);
+            pdf.text(short, cellX + 2, cellY + 7 + i * 3);
           }
 
           if (visits.length > 2) {
-            pdf.text(`+${visits.length - 2} more`, cellX + 2, cellY + 13);
+            pdf.text(`+${visits.length - 2}`, cellX + 2, cellY + 13);
           }
 
           currentDay++;
@@ -394,28 +296,28 @@ export async function generateActivityCalendarPDFPerPerson(
 
     yPos += 6 * cellHeight + 4;
 
-    // Summary for this person
+    // Summary
     pdf.setFontSize(9);
     pdf.setFont(undefined, 'bold');
     pdf.text('Summary', margin, yPos);
     yPos += 4;
 
-    let totalVisits = 0;
-    let visitsByType: Record<string, number> = {};
-    for (const dayVisits of Object.values(data.days)) {
-      for (const visit of dayVisits) {
-        totalVisits++;
-        visitsByType[visit.status] = (visitsByType[visit.status] || 0) + 1;
+    let total = 0;
+    const byType: Record<string, number> = {};
+    for (const dv of Object.values(data.days)) {
+      for (const v of dv) {
+        total++;
+        byType[v.status] = (byType[v.status] || 0) + 1;
       }
     }
 
     pdf.setFontSize(8);
     pdf.setFont(undefined, 'normal');
-    for (const [type, count] of Object.entries(visitsByType).slice(0, 5)) {
+    for (const [type, count] of Object.entries(byType).slice(0, 5)) {
       pdf.text(`${type}: ${count}`, margin, yPos);
       yPos += 3;
     }
-    pdf.text(`Total: ${totalVisits}`, margin, yPos);
+    pdf.text(`Total: ${total}`, margin, yPos);
   }
 
   return pdf;
