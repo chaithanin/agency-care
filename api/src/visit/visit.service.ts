@@ -311,11 +311,8 @@ export class VisitService {
     if (dist <= this.passRadius) gpsStatus = 'in_area';
     else if (dist <= this.warnRadius) gpsStatus = 'near';
     else gpsStatus = 'out';
-    if (gpsStatus === 'out') {
-      throw new BadRequestException(
-        `You are ${dist} m from the agency (over ${this.warnRadius} m) — check-in not allowed`,
-      );
-    }
+    // ไม่บล็อกการเช็คอินนอกรัศมีอีกต่อไป — พิกัด agency ส่วนใหญ่มาจาก geocode อัตโนมัติและยังไม่ verify
+    // การบล็อกทำให้ข้อมูลหายทั้งใบ (sale ไปกดจบงานที่ Matrix แทน) แทนที่จะบันทึกความจริงแล้วให้ manager ตรวจ
 
     const checkin = await this.prisma.visitCheckin.create({
       data: {
@@ -338,7 +335,8 @@ export class VisitService {
     await this.prisma.visitPlan.update({ where: { id: plan.id }, data: { status: 'done' } });
     await this.auditPlan(user.id, 'update', plan.id, { changes: ['checkin'], gpsStatus, distanceMeters: dist, agencyId: plan.agencyId });
     this.realtime.emitChange('visits', { planId: plan.id, agencyId: plan.agencyId });
-    const warn = gpsStatus === 'near' ? ' (⚠️ nearby, outside the accurate radius)' : '';
+    const warn = gpsStatus === 'near' ? ' (⚠️ nearby, outside the accurate radius)'
+      : gpsStatus === 'out' ? ` (⚠️ over ${this.warnRadius} m away — flagged for manager review)` : '';
     const mockWarn = dto.isMock ? ' ⚠️ Fake GPS signal detected' : '';
     return { ...checkin, message: `Check-in successful (${dist} m away)${warn}${mockWarn}` };
   }
@@ -731,7 +729,7 @@ export class VisitService {
       convsByPlan.set(c.visitPlanId, list);
     }
 
-    return plans.map((plan) => {
+    const planRows = plans.map((plan) => {
       const teamId = (plan.employee as any).teamId as string | null;
       const closer = teamId ? (closersByTeam.get(teamId) ?? null) : null;
       const posmItems = (plan.posmTransactions as any[]).map((tx) => ({
@@ -740,7 +738,71 @@ export class VisitService {
         unit: tx.posmItem.unit,
       }));
       const { posmTransactions, ...rest } = plan as any;
-      return { ...rest, closer, posmItems, conversationLogs: convsByPlan.get(plan.id) ?? [] };
+      return { ...rest, sourceType: 'plan', closer, posmItems, conversationLogs: convsByPlan.get(plan.id) ?? [] };
+    });
+
+    const apptRows = await this.appointmentCheckinRows(params);
+    return [...planRows, ...apptRows].sort(
+      (a, b) => new Date(b.planDate).getTime() - new Date(a.planDate).getTime(),
+    );
+  }
+
+  /**
+   * การเข้าพบที่เช็คอินจากหน้า Appointments — คนละตารางกับ VisitCheckin
+   * ระบบนั้นบันทึกแค่เวลา ไม่เก็บพิกัด distance/GPS จึงเป็น null (แสดงเป็น n/a)
+   */
+  private async appointmentCheckinRows(params: { from?: string; to?: string; date?: string; agencyId?: string }) {
+    const where: Prisma.AppointmentWhereInput = { checkInAt: { not: null } };
+    if (params.date) {
+      where.apptDate = new Date(params.date);
+    } else {
+      const f: Prisma.DateTimeFilter = {};
+      if (params.from) f.gte = new Date(params.from);
+      if (params.to) f.lte = new Date(params.to);
+      if (Object.keys(f).length) where.apptDate = f;
+    }
+    if (params.agencyId) where.agencyId = params.agencyId;
+
+    const appts = await this.prisma.appointment.findMany({
+      where,
+      orderBy: { apptDate: 'desc' },
+      take: 500,
+      include: {
+        agency: { select: { id: true, code: true, name: true, zone: true, province: true, level: true, type: true } },
+        sale: { select: { id: true, name: true } },
+      },
+    }).catch(() => [] as any[]);
+
+    return (appts as any[]).map((a) => {
+      const mins = a.checkInAt && a.checkOutAt
+        ? Math.max(0, Math.round((new Date(a.checkOutAt).getTime() - new Date(a.checkInAt).getTime()) / 60000))
+        : null;
+      return {
+        id: `appt-${a.id}`,
+        sourceType: 'appointment',
+        planDate: a.apptDate,
+        status: a.status === 'completed' ? 'done' : a.status,
+        actionType: 'appointment',
+        note: [a.customerName ? `Customer: ${a.customerName}` : null, a.purpose, a.notes].filter(Boolean).join(' · '),
+        agency: a.agency,
+        employee: { id: a.sale?.id ?? '', code: '', name: a.sale?.name ?? '' },
+        closer: null,
+        checkin: {
+          id: `appt-ci-${a.id}`,
+          checkinAt: a.checkInAt,
+          checkOutAt: a.checkOutAt,
+          durationMinutes: mins,
+          // หน้า Appointments ไม่ได้ขอพิกัดตอนเช็คอิน — ไม่มีข้อมูลให้แสดงจริง ๆ
+          latitude: null, longitude: null, distanceMeters: null, withinRadius: null,
+          contactName: a.receptionName ?? null, contactPosition: null, contactPhone: a.contactPhone ?? null,
+          photos: [],
+        },
+        report: null,
+        workPhotos: [],
+        tasks: [],
+        posmItems: [],
+        conversationLogs: [],
+      };
     });
   }
 

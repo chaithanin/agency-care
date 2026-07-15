@@ -71,10 +71,13 @@ interface ReportRow {
   agency: { id: string; code: string; name: string; zone?: string; province?: string; level?: string; type?: string };
   employee: { id: string; code: string; name: string };
   closer?: { id: string; name: string; code: string } | null;
+  // check-in จาก Appointments ไม่มีพิกัด → distance/lat/lng เป็น null
+  sourceType?: 'plan' | 'appointment';
   checkin?: {
-    id: string; checkinAt: string; checkOutAt?: string; durationMinutes?: number;
-    withinRadius: boolean; distanceMeters: number;
-    latitude: number; longitude: number;
+    id: string; checkinAt: string; checkOutAt?: string; durationMinutes?: number | null;
+    withinRadius: boolean | null; distanceMeters: number | null;
+    latitude: number | null; longitude: number | null;
+    gpsStatus?: string;
     contactName?: string; contactPosition?: string; contactPhone?: string;
     photos: { id: string; url: string; phase: string; takenAt: string }[];
   } | null;
@@ -267,21 +270,34 @@ function VisitDetailDialog({ row, onClose }: { row: ReportRow | null; onClose: (
                 <InfoItem label={t('svr.arrivalTime')} value={fmtTime(row.checkin.checkinAt)} />
                 <InfoItem label={t('svr.departTime')} value={fmtTime(row.checkin.checkOutAt)} />
                 <InfoItem label={t('svr.duration')} value={row.checkin.durationMinutes ? `${row.checkin.durationMinutes} ${t('svr.minuteUnit')}` : '-'} />
-                <InfoItem label={t('svr.distance')} value={`${row.checkin.distanceMeters} ${t('svr.meterUnit')}`} />
-                <InfoItem label="GPS" value={`${row.checkin.latitude.toFixed(5)}, ${row.checkin.longitude.toFixed(5)}`} />
+                <InfoItem label={t('svr.distance')}
+                  value={row.checkin.distanceMeters != null ? `${row.checkin.distanceMeters} ${t('svr.meterUnit')}` : 'n/a'} />
+                <InfoItem label="GPS"
+                  value={row.checkin.latitude != null && row.checkin.longitude != null
+                    ? `${row.checkin.latitude.toFixed(5)}, ${row.checkin.longitude.toFixed(5)}`
+                    : 'n/a'} />
                 <InfoItem label={t('svr.contact')} value={row.checkin.contactName ?? '-'} />
                 <InfoItem label={t('c.position')} value={row.checkin.contactPosition ?? '-'} />
                 <InfoItem label={t('svr.contactPhone')} value={row.checkin.contactPhone ?? '-'} />
-                <Grid item xs={12}>
-                  <Button
-                    size="small" variant="outlined" startIcon={<Place />}
-                    component="a"
-                    href={`https://www.google.com/maps?q=${row.checkin.latitude},${row.checkin.longitude}`}
-                    target="_blank"
-                  >
-                    Google Map
-                  </Button>
-                </Grid>
+                {row.checkin.withinRadius === false && (
+                  <Grid item xs={12}>
+                    <Alert severity="warning" sx={{ py: 0.3 }}>
+                      Checked in outside the allowed radius ({row.checkin.distanceMeters} {t('svr.meterUnit')}) — flagged for review.
+                    </Alert>
+                  </Grid>
+                )}
+                {row.checkin.latitude != null && row.checkin.longitude != null && (
+                  <Grid item xs={12}>
+                    <Button
+                      size="small" variant="outlined" startIcon={<Place />}
+                      component="a"
+                      href={`https://www.google.com/maps?q=${row.checkin.latitude},${row.checkin.longitude}`}
+                      target="_blank"
+                    >
+                      Google Map
+                    </Button>
+                  </Grid>
+                )}
               </Grid>
             ) : (
               <Typography color="text.secondary" variant="body2">{t('svr.notCheckedIn')}</Typography>
@@ -893,7 +909,18 @@ export default function SiteVisitReportPage() {
                     </TableCell>
                     <TableCell align="center">
                       {r.checkin
-                        ? <Tooltip title={`${r.checkin.distanceMeters} ${t('svr.meterUnit')}`}><CheckCircle color={r.checkin.withinRadius ? 'success' : 'error'} fontSize="small" /></Tooltip>
+                        ? (
+                          <Tooltip title={
+                            r.checkin.distanceMeters == null
+                              ? 'Checked in from Appointments — no GPS recorded'
+                              : `${r.checkin.distanceMeters} ${t('svr.meterUnit')}${r.checkin.withinRadius === false ? ' — outside allowed radius' : ''}`
+                          }>
+                            <CheckCircle
+                              color={r.checkin.withinRadius == null ? 'disabled' : r.checkin.withinRadius ? 'success' : 'warning'}
+                              fontSize="small"
+                            />
+                          </Tooltip>
+                        )
                         : <NotApplicable expected={needsCheckin} />}
                     </TableCell>
                     <TableCell align="center">

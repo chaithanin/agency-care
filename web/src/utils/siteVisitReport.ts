@@ -6,8 +6,9 @@ export interface SiteVisitReportRow {
   agency: { code: string; name: string; province?: string; zone?: string };
   employee: { name: string };
   closer?: { name: string } | null;
+  // check-in จาก Appointments ไม่มีพิกัด → distance เป็น null
   checkin?: {
-    checkinAt?: string; durationMinutes?: number; distanceMeters?: number;
+    checkinAt?: string; durationMinutes?: number | null; distanceMeters?: number | null;
     photos?: { id: string }[];
   } | null;
   report?: { newLeads?: number; interestLevel?: string } | null;
