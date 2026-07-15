@@ -710,6 +710,27 @@ export class VisitService {
       }
     }
 
+    // บทสนทนาที่ sale บันทึกไว้ — อยู่คนละตาราง ต้อง join เอง ไม่งั้นรายงานไม่เห็นสิ่งที่ sale กรอก
+    const planIds = plans.map((p) => p.id);
+    const convs = planIds.length
+      ? await this.prisma.conversationLog.findMany({
+          where: { visitPlanId: { in: planIds } },
+          orderBy: { createdAt: 'desc' },
+        }).catch(() => [] as any[])
+      : [];
+    const authorIds = [...new Set(convs.map((c) => c.authorId).filter(Boolean))];
+    const authors = authorIds.length
+      ? await this.prisma.user.findMany({ where: { id: { in: authorIds } }, select: { id: true, name: true } }).catch(() => [])
+      : [];
+    const authorName = new Map(authors.map((u) => [u.id, u.name]));
+    const convsByPlan = new Map<string, any[]>();
+    for (const c of convs) {
+      if (!c.visitPlanId) continue;
+      const list = convsByPlan.get(c.visitPlanId) ?? [];
+      list.push({ ...c, authorName: authorName.get(c.authorId) ?? '' });
+      convsByPlan.set(c.visitPlanId, list);
+    }
+
     return plans.map((plan) => {
       const teamId = (plan.employee as any).teamId as string | null;
       const closer = teamId ? (closersByTeam.get(teamId) ?? null) : null;
@@ -719,7 +740,7 @@ export class VisitService {
         unit: tx.posmItem.unit,
       }));
       const { posmTransactions, ...rest } = plan as any;
-      return { ...rest, closer, posmItems };
+      return { ...rest, closer, posmItems, conversationLogs: convsByPlan.get(plan.id) ?? [] };
     });
   }
 

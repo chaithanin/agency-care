@@ -61,6 +61,13 @@ interface ReportRow {
   planDate: string;
   status: string;
   callConfirmResult?: string | null;
+  // งานที่บันทึกผ่าน Agency Matrix (call / visit_us / office) ไม่มี check-in — เนื้อหาจริงอยู่ใน note
+  actionType?: string | null;
+  note?: string | null;
+  callNote?: string | null;
+  outcome?: string | null;
+  requestDetails?: string | null;
+  conversationLogs?: { id: string; topic?: string; details?: string; result?: string; nextAction?: string; authorName?: string; createdAt: string }[];
   agency: { id: string; code: string; name: string; zone?: string; province?: string; level?: string; type?: string };
   employee: { id: string; code: string; name: string };
   closer?: { id: string; name: string; code: string } | null;
@@ -114,6 +121,33 @@ const VISIT_TYPE_KEYS: Record<string, string> = {
 };
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
+// actionType ในฐานข้อมูลปนกันระหว่าง enum ('visit', 'call') กับ label ('Visit Agency Office', 'Call Agency')
+const normAction = (a?: string | null) => (a ?? '').trim().toLowerCase().replace(/[\s_]+/g, ' ');
+const ACTIVITY_LABEL: Record<string, string> = {
+  'visit': 'Site Visit', 'site visit': 'Site Visit', 'visit agency office': 'Site Visit (Office)',
+  'visit us': 'Agency Visits Us', 'bring customer': 'Brings Customer',
+  'call': 'Call', 'call agency': 'Call', 'training': 'Training', 'other': 'Other',
+};
+const activityLabel = (a?: string | null) => ACTIVITY_LABEL[normAction(a)] ?? (a || '—');
+/** เฉพาะงานที่ต้องไปหน้างานเท่านั้นที่ต้องเช็คอิน — call / visit_us / bring_customer ไม่เกี่ยว */
+const expectsCheckin = (a?: string | null) => ['visit', 'site visit', 'visit agency office'].includes(normAction(a));
+/** เนื้อหางานจริง — report ละเอียดกว่า ถ้าไม่มีก็ใช้ note ที่ sale พิมพ์ไว้ */
+const rowSummary = (r: ReportRow) =>
+  r.report?.summary || r.note || r.callNote || r.requestDetails || '';
+
+/**
+ * แยก "ยังไม่ได้ทำ" (—) ออกจาก "ไม่เกี่ยวกับงานประเภทนี้" (n/a)
+ * งาน Call หรือ Agency มาหาเรา ไม่ต้องเช็คอินอยู่แล้ว ช่องว่างจึงไม่ใช่ข้อมูลขาด
+ */
+function NotApplicable({ expected }: { expected: boolean }) {
+  if (expected) return <Typography variant="caption" color="text.disabled">-</Typography>;
+  return (
+    <Tooltip title="Not applicable — this activity does not require a site check-in">
+      <Typography variant="caption" color="text.disabled" sx={{ opacity: 0.5 }}>n/a</Typography>
+    </Tooltip>
+  );
+}
+
 const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('th-TH', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '-';
 const fmtTime = (d?: string) => d ? new Date(d).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '-';
 
@@ -796,25 +830,29 @@ export default function SiteVisitReportPage() {
                 <TableCell>Agency</TableCell>
                 <TableCell>Sales</TableCell>
                 {isManager && <TableCell>Closer</TableCell>}
+                <TableCell>Activity</TableCell>
                 <TableCell>{t('c.status')}</TableCell>
                 <TableCell align="center">{t('svr.time')}</TableCell>
                 <TableCell align="center">{t('svr.duration')}</TableCell>
                 <TableCell align="center">Check-in</TableCell>
                 <TableCell align="center">{t('svr.photos')}</TableCell>
                 <TableCell align="center">Lead</TableCell>
+                <TableCell sx={{ minWidth: 220 }}>Note / Summary</TableCell>
                 <TableCell align="right">{t('svr.detail')}</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
               {!loading && rows.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={isManager ? 11 : 10} align="center" sx={{ py: 4, color: 'text.secondary' }}>
+                  <TableCell colSpan={isManager ? 13 : 12} align="center" sx={{ py: 4, color: 'text.secondary' }}>
                     {t('svr.noData')}
                   </TableCell>
                 </TableRow>
               )}
               {rows.map((r) => {
                 const photoCount = (r.checkin?.photos.length ?? 0) + r.workPhotos.length;
+                const needsCheckin = expectsCheckin(r.actionType);
+                const summary = rowSummary(r);
                 return (
                   <TableRow key={r.id} hover>
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>{fmtDate(r.planDate)}</TableCell>
@@ -835,6 +873,9 @@ export default function SiteVisitReportPage() {
                       </TableCell>
                     )}
                     <TableCell>
+                      <Chip size="small" variant="outlined" label={activityLabel(r.actionType)} />
+                    </TableCell>
+                    <TableCell>
                       <Chip size="small" label={t(STATUS_LABEL_KEY[r.status] ?? r.status)} color={STATUS_COLOR[r.status] ?? 'default'} />
                     </TableCell>
                     <TableCell align="center">
@@ -843,25 +884,39 @@ export default function SiteVisitReportPage() {
                           {fmtTime(r.checkin.checkinAt)}
                           {r.checkin.checkOutAt && ` – ${fmtTime(r.checkin.checkOutAt)}`}
                         </Typography>
-                      ) : '-'}
+                      ) : <NotApplicable expected={needsCheckin} />}
                     </TableCell>
                     <TableCell align="center">
-                      {r.checkin?.durationMinutes ? `${r.checkin.durationMinutes} ${t('svr.minuteUnit')}` : '-'}
+                      {r.checkin?.durationMinutes
+                        ? `${r.checkin.durationMinutes} ${t('svr.minuteUnit')}`
+                        : <NotApplicable expected={needsCheckin} />}
                     </TableCell>
                     <TableCell align="center">
                       {r.checkin
                         ? <Tooltip title={`${r.checkin.distanceMeters} ${t('svr.meterUnit')}`}><CheckCircle color={r.checkin.withinRadius ? 'success' : 'error'} fontSize="small" /></Tooltip>
-                        : <Typography variant="caption" color="text.disabled">-</Typography>}
+                        : <NotApplicable expected={needsCheckin} />}
                     </TableCell>
                     <TableCell align="center">
                       {photoCount > 0
                         ? <Chip size="small" icon={<PhotoCamera fontSize="small" />} label={`${photoCount} ${t('svr.photoUnit') || 'photos'}`} variant="outlined" />
-                        : <Typography variant="caption" color="text.disabled">-</Typography>}
+                        : <NotApplicable expected={needsCheckin} />}
                     </TableCell>
                     <TableCell align="center">
                       {r.report?.newLeads != null
                         ? <Chip size="small" label={r.report.newLeads} color="success" />
                         : <Typography variant="caption" color="text.disabled">-</Typography>}
+                    </TableCell>
+                    <TableCell>
+                      {summary ? (
+                        <Tooltip title={summary}>
+                          <Typography variant="caption" sx={{
+                            display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical',
+                            overflow: 'hidden', maxWidth: 260,
+                          }}>
+                            {summary}
+                          </Typography>
+                        </Tooltip>
+                      ) : <Typography variant="caption" color="text.disabled">-</Typography>}
                     </TableCell>
                     <TableCell align="right">
                       <Button size="small" variant="outlined" onClick={() => setSelected(r)}>
