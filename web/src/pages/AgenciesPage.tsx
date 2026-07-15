@@ -24,6 +24,7 @@ import {
   TableCell,
   TableHead,
   TableRow,
+  TableSortLabel,
   TextField,
   Tooltip,
   Typography,
@@ -48,6 +49,28 @@ import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { api, errMsg } from '../api/client';
 import { useT } from '../i18n';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+
+/** ค่าพิเศษของฟิลเตอร์ Seller = agency ที่ยังไม่ได้ assign ใครเลย */
+const SELLER_NONE = '__none__';
+
+/** คอลัมน์ที่คลิกหัวตารางเพื่อเรียงได้ */
+type SortKey =
+  | 'code' | 'name' | 'grade' | 'tags' | 'seller' | 'lastVisit'
+  | 'visits' | 'calls' | 'clients' | 'commission' | 'tier' | 'zone';
+
+function SortHead({ k, label, minWidth, align, sortKey, sortDir, onSort }: {
+  k: SortKey; label: string; minWidth: number; align?: 'center' | 'right';
+  sortKey: SortKey | ''; sortDir: 'asc' | 'desc'; onSort: (k: SortKey) => void;
+}) {
+  const active = sortKey === k;
+  return (
+    <TableCell align={align} sx={{ minWidth }} sortDirection={active ? sortDir : false}>
+      <TableSortLabel active={active} direction={active ? sortDir : 'asc'} onClick={() => onSort(k)}>
+        {label}
+      </TableSortLabel>
+    </TableCell>
+  );
+}
 
 interface Agency {
   id: string;
@@ -525,6 +548,20 @@ export default function AgenciesPage() {
   const clearFilters = () => { setFilterQ(''); setFilterGrade(''); setFilterZone(''); setFilterSeller(''); setFilterClassification(''); };
   const hasFilter = !!(filterQ || filterGrade || filterZone || filterSeller || filterClassification);
 
+  // ── Sort (คลิกหัวคอลัมน์ → น้อยไปมาก / มากไปน้อย) ─────────────────────────
+  const [sortKey, setSortKey] = useState<SortKey | ''>('');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const toggleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      // asc → desc → ปิด sort (กลับไปลำดับเดิมจาก server)
+      if (sortDir === 'asc') setSortDir('desc');
+      else { setSortKey(''); setSortDir('asc'); }
+    } else { setSortKey(key); setSortDir('asc'); }
+  };
+
+  // ส่งให้ <SortHead> ทุกตัว — นิยามไว้นอก component กัน remount ทุกครั้งที่พิมพ์ค้นหา
+  const sortProps = { sortKey, sortDir, onSort: toggleSort };
+
   // unique zones from loaded data
   const zoneOptions = useMemo(
     () => [...new Set(rows.map((r) => r.zone).filter(Boolean))].sort() as string[],
@@ -541,6 +578,25 @@ export default function AgenciesPage() {
     [rows],
   );
 
+  // ค่าที่ใช้เรียงของแต่ละคอลัมน์ — ตรงกับที่แสดงในตาราง
+  const sortValue = (a: Agency, key: SortKey): string | number => {
+    switch (key) {
+      case 'code': return a.code ?? '';
+      case 'name': return a.name ?? '';
+      case 'grade': return a.gradeRelationship ?? '';
+      case 'tags': return (a.tags ?? '').split(',').map((s) => s.trim()).filter(Boolean).join(', ');
+      case 'seller': return (a.assignments ?? []).filter((x) => x.employee).map((x) => x.employee.name).sort().join(', ');
+      case 'lastVisit': return a.lastVisitDate ?? '';
+      case 'visits': return a.completedVisits ?? 0;
+      case 'calls': return a.callCount ?? 0;
+      case 'clients': return a.appointmentCount ?? 0;
+      case 'commission': return (a.totalCommission ?? 0) + (a.totalBonus ?? 0);
+      case 'tier': return `${a.tier ?? 'gold'} ${a.pipelineStage ?? 'active'}`;
+      case 'zone': return a.zone ?? '';
+      default: return '';
+    }
+  };
+
   const filtered = useMemo(() => {
     // Multi-word search (every word must match) across all fields + tags + assigned seller names
     const words = filterQ.toLowerCase().split(/\s+/).filter(Boolean);
@@ -556,11 +612,30 @@ export default function AgenciesPage() {
       }
       if (filterGrade && a.gradeRelationship !== filterGrade) return false;
       if (filterZone && a.zone !== filterZone) return false;
-      if (filterSeller && !(a.assignments ?? []).some((x) => x.employee?.id === filterSeller)) return false;
+      if (filterSeller === SELLER_NONE) {
+        if ((a.assignments ?? []).some((x) => x.employee)) return false; // ยังไม่ได้ assign seller เท่านั้น
+      } else if (filterSeller && !(a.assignments ?? []).some((x) => x.employee?.id === filterSeller)) return false;
       if (filterClassification && a.classification !== filterClassification) return false;
       return true;
     });
   }, [rows, filterQ, filterGrade, filterZone, filterSeller, filterClassification]);
+
+  const sorted = useMemo(() => {
+    if (!sortKey) return filtered;
+    const dir = sortDir === 'asc' ? 1 : -1;
+    return [...filtered].sort((x, y) => {
+      const vx = sortValue(x, sortKey);
+      const vy = sortValue(y, sortKey);
+      // ค่าว่าง (— ในตาราง) ไปท้ายเสมอ ไม่ว่าจะเรียงทางไหน
+      const ex = vx === '' || vx === null || vx === undefined;
+      const ey = vy === '' || vy === null || vy === undefined;
+      if (ex && ey) return 0;
+      if (ex) return 1;
+      if (ey) return -1;
+      if (typeof vx === 'number' && typeof vy === 'number') return (vx - vy) * dir;
+      return String(vx).localeCompare(String(vy), undefined, { numeric: true, sensitivity: 'base' }) * dir;
+    });
+  }, [filtered, sortKey, sortDir]);
   // ─────────────────────────────────────────────────────────────────────────
 
   // ── Multi-select & Bulk Plan ───────────────────────────────────────────────
@@ -578,10 +653,10 @@ export default function AgenciesPage() {
   const [pageSize, setPageSize] = useState<number | 'all'>(20);
   const [page, setPage] = useState(0);
   useEffect(() => { setPage(0); }, [pageSize, filterQ, filtered.length]);
-  const totalPages = pageSize === 'all' ? 1 : Math.max(1, Math.ceil(filtered.length / pageSize));
+  const totalPages = pageSize === 'all' ? 1 : Math.max(1, Math.ceil(sorted.length / pageSize));
   const paged = useMemo(
-    () => (pageSize === 'all' ? filtered : filtered.slice(page * pageSize, (page + 1) * pageSize)),
-    [filtered, page, pageSize],
+    () => (pageSize === 'all' ? sorted : sorted.slice(page * pageSize, (page + 1) * pageSize)),
+    [sorted, page, pageSize],
   );
 
   const allFilteredSelected = filtered.length > 0 && filtered.every((a) => selectedIds.has(a.id));
@@ -766,6 +841,9 @@ export default function AgenciesPage() {
           <TextField select size="small" label={t('c.seller')} value={filterSeller}
             onChange={(e) => setFilterSeller(e.target.value)} sx={{ minWidth: 160 }}>
             <MenuItem value="">{t('c.all')}</MenuItem>
+            <MenuItem value={SELLER_NONE}>
+              <em>NONE — no seller assigned</em>
+            </MenuItem>
             {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name}</MenuItem>)}
           </TextField>
           {classificationOptions.length > 0 && (
@@ -913,18 +991,18 @@ export default function AgenciesPage() {
                   onChange={toggleSelectAll}
                 />
               </TableCell>
-              <TableCell sx={{ minWidth: 90 }}>{t('c.code')}</TableCell>
-              <TableCell sx={{ minWidth: 160 }}>{t('c.name')}</TableCell>
-              <TableCell sx={{ minWidth: 70 }}>{t('ag.colGrade')}</TableCell>
-              <TableCell sx={{ minWidth: 130 }}>{t('ag.colTags')}</TableCell>
-              <TableCell sx={{ minWidth: 150 }}>{t('ag.assignedSeller')}</TableCell>
-              <TableCell sx={{ minWidth: 100 }}>{t('ag.lastVisit')}</TableCell>
-              <TableCell align="center" sx={{ minWidth: 60 }}>{t('ag.visits')}</TableCell>
-              <TableCell align="center" sx={{ minWidth: 60 }}>{t('ag.calls')}</TableCell>
-              <TableCell align="center" sx={{ minWidth: 70 }}>Clients</TableCell>
-              <TableCell align="right" sx={{ minWidth: 110 }}>Commission</TableCell>
-              <TableCell sx={{ minWidth: 150 }}>{t('ag.colTierStage')}</TableCell>
-              <TableCell sx={{ minWidth: 100 }}>{t('c.zone')}</TableCell>
+              <SortHead k="code" label={t('c.code')} minWidth={90} {...sortProps} />
+              <SortHead k="name" label={t('c.name')} minWidth={160} {...sortProps} />
+              <SortHead k="grade" label={t('ag.colGrade')} minWidth={70} {...sortProps} />
+              <SortHead k="tags" label={t('ag.colTags')} minWidth={130} {...sortProps} />
+              <SortHead k="seller" label={t('ag.assignedSeller')} minWidth={150} {...sortProps} />
+              <SortHead k="lastVisit" label={t('ag.lastVisit')} minWidth={100} {...sortProps} />
+              <SortHead k="visits" label={t('ag.visits')} minWidth={60} align="center" {...sortProps} />
+              <SortHead k="calls" label={t('ag.calls')} minWidth={60} align="center" {...sortProps} />
+              <SortHead k="clients" label="Clients" minWidth={70} align="center" {...sortProps} />
+              <SortHead k="commission" label="Commission" minWidth={110} align="right" {...sortProps} />
+              <SortHead k="tier" label={t('ag.colTierStage')} minWidth={150} {...sortProps} />
+              <SortHead k="zone" label={t('c.zone')} minWidth={100} {...sortProps} />
               <TableCell align="right" sx={{ minWidth: 240 }}>{t('ag.actions')}</TableCell>
             </TableRow>
           </TableHead>
