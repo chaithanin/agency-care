@@ -30,6 +30,7 @@ import ModernDashboard from './pages/ModernDashboard';
 import TasksPage from './pages/TasksPage';
 import WorkflowsPage from './pages/WorkflowsPage';
 import WorkflowBoardPage from './pages/WorkflowBoardPage';
+import PermissionGate from './components/PermissionGate';
 import CustomerManagementPage from './pages/CustomerManagementPage';
 import CustomerDetailPage from './pages/CustomerDetailPage';
 import HomePage from './pages/HomePage';
@@ -109,6 +110,7 @@ export default function App() {
 
   return (
     <AppThemeProvider>
+      <PermissionGate>
       <ExportProvider>
       <Layout>
       <Routes>
@@ -211,6 +213,7 @@ export default function App() {
       </Routes>
     </Layout>
       </ExportProvider>
+      </PermissionGate>
     </AppThemeProvider>
   );
 }
