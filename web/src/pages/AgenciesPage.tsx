@@ -544,9 +544,12 @@ export default function AgenciesPage() {
   const [filterZone, setFilterZone] = useState('');
   const [filterSeller, setFilterSeller] = useState('');
   const [filterClassification, setFilterClassification] = useState('');
+  const [filterStatus, setFilterStatus] = useState('');
 
-  const clearFilters = () => { setFilterQ(''); setFilterGrade(''); setFilterZone(''); setFilterSeller(''); setFilterClassification(''); };
-  const hasFilter = !!(filterQ || filterGrade || filterZone || filterSeller || filterClassification);
+  const clearFilters = () => {
+    setFilterQ(''); setFilterGrade(''); setFilterZone(''); setFilterSeller(''); setFilterClassification(''); setFilterStatus('');
+  };
+  const hasFilter = !!(filterQ || filterGrade || filterZone || filterSeller || filterClassification || filterStatus);
 
   // ── Sort (คลิกหัวคอลัมน์ → น้อยไปมาก / มากไปน้อย) ─────────────────────────
   const [sortKey, setSortKey] = useState<SortKey | ''>('');
@@ -610,6 +613,7 @@ export default function AgenciesPage() {
         ].filter(Boolean).join(' ').toLowerCase();
         if (!words.every((w) => hay.includes(w))) return false;
       }
+      if (filterStatus && a.status !== filterStatus) return false;
       if (filterGrade && a.gradeRelationship !== filterGrade) return false;
       if (filterZone && a.zone !== filterZone) return false;
       if (filterSeller === SELLER_NONE) {
@@ -618,7 +622,7 @@ export default function AgenciesPage() {
       if (filterClassification && a.classification !== filterClassification) return false;
       return true;
     });
-  }, [rows, filterQ, filterGrade, filterZone, filterSeller, filterClassification]);
+  }, [rows, filterQ, filterGrade, filterZone, filterSeller, filterClassification, filterStatus]);
 
   const sorted = useMemo(() => {
     if (!sortKey) return filtered;
@@ -828,6 +832,12 @@ export default function AgenciesPage() {
               ) : undefined,
             }}
           />
+          <TextField select size="small" label={t('c.status')} value={filterStatus}
+            onChange={(e) => setFilterStatus(e.target.value)} sx={{ minWidth: 130 }}>
+            <MenuItem value="">{t('c.all')}</MenuItem>
+            <MenuItem value="active">🟢 Active</MenuItem>
+            <MenuItem value="inactive">⚫ Inactive</MenuItem>
+          </TextField>
           <TextField select size="small" label={t('ag.filterGrade')} value={filterGrade}
             onChange={(e) => setFilterGrade(e.target.value)} sx={{ minWidth: 130 }}>
             <MenuItem value="">{t('c.all')}</MenuItem>
@@ -1026,10 +1036,16 @@ export default function AgenciesPage() {
                       onClick={() => setTimelineFor(a)}>
                       {a.name}
                     </Typography>
-                    {(() => {
-                      const cd = agreementCountdown(a.agreementExpiry, a.agreementActive);
-                      return cd ? <Chip size="small" color={cd.color} label={cd.label} sx={{ mt: 0.3, height: 18, fontSize: 10 }} /> : null;
-                    })()}
+                    <Stack direction="row" spacing={0.3} flexWrap="wrap" useFlexGap sx={{ mt: 0.3 }}>
+                      {/* ขึ้นเฉพาะตอน inactive — active เป็นค่าปกติ ไม่ต้องประกาศ */}
+                      {a.status === 'inactive' && (
+                        <Chip size="small" variant="outlined" label="Inactive" sx={{ height: 18, fontSize: 10 }} />
+                      )}
+                      {(() => {
+                        const cd = agreementCountdown(a.agreementExpiry, a.agreementActive);
+                        return cd ? <Chip size="small" color={cd.color} label={cd.label} sx={{ height: 18, fontSize: 10 }} /> : null;
+                      })()}
+                    </Stack>
                   </TableCell>
                   <TableCell>
                     {a.gradeRelationship ? (
