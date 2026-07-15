@@ -3,7 +3,7 @@ import { Dialog, DialogContent, DialogActions, Button, Box, CircularProgress, Ty
 import CameraAltIcon from '@mui/icons-material/CameraAlt';
 import { useT } from '../i18n';
 
-// กล้องในแอป (getUserMedia) — ถ่ายรูปเท่านั้น ไม่มี option เลือกไฟล์
+// In-app camera (getUserMedia) — photo capture only, no file picker option
 export default function CameraCapture({
   open,
   onClose,

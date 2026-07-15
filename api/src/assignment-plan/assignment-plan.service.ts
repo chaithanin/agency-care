@@ -14,6 +14,167 @@ import { ApprovePlanDto, GeneratePlanDto, SaveVersionDto, SubmitPlanDto } from '
 export class AssignmentPlanService {
   constructor(private prisma: PrismaService) {}
 
+  // ─── แยกปี/เดือนจาก period แบบทนทาน (รองรับ suffix เช่น "2026-07A", "2026-07-1") ──
+  private parsePeriod(period: string): { year: number; month: number } {
+    // จับ YYYY-MM ที่ต้นสตริง เมิน suffix ที่ตามมา
+    const match = (period ?? '').match(/^(\d{4})-(\d{1,2})/);
+    if (match) {
+      const year = Number(match[1]);
+      const month = Number(match[2]);
+      if (year >= 2000 && year <= 2100 && month >= 1 && month <= 12) {
+        return { year, month };
+      }
+    }
+    // fallback: เดือนปัจจุบัน (กัน publish ล้มเพราะ period format แปลก)
+    const now = new Date();
+    return { year: now.getUTCFullYear(), month: now.getUTCMonth() + 1 };
+  }
+
+  // ─── คำนวณวันทำการ (จ-ศ) ของเดือนตาม period ──────────────────────────
+  private computeWorkingDays(period: string): Date[] {
+    const { year: y, month: m } = this.parsePeriod(period); // m = 1-indexed
+    const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const workingDays: Date[] = [];
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dt = new Date(Date.UTC(y, m - 1, d));
+      const dow = dt.getUTCDay(); // 0=Sun, 6=Sat
+      if (dow !== 0 && dow !== 6) workingDays.push(dt);
+    }
+    if (workingDays.length === 0) workingDays.push(new Date(Date.UTC(y, m - 1, 1)));
+    return workingDays;
+  }
+
+  // ─── กระจายวันเยี่ยมของเซล 1 คน ──────────────────────────────────────────
+  // เป้าหมาย: แต่ละวันที่มีงานมี agency ~minPerDay ตัว AND วันที่มีงานกระจายทั่วทั้งเดือน
+  // (ไม่กระจุกต้นเดือน) เช่น 30 agency / 23 วันทำงาน → ใช้ 10 วันแบบเว้นระยะทั่วเดือน วันละ 3
+  private planDatesForEmployee(count: number, workingDays: Date[], minPerDay = 3): Date[] {
+    if (count <= 0) return [];
+    const W = workingDays.length;
+    // จำนวน "วันที่มีงาน" = floor(count/minPerDay) เพื่อให้แต่ละวันได้ ~minPerDay
+    // อย่างน้อย 1 วัน และไม่เกินจำนวนวันทำการที่มี
+    const activeDays = Math.min(Math.max(1, Math.floor(count / minPerDay)), W);
+    const dates: Date[] = [];
+    for (let i = 0; i < count; i++) {
+      // แบ่ง agency เป็น activeDays กลุ่ม (~minPerDay ตัว/กลุ่ม)
+      const group = Math.floor((i * activeDays) / count); // 0..activeDays-1
+      // แผ่กลุ่มให้กระจายทั่วทุกวันทำงานของเดือน (เว้นระยะเท่าๆ กัน)
+      const wd = Math.min(Math.floor((group * W) / activeDays), W - 1);
+      dates.push(workingDays[wd]);
+    }
+    return dates;
+  }
+
+  // จำนวนครั้งเยี่ยม/เดือน ตามระดับ agency
+  private static VISITS_PER_MONTH: Record<string, number> = {
+    VIP: 8, A: 4, B: 2, C: 1, D: 1,
+  };
+
+  // ─── สร้าง VisitPlan แบบ tier-based + ข้ามวันหยุดของแต่ละ sale ─────────────
+  private async buildTierVisitPlans(
+    items: Array<{ agencyId: string; employeeId: string }>,
+    period: string,
+    workingDays: Date[],
+    autoNote: string,
+  ) {
+    const dstr = (d: Date) => d.toISOString().slice(0, 10);
+    const agencyIds = [...new Set(items.map((i) => i.agencyId))];
+    const empIds = [...new Set(items.map((i) => i.employeeId))];
+    const { year, month } = this.parsePeriod(period);
+    const monthStart = new Date(Date.UTC(year, month - 1, 1));
+    const monthEnd = new Date(Date.UTC(year, month, 1)); // exclusive
+
+    // ระดับ agency
+    const ags = await this.prisma.agency.findMany({
+      where: { id: { in: agencyIds } },
+      select: { id: true, level: true },
+    });
+    const levelOf = new Map(ags.map((a) => [a.id, String(a.level)]));
+
+    // วันหยุดบริษัท (มีผลทุกคน)
+    const companyHols = await this.prisma.workCalendar.findMany({
+      where: { isHoliday: true, date: { gte: monthStart, lt: monthEnd } },
+      select: { date: true },
+    });
+    const companyHolSet = new Set(companyHols.map((h) => dstr(h.date)));
+    const baseDays = workingDays.filter((d) => !companyHolSet.has(dstr(d)));
+
+    // วันหยุดราย sale: EmployeeHoliday + ใบลาที่อนุมัติ
+    const offByEmp = new Map<string, Set<string>>();
+    const addOff = (emp: string, ds: string) => {
+      const s = offByEmp.get(emp) ?? new Set<string>();
+      s.add(ds);
+      offByEmp.set(emp, s);
+    };
+    const empHols = await this.prisma.employeeHoliday.findMany({
+      where: { employeeId: { in: empIds }, date: { gte: monthStart, lt: monthEnd } },
+      select: { employeeId: true, date: true },
+    });
+    for (const h of empHols) addOff(h.employeeId, dstr(h.date));
+
+    const leaves = await this.prisma.leaveRequest.findMany({
+      where: {
+        employeeId: { in: empIds },
+        status: 'approved',
+        startDate: { lt: monthEnd },
+        endDate: { gte: monthStart },
+      },
+      select: { employeeId: true, startDate: true, endDate: true },
+    });
+    for (const lv of leaves) {
+      let d = new Date(Math.max(new Date(lv.startDate).getTime(), monthStart.getTime()));
+      const end = new Date(lv.endDate).getTime();
+      while (d.getTime() < monthEnd.getTime() && d.getTime() <= end) {
+        addOff(lv.employeeId, dstr(d));
+        d = new Date(d.getTime() + 86_400_000);
+      }
+    }
+
+    // จัดกลุ่ม item ตาม employee
+    const itemsByEmp = new Map<string, typeof items>();
+    for (const item of items) {
+      const arr = itemsByEmp.get(item.employeeId) ?? [];
+      arr.push(item);
+      itemsByEmp.set(item.employeeId, arr);
+    }
+
+    const out: Array<{
+      id: string; agencyId: string; employeeId: string;
+      planDate: Date; status: VisitStatus; priority: string; note: string;
+    }> = [];
+
+    for (const [empId, empItems] of itemsByEmp) {
+      const off = offByEmp.get(empId) ?? new Set<string>();
+      let avail = baseDays.filter((d) => !off.has(dstr(d)));
+      if (avail.length === 0) avail = baseDays.length ? baseDays : workingDays;
+
+      // ขยายเป็นรายการเยี่ยมตาม tier แบบ round-robin (กระจายครั้งของแต่ละ agency)
+      const agList = empItems.map((it) => ({
+        agencyId: it.agencyId,
+        v: AssignmentPlanService.VISITS_PER_MONTH[levelOf.get(it.agencyId) ?? 'C'] ?? 1,
+      }));
+      const maxV = Math.max(1, ...agList.map((a) => a.v));
+      const seq: string[] = [];
+      for (let r = 0; r < maxV; r++) {
+        for (const a of agList) if (r < a.v) seq.push(a.agencyId);
+      }
+
+      const n = seq.length;
+      for (let i = 0; i < n; i++) {
+        const day = avail[Math.floor((i * avail.length) / n)] ?? avail[avail.length - 1];
+        out.push({
+          id: randomUUID(),
+          agencyId: seq[i],
+          employeeId: empId,
+          planDate: day,
+          status: VisitStatus.pending,
+          priority: 'medium',
+          note: autoNote,
+        });
+      }
+    }
+    return out;
+  }
+
   // ─── สร้างแผนใหม่ (AI propose → draft) ─────────────────────────────────
   async generate(user: RequestUser, dto: GeneratePlanDto) {
     const { period, maxPerSales, title } = dto;
@@ -28,30 +189,50 @@ export class AssignmentPlanService {
 
     const cap = maxPerSales && maxPerSales > 0 ? maxPerSales : undefined;
 
-    // โหลด agencies + sales employees
-    const [agencies, employees] = await Promise.all([
+    // โหลด agencies + sales employees + การดูแล agency ปัจจุบัน (AgencyAssignment)
+    const [agencies, employees, assigns] = await Promise.all([
       this.prisma.agency.findMany({
         where: { status: 'active' },
         select: { id: true, code: true, name: true, zone: true },
         orderBy: { code: 'asc' },
       }),
       this.prisma.employee.findMany({
-        where: { isActive: true, position: 'sales' },
+        // แจกร้านให้ทั้ง Sales และ Closer (เงื่อนไขเดียวกัน)
+        where: { isActive: true, position: { in: ['sales', 'closer'] } },
         select: { id: true, name: true, code: true, zone: true },
         orderBy: { code: 'asc' },
+      }),
+      this.prisma.agencyAssignment.findMany({
+        where: { isActive: true },
+        select: { agencyId: true, employeeId: true, assignedAt: true },
+        orderBy: { assignedAt: 'desc' },
       }),
     ]);
 
     if (employees.length === 0) {
-      throw new BadRequestException('ยังไม่มีเซลส์ (Sales) ในระบบ');
+      throw new BadRequestException('ยังไม่มีเซลส์/Closer ในระบบ');
     }
 
-    // ─── Algorithm: zone-balanced distribution ─────────────────────────
+    // เซลที่ดูแล agency อยู่แล้ว (ล่าสุดก่อน) — ใช้จัดลำดับความสำคัญ
+    const empIds = new Set(employees.map((e) => e.id));
+    const ownerByAgency = new Map<string, string>();
+    for (const r of assigns) {
+      if (!ownerByAgency.has(r.agencyId) && empIds.has(r.employeeId)) ownerByAgency.set(r.agencyId, r.employeeId);
+    }
+
+    // ─── Algorithm: เซลที่ดูแลอยู่ได้ก่อน → แล้วค่อย zone-balanced ─────────────
     const load = new Map<string, number>(employees.map((e) => [e.id, 0]));
     const hasRoom = (e: { id: string }) => cap === undefined || (load.get(e.id) ?? 0) < cap;
 
     const proposalItems = agencies
       .map((a) => {
+        // 1) เซลที่ดูแล agency นี้อยู่แล้ว — ให้ก่อนถ้ายังไม่เต็มโควต้า
+        const ownerId = ownerByAgency.get(a.id);
+        if (ownerId && hasRoom({ id: ownerId })) {
+          load.set(ownerId, (load.get(ownerId) ?? 0) + 1);
+          return { agencyId: a.id, employeeId: ownerId };
+        }
+        // 2) ไม่มีเซลดูแล (หรือเต็มโควต้า) → กระจายตามโซนแบบสมดุลภาระ
         const sameZone = a.zone ? employees.filter((e) => e.zone === a.zone && hasRoom(e)) : [];
         const pool = sameZone.length ? sameZone : employees.filter(hasRoom);
         if (!pool.length) return null; // เต็มโควต้า
@@ -100,6 +281,54 @@ export class AssignmentPlanService {
     });
 
     return this.getById(user, planId);
+  }
+
+  // ─── สร้าง visit plan ของเดือนโดยตรงจาก AgencyAssignment ที่ active ──────────
+  // (ไม่ผ่าน draft/version/publish — ใช้ ownership จริง เช่น ที่ import จากไฟล์)
+  async generateFromAssignments(user: RequestUser, period: string, employeeIds?: string[]) {
+    const assignments = await this.prisma.agencyAssignment.findMany({
+      where: {
+        isActive: true,
+        ...(employeeIds && employeeIds.length ? { employeeId: { in: employeeIds } } : {}),
+      },
+      select: { agencyId: true, employeeId: true },
+    });
+    if (!assignments.length) throw new BadRequestException('ไม่มี agency assignment ที่ active');
+
+    const items = assignments.map((a) => ({ agencyId: a.agencyId, employeeId: a.employeeId }));
+    const workingDays = this.computeWorkingDays(period);
+    const autoNote = `[MonthlyFromAssignments:${period}]`;
+    const visitPlanData = await this.buildTierVisitPlans(items, period, workingDays, autoNote);
+
+    await this.prisma.$transaction(
+      async (tx) => {
+        // ลบ visit plan เก่าที่ auto-gen จาก assignment สำหรับเดือนนี้ (pending)
+        await tx.visitPlan.deleteMany({ where: { note: { contains: autoNote }, status: 'pending' } });
+        if (visitPlanData.length > 0) {
+          await tx.visitPlan.createMany({ data: visitPlanData });
+          const taskData = visitPlanData.map((vp) => ({
+            id: randomUUID(),
+            title: 'Visit Scheduled',
+            description: `Monthly plan ${period} (from agency list)`,
+            dueDate: vp.planDate,
+            priority: 'medium' as const,
+            status: TaskStatus.pending,
+            type: 'auto' as TaskType,
+            assignedToId: vp.employeeId,
+            agencyId: vp.agencyId,
+            tag: 'visit',
+            createdById: user.id,
+          }));
+          await tx.task.createMany({ data: taskData });
+        }
+      },
+      { timeout: 60000 },
+    );
+
+    // สรุปจำนวนต่อพนักงาน
+    const perEmp = new Map<string, number>();
+    for (const vp of visitPlanData) perEmp.set(vp.employeeId, (perEmp.get(vp.employeeId) ?? 0) + 1);
+    return { period, visitPlansCreated: visitPlanData.length, employees: perEmp.size };
   }
 
   // ─── List all plans ──────────────────────────────────────────────────────
@@ -259,34 +488,12 @@ export class AssignmentPlanService {
     const agencyIds = [...new Set(items.map((i) => i.agencyId))];
 
     // ─── คำนวณวันทำการในเดือนนั้น ──────────────────────────────────────────
-    const [yearStr, monthStr] = plan.period.split('-');
-    const y = Number(yearStr);
-    const m = Number(monthStr); // 1-indexed
-    const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
-    const workingDays: Date[] = [];
-    for (let d = 1; d <= daysInMonth; d++) {
-      const dt = new Date(Date.UTC(y, m - 1, d));
-      const dow = dt.getUTCDay(); // 0=Sun, 6=Sat
-      if (dow !== 0 && dow !== 6) workingDays.push(dt);
-    }
-    if (workingDays.length === 0) workingDays.push(new Date(Date.UTC(y, m - 1, 1)));
-
-    // กระจาย agency ให้แต่ละเซลส์ round-robin ตามวันทำการ
+    const workingDays = this.computeWorkingDays(plan.period);
     const autoNote = `[AssignmentPlan:${planId}]`;
-    const empDayIdx = new Map<string, number>();
-    const visitPlanData = items.map((item) => {
-      const idx = empDayIdx.get(item.employeeId) ?? 0;
-      empDayIdx.set(item.employeeId, idx + 1);
-      return {
-        id: randomUUID(),
-        agencyId: item.agencyId,
-        employeeId: item.employeeId,
-        planDate: workingDays[idx % workingDays.length],
-        status: VisitStatus.pending,
-        priority: 'medium',
-        note: autoNote,
-      };
-    });
+
+    // สร้าง VisitPlan แบบ tier-based (VIP8/A4/B2/C1/D1) กระจายทั่ววันทำงาน
+    // ข้ามวันหยุดบริษัท (WorkCalendar) + วันหยุดราย sale (EmployeeHoliday + ลาที่อนุมัติ)
+    const visitPlanData = await this.buildTierVisitPlans(items, plan.period, workingDays, autoNote);
 
     await this.prisma.$transaction(async (tx) => {
       // ปิด assignment เดิมของ agency เหล่านี้
@@ -379,28 +586,22 @@ export class AssignmentPlanService {
     }
 
     // คำนวณวันทำการเพื่อกระจาย task ให้ employee
-    const [yearStr, monthStr] = plan.period.split('-');
-    const y = Number(yearStr);
-    const m = Number(monthStr);
-    const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
-    const workingDays: Date[] = [];
-    for (let d = 1; d <= daysInMonth; d++) {
-      const dt = new Date(Date.UTC(y, m - 1, d));
-      const dow = dt.getUTCDay();
-      if (dow !== 0 && dow !== 6) workingDays.push(dt);
-    }
-    if (workingDays.length === 0) workingDays.push(new Date(Date.UTC(y, m - 1, 1)));
+    const workingDays = this.computeWorkingDays(plan.period);
 
-    // สร้าง visit list จาก assignment โดย round-robin กระจายตามวัน
-    const empDayIdx = new Map<string, number>();
-    const visitList = assignments.map((assign) => {
-      const idx = empDayIdx.get(assign.employeeId) ?? 0;
-      empDayIdx.set(assign.employeeId, idx + 1);
-      return {
-        planDate: workingDays[idx % workingDays.length],
-        ...assign,
-      };
-    });
+    // สร้าง visit list จาก assignment: อย่างน้อย 3 agency ต่อวันทำงาน
+    const assignByEmp = new Map<string, typeof assignments>();
+    for (const assign of assignments) {
+      const arr = assignByEmp.get(assign.employeeId) ?? [];
+      arr.push(assign);
+      assignByEmp.set(assign.employeeId, arr);
+    }
+    const visitList = [] as Array<(typeof assignments)[number] & { planDate: Date }>;
+    for (const [, empAssigns] of assignByEmp) {
+      const dates = this.planDatesForEmployee(empAssigns.length, workingDays, 3);
+      empAssigns.forEach((assign, i) => {
+        visitList.push({ ...assign, planDate: dates[i] });
+      });
+    }
 
     // ตรวจสอบว่า task มีอยู่แล้วหรือไม่
     const existingTaskCount = await this.prisma.task.count({
@@ -435,6 +636,32 @@ export class AssignmentPlanService {
       synced: true,
       tasksCreated: taskData.length,
       existingTaskCount,
+    };
+  }
+
+  // ─── ลบ Task ที่สร้างจากแผน ──────
+  async deleteTasksForPlan(user: RequestUser, planId: string) {
+    if (!['admin', 'super_admin'].includes(user.role)) {
+      throw new ForbiddenException('เฉพาะ Admin เท่านั้น');
+    }
+    const plan = await this.prisma.assignmentPlan.findUnique({
+      where: { id: planId },
+    });
+    if (!plan) throw new NotFoundException('ไม่พบแผน');
+
+    // ลบ Task ที่สร้างจากแผนนี้ (โดยใช้ description เป็น identifier)
+    const result = await this.prisma.task.deleteMany({
+      where: {
+        tag: 'visit',
+        description: { contains: plan.period },
+        type: 'auto',
+      },
+    });
+
+    return {
+      deleted: true,
+      tasksDeleted: result.count,
+      message: `ลบ ${result.count} งานที่สร้างจากแผน ${plan.period}`,
     };
   }
 
@@ -500,17 +727,44 @@ export class AssignmentPlanService {
     const plan = await this.prisma.assignmentPlan.findUnique({ where: { id: planId } });
     if (!plan) throw new NotFoundException('ไม่พบแผน');
 
-    // ลบได้เฉพาะแผน Draft เท่านั้น
-    if (plan.status !== 'draft') {
-      throw new BadRequestException('ลบได้เฉพาะแผน Draft เท่านั้น (สถานะ: ' + plan.status + ')');
-    }
-
-    // ลบทั้งหมด: versions, items, plan
+    // Admin ลบแผนสถานะใดก็ได้ — ล้าง visit plans/tasks ที่แผนสร้าง (เฉพาะ pending
+    // เพื่อรักษาประวัติการเยี่ยมที่ทำจริงไปแล้ว) แล้วลบ versions/items/plan
+    const autoNote = `[AssignmentPlan:${planId}]`;
+    let visitPlansDeleted = 0;
+    let tasksDeleted = 0;
+    let assignmentsReleased = 0;
     await this.prisma.$transaction(async (tx) => {
+      // ลบ VisitPlan ที่ auto-gen จากแผนนี้ (เฉพาะที่ยังไม่ได้เยี่ยม)
+      const vpRes = await tx.visitPlan.deleteMany({
+        where: { note: { contains: autoNote }, status: 'pending' },
+      });
+      visitPlansDeleted = vpRes.count;
+      // ลบ Task ที่สร้างจากแผนนี้ (match ตาม period ใน description — period แต่ละแผนไม่ซ้ำกัน)
+      const taskRes = await tx.task.deleteMany({
+        where: {
+          tag: 'visit',
+          description: `Assigned from assignment plan ${plan.period}`,
+          status: TaskStatus.pending,
+        },
+      });
+      tasksDeleted = taskRes.count;
+      // คืน agency กลับ pool: ปลด AgencyAssignment ที่แผนนี้ assign (ตาม items) ออกจากเซล/closer
+      const versions = await tx.planVersion.findMany({ where: { planId }, select: { id: true } });
+      const versionIds = versions.map((v) => v.id);
+      const items = await tx.planVersionItem.findMany({
+        where: { versionId: { in: versionIds } },
+        select: { agencyId: true, employeeId: true },
+      });
+      for (const it of items) {
+        await tx.agencyAssignment.updateMany({
+          where: { agencyId: it.agencyId, employeeId: it.employeeId, isActive: true },
+          data: { isActive: false },
+        }).catch(() => {});
+      }
+      assignmentsReleased = items.length;
       // ลบ items ในทุก version
-      const versions = await tx.planVersion.findMany({ where: { planId } });
-      for (const v of versions) {
-        await tx.planVersionItem.deleteMany({ where: { versionId: v.id } });
+      for (const vid of versionIds) {
+        await tx.planVersionItem.deleteMany({ where: { versionId: vid } });
       }
       // ลบ versions
       await tx.planVersion.deleteMany({ where: { planId } });
@@ -518,6 +772,13 @@ export class AssignmentPlanService {
       await tx.assignmentPlan.delete({ where: { id: planId } });
     });
 
-    return { message: 'ลบแผนเสร็จสิ้น', id: planId };
+    return {
+      message: 'ลบแผนเสร็จสิ้น',
+      id: planId,
+      period: plan.period,
+      visitPlansDeleted,
+      tasksDeleted,
+      assignmentsReleased,
+    };
   }
 }

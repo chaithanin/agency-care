@@ -1,0 +1,50 @@
+import { Controller, Get, Post, Query } from '@nestjs/common';
+import { VenioService } from './venio.service';
+import { Roles } from '../auth/guards';
+
+@Roles('admin', 'super_admin', 'closer')
+@Controller('venio')
+export class VenioController {
+  constructor(private svc: VenioService) {}
+
+  // ดึงลูกค้าจาก Venio แล้ว upsert เข้า Agency
+  @Post('import-customers')
+  importCustomers() {
+    return this.svc.importCustomers();
+  }
+
+  // รายการค่าใช้จ่ายจาก Venio (live)
+  @Get('expenses')
+  expenses(@Query('from') from?: string, @Query('to') to?: string) {
+    return this.svc.fetchExpenses(from, to);
+  }
+
+  // รายการ Deal จาก Venio (live)
+  @Get('deals')
+  deals() {
+    return this.svc.fetchDeals();
+  }
+
+  // debug ชั่วคราว — ดูโครงสร้าง raw ของ deal (เพื่อแก้ seller mapping)
+  @Get('deals-debug')
+  dealsDebug() {
+    return this.svc.fetchDealsRawSample();
+  }
+
+  // ดึง deals จาก Venio แล้ว upsert เข้า DB (link agency by code)
+  @Post('import-deals')
+  importDeals() {
+    return this.svc.importDeals();
+  }
+
+  // deals ที่เก็บใน DB (ค้นย้อนหลัง)
+  @Get('deals-db')
+  dealsDb(
+    @Query('search') search?: string,
+    @Query('stage') stage?: string,
+    @Query('agencyId') agencyId?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.svc.listStoredDeals({ search, stage, agencyId, limit });
+  }
+}

@@ -3,16 +3,18 @@ import {
   Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent,
   DialogTitle, Divider, FormControl, FormControlLabel, InputLabel, LinearProgress,
   MenuItem, Paper, Select, Stack, Switch, Table, TableBody, TableCell, TableHead,
-  TableRow, TextField, Tooltip, Typography, Autocomplete,
+  TableRow, TextField, Tooltip, Typography, Autocomplete, IconButton, useMediaQuery,
 } from '@mui/material';
-import { Download, Phone, SwapHoriz } from '@mui/icons-material';
+import { Download, Phone, SwapHoriz, DeleteOutline } from '@mui/icons-material';
 import AddIcon from '@mui/icons-material/Add';
 import PrintIcon from '@mui/icons-material/Print';
 import { Link } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
+import { useRealtime } from '../realtime/realtime';
 import { useT } from '../i18n';
 import { useAuth } from '../auth/AuthContext';
-import { ExportPdfButton } from '../components/ExportPdfButton';
+import { openPlanReport, thaiMonthLabel } from '../utils/planReport';
+import { ddmmyy } from '../utils/exportName';
 
 interface Opt { id: string; code: string; name: string; }
 
@@ -59,7 +61,11 @@ export default function PlansPage() {
   const { t } = useT();
   const { user } = useAuth();
   const isManager = user?.activeRole !== 'sales';
+  // ลบแผนได้เฉพาะ manager/super_admin/admin หรือ Agency Support Manager (position)
+  const canDeletePlan = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '')
+    || user?.employee?.position === 'agency_support_manager';
   const tableRef = useRef<HTMLDivElement>(null);
+  const isMobile = useMediaQuery('(max-width:600px)');
 
   const ACTION_TYPES = [
     { value: 'AG Bring Customer', label: 'AG Bring Customer' },
@@ -123,6 +129,15 @@ export default function PlansPage() {
   const [filterEmployee, setFilterEmployee] = useState('');
   const [filterAction, setFilterAction] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
+  const [searchText, setSearchText] = useState('');
+
+  // ค้นหาหลายคำ (ทุกคำต้องเจอ) ครอบคลุม agency/เซลล์/note/action/status
+  const sWords = searchText.toLowerCase().split(/\s+/).filter(Boolean);
+  const filteredPlans = plans.filter((p) => {
+    if (!sWords.length) return true;
+    const hay = [p.agency?.name, p.agency?.code, p.agency?.phone, p.employee?.name, p.employee?.code, (p as { note?: string }).note, (p as { actionType?: string }).actionType, (p as { status?: string }).status].filter(Boolean).join(' ').toLowerCase();
+    return sWords.every((w) => hay.includes(w));
+  });
 
   // ─── Create form ─────────────────────────────────────────────────────────────
   const [openAdd, setOpenAdd] = useState(false);
@@ -163,7 +178,10 @@ export default function PlansPage() {
     }
     setBulkLoading(true); setBulkMsg('');
     try {
-      const { data } = await api.post('/visits/plans/bulk', { agencyIds: bulkSelected, ...bulkForm });
+      const { employeeId, date, actionType, priority, note } = bulkForm;
+      const { data } = await api.post('/visits/plans/bulk', {
+        agencyIds: bulkSelected, employeeId, planDate: date, actionType, priority, note,
+      });
       setBulkMsg(`Created ${data.created} plans successfully`);
       setBulkSelected([]);
       loadPlans();
@@ -190,12 +208,20 @@ export default function PlansPage() {
       .finally(() => setLoading(false));
   };
 
+  const deletePlanRow = async (p: Plan) => {
+    if (!window.confirm(`Delete plan "${p.agency?.name ?? ''}" by ${p.employee?.name ?? ''}?\nลบถาวร (รวม check-in/report ของแผนนี้)`)) return;
+    try { await api.delete(`/visits/plans/${p.id}`); loadPlans(); }
+    catch (e) { alert(errMsg(e)); }
+  };
+
   useEffect(() => {
     api.get('/agencies').then((r) => setAgencies(r.data));
     if (isManager) api.get('/employees').then((r) => setEmployees(r.data));
   }, [isManager]);
 
   useEffect(() => { loadPlans(); }, [dateFrom, dateTo, filterEmployee, filterAction, filterStatus]);
+  // real-time: refetch เมื่อแผน/การเยี่ยมเปลี่ยนจากเครื่องอื่น
+  useRealtime(['plans', 'visits', 'matrix'], loadPlans);
 
   const create = async () => {
     setError('');
@@ -251,8 +277,26 @@ export default function PlansPage() {
     const csv = [headers, ...rows].map((r) => r.join(',')).join('\n');
     const url = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
     const a = document.createElement('a');
-    a.href = url; a.download = `plans-${dateFrom}-to-${dateTo}.csv`; a.click();
+    a.href = url; a.download = `plans-${dateFrom}-to-${dateTo}-${ddmmyy()}.csv`; a.click();
     URL.revokeObjectURL(url);
+  };
+
+  // ─── Export PDF (รูปแบบรายงาน — ไม่ใช่ภาพแคปหน้าจอ) ─────────────────────────
+  const exportPdfReport = () => {
+    if (plans.length === 0) return;
+    const empName = filterEmployee
+      ? employees.find((e) => e.id === filterEmployee)?.name ?? 'Sales'
+      : 'All';
+    const fmt = (d: string) => {
+      const dt = new Date(d);
+      return `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}/${dt.getFullYear() + 543}`;
+    };
+    const subtitle = `Date: <strong>${fmt(dateFrom)}${dateTo !== dateFrom ? ` – ${fmt(dateTo)}` : ''}</strong> &nbsp;|&nbsp; Sales: <strong>${empName}</strong>`;
+    const ok = openPlanReport(plans, {
+      subtitle,
+      groupByEmployee: !filterEmployee,
+    });
+    if (!ok) alert('Please allow popups to open the PDF report');
   };
 
   // ─── Print Dialog ────────────────────────────────────────────────────────
@@ -276,134 +320,16 @@ export default function PlansPage() {
 
       const { data: rows } = await api.get<Plan[]>('/visits/plans', { params });
 
-      const THAI_MONTHS = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
-      const monthLabel = `${THAI_MONTHS[printMonth - 1]} ${printYear + 543}`;
+      const monthLabel = thaiMonthLabel(printYear, printMonth);
       const empName = printEmployee
         ? employees.find((e) => e.id === printEmployee)?.name ?? 'Sales'
         : 'All';
 
-      const fmtDate = (d: string) => {
-        const dt = new Date(d);
-        return `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}/${dt.getFullYear() + 543}`;
-      };
-
-      const statusTH: Record<string, string> = {
-        pending: 'รอ', confirmed: 'ยืนยัน', done: 'เสร็จ',
-        rescheduled: 'เลื่อน', cancelled: 'ยกเลิก', postponed: 'เลื่อน',
-        on_route: 'กำลังไป', waiting_confirmation: 'รอยืนยัน',
-      };
-
-      const actionTH: Record<string, string> = {
-        visit: 'เยี่ยม', call: 'โทร', invite: 'เชิญ', orientation: 'ORT',
-        customer: 'ลูกค้า', followup_hold: 'F/U Hold', followup_customer: 'F/U',
-        delivery: 'ส่งของ', event: 'Event', launch: 'Launch', rental: 'เช่า',
-      };
-
-      // Group by employee when printing all
-      const grouped: Record<string, { name: string; plans: Plan[] }> = {};
-      for (const p of rows) {
-        const key = p.employee.id;
-        if (!grouped[key]) grouped[key] = { name: p.employee.name, plans: [] };
-        grouped[key].plans.push(p);
-      }
-
-      const colStyle = 'padding:6px 8px;border:1px solid #cbd5e1;font-size:11px;';
-      const hStyle = `${colStyle}background:#1e293b;color:#fff;font-weight:700;white-space:nowrap;`;
-
-      const buildRows = (list: Plan[], showEmp: boolean) =>
-        list.map((p, i) => `
-          <tr style="background:${i % 2 === 0 ? '#fff' : '#f8fafc'}">
-            <td style="${colStyle}white-space:nowrap">${fmtDate(p.planDate)}</td>
-            <td style="${colStyle}white-space:nowrap">${p.agency.code}</td>
-            <td style="${colStyle}">${p.agency.name}</td>
-            <td style="${colStyle}white-space:nowrap">${p.agency.phone ?? '—'}</td>
-            ${showEmp ? `<td style="${colStyle}">${p.employee.name}</td>` : ''}
-            <td style="${colStyle}text-align:center">${actionTH[p.actionType ?? ''] ?? p.actionType ?? '—'}</td>
-            <td style="${colStyle}text-align:center">${
-              p.priority === 'high' ? '🔴 สูง' : p.priority === 'medium' ? '🟡 กลาง' : '⚪ ต่ำ'
-            }</td>
-            <td style="${colStyle}">${p.requestDetails ?? '—'}</td>
-            <td style="${colStyle}text-align:center">${statusTH[p.status] ?? p.status}</td>
-            <td style="${colStyle}text-align:center">${
-              p.callConfirmResult === 'confirmed' ? '✅' : p.callConfirmResult === 'cancelled' ? '❌' : p.callConfirmResult ?? '—'
-            }</td>
-            <td style="${colStyle}text-align:center">${p.checkin ? `${p.checkin.distanceMeters}ม.` : '—'}</td>
-            <td style="${colStyle}text-align:center">${p.report ? '✓' : '—'}</td>
-          </tr>`).join('');
-
-      const buildHeader = (showEmp: boolean) => `
-        <tr>
-          <th style="${hStyle}">Date</th>
-          <th style="${hStyle}">Code</th>
-          <th style="${hStyle}">Agency</th>
-          <th style="${hStyle}">Phone</th>
-          ${showEmp ? `<th style="${hStyle}">Sales</th>` : ''}
-          <th style="${hStyle}">Type</th>
-          <th style="${hStyle}">Priority</th>
-          <th style="${hStyle}">Details</th>
-          <th style="${hStyle}">Status</th>
-          <th style="${hStyle}">Call Confirm</th>
-          <th style="${hStyle}">Check-in</th>
-          <th style="${hStyle}">Report</th>
-        </tr>`;
-
-      let tableBody = '';
-      if (printEmployee) {
-        // Single employee — flat table
-        tableBody = `
-          <table style="width:100%;border-collapse:collapse;margin-top:8px">
-            ${buildHeader(false)}
-            ${buildRows(rows, false)}
-          </table>`;
-      } else {
-        // All employees — grouped
-        tableBody = Object.values(grouped).map(({ name, plans: empPlans }) => `
-          <div style="margin-bottom:24px;page-break-inside:avoid">
-            <div style="background:#3b82f6;color:#fff;padding:6px 12px;font-weight:700;font-size:13px;border-radius:4px 4px 0 0">
-              👤 ${name} &nbsp;(${empPlans.length} items)
-            </div>
-            <table style="width:100%;border-collapse:collapse">
-              ${buildHeader(false)}
-              ${buildRows(empPlans, false)}
-            </table>
-          </div>`).join('');
-      }
-
-      const todayFmt = fmtDate(new Date().toISOString().slice(0, 10));
-      const html = `<!DOCTYPE html><html><head>
-        <meta charset="utf-8"/>
-        <title>Visit Plan ${monthLabel} — ${empName}</title>
-        <style>
-          * { font-family: 'Sarabun', Arial, sans-serif; box-sizing: border-box; }
-          body { margin: 0; padding: 16px 20px; color: #0f172a; }
-          @media print {
-            @page { size: A4 landscape; margin: 10mm 8mm; }
-            body { padding: 0; }
-            .no-print { display: none; }
-          }
-        </style>
-      </head><body>
-        <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:12px;border-bottom:3px solid #1d4ed8;padding-bottom:8px">
-          <div>
-            <div style="font-size:20px;font-weight:800;color:#1d4ed8">Agency Care Visit Plan</div>
-            <div style="font-size:14px;color:#475569;margin-top:2px">Month: <strong>${monthLabel}</strong> &nbsp;|&nbsp; Sales: <strong>${empName}</strong></div>
-          </div>
-          <div style="text-align:right;font-size:11px;color:#94a3b8">
-            Printed: ${todayFmt}<br/>Total ${rows.length} items
-          </div>
-        </div>
-        ${tableBody}
-        <div class="no-print" style="margin-top:20px;text-align:center">
-          <button onclick="window.print()" style="padding:10px 32px;background:#1d4ed8;color:#fff;border:none;border-radius:6px;font-size:14px;cursor:pointer">🖨️ Print</button>
-        </div>
-      </body></html>`;
-
-      const w = window.open('', '_blank', 'width=1100,height=800');
-      if (w) {
-        w.document.write(html);
-        w.document.close();
-        setTimeout(() => w.print(), 600);
-      }
+      const ok = openPlanReport(rows, {
+        subtitle: `Month: <strong>${monthLabel}</strong> &nbsp;|&nbsp; Sales: <strong>${empName}</strong>`,
+        groupByEmployee: !printEmployee,
+      });
+      if (!ok) alert('Please allow popups to open the PDF report');
     } finally {
       setPrintLoading(false);
       setPrintOpen(false);
@@ -467,7 +393,19 @@ export default function PlansPage() {
               CSV
             </Button>
           </Tooltip>
-          <ExportPdfButton tableId="plans-table" filename="site-visit-plans" title="Site Visit Plans" size="small" variant="outlined" />
+          <Tooltip title="Export PDF (report format)">
+            <span>
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<Download />}
+                onClick={exportPdfReport}
+                disabled={plans.length === 0}
+              >
+                PDF
+              </Button>
+            </span>
+          </Tooltip>
           <Tooltip title={t('pl.print')}>
             <Button size="small" variant="outlined" startIcon={<PrintIcon />} onClick={handlePrint}>
               {t('pl.print')}
@@ -487,6 +425,8 @@ export default function PlansPage() {
       {/* ─── Filters ─── */}
       <Paper sx={{ p: 2, mb: 2 }}>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} flexWrap="wrap">
+          <TextField size="small" placeholder="Search (multiple words) — agency/seller/note/status" value={searchText}
+            onChange={(e) => setSearchText(e.target.value)} sx={{ minWidth: 280, flexGrow: 1 }} />
           <TextField size="small" type="date" label={t('pl.dateFrom')} value={dateFrom}
             onChange={(e) => setDateFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
           <TextField size="small" type="date" label={t('pl.dateTo')} value={dateTo}
@@ -521,7 +461,72 @@ export default function PlansPage() {
 
       {/* ─── Plan list ─── */}
       {loading && <LinearProgress sx={{ mb: 1 }} />}
-      <Paper ref={tableRef} id="plans-table">
+      <Paper ref={tableRef} id="plans-table" sx={{ overflowX: 'auto' }}>
+        {isMobile ? (
+          <Stack spacing={1} sx={{ p: 1 }}>
+            {filteredPlans.length === 0 && !loading && (
+              <Typography align="center" color="text.secondary" sx={{ py: 3 }}>{t('pl2.noPlanToday')}</Typography>
+            )}
+            {filteredPlans.map((p) => (
+              <Paper key={p.id} variant="outlined" sx={{ p: 1.5 }}>
+                <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
+                  <Typography component={Link} to={`/visits/${p.id}`} variant="body2" fontWeight={700}
+                    sx={{ textDecoration: 'none', color: 'inherit', '&:hover': { textDecoration: 'underline' } }}>
+                    {p.agency.code} — {p.agency.name}
+                  </Typography>
+                  <Chip size="small" label={p.status} color={statusColor[p.status] ?? 'default'} />
+                </Stack>
+                <Stack spacing={0.5} mt={1}>
+                  <Typography variant="caption" color="text.secondary">{t('pl2.date')}: {p.planDate?.slice(0, 10)}</Typography>
+                  {p.agency.phone && (
+                    <Typography variant="caption" color="text.secondary">{t('pl.phone')}: {p.agency.phone}</Typography>
+                  )}
+                  {isManager && (
+                    <Typography variant="caption" color="text.secondary">{t('c.seller')}: {p.employee.name}</Typography>
+                  )}
+                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                    {p.actionType && <Chip size="small" label={actionLabel(p.actionType)} variant="outlined" />}
+                    {p.priority && (
+                      <Chip size="small" label={PRIORITIES.find((x) => x.value === p.priority)?.label ?? p.priority}
+                        color={priorityColor[p.priority] ?? 'default'} />
+                    )}
+                    {p.callConfirmResult && (
+                      <Chip size="small" variant="outlined"
+                        label={CALL_RESULTS.find((r) => r.value === p.callConfirmResult)?.label ?? p.callConfirmResult}
+                        color={p.callConfirmResult === 'confirmed' ? 'success' : p.callConfirmResult === 'cancelled' ? 'error' : 'default'} />
+                    )}
+                    {p.report && <Chip size="small" label="✓" color="success" />}
+                  </Stack>
+                  {p.requestDetails && (
+                    <Typography variant="caption" color="text.secondary">{t('pl.requestDetails')}: {p.requestDetails}</Typography>
+                  )}
+                  {p.checkin && (
+                    <Typography variant="caption" color="text.secondary">Check-in: {p.checkin.distanceMeters}m</Typography>
+                  )}
+                </Stack>
+                <Stack direction="row" spacing={0.5} mt={1} justifyContent="flex-end">
+                  {!['done', 'cancelled'].includes(p.status) && (
+                    <Button size="small" variant="outlined" startIcon={<Phone fontSize="small" />}
+                      onClick={() => openCall(p)} sx={{ minWidth: 0, px: 1 }}>
+                      {t('pl2.callBtn')}
+                    </Button>
+                  )}
+                  {p.status === 'rescheduled' && (
+                    <Button size="small" color="warning" variant="outlined" startIcon={<SwapHoriz fontSize="small" />}
+                      onClick={() => openSuggestions(p)} sx={{ minWidth: 0, px: 1 }}>
+                      {t('pl2.replaceBtn')}
+                    </Button>
+                  )}
+                  {canDeletePlan && (
+                    <IconButton size="small" color="error" onClick={() => deletePlanRow(p)}>
+                      <DeleteOutline fontSize="small" />
+                    </IconButton>
+                  )}
+                </Stack>
+              </Paper>
+            ))}
+          </Stack>
+        ) : (
         <Table size="small">
           <TableHead>
             <TableRow>
@@ -540,14 +545,14 @@ export default function PlansPage() {
             </TableRow>
           </TableHead>
           <TableBody>
-            {plans.length === 0 && !loading && (
+            {filteredPlans.length === 0 && !loading && (
               <TableRow>
                 <TableCell colSpan={isManager ? 12 : 11} align="center" sx={{ color: 'text.secondary', py: 3 }}>
                   {t('pl2.noPlanToday')}
                 </TableCell>
               </TableRow>
             )}
-            {plans.map((p) => (
+            {filteredPlans.map((p) => (
               <TableRow key={p.id} hover>
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>{p.planDate?.slice(0, 10)}</TableCell>
                 <TableCell>
@@ -622,15 +627,23 @@ export default function PlansPage() {
                         </Button>
                       </Tooltip>
                     )}
+                    {canDeletePlan && (
+                      <Tooltip title="Delete plan (Agency Manager+)">
+                        <IconButton size="small" color="error" onClick={() => deletePlanRow(p)}>
+                          <DeleteOutline fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                    )}
                   </Stack>
                 </TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
+        )}
         <Box sx={{ p: 1.5, borderTop: '1px solid', borderColor: 'divider' }}>
           <Typography variant="caption" color="text.secondary">
-            {plans.length} {t('pl.planCount')}
+            {filteredPlans.length}{filteredPlans.length !== plans.length ? ` / ${plans.length}` : ''} {t('pl.planCount')}
           </Typography>
         </Box>
       </Paper>

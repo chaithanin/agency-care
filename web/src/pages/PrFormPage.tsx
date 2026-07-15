@@ -200,19 +200,19 @@ export default function PrFormPage() {
       </Paper>
 
       {/* Line Items */}
-      <Paper sx={{ p: 3, mb: 2 }}>
+      <Paper sx={{ p: 3, mb: 2, overflowX: 'auto' }}>
         <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
           <Typography variant="subtitle1" fontWeight={700}>{t('prt.items')}</Typography>
           <Button startIcon={<Add />} size="small" onClick={addItem}>{t('prt.addItem')}</Button>
         </Box>
         <Table size="small">
           <TableHead>
-            <TableRow sx={{ bgcolor: '#F8FAFC' }}>
+            <TableRow sx={{ bgcolor: 'action.hover' }}>
               <TableCell sx={{ width: '30%' }}>{t('prt.itemName')}</TableCell>
               <TableCell>Details</TableCell>
               <TableCell sx={{ width: 80 }}>{t('prt.qty')}</TableCell>
               <TableCell sx={{ width: 100 }}>{t('prt.unit')}</TableCell>
-              <TableCell sx={{ width: 130 }}>{t('prt.itemBudget')} (฿)</TableCell>
+              <TableCell sx={{ width: 130 }}>{t('prt.itemBudget')} (THB)</TableCell>
               <TableCell sx={{ width: 130 }}>{t('prt.neededBy')}</TableCell>
               <TableCell sx={{ width: 40 }} />
             </TableRow>

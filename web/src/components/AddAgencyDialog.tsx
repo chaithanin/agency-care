@@ -31,6 +31,7 @@ import {
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
+import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { api, errMsg } from '../api/client';
 import { useT } from '../i18n';
 
@@ -53,6 +54,7 @@ interface AgencyFull {
   address?: string;
   province?: string;
   zone?: string;
+  locationLink?: string;
   latitude?: number;
   longitude?: number;
   photoFront?: string;
@@ -114,6 +116,7 @@ const emptyForm = {
   phone: '',
   email: '',
   website: '',
+  locationLink: '',
   status: 'active',
   // Section 2 — Agreement
   agreementActive: false,
@@ -206,6 +209,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
 
   const [form, setForm] = useState<FormState>({ ...emptyForm });
+  const [agreementFile, setAgreementFile] = useState<File | null>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [snack, setSnack] = useState('');
@@ -238,6 +242,14 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       });
   }, []);
 
+  // Assigned seller (AgencyAssignment) — sales + closer
+  const [sellers, setSellers] = useState<EmpOpt[]>([]);
+  const [sellerId, setSellerId] = useState('');
+  const origSellerRef = useRef('');
+  useEffect(() => {
+    api.get('/employees').then((r) => setSellers((r.data as EmpOpt[]).filter((e) => !e.position || ['sales', 'closer'].includes(e.position)))).catch(() => {});
+  }, []);
+
   // ── Populate form when editing ──────────────────────────────────────────
   useEffect(() => {
     if (!open) return;
@@ -248,6 +260,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
         phone: editFor.phone ?? '',
         email: editFor.email ?? '',
         website: editFor.website ?? '',
+        locationLink: editFor.locationLink ?? '',
         status: editFor.status ?? 'active',
         agreementActive: editFor.agreementActive ?? false,
         agreementStartDate: editFor.agreementStartDate ?? '',
@@ -282,9 +295,13 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
         _projectInput: '',
       });
       setPhotoPreview(editFor.photoFront ?? '');
+      const sid = (editFor as { assignments?: { employee?: { id?: string } | null }[] }).assignments?.[0]?.employee?.id ?? '';
+      setSellerId(sid); origSellerRef.current = sid;
     } else {
       setForm({ ...emptyForm });
+      setAgreementFile(null);
       setPhotoPreview('');
+      setSellerId(''); origSellerRef.current = '';
     }
     setError('');
     setDupHits([]);
@@ -303,9 +320,11 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
           if (email) params.email = email;
           if (!Object.keys(params).length) return;
           const { data } = await api.get('/agencies/check-duplicate', { params });
-          const hits: DupHit[] = editFor
-            ? data.duplicates.filter((d: DupHit) => d.id !== editFor.id)
-            : data.duplicates;
+          // backend returns an array directly; support both array and {duplicates:[]} + guard undefined
+          const list: DupHit[] = Array.isArray(data)
+            ? data
+            : (Array.isArray(data?.duplicates) ? data.duplicates : []);
+          const hits: DupHit[] = editFor ? list.filter((d) => d.id !== editFor.id) : list;
           setDupHits(hits);
         } catch { /* silent */ }
       }, 600);
@@ -327,6 +346,19 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
   const setBool = (key: keyof FormState, val: boolean) =>
     setForm((prev) => ({ ...prev, [key]: val }));
 
+  // Add months without timezone issues (returns YYYY-MM-DD)
+  const addMonths = (dateStr: string, n: number) => {
+    if (!dateStr) return '';
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const dt = new Date(y, m - 1 + n, d);
+    const p = (x: number) => String(x).padStart(2, '0');
+    return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())}`;
+  };
+
+  // Selecting the agreement start date → auto-calculates the expiry date (+6 months)
+  const onAgreementStartChange = (start: string) =>
+    setForm((prev) => ({ ...prev, agreementStartDate: start, agreementExpiry: start ? addMonths(start, 6) : prev.agreementExpiry }));
+
   // ── Agreement expiry warning ──────────────────────────────────────────────
   const agreementDaysLeft = (() => {
     if (!form.agreementExpiry) return null;
@@ -338,18 +370,61 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
   // ── Sales score ──────────────────────────────────────────────────────────
   const salesScore = SCORE_LABEL(Number(form.totalUnitsSold) || 0);
 
-  // ── GPS pinning ──────────────────────────────────────────────────────────
-  const pinLocation = () => {
-    if (!navigator.geolocation) { setError('Browser does not support Geolocation'); return; }
-    setGpsLoading(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setStr('latitude', String(pos.coords.latitude));
-        setStr('longitude', String(pos.coords.longitude));
-        setGpsLoading(false);
-      },
-      () => { setError('Unable to retrieve GPS location'); setGpsLoading(false); },
-    );
+  // ── GPS pinning (current device location) ──────────────────────────────────
+  const pinLocation = async () => {
+    if (!window.isSecureContext) { setError('GPS requires a secure (HTTPS) connection.'); return; }
+    if (!navigator.geolocation) { setError('Your browser does not support GPS'); return; }
+    setGpsLoading(true); setError('');
+    const get = (opts: PositionOptions) => new Promise<GeolocationPosition>((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, opts));
+    try {
+      let pos: GeolocationPosition;
+      try { pos = await get({ enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }); }
+      catch (e1) {
+        const err = e1 as GeolocationPositionError;
+        if (err.code === err.PERMISSION_DENIED) throw err;
+        pos = await get({ enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 });
+      }
+      setStr('latitude', pos.coords.latitude.toFixed(6));
+      setStr('longitude', pos.coords.longitude.toFixed(6));
+    } catch (e) {
+      const err = e as GeolocationPositionError;
+      const msg = err.code === err.PERMISSION_DENIED
+        ? 'Location permission denied — allow Location access for this site, or paste a Google Maps link instead.'
+        : `Could not get location: ${err.message} — enable GPS/Location, or use a Google Maps link instead.`;
+      setError(msg);
+    } finally {
+      setGpsLoading(false);
+    }
+  };
+
+  const [resolvingLink, setResolvingLink] = useState(false);
+
+  // ── Extract coordinates from a Google Maps link ──────────────────────────────────────────
+  const mapFromLink = async () => {
+    const url = (form.locationLink || '').trim();
+    if (!url) { setError('Paste a Google Maps link in the Location Link field first'); return; }
+    const pats = [
+      /@(-?\d{1,2}\.\d+),(-?\d{2,3}\.\d+)/,
+      /!3d(-?\d{1,2}\.\d+)!4d(-?\d{2,3}\.\d+)/,
+      /[?&](?:q|ll|sll|daddr|destination)=(-?\d{1,2}\.\d+),\s*(-?\d{2,3}\.\d+)/,
+      /(-?\d{1,2}\.\d{4,}),\s*(-?\d{2,3}\.\d{4,})/,
+    ];
+    for (const p of pats) {
+      const m = url.match(p);
+      if (m) { setStr('latitude', m[1]); setStr('longitude', m[2]); setError(''); return; }
+    }
+    // Cannot read directly from the link (e.g. shortened maps.app.goo.gl) → let the backend follow the redirect
+    setResolvingLink(true);
+    try {
+      const { data } = await api.post<{ latitude: number; longitude: number }>('/agencies/resolve-link', { url });
+      setStr('latitude', String(data.latitude));
+      setStr('longitude', String(data.longitude));
+      setError('');
+    } catch (e: any) {
+      setError(e?.response?.data?.message ?? 'No coordinates found in the link — try a full Google Maps link containing @lat,long');
+    } finally {
+      setResolvingLink(false);
+    }
   };
 
   // ── Photo capture ─────────────────────────────────────────────────────────
@@ -382,9 +457,18 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
 
   // ── Submit ────────────────────────────────────────────────────────────────
   const save = async () => {
-    if (!form.name.trim()) { setError('Please enter the Agency name'); return; }
-    if (!form.ownerName.trim()) { setError('Please enter the contact person name'); return; }
-    if (!form.phone.trim()) { setError('Please enter the phone number'); return; }
+    // Collect required fields that are still empty and report them all at once
+    const missing: string[] = [];
+    if (!form.name.trim()) missing.push('Agency Name (Section 1)');
+    // Imported agencies often lack a contact/phone — required only when creating new, optional when editing
+    if (!editFor) {
+      if (!form.ownerName.trim()) missing.push('Contact Person (Section 2)');
+      if (!form.phone.trim()) missing.push('Phone (Section 2)');
+    }
+    if (missing.length) {
+      setError(`Some required fields are missing — please fill in: ${missing.join(' · ')}`);
+      return;
+    }
     setSaving(true);
     setError('');
 
@@ -394,8 +478,10 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       phone: form.phone || undefined,
       email: form.email || undefined,
       website: form.website || undefined,
+      locationLink: form.locationLink || undefined,
       status: form.status,
-      agreementActive: form.agreementActive,
+      // Having agreement dates = treat as an active agreement (keep the toggle in sync with real data)
+      agreementActive: form.agreementStartDate || form.agreementExpiry ? true : form.agreementActive,
       agreementStartDate: form.agreementStartDate || undefined,
       agreementExpiry: form.agreementExpiry || undefined,
       sellsOurProjects: form.sellsOurProjects,
@@ -427,14 +513,32 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       mainProjects: form.mainProjects.length ? form.mainProjects : undefined,
     };
 
+    const uploadAgreement = async (agencyId: string) => {
+      if (!agreementFile) return;
+      const fd = new FormData();
+      fd.append('file', agreementFile);
+      await api.post(`/agencies/${agencyId}/agreement-file`, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+    };
+
     try {
+      let agencyId = editFor?.id ?? '';
       if (editFor) {
         await api.patch(`/agencies/${editFor.id}`, payload);
+        await uploadAgreement(editFor.id);
         setSnack('Agency saved successfully');
       } else {
-        await api.post('/agencies', payload);
+        const { data } = await api.post('/agencies', payload);
+        agencyId = data?.id ?? '';
+        if (data?.id) await uploadAgreement(data.id);
         setSnack('Agency created successfully');
       }
+      // reassign the seller (if changed) — unassign the old one + assign the new one (auto-affects Matrix/Sale Plan/Reports)
+      if (agencyId && sellerId !== origSellerRef.current) {
+        if (origSellerRef.current) await api.delete('/assignments', { data: { agencyId, employeeId: origSellerRef.current } }).catch(() => {});
+        if (sellerId) await api.post('/assignments', { agencyId, employeeId: sellerId }).catch(() => {});
+        origSellerRef.current = sellerId;
+      }
+      setAgreementFile(null);
       onSaved();
       onClose();
     } catch (e) {
@@ -549,17 +653,31 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                 />
               </Stack>
 
-              <TextField
-                select
-                label="Status *"
-                value={form.status}
-                onChange={(e) => setStr('status', e.target.value)}
-                size="small"
-                sx={{ maxWidth: 200 }}
-              >
-                <MenuItem value="active">Active</MenuItem>
-                <MenuItem value="inactive">Inactive</MenuItem>
-              </TextField>
+              <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
+                <TextField
+                  select
+                  label="Status *"
+                  value={form.status}
+                  onChange={(e) => setStr('status', e.target.value)}
+                  size="small"
+                  sx={{ minWidth: 160 }}
+                >
+                  <MenuItem value="active">Active</MenuItem>
+                  <MenuItem value="inactive">Inactive</MenuItem>
+                </TextField>
+                <TextField
+                  select
+                  label="Assigned Seller"
+                  value={sellerId}
+                  onChange={(e) => setSellerId(e.target.value)}
+                  size="small"
+                  sx={{ minWidth: 220 }}
+                  helperText="Change to assign a different seller"
+                >
+                  <MenuItem value="">— None —</MenuItem>
+                  {sellers.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}{s.position === 'closer' ? ' (closer)' : ''}</MenuItem>)}
+                </TextField>
+              </Stack>
             </Section>
 
             {/* ── SECTION 2: Agreement Information ── */}
@@ -574,31 +692,43 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                 label="Active Agency Agreement"
               />
 
-              {form.agreementActive && (
-                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-                  <TextField
-                    label="Agreement Start Date"
-                    type="date"
-                    value={form.agreementStartDate}
-                    onChange={(e) => setStr('agreementStartDate', e.target.value)}
-                    size="small"
-                    InputLabelProps={{ shrink: true }}
-                    sx={{ flex: 1 }}
-                  />
-                  <TextField
-                    label="Agreement Expiry Date"
-                    type="date"
-                    value={form.agreementExpiry}
-                    onChange={(e) => setStr('agreementExpiry', e.target.value)}
-                    size="small"
-                    InputLabelProps={{ shrink: true }}
-                    sx={{ flex: 1 }}
-                  />
-                </Stack>
-              )}
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mt: 1 }}>
+                <TextField
+                  label="Agreement Start Date"
+                  type="date"
+                  value={form.agreementStartDate}
+                  onChange={(e) => onAgreementStartChange(e.target.value)}
+                  size="small"
+                  InputLabelProps={{ shrink: true }}
+                  sx={{ flex: 1 }}
+                />
+                <TextField
+                  label="Agreement Expiry Date"
+                  type="date"
+                  value={form.agreementExpiry}
+                  onChange={(e) => setStr('agreementExpiry', e.target.value)}
+                  size="small"
+                  InputLabelProps={{ shrink: true }}
+                  helperText="Auto = start date + 6 months (editable)"
+                  sx={{ flex: 1 }}
+                />
+              </Stack>
 
-              {form.agreementActive &&
-                form.agreementExpiry &&
+              <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
+                  <Button component="label" variant="outlined" size="small" startIcon={<UploadFileIcon />} sx={{ textTransform: 'none' }}>
+                    {agreementFile ? 'Change File' : 'Upload Agreement File'}
+                    <input type="file" hidden accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" onChange={(e) => setAgreementFile(e.target.files?.[0] ?? null)} />
+                  </Button>
+                  {agreementFile && (
+                    <>
+                      <Typography variant="body2" noWrap sx={{ maxWidth: 220 }}>{agreementFile.name}</Typography>
+                      <Button size="small" color="error" onClick={() => setAgreementFile(null)}>Delete</Button>
+                    </>
+                  )}
+                  <Typography variant="caption" color="text.secondary">(PDF/Word/Image, ≤20MB — uploaded on save)</Typography>
+                </Stack>
+
+              {form.agreementExpiry &&
                 agreementDaysLeft !== null &&
                 agreementDaysLeft <= 90 && (
                   <Alert severity="warning">
@@ -701,6 +831,27 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   size="small"
                   sx={{ flex: 1 }}
                 />
+              </Stack>
+
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems="center">
+                <TextField
+                  label="Location Link (Google Maps / Drive)"
+                  value={form.locationLink}
+                  onChange={(e) => setStr('locationLink', e.target.value)}
+                  size="small"
+                  placeholder="Paste a Google Maps link containing @lat,long"
+                  sx={{ flex: 1 }}
+                />
+                <Button
+                  variant="contained"
+                  size="small"
+                  startIcon={resolvingLink ? <CircularProgress size={16} color="inherit" /> : <MyLocationIcon />}
+                  onClick={mapFromLink}
+                  disabled={resolvingLink}
+                  sx={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                >
+                  {resolvingLink ? 'Fetching...' : 'Get Coordinates from Link'}
+                </Button>
               </Stack>
 
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems="center">
@@ -980,8 +1131,13 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
           </Stack>
         </DialogContent>
 
-        <DialogActions>
-          <Button onClick={onClose} disabled={saving}>
+        <DialogActions sx={{ flexWrap: 'wrap', gap: 1 }}>
+          {error && (
+            <Box sx={{ flexBasis: '100%', order: -1 }}>
+              <Alert severity="error" onClose={() => setError('')} className="notranslate" translate="no">{error}</Alert>
+            </Box>
+          )}
+          <Button onClick={onClose} disabled={saving} className="notranslate" translate="no">
             {t('common.cancel')}
           </Button>
           <Button
@@ -989,6 +1145,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
             onClick={save}
             disabled={saving || !form.name.trim()}
             startIcon={saving ? <CircularProgress size={16} /> : undefined}
+            className="notranslate"
+            translate="no"
           >
             {editFor ? t('common.save') : 'Create Agency'}
           </Button>

@@ -10,6 +10,9 @@ import {
 } from 'recharts';
 import { Refresh, Download } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
+import { exportCsv } from '../utils/csvExport';
+import { ExportPdfButton } from '../components/ExportPdfButton';
+import DateRangeFilter from '../components/DateRangeFilter';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -129,6 +132,13 @@ export default function SalesDashboardTab() {
 
   useEffect(() => { load(); }, [load]);
 
+  const exportSalesCsv = () => {
+    if (!data) return;
+    const headers = ['Code', 'Seller', 'Visits', 'Visit Target', 'Visit %', 'Office Hours', 'OH Target', 'Calls', 'Call Target', 'Orientation', 'Customer', 'Holding', 'Deals', 'Deal Value', 'Leads', 'Agencies Brought', 'Perf Score', 'Status'];
+    const csvRows = data.sellers.map((s) => [s.code, s.name, s.visits, s.visitTarget, s.visitAch, s.ohCount, s.ohTarget, s.calls, s.callTarget, s.orientation, s.customer, s.holding, s.deals, s.dealValue, s.leads, s.agenciesBrought.join('; '), s.perfScore, s.status]);
+    exportCsv(headers, csvRows, `sales-dashboard-${data.from}-to-${data.to}.csv`);
+  };
+
   if (!data && loading) return <Box display="flex" justifyContent="center" py={6}><CircularProgress /></Box>;
 
   const sellers = data?.sellers ?? [];
@@ -139,8 +149,8 @@ export default function SalesDashboardTab() {
     name: s.name.replace(' GTG', '').replace(/\s+/g, ' '),
     'Actual Visits': s.visits,
     'Visit Target': s.visitTarget,
-    'Actual OH': s.ohCount,
-    'OH Target': s.ohTarget,
+    'Actual Orientation': s.ohCount,
+    'Orientation Target': s.ohTarget,
     '% Achievement': s.visitAch,
   }));
 
@@ -179,13 +189,10 @@ export default function SalesDashboardTab() {
       {/* ── Enhanced Filter Bar with Dropdowns ── */}
       <Paper sx={{ p: 2, mb: 3, borderRadius: 2 }}>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} flexWrap="wrap" useFlexGap alignItems="center">
-          <TextField size="small" type="date" label="From" value={from}
-            onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
-          <TextField size="small" type="date" label="To" value={to}
-            onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
+          <DateRangeFilter value={{ from, to }} onChange={(r) => { setFrom(r.from); setTo(r.to); }} />
           <TextField size="small" label="Visit Target/Person" type="number" value={visitTarget}
             onChange={(e) => setVisitTarget(e.target.value)} sx={{ width: 140 }} />
-          <TextField size="small" label="OH Target/Person" type="number" value={ohTarget}
+          <TextField size="small" label="Orientation (OH) Target/Person" type="number" value={ohTarget}
             onChange={(e) => setOhTarget(e.target.value)} sx={{ width: 130 }} />
           <TextField size="small" label="Call Target/Person" type="number" value={callTarget}
             onChange={(e) => setCallTarget(e.target.value)} sx={{ width: 130 }} />
@@ -211,12 +218,16 @@ export default function SalesDashboardTab() {
           <Button variant="contained" startIcon={<Refresh />} onClick={load} disabled={loading}>
             Refresh
           </Button>
-          <Button variant="outlined" size="small" startIcon={<Download />}>Export</Button>
+          <Button variant="outlined" size="small" startIcon={<Download />} onClick={exportSalesCsv} disabled={!data}>Export CSV</Button>
+          <ExportPdfButton tableId="sales-dashboard-report" filename="SalesDashboard" title="Sales Dashboard" />
         </Stack>
       </Paper>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
+      <Box id="sales-dashboard-report">
+      {/* ── Page 1 (KPIs + main table + visit charts) ── */}
+      <Box data-report-page>
       {/* ── Enhanced KPI Cards (6 + 2 new metrics) ── */}
       {totals && (
         <Grid container spacing={2} mb={3}>
@@ -256,11 +267,11 @@ export default function SalesDashboardTab() {
               <TableRow>
                 <TableCell sx={{ fontWeight: 700, minWidth: 130 }}>Sales Name</TableCell>
                 <TableCell align="center" sx={{ fontWeight: 700 }}>Visits</TableCell>
-                <TableCell align="center" sx={{ fontWeight: 700 }}>OH</TableCell>
+                <TableCell align="center" sx={{ fontWeight: 700 }}>Orientation</TableCell>
                 <TableCell align="center" sx={{ fontWeight: 700 }}>Visit Target</TableCell>
-                <TableCell align="center" sx={{ fontWeight: 700 }}>OH Target</TableCell>
+                <TableCell align="center" sx={{ fontWeight: 700 }}>Orient. Target</TableCell>
                 <TableCell align="center" sx={{ fontWeight: 700 }}>% Visits</TableCell>
-                <TableCell align="center" sx={{ fontWeight: 700 }}>% OH</TableCell>
+                <TableCell align="center" sx={{ fontWeight: 700 }}>% Orient.</TableCell>
                 <TableCell align="center" sx={{ fontWeight: 700 }}>Status</TableCell>
                 <TableCell align="center" sx={{ fontWeight: 700 }}>Score</TableCell>
               </TableRow>
@@ -363,6 +374,9 @@ export default function SalesDashboardTab() {
           </Grid>
         </Grid>
       )}
+      </Box>
+      {/* ── Page 2 (calls, customers, open house, summary, seller amount) ── */}
+      <Box data-report-page>
 
       {/* ── Chart Row 2: Calls + Customers vs Deals ── */}
       {sellers.length > 0 && (
@@ -419,10 +433,10 @@ export default function SalesDashboardTab() {
                   <YAxis />
                   <Tooltip content={<CustomTooltip />} />
                   <Legend />
-                  <Bar dataKey="Actual OH" fill="#1565c0" radius={[3, 3, 0, 0]}>
+                  <Bar dataKey="Actual Orientation" fill="#1565c0" radius={[3, 3, 0, 0]}>
                     {visitChartData.map((_, i) => <Cell key={i} fill={BAR_COLORS[i % BAR_COLORS.length]} />)}
                   </Bar>
-                  <Bar dataKey="OH Target" fill="#b0bec5" radius={[3, 3, 0, 0]} />
+                  <Bar dataKey="Orientation Target" fill="#b0bec5" radius={[3, 3, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </Paper>
@@ -724,6 +738,8 @@ export default function SalesDashboardTab() {
           </Box>
         </Paper>
       )}
+      </Box>
+      </Box>
     </Box>
   );
 }

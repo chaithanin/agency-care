@@ -5,12 +5,16 @@ import { Prisma, TaskType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { CreateTaskDto, UpdateTaskDto } from './dto/task.dto';
+import { WorkflowService } from '../workflow/workflow.service';
+import { AuditService } from '../audit/audit.service';
 
 @Injectable()
 export class TaskService {
   constructor(
     private prisma: PrismaService,
     private config: ConfigService,
+    private workflow: WorkflowService,
+    private readonly audit: AuditService,
   ) {}
 
   private async callerEmployee(userId: string) {
@@ -45,10 +49,19 @@ export class TaskService {
     };
 
     if (!dto.isRecurring || !dto.recurringFreq || !dto.dueDate || !dto.recurringUntil) {
-      return this.prisma.task.create({
+      const created = await this.prisma.task.create({
         data: { ...baseData, dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined },
         include: { assignedTo: { select: { id: true, name: true } }, agency: { select: { id: true, name: true } } },
       });
+      await this.audit.log(user.id, 'create', 'task', created.id, {
+        after: {
+          title: created.title,
+          tag: created.tag ?? undefined,
+          assignedTo: created.assignedToId,
+          dueDate: created.dueDate ? created.dueDate.toISOString().slice(0, 10) : undefined,
+        },
+      });
+      return created;
     }
 
     const dates: Date[] = [];
@@ -60,6 +73,15 @@ export class TaskService {
       else cur.setDate(cur.getDate() + 7);
     }
     await this.prisma.task.createMany({ data: dates.map((d) => ({ ...baseData, dueDate: d })) });
+    await this.audit.log(user.id, 'create', 'task', undefined, {
+      after: {
+        title: baseData.title,
+        tag: baseData.tag ?? undefined,
+        assignedTo: assignedToId,
+        dueDate: dates[0] ? dates[0].toISOString().slice(0, 10) : undefined,
+      },
+      recurringCount: dates.length,
+    });
     return { created: dates.length };
   }
 
@@ -69,10 +91,11 @@ export class TaskService {
   }) {
     const where: Prisma.TaskWhereInput = {};
 
-    if (user.activeRole === 'sales') {
+    // RBAC ใช้ role จริง (ไม่ใช่ activeRole) — manager/super_admin/admin เห็นทุก task เสมอ
+    if (user.role === 'sales') {
       const emp = await this.callerEmployee(user.id);
       where.assignedToId = emp.id;
-    } else if (user.activeRole === 'closer') {
+    } else if (user.role === 'closer') {
       const emp = await this.callerEmployee(user.id);
       if (emp.teamId) {
         where.assignedTo = { teamId: emp.teamId };
@@ -82,7 +105,7 @@ export class TaskService {
     }
 
     if (params.status) where.status = params.status as any;
-    if (params.assignedToId && user.activeRole !== 'sales') where.assignedToId = params.assignedToId;
+    if (params.assignedToId && user.role !== 'sales') where.assignedToId = params.assignedToId;
     if (params.agencyId) where.agencyId = params.agencyId;
     if (params.tag) where.tag = params.tag;
     if (params.customerName) where.customerName = { contains: params.customerName, mode: 'insensitive' };
@@ -121,11 +144,27 @@ export class TaskService {
     }
     if (dto.assignedToId !== undefined && user.activeRole !== 'sales') data.assignedTo = { connect: { id: dto.assignedToId } };
     if (dto.tag !== undefined) data.tag = dto.tag;
+    if (dto.reason !== undefined) data.reason = dto.reason;
     if (dto.customerName !== undefined) data.customerName = dto.customerName;
     const updated = await this.prisma.task.update({ where: { id }, data });
+    const changes: Record<string, unknown> = {};
+    if (dto.title !== undefined) changes.title = dto.title;
+    if (dto.description !== undefined) changes.description = dto.description;
+    if (dto.dueDate !== undefined) changes.dueDate = new Date(dto.dueDate).toISOString().slice(0, 10);
+    if (dto.priority !== undefined) changes.priority = dto.priority;
+    if (dto.status !== undefined) changes.status = dto.status;
+    if (dto.assignedToId !== undefined && user.activeRole !== 'sales') changes.assignedTo = dto.assignedToId;
+    if (dto.tag !== undefined) changes.tag = dto.tag;
+    if (dto.reason !== undefined) changes.reason = dto.reason;
+    if (dto.customerName !== undefined) changes.customerName = dto.customerName;
+    await this.audit.log(user.id, 'update', 'task', id, { changes, before: { title: task.title } });
     // Phase 4.2: trigger auto follow-up when customer/holding task completed
     if (dto.status === 'done' && task.agencyId && ['customer', 'holding', 'agency_brings_client'].includes(task.tag ?? '')) {
       this.autoFollowUpOnCustomerHolding(id, task.agencyId, task.assignedToId).catch(() => {});
+    }
+    // Workflow auto-chain: completing a workflow step spawns the next step's task
+    if (dto.status === 'done' && task.workflowInstanceId != null && task.workflowStep != null) {
+      this.workflow.advanceOnTaskDone(task.workflowInstanceId, task.workflowStep).catch(() => {});
     }
     return updated;
   }
@@ -138,7 +177,9 @@ export class TaskService {
       if (task.assignedToId !== emp.id) throw new ForbiddenException('ไม่ใช่งานของคุณ');
       if (task.type !== 'manual') throw new ForbiddenException('ลบได้เฉพาะ Manual Task');
     }
-    return this.prisma.task.delete({ where: { id } });
+    const deleted = await this.prisma.task.delete({ where: { id } });
+    await this.audit.log(user.id, 'delete', 'task', id, { before: { title: task.title } });
+    return deleted;
   }
 
   // Dashboard summary by role
@@ -272,12 +313,15 @@ export class TaskService {
     if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
     const now = new Date();
     const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    // Auto roll-over: งานที่ยังไม่เสร็จ (pending/in_progress/overdue) เลยกำหนด → เลื่อนมาวันนี้ + นับวันค้าง (carry_count)
+    // งานที่กำลังทำอยู่คงสถานะ in_progress ไว้
     await this.prisma.task.updateMany({
-      where: {
-        status: { in: ['pending', 'in_progress'] },
-        dueDate: { lt: today },
-      },
-      data: { status: 'overdue' },
+      where: { status: 'in_progress', dueDate: { lt: today } },
+      data: { dueDate: today, carryCount: { increment: 1 } },
+    });
+    await this.prisma.task.updateMany({
+      where: { status: { in: ['pending', 'overdue'] }, dueDate: { lt: today } },
+      data: { dueDate: today, carryCount: { increment: 1 }, status: 'pending' },
     });
   }
 

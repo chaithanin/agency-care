@@ -1,0 +1,65 @@
+// Shared Agency timeline event model + English label mapping (used by dialogs and the full history view)
+export interface TimelineEvent { type: string; date: string; actor?: string; description?: string; metadata?: any }
+
+const VISIT_STATUS_EN: Record<string, string> = {
+  done: 'Completed', cancelled: 'Cancelled', pending: 'Pending',
+  on_route: 'On route', waiting_confirmation: 'Awaiting confirmation', postponed: 'Postponed',
+};
+const OV_PURPOSE_EN: Record<string, string> = {
+  walk_in: 'Walk-in', appointment: 'Appointment', payment: 'Payment',
+  document: 'Document signing', inspection: 'Follow-up', other: 'Other',
+};
+
+// A stable colour + English label per timeline event type
+export function eventLabel(e: TimelineEvent): { title: string; detail: string; color: string } {
+  const m = e.metadata ?? {};
+  switch (e.type) {
+    case 'created':
+      return { title: 'Agency created', detail: 'Added to the system', color: '#2e7d32' };
+    case 'updated':
+      return { title: 'Profile updated', detail: Array.isArray(m.changes) && m.changes.length ? `Changed: ${m.changes.join(', ')}` : 'Details edited', color: '#0288d1' };
+    case 'assigned':
+      return { title: 'Seller assigned', detail: e.actor && e.actor !== 'System' ? e.actor : 'Responsibility updated', color: '#7b1fa2' };
+    case 'visit': {
+      const bits = [VISIT_STATUS_EN[m.status] ?? m.status];
+      if (m.visitType === 'agency_brings_client') bits.push('Agency brought client'); else bits.push('Site visit');
+      if (m.newLeads) bits.push(`${m.newLeads} lead(s)`);
+      if (m.duration) bits.push(`${m.duration} min on site`);
+      return { title: `Visit — ${VISIT_STATUS_EN[m.status] ?? m.status}`, detail: [m.summary, bits.filter(Boolean).join(' · ')].filter(Boolean).join(' — '), color: '#1565c0' };
+    }
+    case 'appointment':
+      return { title: `Appointment [${m.status ?? ''}]`, detail: [m.apptType, m.purpose, m.customerName].filter(Boolean).join(' · '), color: '#3949ab' };
+    case 'conversation':
+      return { title: `Conversation${m.topic ? ' · ' + m.topic : ''}`, detail: [m.result, m.nextAction && `Next: ${m.nextAction}`, m.editCount ? `edited ${m.editCount}×` : ''].filter(Boolean).join(' · '), color: '#00838f' };
+    case 'followup':
+      return { title: `Follow-up [${m.status ?? ''}]`, detail: [m.title, m.dueDate && `due ${new Date(m.dueDate).toLocaleDateString()}`].filter(Boolean).join(' · '), color: '#8e24aa' };
+    case 'task':
+      return { title: `Task [${m.status ?? ''}]`, detail: [m.title, m.tag].filter(Boolean).join(' · '), color: '#5d4037' };
+    case 'lead':
+      return { title: `Lead${m.primaryType ? ' · ' + m.primaryType : ''}`, detail: [m.name, m.dealStages?.length && m.dealStages.join(', ')].filter(Boolean).join(' · '), color: '#c2185b' };
+    case 'booking':
+      return { title: `Booking [${m.status ?? ''}]`, detail: [m.project, m.unit && `Unit ${m.unit}`, m.customer && `Customer ${m.customer}`].filter(Boolean).join(' · '), color: '#ed6c02' };
+    case 'deposit':
+      return { title: `Deposit [${m.status ?? ''}]`, detail: [`THB ${Number(m.amount || 0).toLocaleString()}`, m.method].filter(Boolean).join(' · '), color: '#2e7d32' };
+    case 'office_visit':
+      return { title: 'Office visit', detail: [OV_PURPOSE_EN[m.purpose] ?? m.purpose, m.customerName, m.photoCount ? `${m.photoCount} photo(s)` : ''].filter(Boolean).join(' · '), color: '#00897b' };
+    default:
+      return { title: e.type, detail: e.description ?? '', color: '#616161' };
+  }
+}
+
+// Filter options for the Agency History view
+export const TIMELINE_TYPES: { key: string; label: string }[] = [
+  { key: 'created', label: 'Created' },
+  { key: 'updated', label: 'Profile edit' },
+  { key: 'assigned', label: 'Assignment' },
+  { key: 'visit', label: 'Site visit' },
+  { key: 'appointment', label: 'Appointment' },
+  { key: 'conversation', label: 'Conversation' },
+  { key: 'followup', label: 'Follow-up' },
+  { key: 'task', label: 'Task' },
+  { key: 'lead', label: 'Lead' },
+  { key: 'booking', label: 'Booking' },
+  { key: 'deposit', label: 'Deposit' },
+  { key: 'office_visit', label: 'Office visit' },
+];

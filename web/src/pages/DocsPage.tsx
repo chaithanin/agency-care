@@ -5,7 +5,7 @@ import {
   Tabs, Tab, TextField, Select, MenuItem, FormControl, InputLabel, Grid, Card, CardContent,
   CircularProgress, Alert, IconButton, Tooltip,
 } from '@mui/material';
-import { Add, Search, Description, Assignment, Assessment, Refresh } from '@mui/icons-material';
+import { Add, Search, Description, Assignment, Assessment, Refresh, Hub } from '@mui/icons-material';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { ExportPdfButton } from '../components/ExportPdfButton';
@@ -26,7 +26,7 @@ const STATUS_LABELS: Record<string, string> = {
   approved: 'Approved', signing: 'Pending Signature', completed: 'Completed', cancelled: 'Cancelled',
 };
 
-const MONTH_TH = ['','ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
+const MONTH_TH = ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
 interface DocItem {
   id: string; docType: string; docNumber?: string;
@@ -99,6 +99,7 @@ export default function DocsPage() {
           <Typography variant="body2" color="text.secondary">SVA · SVR · MPA — {total} documents</Typography>
         </Box>
         <Box display="flex" gap={1}>
+          <Button variant="outlined" size="small" color="secondary" onClick={() => navigate('/blueprint')} startIcon={<Hub />}>Company Blueprint</Button>
           <Button variant="outlined" size="small" onClick={() => navigate('/docs/new?type=sva')} startIcon={<Add />}>Visit Assignment</Button>
           <Button variant="outlined" size="small" onClick={() => navigate('/docs/new?type=svr')} startIcon={<Add />}>Visit Report</Button>
           <Button variant="contained" size="small" onClick={() => navigate('/docs/new?type=mpa')} startIcon={<Add />}>Monthly Performance</Button>
@@ -154,11 +155,11 @@ export default function DocsPage() {
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
       {/* Table */}
-      <Paper>
+      <Paper sx={{ overflowX: 'auto' }}>
         {loading ? <Box p={6} textAlign="center"><CircularProgress /></Box> : (
           <Table id="docs-table" size="small">
             <TableHead>
-              <TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Doc No.', 'Type', 'Month', 'Employee', 'Version', 'Status', 'Signatures', 'Created'].map((h) => (
                   <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>
                 ))}

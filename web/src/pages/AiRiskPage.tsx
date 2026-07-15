@@ -62,7 +62,7 @@ function ScoreBar({ score, color }: { score: number; color: string }) {
       <LinearProgress
         variant="determinate"
         value={score}
-        sx={{ flex: 1, height: 8, borderRadius: 4, bgcolor: '#F3F4F6',
+        sx={{ flex: 1, height: 8, borderRadius: 4, bgcolor: 'action.hover',
           '& .MuiLinearProgress-bar': { bgcolor: color, borderRadius: 4 } }}
       />
       <Typography variant="caption" sx={{ fontWeight: 700, minWidth: 28, color }}>{score}</Typography>
@@ -85,7 +85,7 @@ function FactorList({ factors }: { factors: Factor[] }) {
           <LinearProgress
             variant="determinate"
             value={f.weight > 0 ? Math.round((f.score / f.weight) * 100) : 0}
-            sx={{ height: 4, borderRadius: 2, bgcolor: '#F3F4F6',
+            sx={{ height: 4, borderRadius: 2, bgcolor: 'action.hover',
               '& .MuiLinearProgress-bar': { bgcolor: f.score > f.weight * 0.7 ? '#DC2626' : f.score > f.weight * 0.4 ? '#D97706' : '#16A34A', borderRadius: 2 } }}
           />
         </Box>
@@ -213,7 +213,7 @@ function SaleRow({ sale }: { sale: SaleRisk }) {
                       </Typography>
                     ))}
                   </Stack>
-                  <Box sx={{ mt: 1.5, p: 1, bgcolor: '#F3F4F6', borderRadius: 1 }}>
+                  <Box sx={{ mt: 1.5, p: 1, bgcolor: 'action.hover', borderRadius: 1 }}>
                     <Typography variant="caption" color="text.secondary">
                       Visit: {sale.stats.done}/{sale.stats.planned} ({visitRate}%) · Confirmed: {sale.stats.confirmed} · Check-in: {sale.stats.checkins}
                     </Typography>
@@ -426,7 +426,7 @@ export default function AiRiskPage() {
               </Stack>
               <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid #E5E7EB', borderRadius: 2 }} id="ai-risk-table">
                 <Table size="small">
-                  <TableHead sx={{ bgcolor: '#F9FAFB' }}>
+                  <TableHead sx={{ bgcolor: 'action.hover' }}>
                     <TableRow>
                       <TableCell sx={{ fontWeight: 700 }}>Agency</TableCell>
                       <TableCell sx={{ fontWeight: 700 }}>Level</TableCell>
@@ -460,7 +460,7 @@ export default function AiRiskPage() {
               </Stack>
               <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid #E5E7EB', borderRadius: 2 }} id="sales-risk-table">
               <Table size="small">
-                <TableHead sx={{ bgcolor: '#F9FAFB' }}>
+                <TableHead sx={{ bgcolor: 'action.hover' }}>
                   <TableRow>
                     <TableCell sx={{ fontWeight: 700 }}>Sales</TableCell>
                     <TableCell sx={{ fontWeight: 700 }}>Level</TableCell>

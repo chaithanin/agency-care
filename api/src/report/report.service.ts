@@ -41,7 +41,30 @@ export class ReportService {
       id: string; code: string; name: string;
       visit_agency: number; agency_brings_client: number;
       training: number; other: number;
+      call: number; orientation: number; customer: number; holding: number; followupCustomer: number;
+      walkIn: number;
       total: number; completed: number; withReport: number; leads: number;
+    };
+
+    // แปลง actionType (เก็บได้ทั้ง key เช่น 'visit_agency' และ label เช่น 'Visit Agency Office')
+    // → หมวดมาตรฐาน 1 ใน 9 คอลัมน์รายงาน
+    const canonPlanKey = (
+      at: string | null | undefined, vt: string | null | undefined, hasTrain: boolean,
+    ): keyof Pick<EmpRow, 'visit_agency' | 'agency_brings_client' | 'training' | 'other' | 'call' | 'orientation' | 'customer' | 'holding' | 'followupCustomer'> => {
+      if (vt === 'agency_brings_client') return 'agency_brings_client';
+      if (hasTrain) return 'training';
+      if (vt === 'visit_agency') return 'visit_agency';
+      const s = (at ?? '').toString().toLowerCase().trim();
+      if (!s) return 'visit_agency';
+      if (/bring.*customer|agency_brings_client|bring_customer/.test(s)) return 'agency_brings_client';
+      if (/orientation/.test(s)) return 'orientation';
+      if (/\bcall\b|line/.test(s)) return 'call';
+      if (/internal.*training|training/.test(s)) return 'training';
+      if (/holding/.test(s)) return 'holding';
+      if (/follow.?up/.test(s)) return 'followupCustomer';
+      if (/old.*customer|meet.*customer|customer/.test(s)) return 'customer';
+      if (/delivery|event|launch|rental|sign|agreement|other|visit.*us/.test(s)) return 'other';
+      return 'visit_agency'; // visit / visit_agency / ทั่วไป = เข้าเยี่ยม Agency
     };
 
     const empMap = new Map<string, EmpRow>();
@@ -52,6 +75,7 @@ export class ReportService {
         empMap.set(e.id, {
           id: e.id, code: e.code, name: e.name,
           visit_agency: 0, agency_brings_client: 0, training: 0, other: 0,
+          call: 0, orientation: 0, customer: 0, holding: 0, followupCustomer: 0, walkIn: 0,
           total: 0, completed: 0, withReport: 0, leads: 0,
         });
       }
@@ -64,17 +88,57 @@ export class ReportService {
         row.leads += p.report.newLeads ?? 0;
       }
 
-      // Activity type classification
-      const vt = p.report?.visitType;
-      if (vt === 'agency_brings_client') {
-        row.agency_brings_client++;
-      } else if (vt === 'visit_agency') {
-        row.visit_agency++;
-      } else {
-        // Check purposes for training
-        const hasTrain = (p.report?.purposes ?? []).includes('training');
-        if (hasTrain) row.training++;
-        else row.other++;
+      // จัดหมวดกิจกรรม: report.visitType/purposes เป็นหลัก, ไม่มีรายงาน → actionType (รองรับทั้ง key + label)
+      const hasTrain = (p.report?.purposes ?? []).includes('training');
+      row[canonPlanKey(p.actionType, p.report?.visitType, hasTrain)]++;
+    }
+
+    // รวม sales/closer ที่ active ทุกคน (แม้ 0 กิจกรรม) — sale ที่เพิ่งสร้าง/ยังไม่มีงานก็โผล่ในรายงาน
+    // (เคารพ role filter: ถ้า sales ดูของตัวเอง จะได้เฉพาะตัวเอง)
+    const activeEmps = await this.prisma.employee.findMany({
+      where: {
+        isActive: true,
+        position: { in: ['sales', 'closer'] },
+        ...(rf.employeeId ? { id: rf.employeeId as string } : {}),
+      },
+      select: { id: true, code: true, name: true },
+    });
+    for (const e of activeEmps) {
+      if (!empMap.has(e.id)) {
+        empMap.set(e.id, {
+          id: e.id, code: e.code, name: e.name,
+          visit_agency: 0, agency_brings_client: 0, training: 0, other: 0,
+          call: 0, orientation: 0, customer: 0, holding: 0, followupCustomer: 0, walkIn: 0,
+          total: 0, completed: 0, withReport: 0, leads: 0,
+        });
+      }
+    }
+
+    // Walk-in / Office visits per employee (sale records a customer coming to the office)
+    const ovis = await this.prisma.officeVisit.findMany({
+      where: { visitAt: { gte: new Date(from), lte: new Date(to) } },
+      select: { saleId: true },
+    }).catch(() => [] as any[]);
+    const ovSaleIds = [...new Set((ovis as any[]).map((o) => o.saleId).filter(Boolean) as string[])];
+    if (ovSaleIds.length) {
+      const emps = await this.prisma.employee.findMany({
+        where: { userId: { in: ovSaleIds } },
+        select: { id: true, code: true, name: true, userId: true },
+      });
+      const userToEmp = new Map(emps.map((e) => [e.userId as string, e]));
+      for (const o of ovis as any[]) {
+        const emp = o.saleId ? userToEmp.get(o.saleId) : undefined;
+        if (!emp) continue;
+        if (rf.employeeId && emp.id !== rf.employeeId) continue; // respect sales scoping
+        if (!empMap.has(emp.id)) {
+          empMap.set(emp.id, {
+            id: emp.id, code: emp.code, name: emp.name,
+            visit_agency: 0, agency_brings_client: 0, training: 0, other: 0,
+            call: 0, orientation: 0, customer: 0, holding: 0, followupCustomer: 0, walkIn: 0,
+            total: 0, completed: 0, withReport: 0, leads: 0,
+          });
+        }
+        empMap.get(emp.id)!.walkIn++;
       }
     }
 
@@ -112,10 +176,19 @@ export class ReportService {
       taskCounts.get(tk.assignedToId)!.overdue++;
     }
 
-    const rows = [...empMap.values()].map((r) => ({
-      ...r,
-      ...(taskCounts.get(r.id) ?? emptyTaskCounts()),
-    })).sort((a, b) => b.total - a.total);
+    // รวมยอดจากแผน (plan actionType) + งาน (task tag) เข้าด้วยกัน (บวก ไม่ทับ)
+    const rows = [...empMap.values()].map((r) => {
+      const tc = taskCounts.get(r.id) ?? emptyTaskCounts();
+      return {
+        ...r,
+        call: r.call + tc.call,
+        orientation: r.orientation + tc.orientation,
+        customer: r.customer + tc.customer,
+        holding: r.holding + tc.holding,
+        followupCustomer: r.followupCustomer + tc.followupCustomer,
+        overdue: tc.overdue,
+      };
+    }).sort((a, b) => b.total - a.total);
 
     const grand = rows.reduce(
       (acc, r) => ({
@@ -132,12 +205,268 @@ export class ReportService {
         customer: acc.customer + r.customer,
         holding: acc.holding + r.holding,
         followupCustomer: acc.followupCustomer + r.followupCustomer,
+        walkIn: acc.walkIn + (r.walkIn ?? 0),
         overdue: acc.overdue + r.overdue,
       }),
-      { visit_agency: 0, agency_brings_client: 0, training: 0, other: 0, total: 0, completed: 0, withReport: 0, leads: 0, call: 0, orientation: 0, customer: 0, holding: 0, followupCustomer: 0, overdue: 0 },
+      { visit_agency: 0, agency_brings_client: 0, training: 0, other: 0, total: 0, completed: 0, withReport: 0, leads: 0, call: 0, orientation: 0, customer: 0, holding: 0, followupCustomer: 0, walkIn: 0, overdue: 0 },
     );
 
     return { from, to, rows, grand, actLabels: ACT_LABEL };
+  }
+
+  // ── Sale Activity Report: รายละเอียดกิจกรรมแบบ log (visit + showroom) ────────
+  async activityDetail(user: RequestUser, from: string, to: string, employeeId?: string) {
+    const rf = await this.roleFilter(user);
+    const fromD = new Date(from);
+    const toD = new Date(to);
+
+    // field visits
+    const plans = await this.prisma.visitPlan.findMany({
+      where: {
+        planDate: { gte: fromD, lte: toD },
+        ...(employeeId ? { employeeId } : rf),
+      },
+      include: {
+        employee: { select: { id: true, name: true } },
+        agency: { select: { name: true, managerName: true, phone: true } },
+        // every block shown on the Site Visit page must reach the report
+        report: { select: { summary: true, actionPlan: true, problems: true, interestLevel: true, purposes: true, newLeads: true, visitType: true, nextVisitDate: true } },
+        checkin: {
+          select: {
+            contactName: true, contactPosition: true, contactPhone: true, checkinAt: true, checkOutAt: true,
+            durationMinutes: true, gpsStatus: true, distanceMeters: true, _count: { select: { photos: true } },
+          },
+        },
+        _count: { select: { workPhotos: true } },
+      },
+      orderBy: { planDate: 'asc' },
+    });
+
+    // Conversation logs written on the Site Visit page (latest per visit)
+    const planIds = plans.map((p) => p.id);
+    const convLogs = planIds.length
+      ? await this.prisma.conversationLog.findMany({
+          where: { visitPlanId: { in: planIds } },
+          orderBy: { createdAt: 'desc' },
+          select: { visitPlanId: true, topic: true, details: true, result: true, nextAction: true, customerNeeds: true },
+        }).catch(() => [] as any[])
+      : [];
+    const convByPlan = new Map<string, any>();
+    for (const c of convLogs as any[]) if (c.visitPlanId && !convByPlan.has(c.visitPlanId)) convByPlan.set(c.visitPlanId, c);
+
+    // showroom appointments (sale is a User; role-scope by sale = current user for sales)
+    const appts = await this.prisma.appointment.findMany({
+      where: {
+        apptDate: { gte: fromD, lte: toD },
+        ...(rf.employeeId && user.activeRole === 'sales' ? { saleId: user.id } : {}),
+      },
+      include: {
+        agency: { select: { name: true, managerName: true, phone: true } },
+        sale: { select: { id: true, name: true } },
+        report: { select: { topics: true, remarks: true, salesOpportunity: true } },
+      },
+      orderBy: { apptDate: 'asc' },
+    });
+
+    const fmtT = (d?: Date | null) => (d ? new Date(d).toLocaleTimeString('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' }) : '');
+
+    type Row = {
+      createdAt: string; activityDate: string; employeeName: string;
+      keyActivity: string; subject: string; customer: string;
+      contactName: string; phone: string; note: string; activityReport: string; status: string;
+      tags: string[];
+    };
+
+    // Follow-up flags (NEED ANS / NEED CONTRACT / REPORT) live on the matrix marks — attach to matching visit rows
+    const markRows = await this.prisma.agencyActivityMark.findMany({
+      where: { date: { gte: fromD, lte: toD }, ...(employeeId ? { employeeId } : rf) },
+      select: { agencyId: true, employeeId: true, date: true, tags: true },
+    }).catch(() => [] as any[]);
+    const tagMap = new Map<string, string[]>();
+    for (const m of markRows as any[]) {
+      if (!m.tags?.length) continue;
+      const key = `${m.agencyId}|${m.employeeId}|${new Date(m.date).toISOString().slice(0, 10)}`;
+      tagMap.set(key, [...new Set([...(tagMap.get(key) ?? []), ...m.tags])]);
+    }
+
+    // Remove internal tags so the Note column shows real content
+    const cleanNote = (n?: string | null) =>
+      (n ?? '').replace(/\[matrix\]/gi, '').replace(/\[AssignmentPlan:[^\]]*\]/gi, '').replace(/AI auto-plan/gi, '').trim();
+
+    const visitRows: Row[] = plans.map((p) => {
+      const ck = p.checkin as any;
+      const conv = convByPlan.get(p.id);
+      const photoCount = (ck?._count?.photos ?? 0) + ((p as any)._count?.workPhotos ?? 0);
+
+      // Every Site Visit block → the report: report → conversation log → check-in facts
+      const reportParts = [p.report?.summary, p.report?.actionPlan, p.report?.problems].filter(Boolean);
+      const convParts = conv
+        ? [conv.topic && `Talk: ${conv.topic}`, conv.details, conv.customerNeeds && `Needs: ${conv.customerNeeds}`,
+           conv.result && `Result: ${conv.result}`, conv.nextAction && `Next: ${conv.nextAction}`].filter(Boolean)
+        : [];
+      const checkinParts = ck
+        ? [ck.checkinAt ? `Checked in ${fmtT(ck.checkinAt)}` : '',
+           ck.checkOutAt ? `out ${fmtT(ck.checkOutAt)}` : '',
+           ck.contactName ? `Met ${ck.contactName}${ck.contactPosition ? ` (${ck.contactPosition})` : ''}` : '',
+           ck.durationMinutes ? `${ck.durationMinutes} min on site` : '',
+           ck.gpsStatus ? `GPS ${ck.gpsStatus}${ck.distanceMeters != null ? ` ${ck.distanceMeters}m` : ''}` : ''].filter(Boolean)
+        : [];
+      const extraParts = [
+        (p.report?.purposes ?? []).length ? `Purpose: ${(p.report!.purposes as string[]).join(', ')}` : '',
+        p.report?.interestLevel ? `Interest: ${p.report.interestLevel}` : '',
+        p.report?.newLeads ? `${p.report.newLeads} lead(s)` : '',
+        p.report?.nextVisitDate ? `Next visit ${new Date(p.report.nextVisitDate).toISOString().slice(0, 10)}` : '',
+        photoCount ? `${photoCount} photo(s)` : '',
+      ].filter(Boolean);
+
+      const activityReport = [
+        reportParts.join(' | '),
+        convParts.join(' · '),
+        checkinParts.join(' · '),
+        extraParts.join(' · '),
+      ].filter(Boolean).join(' — ');
+
+      return {
+        createdAt: p.createdAt.toISOString(),
+        activityDate: p.planDate.toISOString(),
+        employeeName: p.employee?.name ?? '',
+        keyActivity: p.actionType ?? 'visit',
+        subject: p.requestDetails ?? '',
+        customer: p.agency?.name ?? '',
+        contactName: ck?.contactName || p.agency?.managerName || '',
+        phone: ck?.contactPhone || p.agency?.phone || '',
+        note: cleanNote(p.note) || cleanNote(p.callNote) || '',
+        activityReport,
+        status: p.status,
+        tags: tagMap.get(`${p.agencyId}|${p.employeeId}|${p.planDate.toISOString().slice(0, 10)}`) ?? [],
+      };
+    });
+
+    const apptRows: Row[] = appts.map((a) => ({
+      createdAt: a.createdAt.toISOString(),
+      activityDate: `${a.apptDate.toISOString().slice(0, 10)}T00:00:00Z`,
+      employeeName: a.sale?.name ?? '',
+      keyActivity: a.meetingType || a.apptType || 'showroom',
+      subject: a.purpose ?? '',
+      customer: a.agency?.name ?? '',
+      contactName: a.contactPerson ?? a.agency?.managerName ?? '',
+      phone: a.contactPhone ?? a.agency?.phone ?? '',
+      note: a.notes ?? '',
+      activityReport: [a.report?.topics, a.report?.salesOpportunity, a.report?.remarks].filter(Boolean).join(' | '),
+      status: `${a.status}${fmtT(a.startTime) ? ` (${fmtT(a.startTime)})` : ''}`,
+      tags: [],
+    }));
+
+    // Office / walk-in visits (customer comes to office) — recorded by sale/closer, must appear in the report
+    const officeVisits = await this.prisma.officeVisit.findMany({
+      where: {
+        visitAt: { gte: fromD, lte: toD },
+        ...(rf.employeeId && user.activeRole === 'sales' ? { saleId: user.id } : {}),
+      },
+      orderBy: { visitAt: 'asc' },
+    }).catch(() => [] as any[]);
+    const ovSaleIds = [...new Set(officeVisits.map((o) => o.saleId).filter(Boolean) as string[])];
+    const ovSales = ovSaleIds.length
+      ? await this.prisma.user.findMany({ where: { id: { in: ovSaleIds } }, select: { id: true, name: true } })
+      : [];
+    const ovSaleMap = new Map(ovSales.map((u) => [u.id, u.name]));
+    const OV_PURPOSE: Record<string, string> = {
+      walk_in: 'Walk-in', appointment: 'Appointment', payment: 'Payment',
+      document: 'Document signing', inspection: 'Inspection', other: 'Other',
+    };
+    const officeRows: Row[] = officeVisits.map((o) => {
+      const photoCount = Array.isArray(o.photos) ? (o.photos as unknown[]).length : 0;
+      return {
+        createdAt: o.createdAt.toISOString(),
+        activityDate: new Date(o.visitAt).toISOString(),
+        employeeName: (o.saleId ? ovSaleMap.get(o.saleId) : '') ?? '',
+        keyActivity: 'walk_in',
+        subject: `Office visit — ${OV_PURPOSE[o.purpose] ?? o.purpose}`,
+        customer: o.customerName ?? '',
+        contactName: o.customerName ?? '',
+        phone: o.customerPhone ?? '',
+        note: o.note ?? '',
+        activityReport: [o.result, o.nextAction && `Next: ${o.nextAction}`, photoCount ? `${photoCount} photo(s)` : '']
+          .filter(Boolean).join(' · '),
+        status: o.status,
+        tags: [],
+      };
+    });
+
+    // Bookings (unit reservations recorded by sale) — must appear in the activity report
+    const bookings = await this.prisma.booking.findMany({
+      where: {
+        OR: [
+          { bookingDate: { gte: fromD, lte: toD } },
+          { AND: [{ bookingDate: null }, { createdAt: { gte: fromD, lte: toD } }] },
+        ],
+        ...(rf.employeeId && user.activeRole === 'sales' ? { saleId: user.id } : {}),
+      },
+      orderBy: { createdAt: 'asc' },
+    }).catch(() => [] as any[]);
+    const bSaleIds = [...new Set((bookings as any[]).map((b) => b.saleId).filter(Boolean) as string[])];
+    const bSales = bSaleIds.length ? await this.prisma.user.findMany({ where: { id: { in: bSaleIds } }, select: { id: true, name: true } }) : [];
+    const bSaleMap = new Map(bSales.map((u) => [u.id, u.name]));
+    const bAgencyIds = [...new Set((bookings as any[]).map((b) => b.agencyId).filter(Boolean) as string[])];
+    const bAgencies = bAgencyIds.length ? await this.prisma.agency.findMany({ where: { id: { in: bAgencyIds } }, select: { id: true, name: true } }) : [];
+    const bAgencyMap = new Map(bAgencies.map((a) => [a.id, a.name]));
+    const bookingRows: Row[] = (bookings as any[]).map((b) => ({
+      createdAt: b.createdAt.toISOString(),
+      activityDate: new Date(b.bookingDate ?? b.createdAt).toISOString(),
+      employeeName: (b.saleId ? bSaleMap.get(b.saleId) : '') ?? '',
+      keyActivity: 'booking',
+      subject: [b.projectName, b.unit && `Unit ${b.unit}`].filter(Boolean).join(' · ') || b.bookingNo,
+      customer: b.customerName || (b.agencyId ? bAgencyMap.get(b.agencyId) : '') || '',
+      contactName: b.customerName || '',
+      phone: '',
+      note: b.note ?? '',
+      activityReport: [b.sellingPrice ? `Price THB ${Number(b.sellingPrice).toLocaleString()}` : '', b.bookingFee ? `Fee THB ${Number(b.bookingFee).toLocaleString()}` : '', b.paymentMethod].filter(Boolean).join(' · '),
+      status: b.status,
+      tags: [],
+    }));
+
+    // Deposits (booking money) — recorded against a lead/agency
+    const deposits = await this.prisma.agencyDeposit.findMany({
+      where: {
+        OR: [
+          { depositDate: { gte: fromD, lte: toD } },
+          { AND: [{ depositDate: null }, { createdAt: { gte: fromD, lte: toD } }] },
+        ],
+      },
+      include: { lead: { select: { agencyName: true } } },
+      orderBy: { createdAt: 'asc' },
+    }).catch(() => [] as any[]);
+    // Attribute a deposit to the seller who manages that agency (best effort, by agency name)
+    const depAgencyNames = [...new Set((deposits as any[]).map((d) => d.lead?.agencyName).filter(Boolean) as string[])];
+    const depAgencies = depAgencyNames.length
+      ? await this.prisma.agency.findMany({
+          where: { name: { in: depAgencyNames } },
+          select: { name: true, assignments: { where: { isActive: true }, select: { employee: { select: { name: true } } } } },
+        })
+      : [];
+    const depSellerByAgency = new Map(depAgencies.map((a) => [a.name, a.assignments.map((x) => x.employee.name).join(', ')]));
+    let depositRows: Row[] = (deposits as any[]).map((d) => ({
+      createdAt: d.createdAt.toISOString(),
+      activityDate: new Date(d.depositDate ?? d.createdAt).toISOString(),
+      employeeName: depSellerByAgency.get(d.lead?.agencyName) ?? '',
+      keyActivity: 'deposit',
+      subject: d.lead?.agencyName ?? '',
+      customer: d.lead?.agencyName ?? '',
+      contactName: '',
+      phone: '',
+      note: d.refundReason ?? '',
+      activityReport: [`THB ${Number(d.depositAmount).toLocaleString()}`, d.paymentMethod, d.agreementNo && `Agreement ${d.agreementNo}`].filter(Boolean).join(' · '),
+      status: d.depositStatus,
+      tags: [],
+    }));
+    // Respect sales role scoping: a sale only sees deposits for agencies they manage
+    if (rf.employeeId && user.activeRole === 'sales') {
+      const myName = (await this.prisma.employee.findUnique({ where: { id: rf.employeeId as string }, select: { name: true } }))?.name ?? '';
+      depositRows = depositRows.filter((r) => r.employeeName.includes(myName));
+    }
+
+    const rows = [...visitRows, ...apptRows, ...officeRows, ...bookingRows, ...depositRows].sort((x, y) => (x.activityDate < y.activityDate ? -1 : x.activityDate > y.activityDate ? 1 : 0));
+    return { from, to, rows };
   }
 
   // ── Report 2: Monthly Submission Log ───────────────────────────────────────
@@ -361,6 +690,46 @@ export class ReportService {
     };
   }
 
+  // ── Daily tracker: detail for one employee on one day (balloon popover) ──────
+  async dailyTrackerDetail(employeeId: string, date: string) {
+    const day = new Date(date + 'T00:00:00');
+    const start = new Date(day); start.setHours(0, 0, 0, 0);
+    const end = new Date(day); end.setHours(23, 59, 59, 999);
+
+    const plans = await this.prisma.visitPlan.findMany({
+      where: { employeeId, planDate: { gte: start, lte: end }, status: 'done' },
+      include: {
+        agency: { select: { id: true, name: true, code: true, zone: true } },
+        report: { select: { visitType: true, purposes: true, summary: true, interestLevel: true, newLeads: true } },
+        checkin: { select: { checkinAt: true, checkOutAt: true, durationMinutes: true, distanceMeters: true } },
+      },
+      orderBy: { planDate: 'asc' },
+    });
+
+    const employee = await this.prisma.employee.findUnique({
+      where: { id: employeeId }, select: { name: true, code: true },
+    });
+
+    return {
+      employee: employee?.name ?? '',
+      date,
+      count: plans.length,
+      visits: plans.map((p) => ({
+        agencyId: p.agency?.id ?? null,
+        agencyName: p.agency?.name ?? '',
+        agencyCode: p.agency?.code ?? '',
+        zone: p.agency?.zone ?? null,
+        visitType: p.report?.visitType ?? null,
+        purposes: p.report?.purposes ?? [],
+        summary: p.report?.summary ?? null,
+        interestLevel: p.report?.interestLevel ?? null,
+        newLeads: p.report?.newLeads ?? 0,
+        checkinAt: p.checkin?.checkinAt ?? null,
+        durationMinutes: p.checkin?.durationMinutes ?? null,
+      })),
+    };
+  }
+
   // ── Report 3: Agency Performance ───────────────────────────────────────────
   async agencyPerformance(user: RequestUser, from: string, to: string) {
     const dateFilter = { gte: new Date(from), lte: new Date(to) };
@@ -379,7 +748,9 @@ export class ReportService {
             code: true,
             name: true,
             zone: true,
+            province: true,
             level: true,
+            tier: true,
             gradeRelationship: true,
           },
         },
@@ -412,20 +783,26 @@ export class ReportService {
     }
 
     // 4) Aggregate per agency
+    // NOTE: field names below MUST match the frontend AgRow interface
+    // (ReportsPage AgencyPerfTab): id/code/name/zone/province/level/tier/
+    // visits/completed/withReport/leads/avgInterest/lastVisit/score.
     type AgRow = {
-      agencyId: string;
-      agencyCode: string;
-      agencyName: string;
+      id: string;
+      code: string;
+      name: string;
       zone: string | null;
-      grade: string | null;
-      totalVisits: number;          // done plans
-      totalReports: number;         // plans with VisitReport
+      province: string | null;
+      level: string | null;
+      tier: string | null;
+      visits: number;               // all plans (planned) in range
+      completed: number;            // done plans
+      withReport: number;           // plans with VisitReport
       posmGiven: number;
       salesAmount: number;
-      lastVisitDate: string | null; // most recent done planDate
+      lastVisit: string | null;     // most recent done planDate
       interestScoreSum: number;     // accumulate numeric score for avg
       interestCount: number;
-      newLeads: number;
+      leads: number;
     };
 
     const agMap = new Map<string, AgRow>();
@@ -434,32 +811,36 @@ export class ReportService {
       const a = p.agency;
       if (!agMap.has(a.id)) {
         agMap.set(a.id, {
-          agencyId: a.id,
-          agencyCode: a.code,
-          agencyName: a.name,
+          id: a.id,
+          code: a.code,
+          name: a.name,
           zone: a.zone ?? null,
-          grade: a.level ?? null,
-          totalVisits: 0,
-          totalReports: 0,
+          province: a.province ?? null,
+          level: a.level ?? null,
+          tier: a.tier ?? null,
+          visits: 0,
+          completed: 0,
+          withReport: 0,
           posmGiven: posmByAgency.get(a.id) ?? 0,
           salesAmount: salesByAgency.get(a.id) ?? 0,
-          lastVisitDate: null,
+          lastVisit: null,
           interestScoreSum: 0,
           interestCount: 0,
-          newLeads: 0,
+          leads: 0,
         });
       }
       const row = agMap.get(a.id)!;
+      row.visits++;
 
       if (p.status === 'done') {
-        row.totalVisits++;
+        row.completed++;
         const ds = p.planDate.toISOString().slice(0, 10);
-        if (!row.lastVisitDate || ds > row.lastVisitDate) row.lastVisitDate = ds;
+        if (!row.lastVisit || ds > row.lastVisit) row.lastVisit = ds;
       }
 
       if (p.report) {
-        row.totalReports++;
-        row.newLeads += p.report.newLeads ?? 0;
+        row.withReport++;
+        row.leads += p.report.newLeads ?? 0;
         const il = p.report.interestLevel;
         const score = il === 'high' ? 3 : il === 'medium' ? 2 : il === 'low' ? 1 : 0;
         if (score > 0) {
@@ -470,16 +851,16 @@ export class ReportService {
     }
 
     const rows = [...agMap.values()]
-      .map(({ interestScoreSum, interestCount, ...r }) => ({
-        ...r,
-        interestLevel:
-          interestCount > 0
-            ? (['', 'low', 'medium', 'high'][
-                Math.round(interestScoreSum / interestCount)
-              ] ?? null)
-            : null,
-      }))
-      .sort((a, b) => b.totalVisits - a.totalVisits);
+      .map(({ interestScoreSum, interestCount, ...r }) => {
+        const avgInterest = interestCount > 0 ? Math.round(interestScoreSum / interestCount) : 0;
+        // score 0-100: completion + reporting + engagement + interest
+        const score = Math.min(
+          100,
+          r.completed * 15 + r.withReport * 10 + r.leads * 5 + avgInterest * 5,
+        );
+        return { ...r, avgInterest, score };
+      })
+      .sort((a, b) => b.score - a.score);
 
     return { from, to, rows };
   }

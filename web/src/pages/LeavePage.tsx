@@ -3,7 +3,7 @@ import {
   Box, Typography, Paper, Table, TableHead, TableRow, TableCell, TableBody,
   Button, Stack, Chip, Dialog, DialogTitle, DialogContent, DialogActions,
   TextField, MenuItem, Select, FormControl, InputLabel, Alert,
-  Tabs, Tab, Card, CardContent, Grid,
+  Tabs, Tab, Card, CardContent, Grid, useMediaQuery,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
@@ -43,6 +43,7 @@ interface HistoryRecord {
 export default function LeavePage() {
   const { t } = useT();
   const { user } = useAuth();
+  const isMobile = useMediaQuery('(max-width:600px)');
   const isManager = ['manager', 'super_admin', 'admin', 'closer'].includes(user?.activeRole ?? '');
 
   const LEAVE_TYPES = [
@@ -367,7 +368,51 @@ export default function LeavePage() {
       <Stack direction="row" spacing={1} mb={2} justifyContent="flex-end">
         <ExportPdfButton tableId="history-table" filename="leave-history" title="Leave History" size="small" variant="outlined" />
       </Stack>
-      <Paper variant="outlined">
+      {isMobile ? (
+        <Stack spacing={1}>
+          {historyRows.map((r) => (
+            <Paper key={r.id} variant="outlined" sx={{ p: 1.5 }}>
+              <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
+                <Box>
+                  <Typography variant="body2" fontWeight={700}>{r.employee.name}</Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {r.employee.code}
+                  </Typography>
+                </Box>
+                <Chip size="small" label={leaveTypeLabel(r.leaveType)} />
+              </Stack>
+              <Stack spacing={0.5} mt={1}>
+                <Typography variant="caption" color="text.secondary">
+                  Date: <Typography component="span" variant="caption" color="text.primary">{r.date?.slice(0, 10)}</Typography>
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  Count: <Typography component="span" variant="caption" color="text.primary">{r.count}</Typography>
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  Late Arrivals: <Typography component="span" variant="caption" color="text.primary">{r.lateArrivalCount || 0}</Typography>
+                </Typography>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  <Typography variant="caption" color="text.secondary">Warnings:</Typography>
+                  {r.warningCount || 0 > 0 ? (
+                    <Chip size="small" color="error" label={`${r.warningCount}`} variant="outlined" />
+                  ) : (
+                    <Typography variant="caption" color="text.primary">—</Typography>
+                  )}
+                </Box>
+                <Typography variant="caption" color="text.secondary">
+                  Reason: <Typography component="span" variant="caption" color="text.primary">{r.reason || '—'}</Typography>
+                </Typography>
+              </Stack>
+            </Paper>
+          ))}
+          {historyRows.length === 0 && (
+            <Typography variant="body2" color="text.secondary" align="center" sx={{ py: 2 }}>
+              {t('leave.noData')}
+            </Typography>
+          )}
+        </Stack>
+      ) : (
+      <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
         <Table size="small" id="history-table">
           <TableHead>
             <TableRow>
@@ -421,6 +466,7 @@ export default function LeavePage() {
           </TableBody>
         </Table>
       </Paper>
+      )}
     </Box>
   );
 
@@ -452,7 +498,78 @@ export default function LeavePage() {
           <Stack direction="row" spacing={1} mb={2} justifyContent="flex-end">
             <ExportPdfButton tableId="leave-table" filename="leave-requests" title="Leave" size="small" variant="outlined" />
           </Stack>
-          <Paper variant="outlined">
+          {isMobile ? (
+          <Stack spacing={1}>
+            {filtered.map((r) => (
+              <Paper key={r.id} variant="outlined" sx={{ p: 1.5 }}>
+                <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
+                  <Box>
+                    {isManager && (
+                      <>
+                        <Typography variant="body2" fontWeight={700}>{r.employee.name}</Typography>
+                        <Typography variant="caption" color="text.secondary">{r.employee.code}</Typography>
+                      </>
+                    )}
+                    <Typography variant={isManager ? 'caption' : 'body2'} fontWeight={isManager ? 400 : 700}
+                      color={isManager ? 'text.secondary' : 'text.primary'} display="block">
+                      {leaveTypeLabel(r.leaveType)}
+                    </Typography>
+                  </Box>
+                  <Chip size="small" color={statusColor(r.status)} label={statusLabel(r.status)} />
+                </Stack>
+                <Stack spacing={0.5} mt={1}>
+                  <Typography variant="caption" color="text.secondary">
+                    {t('leave.colStart')}: <Typography component="span" variant="caption" color="text.primary">{r.startDate?.slice(0, 10)}</Typography>
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {t('leave.colEnd')}: <Typography component="span" variant="caption" color="text.primary">{r.endDate?.slice(0, 10)}</Typography>
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {t('leave.colDays')}: <Typography component="span" variant="caption" color="text.primary">{r.days}</Typography>
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {t('leave.colReason')}: <Typography component="span" variant="caption" color="text.primary">{r.reason || '—'}</Typography>
+                  </Typography>
+                  {r.rejectedReason && (
+                    <Typography variant="caption" color="error" display="block">
+                      {t('leave.rejectedPrefix')}{r.rejectedReason}
+                    </Typography>
+                  )}
+                </Stack>
+                <Stack direction="row" spacing={0.5} mt={1} alignItems="center" flexWrap="wrap">
+                  {isManager && r.status === 'pending' && (
+                    <>
+                      <Button size="small" color="success" startIcon={<CheckCircleIcon />}
+                        onClick={() => handleApprove(r.id)}>
+                        {t('leave.approve')}
+                      </Button>
+                      <Button size="small" color="error" startIcon={<CancelIcon />}
+                        onClick={() => { setRejectId(r.id); setRejectReason(''); }}>
+                        {t('leave.reject')}
+                      </Button>
+                    </>
+                  )}
+                  {!isManager && r.status === 'pending' && (
+                    <Button size="small" color="error" onClick={() => handleCancel(r.id)}>
+                      {t('leave.cancel')}
+                    </Button>
+                  )}
+                  {r.approvedBy && (
+                    <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center' }}>
+                      {t('leave.approvedBy')} {r.approvedBy.name}
+                    </Typography>
+                  )}
+                </Stack>
+              </Paper>
+            ))}
+            {filtered.length === 0 && (
+              <Typography variant="body2" color="text.secondary" align="center" sx={{ py: 2 }}>
+                {t('leave.noData')}
+              </Typography>
+            )}
+          </Stack>
+          ) : (
+          <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
             <Table size="small" id="leave-table">
               <TableHead>
                 <TableRow>
@@ -530,6 +647,7 @@ export default function LeavePage() {
               </TableBody>
             </Table>
           </Paper>
+          )}
         </>
       )}
 

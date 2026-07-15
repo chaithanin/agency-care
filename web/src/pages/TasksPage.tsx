@@ -4,6 +4,7 @@ import {
   DialogContent, DialogTitle, Divider, FormControl, FormControlLabel, IconButton,
   InputLabel, LinearProgress, MenuItem, Paper, Select, Stack, Switch, Tab, Table,
   TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Tooltip, Typography,
+  useMediaQuery,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
@@ -15,6 +16,8 @@ import PersonIcon from '@mui/icons-material/Person';
 import EditIcon from '@mui/icons-material/Edit';
 import SearchIcon from '@mui/icons-material/Search';
 import RepeatIcon from '@mui/icons-material/Repeat';
+import EventRepeatIcon from '@mui/icons-material/EventRepeat';
+import CancelIcon from '@mui/icons-material/Cancel';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useT } from '../i18n';
@@ -25,9 +28,11 @@ interface Task {
   description?: string;
   dueDate?: string;
   priority: 'high' | 'medium' | 'low';
-  status: 'pending' | 'in_progress' | 'done' | 'overdue';
+  status: 'pending' | 'in_progress' | 'done' | 'overdue' | 'cancelled';
   type: 'manual' | 'auto' | 'ai';
   tag?: string | null;
+  reason?: string | null;
+  carryCount?: number;
   customerName?: string | null;
   isRecurring?: boolean;
   assignedTo: { id: string; name: string; code: string };
@@ -44,14 +49,17 @@ interface Opt { id: string; code: string; name: string; }
 interface Summary { pending: number; inProgress: number; done: number; overdue: number; total: number }
 
 const priorityColor = (p: string) => p === 'high' ? 'error' : p === 'medium' ? 'warning' : 'default';
-const statusColor = (s: string) => s === 'done' ? 'success' : s === 'overdue' ? 'error' : s === 'in_progress' ? 'info' : 'default';
+const statusColor = (s: string) => s === 'done' ? 'success' : s === 'overdue' ? 'error' : s === 'cancelled' ? 'default' : s === 'in_progress' ? 'info' : 'default';
+// Color by number of days carried over (roll-over): green → yellow → orange → red
+const agingColor = (d: number) => d >= 6 ? '#B04A38' : d >= 4 ? '#E4762B' : d >= 2 ? '#B87A15' : '#157A5B';
 const typeIcon = (tp: string) => tp === 'ai' ? <SmartToyIcon fontSize="small" /> : tp === 'auto' ? <AutoAwesomeIcon fontSize="small" /> : <PersonIcon fontSize="small" />;
 
-const TASK_TAGS = ['call', 'visit', 'orientation', 'customer', 'followup', 'delivery', 'event', 'other'];
+const TASK_TAGS = ['call', 'visit', 'orientation', 'customer', 'followup', 'followup_hold', 'delivery', 'event', 'meeting', 'training', 'internal', 'other'];
 
 export default function TasksPage() {
   const { user } = useAuth();
   const { t } = useT();
+  const isMobile = useMediaQuery('(max-width:600px)');
   const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? '');
   const isCloser = user?.activeRole === 'closer';
   const isManager = isAdmin || isCloser;
@@ -173,6 +181,24 @@ export default function TasksPage() {
 
   const setStatus = async (id: string, status: string) => {
     try { await api.patch(`/tasks/${id}`, { status }); load(); }
+    catch (e) { setMsg(errMsg(e)); }
+  };
+
+  // Cancel task + record reason (can't do → Keep Log)
+  const [cancelFor, setCancelFor] = useState<Task | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const doCancel = async () => {
+    if (!cancelFor) return;
+    try {
+      await api.patch(`/tasks/${cancelFor.id}`, { status: 'cancelled', reason: cancelReason });
+      setCancelFor(null); setCancelReason(''); load();
+    } catch (e) { setMsg(errMsg(e)); }
+  };
+
+  // Move to next day (manual roll-over)
+  const moveTomorrow = async (id: string) => {
+    const tmr = new Date(); tmr.setDate(tmr.getDate() + 1);
+    try { await api.patch(`/tasks/${id}`, { dueDate: tmr.toISOString().slice(0, 10) }); load(); }
     catch (e) { setMsg(errMsg(e)); }
   };
 
@@ -302,7 +328,13 @@ export default function TasksPage() {
                       <Chip size="small" label={t(`tk.${tk.status}`)} color={statusColor(tk.status) as any} variant="outlined" />
                       <Chip size="small" label={t(`tk.${tk.type}`)} variant="outlined" />
                       {tk.tag && <Chip size="small" label={tk.tag} variant="outlined" color="info" />}
+                      {!!tk.carryCount && tk.carryCount > 0 && tk.status !== 'done' && tk.status !== 'cancelled' && (
+                        <Chip size="small" label={`${tk.carryCount} days overdue`} sx={{ bgcolor: agingColor(tk.carryCount), color: '#fff', fontWeight: 700 }} />
+                      )}
                     </Stack>
+                    {tk.status === 'cancelled' && tk.reason && (
+                      <Typography variant="caption" sx={{ color: 'error.main', display: 'block', mt: 0.5 }}>✖ Reason: {tk.reason}</Typography>
+                    )}
                     {tk.description && <Typography variant="body2" color="text.secondary" mt={0.5}>{tk.description}</Typography>}
                     <Stack direction="row" spacing={2} mt={0.5} flexWrap="wrap">
                       <Typography variant="caption" color="text.secondary">{t('tk.assignTo')}: {tk.assignedTo.name}</Typography>
@@ -324,9 +356,19 @@ export default function TasksPage() {
                         <IconButton size="small" onClick={() => setStatus(tk.id, 'in_progress')}><PlayArrowIcon fontSize="small" /></IconButton>
                       </Tooltip>
                     )}
-                    {tk.status !== 'done' && (
+                    {tk.status !== 'done' && tk.status !== 'cancelled' && (
                       <Tooltip title={t('tk.done')}>
                         <IconButton size="small" color="success" onClick={() => setStatus(tk.id, 'done')}><CheckCircleOutlineIcon fontSize="small" /></IconButton>
+                      </Tooltip>
+                    )}
+                    {tk.status !== 'done' && tk.status !== 'cancelled' && (
+                      <Tooltip title="Move to tomorrow">
+                        <IconButton size="small" onClick={() => moveTomorrow(tk.id)}><EventRepeatIcon fontSize="small" /></IconButton>
+                      </Tooltip>
+                    )}
+                    {tk.status !== 'done' && tk.status !== 'cancelled' && (
+                      <Tooltip title="Can't do / Cancel (record reason)">
+                        <IconButton size="small" color="warning" onClick={() => { setCancelReason(''); setCancelFor(tk); }}><CancelIcon fontSize="small" /></IconButton>
                       </Tooltip>
                     )}
                     {(tk.type === 'manual' || isAdmin) && (
@@ -347,8 +389,37 @@ export default function TasksPage() {
       {tab === 1 && (
         <>
           {followupMsg && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setFollowupMsg('')}>{followupMsg}</Alert>}
-          <Paper>
-            <Table size="small">
+          {isMobile ? (
+            /* ── Mobile: card view ── */
+            <Stack spacing={1}>
+              {followups.length === 0 && <Typography color="text.secondary" textAlign="center" py={3}>{t('tk.noFollowup')}</Typography>}
+              {followups.map((fu) => (
+                <Paper key={fu.id} variant="outlined" sx={{ p: 1.5, opacity: fu.status === 'done' ? 0.55 : 1 }}>
+                  <Stack direction="row" justifyContent="space-between" alignItems="flex-start" mb={0.5}>
+                    <Typography variant="body2" fontWeight={600} sx={{ textDecoration: fu.status === 'done' ? 'line-through' : 'none', flex: 1, pr: 1 }}>
+                      {fu.title}
+                    </Typography>
+                    {fu.status !== 'done' && (
+                      <Tooltip title={t('tk.markDone')}>
+                        <IconButton size="small" color="success" onClick={() => markFollowupDone(fu.id)}>
+                          <CheckCircleOutlineIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                    )}
+                  </Stack>
+                  {fu.detail && <Typography variant="caption" color="text.secondary" display="block">{fu.detail}</Typography>}
+                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap mt={0.75} alignItems="center">
+                    <Chip size="small" label={fu.status} color={fu.status === 'done' ? 'success' : 'default'} variant="outlined" />
+                    <Typography variant="caption" color="text.secondary">📅 {fu.dueDate ? fu.dueDate.slice(0, 10) : '—'}</Typography>
+                    {fu.agencyName && <Typography variant="caption" color="text.secondary">🏢 {fu.agencyName}</Typography>}
+                    {fu.assigneeName && <Typography variant="caption" color="text.secondary">👤 {fu.assigneeName}</Typography>}
+                  </Stack>
+                </Paper>
+              ))}
+            </Stack>
+          ) : (
+          <Paper sx={{ overflowX: 'auto' }}>
+            <Table size="small" sx={{ minWidth: 640 }}>
               <TableHead>
                 <TableRow>
                   <TableCell>{t('tk.followupDueDate')}</TableCell>
@@ -395,6 +466,7 @@ export default function TasksPage() {
               </TableBody>
             </Table>
           </Paper>
+          )}
         </>
       )}
 
@@ -516,6 +588,20 @@ export default function TasksPage() {
         <DialogActions>
           <Button onClick={() => setEditOpen(false)}>{t('common.cancel')}</Button>
           <Button variant="contained" onClick={saveEdit} disabled={!editForm.title}>{t('common.save')}</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Cancel task + record reason */}
+      <Dialog open={!!cancelFor} onClose={() => setCancelFor(null)} fullWidth maxWidth="xs">
+        <DialogTitle>Can't Do / Cancel Task</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" mb={1.5} noWrap>{cancelFor?.title}</Typography>
+          <TextField autoFocus fullWidth multiline minRows={2} label="Reason (saved as a Log)"
+            value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setCancelFor(null)}>Close</Button>
+          <Button variant="contained" color="warning" onClick={doCancel} disabled={!cancelReason.trim()}>Confirm Cancel</Button>
         </DialogActions>
       </Dialog>
     </Box>

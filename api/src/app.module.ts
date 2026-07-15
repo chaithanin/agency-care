@@ -7,6 +7,8 @@ import { ServeStaticModule } from '@nestjs/serve-static';
 import { join } from 'path';
 import { AppController } from './app.controller';
 import { PrismaModule } from './prisma/prisma.module';
+import { AuditModule } from './audit/audit.module';
+import { RealtimeModule } from './realtime/realtime.module';
 import { StorageModule } from './storage/storage.module';
 import { AuthModule } from './auth/auth.module';
 import { EmployeeModule } from './employee/employee.module';
@@ -21,6 +23,10 @@ import { NotificationModule } from './notification/notification.module';
 import { ModelModule } from './model/model.module';
 import { RouteModule } from './route/route.module';
 import { AutoAssignModule } from './autoassign/autoassign.module';
+import { ConversationLogModule } from './conversation-log/conversation-log.module';
+import { ActivityConversationModule } from './activity-conversation/activity-conversation.module';
+import { HelpRequestModule } from './help-request/help-request.module';
+import { AnnouncementModule } from './announcement/announcement.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { SchedulingModule } from './scheduling/scheduling.module';
@@ -45,10 +51,22 @@ import { AppointmentModule } from './appointment/appointment.module';
 import { AiRiskModule } from './ai-risk/ai-risk.module';
 import { AiForecastModule } from './ai-forecast/ai-forecast.module';
 import { AiHealthModule } from './ai-health/ai-health.module';
+import { OnboardingModule } from './onboarding/onboarding.module';
+import { ProjectModule } from './project/project.module';
+import { AgencyMatrixModule } from './agency-matrix/agency-matrix.module';
+import { LocationModule } from './location/location.module';
+import { BookingModule } from './booking/booking.module';
 import { AcquisitionModule } from './acquisition/acquisition.module';
 import { DepositsModule } from './deposits/deposits.module';
+import { VenioModule } from './venio/venio.module';
 import { GoFiveModule } from './gofive/gofive.module';
 import { CalendarModule } from './calendar/calendar.module';
+import { WorkflowModule } from './workflow/workflow.module';
+import { PushModule } from './push/push.module';
+import { CustomerLeadModule } from './customer-lead/customer-lead.module';
+import { HomeModule } from './home/home.module';
+import { OfficeVisitModule } from './office-visit/office-visit.module';
+import { AgencyLocationModule } from './agency-location/agency-location.module';
 
 @Module({
   imports: [
@@ -67,6 +85,8 @@ import { CalendarModule } from './calendar/calendar.module';
       exclude: ['/api/{*path}'], // path-to-regexp v8 syntax (เดิม '/api*' พังใน v8)
     }),
     PrismaModule,
+    AuditModule,
+    RealtimeModule,
     StorageModule,
     AuthModule,
     EmployeeModule,
@@ -81,6 +101,10 @@ import { CalendarModule } from './calendar/calendar.module';
     ModelModule,
     RouteModule,
     AutoAssignModule,
+    ConversationLogModule,
+    ActivityConversationModule,
+    HelpRequestModule,
+    AnnouncementModule,
     AnalyticsModule,
     DashboardModule,
     SchedulingModule,
@@ -105,10 +129,22 @@ import { CalendarModule } from './calendar/calendar.module';
     AiRiskModule,
     AiForecastModule,
     AiHealthModule,
+    OnboardingModule,
+    ProjectModule,
+    AgencyMatrixModule,
+    LocationModule,
+    BookingModule,
     AcquisitionModule,
     DepositsModule,
+    VenioModule,
     GoFiveModule,
     CalendarModule,
+    WorkflowModule,
+    PushModule,
+    CustomerLeadModule,
+    HomeModule,
+    OfficeVisitModule,
+    AgencyLocationModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],

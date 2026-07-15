@@ -4,8 +4,9 @@ import {
   Table, TableHead, TableRow, TableCell, TableBody, Alert, Tabs, Tab,
   TextField, Select, MenuItem, FormControl, InputLabel, CircularProgress,
   Divider, Grid, Card, CardContent, CardHeader, IconButton, Tooltip,
+  Dialog, DialogTitle, DialogContent, DialogActions, Checkbox, Stack,
 } from '@mui/material';
-import { Send, Settings, History, NotificationsActive, CheckCircle, Error, PlayArrow } from '@mui/icons-material';
+import { Send, Settings, History, NotificationsActive, CheckCircle, Error, PlayArrow, Description, Add, Edit, Delete } from '@mui/icons-material';
 import { useT } from '../i18n';
 import { api } from '../api/client';
 import { ExportPdfButton } from '../components/ExportPdfButton';
@@ -16,9 +17,33 @@ interface NotifSetting {
   label: string;
   isEnabled: boolean;
   cronTime: string;
+  channelInApp: boolean;
+  channelPush: boolean;
   channelLine: boolean;
   channelEmail: boolean;
+  channelSms: boolean;
 }
+
+interface NotifTemplate {
+  id: string;
+  name: string;
+  event: string;
+  channels: string[];
+  subject: string | null;
+  body: string;
+  isActive: boolean;
+}
+
+const CHANNELS: { key: keyof NotifSetting; label: string }[] = [
+  { key: 'channelInApp', label: 'In-App' },
+  { key: 'channelPush', label: 'Push' },
+  { key: 'channelLine', label: 'LINE' },
+  { key: 'channelEmail', label: 'Email' },
+  { key: 'channelSms', label: 'SMS' },
+];
+
+const TEMPLATE_CHANNELS = ['in_app', 'push', 'line', 'email', 'sms'];
+const TEMPLATE_CHANNEL_LABELS: Record<string, string> = { in_app: 'In-App', push: 'Push', line: 'LINE', email: 'Email', sms: 'SMS' };
 
 interface NotifLog {
   id: string;
@@ -79,9 +104,65 @@ export default function NotificationCenterPage() {
   const [logTaskTitleSearch, setLogTaskTitleSearch] = useState('');
   const [filteredLogs, setFilteredLogs] = useState<NotifLog[]>([]);
 
+  // Templates
+  const [templates, setTemplates] = useState<NotifTemplate[]>([]);
+  const [loadingTemplates, setLoadingTemplates] = useState(false);
+  const [tplDialog, setTplDialog] = useState(false);
+  const [tplEditing, setTplEditing] = useState<NotifTemplate | null>(null);
+  const [tplForm, setTplForm] = useState<{ name: string; event: string; channels: string[]; subject: string; body: string; isActive: boolean }>(
+    { name: '', event: 'daily_brief', channels: ['in_app'], subject: '', body: '', isActive: true });
+  const [tplSaving, setTplSaving] = useState(false);
+
   useEffect(() => {
     fetchSettings();
   }, []);
+
+  useEffect(() => {
+    if (tab === 2) fetchTemplates();
+  }, [tab]);
+
+  const fetchTemplates = async () => {
+    setLoadingTemplates(true);
+    try {
+      const res = await api.get<NotifTemplate[]>('/notifications/templates');
+      setTemplates(res.data);
+    } catch { setTemplates([]); }
+    finally { setLoadingTemplates(false); }
+  };
+
+  const openTplDialog = (tpl?: NotifTemplate) => {
+    if (tpl) {
+      setTplEditing(tpl);
+      setTplForm({ name: tpl.name, event: tpl.event, channels: tpl.channels ?? [], subject: tpl.subject ?? '', body: tpl.body, isActive: tpl.isActive });
+    } else {
+      setTplEditing(null);
+      setTplForm({ name: '', event: 'daily_brief', channels: ['in_app'], subject: '', body: '', isActive: true });
+    }
+    setTplDialog(true);
+  };
+
+  const saveTemplate = async () => {
+    if (!tplForm.name.trim() || !tplForm.body.trim()) { showAlert('Please enter a name and content', 'error'); return; }
+    setTplSaving(true);
+    try {
+      if (tplEditing) await api.patch(`/notifications/templates/${tplEditing.id}`, tplForm);
+      else await api.post('/notifications/templates', tplForm);
+      setTplDialog(false);
+      fetchTemplates();
+      showAlert('Template saved', 'success');
+    } catch { showAlert('Failed to save', 'error'); }
+    finally { setTplSaving(false); }
+  };
+
+  const deleteTemplate = async (id: string) => {
+    if (!confirm('Delete this template?')) return;
+    try { await api.delete(`/notifications/templates/${id}`); fetchTemplates(); showAlert('Deleted', 'success'); }
+    catch { showAlert('Failed to delete', 'error'); }
+  };
+
+  const toggleTplChannel = (ch: string) => {
+    setTplForm((f) => ({ ...f, channels: f.channels.includes(ch) ? f.channels.filter((c) => c !== ch) : [...f.channels, ch] }));
+  };
 
   useEffect(() => {
     if (tab === 1) fetchLogs();
@@ -205,13 +286,14 @@ export default function NotificationCenterPage() {
       <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 3 }}>
         <Tab icon={<Settings />} iconPosition="start" label={t('ntf.settings')} />
         <Tab icon={<History />} iconPosition="start" label={t('ntf.logs')} />
+        <Tab icon={<Description />} iconPosition="start" label="Templates" />
       </Tabs>
 
       {/* ========== TAB 0: SETTINGS ========== */}
       {tab === 0 && (
         <Box>
           {/* Escalation overview */}
-          <Paper sx={{ p: 2, mb: 3 }}>
+          <Paper sx={{ p: 2, mb: 3, overflowX: 'auto' }}>
             <Typography variant="subtitle1" fontWeight={700} mb={2}>Escalation Notification Schedule</Typography>
             <Table size="small">
               <TableHead>
@@ -275,26 +357,20 @@ export default function NotificationCenterPage() {
                           }
                           label={t('ntf.enable')}
                         />
-                        <FormControlLabel
-                          control={
-                            <Switch
-                              checked={s.channelLine}
-                              onChange={(e) => patchSetting(s.notifType, { channelLine: e.target.checked })}
-                              disabled={saving === s.notifType}
-                            />
-                          }
-                          label={t('ntf.channelLine')}
-                        />
-                        <FormControlLabel
-                          control={
-                            <Switch
-                              checked={s.channelEmail}
-                              onChange={(e) => patchSetting(s.notifType, { channelEmail: e.target.checked })}
-                              disabled={saving === s.notifType}
-                            />
-                          }
-                          label={t('ntf.channelEmail')}
-                        />
+                        {CHANNELS.map((ch) => (
+                          <FormControlLabel
+                            key={ch.key}
+                            control={
+                              <Switch
+                                size="small"
+                                checked={Boolean(s[ch.key])}
+                                onChange={(e) => patchSetting(s.notifType, { [ch.key]: e.target.checked } as Partial<NotifSetting>)}
+                                disabled={saving === s.notifType}
+                              />
+                            }
+                            label={ch.label}
+                          />
+                        ))}
                       </Box>
                       <Box mt={1} display="flex" gap={1} alignItems="center">
                         <TextField
@@ -338,7 +414,7 @@ export default function NotificationCenterPage() {
       {tab === 1 && (
         <Box>
           {/* Primary Filters - Server-side */}
-          <Paper sx={{ p: 2, mb: 2, bgcolor: '#F8FAFC' }}>
+          <Paper sx={{ p: 2, mb: 2, bgcolor: 'action.hover' }}>
             <Typography variant="subtitle2" fontWeight={700} mb={1.5}>Notification Filters</Typography>
             <Box display="flex" flexWrap="wrap" gap={2} alignItems="center">
               <FormControl size="small" sx={{ minWidth: 180 }}>
@@ -435,13 +511,13 @@ export default function NotificationCenterPage() {
           )}
 
           {/* Log table */}
-          <Paper>
+          <Paper sx={{ overflowX: 'auto' }}>
             {loadingLogs ? (
               <Box p={4} textAlign="center"><CircularProgress /></Box>
             ) : (
               <Table id="notifications-table" size="small">
                 <TableHead>
-                  <TableRow sx={{ bgcolor: '#F8FAFC' }}>
+                  <TableRow sx={{ bgcolor: 'action.hover' }}>
                     <TableCell>{t('ntf.logDate')}</TableCell>
                     <TableCell>{t('ntf.logType')}</TableCell>
                     <TableCell>{t('ntf.logChannel')}</TableCell>
@@ -492,6 +568,85 @@ export default function NotificationCenterPage() {
               </Table>
             )}
           </Paper>
+        </Box>
+      )}
+
+      {/* ========== TAB 2: TEMPLATES ========== */}
+      {tab === 2 && (
+        <Box>
+          <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
+            <Typography variant="subtitle1" fontWeight={700}>Notification Templates</Typography>
+            <Button variant="contained" startIcon={<Add />} onClick={() => openTplDialog()}>New Template</Button>
+          </Box>
+          {loadingTemplates ? (
+            <Box p={4} textAlign="center"><CircularProgress /></Box>
+          ) : templates.length === 0 ? (
+            <Alert severity="info">No templates yet — click "New Template" to create one</Alert>
+          ) : (
+            <Grid container spacing={2}>
+              {templates.map((tpl) => (
+                <Grid item xs={12} md={6} key={tpl.id}>
+                  <Card variant="outlined" sx={{ borderLeft: `4px solid ${tpl.isActive ? '#16A34A' : '#CBD5E1'}` }}>
+                    <CardHeader
+                      title={tpl.name}
+                      subheader={NOTIF_TYPE_LABELS[tpl.event] ?? tpl.event}
+                      titleTypographyProps={{ variant: 'subtitle1', fontWeight: 700 }}
+                      action={
+                        <>
+                          <IconButton size="small" onClick={() => openTplDialog(tpl)}><Edit fontSize="small" /></IconButton>
+                          <IconButton size="small" color="error" onClick={() => deleteTemplate(tpl.id)}><Delete fontSize="small" /></IconButton>
+                        </>
+                      }
+                    />
+                    <CardContent sx={{ pt: 0 }}>
+                      <Box display="flex" gap={0.5} flexWrap="wrap" mb={1}>
+                        {(tpl.channels ?? []).map((c) => (
+                          <Chip key={c} label={TEMPLATE_CHANNEL_LABELS[c] ?? c} size="small" color="primary" variant="outlined" />
+                        ))}
+                        {!tpl.isActive && <Chip label="Disabled" size="small" />}
+                      </Box>
+                      {tpl.subject && <Typography variant="caption" color="text.secondary" display="block">Subject: {tpl.subject}</Typography>}
+                      <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', color: 'text.secondary', mt: 0.5, maxHeight: 80, overflow: 'hidden' }}>{tpl.body}</Typography>
+                    </CardContent>
+                  </Card>
+                </Grid>
+              ))}
+            </Grid>
+          )}
+
+          <Dialog open={tplDialog} onClose={() => setTplDialog(false)} maxWidth="sm" fullWidth>
+            <DialogTitle>{tplEditing ? 'Edit Template' : 'Create New Template'}</DialogTitle>
+            <DialogContent>
+              <Stack spacing={2} mt={1}>
+                <TextField label="Template Name" fullWidth size="small" value={tplForm.name} onChange={(e) => setTplForm((f) => ({ ...f, name: e.target.value }))} />
+                <FormControl fullWidth size="small">
+                  <InputLabel>Event</InputLabel>
+                  <Select label="Event" value={tplForm.event} onChange={(e) => setTplForm((f) => ({ ...f, event: e.target.value }))}>
+                    {Object.entries(NOTIF_TYPE_LABELS).map(([k, v]) => <MenuItem key={k} value={k}>{v}</MenuItem>)}
+                    <MenuItem value="appointment_reminder">📅 Appointment Reminder</MenuItem>
+                    <MenuItem value="custom">🔧 Custom</MenuItem>
+                  </Select>
+                </FormControl>
+                <Box>
+                  <Typography variant="caption" color="text.secondary">Channels</Typography>
+                  <Box display="flex" flexWrap="wrap">
+                    {TEMPLATE_CHANNELS.map((c) => (
+                      <FormControlLabel key={c}
+                        control={<Checkbox size="small" checked={tplForm.channels.includes(c)} onChange={() => toggleTplChannel(c)} />}
+                        label={TEMPLATE_CHANNEL_LABELS[c]} />
+                    ))}
+                  </Box>
+                </Box>
+                <TextField label="Subject (for Email)" fullWidth size="small" value={tplForm.subject} onChange={(e) => setTplForm((f) => ({ ...f, subject: e.target.value }))} />
+                <TextField label="Content (you can use variables {{name}} {{taskCount}})" fullWidth multiline rows={5} value={tplForm.body} onChange={(e) => setTplForm((f) => ({ ...f, body: e.target.value }))} />
+                <FormControlLabel control={<Switch checked={tplForm.isActive} onChange={(e) => setTplForm((f) => ({ ...f, isActive: e.target.checked }))} />} label="Active" />
+              </Stack>
+            </DialogContent>
+            <DialogActions>
+              <Button onClick={() => setTplDialog(false)}>Cancel</Button>
+              <Button variant="contained" onClick={saveTemplate} disabled={tplSaving}>{tplSaving ? <CircularProgress size={20} /> : 'Save'}</Button>
+            </DialogActions>
+          </Dialog>
         </Box>
       )}
     </Box>

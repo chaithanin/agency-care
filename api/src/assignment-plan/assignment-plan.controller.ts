@@ -17,6 +17,15 @@ export class AssignmentPlanController {
     return this.svc.generate(user, dto);
   }
 
+  // สร้าง visit plan รายเดือนจาก AgencyAssignment ที่ active โดยตรง (ตาม ownership จริง)
+  @Post('from-assignments')
+  fromAssignments(
+    @CurrentUser() user: RequestUser,
+    @Body() dto: { period: string; employeeIds?: string[] },
+  ) {
+    return this.svc.generateFromAssignments(user, dto.period, dto.employeeIds);
+  }
+
   @Get()
   list() {
     return this.svc.list();
@@ -62,6 +71,11 @@ export class AssignmentPlanController {
   @Post(':id/create-tasks')
   createTasks(@CurrentUser() user: RequestUser, @Param('id') id: string) {
     return this.svc.createTasksForPlan(user, id);
+  }
+
+  @Delete(':id/delete-tasks')
+  deleteTasks(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.svc.deleteTasksForPlan(user, id);
   }
 
   @Post(':id/rollback/:versionId')

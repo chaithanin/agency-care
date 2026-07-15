@@ -86,7 +86,8 @@ export class AuthService {
         role: true,
         activeRole: true,
         additionalRoles: true,
-        employee: { select: { id: true, code: true, zone: true } },
+        photoUrl: true,
+        employee: { select: { id: true, code: true, zone: true, position: true, lineUserId: true, telegramChatId: true, whatsappNumber: true, wecomUserId: true } },
       },
     });
     if (!user) throw new UnauthorizedException();
@@ -188,7 +189,106 @@ export class AuthService {
     return { token, liffUrl, alreadyLinked: !!user.employee.lineUserId };
   }
 
-  async linkLine(token: string, lineUserId: string) {
+  // ── Telegram linking ────────────────────────────────────────────────────────
+  async generateTelegramLinkToken(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { employee: { select: { id: true, telegramChatId: true } } },
+    });
+    if (!user) throw new UnauthorizedException();
+    if (!user.employee) throw new BadRequestException('This user has no employee record — contact an admin');
+
+    const token = await this.jwt.signAsync(
+      { sub: userId, employeeId: user.employee.id, purpose: 'telegram-link' },
+      { secret: this.config.get<string>('JWT_ACCESS_SECRET'), expiresIn: '15m' },
+    );
+    const botUsername = this.config.get<string>('TELEGRAM_BOT_USERNAME', '');
+    // deep link: เปิด Telegram bot แล้วส่ง /start <token> ให้อัตโนมัติ
+    const deepLink = botUsername ? `https://t.me/${botUsername}?start=${token}` : '';
+    return {
+      token,
+      deepLink,
+      botUsername,
+      configured: !!botUsername,
+      alreadyLinked: !!user.employee.telegramChatId,
+    };
+  }
+
+  async unlinkTelegram(userId: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, include: { employee: { select: { id: true } } } });
+    if (!user?.employee) throw new BadRequestException('Employee record not found');
+    await this.prisma.employee.update({ where: { id: user.employee.id }, data: { telegramChatId: null } });
+    return { ok: true };
+  }
+
+  // ── WhatsApp linking ────────────────────────────────────────────────────────
+  async generateWhatsAppLinkToken(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { employee: { select: { id: true, whatsappNumber: true } } },
+    });
+    if (!user) throw new UnauthorizedException();
+    if (!user.employee) throw new BadRequestException('This user has no employee record — contact an admin');
+
+    const token = await this.jwt.signAsync(
+      { sub: userId, employeeId: user.employee.id, purpose: 'whatsapp-link' },
+      { secret: this.config.get<string>('JWT_ACCESS_SECRET'), expiresIn: '15m' },
+    );
+    const businessNumber = (this.config.get<string>('WHATSAPP_BUSINESS_NUMBER', '') || '').replace(/[^0-9]/g, '');
+    // click-to-chat: เปิด WhatsApp พร้อมข้อความ "LINK-<token>" ให้กดส่ง
+    const deepLink = businessNumber ? `https://wa.me/${businessNumber}?text=${encodeURIComponent(`LINK-${token}`)}` : '';
+    return {
+      token,
+      deepLink,
+      businessNumber,
+      configured: !!businessNumber && !!this.config.get<string>('WHATSAPP_PHONE_NUMBER_ID'),
+      alreadyLinked: !!user.employee.whatsappNumber,
+    };
+  }
+
+  async unlinkWhatsApp(userId: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, include: { employee: { select: { id: true } } } });
+    if (!user?.employee) throw new BadRequestException('Employee record not found');
+    await this.prisma.employee.update({ where: { id: user.employee.id }, data: { whatsappNumber: null } });
+    return { ok: true };
+  }
+
+  // ── WeChat Work (WeCom) linking ─────────────────────────────────────────────
+  async generateWeComLinkUrl(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { employee: { select: { id: true, wecomUserId: true } } },
+    });
+    if (!user) throw new UnauthorizedException();
+    if (!user.employee) throw new BadRequestException('This user has no employee record — contact an admin');
+
+    const corpId = this.config.get<string>('WECOM_CORP_ID', '');
+    const agentId = this.config.get<string>('WECOM_AGENT_ID', '');
+    const configured = !!corpId && !!agentId && !!this.config.get<string>('WECOM_CORP_SECRET');
+
+    const state = await this.jwt.signAsync(
+      { sub: userId, employeeId: user.employee.id, purpose: 'wecom-link' },
+      { secret: this.config.get<string>('JWT_ACCESS_SECRET'), expiresIn: '15m' },
+    );
+    const appUrl = this.config.get<string>('APP_URL', 'https://agency-care-1027220843311.asia-east2.run.app');
+    const redirectUri = `${appUrl.replace(/\/$/, '')}/api/wecom/oauth-callback`;
+    const params = new URLSearchParams({
+      appid: corpId, redirect_uri: redirectUri, response_type: 'code', scope: 'snsapi_base', state, agentid: agentId,
+    });
+    const authUrl = configured
+      ? `https://open.weixin.qq.com/connect/oauth2/authorize?${params.toString()}#wechat_redirect`
+      : '';
+    return { authUrl, configured, alreadyLinked: !!user.employee.wecomUserId };
+  }
+
+  async unlinkWeCom(userId: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, include: { employee: { select: { id: true } } } });
+    if (!user?.employee) throw new BadRequestException('Employee record not found');
+    await this.prisma.employee.update({ where: { id: user.employee.id }, data: { wecomUserId: null } });
+    return { ok: true };
+  }
+
+  async linkLine(token: string, lineUserId: string, pictureUrl?: string) {
     let payload: { sub: string; employeeId: string; purpose: string };
     try {
       payload = await this.jwt.verifyAsync(token, {
@@ -210,7 +310,17 @@ export class AuthService {
       data: { lineUserId },
     });
 
-    return { ok: true, message: 'ผูกบัญชี LINE สำเร็จ' };
+    // ดึงรูปโปรไฟล์ LINE มาเป็นรูปโปรไฟล์ในระบบ (ถ้ายังไม่มี หรือเป็นรูปจาก LINE เดิม)
+    if (pictureUrl && /^https?:\/\//.test(pictureUrl)) {
+      const user = await this.prisma.user.findUnique({ where: { id: payload.sub }, select: { photoUrl: true } });
+      const cur = user?.photoUrl ?? '';
+      // อัปเดตเมื่อยังไม่มีรูป หรือรูปเดิมมาจาก LINE (line-scdn) — ไม่ทับรูปที่ผู้ใช้อัปโหลดเอง
+      if (!cur || cur.includes('line-scdn') || cur.includes('line.me')) {
+        await this.prisma.user.update({ where: { id: payload.sub }, data: { photoUrl: pictureUrl } });
+      }
+    }
+
+    return { ok: true, message: 'ผูกบัญชี LINE สำเร็จ', photoUrl: pictureUrl ?? null };
   }
 
   async unlinkLine(userId: string) {

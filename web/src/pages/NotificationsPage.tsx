@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react';
 import {
-  Box, Button, Typography, Paper, Stack, Chip, Alert, Divider, CircularProgress,
+  Box, Button, Typography, Paper, Stack, Chip, Alert, Divider, CircularProgress, TextField,
 } from '@mui/material';
+import DownloadIcon from '@mui/icons-material/Download';
 import NotificationsNoneIcon from '@mui/icons-material/NotificationsNone';
+import NotificationsActiveIcon from '@mui/icons-material/NotificationsActive';
 import { api, errMsg } from '../api/client';
 import { useT } from '../i18n';
 import { useNavigate } from 'react-router-dom';
+import { pushSupported, isPushEnabled, enablePush, disablePush, sendTestPush } from '../push';
+import { ddmmyy } from '../utils/exportName';
 
 interface Notification {
   id: string;
@@ -48,6 +52,18 @@ export default function NotificationsPage() {
   const [items, setItems]   = useState<Notification[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError]   = useState('');
+  const [searchText, setSearchText] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [pushOn, setPushOn] = useState(false);
+  const [pushMsg, setPushMsg] = useState('');
+
+  useEffect(() => { if (pushSupported()) isPushEnabled().then(setPushOn); }, []);
+  const togglePush = async () => {
+    if (pushOn) { await disablePush(); setPushOn(false); setPushMsg('Mobile notifications disabled'); }
+    else { const r = await enablePush(); if (r.ok) { setPushOn(true); setPushMsg('Mobile notifications enabled ✓'); } else setPushMsg(r.reason ?? 'Failed to enable'); }
+  };
+  const testPush = async () => { try { await sendTestPush(); setPushMsg('Test push sent — check your notifications'); } catch { setPushMsg('Failed to send'); } };
 
   const load = async () => {
     setLoading(true);
@@ -75,9 +91,30 @@ export default function NotificationsPage() {
     if (item.link) navigate(item.link);
   };
 
-  const today   = items.filter(n => isToday(n.createdAt));
-  const earlier = items.filter(n => !isToday(n.createdAt));
-  const unread  = items.filter(n => !n.read).length;
+  // Multi-word search + date range
+  const words = searchText.toLowerCase().split(/\s+/).filter(Boolean);
+  const filtered = items.filter(n => {
+    if (words.length) {
+      const hay = [n.title, n.body, n.type].filter(Boolean).join(' ').toLowerCase();
+      if (!words.every(w => hay.includes(w))) return false;
+    }
+    const d = n.createdAt.slice(0, 10);
+    if (dateFrom && d < dateFrom) return false;
+    if (dateTo && d > dateTo) return false;
+    return true;
+  });
+
+  const exportCsv = () => {
+    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = filtered.map(n => [new Date(n.createdAt).toLocaleString('en-GB'), n.type, n.title, n.body, n.read ? 'Read' : 'Unread'].map(esc).join(','));
+    const csv = [['Date', 'Type', 'Title', 'Body', 'Status'].map(esc).join(','), ...rows].join('\n');
+    const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `notifications-${ddmmyy()}.csv`; a.click();
+  };
+
+  const today   = filtered.filter(n => isToday(n.createdAt));
+  const earlier = filtered.filter(n => !isToday(n.createdAt));
+  const unread  = filtered.filter(n => !n.read).length;
 
   return (
     <Box>
@@ -86,16 +123,33 @@ export default function NotificationsPage() {
           <Typography variant="h5" fontWeight={700}>{t('ntf.title')}</Typography>
           {unread > 0 && <Chip label={unread} color="error" size="small" />}
         </Stack>
-        {unread > 0 && (
-          <Button size="small" onClick={markAllRead}>{t('ntf.markAll')}</Button>
-        )}
+        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+          {pushSupported() && (
+            <Button size="small" variant={pushOn ? 'outlined' : 'contained'} color={pushOn ? 'inherit' : 'primary'} startIcon={<NotificationsActiveIcon />} onClick={togglePush}>
+              {pushOn ? 'Disable Mobile Push' : 'Enable Mobile Push'}
+            </Button>
+          )}
+          {pushOn && <Button size="small" variant="outlined" onClick={testPush}>Test Push</Button>}
+          <Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={exportCsv} disabled={!filtered.length}>Export CSV</Button>
+          {unread > 0 && <Button size="small" onClick={markAllRead}>{t('ntf.markAll')}</Button>}
+        </Stack>
       </Stack>
 
+      <Paper sx={{ p: 1.5, mb: 2 }}>
+        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
+          <TextField size="small" placeholder="Search multiple words — title/body/type" value={searchText} onChange={e => setSearchText(e.target.value)} sx={{ minWidth: 260, flexGrow: 1 }} />
+          <TextField size="small" type="date" label="From" value={dateFrom} onChange={e => setDateFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
+          <TextField size="small" type="date" label="To" value={dateTo} onChange={e => setDateTo(e.target.value)} InputLabelProps={{ shrink: true }} />
+          <Typography variant="caption" color="text.secondary">{filtered.length} items</Typography>
+        </Stack>
+      </Paper>
+
+      {pushMsg && <Alert severity="info" sx={{ mb: 2 }} onClose={() => setPushMsg('')}>{pushMsg}</Alert>}
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
       {loading ? (
         <Box sx={{ display: 'grid', placeItems: 'center', py: 8 }}><CircularProgress /></Box>
-      ) : items.length === 0 ? (
+      ) : filtered.length === 0 ? (
         <Paper sx={{ p: 6, textAlign: 'center' }}>
           <NotificationsNoneIcon sx={{ fontSize: 48, color: 'text.disabled', mb: 1 }} />
           <Typography color="text.secondary">{t('ntf.empty')}</Typography>

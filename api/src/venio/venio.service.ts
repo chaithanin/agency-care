@@ -1,0 +1,389 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+
+// Venio CRM (GoFive) API — OAuth2 client credentials + Azure APIM subscription key
+const TOKEN_URL = process.env.VENIO_TOKEN_URL || 'https://login.gofive.co.th/connect/token';
+const API_BASE = process.env.VENIO_API_BASE || 'https://portal.veniocrm.com/api/V4';
+
+interface VenioCustomer {
+  customerId: number;
+  customerCode: string;
+  customerName: string;
+  customerType?: string | null;
+  pictureUrl?: string | null;
+}
+
+export interface NormalizedDeal {
+  no: string;
+  name: string;
+  value: number;
+  customerName: string;   // the Venio customer = the referring AGENCY
+  customerCode: string;   // agency code (maps to Agency.code) — deal→agency linkage
+  seller: string;         // assigned Venio user (sales rep)
+  stage: string;
+  expectedCloseDate: string | null;
+  probability: number;
+  notes: string;
+}
+
+export interface NormalizedExpense {
+  no: string;
+  name: string;
+  position: string;
+  subject: string;
+  transactionDate: string | null;
+  description: string;
+  total: number;
+  status: string;
+}
+
+@Injectable()
+export class VenioService {
+  private logger = new Logger(VenioService.name);
+
+  constructor(private prisma: PrismaService) {}
+
+  private get subKey() {
+    return process.env.VENIO_SUBSCRIPTION_KEY || '';
+  }
+
+  private async getToken(): Promise<string> {
+    const res = await fetch(TOKEN_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Ocp-Apim-Subscription-Key': this.subKey,
+      },
+      body: new URLSearchParams({
+        grant_type: 'client_credentials',
+        client_id: process.env.VENIO_CLIENT_ID || '',
+        client_secret: process.env.VENIO_CLIENT_SECRET || '',
+      }),
+    });
+    if (!res.ok) throw new Error(`Venio token ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    const j = (await res.json()) as { access_token: string };
+    return j.access_token;
+  }
+
+  // ดึงลูกค้าทั้งหมดจาก Venio (paginate ด้วย take/skip)
+  async fetchAllCustomers(): Promise<VenioCustomer[]> {
+    const token = await this.getToken();
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      'Ocp-Apim-Subscription-Key': this.subKey,
+    };
+    const all: VenioCustomer[] = [];
+    const pageSize = 100;
+    let skip = 0;
+    for (;;) {
+      const res = await fetch(`${API_BASE}/Customer?take=${pageSize}&skip=${skip}`, { headers });
+      if (!res.ok) throw new Error(`Venio /Customer ${res.status}: ${(await res.text()).slice(0, 200)}`);
+      const j = (await res.json()) as { data?: { customers?: VenioCustomer[] } };
+      const batch = j?.data?.customers ?? [];
+      all.push(...batch);
+      if (batch.length < pageSize) break;
+      skip += pageSize;
+    }
+    return all;
+  }
+
+  // ดึงรายการค่าใช้จ่าย (Expense) จาก Venio — normalize เป็นรูปแบบตารางของ agency-care
+  // หมายเหตุ: endpoint นี้ scope ตาม CompanyId ใน token; client-credentials ปัจจุบันยังไม่มี
+  // CompanyId → คืน 204 (scopeReady:false) จนกว่า Venio จะเปิดสิทธิ์ให้ integration
+  async fetchExpenses(from?: string, to?: string) {
+    const token = await this.getToken();
+    const url = `${API_BASE}/v2/Expense/All/GroupExpensesWithTypeFilter?application=venio`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Ocp-Apim-Subscription-Key': this.subKey,
+        'x-appname': 'venio',
+        'Content-Type': 'application/json',
+      },
+      // typeFilter:4 = แท็บ "All"; ใช้ pagelength (ไม่ใช่ take); date null = ทั้งหมด
+      body: JSON.stringify({
+        statusId: null,
+        skip: 0,
+        pagelength: 1000,
+        dateFrom: from ?? null,
+        dateTo: to ?? null,
+        companyIds: [],
+        typeFilter: 4,
+        statusIds: [],
+      }),
+    });
+    if (res.status === 204) {
+      return { scopeReady: false, expenses: [] as NormalizedExpense[] };
+    }
+    if (!res.ok) throw new Error(`Venio expenses ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    const j = await res.json();
+    return { scopeReady: true, expenses: this.normalizeExpenses(j) };
+  }
+
+  // แปลงโครงสร้าง Venio (grouped/flat, field ไม่แน่นอน) → รูปแบบตารางมาตรฐาน แบบ best-effort
+  private normalizeExpenses(j: any): NormalizedExpense[] {
+    const items: any[] = [];
+    const push = (arr: any) => Array.isArray(arr) && items.push(...arr);
+    const root = j?.data ?? j;
+    if (Array.isArray(root)) {
+      for (const g of root) {
+        if (g && (g.expenseNo || g.expenseId || g.no)) items.push(g);
+        else push(g?.expense ?? g?.expenses ?? g?.items);
+      }
+    } else if (root && typeof root === 'object') {
+      push(root.expenses ?? root.expense ?? root.items ?? root.list);
+      push(root.groups?.flatMap?.((g: any) => g.expense ?? g.expenses ?? []));
+    }
+    const num = (v: any) => (v == null ? 0 : Number(v) || 0);
+    // statusId → label (Venio expense statuses)
+    const STATUS: Record<string, string> = {
+      '300': 'Draft', '301': 'Pending', '302': 'Approved',
+      '303': 'Paid', '304': 'Rejected', '305': 'Cancelled',
+    };
+    const statusLabel = (e: any) =>
+      e.statusName ?? e.status ?? (e.statusId != null ? STATUS[String(e.statusId)] ?? `Status ${e.statusId}` : '');
+    return items.map((e) => ({
+      no: e.expenseNo ?? e.no ?? e.documentNo ?? e.code ?? '',
+      name: e.staffName ?? e.staffNameEN ?? e.employeeName ?? e.userName ?? e.name ?? '',
+      position: e.staffPosition ?? e.staffPositionEN ?? e.position ?? e.roleName ?? '',
+      subject: e.subject ?? e.title ?? e.eventName ?? '',
+      transactionDate: e.dateTransaction ?? e.transactionDate ?? e.dateCreated ?? e.date ?? null,
+      description: e.remark ?? e.description ?? e.note ?? '',
+      total: num(e.total ?? e.totalAmount ?? e.amount ?? e.grandTotal),
+      status: statusLabel(e),
+    }));
+  }
+
+  // ดึง Deals (Opportunity Management) จาก Venio → normalize
+  async fetchDeals() {
+    const token = await this.getToken();
+    const boardId = Number(process.env.VENIO_DEAL_BOARD_ID || 658);
+    const res = await fetch(`${API_BASE}/OM/DealTable`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Ocp-Apim-Subscription-Key': this.subKey,
+        'x-appname': 'venio',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        skip: 0,
+        take: 1000,
+        id: 1,
+        interest: [],
+        labelIds: [],
+        followUpStatus: [],
+        probability: null,
+        user: [],
+        stage: [],
+        viewType: 1,
+        gridViewType: 1,
+        orderBy: ['DealsIndex asc'],
+        column: ['dealNo', 'dealsName', 'customerName', 'customerCode', 'dealsValue', 'dealStageName', 'statusName', 'assignToUser', 'expectedCloseDate', 'probability'],
+        isSelectAllCustomers: true,
+        boardId,
+      }),
+    });
+    if (res.status === 204) return { scopeReady: false, deals: [] as NormalizedDeal[] };
+    if (!res.ok) throw new Error(`Venio deals ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    const j = await res.json();
+    return { scopeReady: true, deals: this.normalizeDeals(j) };
+  }
+
+  // debug — คืน raw sample ของ deal 2 รายการ (ดูโครงสร้าง assignToUser)
+  async fetchDealsRawSample() {
+    const token = await this.getToken();
+    const boardId = Number(process.env.VENIO_DEAL_BOARD_ID || 658);
+    const res = await fetch(`${API_BASE}/OM/DealTable`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Ocp-Apim-Subscription-Key': this.subKey, 'x-appname': 'venio', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ skip: 0, take: 2, id: 1, interest: [], labelIds: [], followUpStatus: [], probability: null, user: [], stage: [], viewType: 1, gridViewType: 1, orderBy: ['DealsIndex asc'], column: ['dealNo', 'dealsName', 'customerName', 'customerCode', 'dealsValue', 'dealStageName', 'statusName', 'assignToUser', 'expectedCloseDate', 'probability'], isSelectAllCustomers: true, boardId }),
+    });
+    if (!res.ok) return { status: res.status, body: (await res.text()).slice(0, 300) };
+    const j: any = await res.json();
+    const groups: any[] = Array.isArray(j) ? j : (j?.data ?? []);
+    const g = groups[0] ?? {};
+    return {
+      topLevelKeys: Object.keys(g),
+      assignToUser: g.assignToUser,
+      assignToUserType: Array.isArray(g.assignToUser) ? 'array' : typeof g.assignToUser,
+      nestedDealKeys: Object.keys((g?.dealInterests ?? [])[0]?.deal ?? {}),
+      nestedAssignToUser: (g?.dealInterests ?? [])[0]?.deal?.assignToUser,
+    };
+  }
+
+  // Import deals → DB (upsert by dealNo, resolve agencyId by code)
+  async importDeals() {
+    if (!process.env.VENIO_CLIENT_ID || !this.subKey) {
+      throw new Error('Venio credentials not configured');
+    }
+    const { scopeReady, deals } = await this.fetchDeals();
+    if (!scopeReady) throw new Error('Venio scope not ready (204) — check API permissions');
+    this.logger.log(`Venio: importing ${deals.length} deals…`);
+
+    // map agency code → id
+    const codes = [...new Set(deals.map((d) => (d.customerCode || '').trim()).filter(Boolean))];
+    const agencies = codes.length
+      ? await this.prisma.agency.findMany({ where: { code: { in: codes } }, select: { id: true, code: true } })
+      : [];
+    const codeToId = new Map(agencies.map((a) => [a.code, a.id]));
+
+    let upserted = 0, linked = 0, skipped = 0;
+    for (const d of deals) {
+      const dealNo = (d.no || '').trim();
+      if (!dealNo) { skipped++; continue; }
+      const code = (d.customerCode || '').trim() || null;
+      const agencyId = code ? codeToId.get(code) ?? null : null;
+      if (agencyId) linked++;
+      try {
+        const data = {
+          name: d.name || null, value: d.value || 0,
+          agencyCode: code, agencyId, agencyName: d.customerName || null,
+          seller: d.seller || null, stage: d.stage || null,
+          expectedCloseDate: d.expectedCloseDate ? new Date(d.expectedCloseDate) : null,
+          probability: d.probability || 0, notes: d.notes || null, syncedAt: new Date(),
+        };
+        await this.prisma.venioDeal.upsert({ where: { dealNo }, create: { dealNo, ...data }, update: data });
+        upserted++;
+      } catch (e) {
+        this.logger.warn(`Venio deal upsert failed ${dealNo}: ${String(e).slice(0, 120)}`);
+        skipped++;
+      }
+    }
+    return { total: deals.length, upserted, linkedToAgency: linked, skipped };
+  }
+
+  // list deals จาก DB (ค้นย้อนหลัง)
+  async listStoredDeals(q: { search?: string; stage?: string; agencyId?: string; limit?: string }) {
+    const where: any = {};
+    if (q.stage) where.stage = q.stage;
+    if (q.agencyId) where.agencyId = q.agencyId;
+    if (q.search) where.OR = [
+      { dealNo: { contains: q.search, mode: 'insensitive' } },
+      { name: { contains: q.search, mode: 'insensitive' } },
+      { agencyName: { contains: q.search, mode: 'insensitive' } },
+      { seller: { contains: q.search, mode: 'insensitive' } },
+    ];
+    const take = Math.min(parseInt(q.limit || '500') || 500, 2000);
+    return this.prisma.venioDeal.findMany({ where, orderBy: { value: 'desc' }, take });
+  }
+
+  // Aggregate Venio deal value/count per agency code (deal.customer.customerCode → Agency.code).
+  // Resilient: returns an empty map if Venio is unreachable so callers never fail.
+  async dealAggByAgencyCode(): Promise<Map<string, { value: number; count: number }>> {
+    const m = new Map<string, { value: number; count: number }>();
+    try {
+      const { deals } = await this.fetchDeals();
+      for (const d of deals) {
+        const code = (d.customerCode || '').trim();
+        if (!code) continue;
+        const cur = m.get(code) ?? { value: 0, count: 0 };
+        cur.value += d.value || 0;
+        cur.count += 1;
+        m.set(code, cur);
+      }
+    } catch (e) {
+      this.logger.warn(`dealAggByAgencyCode: Venio unavailable — ${(e as Error).message}`);
+    }
+    return m;
+  }
+
+  private normalizeDeals(j: any): NormalizedDeal[] {
+    const groups: any[] = Array.isArray(j) ? j : (j?.data ?? []);
+    const byId = new Map<number, NormalizedDeal>();
+    const num = (v: any) => (v == null ? 0 : Number(v) || 0);
+    // Each GROUP is a deal. customerName / dealStageName / customerCode live at the
+    // group level; the nested dealInterests[].deal.customer / .dealStage carry them too.
+    for (const g of groups) {
+      const id = g?.dealsId ?? g?.dealId ?? 0;
+      if (!id || byId.has(id)) continue;
+      const nested = (g?.dealInterests ?? [])[0]?.deal ?? {};
+      const cust = nested?.customer ?? {};
+      const stageObj = nested?.dealStage ?? {};
+      const pickName = (u: any): string => {
+        if (!u) return '';
+        if (typeof u === 'string') return u;
+        return u.fullname || u.fullName || u.name || u.displayName || u.userDisplayName || u.userName
+          || u.empName || u.employeeName || u.assignToUserName
+          || [u.firstName, u.lastName].filter(Boolean).join(' ') || '';
+      };
+      const extractSeller = (v: any): string => {
+        if (Array.isArray(v)) return v.map(pickName).filter(Boolean).join(', ');
+        return pickName(v);
+      };
+      const seller = extractSeller(g.assignToUser)
+        || extractSeller(nested.assignToUser)
+        || extractSeller(g.assignToUserName)
+        || extractSeller(g.ownerName ?? g.salePersonName ?? g.salesPersonName);
+      byId.set(id, {
+        no: g.dealNo ?? nested.dealNo ?? '',
+        name: g.dealsName ?? nested.dealsName ?? '',
+        value: num(g.dealsValue ?? nested.dealsValue),
+        // the Venio "customer" of a deal = the referring AGENCY
+        customerName: g.customerName || cust.customerName || '',
+        customerCode: g.customerCode || cust.customerCode || '',
+        seller,
+        stage: g.dealStageName || g.statusName || stageObj.stageName || '',
+        expectedCloseDate: g.expectedCloseDate ?? nested.expectedCloseDate ?? null,
+        probability: num(g.probability ?? g.aiProbability ?? nested.probability),
+        notes: g.followUpNotes ?? nested.followUpNotes ?? '',
+      });
+    }
+    return [...byId.values()];
+  }
+
+  // Import ลูกค้า Venio → Agency (upsert ตาม code — idempotent)
+  async importCustomers() {
+    if (!process.env.VENIO_CLIENT_ID || !this.subKey) {
+      throw new Error('Venio credentials not configured (VENIO_CLIENT_ID / VENIO_SUBSCRIPTION_KEY)');
+    }
+    const customers = await this.fetchAllCustomers();
+    this.logger.log(`Venio: fetched ${customers.length} customers, importing…`);
+
+    // รหัส agency ที่มีอยู่แล้ว (สำหรับนับ created/updated)
+    const existingCodes = new Set(
+      (await this.prisma.agency.findMany({ select: { code: true } })).map((a) => a.code),
+    );
+
+    let created = 0;
+    let updated = 0;
+    let skipped = 0;
+    for (const c of customers) {
+      const code = (c.customerCode || '').trim();
+      const name = (c.customerName || '').trim();
+      if (!code || !name) {
+        skipped++;
+        continue;
+      }
+      const isNew = !existingCodes.has(code);
+      const remark = `venioId:${c.customerId};venioType:${c.customerType ?? ''}`;
+      try {
+        await this.prisma.agency.upsert({
+          where: { code },
+          create: { code, name, source: 'venio', remark },
+          update: { name, source: 'venio', remark },
+        });
+        if (isNew) {
+          created++;
+          existingCodes.add(code);
+        } else {
+          updated++;
+        }
+      } catch (e) {
+        this.logger.warn(`Venio upsert failed for ${code}: ${String(e).slice(0, 120)}`);
+        skipped++;
+      }
+    }
+
+    const total = await this.prisma.agency.count();
+    this.logger.log(`Venio import done — created ${created}, updated ${updated}, skipped ${skipped}`);
+    return {
+      fetched: customers.length,
+      created,
+      updated,
+      skipped,
+      totalAgencies: total,
+    };
+  }
+}

@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Put, Query, Res } from '@nestjs/common';
+import { Response } from 'express';
 import { SchedulingService } from './scheduling.service';
 import { Roles } from '../auth/guards';
 import { CurrentUser } from '../common/current-user.decorator';
@@ -50,6 +51,48 @@ export class SchedulingController {
     return this.service.calendarRange(from, to, employeeId);
   }
 
+  // Sale Plan — resource grid staff × day
+  @Get('sale-plan')
+  salePlan(
+    @CurrentUser('id') userId: string,
+    @CurrentUser('role') role: string,
+    @Query('from') from: string,
+    @Query('to') to: string,
+  ) {
+    return this.service.salePlan(userId, role, from, to);
+  }
+
+  // แผน/กิจกรรมที่ค้างของเซล (ยังไม่เสร็จ) — สำหรับดึงมาลงช่องว่างในตาราง
+  @Get('pending-plans')
+  pendingPlans(@Query('employeeId') employeeId: string, @Query('agencyId') agencyId?: string) {
+    return this.service.pendingPlans(employeeId, agencyId);
+  }
+
+  // ย้ายแผนที่ค้างมาลงวันที่ที่เลือก (reschedule)
+  @Roles('admin', 'closer')
+  @Post('plan/move')
+  movePlan(@Body() body: { planId: string; date: string }) {
+    return this.service.movePlan(body.planId, body.date);
+  }
+
+  // Sale Plan → Excel ตามรูปแบบไฟล์ต้นฉบับ (1 sheet/เซล + ตารางปฏิทินระบายสี)
+  @Get('sale-plan/export')
+  async salePlanExport(
+    @CurrentUser('id') userId: string,
+    @CurrentUser('role') role: string,
+    @Query('from') from: string,
+    @Query('to') to: string,
+    @Res() res: Response,
+  ) {
+    const buf = await this.service.salePlanWorkbook(userId, role, from, to);
+    const d = new Date();
+    const p = (n: number) => String(n).padStart(2, '0');
+    const ddmmyy = `${p(d.getDate())}${p(d.getMonth() + 1)}${String(d.getFullYear()).slice(-2)}`;
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="sale-plan-${ddmmyy}.xlsx"`);
+    res.send(Buffer.from(buf as ArrayBuffer));
+  }
+
   // วันหยุดราย user
   @Roles('admin', 'closer')
   @Get('holidays')
@@ -85,6 +128,24 @@ export class SchedulingController {
   @Get('teams')
   teams() {
     return this.service.teams();
+  }
+
+  @Roles('admin', 'super_admin', 'manager', 'closer')
+  @Post('teams')
+  createTeam(@Body() body: { name: string; zone?: string; code?: string; leaderId?: string }) {
+    return this.service.createTeam(body);
+  }
+
+  @Roles('admin', 'super_admin', 'manager', 'closer')
+  @Put('teams/:id')
+  updateTeam(@Param('id') id: string, @Body() body: { name?: string; zone?: string; leaderId?: string | null }) {
+    return this.service.updateTeam(id, body);
+  }
+
+  @Roles('admin', 'super_admin', 'manager')
+  @Delete('teams/:id')
+  deleteTeam(@Param('id') id: string) {
+    return this.service.deleteTeam(id);
   }
 
   @Roles('admin', 'closer')

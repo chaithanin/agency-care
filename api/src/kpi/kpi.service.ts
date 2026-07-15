@@ -88,7 +88,8 @@ export class KpiService {
   // Get KPI for all employees in a period (team summary)
   async getTeamKpi(period: string, teamId?: string) {
     const employees = await this.prisma.employee.findMany({
-      where: { isActive: true, position: 'sales', ...(teamId ? { teamId } : {}) },
+      // include closers too — they do field visits and belong to the team summary
+      where: { isActive: true, position: { in: ['sales', 'closer'] }, ...(teamId ? { teamId } : {}) },
       select: { id: true, name: true, code: true, teamId: true },
     })
 
@@ -187,5 +188,48 @@ export class KpiService {
       coverageRate: totalAgencies ? Math.round((activeAgencies / totalAgencies) * 100) : 0,
       totalSales,
     }
+  }
+
+  // Drill-down: รายการกิจกรรมจริงเบื้องหลังตัวเลข KPI (คลิกตัวเลข → ดู records)
+  async getActivities(employeeId: string, period: string, type: string) {
+    const [year, month] = period.split('-').map(Number)
+    const startDate = new Date(year, month - 1, 1)
+    const endDate = new Date(year, month, 0)
+    endDate.setHours(23, 59, 59, 999)
+
+    if (type === 'visit') {
+      const rows = await this.prisma.visitPlan.findMany({
+        where: { employeeId, status: 'done', planDate: { gte: startDate, lte: endDate } },
+        include: { agency: { select: { code: true, name: true } }, report: { select: { summary: true } } },
+        orderBy: { planDate: 'desc' }, take: 500,
+      })
+      return rows.map(r => ({ date: r.planDate, agency: r.agency?.name ?? '', code: r.agency?.code ?? '', detail: r.report?.summary ?? r.note ?? '', status: r.status }))
+    }
+    if (type === 'newAgency') {
+      const rows = await this.prisma.agency.findMany({
+        where: { addedById: employeeId, createdAt: { gte: startDate, lte: endDate } },
+        select: { code: true, name: true, createdAt: true, province: true }, orderBy: { createdAt: 'desc' }, take: 500,
+      })
+      return rows.map(r => ({ date: r.createdAt, agency: r.name, code: r.code, detail: r.province ?? '', status: 'new' }))
+    }
+    if (type === 'sales') {
+      const rows = await this.prisma.salesActivity.findMany({
+        where: { visitPlan: { employeeId, planDate: { gte: startDate, lte: endDate } } },
+        include: { visitPlan: { include: { agency: { select: { code: true, name: true } } } }, product: { select: { name: true } } },
+        orderBy: { createdAt: 'desc' }, take: 500,
+      })
+      return rows.map(r => ({ date: r.createdAt, agency: r.visitPlan?.agency?.name ?? '', code: r.visitPlan?.agency?.code ?? '', detail: `${r.product?.name ?? ''} x${r.qtySold} = ${r.amount}`, status: 'sale' }))
+    }
+    // task tags: call / orientation / customer / followup_hold / followup
+    const tag = ['call', 'orientation', 'customer', 'followup_hold', 'followup'].includes(type) ? type : null
+    if (tag) {
+      const rows = await this.prisma.task.findMany({
+        where: { assignedToId: employeeId, status: 'done', doneAt: { gte: startDate, lte: endDate }, tag },
+        include: { agency: { select: { code: true, name: true } } },
+        orderBy: { doneAt: 'desc' }, take: 500,
+      })
+      return rows.map(r => ({ date: r.doneAt, agency: r.agency?.name ?? '', code: r.agency?.code ?? '', detail: r.title, status: 'done' }))
+    }
+    return []
   }
 }

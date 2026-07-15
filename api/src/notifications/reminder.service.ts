@@ -3,6 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { LineService } from '../notification/line.service';
 import { PrService } from '../pr/pr.service';
+import { PushService } from '../push/push.service';
 
 @Injectable()
 export class ReminderService {
@@ -12,7 +13,33 @@ export class ReminderService {
     private prisma: PrismaService,
     private line: LineService,
     private prService: PrService,
+    private push: PushService,
   ) {}
+
+  // ── Agency agreement expiry reminders — notify assigned sellers at 30/15/7 days ──
+  @Cron('15 8 * * *', { timeZone: 'Asia/Bangkok' })
+  async runAgreementReminders() {
+    const MS = 86400000;
+    const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0);
+    for (const daysBefore of [30, 15, 7]) {
+      const from = new Date(startOfToday.getTime() + daysBefore * MS);
+      const to = new Date(from.getTime() + MS);
+      const agencies = await this.prisma.agency.findMany({
+        where: { agreementActive: true, agreementExpiry: { gte: from, lt: to } },
+        include: { assignments: { where: { isActive: true }, include: { employee: { select: { id: true, name: true, userId: true } } } } },
+      });
+      for (const ag of agencies) {
+        const title = `สัญญา Agency ใกล้หมด — เหลือ ${daysBefore} วัน`;
+        const body = `${ag.name} หมดสัญญา ${ag.agreementExpiry ? new Date(ag.agreementExpiry).toLocaleDateString('th-TH') : ''} — กรุณาติดตามต่อสัญญา`;
+        const userIds = ag.assignments.map((a) => a.employee?.userId).filter(Boolean) as string[];
+        for (const uid of userIds) {
+          await this.prisma.inAppNotification.create({ data: { userId: uid, title, body, type: 'task_due', link: '/agencies' } }).catch(() => {});
+          this.push.sendToUser(uid, { title, body, link: '/agencies', tag: 'agreement', requireInteraction: true }).catch(() => {});
+        }
+        if (userIds.length) this.logger.log(`Agreement reminder (${daysBefore}d): ${ag.name} → ${userIds.length} seller(s)`);
+      }
+    }
+  }
 
   // Run daily at 08:00 Bangkok time
   @Cron('0 8 * * *', { timeZone: 'Asia/Bangkok' })
@@ -244,7 +271,7 @@ export class ReminderService {
 
     for (const u of managers) {
       const lineUserId = u.employee?.lineUserId;
-      if (lineUserId) await this.line.pushText(lineUserId, text).catch(() => {});
+      if (lineUserId) await this.line.pushSmart(lineUserId, text).catch(() => {});
     }
   }
 
@@ -274,7 +301,7 @@ export class ReminderService {
         `🔗 ดูทั้งหมด: /pr`,
       ].filter(Boolean).join('\n');
 
-      await this.line.pushText(emp.lineUserId, text).catch(() => {});
+      await this.line.pushSmart(emp.lineUserId, text).catch(() => {});
     }
   }
 
@@ -315,7 +342,7 @@ export class ReminderService {
         if (a.closer?.employee?.lineUserId) lineIds.push(a.closer.employee.lineUserId);
 
         for (const lid of lineIds) {
-          await this.line.pushText(lid, msg).catch(() => {});
+          await this.line.pushSmart(lid, msg).catch(() => {});
         }
 
         await this.prisma.appointment.update({

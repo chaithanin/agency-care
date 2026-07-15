@@ -12,7 +12,6 @@ import {
   TextField,
   Chip,
   LinearProgress,
-  Button,
   Grid,
   Alert,
   Snackbar,
@@ -122,7 +121,6 @@ export default function SchedulingPage() {
   const [monthly, setMonthly] = useState<MonthlyRow[]>([]);
   const [live, setLive] = useState<LiveRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [generating, setGenerating] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const pdfRef = useRef<HTMLDivElement>(null);
 
@@ -261,23 +259,6 @@ export default function SchedulingPage() {
     load();
   }, [load]);
 
-  const generate = async () => {
-    setGenerating(true);
-    try {
-      const { year, month: m } = ym();
-      const r = await api.post('/scheduling/generate-month', { year, month: m });
-      setToast(
-        r.data.error ??
-          `${t('sch.genMonthDone')}: ${r.data.scheduledVisits} ${t('sp.visits')} · ${t('sch.covered')} ${r.data.agenciesScheduled}/${r.data.agenciesAssigned} ${t('sch.shops')}`,
-      );
-      await load();
-    } catch (e) {
-      setToast(errMsg(e));
-    } finally {
-      setGenerating(false);
-    }
-  };
-
   return (
     <Box ref={pdfRef}>
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
@@ -286,9 +267,6 @@ export default function SchedulingPage() {
         </Typography>
         <Stack direction="row" spacing={1} alignItems="center">
           <TextField type="month" size="small" value={month} onChange={(e) => setMonth(e.target.value)} />
-          <Button className="no-pdf" variant="contained" onClick={generate} disabled={generating}>
-            {generating ? t('sch.generating') : t('sch.genMonth')}
-          </Button>
           <PdfExportButton targetRef={pdfRef} filename={`${t('sch.pdfFilename')}-${month}.pdf`} />
         </Stack>
       </Stack>
@@ -329,7 +307,7 @@ export default function SchedulingPage() {
             </Alert>
           )}
 
-          {/* live status — เซลส์อยู่ไหนตอนนี้ */}
+          {/* live status — where each sales rep is right now */}
           {live.length > 0 && (
             <Paper sx={{ p: 2 }}>
               <Typography variant="subtitle1" fontWeight={700} mb={1}>
@@ -343,8 +321,8 @@ export default function SchedulingPage() {
             </Paper>
           )}
 
-          {/* Dashboard รายเดือน (ต่อเซลส์) */}
-          <Paper>
+          {/* Monthly dashboard (per sales rep) */}
+          <Paper sx={{ overflowX: 'auto' }}>
             <Typography variant="subtitle1" fontWeight={700} sx={{ p: 2, pb: 1 }}>
               {t('sch.monthlyDash')}
             </Typography>
@@ -383,7 +361,7 @@ export default function SchedulingPage() {
           </Paper>
 
           {/* team dashboard */}
-          <Paper>
+          <Paper sx={{ overflowX: 'auto' }}>
             <Typography variant="subtitle1" fontWeight={700} sx={{ p: 2, pb: 1 }}>
               {t('sch.teamDash')}
             </Typography>
@@ -439,7 +417,7 @@ export default function SchedulingPage() {
           </Paper>
 
           {/* new agency targets */}
-          <Paper>
+          <Paper sx={{ overflowX: 'auto' }}>
             <Typography variant="subtitle1" fontWeight={700} sx={{ p: 2, pb: 1 }}>
               {t('sch.newAgencyTarget')}
             </Typography>
@@ -545,7 +523,7 @@ export default function SchedulingPage() {
 
           {/* ===== Admin: Monthly Targets ===== */}
           {isAdmin && (
-            <Paper>
+            <Paper sx={{ overflowX: 'auto' }}>
               <Stack
                 direction="row"
                 alignItems="center"

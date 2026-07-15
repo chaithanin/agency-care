@@ -255,7 +255,7 @@ export default function DocDetailPage() {
             <Paper sx={{ p: 2, mb: 2 }}>
               <Typography variant="subtitle2" fontWeight={700} mb={1}>Performance Results</Typography>
               <Table size="small">
-                <TableHead><TableRow sx={{ bgcolor: '#F8FAFC' }}>
+                <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                   <TableCell sx={{ fontWeight: 600 }}>KPI</TableCell>
                   <TableCell sx={{ fontWeight: 600 }}>Target</TableCell>
                   <TableCell sx={{ fontWeight: 600 }}>Actual</TableCell>
@@ -284,7 +284,7 @@ export default function DocDetailPage() {
               <Typography variant="subtitle2" fontWeight={700} mb={1}>Work Schedule ({scheduleRows.length} items)</Typography>
               <Box sx={{ overflowX: 'auto' }}>
                 <Table size="small">
-                  <TableHead><TableRow sx={{ bgcolor: '#F8FAFC' }}>
+                  <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                     {['Date','Time','Agency','Contact','Province','Type','Status'].map(h => <TableCell key={h} sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{h}</TableCell>)}
                     {doc.docType === 'svr' && <TableCell sx={{ fontWeight: 600 }}>Visit Result</TableCell>}
                   </TableRow></TableHead>

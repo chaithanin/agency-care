@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { api, tokenStore } from '../api/client';
+import { connectRealtime, disconnectRealtime } from '../realtime/realtime';
 
 export type Role = 'manager' | 'super_admin' | 'admin' | 'closer' | 'sales';
 
@@ -13,7 +14,7 @@ export interface AuthUser {
   isImpersonated?: boolean;
   impersonatorId?: string;
   impersonatorName?: string;
-  employee?: { id: string; code: string; zone?: string } | null;
+  employee?: { id: string; code: string; zone?: string; position?: string } | null;
 }
 
 interface AuthCtx {
@@ -46,6 +47,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(false);
     })();
   }, []);
+
+  // Connect/disconnect the real-time socket based on login state (reconnect when the token changes from switch-role/impersonate)
+  useEffect(() => {
+    if (user) { disconnectRealtime(); connectRealtime(); }
+    else disconnectRealtime();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, user?.isImpersonated, user?.activeRole]);
 
   const login = async (email: string, password: string) => {
     const { data } = await api.post('/auth/login', { email, password });

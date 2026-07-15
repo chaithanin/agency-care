@@ -9,6 +9,7 @@ import { PhotoPhase, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService, UploadFile } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CheckinDto, CreatePlanDto, ReportDto, UpdatePlanStatusDto } from './dto/visit.dto';
 
 // ระยะทาง 2 พิกัด (เมตร) — Haversine
@@ -29,6 +30,7 @@ export class VisitService {
     private prisma: PrismaService,
     private config: ConfigService,
     private storage: StorageService,
+    private realtime: RealtimeGateway,
   ) {}
 
   // รัศมี 3 ระดับ: ≤pass ผ่าน, ≤warn แจ้งเตือน, >warn ไม่อนุญาต
@@ -42,18 +44,55 @@ export class VisitService {
   // หา employee ของ user ที่ login (เซลส์)
   private async requireEmployee(userId: string) {
     const emp = await this.prisma.employee.findUnique({ where: { userId } });
-    if (!emp) throw new ForbiddenException('บัญชีนี้ไม่ได้ผูกกับพนักงานเซลส์');
+    if (!emp) throw new ForbiddenException('This account is not linked to a sales employee');
     return emp;
   }
 
+  // manager/admin ทำ check-in/checkout/complete แทนได้ (role switcher เป็น UI-only ใช้ role ถาวรด้วย)
+  private isElevated(user: RequestUser): boolean {
+    const roles = ['manager', 'admin', 'super_admin'];
+    return roles.includes(user.role) || roles.includes(user.activeRole);
+  }
+
+  // เขียน audit log (create/update/delete ของแผน) — fire-and-forget, ห้าม throw ให้ธุรกิจพัง
+  private async auditPlan(
+    userId: string | undefined, action: 'create' | 'update' | 'delete', entityId: string, metadata?: Record<string, unknown>,
+  ) {
+    await this.prisma.auditLog.create({
+      data: { userId, action, entity: 'visit_plan', entityId, metadata: (metadata ?? undefined) as never },
+    }).catch(() => {});
+  }
+
+  // ลบแผน — เฉพาะ manager/super_admin/admin หรือ position=agency_support_manager (ลบได้ทั้ง closer/sales)
+  async deletePlan(user: RequestUser, id: string) {
+    const role = user.role as string;
+    let allowed = ['manager', 'super_admin', 'admin'].includes(role);
+    if (!allowed) {
+      const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { position: true } });
+      allowed = emp?.position === 'agency_support_manager';
+    }
+    if (!allowed) throw new ForbiddenException('Only Agency Manager and above can delete plans');
+    const plan = await this.prisma.visitPlan.findUnique({
+      where: { id },
+      select: { id: true, agencyId: true, employeeId: true, actionType: true, planDate: true, status: true, agency: { select: { name: true } }, employee: { select: { name: true } } },
+    });
+    if (!plan) throw new NotFoundException('Plan not found');
+    await this.prisma.visitPlan.delete({ where: { id } }); // cascade ลบ checkin/report/photo ด้วย
+    await this.auditPlan(user.id, 'delete', id, {
+      before: { agency: plan.agency?.name, employee: plan.employee?.name, actionType: plan.actionType, planDate: plan.planDate?.toISOString().slice(0, 10), status: plan.status },
+    });
+    this.realtime.emitChange('plans', { agencyId: plan.agencyId });
+    return { ok: true };
+  }
+
   // ---- Visit Plans ----
-  async createPlan(dto: CreatePlanDto) {
+  async createPlan(dto: CreatePlanDto, userId?: string) {
     const [agency, employee] = await Promise.all([
       this.prisma.agency.findUnique({ where: { id: dto.agencyId } }),
       this.prisma.employee.findUnique({ where: { id: dto.employeeId } }),
     ]);
-    if (!agency) throw new NotFoundException('ไม่พบ Agency');
-    if (!employee) throw new NotFoundException('ไม่พบพนักงาน');
+    if (!agency) throw new NotFoundException('Agency not found');
+    if (!employee) throw new NotFoundException('Employee not found');
 
     const baseData = {
       agencyId: dto.agencyId,
@@ -68,9 +107,12 @@ export class VisitService {
     };
 
     if (!dto.isRecurring || !dto.recurringFreq || !dto.recurringUntil) {
-      return this.prisma.visitPlan.create({
+      const plan = await this.prisma.visitPlan.create({
         data: { ...baseData, planDate: new Date(dto.planDate) },
       });
+      await this.auditPlan(userId, 'create', plan.id, { after: { agency: agency.name, employee: employee.name, actionType: dto.actionType, planDate: dto.planDate } });
+      this.realtime.emitChange('plans', { agencyId: dto.agencyId });
+      return plan;
     }
 
     // Build recurring dates
@@ -87,6 +129,8 @@ export class VisitService {
       data: dates.map((d) => ({ ...baseData, planDate: d })),
       skipDuplicates: true,
     });
+    await this.auditPlan(userId, 'create', dto.agencyId, { after: { agency: agency.name, employee: employee.name, actionType: dto.actionType, recurring: true, count: dates.length } });
+    this.realtime.emitChange('plans', { agencyId: dto.agencyId });
     return { created: dates.length };
   }
 
@@ -99,13 +143,17 @@ export class VisitService {
     requestDetails?: string;
     priority?: string;
     note?: string;
-  }) {
+  }, userId?: string) {
     if (!dto.agencyIds?.length) return { created: 0 };
+    if (!dto.employeeId) throw new BadRequestException('Please select a seller');
+    const dateStr = dto.planDate || (dto as { date?: string }).date;
+    const planDate = dateStr ? new Date(dateStr) : new Date(NaN);
+    if (isNaN(planDate.getTime())) throw new BadRequestException('Please provide a valid date');
     const result = await this.prisma.visitPlan.createMany({
       data: dto.agencyIds.map((agencyId) => ({
         agencyId,
         employeeId: dto.employeeId,
-        planDate: new Date(dto.planDate),
+        planDate,
         actionType: dto.actionType ?? 'visit',
         requestDetails: dto.requestDetails,
         priority: dto.priority ?? 'medium',
@@ -114,6 +162,8 @@ export class VisitService {
       })),
       skipDuplicates: true,
     });
+    await this.auditPlan(userId, 'create', dto.employeeId, { after: { employeeId: dto.employeeId, agencyCount: dto.agencyIds.length, planDate: dto.planDate, actionType: dto.actionType ?? 'visit', created: result.count } });
+    this.realtime.emitChange('plans', { employeeId: dto.employeeId });
     return { created: result.count };
   }
 
@@ -124,6 +174,12 @@ export class VisitService {
     if (user.activeRole === 'sales') {
       const emp = await this.requireEmployee(user.id);
       where.employeeId = emp.id;
+    } else if (user.activeRole === 'closer') {
+      // closer เห็นเฉพาะทีมตัวเอง (ถ้าไม่มีทีม → เฉพาะตัวเอง) — เจาะรายคนในทีมได้ผ่าน employeeId
+      const emp = await this.requireEmployee(user.id);
+      if (params.employeeId) where.employeeId = params.employeeId;
+      else if (emp.teamId) where.employee = { teamId: emp.teamId };
+      else where.employeeId = emp.id;
     } else if (params.employeeId) {
       where.employeeId = params.employeeId;
     }
@@ -161,29 +217,33 @@ export class VisitService {
         workPhotos: { orderBy: { takenAt: 'asc' } },
       },
     });
-    if (!plan) throw new NotFoundException('ไม่พบแผนการเยี่ยม');
+    if (!plan) throw new NotFoundException('Visit plan not found');
     if (user.activeRole === 'sales') {
       const emp = await this.requireEmployee(user.id);
-      if (plan.employeeId !== emp.id) throw new ForbiddenException('ไม่ใช่งานของคุณ');
+      if (plan.employeeId !== emp.id) throw new ForbiddenException('This is not your task');
     }
     return plan;
   }
 
   async updateStatus(user: RequestUser, id: string, dto: UpdatePlanStatusDto) {
     const plan = await this.getPlan(user, id);
-    return this.prisma.visitPlan.update({
+    // (ยกเลิกเงื่อนไข check-in + photo — ปิดงานได้เลย)
+    const updated = await this.prisma.visitPlan.update({
       where: { id: plan.id },
       data: { status: dto.status, note: dto.note ?? plan.note },
     });
+    await this.auditPlan(user.id, 'update', plan.id, { changes: ['status'], before: { status: plan.status }, after: { status: dto.status } });
+    this.realtime.emitChange('visits', { planId: plan.id, status: dto.status });
+    return updated;
   }
 
   // ---- เลื่อนการเข้าพบ (พร้อมเหตุผล) ----
   async reschedule(user: RequestUser, id: string, dto: import('./dto/visit.dto').RescheduleDto) {
     const plan = await this.getPlan(user, id);
-    if (plan.checkin) throw new BadRequestException('เยี่ยมไปแล้ว เลื่อนไม่ได้');
-    const stamp = `[เลื่อนนัด ${new Date().toISOString().slice(0, 10)}] ${dto.reason}`;
+    if (plan.checkin) throw new BadRequestException('Already visited — cannot reschedule');
+    const stamp = `[Rescheduled ${new Date().toISOString().slice(0, 10)}] ${dto.reason}`;
     const note = plan.note ? `${plan.note}\n${stamp}` : stamp;
-    return this.prisma.visitPlan.update({
+    const updated = await this.prisma.visitPlan.update({
       where: { id: plan.id },
       data: {
         note,
@@ -191,6 +251,8 @@ export class VisitService {
         ...(dto.newDate ? { planDate: new Date(dto.newDate), status: 'pending' } : { status: 'postponed' }),
       },
     });
+    await this.auditPlan(user.id, 'update', plan.id, { changes: ['reschedule'], reason: dto.reason, newDate: dto.newDate ?? null });
+    return updated;
   }
 
   // ---- อัปโหลดรูปการทำงาน (ไม่ต้อง check-in) ----
@@ -215,16 +277,20 @@ export class VisitService {
     dto: CheckinDto,
     meta?: { ip?: string; userAgent?: string },
   ) {
-    const emp = await this.requireEmployee(user.id);
+    const elevated = this.isElevated(user);
+    const emp = await this.prisma.employee.findUnique({ where: { userId: user.id } });
+    if (!emp && !elevated) throw new ForbiddenException('This account is not linked to a sales employee');
     const plan = await this.prisma.visitPlan.findUnique({
       where: { id: planId },
       include: { agency: true, checkin: true },
     });
-    if (!plan) throw new NotFoundException('ไม่พบแผนการเยี่ยม');
-    if (plan.employeeId !== emp.id) throw new ForbiddenException('ไม่ใช่งานของคุณ');
-    if (plan.checkin) throw new BadRequestException('แผนนี้ check-in ไปแล้ว');
+    if (!plan) throw new NotFoundException('Visit plan not found');
+    if (emp && plan.employeeId !== emp.id && !elevated) throw new ForbiddenException('This is not your task');
+    // manager ที่ไม่มี employee ของตัวเอง → บันทึกในนามเซลเจ้าของงาน
+    const actingEmpId = emp?.id ?? plan.employeeId;
+    if (plan.checkin) throw new BadRequestException('This plan is already checked in');
     if (plan.agency.latitude == null || plan.agency.longitude == null) {
-      throw new BadRequestException('Agency ยังไม่ได้ตั้งพิกัด GPS — ติดต่อแอดมิน');
+      throw new BadRequestException('This agency has no GPS coordinates set — please contact an admin');
     }
 
     // กันเช็กอินซ้ำร้านเดิมในวันเดียวกัน
@@ -232,12 +298,12 @@ export class VisitService {
     startOfDay.setHours(0, 0, 0, 0);
     const dup = await this.prisma.visitCheckin.findFirst({
       where: {
-        employeeId: emp.id,
+        employeeId: actingEmpId,
         checkinAt: { gte: startOfDay },
         visitPlan: { agencyId: plan.agencyId },
       },
     });
-    if (dup) throw new BadRequestException('คุณเช็กอินร้านนี้ไปแล้ววันนี้');
+    if (dup) throw new BadRequestException('You already checked in to this agency today');
 
     const dist = distanceMeters(dto.latitude, dto.longitude, plan.agency.latitude, plan.agency.longitude);
     // 3 ระดับ
@@ -247,14 +313,14 @@ export class VisitService {
     else gpsStatus = 'out';
     if (gpsStatus === 'out') {
       throw new BadRequestException(
-        `อยู่ห่างจาก Agency ${dist} เมตร (เกิน ${this.warnRadius} เมตร) — ไม่อนุญาตให้ check-in`,
+        `You are ${dist} m from the agency (over ${this.warnRadius} m) — check-in not allowed`,
       );
     }
 
     const checkin = await this.prisma.visitCheckin.create({
       data: {
         visitPlanId: plan.id,
-        employeeId: emp.id,
+        employeeId: actingEmpId,
         latitude: dto.latitude,
         longitude: dto.longitude,
         distanceMeters: dist,
@@ -270,18 +336,22 @@ export class VisitService {
       },
     });
     await this.prisma.visitPlan.update({ where: { id: plan.id }, data: { status: 'done' } });
-    const warn = gpsStatus === 'near' ? ' (⚠️ ใกล้เคียง นอกรัศมีแม่นยำ)' : '';
-    const mockWarn = dto.isMock ? ' ⚠️ ตรวจพบสัญญาณ Fake GPS' : '';
-    return { ...checkin, message: `Check-in สำเร็จ (ห่าง ${dist} เมตร)${warn}${mockWarn}` };
+    await this.auditPlan(user.id, 'update', plan.id, { changes: ['checkin'], gpsStatus, distanceMeters: dist, agencyId: plan.agencyId });
+    this.realtime.emitChange('visits', { planId: plan.id, agencyId: plan.agencyId });
+    const warn = gpsStatus === 'near' ? ' (⚠️ nearby, outside the accurate radius)' : '';
+    const mockWarn = dto.isMock ? ' ⚠️ Fake GPS signal detected' : '';
+    return { ...checkin, message: `Check-in successful (${dist} m away)${warn}${mockWarn}` };
   }
 
   // ---- Check-out (คำนวณระยะเวลาหน้างาน) ----
   async checkout(user: RequestUser, checkinId: string) {
-    const emp = await this.requireEmployee(user.id);
     const checkin = await this.prisma.visitCheckin.findUnique({ where: { id: checkinId } });
-    if (!checkin) throw new NotFoundException('ไม่พบการ check-in');
-    if (checkin.employeeId !== emp.id) throw new ForbiddenException('ไม่ใช่งานของคุณ');
-    if (checkin.checkOutAt) throw new BadRequestException('เช็กเอาต์ไปแล้ว');
+    if (!checkin) throw new NotFoundException('Check-in not found');
+    if (!this.isElevated(user)) {
+      const emp = await this.requireEmployee(user.id);
+      if (checkin.employeeId !== emp.id) throw new ForbiddenException('This is not your task');
+    }
+    if (checkin.checkOutAt) throw new BadRequestException('Already checked out');
     const now = new Date();
     const minutes = Math.max(1, Math.round((now.getTime() - checkin.checkinAt.getTime()) / 60000));
     return this.prisma.visitCheckin.update({
@@ -321,7 +391,7 @@ export class VisitService {
         agency: { select: { id: true, latitude: true, longitude: true } },
       },
     });
-    if (!plan) throw new NotFoundException('ไม่พบแผน');
+    if (!plan) throw new NotFoundException('Plan not found');
 
     const refLat = plan.agency.latitude;
     const refLng = plan.agency.longitude;
@@ -385,8 +455,8 @@ export class VisitService {
   // ---- Call Confirm — โทรยืนยันนัดหมายวันก่อนเยี่ยม ─────────────────────
   async callConfirm(user: RequestUser, planId: string, dto: import('./dto/visit.dto').CallConfirmDto) {
     const plan = await this.getPlan(user, planId);
-    if (plan.status === 'done') throw new BadRequestException('เข้าเยี่ยมไปแล้ว');
-    if (plan.status === 'cancelled') throw new BadRequestException('แผนนี้ถูกยกเลิกแล้ว');
+    if (plan.status === 'done') throw new BadRequestException('Already visited');
+    if (plan.status === 'cancelled') throw new BadRequestException('This plan is already cancelled');
 
     let newStatus: string = plan.status;
     let rescheduledPlanId: string | null = null;
@@ -403,7 +473,7 @@ export class VisitService {
             employeeId: plan.employeeId,
             planDate: new Date(dto.rescheduledTo),
             status: 'pending',
-            note: `เลื่อนจาก ${plan.planDate.toISOString().slice(0, 10)}`,
+            note: `Rescheduled from ${plan.planDate.toISOString().slice(0, 10)}`,
           },
         });
         rescheduledPlanId = newPlan.id;
@@ -435,8 +505,8 @@ export class VisitService {
   ) {
     const emp = await this.requireEmployee(user.id);
     const checkin = await this.prisma.visitCheckin.findUnique({ where: { id: checkinId } });
-    if (!checkin) throw new NotFoundException('ไม่พบการ check-in');
-    if (checkin.employeeId !== emp.id) throw new ForbiddenException('ไม่ใช่งานของคุณ');
+    if (!checkin) throw new NotFoundException('Check-in not found');
+    if (checkin.employeeId !== emp.id) throw new ForbiddenException('This is not your task');
     return this.prisma.visitCheckin.update({ where: { id: checkinId }, data: dto });
   }
 
@@ -467,7 +537,7 @@ export class VisitService {
   async toggleFollowUp(user: RequestUser, taskId: string) {
     await this.requireEmployee(user.id);
     const t = await this.prisma.followUpTask.findUnique({ where: { id: taskId } });
-    if (!t) throw new NotFoundException('ไม่พบงานติดตาม');
+    if (!t) throw new NotFoundException('Follow-up task not found');
     const done = t.status !== 'done';
     return this.prisma.followUpTask.update({
       where: { id: taskId },
@@ -485,8 +555,8 @@ export class VisitService {
   ) {
     const emp = await this.requireEmployee(user.id);
     const checkin = await this.prisma.visitCheckin.findUnique({ where: { id: checkinId } });
-    if (!checkin) throw new NotFoundException('ไม่พบการ check-in');
-    if (checkin.employeeId !== emp.id) throw new ForbiddenException('ไม่ใช่งานของคุณ');
+    if (!checkin) throw new NotFoundException('Check-in not found');
+    if (checkin.employeeId !== emp.id) throw new ForbiddenException('This is not your task');
 
     // อัปโหลดขึ้น GCS (หรือ local ตอน dev) แล้วเก็บ url
     const url = await this.storage.save(file);

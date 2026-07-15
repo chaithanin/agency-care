@@ -21,9 +21,26 @@ export class AssignmentController {
     return this.service.assign(dto.agencyId, dto.employeeId);
   }
 
+  // bulk import owner mapping (จาก Excel) — assign หลาย agency→seller พร้อม set CustomerLead owner
+  @Post('bulk')
+  bulkAssign(@Body() body: { items: { agencyId: string; employeeId: string }[] }) {
+    return this.service.bulkAssign(body.items ?? []);
+  }
+
   @Delete()
   unassign(@Body() dto: AssignDto) {
     return this.service.unassign(dto.agencyId, dto.employeeId);
+  }
+
+  // Capacity Matrix — Agent / Capacity / Assigned / Remaining
+  @Get('capacity')
+  capacity() {
+    return this.service.capacityMatrix();
+  }
+
+  @Post('capacity/:employeeId')
+  setCapacity(@Param('employeeId') employeeId: string, @Body() body: { capacity: number }) {
+    return this.service.setCapacity(employeeId, Number(body.capacity));
   }
 
   @Get('employee/:employeeId')

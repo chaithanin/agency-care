@@ -9,7 +9,7 @@ import { Add, Refresh, Edit, Delete, Assessment } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
 
 const GRADE_COLOR: Record<string,string> = { A:'#16A34A', B:'#2563EB', C:'#D97706', D:'#DC2626' };
-const MONTH_TH = ['','ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
+const MONTH_TH = ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
 interface Eval {
   id: string; month: number; year: number;
@@ -41,6 +41,14 @@ export default function EvaluationPage() {
   const [employees, setEmployees] = useState<{ id: string; name: string; code: string; position: string }[]>([]);
   const [filterEmp, setFilterEmp] = useState('');
   const [filterYear, setFilterYear] = useState(new Date().getFullYear());
+  const [searchText, setSearchText] = useState('');
+
+  const words = searchText.toLowerCase().split(/\s+/).filter(Boolean);
+  const filteredItems = items.filter((e) => {
+    if (!words.length) return true;
+    const hay = [e.employee?.name, e.employee?.code, e.employee?.position, gradeFromScore((e as { totalScore?: number }).totalScore ?? 0), String(e.month), String(e.year)].filter(Boolean).join(' ').toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
 
   const load = async () => {
     setLoading(true);
@@ -137,21 +145,22 @@ export default function EvaluationPage() {
             </Select>
           </FormControl>
           <TextField size="small" label="Year" type="number" value={filterYear} onChange={e=>setFilterYear(Number(e.target.value))} sx={{ width:100 }} />
+          <TextField size="small" placeholder="Search multiple terms — name/code/position/grade" value={searchText} onChange={e=>setSearchText(e.target.value)} sx={{ minWidth:280, flexGrow:1 }} />
         </Box>
       </Paper>
 
-      <Paper>
+      <Paper sx={{ overflowX: 'auto' }}>
         {loading ? <Box p={6} textAlign="center"><CircularProgress /></Box> : (
           <Table size="small">
-            <TableHead><TableRow sx={{ bgcolor:'#F8FAFC' }}>
+            <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
               {['Employee','Month','KPI (60%)','Behavior (40%)','Total','Grade','Evaluated By','Actions'].map(h=>(
                 <TableCell key={h} sx={{ fontWeight:700 }}>{h}</TableCell>
               ))}
             </TableRow></TableHead>
             <TableBody>
-              {items.length === 0 ? (
+              {filteredItems.length === 0 ? (
                 <TableRow><TableCell colSpan={8} align="center" sx={{ py:6, color:'text.secondary' }}>No evaluation results</TableCell></TableRow>
-              ) : items.map(e => (
+              ) : filteredItems.map(e => (
                 <TableRow key={e.id} hover>
                   <TableCell>
                     <Typography variant="body2" fontWeight={700}>{e.employee?.name}</Typography>

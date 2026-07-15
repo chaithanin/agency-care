@@ -1,0 +1,88 @@
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import * as webpush from 'web-push';
+import { PrismaService } from '../prisma/prisma.service';
+
+export interface PushPayload {
+  title: string;
+  body: string;
+  link?: string;
+  tag?: string;
+  requireInteraction?: boolean;
+}
+
+@Injectable()
+export class PushService implements OnModuleInit {
+  private readonly logger = new Logger(PushService.name);
+  private enabled = false;
+
+  constructor(private prisma: PrismaService, private config: ConfigService) {}
+
+  onModuleInit() {
+    const pub = this.config.get<string>('VAPID_PUBLIC_KEY');
+    const priv = this.config.get<string>('VAPID_PRIVATE_KEY');
+    const subject = this.config.get<string>('VAPID_SUBJECT') || 'mailto:admin@chaithanin.com';
+    if (pub && priv) {
+      webpush.setVapidDetails(subject, pub, priv);
+      this.enabled = true;
+      this.logger.log('Web Push enabled (VAPID configured)');
+    } else {
+      this.logger.warn('Web Push disabled — VAPID keys not set');
+    }
+  }
+
+  get publicKey(): string | null {
+    return this.config.get<string>('VAPID_PUBLIC_KEY') ?? null;
+  }
+
+  async subscribe(userId: string, sub: { endpoint: string; keys: { p256dh: string; auth: string } }, userAgent?: string) {
+    if (!sub?.endpoint || !sub?.keys?.p256dh || !sub?.keys?.auth) {
+      throw new Error('invalid subscription');
+    }
+    // upsert by unique endpoint
+    const existing = await this.prisma.pushSubscription.findUnique({ where: { endpoint: sub.endpoint } });
+    if (existing) {
+      return this.prisma.pushSubscription.update({
+        where: { endpoint: sub.endpoint },
+        data: { userId, p256dh: sub.keys.p256dh, auth: sub.keys.auth, userAgent },
+      });
+    }
+    return this.prisma.pushSubscription.create({
+      data: { userId, endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth, userAgent },
+    });
+  }
+
+  async unsubscribe(endpoint: string) {
+    await this.prisma.pushSubscription.deleteMany({ where: { endpoint } });
+    return { ok: true };
+  }
+
+  /** Send a push to every device registered for a user. Prunes dead subscriptions. */
+  async sendToUser(userId: string, payload: PushPayload) {
+    if (!this.enabled) return { sent: 0, disabled: true };
+    const subs = await this.prisma.pushSubscription.findMany({ where: { userId } });
+    if (!subs.length) return { sent: 0 };
+    const body = JSON.stringify(payload);
+    let sent = 0;
+    await Promise.all(
+      subs.map(async (s) => {
+        try {
+          await webpush.sendNotification(
+            { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
+            body,
+          );
+          sent++;
+        } catch (e: any) {
+          const code = e?.statusCode;
+          if (code === 404 || code === 410) {
+            // subscription expired/gone → prune
+            await this.prisma.pushSubscription.deleteMany({ where: { endpoint: s.endpoint } }).catch(() => {});
+          } else {
+            this.logger.warn(`push send failed (${code}): ${e?.message}`);
+          }
+        }
+      }),
+    );
+    return { sent };
+  }
+}

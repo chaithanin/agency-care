@@ -7,6 +7,7 @@ import {
 import { Search, Download, Refresh, Security, ManageAccounts, Edit, Login } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import { ddmmyy } from '../utils/exportName';
 
 const ACTION_LABELS: Record<string, { label: string; color: string }> = {
   create: { label: 'Create', color: '#16A34A' },
@@ -33,6 +34,8 @@ export default function AuditPage() {
   const [search, setSearch] = useState('');
   const [filterAction, setFilterAction] = useState('');
   const [filterEntity, setFilterEntity] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
   const LIMIT = 50;
@@ -45,6 +48,8 @@ export default function AuditPage() {
       if (search) params.set('search', search);
       if (filterAction) params.set('action', filterAction);
       if (filterEntity) params.set('entity', filterEntity);
+      if (dateFrom) params.set('from', dateFrom);
+      if (dateTo) params.set('to', dateTo);
       const res = await api.get<{ logs: AuditLog[]; total: number }>(`/audit-logs?${params}`);
       setLogs(res.data.logs ?? []);
       setTotal(res.data.total ?? 0);
@@ -60,7 +65,7 @@ export default function AuditPage() {
     setLoading(false);
   };
 
-  useEffect(() => { load(); }, [page, filterAction, filterEntity]);
+  useEffect(() => { load(); }, [page, filterAction, filterEntity, dateFrom, dateTo]);
 
   const exportCsv = () => {
     const headers = ['Date/Time', 'Actor', 'Action', 'Entity Type', 'ID', 'Details', 'IP'];
@@ -76,7 +81,7 @@ export default function AuditPage() {
     const csv = '﻿' + [headers, ...rows].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url; a.download = 'audit-log.csv'; a.click();
+    const a = document.createElement('a'); a.href = url; a.download = `audit-log-${ddmmyy()}.csv`; a.click();
     URL.revokeObjectURL(url);
   };
 
@@ -121,11 +126,13 @@ export default function AuditPage() {
       {/* Filters */}
       <Paper sx={{ p: 2, mb: 2 }}>
         <Box display="flex" flexWrap="wrap" gap={1.5} alignItems="center">
-          <TextField size="small" placeholder="Search..." value={search}
+          <TextField size="small" placeholder="Search user / activity / entity..." value={search}
             onChange={e => setSearch(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && load()}
             InputProps={{ startAdornment: <Search sx={{ mr: 0.5, fontSize: 18, color: 'text.secondary' }} /> }}
-            sx={{ minWidth: 200 }} />
+            sx={{ minWidth: 240 }} />
+          <TextField size="small" type="date" label="From" value={dateFrom} onChange={e => setDateFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
+          <TextField size="small" type="date" label="To" value={dateTo} onChange={e => setDateTo(e.target.value)} InputLabelProps={{ shrink: true }} />
           <FormControl size="small" sx={{ minWidth: 140 }}>
             <InputLabel>Action</InputLabel>
             <Select value={filterAction} label="Action" onChange={e => setFilterAction(e.target.value)}>
@@ -146,11 +153,11 @@ export default function AuditPage() {
         </Box>
       </Paper>
 
-      <Paper id="audit-table">
+      <Paper id="audit-table" sx={{ overflowX: 'auto' }}>
         {loading ? <Box p={6} textAlign="center"><CircularProgress /></Box> : (
           <Table size="small">
             <TableHead>
-              <TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Date/Time', 'Actor', 'Action', 'Entity Type', 'Details', 'IP'].map(h => (
                   <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>
                 ))}

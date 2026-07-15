@@ -13,7 +13,7 @@ import { api } from '../api/client';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 
 const GRADE_COLOR: Record<string, string> = { A: '#16A34A', B: '#2563EB', C: '#D97706', D: '#DC2626' };
-const MONTH_TH = ['','ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
+const MONTH_TH = ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
 interface Employee {
   id: string; code: string; name: string; phone?: string; zone?: string;
@@ -137,12 +137,12 @@ export default function EmployeeFilePage() {
 
         {/* Tasks */}
         <TabPanel value={tab} index={0}>
-          <Box p={2}>
+          <Box p={2} sx={{ overflowX: 'auto' }}>
             <Stack direction="row" gap={1} mb={2} justifyContent="flex-end">
               <ExportPdfButton tableId="tasks-table" filename="employee-tasks" title={`Tasks - ${emp.name}`} size="small" />
             </Stack>
             <Table size="small" id="tasks-table">
-              <TableHead><TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Task','Priority','Due Date','Status'].map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}
               </TableRow></TableHead>
               <TableBody>
@@ -172,12 +172,12 @@ export default function EmployeeFilePage() {
 
         {/* Training */}
         <TabPanel value={tab} index={2}>
-          <Box p={2}>
+          <Box p={2} sx={{ overflowX: 'auto' }}>
             <Stack direction="row" gap={1} mb={2} justifyContent="flex-end">
               <ExportPdfButton tableId="training-table" filename="employee-training" title={`Training - ${emp.name}`} size="small" />
             </Stack>
             <Table size="small" id="training-table">
-              <TableHead><TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Course','Date','Hours','Score','Result'].map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}
               </TableRow></TableHead>
               <TableBody>
@@ -198,12 +198,12 @@ export default function EmployeeFilePage() {
 
         {/* Evaluations */}
         <TabPanel value={tab} index={3}>
-          <Box p={2}>
+          <Box p={2} sx={{ overflowX: 'auto' }}>
             <Stack direction="row" gap={1} mb={2} justifyContent="flex-end">
               <ExportPdfButton tableId="evaluations-table" filename="employee-evaluations" title={`Evaluations - ${emp.name}`} size="small" />
             </Stack>
             <Table size="small" id="evaluations-table">
-              <TableHead><TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Month','KPI','Behavior','Total','Grade','Evaluated By'].map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}
               </TableRow></TableHead>
               <TableBody>
@@ -232,12 +232,12 @@ export default function EmployeeFilePage() {
 
         {/* Documents */}
         <TabPanel value={tab} index={4}>
-          <Box p={2}>
+          <Box p={2} sx={{ overflowX: 'auto' }}>
             <Stack direction="row" gap={1} mb={2} justifyContent="flex-end">
               <ExportPdfButton tableId="documents-table" filename="employee-documents" title={`Documents - ${emp.name}`} size="small" />
             </Stack>
             <Table size="small" id="documents-table">
-              <TableHead><TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Number','Type','Month','Status'].map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}
               </TableRow></TableHead>
               <TableBody>
@@ -257,12 +257,12 @@ export default function EmployeeFilePage() {
 
         {/* Leave */}
         <TabPanel value={tab} index={5}>
-          <Box p={2}>
+          <Box p={2} sx={{ overflowX: 'auto' }}>
             <Stack direction="row" gap={1} mb={2} justifyContent="flex-end">
               <ExportPdfButton tableId="leave-table" filename="employee-leave" title={`Leave Requests - ${emp.name}`} size="small" />
             </Stack>
             <Table size="small" id="leave-table">
-              <TableHead><TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Type','Start Date','End Date','Days','Status'].map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}
               </TableRow></TableHead>
               <TableBody>
@@ -283,12 +283,12 @@ export default function EmployeeFilePage() {
 
         {/* Expenses */}
         <TabPanel value={tab} index={6}>
-          <Box p={2}>
+          <Box p={2} sx={{ overflowX: 'auto' }}>
             <Stack direction="row" gap={1} mb={2} justifyContent="flex-end">
               <ExportPdfButton tableId="expenses-table" filename="employee-expenses" title={`Expenses - ${emp.name}`} size="small" />
             </Stack>
             <Table size="small" id="expenses-table">
-              <TableHead><TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Date','Type','Amount','Details','Status'].map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}
               </TableRow></TableHead>
               <TableBody>
@@ -296,7 +296,7 @@ export default function EmployeeFilePage() {
                   <TableRow key={e.id} hover>
                     <TableCell>{new Date(e.date).toLocaleDateString('th-TH')}</TableCell>
                     <TableCell>{e.category}</TableCell>
-                    <TableCell>฿{Number(e.amount).toLocaleString()}</TableCell>
+                    <TableCell>THB {Number(e.amount).toLocaleString()}</TableCell>
                     <TableCell>{e.description ?? '—'}</TableCell>
                     <TableCell><Chip label={e.status} size="small" color={e.status === 'approved' ? 'success' : e.status === 'rejected' ? 'error' : 'default'} /></TableCell>
                   </TableRow>

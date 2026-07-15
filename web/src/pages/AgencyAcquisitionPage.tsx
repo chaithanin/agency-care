@@ -217,11 +217,15 @@ export default function AgencyAcquisitionPage() {
     setDrawerOpen(true);
   };
 
+  const searchWords = search.toLowerCase().split(/\s+/).filter(Boolean);
   const filteredLeads = leads.filter(l => {
     const matchStatus = filterStatus === 'all' || l.status === filterStatus;
-    const matchSearch = !search || l.agencyName.toLowerCase().includes(search.toLowerCase())
-      || l.contactPerson.toLowerCase().includes(search.toLowerCase())
-      || l.phone.includes(search);
+    // Multi-word search (every word must match) across all fields
+    const hay = [
+      l.agencyName, l.contactPerson, l.phone, l.email, l.source, l.notes, l.status,
+      l.assignedTo?.name,
+    ].filter(Boolean).join(' ').toLowerCase();
+    const matchSearch = !searchWords.length || searchWords.every(w => hay.includes(w));
     return matchStatus && matchSearch;
   });
 
@@ -1189,7 +1193,7 @@ function StepFirstSale({ lead, onRefresh }: { lead: Lead; onRefresh: () => void 
           First sale recorded — {fmtDate(lead.firstSaleDate)}
           {lead.firstSaleProject && ` · ${lead.firstSaleProject}`}
           {lead.firstSaleUnits && ` · ${lead.firstSaleUnits} units`}
-          {lead.firstSaleValue && ` · ฿${Number(lead.firstSaleValue).toLocaleString()}`}
+          {lead.firstSaleValue && ` · THB ${Number(lead.firstSaleValue).toLocaleString()}`}
         </Alert>
       </Section>
     );

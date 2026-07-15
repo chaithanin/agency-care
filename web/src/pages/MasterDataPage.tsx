@@ -119,7 +119,7 @@ export default function MasterDataPage() {
 
         {/* Regions */}
         {tab === 0 && (
-          <Box p={2}>
+          <Box p={2} sx={{ overflowX: 'auto' }}>
             <Box display="flex" justifyContent="flex-end" mb={2}>
               <Stack direction="row" spacing={1}>
                 <ExportPdfButton tableId="regions-table" filename="regions" title="Regions" size="small" variant="outlined" />
@@ -127,7 +127,7 @@ export default function MasterDataPage() {
               </Stack>
             </Box>
             <Table size="small" id="regions-table">
-              <TableHead><TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Code', 'Name', 'Branches', 'Status', 'Actions'].map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}
               </TableRow></TableHead>
               <TableBody>
@@ -150,7 +150,7 @@ export default function MasterDataPage() {
 
         {/* Branches */}
         {tab === 1 && (
-          <Box p={2}>
+          <Box p={2} sx={{ overflowX: 'auto' }}>
             <Box display="flex" justifyContent="flex-end" mb={2}>
               <Stack direction="row" spacing={1}>
                 <ExportPdfButton tableId="branches-table" filename="branches" title="Branches" size="small" variant="outlined" />
@@ -158,7 +158,7 @@ export default function MasterDataPage() {
               </Stack>
             </Box>
             <Table size="small" id="branches-table">
-              <TableHead><TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Code', 'Name', 'Region', 'Status', 'Actions'].map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}
               </TableRow></TableHead>
               <TableBody>
@@ -181,7 +181,7 @@ export default function MasterDataPage() {
 
         {/* Departments */}
         {tab === 2 && (
-          <Box p={2}>
+          <Box p={2} sx={{ overflowX: 'auto' }}>
             <Box display="flex" justifyContent="flex-end" mb={2}>
               <Stack direction="row" spacing={1}>
                 <ExportPdfButton tableId="departments-table" filename="departments" title="Departments" size="small" variant="outlined" />
@@ -189,7 +189,7 @@ export default function MasterDataPage() {
               </Stack>
             </Box>
             <Table size="small" id="departments-table">
-              <TableHead><TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Code', 'Name', 'Status', 'Actions'].map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}
               </TableRow></TableHead>
               <TableBody>
@@ -211,7 +211,7 @@ export default function MasterDataPage() {
 
         {/* Master Items */}
         {tab === 3 && (
-          <Box p={2}>
+          <Box p={2} sx={{ overflowX: 'auto' }}>
             <Box display="flex" justifyContent="space-between" mb={2}>
               <FormControl size="small" sx={{ minWidth: 200 }}>
                 <InputLabel>Category</InputLabel>
@@ -225,7 +225,7 @@ export default function MasterDataPage() {
               </Stack>
             </Box>
             <Table size="small" id="master-data-table">
-              <TableHead><TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Code', 'Name (TH)', 'Name (EN)', 'Order', 'Status', 'Actions'].map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}
               </TableRow></TableHead>
               <TableBody>

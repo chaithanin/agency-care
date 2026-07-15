@@ -46,6 +46,7 @@ import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { PdfExportButton } from '../utils/pdf';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import CapacityMatrixView from './CapacityMatrixView';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type PlanStatus = 'draft' | 'pending_approval' | 'approved' | 'published' | 'active' | 'closed';
@@ -332,12 +333,17 @@ function PlanDetailPanel({
     setPrintOpen(false);
   };
 
-  const act = async (method: 'patch' | 'post', path: string, body?: object) => {
+  const act = async (method: 'patch' | 'post' | 'delete', path: string, body?: object) => {
     setLoading(true);
     setErr('');
     setMsg('');
     try {
-      await api[method](`/assignment-plans/${plan.id}/${path}`, body ?? {});
+      const url = `/assignment-plans/${plan.id}/${path}`;
+      if (method === 'delete') {
+        await api.delete(url);
+      } else {
+        await api[method](url, body ?? {});
+      }
       setMsg(t('aa.success'));
       onRefresh();
     } catch (e) {
@@ -422,6 +428,32 @@ function PlanDetailPanel({
             {t('aa.publishBtn')}
           </Button>
         )}
+        {plan.status === 'published' && isAdmin && (
+          <>
+            <Button
+              variant="contained"
+              color="warning"
+              startIcon={<Publish />}
+              onClick={() => act('post', 'create-tasks')}
+              disabled={loading}
+            >
+              Republish & Create Tasks
+            </Button>
+            <Button
+              variant="outlined"
+              color="error"
+              startIcon={<DeleteIcon />}
+              onClick={() => {
+                if (window.confirm('Delete all tasks created from this plan?')) {
+                  act('delete', 'delete-tasks');
+                }
+              }}
+              disabled={loading}
+            >
+              Delete Tasks
+            </Button>
+          </>
+        )}
       </Stack>
 
       <Tabs value={activeTab} onChange={(_, v) => setActiveTab(v)} sx={{ mb: 1 }}>
@@ -430,7 +462,7 @@ function PlanDetailPanel({
       </Tabs>
 
       {activeTab === 0 && (
-        <Paper variant="outlined">
+        <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
           <Table size="small" id="plan-items-table">
             <TableHead>
               <TableRow sx={{ bgcolor: 'action.hover' }}>
@@ -510,7 +542,7 @@ function PlanDetailPanel({
       </Dialog>
 
       {activeTab === 1 && (
-        <Paper variant="outlined">
+        <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
           <Table size="small">
             <TableHead>
               <TableRow sx={{ bgcolor: 'action.hover' }}>
@@ -563,7 +595,7 @@ function PlanDetailPanel({
 // ─── Main Page ─────────────────────────────────────────────────────────────────
 export default function AssignmentManagementPage() {
   const { user } = useAuth();
-  const { t, lang } = useT();
+  const { t } = useT();
   const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '');
 
   // Main tab state
@@ -695,9 +727,7 @@ export default function AssignmentManagementPage() {
   const apply = async () => {
     if (!proposal) return;
     const confirmed = window.confirm(
-      lang === 'th'
-        ? `ยืนยันการแบ่ง Agency ${proposal.filter((p) => p.employeeId).length} ร้านให้เซลส์? การกระทำนี้จะเปลี่ยน Assignment ที่มีอยู่`
-        : `Apply assignment for ${proposal.filter((p) => p.employeeId).length} agencies? This will replace existing assignments.`
+      `Apply assignment for ${proposal.filter((p) => p.employeeId).length} agencies? This will replace existing assignments.`
     );
     if (!confirmed) return;
     setAutoLoading(true);
@@ -705,7 +735,7 @@ export default function AssignmentManagementPage() {
     try {
       const assignments = proposal.map((p) => ({ agencyId: p.agencyId, employeeId: p.employeeId }));
       const { data } = await api.post('/auto-assign/apply', { assignments });
-      setAutoMsg(lang === 'th' ? `ยืนยันการแบ่งแล้ว ${data.applied} ร้าน` : `Applied to ${data.applied} agencies`);
+      setAutoMsg(`Applied to ${data.applied} agencies`);
       setProposal(null);
     } catch (e) {
       setAutoMsg(errMsg(e));
@@ -803,7 +833,7 @@ export default function AssignmentManagementPage() {
                 {t('aa.apply')}
               </Button>
             )}
-            {summary.length > 0 && <PdfExportButton targetRef={pdfRef} filename="จัดทีม-AI.pdf" />}
+            {summary.length > 0 && <PdfExportButton targetRef={pdfRef} filename="team-assignment-AI.pdf" />}
           </Stack>
         )}
       </Stack>
@@ -814,7 +844,12 @@ export default function AssignmentManagementPage() {
         <Tab label="Quick Auto-Assign" />
         <Tab label="Assignment History" />
         <Tab label="Yearly Plans" />
+        <Tab label="Capacity Matrix" />
       </Tabs>
+
+      <Box hidden={mainTab !== 4}>
+        {mainTab === 4 && <CapacityMatrixView />}
+      </Box>
 
       {/* ═══════════════════════════════════════════════════════════════════════════
           TAB 0: Assignment Plans (from AssignmentPlannerPage)
@@ -865,7 +900,7 @@ export default function AssignmentManagementPage() {
                   </Typography>
                 </Box>
                 <Stack direction="row" spacing={0.5}>
-                  <Tooltip title="ลบ">
+                  <Tooltip title="Delete">
                     <IconButton
                       size="small"
                       onClick={(e) => {
@@ -927,9 +962,7 @@ export default function AssignmentManagementPage() {
           ═══════════════════════════════════════════════════════════════════════════ */}
       <Box hidden={mainTab !== 1}>
         <Typography variant="body2" color="text.secondary" mb={2}>
-          {lang === 'th'
-            ? <>แบ่ง Agency ให้เฉพาะ <b>Sales</b> (ไม่รวม Closer) บาลานซ์ตามโซน — จำกัด {maxPerSales || '∞'} ร้าน/คน ตามกฎ Phase 5</>
-            : <>Distribute agencies to <b>Sales</b> only (no Closers), balanced by zone — limit {maxPerSales || '∞'}/person (Phase 5)</>}
+          Distribute agencies to <b>Sales</b> only (no Closers), balanced by zone — limit {maxPerSales || '∞'}/person (Phase 5)
         </Typography>
 
         {autoLoading && <LinearProgress sx={{ mb: 2 }} />}
@@ -973,7 +1006,7 @@ export default function AssignmentManagementPage() {
 
         {unassignedAgencies.length > 0 && (
           <Collapse in={showUnassigned}>
-            <Paper sx={{ p: 2, mb: 2, border: '1px solid', borderColor: 'warning.main' }}>
+            <Paper sx={{ p: 2, mb: 2, border: '1px solid', borderColor: 'warning.main', overflowX: 'auto' }}>
               <Typography variant="subtitle2" fontWeight={700} color="warning.dark" mb={1}>
                 {t('aa.unassignedAgencies')} ({unassignedAgencies.length})
               </Typography>
@@ -1057,7 +1090,7 @@ export default function AssignmentManagementPage() {
               </Stack>
             </Paper>
 
-            <Paper>
+            <Paper sx={{ overflowX: 'auto' }}>
               <Table size="small" id="proposal-table">
                 <TableHead>
                   <TableRow>
@@ -1104,8 +1137,8 @@ export default function AssignmentManagementPage() {
       <Box hidden={mainTab !== 2}>
         <Stack direction="row" spacing={1} mb={2} alignItems="center" justifyContent="space-between">
           <Stack direction="row" spacing={1} alignItems="center" flex={1}>
-            <TextField size="small" label="Search Agency / Sales / Zone" value={historySearch}
-              onChange={(e) => setHistorySearch(e.target.value)} sx={{ minWidth: 280 }} />
+            <TextField size="small" label="Search multiple terms — Agency / Sales / Zone / Province" value={historySearch}
+              onChange={(e) => setHistorySearch(e.target.value)} sx={{ minWidth: 340 }} />
             <Typography variant="caption" color="text.secondary">
               {history.length} records
             </Typography>
@@ -1120,7 +1153,7 @@ export default function AssignmentManagementPage() {
           )}
         </Stack>
         {historyLoading && <LinearProgress sx={{ mb: 1 }} />}
-        <Paper>
+        <Paper sx={{ overflowX: 'auto' }}>
           <Table size="small" id="assignment-history-table">
             <TableHead>
               <TableRow>
@@ -1134,14 +1167,11 @@ export default function AssignmentManagementPage() {
             <TableBody>
               {history
                 .filter((h) => {
-                  if (!historySearch) return true;
-                  const q = historySearch.toLowerCase();
-                  return (
-                    h.agency.name.toLowerCase().includes(q) ||
-                    h.agency.code.toLowerCase().includes(q) ||
-                    h.employee.name.toLowerCase().includes(q) ||
-                    (h.agency.zone ?? '').toLowerCase().includes(q)
-                  );
+                  // Search multiple terms/names at once (every term must match)
+                  const words = historySearch.toLowerCase().split(/\s+/).filter(Boolean);
+                  if (!words.length) return true;
+                  const hay = [h.agency.name, h.agency.code, h.employee.name, h.agency.zone, (h.agency as { province?: string }).province].filter(Boolean).join(' ').toLowerCase();
+                  return words.every((w) => hay.includes(w));
                 })
                 .map((h) => (
                   <TableRow key={h.id} hover>
@@ -1195,21 +1225,21 @@ export default function AssignmentManagementPage() {
           Delete Confirmation Dialog
           ═══════════════════════════════════════════════════════════════════════════ */}
       <Dialog open={deleteOpen} onClose={() => !actionLoading && setDeleteOpen(false)} maxWidth="xs" fullWidth>
-        <DialogTitle>ลบแผน</DialogTitle>
+        <DialogTitle>Delete Plan</DialogTitle>
         <DialogContent>
           <Stack spacing={2} mt={1}>
             {actionErr && <Alert severity="error">{actionErr}</Alert>}
             <Typography>
-              คุณแน่ใจหรือว่าต้องการลบแผน <strong>{deletePlanId ? plans.find(p => p.id === deletePlanId)?.period : ''}</strong> นี้?
+              Are you sure you want to delete plan <strong>{deletePlanId ? plans.find(p => p.id === deletePlanId)?.period : ''}</strong>?
             </Typography>
             <Typography variant="caption" color="text.secondary">
-              การกระทำนี้ไม่สามารถยกเลิกได้
+              This action cannot be undone
             </Typography>
           </Stack>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setDeleteOpen(false)} disabled={actionLoading}>
-            ยกเลิก
+            Cancel
           </Button>
           <Button
             variant="contained"
@@ -1218,7 +1248,7 @@ export default function AssignmentManagementPage() {
             disabled={actionLoading}
             startIcon={actionLoading ? <CircularProgress size={16} /> : <DeleteIcon />}
           >
-            {actionLoading ? 'กำลังลบ...' : 'ลบแผน'}
+            {actionLoading ? 'Deleting...' : 'Delete Plan'}
           </Button>
         </DialogActions>
       </Dialog>

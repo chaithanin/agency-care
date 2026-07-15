@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api } from '../api/client';
 
-const MONTH_TH_FULL = ['','มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน',
-  'กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'];
+const MONTH_TH_FULL = ['','January','February','March','April','May','June',
+  'July','August','September','October','November','December'];
 const VISIT_TYPE_TH: Record<string,string> = { site_visit:'Site Visit', follow_up:'Follow-up', training:'Training', new_agency:'New Agency' };
 const DOC_TITLE: Record<string,string> = {
   sva:'SITE VISIT ASSIGNMENT', svr:'SITE VISIT COMPLETION REPORT', mpa:'MONTHLY PERFORMANCE ACKNOWLEDGEMENT',

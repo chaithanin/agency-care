@@ -28,6 +28,10 @@ export class CreateEmployeeDto {
   @IsString()
   lineUserId?: string;
 
+  @IsOptional()
+  @IsEnum(EmployeePosition)
+  position?: EmployeePosition;
+
   // ถ้าใส่ email+password จะสร้างบัญชี login (role=sales) ให้ด้วย
   @IsOptional()
   @IsEmail()
@@ -45,6 +49,10 @@ export class CreateEmployeeDto {
 }
 
 export class UpdateEmployeeDto {
+  @IsOptional()
+  @IsString()
+  code?: string;
+
   @IsOptional()
   @IsString()
   name?: string;

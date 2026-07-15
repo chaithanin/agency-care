@@ -1,7 +1,8 @@
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { IsOptional, IsString, IsBoolean } from 'class-validator';
 import { NotificationService } from './notification.service';
 import { SmartNotificationService } from './smart-notification.service';
+import { PlanEscalationService } from './plan-escalation.service';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 
@@ -17,21 +18,22 @@ class BindLineDto {
 }
 
 class SettingPatchDto {
-  @IsOptional()
-  @IsBoolean()
-  isEnabled?: boolean;
+  @IsOptional() @IsBoolean() isEnabled?: boolean;
+  @IsOptional() @IsBoolean() channelInApp?: boolean;
+  @IsOptional() @IsBoolean() channelPush?: boolean;
+  @IsOptional() @IsBoolean() channelLine?: boolean;
+  @IsOptional() @IsBoolean() channelEmail?: boolean;
+  @IsOptional() @IsBoolean() channelSms?: boolean;
+  @IsOptional() @IsString() cronTime?: string;
+}
 
-  @IsOptional()
-  @IsBoolean()
-  channelLine?: boolean;
-
-  @IsOptional()
-  @IsBoolean()
-  channelEmail?: boolean;
-
-  @IsOptional()
-  @IsString()
-  cronTime?: string;
+class TemplateDto {
+  @IsOptional() @IsString() name?: string;
+  @IsOptional() @IsString() event?: string;
+  @IsOptional() channels?: string[];
+  @IsOptional() @IsString() subject?: string;
+  @IsOptional() @IsString() body?: string;
+  @IsOptional() @IsBoolean() isActive?: boolean;
 }
 
 @Controller('notifications')
@@ -39,7 +41,22 @@ export class NotificationController {
   constructor(
     private service: NotificationService,
     private smart: SmartNotificationService,
+    private escalation: PlanEscalationService,
   ) {}
+
+  // ---- Plan adherence: manager report (off-plan activities + notification history) ----
+  @Roles('admin', 'closer', 'manager', 'super_admin')
+  @Get('plan-adherence')
+  planAdherence(@Query('from') from?: string, @Query('to') to?: string) {
+    return this.escalation.adherenceReport(from, to);
+  }
+
+  // ---- Manual trigger (admin) — L1 reminder / L2+L3 escalation ----
+  @Roles('admin', 'manager', 'super_admin')
+  @Post('plan-escalation/run')
+  runPlanEscalation(@Query('level') level?: string) {
+    return level === '2' ? this.escalation.runEscalations() : this.escalation.runReminders();
+  }
 
   // ---- In-App (all roles) ----
   @Get('my')
@@ -81,6 +98,12 @@ export class NotificationController {
     return this.service.notifyTomorrowSchedule(dto.date);
   }
 
+  @Roles('admin', 'closer', 'manager', 'super_admin')
+  @Post('underplanned')
+  underplanned(@Body() dto: RunDto) {
+    return this.service.notifyUnderplanned(dto.date, 3);
+  }
+
   @Roles('admin', 'closer')
   @Post('team-no-checkin')
   teamNoCheckin(@Body() dto: RunDto) {
@@ -112,6 +135,38 @@ export class NotificationController {
     return this.smart.updateSetting(notifType, dto);
   }
 
+  // ---- Notification Templates ----
+  @Roles('admin', 'closer')
+  @Get('templates')
+  listTemplates() {
+    return this.smart.listTemplates();
+  }
+
+  @Roles('admin')
+  @Post('templates')
+  createTemplate(@Body() dto: TemplateDto) {
+    return this.smart.createTemplate({
+      name: dto.name ?? 'Untitled',
+      event: dto.event ?? 'daily_brief',
+      channels: dto.channels ?? [],
+      subject: dto.subject,
+      body: dto.body ?? '',
+      isActive: dto.isActive,
+    });
+  }
+
+  @Roles('admin')
+  @Patch('templates/:id')
+  updateTemplate(@Param('id') id: string, @Body() dto: TemplateDto) {
+    return this.smart.updateTemplate(id, dto);
+  }
+
+  @Roles('admin')
+  @Delete('templates/:id')
+  deleteTemplate(@Param('id') id: string) {
+    return this.smart.deleteTemplate(id);
+  }
+
   // ---- Smart Notification Center: Logs ----
   @Roles('admin', 'closer')
   @Get('smart/logs')
@@ -140,14 +195,14 @@ export class NotificationController {
   // ---- LINE Account Binding ----
   @Post('bind-line')
   async bindLine(@CurrentUser() user: RequestUser, @Body() dto: BindLineDto) {
-    if (!user.employeeId) return { ok: false, message: 'ไม่พบข้อมูลพนักงาน' };
-    await this.service.createInApp(user.id, 'ผูก LINE สำเร็จ', 'คุณจะได้รับการแจ้งเตือนผ่าน LINE OA แล้ว', 'line_bind', '/profile');
+    if (!user.employeeId) return { ok: false, message: 'Employee record not found' };
+    await this.service.createInApp(user.id, 'LINE linked successfully', 'You will now receive notifications via LINE OA.', 'line_bind', '/profile');
     return this.smart.bindLine(user.employeeId, dto.lineUserId);
   }
 
   @Patch('unbind-line')
   unbindLine(@CurrentUser() user: RequestUser) {
-    if (!user.employeeId) return { ok: false, message: 'ไม่พบข้อมูลพนักงาน' };
+    if (!user.employeeId) return { ok: false, message: 'Employee record not found' };
     return this.smart.unbindLine(user.employeeId);
   }
 }

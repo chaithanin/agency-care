@@ -76,7 +76,7 @@ export class LineWebhookController {
     // Follow event — user adds the bot
     if (event.type === 'follow') {
       this.logger.log(`New follower: ${lineUserId}`);
-      await this.replyText(event.replyToken, '👋 สวัสดีครับ! Agency Care พร้อมแจ้งเตือนคุณแล้ว\n\nส่ง "ผูก" เพื่อผูกบัญชีกับระบบ');
+      await this.replyText(event.replyToken, '👋 Welcome! Agency Care is ready to notify you.\n\nSend "bind" (or "ผูก") to link your account with the system.');
       return;
     }
 
@@ -127,7 +127,7 @@ export class LineWebhookController {
       }
 
       // Default
-      await this.replyText(event.replyToken, '🤖 พิมพ์ "help" เพื่อดูคำสั่งที่ใช้ได้ครับ');
+      await this.replyText(event.replyToken, '🤖 Type "help" to see available commands.');
     }
 
     // Postback (from Flex Message buttons)
@@ -138,7 +138,7 @@ export class LineWebhookController {
       if (action === 'status') {
         const emp = await this.db.employee.findFirst({ where: { lineUserId } });
         if (emp) {
-          await this.replyText(event.replyToken, `📊 เปิดแอปเพื่อดูรายละเอียด: ${this.config.get('APP_URL') ?? 'https://agency-care-1027220843311.asia-east2.run.app'}`);
+          await this.replyText(event.replyToken, `📊 Open the app to view details: ${this.config.get('APP_URL') ?? 'https://agency-care-1027220843311.asia-east2.run.app'}`);
         }
       }
     }

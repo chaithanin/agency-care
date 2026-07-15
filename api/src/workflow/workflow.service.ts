@@ -1,0 +1,201 @@
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { PushService } from '../push/push.service';
+
+export interface WorkflowStep {
+  title: string;
+  description?: string;
+  tag?: string;        // call/visit/orientation/customer/followup/followup_hold/...
+  offsetDays?: number; // due date offset from the previous step (or from start for step 0)
+  assigneeRole?: string;
+}
+
+@Injectable()
+export class WorkflowService {
+  private readonly logger = new Logger(WorkflowService.name);
+  constructor(private prisma: PrismaService, private push: PushService) {}
+
+  // ── Templates ────────────────────────────────────────────────────────
+  listTemplates(category?: string) {
+    return this.prisma.workflowTemplate.findMany({
+      where: { isActive: true, ...(category ? { category } : {}) },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  createTemplate(userId: string, dto: { name: string; description?: string; category?: string; steps: WorkflowStep[] }) {
+    return this.prisma.workflowTemplate.create({
+      data: {
+        name: dto.name,
+        description: dto.description,
+        category: dto.category,
+        steps: (dto.steps ?? []) as any,
+        createdById: userId,
+      },
+    });
+  }
+
+  updateTemplate(id: string, dto: Partial<{ name: string; description: string; category: string; steps: WorkflowStep[]; isActive: boolean }>) {
+    return this.prisma.workflowTemplate.update({
+      where: { id },
+      data: { ...dto, steps: dto.steps ? (dto.steps as any) : undefined },
+    });
+  }
+
+  deleteTemplate(id: string) {
+    return this.prisma.workflowTemplate.update({ where: { id }, data: { isActive: false } });
+  }
+
+  // ── Instances ────────────────────────────────────────────────────────
+  async listInstances(params: { entityType?: string; entityId?: string; assignedToId?: string; status?: string }) {
+    const instances = await this.prisma.workflowInstance.findMany({
+      where: {
+        ...(params.entityType ? { entityType: params.entityType } : {}),
+        ...(params.entityId ? { entityId: params.entityId } : {}),
+        ...(params.assignedToId ? { assignedToId: params.assignedToId } : {}),
+        ...(params.status ? { status: params.status } : {}),
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    // attach tasks per instance
+    const ids = instances.map((i) => i.id);
+    const tasks = ids.length
+      ? await this.prisma.task.findMany({
+          where: { workflowInstanceId: { in: ids } },
+          select: { id: true, title: true, status: true, tag: true, dueDate: true, workflowInstanceId: true, workflowStep: true, doneAt: true },
+          orderBy: { workflowStep: 'asc' },
+        })
+      : [];
+    return instances.map((inst) => ({
+      ...inst,
+      tasks: tasks.filter((t) => t.workflowInstanceId === inst.id),
+    }));
+  }
+
+  /**
+   * Create a workflow instance from a template (or ad-hoc steps) and spawn the
+   * first task. Subsequent tasks are auto-created as each step is completed.
+   */
+  async createInstance(userId: string, dto: {
+    templateId?: string;
+    name?: string;
+    steps?: WorkflowStep[];
+    entityType?: string;
+    entityId?: string;
+    assignedToId: string; // Employee id
+    agencyId?: string;
+  }) {
+    let steps: WorkflowStep[] = dto.steps ?? [];
+    let name = dto.name ?? 'Workflow';
+    if (dto.templateId) {
+      const tpl = await this.prisma.workflowTemplate.findUnique({ where: { id: dto.templateId } });
+      if (!tpl) throw new NotFoundException('ไม่พบ template');
+      steps = (tpl.steps as unknown as WorkflowStep[]) ?? [];
+      name = dto.name ?? tpl.name;
+    }
+    if (!steps.length) throw new NotFoundException('workflow ไม่มีขั้นตอน');
+
+    const inst = await this.prisma.workflowInstance.create({
+      data: {
+        templateId: dto.templateId,
+        name,
+        entityType: dto.entityType,
+        entityId: dto.entityId,
+        assignedToId: dto.assignedToId,
+        status: 'active',
+        currentStep: 0,
+        totalSteps: steps.length,
+        createdById: userId,
+      },
+    });
+
+    await this.spawnStepTask(inst.id, 0, steps[0], {
+      assignedToId: dto.assignedToId,
+      agencyId: dto.agencyId ?? (dto.entityType === 'agency' ? dto.entityId : undefined),
+      createdById: userId,
+      instanceName: name,
+    });
+
+    return this.getInstance(inst.id);
+  }
+
+  async getInstance(id: string) {
+    const inst = await this.prisma.workflowInstance.findUnique({ where: { id } });
+    if (!inst) throw new NotFoundException('ไม่พบ workflow');
+    const tasks = await this.prisma.task.findMany({
+      where: { workflowInstanceId: id },
+      orderBy: { workflowStep: 'asc' },
+    });
+    return { ...inst, tasks };
+  }
+
+  /** Called when a workflow-linked task is marked done → advance to next step. */
+  async advanceOnTaskDone(instanceId: string, completedStep: number) {
+    const inst = await this.prisma.workflowInstance.findUnique({ where: { id: instanceId } });
+    if (!inst || inst.status !== 'active') return;
+    const tpl = inst.templateId
+      ? await this.prisma.workflowTemplate.findUnique({ where: { id: inst.templateId } })
+      : null;
+    // steps: prefer template; else reconstruct from existing tasks isn't possible → require template
+    const steps: WorkflowStep[] = tpl ? ((tpl.steps as unknown as WorkflowStep[]) ?? []) : [];
+    const nextStep = completedStep + 1;
+    if (!steps.length || nextStep >= inst.totalSteps) {
+      await this.prisma.workflowInstance.update({ where: { id: instanceId }, data: { status: 'done', currentStep: inst.totalSteps } });
+      return;
+    }
+    // find the assignee from the just-completed task
+    const prevTask = await this.prisma.task.findFirst({ where: { workflowInstanceId: instanceId, workflowStep: completedStep } });
+    await this.spawnStepTask(instanceId, nextStep, steps[nextStep], {
+      assignedToId: inst.assignedToId ?? prevTask?.assignedToId ?? '',
+      agencyId: prevTask?.agencyId ?? undefined,
+      createdById: inst.createdById ?? undefined,
+      instanceName: inst.name,
+    });
+    await this.prisma.workflowInstance.update({ where: { id: instanceId }, data: { currentStep: nextStep } });
+  }
+
+  // ── helpers ───────────────────────────────────────────────────────────
+  private async spawnStepTask(
+    instanceId: string,
+    stepIdx: number,
+    step: WorkflowStep,
+    ctx: { assignedToId: string; agencyId?: string; createdById?: string; instanceName: string },
+  ) {
+    if (!ctx.assignedToId) return;
+    const due = new Date();
+    due.setDate(due.getDate() + (step.offsetDays ?? 0));
+    const task = await this.prisma.task.create({
+      data: {
+        title: step.title,
+        description: step.description ?? `Workflow: ${ctx.instanceName} — ขั้นที่ ${stepIdx + 1}`,
+        dueDate: due,
+        priority: 'medium',
+        status: 'pending',
+        type: 'auto',
+        assignedToId: ctx.assignedToId,
+        agencyId: ctx.agencyId,
+        tag: step.tag,
+        createdById: ctx.createdById,
+        workflowInstanceId: instanceId,
+        workflowStep: stepIdx,
+      },
+    });
+    // notify the assignee (in-app)
+    await this.notifyAssignee(ctx.assignedToId, `งานใหม่: ${step.title}`, `จาก workflow "${ctx.instanceName}" (ขั้นที่ ${stepIdx + 1})`);
+    return task;
+  }
+
+  private async notifyAssignee(employeeId: string, title: string, body: string) {
+    try {
+      const emp = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { userId: true } });
+      if (emp?.userId) {
+        await this.prisma.inAppNotification.create({
+          data: { userId: emp.userId, title, body, type: 'task_due', link: '/task' },
+        });
+        this.push.sendToUser(emp.userId, { title, body, link: '/task', tag: 'task_due', requireInteraction: true }).catch(() => {});
+      }
+    } catch (e) {
+      this.logger.warn(`notifyAssignee failed: ${(e as Error).message}`);
+    }
+  }
+}

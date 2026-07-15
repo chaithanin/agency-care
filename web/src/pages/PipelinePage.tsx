@@ -47,7 +47,7 @@ export default function PipelinePage() {
       </Typography>
 
       <Grid container spacing={2} mt={0.5}>
-        {/* funnel ตาม stage */}
+        {/* funnel by stage */}
         <Grid item xs={12} md={7}>
           <Paper sx={{ p: 2 }}>
             <Typography variant="subtitle1" fontWeight={700} mb={2}>

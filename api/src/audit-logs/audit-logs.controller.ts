@@ -16,6 +16,8 @@ export class AuditLogsController {
     @Query('search') search?: string,
     @Query('action') action?: string,
     @Query('entity') entity?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
   ) {
     const take = Math.min(Number(limit) || 50, 200);
     const skip = Number(offset) || 0;
@@ -23,6 +25,12 @@ export class AuditLogsController {
     const where: Record<string, unknown> = {};
     if (action) where.action = action;
     if (entity) where.entity = entity;
+    if (from || to) {
+      const range: Record<string, Date> = {};
+      if (from) range.gte = new Date(from);
+      if (to) { const t = new Date(to); t.setHours(23, 59, 59, 999); range.lte = t; }
+      where.createdAt = range;
+    }
     if (search) {
       where.OR = [
         { entity: { contains: search, mode: 'insensitive' } },

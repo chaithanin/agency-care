@@ -3,9 +3,10 @@ import {
   Box, Typography, Paper, Grid, Card, CardContent, Chip, Table, TableHead,
   TableRow, TableCell, TableBody, Button, TextField, Select, MenuItem,
   FormControl, InputLabel, Dialog, DialogTitle, DialogContent, DialogActions,
-  Alert, IconButton, Tooltip, CircularProgress,
+  Alert, IconButton, Tooltip, CircularProgress, Stack, useMediaQuery,
 } from '@mui/material';
 import { Add, Refresh, CheckCircle, Cancel, Receipt, Clear } from '@mui/icons-material';
+import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, Cell } from 'recharts';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { ExportPdfButton } from '../components/ExportPdfButton';
@@ -22,6 +23,7 @@ const EMPTY_FORM = { employeeId: '', date: '', category: 'fuel', amount: '', des
 
 export default function ExpensePage() {
   const { user } = useAuth();
+  const isMobile = useMediaQuery('(max-width:600px)');
   const isManager = (user?.activeRole ?? user?.role) !== 'sales';
   const [items, setItems] = useState<Expense[]>([]);
   const [loading, setLoading] = useState(true);
@@ -76,20 +78,33 @@ export default function ExpensePage() {
       // Status filter
       if (filterStatus && e.status !== filterStatus) return false;
 
-      // Search filter - search by employee name, employee code, description, or category
-      if (filterSearch) {
-        const searchLower = filterSearch.toLowerCase();
-        const matchesEmployee = e.employee?.name?.toLowerCase().includes(searchLower) ||
-                               e.employee?.code?.toLowerCase().includes(searchLower);
-        const matchesDescription = e.description?.toLowerCase().includes(searchLower);
-        const matchesCategory = CAT_LABELS[e.category]?.toLowerCase().includes(searchLower);
-
-        if (!matchesEmployee && !matchesDescription && !matchesCategory) return false;
+      // Search filter — match multiple words at once (every word must be found)
+      const words = filterSearch.toLowerCase().split(/\s+/).filter(Boolean);
+      if (words.length) {
+        const hay = [e.employee?.name, e.employee?.code, e.description, CAT_LABELS[e.category], e.category, String(e.amount), e.status].filter(Boolean).join(' ').toLowerCase();
+        if (!words.every(w => hay.includes(w))) return false;
       }
 
       return true;
     });
   }, [items, filterStatus, filterSearch]);
+
+  // Monthly expense summary (for the chart)
+  const monthlyData = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const e of filteredItems) {
+      const key = (e.date ?? '').slice(0, 7); // YYYY-MM
+      if (key) m.set(key, (m.get(key) ?? 0) + Number(e.amount));
+    }
+    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([month, amount]) => ({ month, amount }));
+  }, [filteredItems]);
+
+  // Summary by category (for the chart)
+  const byCategory = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const e of filteredItems) m.set(CAT_LABELS[e.category] ?? e.category, (m.get(CAT_LABELS[e.category] ?? e.category) ?? 0) + Number(e.amount));
+    return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([category, amount]) => ({ category, amount }));
+  }, [filteredItems]);
 
   const totalAmount = filteredItems.reduce((s, e) => s + Number(e.amount), 0);
   const pending = filteredItems.filter(e => e.status === 'pending').length;
@@ -120,7 +135,7 @@ export default function ExpensePage() {
       {/* Summary */}
       <Grid container spacing={2} mb={2}>
         {([
-          ['Total', `฿${totalAmount.toLocaleString()}`, '#4F46E5'],
+          ['Total', `THB ${totalAmount.toLocaleString()}`, '#4F46E5'],
           ['Pending', pending, '#D97706'],
           ['Approved', filteredItems.filter(e=>e.status==='approved').length, '#16A34A'],
           ['Rejected', filteredItems.filter(e=>e.status==='rejected').length, '#DC2626'],
@@ -135,6 +150,42 @@ export default function ExpensePage() {
           </Grid>
         ))}
       </Grid>
+
+      {/* Interactive expense graphs */}
+      {(monthlyData.length > 0 || byCategory.length > 0) && (
+        <Grid container spacing={2} mb={2}>
+          <Grid item xs={12} md={7}>
+            <Paper sx={{ p: 2 }}>
+              <Typography fontWeight={700} mb={1}>Monthly Expenses</Typography>
+              <ResponsiveContainer width="100%" height={240}>
+                <BarChart data={monthlyData} margin={{ top: 8, right: 8, left: 8, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#EEF3F8" />
+                  <XAxis dataKey="month" tick={{ fontSize: 11 }} />
+                  <YAxis tickFormatter={(v) => `THB ${(v / 1000).toFixed(0)}k`} tick={{ fontSize: 11 }} width={50} />
+                  <ReTooltip formatter={(v: any) => `THB ${Number(v).toLocaleString()}`} />
+                  <Bar dataKey="amount" fill="#4F46E5" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </Paper>
+          </Grid>
+          <Grid item xs={12} md={5}>
+            <Paper sx={{ p: 2 }}>
+              <Typography fontWeight={700} mb={1}>By Category (highest)</Typography>
+              <ResponsiveContainer width="100%" height={240}>
+                <BarChart data={byCategory} layout="vertical" margin={{ top: 8, right: 8, left: 8, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#EEF3F8" />
+                  <XAxis type="number" tickFormatter={(v) => `THB ${(v / 1000).toFixed(0)}k`} tick={{ fontSize: 11 }} />
+                  <YAxis type="category" dataKey="category" tick={{ fontSize: 11 }} width={90} />
+                  <ReTooltip formatter={(v: any) => `THB ${Number(v).toLocaleString()}`} />
+                  <Bar dataKey="amount" radius={[0, 4, 4, 0]}>
+                    {byCategory.map((_, i) => <Cell key={i} fill={['#4F46E5', '#0ea5e9', '#16a34a', '#f59e0b', '#dc2626', '#8b5cf6'][i % 6]} />)}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </Paper>
+          </Grid>
+        </Grid>
+      )}
 
       {/* Filter */}
       <Paper sx={{ p:2, mb:2 }}>
@@ -167,10 +218,57 @@ export default function ExpensePage() {
       </Paper>
 
       {/* Table */}
-      <Paper>
+      {isMobile ? (
+        <Box>
+          {loading ? <Box p={6} textAlign="center"><CircularProgress /></Box> : filteredItems.length === 0 ? (
+            <Paper sx={{ p: 6, textAlign: 'center', color: 'text.secondary' }}>{filterSearch || filterStatus ? 'No results match your filters' : 'No data'}</Paper>
+          ) : (
+            <Stack spacing={1}>
+              {filteredItems.map(e => (
+                <Paper key={e.id} variant="outlined" sx={{ p: 1.5 }}>
+                  <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
+                    <Box>
+                      <Typography variant="body2" fontWeight={700}>{e.employee?.name}</Typography>
+                      <Typography variant="caption" color="text.secondary">{e.employee?.code}</Typography>
+                    </Box>
+                    <Chip label={e.status==='approved'?'Approved':e.status==='rejected'?'Rejected':'Pending'} size="small"
+                      color={e.status==='approved'?'success':e.status==='rejected'?'error':'warning'} />
+                  </Stack>
+                  <Stack spacing={0.5} mt={1}>
+                    <Typography variant="caption" color="text.secondary">
+                      Date: <Typography component="span" variant="caption" color="text.primary">{new Date(e.date).toLocaleDateString('en-GB')}</Typography>
+                    </Typography>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                      <Typography variant="caption" color="text.secondary">Type:</Typography>
+                      <Chip label={CAT_LABELS[e.category]??e.category} size="small" />
+                    </Box>
+                    <Typography variant="caption" color="text.secondary">
+                      Amount: <Typography component="span" variant="caption" color="text.primary" fontWeight={600}>THB {Number(e.amount).toLocaleString()}</Typography>
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      Details: <Typography component="span" variant="caption" color="text.primary">{e.description??'—'}</Typography>
+                    </Typography>
+                  </Stack>
+                  {isManager && e.status === 'pending' && (
+                    <Stack direction="row" spacing={0.5} mt={1} alignItems="center">
+                      <Tooltip title="Approve">
+                        <IconButton size="small" color="success" onClick={() => doApprove(e.id,'approve')}><CheckCircle fontSize="small" /></IconButton>
+                      </Tooltip>
+                      <Tooltip title="Reject">
+                        <IconButton size="small" color="error" onClick={() => doApprove(e.id,'reject')}><Cancel fontSize="small" /></IconButton>
+                      </Tooltip>
+                    </Stack>
+                  )}
+                </Paper>
+              ))}
+            </Stack>
+          )}
+        </Box>
+      ) : (
+      <Paper sx={{ overflowX: 'auto' }}>
         {loading ? <Box p={6} textAlign="center"><CircularProgress /></Box> : (
           <Table size="small" id="expenses-table">
-            <TableHead><TableRow sx={{ bgcolor:'#F8FAFC' }}>
+            <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
               {['Date','Employee','Type','Amount','Details','Status',isManager?'Actions':''].filter(Boolean).map(h=><TableCell key={h} sx={{ fontWeight:700 }}>{h}</TableCell>)}
             </TableRow></TableHead>
             <TableBody>
@@ -184,7 +282,7 @@ export default function ExpensePage() {
                     <Typography variant="caption" color="text.secondary">{e.employee?.code}</Typography>
                   </TableCell>
                   <TableCell><Chip label={CAT_LABELS[e.category]??e.category} size="small" /></TableCell>
-                  <TableCell><Typography fontWeight={600}>฿{Number(e.amount).toLocaleString()}</Typography></TableCell>
+                  <TableCell><Typography fontWeight={600}>THB {Number(e.amount).toLocaleString()}</Typography></TableCell>
                   <TableCell>{e.description??'—'}</TableCell>
                   <TableCell>
                     <Chip label={e.status==='approved'?'Approved':e.status==='rejected'?'Rejected':'Pending'} size="small"
@@ -210,6 +308,7 @@ export default function ExpensePage() {
           </Table>
         )}
       </Paper>
+      )}
 
       {/* Add Form Dialog */}
       <Dialog open={showForm} onClose={() => setShowForm(false)} maxWidth="sm" fullWidth>
@@ -238,7 +337,7 @@ export default function ExpensePage() {
               </FormControl>
             </Grid>
             <Grid item xs={12} sm={6}>
-              <TextField label="Amount (฿)" type="number" fullWidth size="small" value={form.amount} onChange={e => setForm(f=>({...f, amount:e.target.value}))} />
+              <TextField label="Amount (THB)" type="number" fullWidth size="small" value={form.amount} onChange={e => setForm(f=>({...f, amount:e.target.value}))} />
             </Grid>
             <Grid item xs={12}>
               <TextField label="Details" multiline rows={2} fullWidth size="small" value={form.description} onChange={e => setForm(f=>({...f, description:e.target.value}))} />

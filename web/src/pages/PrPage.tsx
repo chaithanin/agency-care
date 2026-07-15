@@ -13,6 +13,7 @@ import { useT } from '../i18n';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import { ddmmyy } from '../utils/exportName';
 
 interface PrSummary {
   id: string;
@@ -135,7 +136,7 @@ export default function PrPage() {
         new Date(r.createdAt).toLocaleDateString('th-TH'),
       ].map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','))].join('\n');
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
-      const a = document.createElement('a'); a.href = url; a.download = `pr-export-${Date.now()}.csv`; a.click();
+      const a = document.createElement('a'); a.href = url; a.download = `pr-export-${ddmmyy()}.csv`; a.click();
       URL.revokeObjectURL(url);
     } catch { /* ignore */ }
   };
@@ -229,13 +230,13 @@ export default function PrPage() {
       </Paper>
 
       {/* Table */}
-      <Paper>
+      <Paper sx={{ overflowX: 'auto' }}>
         {loading ? (
           <Box p={6} textAlign="center"><CircularProgress /></Box>
         ) : (
           <Table id="pr-table" size="small">
             <TableHead>
-              <TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableRow sx={{ bgcolor: 'action.hover' }}>
                 <TableCell sx={{ fontWeight: 700 }}>{t('prt.number')}</TableCell>
                 <TableCell sx={{ fontWeight: 700 }}>{t('prt.title')}</TableCell>
                 <TableCell sx={{ fontWeight: 700 }}>{t('prt.department')}</TableCell>

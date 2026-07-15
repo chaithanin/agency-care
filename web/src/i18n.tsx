@@ -160,11 +160,12 @@ const dict: Record<Lang, Record<string, string>> = {
     'va.noSales': 'ยังไม่มีการขาย', 'va.left': 'เหลือ', 'va.total': 'รวม',
     'vd.startVisit': 'เริ่มเข้าเยี่ยม', 'vd.gpsHint': 'ตรวจ GPS (≤100m ผ่าน · ≤300m แจ้งเตือน · เกิน 300m ไม่อนุญาต)',
     'vd.checkinHere': 'Check-in ที่นี่', 'vd.reading': 'กำลังอ่านตำแหน่ง...', 'vd.reschedule': 'เลื่อนการเข้าพบ',
+    'vd.needCheckin': 'ต้อง Check-in ก่อนจึงจะปิดงาน (Complete) ได้', 'vd.needPhoto': 'ต้องถ่ายรูปอย่างน้อย 1 รูปก่อนจึงจะปิดงาน (Complete) ได้',
     'vd.noCheckin': 'ยังไม่มีการ check-in', 'vd.checkout': 'Check-out (จบงาน)', 'vd.contact': 'ผู้เข้าพบ (ผู้ดูแล Agency)',
     'vd.photos': 'รูปยืนยัน (ลายน้ำอัตโนมัติ)', 'vd.noPhoto': 'ยังไม่มีรูป', 'vd.workPhotos': 'รูปการทำงาน',
-    'vd.takePhoto': 'ถ่ายรูป', 'vd.uploading': 'กำลังอัปโหลด...', 'vd.report': 'รายงานการเข้าเยี่ยม',
+    'vd.takePhoto': 'ถ่ายรูป', 'vd.fromGallery': 'เพิ่มรูปจากแกลเลอรี', 'vd.uploading': 'กำลังอัปโหลด...', 'vd.report': 'รายงานการเข้าเยี่ยม',
     'vd.purpose': 'วัตถุประสงค์', 'vd.summary': 'ประเด็นที่คุย / สรุปผล', 'vd.problems': 'ปัญหาที่พบ',
-    'vd.followNext': 'สิ่งที่ต้องติดตามต่อ', 'vd.saveReport': 'บันทึกรายงาน', 'vd.savingReport': 'กำลังบันทึก...',
+    'vd.followNext': 'สิ่งที่ต้องติดตามต่อ', 'vd.nextVisitDate': 'วันนัดหมายครั้งถัดไป', 'vd.saveReport': 'บันทึกรายงาน', 'vd.savingReport': 'กำลังบันทึก...',
     'vd.followup': 'งานติดตามต่อ (Follow-up)', 'vd.task': 'งานที่ต้องทำ', 'vd.due': 'ครบกำหนด', 'vd.noFollow': 'ยังไม่มีงานติดตาม',
     'vd.openMap': 'เปิดแผนที่', 'vd.noGps': 'Agency ยังไม่ตั้งพิกัด', 'vd.reason': 'เหตุผลที่เลื่อน', 'vd.newDate': 'วันใหม่ (ถ้ามี)',
     'vd.confirmResched': 'ยืนยันเลื่อน', 'vd.statusLbl': 'สถานะ', 'vd.contactName': 'ชื่อ', 'vd.contactPos': 'ตำแหน่ง',
@@ -216,7 +217,7 @@ const dict: Record<Lang, Record<string, string>> = {
     'tk.followupAssignee': 'ผู้รับผิดชอบ', 'tk.followupStatus': 'สถานะ', 'tk.followupAction': 'การกระทำ',
     'tk.noFollowup': 'ไม่มีงานติดตาม',
     'tk.taskName': 'ชื่องาน', 'tk.desc': 'รายละเอียด', 'tk.due': 'กำหนดเสร็จ', 'tk.priority': 'ความสำคัญ',
-    'tk.pending': 'รอดำเนินการ', 'tk.in_progress': 'กำลังทำ', 'tk.done': 'เสร็จแล้ว', 'tk.overdue': 'เกินกำหนด',
+    'tk.pending': 'รอดำเนินการ', 'tk.in_progress': 'กำลังทำ', 'tk.done': 'เสร็จแล้ว', 'tk.overdue': 'เกินกำหนด', 'tk.cancelled': 'ยกเลิก',
     'tk.high': 'ด่วน', 'tk.medium': 'ปกติ', 'tk.low': 'ไม่ด่วน',
     'tk.manual': 'สร้างเอง', 'tk.auto': 'ระบบสร้าง', 'tk.ai': 'AI สร้าง',
     'tk.noTask': 'ไม่มีงาน', 'tk.summary': 'ภาพรวม', 'tk.assignTo': 'มอบหมายให้', 'tk.delete': 'ลบ',
@@ -653,11 +654,12 @@ const dict: Record<Lang, Record<string, string>> = {
     'va.noSales': 'No sales yet', 'va.left': 'left', 'va.total': 'Total',
     'vd.startVisit': 'Start Visit', 'vd.gpsHint': 'GPS check (≤100m OK · ≤300m warn · >300m blocked)',
     'vd.checkinHere': 'Check-in here', 'vd.reading': 'Reading location...', 'vd.reschedule': 'Reschedule Visit',
+    'vd.needCheckin': 'You must Check-in before you can Complete', 'vd.needPhoto': 'You must take at least 1 photo before you can Complete',
     'vd.noCheckin': 'Not checked in yet', 'vd.checkout': 'Check-out (finish)', 'vd.contact': 'Contact (Agency manager)',
     'vd.photos': 'Confirmation photos (auto watermark)', 'vd.noPhoto': 'No photos', 'vd.workPhotos': 'Work Photos',
-    'vd.takePhoto': 'Take Photo', 'vd.uploading': 'Uploading...', 'vd.report': 'Visit Report',
+    'vd.takePhoto': 'Take Photo', 'vd.fromGallery': 'Add from Gallery', 'vd.uploading': 'Uploading...', 'vd.report': 'Visit Report',
     'vd.purpose': 'Purpose', 'vd.summary': 'Discussion / Summary', 'vd.problems': 'Issues found',
-    'vd.followNext': 'Follow-up needed', 'vd.saveReport': 'Save Report', 'vd.savingReport': 'Saving...',
+    'vd.followNext': 'Follow-up needed', 'vd.nextVisitDate': 'Next appointment date', 'vd.saveReport': 'Save Report', 'vd.savingReport': 'Saving...',
     'vd.followup': 'Follow-up Tasks', 'vd.task': 'Task', 'vd.due': 'Due', 'vd.noFollow': 'No follow-up tasks',
     'vd.openMap': 'Open map', 'vd.noGps': 'No GPS set', 'vd.reason': 'Reschedule reason', 'vd.newDate': 'New date (optional)',
     'vd.confirmResched': 'Confirm', 'vd.statusLbl': 'Status', 'vd.contactName': 'Name', 'vd.contactPos': 'Position',
@@ -709,7 +711,7 @@ const dict: Record<Lang, Record<string, string>> = {
     'tk.followupAssignee': 'Assignee', 'tk.followupStatus': 'Status', 'tk.followupAction': 'Action',
     'tk.noFollowup': 'No follow-up tasks',
     'tk.taskName': 'Task name', 'tk.desc': 'Description', 'tk.due': 'Due date', 'tk.priority': 'Priority',
-    'tk.pending': 'Pending', 'tk.in_progress': 'In Progress', 'tk.done': 'Done', 'tk.overdue': 'Overdue',
+    'tk.pending': 'Pending', 'tk.in_progress': 'In Progress', 'tk.done': 'Done', 'tk.overdue': 'Overdue', 'tk.cancelled': 'Cancelled',
     'tk.high': 'High', 'tk.medium': 'Normal', 'tk.low': 'Low',
     'tk.manual': 'Manual', 'tk.auto': 'Auto', 'tk.ai': 'AI',
     'tk.noTask': 'No tasks', 'tk.summary': 'Summary', 'tk.assignTo': 'Assign to', 'tk.delete': 'Delete',
@@ -1003,7 +1005,8 @@ interface I18nCtx {
 const Ctx = createContext<I18nCtx>({ lang: 'en', t: (k) => k, setLang: () => {} });
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [lang, setLangState] = useState<Lang>(() => (localStorage.getItem('lang') as Lang) || 'en');
+  // App เป็นอังกฤษ native เสมอ (ภาษาอื่นใช้ Google Translate จากฐานอังกฤษ)
+  const [lang, setLangState] = useState<Lang>('en');
   const value = useMemo<I18nCtx>(
     () => ({
       lang,
@@ -1011,7 +1014,8 @@ export function I18nProvider({ children }: { children: ReactNode }) {
         localStorage.setItem('lang', l);
         setLangState(l);
       },
-      t: (key) => dict[lang][key] ?? dict.th[key] ?? key,
+      // fallback ไปอังกฤษเสมอ — ไม่มีคำไหนตกไปเป็นภาษาไทย
+      t: (key) => dict.en[key] ?? key,
     }),
     [lang],
   );

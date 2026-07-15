@@ -20,44 +20,62 @@ import {
   MenuItem,
   Button,
   Chip,
+  Collapse,
 } from '@mui/material';
+import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
+import ExpandLessRoundedIcon from '@mui/icons-material/ExpandLessRounded';
 import { useTheme as useMuiTheme } from '@mui/material/styles';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import MenuRoundedIcon from '@mui/icons-material/MenuRounded';
 import LogoutRoundedIcon from '@mui/icons-material/LogoutRounded';
-import TranslateRoundedIcon from '@mui/icons-material/TranslateRounded';
 import DarkModeRoundedIcon from '@mui/icons-material/DarkModeRounded';
 import LightModeRoundedIcon from '@mui/icons-material/LightModeRounded';
 import { useTheme as useThemeMode } from '../theme/ThemeContext';
 import DashboardRoundedIcon from '@mui/icons-material/DashboardRounded';
 import StorefrontRoundedIcon from '@mui/icons-material/StorefrontRounded';
+import MyLocationRoundedIcon from '@mui/icons-material/MyLocationRounded';
 import EventNoteRoundedIcon from '@mui/icons-material/EventNoteRounded';
 import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
 import RouteRoundedIcon from '@mui/icons-material/RouteRounded';
-import SpeedRoundedIcon from '@mui/icons-material/SpeedRounded';
-import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
 import PsychologyRoundedIcon from '@mui/icons-material/PsychologyRounded';
 import TodayRoundedIcon from '@mui/icons-material/TodayRounded';
 import NotificationsRoundedIcon from '@mui/icons-material/NotificationsRounded';
 import AssignmentRoundedIcon from '@mui/icons-material/AssignmentRounded';
+import AccountTreeRoundedIcon from '@mui/icons-material/AccountTreeRounded';
+import PushBanner from './PushBanner';
+import ErrorBoundary from './ErrorBoundary';
+import GoogleTranslate from './GoogleTranslate';
+import PeopleAltRoundedIcon from '@mui/icons-material/PeopleAltRounded';
+import HomeRoundedIcon from '@mui/icons-material/HomeRounded';
+import ContactsRoundedIcon from '@mui/icons-material/ContactsRounded';
+import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import SummarizeRoundedIcon from '@mui/icons-material/SummarizeRounded';
 import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
 import VisibilityRoundedIcon from '@mui/icons-material/VisibilityRounded';
 import SettingsRoundedIcon from '@mui/icons-material/SettingsRounded';
 import AssessmentRoundedIcon from '@mui/icons-material/AssessmentRounded';
 import DirectionsWalkRoundedIcon from '@mui/icons-material/DirectionsWalkRounded';
+import AddBusinessRoundedIcon from '@mui/icons-material/AddBusinessRounded';
 import BeachAccessRoundedIcon from '@mui/icons-material/BeachAccessRounded';
 import CampaignRoundedIcon from '@mui/icons-material/CampaignRounded';
+import HelpOutlineRoundedIcon from '@mui/icons-material/HelpOutlineRounded';
 import ReceiptLongRoundedIcon from '@mui/icons-material/ReceiptLongRounded';
 import FolderSpecialRoundedIcon from '@mui/icons-material/FolderSpecialRounded';
-import Hub from '@mui/icons-material/HubRounded';
+import HubRoundedIcon from '@mui/icons-material/HubRounded';
+import GridViewRoundedIcon from '@mui/icons-material/GridViewRounded';
+import SellRoundedIcon from '@mui/icons-material/SellRounded';
 import HowToVoteRoundedIcon from '@mui/icons-material/HowToVoteRounded';
 import ManageSearchRoundedIcon from '@mui/icons-material/ManageSearchRounded';
 import StorageRoundedIcon from '@mui/icons-material/StorageRounded';
-import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
-import TrendingUpRoundedIcon from '@mui/icons-material/TrendingUpRounded';
 import AccountCircleRoundedIcon from '@mui/icons-material/AccountCircleRounded';
-import PersonSearchRoundedIcon from '@mui/icons-material/PersonSearchRounded';
+import AccountBalanceWalletRoundedIcon from '@mui/icons-material/AccountBalanceWalletRounded';
+import HandshakeRoundedIcon from '@mui/icons-material/HandshakeRounded';
+import RocketLaunchRoundedIcon from '@mui/icons-material/RocketLaunchRounded';
+import ApartmentRoundedIcon from '@mui/icons-material/ApartmentRounded';
+import PictureAsPdfRoundedIcon from '@mui/icons-material/PictureAsPdfRounded';
+import GridOnRoundedIcon from '@mui/icons-material/GridOnRounded';
+import { exportPageTableToReport, openDataReport, exportDataCsv, exportPageTableToCsv } from '../utils/pageExport';
+import { useExport } from '../context/ExportContext';
 import { useAuth, type Role } from '../auth/AuthContext';
 import { useT } from '../i18n';
 import { api } from '../api/client';
@@ -82,8 +100,9 @@ export default function Layout({ children }: { children: ReactNode }) {
   const { user, logout, switchRole, stopImpersonation } = useAuth();
   const navigate = useNavigate();
   const [profileMenuAnchor, setProfileMenuAnchor] = useState<null | HTMLElement>(null);
-  const { t, lang, setLang } = useT();
+  const { t, lang } = useT();
   const loc = useLocation();
+  const { current: exportData } = useExport();
   const theme = useMuiTheme();
   const mdUp = useMediaQuery(theme.breakpoints.up('md'));
   const { mode, toggleTheme } = useThemeMode();
@@ -96,6 +115,8 @@ export default function Layout({ children }: { children: ReactNode }) {
   const [unreadCount, setUnreadCount] = useState(0);
   const [roleMenuAnchor, setRoleMenuAnchor] = useState<null | HTMLElement>(null);
   const [switchingRole, setSwitchingRole] = useState(false);
+  const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
+  const toggleGroup = (key: string) => setOpenGroups((p) => { const n = new Set(p); if (n.has(key)) n.delete(key); else n.add(key); return n; });
 
   const loadUnread = useCallback(() => {
     api.get('/notifications/my/unread-count').then(r => setUnreadCount(r.data?.count ?? 0)).catch(() => {});
@@ -117,7 +138,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     }
   };
 
-  // แจ้งเตือนงานเมื่อ sale/closer เข้าระบบ (ครั้งเดียวต่อ session)
+  // Notify about tasks when a sale/closer logs in (once per session)
   const [loginMsg, setLoginMsg] = useState('');
   useEffect(() => {
     if (!user || isManager) return;
@@ -135,63 +156,104 @@ export default function Layout({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
-  const managerNav = [
-    { to: '/', label: 'Dashboard', icon: <DashboardRoundedIcon /> },
-    { to: '/agencies', label: 'Agency', icon: <StorefrontRoundedIcon /> },
-    { to: '/agency-acquisition', label: 'New Agency Acquisition', icon: <PersonSearchRoundedIcon /> },
-    { to: '/assignments', label: 'Assignments', icon: <EventNoteRoundedIcon /> },
-    { to: '/plans', label: 'Site Visit', icon: <DirectionsWalkRoundedIcon /> },
-    { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
-    { to: '/site-visit-report', label: 'Site Visit Report', icon: <SummarizeRoundedIcon /> },
-    { to: '/tasks', label: 'Task', icon: <AssignmentRoundedIcon /> },
-    { to: '/analytics', label: 'AI Insight', icon: <PsychologyRoundedIcon /> },
-    { to: '/kpi', label: 'KPI', icon: <SpeedRoundedIcon /> },
-    {
-      to: '/notifications',
-      label: 'Notification',
-      icon: (
-        <Badge badgeContent={unreadCount > 0 ? unreadCount : undefined} color="error" max={99}>
-          <NotificationsRoundedIcon />
-        </Badge>
-      ),
-    },
-    { to: '/reports', label: 'Reports', icon: <AssessmentRoundedIcon /> },
-    { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
-    { to: '/pr', label: 'PR Tracking', icon: <ReceiptLongRoundedIcon /> },
-    { to: '/docs', label: 'Documents', icon: <FolderSpecialRoundedIcon /> },
-    { to: '/approvals', label: 'Approvals', icon: <HowToVoteRoundedIcon /> },
-    { to: '/expenses', label: 'Expenses', icon: <ReceiptLongRoundedIcon /> },
-    { to: '/training', label: 'Training', icon: <StorageRoundedIcon /> },
-    { to: '/agency-scores', label: 'Agency Score', icon: <ManageSearchRoundedIcon /> },
-    { to: '/evaluations', label: 'Evaluation', icon: <HowToVoteRoundedIcon /> },
-    { to: '/ai-center', label: 'AI Center', icon: <ManageSearchRoundedIcon /> },
-    { to: '/ai-risk', label: 'AI Risk', icon: <WarningAmberRoundedIcon /> },
-    { to: '/ai-forecast', label: 'AI Forecast', icon: <TrendingUpRoundedIcon /> },
-    { to: '/ai-health', label: 'AI Health', icon: <AutoAwesomeRoundedIcon sx={{ color: '#059669' }} /> },
-    { to: '/audit', label: 'Audit', icon: <ManageSearchRoundedIcon /> },
-    { to: '/master-data', label: 'Master Data', icon: <StorageRoundedIcon /> },
-    { to: '/notification-center', label: 'Notifications', icon: <CampaignRoundedIcon /> },
-    { to: '/broadcast', label: 'LINE Broadcast', icon: <CampaignRoundedIcon sx={{ color: '#06C755' }} /> },
-    { to: '/settings', label: 'Settings', icon: <SettingsRoundedIcon /> },
+  // Manager menu — organized into collapsible groups (duplicate pages merged into hubs)
+  const managerGroups = [
+    { key: 'overview', label: 'Overview', items: [
+      { to: '/home', label: 'Home', icon: <HomeRoundedIcon /> },
+      { to: '/dashboard', label: 'Dashboard', icon: <DashboardRoundedIcon /> },
+      { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
+    ] },
+    { key: 'crm', label: 'CRM', items: [
+      { to: '/customers', label: 'Customers / Leads', icon: <PeopleAltRoundedIcon /> },
+      { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
+      { to: '/contacts', label: 'Contact', icon: <ContactsRoundedIcon /> },
+      { to: '/agencies', label: 'Agency', icon: <StorefrontRoundedIcon /> },
+      { to: '/agency-location-verification', label: 'Location Verification', icon: <MyLocationRoundedIcon /> },
+      { to: '/onboarding', label: 'Onboarding', icon: <RocketLaunchRoundedIcon /> },
+      { to: '/projects', label: 'Projects & Assets', icon: <ApartmentRoundedIcon /> },
+      { to: '/team', label: 'Team', icon: <GroupsRoundedIcon /> },
+    ] },
+    { key: 'field', label: 'Field', items: [
+      { to: '/plans', label: 'Site Visit', icon: <DirectionsWalkRoundedIcon /> },
+      { to: '/office-visits', label: 'Office Visits', icon: <AddBusinessRoundedIcon /> },
+      { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
+      { to: '/assignments', label: 'Assignments', icon: <EventNoteRoundedIcon /> },
+      { to: '/site-visit-report', label: 'Site Visit Report', icon: <SummarizeRoundedIcon /> },
+    ] },
+    { key: 'work', label: 'Work & Documents', items: [
+      { to: '/tasks', label: 'Task', icon: <AssignmentRoundedIcon /> },
+      { to: '/help-requests', label: 'Help Requests', icon: <HelpOutlineRoundedIcon /> },
+      { to: '/workflows', label: 'Workflow', icon: <AccountTreeRoundedIcon /> },
+      { to: '/approvals', label: 'Approvals', icon: <HowToVoteRoundedIcon /> },
+      { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
+      { to: '/pr', label: 'PR Tracking', icon: <ReceiptLongRoundedIcon /> },
+      { to: '/docs', label: 'Documents', icon: <FolderSpecialRoundedIcon /> },
+      { to: '/expenses', label: 'Expenses', icon: <ReceiptLongRoundedIcon /> },
+      { to: '/deposits', label: 'Deposit Tracking', icon: <AccountBalanceWalletRoundedIcon /> },
+    ] },
+    { key: 'venio', label: 'Venio', items: [
+      { to: '/venio', label: 'Venio (Deals · Expense · Insights)', icon: <HandshakeRoundedIcon /> },
+    ] },
+    { key: 'ai', label: 'AI & Analytics', items: [
+      { to: '/ai-center', label: 'AI Center', icon: <PsychologyRoundedIcon /> },
+      { to: '/reports', label: 'Reports & KPI', icon: <AssessmentRoundedIcon /> },
+      { to: '/evaluations', label: 'Evaluation', icon: <HowToVoteRoundedIcon /> },
+    ] },
+    { key: 'comms', label: 'Communication', items: [
+      { to: '/notification-center', label: 'Notification Center', icon: <CampaignRoundedIcon /> },
+      { to: '/broadcast', label: 'LINE Broadcast', icon: <CampaignRoundedIcon sx={{ color: '#06C755' }} /> },
+    ] },
+    { key: 'system', label: 'System', items: [
+      { to: '/blueprint', label: 'Company Blueprint', icon: <HubRoundedIcon /> },
+      { to: '/master-data', label: 'Master Data', icon: <StorageRoundedIcon /> },
+      { to: '/training', label: 'Training', icon: <StorageRoundedIcon /> },
+      { to: '/audit', label: 'Audit', icon: <ManageSearchRoundedIcon />, adminOnly: true },
+      { to: '/settings', label: 'Settings', icon: <SettingsRoundedIcon /> },
+    ] },
   ];
-  const navItems = isManager
-    ? managerNav
-    : [
-        { to: '/', label: 'Site Visit', icon: <DirectionsWalkRoundedIcon /> },
-        { to: '/my-day', label: 'My Day', icon: <TodayRoundedIcon /> },
-        { to: '/route', label: 'Route', icon: <RouteRoundedIcon /> },
-        { to: '/tasks', label: 'Task', icon: <AssignmentRoundedIcon /> },
-        { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
-        {
-          to: '/notifications',
-          label: 'Notification',
-          icon: (
-            <Badge badgeContent={unreadCount > 0 ? unreadCount : undefined} color="error" max={99}>
-              <NotificationsRoundedIcon />
-            </Badge>
-          ),
-        },
-      ];
+  const salesNav = [
+    { to: '/home', label: 'Home', icon: <HomeRoundedIcon /> },
+    { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
+    { to: '/help-requests', label: 'Request Help', icon: <HelpOutlineRoundedIcon /> },
+    { to: '/my-visits', label: 'Site Visit', icon: <DirectionsWalkRoundedIcon /> },
+    { to: '/office-visits', label: 'Office Visits', icon: <AddBusinessRoundedIcon /> },
+    { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },
+    { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
+    { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
+    { to: '/my-day', label: 'My Day', icon: <TodayRoundedIcon /> },
+    { to: '/route', label: 'Route', icon: <RouteRoundedIcon /> },
+    { to: '/tasks', label: 'Task', icon: <AssignmentRoundedIcon /> },
+    { to: '/workflows', label: 'Workflow', icon: <AccountTreeRoundedIcon /> },
+    { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
+  ];
+  // flat list — used to look up the current page label (export) + render the sales menu
+  const navItems = isManager ? managerGroups.flatMap((g) => g.items) : salesNav;
+
+  // Auto-open the group that contains the current page
+  const activeGroupKey = managerGroups.find((g) => g.items.some((it) => it.to === loc.pathname))?.key;
+  useEffect(() => {
+    if (activeGroupKey) setOpenGroups((p) => (p.has(activeGroupKey) ? p : new Set(p).add(activeGroupKey)));
+  }, [activeGroupKey]);
+
+  const handleExportPdf = () => {
+    const label = navItems.find((n) => n.to === loc.pathname)?.label ?? 'Report';
+    // If this page registered export data, use its real data (more accurate than guessing the table in the DOM)
+    const r = exportData
+      ? openDataReport(exportData.title || `${label} — export`, exportData.columns, exportData.rows)
+      : exportPageTableToReport(`${label} — export`);
+    if (!r.ok) {
+      if (r.reason === 'popup') alert('Please allow popups to open the PDF report');
+      else alert('This page has no data table to export (only works on pages with a table)');
+    }
+  };
+
+  const handleExportCsv = () => {
+    const label = navItems.find((n) => n.to === loc.pathname)?.label ?? 'Report';
+    const r = exportData
+      ? exportDataCsv(exportData.title || label, exportData.columns, exportData.rows)
+      : exportPageTableToCsv(label);
+    if (!r.ok) alert('This page has no data table to export as CSV');
+  };
 
   const hour = new Date().getHours();
   const greet =
@@ -200,65 +262,76 @@ export default function Layout({ children }: { children: ReactNode }) {
     weekday: 'long', day: 'numeric', month: 'long',
   });
 
+  const renderNavItem = (n: { to: string; label: string; icon: ReactNode }) => {
+    const active = loc.pathname === n.to;
+    return (
+      <ListItemButton
+        key={n.to}
+        component={Link}
+        to={n.to}
+        selected={active}
+        onClick={() => setMobileOpen(false)}
+        sx={{
+          mb: 0.5, py: 0.8, ml: isManager ? 1 : 0,
+          color: active ? 'primary.main' : 'text.secondary',
+          bgcolor: active ? 'action.selected' : 'transparent',
+          '&.Mui-selected': { bgcolor: 'action.selected' },
+          '&.Mui-selected:hover': { bgcolor: 'action.selected' },
+          '&:hover': { bgcolor: 'action.hover', color: 'primary.main' },
+        }}
+      >
+        <ListItemIcon sx={{ minWidth: 36, color: active ? 'primary.main' : 'inherit' }}>
+          {n.icon}
+        </ListItemIcon>
+        <ListItemText
+          primary={n.label}
+          primaryTypographyProps={{ fontSize: 16, fontWeight: active ? 700 : 500, noWrap: true }}
+        />
+      </ListItemButton>
+    );
+  };
+
   const drawer = (
     <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column', p: 1.5 }}>
       {/* Logo */}
-      <Stack direction="row" alignItems="center" spacing={1.5} sx={{ px: 1, py: 1.5, mb: 1 }}>
-        <Box sx={{
-          width: 42, height: 42, borderRadius: 3, flexShrink: 0,
-          background: 'linear-gradient(135deg, #8b7ff5, #5b4fd6)',
-          display: 'grid', placeItems: 'center',
-          boxShadow: '0 10px 24px -8px rgba(124,111,240,0.7)',
-        }}>
-          <Hub sx={{ color: '#fff', fontSize: 24 }} />
-        </Box>
-        <Box sx={{ lineHeight: 1 }}>
-          <Typography sx={{ fontWeight: 900, fontSize: 18, lineHeight: 1 }}>AGENCY</Typography>
-          <Typography sx={{ color: 'primary.light', fontWeight: 800, fontSize: 12, letterSpacing: 3 }}>
-            CARE
-          </Typography>
-        </Box>
-      </Stack>
+      <Box sx={{ px: 1, py: 1.5, mb: 1, textAlign: 'center' }}>
+        <Box component="img" src="/logo.png" alt="Agency Care" sx={{ width: '100%', maxWidth: 180, height: 'auto', display: 'block', mx: 'auto' }} />
+      </Box>
 
       {/* Nav */}
       <List sx={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', px: 0.5, py: 0,
         '&::-webkit-scrollbar': { width: 5 } }}>
-        {navItems.map((n) => {
-          const active = loc.pathname === n.to;
-          return (
-            <ListItemButton
-              key={n.to}
-              component={Link}
-              to={n.to}
-              selected={active}
-              onClick={() => setMobileOpen(false)}
-              sx={{
-                mb: 0.5, py: 0.9,
-                color: active ? '#fff' : 'text.secondary',
-                background: active
-                  ? 'linear-gradient(90deg, rgba(124,111,240,0.30), rgba(124,111,240,0.04))'
-                  : 'transparent',
-                '&.Mui-selected': { background: 'linear-gradient(90deg, rgba(124,111,240,0.30), rgba(124,111,240,0.04))' },
-                '&.Mui-selected:hover': { background: 'linear-gradient(90deg, rgba(124,111,240,0.38), rgba(124,111,240,0.08))' },
-                '&:hover': { background: 'rgba(255,255,255,0.05)', color: '#fff' },
-              }}
-            >
-              <ListItemIcon sx={{ minWidth: 36, color: active ? 'primary.light' : 'inherit' }}>
-                {n.icon}
-              </ListItemIcon>
-              <ListItemText
-                primary={n.label}
-                primaryTypographyProps={{ fontSize: 14, fontWeight: active ? 700 : 500, noWrap: true }}
-              />
-            </ListItemButton>
-          );
-        })}
+        {isManager
+          ? managerGroups.map((g) => {
+              const open = openGroups.has(g.key);
+              // Hide adminOnly menus (e.g. Audit) from closer — visible only to admin/manager/super_admin
+              const items = g.items.filter((it) => !(it as { adminOnly?: boolean }).adminOnly || isAdmin);
+              const hasActive = items.some((it) => it.to === loc.pathname);
+              return (
+                <Box key={g.key}>
+                  <ListItemButton
+                    onClick={() => toggleGroup(g.key)}
+                    sx={{ py: 0.6, borderRadius: 2, mb: 0.25 }}
+                  >
+                    <ListItemText
+                      primary={g.label}
+                      primaryTypographyProps={{ fontSize: 13, fontWeight: 800, noWrap: true, sx: { letterSpacing: 0.6, textTransform: 'uppercase', color: hasActive ? 'primary.main' : 'text.secondary' } }}
+                    />
+                    {open ? <ExpandLessRoundedIcon fontSize="small" sx={{ color: 'text.disabled' }} /> : <ExpandMoreRoundedIcon fontSize="small" sx={{ color: 'text.disabled' }} />}
+                  </ListItemButton>
+                  <Collapse in={open} timeout="auto" unmountOnExit>
+                    {items.map((n) => renderNavItem(n))}
+                  </Collapse>
+                </Box>
+              );
+            })
+          : navItems.map((n) => renderNavItem(n))}
       </List>
 
       {/* User card */}
       <Divider sx={{ my: 1 }} />
       <Stack direction="row" alignItems="center" spacing={1.5} sx={{
-        p: 1.2, borderRadius: 3, background: 'rgba(255,255,255,0.04)',
+        p: 1.2, borderRadius: 3, bgcolor: 'action.hover',
       }}>
         <Avatar sx={{ width: 38, height: 38, bgcolor: 'primary.dark', fontSize: 14, fontWeight: 700 }}>
           {initials(user?.name)}
@@ -321,8 +394,8 @@ export default function Layout({ children }: { children: ReactNode }) {
               PaperProps={{
                 sx: {
                   width: DRAWER_WIDTH, border: 'none',
-                  background: '#100e1c',
-                  borderRight: '1px solid rgba(255,255,255,0.06)',
+                  bgcolor: 'background.paper',
+                  borderRight: '1px solid', borderColor: 'divider',
                   top: user?.isImpersonated ? '40px' : 0,
                   height: user?.isImpersonated ? 'calc(100vh - 40px)' : '100vh',
                 },
@@ -339,7 +412,7 @@ export default function Layout({ children }: { children: ReactNode }) {
               PaperProps={{
                 sx: {
                   width: DRAWER_WIDTH, border: 'none',
-                  background: '#100e1c',
+                  bgcolor: 'background.paper',
                 },
               }}
             >
@@ -364,16 +437,34 @@ export default function Layout({ children }: { children: ReactNode }) {
                 </IconButton>
               )}
               <Box sx={{ minWidth: 0 }}>
-                <Typography variant="h5" noWrap sx={{ lineHeight: 1.15 }}>
+                <Typography variant="h5" noWrap sx={{ lineHeight: 1.15, fontSize: { xs: '1.02rem', md: '1.5rem' } }}>
                   {greet}, {user?.name?.split(' ')[0]} 👋
                 </Typography>
-                <Typography variant="body2" color="text.secondary" noWrap sx={{ textTransform: 'capitalize' }}>
+                <Typography variant="body2" color="text.secondary" noWrap sx={{ textTransform: 'capitalize', fontSize: { xs: 11, md: 14 } }}>
                   {dateStr}
                 </Typography>
               </Box>
             </Stack>
 
-            <Stack direction="row" alignItems="center" spacing={1}>
+            <Stack direction="row" alignItems="center" spacing={{ xs: 0.5, sm: 1 }} sx={{ flexShrink: 0 }}>
+              <Tooltip title="Export PDF (data on this page)">
+                <IconButton
+                  size="small"
+                  onClick={handleExportPdf}
+                  sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, color: 'error.main', display: { xs: 'none', sm: 'inline-flex' } }}
+                >
+                  <PictureAsPdfRoundedIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+              <Tooltip title="Export CSV (data on this page)">
+                <IconButton
+                  size="small"
+                  onClick={handleExportCsv}
+                  sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, color: 'success.main', display: { xs: 'none', sm: 'inline-flex' } }}
+                >
+                  <GridOnRoundedIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
               {/* Switch Role dropdown */}
               {canSwitchRole && (
                 <>
@@ -385,7 +476,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                       disabled={switchingRole}
                       sx={{
                         color: 'text.secondary',
-                        border: '1px solid rgba(255,255,255,0.08)',
+                        border: '1px solid', borderColor: 'divider',
                         borderRadius: 2.5, px: 1.5, gap: 0.5, textTransform: 'none',
                       }}
                     >
@@ -416,18 +507,10 @@ export default function Layout({ children }: { children: ReactNode }) {
                 </>
               )}
 
-              <Tooltip title={t('lay.switchLang')}>
-                <IconButton
-                  onClick={() => setLang(lang === 'th' ? 'en' : 'th')}
-                  sx={{
-                    color: 'text.secondary', border: '1px solid rgba(255,255,255,0.08)',
-                    borderRadius: 2.5, px: 1, gap: 0.5,
-                  }}
-                >
-                  <TranslateRoundedIcon fontSize="small" />
-                  <Typography variant="caption" fontWeight={700}>{lang === 'th' ? 'TH' : 'EN'}</Typography>
-                </IconButton>
-              </Tooltip>
+              {/* The app's TH/EN button is hidden — use the Google Translate dropdown (20 languages) instead */}
+
+              {/* Google Translate — translates the whole page into another language (default: English) */}
+              <Box sx={{ display: { xs: 'none', sm: 'flex' }, alignItems: 'center' }}><GoogleTranslate /></Box>
 
               <Tooltip title={mode === 'light' ? 'Dark Mode' : 'Light Mode'}>
                 <IconButton
@@ -438,6 +521,17 @@ export default function Layout({ children }: { children: ReactNode }) {
                   }}
                 >
                   {mode === 'light' ? <DarkModeRoundedIcon fontSize="small" /> : <LightModeRoundedIcon fontSize="small" />}
+                </IconButton>
+              </Tooltip>
+
+              <Tooltip title="Notifications">
+                <IconButton
+                  onClick={() => navigate('/notifications')}
+                  sx={{ color: 'text.secondary', border: '1px solid', borderColor: 'divider', borderRadius: 2.5, px: 1 }}
+                >
+                  <Badge badgeContent={unreadCount > 0 ? unreadCount : undefined} color="error" max={99}>
+                    <NotificationsRoundedIcon fontSize="small" />
+                  </Badge>
                 </IconButton>
               </Tooltip>
 
@@ -454,8 +548,8 @@ export default function Layout({ children }: { children: ReactNode }) {
                   <AccountCircleRoundedIcon fontSize="small" /> Profile
                 </MenuItem>
                 <MenuItem onClick={() => { setProfileMenuAnchor(null); navigate('/line-connection'); }} sx={{ gap: 1 }}>
-                  <Box sx={{ width: 16, height: 16, borderRadius: '3px', bgcolor: '#06C755', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '10px', color: 'white', fontWeight: 'bold' }}>L</Box>
-                  LINE Connection
+                  <Box sx={{ width: 16, height: 16, borderRadius: '3px', bgcolor: '#229ED9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '10px', color: 'white', fontWeight: 'bold' }}>🔔</Box>
+                  Notifications &amp; Connections
                 </MenuItem>
                 <Divider />
                 <MenuItem onClick={() => { setProfileMenuAnchor(null); logout(); }} sx={{ gap: 1, color: 'error.main' }}>
@@ -466,7 +560,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           </Stack>
 
           {/* Page content */}
-          <Box sx={{ flex: 1, px: { xs: 2, md: 3.5 }, pb: 5, pt: 1 }}>{children}</Box>
+          <Box sx={{ flex: 1, px: { xs: 2, md: 3.5 }, pb: 5, pt: 1 }}><PushBanner /><ErrorBoundary key={loc.pathname}>{children}</ErrorBoundary></Box>
         </Box>
       </Box>
 

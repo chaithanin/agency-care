@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Box,
   Typography,
@@ -13,13 +13,25 @@ import {
   ToggleButtonGroup,
   Paper,
   Alert,
+  Button,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  IconButton,
+  Grid,
+  Divider,
 } from '@mui/material';
 import LocationOnIcon from '@mui/icons-material/LocationOn';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import AddBusinessRoundedIcon from '@mui/icons-material/AddBusinessRounded';
+import PhotoCameraRoundedIcon from '@mui/icons-material/PhotoCameraRounded';
+import CloseRoundedIcon from '@mui/icons-material/Close';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useT } from '../i18n';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import OfficeVisitDialog from '../components/OfficeVisitDialog';
+import { officeVisitsApi, OfficeVisit, purposeEmoji, purposeLabel } from '../api/officeVisits';
 
 interface Plan {
   id: string;
@@ -41,6 +53,26 @@ export default function MyVisitsPage() {
   });
   const [holidays, setHolidays] = useState<string[]>([]);
   const nav = useNavigate();
+
+  // Office Visit (Walk-in / Customer Visit Check-in)
+  const [walkInOpen, setWalkInOpen] = useState(false);
+  const [officeVisits, setOfficeVisits] = useState<OfficeVisit[] | null>(null);
+  const [detail, setDetail] = useState<OfficeVisit | null>(null);
+
+  const fetchOfficeVisits = useCallback(() => {
+    const params: Record<string, string> = period === 'day'
+      ? { from: date, to: date }
+      : (() => {
+          const now = new Date();
+          return {
+            from: new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10),
+            to: new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10),
+          };
+        })();
+    officeVisitsApi.list(params).then(setOfficeVisits).catch(() => setOfficeVisits([]));
+  }, [date, period]);
+
+  useEffect(() => { setOfficeVisits(null); fetchOfficeVisits(); }, [fetchOfficeVisits]);
 
   // Quota: 3 site visits per day (except holidays)
   const DAILY_QUOTA = 3;
@@ -97,6 +129,15 @@ export default function MyVisitsPage() {
               onChange={(e) => setDate(e.target.value)}
             />
           )}
+          <Button
+            variant="contained"
+            color="secondary"
+            size="small"
+            startIcon={<AddBusinessRoundedIcon />}
+            onClick={() => setWalkInOpen(true)}
+          >
+            Walk-in
+          </Button>
           <ExportPdfButton
             tableId="my-visits-table"
             filename="my-visits"
@@ -191,6 +232,121 @@ export default function MyVisitsPage() {
           </Card>
         ))}
       </Stack>
+
+      {/* ── Customer Visits (customer visits the office) ─────────────────────────── */}
+      <Box mt={4}>
+        <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1.5}>
+          <Typography variant="h6" fontWeight={700}>
+            🏢 Customer Office Visits {officeVisits ? `(${officeVisits.length})` : ''}
+          </Typography>
+        </Stack>
+
+        {officeVisits === null && <LinearProgress />}
+        {officeVisits?.length === 0 && (
+          <Typography color="text.secondary" textAlign="center" py={3}>
+            No records yet — press <b>Walk-in</b> to record a customer who came in
+          </Typography>
+        )}
+
+        <Stack spacing={1.5}>
+          {officeVisits?.map((o) => (
+            <Card key={o.id} variant="outlined">
+              <CardActionArea onClick={() => setDetail(o)}>
+                <CardContent>
+                  <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
+                    <Box>
+                      <Typography variant="subtitle1" fontWeight={700}>
+                        {purposeEmoji(o.purpose)} {o.customerName}
+                        <Chip size="small" label={purposeLabel(o.purpose)} sx={{ ml: 1 }} variant="outlined" />
+                      </Typography>
+                      <Typography variant="body2" color="text.secondary">
+                        {new Date(o.visitAt).toLocaleString('th-TH', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                        {o.agencyName ? ` · ${o.agencyName}` : ''}
+                        {o.saleName ? ` · ${o.saleName}` : ''}
+                      </Typography>
+                      {o.note && (
+                        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }} noWrap>
+                          {o.note}
+                        </Typography>
+                      )}
+                    </Box>
+                    <Stack alignItems="flex-end" spacing={0.5}>
+                      {(o.photoCount ?? o.photos?.length ?? 0) > 0 && (
+                        <Chip size="small" icon={<PhotoCameraRoundedIcon />} label={o.photoCount ?? o.photos.length} variant="outlined" />
+                      )}
+                      <Chip
+                        size="small"
+                        color={o.status === 'completed' ? 'success' : 'warning'}
+                        label={o.status === 'completed' ? 'Completed' : 'Checked In'}
+                      />
+                    </Stack>
+                  </Stack>
+                </CardContent>
+              </CardActionArea>
+            </Card>
+          ))}
+        </Stack>
+      </Box>
+
+      <OfficeVisitDialog open={walkInOpen} onClose={() => setWalkInOpen(false)} onSaved={fetchOfficeVisits} />
+
+      {/* Detail */}
+      <Dialog open={!!detail} onClose={() => setDetail(null)} maxWidth="sm" fullWidth>
+        {detail && (
+          <>
+            <DialogTitle sx={{ pr: 6 }}>
+              {purposeEmoji(detail.purpose)} {detail.customerName}
+              <IconButton onClick={() => setDetail(null)} sx={{ position: 'absolute', right: 8, top: 8 }}>
+                <CloseRoundedIcon />
+              </IconButton>
+            </DialogTitle>
+            <DialogContent dividers>
+              <Stack spacing={1.2}>
+                <Row label="Number" value={detail.visitNo} />
+                <Row label="Type" value={purposeLabel(detail.purpose)} />
+                <Row label="Time" value={new Date(detail.visitAt).toLocaleString('th-TH')} />
+                {detail.customerPhone && <Row label="Phone" value={detail.customerPhone} />}
+                {detail.agencyName && <Row label="Agency" value={detail.agencyName} />}
+                {detail.saleName && <Row label="Sales" value={detail.saleName} />}
+                <Row label="Location" value={detail.location} />
+                {detail.note && <Row label="Purpose of visit" value={detail.note} />}
+                {detail.result && <Row label="Result" value={detail.result} />}
+                {detail.nextAction && <Row label="Next appointment" value={detail.nextAction} />}
+                <Row label="Recorded by" value={detail.createdByName ?? '-'} />
+                <Row label="Status" value={detail.status === 'completed' ? 'Completed' : 'Checked In'} />
+                {detail.photos?.length > 0 && (
+                  <>
+                    <Divider />
+                    <Typography variant="subtitle2">Photos ({detail.photos.length})</Typography>
+                    <Grid container spacing={1}>
+                      {detail.photos.map((ph, i) => (
+                        <Grid item xs={6} sm={4} key={i}>
+                          <Box
+                            component="a" href={ph.url} target="_blank" rel="noreferrer"
+                            sx={{ display: 'block', position: 'relative', pt: '100%', borderRadius: 1, overflow: 'hidden', border: '1px solid', borderColor: 'divider' }}
+                          >
+                            <Box component="img" src={ph.url} alt={ph.name}
+                              sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+                          </Box>
+                        </Grid>
+                      ))}
+                    </Grid>
+                  </>
+                )}
+              </Stack>
+            </DialogContent>
+          </>
+        )}
+      </Dialog>
     </Box>
+  );
+}
+
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <Stack direction="row" spacing={2}>
+      <Typography variant="body2" color="text.secondary" sx={{ minWidth: 110 }}>{label}</Typography>
+      <Typography variant="body2" fontWeight={500} sx={{ flex: 1 }}>{value}</Typography>
+    </Stack>
   );
 }

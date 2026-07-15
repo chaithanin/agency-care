@@ -85,7 +85,7 @@ function LinePreview({ title, content, priority, buttons }: {
             Agency Care
           </Typography>
         </Stack>
-        <Box sx={{ bgcolor: '#fff', borderRadius: 2, p: 1.5 }}>
+        <Box sx={{ bgcolor: 'background.paper', borderRadius: 2, p: 1.5 }}>
           <Typography variant="body2" fontWeight={700} mb={0.5}>
             {emoji} {title || 'Message Title'}
           </Typography>
@@ -257,7 +257,7 @@ export default function BroadcastPage() {
   const aiDraft = async () => {
     if (!form.title) { flash('Enter a title first, then click AI', true); return; }
     try {
-      const prompt = `เขียนข่าวประกาศสำหรับ LINE OA เรื่อง "${form.title}" ประเภท ${TYPE_LABEL[form.type] ?? form.type} ให้กระชับ ชัดเจน ไม่เกิน 200 คำ`;
+      const prompt = `Write an announcement for LINE OA about "${form.title}", type ${TYPE_LABEL[form.type] ?? form.type}, concise and clear, no more than 200 words.`;
       const r = await api.post('/analytics/ai-chat', { message: prompt });
       setForm(f => ({ ...f, content: r.data?.reply ?? r.data?.message ?? '' }));
     } catch { flash('AI is not available', true); }
@@ -400,10 +400,10 @@ export default function BroadcastPage() {
             </FormControl>
             <ExportPdfButton tableId="broadcast-table" filename="broadcasts" title="Broadcast" size="small" />
           </Stack>
-          <Paper id="broadcast-table">
+          <Paper id="broadcast-table" sx={{ overflowX: 'auto' }}>
             <Table size="small">
               <TableHead>
-                <TableRow sx={{ bgcolor: '#F8FAFC' }}>
+                <TableRow sx={{ bgcolor: 'action.hover' }}>
                   {['Date', 'Title', 'Type', 'Sender', 'Recipients', 'Sent', 'Read', 'Status', ''].map(h => (
                     <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>
                   ))}

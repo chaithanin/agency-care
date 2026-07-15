@@ -41,6 +41,7 @@ export default function LoginPage() {
             {t('login.langToggle')}
           </Button>
         </Box>
+        <Box component="img" src="/logo.png" alt="Agency Care" sx={{ display: 'block', mx: 'auto', width: '100%', maxWidth: 220, height: 'auto', mb: 2 }} />
         <Typography variant="h5" fontWeight={700} textAlign="center" mb={1}>
           {t('login.title')}
         </Typography>

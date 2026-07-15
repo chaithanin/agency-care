@@ -1,11 +1,12 @@
 import { Controller, Get, Post, Patch, Delete, Body, Param, Query, Req, UseGuards } from '@nestjs/common';
-import { JwtAuthGuard } from '../auth/guards';
+import { JwtAuthGuard, Roles } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
 
 interface ReqUser { user: { id: string; activeRole?: string; role?: string } }
 
 @Controller('evaluations')
 @UseGuards(JwtAuthGuard)
+@Roles('admin', 'closer') // ประเมินผล = เฉพาะ admin/closer (+ manager/super_admin) — sales เข้าไม่ได้
 export class EvaluationsController {
   constructor(private readonly db: PrismaService) {}
 

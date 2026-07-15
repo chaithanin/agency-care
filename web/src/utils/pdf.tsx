@@ -5,7 +5,7 @@ import { useT } from '../i18n';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 
-// แปลง DOM element เป็น PDF (capture เป็นรูป — รองรับฟอนต์ไทย) แล้วดาวน์โหลด
+// Convert a DOM element to a PDF (capture as an image — supports Thai fonts) then download
 export async function exportElementToPdf(el: HTMLElement, filename: string) {
   const canvas = await html2canvas(el, {
     scale: 2,

@@ -1,0 +1,72 @@
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+
+/**
+ * Telegram Bot integration — แจ้งเตือนผ่าน Telegram (คู่ขนานกับ LINE)
+ * เปิดใช้งานเมื่อมี env TELEGRAM_BOT_TOKEN (เก็บใน Secret Manager แนะนำ)
+ */
+@Injectable()
+export class TelegramService implements OnModuleInit {
+  private readonly logger = new Logger(TelegramService.name);
+
+  constructor(private config: ConfigService) {}
+
+  get token(): string {
+    return this.config.get<string>('TELEGRAM_BOT_TOKEN') ?? '';
+  }
+
+  get enabled(): boolean {
+    return !!this.token;
+  }
+
+  get botUsername(): string {
+    return this.config.get<string>('TELEGRAM_BOT_USERNAME') ?? '';
+  }
+
+  private get api(): string {
+    return `https://api.telegram.org/bot${this.token}`;
+  }
+
+  // ตั้ง webhook อัตโนมัติตอนบูต (ถ้ามี token + APP_URL)
+  async onModuleInit() {
+    if (!this.enabled) return;
+    const appUrl = this.config.get<string>('APP_URL') ?? 'https://agency-care-1027220843311.asia-east2.run.app';
+    const secret = this.config.get<string>('TELEGRAM_WEBHOOK_SECRET') ?? '';
+    const url = `${appUrl.replace(/\/$/, '')}/api/telegram/webhook`;
+    try {
+      const res = await fetch(`${this.api}/setWebhook`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url, secret_token: secret || undefined, allowed_updates: ['message'] }),
+      });
+      const data = (await res.json()) as { ok: boolean; description?: string };
+      this.logger.log(`Telegram setWebhook → ${url}: ${data.ok ? 'OK' : data.description}`);
+    } catch (e) {
+      this.logger.warn(`Telegram setWebhook failed: ${String(e).slice(0, 120)}`);
+    }
+  }
+
+  async sendText(chatId: string | number, text: string): Promise<boolean> {
+    if (!this.enabled || !chatId) return false;
+    try {
+      const res = await fetch(`${this.api}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true }),
+      });
+      if (!res.ok) {
+        this.logger.warn(`Telegram sendMessage to ${chatId} failed: HTTP ${res.status}`);
+        return false;
+      }
+      return true;
+    } catch (e) {
+      this.logger.warn(`Telegram sendMessage error: ${String(e).slice(0, 120)}`);
+      return false;
+    }
+  }
+
+  // ตอบกลับข้อความในแชต (ใช้ chat_id เดียวกับ sendText)
+  async reply(chatId: string | number, text: string): Promise<void> {
+    await this.sendText(chatId, text);
+  }
+}

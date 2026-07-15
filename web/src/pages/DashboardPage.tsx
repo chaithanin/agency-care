@@ -1,8 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Box, Chip, LinearProgress, Paper, Stack, Table, TableBody, TableCell,
-  TableHead, TableRow, TextField, Tooltip, Typography,
+  TableHead, TableRow, TextField, Tooltip, Typography, Grid, Card, CardContent,
+  Dialog, DialogTitle, DialogContent, IconButton, InputAdornment, Avatar, Divider,
 } from '@mui/material';
+import {
+  Search, Groups, EventNote, PeopleAlt, Close,
+  CheckCircle, DoNotDisturbOn, Store,
+} from '@mui/icons-material';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import { useT } from '../i18n';
@@ -22,6 +27,21 @@ interface TodayPlan {
   employee: { name: string; code: string };
   checkin?: { checkinAt: string; withinRadius: boolean } | null;
   report?: { id: string } | null;
+}
+
+interface OvSeller {
+  id: string; name: string; code: string; position: string;
+  agencies: number; visitsDone: number; visitsPlanned: number; calls: number;
+  customers: number; appointmentsToday: number; status: string; offReason: string | null;
+}
+interface OvAppt { id: string; time: string; seller: string; agency: string; contact: string; type: string; status: string }
+interface Overview {
+  date: string;
+  totals: { agencies: number; activeAssignments: number; holdings: number; appointmentsToday: number; sellers: number };
+  customers: { today: number; week: number; month: number };
+  attendance: { working: { name: string; code: string }[]; off: { name: string; code: string; reason: string | null }[] };
+  sellers: OvSeller[];
+  todayAppointments: OvAppt[];
 }
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
@@ -103,10 +123,19 @@ export default function DashboardPage() {
   const [todayPlans, setTodayPlans] = useState<TodayPlan[]>([]);
   const [loading, setLoading] = useState(false);
   const [plansLoading, setPlansLoading] = useState(false);
+  const [ov, setOv] = useState<Overview | null>(null);
+  const [search, setSearch] = useState('');
+  const [drill, setDrill] = useState<{ title: string; kind: 'seller' | 'appts' | 'attendance' | 'sellers'; seller?: OvSeller } | null>(null);
 
   useEffect(() => {
     api.get('/dashboard/weekly').then((r) => setWeekDays(r.data.days ?? []));
+    api.get<Overview>('/dashboard/overview').then((r) => setOv(r.data)).catch(() => {});
   }, []);
+
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const matchWords = (hay: string) => words.every((w) => hay.toLowerCase().includes(w));
+  const sellersFiltered = useMemo(() => (ov?.sellers ?? []).filter((s) => !words.length || matchWords(`${s.name} ${s.code} ${s.position}`)), [ov, search]);
+  const apptsFiltered = useMemo(() => (ov?.todayAppointments ?? []).filter((a) => !words.length || matchWords(`${a.seller} ${a.agency} ${a.contact} ${a.type}`)), [ov, search]);
 
   useEffect(() => {
     setLoading(true);
@@ -134,6 +163,184 @@ export default function DashboardPage() {
       </Stack>
 
       {loading && <LinearProgress sx={{ mb: 1 }} />}
+
+      {/* ===== Interactive Overview ===== */}
+      {ov && (
+        <Box mb={3}>
+          {/* Global search */}
+          <TextField
+            fullWidth size="small" value={search} onChange={(e) => setSearch(e.target.value)} sx={{ mb: 2 }}
+            placeholder="Search everything — seller / agency / customer / numbers (multiple words at once)"
+            InputProps={{ startAdornment: <InputAdornment position="start"><Search fontSize="small" /></InputAdornment> }}
+          />
+
+          {/* Clickable stat cards */}
+          <Grid container spacing={2} mb={1}>
+            {([
+              ['Customers Today', ov.customers.today, '#4F46E5', 'appts' as const],
+              ['Customers This Week', ov.customers.week, '#0ea5e9', 'appts' as const],
+              ['Customers This Month', ov.customers.month, '#8b5cf6', 'appts' as const],
+              ['Appointments Today', ov.totals.appointmentsToday, '#22c55e', 'appts' as const],
+              ['Holding', ov.totals.holdings, '#f59e0b', 'appts' as const],
+              ['Sellers Working Today', ov.attendance.working.length, '#16a34a', 'attendance' as const],
+            ] as [string, number, string, 'appts' | 'attendance'][]).map(([label, val, color, kind]) => (
+              <Grid item xs={6} sm={4} md={2} key={label}>
+                <Card variant="outlined" sx={{ borderTop: `3px solid ${color}`, cursor: 'pointer', '&:hover': { boxShadow: 3 } }}
+                  onClick={() => setDrill({ title: label, kind })}>
+                  <CardContent sx={{ py: 1.5, textAlign: 'center', '&:last-child': { pb: 1.5 } }}>
+                    <Typography variant="h5" fontWeight={800} sx={{ color }}>{val}</Typography>
+                    <Typography variant="caption" color="text.secondary">{label}</Typography>
+                  </CardContent>
+                </Card>
+              </Grid>
+            ))}
+          </Grid>
+
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '2fr 1fr' }, gap: 2 }}>
+            {/* Per-seller interactive table */}
+            <Paper sx={{ p: 2 }}>
+              <Stack direction="row" alignItems="center" gap={1} mb={1}>
+                <Groups fontSize="small" color="primary" />
+                <Typography variant="subtitle1" fontWeight={700}>Seller Performance (click for details)</Typography>
+              </Stack>
+              <Box sx={{ maxHeight: 340, overflowY: 'auto' }}>
+                <Table size="small" stickyHeader>
+                  <TableHead><TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'action.hover' } }}>
+                    <TableCell>Seller</TableCell><TableCell align="center">Agency</TableCell>
+                    <TableCell align="center">Visits</TableCell><TableCell align="center">Calls</TableCell>
+                    <TableCell align="center">Customers</TableCell><TableCell align="center">Appts Today</TableCell>
+                    <TableCell align="center">Status</TableCell>
+                  </TableRow></TableHead>
+                  <TableBody>
+                    {sellersFiltered.length === 0 ? (
+                      <TableRow><TableCell colSpan={7} align="center" sx={{ py: 3, color: 'text.secondary' }}>No sellers found</TableCell></TableRow>
+                    ) : sellersFiltered.map((s) => (
+                      <TableRow key={s.id} hover sx={{ cursor: 'pointer' }} onClick={() => setDrill({ title: s.name, kind: 'seller', seller: s })}>
+                        <TableCell><Typography variant="body2" fontWeight={600}>{s.name}</Typography><Typography variant="caption" color="text.secondary">{s.code}</Typography></TableCell>
+                        <TableCell align="center">{s.agencies}</TableCell>
+                        <TableCell align="center">{s.visitsDone}/{s.visitsPlanned}</TableCell>
+                        <TableCell align="center">{s.calls || '—'}</TableCell>
+                        <TableCell align="center">{s.customers || '—'}</TableCell>
+                        <TableCell align="center">{s.appointmentsToday ? <Chip size="small" color="primary" label={s.appointmentsToday} /> : '—'}</TableCell>
+                        <TableCell align="center">
+                          {s.status === 'off'
+                            ? <Chip size="small" color="error" icon={<DoNotDisturbOn />} label={s.offReason || 'off'} />
+                            : <Chip size="small" color="success" icon={<CheckCircle />} label="Working" />}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </Box>
+            </Paper>
+
+            {/* Attendance */}
+            <Paper sx={{ p: 2 }}>
+              <Stack direction="row" alignItems="center" gap={1} mb={1}>
+                <PeopleAlt fontSize="small" color="primary" />
+                <Typography variant="subtitle1" fontWeight={700}>Who's Working Today</Typography>
+              </Stack>
+              <Typography variant="caption" color="success.main" fontWeight={700}>Working ({ov.attendance.working.length})</Typography>
+              <Box display="flex" flexWrap="wrap" gap={0.5} mb={1.5} mt={0.5}>
+                {ov.attendance.working.map((w) => <Chip key={w.code} size="small" label={w.name} color="success" variant="outlined" />)}
+              </Box>
+              <Divider />
+              <Typography variant="caption" color="error.main" fontWeight={700} sx={{ mt: 1, display: 'block' }}>Off / Leave ({ov.attendance.off.length})</Typography>
+              <Box display="flex" flexWrap="wrap" gap={0.5} mt={0.5}>
+                {ov.attendance.off.length === 0 ? <Typography variant="caption" color="text.disabled">— None —</Typography>
+                  : ov.attendance.off.map((o) => <Chip key={o.code} size="small" label={`${o.name} (${o.reason})`} color="error" variant="outlined" />)}
+              </Box>
+            </Paper>
+          </Box>
+
+          {/* Today's appointments */}
+          <Paper sx={{ p: 2, mt: 2 }}>
+            <Stack direction="row" alignItems="center" gap={1} mb={1}>
+              <EventNote fontSize="small" color="primary" />
+              <Typography variant="subtitle1" fontWeight={700}>Today's Appointments ({apptsFiltered.length})</Typography>
+            </Stack>
+            <Box sx={{ maxHeight: 300, overflowY: 'auto' }}>
+              <Table size="small" stickyHeader>
+                <TableHead><TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'action.hover' } }}>
+                  <TableCell>Time</TableCell><TableCell>Seller</TableCell><TableCell>Agency</TableCell><TableCell>Customer</TableCell><TableCell>Type</TableCell><TableCell>Status</TableCell>
+                </TableRow></TableHead>
+                <TableBody>
+                  {apptsFiltered.length === 0 ? (
+                    <TableRow><TableCell colSpan={6} align="center" sx={{ py: 3, color: 'text.secondary' }}>No appointments today</TableCell></TableRow>
+                  ) : apptsFiltered.map((a) => (
+                    <TableRow key={a.id} hover component={Link} to={`/appointments`} sx={{ textDecoration: 'none', cursor: 'pointer' }}>
+                      <TableCell>{a.time || '—'}</TableCell>
+                      <TableCell>{a.seller || '—'}</TableCell>
+                      <TableCell>{a.agency}</TableCell>
+                      <TableCell>{a.contact || '—'}</TableCell>
+                      <TableCell><Chip size="small" label={a.type} variant="outlined" /></TableCell>
+                      <TableCell><Chip size="small" label={a.status} color={statusColor[a.status] ?? 'default'} /></TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </Box>
+          </Paper>
+        </Box>
+      )}
+
+      {/* Drill-down modal */}
+      <Dialog open={!!drill} onClose={() => setDrill(null)} maxWidth="md" fullWidth>
+        <DialogTitle>
+          <Stack direction="row" justifyContent="space-between" alignItems="center">
+            <Typography fontWeight={700}>{drill?.title}</Typography>
+            <IconButton onClick={() => setDrill(null)}><Close /></IconButton>
+          </Stack>
+        </DialogTitle>
+        <DialogContent dividers>
+          {drill?.kind === 'seller' && drill.seller && (
+            <Box>
+              <Stack direction="row" spacing={1} mb={2} flexWrap="wrap" useFlexGap>
+                {([['Assigned Agencies', drill.seller.agencies], ['Visits Done', `${drill.seller.visitsDone}/${drill.seller.visitsPlanned}`], ['Calls', drill.seller.calls], ['Customers', drill.seller.customers], ['Appts Today', drill.seller.appointmentsToday]] as [string, number | string][]).map(([l, v]) => (
+                  <Card key={l} variant="outlined" sx={{ px: 2, py: 1, textAlign: 'center', minWidth: 90 }}>
+                    <Typography variant="h6" fontWeight={800}>{v}</Typography>
+                    <Typography variant="caption" color="text.secondary">{l}</Typography>
+                  </Card>
+                ))}
+              </Stack>
+              <Typography variant="subtitle2" fontWeight={700} mb={1}>{drill.seller.name}'s appointments today</Typography>
+              {(ov?.todayAppointments ?? []).filter((a) => a.seller === drill.seller!.name).map((a) => (
+                <Box key={a.id} sx={{ display: 'flex', gap: 1, py: 0.5, borderBottom: '1px solid #eee' }}>
+                  <Typography variant="body2" sx={{ minWidth: 50 }}>{a.time}</Typography>
+                  <Store fontSize="small" color="action" /><Typography variant="body2" sx={{ flex: 1 }}>{a.agency}</Typography>
+                  <Chip size="small" label={a.type} variant="outlined" />
+                </Box>
+              ))}
+              {!(ov?.todayAppointments ?? []).some((a) => a.seller === drill.seller!.name) && <Typography variant="caption" color="text.disabled">No appointments today</Typography>}
+              <Box mt={2}><Typography component={Link} to="/appointments" variant="body2" sx={{ color: 'primary.main' }}>→ View full appointment calendar</Typography></Box>
+            </Box>
+          )}
+          {drill?.kind === 'appts' && (
+            <Table size="small">
+              <TableHead><TableRow><TableCell>Time</TableCell><TableCell>Seller</TableCell><TableCell>Agency</TableCell><TableCell>Customer</TableCell><TableCell>Type</TableCell></TableRow></TableHead>
+              <TableBody>
+                {(ov?.todayAppointments ?? []).map((a) => (
+                  <TableRow key={a.id}><TableCell>{a.time}</TableCell><TableCell>{a.seller}</TableCell><TableCell>{a.agency}</TableCell><TableCell>{a.contact || '—'}</TableCell><TableCell><Chip size="small" label={a.type} variant="outlined" /></TableCell></TableRow>
+                ))}
+                {!(ov?.todayAppointments ?? []).length && <TableRow><TableCell colSpan={5} align="center" sx={{ color: 'text.secondary', py: 3 }}>No appointments today</TableCell></TableRow>}
+              </TableBody>
+            </Table>
+          )}
+          {drill?.kind === 'attendance' && ov && (
+            <Grid container spacing={2}>
+              <Grid item xs={6}>
+                <Typography variant="subtitle2" color="success.main" fontWeight={700} mb={1}>Working ({ov.attendance.working.length})</Typography>
+                {ov.attendance.working.map((w) => <Box key={w.code} display="flex" alignItems="center" gap={1} py={0.3}><Avatar sx={{ width: 24, height: 24, fontSize: 12, bgcolor: 'success.light' }}>{w.name[0]}</Avatar><Typography variant="body2">{w.name}</Typography></Box>)}
+              </Grid>
+              <Grid item xs={6}>
+                <Typography variant="subtitle2" color="error.main" fontWeight={700} mb={1}>Off / Leave ({ov.attendance.off.length})</Typography>
+                {ov.attendance.off.length === 0 ? <Typography variant="caption" color="text.disabled">None</Typography>
+                  : ov.attendance.off.map((o) => <Box key={o.code} display="flex" alignItems="center" gap={1} py={0.3}><Avatar sx={{ width: 24, height: 24, fontSize: 12, bgcolor: 'error.light' }}>{o.name[0]}</Avatar><Typography variant="body2">{o.name}</Typography><Chip size="small" label={o.reason} color="error" variant="outlined" /></Box>)}
+              </Grid>
+            </Grid>
+          )}
+        </DialogContent>
+      </Dialog>
 
       {/* KPI cards */}
       {data && (

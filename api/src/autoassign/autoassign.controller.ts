@@ -17,6 +17,11 @@ export class AutoAssignController {
     return this.service.apply(dto);
   }
 
+  @Post('set-exact')
+  setExact(@Body() dto: { employeeId: string; agencyIds: string[] }) {
+    return this.service.setExact(dto.employeeId, dto.agencyIds ?? []);
+  }
+
   @Get('history')
   history(@Query('limit') limit?: string) {
     return this.service.history(limit ? parseInt(limit, 10) : 100);

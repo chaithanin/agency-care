@@ -63,7 +63,7 @@ export default function LineLinkPage() {
       const res = await fetch('/api/auth/link-line', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token, lineUserId: profile.userId }),
+        body: JSON.stringify({ token, lineUserId: profile.userId, pictureUrl: profile.pictureUrl }),
       });
 
       if (res.ok) {
@@ -88,7 +88,7 @@ export default function LineLinkPage() {
     >
       <Box
         sx={{
-          bgcolor: '#fff', borderRadius: 4, p: 4, maxWidth: 360, width: '100%',
+          bgcolor: 'background.paper', borderRadius: 4, p: 4, maxWidth: 360, width: '100%',
           textAlign: 'center', boxShadow: '0 8px 32px rgba(0,0,0,0.15)',
         }}
       >

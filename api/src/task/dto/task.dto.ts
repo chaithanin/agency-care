@@ -74,8 +74,8 @@ export class UpdateTaskDto {
   priority?: TaskPriority;
 
   @IsOptional()
-  @IsEnum(['pending', 'in_progress', 'done'])
-  status?: 'pending' | 'in_progress' | 'done';
+  @IsEnum(['pending', 'in_progress', 'done', 'overdue', 'cancelled'])
+  status?: 'pending' | 'in_progress' | 'done' | 'overdue' | 'cancelled';
 
   @IsOptional()
   @IsString()
@@ -84,6 +84,10 @@ export class UpdateTaskDto {
   @IsOptional()
   @IsString()
   tag?: string;
+
+  @IsOptional()
+  @IsString()
+  reason?: string;
 
   @IsOptional()
   @IsString()

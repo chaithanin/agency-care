@@ -125,7 +125,7 @@ export default function VisitActivities({
       )}
 
       {/* ---- POSM ---- */}
-      <Paper sx={{ p: 2, mb: 2 }}>
+      <Paper sx={{ p: 2, mb: 2, overflowX: 'auto' }}>
         <Typography variant="h6" fontWeight={700} mb={1}>
           {t('va.posmTitle')}
         </Typography>
@@ -179,7 +179,7 @@ export default function VisitActivities({
       </Paper>
 
       {/* ---- Sales ---- */}
-      <Paper sx={{ p: 2, mb: 2 }}>
+      <Paper sx={{ p: 2, mb: 2, overflowX: 'auto' }}>
         <Typography variant="h6" fontWeight={700} mb={1}>
           {t('va.salesTitle')}
         </Typography>

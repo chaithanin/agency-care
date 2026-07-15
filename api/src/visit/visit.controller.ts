@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Headers,
   Ip,
@@ -43,14 +44,46 @@ export class VisitController {
   // ---- Plans ----
   @Roles('admin', 'closer')
   @Post('plans')
-  createPlan(@Body() dto: CreatePlanDto) {
-    return this.service.createPlan(dto);
+  createPlan(@CurrentUser('id') userId: string, @Body() dto: CreatePlanDto) {
+    return this.service.createPlan(dto, userId);
+  }
+
+  // ลบแผน — เฉพาะ Agency Support Manager ขึ้นไป (manager/super_admin/admin หรือ position=agency_support_manager)
+  // ลบได้ทั้งแผนของ closer และ sales (permission เช็คใน service ตาม role + position)
+  @Delete('plans/:id')
+  deletePlan(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.deletePlan(user, id);
+  }
+
+  // ⚠️ Admin only — reset "Day 1": ลบ VisitPlan ทั้งหมด (cascade checkin/photo/report/work-photo/POSM/model txn)
+  // scope=field → ลบกิจกรรมภาคสนามทั้งหมดเพิ่ม: Agency Matrix marks + Office/Walk-in visits + Follow-up tasks
+  // (ไม่แตะ Agency, Customer/Lead, Booking, Deposit). ต้องส่ง ?confirm=RESET_ALL กันยิงพลาด
+  @Roles('admin', 'manager', 'super_admin')
+  @Post('plans/reset-all')
+  async resetAllPlans(@Query('confirm') confirm?: string, @Query('scope') scope?: string) {
+    if (confirm !== 'RESET_ALL') {
+      throw new BadRequestException('ต้องส่ง ?confirm=RESET_ALL เพื่อยืนยันการลบ VisitPlan + site visit ทั้งหมด');
+    }
+    const result: Record<string, number | string | boolean> = { ok: true, scope: scope ?? 'plans' };
+    result.plansBefore = await this.prisma.visitPlan.count();
+
+    if (scope === 'field') {
+      // Extra field-activity tables (no FK to VisitPlan) — clear before plans
+      result.deletedFollowUps = (await this.prisma.followUpTask.deleteMany({}).catch(() => ({ count: 0 }))).count;
+      result.deletedMatrixMarks = (await this.prisma.agencyActivityMark.deleteMany({}).catch(() => ({ count: 0 }))).count;
+      result.deletedOfficeVisits = (await this.prisma.officeVisit.deleteMany({}).catch(() => ({ count: 0 }))).count;
+      // Appointments (showroom/site-visit) — MeetingReport cascades on delete
+      result.deletedAppointments = (await this.prisma.appointment.deleteMany({}).catch(() => ({ count: 0 }))).count;
+    }
+
+    result.deletedPlans = (await this.prisma.visitPlan.deleteMany({})).count;
+    return result;
   }
 
   @Roles('admin', 'closer')
   @Post('plans/bulk')
-  bulkCreatePlans(@Body() dto: { agencyIds: string[]; employeeId: string; planDate: string; actionType?: string; requestDetails?: string; priority?: string; note?: string }) {
-    return this.service.bulkCreate(dto);
+  bulkCreatePlans(@CurrentUser('id') userId: string, @Body() dto: { agencyIds: string[]; employeeId: string; planDate: string; actionType?: string; requestDetails?: string; priority?: string; note?: string }) {
+    return this.service.bulkCreate(dto, userId);
   }
 
   @Get('plans')

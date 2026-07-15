@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>คู่มือ Agency Care — เล่ม 4 สำหรับ Closer / Sales</title>
+<style>
+:root{--ink:#1f2733;--ink-soft:#4b5563;--paper:#f7f5f1;--card:#fff;--line:#e4e0d7;--accent:#1f7a8c;--accent-soft:#e4f1f3;--manager:#7c4dff;--closer:#e08a00;--sales:#1f7a8c;--superadmin:#c0392b;--admin:#0b7285;--danger:#c0392b;--danger-soft:#fbeae8;--ok:#2e7d52;--warn:#b7791f;--warn-soft:#fbf3e2;--code-bg:#f0ece3;--shadow:0 1px 2px rgba(31,39,51,.06),0 6px 20px rgba(31,39,51,.05)}
+@media(prefers-color-scheme:dark){:root{--ink:#e7e9ee;--ink-soft:#a4adba;--paper:#12151a;--card:#1a1f27;--line:#2a313c;--accent:#5bc0d4;--accent-soft:#16323a;--manager:#b39dff;--closer:#f0b048;--sales:#5bc0d4;--superadmin:#ef7a6c;--admin:#5bc0d4;--danger:#ef7a6c;--danger-soft:#3a201d;--ok:#66bb8a;--warn:#e0b062;--warn-soft:#332a17;--code-bg:#222833;--shadow:0 1px 2px rgba(0,0,0,.4),0 6px 22px rgba(0,0,0,.35)}}
+:root[data-theme="dark"]{--ink:#e7e9ee;--ink-soft:#a4adba;--paper:#12151a;--card:#1a1f27;--line:#2a313c;--accent:#5bc0d4;--accent-soft:#16323a;--manager:#b39dff;--closer:#f0b048;--sales:#5bc0d4;--superadmin:#ef7a6c;--admin:#5bc0d4;--danger:#ef7a6c;--danger-soft:#3a201d;--ok:#66bb8a;--warn:#e0b062;--warn-soft:#332a17;--code-bg:#222833}
+:root[data-theme="light"]{--ink:#1f2733;--ink-soft:#4b5563;--paper:#f7f5f1;--card:#fff;--line:#e4e0d7;--accent:#1f7a8c;--accent-soft:#e4f1f3;--manager:#7c4dff;--closer:#e08a00;--sales:#1f7a8c;--superadmin:#c0392b;--admin:#0b7285;--danger:#c0392b;--danger-soft:#fbeae8;--ok:#2e7d52;--warn:#b7791f;--warn-soft:#fbf3e2;--code-bg:#f0ece3}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font-family:"Segoe UI","Sukhumvit Set","Noto Sans Thai",Tahoma,system-ui,sans-serif;font-size:16px;line-height:1.65}
+.wrap{max-width:940px;margin:0 auto;padding:0 22px}a{color:var(--accent)}
+code{background:var(--code-bg);padding:.12em .42em;border-radius:5px;font-family:Consolas,monospace;font-size:.86em;white-space:nowrap}
+header.top{background:linear-gradient(180deg,var(--accent-soft),transparent);border-bottom:1px solid var(--line);padding:44px 0 28px}
+.eyebrow{font-size:12.5px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);margin:0 0 10px}
+h1{font-size:clamp(26px,4.4vw,38px);line-height:1.18;margin:0 0 12px;text-wrap:balance;font-weight:800}
+.lede{font-size:17px;color:var(--ink-soft);max-width:66ch;margin:0}
+.meta-row{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:18px;font-size:13px;color:var(--ink-soft)}.meta-row b{color:var(--ink)}
+nav.toc{position:sticky;top:0;z-index:5;background:var(--paper);border-bottom:1px solid var(--line);padding:11px 0}
+nav.toc .wrap{display:flex;flex-wrap:wrap;gap:6px}
+nav.toc a{font-size:13px;text-decoration:none;color:var(--ink-soft);padding:4px 11px;border:1px solid var(--line);border-radius:999px;white-space:nowrap}
+nav.toc a:hover{border-color:var(--accent);color:var(--accent)}
+section{padding:36px 0 6px;border-bottom:1px solid var(--line)}
+h2{font-size:23px;font-weight:800;margin:0 0 6px;scroll-margin-top:64px;display:flex;align-items:baseline;gap:12px}
+h2 .num{font-size:14px;color:var(--accent);font-weight:800}
+h3{font-size:17px;font-weight:700;margin:24px 0 8px}
+p{margin:10px 0}.section-sub{color:var(--ink-soft);margin:0 0 8px;max-width:68ch}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;box-shadow:var(--shadow);margin:16px 0}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:680px){.grid2{grid-template-columns:1fr}}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;padding:2px 10px;border-radius:999px;border:1px solid;white-space:nowrap;line-height:1.7}
+.chip::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.c-manager{color:var(--manager);border-color:var(--manager);background:color-mix(in srgb,var(--manager) 12%,transparent)}
+.c-super{color:var(--superadmin);border-color:var(--superadmin);background:color-mix(in srgb,var(--superadmin) 12%,transparent)}
+.c-admin{color:var(--admin);border-color:var(--admin);background:color-mix(in srgb,var(--admin) 12%,transparent)}
+.c-closer{color:var(--closer);border-color:var(--closer);background:color-mix(in srgb,var(--closer) 12%,transparent)}
+.c-sales{color:var(--sales);border-color:var(--sales);background:color-mix(in srgb,var(--sales) 12%,transparent)}
+.tbl-scroll{overflow-x:auto;margin:14px 0;border:1px solid var(--line);border-radius:12px}
+table{border-collapse:collapse;width:100%;font-size:14px;min-width:520px}
+th,td{text-align:left;padding:10px 13px;border-bottom:1px solid var(--line);vertical-align:top}
+thead th{background:var(--code-bg);font-weight:700;font-size:12.5px;position:sticky;top:0}
+tbody tr:last-child td{border-bottom:none}td.center,th.center{text-align:center}
+.note{border-left:3px solid var(--accent);background:var(--accent-soft);padding:12px 16px;border-radius:0 10px 10px 0;margin:14px 0;font-size:14.5px}
+.warnbox{border-left:3px solid var(--warn);background:var(--warn-soft);padding:12px 16px;border-radius:0 10px 10px 0;margin:14px 0;font-size:14.5px}
+.danger{border-left:3px solid var(--danger);background:var(--danger-soft);padding:12px 16px;border-radius:0 10px 10px 0;margin:14px 0;font-size:14.5px}
+.note b,.warnbox b,.danger b{font-weight:800}
+ol.steps{counter-reset:s;list-style:none;padding:0;margin:12px 0}
+ol.steps>li{counter-increment:s;position:relative;padding:6px 0 6px 40px}
+ol.steps>li::before{content:counter(s);position:absolute;left:0;top:5px;width:26px;height:26px;border-radius:50%;background:var(--accent);color:#fff;font-size:13px;font-weight:800;display:grid;place-items:center}
+ul.tick{list-style:none;padding:0;margin:10px 0}ul.tick li{padding:3px 0 3px 26px;position:relative}
+ul.tick li::before{content:"›";position:absolute;left:6px;top:2px;color:var(--accent);font-weight:800}
+.badge{display:inline-block;font-size:11px;font-weight:700;padding:1px 7px;border-radius:5px;background:var(--code-bg);color:var(--ink-soft)}
+footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
+@media print{nav.toc{display:none}header.top{background:none}body{font-size:12px}.card,section{break-inside:avoid}.tbl-scroll{overflow:visible}a{color:var(--ink)}}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <p class="eyebrow">Agency Care · คู่มือการใช้งาน</p>
+    <h1>เล่ม 4 — สำหรับ Closer / Sales (เซลส์ภาคสนาม)</h1>
+    <p class="lede">คู่มือใช้งานจริงรายวันสำหรับเซลส์ภาคสนามและ Closer เปิดง่ายบนมือถือ ทำตามได้ทีละขั้น ตั้งแต่วางแผนเยี่ยม เช็คอินหน้างาน จัดนัดโชว์รูม ไปจนถึงปิดงานและขอลา</p>
+    <div class="meta-row">
+      <span>สำหรับบทบาท: <span class="chip c-sales">sales</span> <span class="chip c-closer">closer</span></span>
+      <span><b>เวอร์ชัน:</b> 1.0</span>
+      <span><b>ปรับปรุง:</b> ก.ค. 2026</span>
+      <span><b>ระบบ:</b> Agency Care</span>
+    </div>
+  </div>
+</header>
+
+<nav class="toc">
+  <div class="wrap">
+    <a href="#s1">1. เริ่มต้นใช้งาน</a>
+    <a href="#s2">2. งานรายวัน</a>
+    <a href="#s3">3. วางแผนเยี่ยม (Matrix)</a>
+    <a href="#s4">4. เข้าเยี่ยม + เช็คอิน</a>
+    <a href="#s5">5. นัดหมายโชว์รูม</a>
+    <a href="#s6">6. Booking</a>
+    <a href="#s7">7. งาน (Task)</a>
+    <a href="#s8">8. Route & ลางาน</a>
+    <a href="#s9">9. เคล็ดลับ & ปัญหา</a>
+  </div>
+</nav>
+
+<main class="wrap">
+
+<!-- ===================== SECTION 1 ===================== -->
+<section id="s1">
+  <h2><span class="num">01</span> เริ่มต้นใช้งาน</h2>
+  <p class="section-sub">ก่อนออกภาคสนามวันแรก ตั้งค่าให้พร้อม 3 อย่าง: เข้าสู่ระบบ ผูก LINE และเปิดแจ้งเตือนมือถือ ทำครั้งเดียวใช้ได้ตลอด</p>
+
+  <h3>เข้าสู่ระบบ (Login)</h3>
+  <ol class="steps">
+    <li>เปิดเบราว์เซอร์บนมือถือ เข้าที่ <code>agency-care-1027220843311.asia-east2.run.app</code></li>
+    <li>กรอกอีเมล/ชื่อผู้ใช้ และรหัสผ่านที่แอดมินให้มา แล้วกด <b>เข้าสู่ระบบ</b></li>
+    <li>ครั้งแรกแนะนำให้ "เพิ่มลงหน้าจอโฮม" (Add to Home Screen) จะได้เปิดเหมือนแอปในมือถือ เปิดครั้งต่อไปแตะไอคอนเดียว</li>
+  </ol>
+  <div class="note">เปิดจากมือถือได้เลย ระบบเป็นเว็บแอป (PWA) ไม่ต้องโหลดจาก App Store/Play Store หน้าจอย่อ-ขยายอัตโนมัติตามขนาดมือถือ</div>
+
+  <h3>ผูก LINE — รับแจ้งเตือนงานใหม่</h3>
+  <p class="section-sub">ผูก LINE ครั้งเดียว แล้วทุกครั้งที่มีงานใหม่ นัดใหม่ หรือหัวหน้ามอบงานให้ ระบบจะเด้งเข้า LINE ทันที ไม่ต้องคอยเปิดเว็บเช็คเอง</p>
+  <ol class="steps">
+    <li>ไปที่เมนู <b>Settings</b> (ตั้งค่า) แล้วมองหาหัวข้อ <b>เชื่อมบัญชี LINE</b></li>
+    <li>กดปุ่มเชื่อม LINE ระบบจะเปิดหน้า LINE ให้ยืนยัน — กด <b>อนุญาต / ตกลง</b></li>
+    <li>กลับมาที่หน้าตั้งค่า ถ้าขึ้นสถานะ <b>เชื่อมแล้ว</b> ถือว่าเสร็จ</li>
+    <li>ทดสอบ: ให้หัวหน้ามอบงานทดลอง 1 งาน ถ้า LINE เด้งแจ้งเตือน แปลว่าใช้ได้จริง</li>
+  </ol>
+  <div class="warnbox"><b>ทำไมต้องผูก LINE:</b> ระบบมีการเตือนงานค้างอัตโนมัติ (escalation) วันละหลายรอบ ถ้าไม่ผูก LINE จะพลาดงานเร่งด่วนได้ — แนะนำให้ผูกตั้งแต่วันแรก</div>
+
+  <h3>เปิดแจ้งเตือนบนมือถือ</h3>
+  <ul class="tick">
+    <li>เมื่อระบบขอสิทธิ์ "การแจ้งเตือน" (Notification) ให้กด <b>อนุญาต</b></li>
+    <li>เมื่อระบบขอสิทธิ์ "ตำแหน่งที่ตั้ง" (Location/GPS) ให้กด <b>อนุญาตขณะใช้งาน</b> — จำเป็นมากสำหรับการเช็คอินหน้างาน</li>
+    <li>เมื่อระบบขอสิทธิ์ "กล้อง" (Camera) ให้กด <b>อนุญาต</b> — ใช้ถ่ายรูปหลักฐานตอนเข้าเยี่ยม</li>
+  </ul>
+
+  <h3>เมนูของเซลมีอะไรบ้าง</h3>
+  <p class="section-sub">เมนูเซลถูกจัดให้เหลือเฉพาะที่ต้องใช้จริงในสนาม 10 เมนู</p>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th>เมนู</th><th>ใช้ทำอะไร</th><th>อยู่ในเล่มนี้</th></tr></thead>
+      <tbody>
+        <tr><td><b>Home</b></td><td>หน้าแรกหลัง login สรุปยอด ผลงานสัปดาห์นี้ งานค้าง</td><td>ข้อ 2</td></tr>
+        <tr><td><b>My Day</b></td><td>งานของฉันวันนี้ รวมทุกอย่างในหน้าเดียว</td><td>ข้อ 2</td></tr>
+        <tr><td><b>Agency Matrix</b></td><td>วางแผนเยี่ยม มาร์คกิจกรรมล่วงหน้า</td><td>ข้อ 3</td></tr>
+        <tr><td><b>Site Visit</b> (/my-visits)</td><td>เข้าเยี่ยม agency + เช็คอิน GPS</td><td>ข้อ 4</td></tr>
+        <tr><td><b>Activity Calendar</b></td><td>นัดหมายโชว์รูม + บันทึกประชุม</td><td>ข้อ 5</td></tr>
+        <tr><td><b>Booking</b></td><td>จองห้องให้ลูกค้า</td><td>ข้อ 6</td></tr>
+        <tr><td><b>Task</b></td><td>งานที่ได้รับมอบหมาย</td><td>ข้อ 7</td></tr>
+        <tr><td><b>Workflow</b></td><td>ขั้นตอนงาน/อนุมัติที่เกี่ยวข้อง</td><td>ข้อ 7</td></tr>
+        <tr><td><b>Route</b></td><td>วางเส้นทางเยี่ยมในหนึ่งวัน</td><td>ข้อ 8</td></tr>
+        <tr><td><b>Leave</b></td><td>ขอลางาน</td><td>ข้อ 8</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="note"><b>Closer อ่านตรงไหน:</b> Closer (หัวหน้าทีม) ใช้เมนูชุดเดียวกับเซล แต่จะ <b>เห็นงานของลูกทีมทั้งทีม</b> ไม่ใช่แค่ของตัวเอง ทุกขั้นตอนในเล่มนี้ใช้ได้เหมือนกัน</div>
+</section>
+
+<!-- ===================== SECTION 2 ===================== -->
+<section id="s2">
+  <h2><span class="num">02</span> งานรายวัน (My Day / Home)</h2>
+  <p class="section-sub">เปิดวันด้วยสองหน้านี้ก่อนออกจากบ้าน: <b>Home</b> ดูภาพรวม แล้ว <b>My Day</b> ดูว่าวันนี้ต้องทำอะไรบ้าง</p>
+
+  <h3>Home — ภาพรวมของฉัน</h3>
+  <ul class="tick">
+    <li><b>สรุปยอด</b> — ตัวเลขผลงานของฉัน (เยี่ยม/นัด/booking) แบบรวดเร็ว</li>
+    <li><b>ผลงานสัปดาห์นี้</b> — เทียบเป้ากับที่ทำได้จริง</li>
+    <li><b>งานค้าง (overdue)</b> — งานที่เลยกำหนดแล้ว ต้องเคลียร์ก่อน</li>
+    <li><b>Feed &amp; Leaderboard</b> — ความเคลื่อนไหวทีม และอันดับผลงาน</li>
+  </ul>
+
+  <h3>My Day — งานวันนี้ทั้งหมด</h3>
+  <p class="section-sub">รวมงานวันนี้ไว้ในหน้าเดียว ทั้งแผนเยี่ยมที่มาร์คไว้ นัดหมายโชว์รูม และ Task ที่ต้องทำ</p>
+  <ol class="steps">
+    <li>เปิด <b>My Day</b> ตอนเช้า ดูรายการงานวันนี้เรียงตามเวลา</li>
+    <li>เช็ค <b>งานค้าง (overdue)</b> ที่ยกมาจากเมื่อวาน — ทำให้เสร็จหรือเลื่อนพร้อมเหตุผล</li>
+    <li>เริ่มลงมือทีละงาน กดเข้าไปในแต่ละรายการเพื่อทำงาน (เช็คอิน / บันทึกผล / ปิดงาน)</li>
+  </ol>
+
+  <div class="warnbox"><b>เตือน "พรุ่งนี้ต้องมีแผนอย่างน้อย 3":</b> ทุกวันระบบจะเช็คว่าพรุ่งนี้คุณมาร์คแผนเยี่ยมไว้ครบ <b>อย่างน้อย 3 แผน</b> หรือยัง ถ้ายังไม่ครบจะมีข้อความเตือน ให้รีบไปที่ <b>Agency Matrix</b> (ข้อ 3) มาร์คแผนเพิ่มให้ครบก่อนเลิกงาน</div>
+
+  <div class="note">งานค้างที่ยังไม่ปิดจะ <b>ยกไปวันถัดไปอัตโนมัติ</b> และนับจำนวนวันที่ค้าง ยิ่งค้างนาน สีจะเปลี่ยนจากเขียว → เหลือง → ส้ม → แดง (ดูข้อ 7)</div>
+</section>
+
+<!-- ===================== SECTION 3 ===================== -->
+<section id="s3">
+  <h2><span class="num">03</span> วางแผนเยี่ยม (Agency Matrix)</h2>
+  <p class="section-sub">Agency Activity Matrix คือปฏิทินวางแผน 20 วันทำงาน วางในแนวตั้งเป็นรายชื่อ agency ของคุณ แนวนอนเป็นวันที่ แต่ละช่องคุณมาร์คได้ว่าวันนั้นจะทำกิจกรรมอะไรกับ agency ไหน</p>
+
+  <h3>รหัสกิจกรรม 6 แบบ</h3>
+  <p class="section-sub">มาร์คช่องด้วยรหัสตัวอักษร แต่ละรหัสมีสีของตัวเองเพื่อดูง่ายในตาราง</p>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th class="center">รหัส</th><th>ความหมาย</th><th>ใช้เมื่อ</th><th>สี</th></tr></thead>
+      <tbody>
+        <tr><td class="center"><b>P</b></td><td>Plan — วางแผน</td><td>ตั้งใจจะทำกิจกรรมกับ agency นี้ในวันนั้น (แผนคร่าวๆ)</td><td>ฟ้า</td></tr>
+        <tr><td class="center"><b>C</b></td><td>Call / LINE — โทร/แชท</td><td>ติดต่อทางโทรศัพท์หรือ LINE ไม่ได้ไปพบตัว</td><td>ม่วง</td></tr>
+        <tr><td class="center"><b>V</b></td><td>Visit Agency — ไปเยี่ยม agency</td><td>เดินทางไปที่ออฟฟิศ agency (มีเช็คอิน GPS)</td><td>เขียว</td></tr>
+        <tr><td class="center"><b>U</b></td><td>Visit Us — agency มาหาเรา</td><td>agency เดินทางมาที่โชว์รูม/ออฟฟิศเรา</td><td>เหลือง</td></tr>
+        <tr><td class="center"><b>B</b></td><td>Bring Customer — พาลูกค้ามา</td><td>agency พาลูกค้ามาดูโครงการ</td><td>ชมพู</td></tr>
+        <tr><td class="center"><b>O</b></td><td>Other — อื่นๆ</td><td>กิจกรรมอื่นที่ไม่เข้าพวก</td><td>เทา</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>วิธีมาร์คแผน</h3>
+  <ol class="steps">
+    <li>เปิดเมนู <b>Agency Matrix</b></li>
+    <li>หาแถวของ agency ที่ต้องการ (เช่น <span class="notranslate" translate="no">AG-102 บ้านสวยเรียลตี้</span>) แล้วเลื่อนไปที่คอลัมน์วันที่ต้องการ</li>
+    <li><b>คลิกที่ช่อง</b> ตรงจุดตัดระหว่าง agency กับวันที่</li>
+    <li>เลือกรหัสกิจกรรม (P/C/V/U/B/O) ที่จะทำ</li>
+    <li>กด <b>บันทึก</b> — ช่องจะเปลี่ยนเป็นสีตามรหัสทันที</li>
+  </ol>
+
+  <div class="note">Matrix เชื่อมกับ <b>Site Visit</b> และ <b>Sale Plan</b> อัตโนมัติ — เช่น มาร์ค V (ไปเยี่ยม) ไว้ พอถึงวันจริงจะไปโผล่ในหน้า Site Visit ให้เช็คอินได้เลย ไม่ต้องกรอกซ้ำ</div>
+
+  <div class="warnbox"><b>ต้องมีอย่างน้อย 3 แผน/วัน:</b> ทุกวันทำงานควรมีแผนมาร์คไว้ไม่น้อยกว่า 3 ช่อง ถ้าน้อยกว่านั้นระบบจะเตือน (ดูข้อ 2) วางแผนล่วงหน้าไว้จะช่วยจัดเส้นทางและไม่พลาดเป้า</div>
+
+  <div class="danger"><b>มาร์คที่ทำเสร็จแล้วแก้ไม่ได้:</b> ช่องที่สถานะเป็น <b>done (เสร็จ)</b> หรือ <b>cancelled (ยกเลิก)</b> จะถูกล็อก แก้ไขไม่ได้ (มีเพียง manager เท่านั้นที่ปลดล็อกได้) — ตรวจให้ดีก่อนกดบันทึกผล</div>
+</section>
+
+<!-- ===================== SECTION 4 ===================== -->
+<section id="s4">
+  <h2><span class="num">04</span> เข้าเยี่ยม + เช็คอิน (Site Visit)</h2>
+  <p class="section-sub">หน้า Site Visit (/my-visits) คือหัวใจของงานภาคสนาม เมื่อไปถึง agency ให้เช็คอินด้วย GPS ถ่ายรูป และบันทึกผู้ที่คุยด้วย เพื่อยืนยันว่าไปเยี่ยมจริง</p>
+
+  <h3>GPS 3 ระดับ — ระบบเช็คระยะให้อัตโนมัติ</h3>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th>ระดับ</th><th>หมายความว่า</th><th>เช็คอินได้ไหม</th></tr></thead>
+      <tbody>
+        <tr><td><b>ในรัศมี ✓</b></td><td>คุณอยู่ในระยะที่กำหนดของ agency</td><td><b style="color:var(--ok)">ได้ปกติ</b></td></tr>
+        <tr><td><b>ใกล้ (เตือน)</b></td><td>อยู่นอกรัศมีนิดหน่อย ระบบจะเตือนแต่ยังพอทำได้</td><td>ได้ แต่มีการบันทึกเตือน</td></tr>
+        <tr><td><b>นอกเขต (ห้าม)</b></td><td>อยู่ไกลจากจุด agency มากเกินไป</td><td><b style="color:var(--danger)">เช็คอินไม่ได้</b></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>ขั้นตอนเช็คอินหน้างาน</h3>
+  <ol class="steps">
+    <li>เดินทางไปถึงหน้า agency ก่อน แล้วเปิดเมนู <b>Site Visit</b></li>
+    <li>เลือกรายการเยี่ยมของ agency ที่มาถึง (เช่น <span class="notranslate" translate="no">AG-102 บ้านสวยเรียลตี้</span>)</li>
+    <li>กด <b>เช็คอิน</b> — อนุญาตให้ระบบใช้ตำแหน่ง (GPS) ถ้าถามขึ้นมา</li>
+    <li>รอให้ระบบตรวจระยะ ต้องขึ้นสถานะ <b>ในรัศมี ✓</b> จึงจะเช็คอินผ่าน</li>
+    <li><b>ถ่ายรูป</b> หลักฐานการเยี่ยม (หน้าร้าน/ป้าย/บรรยากาศ) ตามที่ระบบขอ</li>
+    <li>บันทึก <b>ผู้ติดต่อ</b> ที่คุยด้วย (ชื่อ/ตำแหน่ง) และผลการเยี่ยมสั้นๆ</li>
+    <li>กด <b>บันทึก</b> — รายการจะขึ้นสถานะเสร็จ และไปแสดงในรายงานทันที</li>
+  </ol>
+
+  <div class="danger"><b>ระบบกัน Fake GPS:</b> ห้ามใช้แอปปลอมตำแหน่ง (Fake GPS) ระบบตรวจจับได้และจะบล็อกการเช็คอิน พร้อมบันทึกเหตุการณ์ไว้ — เช็คอินจากหน้างานจริงเท่านั้น</div>
+
+  <div class="warnbox"><b>โควตา 3 เยี่ยม/วัน:</b> ตั้งเป้าเข้าเยี่ยมจริงอย่างน้อย <b>3 agency ต่อวัน</b> วางแผนเส้นทางล่วงหน้า (ดู Route ข้อ 8) จะช่วยให้ทำครบได้ง่ายขึ้น</div>
+
+  <div class="note">ถ้าวันนี้เยี่ยมไม่ครบ/ยังไม่ได้ทำ งานที่ค้างจะ <b>ยกไปวันถัดไปอัตโนมัติ (roll-over)</b> ไม่หายไปไหน แต่จะกลายเป็นงานค้างสะสม</div>
+</section>
+
+<!-- ===================== SECTION 5 ===================== -->
+<section id="s5">
+  <h2><span class="num">05</span> นัดหมายโชว์รูม (Activity Calendar)</h2>
+  <p class="section-sub">เมื่อ agency จะพาลูกค้ามาดูโครงการ หรือมีประชุมที่โชว์รูม ให้สร้างนัดในเมนู <b>Activity Calendar</b> เพื่อจองเวลาและบันทึกผลการประชุม</p>
+
+  <h3>แท็บในหน้านี้</h3>
+  <ul class="tick">
+    <li><b>Overview / Calendar</b> — ดูนัดทั้งหมดในรูปปฏิทิน</li>
+    <li><b>All Appointments</b> — รายการนัดทั้งหมด</li>
+    <li><b>Sale Plan / Agency Matrix</b> — เชื่อมกับแผนเยี่ยม (ข้อ 3)</li>
+    <li><b>Meeting Log</b> — สมุดบันทึกการประชุม</li>
+  </ul>
+
+  <h3>สร้างนัดหมาย</h3>
+  <ol class="steps">
+    <li>เปิด <b>Activity Calendar</b> แล้วกด <b>+ สร้างนัด</b> (หรือคลิกช่องวันที่/เวลาในปฏิทิน)</li>
+    <li>เลือกวันและเวลาที่นัด</li>
+    <li>ผูก <b>Agency</b> ที่เกี่ยวข้อง (เช่น <span class="notranslate" translate="no">AG-102 บ้านสวยเรียลตี้</span>)</li>
+    <li>ผูก <b>ลูกค้า</b> และ <b>Project</b> ที่จะพามาดู พร้อมระบุ <b>สถานที่ (Location)</b></li>
+    <li>กด <b>บันทึก</b> — นัดจะขึ้นในปฏิทินและใน My Day วันนั้น</li>
+  </ol>
+
+  <h3>บันทึก Meeting Log หลังประชุม</h3>
+  <p class="section-sub">หลังคุยกับลูกค้า/agency เสร็จ ให้บันทึกสรุปทันทีขณะยังจำได้ ครบ 4 อย่าง</p>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th>ช่อง</th><th>กรอกอะไร</th></tr></thead>
+      <tbody>
+        <tr><td><b>Purpose</b> (วัตถุประสงค์)</td><td>ประชุมเรื่องอะไร เช่น พาดูห้อง / เจรจาราคา</td></tr>
+        <tr><td><b>Attendee</b> (ผู้เข้าร่วม)</td><td>ใครมาบ้าง — ลูกค้า, agency, เรา</td></tr>
+        <tr><td><b>Result</b> (ผลลัพธ์)</td><td>สรุปผล เช่น ลูกค้าสนใจห้อง A / ขอกลับไปคิด</td></tr>
+        <tr><td><b>Next Action</b> (ก้าวต่อไป)</td><td>ต้องทำอะไรต่อ + เมื่อไหร่ เช่น โทรตามศุกร์นี้</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="note">Meeting Log รวมทุกบันทึกไว้ที่เดียว และ <b>export เป็น CSV</b> ได้ ชื่อไฟล์ลงท้ายด้วยวันที่แบบ DDMMYY เช่น <code>meeting-log-090726.csv</code></div>
+</section>
+
+<!-- ===================== SECTION 6 ===================== -->
+<section id="s6">
+  <h2><span class="num">06</span> จองห้องให้ลูกค้า (Booking)</h2>
+  <p class="section-sub">เมื่อลูกค้าตัดสินใจ ให้เปิด Booking เพื่อจองห้อง ระบบมีห้องจริงในระบบให้เลือก (Unit master) และเดินงานเป็น 7 ขั้น จองไปจนถึงโอน</p>
+
+  <h3>7 ขั้นของ Booking</h3>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th class="center">ขั้น</th><th>สถานะ</th><th>หมายความว่า</th></tr></thead>
+      <tbody>
+        <tr><td class="center">1</td><td><b>reserve</b> (จอง)</td><td>กันห้องไว้ให้ลูกค้าก่อน</td></tr>
+        <tr><td class="center">2</td><td><b>booking</b> (ทำสัญญาจอง)</td><td>ยืนยันการจอง</td></tr>
+        <tr><td class="center">3</td><td><b>deposit</b> (วางมัดจำ)</td><td>ลูกค้าวางเงินมัดจำ</td></tr>
+        <tr><td class="center">4</td><td><b>contract</b> (ทำสัญญา)</td><td>เซ็นสัญญาซื้อขาย</td></tr>
+        <tr><td class="center">5</td><td><b>transfer</b> (โอน)</td><td>ดำเนินการโอนกรรมสิทธิ์</td></tr>
+        <tr><td class="center">6-7</td><td><b>completed</b> (เสร็จสมบูรณ์)</td><td>ปิดการขายเรียบร้อย</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>สร้าง Booking</h3>
+  <ol class="steps">
+    <li>เปิดเมนู <b>Booking</b> แล้วกด <b>+ จองห้อง</b></li>
+    <li>เลือกลูกค้าและโครงการ</li>
+    <li><b>เลือกห้องว่างจากระบบ</b> — ระบบแสดงห้องที่ยังว่างให้เลือก (มีในระบบราว 1,100 ห้อง) เลือกห้องที่ลูกค้าต้องการ</li>
+    <li>กด <b>บันทึก</b> เพื่อสร้างการจองที่สถานะ <b>reserve</b></li>
+    <li>เมื่อลูกค้าดำเนินการต่อ ให้ <b>อัปเดตสถานะ</b> ทีละขั้นตามความจริง (booking → deposit → ... → completed)</li>
+  </ol>
+  <div class="note">คุณจะเห็นเฉพาะ Booking ของตัวเอง (RBAC) — Closer เห็นของทั้งทีม เลือกห้องว่างจากระบบเสมอ เพื่อไม่ให้ห้องชนกันระหว่างเซล</div>
+</section>
+
+<!-- ===================== SECTION 7 ===================== -->
+<section id="s7">
+  <h2><span class="num">07</span> งานที่ได้รับมอบหมาย (Task)</h2>
+  <p class="section-sub">เมนู Task คือกล่องงานของคุณ หัวหน้ามอบงานมา หรือระบบสร้างให้อัตโนมัติ (เช่น follow-up) แล้วคุณรับไปทำจนเสร็จ</p>
+
+  <h3>หมวดงาน (tag)</h3>
+  <p class="section-sub">แต่ละงานมีป้ายหมวดบอกประเภท ช่วยจัดลำดับได้ง่าย</p>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th>หมวด</th><th>ตัวอย่างงาน</th></tr></thead>
+      <tbody>
+        <tr><td><b>call</b></td><td>โทรตามลูกค้า/agency</td></tr>
+        <tr><td><b>visit</b></td><td>ไปเยี่ยม agency</td></tr>
+        <tr><td><b>meeting</b></td><td>เข้าประชุม/นัดหมาย</td></tr>
+        <tr><td><b>followup</b></td><td>ติดตามเรื่องที่ค้าง</td></tr>
+        <tr><td><b>orientation</b></td><td>แนะนำ/ปฐมนิเทศ agency ใหม่</td></tr>
+        <tr><td><b>training / internal</b></td><td>อบรม / งานภายใน</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>รับงานและทำให้เสร็จ</h3>
+  <ol class="steps">
+    <li>เปิดเมนู <b>Task</b> ดูรายการงานที่มอบหมายให้คุณ</li>
+    <li>กดเข้าไปที่งาน อ่านรายละเอียดและกำหนดส่ง</li>
+    <li>ลงมือทำ เมื่อเสร็จให้กด <b>ทำเสร็จ (Done)</b></li>
+    <li>ถ้าต้อง <b>ยกเลิกงาน</b> ระบบจะบังคับให้ <b>ใส่เหตุผล</b> ก่อนเสมอ — พิมพ์เหตุผลให้ชัดแล้วยืนยัน</li>
+  </ol>
+
+  <div class="warnbox"><b>งานค้างเลื่อนอัตโนมัติ + สีตามวันค้าง:</b> งานที่ไม่ปิดภายในวันจะยกไปวันถัดไปเอง และนับจำนวนวันที่ค้าง สีจะไล่ตามอายุงาน:
+    <br>เขียว = เพิ่งค้าง → เหลือง → ส้ม → <b style="color:var(--danger)">แดง = ค้างนานมาก</b> ควรเคลียร์งานแดงก่อนเป็นอันดับแรก</div>
+
+  <h3>Workflow</h3>
+  <p class="section-sub">เมนู Workflow แสดงขั้นตอนงานที่ต้องผ่านหลายมือ (เช่น ขออนุมัติ) คุณตามสถานะได้ว่าติดที่ขั้นไหน และรอใครอยู่ — ทำส่วนของคุณให้เสร็จเพื่อให้งานเดินต่อ</p>
+</section>
+
+<!-- ===================== SECTION 8 ===================== -->
+<section id="s8">
+  <h2><span class="num">08</span> เส้นทางเยี่ยม (Route) &amp; ขอลา (Leave)</h2>
+
+  <h3>Route — วางเส้นทางเยี่ยม</h3>
+  <p class="section-sub">ก่อนออกจากบ้าน วางลำดับ agency ที่จะเยี่ยมในวันนั้น ให้เดินทางลื่นไหล ประหยัดเวลา และทำครบโควตา 3 เยี่ยม/วันได้ง่ายขึ้น</p>
+  <ol class="steps">
+    <li>เปิดเมนู <b>Route</b> เลือกวันที่จะออกเยี่ยม</li>
+    <li>เพิ่ม agency ที่วางแผนไว้ (ดึงจาก Agency Matrix ข้อ 3) เข้าเส้นทาง</li>
+    <li>จัดลำดับก่อน-หลังตามทำเลให้เดินทางต่อเนื่อง</li>
+    <li>ออกเยี่ยมตามเส้นทาง แล้วเช็คอินแต่ละจุด (ข้อ 4)</li>
+  </ol>
+
+  <h3>Leave — ขอลางาน</h3>
+  <ol class="steps">
+    <li>เปิดเมนู <b>Leave</b> กด <b>+ ขอลา</b></li>
+    <li>เลือกประเภทการลา (ลาป่วย/ลากิจ/พักร้อน) และช่วงวันที่</li>
+    <li>กรอกเหตุผล แล้วกด <b>ส่งคำขอ</b></li>
+    <li>รอหัวหน้า/ผู้จัดการอนุมัติ — สถานะจะอัปเดตให้เห็น และแจ้งเตือนเข้า LINE</li>
+  </ol>
+  <div class="note">ยื่นล่วงหน้าเมื่อทำได้ เพื่อให้หัวหน้าจัดสรรงานแทนได้ทัน วันที่ลาระบบจะไม่นับเป็นวันทำงานที่ต้องมีแผน 3</div>
+</section>
+
+<!-- ===================== SECTION 9 ===================== -->
+<section id="s9">
+  <h2><span class="num">09</span> เคล็ดลับ &amp; ปัญหาที่พบบ่อย</h2>
+
+  <div class="card">
+    <h3 style="margin-top:0">เห็นเฉพาะ agency ของตัวเอง — ปกติ ไม่ใช่บั๊ก</h3>
+    <p>เซล (sales) จะเห็นเฉพาะ agency งานและลูกค้า <b>ของตัวเอง</b> เท่านั้น ไม่เห็นของเซลคนอื่น — นี่คือระบบสิทธิ์ (RBAC) ที่ตั้งใจให้เป็นแบบนี้ ถ้าคิดว่าควรเห็น agency บางรายแต่ไม่เห็น แปลว่ายังไม่ได้ถูกมอบหมายให้คุณ ให้แจ้งหัวหน้า/แอดมินเพื่อมอบหมาย (Assignment)</p>
+    <p style="margin-bottom:0"><span class="chip c-closer">closer</span> เห็นงานของทั้งทีมที่ตัวเองเป็นหัวหน้า · <span class="chip c-manager">manager</span> เห็นทั้งหมด</p>
+  </div>
+
+  <div class="danger"><b>เช็คอินไม่ผ่าน (อยู่นอกรัศมี):</b> ถ้ากดเช็คอินแล้วขึ้น "นอกเขต" ให้ตรวจว่า —
+    <ul class="tick" style="margin-bottom:0">
+      <li>คุณอยู่ที่หน้า agency จริงหรือยัง (ต้องเดินเข้าใกล้กว่านี้)</li>
+      <li>เปิด GPS/Location ในมือถือแล้วหรือยัง และอนุญาตให้เว็บใช้ตำแหน่ง</li>
+      <li>ปิดแอป Fake GPS ทุกตัว — ระบบจะบล็อกทันที</li>
+      <li>ถ้าพิกัด agency ในระบบผิด ให้แจ้งแอดมินแก้ไขจุดที่ตั้ง</li>
+    </ul>
+  </div>
+
+  <div class="warnbox"><b>ปิด Lead ต้องใส่เหตุผล:</b> เวลาปิด/ยกเลิก Lead หรือยกเลิก Task ระบบจะบังคับให้กรอก <b>เหตุผล (Closed Reason)</b> ก่อนเสมอ ให้ระบุให้ชัด (เช่น "ลูกค้าซื้อโครงการอื่น") เพราะระบบเก็บเป็นประวัติไว้ใช้วิเคราะห์ต่อ</div>
+
+  <div class="note"><b>ชื่อคน/agency เพี้ยน? ปิด Google Translate:</b> ถ้าเปิดหน้าเป็นภาษาอังกฤษแล้ว Google Translate แปลอัตโนมัติ ชื่อคนและรหัส agency อาจเพี้ยน ให้กดปิดการแปลของเบราว์เซอร์ (เลือก "ภาษาต้นฉบับ / Original") ระบบใส่การป้องกันชื่อในตารางไว้แล้วบางส่วน แต่ปิด translate จะชัวร์ที่สุด</div>
+
+  <h3>เช็กลิสต์ก่อนเลิกงานทุกวัน</h3>
+  <ul class="tick">
+    <li>เยี่ยมครบ 3 agency และเช็คอินแล้วทุกจุด</li>
+    <li>บันทึก Meeting Log ของนัดที่ประชุมวันนี้แล้ว</li>
+    <li>ปิดหรืออัปเดต Task ที่ทำเสร็จ</li>
+    <li>มาร์คแผนพรุ่งนี้ใน Agency Matrix ครบอย่างน้อย 3 แผน</li>
+    <li>เคลียร์งานสีแดง (ค้างนาน) ที่ทำได้</li>
+  </ul>
+</section>
+
+</main>
+
+<footer class="wrap">
+  <p>คู่มือ Agency Care — เล่ม 4 สำหรับ Closer / Sales · จัดทำเพื่อการใช้งานภายในองค์กร</p>
+  <p>ระบบ: Agency Care (CRM เซลส์ภาคสนาม + บริหาร Agency + LINE) · หากพบปัญหาการใช้งานติดต่อแอดมินหรือหัวหน้าทีม</p>
+</footer>
+
+<script>document.querySelectorAll('nav.toc a').forEach(a=>a.addEventListener('click',e=>{const el=document.querySelector(a.getAttribute('href'));if(el){e.preventDefault();el.scrollIntoView({behavior:'smooth',block:'start'})}}))</script>
+</body>
+</html>

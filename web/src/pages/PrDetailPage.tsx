@@ -104,8 +104,25 @@ export default function PrDetailPage() {
   const [newStatus, setNewStatus] = useState<PrStatus>('submitted');
   const [cancelNote, setCancelNote] = useState('');
   const [changingStatus, setChangingStatus] = useState(false);
+  const [uploading, setUploading] = useState(false);
 
   useEffect(() => { if (id) fetchPr(id); }, [id]);
+
+  // Attach files/images to the PR — upload the file to storage then save it as an attachment
+  const handleUpload = async (files: FileList | null) => {
+    if (!files || !id) return;
+    setUploading(true);
+    try {
+      for (const file of Array.from(files)) {
+        const fd = new FormData();
+        fd.append('file', file);
+        const { data } = await api.post<{ name: string; url: string; type?: string; size?: number }>('/training/upload', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+        await api.post(`/pr/${id}/attachments`, { fileName: data.name, fileUrl: data.url, fileSize: data.size, mimeType: data.type });
+      }
+      await fetchPr(id);
+    } catch (e) { setError(errMsg(e)); }
+    setUploading(false);
+  };
 
   const fetchPr = async (prId: string) => {
     setLoading(true);
@@ -237,7 +254,7 @@ export default function PrDetailPage() {
               <Box sx={{ overflowX: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                   <thead>
-                    <tr style={{ background: '#F8FAFC' }}>
+                    <tr style={{ backgroundColor: '#F8FAFC' }}>
                       {['Item Name', 'Details', 'Qty', 'Unit', 'Budget/Unit', 'Total', 'Needed By'].map((h) => (
                         <th key={h} style={{ textAlign: 'left', padding: '6px 10px', borderBottom: '1px solid #E2E8F0', fontWeight: 600 }}>{h}</th>
                       ))}
@@ -312,16 +329,28 @@ export default function PrDetailPage() {
 
           {/* Attachments */}
           <Paper sx={{ p: 2, mb: 2 }}>
-            <Typography variant="subtitle2" fontWeight={700} mb={1}>{t('prt.attachments')} ({pr.attachments.length})</Typography>
+            <Box display="flex" justifyContent="space-between" alignItems="center" mb={1}>
+              <Typography variant="subtitle2" fontWeight={700}>{t('prt.attachments')} ({pr.attachments.length})</Typography>
+              <Button component="label" size="small" variant="outlined" startIcon={uploading ? <CircularProgress size={14} /> : <AttachFile />} disabled={uploading}>
+                Attach image/file
+                <input type="file" hidden multiple onChange={(e) => handleUpload(e.target.files)} />
+              </Button>
+            </Box>
             {pr.attachments.length === 0 && <Typography variant="caption" color="text.secondary">No attachments yet</Typography>}
-            {pr.attachments.map((att) => (
-              <Box key={att.id} display="flex" alignItems="center" gap={1} mb={0.5}>
-                <AttachFile fontSize="small" sx={{ color: '#6B7280' }} />
-                <Typography variant="body2" component="a" href={att.fileUrl} target="_blank" rel="noreferrer" sx={{ textDecoration: 'none', color: 'primary.main', '&:hover': { textDecoration: 'underline' } }}>
-                  {att.fileName}
-                </Typography>
-              </Box>
-            ))}
+            <Box display="flex" flexWrap="wrap" gap={1}>
+              {pr.attachments.map((att) => (
+                /^image\//.test(att.mimeType ?? '') || /\.(png|jpe?g|gif|webp)$/i.test(att.fileName)
+                  ? <a key={att.id} href={att.fileUrl} target="_blank" rel="noreferrer" title={att.fileName}>
+                      <Box component="img" src={att.fileUrl} sx={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 1, border: '1px solid #E2E8F0' }} />
+                    </a>
+                  : <Box key={att.id} display="flex" alignItems="center" gap={0.5} sx={{ bgcolor: 'action.hover', px: 1, py: 0.5, borderRadius: 1 }}>
+                      <AttachFile fontSize="small" sx={{ color: '#6B7280' }} />
+                      <Typography variant="body2" component="a" href={att.fileUrl} target="_blank" rel="noreferrer" sx={{ textDecoration: 'none', color: 'primary.main', maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {att.fileName}
+                      </Typography>
+                    </Box>
+              ))}
+            </Box>
           </Paper>
 
           {/* Activity Log */}

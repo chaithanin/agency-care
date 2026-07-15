@@ -9,8 +9,8 @@ import { ArrowBack, Add, Delete, AutoAwesome, ExpandMore, Save } from '@mui/icon
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 
-const MONTH_TH = ['','มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน',
-  'กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'];
+const MONTH_TH = ['','January','February','March','April','May','June',
+  'July','August','September','October','November','December'];
 
 const DOC_TITLE: Record<string, string> = {
   sva: 'Site Visit Assignment', svr: 'Site Visit Completion Report', mpa: 'Monthly Performance Acknowledgement',
@@ -51,10 +51,10 @@ export default function DocCreatePage() {
   const [form, setForm] = useState({
     employeeId: '', supervisorId: '', closerId: '',
     month: new Date().getMonth() + 1, year: new Date().getFullYear(),
-    companyName: 'บริษัท ทีทีจี โฮลดิ้ง จำกัด',
+    companyName: 'TTG Holding Co., Ltd.',
     kpiSiteVisit: '', kpiFollowup: '', kpiNewAgency: '', kpiTraining: '', kpiSales: '',
     notes: '',
-    declaration: 'ข้าพเจ้ารับทราบแผนการปฏิบัติงาน Site Visit และจะดำเนินงานตามแผนที่ได้รับมอบหมาย',
+    declaration: 'I acknowledge the Site Visit work plan and will carry out the assigned plan.',
   });
 
   // SVA schedule rows
@@ -220,7 +220,7 @@ export default function DocCreatePage() {
         <Typography variant="subtitle1" fontWeight={700} mb={2}>Monthly KPI</Typography>
         <Grid container spacing={2}>
           {[['kpiSiteVisit','Site Visit (times)'],['kpiFollowup','Follow-up (times)'],
-            ['kpiNewAgency','New Agency (count)'],['kpiTraining','Training (times)'],['kpiSales','Sales Target (฿)']].map(([k,l]) => (
+            ['kpiNewAgency','New Agency (count)'],['kpiTraining','Training (times)'],['kpiSales','Sales Target (THB)']].map(([k,l]) => (
             <Grid item xs={6} sm={4} md={2.4} key={k}>
               <TextField label={l} type="number" value={(form as Record<string,unknown>)[k] as string} onChange={e => setF(k, e.target.value)} fullWidth size="small" />
             </Grid>
@@ -240,7 +240,7 @@ export default function DocCreatePage() {
           <Box sx={{ overflowX: 'auto' }}>
             <Table size="small">
               <TableHead>
-                <TableRow sx={{ bgcolor: '#F8FAFC' }}>
+                <TableRow sx={{ bgcolor: 'action.hover' }}>
                   {['Date','Time','Agency','Contact Person','Province','Type','Priority','Notes',''].map(h => (
                     <TableCell key={h} sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{h}</TableCell>
                   ))}

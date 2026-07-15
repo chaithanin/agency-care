@@ -93,7 +93,7 @@ function DistBar({ label, count, total, color }: { label: string; count: number;
         <Typography variant="caption" fontWeight={700}>{count} ({pct}%)</Typography>
       </Stack>
       <LinearProgress variant="determinate" value={pct}
-        sx={{ height: 8, borderRadius: 4, bgcolor: '#F3F4F6',
+        sx={{ height: 8, borderRadius: 4, bgcolor: 'action.hover',
           '& .MuiLinearProgress-bar': { bgcolor: color, borderRadius: 4 } }} />
     </Box>
   );
@@ -110,7 +110,7 @@ function AgencyHealthRow({ a }: { a: AgencyHealth }) {
         <Stack direction="row" alignItems="center" spacing={1}>
           <Typography variant="body2" fontWeight={800} sx={{ color: HEALTH_COLOR[a.healthLabel], minWidth: 28 }}>{a.healthScore}</Typography>
           <LinearProgress variant="determinate" value={a.healthScore}
-            sx={{ flex: 1, height: 6, borderRadius: 3, bgcolor: '#F3F4F6',
+            sx={{ flex: 1, height: 6, borderRadius: 3, bgcolor: 'action.hover',
               '& .MuiLinearProgress-bar': { bgcolor: HEALTH_COLOR[a.healthLabel], borderRadius: 3 } }} />
         </Stack>
       </TableCell>
@@ -260,7 +260,7 @@ export default function AiHealthPage() {
                         <Typography variant="caption" fontWeight={700} sx={{ color: HEALTH_COLOR[t.avg >= 80 ? 'excellent' : t.avg >= 60 ? 'good' : t.avg >= 40 ? 'fair' : 'poor'] }}>{t.avg}</Typography>
                       </Stack>
                       <LinearProgress variant="determinate" value={t.avg}
-                        sx={{ height: 6, borderRadius: 3, bgcolor: '#F3F4F6',
+                        sx={{ height: 6, borderRadius: 3, bgcolor: 'action.hover',
                           '& .MuiLinearProgress-bar': { bgcolor: HEALTH_COLOR[t.avg >= 80 ? 'excellent' : t.avg >= 60 ? 'good' : t.avg >= 40 ? 'fair' : 'poor'], borderRadius: 3 } }} />
                     </Box>
                   ))}
@@ -326,7 +326,7 @@ export default function AiHealthPage() {
           </Stack>
           <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid #E5E7EB', borderRadius: 2 }} id="ai-health-table">
             <Table size="small">
-              <TableHead sx={{ bgcolor: '#F9FAFB' }}>
+              <TableHead sx={{ bgcolor: 'action.hover' }}>
                 <TableRow>
                   <TableCell sx={{ fontWeight: 700 }}>Agency</TableCell>
                   <TableCell sx={{ fontWeight: 700, minWidth: 160 }}>Health Score</TableCell>
@@ -386,7 +386,7 @@ export default function AiHealthPage() {
                         </Stack>
                       </Stack>
                       <LinearProgress variant="determinate" value={team.avg}
-                        sx={{ height: 10, borderRadius: 5, bgcolor: '#F3F4F6', mb: 2,
+                        sx={{ height: 10, borderRadius: 5, bgcolor: 'action.hover', mb: 2,
                           '& .MuiLinearProgress-bar': { bgcolor: HEALTH_COLOR[label], borderRadius: 5 } }} />
                       <Stack spacing={0.75}>
                         {team.employees.map(emp => (
@@ -394,7 +394,7 @@ export default function AiHealthPage() {
                             <Typography variant="caption">{emp.name} <Box component="span" sx={{ color: 'text.secondary' }}>({emp.role})</Box></Typography>
                             <Stack direction="row" alignItems="center" spacing={0.5}>
                               <Typography variant="caption" fontWeight={700} sx={{ color: HEALTH_COLOR[emp.healthLabel] }}>{emp.healthScore}</Typography>
-                              <Box sx={{ width: 40, height: 4, bgcolor: '#F3F4F6', borderRadius: 2, overflow: 'hidden' }}>
+                              <Box sx={{ width: 40, height: 4, bgcolor: 'action.hover', borderRadius: 2, overflow: 'hidden' }}>
                                 <Box sx={{ height: '100%', width: `${emp.healthScore}%`, bgcolor: HEALTH_COLOR[emp.healthLabel], borderRadius: 2 }} />
                               </Box>
                             </Stack>

@@ -31,9 +31,9 @@ export class AutoAssignService {
         select: { id: true, code: true, name: true, zone: true },
         orderBy: { code: 'asc' },
       }),
-      // Phase 5: แบ่งให้เฉพาะ Sales เท่านั้น (Closer ไม่ถือร้าน)
+      // แจกร้านให้ทั้ง Sales และ Closer (เงื่อนไขเดียวกัน)
       this.prisma.employee.findMany({
-        where: { isActive: true, position: 'sales' },
+        where: { isActive: true, position: { in: ['sales', 'closer'] } },
         select: { id: true, name: true, code: true, zone: true },
         orderBy: { code: 'asc' },
       }),
@@ -113,6 +113,32 @@ export class AutoAssignService {
       });
     }
     return { applied: pairs.length };
+  }
+
+  // ตั้ง agency ของพนักงานให้ "ตรงตามรายการนี้เป๊ะ" — ล้างของเก่าที่ไม่อยู่ในลิสต์ออก
+  async setExact(employeeId: string, agencyIds: string[]) {
+    const ids = [...new Set(agencyIds.filter(Boolean))];
+    // 1) ปิด assignment ที่ active ทั้งหมดของพนักงานคนนี้
+    await this.prisma.agencyAssignment.updateMany({
+      where: { employeeId, isActive: true },
+      data: { isActive: false },
+    });
+    if (!ids.length) return { employeeId, count: 0 };
+    // 2) ปิด assignment ของ agency เหล่านี้ที่ผูกกับคนอื่น (บังคับ 1 agency = 1 เจ้าของ)
+    await this.prisma.agencyAssignment.updateMany({
+      where: { agencyId: { in: ids }, isActive: true },
+      data: { isActive: false },
+    });
+    // 3) สร้างคู่ที่ยังไม่มี + เปิดใช้งานคู่เป้าหมาย
+    await this.prisma.agencyAssignment.createMany({
+      data: ids.map((agencyId) => ({ agencyId, employeeId, isActive: true })),
+      skipDuplicates: true,
+    });
+    await this.prisma.agencyAssignment.updateMany({
+      where: { employeeId, agencyId: { in: ids } },
+      data: { isActive: true, assignedAt: new Date() },
+    });
+    return { employeeId, count: ids.length };
   }
 
   async history(limit = 100) {

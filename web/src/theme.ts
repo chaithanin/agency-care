@@ -30,18 +30,19 @@ export const theme = createTheme({
         body: {
           minHeight: '100vh',
           background:
-            'radial-gradient(1100px 700px at 82% -12%, rgba(91,79,214,0.28) 0%, rgba(91,79,214,0) 55%),' +
-            'radial-gradient(900px 600px at -10% 110%, rgba(79,195,247,0.10) 0%, rgba(79,195,247,0) 55%),' +
-            'linear-gradient(180deg, #0b0a17 0%, #08070f 100%)',
+            'radial-gradient(1100px 700px at 82% -12%, rgba(66,165,245,0.12) 0%, rgba(66,165,245,0) 55%),' +
+            'radial-gradient(900px 600px at -10% 110%, rgba(30,136,229,0.08) 0%, rgba(30,136,229,0) 55%),' +
+            'linear-gradient(180deg, #F5F8FC 0%, #EEF4FB 100%)',
           backgroundRepeat: 'no-repeat',
+          backgroundAttachment: 'fixed',
         },
         '*::-webkit-scrollbar': { width: 8, height: 8 },
         '*::-webkit-scrollbar-track': { background: 'transparent' },
         '*::-webkit-scrollbar-thumb': {
-          background: 'rgba(255,255,255,0.12)',
+          background: 'rgba(30,136,229,0.18)',
           borderRadius: 8,
         },
-        '*::-webkit-scrollbar-thumb:hover': { background: 'rgba(255,255,255,0.2)' },
+        '*::-webkit-scrollbar-thumb:hover': { background: 'rgba(30,136,229,0.30)' },
       },
     },
     MuiPaper: {

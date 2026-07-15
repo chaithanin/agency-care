@@ -130,7 +130,7 @@ export default function ModelsPage() {
         </Button>
       </Stack>
 
-      <Paper>
+      <Paper sx={{ overflowX: 'auto' }}>
         <Table size="small">
           <TableHead>
             <TableRow>

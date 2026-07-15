@@ -1,0 +1,74 @@
+import {
+  Controller, Get, Post, Patch, Delete, Body, Param, Query,
+  UseGuards, UseInterceptors, UploadedFile, BadRequestException,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
+import { JwtAuthGuard, CurrentUser, Roles } from '../auth/guards';
+import { StorageService } from '../storage/storage.service';
+import { OfficeVisitService } from './office-visit.service';
+
+@UseGuards(JwtAuthGuard)
+@Controller('office-visits')
+export class OfficeVisitController {
+  constructor(
+    private readonly svc: OfficeVisitService,
+    private readonly storage: StorageService,
+  ) {}
+
+  // อัปโหลดรูป (ถ่ายจากมือถือ/อัปโหลด) — คืน url ใช้ตอน create/update
+  @Post('upload')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } }))
+  async upload(@UploadedFile() file: Express.Multer.File) {
+    if (!file) throw new BadRequestException('กรุณาแนบรูป');
+    const url = await this.storage.save({ buffer: file.buffer, originalname: file.originalname, mimetype: file.mimetype }, 'office-visits');
+    return { url, name: file.originalname, type: file.mimetype, size: file.size };
+  }
+
+  @Post()
+  create(@CurrentUser('id') userId: string, @Body() dto: any) {
+    return this.svc.create(userId, dto);
+  }
+
+  @Get()
+  list(
+    @CurrentUser('id') userId: string,
+    @CurrentUser('role') role: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('saleId') saleId?: string,
+    @Query('agencyId') agencyId?: string,
+    @Query('purpose') purpose?: string,
+    @Query('status') status?: string,
+    @Query('search') search?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.svc.list(userId, role, { from, to, saleId, agencyId, purpose, status, search, limit });
+  }
+
+  @Get(':id')
+  findOne(@Param('id') id: string) {
+    return this.svc.findOne(id);
+  }
+
+  @Patch(':id')
+  update(
+    @Param('id') id: string,
+    @CurrentUser('id') userId: string,
+    @CurrentUser('role') role: string,
+    @Body() dto: any,
+  ) {
+    return this.svc.update(id, userId, role, dto);
+  }
+
+  @Post(':id/complete')
+  complete(@Param('id') id: string, @CurrentUser('id') userId: string) {
+    return this.svc.complete(id, userId);
+  }
+
+  @Delete(':id')
+  @Roles('manager', 'super_admin', 'admin')
+  remove(@Param('id') id: string, @CurrentUser('id') userId: string) {
+    return this.svc.remove(id, userId);
+  }
+}

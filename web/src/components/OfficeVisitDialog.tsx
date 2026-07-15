@@ -1,0 +1,238 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Dialog, DialogTitle, DialogContent, DialogActions, Button, TextField, Stack,
+  Autocomplete, ToggleButton, ToggleButtonGroup, Box, Typography, IconButton,
+  CircularProgress, Alert, Chip, Grid,
+} from '@mui/material';
+import PhotoCameraRoundedIcon from '@mui/icons-material/PhotoCameraRounded';
+import PhotoLibraryRoundedIcon from '@mui/icons-material/PhotoLibraryRounded';
+import CloseRoundedIcon from '@mui/icons-material/Close';
+import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
+import { api } from '../api/client';
+import { officeVisitsApi, OfficeVisitPhoto, PURPOSES, LOCATIONS } from '../api/officeVisits';
+import { useAuth } from '../auth/AuthContext';
+
+interface AgencyOpt { id: string; name: string; code?: string }
+interface UserOpt { id: string; name: string }
+
+const MAX_PHOTOS = 10;
+
+export default function OfficeVisitDialog({
+  open, onClose, onSaved, presetAgencyId,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onSaved?: () => void;
+  presetAgencyId?: string;
+}) {
+  const { user } = useAuth();
+  const [agencyOpts, setAgencyOpts] = useState<AgencyOpt[]>([]);
+  const [userOpts, setUserOpts] = useState<UserOpt[]>([]);
+  const [agency, setAgency] = useState<AgencyOpt | null>(null);
+  const [sale, setSale] = useState<UserOpt | null>(null);
+
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [purpose, setPurpose] = useState('walk_in');
+  const [location, setLocation] = useState('office');
+  const [note, setNote] = useState('');
+  const [result, setResult] = useState('');
+  const [nextAction, setNextAction] = useState('');
+  const [photos, setPhotos] = useState<OfficeVisitPhoto[]>([]);
+
+  const [uploading, setUploading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const cameraRef = useRef<HTMLInputElement>(null);
+  const galleryRef = useRef<HTMLInputElement>(null);
+
+  const searchAgencies = useCallback(async (q: string) => {
+    try {
+      const r = await api.get<AgencyOpt[] | { items: AgencyOpt[] }>(`/agencies?q=${encodeURIComponent(q)}&limit=30`);
+      const data = r.data as any;
+      setAgencyOpts(Array.isArray(data) ? data : data?.items ?? []);
+    } catch { /* ignore */ }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    searchAgencies('');
+    api.get<UserOpt[] | { users: UserOpt[] }>('/users?limit=200')
+      .then((r) => { const d = r.data as any; setUserOpts(Array.isArray(d) ? d : d?.users ?? []); })
+      .catch(() => {});
+  }, [open, searchAgencies]);
+
+  // reset + preset on open
+  useEffect(() => {
+    if (!open) return;
+    setCustomerName(''); setCustomerPhone(''); setPurpose('walk_in'); setLocation('office');
+    setNote(''); setResult(''); setNextAction(''); setPhotos([]); setError('');
+    setAgency(null);
+    setSale(user ? { id: user.id, name: user.name } : null);
+  }, [open, user]);
+
+  useEffect(() => {
+    if (open && presetAgencyId && agencyOpts.length) {
+      const found = agencyOpts.find((a) => a.id === presetAgencyId);
+      if (found) setAgency(found);
+    }
+  }, [open, presetAgencyId, agencyOpts]);
+
+  const handleFiles = async (files: FileList | null) => {
+    if (!files || !files.length) return;
+    const room = MAX_PHOTOS - photos.length;
+    if (room <= 0) { setError(`You can attach up to ${MAX_PHOTOS} photos`); return; }
+    setUploading(true); setError('');
+    try {
+      const pick = Array.from(files).slice(0, room);
+      const uploaded = await Promise.all(pick.map((f) => officeVisitsApi.uploadPhoto(f)));
+      setPhotos((prev) => [...prev, ...uploaded]);
+    } catch {
+      setError('Failed to upload photos');
+    } finally {
+      setUploading(false);
+      if (cameraRef.current) cameraRef.current.value = '';
+      if (galleryRef.current) galleryRef.current.value = '';
+    }
+  };
+
+  const removePhoto = (i: number) => setPhotos((prev) => prev.filter((_, idx) => idx !== i));
+
+  const save = async (status: 'checked_in' | 'completed') => {
+    if (!customerName.trim()) { setError('Please enter the customer name'); return; }
+    setSaving(true); setError('');
+    try {
+      await officeVisitsApi.create({
+        customerName: customerName.trim(),
+        customerPhone: customerPhone.trim() || undefined,
+        agencyId: agency?.id,
+        saleId: sale?.id,
+        purpose, location,
+        note: note.trim() || undefined,
+        result: result.trim() || undefined,
+        nextAction: nextAction.trim() || undefined,
+        photos,
+        status,
+      });
+      onSaved?.();
+      onClose();
+    } catch (e: any) {
+      setError(e.response?.data?.message ?? 'Failed to save');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="sm" fullWidth>
+      <DialogTitle sx={{ pr: 6 }}>
+        🏢 Record Customer Office Visit (Check-in)
+        <IconButton onClick={onClose} sx={{ position: 'absolute', right: 8, top: 8 }} disabled={saving}>
+          <CloseRoundedIcon />
+        </IconButton>
+      </DialogTitle>
+      <DialogContent dividers>
+        <Stack spacing={2.2} mt={0.5}>
+          {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
+
+          {/* Visit type */}
+          <Box>
+            <Typography variant="subtitle2" gutterBottom>Visit Type</Typography>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+              {PURPOSES.map((p) => (
+                <Chip
+                  key={p.key}
+                  label={`${p.emoji} ${p.label}`}
+                  color={purpose === p.key ? 'primary' : 'default'}
+                  variant={purpose === p.key ? 'filled' : 'outlined'}
+                  onClick={() => setPurpose(p.key)}
+                  sx={{ fontWeight: purpose === p.key ? 700 : 400 }}
+                />
+              ))}
+            </Box>
+          </Box>
+
+          <TextField label="Customer Name *" value={customerName} onChange={(e) => setCustomerName(e.target.value)} fullWidth size="small" />
+          <TextField label="Phone" value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} fullWidth size="small" />
+
+          <Autocomplete
+            options={agencyOpts}
+            value={agency}
+            onChange={(_, v) => setAgency(v)}
+            onInputChange={(_, v) => searchAgencies(v)}
+            getOptionLabel={(o) => o.code ? `${o.name} (${o.code})` : o.name}
+            isOptionEqualToValue={(o, v) => o.id === v.id}
+            renderInput={(p) => <TextField {...p} label="Agency" size="small" />}
+          />
+
+          <Autocomplete
+            options={userOpts}
+            value={sale}
+            onChange={(_, v) => setSale(v)}
+            getOptionLabel={(o) => o.name}
+            isOptionEqualToValue={(o, v) => o.id === v.id}
+            renderInput={(p) => <TextField {...p} label="Sales (owner)" size="small" />}
+          />
+
+          {/* Location */}
+          <Box>
+            <Typography variant="subtitle2" gutterBottom>Location</Typography>
+            <ToggleButtonGroup size="small" exclusive value={location} onChange={(_, v) => v && setLocation(v)}>
+              {LOCATIONS.map((l) => <ToggleButton key={l.key} value={l.key}>{l.label}</ToggleButton>)}
+            </ToggleButtonGroup>
+          </Box>
+
+          {/* Photos */}
+          <Box>
+            <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
+              <Typography variant="subtitle2">Photos ({photos.length}/{MAX_PHOTOS})</Typography>
+              <Stack direction="row" spacing={1}>
+                <Button size="small" variant="contained" startIcon={uploading ? <CircularProgress size={16} color="inherit" /> : <PhotoCameraRoundedIcon />}
+                  onClick={() => cameraRef.current?.click()} disabled={uploading || photos.length >= MAX_PHOTOS}>
+                  Take Photo
+                </Button>
+                <Button size="small" variant="outlined" startIcon={<PhotoLibraryRoundedIcon />}
+                  onClick={() => galleryRef.current?.click()} disabled={uploading || photos.length >= MAX_PHOTOS}>
+                  Upload
+                </Button>
+              </Stack>
+            </Stack>
+            {/* Mobile camera: capture=environment opens the rear camera directly */}
+            <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => handleFiles(e.target.files)} />
+            <input ref={galleryRef} type="file" accept="image/*" multiple hidden onChange={(e) => handleFiles(e.target.files)} />
+            {photos.length > 0 && (
+              <Grid container spacing={1}>
+                {photos.map((ph, i) => (
+                  <Grid item xs={4} sm={3} key={i}>
+                    <Box sx={{ position: 'relative', pt: '100%', borderRadius: 1, overflow: 'hidden', border: '1px solid', borderColor: 'divider' }}>
+                      <Box component="img" src={ph.url} alt={ph.name}
+                        sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+                      <IconButton size="small" onClick={() => removePhoto(i)}
+                        sx={{ position: 'absolute', top: 2, right: 2, bgcolor: 'rgba(0,0,0,0.55)', color: '#fff', '&:hover': { bgcolor: 'rgba(0,0,0,0.75)' } }}>
+                        <DeleteOutlineRoundedIcon fontSize="small" />
+                      </IconButton>
+                    </Box>
+                  </Grid>
+                ))}
+              </Grid>
+            )}
+          </Box>
+
+          <TextField label="Purpose of visit (Note)" value={note} onChange={(e) => setNote(e.target.value)} fullWidth size="small" multiline minRows={2} />
+          <TextField label="Result" value={result} onChange={(e) => setResult(e.target.value)} fullWidth size="small" />
+          <TextField label="Next appointment" value={nextAction} onChange={(e) => setNextAction(e.target.value)} fullWidth size="small" />
+        </Stack>
+      </DialogContent>
+      <DialogActions sx={{ px: 3, py: 2 }}>
+        <Button onClick={onClose} disabled={saving}>Cancel</Button>
+        <Button variant="outlined" onClick={() => save('checked_in')} disabled={saving || uploading}>
+          Check-in
+        </Button>
+        <Button variant="contained" onClick={() => save('completed')} disabled={saving || uploading}
+          startIcon={saving ? <CircularProgress size={16} color="inherit" /> : undefined}>
+          Save (Complete)
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}

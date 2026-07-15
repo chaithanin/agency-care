@@ -1,0 +1,56 @@
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { JwtAuthGuard } from '../auth/guards';
+import { WorkflowService, WorkflowStep } from './workflow.service';
+
+interface ReqUser { user: { id: string } }
+
+@Controller('workflows')
+@UseGuards(JwtAuthGuard)
+export class WorkflowController {
+  constructor(private readonly svc: WorkflowService) {}
+
+  // ── Templates ──
+  @Get('templates')
+  templates(@Query('category') category?: string) {
+    return this.svc.listTemplates(category);
+  }
+
+  @Post('templates')
+  createTemplate(@Req() req: ReqUser, @Body() dto: { name: string; description?: string; category?: string; steps: WorkflowStep[] }) {
+    return this.svc.createTemplate(req.user.id, dto);
+  }
+
+  @Patch('templates/:id')
+  updateTemplate(@Param('id') id: string, @Body() dto: any) {
+    return this.svc.updateTemplate(id, dto);
+  }
+
+  @Delete('templates/:id')
+  deleteTemplate(@Param('id') id: string) {
+    return this.svc.deleteTemplate(id);
+  }
+
+  // ── Instances ──
+  @Get('instances')
+  instances(
+    @Query('entityType') entityType?: string,
+    @Query('entityId') entityId?: string,
+    @Query('assignedToId') assignedToId?: string,
+    @Query('status') status?: string,
+  ) {
+    return this.svc.listInstances({ entityType, entityId, assignedToId, status });
+  }
+
+  @Get('instances/:id')
+  instance(@Param('id') id: string) {
+    return this.svc.getInstance(id);
+  }
+
+  @Post('instances')
+  createInstance(@Req() req: ReqUser, @Body() dto: {
+    templateId?: string; name?: string; steps?: WorkflowStep[];
+    entityType?: string; entityId?: string; assignedToId: string; agencyId?: string;
+  }) {
+    return this.svc.createInstance(req.user.id, dto);
+  }
+}

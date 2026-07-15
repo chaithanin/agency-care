@@ -12,6 +12,10 @@ import {
   TextField,
   FormGroup,
   FormControlLabel,
+  FormControl,
+  FormLabel,
+  RadioGroup,
+  Radio,
   Checkbox,
   ImageList,
   ImageListItem,
@@ -28,14 +32,21 @@ import {
 import EventBusyIcon from '@mui/icons-material/EventBusy';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
 import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
+import PhotoLibraryIcon from '@mui/icons-material/PhotoLibrary';
 import LogoutIcon from '@mui/icons-material/Logout';
 import AddTaskIcon from '@mui/icons-material/AddTask';
+import EditIcon from '@mui/icons-material/Edit';
+import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
 import { useParams } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useT } from '../i18n';
+import AddAgencyDialog from '../components/AddAgencyDialog';
 import VisitActivities from './VisitActivities';
 import CameraCapture from '../components/CameraCapture';
+import ConversationLogPanel from '../components/ConversationLogPanel';
+import RequestHelpDialog from '../components/RequestHelpDialog';
 
 interface Photo { id: string; url: string; phase: string }
 interface Checkin {
@@ -53,7 +64,7 @@ interface Checkin {
   contactPhone?: string | null;
   photos: Photo[];
 }
-interface Report { purposes: string[]; summary?: string; problems?: string; actionPlan?: string }
+interface Report { purposes: string[]; summary?: string; problems?: string; actionPlan?: string; visitType?: string; newLeads?: number; nextVisitDate?: string }
 interface WorkPhoto { id: string; url: string; caption?: string | null }
 interface Plan {
   id: string;
@@ -83,7 +94,7 @@ const PHOTO_CATS = [
   { key: 'selfie', i18nKey: 'vd.catSelfie' },
 ] as const;
 
-// ใส่ลายน้ำ (วันเวลา/พิกัด/เซลส์/agency) ลงรูปก่อนอัปโหลด
+// Add a watermark (date-time/coordinates/salesperson/agency) to the photo before upload
 async function watermark(file: File, lines: string[]): Promise<Blob> {
   const img = await createImageBitmap(file);
   const scale = Math.min(1, 1280 / img.width);
@@ -114,48 +125,82 @@ export default function VisitDetailPage() {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
   const { t } = useT();
-  const isSales = user?.role === 'sales';
+  // Who can act on this page: sales/closer (task owner) + manager/admin (acting on behalf/reviewing)
+  const isSales = ['sales', 'closer', 'manager', 'admin', 'super_admin'].includes(user?.activeRole ?? user?.role ?? '');
   const [plan, setPlan] = useState<Plan | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  // เลื่อนนัด
+  // Reschedule
   const [rsOpen, setRsOpen] = useState(false);
   const [reason, setReason] = useState('');
   const [newDate, setNewDate] = useState('');
-  // ถ่ายรูปการทำงาน (กล้องอย่างเดียว)
+  // Work photos (camera + gallery)
   const [camOpen, setCamOpen] = useState(false);
   const [uploadingWork, setUploadingWork] = useState(false);
+  const workGalleryRef = useRef<HTMLInputElement>(null);
+  // Edit agency + close task
+  const [editOpen, setEditOpen] = useState(false);
+  const [completing, setCompleting] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
 
   const load = () => api.get(`/visits/plans/${id}`).then((r) => setPlan(r.data));
   useEffect(() => {
     load(); // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  const checkin = () => {
+  // ขอพิกัดแบบ Promise — คืน coords หรือ throw GeolocationPositionError
+  const getPosition = (opts: PositionOptions) =>
+    new Promise<GeolocationPosition>((resolve, reject) =>
+      navigator.geolocation.getCurrentPosition(resolve, reject, opts),
+    );
+
+  const geoErrMsg = (err: GeolocationPositionError): string => {
+    if (err.code === err.PERMISSION_DENIED)
+      return 'Location permission denied. Please allow location access for this site in your browser/phone settings, then try again.';
+    if (err.code === err.POSITION_UNAVAILABLE)
+      return 'Cannot determine your location. Turn on GPS/Location and make sure you have a signal, then try again.';
+    if (err.code === err.TIMEOUT)
+      return 'Getting your location timed out. Move to an open area and try again.';
+    return `Failed to read GPS: ${err.message}`;
+  };
+
+  const checkin = async () => {
     setError('');
+    if (!window.isSecureContext) return setError('GPS requires a secure (HTTPS) connection.');
     if (!navigator.geolocation) return setError(t('vd.noGpsDevice'));
     setBusy(true);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        try {
-          await api.post(`/visits/plans/${id}/checkin`, {
-            latitude: pos.coords.latitude,
-            longitude: pos.coords.longitude,
-            accuracy: pos.coords.accuracy,
-          });
-          await load();
-        } catch (e) {
-          setError(errMsg(e));
-        } finally {
-          setBusy(false);
-        }
-      },
-      (err) => {
-        setError(`${t('vd.gpsReadFail')}: ${err.message}`);
-        setBusy(false);
-      },
-      { enableHighAccuracy: true, timeout: 15000 },
-    );
+    try {
+      // 1) ลองความแม่นยำสูงก่อน (12s) → 2) ถ้า timeout/ไม่ได้ ลอง low-accuracy (10s, cache 60s)
+      let pos: GeolocationPosition;
+      try {
+        pos = await getPosition({ enableHighAccuracy: true, timeout: 12000, maximumAge: 0 });
+      } catch (e1) {
+        const err = e1 as GeolocationPositionError;
+        if (err.code === err.PERMISSION_DENIED) { setError(geoErrMsg(err)); setBusy(false); return; }
+        pos = await getPosition({ enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 });
+      }
+      await api.post(`/visits/plans/${id}/checkin`, {
+        latitude: pos.coords.latitude,
+        longitude: pos.coords.longitude,
+        accuracy: pos.coords.accuracy,
+      });
+      await load();
+    } catch (e) {
+      if (e && typeof e === 'object' && 'code' in e && 'PERMISSION_DENIED' in e) {
+        setError(geoErrMsg(e as GeolocationPositionError));
+      } else {
+        setError(errMsg(e));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const complete = async () => {
+    setError(''); setCompleting(true);
+    try { await api.patch(`/visits/plans/${id}/status`, { status: 'done' }); await load(); }
+    catch (e) { setError(errMsg(e)); }
+    finally { setCompleting(false); }
   };
 
   const doReschedule = async () => {
@@ -183,24 +228,61 @@ export default function VisitDetailPage() {
     } catch (e) { setError(errMsg(e)); } finally { setUploadingWork(false); }
   };
 
+  // Upload one or more photos from the gallery to the work-photos set
+  const onWorkGallery = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (!files.length) return;
+    setError(''); setUploadingWork(true);
+    try {
+      const loc = await new Promise<GeolocationCoordinates | null>((res) => {
+        if (!navigator.geolocation) return res(null);
+        navigator.geolocation.getCurrentPosition((p) => res(p.coords), () => res(null), { timeout: 8000 });
+      });
+      for (const file of files) {
+        const fd = new FormData();
+        fd.append('photo', file, file.name || 'work.jpg');
+        if (loc) { fd.append('latitude', String(loc.latitude)); fd.append('longitude', String(loc.longitude)); }
+        await api.post(`/visits/plans/${id}/work-photos`, fd);
+      }
+      await load();
+    } catch (e) { setError(errMsg(e)); } finally { setUploadingWork(false); }
+  };
+
   if (!plan) return <CircularProgress />;
 
   return (
     <Box>
       <Paper sx={{ p: 2, mb: 2 }}>
-        <Typography variant="h5" fontWeight={700}>{plan.agency.name}</Typography>
-        <Typography variant="body2" color="text.secondary">
-          {plan.agency.code} · {t('c.seller')}: {plan.employee.name}
-        </Typography>
-        {plan.agency.phone && <Typography variant="body2">{t('c.phone')}: {plan.agency.phone}</Typography>}
-        <Stack direction="row" spacing={1} mt={1}>
-          <Chip size="small" label={`${t('vd.statusLbl')}: ${plan.status}`} />
-          {plan.agency.latitude != null ? (
-            <Chip size="small" color="success" clickable component="a"
-              href={`https://www.google.com/maps/search/?api=1&query=${plan.agency.latitude},${plan.agency.longitude}`}
-              target="_blank" label={t('vd.openMap')} />
-          ) : (
-            <Chip size="small" color="warning" label={t('vd.noGps')} />
+        <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'flex-start' }} spacing={1}>
+          <Box>
+            <Typography variant="h5" fontWeight={700}>{plan.agency.name}</Typography>
+            <Typography variant="body2" color="text.secondary">
+              {plan.agency.code} · {t('c.seller')}: {plan.employee.name}
+            </Typography>
+            {plan.agency.phone && <Typography variant="body2">{t('c.phone')}: {plan.agency.phone}</Typography>}
+            <Stack direction="row" spacing={1} mt={1} flexWrap="wrap" useFlexGap>
+              <Chip size="small" label={`${t('vd.statusLbl')}: ${plan.status}`} color={plan.status === 'done' ? 'success' : 'default'} />
+              {plan.agency.latitude != null ? (
+                <Chip size="small" color="success" clickable component="a"
+                  href={`https://www.google.com/maps/search/?api=1&query=${plan.agency.latitude},${plan.agency.longitude}`}
+                  target="_blank" label={t('vd.openMap')} />
+              ) : (
+                <Chip size="small" color="warning" label={t('vd.noGps')} />
+              )}
+            </Stack>
+          </Box>
+          {isSales && (
+            <Stack direction="row" spacing={1} flexShrink={0}>
+              <Button variant="outlined" size="small" color="warning" startIcon={<HelpOutlineIcon />} onClick={() => setHelpOpen(true)}>
+                Request Help
+              </Button>
+              <Button variant="outlined" size="small" startIcon={<EditIcon />} onClick={() => setEditOpen(true)}>Edit</Button>
+              {plan.status !== 'done' && (
+                <Button variant="contained" size="small" color="success" startIcon={<CheckCircleIcon />}
+                  disabled={completing} onClick={complete}>Complete</Button>
+              )}
+            </Stack>
           )}
         </Stack>
       </Paper>
@@ -231,15 +313,22 @@ export default function VisitDetailPage() {
         <CheckedInSection plan={plan} isSales={isSales} reload={load} salesName={plan.employee.name} agencyName={plan.agency.name} />
       )}
 
-      {/* ---- รูปการทำงาน (อัปโหลดได้ทุกเมื่อ) ---- */}
+      {/* ---- Work photos (can upload anytime) ---- */}
       <Paper sx={{ p: 2, mt: 2 }}>
         <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
           <Typography variant="h6" fontWeight={700}>{t('vd.workPhotos')}</Typography>
           {isSales && (
-            <Button variant="outlined" size="small" startIcon={<PhotoCameraIcon />}
-              disabled={uploadingWork} onClick={() => { setError(''); setCamOpen(true); }}>
-              {uploadingWork ? t('vd.uploading') : t('vd.takePhoto')}
-            </Button>
+            <Stack direction="row" spacing={1}>
+              <Button variant="outlined" size="small" startIcon={<PhotoCameraIcon />}
+                disabled={uploadingWork} onClick={() => { setError(''); setCamOpen(true); }}>
+                {uploadingWork ? t('vd.uploading') : t('vd.takePhoto')}
+              </Button>
+              <Button variant="contained" size="small" color="secondary" startIcon={<PhotoLibraryIcon />}
+                disabled={uploadingWork} onClick={() => { setError(''); workGalleryRef.current?.click(); }}>
+                {t('vd.fromGallery')}
+              </Button>
+              <input ref={workGalleryRef} type="file" accept="image/*" multiple hidden onChange={onWorkGallery} />
+            </Stack>
           )}
         </Stack>
         {!plan.workPhotos?.length ? (
@@ -257,7 +346,7 @@ export default function VisitDetailPage() {
         )}
       </Paper>
 
-      {/* ---- dialog เลื่อนนัด ---- */}
+      {/* ---- Reschedule dialog ---- */}
       <Dialog open={rsOpen} onClose={() => setRsOpen(false)} fullWidth maxWidth="xs">
         <DialogTitle>{t('vd.reschedule')} — {plan.agency.name}</DialogTitle>
         <DialogContent>
@@ -275,6 +364,22 @@ export default function VisitDetailPage() {
       </Dialog>
 
       <CameraCapture open={camOpen} onClose={() => setCamOpen(false)} onCapture={uploadWork} />
+
+      {/* Request Help — pre-linked to this visit + agency */}
+      <RequestHelpDialog
+        open={helpOpen}
+        onClose={() => setHelpOpen(false)}
+        context={{ agencyId: (plan.agency as { id?: string }).id, visitPlanId: plan.id, agencyName: plan.agency.name }}
+      />
+
+      {editOpen && (
+        <AddAgencyDialog
+          open={editOpen}
+          editFor={plan.agency as never}
+          onClose={() => setEditOpen(false)}
+          onSaved={() => { setEditOpen(false); load(); }}
+        />
+      )}
     </Box>
   );
 }
@@ -285,17 +390,21 @@ function CheckedInSection({
   const { t } = useT();
   const checkin = plan.checkin!;
   const fileRef = useRef<HTMLInputElement>(null);
+  const galleryRef = useRef<HTMLInputElement>(null);
   const [phase, setPhase] = useState<string>('office');
   const [uploading, setUploading] = useState(false);
   const [err, setErr] = useState('');
 
   const [purposes, setPurposes] = useState<string[]>(plan.report?.purposes ?? []);
+  const [visitType, setVisitType] = useState<string>(plan.report?.visitType ?? 'visit_agency');
+  const [newLeads, setNewLeads] = useState<string>(plan.report?.newLeads != null ? String(plan.report.newLeads) : '');
   const [summary, setSummary] = useState(plan.report?.summary ?? '');
   const [problems, setProblems] = useState(plan.report?.problems ?? '');
   const [actionPlan, setActionPlan] = useState(plan.report?.actionPlan ?? '');
+  const [nextVisitDate, setNextVisitDate] = useState(plan.report?.nextVisitDate ? plan.report.nextVisitDate.slice(0, 10) : '');
   const [savingReport, setSavingReport] = useState(false);
 
-  // contact (ผู้เข้าพบ)
+  // contact (person met)
   const [cName, setCName] = useState(checkin.contactName ?? '');
   const [cPos, setCPos] = useState(checkin.contactPosition ?? '');
   const [cPhone, setCPhone] = useState(checkin.contactPhone ?? '');
@@ -308,30 +417,34 @@ function CheckedInSection({
   useEffect(() => { loadTasks(); /* eslint-disable-next-line */ }, [plan.id]);
 
   const pickPhoto = (p: string) => { setPhase(p); fileRef.current?.click(); };
+  const pickGallery = (p: string) => { setPhase(p); galleryRef.current?.click(); };
 
   const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const files = Array.from(e.target.files ?? []);
     e.target.value = '';
-    if (!file) return;
+    if (!files.length) return;
     setErr(''); setUploading(true);
     try {
       const loc = await new Promise<GeolocationCoordinates | null>((res) => {
         if (!navigator.geolocation) return res(null);
         navigator.geolocation.getCurrentPosition((p) => res(p.coords), () => res(null), { timeout: 8000 });
       });
-      const now = new Date().toLocaleString('th-TH');
-      const stamp = [
-        `${now}`,
-        loc ? `GPS: ${loc.latitude.toFixed(5)}, ${loc.longitude.toFixed(5)}` : 'GPS: -',
-        `${t('c.seller')}: ${salesName}`,
-        `Agency: ${agencyName}`,
-      ];
-      const blob = await watermark(file, stamp);
-      const fd = new FormData();
-      fd.append('photo', blob, 'photo.jpg');
-      fd.append('phase', phase);
-      if (loc) { fd.append('latitude', String(loc.latitude)); fd.append('longitude', String(loc.longitude)); }
-      await api.post(`/visits/checkins/${checkin.id}/photos`, fd);
+      // Upload each selected photo (supports multiple from gallery), watermarked, tied to this check-in
+      for (const file of files) {
+        const now = new Date().toLocaleString('th-TH');
+        const stamp = [
+          `${now}`,
+          loc ? `GPS: ${loc.latitude.toFixed(5)}, ${loc.longitude.toFixed(5)}` : 'GPS: -',
+          `${t('c.seller')}: ${salesName}`,
+          `Agency: ${agencyName}`,
+        ];
+        const blob = await watermark(file, stamp);
+        const fd = new FormData();
+        fd.append('photo', blob, 'photo.jpg');
+        fd.append('phase', phase);
+        if (loc) { fd.append('latitude', String(loc.latitude)); fd.append('longitude', String(loc.longitude)); }
+        await api.post(`/visits/checkins/${checkin.id}/photos`, fd);
+      }
       await reload();
     } catch (e) { setErr(errMsg(e)); } finally { setUploading(false); }
   };
@@ -350,7 +463,10 @@ function CheckedInSection({
     setSavingReport(true); setErr('');
     try {
       await api.post(`/visits/plans/${plan.id}/report`, {
-        purposes, summary: summary || undefined, problems: problems || undefined, actionPlan: actionPlan || undefined,
+        purposes, visitType,
+        newLeads: newLeads !== '' ? Number(newLeads) : undefined,
+        summary: summary || undefined, problems: problems || undefined, actionPlan: actionPlan || undefined,
+        nextVisitDate: nextVisitDate || undefined,
       });
       await reload();
     } catch (e) { setErr(errMsg(e)); } finally { setSavingReport(false); }
@@ -388,7 +504,7 @@ function CheckedInSection({
         </Button>
       )}
 
-      {/* ผู้เข้าพบ */}
+      {/* Person met */}
       <Paper sx={{ p: 2, mb: 2 }}>
         <Typography variant="subtitle1" fontWeight={700} mb={1}>{t('vd.contact')}</Typography>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
@@ -399,7 +515,7 @@ function CheckedInSection({
         </Stack>
       </Paper>
 
-      {/* รูป (มีลายน้ำอัตโนมัติ) */}
+      {/* Photos (auto-watermarked) */}
       <Paper sx={{ p: 2, mb: 2 }}>
         <Typography variant="h6" fontWeight={700} mb={1}>{t('vd.photos')}</Typography>
         {isSales && (
@@ -408,8 +524,13 @@ function CheckedInSection({
               <Button key={c.key} variant="outlined" size="small" startIcon={<PhotoCameraIcon />}
                 onClick={() => pickPhoto(c.key)} disabled={uploading}>{t(c.i18nKey)}</Button>
             ))}
+            <Button variant="contained" size="small" color="secondary" startIcon={<PhotoLibraryIcon />}
+              onClick={() => pickGallery('activity')} disabled={uploading}>{t('vd.fromGallery')}</Button>
             {uploading && <CircularProgress size={24} />}
+            {/* camera capture (single) */}
             <input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={onFile} />
+            {/* gallery upload (multiple, no forced camera) */}
+            <input ref={galleryRef} type="file" accept="image/*" multiple hidden onChange={onFile} />
           </Stack>
         )}
         {checkin.photos.length === 0 ? (
@@ -428,13 +549,29 @@ function CheckedInSection({
         )}
       </Paper>
 
-      {/* POSM + การขาย */}
+      {/* POSM + sales */}
       <VisitActivities visitPlanId={plan.id} isSales={isSales} />
 
-      {/* รายงาน */}
+      {/* Report */}
       <Paper sx={{ p: 2, mb: 2 }}>
         <Typography variant="h6" fontWeight={700} mb={1}>{t('vd.report')}</Typography>
-        <Typography variant="subtitle2" color="text.secondary">{t('vd.purpose')}</Typography>
+
+        {/* Activity type (visitType) — important for how it appears in the report */}
+        <FormControl sx={{ mb: 1 }}>
+          <FormLabel sx={{ fontSize: 14, fontWeight: 600 }}>Activity Type *</FormLabel>
+          <RadioGroup row value={visitType} onChange={(e) => setVisitType(e.target.value)}>
+            <FormControlLabel value="visit_agency" control={<Radio disabled={!isSales} />} label={t('svr.visitTypeVisitAgency')} />
+            <FormControlLabel value="agency_brings_client" control={<Radio disabled={!isSales} />} label={t('svr.visitTypeAgencyBringsClient')} />
+          </RadioGroup>
+        </FormControl>
+
+        {/* Number of customers the agency brought (shown when AG Bring Customer is selected) */}
+        {visitType === 'agency_brings_client' && (
+          <TextField label="Customers brought by agency (count)" type="number" size="small" value={newLeads}
+            onChange={(e) => setNewLeads(e.target.value)} disabled={!isSales} sx={{ mb: 1, width: 220 }} InputProps={{ inputProps: { min: 0 } }} />
+        )}
+
+        <Typography variant="subtitle2" color="text.secondary" mt={1}>{t('vd.purpose')}</Typography>
         <FormGroup row>
           {PURPOSES.map((p) => (
             <FormControlLabel key={p.key}
@@ -447,9 +584,13 @@ function CheckedInSection({
           <TextField label={t('vd.summary')} multiline minRows={2} value={summary} onChange={(e) => setSummary(e.target.value)} disabled={!isSales} />
           <TextField label={t('vd.problems')} multiline minRows={2} value={problems} onChange={(e) => setProblems(e.target.value)} disabled={!isSales} />
           <TextField label={t('vd.followNext')} multiline minRows={2} value={actionPlan} onChange={(e) => setActionPlan(e.target.value)} disabled={!isSales} />
+          <TextField label={t('vd.nextVisitDate')} type="date" value={nextVisitDate} onChange={(e) => setNextVisitDate(e.target.value)} disabled={!isSales} InputLabelProps={{ shrink: true }} sx={{ width: 220 }} />
           {isSales && <Button variant="contained" onClick={saveReport} disabled={savingReport}>{savingReport ? t('vd.savingReport') : t('vd.saveReport')}</Button>}
         </Stack>
       </Paper>
+
+      {/* Conversation log (editable + version history) — add/edit after check-out */}
+      <ConversationLogPanel visitPlanId={plan.id} />
 
       {/* Follow-up tasks */}
       <Paper sx={{ p: 2 }}>

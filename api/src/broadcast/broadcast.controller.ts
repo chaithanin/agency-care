@@ -10,6 +10,7 @@ import { Logger } from '@nestjs/common';
 
 @Controller('broadcasts')
 @UseGuards(JwtAuthGuard)
+@Roles('admin', 'closer') // ส่ง/จัดการ broadcast = เฉพาะ admin/closer (+ manager/super_admin); approve/reject มี override เพิ่ม super_admin
 export class BroadcastController {
   private readonly logger = new Logger(BroadcastController.name);
 
@@ -275,9 +276,11 @@ export class BroadcastController {
       return { id: { in: recipientIds } };
     }
     const where: any = {};
-    if (recipientType === 'sale') where.user = { is: { activeRole: 'sales' } };
-    else if (recipientType === 'closer') where.user = { is: { activeRole: 'closer' } };
-    else if (recipientType === 'admin') where.user = { is: { activeRole: 'admin' } };
+    // target by FIXED job position / permanent role, not mutable session activeRole
+    // (a salesperson temporarily viewing as admin must still receive "sale" broadcasts)
+    if (recipientType === 'sale') where.position = 'sales';
+    else if (recipientType === 'closer') where.position = 'closer';
+    else if (recipientType === 'admin') where.user = { is: { role: 'admin' } };
     if (filter?.zone) where.zone = filter.zone;
     if (filter?.teamId) where.teamId = filter.teamId;
     return where;

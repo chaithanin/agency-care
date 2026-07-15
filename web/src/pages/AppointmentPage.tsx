@@ -4,17 +4,25 @@ import {
   Dialog, DialogTitle, DialogContent, DialogActions, TextField, Select, MenuItem,
   FormControl, InputLabel, Chip, CircularProgress, Alert, Stack, Divider,
   Table, TableHead, TableBody, TableRow, TableCell, Tooltip,
-  ToggleButton, ToggleButtonGroup, Autocomplete, Rating,
+  ToggleButton, ToggleButtonGroup, Autocomplete, Rating, useMediaQuery,
 } from '@mui/material';
 import {
   Add, CalendarMonth, ViewList, Dashboard as DashboardIcon,
   ChevronLeft, ChevronRight, Close, Business, Schedule, Person,
-  MeetingRoom, Login as LoginIcon, Assignment, Edit, Refresh,
+  MeetingRoom, Login as LoginIcon, Assignment, Edit, Refresh, AccountTree,
 } from '@mui/icons-material';
 import { api } from '../api/client';
+import { useRealtime } from '../realtime/realtime';
 import { useAuth } from '../auth/AuthContext';
 import { ActivityExportDialog } from '../components/ActivityExportDialog';
-import { Download } from '@mui/icons-material';
+import CreateWorkflowDialog from '../components/CreateWorkflowDialog';
+import SalePlanView from './SalePlanView';
+import AgencyMatrixPage from './AgencyMatrixPage';
+import MeetingLogView from './MeetingLogView';
+import GridViewIcon from '@mui/icons-material/GridViewRounded';
+import { useSearchParams, useNavigate } from 'react-router-dom';
+import { Download, DeleteOutline } from '@mui/icons-material';
+import { officeVisitsApi, OfficeVisit, purposeEmoji, purposeLabel } from '../api/officeVisits';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -26,10 +34,50 @@ const MEETING_TYPES = [
   { key: 'marketing', label: 'Marketing', color: '#7C3AED' },
   { key: 'campaign', label: 'Campaign', color: '#9333EA' },
   { key: 'complaint', label: 'Complaint', color: '#BE123C' },
+  { key: 'orientation', label: 'Orientation', color: '#0891B2' },
+  { key: 'make_payment', label: 'Make a Payment', color: '#059669' },
+  { key: 'sign_reservation', label: 'Sign Reservation', color: '#0D9488' },
+  { key: 'sign_contract', label: 'Sign Contract', color: '#B91C1C' },
+  { key: 'submit_document', label: 'Submit Document', color: '#4F46E5' },
+  { key: 'getting_information', label: 'Getting Information', color: '#0284C7' },
+  // ── Same items as /plans (Add a plan → Job Type) so selections match ──
+  { key: 'AG Bring Customer', label: 'AG Bring Customer', color: '#475569' },
+  { key: 'Agency Sign VIP', label: 'Agency Sign VIP', color: '#475569' },
+  { key: 'Call Agency', label: 'Call Agency', color: '#475569' },
+  { key: 'Call for NEW PROJECT', label: 'Call for NEW PROJECT', color: '#475569' },
+  { key: 'Come Open house', label: 'Come Open house', color: '#475569' },
+  { key: 'Come to Party', label: 'Come to Party', color: '#475569' },
+  { key: 'Customer Registration by Agency Record', label: 'Customer Registration by Agency Record', color: '#475569' },
+  { key: 'Follow-up Deposit', label: 'Follow-up Deposit', color: '#475569' },
+  { key: 'Follow-up Holding Unit', label: 'Follow-up Holding Unit', color: '#475569' },
+  { key: 'Follow-up Reservation', label: 'Follow-up Reservation', color: '#475569' },
+  { key: 'Found New Agency', label: 'Found New Agency', color: '#475569' },
+  { key: 'Impress Villa', label: 'Impress Villa', color: '#475569' },
+  { key: 'Internal Training', label: 'Internal Training', color: '#475569' },
+  { key: 'Invitation to opening house', label: 'Invitation to opening house', color: '#475569' },
+  { key: 'Invitation to Party', label: 'Invitation to Party', color: '#475569' },
+  { key: 'Make Photo&VDO', label: 'Make Photo&VDO', color: '#475569' },
+  { key: 'Managment Internal Meeting', label: 'Managment Internal Meeting', color: '#475569' },
+  { key: 'Meet Management', label: 'Meet Management', color: '#475569' },
+  { key: 'Meeting for new Projects', label: 'Meeting for new Projects', color: '#475569' },
+  { key: 'Old Customer', label: 'Old Customer', color: '#475569' },
+  { key: 'Online Customer', label: 'Online Customer', color: '#475569' },
+  { key: 'Orientation New Agency Only', label: 'Orientation New Agency Only', color: '#475569' },
+  { key: 'Pick up-Drop Customer', label: 'Pick up-Drop Customer', color: '#475569' },
+  { key: 'Repeat Customer', label: 'Repeat Customer', color: '#475569' },
+  { key: 'Sale Support - Admin', label: 'Sale Support - Admin', color: '#475569' },
+  { key: 'Sales Team Morning Meetings Points', label: 'Sales Team Morning Meetings Points', color: '#475569' },
+  { key: 'Show units', label: 'Show units', color: '#475569' },
+  { key: 'Sign Agency Agreement', label: 'Sign Agency Agreement', color: '#475569' },
+  { key: 'VDO Call / Meeting', label: 'VDO Call / Meeting', color: '#475569' },
+  { key: 'Visit Agency Office', label: 'Visit Agency Office', color: '#475569' },
+  { key: 'Visit Booth', label: 'Visit Booth', color: '#475569' },
+  { key: 'Walk In Agency', label: 'Walk In Agency', color: '#475569' },
+  { key: 'Walk In Customer', label: 'Walk In Customer', color: '#475569' },
   { key: 'other', label: 'Other', color: '#64748B' },
 ];
 
-const MEETING_ROOMS = ['Meeting Room A', 'Meeting Room B', 'Showroom 1', 'Showroom 2', 'Showroom Area'];
+const MEETING_ROOMS = ['Meeting Room A', 'Meeting Room B', 'Meeting Room C', 'Showroom 1', 'Showroom 2', 'Showroom Area', 'Theater', 'Lobby Marina', 'Showroom LoveIt'];
 
 const STATUS: Record<string, { label: string; color: string; bg: string }> = {
   pending:    { label: 'Pending',    color: '#D97706', bg: '#FEF3C7' },
@@ -85,14 +133,15 @@ function getWeekDays(date: Date): Date[] {
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface CalendarEvent {
-  id: string; sourceType: 'appointment' | 'site_visit';
+  id: string; sourceType: 'appointment' | 'site_visit' | 'office_visit';
   title: string; date: string; startTime?: string; endTime?: string;
   status: string; apptType: string; meetingType?: string;
   agencyId: string; agencyName: string; saleId?: string; saleName?: string;
   color: string; apptNo?: string; meetingRoom?: string;
+  purpose?: string; customerName?: string; photoCount?: number;
 }
 interface Appointment {
-  id: string; apptNo: string; status: string; apptType: string; meetingType: string;
+  id: string; sourceType?: string; apptNo: string; status: string; apptType: string; meetingType: string;
   apptDate: string; startTime: string; endTime: string;
   agency: { id: string; name: string; code: string; phone?: string };
   sale?: { id: string; name: string };
@@ -102,13 +151,18 @@ interface Appointment {
   purpose?: string; participantIds?: string[]; notes?: string;
   checkInAt?: string; checkOutAt?: string; cancelReason?: string;
   receptionName?: string; meetingRoomActual?: string;
-  report?: { topics?: string; promotions?: string; projects?: string; newLeads?: number; salesOpportunity?: string; interestScore?: number; nextApptDate?: string; remarks?: string };
+  report?: { purpose?: string; attendees?: string; result?: string; nextAction?: string; topics?: string; promotions?: string; projects?: string; newLeads?: number; salesOpportunity?: string; interestScore?: number; nextApptDate?: string; remarks?: string };
 }
 interface DashboardData {
   total: number; confirmed: number; pending: number; cancelled: number;
   completed: number; noShow: number; todayItems: Appointment[];
 }
-interface AgencyOpt { id: string; name: string; code: string; phone?: string; managerName?: string; }
+interface AgencyOpt { id: string; name: string; code: string; phone?: string; managerName?: string; assignments?: { employee?: { name?: string } | null }[]; }
+const agencySeller = (o?: AgencyOpt | string | null) => {
+  if (!o || typeof o === 'string') return '';
+  const names = (o.assignments ?? []).map(a => a.employee?.name).filter(Boolean);
+  return names.length ? ` — ${names.join(', ')}` : '';
+};
 interface UserOpt { id: string; name: string; role: string; }
 
 const blankForm = () => ({
@@ -117,6 +171,7 @@ const blankForm = () => ({
   apptType: 'showroom', meetingType: 'project_presentation',
   meetingRoom: '', apptDate: toBKKDate(new Date()),
   startTime: '09:00', endTime: '10:00', purpose: '', notes: '',
+  projectId: '', projectName: '', customerName: '',
 });
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -126,7 +181,16 @@ export default function AppointmentPage() {
   const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? '');
   const isCloser = ['manager', 'super_admin', 'admin', 'closer'].includes(user?.activeRole ?? '');
 
-  const [view, setView] = useState<'dashboard' | 'calendar' | 'list'>('dashboard');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialView = (['dashboard', 'calendar', 'list', 'saleplan', 'matrix', 'meetinglog'].includes(searchParams.get('view') ?? '')
+    ? searchParams.get('view')
+    : 'dashboard') as 'dashboard' | 'calendar' | 'list' | 'saleplan' | 'matrix' | 'meetinglog';
+  const [view, setView] = useState<'dashboard' | 'calendar' | 'list' | 'saleplan' | 'matrix' | 'meetinglog'>(initialView);
+  const isMobile = useMediaQuery('(max-width:600px)');
+  const changeView = (v: 'dashboard' | 'calendar' | 'list' | 'saleplan' | 'matrix' | 'meetinglog') => {
+    setView(v);
+    setSearchParams((p) => { p.set('view', v); return p; }, { replace: true });
+  };
   const [calMode, setCalMode] = useState<'month' | 'week' | 'day'>('month');
   const [curDate, setCurDate] = useState(new Date());
 
@@ -138,9 +202,18 @@ export default function AppointmentPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
+  const routerNav = useNavigate();
+  // Rows can be real appointments or site-visit plans (from "+ Add Plan") — open the right screen
+  const openRow = (a: { id: string; sourceType?: string }) => {
+    if (a.sourceType === 'site_visit') { routerNav(`/visits/${a.id}`); return; }
+    setDetailId(a.id); setDetail(null);
+  };
   const [detail, setDetail] = useState<Appointment | null>(null);
+  const [ovDetail, setOvDetail] = useState<OfficeVisit | null>(null);
+  const openOfficeVisit = (id: string) => { officeVisitsApi.get(id).then(setOvDetail).catch(() => {}); };
   const [checkinOpen, setCheckinOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const [workflowOpen, setWorkflowOpen] = useState(false);
   const [dayDetailOpen, setDayDetailOpen] = useState(false);
   const [dayDetailDate, setDayDetailDate] = useState<string | null>(null);
   const [dayDetailEvents, setDayDetailEvents] = useState<CalendarEvent[]>([]);
@@ -149,18 +222,29 @@ export default function AppointmentPage() {
 
   const [form, setForm] = useState(blankForm());
   const [checkinForm, setCheckinForm] = useState({ receptionName: '', meetingRoomActual: '', notes: '' });
-  const [reportForm, setReportForm] = useState({ topics: '', promotions: '', projects: '', newLeads: 0, salesOpportunity: '', interestScore: 3, nextApptDate: '', remarks: '' });
+  const [reportForm, setReportForm] = useState({ purpose: '', attendees: '', result: '', nextAction: '', topics: '', promotions: '', projects: '', newLeads: 0, salesOpportunity: '', interestScore: 3, nextApptDate: '', remarks: '' });
 
   const [filterStatus, setFilterStatus] = useState('');
   const [filterSearch, setFilterSearch] = useState('');
-  const [filterFrom, setFilterFrom] = useState('');
-  const [filterTo, setFilterTo] = useState('');
+  // Default = today (Thai timezone) so the page doesn't show everything on open
+  const [filterFrom, setFilterFrom] = useState(() => toBKKDate(new Date()));
+  const [filterTo, setFilterTo] = useState(() => toBKKDate(new Date()));
   const [filterSeller, setFilterSeller] = useState('');
   const [filterAgency, setFilterAgency] = useState('');
   const [filterCategory, setFilterCategory] = useState('');
 
   const [agencyOpts, setAgencyOpts] = useState<AgencyOpt[]>([]);
   const [userOpts, setUserOpts] = useState<UserOpt[]>([]);
+  // Phase 2: Location master (#8) + Projects (#7)
+  const [locations, setLocations] = useState<{ id: string; name: string; type: string }[]>([]);
+  const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
+  const [locDlgOpen, setLocDlgOpen] = useState(false);
+  const [newLocName, setNewLocName] = useState('');
+  const reloadLocations = () => api.get('/locations').then((r) => setLocations(r.data)).catch(() => {});
+  useEffect(() => {
+    reloadLocations();
+    api.get('/projects').then((r) => setProjects(r.data)).catch(() => {});
+  }, []);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -210,26 +294,35 @@ export default function AppointmentPage() {
   }, []);
 
   useEffect(() => { fetchDashboard(); }, [fetchDashboard]);
-  useEffect(() => { if (view === 'calendar') fetchEvents(); }, [view, fetchEvents]);
+  useEffect(() => { if (view === 'calendar' || exportDialogOpen) fetchEvents(); }, [view, exportDialogOpen, fetchEvents]);
   useEffect(() => { if (view === 'list') fetchList(); }, [view, fetchList]);
   useEffect(() => { if (detailId) fetchDetail(detailId); }, [detailId, fetchDetail]);
+  // real-time: refetch the current view + dashboard when data changes from another device
+  useRealtime(['appointments', 'plans', 'visits', 'matrix'], () => {
+    fetchDashboard();
+    if (view === 'calendar') fetchEvents();
+    if (view === 'list') fetchList();
+    if (detailId) fetchDetail(detailId);
+  });
 
   const searchAgencies = useCallback(async (q: string) => {
-    if (q.length < 1) return;
     try {
-      const r = await api.get<{ items: AgencyOpt[] }>(`/agencies?search=${encodeURIComponent(q)}&limit=10`);
-      setAgencyOpts(r.data.items);
+      const r = await api.get<AgencyOpt[] | { items: AgencyOpt[] }>(`/agencies?q=${encodeURIComponent(q)}&limit=30`);
+      const data = r.data as any;
+      setAgencyOpts(Array.isArray(data) ? data : (data?.items ?? []));
     } catch { /* ignore */ }
   }, []);
 
   const loadUsers = useCallback(async () => {
     try {
-      const r = await api.get<{ users: UserOpt[] }>('/users?limit=200');
-      setUserOpts(r.data.users);
+      const r = await api.get<UserOpt[] | { users: UserOpt[] }>('/users?limit=200');
+      const data = r.data as any;
+      setUserOpts(Array.isArray(data) ? data : (data?.users ?? []));
     } catch { /* ignore */ }
   }, []);
 
-  useEffect(() => { if (addOpen || editOpen) loadUsers(); }, [addOpen, editOpen, loadUsers]);
+  // Load the initial Sales + Agency lists on page entry (so filters/dropdowns have data immediately without opening a dialog)
+  useEffect(() => { loadUsers(); searchAgencies(''); }, [loadUsers, searchAgencies]);
 
   const handleCreate = async () => {
     if (!form.agencyId || !form.apptDate) return;
@@ -291,12 +384,15 @@ export default function AppointmentPage() {
   const openEdit = () => {
     if (!detail) return;
     setForm({
-      agencyId: detail.agency.id, agencyName: detail.agency.name,
+      agencyId: detail.agency?.id ?? '', agencyName: detail.agency?.name ?? '',
       contactPerson: detail.contactPerson ?? '', contactPhone: detail.contactPhone ?? '',
       saleId: detail.sale?.id ?? '', saleName: detail.sale?.name ?? '',
       closerId: detail.closer?.id ?? '', closerName: detail.closer?.name ?? '',
       apptType: detail.apptType, meetingType: detail.meetingType,
       meetingRoom: detail.meetingRoom ?? '',
+      projectId: (detail as { projectId?: string }).projectId ?? '',
+      projectName: (detail as { projectName?: string }).projectName ?? '',
+      customerName: (detail as { customerName?: string }).customerName ?? '',
       apptDate: new Date(detail.startTime).toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' }),
       startTime: fmtTime(detail.startTime),
       endTime: fmtTime(detail.endTime),
@@ -328,9 +424,10 @@ export default function AppointmentPage() {
       }}
     >
       {ev.startTime && <span>{ev.startTime}</span>}
-      <span onClick={e => { e.stopPropagation(); if (ev.sourceType === 'appointment') { setDetailId(ev.id); setDetail(null); } }} style={{ cursor: 'pointer', flex: 1, minWidth: 0, textOverflow: 'ellipsis', overflow: 'hidden' }} title={ev.title}>
+      <span onClick={e => { e.stopPropagation(); if (ev.sourceType === 'appointment') { setDetailId(ev.id); setDetail(null); } else if (ev.sourceType === 'office_visit') { openOfficeVisit(ev.id); } }} style={{ cursor: 'pointer', flex: 1, minWidth: 0, textOverflow: 'ellipsis', overflow: 'hidden' }} title={ev.title}>
         {ev.title}
       </span>
+      {!!ev.photoCount && <span style={{ whiteSpace: 'nowrap' }} title={`${ev.photoCount} photos`}>📷{ev.photoCount}</span>}
       {ev.agencyId && <span onClick={e => { e.stopPropagation(); setSelectedAgencyId(ev.agencyId); setAgencyDetailOpen(true); }} style={{ cursor: 'pointer', whiteSpace: 'nowrap' }} title="Agency details">📌</span>}
     </Box>
   );
@@ -348,7 +445,7 @@ export default function AppointmentPage() {
           <Grid item xs={12} sm={8}>
             <Autocomplete
               freeSolo options={agencyOpts}
-              getOptionLabel={o => typeof o === 'string' ? o : `${o.name} (${o.code})`}
+              getOptionLabel={o => typeof o === 'string' ? o : `${o.name} (${o.code})${agencySeller(o)}`}
               inputValue={form.agencyName}
               onInputChange={(_, v) => { setForm(f => ({ ...f, agencyName: v })); searchAgencies(v); }}
               onChange={(_, v) => {
@@ -394,12 +491,35 @@ export default function AppointmentPage() {
           </Grid>
           <Grid item xs={12} sm={6}>
             <FormControl size="small" fullWidth>
-              <InputLabel>Meeting Room</InputLabel>
-              <Select value={form.meetingRoom} label="Meeting Room" onChange={e => setForm(f => ({ ...f, meetingRoom: e.target.value }))}>
+              <InputLabel>Location / Showroom</InputLabel>
+              <Select value={form.meetingRoom} label="Location / Showroom"
+                onChange={e => { if (e.target.value === '__manage__') { setLocDlgOpen(true); return; } setForm(f => ({ ...f, meetingRoom: e.target.value })); }}>
                 <MenuItem value="">—</MenuItem>
-                {MEETING_ROOMS.map(r => <MenuItem key={r} value={r}>{r}</MenuItem>)}
+                {(locations.length ? locations.map(l => l.name) : MEETING_ROOMS).map(r => <MenuItem key={r} value={r}>{r}</MenuItem>)}
+                <MenuItem value="__manage__" sx={{ color: 'primary.main', fontStyle: 'italic' }}>+ Manage locations…</MenuItem>
               </Select>
             </FormControl>
+          </Grid>
+          <Grid item xs={12} sm={6}>
+            <FormControl size="small" fullWidth>
+              <InputLabel>Project</InputLabel>
+              <Select value={form.projectId || (form.projectName ? '__other__' : '')} label="Project"
+                onChange={e => { const v = e.target.value; if (v === '__other__') setForm(f => ({ ...f, projectId: '', projectName: f.projectName || ' ' })); else setForm(f => ({ ...f, projectId: v, projectName: '' })); }}>
+                <MenuItem value="">—</MenuItem>
+                {projects.map(p => <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>)}
+                <MenuItem value="__other__">Other (type manually)…</MenuItem>
+              </Select>
+            </FormControl>
+          </Grid>
+          {(form.projectName || (!form.projectId && form.projectName === ' ')) && (
+            <Grid item xs={12} sm={6}>
+              <TextField size="small" fullWidth autoFocus label="Project Name (Other)" value={form.projectName.trim() === '' ? '' : form.projectName}
+                onChange={e => setForm(f => ({ ...f, projectName: e.target.value }))} />
+            </Grid>
+          )}
+          <Grid item xs={12} sm={6}>
+            <TextField size="small" fullWidth label="Customer Name (brought by agency)" value={form.customerName}
+              onChange={e => setForm(f => ({ ...f, customerName: e.target.value }))} />
           </Grid>
           <Grid item xs={12} sm={6}>
             <Autocomplete
@@ -449,10 +569,13 @@ export default function AppointmentPage() {
 
       {/* Tabs */}
       <Paper sx={{ mb: 2 }}>
-        <Tabs value={view} onChange={(_, v) => setView(v)} sx={{ borderBottom: '1px solid #E2E8F0', px: 2 }}>
+        <Tabs value={view} onChange={(_, v) => changeView(v)} variant="scrollable" scrollButtons="auto" sx={{ borderBottom: '1px solid #E2E8F0', px: 2 }}>
           <Tab value="dashboard" label="Overview" icon={<DashboardIcon />} iconPosition="start" />
           <Tab value="calendar" label="Calendar" icon={<CalendarMonth />} iconPosition="start" />
           <Tab value="list" label="All Appointments" icon={<ViewList />} iconPosition="start" />
+          <Tab value="saleplan" label="Sale Plan" icon={<CalendarMonth />} iconPosition="start" />
+          <Tab value="matrix" label="Agency Matrix" icon={<GridViewIcon />} iconPosition="start" />
+          <Tab value="meetinglog" label="Meeting Log" icon={<ViewList />} iconPosition="start" />
         </Tabs>
       </Paper>
 
@@ -492,8 +615,8 @@ export default function AppointmentPage() {
                   <Stack spacing={1.5}>
                     {dashboard.todayItems.map(a => (
                       <Box key={a.id} display="flex" gap={2} alignItems="flex-start"
-                        sx={{ p: 1.5, border: '1px solid #E2E8F0', borderRadius: 1, cursor: 'pointer', '&:hover': { bgcolor: '#F8FAFC' } }}
-                        onClick={() => { setDetailId(a.id); setDetail(null); }}>
+                        sx={{ p: 1.5, border: '1px solid #E2E8F0', borderRadius: 1, cursor: 'pointer', '&:hover': { bgcolor: 'action.hover' } }}
+                        onClick={() => openRow(a)}>
                         <Box sx={{ bgcolor: getColor(a.apptType, a.meetingType), color: '#fff', borderRadius: 1, px: 1.5, py: 0.75, minWidth: 90, textAlign: 'center', flexShrink: 0 }}>
                           <Typography variant="body2" fontWeight={700}>{fmtTime(a.startTime)}</Typography>
                           <Typography variant="caption">{fmtTime(a.endTime)}</Typography>
@@ -523,10 +646,10 @@ export default function AppointmentPage() {
       {view === 'calendar' && (
         <Box>
           {/* Nav */}
-          <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
+          <Box display="flex" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
             <Box display="flex" alignItems="center" gap={1}>
               <IconButton onClick={() => navigate(-1)}><ChevronLeft /></IconButton>
-              <Typography variant="h6" fontWeight={700} minWidth={240} textAlign="center">
+              <Typography variant="h6" fontWeight={700} sx={{ minWidth: { xs: 130, sm: 240 } }} textAlign="center">
                 {calMode === 'month' && `${MONTHS_TH[curDate.getMonth()]} ${curDate.getFullYear()}`}
                 {calMode === 'week' && (() => { const w = getWeekDays(curDate); return `${fmtDate(w[0])} — ${fmtDate(w[6])}`; })()}
                 {calMode === 'day' && fmtDate(curDate)}
@@ -546,7 +669,7 @@ export default function AppointmentPage() {
           </Box>
 
           {/* Filters & Legend */}
-          <Paper sx={{ p: 1.5, mb: 1.5, bgcolor: '#F8FAFC' }}>
+          <Paper sx={{ p: 1.5, mb: 1.5, bgcolor: 'action.hover' }}>
             <Stack spacing={1.5}>
               {/* Filter Controls */}
               <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
@@ -571,7 +694,7 @@ export default function AppointmentPage() {
                   <InputLabel>Sales</InputLabel>
                   <Select value={filterSeller} label="Sales" onChange={e => setFilterSeller(e.target.value)}>
                     <MenuItem value="">All Sales</MenuItem>
-                    {userOpts.filter(u => u.role === 'sales').map(u => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
+                    {userOpts.filter(u => u.role === 'sales' || u.role === 'closer').map(u => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
                   </Select>
                 </FormControl>
                 <FormControl size="small" sx={{ minWidth: 140 }}>
@@ -608,7 +731,7 @@ export default function AppointmentPage() {
           {calMode === 'month' && (
             <Paper variant="outlined" sx={{ overflow: 'hidden' }}>
               <Box display="grid" gridTemplateColumns="repeat(7, 1fr)" sx={{ borderBottom: '1px solid #E2E8F0' }}>
-                {DAY_ABBR.map(d => <Box key={d} sx={{ p: 1, textAlign: 'center', fontWeight: 700, fontSize: 12, bgcolor: '#F8FAFC' }}>{d}</Box>)}
+                {DAY_ABBR.map(d => <Box key={d} sx={{ p: 1, textAlign: 'center', fontWeight: 700, fontSize: 12, bgcolor: 'action.hover' }}>{d}</Box>)}
               </Box>
               <Box display="grid" gridTemplateColumns="repeat(7, 1fr)">
                 {getMonthGrid(curDate.getFullYear(), curDate.getMonth()).map((day, i) => {
@@ -621,7 +744,7 @@ export default function AppointmentPage() {
                       key={i}
                       onClick={() => { setDayDetailDate(ds); setDayDetailEvents(dayEvts); setDayDetailOpen(true); }}
                       sx={{
-                        minHeight: 90, p: 0.5, borderRight: '1px solid #E2E8F0', borderBottom: '1px solid #E2E8F0',
+                        minHeight: { xs: 62, sm: 90 }, p: 0.5, borderRight: '1px solid #E2E8F0', borderBottom: '1px solid #E2E8F0',
                         bgcolor: isToday ? '#EFF6FF' : 'transparent', opacity: isCur ? 1 : 0.4,
                         cursor: 'pointer', '&:hover': { bgcolor: isToday ? '#DEE9F7' : '#F1F5F9' }
                       }}>
@@ -643,6 +766,9 @@ export default function AppointmentPage() {
               <Box display="flex" minWidth={700}>
                 <Box sx={{ width: 56, flexShrink: 0, borderRight: '1px solid #E2E8F0' }}>
                   <Box sx={{ height: 52, borderBottom: '1px solid #E2E8F0' }} />
+                  <Box sx={{ height: 64, borderBottom: '2px solid #E2E8F0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <Typography sx={{ fontSize: 9 }} color="text.secondary">All day</Typography>
+                  </Box>
                   {TIME_SLOTS.map(ts => (
                     <Box key={ts} sx={{ height: SLOT_HEIGHT, borderBottom: '1px solid #F1F5F9', px: 0.5, display: 'flex', alignItems: 'flex-start', pt: 0.25 }}>
                       {ts.endsWith('00') && <Typography sx={{ fontSize: 10 }} color="text.secondary">{ts}</Typography>}
@@ -652,12 +778,16 @@ export default function AppointmentPage() {
                 {getWeekDays(curDate).map((day, di) => {
                   const ds = toBKKDate(day);
                   const dayEvts = eventsOnDate(ds).filter(e => e.startTime);
+                  const allDayEvts = eventsOnDate(ds).filter(e => !e.startTime);
                   const isToday = ds === toBKKDate(new Date());
                   return (
                     <Box key={di} sx={{ flex: 1, borderRight: '1px solid #E2E8F0', minWidth: 90 }}>
                       <Box sx={{ height: 52, borderBottom: '1px solid #E2E8F0', textAlign: 'center', p: 0.5, bgcolor: isToday ? '#EFF6FF' : '#F8FAFC' }}>
                         <Typography variant="caption" display="block">{DAY_ABBR[di]}</Typography>
                         <Typography fontWeight={isToday ? 700 : 400} color={isToday ? 'primary' : 'text.primary'} sx={{ fontSize: 15 }}>{day.getDate()}</Typography>
+                      </Box>
+                      <Box sx={{ height: 64, overflowY: 'auto', borderBottom: '2px solid #E2E8F0', p: 0.25, bgcolor: '#FAFCFF' }}>
+                        {allDayEvts.map(ev => <EventChip key={ev.id} ev={ev} />)}
                       </Box>
                       <Box sx={{ position: 'relative', height: TIME_SLOTS.length * SLOT_HEIGHT }}>
                         {TIME_SLOTS.map((_, si) => <Box key={si} sx={{ height: SLOT_HEIGHT, borderBottom: '1px solid #F1F5F9' }} />)}
@@ -667,7 +797,7 @@ export default function AppointmentPage() {
                           const topPx = ((sh - 7) * 2 + (sm >= 30 ? 1 : 0)) * SLOT_HEIGHT;
                           const hPx = Math.max(((eh - 7) * 2 + (em >= 30 ? 1 : 0) - ((sh - 7) * 2 + (sm >= 30 ? 1 : 0))) * SLOT_HEIGHT, SLOT_HEIGHT);
                           return (
-                            <Box key={ev.id} onClick={() => { if (ev.sourceType === 'appointment') { setDetailId(ev.id); setDetail(null); } }}
+                            <Box key={ev.id} onClick={() => { if (ev.sourceType === 'appointment') { setDetailId(ev.id); setDetail(null); } else if (ev.sourceType === 'office_visit') { openOfficeVisit(ev.id); } }}
                               sx={{ position: 'absolute', top: topPx, left: 2, right: 2, height: hPx, bgcolor: ev.color, color: '#fff', borderRadius: 0.5, p: 0.5, fontSize: 11, fontWeight: 600, overflow: 'hidden', cursor: 'pointer', '&:hover': { opacity: 0.85 }, zIndex: 1 }}>
                               {ev.startTime} {ev.title}
                             </Box>
@@ -687,6 +817,9 @@ export default function AppointmentPage() {
               <Box display="flex" minWidth={320}>
                 <Box sx={{ width: 56, flexShrink: 0, borderRight: '1px solid #E2E8F0' }}>
                   <Box sx={{ height: 52, borderBottom: '1px solid #E2E8F0' }} />
+                  <Box sx={{ height: 72, borderBottom: '2px solid #E2E8F0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <Typography sx={{ fontSize: 9 }} color="text.secondary">All day</Typography>
+                  </Box>
                   {TIME_SLOTS.map(ts => (
                     <Box key={ts} sx={{ height: SLOT_HEIGHT, borderBottom: '1px solid #F1F5F9', px: 0.5, display: 'flex', alignItems: 'flex-start', pt: 0.25 }}>
                       {ts.endsWith('00') && <Typography sx={{ fontSize: 10 }} color="text.secondary">{ts}</Typography>}
@@ -697,6 +830,9 @@ export default function AppointmentPage() {
                   <Box sx={{ height: 52, borderBottom: '1px solid #E2E8F0', p: 1, textAlign: 'center', bgcolor: '#EFF6FF' }}>
                     <Typography fontWeight={700}>{fmtDate(curDate)}</Typography>
                   </Box>
+                  <Box sx={{ height: 72, overflowY: 'auto', borderBottom: '2px solid #E2E8F0', p: 0.5, bgcolor: '#FAFCFF' }}>
+                    {eventsOnDate(toBKKDate(curDate)).filter(e => !e.startTime).map(ev => <EventChip key={ev.id} ev={ev} />)}
+                  </Box>
                   <Box sx={{ position: 'relative', height: TIME_SLOTS.length * SLOT_HEIGHT }}>
                     {TIME_SLOTS.map((_, si) => <Box key={si} sx={{ height: SLOT_HEIGHT, borderBottom: '1px solid #F1F5F9' }} />)}
                     {eventsOnDate(toBKKDate(curDate)).filter(e => e.startTime).map(ev => {
@@ -705,7 +841,7 @@ export default function AppointmentPage() {
                       const topPx = ((sh - 7) * 2 + (sm >= 30 ? 1 : 0)) * SLOT_HEIGHT;
                       const hPx = Math.max(((eh - 7) * 2 + (em >= 30 ? 1 : 0) - ((sh - 7) * 2 + (sm >= 30 ? 1 : 0))) * SLOT_HEIGHT, SLOT_HEIGHT);
                       return (
-                        <Box key={ev.id} onClick={() => { if (ev.sourceType === 'appointment') { setDetailId(ev.id); setDetail(null); } }}
+                        <Box key={ev.id} onClick={() => { if (ev.sourceType === 'appointment') { setDetailId(ev.id); setDetail(null); } else if (ev.sourceType === 'office_visit') { openOfficeVisit(ev.id); } }}
                           sx={{ position: 'absolute', top: topPx, left: 4, right: 4, height: hPx, bgcolor: ev.color, color: '#fff', borderRadius: 0.5, p: 1, cursor: 'pointer', '&:hover': { opacity: 0.85 }, zIndex: 1 }}>
                           <Typography variant="body2" fontWeight={700}>{ev.title}</Typography>
                           <Typography variant="caption">{ev.startTime}–{ev.endTime}{ev.meetingRoom && ` · ${ev.meetingRoom}`}</Typography>
@@ -721,6 +857,12 @@ export default function AppointmentPage() {
       )}
 
       {/* ── LIST ── */}
+      {view === 'saleplan' && <Box sx={{ p: 2 }}><SalePlanView /></Box>}
+
+      {view === 'matrix' && <AgencyMatrixPage />}
+
+      {view === 'meetinglog' && <MeetingLogView />}
+
       {view === 'list' && (
         <Box>
           <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
@@ -790,13 +932,39 @@ export default function AppointmentPage() {
               </Box>
             </Stack>
           </Paper>
-          <Paper>
+          <Paper sx={{ overflowX: 'auto' }}>
             {loading ? <Box p={6} textAlign="center"><CircularProgress /></Box> : (
               <>
                 <Box px={2} py={1}><Typography variant="caption" color="text.secondary">Total {apptTotal} records</Typography></Box>
-                <Table id="appointments-table" size="small">
+                {isMobile ? (
+                  /* ── Mobile: card view ── */
+                  <Stack spacing={1} sx={{ p: 1.5 }}>
+                    {appts.length === 0 ? (
+                      <Typography color="text.secondary" textAlign="center" py={4}>No appointments</Typography>
+                    ) : appts.map(a => (
+                      <Paper key={a.id} variant="outlined" sx={{ p: 1.5, cursor: 'pointer' }} onClick={() => openRow(a)}>
+                        <Stack direction="row" justifyContent="space-between" alignItems="flex-start" mb={0.5}>
+                          <Typography variant="body2" fontWeight={700} color="primary">{a.apptNo}</Typography>
+                          <StatusChip s={a.status} />
+                        </Stack>
+                        <Typography variant="subtitle2" fontWeight={700} noWrap>{a.agency?.name}</Typography>
+                        <Typography variant="caption" color="text.secondary" display="block">{a.agency?.code}</Typography>
+                        <Typography variant="body2" sx={{ mt: 0.5 }}>
+                          {new Date(a.apptDate).toLocaleDateString('en-GB')} · {fmtTime(a.startTime)}–{fmtTime(a.endTime)}
+                        </Typography>
+                        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap mt={0.75}>
+                          <Chip label={MEETING_TYPES.find(m => m.key === a.meetingType)?.label ?? a.meetingType}
+                            size="small" sx={{ bgcolor: getColor(a.apptType, a.meetingType), color: '#fff', fontWeight: 600 }} />
+                          {a.meetingRoom && <Typography variant="caption" color="text.secondary">🚪 {a.meetingRoom}</Typography>}
+                          {a.sale?.name && <Typography variant="caption" color="text.secondary">👤 {a.sale.name}</Typography>}
+                        </Stack>
+                      </Paper>
+                    ))}
+                  </Stack>
+                ) : (
+                <Table id="appointments-table" size="small" sx={{ minWidth: 720 }}>
                   <TableHead>
-                    <TableRow sx={{ bgcolor: '#F8FAFC' }}>
+                    <TableRow sx={{ bgcolor: 'action.hover' }}>
                       {['No.','Date','Time','Agency','Type','Room','Sales','Status',''].map(h => (
                         <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>
                       ))}
@@ -806,7 +974,7 @@ export default function AppointmentPage() {
                     {appts.length === 0 ? (
                       <TableRow><TableCell colSpan={9} align="center" sx={{ py: 6, color: 'text.secondary' }}>No appointments</TableCell></TableRow>
                     ) : appts.map(a => (
-                      <TableRow key={a.id} hover sx={{ cursor: 'pointer' }} onClick={() => { setDetailId(a.id); setDetail(null); }}>
+                      <TableRow key={a.id} hover sx={{ cursor: 'pointer' }} onClick={() => openRow(a)}>
                         <TableCell><Typography variant="body2" fontWeight={700} color="primary">{a.apptNo}</Typography></TableCell>
                         <TableCell><Typography variant="body2">{new Date(a.apptDate).toLocaleDateString('en-GB')}</Typography></TableCell>
                         <TableCell><Typography variant="body2">{fmtTime(a.startTime)}–{fmtTime(a.endTime)}</Typography></TableCell>
@@ -826,6 +994,7 @@ export default function AppointmentPage() {
                     ))}
                   </TableBody>
                 </Table>
+                )}
               </>
             )}
           </Paper>
@@ -833,8 +1002,74 @@ export default function AppointmentPage() {
       )}
 
       {/* ── ADD/EDIT DIALOGS ── */}
-      <FormDialog open={addOpen} title="Create New Appointment" onClose={() => setAddOpen(false)} onSave={handleCreate} />
-      <FormDialog open={editOpen} title="Edit Appointment" onClose={() => setEditOpen(false)} onSave={handleUpdate} />
+      {/* Called as a function (inline JSX) instead of <FormDialog/> to avoid remount + broken transitions */}
+      {FormDialog({ open: addOpen, title: 'Create New Appointment', onClose: () => setAddOpen(false), onSave: handleCreate })}
+      {FormDialog({ open: editOpen, title: 'Edit Appointment', onClose: () => setEditOpen(false), onSave: handleUpdate })}
+
+      {/* #8 Manage locations / Showroom */}
+      <Dialog open={locDlgOpen} onClose={() => setLocDlgOpen(false)} fullWidth maxWidth="xs">
+        <DialogTitle>Manage Locations / Showroom</DialogTitle>
+        <DialogContent dividers>
+          <Stack direction="row" spacing={1} mb={2}>
+            <TextField size="small" fullWidth label="Location name (e.g. Marina, Aree, Showroom 1)" value={newLocName}
+              onChange={(e) => setNewLocName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && newLocName.trim()) { api.post('/locations', { name: newLocName.trim() }).then(() => { setNewLocName(''); reloadLocations(); }); } }} />
+            <Button variant="contained" disabled={!newLocName.trim()} onClick={() => api.post('/locations', { name: newLocName.trim() }).then(() => { setNewLocName(''); reloadLocations(); })}>Add</Button>
+          </Stack>
+          <Stack spacing={0.5}>
+            {locations.length === 0 && <Typography variant="body2" color="text.disabled">No locations yet (using defaults)</Typography>}
+            {locations.map((l) => (
+              <Stack key={l.id} direction="row" alignItems="center" spacing={1} sx={{ p: 0.5, borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } }}>
+                <Typography variant="body2" flex={1}>{l.name}</Typography>
+                <IconButton size="small" color="error" onClick={() => api.delete(`/locations/${l.id}`).then(reloadLocations)}><DeleteOutline fontSize="small" /></IconButton>
+              </Stack>
+            ))}
+          </Stack>
+        </DialogContent>
+        <DialogActions><Button onClick={() => setLocDlgOpen(false)}>Close</Button></DialogActions>
+      </Dialog>
+
+      {/* ── OFFICE VISIT DETAIL (Walk-in / customer visits office) ── */}
+      <Dialog open={!!ovDetail} maxWidth="sm" fullWidth onClose={() => setOvDetail(null)}>
+        {ovDetail && (
+          <>
+            <DialogTitle sx={{ pr: 6 }}>
+              {purposeEmoji(ovDetail.purpose)} {ovDetail.customerName}
+              <Chip size="small" label={purposeLabel(ovDetail.purpose)} sx={{ ml: 1 }} variant="outlined" />
+              <IconButton onClick={() => setOvDetail(null)} sx={{ position: 'absolute', right: 8, top: 8 }}><Close /></IconButton>
+            </DialogTitle>
+            <DialogContent dividers>
+              <Stack spacing={1}>
+                <Typography variant="body2" color="text.secondary">{ovDetail.visitNo} · {new Date(ovDetail.visitAt).toLocaleString('th-TH')}</Typography>
+                {ovDetail.agencyName && <Typography variant="body2">🏢 {ovDetail.agencyName}</Typography>}
+                {ovDetail.saleName && <Typography variant="body2">👤 Sales: {ovDetail.saleName}</Typography>}
+                {ovDetail.customerPhone && <Typography variant="body2">📞 {ovDetail.customerPhone}</Typography>}
+                {ovDetail.note && <Typography variant="body2">📝 {ovDetail.note}</Typography>}
+                {ovDetail.result && <Typography variant="body2">✅ Result: {ovDetail.result}</Typography>}
+                {ovDetail.nextAction && <Typography variant="body2">➡️ Next appointment: {ovDetail.nextAction}</Typography>}
+                <Typography variant="body2" color="text.secondary">Recorded by: {ovDetail.createdByName ?? '-'} · {ovDetail.status === 'completed' ? 'Completed' : 'Checked In'}</Typography>
+                {ovDetail.photos?.length > 0 && (
+                  <>
+                    <Divider sx={{ my: 1 }} />
+                    <Typography variant="subtitle2">📷 Photos ({ovDetail.photos.length})</Typography>
+                    <Grid container spacing={1}>
+                      {ovDetail.photos.map((ph, i) => (
+                        <Grid item xs={6} sm={4} key={i}>
+                          <Box component="a" href={ph.url} target="_blank" rel="noreferrer"
+                            sx={{ display: 'block', position: 'relative', pt: '100%', borderRadius: 1, overflow: 'hidden', border: '1px solid', borderColor: 'divider' }}>
+                            <Box component="img" src={ph.url} alt={ph.name}
+                              sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+                          </Box>
+                        </Grid>
+                      ))}
+                    </Grid>
+                  </>
+                )}
+              </Stack>
+            </DialogContent>
+            <DialogActions><Button onClick={() => setOvDetail(null)}>Close</Button></DialogActions>
+          </>
+        )}
+      </Dialog>
 
       {/* ── DETAIL DIALOG ── */}
       {detailId && (
@@ -922,14 +1157,14 @@ export default function AppointmentPage() {
                   <>
                     <Button size="small" variant="contained" color="success" onClick={() => handleAction('complete')} disabled={saving}>✅ Complete</Button>
                     <Button size="small" variant="outlined" startIcon={<Assignment />}
-                      onClick={() => { setReportForm({ topics: detail.report?.topics ?? '', promotions: detail.report?.promotions ?? '', projects: detail.report?.projects ?? '', newLeads: detail.report?.newLeads ?? 0, salesOpportunity: detail.report?.salesOpportunity ?? '', interestScore: detail.report?.interestScore ?? 3, nextApptDate: '', remarks: detail.report?.remarks ?? '' }); setReportOpen(true); }}>
+                      onClick={() => { setReportForm({ purpose: detail.report?.purpose ?? '', attendees: detail.report?.attendees ?? '', result: detail.report?.result ?? '', nextAction: detail.report?.nextAction ?? '', topics: detail.report?.topics ?? '', promotions: detail.report?.promotions ?? '', projects: detail.report?.projects ?? '', newLeads: detail.report?.newLeads ?? 0, salesOpportunity: detail.report?.salesOpportunity ?? '', interestScore: detail.report?.interestScore ?? 3, nextApptDate: '', remarks: detail.report?.remarks ?? '' }); setReportOpen(true); }}>
                       Save Meeting Notes
                     </Button>
                   </>
                 )}
                 {detail.status === 'completed' && (
                   <Button size="small" variant="outlined" startIcon={<Assignment />}
-                    onClick={() => { setReportForm({ topics: detail.report?.topics ?? '', promotions: detail.report?.promotions ?? '', projects: detail.report?.projects ?? '', newLeads: detail.report?.newLeads ?? 0, salesOpportunity: detail.report?.salesOpportunity ?? '', interestScore: detail.report?.interestScore ?? 3, nextApptDate: '', remarks: detail.report?.remarks ?? '' }); setReportOpen(true); }}>
+                    onClick={() => { setReportForm({ purpose: detail.report?.purpose ?? '', attendees: detail.report?.attendees ?? '', result: detail.report?.result ?? '', nextAction: detail.report?.nextAction ?? '', topics: detail.report?.topics ?? '', promotions: detail.report?.promotions ?? '', projects: detail.report?.projects ?? '', newLeads: detail.report?.newLeads ?? 0, salesOpportunity: detail.report?.salesOpportunity ?? '', interestScore: detail.report?.interestScore ?? 3, nextApptDate: '', remarks: detail.report?.remarks ?? '' }); setReportOpen(true); }}>
                     {detail.report ? 'Edit Report' : 'Save Meeting Notes'}
                   </Button>
                 )}
@@ -939,6 +1174,7 @@ export default function AppointmentPage() {
                 {isAdmin && (
                   <Button size="small" startIcon={<Edit />} onClick={openEdit}>Edit</Button>
                 )}
+                <Button size="small" startIcon={<AccountTree />} onClick={() => setWorkflowOpen(true)}>Create Task/Workflow</Button>
               </DialogActions>
             </>
           )}
@@ -976,6 +1212,15 @@ export default function AppointmentPage() {
       </Dialog>
 
       {/* ── MEETING REPORT DIALOG ── */}
+      {workflowOpen && detail && (
+        <CreateWorkflowDialog
+          entityType="appointment"
+          entityId={detail.id}
+          entityName={detail.agency?.name ?? 'Appointment'}
+          agencyId={detail.agency?.id}
+          onClose={() => setWorkflowOpen(false)}
+        />
+      )}
       <Dialog open={reportOpen} maxWidth="sm" fullWidth onClose={() => setReportOpen(false)}>
         <DialogTitle>
           <Box display="flex" justifyContent="space-between">
@@ -985,6 +1230,22 @@ export default function AppointmentPage() {
         </DialogTitle>
         <DialogContent dividers>
           <Grid container spacing={2} mt={0}>
+            <Grid item xs={12}>
+              <TextField size="small" fullWidth label="Purpose" value={reportForm.purpose}
+                onChange={e => setReportForm(f => ({ ...f, purpose: e.target.value }))} multiline rows={2} placeholder="This meeting is for..." />
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <TextField size="small" fullWidth label="Attendees" value={reportForm.attendees}
+                onChange={e => setReportForm(f => ({ ...f, attendees: e.target.value }))} placeholder="Attendee names (comma-separated)" />
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <TextField size="small" fullWidth label="Next Action" value={reportForm.nextAction}
+                onChange={e => setReportForm(f => ({ ...f, nextAction: e.target.value }))} />
+            </Grid>
+            <Grid item xs={12}>
+              <TextField size="small" fullWidth label="Result" value={reportForm.result}
+                onChange={e => setReportForm(f => ({ ...f, result: e.target.value }))} multiline rows={2} />
+            </Grid>
             <Grid item xs={12}>
               <TextField size="small" fullWidth label="Topics Discussed" value={reportForm.topics}
                 onChange={e => setReportForm(f => ({ ...f, topics: e.target.value }))} multiline rows={2} />
@@ -1033,8 +1294,8 @@ export default function AppointmentPage() {
         open={exportDialogOpen}
         onClose={() => setExportDialogOpen(false)}
         employees={userOpts.map(u => ({ id: u.id, name: u.name }))}
-        tableId="appointments-table"
-        filename="activity-calendar"
+        activities={events}
+        defaultDate={toBKKDate(curDate)}
       />
 
       {/* Day Detail Modal */}
@@ -1049,17 +1310,17 @@ export default function AppointmentPage() {
           ) : (
             <Stack spacing={1.5}>
               {dayDetailEvents.map(ev => (
-                <Paper key={ev.id} sx={{ p: 1.5, bgcolor: '#F8FAFC', borderLeft: `4px solid ${ev.color}` }}>
+                <Paper key={ev.id} sx={{ p: 1.5, bgcolor: 'action.hover', borderLeft: `4px solid ${ev.color}` }}>
                   <Box display="flex" justifyContent="space-between" alignItems="start" gap={1}>
                     <Box flex={1}>
-                      <Typography variant="subtitle2" fontWeight={700}>{ev.agencyName}</Typography>
-                      <Typography variant="caption" color="text.secondary">{ev.startTime} • {ev.title}</Typography>
+                      <Typography variant="subtitle2" fontWeight={700}>{ev.sourceType === 'office_visit' ? `🏢 ${ev.customerName || ev.title}` : ev.agencyName}</Typography>
+                      <Typography variant="caption" color="text.secondary">{ev.startTime} • {ev.title}{ev.photoCount ? ` • 📷 ${ev.photoCount}` : ''}</Typography>
                       {ev.saleName && <Typography variant="caption" display="block" color="text.secondary">👤 {ev.saleName}</Typography>}
                     </Box>
                     <Button
                       size="small"
                       variant="outlined"
-                      onClick={() => { setDetailId(ev.id); setDayDetailOpen(false); setDetail(null); }}
+                      onClick={() => { if (ev.sourceType === 'office_visit') { openOfficeVisit(ev.id); setDayDetailOpen(false); } else { setDetailId(ev.id); setDayDetailOpen(false); setDetail(null); } }}
                     >
                       View
                     </Button>

@@ -112,4 +112,101 @@ export class DashboardService {
       },
     });
   }
+
+  // ── ภาพรวมแบบ interactive: สถิติวันนี้/สัปดาห์/เดือน + ต่อเซลล์ + attendance + นัดวันนี้ ──
+  async overview() {
+    const now = new Date();
+    const d0 = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const todayStr = d0.toISOString().slice(0, 10);
+    const weekStart = new Date(d0); weekStart.setUTCDate(d0.getUTCDate() - d0.getUTCDay()); // อาทิตย์
+    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const monthEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+    const dayEnd = new Date(d0); dayEnd.setUTCHours(23, 59, 59, 999);
+
+    const [
+      employees, assignments, visitDoneGroups, visitPlanGroups, callGroups, leadGroups,
+      leadsToday, leadsWeek, leadsMonth, holdings, holsToday, leavesToday,
+      todayAppts, totalAgencies,
+    ] = await Promise.all([
+      this.prisma.employee.findMany({
+        where: { isActive: true, position: { in: ['sales', 'closer'] } },
+        select: { id: true, name: true, code: true, position: true, userId: true },
+        orderBy: { name: 'asc' },
+      }),
+      this.prisma.agencyAssignment.groupBy({ by: ['employeeId'], where: { isActive: true }, _count: { _all: true } }),
+      this.prisma.visitPlan.groupBy({ by: ['employeeId'], where: { planDate: { gte: monthStart, lt: monthEnd }, status: 'done' }, _count: { _all: true } }),
+      this.prisma.visitPlan.groupBy({ by: ['employeeId'], where: { planDate: { gte: monthStart, lt: monthEnd } }, _count: { _all: true } }),
+      this.prisma.task.groupBy({ by: ['assignedToId'], where: { tag: 'call', status: 'done', doneAt: { gte: monthStart, lt: monthEnd } }, _count: { _all: true } }),
+      this.prisma.agencyLead.groupBy({ by: ['assignedToId'], where: { assignedToId: { not: null } }, _count: { _all: true } }),
+      this.prisma.agencyLead.count({ where: { createdAt: { gte: d0, lte: dayEnd } } }),
+      this.prisma.agencyLead.count({ where: { createdAt: { gte: weekStart } } }),
+      this.prisma.agencyLead.count({ where: { createdAt: { gte: monthStart, lt: monthEnd } } }),
+      this.prisma.agencyDeposit.count({ where: { depositStatus: { in: ['pending', 'partial', 'holding'] } } }).catch(() => 0),
+      this.prisma.employeeHoliday.findMany({ where: { date: d0 }, select: { employeeId: true } }),
+      this.prisma.leaveRequest.findMany({ where: { status: 'approved', startDate: { lte: d0 }, endDate: { gte: d0 } }, select: { employeeId: true, leaveType: true } }),
+      this.prisma.appointment.findMany({
+        where: { apptDate: d0, status: { not: 'cancelled' } },
+        select: {
+          id: true, apptType: true, meetingType: true, status: true, startTime: true,
+          contactPerson: true, saleId: true,
+          agency: { select: { id: true, name: true } },
+          sale: { select: { id: true, name: true } },
+        },
+        orderBy: { startTime: 'asc' },
+      }),
+      this.prisma.agency.count({ where: { status: 'active' } }),
+    ]);
+
+    const asgMap = new Map(assignments.map((g) => [g.employeeId, g._count._all]));
+    const doneMap = new Map(visitDoneGroups.map((g) => [g.employeeId, g._count._all]));
+    const planMap = new Map(visitPlanGroups.map((g) => [g.employeeId, g._count._all]));
+    const callMap = new Map(callGroups.map((g) => [g.assignedToId, g._count._all]));
+    const leadMap = new Map(leadGroups.map((g) => [g.assignedToId ?? '', g._count._all]));
+    const userToApptCount = new Map<string, number>();
+    for (const a of todayAppts) { if (a.saleId) userToApptCount.set(a.saleId, (userToApptCount.get(a.saleId) ?? 0) + 1); }
+
+    const offSet = new Map<string, string>();
+    for (const h of holsToday) offSet.set(h.employeeId, 'holiday');
+    for (const l of leavesToday) offSet.set(l.employeeId, l.leaveType || 'leave');
+
+    const sellers = employees.map((e) => ({
+      id: e.id, name: e.name, code: e.code, position: e.position,
+      agencies: asgMap.get(e.id) ?? 0,
+      visitsDone: doneMap.get(e.id) ?? 0,
+      visitsPlanned: planMap.get(e.id) ?? 0,
+      calls: callMap.get(e.id) ?? 0,
+      customers: leadMap.get(e.id) ?? 0,
+      appointmentsToday: e.userId ? (userToApptCount.get(e.userId) ?? 0) : 0,
+      status: offSet.get(e.id) ? 'off' : 'working',
+      offReason: offSet.get(e.id) ?? null,
+    }));
+
+    const attendance = {
+      working: sellers.filter((s) => s.status === 'working').map((s) => ({ name: s.name, code: s.code })),
+      off: sellers.filter((s) => s.status === 'off').map((s) => ({ name: s.name, code: s.code, reason: s.offReason })),
+    };
+
+    return {
+      date: todayStr,
+      totals: {
+        agencies: totalAgencies,
+        activeAssignments: assignments.reduce((s, g) => s + g._count._all, 0),
+        holdings,
+        appointmentsToday: todayAppts.length,
+        sellers: sellers.length,
+      },
+      customers: { today: leadsToday, week: leadsWeek, month: leadsMonth },
+      attendance,
+      sellers,
+      todayAppointments: todayAppts.map((a) => ({
+        id: a.id,
+        time: a.startTime ? new Date(a.startTime).toLocaleTimeString('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' }) : '',
+        seller: a.sale?.name ?? '',
+        agency: a.agency?.name ?? '',
+        contact: a.contactPerson ?? '',
+        type: a.apptType === 'site_visit' ? 'Field Visit' : (a.meetingType || 'Showroom'),
+        status: a.status,
+      })),
+    };
+  }
 }

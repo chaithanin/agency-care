@@ -1,0 +1,279 @@
+import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import {
+  Box, Paper, Stack, Typography, Chip, Button, IconButton, Divider, TextField,
+  Dialog, DialogTitle, DialogContent, DialogActions, CircularProgress, Alert,
+  Table, TableHead, TableBody, TableRow, TableCell, MenuItem, Grid, useMediaQuery,
+} from '@mui/material';
+import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
+import AddIcon from '@mui/icons-material/Add';
+import RefreshIcon from '@mui/icons-material/Refresh';
+import CheckIcon from '@mui/icons-material/Check';
+import CloseIcon from '@mui/icons-material/Close';
+import SendIcon from '@mui/icons-material/Send';
+import { api, errMsg } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
+import { useRealtime } from '../realtime/realtime';
+import RequestHelpDialog from '../components/RequestHelpDialog';
+
+interface HelpEvent { id: string; type: string; message?: string; actorName?: string; createdAt: string }
+interface HelpRequest {
+  id: string; requestNo: string; category: string; priority: string; status: string;
+  subject: string; description?: string;
+  requesterName?: string; acceptedByName?: string | null; agencyName?: string | null;
+  slaDueAt?: string | null; createdAt: string; overdue?: boolean;
+  events?: HelpEvent[];
+}
+
+const PRIORITY_COLOR: Record<string, 'default' | 'info' | 'warning' | 'error'> = {
+  low: 'default', normal: 'info', high: 'warning', urgent: 'error',
+};
+const STATUS_COLOR: Record<string, 'default' | 'info' | 'warning' | 'success' | 'error'> = {
+  pending: 'warning', accepted: 'info', in_progress: 'info', waiting: 'default',
+  completed: 'success', cancelled: 'default', rejected: 'error',
+};
+const label = (s: string) => (s ?? '').replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase());
+const STATUS_FLOW = ['in_progress', 'waiting', 'completed', 'cancelled'];
+
+export default function HelpRequestsPage() {
+  const { user } = useAuth();
+  const isMobile = useMediaQuery('(max-width:600px)');
+  const isHandler = ['closer', 'manager', 'admin', 'super_admin'].includes(user?.role ?? '');
+  const [sp, setSp] = useSearchParams();
+  const [rows, setRows] = useState<HelpRequest[]>([]);
+  const [counts, setCounts] = useState({ pending: 0, inProgress: 0, completed: 0, urgent: 0 });
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState('');
+  const [createOpen, setCreateOpen] = useState(false);
+  const [detail, setDetail] = useState<HelpRequest | null>(null);
+  const [comment, setComment] = useState('');
+  const [rejectFor, setRejectFor] = useState<HelpRequest | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const statusFilter = sp.get('status') ?? '';
+
+  const load = useCallback(() => {
+    setLoading(true); setErr('');
+    const params: Record<string, string> = {};
+    if (statusFilter) params.status = statusFilter;
+    Promise.all([
+      api.get<HelpRequest[]>('/help-requests', { params }).then((r) => setRows(r.data ?? [])),
+      api.get('/help-requests/dashboard').then((r) => setCounts(r.data)),
+    ]).catch((e) => setErr(errMsg(e))).finally(() => setLoading(false));
+  }, [statusFilter]);
+  useEffect(() => { load(); }, [load]);
+  useRealtime(['help_requests'], () => load());
+
+  // deep link ?id=... opens the detail
+  const openId = sp.get('id');
+  const openDetail = useCallback(async (id: string) => {
+    try { const { data } = await api.get<HelpRequest>(`/help-requests/${id}`); setDetail(data); }
+    catch (e) { setErr(errMsg(e)); }
+  }, []);
+  useEffect(() => { if (openId) openDetail(openId); }, [openId, openDetail]);
+
+  const closeDetail = () => {
+    setDetail(null); setComment('');
+    const n = new URLSearchParams(sp); n.delete('id'); setSp(n, { replace: true });
+  };
+
+  const act = async (fn: () => Promise<unknown>) => {
+    try { await fn(); load(); if (detail) await openDetail(detail.id); }
+    catch (e) { setErr(errMsg(e)); }
+  };
+  const accept = (r: HelpRequest) => act(() => api.post(`/help-requests/${r.id}/accept`));
+  const setStatus = (r: HelpRequest, status: string) => act(() => api.patch(`/help-requests/${r.id}/status`, { status }));
+  const doReject = () => {
+    if (!rejectFor || !rejectReason.trim()) return;
+    const r = rejectFor;
+    act(() => api.post(`/help-requests/${r.id}/reject`, { reason: rejectReason }));
+    setRejectFor(null); setRejectReason('');
+  };
+  const sendComment = () => {
+    if (!detail || !comment.trim()) return;
+    act(() => api.post(`/help-requests/${detail.id}/comments`, { message: comment })).then(() => setComment(''));
+  };
+
+  const Widget = ({ label: l, value, color }: { label: string; value: number; color: string }) => (
+    <Grid item xs={6} sm={3}>
+      <Paper variant="outlined" sx={{ p: 1.5, borderLeft: `4px solid ${color}` }}>
+        <Typography variant="h5" fontWeight={800}>{value}</Typography>
+        <Typography variant="caption" color="text.secondary">{l}</Typography>
+      </Paper>
+    </Grid>
+  );
+
+  return (
+    <Box>
+      <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
+        <Stack direction="row" spacing={1} alignItems="center">
+          <HelpOutlineIcon color="primary" />
+          <Typography variant="h5" fontWeight={800} sx={{ fontSize: { xs: '1.05rem', md: '1.5rem' } }}>Help Requests</Typography>
+        </Stack>
+        <Stack direction="row" spacing={1}>
+          <Button size="small" startIcon={<RefreshIcon />} onClick={load}>Refresh</Button>
+          <Button size="small" variant="contained" startIcon={<AddIcon />} onClick={() => setCreateOpen(true)}>Request Help</Button>
+        </Stack>
+      </Stack>
+
+      {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
+
+      {/* Dashboard widget */}
+      <Grid container spacing={1.5} mb={2}>
+        <Widget label="Pending" value={counts.pending} color="#F59E0B" />
+        <Widget label="In Progress" value={counts.inProgress} color="#0369A1" />
+        <Widget label="Completed" value={counts.completed} color="#22C55E" />
+        <Widget label="Urgent" value={counts.urgent} color="#EF4444" />
+      </Grid>
+
+      {/* Status filter */}
+      <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap mb={2}>
+        {['', 'pending', 'accepted,in_progress,waiting', 'completed', 'rejected,cancelled'].map((s) => (
+          <Chip key={s || 'all'} size="small" label={s ? label(s.split(',')[0]) + (s.includes(',') ? '…' : '') : 'All'}
+            color={statusFilter === s ? 'primary' : 'default'} variant={statusFilter === s ? 'filled' : 'outlined'}
+            onClick={() => { const n = new URLSearchParams(sp); if (s) n.set('status', s); else n.delete('status'); setSp(n, { replace: true }); }} />
+        ))}
+      </Stack>
+
+      <Paper>
+        {loading ? (
+          <Box sx={{ p: 5, textAlign: 'center' }}><CircularProgress /></Box>
+        ) : rows.length === 0 ? (
+          <Box sx={{ p: 5, textAlign: 'center', color: 'text.secondary' }}>No help requests.</Box>
+        ) : isMobile ? (
+          <Stack spacing={1} sx={{ p: 1 }}>
+            {rows.map((r) => (
+              <Paper key={r.id} variant="outlined" sx={{ p: 1.5, cursor: 'pointer' }} onClick={() => openDetail(r.id)}>
+                <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography variant="body2" fontWeight={700} noWrap>{r.subject}</Typography>
+                    <Typography variant="caption" color="text.secondary">{r.requestNo} · {r.requesterName}{r.agencyName ? ` · ${r.agencyName}` : ''}</Typography>
+                  </Box>
+                  <Chip size="small" color={PRIORITY_COLOR[r.priority]} label={r.priority} />
+                </Stack>
+                <Stack direction="row" spacing={0.5} mt={1} flexWrap="wrap" useFlexGap>
+                  <Chip size="small" color={STATUS_COLOR[r.status]} label={label(r.status)} />
+                  <Chip size="small" variant="outlined" label={label(r.category)} />
+                  {r.overdue && <Chip size="small" color="error" label="SLA overdue" />}
+                </Stack>
+              </Paper>
+            ))}
+          </Stack>
+        ) : (
+          <Box sx={{ overflowX: 'auto' }}>
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  <TableCell>No.</TableCell><TableCell>Subject</TableCell><TableCell>From</TableCell>
+                  <TableCell>Agency</TableCell><TableCell>Category</TableCell><TableCell align="center">Priority</TableCell>
+                  <TableCell align="center">Status</TableCell><TableCell align="center">Action</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {rows.map((r) => (
+                  <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => openDetail(r.id)}>
+                    <TableCell><Typography variant="caption" fontWeight={700} color="primary">{r.requestNo}</Typography></TableCell>
+                    <TableCell>
+                      <Typography variant="body2" fontWeight={600} noWrap sx={{ maxWidth: 240 }}>{r.subject}</Typography>
+                      {r.overdue && <Chip size="small" color="error" label="SLA overdue" sx={{ height: 16, fontSize: 9 }} />}
+                    </TableCell>
+                    <TableCell><Typography variant="caption">{r.requesterName}</Typography></TableCell>
+                    <TableCell><Typography variant="caption">{r.agencyName ?? '-'}</Typography></TableCell>
+                    <TableCell><Typography variant="caption">{label(r.category)}</Typography></TableCell>
+                    <TableCell align="center"><Chip size="small" color={PRIORITY_COLOR[r.priority]} label={r.priority} /></TableCell>
+                    <TableCell align="center"><Chip size="small" color={STATUS_COLOR[r.status]} label={label(r.status)} /></TableCell>
+                    <TableCell align="center" onClick={(e) => e.stopPropagation()}>
+                      {isHandler && r.status === 'pending' ? (
+                        <Stack direction="row" spacing={0.5} justifyContent="center">
+                          <IconButton size="small" color="success" title="Accept" onClick={() => accept(r)}><CheckIcon fontSize="small" /></IconButton>
+                          <IconButton size="small" color="error" title="Reject" onClick={() => { setRejectReason(''); setRejectFor(r); }}><CloseIcon fontSize="small" /></IconButton>
+                        </Stack>
+                      ) : <Typography variant="caption" color="text.disabled">—</Typography>}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </Box>
+        )}
+      </Paper>
+
+      {/* Detail + timeline */}
+      <Dialog open={!!detail} onClose={closeDetail} maxWidth="sm" fullWidth>
+        {detail && (
+          <>
+            <DialogTitle sx={{ pb: 1 }}>
+              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                <Typography variant="h6" fontWeight={800}>{detail.subject}</Typography>
+                <Chip size="small" color={PRIORITY_COLOR[detail.priority]} label={detail.priority} />
+                <Chip size="small" color={STATUS_COLOR[detail.status]} label={label(detail.status)} />
+              </Stack>
+              <Typography variant="caption" color="text.secondary">
+                {detail.requestNo} · {detail.requesterName}{detail.agencyName ? ` · ${detail.agencyName}` : ''} · {label(detail.category)}
+              </Typography>
+            </DialogTitle>
+            <DialogContent dividers>
+              {detail.description && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', mb: 2 }}>{detail.description}</Typography>}
+
+              {isHandler && (
+                <Stack direction="row" spacing={1} mb={2} flexWrap="wrap" useFlexGap>
+                  {detail.status === 'pending' && (
+                    <>
+                      <Button size="small" variant="contained" color="success" startIcon={<CheckIcon />} onClick={() => accept(detail)}>Accept</Button>
+                      <Button size="small" variant="outlined" color="error" startIcon={<CloseIcon />} onClick={() => { setRejectReason(''); setRejectFor(detail); }}>Reject</Button>
+                    </>
+                  )}
+                  {['accepted', 'in_progress', 'waiting'].includes(detail.status) && (
+                    <TextField select size="small" label="Update status" value="" onChange={(e) => setStatus(detail, e.target.value)} sx={{ minWidth: 170 }}>
+                      {STATUS_FLOW.map((s) => <MenuItem key={s} value={s}>{label(s)}</MenuItem>)}
+                    </TextField>
+                  )}
+                </Stack>
+              )}
+
+              <Divider sx={{ my: 1 }}><Typography variant="caption" color="text.secondary">Activity Timeline</Typography></Divider>
+              <Stack spacing={1}>
+                {(detail.events ?? []).map((ev) => (
+                  <Stack key={ev.id} direction="row" spacing={1}>
+                    <Typography variant="caption" color="text.secondary" sx={{ minWidth: 96 }}>
+                      {new Date(ev.createdAt).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                    </Typography>
+                    <Box>
+                      <Typography variant="body2">{ev.message || label(ev.type)}</Typography>
+                      {ev.actorName && <Typography variant="caption" color="text.disabled">{ev.actorName}</Typography>}
+                    </Box>
+                  </Stack>
+                ))}
+              </Stack>
+
+              <Stack direction="row" spacing={1} mt={2}>
+                <TextField size="small" fullWidth placeholder="Add a comment…" value={comment} onChange={(e) => setComment(e.target.value)} />
+                <Button size="small" variant="contained" endIcon={<SendIcon />} onClick={sendComment} disabled={!comment.trim()}>Send</Button>
+              </Stack>
+            </DialogContent>
+            <DialogActions>
+              {detail.status !== 'completed' && detail.status !== 'cancelled' && detail.requesterName === user?.name && (
+                <Button color="warning" onClick={() => setStatus(detail, 'cancelled')}>Cancel Request</Button>
+              )}
+              <Button onClick={closeDetail}>Close</Button>
+            </DialogActions>
+          </>
+        )}
+      </Dialog>
+
+      {/* Reject reason */}
+      <Dialog open={!!rejectFor} onClose={() => setRejectFor(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>Reject Request</DialogTitle>
+        <DialogContent>
+          <TextField autoFocus fullWidth size="small" multiline minRows={2} label="Reason *" value={rejectReason}
+            onChange={(e) => setRejectReason(e.target.value)} sx={{ mt: 1 }} />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRejectFor(null)}>Cancel</Button>
+          <Button variant="contained" color="error" onClick={doReject} disabled={!rejectReason.trim()}>Reject</Button>
+        </DialogActions>
+      </Dialog>
+
+      <RequestHelpDialog open={createOpen} onClose={() => setCreateOpen(false)} onCreated={load} />
+    </Box>
+  );
+}

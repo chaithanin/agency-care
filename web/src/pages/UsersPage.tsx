@@ -3,7 +3,7 @@ import {
   Box, Button, Typography, Paper, Table, TableHead, TableRow, TableCell, TableBody,
   Dialog, DialogTitle, DialogContent, DialogActions, TextField, Stack, Chip, Alert,
   MenuItem, FormControlLabel, Checkbox, IconButton, Tooltip,
-  FormGroup, Avatar, Badge, Input,
+  FormGroup, Avatar, Badge, Input, CircularProgress,
 } from '@mui/material';
 import EditIcon from '@mui/icons-material/Edit';
 import KeyIcon from '@mui/icons-material/Key';
@@ -52,10 +52,22 @@ export default function UsersPage() {
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
   const [photoPreview, setPhotoPreview] = useState<string>('');
+  const [syncing, setSyncing] = useState(false);
 
   const canImpersonate = me && ['manager', 'super_admin', 'admin'].includes(me.role) && !me.isImpersonated;
 
-  const load = () => api.get('/users').then((r) => setRows(r.data));
+  const load = () => api.get('/users').then((r) => setRows(Array.isArray(r.data) ? r.data : [])).catch(() => {});
+
+  const syncLinePhotos = async () => {
+    setError(''); setMsg(''); setSyncing(true);
+    try {
+      const r = await api.post('/users/sync-line-photos');
+      const d = r.data as { total: number; updated: number; skipped: number; noProfile: number };
+      setMsg(`Fetched photos from LINE — updated ${d.updated} users (with lineID ${d.total} · skipped ${d.skipped} · no photo / not a bot friend ${d.noProfile})`);
+      load();
+    } catch (e) { setError(errMsg(e)); }
+    finally { setSyncing(false); }
+  };
   useEffect(() => { load(); }, []);
 
   const create = async () => {
@@ -66,7 +78,7 @@ export default function UsersPage() {
         name: form.name,
         password: form.password,
         role: form.role,
-        photoUrl: form.photoUrl,
+        photoUrl: form.photoUrl || undefined,
       });
       setCreateOpen(false); setForm({ ...emptyCreate }); setPhotoPreview(''); load();
     } catch (e) { setError(errMsg(e)); }
@@ -78,12 +90,11 @@ export default function UsersPage() {
     try {
       await api.patch(`/users/${edit.id}`, {
         name: edit.name,
+        email: edit.email,
         role: edit.role,
         additionalRoles: edit.additionalRoles,
         isActive: edit.isActive,
-        photoUrl: edit.photoUrl,
-        hasLimitedAccess: edit.hasLimitedAccess,
-        assignedAgencies: edit.assignedAgencies,
+        photoUrl: edit.photoUrl || undefined,
       });
       setEdit(null); setPhotoPreview(''); load();
     } catch (e) { setError(errMsg(e)); }
@@ -103,7 +114,7 @@ export default function UsersPage() {
     setError('');
     try {
       await api.delete(`/users/${deleteFor.id}`);
-      setMsg(`${deleteFor.name} (${deleteFor.email}) ลบแล้ว`); setDeleteFor(null); load();
+      setMsg(`${deleteFor.name} (${deleteFor.email}) deleted`); setDeleteFor(null); load();
     } catch (e) { setError(errMsg(e)); }
   };
 
@@ -122,25 +133,26 @@ export default function UsersPage() {
     setEdit({ ...edit, additionalRoles: updated });
   };
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>, isEdit: boolean = false) => {
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>, isEdit: boolean = false) => {
     const input = e.target as HTMLInputElement;
     const file = input.files?.[0];
     if (!file) return;
-
+    // Preview immediately
     const reader = new FileReader();
-    reader.onload = (event) => {
-      const base64 = event.target?.result as string;
-      setPhotoPreview(base64);
-      if (isEdit && edit) {
-        setEdit({ ...edit, photoUrl: base64 });
-      } else {
-        setForm({ ...form, photoUrl: base64 });
-      }
-    };
+    reader.onload = (event) => setPhotoPreview(event.target?.result as string);
     reader.readAsDataURL(file);
+    // Upload to storage (GCS) → save as url
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const { data } = await api.post('/users/photo', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+      if (isEdit) setEdit((prev) => (prev ? { ...prev, photoUrl: data.url } : prev));
+      else setForm((prev) => ({ ...prev, photoUrl: data.url }));
+    } catch (err) { setError(errMsg(err)); }
   };
 
-  const getInitials = (name: string): string => {
+  const getInitials = (name?: string | null): string => {
+    if (!name) return '?';
     return name
       .split(' ')
       .map((n) => n[0])
@@ -154,6 +166,11 @@ export default function UsersPage() {
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2}>
         <Typography variant="h5" fontWeight={700}>{t('nav.users')}</Typography>
         <Stack direction="row" spacing={1}>
+          <Button variant="outlined" color="success" disabled={syncing}
+            startIcon={syncing ? <CircularProgress size={16} /> : undefined}
+            onClick={syncLinePhotos}>
+            {syncing ? 'Fetching photos...' : 'Fetch photos from LINE'}
+          </Button>
           <ExportPdfButton tableId="users-table" filename="users" title="Users" size="small" variant="outlined" />
           <Button variant="contained" onClick={() => { setError(''); setCreateOpen(true); }}>{t('usr.add')}</Button>
         </Stack>
@@ -162,18 +179,18 @@ export default function UsersPage() {
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
       {msg && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setMsg('')}>{msg}</Alert>}
 
-      <Paper id="users-table">
+      <Paper id="users-table" sx={{ overflowX: 'auto' }}>
         <Table size="small">
-          <TableHead>
-            <TableRow>
-              <TableCell align="center">Photo</TableCell>
-              <TableCell>{t('usr.email')}</TableCell>
-              <TableCell>{t('c.name')}</TableCell>
-              <TableCell>{t('usr.role')}</TableCell>
-              <TableCell>{t('usr.additionalRoles')}</TableCell>
-              <TableCell>{t('usr.staff')}</TableCell>
-              <TableCell align="center">{t('c.status')}</TableCell>
-              <TableCell align="center">{t('c.manage')}</TableCell>
+          <TableHead className="notranslate" translate="no">
+            <TableRow className="notranslate" translate="no">
+              <TableCell align="center" className="notranslate" translate="no">Photo</TableCell>
+              <TableCell className="notranslate" translate="no">{t('usr.email')}</TableCell>
+              <TableCell className="notranslate" translate="no">{t('c.name')}</TableCell>
+              <TableCell className="notranslate" translate="no">{t('usr.role')}</TableCell>
+              <TableCell className="notranslate" translate="no">{t('usr.additionalRoles')}</TableCell>
+              <TableCell className="notranslate" translate="no">{t('usr.staff')}</TableCell>
+              <TableCell align="center" className="notranslate" translate="no">{t('c.status')}</TableCell>
+              <TableCell align="center" className="notranslate" translate="no">{t('c.manage')}</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
@@ -196,8 +213,8 @@ export default function UsersPage() {
                     </Avatar>
                   </Badge>
                 </TableCell>
-                <TableCell>{u.email}</TableCell>
-                <TableCell>{u.name}</TableCell>
+                <TableCell><span className="notranslate" translate="no">{u.email}</span></TableCell>
+                <TableCell><span className="notranslate" translate="no">{u.name}</span></TableCell>
                 <TableCell>
                   <Stack direction="row" spacing={0.5} alignItems="center">
                     <Chip size="small" color={roleColor(u.role) as any} label={roleLabel[u.role] ?? u.role} />
@@ -246,7 +263,7 @@ export default function UsersPage() {
         </Table>
       </Paper>
 
-      {/* เพิ่มผู้ใช้ */}
+      {/* Add user */}
       <Dialog open={createOpen} onClose={() => setCreateOpen(false)} fullWidth maxWidth="sm">
         <DialogTitle>{t('usr.addTitle')}</DialogTitle>
         <DialogContent>
@@ -295,7 +312,7 @@ export default function UsersPage() {
         </DialogActions>
       </Dialog>
 
-      {/* แก้ไขผู้ใช้ */}
+      {/* Edit user */}
       <Dialog open={!!edit} onClose={() => setEdit(null)} fullWidth maxWidth="sm">
         <DialogTitle>{t('common.edit')}: {edit?.email}</DialogTitle>
         <DialogContent>
@@ -332,6 +349,8 @@ export default function UsersPage() {
                 </Box>
                 <Stack spacing={2} flex={1}>
                   <TextField label={t('d.fullName')} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} fullWidth />
+                  <TextField label="Email / Username" value={edit.email} onChange={(e) => setEdit({ ...edit, email: e.target.value })} fullWidth
+                    helperText={edit.employee ? `Linked to employee ${edit.employee.code} — editing the name/email here syncs to the employee automatically` : 'Not linked to an employee yet'} />
                   <TextField select label={t('usr.role')} value={edit.role} onChange={(e) => setEdit({ ...edit, role: e.target.value, additionalRoles: [] })} fullWidth>
                     {ROLES.map((r) => <MenuItem key={r} value={r}>{roleLabel[r]}</MenuItem>)}
                   </TextField>
@@ -402,7 +421,7 @@ export default function UsersPage() {
         </DialogActions>
       </Dialog>
 
-      {/* รีเซ็ตรหัสผ่าน */}
+      {/* Reset password */}
       <Dialog open={!!pwFor} onClose={() => setPwFor(null)} fullWidth maxWidth="xs">
         <DialogTitle>{t('usr.resetTitle')}: {pwFor?.email}</DialogTitle>
         <DialogContent>

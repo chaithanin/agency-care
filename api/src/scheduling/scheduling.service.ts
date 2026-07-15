@@ -1,6 +1,7 @@
-import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
+import * as ExcelJS from 'exceljs';
 import { PrismaService } from '../prisma/prisma.service';
 
 // กฎธุรกิจ (ปรับได้ผ่าน env)
@@ -271,6 +272,34 @@ export class SchedulingService {
   }
 
   // จัดการทีม + พนักงาน (สำหรับหน้า admin)
+  async createTeam(data: { name: string; zone?: string; code?: string; leaderId?: string }) {
+    if (!data.name?.trim()) throw new BadRequestException('ต้องระบุชื่อทีม');
+    let code = (data.code || '').trim().toUpperCase();
+    if (!code) {
+      const n = await this.prisma.team.count();
+      code = `TEAM-${String.fromCharCode(65 + (n % 26))}${n >= 26 ? Math.floor(n / 26) : ''}`;
+      while (await this.prisma.team.findUnique({ where: { code } })) code = `TEAM-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+    }
+    return this.prisma.team.create({ data: { name: data.name.trim(), code, zone: data.zone || null, leaderId: data.leaderId || null } });
+  }
+
+  async updateTeam(id: string, data: { name?: string; zone?: string; leaderId?: string | null }) {
+    return this.prisma.team.update({
+      where: { id },
+      data: {
+        ...(data.name ? { name: data.name.trim() } : {}),
+        ...(data.zone !== undefined ? { zone: data.zone || null } : {}),
+        ...(data.leaderId !== undefined ? { leaderId: data.leaderId || null } : {}),
+      },
+    });
+  }
+
+  async deleteTeam(id: string) {
+    await this.prisma.employee.updateMany({ where: { teamId: id }, data: { teamId: null } });
+    await this.prisma.team.delete({ where: { id } });
+    return { ok: true };
+  }
+
   async teams() {
     return this.prisma.team.findMany({
       include: {
@@ -398,11 +427,16 @@ export class SchedulingService {
   // ===== ปฏิทินรายเดือน — VisitPlan ต่อวัน (ดูตารางงานทั้งเดือน) =====
   async calendar(year?: number, month?: number, employeeId?: string) {
     const { y, m, gte, lt } = this.ym(year, month);
-    const [plans, holidays, sales] = await Promise.all([
+    const [plans, tasks, holidays, sales] = await Promise.all([
       this.prisma.visitPlan.findMany({
         where: { planDate: { gte, lt }, ...(employeeId ? { employeeId } : {}) },
         include: { agency: { select: { name: true } }, employee: { select: { name: true } } },
         orderBy: { planDate: 'asc' },
+      }),
+      this.prisma.task.findMany({
+        where: { dueDate: { gte, lt }, ...(employeeId ? { assignedToId: employeeId } : {}) },
+        include: { agency: { select: { name: true } }, assignedTo: { select: { name: true } } },
+        orderBy: { dueDate: 'asc' },
       }),
       this.prisma.workCalendar.findMany({ where: { date: { gte, lt }, isHoliday: true }, select: { date: true } }),
       this.prisma.employee.findMany({ where: { position: 'sales', isActive: true }, select: { id: true, name: true }, orderBy: { code: 'asc' } }),
@@ -411,6 +445,11 @@ export class SchedulingService {
     for (const p of plans) {
       const ds = p.planDate.toISOString().slice(0, 10);
       (days[ds] ??= []).push({ agencyName: p.agency.name, status: p.status, employeeName: p.employee.name });
+    }
+    for (const t of tasks) {
+      if (!t.dueDate) continue;
+      const ds = t.dueDate.toISOString().slice(0, 10);
+      (days[ds] ??= []).push({ agencyName: t.agency?.name ?? t.title ?? 'Task', status: t.status, employeeName: t.assignedTo.name });
     }
     // วันหยุดราย user (ถ้าเลือกเซลส์)
     const empHolidays = employeeId
@@ -427,6 +466,282 @@ export class SchedulingService {
     };
   }
 
+  // ===== Sale Plan — resource grid: staff × day (visit plans + tasks + appointments) =====
+  async salePlan(userId: string, role: string, fromStr: string, toStr: string) {
+    const f = new Date(fromStr);
+    const t = new Date(toStr);
+    const gte = new Date(Date.UTC(f.getUTCFullYear(), f.getUTCMonth(), f.getUTCDate()));
+    const lt = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate() + 1));
+    const iso = (d: Date) => d.toISOString().slice(0, 10);
+
+    // RBAC: sales → เห็นเฉพาะแถวตัวเอง, closer → ทั้งทีม, manager/super_admin/admin → ทุกคน
+    let empWhere: Record<string, unknown> = { isActive: true };
+    if (role !== 'manager' && role !== 'super_admin' && role !== 'admin') {
+      const me = await this.prisma.employee.findFirst({ where: { userId }, select: { id: true, teamId: true } });
+      empWhere = role === 'closer' && me?.teamId
+        ? { isActive: true, teamId: me.teamId }
+        : { isActive: true, id: me?.id ?? '__none__' };
+    }
+    const staff = await this.prisma.employee.findMany({
+      where: empWhere as never, select: { id: true, name: true, position: true, userId: true }, orderBy: { code: 'asc' },
+    });
+    const empIds = staff.map((s) => s.id);
+    const userIds = staff.map((s) => s.userId).filter(Boolean) as string[];
+
+    const [plans, tasks, appts, assigns] = await Promise.all([
+      this.prisma.visitPlan.findMany({
+        where: { planDate: { gte, lt }, employeeId: { in: empIds } },
+        include: { agency: { select: { name: true } }, report: { select: { id: true } } },
+        orderBy: { planDate: 'asc' },
+      }),
+      this.prisma.task.findMany({
+        where: { dueDate: { gte, lt }, assignedToId: { in: empIds } },
+        include: { agency: { select: { name: true } } },
+      }),
+      this.prisma.appointment.findMany({
+        where: { apptDate: { gte, lt }, saleId: { in: userIds } },
+        include: { agency: { select: { name: true } } },
+      }),
+      // agency ที่แต่ละเซลดูแล (สร้าง sub-row ต่อ agency ตามไฟล์ Excel)
+      this.prisma.agencyAssignment.findMany({
+        where: { isActive: true, employeeId: { in: empIds } },
+        select: {
+          employeeId: true, agencyId: true,
+          agency: {
+            select: {
+              name: true, phone: true, province: true, zone: true, address: true,
+              locationLink: true, latitude: true, longitude: true,
+            },
+          },
+        },
+        orderBy: { agency: { name: 'asc' } },
+      }),
+    ]);
+    const empByUser = new Map(staff.filter((e) => e.userId).map((e) => [e.userId as string, e.id]));
+
+    // agency ต่อเซล (พร้อมเบอร์โทร + location)
+    const agenciesByEmp = new Map<string, any[]>();
+    for (const a of assigns) {
+      const ag = a.agency;
+      const location = [ag?.zone, ag?.province].filter(Boolean).join(', ') || ag?.address || '';
+      const mapLink = ag?.locationLink
+        || (ag?.latitude != null && ag?.longitude != null ? `https://www.google.com/maps?q=${ag.latitude},${ag.longitude}` : '');
+      const arr = agenciesByEmp.get(a.employeeId) ?? [];
+      arr.push({ id: a.agencyId, name: ag?.name ?? '', phone: ag?.phone ?? '', location, mapLink });
+      agenciesByEmp.set(a.employeeId, arr);
+    }
+
+    const activities: any[] = [];
+    for (const p of plans) {
+      const status = p.status === 'done' ? (p.report ? 'done' : 'pending_report') : (p.status ?? 'pending_plan');
+      activities.push({
+        id: `vp-${p.id}`, employeeId: p.employeeId, agencyId: p.agencyId, date: iso(p.planDate), type: 'activity',
+        title: p.actionType ?? 'Visit', keyActivity: p.actionType ?? '', customerName: p.agency?.name ?? '', status,
+      });
+    }
+    for (const tk of tasks) {
+      if (!tk.dueDate) continue;
+      activities.push({
+        id: `tk-${tk.id}`, employeeId: tk.assignedToId, agencyId: tk.agencyId ?? null, date: iso(tk.dueDate), type: 'task',
+        title: tk.title, keyActivity: tk.tag ?? '', customerName: tk.agency?.name ?? tk.customerName ?? '', status: tk.status,
+      });
+    }
+    for (const a of appts) {
+      const eid = a.saleId ? empByUser.get(a.saleId) : undefined;
+      activities.push({
+        id: `ap-${a.id}`, employeeId: eid ?? null, agencyId: a.agencyId ?? null, date: iso(a.apptDate), type: 'conversation',
+        title: a.apptType ?? 'Appointment', keyActivity: a.meetingType ?? '', customerName: a.agency?.name ?? '', status: a.status,
+      });
+    }
+
+    const days: string[] = [];
+    for (let d = new Date(gte); d < lt; d.setUTCDate(d.getUTCDate() + 1)) days.push(iso(new Date(d)));
+    return {
+      from: fromStr, to: toStr, days,
+      staff: staff.map((s) => ({ id: s.id, name: s.name, position: s.position, agencies: agenciesByEmp.get(s.id) ?? [] })),
+      activities,
+    };
+  }
+
+  // แผน/กิจกรรมที่ค้างของเซล (ยังไม่เสร็จ/ยังไม่ยกเลิก) — ดึงมาลงช่องว่างในตาราง Sale Plan
+  async pendingPlans(employeeId: string, agencyId?: string) {
+    if (!employeeId) return [];
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const plans = await this.prisma.visitPlan.findMany({
+      where: {
+        employeeId,
+        status: { notIn: ['done', 'cancelled'] },
+        ...(agencyId ? { agencyId } : {}),
+      },
+      select: {
+        id: true, agencyId: true, planDate: true, actionType: true, status: true,
+        note: true, priority: true, requestDetails: true,
+        agency: { select: { name: true, phone: true } },
+      },
+      orderBy: [{ planDate: 'asc' }],
+      take: 300,
+    });
+    return plans.map((p) => ({
+      id: p.id,
+      agencyId: p.agencyId,
+      agencyName: p.agency?.name ?? '',
+      agencyPhone: p.agency?.phone ?? '',
+      planDate: p.planDate ? p.planDate.toISOString().slice(0, 10) : null,
+      actionType: p.actionType ?? 'visit',
+      status: p.status,
+      priority: p.priority,
+      note: p.note ?? p.requestDetails ?? '',
+      overdue: p.planDate ? p.planDate < today : false,
+    }));
+  }
+
+  // ย้ายแผนที่ค้างมาลงวันที่ที่เลือก (คงร้านเดิม) — set planDate + status pending
+  async movePlan(planId: string, date: string) {
+    if (!planId || !date) throw new BadRequestException('ต้องมี planId และ date');
+    const plan = await this.prisma.visitPlan.findUnique({ where: { id: planId } });
+    if (!plan) throw new NotFoundException('ไม่พบแผน');
+    const stamp = `[ย้ายมาลง ${date}]`;
+    const note = plan.note ? `${plan.note}\n${stamp}` : stamp;
+    return this.prisma.visitPlan.update({
+      where: { id: planId },
+      data: { planDate: new Date(date + 'T00:00:00.000Z'), status: 'pending', note },
+    });
+  }
+
+  // จับกิจกรรม → ประเภทในตารางสี P/C/V/U/B (ตามความหมาย legend ของไฟล์ต้นฉบับ)
+  private saleMark(a: { type: string; status: string; title?: string; keyActivity?: string }): 'P' | 'C' | 'V' | 'U' | 'B' {
+    const kw = `${a.title ?? ''} ${a.keyActivity ?? ''}`.toLowerCase();
+    if (a.type === 'activity') return a.status === 'done' ? 'V' : 'P'; // visit plan: ทำแล้ว=เยี่ยม, ยังไม่ทำ=วางแผน
+    if (a.type === 'task') return /call|โทร|line|phone|ติดต่อ/.test(kw) ? 'C' : 'P';
+    // conversation / appointment
+    if (/bring|พา|นำลูกค้า|customer|ลูกค้า/.test(kw)) return 'B';
+    if (/visit us|gallery|มาหา|เข้ามา|office|สำนักงาน|แกลเลอร/.test(kw)) return 'U';
+    if (/call|โทร|line|phone/.test(kw)) return 'C';
+    return 'P';
+  }
+
+  // ===== Sale Plan → Excel ตามรูปแบบไฟล์ต้นฉบับ (1 sheet/เซล + ตารางปฏิทินระบายสี) =====
+  async salePlanWorkbook(userId: string, role: string, fromStr: string, toStr: string): Promise<ExcelJS.Buffer> {
+    const data = await this.salePlan(userId, role, fromStr, toStr);
+    const days = data.days;
+    const COLORS: Record<string, string> = { P: 'FF4472C4', C: 'FF7030A0', V: 'FF70AD47', U: 'FFFFC000', B: 'FFE91E63' };
+    const SUBS = ['P', 'C', 'V', 'U', 'B'];
+    const HEAD = 'FF2E75B6', DAYBG = 'FFD9E1F2';
+    const legend: [string, string, string][] = [
+      ['PLAN', COLORS.P, 'Mark BLUE when you plan an action'],
+      ['CALL / LINE', COLORS.C, 'Mark PURPLE when call done'],
+      ['VISIT AGENCY', COLORS.V, 'Mark GREEN when visited office'],
+      ['VISIT US', COLORS.U, 'Mark YELLOW when agency came to gallery'],
+      ['BRING CUSTOMER', COLORS.B, 'Mark PINK when agency brought customer'],
+    ];
+    const monthLabel = new Date(`${fromStr}T00:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+    const solid = (argb: string) => ({ type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb } });
+    const thin = { style: 'thin' as const, color: { argb: 'FFBFBFBF' } };
+
+    // ชื่อร้านต่อ id (สำหรับ activity ที่ร้านไม่อยู่ในลิสต์ที่ดูแล)
+    const agencyNameById = new Map<string, string>();
+    for (const s of data.staff) for (const ag of (s as any).agencies ?? []) agencyNameById.set(ag.id, ag.name);
+    for (const a of data.activities) if (a.agencyId && a.customerName) agencyNameById.set(a.agencyId, a.customerName);
+
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'Agency Care';
+    const usedNames = new Set<string>();
+
+    for (const s of data.staff) {
+      const assigned: { id: string; name: string }[] = (s as any).agencies ?? [];
+      const assignedIds = new Set(assigned.map((a) => a.id));
+      const actedIds = new Set(
+        data.activities.filter((a) => a.employeeId === s.id && a.agencyId).map((a) => a.agencyId as string),
+      );
+      const extra = [...actedIds].filter((id) => !assignedIds.has(id)).map((id) => ({ id, name: agencyNameById.get(id) ?? '(อื่นๆ)' }));
+      const rows = [...assigned, ...extra];
+      if (!rows.length) continue; // ข้ามเซลที่ไม่มีร้าน
+
+      let base = (s.name || 'staff').replace(/[[\]*?/\\:]/g, ' ').slice(0, 20).trim() || 'staff';
+      let sheetName = `${base} - ${monthLabel}`.slice(0, 31);
+      let k = 1;
+      while (usedNames.has(sheetName)) sheetName = `${base} ${++k} - ${monthLabel}`.slice(0, 31);
+      usedNames.add(sheetName);
+      const ws = wb.addWorksheet(sheetName, { views: [{ state: 'frozen', xSplit: 2, ySplit: 7 }] });
+
+      const lastCol = 4 + days.length * 5;
+
+      // ── legend (rows 1-5): แถบสี merge A:B + คำอธิบาย italic ──
+      legend.forEach((lg, i) => {
+        const r = i + 1;
+        ws.mergeCells(r, 1, r, 2);
+        const c = ws.getCell(r, 1);
+        c.value = lg[0]; c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = solid(lg[1]);
+        c.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+        const d = ws.getCell(r, 3); d.value = lg[2]; d.font = { italic: true, bold: true, size: 9 }; d.alignment = { vertical: 'middle' };
+        ws.getRow(r).height = 16;
+      });
+
+      // ── title มุมขวาบน (Closer / Date) merge 2 แถว ──
+      const tStart = Math.max(6, lastCol - 13);
+      const tMid = Math.floor((tStart + lastCol) / 2);
+      ws.mergeCells(1, tStart, 2, tMid);
+      const ct = ws.getCell(1, tStart); ct.value = `Closer: ${s.name}`; ct.font = { bold: true, size: 14 }; ct.alignment = { horizontal: 'left', vertical: 'middle' };
+      ws.mergeCells(1, tMid + 1, 2, lastCol);
+      const cd = ws.getCell(1, tMid + 1); cd.value = `Date: ${fromStr} - ${toStr}`; cd.font = { bold: true, size: 14 }; cd.alignment = { horizontal: 'left', vertical: 'middle' };
+
+      // ── header ซ้าย (#, AGENCY NAME, M, T) merge แนวตั้ง row 6-7 ──
+      ([['#', 1], ['AGENCY NAME', 2], ['M', 3], ['T', 4]] as [string, number][]).forEach(([lbl, col]) => {
+        ws.mergeCells(6, col, 7, col);
+        const c = ws.getCell(6, col); c.value = lbl; c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = solid(HEAD);
+        c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      });
+      // ── header วัน (row 6 merge 5 คอลัมน์) + P/C/V/U/B (row 7) ──
+      days.forEach((d, i) => {
+        const start = 5 + i * 5;
+        ws.mergeCells(6, start, 6, start + 4);
+        const c = ws.getCell(6, start);
+        c.value = new Date(`${d}T00:00:00Z`).getUTCDate(); c.alignment = { horizontal: 'center', vertical: 'middle' }; c.font = { bold: true }; c.fill = solid(DAYBG);
+        SUBS.forEach((sub, j) => {
+          const cc = ws.getCell(7, start + j);
+          cc.value = sub; cc.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 9 }; cc.fill = solid(COLORS[sub]); cc.alignment = { horizontal: 'center', vertical: 'middle' };
+        });
+      });
+      ws.getRow(6).height = 18; ws.getRow(7).height = 16;
+
+      // ── agency rows (8+) — ระบายสีตามกิจกรรม ──
+      rows.forEach((ag, ri) => {
+        const r = 8 + ri;
+        const ic = ws.getCell(r, 1); ic.value = ri + 1; ic.alignment = { horizontal: 'center', vertical: 'middle' };
+        const nc = ws.getCell(r, 2); nc.value = ag.name; nc.alignment = { vertical: 'middle', wrapText: true };
+        ws.getRow(r).height = 30;
+        days.forEach((d, i) => {
+          const acts = data.activities.filter((a) => a.employeeId === s.id && a.agencyId === ag.id && a.date === d);
+          if (!acts.length) return;
+          // แต่ละประเภท (P/C/V/U/B): ถ้ามีกิจกรรมที่ทำแล้ว (ไป) = ✓, ถ้ายังไม่ทำ = ✗
+          const doneByMark = new Map<string, boolean>();
+          for (const a of acts) {
+            const m = this.saleMark(a);
+            doneByMark.set(m, (doneByMark.get(m) ?? false) || a.status === 'done');
+          }
+          doneByMark.forEach((done, m) => {
+            const cell = ws.getCell(r, 5 + i * 5 + SUBS.indexOf(m));
+            cell.fill = solid(COLORS[m]);
+            cell.value = done ? '✓' : '✗';
+            cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 16 };
+            cell.alignment = { horizontal: 'center', vertical: 'middle' };
+          });
+        });
+      });
+
+      // ── ความกว้างคอลัมน์ + เส้นตาราง ──
+      ws.getColumn(1).width = 5; ws.getColumn(2).width = 34; ws.getColumn(3).width = 5; ws.getColumn(4).width = 5;
+      for (let c = 5; c <= lastCol; c++) ws.getColumn(c).width = 3.4;
+      const lastRow = 7 + rows.length;
+      for (let r = 6; r <= lastRow; r++) for (let c = 1; c <= lastCol; c++) ws.getCell(r, c).border = { top: thin, left: thin, right: thin, bottom: thin };
+    }
+
+    // เผื่อไม่มีเซลไหนมีร้านเลย — กัน workbook ว่าง
+    if (!wb.worksheets.length) wb.addWorksheet('Sale Plan').getCell(1, 1).value = 'ไม่มีข้อมูล';
+    return wb.xlsx.writeBuffer();
+  }
+
   // ===== ปฏิทิน date range (ข้ามเดือนได้) =====
   async calendarRange(fromStr: string, toStr: string, employeeId?: string) {
     const f = new Date(fromStr);
@@ -434,11 +749,16 @@ export class SchedulingService {
     const gte = new Date(Date.UTC(f.getUTCFullYear(), f.getUTCMonth(), f.getUTCDate()));
     const lt = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate() + 1));
 
-    const [plans, holidays, sales] = await Promise.all([
+    const [plans, tasks, holidays, sales] = await Promise.all([
       this.prisma.visitPlan.findMany({
         where: { planDate: { gte, lt }, ...(employeeId ? { employeeId } : {}) },
         include: { agency: { select: { name: true } }, employee: { select: { name: true } } },
         orderBy: { planDate: 'asc' },
+      }),
+      this.prisma.task.findMany({
+        where: { dueDate: { gte, lt }, ...(employeeId ? { assignedToId: employeeId } : {}) },
+        include: { agency: { select: { name: true } }, assignedTo: { select: { name: true } } },
+        orderBy: { dueDate: 'asc' },
       }),
       this.prisma.workCalendar.findMany({ where: { date: { gte, lt }, isHoliday: true }, select: { date: true } }),
       this.prisma.employee.findMany({ where: { position: 'sales', isActive: true }, select: { id: true, name: true }, orderBy: { code: 'asc' } }),
@@ -448,6 +768,11 @@ export class SchedulingService {
     for (const p of plans) {
       const ds = p.planDate.toISOString().slice(0, 10);
       (days[ds] ??= []).push({ agencyName: p.agency.name, status: p.status, employeeName: p.employee.name });
+    }
+    for (const t of tasks) {
+      if (!t.dueDate) continue;
+      const ds = t.dueDate.toISOString().slice(0, 10);
+      (days[ds] ??= []).push({ agencyName: t.agency?.name ?? t.title ?? 'Task', status: t.status, employeeName: t.assignedTo.name });
     }
     const empHolidays = employeeId
       ? (await this.prisma.employeeHoliday.findMany({ where: { employeeId, date: { gte, lt } }, select: { date: true } }))
@@ -580,18 +905,20 @@ export class SchedulingService {
     }
   }
 
-  // ===== AI auto-scheduler — สร้าง VisitPlan (เช็คอินได้จริง) =====
-  async generateMonth(year?: number, month?: number) {
-    const { y, m, gte, lt } = this.ym(year, month);
-    return this._generate(gte, lt, 1, y, m);
+  // ===== Auto-planning DISABLED by product decision =====
+  // Sales create Visit Plans manually; the system must NOT auto-generate or auto-schedule plans.
+  // These methods are kept as no-ops so any caller (manual endpoint or legacy cron) creates nothing.
+  private readonly AUTO_PLAN_DISABLED = {
+    ok: false, disabled: true, created: 0, updated: 0, skipped: 0,
+    message: 'Auto-planning is disabled — Sales create Visit Plans manually.',
+  };
+  async generateMonth(_year?: number, _month?: number) {
+    void _year; void _month;
+    return this.AUTO_PLAN_DISABLED;
   }
-
-  // วางแผนราย 2 สัปดาห์ (bi-weekly) — ครึ่งความถี่เดือน
-  async generateFortnight(fromStr?: string) {
-    const f = fromStr ? new Date(fromStr) : new Date();
-    const gte = new Date(Date.UTC(f.getUTCFullYear(), f.getUTCMonth(), f.getUTCDate()));
-    const lt = new Date(gte.getTime() + 14 * 86400000);
-    return this._generate(gte, lt, 0.5, gte.getUTCFullYear(), gte.getUTCMonth() + 1);
+  async generateFortnight(_fromStr?: string) {
+    void _fromStr;
+    return this.AUTO_PLAN_DISABLED;
   }
 
   private async _generate(gte: Date, lt: Date, scale: number, y: number, m: number) {
@@ -633,9 +960,13 @@ export class SchedulingService {
       return hol ? allDates.filter((d) => !hol.has(d.getTime())) : allDates;
     };
 
-    const tierMap = new Map(
-      (await this.prisma.agency.findMany({ where: { status: 'active' }, select: { id: true, tier: true } })).map((a) => [a.id, a.tier]),
-    );
+    const activeAgencies = await this.prisma.agency.findMany({ where: { status: 'active' }, select: { id: true, tier: true, isFocus: true, latitude: true, longitude: true } });
+    const tierMap = new Map(activeAgencies.map((a) => [a.id, a.tier]));
+    const focusSet = new Set(activeAgencies.filter((a) => a.isFocus).map((a) => a.id)); // ร้าน priority — จัดก่อน
+    // ร้านนอกจังหวัดชลบุรี (ตาม GPS) — ไม่นำเข้าตารางเยี่ยม
+    const inChonburi = (lat: number | null, lng: number | null) =>
+      lat == null || lng == null || (lat >= 12.3 && lat <= 13.6 && lng >= 100.7 && lng <= 102.0);
+    const outsideChonburi = new Set(activeAgencies.filter((a) => !inChonburi(a.latitude, a.longitude)).map((a) => a.id));
 
     // ล้างแผนเดิม pending (เก็บที่ done) + DailySchedule
     await this.prisma.visitPlan.deleteMany({
@@ -654,10 +985,14 @@ export class SchedulingService {
       totalAgencies += s.assignments.length;
       const myDays = workdaysOf(s.id);
       // คิวเยี่ยมตาม tier — interleave เป็นรอบ
-      const freqs = s.assignments.map((a) => ({
-        id: a.agencyId,
-        f: Math.max(0, Math.round(this.tierFreq(tierMap.get(a.agencyId) ?? 'gold', m) * scale)),
-      }));
+      const freqs = s.assignments
+        .filter((a) => !outsideChonburi.has(a.agencyId)) // ตัดร้านนอกชลบุรีออกจากตาราง
+        .map((a) => ({
+          id: a.agencyId,
+          f: Math.max(0, Math.round(this.tierFreq(tierMap.get(a.agencyId) ?? 'gold', m) * scale)),
+        }));
+      // ร้าน focus (priority) จัดก่อนในแต่ละรอบ → ได้คิววันเยี่ยมเร็วกว่า
+      freqs.sort((a, b) => (focusSet.has(b.id) ? 1 : 0) - (focusSet.has(a.id) ? 1 : 0));
       const maxF = freqs.reduce((mx, a) => Math.max(mx, a.f), 0);
       const queue: string[] = [];
       for (let r = 0; r < maxF; r++) for (const a of freqs) if (r < a.f) queue.push(a.id);

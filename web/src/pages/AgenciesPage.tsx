@@ -27,8 +27,11 @@ import {
   TextField,
   Tooltip,
   Typography,
+  useMediaQuery,
 } from '@mui/material';
 import AddAgencyDialog from '../components/AddAgencyDialog';
+import CreateWorkflowDialog from '../components/CreateWorkflowDialog';
+import AccountTreeIcon from '@mui/icons-material/AccountTree';
 import SearchIcon from '@mui/icons-material/Search';
 import ClearIcon from '@mui/icons-material/Clear';
 import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
@@ -39,6 +42,8 @@ import PersonAddIcon from '@mui/icons-material/PersonAdd';
 import DirectionsWalkIcon from '@mui/icons-material/DirectionsWalk';
 import ArticleOutlinedIcon from '@mui/icons-material/ArticleOutlined';
 import MonetizationOnIcon from '@mui/icons-material/MonetizationOn';
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { api, errMsg } from '../api/client';
 import { useT } from '../i18n';
@@ -73,6 +78,9 @@ interface Agency {
   pipelineStage?: string;
   automationPaused?: boolean;
   assignments: { employee: { id: string; name: string; code: string } }[];
+  agreementActive?: boolean | null;
+  agreementExpiry?: string | null;
+  agreementStartDate?: string | null;
   lastVisitDate?: string | null;
   completedVisits?: number;
   callCount?: number;
@@ -137,11 +145,11 @@ function CommissionDialog({ agency, onClose }: { agency: Agency; onClose: () => 
         <Stack direction="row" spacing={2} mb={2}>
           <Paper variant="outlined" sx={{ p: 1.5, flex: 1, textAlign: 'center' }}>
             <Typography variant="caption" color="text.secondary">Total Commission</Typography>
-            <Typography variant="h6" fontWeight={700} color="success.main">{totalComm.toLocaleString()} ฿</Typography>
+            <Typography variant="h6" fontWeight={700} color="success.main">{totalComm.toLocaleString()} THB </Typography>
           </Paper>
           <Paper variant="outlined" sx={{ p: 1.5, flex: 1, textAlign: 'center' }}>
             <Typography variant="caption" color="text.secondary">Total Bonus</Typography>
-            <Typography variant="h6" fontWeight={700} color="warning.main">{totalBonus.toLocaleString()} ฿</Typography>
+            <Typography variant="h6" fontWeight={700} color="warning.main">{totalBonus.toLocaleString()} THB </Typography>
           </Paper>
         </Stack>
 
@@ -152,7 +160,7 @@ function CommissionDialog({ agency, onClose }: { agency: Agency; onClose: () => 
               <MenuItem value="commission">Commission</MenuItem>
               <MenuItem value="bonus">Bonus</MenuItem>
             </TextField>
-            <TextField size="small" label="Amount (฿)" type="number" value={form.amount}
+            <TextField size="small" label="Amount (THB)" type="number" value={form.amount}
               onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))} sx={{ flex: 1 }} />
             <TextField size="small" type="date" label="Period" value={form.periodDate}
               onChange={(e) => setForm((f) => ({ ...f, periodDate: e.target.value }))}
@@ -173,7 +181,7 @@ function CommissionDialog({ agency, onClose }: { agency: Agency; onClose: () => 
             <TableRow>
               <TableCell>Period</TableCell>
               <TableCell>Type</TableCell>
-              <TableCell align="right">Amount (฿)</TableCell>
+              <TableCell align="right">Amount (THB)</TableCell>
               <TableCell>Remarks</TableCell>
               <TableCell />
             </TableRow>
@@ -240,19 +248,77 @@ function TimelineDotIcon({ icon }: { icon?: string }) {
   return <Box sx={{ ...sx, bgcolor: 'info.main' }}><DirectionsWalkIcon sx={{ fontSize: 18, color: '#fff' }} /></Box>;
 }
 
-function AgencyTimelineDialog({ agencyId, agencyName, onClose }: { agencyId: string; agencyName: string; onClose: () => void }) {
+function AgencyTimelineDialog({ agencyId, agencyName, onClose, onEdit }: { agencyId: string; agencyName: string; onClose: () => void; onEdit: () => void }) {
   const { t } = useT();
   const [events, setEvents] = useState<TimelineEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
+  const [info, setInfo] = useState<any>(null);
+  const [enrich, setEnrich] = useState({ marketingMaterials: '', promotions: '', groupChatLink: '', agreementStartDate: '', agreementExpiry: '', agreementActive: false });
+  const [savingEnrich, setSavingEnrich] = useState(false);
+  const [agFiles, setAgFiles] = useState<{ name: string; path: string; type?: string; uploadedAt?: string }[]>([]);
+  const [uploadingAg, setUploadingAg] = useState(false);
+
+  const uploadAgreement = async (file: File) => {
+    setUploadingAg(true);
+    try {
+      const fd = new FormData(); fd.append('file', file);
+      const { data } = await api.post(`/agencies/${agencyId}/agreement-file`, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+      setAgFiles(data.agreementFiles ?? []);
+    } catch { /* ignore */ } finally { setUploadingAg(false); }
+  };
+  const removeAgreement = async (path: string) => {
+    try { const { data } = await api.delete(`/agencies/${agencyId}/agreement-file`, { data: { path } }); setAgFiles(data.agreementFiles ?? []); } catch { /* ignore */ }
+  };
+  const openAgreement = async (path: string) => {
+    // proxy-download (auth-gated) → open the private file as a blob
+    try {
+      const res = await api.get(`/agencies/${agencyId}/agreement-file/download`, { params: { path }, responseType: 'blob' });
+      const url = URL.createObjectURL(res.data as Blob);
+      window.open(url, '_blank');
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch { /* ignore */ }
+  };
 
   useEffect(() => {
     setLoading(true);
     api.get(`/agencies/${agencyId}/timeline`)
-      .then((r) => setEvents(r.data.events))
+      .then((r) => setEvents(Array.isArray(r.data?.events) ? r.data.events : []))
       .catch((e) => setErr(errMsg(e)))
       .finally(() => setLoading(false));
+    api.get(`/agencies/${agencyId}`).then((r) => {
+      setInfo(r.data);
+      setEnrich({
+        marketingMaterials: r.data.marketingMaterials ?? '', promotions: r.data.promotions ?? '', groupChatLink: r.data.groupChatLink ?? '',
+        agreementStartDate: r.data.agreementStartDate ? String(r.data.agreementStartDate).slice(0, 10) : '',
+        agreementExpiry: r.data.agreementExpiry ? String(r.data.agreementExpiry).slice(0, 10) : '',
+        agreementActive: !!r.data.agreementActive,
+      });
+      setAgFiles(Array.isArray(r.data.agreementFiles) ? r.data.agreementFiles : []);
+    }).catch(() => {});
   }, [agencyId]);
+
+  const saveEnrich = async () => {
+    setSavingEnrich(true);
+    try {
+      await api.patch(`/agencies/${agencyId}`, {
+        marketingMaterials: enrich.marketingMaterials,
+        promotions: enrich.promotions,
+        groupChatLink: enrich.groupChatLink,
+        agreementStartDate: enrich.agreementStartDate || undefined,
+        agreementExpiry: enrich.agreementExpiry || undefined,
+        // auto-activate the agreement when an expiry date is set
+        agreementActive: enrich.agreementExpiry ? true : enrich.agreementActive,
+      });
+    } catch { /* ignore */ } finally { setSavingEnrich(false); }
+  };
+
+  const mapLink = info?.latitude != null && info?.longitude != null
+    ? `https://www.google.com/maps/search/?api=1&query=${info.latitude},${info.longitude}` : null;
+  const socialLinks: [string, string | null][] = info ? [
+    ['Website', info.website], ['Facebook', info.facebook], ['Instagram', info.instagram],
+    ['TikTok', info.tiktok], ['LinkedIn', info.linkedin], ['Group Chat', enrich.groupChatLink], ['Map', mapLink],
+  ] : [];
 
   const fmtDate = (d: string) => new Date(d).toLocaleDateString('th-TH', { day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' });
 
@@ -262,6 +328,70 @@ function AgencyTimelineDialog({ agencyId, agencyName, onClose }: { agencyId: str
         <HistoryIcon /> {t('ag.history')} — {agencyName}
       </DialogTitle>
       <DialogContent dividers>
+        {info && (
+          <Box sx={{ mb: 2, p: 1.5, bgcolor: 'action.hover', borderRadius: 2 }}>
+            <Typography variant="subtitle2" fontWeight={700} gutterBottom>Details & Links</Typography>
+            <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mb: 1 }}>
+              {info.nationality && <Chip size="small" label={`Nationality: ${info.nationality}`} />}
+              {info.phone && <Chip size="small" label={`📞 ${info.phone}`} />}
+              {info.email && <Chip size="small" label={`✉ ${info.email}`} />}
+              {info.managerName && <Chip size="small" label={`Manager: ${info.managerName}`} />}
+              {info.totalUnitsSold != null && <Chip size="small" color="success" label={`Total sold: ${info.totalUnitsSold} units`} />}
+              {info.paidAds && <Chip size="small" color="error" label="Paid Ads" />}
+              {info.agreementActive && <Chip size="small" color="primary" label={`Agreement until ${info.agreementExpiry ? new Date(info.agreementExpiry).toLocaleDateString('en-GB') : '—'}`} />}
+            </Stack>
+            <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mb: 1 }}>
+              {socialLinks.filter(([, url]) => url).map(([label, url]) => (
+                <Chip key={label} size="small" variant="outlined" color="info" clickable component="a" href={url as string} target="_blank" label={label} />
+              ))}
+            </Stack>
+            <Stack spacing={1} sx={{ mt: 1 }}>
+              <TextField size="small" label="Marketing materials provided" value={enrich.marketingMaterials} onChange={(e) => setEnrich({ ...enrich, marketingMaterials: e.target.value })} fullWidth multiline />
+              <TextField size="small" label="Current promotions / offers" value={enrich.promotions} onChange={(e) => setEnrich({ ...enrich, promotions: e.target.value })} fullWidth multiline />
+              <TextField size="small" label="Group chat link (LINE/WhatsApp)" value={enrich.groupChatLink} onChange={(e) => setEnrich({ ...enrich, groupChatLink: e.target.value })} fullWidth />
+              <Divider textAlign="left"><Typography variant="caption">Agreement</Typography></Divider>
+              <Stack direction="row" spacing={1}>
+                <TextField size="small" type="date" label="Agreement Start Date" value={enrich.agreementStartDate} onChange={(e) => setEnrich({ ...enrich, agreementStartDate: e.target.value })} InputLabelProps={{ shrink: true }} sx={{ flex: 1 }} />
+                <TextField size="small" type="date" label="Agreement Expiry Date" value={enrich.agreementExpiry} onChange={(e) => setEnrich({ ...enrich, agreementExpiry: e.target.value })} InputLabelProps={{ shrink: true }} sx={{ flex: 1 }} />
+              </Stack>
+              {(() => {
+                const cd = agreementCountdown(enrich.agreementExpiry, true);
+                if (!cd) return enrich.agreementExpiry ? <Typography variant="caption" color="success.main">✓ Agreement not yet in warning period (more than 60 days left)</Typography> : null;
+                const pct = Math.max(0, Math.min(100, (cd.days / 60) * 100));
+                return (
+                  <Box>
+                    <Stack direction="row" justifyContent="space-between"><Typography variant="caption" color={`${cd.color}.main`} fontWeight={700}>{cd.label}</Typography><Typography variant="caption" color="text.secondary">Alert sales at 30/15/7 days</Typography></Stack>
+                    <LinearProgress variant="determinate" value={pct} color={cd.color === 'default' ? 'info' : cd.color} sx={{ height: 8, borderRadius: 4, mt: 0.5 }} />
+                  </Box>
+                );
+              })()}
+              {/* Agreement documents (upload) */}
+              <Box>
+                <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.5 }}>
+                  <Typography variant="caption" fontWeight={600}>Agreement Documents</Typography>
+                  <Button component="label" size="small" variant="outlined" disabled={uploadingAg}>
+                    {uploadingAg ? 'Uploading…' : '+ Upload File'}
+                    <input hidden type="file" accept="application/pdf,image/*,.doc,.docx" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadAgreement(f); e.currentTarget.value = ''; }} />
+                  </Button>
+                </Stack>
+                {agFiles.length === 0
+                  ? <Typography variant="caption" color="text.disabled">No documents yet</Typography>
+                  : (
+                    <Stack spacing={0.5}>
+                      {agFiles.map((f) => (
+                        <Stack key={f.path} direction="row" alignItems="center" spacing={1} justifyContent="space-between">
+                          <Chip size="small" variant="outlined" color="primary" clickable onClick={() => openAgreement(f.path)}
+                            label={`📎 ${f.name}`} sx={{ maxWidth: 260 }} />
+                          <Button size="small" color="error" onClick={() => removeAgreement(f.path)}>Delete</Button>
+                        </Stack>
+                      ))}
+                    </Stack>
+                  )}
+              </Box>
+              <Button size="small" variant="outlined" onClick={saveEnrich} disabled={savingEnrich} sx={{ alignSelf: 'flex-start' }}>{savingEnrich ? 'Saving…' : 'Save'}</Button>
+            </Stack>
+          </Box>
+        )}
         {loading && <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress /></Box>}
         {err && <Alert severity="error">{err}</Alert>}
         {!loading && events.length === 0 && (
@@ -318,6 +448,7 @@ function AgencyTimelineDialog({ agencyId, agencyName, onClose }: { agencyId: str
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>{t('common.close')}</Button>
+        <Button variant="contained" startIcon={<EditNoteIcon />} onClick={onEdit}>{t('common.edit')}</Button>
       </DialogActions>
     </Dialog>
   );
@@ -328,6 +459,17 @@ const TIERS = ['platinum', 'gold', 'silver', 'bronze', 'new'];
 
 const tierColor = (t?: string) =>
   t === 'platinum' ? 'secondary' : t === 'gold' ? 'warning' : t === 'new' ? 'info' : 'default';
+
+// Agreement countdown — starts warning at 60 days; red <7, orange <15, warning <30.
+function agreementCountdown(expiry?: string | null, active?: boolean | null):
+  { days: number; color: 'error' | 'warning' | 'info' | 'default'; label: string } | null {
+  if (!expiry || active === false) return null;
+  const days = Math.ceil((new Date(expiry).getTime() - Date.now()) / 86400000);
+  if (days < 0) return { days, color: 'error', label: `⚠ Agreement expired ${-days} days ago` };
+  if (days > 60) return null;
+  const color = days <= 7 ? 'error' : days <= 15 ? 'warning' : days <= 30 ? 'warning' : 'info';
+  return { days, color, label: `📄 Agreement: ${days} days left` };
+}
 
 const stageColor = (s?: string): 'default' | 'primary' | 'secondary' | 'error' | 'info' | 'success' | 'warning' => {
   if (s === 'active') return 'success';
@@ -344,6 +486,7 @@ interface EmpOpt { id: string; code: string; name: string; }
 
 export default function AgenciesPage() {
   const { t } = useT();
+  const isMobile = useMediaQuery('(max-width:600px)');
   const navigate = useNavigate();
   const [rows, setRows] = useState<Agency[]>([]);
   const [employees, setEmployees] = useState<EmpOpt[]>([]);
@@ -366,6 +509,7 @@ export default function AgenciesPage() {
 
   // commission dialog
   const [commissionFor, setCommissionFor] = useState<Agency | null>(null);
+  const [workflowFor, setWorkflowFor] = useState<Agency | null>(null);
 
   // bulk geocode
   const [geocoding, setGeocoding] = useState(false);
@@ -398,12 +542,21 @@ export default function AgenciesPage() {
   );
 
   const filtered = useMemo(() => {
-    const q = filterQ.toLowerCase().trim();
+    // Multi-word search (every word must match) across all fields + tags + assigned seller names
+    const words = filterQ.toLowerCase().split(/\s+/).filter(Boolean);
     return rows.filter((a) => {
-      if (q && !a.name.toLowerCase().includes(q) && !a.code.toLowerCase().includes(q) && !(a.tags ?? '').toLowerCase().includes(q)) return false;
+      if (words.length) {
+        const hay = [
+          a.name, a.code, a.tags, a.zone, a.province, a.address, a.phone, a.email,
+          a.ownerName, a.managerName, a.gradeRelationship, a.gradeQuality, a.classification,
+          a.tier, a.pipelineStage, a.source, a.remark, a.website, a.lineId,
+          ...(a.assignments ?? []).map((x) => x.employee?.name),
+        ].filter(Boolean).join(' ').toLowerCase();
+        if (!words.every((w) => hay.includes(w))) return false;
+      }
       if (filterGrade && a.gradeRelationship !== filterGrade) return false;
       if (filterZone && a.zone !== filterZone) return false;
-      if (filterSeller && !a.assignments.some((x) => x.employee.id === filterSeller)) return false;
+      if (filterSeller && !(a.assignments ?? []).some((x) => x.employee?.id === filterSeller)) return false;
       if (filterClassification && a.classification !== filterClassification) return false;
       return true;
     });
@@ -420,6 +573,16 @@ export default function AgenciesPage() {
 
   const toggleSelect = (id: string) =>
     setSelectedIds((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
+
+  // ── Pagination (10/20/50/100/all) ──────────────────────────────────────────
+  const [pageSize, setPageSize] = useState<number | 'all'>(20);
+  const [page, setPage] = useState(0);
+  useEffect(() => { setPage(0); }, [pageSize, filterQ, filtered.length]);
+  const totalPages = pageSize === 'all' ? 1 : Math.max(1, Math.ceil(filtered.length / pageSize));
+  const paged = useMemo(
+    () => (pageSize === 'all' ? filtered : filtered.slice(page * pageSize, (page + 1) * pageSize)),
+    [filtered, page, pageSize],
+  );
 
   const allFilteredSelected = filtered.length > 0 && filtered.every((a) => selectedIds.has(a.id));
   const someFilteredSelected = filtered.some((a) => selectedIds.has(a.id));
@@ -578,9 +741,9 @@ export default function AgenciesPage() {
       <Paper sx={{ p: 1.5, mb: 1.5 }}>
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
           <TextField
-            size="small" placeholder={t('ag.searchPh')}
+            size="small" placeholder="Search everything — multiple words at once (name/code/tag/seller/zone/phone/project)"
             value={filterQ} onChange={(e) => setFilterQ(e.target.value)}
-            sx={{ minWidth: 220 }}
+            sx={{ minWidth: 320 }}
             InputProps={{
               startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>,
               endAdornment: filterQ ? (
@@ -617,13 +780,128 @@ export default function AgenciesPage() {
               {t('ag.clearFilter')}
             </Button>
           )}
-          <Typography variant="caption" color="text.secondary" sx={{ ml: 'auto' }}>
-            {filtered.length} / {rows.length} {t('c.agencies')}
-          </Typography>
+          <Stack direction="row" spacing={1} alignItems="center" sx={{ ml: 'auto' }}>
+            <Typography variant="caption" color="text.secondary">
+              {filtered.length} / {rows.length} {t('c.agencies')}
+            </Typography>
+            <TextField select size="small" label="Show" value={String(pageSize)}
+              onChange={(e) => setPageSize(e.target.value === 'all' ? 'all' : Number(e.target.value))} sx={{ width: 96 }}>
+              {['10', '20', '50', '100', 'all'].map((n) => <MenuItem key={n} value={n}>{n === 'all' ? 'All' : n}</MenuItem>)}
+            </TextField>
+            {pageSize !== 'all' && filtered.length > (pageSize as number) && (
+              <Stack direction="row" spacing={0.3} alignItems="center">
+                <IconButton size="small" disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}><ChevronLeftIcon fontSize="small" /></IconButton>
+                <Typography variant="caption" sx={{ minWidth: 44, textAlign: 'center' }}>{page + 1}/{totalPages}</Typography>
+                <IconButton size="small" disabled={page >= totalPages - 1} onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}><ChevronRightIcon fontSize="small" /></IconButton>
+              </Stack>
+            )}
+          </Stack>
         </Stack>
       </Paper>
 
       <Paper sx={{ overflow: 'auto' }} id="agencies-table">
+        {isMobile ? (
+          <Stack spacing={1} sx={{ p: 1 }}>
+            {paged.map((a) => {
+              const tags = (a.tags ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+              const isSelected = selectedIds.has(a.id);
+              const cd = agreementCountdown(a.agreementExpiry, a.agreementActive);
+              return (
+                <Paper key={a.id} variant="outlined" sx={{ p: 1.5 }}>
+                  <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
+                    <Stack direction="row" spacing={0.5} alignItems="flex-start" sx={{ minWidth: 0 }}>
+                      <Checkbox size="small" sx={{ p: 0.25 }} checked={isSelected} onChange={() => toggleSelect(a.id)} />
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography variant="body2" sx={{ cursor: 'pointer', color: 'primary.main', fontWeight: 600, '&:hover': { textDecoration: 'underline' } }}
+                          onClick={() => setTimelineFor(a)}>
+                          {a.name}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary" sx={{ cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
+                          onClick={() => setTimelineFor(a)}>
+                          {t('c.code')}: {a.code}
+                        </Typography>
+                        {cd && <Chip size="small" color={cd.color} label={cd.label} sx={{ mt: 0.3, height: 18, fontSize: 10, display: 'flex', width: 'fit-content' }} />}
+                      </Box>
+                    </Stack>
+                    {a.gradeRelationship
+                      ? <Chip size="small" color={gradeColor(a.gradeRelationship)} label={a.gradeRelationship} />
+                      : <Typography variant="caption" color="text.disabled">—</Typography>}
+                  </Stack>
+
+                  <Stack spacing={0.6} sx={{ mt: 1 }}>
+                    <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap>
+                      <Typography variant="caption"><b>{t('ag.colTierStage')}:</b></Typography>
+                      <Chip size="small" clickable color={tierColor(a.tier)} label={a.tier ?? 'gold'} onClick={() => setTierFor({ ...a })} />
+                      <Chip size="small" color={stageColor(a.pipelineStage)} label={t('st.' + (a.pipelineStage ?? 'active'))} onClick={() => setTierFor({ ...a })} />
+                    </Stack>
+                    {tags.length > 0 && (
+                      <Stack direction="row" spacing={0.3} alignItems="center" flexWrap="wrap" useFlexGap>
+                        <Typography variant="caption"><b>{t('ag.colTags')}:</b></Typography>
+                        {tags.slice(0, 3).map((tg) => <Chip key={tg} size="small" variant="outlined" label={tg} sx={{ fontSize: 10, height: 18 }} />)}
+                        {tags.length > 3 && <Typography variant="caption" color="text.secondary">+{tags.length - 3}</Typography>}
+                      </Stack>
+                    )}
+                    <Stack direction="row" spacing={0.3} alignItems="center" flexWrap="wrap" useFlexGap>
+                      <Typography variant="caption"><b>{t('ag.assignedSeller')}:</b></Typography>
+                      {a.assignments?.length
+                        ? (a.assignments ?? []).filter((x) => x.employee).map((x) => (
+                            <Chip key={x.employee.id} size="small" label={x.employee.name} onDelete={() => doUnassign(a.id, x.employee.id)} />
+                          ))
+                        : <Typography variant="caption" color="text.secondary">{t('ag.notAssigned')}</Typography>}
+                    </Stack>
+                    <Typography variant="caption"><b>{t('ag.lastVisit')}:</b> {a.lastVisitDate || '—'}</Typography>
+                    <Typography variant="caption">
+                      <b>{t('ag.visits')}:</b> {a.completedVisits ?? 0} · <b>{t('ag.calls')}:</b> {a.callCount ?? 0} · <b>Clients:</b> {a.appointmentCount ?? 0}
+                    </Typography>
+                    <Typography variant="caption">
+                      <b>Commission:</b> {(a.totalCommission ?? 0).toLocaleString()} THB{(a.totalBonus ?? 0) > 0 ? ` · Bonus: +${(a.totalBonus ?? 0).toLocaleString()} THB` : ''}
+                    </Typography>
+                    <Typography variant="caption"><b>{t('c.zone')}:</b> {a.zone || '-'}</Typography>
+                  </Stack>
+
+                  <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap justifyContent="flex-end" sx={{ mt: 1 }}>
+                    <Tooltip title={t('ag.gpsTooltip')}>
+                      <Chip size="small" clickable
+                        color={a.latitude == null ? 'warning' : a.geocodeSource === 'google' ? 'info' : 'success'}
+                        label={a.latitude == null ? 'GPS?' : '📍'}
+                        onClick={() => { setGpsFor(a); setGpsText(''); setGpsErr(''); }}
+                      />
+                    </Tooltip>
+                    <Button size="small" startIcon={<ArticleOutlinedIcon fontSize="small" />} onClick={() => navigate(`/agencies/${a.id}/form`)}>
+                      {t('ag.formBtn')}
+                    </Button>
+                    <Button size="small" startIcon={<HistoryIcon fontSize="small" />} onClick={() => setTimelineFor(a)}>
+                      {t('ag.history')}
+                    </Button>
+                    <Tooltip title="Commission / Bonus">
+                      <IconButton size="small" color="success" onClick={() => setCommissionFor(a)}>
+                        <MonetizationOnIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                    <Button size="small" onClick={() => { setAssignFor(a); setAssignEmp(''); }}>
+                      {t('ag.addSeller')}
+                    </Button>
+                    <Tooltip title="Create Task / Workflow">
+                      <IconButton size="small" color="primary" onClick={() => setWorkflowFor(a)}>
+                        <AccountTreeIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                    <Tooltip title={a.automationPaused ? 'Enable Automation' : 'Pause Automation'}>
+                      <Chip
+                        size="small"
+                        label={a.automationPaused ? '⏸ Paused' : '▶ Auto'}
+                        color={a.automationPaused ? 'default' : 'primary'}
+                        variant={a.automationPaused ? 'outlined' : 'filled'}
+                        onClick={async () => { await api.patch(`/agencies/${a.id}/toggle-automation`); load(); }}
+                        sx={{ cursor: 'pointer' }}
+                      />
+                    </Tooltip>
+                  </Stack>
+                </Paper>
+              );
+            })}
+          </Stack>
+        ) : (
         <Table size="small" sx={{ minWidth: 900 }}>
           <TableHead>
             <TableRow>
@@ -639,6 +917,7 @@ export default function AgenciesPage() {
               <TableCell sx={{ minWidth: 160 }}>{t('c.name')}</TableCell>
               <TableCell sx={{ minWidth: 70 }}>{t('ag.colGrade')}</TableCell>
               <TableCell sx={{ minWidth: 130 }}>{t('ag.colTags')}</TableCell>
+              <TableCell sx={{ minWidth: 150 }}>{t('ag.assignedSeller')}</TableCell>
               <TableCell sx={{ minWidth: 100 }}>{t('ag.lastVisit')}</TableCell>
               <TableCell align="center" sx={{ minWidth: 60 }}>{t('ag.visits')}</TableCell>
               <TableCell align="center" sx={{ minWidth: 60 }}>{t('ag.calls')}</TableCell>
@@ -646,12 +925,11 @@ export default function AgenciesPage() {
               <TableCell align="right" sx={{ minWidth: 110 }}>Commission</TableCell>
               <TableCell sx={{ minWidth: 150 }}>{t('ag.colTierStage')}</TableCell>
               <TableCell sx={{ minWidth: 100 }}>{t('c.zone')}</TableCell>
-              <TableCell sx={{ minWidth: 140 }}>{t('ag.assignedSeller')}</TableCell>
               <TableCell align="right" sx={{ minWidth: 240 }}>{t('ag.actions')}</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
-            {filtered.map((a) => {
+            {paged.map((a) => {
               const tags = (a.tags ?? '').split(',').map((s) => s.trim()).filter(Boolean);
               const isSelected = selectedIds.has(a.id);
               return (
@@ -661,15 +939,19 @@ export default function AgenciesPage() {
                   </TableCell>
                   <TableCell>
                     <Typography variant="body2" sx={{ cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
-                      onClick={() => openEdit(a)}>
+                      onClick={() => setTimelineFor(a)}>
                       {a.code}
                     </Typography>
                   </TableCell>
                   <TableCell>
-                    <Typography variant="body2" sx={{ cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
-                      onClick={() => openEdit(a)}>
+                    <Typography variant="body2" sx={{ cursor: 'pointer', color: 'primary.main', fontWeight: 600, '&:hover': { textDecoration: 'underline' } }}
+                      onClick={() => setTimelineFor(a)}>
                       {a.name}
                     </Typography>
+                    {(() => {
+                      const cd = agreementCountdown(a.agreementExpiry, a.agreementActive);
+                      return cd ? <Chip size="small" color={cd.color} label={cd.label} sx={{ mt: 0.3, height: 18, fontSize: 10 }} /> : null;
+                    })()}
                   </TableCell>
                   <TableCell>
                     {a.gradeRelationship ? (
@@ -683,6 +965,18 @@ export default function AgenciesPage() {
                       ))}
                       {tags.length > 3 && <Typography variant="caption" color="text.secondary">+{tags.length - 3}</Typography>}
                     </Stack>
+                  </TableCell>
+                  <TableCell>
+                    {a.assignments?.length ? (
+                      <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                        {(a.assignments ?? []).filter((x) => x.employee).map((x) => (
+                          <Chip key={x.employee.id} size="small" label={x.employee.name}
+                            onDelete={() => doUnassign(a.id, x.employee.id)} />
+                        ))}
+                      </Stack>
+                    ) : (
+                      <Typography variant="caption" color="text.secondary">{t('ag.notAssigned')}</Typography>
+                    )}
                   </TableCell>
                   <TableCell>
                     {a.lastVisitDate ? (
@@ -706,7 +1000,7 @@ export default function AgenciesPage() {
                     </Tooltip>
                   </TableCell>
                   <TableCell align="right">
-                    <Tooltip title={`Commission: ${(a.totalCommission ?? 0).toLocaleString()} ฿ / Bonus: ${(a.totalBonus ?? 0).toLocaleString()} ฿`}>
+                    <Tooltip title={`Commission: ${(a.totalCommission ?? 0).toLocaleString()} THB / Bonus: ${(a.totalBonus ?? 0).toLocaleString()} THB `}>
                       <Stack alignItems="flex-end">
                         {(a.totalCommission ?? 0) > 0 && (
                           <Typography variant="caption" color="success.main">{(a.totalCommission ?? 0).toLocaleString()}</Typography>
@@ -729,18 +1023,6 @@ export default function AgenciesPage() {
                     </Stack>
                   </TableCell>
                   <TableCell>{a.zone || '-'}</TableCell>
-                  <TableCell>
-                    {a.assignments.length ? (
-                      <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
-                        {a.assignments.map((x) => (
-                          <Chip key={x.employee.id} size="small" label={x.employee.name}
-                            onDelete={() => doUnassign(a.id, x.employee.id)} />
-                        ))}
-                      </Stack>
-                    ) : (
-                      <Typography variant="caption" color="text.secondary">{t('ag.notAssigned')}</Typography>
-                    )}
-                  </TableCell>
                   <TableCell align="right">
                     <Stack direction="row" spacing={0.5} justifyContent="flex-end">
                       <Tooltip title={t('ag.gpsTooltip')}>
@@ -766,6 +1048,11 @@ export default function AgenciesPage() {
                       <Button size="small" onClick={() => { setAssignFor(a); setAssignEmp(''); }}>
                         {t('ag.addSeller')}
                       </Button>
+                      <Tooltip title="Create Task / Workflow">
+                        <IconButton size="small" color="primary" onClick={() => setWorkflowFor(a)}>
+                          <AccountTreeIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
                       <Tooltip title={a.automationPaused ? 'Enable Automation' : 'Pause Automation'}>
                         <Chip
                           size="small"
@@ -786,6 +1073,7 @@ export default function AgenciesPage() {
             })}
           </TableBody>
         </Table>
+        )}
       </Paper>
 
       {/* ── Bulk Plan Floating Bar ── */}
@@ -920,6 +1208,7 @@ export default function AgenciesPage() {
           agencyId={timelineFor.id}
           agencyName={timelineFor.name}
           onClose={() => setTimelineFor(null)}
+          onEdit={() => { const a = timelineFor; setTimelineFor(null); openEdit(a); }}
         />
       )}
       {/* ─── Commission / Bonus ─── */}
@@ -927,6 +1216,16 @@ export default function AgenciesPage() {
         <CommissionDialog
           agency={commissionFor}
           onClose={() => { setCommissionFor(null); load(); }}
+        />
+      )}
+      {/* ─── Create Workflow / Task ─── */}
+      {workflowFor && (
+        <CreateWorkflowDialog
+          entityType="agency"
+          entityId={workflowFor.id}
+          entityName={workflowFor.name}
+          agencyId={workflowFor.id}
+          onClose={() => setWorkflowFor(null)}
         />
       )}
       {/* ─── CSV Import ─── */}

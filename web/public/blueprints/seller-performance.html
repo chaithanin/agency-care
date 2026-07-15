@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Seller Performance & Schedule Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --paper:#F7F5F0;--surface:#FFFFFF;--surface-2:#F1EEE7;--line:#E4E0D7;
+    --text:#1C2229;--muted:#566069;
+    --brass:#A6741F;--brass-soft:#E8C77E;--brass-bg:#FBF3E2;
+    --mint:#1C7A62;--mint-soft:#9AD9C6;--mint-bg:#E7F4EF;
+    --blue:#2D6CA2;--blue-bg:#E9F1F8;
+    --rose:#B0593E;--rose-bg:#FBEDE7;
+    --violet:#6A5099;--violet-bg:#EEEAF6;
+    --display:'Space Grotesk',sans-serif;--body:'Inter',sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{background:var(--paper);color:var(--text);font-family:var(--body);line-height:1.6;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:860px;margin:0 auto;padding:0 18px}
+
+  header{padding:46px 0 14px}
+  .kick{font-family:var(--display);font-size:12.5px;font-weight:600;letter-spacing:.08em;color:var(--brass);text-transform:uppercase}
+  h1{font-family:var(--display);font-weight:700;font-size:clamp(27px,5.6vw,42px);line-height:1.08;letter-spacing:-.02em;margin:12px 0 0;color:#13181E}
+  .sub{color:var(--muted);font-size:clamp(15px,2.6vw,17px);margin-top:14px;max-width:640px}
+  .demo{font-family:var(--display);font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--blue);background:var(--blue-bg);border:1px solid #bcdcef;border-radius:6px;padding:4px 9px;display:inline-block;margin:16px 0 0}
+
+  /* seller selector */
+  .sellers{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;margin-top:18px;scrollbar-width:none}
+  .sellers::-webkit-scrollbar{display:none}
+  .sl{flex-shrink:0;display:flex;align-items:center;gap:9px;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:7px 14px 7px 8px;cursor:pointer}
+  .sl.on{border-color:var(--brass);background:var(--brass-bg)}
+  .sl .av{width:30px;height:30px;border-radius:50%;background:var(--brass-soft);color:#6b4d12;font-family:var(--display);font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center}
+  .sl.on .av{background:var(--brass);color:#fff}
+  .sl .snm{font-family:var(--display);font-weight:600;font-size:13.5px;color:#13181E}
+  .sl .srole{font-size:10px;color:var(--muted)}
+
+  .toggle{display:inline-flex;background:var(--surface-2);border:1px solid var(--line);border-radius:999px;padding:3px;margin-top:16px;gap:2px}
+  .toggle span{font-family:var(--display);font-weight:600;font-size:12.5px;padding:6px 16px;border-radius:999px;color:var(--muted)}
+  .toggle span.on{background:var(--surface);color:var(--brass);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+
+  h2{font-family:var(--display);font-weight:600;font-size:clamp(19px,3.8vw,25px);letter-spacing:-.015em;color:#13181E}
+  .sec{padding:34px 0 6px}
+  .sn{font-family:var(--display);font-size:13px;font-weight:700;color:var(--brass);letter-spacing:.05em}
+  .lead{color:var(--muted);font-size:14px;margin:7px 0 18px;max-width:640px}
+
+  /* KPI row */
+  .kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:9px}
+  .kpi{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 10px;text-align:center}
+  .kpi .n{font-family:var(--display);font-weight:700;font-size:clamp(19px,3vw,26px);color:#13181E;line-height:1}
+  .kpi .n small{font-size:12px;color:var(--muted);font-weight:500}
+  .kpi .l{font-size:10px;color:var(--muted);margin-top:5px;line-height:1.2}
+  .kpi.g .n{color:var(--mint)}.kpi.b .n{color:var(--blue)}
+
+  /* weekly schedule */
+  .week{display:grid;grid-template-columns:repeat(6,1fr);gap:9px;overflow-x:auto}
+  .day{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:11px;min-width:118px}
+  .day .dh{font-family:var(--display);font-weight:700;font-size:12px;color:#13181E;display:flex;justify-content:space-between;margin-bottom:9px;padding-bottom:8px;border-bottom:1px solid var(--surface-2)}
+  .day .dh .dd{color:var(--muted);font-weight:500;font-size:11px}
+  .day.today{border-color:var(--brass);background:var(--brass-bg)}
+  .visit{font-size:11.5px;padding:7px 8px;border-radius:8px;margin-bottom:6px;background:var(--surface-2);border:1px solid var(--line);position:relative;padding-left:22px}
+  .visit:last-child{margin-bottom:0}
+  .visit::before{content:"";position:absolute;left:8px;top:11px;width:8px;height:8px;border-radius:50%}
+  .visit.done::before{background:var(--mint)}
+  .visit.plan::before{background:var(--brass-soft)}
+  .visit.miss::before{background:var(--rose)}
+  .visit b{color:#13181E;font-weight:600;display:block}
+  .visit span{color:var(--muted);font-size:10px}
+  .leg2{display:flex;gap:14px;flex-wrap:wrap;margin-top:12px;font-size:11.5px;color:var(--muted)}
+  .leg2 i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:middle}
+
+  /* month summary */
+  .msum{display:grid;grid-template-columns:repeat(4,1fr);gap:9px}
+  .mc{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px}
+  .mc .mn{font-family:var(--display);font-weight:700;font-size:20px;color:#13181E}
+  .mc .ml{font-size:11.5px;color:var(--muted);margin-top:3px}
+  .mc .mbar{height:6px;background:#E7E2D8;border-radius:4px;margin-top:9px;overflow:hidden}
+  .mc .mbar i{display:block;height:100%;background:var(--brass);border-radius:4px}
+
+  /* performance vs target */
+  .perf{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:17px}
+  .prow{margin-bottom:15px}.prow:last-child{margin-bottom:0}
+  .prow .pl{display:flex;justify-content:space-between;font-size:13.5px;margin-bottom:6px}
+  .prow .pl b{color:#13181E;font-weight:600}
+  .prow .pl .pv{color:var(--muted)}
+  .prow .pl .pv b{color:var(--brass)}
+  .ptrack{height:11px;background:#E7E2D8;border-radius:7px;overflow:hidden;position:relative}
+  .pfill{height:100%;border-radius:7px;background:var(--mint)}
+  .pfill.under{background:var(--brass)}
+  .pfill.low{background:var(--rose)}
+  .ptarget{position:absolute;top:-3px;bottom:-3px;width:2px;background:#13181E;opacity:.4}
+
+  /* two col */
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:17px}
+  .card .ch{font-family:var(--display);font-weight:600;font-size:14px;color:#13181E;margin-bottom:14px}
+
+  /* portfolio donut */
+  .donut-wrap{display:flex;align-items:center;gap:15px}
+  .donut{width:96px;height:96px;border-radius:50%;flex-shrink:0;
+    background:conic-gradient(var(--mint) 0 33%,var(--blue) 33% 81%,#C99A2E 81% 93%,var(--rose) 93% 100%);
+    display:flex;align-items:center;justify-content:center;position:relative}
+  .donut::after{content:"";width:56px;height:56px;background:var(--surface);border-radius:50%}
+  .donut .dc{position:absolute;font-family:var(--display);font-weight:700;font-size:17px;color:#13181E}
+  .leg{display:flex;flex-direction:column;gap:7px;font-size:12.5px}
+  .leg .li{display:flex;align-items:center;gap:8px;color:#37424D}
+  .leg .dot{width:11px;height:11px;border-radius:3px;flex-shrink:0}
+  .leg .li b{color:#13181E;margin-left:auto;font-weight:600}
+
+  /* funnel */
+  .funnel{display:flex;flex-direction:column;gap:7px}
+  .fstep{display:flex;align-items:center;gap:11px}
+  .fbar{height:34px;border-radius:8px;display:flex;align-items:center;padding:0 12px;color:#fff;font-family:var(--display);font-weight:700;font-size:14px;min-width:46px}
+  .fstep .fl{font-size:12.5px;color:#37424D}
+  .fstep .fl b{color:#13181E;font-weight:600;display:block}
+  .fstep .fl span{color:var(--muted);font-size:11px}
+
+  /* leaderboard */
+  .lb{background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+  .lbhead,.lbrow{display:grid;grid-template-columns:28px 1.4fr .8fr .8fr .8fr;gap:8px;padding:11px 15px;align-items:center;font-size:13px}
+  .lbhead{background:var(--surface-2);font-family:var(--display);font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+  .lbrow{border-top:1px solid var(--surface-2)}
+  .lbrow.me{background:var(--brass-bg)}
+  .lbrow .rk{font-family:var(--display);font-weight:700;color:var(--brass)}
+  .lbrow .nm{font-family:var(--display);font-weight:600;color:#13181E;display:flex;align-items:center;gap:8px}
+  .lbrow .nm .av{width:24px;height:24px;border-radius:50%;background:var(--brass-soft);color:#6b4d12;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center}
+  .lbrow .num{font-family:var(--display);font-weight:600;color:#13181E}
+  .lbrow .num small{color:var(--muted);font-weight:500;font-size:11px}
+
+  /* auto note */
+  .auto{background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-top:6px}
+  .when{background:var(--surface-2);border-bottom:1px solid var(--line);padding:13px 17px;font-family:var(--display);font-weight:600;font-size:15px;color:#13181E;display:flex;gap:9px;align-items:baseline}
+  .when .w{font-size:11px;font-weight:700;color:var(--brass);letter-spacing:.08em;flex-shrink:0}
+  .arow{display:grid;grid-template-columns:74px 1fr;gap:13px;padding:11px 17px;border-bottom:1px solid var(--surface-2);font-size:14px}
+  .arow:last-child{border-bottom:none}
+  .arow .tag{font-family:var(--display);font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding-top:3px}
+  .arow.do .tag{color:var(--blue)}.arow.rem .tag{color:var(--brass)}.arow.rec .tag{color:var(--mint)}
+  .arow .v{color:#37424D}.arow .v b{color:#13181E;font-weight:600}
+
+  footer{padding:32px 0 54px;border-top:1px solid var(--line);margin-top:34px;color:#8C949C;font-size:12.5px}
+
+  @media(max-width:680px){
+    .kpis{grid-template-columns:repeat(3,1fr)}
+    .msum{grid-template-columns:1fr 1fr}
+    .two{grid-template-columns:1fr}
+    .lbhead,.lbrow{grid-template-columns:24px 1.4fr .7fr .7fr}
+    .lbhead .h-vw,.lbrow .c-vw{display:none}
+    .arow{grid-template-columns:1fr;gap:3px}.arow .tag{padding-top:0}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="kick">GTG · Sales Team</div>
+    <h1>Seller performance &amp; schedule</h1>
+    <p class="sub">Each seller's weekly and monthly plan, plus a live board showing how well they work their agencies and customers — viewings, closings, and target vs. actual.</p>
+    <span class="demo">Example data — shows the layout</span>
+  </header>
+
+  <!-- seller selector -->
+  <div class="sellers">
+    <div class="sl on"><div class="av">B</div><div><div class="snm">K.Boy</div><div class="srole">Seller · S1</div></div></div>
+    <div class="sl"><div class="av">M</div><div><div class="snm">K.Mint</div><div class="srole">Seller · S2</div></div></div>
+    <div class="sl"><div class="av">A</div><div><div class="snm">K.Aof</div><div class="srole">Seller · S3</div></div></div>
+    <div class="sl"><div class="av">N</div><div><div class="snm">K.Nan</div><div class="srole">Seller · S4</div></div></div>
+    <div class="sl"><div class="av">★</div><div><div class="snm">Whole team</div><div class="srole">Compare all</div></div></div>
+  </div>
+
+  <div class="toggle"><span class="on">This week</span><span>This month</span></div>
+
+  <!-- KPI snapshot -->
+  <div class="sec">
+    <div class="sn">SNAPSHOT</div>
+    <h2>K.Boy — this month so far</h2>
+    <p class="lead">The headline numbers, updated live as activities are logged.</p>
+    <div class="kpis">
+      <div class="kpi"><div class="n">68<small>/72</small></div><div class="l">Agency visits</div></div>
+      <div class="kpi"><div class="n">210<small>/240</small></div><div class="l">Calls / msgs</div></div>
+      <div class="kpi b"><div class="n">22</div><div class="l">Viewings</div></div>
+      <div class="kpi b"><div class="n">14</div><div class="l">Quotations</div></div>
+      <div class="kpi"><div class="n">6</div><div class="l">Holding</div></div>
+      <div class="kpi g"><div class="n">4</div><div class="l">Closed</div></div>
+    </div>
+  </div>
+
+  <!-- weekly schedule -->
+  <div class="sec">
+    <div class="sn">SCHEDULE</div>
+    <h2>Weekly plan</h2>
+    <p class="lead">The manager assigns the plan (6 agencies/day); the board tracks what's done, planned, or missed.</p>
+    <div class="week">
+      <div class="day"><div class="dh">Mon <span class="dd">16</span></div>
+        <div class="visit done"><b>Sunrise Property</b><span>Visit · done</span></div>
+        <div class="visit done"><b>Golden Key</b><span>Visit · done</span></div>
+        <div class="visit done"><b>Asia Homes</b><span>Call · done</span></div>
+      </div>
+      <div class="day"><div class="dh">Tue <span class="dd">17</span></div>
+        <div class="visit done"><b>Blue Sea</b><span>Visit · done</span></div>
+        <div class="visit done"><b>City Invest</b><span>Visit · done</span></div>
+        <div class="visit miss"><b>Pattaya Estate</b><span>Visit · missed</span></div>
+      </div>
+      <div class="day"><div class="dh">Wed <span class="dd">18</span></div>
+        <div class="visit done"><b>City Invest</b><span>Visit · done</span></div>
+        <div class="visit done"><b>Golden Key</b><span>Call · done</span></div>
+        <div class="visit done"><b>Star Homes</b><span>Visit · done</span></div>
+      </div>
+      <div class="day"><div class="dh">Thu <span class="dd">19</span></div>
+        <div class="visit done"><b>Sunrise Property</b><span>Visit · done</span></div>
+        <div class="visit done"><b>Blue Sea</b><span>Visit · done</span></div>
+        <div class="visit done"><b>Asia Homes</b><span>Visit · done</span></div>
+      </div>
+      <div class="day today"><div class="dh">Fri <span class="dd">20</span></div>
+        <div class="visit done"><b>Golden Key</b><span>Visit · done</span></div>
+        <div class="visit plan"><b>City Invest</b><span>Visit · planned</span></div>
+        <div class="visit plan"><b>Pattaya Estate</b><span>Visit · planned</span></div>
+      </div>
+      <div class="day"><div class="dh">Sat <span class="dd">21</span></div>
+        <div class="visit plan"><b>Star Homes</b><span>Visit · planned</span></div>
+        <div class="visit plan"><b>Asia Homes</b><span>Call · planned</span></div>
+      </div>
+    </div>
+    <div class="leg2"><span><i style="background:var(--mint)"></i>Done</span><span><i style="background:var(--brass-soft)"></i>Planned</span><span><i style="background:var(--rose)"></i>Missed</span></div>
+  </div>
+
+  <!-- monthly summary -->
+  <div class="sec">
+    <div class="sn">MONTH</div>
+    <h2>Monthly plan progress</h2>
+    <div class="msum">
+      <div class="mc"><div class="mn">68<span style="font-size:13px;color:var(--muted)">/72</span></div><div class="ml">Visits done</div><div class="mbar"><i style="width:94%"></i></div></div>
+      <div class="mc"><div class="mn">39<span style="font-size:13px;color:var(--muted)">/42</span></div><div class="ml">Agencies covered</div><div class="mbar"><i style="width:93%"></i></div></div>
+      <div class="mc"><div class="mn">35<span style="font-size:13px;color:var(--muted)">/42</span></div><div class="ml">Hit 2×/month</div><div class="mbar"><i style="width:83%"></i></div></div>
+      <div class="mc"><div class="mn">18<span style="font-size:13px;color:var(--muted)">/20</span></div><div class="ml">Post-activities</div><div class="mbar"><i style="width:90%"></i></div></div>
+    </div>
+  </div>
+
+  <!-- performance vs target -->
+  <div class="sec">
+    <div class="sn">PERFORMANCE</div>
+    <h2>Target vs. actual</h2>
+    <p class="lead">The black line is the target. Green = on/above, amber = a little under, red = needs attention.</p>
+    <div class="perf">
+      <div class="prow"><div class="pl"><b>Agency visits</b><div class="pv">68 of <b>72</b></div></div><div class="ptrack"><div class="pfill" style="width:94%"></div><div class="ptarget" style="left:100%"></div></div></div>
+      <div class="prow"><div class="pl"><b>Calls / messages</b><div class="pv">210 of <b>240</b></div></div><div class="ptrack"><div class="pfill under" style="width:87%"></div><div class="ptarget" style="left:100%"></div></div></div>
+      <div class="prow"><div class="pl"><b>Viewings</b><div class="pv">22 of <b>24</b></div></div><div class="ptrack"><div class="pfill" style="width:92%"></div><div class="ptarget" style="left:100%"></div></div></div>
+      <div class="prow"><div class="pl"><b>Closings</b><div class="pv">4 of <b>6</b></div></div><div class="ptrack"><div class="pfill low" style="width:67%"></div><div class="ptarget" style="left:100%"></div></div></div>
+    </div>
+  </div>
+
+  <!-- agency health + funnel -->
+  <div class="sec">
+    <div class="sn">QUALITY</div>
+    <h2>How well they work agencies &amp; customers</h2>
+    <div class="two">
+      <div class="card">
+        <div class="ch">Their agency portfolio (42)</div>
+        <div class="donut-wrap">
+          <div class="donut"><span class="dc">42</span></div>
+          <div class="leg">
+            <div class="li"><span class="dot" style="background:var(--mint)"></span>Grade A (sold) <b>14</b></div>
+            <div class="li"><span class="dot" style="background:var(--blue)"></span>Active <b>20</b></div>
+            <div class="li"><span class="dot" style="background:#C99A2E"></span>At-risk <b>5</b></div>
+            <div class="li"><span class="dot" style="background:var(--rose)"></span>Inactive <b>3</b></div>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="ch">Customer funnel (this month)</div>
+        <div class="funnel">
+          <div class="fstep"><div class="fbar" style="width:100%;background:var(--blue)">22</div><div class="fl"><b>Viewings</b></div></div>
+          <div class="fstep"><div class="fbar" style="width:64%;background:var(--violet)">14</div><div class="fl"><b>Quotations</b><span>64% of viewings</span></div></div>
+          <div class="fstep"><div class="fbar" style="width:27%;background:var(--brass)">6</div><div class="fl"><b>Holding</b><span>27%</span></div></div>
+          <div class="fstep"><div class="fbar" style="width:18%;background:var(--mint)">4</div><div class="fl"><b>Closed</b><span>18% close rate</span></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- leaderboard -->
+  <div class="sec">
+    <div class="sn">TEAM</div>
+    <h2>Seller leaderboard</h2>
+    <p class="lead">Compare the whole team this month — visits, viewings and closings.</p>
+    <div class="lb">
+      <div class="lbhead"><div>#</div><div>Seller</div><div>Visits</div><div class="h-vw">Viewings</div><div>Closed</div></div>
+      <div class="lbrow"><div class="rk">1</div><div class="nm"><span class="av">M</span>K.Mint</div><div class="num">61</div><div class="num c-vw">19</div><div class="num" style="color:var(--mint)">5</div></div>
+      <div class="lbrow me"><div class="rk">2</div><div class="nm"><span class="av">B</span>K.Boy</div><div class="num">68</div><div class="num c-vw">22</div><div class="num" style="color:var(--mint)">4</div></div>
+      <div class="lbrow"><div class="rk">3</div><div class="nm"><span class="av">A</span>K.Aof</div><div class="num">55</div><div class="num c-vw">16</div><div class="num" style="color:var(--mint)">3</div></div>
+      <div class="lbrow"><div class="rk">4</div><div class="nm"><span class="av">N</span>K.Nan</div><div class="num">49</div><div class="num c-vw">14</div><div class="num" style="color:var(--mint)">2</div></div>
+    </div>
+  </div>
+
+  <!-- how it's tracked -->
+  <div class="sec">
+    <div class="sn">HOW IT WORKS</div>
+    <h2>It tracks itself</h2>
+    <p class="lead">No manual scorekeeping — every board fills from the activities staff already log.</p>
+    <div class="auto">
+      <div class="when"><span class="w">WHEN</span> A seller logs a visit, call, viewing or closing</div>
+      <div class="arow do"><div class="tag">Auto</div><div class="v">Updates their schedule, KPIs, funnel and the team leaderboard <b>instantly</b>.</div></div>
+      <div class="arow rem"><div class="tag">Reminds</div><div class="v">Flags anyone falling behind target, or an agency not visited on its 2×/month schedule.</div></div>
+      <div class="arow rec"><div class="tag">Records</div><div class="v">Feeds the manager's evening review and the monthly performance evaluation.</div></div>
+    </div>
+  </div>
+
+  <footer>
+    GTG · Seller performance &amp; schedule dashboard. Part of the company operating system.<br>
+    Numbers are examples to show the layout; the real board fills from Venio activity logs.
+  </footer>
+
+</div>
+</body>
+</html>

@@ -17,6 +17,11 @@ export class DashboardController {
     return this.service.weekly();
   }
 
+  @Get('overview')
+  overview() {
+    return this.service.overview();
+  }
+
   @Get('today-plans')
   todayPlans(
     @Query('date') date?: string,

@@ -1,0 +1,183 @@
+import { useEffect, useState } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
+import {
+  Box, Typography, Paper, Stack, Chip, Button, Tabs, Tab, Divider, IconButton, Grid,
+  CircularProgress, LinearProgress, Tooltip,
+} from '@mui/material';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import EditIcon from '@mui/icons-material/Edit';
+import PhoneIcon from '@mui/icons-material/Phone';
+import SmartphoneIcon from '@mui/icons-material/Smartphone';
+import EmailIcon from '@mui/icons-material/Email';
+import StorefrontIcon from '@mui/icons-material/Storefront';
+import { api, errMsg } from '../api/client';
+import CustomerFormDialog from '../components/CustomerFormDialog';
+import CustomerRecords from '../components/CustomerRecords';
+import QuotationTab from '../components/QuotationTab';
+
+const PIPELINE = ['lead', 'prospect', 'customer'];
+const PIPELINE_LABEL: Record<string, string> = { lead: 'Lead', prospect: 'Prospect', customer: 'Customer' };
+// tabs implemented now vs planned (kept visible so the structure matches the spec)
+const TABS = ['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'Conversation', 'Activity', 'Quotation', 'Sales Order', 'Contract', 'Case', 'Expense', 'Files', 'Warranty', 'Satisfaction', 'Event'];
+const IMPLEMENTED = new Set(['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'Conversation', 'Activity', 'Quotation', 'Sales Order', 'Contract', 'Warranty', 'Case', 'Expense', 'Event', 'Satisfaction']);
+// map tab name → generic record kind (Quotation/Sales Order use the custom QuotationTab)
+const TAB_KIND: Record<string, string> = { Contact: 'contact', Address: 'address', Deal: 'deal', Task: 'task', Conversation: 'conversation', Contract: 'contract', Warranty: 'warranty', Case: 'case', Expense: 'expense', Event: 'event', Satisfaction: 'satisfaction' };
+const QUOTE_KIND: Record<string, string> = { Quotation: 'quotation', 'Sales Order': 'sales_order' };
+
+export default function CustomerDetailPage() {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const [c, setC] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [tab, setTab] = useState('Home');
+  const [editOpen, setEditOpen] = useState(false);
+  const [counts, setCounts] = useState<Record<string, number>>({});
+
+  const load = () => {
+    setLoading(true);
+    api.get(`/customer-leads/${id}`).then((r) => setC(r.data)).catch((e) => setError(errMsg(e))).finally(() => setLoading(false));
+    api.get(`/customer-leads/${id}/record-counts`).then((r) => setCounts(r.data ?? {})).catch(() => {});
+  };
+  useEffect(() => { load(); /* eslint-disable-next-line */ }, [id]);
+
+  if (loading) return <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box>;
+  if (error || !c) return <Box sx={{ p: 4 }}><Typography color="error">{error || 'Customer not found'}</Typography></Box>;
+
+  const stageIdx = PIPELINE.indexOf(c.primaryType);
+
+  const InfoRow = ({ label, value }: { label: string; value?: any }) => (
+    <Stack direction="row" justifyContent="space-between" sx={{ py: 0.5 }}>
+      <Typography variant="caption" color="text.secondary">{label}</Typography>
+      <Typography variant="caption" fontWeight={600} sx={{ textAlign: 'right', maxWidth: 180 }}>{value || '—'}</Typography>
+    </Stack>
+  );
+
+  return (
+    <Box>
+      <Stack direction="row" alignItems="center" spacing={1} mb={2}>
+        <IconButton size="small" onClick={() => navigate('/customers')}><ArrowBackIcon /></IconButton>
+        <StorefrontIcon color="primary" />
+        <Typography variant="h5" fontWeight={800}>{c.name}</Typography>
+        <Chip size="small" label={c.languageTag || 'N/A'} />
+        <Box sx={{ flexGrow: 1 }} />
+        <Button variant="outlined" startIcon={<EditIcon />} onClick={() => setEditOpen(true)}>Edit</Button>
+      </Stack>
+
+      <Grid container spacing={2}>
+        {/* Main tab area */}
+        <Grid item xs={12} md={8}>
+          <Paper sx={{ mb: 2 }}>
+            <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" scrollButtons="auto">
+              {TABS.map((tname) => (
+                <Tab key={tname} value={tname}
+                  label={<Stack direction="row" spacing={0.5} alignItems="center"><span>{tname}</span>{!IMPLEMENTED.has(tname) && <Chip label="soon" size="small" sx={{ height: 14, fontSize: 8 }} />}</Stack>} />
+              ))}
+            </Tabs>
+          </Paper>
+
+          <Paper sx={{ p: 2, minHeight: 300 }}>
+            {tab === 'Home' && (
+              <Box>
+                <Typography variant="subtitle2" fontWeight={700} gutterBottom>Overview</Typography>
+                <Grid container spacing={2}>
+                  <Grid item xs={6}><InfoRow label="Pipeline" value={PIPELINE_LABEL[c.primaryType]} /></Grid>
+                  <Grid item xs={6}><InfoRow label="Status" value={c.status} /></Grid>
+                  <Grid item xs={6}><InfoRow label="Source" value={c.source} /></Grid>
+                  <Grid item xs={6}><InfoRow label="Interested In" value={c.interestedIn} /></Grid>
+                  <Grid item xs={6}><InfoRow label="Owner" value={c.ownerName} /></Grid>
+                  <Grid item xs={6}><InfoRow label="Agency" value={c.agencyName} /></Grid>
+                  <Grid item xs={6}><InfoRow label="Next Follow-up" value={c.nextFollowUpAt ? new Date(c.nextFollowUpAt).toLocaleDateString('th-TH') : '—'} /></Grid>
+                  <Grid item xs={6}><InfoRow label="Last Contacted" value={c.lastContactedAt ? new Date(c.lastContactedAt).toLocaleDateString('th-TH') : '—'} /></Grid>
+                </Grid>
+              </Box>
+            )}
+            {tab === 'Business Information' && (
+              <Box>
+                <Typography variant="subtitle2" fontWeight={700} gutterBottom>Business Information</Typography>
+                <InfoRow label="Business Name" value={c.name} />
+                <InfoRow label="Business Name (EN)" value={c.businessNameEn} />
+                <InfoRow label="Company Type" value={c.companyType} />
+                <InfoRow label="Classification" value={c.classification} />
+                <InfoRow label="Group" value={c.group} />
+                <InfoRow label="Deal Value" value={c.dealValue ? `THB ${Number(c.dealValue).toLocaleString()}` : '—'} />
+              </Box>
+            )}
+            {TAB_KIND[tab] && (
+              <Box>
+                {tab === 'Deal' && (c.dealStages ?? []).length > 0 && (
+                  <Box sx={{ mb: 2, p: 1, bgcolor: 'action.hover', borderRadius: 1 }}>
+                    <Typography variant="caption" color="text.secondary">From Venio: </Typography>
+                    {c.dealStages.map((s: string) => <Chip key={s} size="small" label={s} sx={{ mr: 0.5 }} />)}
+                    {c.dealValue ? <Chip size="small" color="success" label={`THB ${Number(c.dealValue).toLocaleString()}`} /> : null}
+                  </Box>
+                )}
+                <CustomerRecords customerId={c.id} kind={TAB_KIND[tab]} />
+              </Box>
+            )}
+            {QUOTE_KIND[tab] && <QuotationTab customerId={c.id} kind={QUOTE_KIND[tab]} />}
+            {tab === 'Activity' && (
+              <Box>
+                <Typography variant="subtitle2" fontWeight={700} gutterBottom>Activity Overview</Typography>
+                {Object.keys(counts).length === 0 ? (
+                  <Typography variant="body2" color="text.secondary">No activity yet — add from the tabs (Conversation/Task/Deal/…)</Typography>
+                ) : (
+                  <Grid container spacing={1}>
+                    {Object.entries(counts).map(([k, v]) => (
+                      <Grid item xs={6} sm={4} key={k}>
+                        <Paper variant="outlined" sx={{ p: 1.5, textAlign: 'center' }}>
+                          <Typography variant="h5" fontWeight={800} color="primary.main">{v}</Typography>
+                          <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'capitalize' }}>{k.replace('_', ' ')}</Typography>
+                        </Paper>
+                      </Grid>
+                    ))}
+                  </Grid>
+                )}
+              </Box>
+            )}
+            {!IMPLEMENTED.has(tab) && tab !== 'Activity' && (
+              <Box sx={{ textAlign: 'center', py: 6, color: 'text.secondary' }}>
+                <Typography variant="body2">The "{tab}" tab is coming in the next phase — the entity structure is already in the plan</Typography>
+              </Box>
+            )}
+          </Paper>
+        </Grid>
+
+        {/* Right — Customer Details panel */}
+        <Grid item xs={12} md={4}>
+          <Paper sx={{ p: 2 }}>
+            <Typography variant="subtitle2" fontWeight={700} gutterBottom>Customer Details</Typography>
+            {/* pipeline progress */}
+            <Box sx={{ mb: 2 }}>
+              <Stack direction="row" justifyContent="space-between" sx={{ mb: 0.5 }}>
+                {PIPELINE.map((p, i) => (
+                  <Typography key={p} variant="caption" fontWeight={i <= stageIdx ? 700 : 400} color={i <= stageIdx ? 'primary.main' : 'text.disabled'}>{PIPELINE_LABEL[p]}</Typography>
+                ))}
+              </Stack>
+              <LinearProgress variant="determinate" value={((stageIdx + 1) / 3) * 100} sx={{ height: 8, borderRadius: 4 }} />
+            </Box>
+            <Divider sx={{ my: 1 }} />
+            <Stack direction="row" spacing={1} sx={{ my: 1 }}>
+              <Tooltip title={c.phone || 'no phone'}><span><IconButton size="small" disabled={!c.phone} onClick={() => c.phone && (window.location.href = `tel:${c.phone}`)}><PhoneIcon fontSize="small" color={c.phone ? 'primary' : 'disabled'} /></IconButton></span></Tooltip>
+              <Tooltip title={c.mobile || 'no mobile'}><span><IconButton size="small" disabled={!c.mobile} onClick={() => c.mobile && (window.location.href = `sms:${c.mobile}`)}><SmartphoneIcon fontSize="small" color={c.mobile ? 'primary' : 'disabled'} /></IconButton></span></Tooltip>
+              <Tooltip title={c.email || 'no email'}><span><IconButton size="small" disabled={!c.email} onClick={() => c.email && (window.location.href = `mailto:${c.email}`)}><EmailIcon fontSize="small" color={c.email ? 'primary' : 'disabled'} /></IconButton></span></Tooltip>
+            </Stack>
+            <InfoRow label="Telephone" value={c.phone} />
+            <InfoRow label="Mobile" value={c.mobile} />
+            <InfoRow label="Email" value={c.email} />
+            <InfoRow label="Source Of Customer" value={c.source} />
+            <InfoRow label="Interested In" value={c.interestedIn} />
+            <Box sx={{ mt: 1 }}>
+              <Typography variant="caption" color="text.secondary">Tags</Typography>
+              <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap mt={0.5}>
+                {(c.tags ?? []).length ? c.tags.map((t: string) => <Chip key={t} size="small" label={t} />) : <Typography variant="caption" color="text.disabled">—</Typography>}
+              </Stack>
+            </Box>
+          </Paper>
+        </Grid>
+      </Grid>
+
+      {editOpen && <CustomerFormDialog id={c.id} onClose={() => setEditOpen(false)} onSaved={load} />}
+    </Box>
+  );
+}

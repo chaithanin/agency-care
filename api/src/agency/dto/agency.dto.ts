@@ -15,11 +15,16 @@ import {
 import { AgencyLevel, AgencyStatus } from '@prisma/client';
 
 export class CreateAgencyDto {
+  @IsOptional()
   @IsString()
-  code!: string;
+  code?: string; // ว่างได้ — service จะ gen ให้อัตโนมัติ
 
   @IsString()
   name!: string;
+
+  @IsOptional()
+  @IsString()
+  status?: string; // active / inactive
 
   @IsOptional()
   @IsString()
@@ -80,6 +85,10 @@ export class CreateAgencyDto {
   @IsOptional()
   @IsString()
   website?: string;
+
+  @IsOptional()
+  @IsString()
+  locationLink?: string;
 
   @IsOptional()
   @IsString()
@@ -183,6 +192,18 @@ export class CreateAgencyDto {
   @IsOptional()
   @IsString()
   otherSocial?: string;
+
+  @IsOptional()
+  @IsString()
+  marketingMaterials?: string;
+
+  @IsOptional()
+  @IsString()
+  promotions?: string;
+
+  @IsOptional()
+  @IsString()
+  groupChatLink?: string;
 
   // Specialisation
   @IsOptional()

@@ -8,6 +8,8 @@ import {
 } from 'recharts';
 import { Assessment, Refresh } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
+import { ExportPdfButton } from '../components/ExportPdfButton';
+import DateRangeFilter from '../components/DateRangeFilter';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -133,8 +135,8 @@ export default function OneReportTab() {
 
   const ohData = sellers.map((s) => ({
     name: shortName(s.name),
-    'Actual OH': s.ohCount,
-    'OH Target': s.ohTarget,
+    'Actual Open House': s.ohCount,
+    'Open House Target': s.ohTarget,
   }));
 
   const customerData = sellers.map((s) => ({
@@ -158,24 +160,23 @@ export default function OneReportTab() {
       {/* Filter */}
       <Paper sx={{ p: 2, mb: 3, borderRadius: 2 }}>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} flexWrap="wrap" useFlexGap alignItems="center">
-          <TextField size="small" type="date" label="From" value={from}
-            onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
-          <TextField size="small" type="date" label="To" value={to}
-            onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
+          <DateRangeFilter value={{ from, to }} onChange={(r) => { setFrom(r.from); setTo(r.to); }} />
           <TextField size="small" label="Visit Target/Person" type="number" value={visitTarget}
             onChange={(e) => setVisitTarget(e.target.value)} sx={{ width: 140 }} />
-          <TextField size="small" label="OH Target/Person" type="number" value={ohTarget}
+          <TextField size="small" label="Open House Target/Person" type="number" value={ohTarget}
             onChange={(e) => setOhTarget(e.target.value)} sx={{ width: 130 }} />
           <TextField size="small" label="Call Target/Person" type="number" value={callTarget}
             onChange={(e) => setCallTarget(e.target.value)} sx={{ width: 130 }} />
           <Button variant="contained" startIcon={<Refresh />} onClick={load} disabled={loading}>
             Refresh
           </Button>
+          <ExportPdfButton tableId="onereport-report" filename="OneReport" title="One Report — Summary Dashboard" />
         </Stack>
       </Paper>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
+      <Box id="onereport-report">
       {/* Title */}
       <Typography variant="h5" fontWeight={900} align="center" mb={3} letterSpacing={1}>
         Summary Dashboard
@@ -249,11 +250,11 @@ export default function OneReportTab() {
                   <YAxis allowDecimals={false} />
                   <ReTooltip content={<ChartTooltip />} />
                   <Legend />
-                  <Bar dataKey="Actual OH" fill="#1565c0" radius={[4, 4, 0, 0]}>
+                  <Bar dataKey="Actual Open House" fill="#1565c0" radius={[4, 4, 0, 0]}>
                     {ohData.map((_, i) => <Cell key={i} fill={BAR_COLORS[i % BAR_COLORS.length]} />)}
-                    <LabelList dataKey="Actual OH" position="top" style={{ fontSize: 12, fontWeight: 700 }} />
+                    <LabelList dataKey="Actual Open House" position="top" style={{ fontSize: 12, fontWeight: 700 }} />
                   </Bar>
-                  <Bar dataKey="OH Target" fill="#b0bec5" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="Open House Target" fill="#b0bec5" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ChartCard>
             </Grid>
@@ -327,6 +328,7 @@ export default function OneReportTab() {
           <Typography color="text.secondary">No data available for the selected period</Typography>
         </Paper>
       )}
+      </Box>
     </Box>
   );
 }

@@ -57,14 +57,14 @@ interface UnassignedAgency {
 const MAX_PER_SALES_KEY = 'autoAssign.maxPerSales';
 
 export default function AutoAssignPage() {
-  const { t, lang } = useT();
+  const { t } = useT();
   const [activeTab, setActiveTab] = useState(0);
   const [proposal, setProposal] = useState<ProposalRow[] | null>(null);
   const [summary, setSummary] = useState<SummaryRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState('');
-  const [filterEmp, setFilterEmp] = useState<string | null>(null); // คลิกชื่อเพื่อฟิลเตอร์
-  const [maxPerSales, setMaxPerSales] = useState(() => localStorage.getItem(MAX_PER_SALES_KEY) ?? '30'); // Phase 5: จำกัด/คน
+  const [filterEmp, setFilterEmp] = useState<string | null>(null); // click a name to filter
+  const [maxPerSales, setMaxPerSales] = useState(() => localStorage.getItem(MAX_PER_SALES_KEY) ?? '30'); // Phase 5: limit per person
   const [unassignedAgencies, setUnassignedAgencies] = useState<UnassignedAgency[]>([]);
   const [showUnassigned, setShowUnassigned] = useState(false);
   const [history, setHistory] = useState<AssignmentHistory[]>([]);
@@ -151,9 +151,7 @@ export default function AutoAssignPage() {
   const apply = async () => {
     if (!proposal) return;
     const confirmed = window.confirm(
-      lang === 'th'
-        ? `ยืนยันการแบ่ง Agency ${proposal.filter((p) => p.employeeId).length} ร้านให้เซลส์? การกระทำนี้จะเปลี่ยน Assignment ที่มีอยู่`
-        : `Apply assignment for ${proposal.filter((p) => p.employeeId).length} agencies? This will replace existing assignments.`
+      `Apply assignment for ${proposal.filter((p) => p.employeeId).length} agencies? This will replace existing assignments.`
     );
     if (!confirmed) return;
     setLoading(true);
@@ -161,7 +159,7 @@ export default function AutoAssignPage() {
     try {
       const assignments = proposal.map((p) => ({ agencyId: p.agencyId, employeeId: p.employeeId }));
       const { data } = await api.post('/auto-assign/apply', { assignments });
-      setMsg(lang === 'th' ? `ยืนยันการแบ่งแล้ว ${data.applied} ร้าน` : `Applied to ${data.applied} agencies`);
+      setMsg(`Applied to ${data.applied} agencies`);
       setProposal(null);
     } catch (e) {
       setMsg(errMsg(e));
@@ -197,7 +195,7 @@ export default function AutoAssignPage() {
                 {t('aa.apply')}
               </Button>
             )}
-            {summary.length > 0 && <PdfExportButton targetRef={pdfRef} filename="จัดทีม-AI.pdf" />}
+            {summary.length > 0 && <PdfExportButton targetRef={pdfRef} filename="team-assignment-AI.pdf" />}
           </Stack>
         )}
       </Stack>
@@ -211,9 +209,7 @@ export default function AutoAssignPage() {
       {activeTab === 0 && (
         <>
           <Typography variant="body2" color="text.secondary" mb={2}>
-            {lang === 'th'
-              ? <>แบ่ง Agency ให้เฉพาะ <b>Sales</b> (ไม่รวม Closer) บาลานซ์ตามโซน — จำกัด {maxPerSales || '∞'} ร้าน/คน ตามกฎ Phase 5</>
-              : <>Distribute agencies to <b>Sales</b> only (no Closers), balanced by zone — limit {maxPerSales || '∞'}/person (Phase 5)</>}
+            Distribute agencies to <b>Sales</b> only (no Closers), balanced by zone — limit {maxPerSales || '∞'}/person (Phase 5)
           </Typography>
 
           {loading && <LinearProgress sx={{ mb: 2 }} />}
@@ -257,7 +253,7 @@ export default function AutoAssignPage() {
 
           {unassignedAgencies.length > 0 && (
             <Collapse in={showUnassigned}>
-              <Paper sx={{ p: 2, mb: 2, border: '1px solid', borderColor: 'warning.main' }}>
+              <Paper sx={{ p: 2, mb: 2, border: '1px solid', borderColor: 'warning.main', overflowX: 'auto' }}>
                 <Typography variant="subtitle2" fontWeight={700} color="warning.dark" mb={1}>
                   {t('aa.unassignedAgencies')} ({unassignedAgencies.length})
                 </Typography>
@@ -329,7 +325,7 @@ export default function AutoAssignPage() {
                 </Stack>
               </Paper>
 
-              <Paper>
+              <Paper sx={{ overflowX: 'auto' }}>
                 <Table size="small">
                   <TableHead>
                     <TableRow>
@@ -382,7 +378,7 @@ export default function AutoAssignPage() {
             </Typography>
           </Stack>
           {historyLoading && <LinearProgress sx={{ mb: 1 }} />}
-          <Paper>
+          <Paper sx={{ overflowX: 'auto' }}>
             <Table size="small">
               <TableHead>
                 <TableRow>

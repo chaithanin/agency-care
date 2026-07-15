@@ -13,6 +13,7 @@ import {
 import { api, errMsg } from '../api/client';
 import { useT } from '../i18n';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import { ddmmyy } from '../utils/exportName';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface InvItem {
@@ -492,7 +493,7 @@ function LogTab() {
     const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8;' }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = `posm-log-${from}-to-${to}.csv`;
+    a.download = `posm-log-${from}-to-${to}-${ddmmyy()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box, Typography, Paper, Stack, TextField, MenuItem, LinearProgress, Chip, Tooltip,
-  ToggleButton, ToggleButtonGroup, IconButton, Button, FormControl, InputLabel, Select,
+  ToggleButton, ToggleButtonGroup, IconButton, Button, FormControl, InputLabel, Select, CircularProgress,
   OutlinedInput, Checkbox, ListItemText,
 } from '@mui/material';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
@@ -10,7 +10,9 @@ import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
 import DownloadIcon from '@mui/icons-material/Download';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
+import { ddmmyy } from '../utils/exportName';
 import { api } from '../api/client';
+import { useRealtime } from '../realtime/realtime';
 import { exportElementToPdf } from '../utils/pdf';
 import { useAuth } from '../auth/AuthContext';
 import { useT } from '../i18n';
@@ -24,12 +26,12 @@ interface CalData {
   empHolidays: string[];
   sales: { id: string; name: string }[];
 }
-type View = 'day' | 'week' | 'biweek' | 'month';
+type View = 'day' | 'week' | 'biweek' | 'month' | 'timeline';
 
 const thisMonth = () => new Date().toISOString().slice(0, 7);
 const fmt = (d: Date) => d.toISOString().slice(0, 10);
 
-// สร้าง HTML ปฏิทินเดือน (สำหรับ PDF รายคน)
+// Build month calendar HTML (for per-person PDF)
 function buildMonthHTML(d: CalData, title: string, month: string, dow: string[], holLabel: string): string {
   const [y, m] = month.split('-').map(Number);
   const dim = new Date(y, m, 0).getDate();
@@ -58,7 +60,8 @@ export default function CalendarPage() {
   const [month, setMonth] = useState(thisMonth());
   const [empId, setEmpId] = useState('');
   const [view, setView] = useState<View>('month');
-  const [anchor, setAnchor] = useState(0); // index offset (วัน/สัปดาห์)
+  const [anchor, setAnchor] = useState(0); // index offset (day/week)
+  const [tlDate, setTlDate] = useState(() => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }); // timeline day
   const [data, setData] = useState<CalData | null>(null);
   const [exporting, setExporting] = useState(false);
   const [rangeMode, setRangeMode] = useState(false);
@@ -126,21 +129,22 @@ export default function CalendarPage() {
     const blob = new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a'); a.href = url;
-    a.download = `calendar-${rangeMode ? `${rangeFrom}-${rangeTo}` : month}${empId ? `-${data.sales.find((s) => s.id === empId)?.name}` : ''}.csv`;
+    a.download = `calendar-${rangeMode ? `${rangeFrom}-${rangeTo}` : month}${empId ? `-${data.sales.find((s) => s.id === empId)?.name}` : ''}-${ddmmyy()}.csv`;
     a.click(); URL.revokeObjectURL(url);
   };
   const pdfRef = useRef<HTMLDivElement>(null);
   const { user } = useAuth();
   const { t } = useT();
-  const isSales = user?.role === 'sales';
+  // field workers with a personal calendar: both sales and closers
+  const isSales = ['sales', 'closer'].includes(user?.activeRole ?? user?.role ?? '');
   const DOW = [t('cal.dowSun'), t('cal.dowMon'), t('cal.dowTue'), t('cal.dowWed'), t('cal.dowThu'), t('cal.dowFri'), t('cal.dowSat')];
 
-  // PDF: มุมมองปัจจุบัน (ทั้งหมด หรือเซลส์ที่เลือก) - Full width print style
+  // PDF: current view (everyone, or the selected salesperson) - Full width print style
   const exportCurrent = async () => {
     if (!pdfRef.current) return;
     setExporting(true);
     try {
-      // สร้าง container ชั่วคราวสำหรับ export แบบเต็มหน้า
+      // Create a temporary container for full-page export
       const container = document.createElement('div');
       container.style.cssText = `
         position: fixed;
@@ -152,13 +156,13 @@ export default function CalendarPage() {
         font-family: Arial, sans-serif;
       `;
 
-      // เพิ่มหัวข้อ
+      // Add the title
       const title = document.createElement('h2');
       title.textContent = t('cal.title') || 'Site Visit Plans';
       title.style.cssText = 'margin: 0 0 20px 0; font-size: 24px; text-align: center;';
       container.appendChild(title);
 
-      // Clone content และใส่ใน container
+      // Clone content and add it to the container
       const clonedContent = pdfRef.current.cloneNode(true) as HTMLElement;
       clonedContent.style.cssText = 'width: 100%; border: 1px solid #ddd; border-radius: 4px;';
       container.appendChild(clonedContent);
@@ -166,14 +170,14 @@ export default function CalendarPage() {
       document.body.appendChild(container);
       try {
         const who = empId ? data?.sales.find((s) => s.id === empId)?.name ?? 'seller' : t('cal.everyone');
-        await exportElementToPdf(container, `${t('cal.pdfFilename')}-${who}-${month}.pdf`, 'Site Visit Plans');
+        await exportElementToPdf(container, `${t('cal.pdfFilename')}-${who}-${month}.pdf`);
       } finally {
         document.body.removeChild(container);
       }
     } finally { setExporting(false); }
   };
 
-  // PDF: แยกทุกคน (หน้าละคน)
+  // PDF: split by everyone (one page per person)
   const exportPerPerson = async () => {
     if (!data) return;
     setExporting(true);
@@ -215,9 +219,11 @@ export default function CalendarPage() {
     }
   }, [month, empId, isSales, rangeMode, rangeFrom, rangeTo]);
   useEffect(() => { load(); }, [load]);
+  // real-time: refetch when plans/visits change from another device
+  useRealtime(['plans', 'visits', 'matrix'], load);
   useEffect(() => { setAnchor(0); }, [view, month]);
 
-  // คลิกวัน: sales=วันหยุดตัวเอง · manager+เลือกเซลส์=วันหยุด sale คนนั้น · manager+ทุกคน=วันหยุดบริษัท
+  // Click a day: sales=own day off · manager+selected salesperson=that salesperson's day off · manager+everyone=company holiday
   const onDayClick = async (ds: string) => {
     if (isSales) {
       await api.post('/scheduling/my-holidays/toggle', { date: ds });
@@ -349,9 +355,11 @@ export default function CalendarPage() {
     );
   };
 
-  // เดือน = grid 7 คอลัมน์, อื่นๆ = window
+  // month = 7-column grid, others = window
   let content;
-  if (view === 'month') {
+  if (view === 'timeline') {
+    content = <TimelineView date={tlDate} setDate={setTlDate} />;
+  } else if (view === 'month') {
     const lead = monthDates[0].getUTCDay();
     const cells: (Date | null)[] = [...Array(lead).fill(null), ...monthDates];
     while (cells.length % 7 !== 0) cells.push(null);
@@ -517,6 +525,7 @@ export default function CalendarPage() {
             <ToggleButton value="week">{t('cal.week')}</ToggleButton>
             <ToggleButton value="biweek">{t('cal.biweek')}</ToggleButton>
             <ToggleButton value="month">{t('cal.month')}</ToggleButton>
+            <ToggleButton value="timeline">Timeline</ToggleButton>
           </ToggleButtonGroup>
           <TextField select size="small" label={t('c.seller')} value={empId} onChange={(e) => setEmpId(e.target.value)} sx={{ minWidth: 150 }}>
             <MenuItem value="">{t('cal.allCompanyHol')}</MenuItem>
@@ -565,6 +574,67 @@ export default function CalendarPage() {
         {t('cal.hintMain')}
         {isSales ? t('cal.hintSalesClick') : empId ? t('cal.hintMgrSellerClick') : t('cal.hintMgrAllClick')}
       </Typography>
+    </Box>
+  );
+}
+
+// ─────────── Timeline view: time axis 08:00–20:00 (timed Appointments + all-day Site Visits) ───────────
+interface TlEvent { id: string; title: string; startTime?: string; endTime?: string; status: string; color: string; meetingRoom?: string; saleName?: string; sourceType?: string }
+function TimelineView({ date, setDate }: { date: string; setDate: (d: string) => void }) {
+  const [events, setEvents] = useState<TlEvent[]>([]);
+  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    setLoading(true);
+    api.get<TlEvent[]>('/appointments/calendar', { params: { from: date, to: date } })
+      .then((r) => setEvents(Array.isArray(r.data) ? r.data : []))
+      .catch(() => setEvents([]))
+      .finally(() => setLoading(false));
+  }, [date]);
+  const shiftDay = (n: number) => { const d = new Date(date + 'T00:00:00'); d.setDate(d.getDate() + n); setDate(d.toISOString().slice(0, 10)); };
+  const timed = events.filter((e) => e.startTime).sort((a, b) => String(a.startTime).localeCompare(String(b.startTime)));
+  const allDay = events.filter((e) => !e.startTime);
+  const HOURS = Array.from({ length: 14 }, (_, i) => i + 7); // 07:00–20:00
+  const label = new Date(date + 'T00:00:00').toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  return (
+    <Box>
+      <Stack direction="row" alignItems="center" spacing={1} mb={1.5} flexWrap="wrap" useFlexGap>
+        <IconButton size="small" onClick={() => shiftDay(-1)}><ChevronLeftIcon /></IconButton>
+        <TextField size="small" type="date" value={date} onChange={(e) => setDate(e.target.value)} InputLabelProps={{ shrink: true }} />
+        <IconButton size="small" onClick={() => shiftDay(1)}><ChevronRightIcon /></IconButton>
+        <Button size="small" onClick={() => setDate(new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10))}>Today</Button>
+        <Typography variant="body2" color="text.secondary">{label}</Typography>
+        {loading && <CircularProgress size={16} />}
+      </Stack>
+
+      {allDay.length > 0 && (
+        <Paper variant="outlined" sx={{ p: 1, mb: 1.5, borderRadius: 2 }}>
+          <Typography variant="caption" fontWeight={700} color="text.secondary">All day · Site Visit ({allDay.length})</Typography>
+          <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap mt={0.5}>
+            {allDay.map((e) => <Chip key={e.id} size="small" label={`${e.title}${e.saleName ? ' · ' + e.saleName : ''}`} sx={{ bgcolor: (e.color || '#999') + '22', color: e.color, fontWeight: 600 }} />)}
+          </Stack>
+        </Paper>
+      )}
+
+      <Paper variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden' }}>
+        {HOURS.map((h) => {
+          const hh = String(h).padStart(2, '0');
+          const inHour = timed.filter((e) => String(e.startTime).slice(0, 2) === hh);
+          return (
+            <Box key={h} sx={{ display: 'grid', gridTemplateColumns: '58px 1fr', borderTop: '1px solid', borderColor: 'divider', minHeight: 46 }}>
+              <Box sx={{ p: 0.5, textAlign: 'right', pr: 1, color: 'text.secondary', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>{hh}:00</Box>
+              <Box sx={{ p: 0.5, display: 'flex', flexDirection: 'column', gap: 0.5, borderLeft: '1px solid', borderColor: 'divider' }}>
+                {inHour.map((e) => (
+                  <Box key={e.id} sx={{ borderLeft: `3px solid ${e.color || '#999'}`, bgcolor: (e.color || '#999') + '14', px: 1, py: 0.5, borderRadius: 1 }}>
+                    <Typography variant="caption" fontWeight={700}>{e.startTime}{e.endTime ? '–' + e.endTime : ''} · {e.title}</Typography>
+                    <Typography variant="caption" color="text.secondary" display="block">{[e.meetingRoom, e.saleName, e.status].filter(Boolean).join(' · ')}</Typography>
+                  </Box>
+                ))}
+              </Box>
+            </Box>
+          );
+        })}
+      </Paper>
+      {timed.length === 0 && allDay.length === 0 && !loading && <Typography color="text.secondary" textAlign="center" py={4}>No appointments or tasks today</Typography>}
     </Box>
   );
 }

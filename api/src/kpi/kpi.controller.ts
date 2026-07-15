@@ -32,6 +32,13 @@ export class KpiController {
     return this.service.getEmployeeKpi(id, p)
   }
 
+  // Drill-down: records เบื้องหลังตัวเลข KPI
+  @Get('employee/:id/activities')
+  getActivities(@Param('id') id: string, @Query('period') period: string, @Query('type') type: string) {
+    const p = period ?? new Date().toISOString().slice(0, 7)
+    return this.service.getActivities(id, p, type ?? 'visit')
+  }
+
   @Get('agency/:id')
   getAgency(@Param('id') id: string) {
     return this.service.getAgencyKpi(id)

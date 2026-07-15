@@ -1,0 +1,521 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { StorageService } from '../storage/storage.service';
+import { RequestUser } from '../common/current-user.decorator';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
+
+export const ACTIVITY_TYPES = ['plan', 'call', 'visit', 'visit_us', 'bring_customer', 'other'] as const;
+export type ActivityType = (typeof ACTIVITY_TYPES)[number];
+
+// P/C/V/U/B/O — ตรงกับ template Excel + saleMark() ใน scheduling
+export const ACTIVITY_META: Record<ActivityType, { code: string; label: string; color: string }> = {
+  plan:           { code: 'P', label: 'Plan',           color: '#4472C4' }, // ฟ้า
+  call:           { code: 'C', label: 'Call / LINE',    color: '#7030A0' }, // ม่วง
+  visit:          { code: 'V', label: 'Visit Agency',   color: '#70AD47' }, // เขียว
+  visit_us:       { code: 'U', label: 'Visit Us',       color: '#FFC000' }, // เหลือง
+  bring_customer: { code: 'B', label: 'Bring Customer', color: '#E91E63' }, // ชมพู
+  other:          { code: 'O', label: 'Other',          color: '#8892A0' }, // เทา
+};
+
+function ymd(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+// Flags a mark can carry (follow-up needs). Accepts array, JSON string, or comma-separated string.
+const ALLOWED_TAGS = ['need_answer', 'need_contract', 'report'];
+function parseTags(raw?: string | string[]): string[] | undefined {
+  if (raw == null) return undefined;
+  let arr: string[];
+  if (Array.isArray(raw)) arr = raw;
+  else {
+    const s = String(raw).trim();
+    if (!s) return [];
+    if (s.startsWith('[')) { try { arr = JSON.parse(s); } catch { arr = s.split(','); } }
+    else arr = s.split(',');
+  }
+  return [...new Set(arr.map((x) => String(x).trim()).filter((x) => ALLOWED_TAGS.includes(x)))];
+}
+
+@Injectable()
+export class AgencyMatrixService {
+  constructor(
+    private prisma: PrismaService,
+    private storage: StorageService,
+    private realtime: RealtimeGateway,
+  ) {}
+
+  /** คืน N วันปฏิทินต่อเนื่องเริ่มจาก start — แสดงทุกวัน รวมเสาร์-อาทิตย์ + วันหยุด */
+  private async workingDays(start: Date, count: number): Promise<string[]> {
+    const days: string[] = [];
+    const cur = new Date(start);
+    for (let i = 0; i < count; i++) {
+      days.push(ymd(cur));
+      cur.setDate(cur.getDate() + 1);
+    }
+    return days;
+  }
+
+  /** manager/closer เช็คจาก role ถาวร (role switcher เป็น UI-only ไม่ลดสิทธิ์ backend) */
+  private isManager(user: RequestUser): boolean {
+    const roles = ['manager', 'super_admin', 'admin', 'closer'];
+    return roles.includes(user.role) || roles.includes(user.activeRole);
+  }
+
+  /** ผู้บริหารเต็ม (เห็นทุกคน) — ไม่รวม closer */
+  private isFullManager(user: RequestUser): boolean {
+    const roles = ['manager', 'super_admin', 'admin'];
+    return roles.includes(user.role) || roles.includes(user.activeRole);
+  }
+
+  private async meEmployee(user: RequestUser) {
+    if (user.employeeId) return this.prisma.employee.findUnique({ where: { id: user.employeeId }, select: { id: true, teamId: true, position: true } });
+    const byUser = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true, teamId: true, position: true } });
+    if (byUser) return byUser;
+    if (user.name?.trim()) return this.prisma.employee.findFirst({ where: { name: { equals: user.name.trim(), mode: 'insensitive' }, isActive: true }, select: { id: true, teamId: true, position: true } });
+    return null;
+  }
+
+  /** RBAC: รายชื่อเซลที่ผู้ใช้มีสิทธิ์ดู — manager=ทุกคน, closer=ทีมตัวเอง, sale=ตัวเอง */
+  async visibleSellers(user: RequestUser) {
+    const all = await this.prisma.employee.findMany({
+      where: { isActive: true, position: { in: ['sales', 'closer'] } },
+      select: { id: true, name: true, code: true, position: true, teamId: true },
+      orderBy: { name: 'asc' },
+    });
+    if (this.isFullManager(user)) return all;
+    const me = await this.meEmployee(user);
+    if (!me) return [];
+    const isCloser = me.position === 'closer' || user.role === 'closer' || user.activeRole === 'closer';
+    if (isCloser) {
+      // closer เห็นสมาชิกของทีมที่ตัวเองเป็นหัวหน้า (leaderId) + ทีมตัวเอง + ตัวเอง
+      const ledTeams = await this.prisma.team.findMany({ where: { leaderId: me.id }, select: { id: true } });
+      const teamIds = new Set(ledTeams.map((t) => t.id));
+      if (me.teamId) teamIds.add(me.teamId);
+      return all.filter((e) => e.id === me.id || (e.teamId && teamIds.has(e.teamId)));
+    }
+    return all.filter((e) => e.id === me.id); // sale: เฉพาะตัวเอง
+  }
+
+  /** หา employee ของผู้ใช้ (ผูกด้วย userId → ถ้าไม่มีลองจับด้วยชื่อ) */
+  private async myEmployeeId(user: RequestUser): Promise<string | null> {
+    if (user.employeeId) return user.employeeId;
+    const byUser = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
+    if (byUser) return byUser.id;
+    // เผื่อ Employee ยังไม่ถูก link userId — จับด้วยชื่อผู้ใช้ (เห็นของตัวเอง)
+    if (user.name?.trim()) {
+      const byName = await this.prisma.employee.findFirst({
+        where: { name: { equals: user.name.trim(), mode: 'insensitive' }, isActive: true },
+        select: { id: true },
+      });
+      if (byName) return byName.id;
+    }
+    return null;
+  }
+
+  /** เลือกเซล default (ที่มี agency) เมื่อ manager ไม่ได้ระบุ — กันหน้าเปล่า */
+  private async defaultEmployeeId(): Promise<string | null> {
+    const a = await this.prisma.agencyAssignment.findFirst({
+      where: { isActive: true },
+      select: { employeeId: true },
+      orderBy: { agency: { name: 'asc' } },
+    });
+    return a?.employeeId ?? null;
+  }
+
+  /** resolve employeeId ที่จะดู — manager/closer เลือกได้, ที่เหลือเห็นของตัวเอง */
+  private async resolveEmployeeId(user: RequestUser, requested?: string): Promise<string> {
+    if (requested && this.isManager(user)) return requested;
+    const mine = await this.myEmployeeId(user);
+    if (mine) return mine;
+    if (requested) return requested; // เผื่อ sales ส่ง employeeId ของตัวเองมา
+    if (this.isManager(user)) {
+      const d = await this.defaultEmployeeId();
+      if (d) return d;
+    }
+    throw new BadRequestException('ไม่พบพนักงานที่เชื่อมกับผู้ใช้นี้ กรุณาระบุ employeeId');
+  }
+
+  /** ข้อมูล matrix: วัน + agency (ชื่อ+เบอร์) + marks */
+  async getMatrix(user: RequestUser, params: { employeeId?: string; start?: string; days?: number }) {
+    let employeeId = await this.resolveEmployeeId(user, params.employeeId);
+    // RBAC: ที่ไม่ใช่ manager เต็ม (sale/closer) ห้ามดูเซลนอกสิทธิ์ — บังคับกลับมาที่ที่ดูได้
+    if (!this.isFullManager(user)) {
+      const vis = await this.visibleSellers(user);
+      if (!vis.some((v) => v.id === employeeId)) {
+        const me = await this.meEmployee(user);
+        employeeId = me?.id ?? vis[0]?.id ?? employeeId;
+      }
+    }
+    // manager ไม่ได้เลือกเซล + employee ตัวเองไม่มี agency → เด้งไปเซล default (ที่มีร้าน) กันหน้าว่าง
+    if (!params.employeeId && this.isFullManager(user)) {
+      const cnt = await this.prisma.agencyAssignment.count({ where: { employeeId, isActive: true } });
+      if (cnt === 0) {
+        const d = await this.defaultEmployeeId();
+        if (d) employeeId = d;
+      }
+    }
+    const count = Math.min(Math.max(Number(params.days) || 20, 1), 40);
+    const start = params.start ? new Date(params.start + 'T00:00:00.000Z') : new Date(ymd(new Date()) + 'T00:00:00.000Z');
+    const dayKeys = await this.workingDays(start, count);
+
+    const employee = await this.prisma.employee.findUnique({
+      where: { id: employeeId },
+      select: { id: true, name: true, code: true, userId: true },
+    });
+    if (!employee) throw new NotFoundException('ไม่พบพนักงาน');
+
+    // agency ที่เซลคนนี้ดูแล (active)
+    const assignments = await this.prisma.agencyAssignment.findMany({
+      where: { employeeId, isActive: true },
+      select: {
+        agency: {
+          select: { id: true, code: true, name: true, phone: true, latitude: true, longitude: true, gradeRelationship: true, isFocus: true },
+        },
+      },
+    });
+    const agencies = assignments
+      .map((a) => a.agency)
+      .filter(Boolean)
+      .sort((x, y) => (x!.name || '').localeCompare(y!.name || '', 'th'));
+
+    // marks ในช่วง
+    const from = new Date(dayKeys[0] + 'T00:00:00.000Z');
+    const to = new Date(dayKeys[dayKeys.length - 1] + 'T00:00:00.000Z');
+    const marks = await this.prisma.agencyActivityMark.findMany({
+      where: { employeeId, date: { gte: from, lte: to } },
+    });
+
+    const out = marks.map((m) => ({
+      id: m.id,
+      agencyId: m.agencyId,
+      date: ymd(m.date),
+      activityType: m.activityType,
+      status: m.status,
+      note: m.note,
+      reason: m.reason,
+      customerName: m.customerName,
+      tags: m.tags ?? [],
+      hasPhoto: !!m.photoUrl,
+      photoUrl: m.photoUrl,
+      latitude: m.latitude,
+      longitude: m.longitude,
+      substituteForId: m.substituteForId,
+      recordedAt: m.createdAt as Date | null,
+    }));
+
+    // เชื่อมข้อมูล (อ่าน): แสดง VisitPlan (จาก Sale Plan/Calendar/scheduler) เป็นมาร์คใน matrix ด้วย
+    const seen = new Set(out.map((m) => `${m.agencyId}|${m.date}|${m.activityType}`));
+    const vps = await this.prisma.visitPlan.findMany({
+      where: { employeeId, planDate: { gte: from, lte: to }, status: { not: 'cancelled' } },
+      select: { id: true, agencyId: true, planDate: true, actionType: true, status: true, note: true },
+    });
+    for (const vp of vps) {
+      const type = this.visitActionToMatrix(vp.actionType, vp.status);
+      const dstr = ymd(vp.planDate);
+      const key = `${vp.agencyId}|${dstr}|${type}`;
+      if (seen.has(key)) continue; // มีมาร์คชัดเจนอยู่แล้ว ใช้ของ matrix
+      seen.add(key);
+      out.push({
+        id: `vp:${vp.id}`, agencyId: vp.agencyId, date: dstr, activityType: type,
+        status: vp.status === 'done' ? 'done' : 'planned',
+        note: vp.note, reason: null, customerName: null, tags: [],
+        hasPhoto: false, photoUrl: null, latitude: null, longitude: null, substituteForId: null, recordedAt: null,
+      });
+    }
+
+    // เชื่อมข้อมูล: Appointment (นัด showroom/site visit) → โผล่ใน Matrix (U=visit us, V=site visit)
+    if (employee?.userId) {
+      const appts = await this.prisma.appointment.findMany({
+        where: {
+          OR: [{ saleId: employee.userId }, { closerId: employee.userId }, { createdById: employee.userId }],
+          apptDate: { gte: from, lte: to },
+          status: { not: 'cancelled' },
+        },
+        select: { id: true, agencyId: true, apptDate: true, apptType: true, status: true, meetingRoom: true, customerName: true },
+      });
+      for (const ap of appts) {
+        const type = ap.apptType === 'site_visit' ? 'visit' : 'visit_us';
+        const dstr = ymd(ap.apptDate);
+        const key = `${ap.agencyId}|${dstr}|${type}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({
+          id: `ap:${ap.id}`, agencyId: ap.agencyId, date: dstr, activityType: type,
+          status: ['completed', 'done', 'checked_in'].includes(ap.status) ? 'done' : 'planned',
+          note: `นัด${ap.meetingRoom ? ' @' + ap.meetingRoom : ''}`, reason: null, customerName: ap.customerName ?? null, tags: [],
+          hasPhoto: false, photoUrl: null, latitude: null, longitude: null, substituteForId: null, recordedAt: null,
+        });
+      }
+    }
+
+    return {
+      employee,
+      days: dayKeys.map((d) => {
+        const dt = new Date(d + 'T00:00:00.000Z');
+        return { date: d, dow: dt.getUTCDay(), dom: dt.getUTCDate() };
+      }),
+      agencies,
+      marks: out,
+      meta: ACTIVITY_META,
+    };
+  }
+
+  /** สร้าง/อัปเดต mark 1 ช่อง (พร้อมรูป optional) */
+  async upsertMark(
+    user: RequestUser,
+    body: {
+      agencyId: string;
+      employeeId?: string;
+      date: string;
+      activityType: string;
+      status?: string;
+      note?: string;
+      reason?: string;
+      customerName?: string;
+      tags?: string | string[];
+      latitude?: string | number;
+      longitude?: string | number;
+      substituteForId?: string;
+    },
+    file?: { buffer: Buffer; originalname: string; mimetype: string },
+  ) {
+    const employeeId = await this.resolveEmployeeId(user, body.employeeId);
+    if (!body.agencyId || !body.date || !body.activityType) {
+      throw new BadRequestException('ต้องมี agencyId, date, activityType');
+    }
+    if (!ACTIVITY_TYPES.includes(body.activityType as ActivityType)) {
+      throw new BadRequestException('activityType ไม่ถูกต้อง');
+    }
+    const date = new Date(body.date + 'T00:00:00.000Z');
+    const lat = body.latitude != null && body.latitude !== '' ? Number(body.latitude) : undefined;
+    const lng = body.longitude != null && body.longitude !== '' ? Number(body.longitude) : undefined;
+
+    // ล็อก: มาร์คที่บันทึกเป็น done/cancelled แล้ว แก้ไขไม่ได้ (ยกเว้น manager)
+    const prev = await this.prisma.agencyActivityMark.findUnique({
+      where: { agencyId_employeeId_date_activityType: { agencyId: body.agencyId, employeeId, date, activityType: body.activityType } },
+      select: { status: true },
+    });
+    if (prev && (prev.status === 'done' || prev.status === 'cancelled') && !this.isManager(user)) {
+      throw new BadRequestException('รายการนี้บันทึกแล้ว (done/cancelled) — แก้ไขไม่ได้');
+    }
+
+    let photoUrl: string | undefined;
+    if (file) photoUrl = await this.storage.save(file);
+
+    const tags = parseTags(body.tags);
+
+    const data: Record<string, unknown> = {
+      status: body.status || 'done',
+      note: body.note ?? undefined,
+      reason: body.reason ?? undefined,
+      customerName: body.customerName ?? undefined,
+      latitude: lat,
+      longitude: lng,
+      substituteForId: body.substituteForId ?? undefined,
+      createdById: user.id,
+    };
+    if (tags) data.tags = tags;
+    if (photoUrl) data.photoUrl = photoUrl;
+
+    const saved = await this.prisma.agencyActivityMark.upsert({
+      where: {
+        agencyId_employeeId_date_activityType: {
+          agencyId: body.agencyId,
+          employeeId,
+          date,
+          activityType: body.activityType,
+        },
+      },
+      create: {
+        agencyId: body.agencyId,
+        employeeId,
+        date,
+        activityType: body.activityType,
+        ...data,
+      },
+      update: data,
+    });
+    // เชื่อมข้อมูล: มาร์ค plan/visit/call → sync เป็น VisitPlan (source เดียวกับ Sale Plan/Calendar/Overview)
+    await this.syncVisitPlan(body.agencyId, employeeId, date, body.activityType, (data.status as string) || 'done', {
+      note: body.note, customerName: body.customerName, reason: body.reason,
+    }).catch(() => {});
+    this.realtime.emitChange('matrix', { agencyId: body.agencyId, employeeId, date: body.date });
+    return saved;
+  }
+
+  // map ประเภท matrix → VisitPlan actionType (เฉพาะที่มีความหมายตรงกัน)
+  // matrix activity type → VisitPlan.actionType (mirror ทุกประเภท เพื่อให้ /plans เห็นงานที่สร้างจาก matrix)
+  private matrixToVisitAction(type: string): string | null {
+    if (type === 'plan' || type === 'visit') return 'visit';
+    if (type === 'call') return 'call';
+    if (type === 'visit_us' || type === 'bring_customer' || type === 'other') return type;
+    return null;
+  }
+
+  // VisitPlan.actionType → matrix activity type (ย้อนกลับ เพื่อให้ synthetic mark ลงคอลัมน์ที่ถูก + dedup ได้)
+  private visitActionToMatrix(actionType: string | null | undefined, status: string): string {
+    if (actionType === 'call') return 'call';
+    if (actionType === 'visit_us' || actionType === 'bring_customer' || actionType === 'other') return actionType;
+    return status === 'done' ? 'visit' : 'plan';
+  }
+
+  /** sync มาร์ค → VisitPlan (find-or-create) เพื่อให้ทุกหน้าเห็นข้อมูลเดียวกัน */
+  private async syncVisitPlan(
+    agencyId: string, employeeId: string, date: Date, type: string, markStatus: string,
+    extra?: { note?: string | null; customerName?: string | null; reason?: string | null },
+  ) {
+    const actionType = this.matrixToVisitAction(type);
+    if (!actionType) return;
+    const vstatus = markStatus === 'done' ? 'done' : markStatus === 'cancelled' ? 'cancelled' : 'pending';
+    // Carry the sale's note into the VisitPlan so it surfaces in reports (Sale Activity Report reads plan.note)
+    const markNote = extra?.note;
+    const note = markNote?.trim() ? markNote.trim() : '[matrix]';
+    // Map the remaining matrix fields onto the plan (customer brought / cancel reason)
+    const requestDetails = extra?.customerName?.trim() || undefined;
+    const callNote = extra?.reason?.trim() || undefined;
+
+    const existing = await this.prisma.visitPlan.findFirst({
+      where: { agencyId, employeeId, planDate: date, actionType },
+    });
+    if (existing) {
+      // อย่าเปลี่ยนสถานะที่เยี่ยมจริงไปแล้ว (มี checkin) กลับเป็น pending
+      const checkedIn = await this.prisma.visitCheckin.findFirst({ where: { visitPlanId: existing.id }, select: { id: true } });
+      if (checkedIn && vstatus === 'pending') return;
+      await this.prisma.visitPlan.update({
+        where: { id: existing.id },
+        data: {
+          status: vstatus as never,
+          ...(markNote?.trim() ? { note } : {}),
+          ...(requestDetails ? { requestDetails } : {}),
+          ...(callNote ? { callNote } : {}),
+        },
+      });
+    } else {
+      await this.prisma.visitPlan.create({
+        data: { agencyId, employeeId, planDate: date, actionType, status: vstatus as never, note, requestDetails, callNote },
+      });
+    }
+  }
+
+  async removeMark(user: RequestUser, id: string) {
+    // มาร์คที่ synth มาจาก Appointment (id ขึ้นต้น ap:) → ยกเลิกนัด
+    if (id.startsWith('ap:')) {
+      await this.prisma.appointment.update({ where: { id: id.slice(3) }, data: { status: 'cancelled' } }).catch(() => {});
+      this.realtime.emitChange('matrix');
+      return { ok: true };
+    }
+    // มาร์คที่ synth มาจาก VisitPlan (id ขึ้นต้น vp:) → ยกเลิก VisitPlan นั้น
+    if (id.startsWith('vp:')) {
+      const vpId = id.slice(3);
+      const vp = await this.prisma.visitPlan.findUnique({ where: { id: vpId }, select: { id: true, employeeId: true } });
+      if (!vp) throw new NotFoundException('ไม่พบรายการ');
+      if (!this.isManager(user)) {
+        const myEmp = await this.myEmployeeId(user);
+        if (vp.employeeId !== myEmp) throw new BadRequestException('ไม่มีสิทธิ์ลบรายการนี้');
+      }
+      await this.prisma.visitPlan.update({ where: { id: vpId }, data: { status: 'cancelled' } });
+      this.realtime.emitChange('matrix');
+      return { ok: true };
+    }
+    const mark = await this.prisma.agencyActivityMark.findUnique({ where: { id } });
+    if (!mark) throw new NotFoundException('ไม่พบรายการ');
+    // ใช้ employee ของผู้ใช้ที่ resolve จาก userId (RequestUser.employeeId ว่างเสมอ)
+    if (!this.isManager(user)) {
+      const myEmp = await this.myEmployeeId(user);
+      if (mark.employeeId !== myEmp) throw new BadRequestException('ไม่มีสิทธิ์ลบรายการนี้');
+    }
+    await this.prisma.agencyActivityMark.delete({ where: { id } });
+    this.realtime.emitChange('matrix');
+    return { ok: true };
+  }
+
+  /** อัปเดตเฉพาะ tags (need_answer / need_contract / report) — แก้ได้แม้ mark ถูกล็อก done/cancelled */
+  async updateTags(user: RequestUser, id: string, tags: string | string[]) {
+    if (id.startsWith('vp:') || id.startsWith('ap:')) {
+      throw new BadRequestException('รายการนี้ยังไม่ได้บันทึกเป็นมาร์ค — บันทึกก่อนจึงจะติดแท็กได้');
+    }
+    const mark = await this.prisma.agencyActivityMark.findUnique({ where: { id }, select: { id: true, employeeId: true } });
+    if (!mark) throw new NotFoundException('ไม่พบรายการ');
+    if (!this.isManager(user)) {
+      const myEmp = await this.myEmployeeId(user);
+      if (mark.employeeId !== myEmp) throw new BadRequestException('ไม่มีสิทธิ์แก้ไขรายการนี้');
+    }
+    const saved = await this.prisma.agencyActivityMark.update({
+      where: { id }, data: { tags: parseTags(tags) ?? [] },
+    });
+    this.realtime.emitChange('matrix');
+    return saved;
+  }
+
+  /** นัดสำรอง: ยกเลิกแผนของ agency เดิม + สร้างแผน (plan) ให้ agency ใหม่ในวันเดียวกัน */
+  async substitute(
+    user: RequestUser,
+    body: { employeeId?: string; date: string; fromAgencyId: string; toAgencyId: string; reason?: string },
+  ) {
+    const employeeId = await this.resolveEmployeeId(user, body.employeeId);
+    if (!body.date || !body.fromAgencyId || !body.toAgencyId) {
+      throw new BadRequestException('ต้องมี date, fromAgencyId, toAgencyId');
+    }
+    const date = new Date(body.date + 'T00:00:00.000Z');
+
+    // 1) มาร์ค plan ของ agency เดิมเป็น cancelled พร้อมเหตุผล
+    const cancelled = await this.prisma.agencyActivityMark.upsert({
+      where: {
+        agencyId_employeeId_date_activityType: {
+          agencyId: body.fromAgencyId, employeeId, date, activityType: 'plan',
+        },
+      },
+      create: {
+        agencyId: body.fromAgencyId, employeeId, date, activityType: 'plan',
+        status: 'cancelled', reason: body.reason || 'ทำนัดไม่ได้', createdById: user.id,
+      },
+      update: { status: 'cancelled', reason: body.reason || 'ทำนัดไม่ได้' },
+    });
+
+    // 2) สร้างแผน (plan) ให้ agency สำรอง
+    const substitute = await this.prisma.agencyActivityMark.upsert({
+      where: {
+        agencyId_employeeId_date_activityType: {
+          agencyId: body.toAgencyId, employeeId, date, activityType: 'plan',
+        },
+      },
+      create: {
+        agencyId: body.toAgencyId, employeeId, date, activityType: 'plan',
+        status: 'planned', substituteForId: body.fromAgencyId,
+        reason: `สำรองแทน`, createdById: user.id,
+      },
+      update: { status: 'planned', substituteForId: body.fromAgencyId },
+    });
+
+    return { cancelled, substitute };
+  }
+
+  /** เลื่อนแผน (plan) ของ agency ไปวันอื่น — ยกเลิกของวันเดิม + สร้างแผนวันใหม่ (ต้องอยู่ในเดือนเดียวกัน) */
+  async reschedulePlan(
+    user: RequestUser,
+    body: { employeeId?: string; agencyId: string; date: string; toDate: string; reason?: string },
+  ) {
+    const employeeId = await this.resolveEmployeeId(user, body.employeeId);
+    if (!body.agencyId || !body.date || !body.toDate) throw new BadRequestException('ต้องมี agencyId, date, toDate');
+    if (body.toDate <= body.date) throw new BadRequestException('วันใหม่ต้องอยู่หลังวันเดิม');
+    // เงื่อนไข: ต้องอยู่ภายในเดือนเดียวกัน
+    if (body.toDate.slice(0, 7) !== body.date.slice(0, 7)) {
+      throw new BadRequestException('เลื่อนได้เฉพาะภายในเดือนเดียวกันเท่านั้น');
+    }
+    const dOld = new Date(body.date + 'T00:00:00.000Z');
+    const dNew = new Date(body.toDate + 'T00:00:00.000Z');
+    // ยกเลิกแผนวันเดิม
+    const cancelled = await this.prisma.agencyActivityMark.upsert({
+      where: { agencyId_employeeId_date_activityType: { agencyId: body.agencyId, employeeId, date: dOld, activityType: 'plan' } },
+      create: { agencyId: body.agencyId, employeeId, date: dOld, activityType: 'plan', status: 'cancelled', reason: body.reason || `เลื่อนไป ${body.toDate}`, createdById: user.id },
+      update: { status: 'cancelled', reason: body.reason || `เลื่อนไป ${body.toDate}` },
+    });
+    // สร้างแผนวันใหม่
+    const moved = await this.prisma.agencyActivityMark.upsert({
+      where: { agencyId_employeeId_date_activityType: { agencyId: body.agencyId, employeeId, date: dNew, activityType: 'plan' } },
+      create: { agencyId: body.agencyId, employeeId, date: dNew, activityType: 'plan', status: 'planned', reason: `เลื่อนจาก ${body.date}`, createdById: user.id },
+      update: { status: 'planned' },
+    });
+    return { cancelled, moved };
+  }
+}

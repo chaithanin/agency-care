@@ -103,3 +103,33 @@ body {
               border-color var(--transition-base),
               box-shadow var(--transition-base);
 }
+
+/* ─────────────────────────────────────────────────────────────
+   Mobile-only responsive polish (phones ≤600px = MUI xs).
+   Tablet/desktop (≥600px) are untouched.
+   ───────────────────────────────────────────────────────────── */
+@media (max-width: 600px) {
+  /* Dialogs → near full-screen for easier reading/tapping (skip real fullScreen) */
+  .MuiDialog-paper:not(.MuiDialog-paperFullScreen) {
+    margin: 10px !important;
+    width: calc(100% - 20px) !important;
+    max-width: 100% !important;
+    max-height: calc(100% - 20px) !important;
+    border-radius: 16px !important;
+  }
+  .MuiDialogTitle-root { padding: 14px 16px !important; font-size: 1.05rem !important; }
+  .MuiDialogContent-root { padding: 12px 16px !important; }
+  .MuiDialogActions-root { padding: 8px 12px !important; flex-wrap: wrap; }
+
+  /* Denser tables so more columns fit; still horizontally scrollable in their containers */
+  .MuiTableCell-root { padding: 8px 10px !important; }
+  .MuiTableCell-sizeSmall { padding: 6px 8px !important; }
+
+  /* Compact buttons/tabs/chips so toolbars wrap gracefully */
+  .MuiButton-root { padding-left: 14px !important; padding-right: 14px !important; }
+  .MuiTab-root { min-width: auto !important; padding-left: 12px !important; padding-right: 12px !important; }
+  .MuiToolbar-root { padding-left: 8px !important; padding-right: 8px !important; }
+
+  /* Any horizontally-overflowing block gets momentum scroll instead of clipping */
+  .MuiTableContainer-root { -webkit-overflow-scrolling: touch; }
+}

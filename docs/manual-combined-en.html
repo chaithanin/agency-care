@@ -1,0 +1,696 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agency Care — Combined User Manual (EN)</title>
+<style>
+:root{--ink:#1f2733;--ink-soft:#4b5563;--paper:#f7f5f1;--card:#fff;--line:#e4e0d7;--accent:#1f7a8c;--accent-soft:#e4f1f3;--manager:#7c4dff;--closer:#e08a00;--sales:#1f7a8c;--superadmin:#c0392b;--admin:#0b7285;--danger:#c0392b;--danger-soft:#fbeae8;--ok:#2e7d52;--warn:#b7791f;--warn-soft:#fbf3e2;--code-bg:#f0ece3;--shadow:0 1px 2px rgba(31,39,51,.06),0 6px 20px rgba(31,39,51,.05)}
+@media(prefers-color-scheme:dark){:root{--ink:#e7e9ee;--ink-soft:#a4adba;--paper:#12151a;--card:#1a1f27;--line:#2a313c;--accent:#5bc0d4;--accent-soft:#16323a;--manager:#b39dff;--closer:#f0b048;--sales:#5bc0d4;--superadmin:#ef7a6c;--admin:#5bc0d4;--danger:#ef7a6c;--danger-soft:#3a201d;--ok:#66bb8a;--warn:#e0b062;--warn-soft:#332a17;--code-bg:#222833;--shadow:0 1px 2px rgba(0,0,0,.4),0 6px 22px rgba(0,0,0,.35)}}
+:root[data-theme="dark"]{--ink:#e7e9ee;--ink-soft:#a4adba;--paper:#12151a;--card:#1a1f27;--line:#2a313c;--accent:#5bc0d4;--accent-soft:#16323a;--manager:#b39dff;--closer:#f0b048;--sales:#5bc0d4;--superadmin:#ef7a6c;--admin:#5bc0d4;--danger:#ef7a6c;--danger-soft:#3a201d;--ok:#66bb8a;--warn:#e0b062;--warn-soft:#332a17;--code-bg:#222833}
+:root[data-theme="light"]{--ink:#1f2733;--ink-soft:#4b5563;--paper:#f7f5f1;--card:#fff;--line:#e4e0d7;--accent:#1f7a8c;--accent-soft:#e4f1f3;--manager:#7c4dff;--closer:#e08a00;--sales:#1f7a8c;--superadmin:#c0392b;--admin:#0b7285;--danger:#c0392b;--danger-soft:#fbeae8;--ok:#2e7d52;--warn:#b7791f;--warn-soft:#fbf3e2;--code-bg:#f0ece3}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font-family:"Segoe UI","Sukhumvit Set","Noto Sans Thai",Tahoma,system-ui,sans-serif;font-size:16px;line-height:1.65}
+.wrap{max-width:940px;margin:0 auto;padding:0 22px}a{color:var(--accent)}
+code{background:var(--code-bg);padding:.12em .42em;border-radius:5px;font-family:Consolas,monospace;font-size:.86em;white-space:nowrap}
+header.top{background:linear-gradient(180deg,var(--accent-soft),transparent);border-bottom:1px solid var(--line);padding:44px 0 28px}
+.eyebrow{font-size:12.5px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);margin:0 0 10px}
+h1{font-size:clamp(26px,4.4vw,38px);line-height:1.18;margin:0 0 12px;text-wrap:balance;font-weight:800}
+.lede{font-size:17px;color:var(--ink-soft);max-width:66ch;margin:0}
+.meta-row{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:18px;font-size:13px;color:var(--ink-soft)}.meta-row b{color:var(--ink)}
+nav.toc{position:sticky;top:0;z-index:5;background:var(--paper);border-bottom:1px solid var(--line);padding:11px 0}
+nav.toc .wrap{display:flex;flex-wrap:wrap;gap:6px}
+nav.toc a{font-size:13px;text-decoration:none;color:var(--ink-soft);padding:4px 11px;border:1px solid var(--line);border-radius:999px;white-space:nowrap}
+nav.toc a:hover{border-color:var(--accent);color:var(--accent)}
+section{padding:36px 0 6px;border-bottom:1px solid var(--line)}
+h2{font-size:23px;font-weight:800;margin:0 0 6px;scroll-margin-top:64px;display:flex;align-items:baseline;gap:12px}
+h2 .num{font-size:14px;color:var(--accent);font-weight:800}
+h3{font-size:17px;font-weight:700;margin:24px 0 8px}
+p{margin:10px 0}.section-sub{color:var(--ink-soft);margin:0 0 8px;max-width:68ch}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;box-shadow:var(--shadow);margin:16px 0}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:680px){.grid2{grid-template-columns:1fr}}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;padding:2px 10px;border-radius:999px;border:1px solid;white-space:nowrap;line-height:1.7}
+.chip::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.c-manager{color:var(--manager);border-color:var(--manager);background:color-mix(in srgb,var(--manager) 12%,transparent)}
+.c-super{color:var(--superadmin);border-color:var(--superadmin);background:color-mix(in srgb,var(--superadmin) 12%,transparent)}
+.c-admin{color:var(--admin);border-color:var(--admin);background:color-mix(in srgb,var(--admin) 12%,transparent)}
+.c-closer{color:var(--closer);border-color:var(--closer);background:color-mix(in srgb,var(--closer) 12%,transparent)}
+.c-sales{color:var(--sales);border-color:var(--sales);background:color-mix(in srgb,var(--sales) 12%,transparent)}
+.tbl-scroll{overflow-x:auto;margin:14px 0;border:1px solid var(--line);border-radius:12px}
+table{border-collapse:collapse;width:100%;font-size:14px;min-width:520px}
+th,td{text-align:left;padding:10px 13px;border-bottom:1px solid var(--line);vertical-align:top}
+thead th{background:var(--code-bg);font-weight:700;font-size:12.5px;position:sticky;top:0}
+tbody tr:last-child td{border-bottom:none}td.center,th.center{text-align:center}
+.note{border-left:3px solid var(--accent);background:var(--accent-soft);padding:12px 16px;border-radius:0 10px 10px 0;margin:14px 0;font-size:14.5px}
+.warnbox{border-left:3px solid var(--warn);background:var(--warn-soft);padding:12px 16px;border-radius:0 10px 10px 0;margin:14px 0;font-size:14.5px}
+.danger{border-left:3px solid var(--danger);background:var(--danger-soft);padding:12px 16px;border-radius:0 10px 10px 0;margin:14px 0;font-size:14.5px}
+.note b,.warnbox b,.danger b{font-weight:800}
+ol.steps{counter-reset:s;list-style:none;padding:0;margin:12px 0}
+ol.steps>li{counter-increment:s;position:relative;padding:6px 0 6px 40px}
+ol.steps>li::before{content:counter(s);position:absolute;left:0;top:5px;width:26px;height:26px;border-radius:50%;background:var(--accent);color:#fff;font-size:13px;font-weight:800;display:grid;place-items:center}
+ul.tick{list-style:none;padding:0;margin:10px 0}ul.tick li{padding:3px 0 3px 26px;position:relative}
+ul.tick li::before{content:"›";position:absolute;left:6px;top:2px;color:var(--accent);font-weight:800}
+.badge{display:inline-block;font-size:11px;font-weight:700;padding:1px 7px;border-radius:5px;background:var(--code-bg);color:var(--ink-soft)}
+footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
+@media print{nav.toc{display:none}header.top{background:none}body{font-size:12px}.card,section{break-inside:avoid}.tbl-scroll{overflow:visible}a{color:var(--ink)}}
+.partbar{background:linear-gradient(180deg,var(--accent-soft),transparent);border:1px solid var(--line);border-radius:16px;padding:26px 24px;margin:30px 0 4px}
+.partbar .eyebrow{margin-bottom:6px}
+.partbar h2{border:none;font-size:26px;margin:0}
+.swatch{display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid var(--line);vertical-align:middle;margin-right:6px}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <p class="eyebrow">Agency Care · User Manual</p>
+    <h1>Agency Care — Combined User Manual</h1>
+    <p class="lede">One reference for the whole platform: a field-sales CRM and real-estate agency management system with LINE integration. This document merges the System Overview and the three role manuals — Administrator, Manager / Agency Support, and Closer / Sales — into four parts.</p>
+    <div class="meta-row">
+      <span><b>Product:</b> Agency Care</span>
+      <span><b>Audience:</b> All roles</span>
+      <span><b>Parts:</b> 4</span>
+      <span><b>Platform:</b> Web (Google Cloud Run)</span>
+      <span><b>Version:</b> 1.0 EN</span>
+    </div>
+  </div>
+</header>
+
+<nav class="toc">
+  <div class="wrap">
+    <a href="#p1">Part 1 · Overview</a>
+    <a href="#s01">01 What is Agency Care</a>
+    <a href="#s02">02 Architecture</a>
+    <a href="#s03">03 Roles &amp; Positions</a>
+    <a href="#s04">04 RBAC</a>
+    <a href="#s05">05 Module Map</a>
+    <a href="#s06">06 Key Modules</a>
+    <a href="#s07">07 Main Workflow</a>
+    <a href="#s08">08 LINE</a>
+    <a href="#s09">09 Glossary</a>
+    <a href="#p2">Part 2 · Administrator</a>
+    <a href="#s10">10 User Management</a>
+    <a href="#s11">11 Employees</a>
+    <a href="#s12">12 Roles &amp; RBAC</a>
+    <a href="#s13">13 Assigning Agencies</a>
+    <a href="#s14">14 Teams</a>
+    <a href="#s15">15 Master Data</a>
+    <a href="#s16">16 Maintenance</a>
+    <a href="#s17">17 Troubleshooting</a>
+    <a href="#p3">Part 3 · Manager</a>
+    <a href="#s18">18 Dashboards</a>
+    <a href="#s19">19 Team &amp; Capacity</a>
+    <a href="#s20">20 Agencies</a>
+    <a href="#s21">21 Assignments &amp; Plans</a>
+    <a href="#s22">22 Appointments</a>
+    <a href="#s23">23 Reports &amp; KPI</a>
+    <a href="#s24">24 AI Center</a>
+    <a href="#s25">25 Approvals</a>
+    <a href="#s26">26 Communication</a>
+    <a href="#p4">Part 4 · Closer / Sales</a>
+    <a href="#s27">27 Getting Started</a>
+    <a href="#s28">28 Daily Work</a>
+    <a href="#s29">29 Agency Matrix</a>
+    <a href="#s30">30 Site Visit</a>
+    <a href="#s31">31 Appointments</a>
+    <a href="#s32">32 Booking</a>
+    <a href="#s33">33 Tasks</a>
+    <a href="#s34">34 Route &amp; Leave</a>
+    <a href="#s35">35 Tips</a>
+  </div>
+</nav>
+
+<main class="wrap">
+
+<!-- ============ PART 1 ============ -->
+<div class="partbar" id="p1">
+  <p class="eyebrow">Part 1</p>
+  <h2>System Overview</h2>
+  <p class="lede">What the platform is, how it is built, who uses it, and how the modules fit together.</p>
+</div>
+
+<section id="s01">
+  <h2><span class="num">01</span> What is Agency Care</h2>
+  <p class="section-sub">Agency Care is a field-sales CRM combined with a management system for real-estate agencies (property brokers), plus native LINE messaging integration.</p>
+  <p>It gives field sales reps a structured daily workflow — planning visits, checking in on site with GPS, logging showroom appointments and meetings, creating bookings, and clearing tasks — while giving team leaders and management full visibility into activity, capacity, and KPI in real time.</p>
+  <ul class="tick">
+    <li><b>Field sales execution:</b> plan and record agency activity, GPS site check-in, showroom appointments, bookings.</li>
+    <li><b>Agency management:</b> onboard, assign, and monitor the agencies each rep is responsible for.</li>
+    <li><b>Management &amp; analytics:</b> dashboards, capacity, KPI, evaluation, and AI-driven risk / forecast.</li>
+    <li><b>Real-time &amp; LINE:</b> changes sync live across devices; notifications and broadcasts go out over LINE.</li>
+  </ul>
+  <div class="note"><b>Production URL:</b> <code>https://agency-care-1027220843311.asia-east2.run.app</code></div>
+</section>
+
+<section id="s02">
+  <h2><span class="num">02</span> Architecture &amp; Technology</h2>
+  <p class="section-sub">A single web application, no native app to install — it runs in any modern browser and installs as a PWA.</p>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th>Layer</th><th>Technology</th><th>Role</th></tr></thead>
+      <tbody>
+        <tr><td>Backend</td><td>NestJS (Node.js)</td><td>API, business rules, RBAC enforcement, cron jobs</td></tr>
+        <tr><td>Frontend</td><td>React</td><td>Web UI / PWA for all roles</td></tr>
+        <tr><td>Database</td><td>PostgreSQL</td><td>Customers, agencies, plans, visits, bookings, tasks</td></tr>
+        <tr><td>Hosting</td><td>Google Cloud Run</td><td>Containerized, auto-deploy, scalable region asia-east2</td></tr>
+        <tr><td>Real-time</td><td>WebSocket</td><td>Live sync of check-ins &amp; plans across devices</td></tr>
+        <tr><td>Messaging</td><td>LINE (LIFF + Messaging API)</td><td>Login link, notifications, broadcast</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="note"><b>Real-time sync:</b> when a rep checks in or creates a plan, managers and teammates see it immediately without refreshing — the change is pushed over WebSocket to every connected device.</div>
+</section>
+
+<section id="s03">
+  <h2><span class="num">03</span> Roles &amp; Positions</h2>
+  <p class="section-sub">Two separate concepts: <b>Role</b> controls system permissions; <b>Position</b> describes the job title. They are independent sets.</p>
+
+  <h3>Roles (5 levels)</h3>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th>Role</th><th>Chip</th><th>Scope</th></tr></thead>
+      <tbody>
+        <tr><td><b>manager</b></td><td><span class="chip c-manager">Manager</span></td><td>Highest. Sees everything, bypasses all permission checks.</td></tr>
+        <tr><td><b>super_admin</b></td><td><span class="chip c-super">Super Admin</span></td><td>Equivalent to manager; full system authority.</td></tr>
+        <tr><td><b>admin</b></td><td><span class="chip c-admin">Admin</span></td><td>Manages the system, users, and configuration.</td></tr>
+        <tr><td><b>closer</b></td><td><span class="chip c-closer">Closer</span></td><td>Team leader — sees the whole team he/she leads.</td></tr>
+        <tr><td><b>sales</b></td><td><span class="chip c-sales">Sales</span></td><td>Field rep — sees only his/her own agencies and work.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Positions (job title — separate from role)</h3>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th>Position</th><th>Meaning</th></tr></thead>
+      <tbody>
+        <tr><td><code>sales</code></td><td>Field sales representative</td></tr>
+        <tr><td><code>closer</code></td><td>Team leader / deal closer</td></tr>
+        <tr><td><code>agency_support</code></td><td>Agency support staff</td></tr>
+        <tr><td><code>agency_support_manager</code></td><td>Agency support manager</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="warnbox"><b>Role ≠ Position.</b> A person can have position <code>closer</code> but role <code>sales</code>, or any other combination. Permissions always come from <b>role</b>, never from position.</div>
+</section>
+
+<section id="s04">
+  <h2><span class="num">04</span> Role-Based Access Control (RBAC)</h2>
+  <p class="section-sub">Data visibility is enforced on the server for every list — reps can never see another rep's data.</p>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th>Data / List</th><th class="center">sales</th><th class="center">closer</th><th class="center">manager / super_admin / admin</th></tr></thead>
+      <tbody>
+        <tr><td>Customers / Leads</td><td class="center">Own (ownerIds)</td><td class="center">Whole team</td><td class="center">All</td></tr>
+        <tr><td>Agencies</td><td class="center">Assigned to me</td><td class="center">Team's agencies</td><td class="center">All</td></tr>
+        <tr><td>Bookings</td><td class="center">Own</td><td class="center">Team</td><td class="center">All</td></tr>
+        <tr><td>Tasks</td><td class="center">Own</td><td class="center">Team</td><td class="center">All</td></tr>
+        <tr><td>Site Visits / Plans</td><td class="center">Own</td><td class="center">Team</td><td class="center">All</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="danger"><b>Hard boundary (verified by testing):</b> a <span class="chip c-sales">Sales</span> user will never see another sales rep's customers, agencies, bookings, or tasks. The filter is applied by the backend, not just hidden in the UI.</div>
+</section>
+
+<section id="s05">
+  <h2><span class="num">05</span> Full Module &amp; Menu Map</h2>
+  <p class="section-sub">Two navigation sets: a full grouped menu for Manager / Admin / Closer / Support, and a focused menu for Sales.</p>
+
+  <h3>Manager / Admin / Closer / Support menu (grouped)</h3>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th>Group</th><th>Menu items</th></tr></thead>
+      <tbody>
+        <tr><td>Overview</td><td>Home, Dashboard</td></tr>
+        <tr><td>CRM</td><td>Customers/Leads, Booking, Contact, Agency, Onboarding, Projects &amp; Assets, Team</td></tr>
+        <tr><td>Field</td><td>Site Visit (<code>/plans</code>), Activity Calendar (<code>/appointments</code>), Assignments, Site Visit Report</td></tr>
+        <tr><td>Work &amp; Documents</td><td>Task, Workflow, Approvals, Leave, PR Tracking, Documents, Expenses, Deposit Tracking</td></tr>
+        <tr><td>Venio</td><td>Venio (Deals · Expense · Insights)</td></tr>
+        <tr><td>AI &amp; Analytics</td><td>AI Center, Reports &amp; KPI, Evaluation</td></tr>
+        <tr><td>Communication</td><td>Notification Center, LINE Broadcast</td></tr>
+        <tr><td>System</td><td>Company Blueprint, Master Data, Training, Audit, Settings, <b>Users</b> (manager / super_admin / admin only)</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Sales menu (salesNav)</h3>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th>Order</th><th>Menu items</th></tr></thead>
+      <tbody>
+        <tr><td>Sales</td><td>Home, Site Visit (<code>/my-visits</code>), Agency Matrix, Activity Calendar (<code>/appointments</code>), Booking, My Day, Route, Task, Workflow, Leave</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="s06">
+  <h2><span class="num">06</span> Key Modules — Deep Dive</h2>
+  <p class="section-sub">The modules a first-time reader most needs to understand.</p>
+
+  <div class="card">
+    <h3>Home</h3>
+    <p>Personal dashboard and the landing page after login. Shows sales totals, this-week performance, overdue / outstanding work, an activity feed, and a leaderboard. Quick actions adapt to the user's role.</p>
+  </div>
+
+  <div class="card">
+    <h3>Agency Activity Matrix</h3>
+    <p>A calendar of 20 working days × each agency. Every cell is marked with an activity code, colored so the whole grid reads at a glance:</p>
+    <div class="tbl-scroll">
+      <table>
+        <thead><tr><th class="center">Code</th><th>Meaning</th><th>Color</th></tr></thead>
+        <tbody>
+          <tr><td class="center"><b>P</b></td><td>Plan</td><td><span class="swatch" style="background:#3b82f6"></span>Blue</td></tr>
+          <tr><td class="center"><b>C</b></td><td>Call / LINE</td><td><span class="swatch" style="background:#7c4dff"></span>Purple</td></tr>
+          <tr><td class="center"><b>V</b></td><td>Visit Agency</td><td><span class="swatch" style="background:#2e7d52"></span>Green</td></tr>
+          <tr><td class="center"><b>U</b></td><td>Visit Us (agency comes to us)</td><td><span class="swatch" style="background:#e0b000"></span>Yellow</td></tr>
+          <tr><td class="center"><b>B</b></td><td>Bring Customer</td><td><span class="swatch" style="background:#ec4899"></span>Pink</td></tr>
+          <tr><td class="center"><b>O</b></td><td>Other</td><td><span class="swatch" style="background:#94a3b8"></span>Gray</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Click a cell to record a report + GPS + photos. Cells marked <b>done</b> or <b>cancelled</b> are locked and cannot be edited (except by a manager). The Matrix links automatically to Site Visit / Sale Plan.</p>
+  </div>
+
+  <div class="card">
+    <h3>Activity Calendar (<code>/appointments</code>)</h3>
+    <p>Tabs: <b>Overview</b>, <b>Calendar</b>, <b>All Appointments</b>, <b>Sale Plan</b>, <b>Agency Matrix</b>, <b>Meeting Log</b>. Used to schedule showroom appointments (linked to Agency / Customer / Project / Location).</p>
+    <p><b>Meeting Log</b> collects meeting records — Type, Purpose, Attendee, Result, Next Action — and exports to CSV.</p>
+  </div>
+
+  <div class="card">
+    <h3>Site Visit / My Visits</h3>
+    <p>Field visits to agencies. Check-in uses a <b>3-tier GPS</b> rule (inside radius / nearby / out-of-zone-blocked), with fake-GPS protection and a required photo. Quota is <b>3 visits per day</b>. Outstanding items roll over automatically.</p>
+  </div>
+
+  <div class="card">
+    <h3>Booking</h3>
+    <p>Unit reservation workflow in <b>7 stages</b>: <code>reserve → booking → deposit → contract → transfer → completed</code> (plus a cancelled path). Backed by a Unit master of roughly 1,100 rooms. RBAC: a sales rep sees only his/her own bookings.</p>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h3>Customers / Leads</h3>
+      <p>Customers and leads sync from <span class="notranslate" translate="no">Venio</span> daily. Closing a lead requires a <b>Closed Reason</b> and keeps history. RBAC: sales sees only records where they are the owner.</p>
+    </div>
+    <div class="card">
+      <h3>Assignments &amp; Capacity</h3>
+      <p>Assign agencies to reps individually, in bulk, or via CSV/Excel import. The <b>Capacity Matrix</b> shows Assigned / Remaining / % per person (<code>employees.capacity</code> defaults to 100).</p>
+    </div>
+    <div class="card">
+      <h3>Task</h3>
+      <p>Tasks carry a category tag (call / visit / meeting / training / internal / followup / orientation …). Cancelling requires a reason. Outstanding tasks auto roll over to the next day and count aging days (color green→yellow→orange→red).</p>
+    </div>
+    <div class="card">
+      <h3>AI Center</h3>
+      <p>Risk Analysis (at-risk agencies / reps), Forecast (KPI / workload / growth), and Health Score.</p>
+    </div>
+  </div>
+</section>
+
+<section id="s07">
+  <h2><span class="num">07</span> Main Workflow</h2>
+  <p class="section-sub">End-to-end path from planning to a completed deal.</p>
+  <ol class="steps">
+    <li><b>Plan</b> — the rep marks planned activity for each agency in the Agency Matrix (min. 3 plans per day).</li>
+    <li><b>Contact / Visit</b> — call/LINE the agency, or visit in the field with GPS check-in (up to 3 visits/day).</li>
+    <li><b>Bring customer</b> — the agency brings a customer to the showroom; schedule an appointment and log the meeting.</li>
+    <li><b>Booking</b> — reserve a unit and advance it through the 7-stage booking workflow.</li>
+    <li><b>Tasks &amp; follow-up</b> — clear tasks; outstanding items roll over and age automatically.</li>
+    <li><b>Review</b> — managers monitor via dashboards, KPI, evaluation, and AI risk/forecast.</li>
+  </ol>
+</section>
+
+<section id="s08">
+  <h2><span class="num">08</span> LINE Integration</h2>
+  <p class="section-sub">LINE is the real-time notification channel for field staff.</p>
+  <ul class="tick">
+    <li><b>Account link (LIFF):</b> each user links their LINE account to receive notifications about new work in real time.</li>
+    <li><b>Escalation alerts:</b> 3 escalation levels, driven by a cron running at 4 scheduled times per day.</li>
+    <li><b>Broadcast Center:</b> managers can broadcast announcements to LINE.</li>
+    <li><b>Module alerts:</b> Deposit Tracking and other modules push LINE alerts on key events.</li>
+  </ul>
+</section>
+
+<section id="s09">
+  <h2><span class="num">09</span> Glossary</h2>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th>Term</th><th>Meaning</th></tr></thead>
+      <tbody>
+        <tr><td>Agency</td><td>A real-estate broker / partner that refers customers.</td></tr>
+        <tr><td>Closer</td><td>Team leader role; also a position (deal closer).</td></tr>
+        <tr><td>Matrix</td><td>The 20-day × agency Agency Activity grid.</td></tr>
+        <tr><td>P / C / V / U / B / O</td><td>Activity codes: Plan, Call/LINE, Visit Agency, Visit Us, Bring Customer, Other.</td></tr>
+        <tr><td>Capacity</td><td>Max agencies a rep can hold (default 100).</td></tr>
+        <tr><td>Roll-over</td><td>Automatic carry-forward of outstanding tasks/visits to the next day.</td></tr>
+        <tr><td>Venio</td><td>External source system that customers/leads/deals sync from.</td></tr>
+        <tr><td>LIFF</td><td>LINE front-end framework used to link accounts and open the app in LINE.</td></tr>
+        <tr><td>RBAC</td><td>Role-Based Access Control — server-side data visibility rules.</td></tr>
+        <tr><td>SVA / SVR / MPA</td><td>Document types managed under Documents (with e-signature + PDF).</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="note"><b>Google Translate note:</b> if you open the page in English with Google Translate on, it may mangle person names and codes. Turning Translate off is recommended; the system already tags names in tables with <code>notranslate</code>.</div>
+</section>
+
+<!-- ============ PART 2 ============ -->
+<div class="partbar" id="p2">
+  <p class="eyebrow">Part 2 · <span class="chip c-admin">Admin</span> <span class="chip c-super">Super Admin</span></p>
+  <h2>Administrator</h2>
+  <p class="lede">Managing users and employees, roles and RBAC, agency assignment, teams, master data, and platform maintenance.</p>
+</div>
+
+<section id="s10">
+  <h2><span class="num">10</span> User Management</h2>
+  <p class="section-sub">The <b>Users</b> menu is visible only to <span class="chip c-manager">Manager</span> <span class="chip c-super">Super Admin</span> <span class="chip c-admin">Admin</span>.</p>
+  <ul class="tick">
+    <li><b>Add / edit / delete</b> user accounts.</li>
+    <li><b>Reset password</b> for a user.</li>
+    <li><b>Roles &amp; additional roles</b> — assign the primary role plus optional additional roles.</li>
+    <li><b>Enable / disable</b> an account (disable instead of delete to preserve history).</li>
+    <li><b>Profile photo</b> upload.</li>
+    <li><b>Impersonate</b> — sign in as a user to reproduce what they see (use responsibly; logged in Audit).</li>
+  </ul>
+  <div class="warnbox"><b>Prefer disable over delete.</b> Disabling keeps the user's historical data (visits, bookings, tasks) intact and linkable.</div>
+  <div class="note">A dedicated, more detailed guide exists: <code>docs/คู่มือ-user-permission-employee.html</code>. Refer to it for full step-by-step screens.</div>
+</section>
+
+<section id="s11">
+  <h2><span class="num">11</span> Employee Management</h2>
+  <p class="section-sub">A <b>User</b> (login account) and an <b>Employee</b> (HR/field record) are two separate records linked by <code>userId</code>.</p>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th>Record</th><th>Holds</th><th>Link</th></tr></thead>
+      <tbody>
+        <tr><td><b>User</b></td><td>Login, role(s), password, enable/disable</td><td>—</td></tr>
+        <tr><td><b>Employee</b></td><td>Position, team, capacity, agency assignments, KPI</td><td><code>employee.userId → user.id</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="danger"><b>Common pitfall:</b> if an Employee is not linked to a User via <code>userId</code>, that person can log in but will not see their assigned agencies/tasks. Always verify the link when creating field staff.</div>
+</section>
+
+<section id="s12">
+  <h2><span class="num">12</span> Roles &amp; RBAC</h2>
+  <p class="section-sub">Understand <code>role</code> vs <code>activeRole</code>, and the manager/super_admin bypass.</p>
+  <ul class="tick">
+    <li><b><code>role</code></b> is the user's real, permanent permission level — the backend always enforces on this.</li>
+    <li><b><code>activeRole</code></b> is a UI-only view switcher (e.g., an admin previewing the sales view). It does <b>not</b> grant or remove backend permissions.</li>
+    <li><b>manager / super_admin bypass</b> — these roles skip RBAC filters and see all data.</li>
+  </ul>
+  <div class="danger"><b>Permission checks must read <code>user.role</code>, not <code>activeRole</code>.</b> An admin often has <code>activeRole = sales</code> (and may not even have an <code>employeeId</code>); trusting <code>activeRole</code> would wrongly restrict or expose data.</div>
+</section>
+
+<section id="s13">
+  <h2><span class="num">13</span> Assigning Agencies to Reps</h2>
+  <p class="section-sub">Assignments determine which agencies each rep sees and works.</p>
+  <ol class="steps">
+    <li>Open <b>Assignments</b>.</li>
+    <li>Assign a single agency to a rep, or select multiple for <b>bulk</b> assignment.</li>
+    <li>For large batches, <b>Import CSV / Excel</b>.</li>
+    <li>Check the <b>Capacity Matrix</b> — Assigned / Remaining / % per person (capacity defaults to 100).</li>
+    <li>To free up agencies, use <b>release-agencies</b> to unassign.</li>
+  </ol>
+  <div class="note"><b>Capacity Matrix</b> makes over-loading visible: a rep at or near 100% should not receive more agencies until capacity is raised or others are released.</div>
+</section>
+
+<section id="s14">
+  <h2><span class="num">14</span> Teams &amp; Team Leader</h2>
+  <p class="section-sub">Teams give a <span class="chip c-closer">Closer</span> visibility across the whole team.</p>
+  <ol class="steps">
+    <li>Open <b>Team</b>.</li>
+    <li>Create/edit a team and add members.</li>
+    <li>Set a <b>Team Leader</b> — that closer then sees all work of the team's members.</li>
+  </ol>
+</section>
+
+<section id="s15">
+  <h2><span class="num">15</span> Master Data &amp; Settings</h2>
+  <ul class="tick">
+    <li><b>Master Data</b> — reference lists: projects, units, locations, task categories, activity types.</li>
+    <li><b>Company Blueprint</b> — organizational structure and configuration.</li>
+    <li><b>Training</b> — training content/records.</li>
+    <li><b>Settings</b> — system-wide options.</li>
+  </ul>
+</section>
+
+<section id="s16">
+  <h2><span class="num">16</span> Maintenance</h2>
+  <p class="section-sub">Operational notes for keeping the platform running on Cloud Run.</p>
+  <ul class="tick">
+    <li><b>Deploy:</b> the app deploys to Google Cloud Run (region asia-east2) as a container.</li>
+    <li><b>Auto migrations:</b> database migrations run automatically on startup — no manual migration step.</li>
+    <li><b>Scaling constraint:</b> currently <code>max-instances = 1</code>. To scale beyond one instance, add <b>Redis</b> so WebSocket state is shared across instances.</li>
+    <li><b>Audit log:</b> sensitive actions (impersonate, role changes, deletes) are recorded in the Audit log.</li>
+  </ul>
+  <div class="warnbox"><b>Before scaling out:</b> with more than one instance and no shared Redis, real-time WebSocket sync will break for users on different instances. Introduce Redis first.</div>
+  <div class="danger"><b>Build gotcha:</b> non-ASCII / Thai filenames in the build context can cause a Cloud Run <code>ContainerImageImportFailed</code> error. Keep such docs out of the image (they are in <code>.dockerignore</code>).</div>
+</section>
+
+<section id="s17">
+  <h2><span class="num">17</span> Troubleshooting</h2>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th>Symptom</th><th>Likely cause</th><th>Fix</th></tr></thead>
+      <tbody>
+        <tr><td>User logs in but sees no agencies/tasks</td><td>Employee not linked to User</td><td>Set <code>employee.userId</code> to the user's id</td></tr>
+        <tr><td>Admin sees restricted data unexpectedly</td><td>Permission code read <code>activeRole</code></td><td>Enforce on <code>user.role</code></td></tr>
+        <tr><td>Real-time updates stop after scaling</td><td>&gt;1 instance, no shared state</td><td>Keep max-instances=1 or add Redis</td></tr>
+        <tr><td>Deploy fails: ContainerImageImportFailed</td><td>Non-ASCII filename in build context</td><td>Exclude via <code>.dockerignore</code></td></tr>
+        <tr><td>Rep can't be assigned more agencies</td><td>At capacity (100%)</td><td>Raise capacity or release agencies</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ============ PART 3 ============ -->
+<div class="partbar" id="p3">
+  <p class="eyebrow">Part 3 · <span class="chip c-manager">Manager</span> · Agency Support</p>
+  <h2>Manager / Agency Support</h2>
+  <p class="lede">Running the team: dashboards, capacity, agency portfolio, assignment planning, appointments, KPI, AI insights, approvals, and communication.</p>
+</div>
+
+<section id="s18">
+  <h2><span class="num">18</span> Dashboards</h2>
+  <p class="section-sub">Start each day on <b>Home</b> and <b>Dashboard</b> for the full-team picture.</p>
+  <ul class="tick">
+    <li>Team totals, this-week performance, and leaderboard.</li>
+    <li>Overdue / outstanding work across the team.</li>
+    <li>Live activity feed (updates in real time via WebSocket).</li>
+  </ul>
+</section>
+
+<section id="s19">
+  <h2><span class="num">19</span> Team Management &amp; Capacity</h2>
+  <ul class="tick">
+    <li>Build teams and set a <b>Team Leader</b> (closer) who then sees all team work.</li>
+    <li>Use the <b>Capacity Matrix</b> to balance agency load — watch Assigned / Remaining / % per rep.</li>
+    <li>Rebalance by assigning or releasing agencies before anyone hits 100%.</li>
+  </ul>
+</section>
+
+<section id="s20">
+  <h2><span class="num">20</span> Agency Management</h2>
+  <ul class="tick">
+    <li><b>Agency</b> — the master list of agencies with their profile and status.</li>
+    <li><b>Onboarding</b> — a checklist to bring a new agency on board: a mandatory Master Task, welcome email/LINE, and automatic follow-ups.</li>
+    <li><b>Focus list</b> — highlight priority agencies for the team to concentrate on.</li>
+    <li><b>Projects &amp; Assets</b> — the projects and units agencies sell.</li>
+  </ul>
+</section>
+
+<section id="s21">
+  <h2><span class="num">21</span> Assignments &amp; Plans</h2>
+  <p class="section-sub">Assign agencies and make sure the team plans ahead.</p>
+  <div class="note"><b>3-plans-tomorrow rule:</b> each rep should have at least <b>3 planned activities for the next day</b>. Managers monitor plan coverage in the Agency Matrix / Sale Plan and follow up where planning is thin.</div>
+  <ul class="tick">
+    <li>Assign agencies individually, in bulk, or by CSV/Excel import.</li>
+    <li>Review plan coverage per rep before the day starts.</li>
+  </ul>
+</section>
+
+<section id="s22">
+  <h2><span class="num">22</span> Appointments &amp; Meeting Log</h2>
+  <ul class="tick">
+    <li>Oversee showroom appointments in the <b>Activity Calendar</b> (Overview / Calendar / All Appointments).</li>
+    <li>Review the <b>Meeting Log</b> (Type / Purpose / Attendee / Result / Next Action); export to CSV for reporting.</li>
+  </ul>
+</section>
+
+<section id="s23">
+  <h2><span class="num">23</span> Reports, KPI &amp; Evaluation</h2>
+  <ul class="tick">
+    <li><b>Reports &amp; KPI</b> — activity reports and per-person KPI, with export (PDF + CSV).</li>
+    <li><b>Evaluation</b> — score staff on KPI, behavior, and grade.</li>
+  </ul>
+  <div class="note"><b>Export naming:</b> every exported file ends with the date as <code>DDMMYY</code>, in both PDF and CSV.</div>
+</section>
+
+<section id="s24">
+  <h2><span class="num">24</span> AI Center</h2>
+  <ul class="tick">
+    <li><b>Risk Analysis</b> — flags agencies and reps that are at risk.</li>
+    <li><b>Forecast</b> — projects KPI, workload, and growth.</li>
+    <li><b>Health Score</b> — an overall health indicator to prioritize attention.</li>
+  </ul>
+</section>
+
+<section id="s25">
+  <h2><span class="num">25</span> Approvals &amp; Documents</h2>
+  <ul class="tick">
+    <li><b>Approvals / Workflow</b> — review and approve requests routed to you.</li>
+    <li><b>Documents</b> — SVA / SVR / MPA with e-signature and PDF print.</li>
+    <li><b>Leave, PR Tracking, Expenses, Deposit Tracking</b> — track and approve related items (Deposit Tracking also pushes LINE alerts).</li>
+  </ul>
+</section>
+
+<section id="s26">
+  <h2><span class="num">26</span> Team Communication</h2>
+  <ul class="tick">
+    <li><b>Notification Center</b> — in-app notifications for the team.</li>
+    <li><b>LINE Broadcast</b> — send announcements to the team over LINE from the Broadcast Center.</li>
+  </ul>
+</section>
+
+<!-- ============ PART 4 ============ -->
+<div class="partbar" id="p4">
+  <p class="eyebrow">Part 4 · <span class="chip c-closer">Closer</span> <span class="chip c-sales">Sales</span></p>
+  <h2>Closer / Sales (Field)</h2>
+  <p class="lede">Your day in the field: log in and link LINE, plan visits, check in with GPS, run showroom appointments, create bookings, and clear tasks.</p>
+</div>
+
+<section id="s27">
+  <h2><span class="num">27</span> Getting Started</h2>
+  <ol class="steps">
+    <li><b>Log in</b> at the app URL (installs as a PWA — you can add it to your home screen).</li>
+    <li><b>Link LINE</b> so you receive real-time alerts about new work.</li>
+    <li>Turn on <b>notifications</b>.</li>
+    <li>Learn your menu (salesNav): <b>Home, Site Visit, Agency Matrix, Activity Calendar, Booking, My Day, Route, Task, Workflow, Leave</b>.</li>
+  </ol>
+  <div class="note"><b>Tip:</b> if the page is in English with Google Translate on, names and codes may look wrong — turn Translate off.</div>
+</section>
+
+<section id="s28">
+  <h2><span class="num">28</span> Daily Work (Home / My Day)</h2>
+  <ul class="tick">
+    <li><b>Home</b> is your landing page: your totals, this-week performance, overdue work, feed, and leaderboard.</li>
+    <li><b>My Day</b> is your focused daily to-do — today's plans, visits, appointments, and tasks in one place.</li>
+  </ul>
+</section>
+
+<section id="s29">
+  <h2><span class="num">29</span> Planning Visits in Agency Matrix</h2>
+  <p class="section-sub">Mark what you intend to do with each agency across the 20-day grid.</p>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th class="center">Code</th><th>Use it for</th><th>Color</th></tr></thead>
+      <tbody>
+        <tr><td class="center"><b>P</b></td><td>Plan — an intended activity</td><td><span class="swatch" style="background:#3b82f6"></span>Blue</td></tr>
+        <tr><td class="center"><b>C</b></td><td>Call / LINE the agency</td><td><span class="swatch" style="background:#7c4dff"></span>Purple</td></tr>
+        <tr><td class="center"><b>V</b></td><td>Visit the agency (field)</td><td><span class="swatch" style="background:#2e7d52"></span>Green</td></tr>
+        <tr><td class="center"><b>U</b></td><td>Agency visits us</td><td><span class="swatch" style="background:#e0b000"></span>Yellow</td></tr>
+        <tr><td class="center"><b>B</b></td><td>Bring a customer</td><td><span class="swatch" style="background:#ec4899"></span>Pink</td></tr>
+        <tr><td class="center"><b>O</b></td><td>Other</td><td><span class="swatch" style="background:#94a3b8"></span>Gray</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="warnbox"><b>Minimum 3 plans per day.</b> Plan at least three activities for the day. Click a cell to add a report, GPS, and photos. Once a cell is <b>done</b> or <b>cancelled</b> it locks — you cannot edit it (only a manager can).</div>
+</section>
+
+<section id="s30">
+  <h2><span class="num">30</span> Site Visit — GPS Check-in</h2>
+  <p class="section-sub">Field visits require an on-site GPS check-in. Quota is <b>3 visits per day</b>.</p>
+  <ol class="steps">
+    <li>Open <b>Site Visit</b> (<code>/my-visits</code>) and pick the agency you're visiting.</li>
+    <li>Allow location access and press <b>Check-in</b>.</li>
+    <li>The system reads your GPS and applies the <b>3-tier</b> rule (see table).</li>
+    <li><b>Take the required photo</b> as proof of the visit.</li>
+    <li>Fill in the visit report and save.</li>
+  </ol>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th>Tier</th><th>Where you are</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr><td><span class="swatch" style="background:#2e7d52"></span>Inside radius</td><td>Within the agency's zone</td><td>Check-in allowed</td></tr>
+        <tr><td><span class="swatch" style="background:#e0b000"></span>Nearby</td><td>Close but outside the radius</td><td>Allowed with a flag/note</td></tr>
+        <tr><td><span class="swatch" style="background:#c0392b"></span>Out of zone</td><td>Too far away</td><td>Blocked</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="danger"><b>Anti fake-GPS:</b> the system detects spoofed/mock locations and rejects them. Check in with your real device location on site.</div>
+  <div class="note"><b>Roll-over:</b> visits you didn't complete carry forward to the next day automatically.</div>
+</section>
+
+<section id="s31">
+  <h2><span class="num">31</span> Showroom Appointments &amp; Meeting Log</h2>
+  <ol class="steps">
+    <li>In <b>Activity Calendar</b>, create an appointment and link it to the Agency, Customer, Project, and Location.</li>
+    <li>After the meeting, add a <b>Meeting Log</b> entry: Type, Purpose, Attendee, Result, Next Action.</li>
+    <li>Keep Next Action filled so follow-ups don't slip.</li>
+  </ol>
+</section>
+
+<section id="s32">
+  <h2><span class="num">32</span> Booking (7 Stages)</h2>
+  <p class="section-sub">Advance a unit reservation through the workflow. You see only your own bookings.</p>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th class="center">#</th><th>Stage</th><th>Meaning</th></tr></thead>
+      <tbody>
+        <tr><td class="center">1</td><td>Reserve</td><td>Hold the unit</td></tr>
+        <tr><td class="center">2</td><td>Booking</td><td>Booking confirmed</td></tr>
+        <tr><td class="center">3</td><td>Deposit</td><td>Deposit received</td></tr>
+        <tr><td class="center">4</td><td>Contract</td><td>Contract signed</td></tr>
+        <tr><td class="center">5</td><td>Transfer</td><td>Ownership transfer</td></tr>
+        <tr><td class="center">6</td><td>Completed</td><td>Deal complete</td></tr>
+        <tr><td class="center">—</td><td>Cancelled</td><td>Cancelled path (with reason)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Pick the unit from the Unit master (~1,100 rooms) and move the booking forward as each step is met.</p>
+</section>
+
+<section id="s33">
+  <h2><span class="num">33</span> Tasks</h2>
+  <ul class="tick">
+    <li>Tasks carry a <b>category tag</b>: call, visit, meeting, training, internal, followup, orientation, and more.</li>
+    <li><b>Cancelling requires a reason.</b></li>
+    <li>Unfinished tasks <b>roll over</b> to the next day and count aging days — the color shifts <b>green → yellow → orange → red</b> as they get older.</li>
+  </ul>
+  <div class="warnbox"><b>Watch the colors.</b> A red task has aged a long time — clear it first.</div>
+</section>
+
+<section id="s34">
+  <h2><span class="num">34</span> Route &amp; Leave</h2>
+  <ul class="tick">
+    <li><b>Route</b> — plan the order of your field stops for the day.</li>
+    <li><b>Leave</b> — submit leave requests; they route to your manager for approval.</li>
+  </ul>
+</section>
+
+<section id="s35">
+  <h2><span class="num">35</span> Tips &amp; Common Issues</h2>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th>Problem</th><th>What to do</th></tr></thead>
+      <tbody>
+        <tr><td>Check-in blocked</td><td>You're out of zone — get closer to the agency, and make sure mock-location apps are off.</td></tr>
+        <tr><td>Can't edit a matrix cell</td><td>It's marked done/cancelled and is locked; ask a manager if a change is truly needed.</td></tr>
+        <tr><td>Can't add a 4th visit</td><td>Daily quota is 3 visits; plan the rest for tomorrow.</td></tr>
+        <tr><td>Not getting alerts</td><td>Link your LINE account and enable notifications.</td></tr>
+        <tr><td>Names look garbled</td><td>Turn off Google Translate on the page.</td></tr>
+        <tr><td>Can't see a teammate's data</td><td>Expected — sales only sees their own work (RBAC).</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+</main>
+
+<footer class="wrap">
+  <p>Agency Care — Combined User Manual (English). Four parts: System Overview · Administrator · Manager / Agency Support · Closer / Sales. Exported files are named with a trailing <code>DDMMYY</code> date.</p>
+</footer>
+
+<script>document.querySelectorAll('nav.toc a').forEach(a=>a.addEventListener('click',e=>{const el=document.querySelector(a.getAttribute('href'));if(el){e.preventDefault();el.scrollIntoView({behavior:'smooth',block:'start'})}}))</script>
+</body>
+</html>

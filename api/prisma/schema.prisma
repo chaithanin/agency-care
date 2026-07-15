@@ -32,6 +32,7 @@ enum TaskStatus {
   in_progress
   done
   overdue
+  cancelled
 }
 
 enum TaskType {
@@ -106,6 +107,8 @@ enum AuditAction {
 enum EmployeePosition {
   sales // เซลส์ — ดูแล agency, เข้าเยี่ยม, หาลูกค้าใหม่, ทำยอดขาย
   closer // Closer — ปิดการขาย, ตามผลงาน, ดูแลคุณภาพงาน
+  agency_support // Agency Support — สนับสนุนงาน agency
+  agency_support_manager // Agency Support Manager — หัวหน้าฝ่ายสนับสนุน (management)
 }
 
 // Phase 5: ชนิดงานในตารางรายวัน
@@ -127,6 +130,7 @@ model User {
   email        String   @unique
   passwordHash String   @map("password_hash")
   name         String
+  photoUrl     String?  @map("photo_url") // รูปโปรไฟล์ (GCS URL)
   role         UserRole @default(sales)
   isActive     Boolean  @default(true) @map("is_active")
   createdAt    DateTime @default(now()) @map("created_at")
@@ -191,7 +195,11 @@ model Employee {
   position   EmployeePosition @default(sales) // Phase 5: sales / closer
   teamId     String?  @map("team_id") // Phase 5: สังกัดทีม
   inTraining Boolean  @default(false) @map("in_training") // Phase 5: กำลังเทรน (โหลดงานเบากว่า)
+  capacity   Int      @default(100) // จำนวนงาน/agency ที่รับได้ (Capacity Matrix)
   lineUserId String?  @map("line_user_id") // ผูก LINE เพื่อรับแจ้งเตือน
+  telegramChatId String? @map("telegram_chat_id") // ผูก Telegram เพื่อรับแจ้งเตือน
+  whatsappNumber String? @map("whatsapp_number")  // ผูก WhatsApp (wa_id) เพื่อรับแจ้งเตือน
+  wecomUserId    String? @map("wecom_user_id")     // ผูก WeChat Work (userid) เพื่อรับแจ้งเตือน
   isActive   Boolean  @default(true) @map("is_active")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -237,6 +245,9 @@ model Agency {
   tier   String       @default("gold") // platinum/gold/silver/bronze/new — คุมความถี่เยี่ยม/เดือน
   pipelineStage String  @default("active") @map("pipeline_stage") // Phase 7: new/prospect/onboarding/active/grade_a/at_risk/inactive
   status AgencyStatus @default(active)
+  isFocus Boolean @default(false) @map("is_focus") // Focus list — agency เป้าหมายที่ manager เลือกให้เซลติดต่อก่อน
+
+  onboarding AgencyOnboarding? // งาน onboarding (1 ต่อ agency)
 
   // พื้นที่
   province String? // จังหวัด
@@ -264,11 +275,18 @@ model Agency {
   longitude      Float?
   geocodeSource  String? @map("geocode_source") // manual = ยืนยันแล้ว, google = auto (ควรตรวจ)
 
+  // Location Verification (ตรวจสอบพิกัดกับ Google Maps)
+  verificationStatus String?   @default("not_verified") @map("verification_status") // not_verified|verified|need_review|incorrect|updated
+  lastVerifiedAt     DateTime? @map("last_verified_at")
+  verifiedById       String?   @map("verified_by_id")
+  verificationRemark String?   @map("verification_remark")
+
   // ที่อยู่โดยละเอียด
   address     String? // เลขที่/ถนน/ซอย
 
   // ข้อมูลติดต่อเพิ่มเติม
-  website     String? // เว็บไซต์
+  website      String? // เว็บไซต์
+  locationLink String? @map("location_link") // ลิงก์ Google Maps/Drive สำหรับ map พิกัด
 
   // หมายเหตุ
   remark      String? // บันทึกภายในเพิ่มเติม
@@ -291,6 +309,7 @@ model Agency {
   numSalesAgents       Int?      @map("num_sales_agents")
   advertisesOurProjects Boolean? @map("advertises_our_projects")
   paidAds              Boolean?  @map("paid_ads")
+  nationality          String?   // สัญชาติเอเจนซี่/เจ้าของ
 
   // Social Media
   facebook             String?
@@ -306,6 +325,10 @@ model Agency {
   // Agency Management
   visitFrequency       Int?      @map("visit_frequency") // 1, 2, or 4 per month
   assignedCloserId     String?   @map("assigned_closer_id")
+  marketingMaterials   String?   @map("marketing_materials") // สื่อ/ของที่มอบให้
+  promotions           String?   // โปรโมชั่น/ข้อเสนอปัจจุบัน
+  groupChatLink        String?   @map("group_chat_link")     // ลิงก์กลุ่มแชท (LINE/WhatsApp)
+  agreementFiles       Json      @default("[]") @map("agreement_files") // [{name,url,uploadedAt}]
   approvalStatus       String    @default("active") @map("approval_status") // draft/pending_approval/approved/active
   automationPaused     Boolean   @default(false) @map("automation_paused") // หยุด automation ชั่วคราว
 
@@ -333,6 +356,7 @@ model Agency {
   appointments  Appointment[]
   calendarEvents CalendarEvent[]
   commissions   AgencyCommission[]
+  activityMarks AgencyActivityMark[]
 
   @@index([zone])
   @@index([province])
@@ -418,6 +442,10 @@ model VisitPlan {
   callConfirmResult CallConfirmResult? @map("call_confirm_result")
   callNote          String?           @map("call_note")
   rescheduledTo     DateTime?         @map("rescheduled_to") @db.Date
+  // Plan-adherence escalation (L1 reminder → L2 manager escalation → L3 notify sales)
+  reminderSentAt        DateTime? @map("reminder_sent_at")
+  escalatedAt           DateTime? @map("escalated_at")
+  escalationNotifiedAt  DateTime? @map("escalation_notified_at")
   createdAt  DateTime    @default(now()) @map("created_at")
   updatedAt  DateTime    @updatedAt @map("updated_at")
 
@@ -699,11 +727,15 @@ model Task {
   visitPlanId  String?      @map("visit_plan_id")
   createdById  String?      @map("created_by_id")
   tag          String?      // call/visit/orientation/customer/followup/delivery/event/etc.
+  reason       String?      // เหตุผลเมื่อ cancel / ทำไม่ได้
+  carryCount   Int          @default(0) @map("carry_count") // จำนวนวันที่ถูก roll-over ต่อเนื่อง
   customerName String?      @map("customer_name")
   isRecurring  Boolean      @default(false) @map("is_recurring")
   recurringFreq String?     @map("recurring_freq")   // daily/weekly
   recurringUntil DateTime?  @map("recurring_until") @db.Date
   doneAt       DateTime?    @map("done_at")
+  workflowInstanceId String? @map("workflow_instance_id")
+  workflowStep       Int?    @map("workflow_step")
   createdAt    DateTime     @default(now()) @map("created_at")
   updatedAt    DateTime     @updatedAt @map("updated_at")
 
@@ -768,6 +800,7 @@ model Team {
   code      String   @unique // TEAM-A
   name      String
   zone      String? // โซนหลักที่ทีมดูแล
+  leaderId  String?  @map("leader_id") // #11 หัวหน้าทีม (closer/manager ที่ดูแลทีม)
   isActive  Boolean  @default(true) @map("is_active")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -990,11 +1023,29 @@ model NotificationSetting {
   label       String
   isEnabled   Boolean  @default(true) @map("is_enabled")
   cronTime    String   @map("cron_time") // "0 8 * * 1-6" format
+  channelInApp Boolean @default(true) @map("channel_in_app")
+  channelPush  Boolean @default(false) @map("channel_push")
   channelLine Boolean  @default(true) @map("channel_line")
   channelEmail Boolean @default(false) @map("channel_email")
+  channelSms   Boolean @default(false) @map("channel_sms")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
   @@map("notification_settings")
+}
+
+// เทมเพลตข้อความแจ้งเตือน (ใช้กับหลายช่องทาง)
+model NotificationTemplate {
+  id        String   @id @default(cuid())
+  name      String
+  event     String // notifType หรือ event key เช่น daily_brief, appointment_reminder
+  channels  String[] @default([]) // ["in_app","push","line","email","sms"]
+  subject   String? // หัวข้อ (สำหรับ email)
+  body      String // เนื้อหา รองรับตัวแปร {{name}} {{taskCount}} ฯลฯ
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("notification_templates")
 }
 
 // Log การแจ้งเตือนทุกครั้ง
@@ -1370,6 +1421,12 @@ model TrainingRecord {
   passed       Boolean  @default(false)
   certificate  String?
   notes        String?
+  // ── ส่วนขยาย: ผู้ฝึกอบรม / ผู้เข้าร่วม / แท็กหัวข้อ / ไฟล์แนบ ──
+  trainerId      String?  @map("trainer_id")     // เทรนเนอร์ (Employee id)
+  trainerName    String?  @map("trainer_name")   // ชื่อเทรนเนอร์ (เผื่อภายนอก)
+  participantIds String[] @default([]) @map("participant_ids") // ผู้เข้าร่วม (Employee ids)
+  tags           String[] @default([])           // แท็กหัวข้อการอบรม
+  attachments    Json?    // [{name,url,type,size}] ไฟล์/รูปแนบ
   createdById  String   @map("created_by_id")
   createdBy    User     @relation("TrainingCreator", fields: [createdById], references: [id])
   createdAt    DateTime @default(now()) @map("created_at")
@@ -1559,6 +1616,10 @@ model Appointment {
   checkOutAt      DateTime? @map("check_out_at")
   receptionName   String?  @map("reception_name")
   meetingRoomActual String? @map("meeting_room_actual")
+  locationId      String?  @map("location_id")   // #8 สาขา/โชว์รูม (Location master)
+  projectId       String?  @map("project_id")    // #7 โครงการที่นัดคุย (จาก Project master)
+  projectName     String?  @map("project_name")   // โครงการแบบพิมพ์เอง (กรณีเลือก Other)
+  customerName    String?  @map("customer_name")  // #7 ชื่อลูกค้าที่ agency พามา
   notes           String?
   cancelReason    String?  @map("cancel_reason")
   confirmedById   String?  @map("confirmed_by_id")
@@ -1582,6 +1643,10 @@ model MeetingReport {
   id              String      @id @default(cuid())
   appointmentId   String      @unique @map("appointment_id")
   appointment     Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  purpose         String?     // วัตถุประสงค์การประชุม (Meeting → มีไว้เพื่อ...)
+  attendees       String?     // ผู้เข้าร่วม (Attendee)
+  result          String?     // ผลการประชุม (Result)
+  nextAction      String?     @map("next_action") // สิ่งที่ต้องทำต่อ (Next Action)
   topics          String?
   promotions      String?
   projects        String?
@@ -1788,6 +1853,8 @@ model AgencyDeposit {
 
   aiRiskScore       Int? @default(0) @map("ai_risk_score")
   lastFollowupDate  DateTime? @map("last_followup_date")
+
+  attachments       Json      @default("[]") // ไฟล์/รูปแนบ [{name,url,type,size}]
 
   createdAt         DateTime   @default(now()) @map("created_at")
   updatedAt         DateTime   @updatedAt @map("updated_at")
@@ -2068,4 +2135,527 @@ model GoFiveSyncLog {
   @@index([entityType])
   @@index([createdAt])
   @@map("gofive_sync_logs")
+}
+
+// ─── Workflow / Task automation engine ───────────────────────────────
+model WorkflowTemplate {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  category    String?  // agency / customer / onboarding / appointment / general
+  steps       Json     @default("[]") // [{title, tag, offsetDays, assigneeRole, description}]
+  isActive    Boolean  @default(true) @map("is_active")
+  createdById String?  @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("workflow_templates")
+}
+
+model WorkflowInstance {
+  id           String   @id @default(cuid())
+  templateId   String?  @map("template_id")
+  name         String
+  entityType   String?  @map("entity_type") // agency / customer / appointment / general
+  entityId     String?  @map("entity_id")
+  assignedToId String?  @map("assigned_to_id") // Employee id
+  status       String   @default("active")     // active / done / cancelled
+  currentStep  Int      @default(0) @map("current_step")
+  totalSteps   Int      @default(0) @map("total_steps")
+  createdById  String?  @map("created_by_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@index([entityType, entityId])
+  @@index([assignedToId])
+  @@map("workflow_instances")
+}
+
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  userAgent String?  @map("user_agent")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@map("push_subscriptions")
+}
+
+// ─── Customer / Lead Management (CRM) ────────────────────────────────
+model CustomerLead {
+  id            String   @id @default(cuid())
+  name          String
+  businessNameEn String? @map("business_name_en")
+  // Individual-contact fields — a Lead can be a person with no company (marketing leads)
+  firstName     String? @map("first_name")
+  lastName      String? @map("last_name")
+  companyName   String? @map("company_name") // optional; can be linked later
+  companyType   String?  @map("company_type")
+  languageTag   String?  @map("language_tag")  // Eng/Tha/Rus/Ind/Chi/N/A
+  primaryType   String   @default("lead") @map("primary_type") // lead / prospect / customer
+  status        String   @default("active")     // active / ended / closed
+  ownerIds      String[] @default([]) @map("owner_ids")   // Employee ids (multi-owner)
+  ownerName     String?  @map("owner_name")      // free-text owner (e.g. imported Venio seller)
+  dealStages    String[] @default([]) @map("deal_stages") // Open, 1st Follow Up, Holding, ...
+  interestedIn  String?  @map("interested_in")
+  source        String?
+  group         String?
+  classification String?
+  tags          String[] @default([])
+  phone         String?
+  mobile        String?
+  email         String?
+  latitude      Float?
+  longitude     Float?
+  satisfactionScore Int?  @map("satisfaction_score")
+  nextFollowUpAt    DateTime? @map("next_follow_up_at")
+  lastContactedAt   DateTime? @map("last_contacted_at")
+  lostReason        String?   @map("lost_reason")   // เหตุผลตอนปิด/เสียโอกาส (Lost Price/Competitor/No Budget/Not Interested/Duplicate)
+  closedAt          DateTime? @map("closed_at")
+  ongoingAppointments   Int @default(0) @map("ongoing_appointments")
+  ongoingDealsClosed    Int @default(0) @map("ongoing_deals_closed")
+  conversationsThisYear Int @default(0) @map("conversations_this_year")
+  appointmentsThisYear  Int @default(0) @map("appointments_this_year")
+  quotationStatus   String @default("none") @map("quotation_status")   // complete/incomplete/none
+  salesOrderStatus  String @default("none") @map("sales_order_status")
+  dealValue     Float?  @map("deal_value")
+  agencyId      String? @map("agency_id")
+  agencyName    String? @map("agency_name")
+  venioDealNo   String? @unique @map("venio_deal_no")
+  teamId        String? @map("team_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@index([primaryType, status])
+  @@index([nextFollowUpAt])
+  @@index([lastContactedAt])
+  @@map("customer_leads")
+}
+
+// Flexible per-customer sub-records (contact/address/task/conversation/deal/quotation/case/expense/event/...)
+model CustomerRecord {
+  id             String   @id @default(cuid())
+  customerLeadId String   @map("customer_lead_id")
+  kind           String   // contact|address|task|conversation|deal|quotation|sales_order|contract|case|expense|event|file|satisfaction
+  data           Json     @default("{}")
+  status         String?  // free per-kind (e.g. deal stage, task done, quotation draft/created)
+  dueDate        DateTime? @map("due_date")
+  createdById    String?  @map("created_by_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@index([customerLeadId, kind])
+  @@map("customer_records")
+}
+
+// ============================================================
+// Office Visit — Walk-in / Customer Visit Check-in with Photo
+// ลูกค้าเข้ามาที่ออฟฟิศ (walk-in/นัดหมาย/ชำระเงิน/เซ็นเอกสาร/ติดตามงาน)
+// Sales เป็นคนถ่ายรูป + บันทึก แสดงใน Activity Calendar + Customer/Agency Timeline + Reports
+// ไม่ผูก FK (เก็บ id ตรง ๆ resolve ชื่อในเลเยอร์ service) เพื่อ migration ปลอดภัย
+// ============================================================
+model OfficeVisit {
+  id             String    @id @default(cuid())
+  visitNo        String    @unique @map("visit_no")
+  visitAt        DateTime  @default(now()) @map("visit_at") // วันเวลาที่ลูกค้าเข้ามา
+  customerName   String    @map("customer_name")
+  customerPhone  String?   @map("customer_phone")
+  leadId         String?   @map("lead_id")   // เชื่อม CustomerLead (Customer Timeline) ถ้ามี
+  agencyId       String?   @map("agency_id")
+  saleId         String?   @map("sale_id")   // User (เซลที่ดูแล/พาลูกค้าเข้ามา)
+  createdById    String    @map("created_by_id") // ผู้บันทึก
+  purpose        String    @default("walk_in") // walk_in|appointment|payment|document|inspection|other
+  location       String    @default("office")  // office|project|branch
+  locationDetail String?   @map("location_detail")
+  note           String?   // มาทำอะไร
+  result         String?   // ผลลัพธ์
+  nextAction     String?   @map("next_action") // นัดครั้งต่อไป
+  nextVisitDate  DateTime? @map("next_visit_date") @db.Date
+  status         String    @default("checked_in") // checked_in|completed
+  photos         Json      @default("[]") // [{url,name}] สูงสุด 10 รูป
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@index([saleId, visitAt])
+  @@index([agencyId, visitAt])
+  @@index([visitAt])
+  @@map("office_visits")
+}
+
+// ============================================================
+// Agency Location Verification — ประวัติการเปลี่ยนพิกัด (audit trail)
+// ============================================================
+model AgencyLocationHistory {
+  id             String   @id @default(cuid())
+  agencyId       String   @map("agency_id")
+  action         String   // verify|accept|reject|update|bulk_verify
+  oldLatitude    Float?   @map("old_latitude")
+  oldLongitude   Float?   @map("old_longitude")
+  newLatitude    Float?   @map("new_latitude")
+  newLongitude   Float?   @map("new_longitude")
+  distanceMeters Int?     @map("distance_meters")
+  status         String?  // สถานะหลังการกระทำ
+  reason         String?
+  updatedById    String?  @map("updated_by_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([agencyId, createdAt])
+  @@map("agency_location_history")
+}
+
+// ============================================================
+// Venio Deal — เก็บ deal ที่ import จาก Venio ลง DB (ค้นย้อนหลัง + link agency)
+// ============================================================
+model VenioDeal {
+  id                String    @id @default(cuid())
+  dealNo            String    @unique @map("deal_no")
+  name              String?
+  value             Float     @default(0)
+  agencyCode        String?   @map("agency_code")   // = Venio customerCode = Agency.code
+  agencyId          String?   @map("agency_id")     // resolved จาก code
+  agencyName        String?   @map("agency_name")
+  seller            String?
+  stage             String?
+  expectedCloseDate DateTime? @map("expected_close_date")
+  probability       Float     @default(0)
+  notes             String?
+  syncedAt          DateTime  @default(now()) @map("synced_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  @@index([agencyId])
+  @@index([agencyCode])
+  @@index([stage])
+  @@map("venio_deals")
+}
+
+// ============================================================
+// Onboarding (New Agency Onboarding Master Task + checklist บังคับ)
+// ============================================================
+model AgencyOnboarding {
+  id          String    @id @default(cuid())
+  agencyId    String    @unique @map("agency_id")
+  employeeId  String?   @map("employee_id")
+  status      String    @default("open") // open / completed
+  items       Json      // [{key,label,phase,role,done,doneAt,doneById}]
+  createdById String?   @map("created_by_id")
+  completedAt DateTime? @map("completed_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  agency Agency @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+
+  @@map("agency_onboardings")
+}
+
+// ============================================================
+// Projects & Assets (Single source of truth — GTG projects)
+// ============================================================
+model Project {
+  id            String   @id @default(cuid())
+  name          String
+  nameTh        String?  @map("name_th")
+  location      String?
+  developer     String?  @default("GTG")
+  status        String   @default("active") // active / sold_out / upcoming / inactive
+  priceRange    String?  @map("price_range")
+  marketingLink String?  @map("marketing_link") // ลิงก์สื่อการตลาด/โฟลเดอร์
+  photoLink     String?  @map("photo_link")     // ลิงก์รูป/วิดีโอ
+  brochureLink  String?  @map("brochure_link")
+  pitch         String?  // จุดขาย/pitch สั้นๆ
+  sortOrder     Int      @default(0) @map("sort_order")
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@map("projects")
+}
+
+// #8 Location master — สาขา/โชว์รูม (HQ, Marina, Aree, Showroom 1/2) สำหรับเลือกตอน Booking
+model Location {
+  id        String   @id @default(cuid())
+  name      String
+  type      String   @default("showroom") // branch / showroom / office
+  address   String?
+  sortOrder Int      @default(0) @map("sort_order")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("locations")
+}
+
+// Booking Module — จองยูนิต (Available→Reserve→Booking→Deposit→Contract→Transfer→Completed)
+model Booking {
+  id           String    @id @default(cuid())
+  bookingNo    String    @unique @map("booking_no")
+  status       String    @default("reserve") // reserve/booking/deposit/contract/transfer/completed/cancelled
+  agencyId     String?   @map("agency_id")
+  projectId    String?   @map("project_id")
+  projectName  String?   @map("project_name")   // กรณีโครงการ Other
+  building     String?
+  floor        String?
+  unit         String?
+  roomType     String?   @map("room_type")
+  sellingPrice Float?    @map("selling_price")
+  discount     Float?
+  promotion    String?
+  customerName String?   @map("customer_name")
+  saleId       String?   @map("sale_id")         // User (เซล)
+  bookingFee   Float?    @map("booking_fee")
+  deposit      Float?
+  paymentMethod String?  @map("payment_method")
+  bookingDate  DateTime? @map("booking_date") @db.Date
+  expireDate   DateTime? @map("expire_date") @db.Date
+  lostReason   String?   @map("lost_reason")     // เหตุผลเมื่อ cancelled
+  note         String?
+  createdById  String?   @map("created_by_id")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  @@index([status])
+  @@index([agencyId])
+  @@index([saleId])
+  @@map("bookings")
+}
+
+// Unit master — ห้อง/ยูนิตในโครงการ (Available/Booked) นำเข้าจาก Google Sheet
+model Unit {
+  id        String   @id @default(cuid())
+  project   String
+  building  String?
+  floor     String?
+  room      String
+  roomType  String?  @map("room_type")
+  status    String   @default("available") // available / reserved / booked / sold
+  size      String?
+  view      String?
+  priceTC   Float?   @map("price_tc")
+  priceFQ   Float?   @map("price_fq")
+  priceTQ   Float?   @map("price_tq")
+  note      String?
+  bookingId String?  @map("booking_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([project, room])
+  @@index([project, status])
+  @@map("units")
+}
+
+// Agency Activity Matrix — ปฏิทิน matrix (แถว=agency, คอลัมน์=วัน×5 กิจกรรม P/C/V/U/B)
+// คลิกช่อง → บันทึกรายงานพร้อม GPS/รูปเป็นหลักฐาน
+model AgencyActivityMark {
+  id           String   @id @default(cuid())
+  agencyId     String   @map("agency_id")
+  employeeId   String   @map("employee_id")   // เซลผู้ดูแล
+  date         DateTime @db.Date
+  activityType String   @map("activity_type") // plan | call | visit | visit_us | bring_customer
+  status       String   @default("done")      // planned | done | cancelled
+  note         String?
+  reason       String?  // เหตุผลเมื่อ cancelled / นัดสำรอง
+  customerName String?  @map("customer_name")  // สำหรับ bring_customer
+  tags         String[] @default([]) // flags: need_answer | need_contract | report
+  latitude     Float?
+  longitude    Float?
+  photoUrl     String?  @map("photo_url")
+  substituteForId String? @map("substitute_for_id") // ถ้าเป็นนัดสำรองแทน agency อื่น
+  createdById  String?  @map("created_by_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  agency Agency @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+
+  @@unique([agencyId, employeeId, date, activityType])
+  @@index([employeeId, date])
+  @@index([agencyId])
+  @@map("agency_activity_marks")
+}
+
+// ============================================================
+// Conversation Log — บันทึกบทสนทนาหลังเข้าพบ (แก้ไขได้ + เก็บประวัติทุกเวอร์ชัน)
+// ============================================================
+model ConversationLog {
+  id             String    @id @default(cuid())
+  visitPlanId    String?   @map("visit_plan_id")   // มาจากการเยี่ยมไหน (ถ้ามี)
+  agencyId       String?   @map("agency_id")
+  customerLeadId String?   @map("customer_lead_id")
+  authorId       String    @map("author_id")       // User ผู้บันทึกคนแรก
+  topic          String?                             // หัวข้อการสนทนา
+  details        String?                             // รายละเอียดการพูดคุย
+  customerNeeds  String?   @map("customer_needs")   // ความต้องการของลูกค้า
+  result         String?                             // ผลการเข้าพบ
+  nextAction     String?   @map("next_action")      // งานที่ต้องติดตามต่อ
+  nextVisitDate  DateTime? @map("next_visit_date") @db.Date
+  attachments    Json      @default("[]")            // [{url,name}]
+  editCount      Int       @default(0) @map("edit_count")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  versions ConversationLogVersion[]
+
+  @@index([visitPlanId])
+  @@index([agencyId])
+  @@index([customerLeadId])
+  @@map("conversation_logs")
+}
+
+model ConversationLogVersion {
+  id        String   @id @default(cuid())
+  logId     String   @map("log_id")
+  editorId  String?  @map("editor_id")   // User ผู้แก้ไขในเวอร์ชันนี้
+  version   Int                            // ลำดับเวอร์ชัน (0 = สร้างครั้งแรก)
+  snapshot  Json                           // สแนปช็อตข้อมูลทั้งหมด ณ เวอร์ชันนั้น
+  createdAt DateTime @default(now()) @map("created_at")
+
+  log ConversationLog @relation(fields: [logId], references: [id], onDelete: Cascade)
+
+  @@index([logId, version])
+  @@map("conversation_log_versions")
+}
+
+// ============================================================
+// Activity Conversation — version control for Agency Matrix Call/LINE
+// แต่ละครั้งที่แก้ = สร้าง version ใหม่ (row ใหม่) ไม่ทับของเดิม; version ล่าสุด is_current
+// ============================================================
+model ActivityConversation {
+  id            String   @id @default(cuid())
+  activityId    String   @map("activity_id")     // AgencyActivityMark id
+  agencyId      String?  @map("agency_id")
+  salesId       String?  @map("sales_id")         // Employee ผู้ดูแล (ถ้ามี)
+  version       Int                                // 1, 2, 3, ...
+  parentVersion Int?     @map("parent_version")   // version ที่คัดลอกมาแก้
+  conversation  String                             // เนื้อหาบทสนทนา
+  status        String?                            // สแนปช็อตสถานะ activity ณ เวอร์ชันนั้น
+  isCurrent     Boolean  @default(true) @map("is_current")
+  createdById   String?  @map("created_by_id")    // User ผู้สร้างเวอร์ชัน
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([activityId, version])
+  @@index([agencyId])
+  @@map("activity_conversations")
+}
+
+// ============================================================
+// Request Help — Sales ขอความช่วยเหลือจากทีมที่เกี่ยวข้อง (+ SLA / escalation)
+// ============================================================
+model HelpRequest {
+  id             String    @id @default(cuid())
+  requestNo      String    @unique @map("request_no")
+  requesterId    String    @map("requester_id")   // User (Sales)
+  category       String                            // closing_assistance|agency_support|customer_issue|booking|contract|document|pricing_approval|promotion|technical_problem|payment|complaint|other
+  priority       String    @default("normal")     // low|normal|high|urgent
+  // ผู้รับ: role / team / user
+  recipientType  String    @map("recipient_type") // role|team|user
+  recipientRole  String?   @map("recipient_role")
+  recipientTeamId String?  @map("recipient_team_id")
+  recipientUserId String?  @map("recipient_user_id")
+  subject        String
+  description    String?
+  // ข้อมูลที่เกี่ยวข้อง (ผูกได้หลายแบบ)
+  agencyId       String?   @map("agency_id")
+  customerLeadId String?   @map("customer_lead_id")
+  appointmentId  String?   @map("appointment_id")
+  visitPlanId    String?   @map("visit_plan_id")
+  bookingId      String?   @map("booking_id")
+  status         String    @default("pending")    // pending|accepted|in_progress|waiting|completed|cancelled|rejected
+  acceptedById   String?   @map("accepted_by_id")
+  acceptedAt     DateTime? @map("accepted_at")
+  completedAt    DateTime? @map("completed_at")
+  rejectReason   String?   @map("reject_reason")
+  // SLA
+  slaDueAt       DateTime? @map("sla_due_at")
+  remindedAt     DateTime? @map("reminded_at")
+  escalatedAt    DateTime? @map("escalated_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  events HelpRequestEvent[]
+
+  @@index([status, priority])
+  @@index([requesterId])
+  @@index([agencyId])
+  @@index([recipientUserId])
+  @@map("help_requests")
+}
+
+model HelpRequestEvent {
+  id        String   @id @default(cuid())
+  requestId String   @map("request_id")
+  actorId   String?  @map("actor_id")
+  type      String                          // created|accepted|rejected|status|comment|completed
+  message   String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  request HelpRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@index([requestId, createdAt])
+  @@map("help_request_events")
+}
+
+// ============================================================
+// Announcement / News Feed — ประกาศข่าวสารถึงกลุ่มเป้าหมาย + read tracking
+// ============================================================
+model Announcement {
+  id           String    @id @default(cuid())
+  title        String
+  category     String                              // company_news|sales|agency|promotion|project_update|meeting|training|event|policy|maintenance|emergency|general
+  summary      String?
+  content      String?   @db.Text                  // rich text (HTML)
+  coverImage   String?   @map("cover_image")
+  attachments  Json      @default("[]")            // [{url,name,size}]
+  linkUrl      String?   @map("link_url")
+  // audience
+  audienceType String    @default("all") @map("audience_type") // all|role|team|user
+  audienceRoles String[] @default([]) @map("audience_roles")   // sales|closer|agency_support|...
+  audienceTeamIds String[] @default([]) @map("audience_team_ids")
+  audienceUserIds String[] @default([]) @map("audience_user_ids")
+  priority     String    @default("normal")        // normal|important|urgent|critical
+  requireAck   Boolean   @default(false) @map("require_ack")
+  isPinned     Boolean   @default(false) @map("is_pinned")
+  status       String    @default("draft")         // draft|scheduled|published|expired
+  publishAt    DateTime? @map("publish_at")
+  expiredAt    DateTime? @map("expired_at")
+  publishedAt  DateTime? @map("published_at")
+  authorId     String    @map("author_id")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  reads        AnnouncementRead[]
+  interactions AnnouncementInteraction[]
+
+  @@index([status, publishAt])
+  @@index([category])
+  @@map("announcements")
+}
+
+model AnnouncementRead {
+  id             String   @id @default(cuid())
+  announcementId String   @map("announcement_id")
+  userId         String   @map("user_id")
+  readAt         DateTime @default(now()) @map("read_at")
+  acknowledgedAt DateTime? @map("acknowledged_at")
+
+  announcement Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+
+  @@unique([announcementId, userId])
+  @@index([userId])
+  @@map("announcement_reads")
+}
+
+model AnnouncementInteraction {
+  id             String   @id @default(cuid())
+  announcementId String   @map("announcement_id")
+  userId         String   @map("user_id")
+  kind           String                            // like|bookmark|comment|download
+  message        String?                            // for comment
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  announcement Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+
+  @@index([announcementId, kind])
+  @@index([userId, kind])
+  @@map("announcement_interactions")
 }

@@ -27,6 +27,7 @@ import {
   TextField,
   Tooltip,
   Typography,
+  useMediaQuery,
 } from '@mui/material';
 import {
   CalendarToday,
@@ -46,7 +47,8 @@ import {
 import { Link } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
-import { ExportPdfButton } from '../components/ExportPdfButton';
+import { openSiteVisitReport } from '../utils/siteVisitReport';
+import { ddmmyy } from '../utils/exportName';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface DashboardSummary {
@@ -168,7 +170,7 @@ function exportCsv(rows: ReportRow[]) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'site-visit-report.csv';
+  a.download = `site-visit-report-${ddmmyy()}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -436,6 +438,7 @@ export default function SiteVisitReportPage() {
   const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? '');
   const isCloser = user?.activeRole === 'closer';
   const isManager = user?.activeRole !== 'sales';
+  const isMobile = useMediaQuery('(max-width:600px)');
 
   // Dashboard summary
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
@@ -558,13 +561,22 @@ export default function SiteVisitReportPage() {
             </Tooltip>
           )}
           {(isAdmin || isCloser) && (
-            <ExportPdfButton
-              tableId="site-visit-report-table"
-              filename="site-visit-reports"
-              title="Site Visit Report"
-              variant="outlined"
-              size="small"
-            />
+            <Tooltip title="Export PDF (report format)">
+              <span>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  startIcon={<Download />}
+                  disabled={rows.length === 0}
+                  onClick={() => {
+                    const ok = openSiteVisitReport(rows, `Period: <strong>${fmtDate(filters.from)} – ${fmtDate(filters.to)}</strong> &nbsp;|&nbsp; ${rows.length} items`);
+                    if (!ok) alert('Please allow pop-ups to open the PDF report');
+                  }}
+                >
+                  Export PDF
+                </Button>
+              </span>
+            </Tooltip>
           )}
           <Tooltip title={t('svr.refresh')}>
             <IconButton onClick={() => { loadDashboard(dashDate); loadReport(appliedFilters); }}>
@@ -720,6 +732,62 @@ export default function SiteVisitReportPage() {
         </Stack>
         {loading && <LinearProgress />}
         {error && <Alert severity="error" sx={{ m: 2 }}>{error}</Alert>}
+        {isMobile ? (
+          <Stack spacing={1} sx={{ p: 1 }}>
+            {!loading && rows.length === 0 && (
+              <Typography align="center" color="text.secondary" sx={{ py: 4 }}>{t('svr.noData')}</Typography>
+            )}
+            {rows.map((r) => {
+              const photoCount = (r.checkin?.photos.length ?? 0) + r.workPhotos.length;
+              return (
+                <Paper key={r.id} variant="outlined" sx={{ p: 1.5 }}>
+                  <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
+                    <Box sx={{ minWidth: 0 }}>
+                      <Typography variant="body2" fontWeight={700}>{r.agency.code}</Typography>
+                      <Typography variant="caption" color="text.secondary">{r.agency.name}</Typography>
+                    </Box>
+                    <Chip size="small" label={t(STATUS_LABEL_KEY[r.status] ?? r.status)} color={STATUS_COLOR[r.status] ?? 'default'} />
+                  </Stack>
+                  <Stack spacing={0.5} mt={1}>
+                    <Typography variant="caption" color="text.secondary">{t('pl2.date')}: {fmtDate(r.planDate)}</Typography>
+                    <Typography variant="caption" color="text.secondary">Sales: {r.employee.name}</Typography>
+                    {isManager && (
+                      <Typography variant="caption" color="text.secondary">Closer: {r.closer?.name ?? '-'}</Typography>
+                    )}
+                    {r.checkin && (
+                      <Typography variant="caption" color="text.secondary">
+                        {t('svr.time')}: {fmtTime(r.checkin.checkinAt)}{r.checkin.checkOutAt && ` – ${fmtTime(r.checkin.checkOutAt)}`}
+                      </Typography>
+                    )}
+                    {r.checkin?.durationMinutes ? (
+                      <Typography variant="caption" color="text.secondary">{t('svr.duration')}: {r.checkin.durationMinutes} {t('svr.minuteUnit')}</Typography>
+                    ) : null}
+                    <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
+                      {r.checkin && (
+                        <Tooltip title={`${r.checkin.distanceMeters} ${t('svr.meterUnit')}`}>
+                          <Chip size="small" variant="outlined"
+                            icon={<CheckCircle color={r.checkin.withinRadius ? 'success' : 'error'} fontSize="small" />}
+                            label="Check-in" />
+                        </Tooltip>
+                      )}
+                      {photoCount > 0 && (
+                        <Chip size="small" icon={<PhotoCamera fontSize="small" />} label={`${photoCount} ${t('svr.photoUnit') || 'photos'}`} variant="outlined" />
+                      )}
+                      {r.report?.newLeads != null && (
+                        <Chip size="small" label={`Lead: ${r.report.newLeads}`} color="success" />
+                      )}
+                    </Stack>
+                  </Stack>
+                  <Stack direction="row" justifyContent="flex-end" mt={1}>
+                    <Button size="small" variant="outlined" onClick={() => setSelected(r)}>
+                      {t('svr.viewDetail')}
+                    </Button>
+                  </Stack>
+                </Paper>
+              );
+            })}
+          </Stack>
+        ) : (
         <Box sx={{ overflowX: 'auto' }}>
           <Table id="site-visit-report-table" size="small">
             <TableHead>
@@ -806,6 +874,7 @@ export default function SiteVisitReportPage() {
             </TableBody>
           </Table>
         </Box>
+        )}
       </Paper>
 
       {/* ── Section 4: Detail Dialog ── */}

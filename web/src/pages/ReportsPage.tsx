@@ -1,15 +1,23 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } from 'react';
 import {
   Alert,
   Box,
   Button,
   Chip,
+  CircularProgress,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  Divider,
   FormControl,
   Grid,
+  IconButton,
   InputLabel,
+  Link,
   LinearProgress,
   MenuItem,
   Paper,
+  Popover,
   Select,
   Stack,
   Tab,
@@ -22,6 +30,7 @@ import {
   TextField,
   Tooltip,
   Typography,
+  useMediaQuery,
 } from '@mui/material';
 import {
   Assessment,
@@ -29,17 +38,23 @@ import {
   BusinessCenter,
   CalendarMonth,
   CheckCircle,
+  Close,
   Download,
   EmojiEvents,
   Groups,
+  OpenInNew,
   Refresh,
   TableChart,
   TrendingUp,
 } from '@mui/icons-material';
+import { useNavigate } from 'react-router-dom';
+import { eventLabel, type TimelineEvent } from '../utils/timelineEvents';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useT } from '../i18n';
 import { exportTableToPdf } from '../utils/exportPdf';
+import { openSaleActivitySummary, openMonthlyLogReport, openAgencyPerformanceReport, openAgencyActivityReport } from '../utils/saleReports';
+import { exportCsv } from '../utils/csvExport';
 import SalesDashboardTab from './SalesDashboardTab';
 import OneReportTab from './OneReportTab';
 
@@ -58,6 +73,13 @@ interface AgActivityRow {
   totalMaterials: number;
 }
 interface AgActivityData { rows: AgActivityRow[] }
+interface DayVisit {
+  agencyId?: string | null; agencyName: string; agencyCode: string; zone?: string | null;
+  visitType?: string | null; purposes: string[]; summary?: string | null;
+  interestLevel?: string | null; newLeads: number;
+  checkinAt?: string | null; durationMinutes?: number | null;
+}
+interface DayDetail { employee: string; date: string; count: number; visits: DayVisit[] }
 
 interface DailyRow {
   id: string; name: string; code: string; team: string | null;
@@ -76,6 +98,7 @@ interface WeeklyRow {
   training: number; other: number;
   total: number; completed: number; withReport: number; leads: number;
   call: number; orientation: number; customer: number; holding: number; followupCustomer: number; overdue: number;
+  walkIn: number;
 }
 interface WeeklyData {
   from: string; to: string;
@@ -120,18 +143,11 @@ function SummaryCard({ icon, label, value, sub }: { icon: React.ReactNode; label
   );
 }
 
-// ─── CSV export helper ───────────────────────────────────────────────────────
-function exportCsv(headers: string[], rows: (string | number)[][], filename: string) {
-  const lines = [headers, ...rows].map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(','));
-  const blob = new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a'); a.href = url; a.download = filename; a.click();
-  URL.revokeObjectURL(url);
-}
 
 // ─── Tab 1: Weekly Activity Summary ──────────────────────────────────────────
 function WeeklyTab() {
   const { t } = useT();
+  const isMobile = useMediaQuery('(max-width:600px)');
   const [from, setFrom] = useState(weekAgoStr());
   const [to, setTo] = useState(todayStr());
   const [data, setData] = useState<WeeklyData | null>(null);
@@ -141,8 +157,8 @@ function WeeklyTab() {
 
   const exportWeeklyCsv = () => {
     if (!data) return;
-    const headers = ['Employee', 'Code', 'Visit Agency', 'AG Bring Customer', 'Training', 'Other', 'Call', 'Orientation', 'Customer', 'Holding', 'Follow-up Customer', 'Total', 'Completed', 'Reports', 'Leads', 'Overdue'];
-    const rows = data.rows.map((r) => [r.name, r.code, r.visit_agency, r.agency_brings_client, r.training, r.other, r.call, r.orientation, r.customer, r.holding, r.followupCustomer, r.total, r.completed, r.withReport, r.leads, r.overdue]);
+    const headers = ['Employee', 'Code', 'Visit Agency', 'AG Bring Customer', 'Training', 'Other', 'Call', 'Orientation', 'Customer', 'Holding', 'Follow-up Customer', 'Walk-in/Office', 'Total', 'Completed', 'Reports', 'Leads', 'Overdue'];
+    const rows = data.rows.map((r) => [r.name, r.code, r.visit_agency, r.agency_brings_client, r.training, r.other, r.call, r.orientation, r.customer, r.holding, r.followupCustomer, r.walkIn, r.total, r.completed, r.withReport, r.leads, r.overdue]);
     exportCsv(headers, rows, `weekly-activity-${from}-to-${to}.csv`);
   };
 
@@ -166,6 +182,7 @@ function WeeklyTab() {
     { key: 'customer', label: t('kpi.customerCount'), color: 'success.main' },
     { key: 'holding', label: t('kpi.holdingCount'), color: 'secondary.main' },
     { key: 'followupCustomer', label: t('kpi.followupCustomer'), color: 'primary.main' },
+    { key: 'walkIn', label: 'Walk-in/Office', color: 'info.main' },
     { key: 'overdue', label: 'Overdue', color: 'error.main' },
   ];
 
@@ -214,11 +231,53 @@ function WeeklyTab() {
             <Typography fontWeight={700}>Weekly Sales Activity Summary</Typography>
             <Stack direction="row" spacing={1}>
               <Button size="small" startIcon={<Download />} onClick={exportWeeklyCsv}>Export CSV</Button>
-              <Button size="small" startIcon={<Download />} onClick={() => exportTableToPdf('weekly-table', 'weekly-activity', 'Weekly Sales Activity Summary')}>Export PDF</Button>
+              <Button size="small" variant="contained" startIcon={<Download />} onClick={() => openSaleActivitySummary({ rows: data.rows, grand: data.grand, from, to })}>Summary PDF (Venio)</Button>
             </Stack>
           </Stack>
+          {isMobile ? (
+            /* ── Mobile: card per employee ── */
+            <Stack spacing={1}>
+              {filteredRows.map((r) => (
+                <Paper key={r.id} variant="outlined" sx={{ p: 1.5 }}>
+                  <Stack direction="row" justifyContent="space-between" alignItems="center" mb={0.5}>
+                    <Box>
+                      <Typography variant="body2" fontWeight={700}>{r.name}</Typography>
+                      <Typography variant="caption" color="text.secondary">{r.code}</Typography>
+                    </Box>
+                    <Box textAlign="right">
+                      <Typography variant="h6" fontWeight={800} lineHeight={1}>{r.total}</Typography>
+                      <Typography variant="caption" color="text.secondary">{t('rpt.total')}</Typography>
+                    </Box>
+                  </Stack>
+                  <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap mb={0.75}>
+                    {cols.map((c) => {
+                      const val = r[c.key as keyof WeeklyRow] as number;
+                      return val > 0 ? (
+                        <Chip key={c.key} size="small" label={`${c.label}: ${val}`}
+                          color={c.key === 'overdue' ? 'error' : 'default'} variant="outlined" sx={{ fontSize: 11 }} />
+                      ) : null;
+                    })}
+                  </Stack>
+                  <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap alignItems="center">
+                    <Typography variant="caption" color="text.secondary">{t('rpt.done')}: <b>{r.completed}</b></Typography>
+                    <Typography variant="caption" color="text.secondary">{t('pl2.report')}: </Typography>
+                    <RateChip value={r.completed > 0 ? Math.round((r.withReport / r.completed) * 100) : 0} />
+                    {r.leads > 0 && <Chip size="small" label={`Lead ${r.leads}`} color="success" />}
+                  </Stack>
+                </Paper>
+              ))}
+              {grand && (
+                <Paper variant="outlined" sx={{ p: 1.5, bgcolor: 'action.hover' }}>
+                  <Stack direction="row" justifyContent="space-between">
+                    <Typography variant="body2" fontWeight={800}>Grand Total</Typography>
+                    <Typography variant="body2" fontWeight={800}>{grand.total} ({t('rpt.done')} {grand.completed})</Typography>
+                  </Stack>
+                </Paper>
+              )}
+            </Stack>
+          ) : (
           <Box sx={{ overflowX: 'auto' }} id="weekly-table">
-            <Table size="small">
+            <Table size="small" sx={{ minWidth: 720 }}>
               <TableHead>
                 <TableRow sx={{ '& th': { fontWeight: 700, fontSize: 12 } }}>
                   <TableCell>Employee</TableCell>
@@ -278,6 +337,7 @@ function WeeklyTab() {
               </TableBody>
             </Table>
           </Box>
+          )}
         </Paper>
       )}
       {data && data.rows.length === 0 && !loading && (
@@ -368,7 +428,7 @@ function MonthlyTab() {
             <Typography fontWeight={700}>{t('svr.monthlyLog')} — {monthName(year, month)}</Typography>
             <Stack direction="row" spacing={1}>
               <Button size="small" startIcon={<Download />} onClick={exportMonthlyCsv}>Export CSV</Button>
-              <Button size="small" startIcon={<Download />} onClick={() => exportTableToPdf('monthly-table', 'monthly-submission', `Monthly Report Submission - ${monthName(year, month)}`)}>Export PDF</Button>
+              <Button size="small" variant="contained" startIcon={<Download />} onClick={() => openMonthlyLogReport({ rows: data.rows, subtitle: monthName(year, month) })}>Summary PDF (Venio)</Button>
             </Stack>
           </Stack>
           <Box sx={{ overflowX: 'auto' }} id="monthly-table">
@@ -514,7 +574,7 @@ function AgencyPerfTab() {
             <Stack direction="row" spacing={1} alignItems="center">
               <Typography variant="caption" color="text.secondary">{data.rows.length} Agency</Typography>
               <Button size="small" startIcon={<Download />} onClick={exportAgencyCsv}>Export CSV</Button>
-              <Button size="small" startIcon={<Download />} onClick={() => exportTableToPdf('agency-perf-table', 'agency-performance', `Agency Performance - ${fmtDate(data.from)} to ${fmtDate(data.to)}`)}>Export PDF</Button>
+              <Button size="small" variant="contained" startIcon={<Download />} onClick={() => openAgencyPerformanceReport({ rows: data.rows, from: data.from, to: data.to })}>Summary PDF (Venio)</Button>
             </Stack>
           </Stack>
           <Box sx={{ overflowX: 'auto' }} id="agency-perf-table">
@@ -586,6 +646,212 @@ function AgencyPerfTab() {
   );
 }
 
+// ─── Agency Detail Dialog (click agency name → view full details + activity) ──
+
+function AgencyDetailDialog({ agency, onClose }: { agency: AgActivityRow | null; onClose: () => void }) {
+  const navigate = useNavigate();
+  const [events, setEvents] = useState<TimelineEvent[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!agency) return;
+    setLoading(true); setEvents([]);
+    api.get(`/agencies/${agency.id}/timeline`)
+      .then((r) => setEvents(r.data?.events ?? []))
+      .catch(() => setEvents([]))
+      .finally(() => setLoading(false));
+  }, [agency]);
+
+  const yn = (v?: string) => (v === 'yes' ? 'Yes' : v === 'no' ? 'No' : '-');
+  const Info = ({ label, value }: { label: string; value: ReactNode }) => (
+    <Grid item xs={6} sm={4}>
+      <Typography variant="caption" color="text.secondary" display="block">{label}</Typography>
+      <Typography variant="body2" fontWeight={600}>{value ?? '-'}</Typography>
+    </Grid>
+  );
+
+  return (
+    <Dialog open={!!agency} onClose={onClose} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
+      {agency && (
+        <>
+          <DialogTitle sx={{ pr: 6 }}>
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+              <Typography variant="h6" fontWeight={800}>{agency.name}</Typography>
+              {agency.grade && <Chip size="small" label={`Grade ${agency.grade}`} color="primary" />}
+              {agency.zone && <Chip size="small" label={agency.zone} variant="outlined" />}
+            </Stack>
+            <Typography variant="caption" color="text.secondary">{agency.code}</Typography>
+            <IconButton onClick={onClose} sx={{ position: 'absolute', right: 8, top: 8 }}><Close /></IconButton>
+          </DialogTitle>
+          <DialogContent dividers>
+            <Grid container spacing={2}>
+              <Info label="Responsible" value={agency.assignedTo || '-'} />
+              <Info label="Contact Person" value={agency.contactPerson || '-'} />
+              <Info label="Phone" value={agency.phone || '-'} />
+              <Info label="Total Visits" value={agency.totalVisits} />
+              <Info label="Completed Visits" value={agency.completedVisits} />
+              <Info label="Leads" value={agency.leads} />
+              <Info label="Last Visit" value={agency.lastVisitDate ? `${fmtDate(agency.lastVisitDate)}${agency.lastVisitBy ? ` · ${agency.lastVisitBy}` : ''}` : '-'} />
+              <Info label="Last Report" value={agency.lastReportDate ? fmtDate(agency.lastReportDate) : '-'} />
+              <Info label="Last Sale" value={agency.lastSaleDate ? fmtDate(agency.lastSaleDate) : '-'} />
+              <Info label="Agency Brings Client" value={yn(agency.bringCustomers)} />
+              <Info label="Orientation" value={yn(agency.hadOrientation)} />
+              <Info label="Organic Social" value={yn(agency.hasOrganicSocial)} />
+              <Info label="Paid Ads" value={yn(agency.hasPaidSocial)} />
+              <Info label="Materials Given" value={agency.totalMaterials > 0 ? `${agency.totalMaterials} pcs` : '-'} />
+              {agency.websiteUrl && (
+                <Grid item xs={12} sm={4}>
+                  <Typography variant="caption" color="text.secondary" display="block">Website / Social</Typography>
+                  <Link href={agency.websiteUrl} target="_blank" rel="noopener" variant="body2">{agency.websiteUrl}</Link>
+                </Grid>
+              )}
+            </Grid>
+
+            {agency.materials.length > 0 && (
+              <Box sx={{ mt: 2 }}>
+                <Typography variant="caption" color="text.secondary">Materials breakdown</Typography>
+                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
+                  {agency.materials.map((m, i) => (
+                    <Chip key={i} size="small" variant="outlined" label={`${m.name}: ${m.qty} ${m.unit}`} />
+                  ))}
+                </Stack>
+              </Box>
+            )}
+
+            <Divider sx={{ my: 2 }} />
+            <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
+              <Typography fontWeight={700}>Recent Activity</Typography>
+              <Button size="small" startIcon={<OpenInNew />} onClick={() => navigate(`/agencies/${agency.id}/form`)}>Open full profile</Button>
+            </Stack>
+            {loading ? (
+              <Box sx={{ py: 3, textAlign: 'center' }}><CircularProgress size={22} /></Box>
+            ) : events.length === 0 ? (
+              <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>No recorded activity in this agency yet.</Typography>
+            ) : (
+              <Stack spacing={1}>
+                {events.slice(0, 40).map((e, i) => {
+                  const { title, detail, color } = eventLabel(e);
+                  return (
+                    <Paper key={i} variant="outlined" sx={{ p: 1.25, borderLeft: `4px solid ${color}` }}>
+                      <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
+                        <Box sx={{ minWidth: 0 }}>
+                          <Typography variant="body2" fontWeight={700}>{title}</Typography>
+                          {detail && <Typography variant="caption" color="text.secondary">{detail}</Typography>}
+                        </Box>
+                        <Box sx={{ textAlign: 'right', flexShrink: 0 }}>
+                          <Typography variant="caption" color="text.secondary" display="block">{fmtDate(e.date)}</Typography>
+                          {e.actor && e.actor !== 'System' && <Typography variant="caption" color="text.disabled">{e.actor}</Typography>}
+                        </Box>
+                      </Stack>
+                    </Paper>
+                  );
+                })}
+              </Stack>
+            )}
+          </DialogContent>
+        </>
+      )}
+    </Dialog>
+  );
+}
+
+// ─── Compact agency profile balloon (click an agency name anywhere → quick view) ──
+function AgencyMiniDialog({ agencyId, name, onClose }: { agencyId: string | null; name: string; onClose: () => void }) {
+  const navigate = useNavigate();
+  const [info, setInfo] = useState<any>(null);
+  const [events, setEvents] = useState<TimelineEvent[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!agencyId) return;
+    setLoading(true); setInfo(null); setEvents([]);
+    Promise.all([
+      api.get(`/agencies/${agencyId}`).then((r) => setInfo(r.data)).catch(() => {}),
+      api.get(`/agencies/${agencyId}/timeline`).then((r) => setEvents(r.data?.events ?? [])).catch(() => {}),
+    ]).finally(() => setLoading(false));
+  }, [agencyId]);
+
+  const owner = info?.assignments?.map((a: any) => a.employee?.name).filter(Boolean).join(', ')
+    || info?.ownerName || info?.managerName || '';
+  const Info = ({ label, value }: { label: string; value: ReactNode }) => (
+    <Grid item xs={6} sm={4}>
+      <Typography variant="caption" color="text.secondary" display="block">{label}</Typography>
+      <Typography variant="body2" fontWeight={600}>{value ?? '-'}</Typography>
+    </Grid>
+  );
+
+  return (
+    <Dialog open={!!agencyId} onClose={onClose} maxWidth="sm" fullWidth PaperProps={{ sx: { borderRadius: 3 } }}>
+      <DialogTitle sx={{ pr: 6 }}>
+        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+          <Typography variant="h6" fontWeight={800}>{info?.name || name}</Typography>
+          {info?.gradeRelationship && <Chip size="small" label={`Grade ${info.gradeRelationship}`} color="primary" />}
+          {info?.zone && <Chip size="small" label={info.zone} variant="outlined" />}
+        </Stack>
+        {info?.code && <Typography variant="caption" color="text.secondary">{info.code}</Typography>}
+        <IconButton onClick={onClose} sx={{ position: 'absolute', right: 8, top: 8 }}><Close /></IconButton>
+      </DialogTitle>
+      <DialogContent dividers>
+        {loading && !info ? (
+          <Box sx={{ py: 3, textAlign: 'center' }}><CircularProgress size={22} /></Box>
+        ) : (
+          <>
+            <Grid container spacing={2}>
+              <Info label="Responsible" value={owner || '-'} />
+              <Info label="Contact Person" value={info?.ownerName || info?.managerName || '-'} />
+              <Info label="Phone" value={info?.phone || '-'} />
+              <Info label="Email" value={info?.email || '-'} />
+              <Info label="Province" value={info?.province || '-'} />
+              <Info label="Tier" value={info?.tier || '-'} />
+              {info?.website && (
+                <Grid item xs={12} sm={4}>
+                  <Typography variant="caption" color="text.secondary" display="block">Website</Typography>
+                  <Link href={info.website} target="_blank" rel="noopener" variant="body2">{info.website}</Link>
+                </Grid>
+              )}
+              {info?.remark && (
+                <Grid item xs={12}>
+                  <Typography variant="caption" color="text.secondary" display="block">Remark</Typography>
+                  <Typography variant="body2">{info.remark}</Typography>
+                </Grid>
+              )}
+            </Grid>
+
+            <Divider sx={{ my: 2 }} />
+            <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
+              <Typography fontWeight={700}>Recent Activity</Typography>
+              {agencyId && <Button size="small" startIcon={<OpenInNew />} onClick={() => navigate(`/agencies/${agencyId}/form`)}>Open full profile</Button>}
+            </Stack>
+            {events.length === 0 ? (
+              <Typography variant="body2" color="text.secondary" sx={{ py: 1 }}>No recorded activity yet.</Typography>
+            ) : (
+              <Stack spacing={1}>
+                {events.slice(0, 25).map((e, i) => {
+                  const { title, detail, color } = eventLabel(e);
+                  return (
+                    <Paper key={i} variant="outlined" sx={{ p: 1.25, borderLeft: `4px solid ${color}` }}>
+                      <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
+                        <Box sx={{ minWidth: 0 }}>
+                          <Typography variant="body2" fontWeight={700}>{title}</Typography>
+                          {detail && <Typography variant="caption" color="text.secondary">{detail}</Typography>}
+                        </Box>
+                        <Box sx={{ textAlign: 'right', flexShrink: 0 }}>
+                          <Typography variant="caption" color="text.secondary" display="block">{fmtDate(e.date)}</Typography>
+                          {e.actor && e.actor !== 'System' && <Typography variant="caption" color="text.disabled">{e.actor}</Typography>}
+                        </Box>
+                      </Stack>
+                    </Paper>
+                  );
+                })}
+              </Stack>
+            )}
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 // ─── Tab 4: Agency Activity Report ───────────────────────────────────────────
 function AgencyActivityTab() {
   const { t } = useT();
@@ -596,6 +862,7 @@ function AgencyActivityTab() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  const [detail, setDetail] = useState<AgActivityRow | null>(null);
 
   const load = useCallback(() => {
     setLoading(true); setError('');
@@ -610,6 +877,12 @@ function AgencyActivityTab() {
   const rows = (data?.rows ?? []).filter((r) =>
     !search || r.name.toLowerCase().includes(search.toLowerCase()) || r.code.toLowerCase().includes(search.toLowerCase())
   );
+
+  const exportActivityCsv = () => {
+    const headers = ['Agency Code', 'Agency', 'Grade', 'Zone', 'Responsible', 'Contact Person', 'Total Visits', 'Completed Visits', 'Last Visit', 'Last Report', 'Leads', 'Agency Brings Client', 'Orientation', 'Last Sale', 'Organic Social', 'Paid Social', 'Materials Given'];
+    const csvRows = rows.map((r) => [r.code, r.name, r.grade ?? '', r.zone ?? '', r.assignedTo ?? '', r.contactPerson ?? '', r.totalVisits, r.completedVisits, r.lastVisitDate ?? '', r.lastReportDate ?? '', r.leads, r.bringCustomers, r.hadOrientation, r.lastSaleDate, r.hasOrganicSocial, r.hasPaidSocial, r.totalMaterials]);
+    exportCsv(headers, csvRows, `agency-activity-${from}-to-${to}.csv`);
+  };
 
   const yesNo = (v: string) => {
     if (v === 'yes') return <Chip size="small" label="Yes" color="success" variant="outlined" />;
@@ -652,7 +925,8 @@ function AgencyActivityTab() {
               <Typography variant="caption" color="text.secondary">
                 {fmtDate(from)} — {fmtDate(to)}
               </Typography>
-              <Button size="small" startIcon={<Download />} onClick={() => exportTableToPdf('activity-table', 'agency-activity', `Agency Activity Report - ${fmtDate(from)} to ${fmtDate(to)}`)}>Export PDF</Button>
+              <Button size="small" startIcon={<Download />} onClick={exportActivityCsv}>Export CSV</Button>
+              <Button size="small" variant="contained" startIcon={<Download />} onClick={() => openAgencyActivityReport({ rows: data.rows, from, to })}>Summary PDF (Venio)</Button>
             </Stack>
           </Stack>
           <Box sx={{ overflowX: 'auto' }} id="activity-table">
@@ -682,7 +956,14 @@ function AgencyActivityTab() {
                   <TableRow key={r.id} hover>
                     <TableCell><Typography variant="caption" color="text.disabled">{i + 1}</Typography></TableCell>
                     <TableCell sx={{ minWidth: 160 }}>
-                      <Typography variant="body2" fontWeight={700} noWrap sx={{ maxWidth: 160 }}>{r.name}</Typography>
+                      <Link
+                        component="button" type="button" align="left"
+                        onClick={() => setDetail(r)}
+                        sx={{ fontWeight: 700, fontSize: 14, textAlign: 'left', maxWidth: 160, display: 'block', cursor: 'pointer' }}
+                        underline="hover"
+                      >
+                        {r.name}
+                      </Link>
                       <Typography variant="caption" color="text.secondary">{r.code}</Typography>
                     </TableCell>
                     <TableCell>
@@ -740,6 +1021,8 @@ function AgencyActivityTab() {
           <Typography color="text.secondary">{t('rpt.noDataAgencyShort')}</Typography>
         </Paper>
       )}
+
+      <AgencyDetailDialog agency={detail} onClose={() => setDetail(null)} />
     </Box>
   );
 }
@@ -754,6 +1037,28 @@ function DailyTrackerTab() {
   const [data, setData] = useState<DailyTrackerData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  // Cell detail balloon (popover)
+  const [pop, setPop] = useState<{ anchor: HTMLElement; empName: string; date: string } | null>(null);
+  const [popData, setPopData] = useState<DayDetail | null>(null);
+  const [agencyView, setAgencyView] = useState<{ id: string; name: string } | null>(null);
+  const [popLoading, setPopLoading] = useState(false);
+
+  const openCell = (e: MouseEvent<HTMLElement>, empId: string, empName: string, ds: string) => {
+    setPop({ anchor: e.currentTarget, empName, date: ds });
+    setPopData(null); setPopLoading(true);
+    api.get('/reports/daily-tracker/detail', { params: { employeeId: empId, date: ds } })
+      .then((r) => setPopData(r.data))
+      .catch(() => setPopData(null))
+      .finally(() => setPopLoading(false));
+  };
+
+  const exportDailyCsv = () => {
+    if (!data) return;
+    const headers = ['Employee', 'Code', 'Team', ...data.dates, 'Total', 'Target'];
+    const csvRows = data.rows.map((r) => [r.name, r.code, r.team ?? '', ...data.dates.map((ds) => r.daily[ds] ?? 0), r.total, r.target]);
+    exportCsv(headers, csvRows, `daily-visit-tracker-${data.year}-${String(data.month).padStart(2, '0')}-h${data.half}.csv`);
+  };
 
   const load = useCallback(() => {
     setLoading(true); setError('');
@@ -853,6 +1158,7 @@ function DailyTrackerTab() {
               <Typography variant="caption" color="text.secondary">
                 Target {data.dailyTarget} visits/day
               </Typography>
+              <Button size="small" startIcon={<Download />} onClick={exportDailyCsv}>Export CSV</Button>
               <Button size="small" startIcon={<Download />} onClick={() => exportTableToPdf('daily-tracker-table', 'daily-visit-tracker', `Daily Visit Tracker - ${MONTHS.find(m => m.val === data.month)?.label} ${data.year + 543}`)}>Export PDF</Button>
             </Stack>
           </Stack>
@@ -894,7 +1200,11 @@ function DailyTrackerTab() {
                       {data.dates.map((ds) => {
                         const cnt = r.daily[ds] ?? 0;
                         return (
-                          <TableCell key={ds} align="center" sx={{ px: 0.5, bgcolor: cellBg(cnt) }}>
+                          <TableCell
+                            key={ds} align="center"
+                            onClick={cnt > 0 ? (e) => openCell(e, r.id, r.name, ds) : undefined}
+                            sx={{ px: 0.5, bgcolor: cellBg(cnt), cursor: cnt > 0 ? 'pointer' : 'default', '&:hover': cnt > 0 ? { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 } : undefined }}
+                          >
                             {cnt > 0
                               ? <Typography variant="caption" fontWeight={700}>{cnt}</Typography>
                               : <Typography variant="caption" color="text.disabled" sx={{ fontSize: 10 }}>-</Typography>}
@@ -957,6 +1267,53 @@ function DailyTrackerTab() {
           <Typography color="text.secondary">{t('rpt.noDataVisit')}</Typography>
         </Paper>
       )}
+
+      <Popover
+        open={!!pop} anchorEl={pop?.anchor ?? null} onClose={() => setPop(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'center' }}
+        PaperProps={{ sx: { p: 1.5, maxWidth: 340, borderRadius: 2 } }}
+      >
+        {pop && (
+          <Box>
+            <Typography variant="subtitle2" fontWeight={800}>{pop.empName}</Typography>
+            <Typography variant="caption" color="text.secondary">
+              {fmtDate(pop.date)}{popData ? ` · ${popData.count} visit(s)` : ''}
+            </Typography>
+            <Divider sx={{ my: 1 }} />
+            {popLoading ? (
+              <Box sx={{ py: 2, textAlign: 'center' }}><CircularProgress size={20} /></Box>
+            ) : !popData || popData.visits.length === 0 ? (
+              <Typography variant="body2" color="text.secondary">No visit details.</Typography>
+            ) : (
+              <Stack spacing={1} sx={{ maxHeight: 300, overflowY: 'auto' }}>
+                {popData.visits.map((v, i) => (
+                  <Box key={i} sx={{ pb: 1, borderBottom: i < popData.visits.length - 1 ? '1px dashed' : 'none', borderColor: 'divider' }}>
+                    {v.agencyId ? (
+                      <Link component="button" type="button" align="left" underline="hover"
+                        onClick={() => setAgencyView({ id: v.agencyId as string, name: v.agencyName || v.agencyCode })}
+                        sx={{ fontWeight: 700, fontSize: 14, textAlign: 'left', display: 'block', cursor: 'pointer' }}>
+                        {v.agencyName || v.agencyCode}
+                      </Link>
+                    ) : (
+                      <Typography variant="body2" fontWeight={700} noWrap>{v.agencyName || v.agencyCode}</Typography>
+                    )}
+                    <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
+                      {v.visitType && <Chip size="small" variant="outlined" label={v.visitType === 'agency_brings_client' ? 'Agency brings client' : 'Site visit'} />}
+                      {v.checkinAt && <Chip size="small" variant="outlined" color="success" label={`Check-in ${new Date(v.checkinAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`} />}
+                      {typeof v.durationMinutes === 'number' && <Chip size="small" variant="outlined" label={`${v.durationMinutes} min`} />}
+                      {v.newLeads > 0 && <Chip size="small" color="info" label={`${v.newLeads} lead(s)`} />}
+                    </Stack>
+                    {v.summary && <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: 'block' }}>{v.summary}</Typography>}
+                  </Box>
+                ))}
+              </Stack>
+            )}
+          </Box>
+        )}
+      </Popover>
+
+      <AgencyMiniDialog agencyId={agencyView?.id ?? null} name={agencyView?.name ?? ''} onClose={() => setAgencyView(null)} />
     </Box>
   );
 }

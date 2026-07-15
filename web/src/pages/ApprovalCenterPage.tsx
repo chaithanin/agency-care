@@ -41,6 +41,8 @@ export default function ApprovalCenterPage() {
   // Filter state
   const [searchText, setSearchText] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
 
   const modules = ['', 'leave', 'pr', 'document', 'expense', 'agency'];
   const selectedModule = modules[tab];
@@ -65,15 +67,22 @@ export default function ApprovalCenterPage() {
   const filteredItems = useMemo(() => {
     let result = items;
 
-    // Apply search filter (across label, employee name, employee code, created by name)
-    if (searchText.trim()) {
-      const query = searchText.toLowerCase().trim();
+    // Search multiple terms at once (every term must match)
+    const words = searchText.toLowerCase().split(/\s+/).filter(Boolean);
+    if (words.length) {
       result = result.filter(item => {
-        const label = item._label?.toLowerCase() || '';
-        const employeeName = item.employee?.name?.toLowerCase() || '';
-        const employeeCode = item.employee?.code?.toLowerCase() || '';
-        const createdByName = item.createdBy?.name?.toLowerCase() || '';
-        return label.includes(query) || employeeName.includes(query) || employeeCode.includes(query) || createdByName.includes(query);
+        const hay = [item._label, item.employee?.name, item.employee?.code, item.createdBy?.name, item.status].filter(Boolean).join(' ').toLowerCase();
+        return words.every(w => hay.includes(w));
+      });
+    }
+
+    // Date range (createdAt)
+    if (dateFrom || dateTo) {
+      result = result.filter(item => {
+        const d = (item as { createdAt?: string }).createdAt?.slice(0, 10) ?? '';
+        if (dateFrom && d < dateFrom) return false;
+        if (dateTo && d > dateTo) return false;
+        return true;
       });
     }
 
@@ -83,7 +92,7 @@ export default function ApprovalCenterPage() {
     }
 
     return result;
-  }, [items, searchText, statusFilter]);
+  }, [items, searchText, statusFilter, dateFrom, dateTo]);
 
   // Check if any filters are active
   const hasActiveFilters = searchText.trim() !== '' || statusFilter !== 'all';
@@ -91,6 +100,8 @@ export default function ApprovalCenterPage() {
   const clearFilters = () => {
     setSearchText('');
     setStatusFilter('all');
+    setDateFrom('');
+    setDateTo('');
   };
 
   const viewItem = (item: QueueItem) => {
@@ -156,7 +167,7 @@ export default function ApprovalCenterPage() {
       )}
 
       {/* Tabs */}
-      <Paper>
+      <Paper sx={{ overflowX: 'auto' }}>
         <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ borderBottom: '1px solid #E2E8F0', px: 2 }}>
           {['All','Leave','PR','Document','Expense','Agency'].map((t, i) => (
             <Tab key={i} label={t} />
@@ -164,17 +175,23 @@ export default function ApprovalCenterPage() {
         </Tabs>
 
         {/* Filters Section */}
-        <Box sx={{ p: 2, borderBottom: '1px solid #E2E8F0', bgcolor: '#FAFBFC' }}>
+        <Box sx={{ p: 2, borderBottom: '1px solid #E2E8F0', bgcolor: 'action.hover' }}>
           <Grid container spacing={2} alignItems="flex-end">
             <Grid item xs={12} sm={6} md={4}>
               <TextField
                 fullWidth
                 size="small"
-                placeholder="Search by item, employee name, code..."
+                placeholder="Search multiple terms — item / name / code / status"
                 value={searchText}
                 onChange={(e) => setSearchText(e.target.value)}
                 variant="outlined"
               />
+            </Grid>
+            <Grid item xs={6} sm={3} md={2}>
+              <TextField fullWidth size="small" type="date" label="From" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
+            </Grid>
+            <Grid item xs={6} sm={3} md={2}>
+              <TextField fullWidth size="small" type="date" label="To" value={dateTo} onChange={(e) => setDateTo(e.target.value)} InputLabelProps={{ shrink: true }} />
             </Grid>
             <Grid item xs={12} sm={6} md={4}>
               <FormControl fullWidth size="small">
@@ -226,7 +243,7 @@ export default function ApprovalCenterPage() {
         ) : (
           <Table id="approvals-table" size="small">
             <TableHead>
-              <TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Module','Item','Employee / Created By','Date','Actions'].map(h => (
                   <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>
                 ))}

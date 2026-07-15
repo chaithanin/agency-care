@@ -1,0 +1,727 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Box, Typography, Paper, Stack, TextField, MenuItem, Button, IconButton, Chip,
+  Dialog, DialogTitle, DialogContent, DialogActions, CircularProgress, Alert,
+  ToggleButtonGroup, ToggleButton, Divider, useMediaQuery,
+  Table, TableHead, TableBody, TableRow, TableCell,
+} from '@mui/material';
+import {
+  Refresh, MyLocation, CameraAlt, Delete, SwapHoriz, Phone, Check, Close, EventRepeat as EventRepeatIcon, Lock,
+} from '@mui/icons-material';
+import { api, errMsg } from '../api/client';
+import { useRealtime } from '../realtime/realtime';
+import { useAuth } from '../auth/AuthContext';
+import CameraCapture from '../components/CameraCapture';
+
+type ActType = 'plan' | 'call' | 'visit' | 'visit_us' | 'bring_customer' | 'other';
+const TYPES: ActType[] = ['plan', 'call', 'visit', 'visit_us', 'bring_customer', 'other'];
+const META: Record<ActType, { code: string; label: string; color: string }> = {
+  plan:           { code: 'P', label: 'Plan',           color: '#4472C4' },
+  call:           { code: 'C', label: 'Call / LINE',    color: '#7030A0' },
+  visit:          { code: 'V', label: 'Visit Agency',   color: '#70AD47' },
+  visit_us:       { code: 'U', label: 'Visit Us',       color: '#FFC000' },
+  bring_customer: { code: 'B', label: 'Bring Customer', color: '#E91E63' },
+  other:          { code: 'O', label: 'Other',          color: '#8892A0' },
+};
+const DOW_TH = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+
+interface Agency { id: string; code: string; name: string; phone: string | null; latitude: number | null; longitude: number | null; isFocus?: boolean; gradeRelationship?: string | null }
+interface Day { date: string; dow: number; dom: number }
+interface Mark {
+  id: string; agencyId: string; date: string; activityType: ActType; status: string;
+  note?: string | null; reason?: string | null; customerName?: string | null;
+  tags?: string[]; recordedAt?: string | null;
+  hasPhoto?: boolean; photoUrl?: string | null; latitude?: number | null; longitude?: number | null; substituteForId?: string | null;
+}
+
+// Follow-up flag tags shown under Evidence
+const TAG_OPTIONS: { key: string; label: string; color: 'error' | 'warning' | 'info' }[] = [
+  { key: 'need_answer', label: 'NEED ANS', color: 'error' },
+  { key: 'need_contract', label: 'NEED CONTRACT', color: 'warning' },
+  { key: 'report', label: 'REPORT', color: 'info' },
+];
+interface MatrixResp { employee: { id: string; name: string; code: string }; days: Day[]; agencies: Agency[]; marks: Mark[] }
+interface Emp { id: string; name: string; code: string; position?: string }
+
+function todayStr() { return new Date().toISOString().slice(0, 10); }
+
+function getGps(): Promise<{ latitude: number; longitude: number } | null> {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) return resolve(null);
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ latitude: p.coords.latitude, longitude: p.coords.longitude }),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 },
+    );
+  });
+}
+
+export default function AgencyMatrixPage() {
+  const { user } = useAuth();
+  const mgrRoles = ['manager', 'super_admin', 'admin', 'closer'];
+  const isManager = mgrRoles.includes(user?.role ?? '') || mgrRoles.includes(user?.activeRole ?? '');
+
+  const [employees, setEmployees] = useState<Emp[]>([]);
+  const [employeeId, setEmployeeId] = useState('');
+  const [start, setStart] = useState(todayStr());
+  const [half, setHalf] = useState(0); // 0 = days 1-10, 1 = days 11-20
+  const [data, setData] = useState<MatrixResp | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  // load seller list by permission (manager=everyone, closer=team) — RBAC from backend
+  useEffect(() => {
+    if (!isManager) return;
+    api.get<Emp[]>('/agency-matrix/sellers').then((r) => setEmployees(r.data)).catch(() => {});
+  }, [isManager]);
+
+  const load = useCallback(() => {
+    setLoading(true); setError('');
+    const params: Record<string, string | number> = { start, days: 20 };
+    if (isManager && employeeId) params.employeeId = employeeId;
+    api.get<MatrixResp>('/agency-matrix', { params })
+      .then((r) => { setData(r.data); if (isManager && !employeeId) setEmployeeId(r.data.employee.id); })
+      .catch((e) => setError(errMsg(e)))
+      .finally(() => setLoading(false));
+  }, [start, employeeId, isManager]);
+
+  useEffect(() => { load(); }, [load]);
+  // real-time: refetch when mark/plan/visit changes from another device
+  useRealtime(['matrix', 'plans', 'visits', 'appointments'], load);
+
+  // mark lookup: key agencyId|date|type
+  const markMap = useMemo(() => {
+    const m = new Map<string, Mark>();
+    for (const mk of data?.marks ?? []) m.set(`${mk.agencyId}|${mk.date}|${mk.activityType}`, mk);
+    return m;
+  }, [data]);
+
+  const daysSlice = useMemo(() => (data?.days ?? []).slice(half * 10, half * 10 + 10), [data, half]);
+
+  // ─── mobile view: pick a day → agency list ───
+  const isMobile = useMediaQuery('(max-width:600px)');
+  const [mobileDay, setMobileDay] = useState('');
+  const selDay = useMemo(() => {
+    const days = data?.days ?? [];
+    return days.find((d) => d.date === mobileDay) ?? days.find((d) => d.date === todayStr()) ?? days[0];
+  }, [data, mobileDay]);
+
+  // ─── cell dialog ───
+  const [cell, setCell] = useState<{ agency: Agency; day: Day; type: ActType } | null>(null);
+
+  return (
+    <Box sx={{ p: { xs: 1, md: 2.5 } }}>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1} mb={1.5}>
+        <Box>
+          <Typography variant="h5" fontWeight={800}>Agency Activity Matrix</Typography>
+          <Typography variant="body2" color="text.secondary">
+            20-working-day activity calendar — click a cell to log a report with GPS/photo
+          </Typography>
+        </Box>
+        <Stack direction="row" spacing={1} flexWrap="wrap" alignItems="center">
+          {isManager && (
+            <TextField select size="small" value={employeeId}
+              label={<span className="notranslate" translate="no">Sale</span>}
+              onChange={(e) => setEmployeeId(e.target.value)} sx={{ minWidth: 160 }}>
+              {employees.map((e) => <MenuItem key={e.id} value={e.id}><span className="notranslate" translate="no">{e.name}</span></MenuItem>)}
+            </TextField>
+          )}
+          <TextField size="small" type="date" label="Start date" value={start}
+            onChange={(e) => setStart(e.target.value)} InputLabelProps={{ shrink: true }} />
+          <IconButton onClick={load} disabled={loading}><Refresh /></IconButton>
+        </Stack>
+      </Stack>
+
+      {/* legend + half toggle */}
+      <Stack direction="row" spacing={1} flexWrap="wrap" alignItems="center" mb={1.5}>
+        {TYPES.map((t) => (
+          <Chip key={t} size="small" className="notranslate" translate="no" label={`${META[t].code} · ${META[t].label}`}
+            sx={{ bgcolor: META[t].color, color: t === 'visit_us' ? '#000' : '#fff', fontWeight: 700 }} />
+        ))}
+        <Box flex={1} />
+        {!isMobile && (
+          <ToggleButtonGroup size="small" exclusive value={half} onChange={(_, v) => v != null && setHalf(v)}>
+            <ToggleButton value={0}>Days 1-10</ToggleButton>
+            <ToggleButton value={1}>Days 11-20</ToggleButton>
+          </ToggleButtonGroup>
+        )}
+      </Stack>
+
+      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+      {loading && !data ? (
+        <Box textAlign="center" py={8}><CircularProgress /></Box>
+      ) : data && isMobile && selDay ? (
+        <Box className="notranslate" translate="no">
+          {/* day selector (horizontal scroll) */}
+          <Box sx={{ display: 'flex', gap: 0.6, overflowX: 'auto', pb: 1, mb: 1.5, '&::-webkit-scrollbar': { display: 'none' } }}>
+            {data.days.map((d) => {
+              const sel = d.date === selDay.date;
+              const wknd = d.dow === 0 || d.dow === 6;
+              return (
+                <Box key={d.date} onClick={() => setMobileDay(d.date)}
+                  sx={{ flexShrink: 0, minWidth: 46, textAlign: 'center', py: 0.7, borderRadius: 2, cursor: 'pointer',
+                    border: '1px solid', borderColor: sel ? 'primary.main' : 'divider',
+                    bgcolor: sel ? 'primary.main' : wknd ? 'action.hover' : 'background.paper',
+                    color: sel ? '#fff' : 'text.primary' }}>
+                  <Box sx={{ fontWeight: 800, fontSize: 16, lineHeight: 1 }}>{d.dom}</Box>
+                  <Box sx={{ fontSize: 10, opacity: 0.75 }}>{DOW_TH[d.dow]}</Box>
+                </Box>
+              );
+            })}
+          </Box>
+
+          {/* agency list for the selected day */}
+          <Stack spacing={1}>
+            {data.agencies.map((ag, ri) => (
+              <Paper key={ag.id} variant="outlined" sx={{ p: 1.2, borderRadius: 2 }}>
+                <Box minWidth={0} mb={0.9}>
+                  <Typography variant="body2" fontWeight={700} noWrap>{ri + 1}. {ag.name}{ag.isFocus ? ' ⭐' : ''}</Typography>
+                  {ag.phone && <Typography component="a" href={`tel:${ag.phone}`} variant="caption" color="primary" sx={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 0.3 }}><Phone sx={{ fontSize: 12 }} />{ag.phone}</Typography>}
+                </Box>
+                <Stack direction="row" spacing={0.6}>
+                  {TYPES.map((t) => {
+                    const mk = markMap.get(`${ag.id}|${selDay.date}|${t}`);
+                    return (
+                      <Box key={t} onClick={() => setCell({ agency: ag, day: selDay, type: t })}
+                        sx={{ flex: 1, textAlign: 'center', py: 1, borderRadius: 1.5, cursor: 'pointer', fontWeight: 800, fontSize: 14,
+                          border: '1px solid', borderColor: 'divider',
+                          ...(mk ? cellStyle(mk, t) : { color: META[t].color }) }}>
+                        {mk ? (mk.status === 'cancelled' ? '✕' : mk.hasPhoto ? '📷' : mk.status === 'done' ? '✓' : META[t].code) : META[t].code}
+                      </Box>
+                    );
+                  })}
+                </Stack>
+              </Paper>
+            ))}
+            {data.agencies.length === 0 && <Typography color="text.secondary" textAlign="center" py={4}>No agencies assigned yet</Typography>}
+          </Stack>
+        </Box>
+      ) : data && (
+        <Paper variant="outlined" sx={{ overflow: 'auto', borderRadius: 2 }}>
+          <Box component="table" className="notranslate" translate="no" sx={{ borderCollapse: 'separate', borderSpacing: 0, width: 'max-content', minWidth: '100%' }}>
+            <thead>
+              {/* day header row */}
+              <Box component="tr">
+                <Box component="th" sx={{ ...stickyHead, left: 0, zIndex: 5, minWidth: 210, textAlign: 'left', px: 1.5 }}>
+                  Agency <span style={{ color: '#888', fontWeight: 400 }}>({data.agencies.length})</span>
+                </Box>
+                {daysSlice.map((d) => {
+                  const wknd = d.dow === 0 || d.dow === 6;
+                  return (
+                    <Box component="th" key={d.date} colSpan={TYPES.length}
+                      sx={{ ...stickyHead, top: 0, borderLeft: '2px solid', borderLeftColor: 'divider', bgcolor: wknd ? 'action.hover' : 'background.paper' }}>
+                      <div style={{ fontWeight: 800 }}>{d.dom}</div>
+                      <div style={{ fontSize: 10, color: '#888' }}>{DOW_TH[d.dow]}</div>
+                    </Box>
+                  );
+                })}
+              </Box>
+              {/* P C V U B sub-header */}
+              <Box component="tr">
+                <Box component="th" sx={{ ...stickyHead, left: 0, zIndex: 5, top: 44 }} />
+                {daysSlice.map((d) => TYPES.map((t, i) => (
+                  <Box component="th" key={d.date + t}
+                    sx={{ ...stickyHeadSub, top: 44, borderLeft: i === 0 ? '2px solid' : '1px solid', borderLeftColor: 'divider', color: META[t].color }}>
+                    {META[t].code}
+                  </Box>
+                )))}
+              </Box>
+            </thead>
+            <tbody>
+              {data.agencies.map((ag, ri) => (
+                <Box component="tr" key={ag.id} sx={{ '&:hover td': { bgcolor: 'action.hover' } }}>
+                  <Box component="td" sx={{ ...stickyCell, left: 0 }}>
+                    <Typography variant="body2" fontWeight={600} noWrap sx={{ maxWidth: 200 }}>
+                      {ri + 1}. {ag.name}{ag.isFocus ? ' ⭐' : ''}
+                    </Typography>
+                    {ag.phone && (
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', gap: 0.3 }}>
+                        <Phone sx={{ fontSize: 11 }} />{ag.phone}
+                      </Typography>
+                    )}
+                  </Box>
+                  {daysSlice.map((d) => TYPES.map((t, i) => {
+                    const mk = markMap.get(`${ag.id}|${d.date}|${t}`);
+                    return (
+                      <Box component="td" key={d.date + t}
+                        onClick={() => setCell({ agency: ag, day: d, type: t })}
+                        sx={{ ...cellBase, position: 'relative', borderLeft: i === 0 ? '2px solid' : '1px solid', borderLeftColor: 'divider', ...cellStyle(mk, t) }}>
+                        {mk && (mk.status === 'cancelled' ? <Close sx={{ fontSize: 13 }} /> : mk.hasPhoto ? '📷' : mk.status === 'done' ? <Check sx={{ fontSize: 13 }} /> : META[t].code)}
+                        {mk?.tags && mk.tags.length > 0 && (
+                          <Box sx={{ position: 'absolute', top: 1, right: 1, width: 6, height: 6, borderRadius: '50%', bgcolor: 'error.main' }} />
+                        )}
+                      </Box>
+                    );
+                  }))}
+                </Box>
+              ))}
+              {data.agencies.length === 0 && (
+                <Box component="tr"><Box component="td" colSpan={1 + daysSlice.length * TYPES.length} sx={{ p: 4, textAlign: 'center', color: 'text.secondary' }}>No agencies assigned to this sales rep yet</Box></Box>
+              )}
+            </tbody>
+          </Box>
+        </Paper>
+      )}
+
+      {cell && (
+        <CellDialog
+          cell={cell}
+          existing={markMap.get(`${cell.agency.id}|${cell.day.date}|${cell.type}`) ?? null}
+          agencies={data?.agencies ?? []}
+          employeeId={isManager ? employeeId : undefined}
+          isManager={isManager}
+          onClose={() => setCell(null)}
+          onSaved={() => { setCell(null); load(); }}
+        />
+      )}
+    </Box>
+  );
+}
+
+// ─────────── conversation version control (V1, V2, V3…) ───────────
+interface ConvVersion {
+  id: string; version: number; parentVersion: number | null; conversation: string;
+  status: string | null; isCurrent: boolean; createdByName: string; createdAt: string;
+}
+
+function ConversationVersions({ activityId, agencyId, markStatus }: { activityId: string; agencyId: string; markStatus: string }) {
+  const [versions, setVersions] = useState<ConvVersion[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [viewId, setViewId] = useState<string | null>(null); // which version is shown
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [err, setErr] = useState('');
+
+  const load = useCallback(() => {
+    setLoading(true);
+    api.get<{ current: ConvVersion | null; versions: ConvVersion[] }>('/activity-conversations', { params: { activityId } })
+      .then((r) => { setVersions(r.data.versions ?? []); setViewId(r.data.current?.id ?? null); })
+      .catch((e) => setErr(errMsg(e))).finally(() => setLoading(false));
+  }, [activityId]);
+  useEffect(() => { load(); }, [load]);
+
+  const current = versions.find((v) => v.isCurrent) ?? versions[0];
+  const shown = versions.find((v) => v.id === viewId) ?? current;
+  const fmt = (d: string) => new Date(d).toLocaleString();
+
+  const startEdit = () => { setText(current?.conversation ?? ''); setEditing(true); };
+  const askNewVersion = () => { if (current) setConfirmOpen(true); else startEdit(); };
+
+  const save = async () => {
+    if (!text.trim()) { setErr('Please enter the conversation'); return; }
+    setSaving(true); setErr('');
+    try {
+      await api.post('/activity-conversations', { activityId, agencyId, conversation: text, status: markStatus });
+      setEditing(false); setText(''); load();
+    } catch (e) { setErr(errMsg(e)); } finally { setSaving(false); }
+  };
+
+  return (
+    <Box sx={{ mt: 1 }}>
+      <Divider sx={{ my: 1 }}><Typography variant="caption" color="text.secondary">Conversation (Version Control)</Typography></Divider>
+      {err && <Alert severity="error" sx={{ mb: 1 }} onClose={() => setErr('')}>{err}</Alert>}
+
+      {loading ? (
+        <Box sx={{ py: 1, textAlign: 'center' }}><CircularProgress size={18} /></Box>
+      ) : editing ? (
+        <Stack spacing={1}>
+          <Typography variant="caption" color="text.secondary">
+            {current ? `New version V${current.version + 1} (copied from V${current.version})` : 'New conversation V1'}
+          </Typography>
+          <TextField multiline minRows={3} fullWidth size="small" value={text} onChange={(e) => setText(e.target.value)} autoFocus />
+          <Stack direction="row" spacing={1} justifyContent="flex-end">
+            <Button size="small" onClick={() => setEditing(false)} disabled={saving}>Cancel</Button>
+            <Button size="small" variant="contained" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
+          </Stack>
+        </Stack>
+      ) : versions.length === 0 ? (
+        <Button size="small" variant="outlined" onClick={startEdit}>Add Conversation</Button>
+      ) : (
+        <Stack spacing={1}>
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+            <TextField select size="small" label="Version" value={shown?.id ?? ''} onChange={(e) => setViewId(e.target.value)} sx={{ minWidth: 200 }}>
+              {versions.map((v) => (
+                <MenuItem key={v.id} value={v.id}>
+                  V{v.version} {v.isCurrent ? '(Current)' : ''} · {new Date(v.createdAt).toLocaleDateString()}
+                </MenuItem>
+              ))}
+            </TextField>
+            <Button size="small" onClick={() => setHistoryOpen(true)}>View History</Button>
+          </Stack>
+          {shown && (
+            <Paper variant="outlined" sx={{ p: 1.25, bgcolor: shown.isCurrent ? 'transparent' : 'action.hover' }}>
+              <Stack direction="row" spacing={1} alignItems="center" mb={0.5}>
+                <Chip size="small" color={shown.isCurrent ? 'success' : 'default'} label={`V${shown.version} ${shown.isCurrent ? '(Current)' : '(Archived · read-only)'}`} />
+                <Typography variant="caption" color="text.secondary">{fmt(shown.createdAt)} · {shown.createdByName || 'Unknown'}</Typography>
+              </Stack>
+              <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{shown.conversation}</Typography>
+            </Paper>
+          )}
+          <Button size="small" variant="contained" onClick={askNewVersion}>Edit → New Version</Button>
+        </Stack>
+      )}
+
+      {/* Confirm: create new version */}
+      <Dialog open={confirmOpen} onClose={() => setConfirmOpen(false)} maxWidth="xs">
+        <DialogTitle>Previous Version Found</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2">Current Version: <strong>V{current?.version}</strong></Typography>
+          <Typography variant="body2" color="text.secondary" mt={1}>Create a new version? The current text will be copied for you to edit. Old versions stay read-only.</Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirmOpen(false)}>Cancel</Button>
+          <Button variant="contained" onClick={() => { setConfirmOpen(false); startEdit(); }}>Yes, create new version</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* View history */}
+      <Dialog open={historyOpen} onClose={() => setHistoryOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>Conversation History</DialogTitle>
+        <DialogContent dividers>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell>Version</TableCell><TableCell>Date</TableCell><TableCell>User</TableCell><TableCell>Status</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {versions.map((v) => (
+                <TableRow key={v.id} hover selected={v.id === viewId} sx={{ cursor: 'pointer' }} onClick={() => { setViewId(v.id); setHistoryOpen(false); }}>
+                  <TableCell><strong>V{v.version}</strong></TableCell>
+                  <TableCell>{fmt(v.createdAt)}</TableCell>
+                  <TableCell>{v.createdByName || '—'}</TableCell>
+                  <TableCell>{v.isCurrent ? <Chip size="small" color="success" label="Current" /> : <Chip size="small" label="Archived" />}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </DialogContent>
+        <DialogActions><Button onClick={() => setHistoryOpen(false)}>Close</Button></DialogActions>
+      </Dialog>
+    </Box>
+  );
+}
+
+// ─────────── cell dialog ───────────
+function CellDialog({
+  cell, existing, agencies, employeeId, isManager, onClose, onSaved,
+}: {
+  cell: { agency: Agency; day: Day; type: ActType };
+  existing: Mark | null;
+  agencies: Agency[];
+  employeeId?: string;
+  isManager?: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const m = META[cell.type];
+  // finalized = saved as done/cancelled → lock editing (manager can still delete to fix mistakes)
+  const locked = !!existing && (existing.status === 'done' || existing.status === 'cancelled') && !existing.id.startsWith('ap:') && !existing.id.startsWith('vp:');
+  const [status, setStatus] = useState(existing?.status ?? (cell.type === 'plan' ? 'planned' : 'done'));
+  const [note, setNote] = useState(existing?.note ?? '');
+  const [reason, setReason] = useState(existing?.reason ?? '');
+  const [customerName, setCustomerName] = useState(existing?.customerName ?? '');
+  const [gps, setGps] = useState<{ latitude: number; longitude: number } | null>(
+    existing?.latitude != null && existing?.longitude != null ? { latitude: existing.latitude, longitude: existing.longitude } : null,
+  );
+  const [gpsLoading, setGpsLoading] = useState(false);
+  const [photoBlob, setPhotoBlob] = useState<Blob | null>(null);
+  const [camOpen, setCamOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [subOpen, setSubOpen] = useState(false);
+  const [rsOpen, setRsOpen] = useState(false);
+  const [err, setErr] = useState('');
+  const [tags, setTags] = useState<string[]>(existing?.tags ?? []);
+  const [savingTags, setSavingTags] = useState(false);
+
+  const toggleTag = (k: string) => setTags((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
+
+  // Tags are follow-up flags — editable even after the mark is locked (done/cancelled).
+  const saveTags = async () => {
+    if (!existing) return;
+    setSavingTags(true); setErr('');
+    try { await api.patch(`/agency-matrix/mark/${existing.id}/tags`, { tags }); onSaved(); }
+    catch (e) { setErr(errMsg(e)); setSavingTags(false); }
+  };
+
+  const captureGps = async () => {
+    setGpsLoading(true);
+    const g = await getGps();
+    setGpsLoading(false);
+    if (g) setGps(g); else setErr('Could not get location — enable GPS / grant location permission');
+  };
+
+  const save = async () => {
+    if (locked) return;
+    setSaving(true); setErr('');
+    try {
+      const fd = new FormData();
+      fd.append('agencyId', cell.agency.id);
+      if (employeeId) fd.append('employeeId', employeeId);
+      fd.append('date', cell.day.date);
+      fd.append('activityType', cell.type);
+      fd.append('status', status);
+      if (note) fd.append('note', note);
+      if (reason) fd.append('reason', reason);
+      if (customerName) fd.append('customerName', customerName);
+      fd.append('tags', tags.join(','));
+      if (gps) { fd.append('latitude', String(gps.latitude)); fd.append('longitude', String(gps.longitude)); }
+      if (photoBlob) fd.append('photo', photoBlob, 'proof.jpg');
+      await api.post('/agency-matrix/mark', fd);
+      onSaved();
+    } catch (e) { setErr(errMsg(e)); setSaving(false); }
+  };
+
+  const del = async () => {
+    if (!existing) return;
+    setSaving(true);
+    try { await api.delete(`/agency-matrix/mark/${existing.id}`); onSaved(); }
+    catch (e) { setErr(errMsg(e)); setSaving(false); }
+  };
+
+  return (
+    <>
+      <Dialog open onClose={onClose} fullWidth maxWidth="xs">
+        <DialogTitle sx={{ pb: 0.5 }}>
+          <Stack direction="row" alignItems="center" spacing={1}>
+            <Box sx={{ width: 26, height: 26, borderRadius: 1, bgcolor: m.color, color: cell.type === 'visit_us' ? '#000' : '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 14 }}>{m.code}</Box>
+            <span>{m.label}</span>
+          </Stack>
+          <Typography variant="body2" color="text.secondary" mt={0.5}>
+            {cell.agency.name}{cell.agency.phone ? ` · ${cell.agency.phone}` : ''} · Day {cell.day.dom}
+          </Typography>
+        </DialogTitle>
+        <DialogContent sx={{ pt: 1.5 }}>
+          {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
+          {locked && (
+            <Alert severity={existing?.status === 'done' ? 'success' : 'warning'} icon={<Lock fontSize="small" />} sx={{ mb: 1.5 }}>
+              Saved as{existing?.status === 'done' ? ' "Done"' : ' "Cancelled"'} — cannot edit
+            </Alert>
+          )}
+          <TextField select size="small" fullWidth label="Status" value={status} disabled={locked}
+            onChange={(e) => setStatus(e.target.value)} sx={{ mb: 1.5 }}
+            helperText={cell.type === 'plan' && !locked && status === 'planned' ? 'Choose "Done" or "Cancelled" — locks immediately once selected' : undefined}>
+            <MenuItem value="planned">Planned</MenuItem>
+            <MenuItem value="done">Done</MenuItem>
+            <MenuItem value="cancelled">Cancelled</MenuItem>
+          </TextField>
+
+          {cell.type === 'bring_customer' && (
+            <TextField size="small" fullWidth label="Customer brought" value={customerName} disabled={locked}
+              onChange={(e) => setCustomerName(e.target.value)} sx={{ mb: 1.5 }} />
+          )}
+
+          <TextField size="small" fullWidth multiline minRows={2} label="Report / Notes" value={note} disabled={locked}
+            onChange={(e) => setNote(e.target.value)} sx={{ mb: 1.5 }} />
+
+          {status === 'cancelled' && (
+            <TextField size="small" fullWidth label="Reason not done (office closed / unavailable...)" value={reason} disabled={locked}
+              onChange={(e) => setReason(e.target.value)} sx={{ mb: 1.5 }} />
+          )}
+
+          <Divider sx={{ my: 1 }}><Typography variant="caption" color="text.secondary">Evidence</Typography></Divider>
+          <Stack direction="row" spacing={1} mb={1}>
+            <Button size="small" variant="outlined" disabled={locked} startIcon={gpsLoading ? <CircularProgress size={14} /> : <MyLocation />} onClick={captureGps}>
+              {gps ? 'Location set ✓' : 'Get location'}
+            </Button>
+            <Button size="small" variant="outlined" disabled={locked} startIcon={<CameraAlt />} onClick={() => setCamOpen(true)}>
+              {photoBlob ? 'Retake' : 'Take photo'}
+            </Button>
+          </Stack>
+          {gps && <Typography variant="caption" color="text.secondary" display="block">📍 {gps.latitude.toFixed(5)}, {gps.longitude.toFixed(5)}</Typography>}
+          {photoBlob ? (
+            <Box component="img" src={URL.createObjectURL(photoBlob)} sx={{ mt: 1, width: '100%', maxHeight: 180, objectFit: 'cover', borderRadius: 1 }} />
+          ) : existing?.photoUrl ? (
+            <Box component="img" src={existing.photoUrl} sx={{ mt: 1, width: '100%', maxHeight: 180, objectFit: 'cover', borderRadius: 1 }} />
+          ) : null}
+          {existing?.recordedAt && (
+            <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
+              🕒 Checked in: {new Date(existing.recordedAt).toLocaleString()}
+            </Typography>
+          )}
+
+          {/* Follow-up tags — editable even after the record is locked */}
+          <Divider sx={{ my: 1 }}><Typography variant="caption" color="text.secondary">Tags</Typography></Divider>
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            {TAG_OPTIONS.map((tg) => {
+              const on = tags.includes(tg.key);
+              return (
+                <Chip key={tg.key} label={tg.label} size="small"
+                  color={on ? tg.color : 'default'} variant={on ? 'filled' : 'outlined'}
+                  onClick={() => toggleTag(tg.key)} />
+              );
+            })}
+          </Stack>
+          {locked && existing && (
+            <Button size="small" variant="text" sx={{ mt: 0.5 }} disabled={savingTags}
+              startIcon={savingTags ? <CircularProgress size={13} /> : undefined}
+              onClick={saveTags}>
+              Update tags
+            </Button>
+          )}
+
+          {/* Conversation version control — only for a saved mark (not synthetic vp:/ap:) */}
+          {existing && !existing.id.startsWith('vp:') && !existing.id.startsWith('ap:') && (
+            <ConversationVersions activityId={existing.id} agencyId={cell.agency.id} markStatus={status} />
+          )}
+
+          {existing && cell.type === 'plan' && existing.status === 'planned' && (
+            <>
+              <Button fullWidth size="small" color="primary" variant="text" startIcon={<EventRepeatIcon />} sx={{ mt: 1.5 }}
+                onClick={() => setRsOpen(true)}>
+                Reschedule to another day (this month)
+              </Button>
+              <Button fullWidth size="small" color="warning" variant="text" startIcon={<SwapHoriz />}
+                onClick={() => setSubOpen(true)}>
+                Can't make it → book a backup appointment with another agency
+              </Button>
+            </>
+          )}
+        </DialogContent>
+        <DialogActions sx={{ justifyContent: 'space-between', px: 3, pb: 2 }}>
+          {existing && (!locked || isManager) ? <Button color="error" startIcon={<Delete />} onClick={del} disabled={saving}>Delete</Button> : <span />}
+          <Box>
+            <Button onClick={onClose} disabled={saving}>{locked ? 'Close' : 'Cancel'}</Button>
+            {!locked && <Button variant="contained" onClick={save} disabled={saving} startIcon={saving ? <CircularProgress size={16} /> : undefined}>Save</Button>}
+          </Box>
+        </DialogActions>
+      </Dialog>
+
+      <CameraCapture open={camOpen} onClose={() => setCamOpen(false)} onCapture={(b) => setPhotoBlob(b)} />
+
+      {subOpen && (
+        <SubstituteDialog
+          from={cell.agency}
+          date={cell.day}
+          agencies={agencies}
+          employeeId={employeeId}
+          onClose={() => setSubOpen(false)}
+          onDone={onSaved}
+        />
+      )}
+
+      {rsOpen && (
+        <RescheduleDialog
+          agency={cell.agency}
+          date={cell.day.date}
+          employeeId={employeeId}
+          onClose={() => setRsOpen(false)}
+          onDone={onSaved}
+        />
+      )}
+    </>
+  );
+}
+
+// ─────────── substitute dialog ───────────
+function SubstituteDialog({
+  from, date, agencies, employeeId, onClose, onDone,
+}: {
+  from: Agency; date: Day; agencies: Agency[]; employeeId?: string; onClose: () => void; onDone: () => void;
+}) {
+  const [toId, setToId] = useState('');
+  const [reason, setReason] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+
+  const save = async () => {
+    if (!toId) { setErr('Select a backup agency'); return; }
+    setSaving(true); setErr('');
+    try {
+      await api.post('/agency-matrix/substitute', {
+        ...(employeeId ? { employeeId } : {}),
+        date: date.date, fromAgencyId: from.id, toAgencyId: toId, reason,
+      });
+      onDone();
+    } catch (e) { setErr(errMsg(e)); setSaving(false); }
+  };
+
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="xs">
+      <DialogTitle>Book backup appointment (Day {date.dom})</DialogTitle>
+      <DialogContent>
+        {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
+        <Typography variant="body2" color="text.secondary" mb={1.5}>
+          Replacing <b>{from.name}</b> (couldn't make it) — choose another agency to visit instead on the same day
+        </Typography>
+        <TextField select size="small" fullWidth label="Backup agency" value={toId} onChange={(e) => setToId(e.target.value)} sx={{ mb: 1.5 }}>
+          {agencies.filter((a) => a.id !== from.id).map((a) => (
+            <MenuItem key={a.id} value={a.id}>{a.name}{a.phone ? ` · ${a.phone}` : ''}</MenuItem>
+          ))}
+        </TextField>
+        <TextField size="small" fullWidth label="Reason (office closed / unavailable...)" value={reason} onChange={(e) => setReason(e.target.value)} />
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={saving}>Cancel</Button>
+        <Button variant="contained" onClick={save} disabled={saving}>Confirm backup</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+// ─────────── reschedule dialog (reschedule within the month) ───────────
+function RescheduleDialog({
+  agency, date, employeeId, onClose, onDone,
+}: { agency: Agency; date: string; employeeId?: string; onClose: () => void; onDone: () => void }) {
+  const minDate = (() => { const d = new Date(date); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); })();
+  const maxDate = (() => { const d = new Date(date); return new Date(d.getFullYear(), d.getMonth() + 1, 0).toISOString().slice(0, 10); })();
+  const [toDate, setToDate] = useState(minDate);
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+  const save = async () => {
+    setSaving(true); setErr('');
+    try {
+      await api.post('/agency-matrix/reschedule', { ...(employeeId ? { employeeId } : {}), agencyId: agency.id, date, toDate });
+      onDone();
+    } catch (e) { setErr(errMsg(e)); setSaving(false); }
+  };
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="xs">
+      <DialogTitle>Reschedule — {agency.name}</DialogTitle>
+      <DialogContent>
+        {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
+        <Typography variant="body2" color="text.secondary" mb={1.5}>Reschedule from {date} to a new day (within this month only)</Typography>
+        <TextField type="date" size="small" fullWidth label="New day" value={toDate}
+          onChange={(e) => setToDate(e.target.value)} InputLabelProps={{ shrink: true }}
+          inputProps={{ min: minDate, max: maxDate }} />
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={saving}>Cancel</Button>
+        <Button variant="contained" onClick={save} disabled={saving || !toDate}>Confirm reschedule</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+// ─────────── styles ───────────
+const stickyHead = {
+  position: 'sticky' as const, top: 0, bgcolor: 'background.paper', zIndex: 3,
+  borderBottom: '1px solid', borderColor: 'divider', p: 0.5, fontSize: 12, height: 44,
+};
+const stickyHeadSub = {
+  position: 'sticky' as const, bgcolor: 'background.paper', zIndex: 3,
+  borderBottom: '2px solid', borderColor: 'divider', fontWeight: 800, fontSize: 11,
+  width: 26, minWidth: 26, textAlign: 'center' as const, p: 0,
+};
+const stickyCell = {
+  position: 'sticky' as const, bgcolor: 'background.paper', zIndex: 2,
+  borderBottom: '1px solid', borderColor: 'divider', px: 1.5, py: 0.5, minWidth: 210,
+};
+const cellBase = {
+  width: 26, minWidth: 26, height: 34, textAlign: 'center' as const, cursor: 'pointer',
+  borderBottom: '1px solid', borderColor: 'divider', fontSize: 12, fontWeight: 700,
+  userSelect: 'none' as const, p: 0,
+};
+
+function cellStyle(mk: Mark | undefined, t: ActType) {
+  if (!mk) return {};
+  const c = META[t].color;
+  if (mk.status === 'cancelled') return { bgcolor: '#EEE', color: '#B0593E' };
+  if (mk.status === 'done') return { bgcolor: c, color: t === 'visit_us' ? '#000' : '#fff' };
+  // planned
+  return { bgcolor: `${c}22`, color: c, outline: `1px solid ${c}` };
+}

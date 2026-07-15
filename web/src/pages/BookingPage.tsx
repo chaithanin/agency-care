@@ -1,0 +1,293 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Box, Typography, Paper, Stack, Button, Chip, Table, TableHead, TableRow, TableCell, TableBody,
+  Dialog, DialogTitle, DialogContent, DialogActions, TextField, MenuItem, Grid, IconButton,
+  CircularProgress, Alert, Tooltip, Autocomplete, useMediaQuery,
+} from '@mui/material';
+import { Add, ArrowForward, Cancel, Refresh } from '@mui/icons-material';
+import { api, errMsg } from '../api/client';
+
+const STAGES = ['reserve', 'booking', 'deposit', 'contract', 'transfer', 'completed'] as const;
+const STAGE_LABEL: Record<string, string> = {
+  reserve: 'Reserve', booking: 'Booking', deposit: 'Deposit', contract: 'Contract',
+  transfer: 'Transfer', completed: 'Completed', cancelled: 'Cancelled',
+};
+const STAGE_COLOR: Record<string, string> = {
+  reserve: '#94A3B8', booking: '#3B82F6', deposit: '#8B5CF6', contract: '#6366F1',
+  transfer: '#F59E0B', completed: '#22C55E', cancelled: '#EF4444',
+};
+
+interface Booking {
+  id: string; bookingNo: string; status: string; agencyName?: string | null; projectDisplay?: string | null;
+  building?: string | null; floor?: string | null; unit?: string | null; roomType?: string | null;
+  sellingPrice?: number | null; customerName?: string | null; saleName?: string | null;
+  bookingFee?: number | null; deposit?: number | null; bookingDate?: string | null; expireDate?: string | null;
+}
+interface AgencyOpt { id: string; name: string; code: string }
+const fmtB = (n?: number | null) => (n != null ? 'THB ' + n.toLocaleString('th-TH') : '-');
+
+interface Unit { id: string; project: string; building?: string | null; floor?: string | null; room: string; roomType?: string | null; size?: string | null; view?: string | null; priceFQ?: number | null; priceTC?: number | null }
+const emptyForm = {
+  projectId: '', projectName: '', agencyId: '', agencyName: '', building: '', floor: '', unit: '', roomType: '',
+  sellingPrice: '', discount: '', promotion: '', customerName: '', saleId: '', bookingFee: '', deposit: '',
+  paymentMethod: '', bookingDate: '', expireDate: '', note: '', status: 'reserve', unitId: '',
+};
+
+export default function BookingPage() {
+  const isMobile = useMediaQuery('(max-width:600px)');
+  const [rows, setRows] = useState<Booking[]>([]);
+  const [summary, setSummary] = useState<Record<string, number>>({});
+  const [filter, setFilter] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
+  const [users, setUsers] = useState<{ id: string; name: string; role: string }[]>([]);
+  const [agencyOpts, setAgencyOpts] = useState<AgencyOpt[]>([]);
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState({ ...emptyForm });
+  const [saving, setSaving] = useState(false);
+  const [cancelFor, setCancelFor] = useState<Booking | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  // Pick a unit from the master list
+  const [unitProjects, setUnitProjects] = useState<string[]>([]);
+  const [unitProject, setUnitProject] = useState('');
+  const [availUnits, setAvailUnits] = useState<Unit[]>([]);
+  useEffect(() => { api.get<string[]>('/bookings/unit-projects').then((r) => setUnitProjects(r.data)).catch(() => {}); }, []);
+  useEffect(() => {
+    if (!unitProject) { setAvailUnits([]); return; }
+    api.get<Unit[]>('/bookings/units', { params: { project: unitProject, status: 'available' } }).then((r) => setAvailUnits(r.data)).catch(() => {});
+  }, [unitProject]);
+  const pickUnit = (u: Unit | null) => {
+    if (!u) { setForm((f) => ({ ...f, unitId: '' })); return; }
+    setForm((f) => ({ ...f, unitId: u.id, projectName: u.project, building: u.building ?? '', floor: u.floor ?? '', unit: u.room, roomType: u.roomType ?? '', sellingPrice: u.priceFQ != null ? String(u.priceFQ) : (u.priceTC != null ? String(u.priceTC) : f.sellingPrice) }));
+  };
+
+  const load = useCallback(() => {
+    setLoading(true); setError('');
+    Promise.all([
+      api.get<Booking[]>('/bookings', { params: filter ? { status: filter } : {} }),
+      api.get<Record<string, number>>('/bookings/summary'),
+    ]).then(([r, s]) => { setRows(r.data); setSummary(s.data); })
+      .catch((e) => setError(errMsg(e))).finally(() => setLoading(false));
+  }, [filter]);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    api.get('/projects').then((r) => setProjects(r.data)).catch(() => {});
+    api.get('/users').then((r) => setUsers(Array.isArray(r.data) ? r.data : (r.data?.users ?? []))).catch(() => {});
+  }, []);
+  const searchAgency = (q: string) => {
+    if (!q) return;
+    api.get<AgencyOpt[]>(`/agencies?q=${encodeURIComponent(q)}&limit=20`).then((r) => setAgencyOpts(r.data)).catch(() => {});
+  };
+
+  const create = async () => {
+    setSaving(true); setError('');
+    try {
+      await api.post('/bookings', {
+        ...form,
+        projectId: form.projectId === '__other__' ? '' : form.projectId,
+        projectName: form.projectId === '__other__' ? form.projectName : '',
+      });
+      setOpen(false); setForm({ ...emptyForm }); load();
+    } catch (e) { setError(errMsg(e)); } finally { setSaving(false); }
+  };
+  const advance = async (id: string) => { try { await api.post(`/bookings/${id}/advance`, {}); load(); } catch (e) { setError(errMsg(e)); } };
+  const doCancel = async () => {
+    if (!cancelFor) return;
+    try { await api.post(`/bookings/${cancelFor.id}/cancel`, { lostReason: cancelReason }); setCancelFor(null); setCancelReason(''); load(); }
+    catch (e) { setError(errMsg(e)); }
+  };
+
+  return (
+    <Box p={{ xs: 1.5, md: 3 }}>
+      <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1} mb={2}>
+        <Box>
+          <Typography variant="h5" fontWeight={800}>Booking</Typography>
+          <Typography variant="body2" color="text.secondary">Available → Reserve → Booking → Deposit → Contract → Transfer → Completed</Typography>
+        </Box>
+        <Stack direction="row" spacing={1}>
+          <IconButton onClick={load} disabled={loading}><Refresh /></IconButton>
+          <Button variant="contained" startIcon={<Add />} onClick={() => { setError(''); setForm({ ...emptyForm }); setOpen(true); }}>New Booking</Button>
+        </Stack>
+      </Stack>
+
+      {/* stage pipeline / KPI */}
+      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap mb={2}>
+        <Chip label={`All${filter ? '' : ' ●'}`} onClick={() => setFilter('')} variant={filter ? 'outlined' : 'filled'} />
+        {STAGES.map((s) => (
+          <Chip key={s} onClick={() => setFilter(s)} variant={filter === s ? 'filled' : 'outlined'}
+            label={`${STAGE_LABEL[s]} · ${summary[s] ?? 0}`}
+            sx={{ bgcolor: filter === s ? STAGE_COLOR[s] : undefined, color: filter === s ? '#fff' : STAGE_COLOR[s], borderColor: STAGE_COLOR[s], fontWeight: 700 }} />
+        ))}
+        <Chip onClick={() => setFilter('cancelled')} variant={filter === 'cancelled' ? 'filled' : 'outlined'}
+          label={`Cancelled · ${summary.cancelled ?? 0}`}
+          sx={{ color: filter === 'cancelled' ? '#fff' : STAGE_COLOR.cancelled, bgcolor: filter === 'cancelled' ? STAGE_COLOR.cancelled : undefined, borderColor: STAGE_COLOR.cancelled }} />
+      </Stack>
+
+      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+      <Paper variant="outlined" sx={{ overflowX: 'auto', borderRadius: 2 }}>
+        {loading && !rows.length ? <Box p={6} textAlign="center"><CircularProgress /></Box> : isMobile ? (
+          <Stack spacing={1} sx={{ p: 1.5 }}>
+            {rows.length === 0 ? (
+              <Typography variant="body2" align="center" sx={{ py: 4, color: 'text.secondary' }}>No bookings yet</Typography>
+            ) : rows.map((b) => {
+              const idx = STAGES.indexOf(b.status as never);
+              const canAdvance = idx >= 0 && idx < STAGES.length - 1;
+              const unitStr = [b.building, b.floor, b.unit, b.roomType].filter(Boolean).join(' / ') || '-';
+              return (
+                <Paper key={b.id} variant="outlined" sx={{ p: 1.5 }}>
+                  <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
+                    <Typography variant="subtitle2" fontWeight={800}>{b.bookingNo}</Typography>
+                    <Chip size="small" label={STAGE_LABEL[b.status] ?? b.status} sx={{ bgcolor: STAGE_COLOR[b.status] ?? '#999', color: '#fff', fontWeight: 700 }} />
+                  </Stack>
+                  <Stack spacing={0.3} sx={{ mt: 0.75 }}>
+                    <Typography variant="caption" color="text.secondary">Project: <Box component="span" color="text.primary">{b.projectDisplay ?? '-'}</Box></Typography>
+                    <Typography variant="caption" color="text.secondary">Agency: <Box component="span" color="text.primary">{b.agencyName ?? '-'}</Box></Typography>
+                    <Typography variant="caption" color="text.secondary">Unit: <Box component="span" color="text.primary">{unitStr}</Box></Typography>
+                    <Typography variant="caption" color="text.secondary">Customer: <Box component="span" color="text.primary">{b.customerName ?? '-'}</Box></Typography>
+                    <Typography variant="caption" color="text.secondary">Sales: <Box component="span" color="text.primary">{b.saleName ?? '-'}</Box></Typography>
+                    <Typography variant="caption" color="text.secondary">Price: <Box component="span" color="text.primary">{fmtB(b.sellingPrice)}</Box></Typography>
+                    <Typography variant="caption" color="text.secondary">Deposit: <Box component="span" color="text.primary">{fmtB(b.deposit)}</Box></Typography>
+                    <Typography variant="caption" color="text.secondary">Expire: <Box component="span" color={b.expireDate && new Date(b.expireDate) < new Date() ? 'error.main' : 'text.primary'}>{b.expireDate ? new Date(b.expireDate).toLocaleDateString('th-TH') : '-'}</Box></Typography>
+                  </Stack>
+                  {(canAdvance || (b.status !== 'completed' && b.status !== 'cancelled')) && (
+                    <Stack direction="row" spacing={0.5} sx={{ mt: 1 }}>
+                      {canAdvance && (
+                        <Tooltip title={`Advance to ${STAGE_LABEL[STAGES[idx + 1]]}`}>
+                          <IconButton size="small" color="primary" onClick={() => advance(b.id)}><ArrowForward fontSize="small" /></IconButton>
+                        </Tooltip>
+                      )}
+                      {b.status !== 'completed' && b.status !== 'cancelled' && (
+                        <Tooltip title="Cancel"><IconButton size="small" color="error" onClick={() => { setCancelReason(''); setCancelFor(b); }}><Cancel fontSize="small" /></IconButton></Tooltip>
+                      )}
+                    </Stack>
+                  )}
+                </Paper>
+              );
+            })}
+          </Stack>
+        ) : (
+          <Table size="small">
+            <TableHead>
+              <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
+                {['Booking No.', 'Project', 'Agency', 'Unit', 'Customer', 'Sales', 'Price', 'Deposit', 'Status', 'Expire', ''].map((h) => <TableCell key={h}>{h}</TableCell>)}
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {rows.length === 0 ? (
+                <TableRow><TableCell colSpan={11} align="center" sx={{ py: 5, color: 'text.secondary' }}>No bookings yet</TableCell></TableRow>
+              ) : rows.map((b) => {
+                const idx = STAGES.indexOf(b.status as never);
+                const canAdvance = idx >= 0 && idx < STAGES.length - 1;
+                return (
+                  <TableRow key={b.id} hover>
+                    <TableCell sx={{ fontWeight: 700 }}>{b.bookingNo}</TableCell>
+                    <TableCell>{b.projectDisplay ?? '-'}</TableCell>
+                    <TableCell sx={{ maxWidth: 160 }}><Typography variant="body2" noWrap>{b.agencyName ?? '-'}</Typography></TableCell>
+                    <TableCell><Typography variant="caption">{[b.building, b.floor, b.unit, b.roomType].filter(Boolean).join(' / ') || '-'}</Typography></TableCell>
+                    <TableCell>{b.customerName ?? '-'}</TableCell>
+                    <TableCell>{b.saleName ?? '-'}</TableCell>
+                    <TableCell>{fmtB(b.sellingPrice)}</TableCell>
+                    <TableCell>{fmtB(b.deposit)}</TableCell>
+                    <TableCell><Chip size="small" label={STAGE_LABEL[b.status] ?? b.status} sx={{ bgcolor: STAGE_COLOR[b.status] ?? '#999', color: '#fff', fontWeight: 700 }} /></TableCell>
+                    <TableCell><Typography variant="caption" color={b.expireDate && new Date(b.expireDate) < new Date() ? 'error.main' : 'text.secondary'}>{b.expireDate ? new Date(b.expireDate).toLocaleDateString('th-TH') : '-'}</Typography></TableCell>
+                    <TableCell>
+                      <Stack direction="row" spacing={0.3}>
+                        {canAdvance && (
+                          <Tooltip title={`Advance to ${STAGE_LABEL[STAGES[idx + 1]]}`}>
+                            <IconButton size="small" color="primary" onClick={() => advance(b.id)}><ArrowForward fontSize="small" /></IconButton>
+                          </Tooltip>
+                        )}
+                        {b.status !== 'completed' && b.status !== 'cancelled' && (
+                          <Tooltip title="Cancel"><IconButton size="small" color="error" onClick={() => { setCancelReason(''); setCancelFor(b); }}><Cancel fontSize="small" /></IconButton></Tooltip>
+                        )}
+                      </Stack>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        )}
+      </Paper>
+
+      {/* create dialog */}
+      <Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth="md">
+        <DialogTitle>New Booking</DialogTitle>
+        <DialogContent dividers>
+          <Grid container spacing={2} sx={{ mt: 0 }}>
+            {/* Pick an available unit from master → auto-fill */}
+            <Grid item xs={12}>
+              <Paper variant="outlined" sx={{ p: 1.5, bgcolor: 'action.hover', borderRadius: 2 }}>
+                <Typography variant="caption" fontWeight={700} color="primary">Select an available unit from the system (auto-fill)</Typography>
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} mt={0.5}>
+                  <TextField select size="small" label="Project (unit)" value={unitProject} onChange={(e) => setUnitProject(e.target.value)} sx={{ minWidth: 200 }}>
+                    <MenuItem value="">—</MenuItem>
+                    {unitProjects.map((p) => <MenuItem key={p} value={p}>{p}</MenuItem>)}
+                  </TextField>
+                  <Autocomplete size="small" sx={{ flex: 1, minWidth: 220 }} options={availUnits} disabled={!unitProject}
+                    getOptionLabel={(u) => `${u.room}${u.roomType ? ' · ' + u.roomType : ''}${u.size ? ' · ' + u.size + 'sqm' : ''}${u.priceFQ != null ? ' · THB ' + u.priceFQ.toLocaleString() : ''}`}
+                    onChange={(_, v) => pickUnit(v)}
+                    renderInput={(p) => <TextField {...p} label={`Available units (${availUnits.length})`} />} />
+                </Stack>
+              </Paper>
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <TextField select size="small" fullWidth label="Project (Project master)" value={form.projectId}
+                onChange={(e) => setForm((f) => ({ ...f, projectId: e.target.value }))}>
+                <MenuItem value="">—</MenuItem>
+                {projects.map((p) => <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>)}
+                <MenuItem value="__other__">Other (enter manually)…</MenuItem>
+              </TextField>
+            </Grid>
+            {form.projectId === '__other__' && (
+              <Grid item xs={12} sm={6}><TextField size="small" fullWidth label="Project Name (Other)" value={form.projectName} onChange={(e) => setForm((f) => ({ ...f, projectName: e.target.value }))} /></Grid>
+            )}
+            <Grid item xs={12} sm={6}>
+              <Autocomplete size="small" options={agencyOpts} getOptionLabel={(o) => `${o.name} (${o.code})`}
+                onInputChange={(_, v) => searchAgency(v)}
+                onChange={(_, v) => setForm((f) => ({ ...f, agencyId: v?.id ?? '', agencyName: v?.name ?? '' }))}
+                renderInput={(p) => <TextField {...p} label="Agency (type to search)" />} />
+            </Grid>
+            {(['building', 'floor', 'unit', 'roomType'] as const).map((k) => (
+              <Grid item xs={6} sm={3} key={k}><TextField size="small" fullWidth label={{ building: 'Building', floor: 'Floor', unit: 'Unit', roomType: 'Room Type' }[k]} value={form[k]} onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))} /></Grid>
+            ))}
+            <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="number" label="Selling Price" value={form.sellingPrice} onChange={(e) => setForm((f) => ({ ...f, sellingPrice: e.target.value }))} /></Grid>
+            <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="number" label="Discount" value={form.discount} onChange={(e) => setForm((f) => ({ ...f, discount: e.target.value }))} /></Grid>
+            <Grid item xs={12} sm={6}><TextField size="small" fullWidth label="Promotion" value={form.promotion} onChange={(e) => setForm((f) => ({ ...f, promotion: e.target.value }))} /></Grid>
+            <Grid item xs={12} sm={6}><TextField size="small" fullWidth label="Customer Name" value={form.customerName} onChange={(e) => setForm((f) => ({ ...f, customerName: e.target.value }))} /></Grid>
+            <Grid item xs={12} sm={6}>
+              <TextField select size="small" fullWidth label="Sales" value={form.saleId} onChange={(e) => setForm((f) => ({ ...f, saleId: e.target.value }))}>
+                <MenuItem value="">—</MenuItem>
+                {users.filter((u) => ['sales', 'closer'].includes(u.role)).map((u) => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
+              </TextField>
+            </Grid>
+            <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="number" label="Booking Fee" value={form.bookingFee} onChange={(e) => setForm((f) => ({ ...f, bookingFee: e.target.value }))} /></Grid>
+            <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="number" label="Deposit" value={form.deposit} onChange={(e) => setForm((f) => ({ ...f, deposit: e.target.value }))} /></Grid>
+            <Grid item xs={12} sm={6}><TextField size="small" fullWidth label="Payment Method" value={form.paymentMethod} onChange={(e) => setForm((f) => ({ ...f, paymentMethod: e.target.value }))} /></Grid>
+            <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="date" label="Booking Date" InputLabelProps={{ shrink: true }} value={form.bookingDate} onChange={(e) => setForm((f) => ({ ...f, bookingDate: e.target.value }))} /></Grid>
+            <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="date" label="Expire Date" InputLabelProps={{ shrink: true }} value={form.expireDate} onChange={(e) => setForm((f) => ({ ...f, expireDate: e.target.value }))} /></Grid>
+            <Grid item xs={12}><TextField size="small" fullWidth multiline minRows={2} label="Notes" value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} /></Grid>
+          </Grid>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setOpen(false)} disabled={saving}>Cancel</Button>
+          <Button variant="contained" onClick={create} disabled={saving} startIcon={saving ? <CircularProgress size={16} /> : undefined}>Save</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* cancel dialog */}
+      <Dialog open={!!cancelFor} onClose={() => setCancelFor(null)} fullWidth maxWidth="xs">
+        <DialogTitle>Cancel Booking {cancelFor?.bookingNo}</DialogTitle>
+        <DialogContent>
+          <TextField size="small" fullWidth label="Reason" value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} sx={{ mt: 1 }} />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setCancelFor(null)}>Close</Button>
+          <Button variant="contained" color="error" onClick={doCancel}>Confirm Cancel</Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
+  );
+}

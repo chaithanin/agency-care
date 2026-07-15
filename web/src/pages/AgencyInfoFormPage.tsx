@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import AgencyTimeline from '../components/AgencyTimeline';
 import { useT } from '../i18n';
 import {
   Alert, Box, Button, Card, CardContent, Checkbox, Chip,
@@ -471,6 +472,13 @@ export default function AgencyInfoFormPage() {
           {saving ? t('aif.saving') : t('aif.saveData')}
         </Button>
       </Box>
+
+      {/* Agency History / Timeline — auto-recorded activity (hidden on print) */}
+      {id && (
+        <Box sx={{ mt: 3, '@media print': { display: 'none' } }}>
+          <AgencyTimeline agencyId={id} />
+        </Box>
+      )}
 
       {/* Print styles */}
       <style>{`

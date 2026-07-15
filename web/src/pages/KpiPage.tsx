@@ -22,13 +22,20 @@ import {
   Chip,
   Alert,
   TextField,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  CircularProgress,
+  useMediaQuery,
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
+import DownloadIcon from '@mui/icons-material/Download';
+import { openKpiReport } from '../utils/saleReports';
 import { api } from '../api/client';
 import { PdfExportButton } from '../utils/pdf';
-import { ExportPdfButton } from '../components/ExportPdfButton';
 import { useT } from '../i18n';
 import { useAuth } from '../auth/AuthContext';
+import { ddmmyy } from '../utils/exportName';
 
 // ─── Period helpers ───────────────────────────────────────────────────────────
 
@@ -205,6 +212,26 @@ function TeamKpiTable({
   dateRangeEnd?: string;
 }) {
   const { t } = useT();
+  const isMobile = useMediaQuery('(max-width:600px)');
+  // Drill-down modal (click a number → view the actual records)
+  const [drill, setDrill] = useState<{ name: string; label: string } | null>(null);
+  const [drillRows, setDrillRows] = useState<{ date: string; agency: string; code: string; detail: string; status: string }[]>([]);
+  const [drillLoading, setDrillLoading] = useState(false);
+  const openDrill = async (r: TeamKpiRow, type: string, label: string) => {
+    if (!r.employeeId || !r.period) return;
+    setDrill({ name: r.employee?.name ?? '', label }); setDrillRows([]); setDrillLoading(true);
+    try {
+      const { data } = await api.get<typeof drillRows>(`/kpi/employee/${r.employeeId}/activities`, { params: { period: r.period, type } });
+      setDrillRows(data ?? []);
+    } catch { setDrillRows([]); }
+    setDrillLoading(false);
+  };
+  const numCell = (r: TeamKpiRow, val: number, type: string, label: string) => (
+    <Typography variant="body2" onClick={() => val > 0 && openDrill(r, type, label)}
+      sx={{ cursor: val > 0 ? 'pointer' : 'default', color: val > 0 ? 'primary.main' : 'text.disabled', fontWeight: val > 0 ? 700 : 400, textDecoration: val > 0 ? 'underline' : 'none' }}>
+      {val}
+    </Typography>
+  );
   const filtered = useMemo(() => {
     let result = rows;
 
@@ -230,6 +257,65 @@ function TeamKpiTable({
   }, [rows, searchQ, dateRangeStart, dateRangeEnd]);
 
   return (
+    <>
+    {isMobile ? (
+      <Stack spacing={1}>
+        {filtered.map((r, idx) => {
+          const visitColor = progressColor(r.visitRate);
+          const agColor = progressColor(r.newAgencyRate);
+          const salesNum = typeof r.salesActual === 'string' ? parseFloat(r.salesActual) : r.salesActual;
+          return (
+            <Paper key={r.employeeId ?? idx} variant="outlined" sx={{ p: 1.5 }}>
+              <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
+                <Box>
+                  <Typography variant="body2" fontWeight={700}>{r.employee?.name ?? '—'}</Typography>
+                  <Typography variant="caption" color="text.secondary">{r.employee?.code ?? ''}</Typography>
+                </Box>
+                <Chip size="small" label={`${r.visitRate}%`} color={visitColor} />
+              </Stack>
+              <Stack spacing={0.5} mt={1}>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  <Typography variant="caption" color="text.secondary">{t('kpi.visited')}:</Typography>
+                  <Typography variant="caption" color="text.primary">{r.visitActual}/{r.visitTarget}</Typography>
+                  <Chip size="small" label={`${r.visitRate}%`} color={visitColor} />
+                </Box>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  <Typography variant="caption" color="text.secondary">{t('c.agency')}:</Typography>
+                  <Typography variant="caption" color="text.primary">{r.newAgencyActual}/{r.newAgencyTarget}</Typography>
+                  <Chip size="small" label={`${r.newAgencyRate}%`} color={agColor} />
+                </Box>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  <Typography variant="caption" color="text.secondary">{t('kpi.callCount')}:</Typography>
+                  {numCell(r, r.callCount ?? 0, 'call', t('kpi.callCount'))}
+                </Box>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  <Typography variant="caption" color="text.secondary">{t('kpi.orientationCount')}:</Typography>
+                  {numCell(r, r.orientationCount ?? 0, 'orientation', t('kpi.orientationCount'))}
+                </Box>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  <Typography variant="caption" color="text.secondary">{t('kpi.customerCount')}:</Typography>
+                  {numCell(r, r.customerCount ?? 0, 'customer', t('kpi.customerCount'))}
+                </Box>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  <Typography variant="caption" color="text.secondary">{t('kpi.holdingCount')}:</Typography>
+                  {numCell(r, r.holdingCount ?? 0, 'followup_hold', t('kpi.holdingCount'))}
+                </Box>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  <Typography variant="caption" color="text.secondary">{t('kpi.followup')}:</Typography>
+                  {numCell(r, r.followupActual, 'followup', t('kpi.followup'))}
+                </Box>
+                <Typography variant="caption" color="text.secondary">
+                  {t('kpi.sales')}: <Typography component="span" variant="caption" color="text.primary" fontWeight={700}>{isNaN(salesNum) ? 0 : salesNum.toLocaleString()}</Typography>
+                </Typography>
+              </Stack>
+            </Paper>
+          );
+        })}
+        {filtered.length === 0 && (
+          <Typography variant="body2" color="text.secondary" align="center" sx={{ py: 2 }}>—</Typography>
+        )}
+      </Stack>
+    ) : (
     <Paper id="kpi-table" variant="outlined" sx={{ overflowX: 'auto' }}>
       <Table size="small">
         <TableHead>
@@ -270,11 +356,11 @@ function TeamKpiTable({
                     <Chip size="small" label={`${r.newAgencyRate}%`} color={agColor} />
                   </Stack>
                 </TableCell>
-                <TableCell align="center">{r.callCount ?? 0}</TableCell>
-                <TableCell align="center">{r.orientationCount ?? 0}</TableCell>
-                <TableCell align="center">{r.customerCount ?? 0}</TableCell>
-                <TableCell align="center">{r.holdingCount ?? 0}</TableCell>
-                <TableCell align="center">{r.followupActual}</TableCell>
+                <TableCell align="center">{numCell(r, r.callCount ?? 0, 'call', t('kpi.callCount'))}</TableCell>
+                <TableCell align="center">{numCell(r, r.orientationCount ?? 0, 'orientation', t('kpi.orientationCount'))}</TableCell>
+                <TableCell align="center">{numCell(r, r.customerCount ?? 0, 'customer', t('kpi.customerCount'))}</TableCell>
+                <TableCell align="center">{numCell(r, r.holdingCount ?? 0, 'followup_hold', t('kpi.holdingCount'))}</TableCell>
+                <TableCell align="center">{numCell(r, r.followupActual, 'followup', t('kpi.followup'))}</TableCell>
                 <TableCell align="right">{isNaN(salesNum) ? 0 : salesNum.toLocaleString()}</TableCell>
               </TableRow>
             );
@@ -289,6 +375,30 @@ function TeamKpiTable({
         </TableBody>
       </Table>
     </Paper>
+    )}
+
+    <Dialog open={!!drill} onClose={() => setDrill(null)} maxWidth="md" fullWidth>
+      <DialogTitle>{drill?.name} — {drill?.label} ({drillRows.length})</DialogTitle>
+      <DialogContent dividers>
+        {drillLoading ? <Box p={3} textAlign="center"><CircularProgress /></Box> : drillRows.length === 0 ? (
+          <Typography color="text.secondary" align="center" sx={{ py: 3 }}>No data</Typography>
+        ) : (
+          <Table size="small">
+            <TableHead><TableRow><TableCell>Date</TableCell><TableCell>Agency</TableCell><TableCell>Details</TableCell></TableRow></TableHead>
+            <TableBody>
+              {drillRows.map((d, i) => (
+                <TableRow key={i}>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{d.date ? new Date(d.date).toLocaleDateString('th-TH') : '—'}</TableCell>
+                  <TableCell>{d.agency} <Typography component="span" variant="caption" color="text.secondary">{d.code}</Typography></TableCell>
+                  <TableCell>{d.detail || '—'}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </DialogContent>
+    </Dialog>
+    </>
   );
 }
 
@@ -649,20 +759,21 @@ export default function KpiPage() {
                       const url = URL.createObjectURL(blob);
                       const a = document.createElement('a');
                       a.href = url;
-                      a.download = `kpi-team-${period}.csv`;
+                      a.download = `kpi-team-${period}-${ddmmyy()}.csv`;
                       a.click();
                       URL.revokeObjectURL(url);
                     }}
                   >
                     Export CSV
                   </Button>
-                  <ExportPdfButton
-                    tableId="kpi-table"
-                    filename={`kpi-team-${period}.pdf`}
-                    title="KPI Report"
+                  <Button
                     size="small"
-                    variant="outlined"
-                  />
+                    variant="contained"
+                    startIcon={<DownloadIcon />}
+                    onClick={() => openKpiReport({ rows: teamKpi, subtitle: `Period: ${period}` })}
+                  >
+                    Export PDF (landscape)
+                  </Button>
                 </Stack>
 
                 <TeamKpiTable

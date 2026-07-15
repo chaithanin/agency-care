@@ -1,25 +1,73 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Res, UseInterceptors, UploadedFile, BadRequestException } from '@nestjs/common';
+import { Response } from 'express';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
 import { AgencyService } from './agency.service';
 import { AgencyScoreService } from './agency-score.service';
 import { CreateAgencyDto, UpdateAgencyDto } from './dto/agency.dto';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
+import { StorageService } from '../storage/storage.service';
 
 @Controller('agencies')
 export class AgencyController {
   constructor(
     private service: AgencyService,
     private agencyScoreService: AgencyScoreService,
+    private storage: StorageService,
   ) {}
 
-  // อ่านได้ทุก role (เซลส์ต้องเห็น agency ที่ตัวเองดูแล)
+  // อัพโหลดเอกสารสัญญาของ agency → เก็บใน private bucket (คืน object path ไม่ใช่ public URL)
+  @Post(':id/agreement-file')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } }))
+  async uploadAgreementFile(@Param('id') id: string, @UploadedFile() file: Express.Multer.File) {
+    if (!file) throw new BadRequestException('กรุณาแนบไฟล์');
+    const { path } = await this.storage.savePrivate(file, 'agreements');
+    return this.service.addAgreementFile(id, { name: file.originalname, path, type: file.mimetype, size: file.size });
+  }
+
+  // ดาวน์โหลดเอกสารสัญญา — proxy ผ่าน backend (auth-gated, ไม่เปิด public)
+  @Get(':id/agreement-file/download')
+  async downloadAgreementFile(@Param('id') id: string, @Query('path') path: string, @Res() res: Response) {
+    if (!path) throw new BadRequestException('missing path');
+    // ยืนยันว่า path เป็นของ agency นี้จริง (กันเดา path)
+    const ok = await this.service.agencyHasFile(id, path);
+    if (!ok) throw new BadRequestException('ไม่พบไฟล์');
+    const { buffer, contentType } = await this.storage.getPrivate(path);
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', 'inline');
+    res.send(buffer);
+  }
+
+  @Delete(':id/agreement-file')
+  removeAgreementFile(@Param('id') id: string, @Body() body: { path: string }) {
+    return this.service.removeAgreementFile(id, body.path);
+  }
+
+  // อ่านได้ทุก role — sales เห็นเฉพาะ agency ที่ตัวเองดูแล, closer เห็นของทีม, manager เห็นทั้งหมด
   @Get()
   list(
+    @CurrentUser() user: RequestUser,
     @Query('zone') zone?: string,
     @Query('status') status?: string,
     @Query('q') q?: string,
+    @Query('search') search?: string,
+    @Query('limit') limit?: string,
   ) {
-    return this.service.list({ zone, status, q });
+    // รองรับทั้ง q และ search (alias) — บางหน้าเรียกด้วย search
+    return this.service.list(user, { zone, status, q: q ?? search, limit: limit ? Number(limit) : undefined });
+  }
+
+  // Focus list — agency เป้าหมาย (ต้องอยู่ก่อน :id)
+  @Get('focus-list')
+  focusList() {
+    return this.service.focusList();
+  }
+
+  @Roles('admin', 'closer')
+  @Patch(':id/focus')
+  toggleFocus(@Param('id') id: string, @Body('isFocus') isFocus: boolean) {
+    return this.service.setFocus(id, isFocus);
   }
 
   // Phase 7: สรุป pipeline (ต้องอยู่ก่อน :id)
@@ -59,8 +107,14 @@ export class AgencyController {
   }
 
   @Get(':id/timeline')
-  getTimeline(@Param('id') id: string) {
-    return this.service.getTimeline(id);
+  getTimeline(
+    @Param('id') id: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('type') type?: string,
+    @Query('employeeId') employeeId?: string,
+  ) {
+    return this.service.getTimeline(id, { from, to, type, employeeId });
   }
 
   // เติมพิกัดอัตโนมัติเป็นชุด (ทีละ limit ร้าน)
@@ -68,6 +122,12 @@ export class AgencyController {
   @Post('geocode')
   geocode(@Query('limit') limit?: string) {
     return this.service.geocodeMissing(limit ? Number(limit) : 50);
+  }
+
+  // ดึงพิกัดจากลิงก์ Google Maps (รองรับลิงก์ย่อ maps.app.goo.gl ที่ต้อง follow redirect)
+  @Post('resolve-link')
+  resolveLink(@Body() body: { url?: string }) {
+    return this.service.resolveMapLink(body?.url ?? '');
   }
 
   @Roles('admin', 'closer')

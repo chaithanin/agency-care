@@ -10,6 +10,7 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import PersonIcon from '@mui/icons-material/Person';
 import { useAuth } from '../auth/AuthContext';
 import { api, errMsg } from '../api/client';
+import { LINE_OA_ADD_FRIEND_URL } from '../config/lineOa';
 
 interface MeData {
   id: string; name: string; email: string; role: string; activeRole: string;
@@ -39,10 +40,10 @@ export default function ProfilePage() {
     setLinking(true); setErr(''); setMsg('');
     try {
       const r = await api.get<{ liffUrl: string; alreadyLinked: boolean }>('/auth/line-link-token');
-      // เปิด LIFF URL ในแท็บใหม่ / LINE in-app browser
+      // Open the LIFF URL in a new tab / LINE in-app browser
       window.open(r.data.liffUrl, '_blank');
       setMsg('LINE opened. Please return to this app after linking is complete.');
-      // poll ทุก 2 วินาทีเป็นเวลา 5 นาที เพื่อ detect เมื่อ link สำเร็จ
+      // Poll every 2 seconds for 5 minutes to detect when linking succeeds
       let tries = 0;
       const timer = setInterval(async () => {
         tries++;
@@ -171,7 +172,7 @@ export default function ProfilePage() {
             </>
           )}
           <Tooltip title="Open LINE OA">
-            <IconButton onClick={() => window.open('https://lin.ee/agency-care', '_blank')}>
+            <IconButton onClick={() => window.open(LINE_OA_ADD_FRIEND_URL, '_blank')}>
               <OpenInNewIcon fontSize="small" />
             </IconButton>
           </Tooltip>

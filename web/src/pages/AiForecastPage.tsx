@@ -105,7 +105,7 @@ function MiniBar({ value, max, color }: { value: number; max: number; color: str
   const pct = max > 0 ? Math.min(100, Math.round((value / max) * 100)) : 0;
   return (
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-      <Box sx={{ width: 60, height: 6, bgcolor: '#F3F4F6', borderRadius: 3, overflow: 'hidden' }}>
+      <Box sx={{ width: 60, height: 6, bgcolor: 'action.hover', borderRadius: 3, overflow: 'hidden' }}>
         <Box sx={{ height: '100%', width: `${pct}%`, bgcolor: color, borderRadius: 3 }} />
       </Box>
       <Typography variant="caption" sx={{ fontSize: 10, color }}>{pct}%</Typography>
@@ -370,7 +370,7 @@ export default function AiForecastPage() {
                             </Stack>
                             <LinearProgress
                               variant="determinate" value={Math.min(100, dashboard.workload.capacityPct)}
-                              sx={{ height: 6, borderRadius: 3, bgcolor: '#F3F4F6',
+                              sx={{ height: 6, borderRadius: 3, bgcolor: 'action.hover',
                                 '& .MuiLinearProgress-bar': { bgcolor: dashboard.workload.capacityPct > 90 ? '#DC2626' : dashboard.workload.capacityPct > 75 ? '#D97706' : '#16A34A' } }}
                             />
                           </Box>
@@ -405,7 +405,7 @@ export default function AiForecastPage() {
           {tab === 1 && (
             <Box>
               {/* Filter Section */}
-              <Card sx={{ mb: 2, bgcolor: '#FAFBFC', border: '1px solid #E5E7EB' }}>
+              <Card sx={{ mb: 2, bgcolor: 'action.hover', border: '1px solid #E5E7EB' }}>
                 <CardContent>
                   <Stack spacing={2}>
                     {/* Filter Controls */}
@@ -419,7 +419,7 @@ export default function AiForecastPage() {
                           onChange={(e) => setSearchText(e.target.value)}
                           variant="outlined"
                           slotProps={{
-                            input: { sx: { bgcolor: '#fff' } }
+                            input: { sx: { bgcolor: 'background.paper' } }
                           }}
                         />
                       </Grid>
@@ -433,7 +433,7 @@ export default function AiForecastPage() {
                           onChange={(e) => setStartDate(e.target.value)}
                           variant="outlined"
                           slotProps={{
-                            input: { sx: { bgcolor: '#fff' } }
+                            input: { sx: { bgcolor: 'background.paper' } }
                           }}
                           InputLabelProps={{ shrink: true }}
                         />
@@ -448,7 +448,7 @@ export default function AiForecastPage() {
                           onChange={(e) => setEndDate(e.target.value)}
                           variant="outlined"
                           slotProps={{
-                            input: { sx: { bgcolor: '#fff' } }
+                            input: { sx: { bgcolor: 'background.paper' } }
                           }}
                           InputLabelProps={{ shrink: true }}
                         />
@@ -514,7 +514,7 @@ export default function AiForecastPage() {
               </Stack>
               <TableContainer id="ai-forecast-table" component={Paper} elevation={0} sx={{ border: '1px solid #E5E7EB', borderRadius: 2 }}>
                 <Table size="small">
-                  <TableHead sx={{ bgcolor: '#F9FAFB' }}>
+                  <TableHead sx={{ bgcolor: 'action.hover' }}>
                     <TableRow>
                       <TableCell sx={{ fontWeight: 700 }}>Sales</TableCell>
                       <TableCell sx={{ fontWeight: 700 }}>Status</TableCell>
@@ -597,7 +597,7 @@ export default function AiForecastPage() {
               </Stack>
               <TableContainer id="workload-history-table" component={Paper} elevation={0} sx={{ border: '1px solid #E5E7EB', borderRadius: 2 }}>
                 <Table size="small">
-                  <TableHead sx={{ bgcolor: '#F9FAFB' }}>
+                  <TableHead sx={{ bgcolor: 'action.hover' }}>
                     <TableRow>
                       <TableCell sx={{ fontWeight: 700 }}>Month</TableCell>
                       <TableCell sx={{ fontWeight: 700 }}>Tasks Created</TableCell>
@@ -762,7 +762,7 @@ export default function AiForecastPage() {
                               <LinearProgress
                                 variant="determinate"
                                 value={Math.min(100, col.data.capacityPct)}
-                                sx={{ height: 8, borderRadius: 4, bgcolor: '#F3F4F6',
+                                sx={{ height: 8, borderRadius: 4, bgcolor: 'action.hover',
                                   '& .MuiLinearProgress-bar': { bgcolor: col.data.capacityPct > 90 ? '#DC2626' : col.data.capacityPct > 75 ? '#D97706' : '#16A34A', borderRadius: 4 } }}
                               />
                             )}
@@ -793,7 +793,7 @@ export default function AiForecastPage() {
 function MiniBarInline({ pct }: { pct: number }) {
   return (
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-      <Box sx={{ width: 60, height: 6, bgcolor: '#F3F4F6', borderRadius: 3, overflow: 'hidden' }}>
+      <Box sx={{ width: 60, height: 6, bgcolor: 'action.hover', borderRadius: 3, overflow: 'hidden' }}>
         <Box sx={{ height: '100%', width: `${pct}%`, bgcolor: pct >= 80 ? '#16A34A' : pct >= 60 ? '#D97706' : '#DC2626', borderRadius: 3 }} />
       </Box>
       <Typography variant="caption" sx={{ fontSize: 11 }}>{pct}%</Typography>

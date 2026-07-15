@@ -4,6 +4,8 @@ import {
 } from '@nestjs/common';
 import { JwtAuthGuard, CurrentUser, Roles } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { AuditService } from '../audit/audit.service';
 
 function apptColor(apptType: string, meetingType?: string): string {
   if (apptType === 'site_visit') return '#16A34A';
@@ -18,7 +20,11 @@ function apptColor(apptType: string, meetingType?: string): string {
 @UseGuards(JwtAuthGuard)
 @Controller('appointments')
 export class AppointmentController {
-  constructor(private readonly db: PrismaService) {}
+  constructor(
+    private readonly db: PrismaService,
+    private readonly realtime: RealtimeGateway,
+    private readonly audit: AuditService,
+  ) {}
 
   private async genApptNo(): Promise<string> {
     const d = new Date();
@@ -34,7 +40,7 @@ export class AppointmentController {
     const todayStart = new Date(now.toISOString().slice(0, 10) + 'T00:00:00+07:00');
     const todayEnd = new Date(now.toISOString().slice(0, 10) + 'T23:59:59+07:00');
 
-    const [total, confirmed, pending, cancelled, completed, noShow, todayItems] = await Promise.all([
+    const [total, confirmed, pending, cancelled, completed, noShow, apptToday, plansToday] = await Promise.all([
       this.db.appointment.count({ where: { apptDate: { gte: todayStart, lte: todayEnd } } }),
       this.db.appointment.count({ where: { apptDate: { gte: todayStart, lte: todayEnd }, status: 'confirmed' } }),
       this.db.appointment.count({ where: { apptDate: { gte: todayStart, lte: todayEnd }, status: 'pending' } }),
@@ -50,9 +56,44 @@ export class AppointmentController {
           closer: { select: { id: true, name: true } },
         },
       }),
+      // Site-visit plans for today ("+ Add Plan") — must be reflected on this dashboard too
+      this.db.visitPlan.findMany({
+        where: { planDate: { gte: todayStart, lte: todayEnd } },
+        include: {
+          agency: { select: { id: true, name: true, code: true } },
+          employee: { select: { id: true, name: true, user: { select: { id: true, name: true } } } },
+        },
+      }).catch(() => [] as any[]),
     ]);
 
-    return { total, confirmed, pending, cancelled, completed, noShow, todayItems };
+    const planItems = (plansToday as any[]).map((p) => ({
+      id: p.id,
+      sourceType: 'site_visit' as const,
+      apptNo: `PLAN-${String(p.id).slice(-6).toUpperCase()}`,
+      status: p.status,
+      apptType: 'site_visit',
+      meetingType: p.actionType ?? 'visit',
+      apptDate: p.planDate,
+      startTime: null,
+      endTime: null,
+      agency: p.agency,
+      sale: p.employee?.user ? { id: p.employee.user.id, name: p.employee.user.name } : undefined,
+    }));
+
+    // fold plan statuses into the same buckets (done→completed, cancelled→cancelled, else pending)
+    const planDone = planItems.filter((p) => p.status === 'done').length;
+    const planCancelled = planItems.filter((p) => p.status === 'cancelled').length;
+    const planPending = planItems.length - planDone - planCancelled;
+
+    return {
+      total: total + planItems.length,
+      confirmed,
+      pending: pending + planPending,
+      cancelled: cancelled + planCancelled,
+      completed: completed + planDone,
+      noShow,
+      todayItems: [...apptToday.map((a) => ({ ...a, sourceType: 'appointment' as const })), ...planItems],
+    };
   }
 
   @Get('calendar')
@@ -69,7 +110,7 @@ export class AppointmentController {
       const toDateEnd = new Date(toDate);
       toDateEnd.setHours(23, 59, 59);
 
-      const [appts, visits] = await Promise.all([
+      const [appts, visits, officeVisits] = await Promise.all([
         this.db.appointment.findMany({
           where: { apptDate: { gte: fromDate, lte: toDateEnd }, status: { not: 'cancelled' } },
           include: {
@@ -87,7 +128,21 @@ export class AppointmentController {
           },
           orderBy: { planDate: 'asc' },
         }),
+        this.db.officeVisit.findMany({
+          where: { visitAt: { gte: fromDate, lte: toDateEnd } },
+          orderBy: { visitAt: 'asc' },
+        }).catch(() => [] as any[]),
       ]);
+
+      // resolve ชื่อ agency + sale ของ office visit (ไม่มี FK)
+      const ovAgIds = [...new Set(officeVisits.map((o) => o.agencyId).filter(Boolean) as string[])];
+      const ovSaleIds = [...new Set(officeVisits.map((o) => o.saleId).filter(Boolean) as string[])];
+      const [ovAgs, ovSales] = await Promise.all([
+        ovAgIds.length ? this.db.agency.findMany({ where: { id: { in: ovAgIds } }, select: { id: true, name: true } }) : [],
+        ovSaleIds.length ? this.db.user.findMany({ where: { id: { in: ovSaleIds } }, select: { id: true, name: true } }) : [],
+      ]);
+      const ovAgMap = new Map(ovAgs.map((a) => [a.id, a.name]));
+      const ovSaleMap = new Map(ovSales.map((u) => [u.id, u.name]));
 
       // Filter in code (more reliable than complex Prisma filters)
       const filteredAppts = appts.filter(a => {
@@ -98,10 +153,26 @@ export class AppointmentController {
       });
 
       const filteredVisits = visits.filter(v => {
-        if (saleId && v.employeeId !== saleId) return false;
+        // frontend ส่ง saleId เป็น User id — visit ผูกกับ employee.userId (ไม่ใช่ employeeId)
+        if (saleId && v.employee?.userId !== saleId) return false;
         if (search && !v.agency.name.toLowerCase().includes(search.toLowerCase())) return false;
         return true;
       });
+
+      const filteredOffice = officeVisits.filter((o) => {
+        if (saleId && o.saleId !== saleId) return false;
+        if (search) {
+          const hay = `${o.customerName ?? ''} ${o.agencyId ? ovAgMap.get(o.agencyId) ?? '' : ''}`.toLowerCase();
+          if (!hay.includes(search.toLowerCase())) return false;
+        }
+        return true;
+      });
+
+      // สี event ตามประเภทการเข้าพบ (Office Visit)
+      const ovColor: Record<string, string> = {
+        walk_in: '#0EA5E9', appointment: '#2563EB', payment: '#059669',
+        document: '#7C3AED', inspection: '#D97706', other: '#64748B',
+      };
 
       const toBKKDate = (dt: Date) =>
         dt.toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
@@ -147,6 +218,25 @@ export class AppointmentController {
             saleName: v.employee?.user?.name,
             color: '#16A34A',
           })),
+        ...filteredOffice.map((o) => ({
+          id: o.id,
+          sourceType: 'office_visit',
+          title: o.customerName || (o.agencyId ? ovAgMap.get(o.agencyId) : '') || 'Walk-in',
+          date: toBKKDate(o.visitAt),
+          startTime: toBKKTime(o.visitAt),
+          endTime: undefined as string | undefined,
+          status: o.status,
+          apptType: 'office_visit',
+          meetingType: o.purpose,
+          purpose: o.purpose,
+          agencyId: o.agencyId ?? undefined,
+          agencyName: o.agencyId ? ovAgMap.get(o.agencyId) : undefined,
+          customerName: o.customerName,
+          saleId: o.saleId ?? undefined,
+          saleName: o.saleId ? ovSaleMap.get(o.saleId) : undefined,
+          photoCount: Array.isArray(o.photos) ? o.photos.length : 0,
+          color: ovColor[o.purpose] ?? '#0EA5E9',
+        })),
       ];
     } catch (error) {
       console.error('Calendar endpoint error:', error);
@@ -186,11 +276,19 @@ export class AppointmentController {
       ];
     }
 
-    const [total, items] = await Promise.all([
-      this.db.appointment.count({ where }),
+    // Site-visit plans (created from /plans "+ Add Plan") must appear here too
+    const planWhere: any = {};
+    if (from) planWhere.planDate = { ...planWhere.planDate, gte: new Date(from) };
+    if (to) planWhere.planDate = { ...planWhere.planDate, lte: new Date(to) };
+    if (agencyId) planWhere.agencyId = agencyId;
+    if (status) planWhere.status = status;
+    if (!isAdmin) planWhere.employee = { userId };
+
+    const [appts, plans] = await Promise.all([
       this.db.appointment.findMany({
-        where, take, skip,
+        where,
         orderBy: [{ apptDate: 'desc' }, { startTime: 'desc' }],
+        take: 500,
         include: {
           agency: { select: { id: true, name: true, code: true } },
           sale: { select: { id: true, name: true } },
@@ -198,15 +296,54 @@ export class AppointmentController {
           report: { select: { id: true, interestScore: true } },
         },
       }),
+      this.db.visitPlan.findMany({
+        where: planWhere,
+        orderBy: [{ planDate: 'desc' }],
+        take: 500,
+        include: {
+          agency: { select: { id: true, name: true, code: true } },
+          employee: { select: { id: true, name: true, user: { select: { id: true, name: true } } } },
+        },
+      }).catch(() => [] as any[]),
     ]);
 
-    return { total, items };
+    // Map site-visit plans into the appointment row shape (sourceType tells them apart)
+    const planItems = (plans as any[])
+      .filter((p) => {
+        if (!search) return true;
+        return (p.agency?.name ?? '').toLowerCase().includes(search.toLowerCase());
+      })
+      .map((p) => ({
+        id: p.id,
+        sourceType: 'site_visit' as const,
+        apptNo: `PLAN-${String(p.id).slice(-6).toUpperCase()}`,
+        status: p.status,
+        apptType: 'site_visit',
+        meetingType: p.actionType ?? 'visit',
+        apptDate: p.planDate,
+        startTime: null,
+        endTime: null,
+        agency: p.agency,
+        sale: p.employee?.user ? { id: p.employee.user.id, name: p.employee.user.name } : (p.employee ? { id: p.employee.id, name: p.employee.name } : undefined),
+        closer: undefined,
+        notes: p.note ?? undefined,
+        purpose: p.requestDetails ?? undefined,
+        report: undefined,
+      }));
+
+    const apptItems = appts.map((a) => ({ ...a, sourceType: 'appointment' as const }));
+
+    const merged = [...apptItems, ...planItems].sort(
+      (x: any, y: any) => new Date(y.apptDate).getTime() - new Date(x.apptDate).getTime(),
+    );
+
+    return { total: merged.length, items: merged.slice(skip, skip + take) };
   }
 
   @Post()
   async create(@CurrentUser('id') userId: string, @Body() dto: any) {
     const apptNo = await this.genApptNo();
-    return this.db.appointment.create({
+    const created = await this.db.appointment.create({
       data: {
         apptNo,
         agencyId: dto.agencyId,
@@ -218,6 +355,10 @@ export class AppointmentController {
         apptType: dto.apptType || 'showroom',
         meetingType: dto.meetingType || 'project_presentation',
         meetingRoom: dto.meetingRoom || null,
+        locationId: dto.locationId || null,
+        projectId: dto.projectId || null,
+        projectName: dto.projectName || null,
+        customerName: dto.customerName || null,
         apptDate: new Date(dto.apptDate),
         startTime: new Date(dto.startTime),
         endTime: new Date(dto.endTime),
@@ -232,6 +373,65 @@ export class AppointmentController {
         closer: { select: { id: true, name: true } },
       },
     });
+    this.realtime.emitChange('appointments', { agencyId: created.agencyId });
+    void this.audit.log(userId, 'create', 'appointment', created.id, {
+      apptNo: created.apptNo,
+      agencyId: created.agencyId,
+      apptDate: created.apptDate?.toISOString(),
+      status: created.status,
+    });
+    return created;
+  }
+
+  // Meeting Log — รวมรายการบันทึกการประชุมทั้งหมด (Type/Purpose/Attendee/Date/Result/Next Action)
+  // RBAC: sales เห็นของตัวเอง, manager เห็นทั้งหมด (เลือก saleId ได้)
+  @Get('meeting-logs')
+  async meetingLogs(
+    @CurrentUser('id') userId: string,
+    @CurrentUser('role') role: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('search') search?: string,
+    @Query('saleId') saleId?: string,
+  ) {
+    const isAdmin = ['manager', 'super_admin', 'admin'].includes(role);
+    const apptWhere: any = {};
+    if (!isAdmin) apptWhere.OR = [{ saleId: userId }, { closerId: userId }, { createdById: userId }];
+    else if (saleId) apptWhere.saleId = saleId;
+    if (from) apptWhere.apptDate = { ...apptWhere.apptDate, gte: new Date(from) };
+    if (to) apptWhere.apptDate = { ...apptWhere.apptDate, lte: new Date(to) };
+    if (search) apptWhere.agency = { name: { contains: search, mode: 'insensitive' } };
+
+    const reports = await this.db.meetingReport.findMany({
+      where: { appointment: apptWhere },
+      orderBy: { appointment: { apptDate: 'desc' } },
+      take: 500,
+      include: {
+        appointment: {
+          select: {
+            id: true, apptNo: true, apptDate: true, meetingType: true, apptType: true,
+            agency: { select: { name: true, code: true } },
+            sale: { select: { name: true } },
+          },
+        },
+      },
+    });
+    return reports.map((r) => ({
+      id: r.id,
+      appointmentId: r.appointmentId,
+      date: r.appointment.apptDate,
+      type: r.appointment.meetingType,
+      apptNo: r.appointment.apptNo,
+      agencyName: r.appointment.agency?.name ?? null,
+      saleName: r.appointment.sale?.name ?? null,
+      purpose: r.purpose,
+      attendees: r.attendees,
+      result: r.result,
+      nextAction: r.nextAction,
+      interestScore: r.interestScore,
+      nextApptDate: r.nextApptDate,
+      remarks: r.remarks,
+    }));
   }
 
   @Get(':id')
@@ -263,8 +463,13 @@ export class AppointmentController {
     const isAdmin = ['manager', 'super_admin', 'admin'].includes(role);
     if (!isAdmin && appt.createdById !== userId && appt.saleId !== userId) throw new ForbiddenException();
 
-    const { apptNo: _no, createdById: _cb, ...data } = dto;
-    return this.db.appointment.update({
+    // ตัดฟิลด์ UI-only / read-only ที่ไม่ใช่คอลัมน์ Appointment ออก (กัน Prisma โยน Unknown argument)
+    const {
+      apptNo: _no, createdById: _cb, id: _id, agencyName: _an, saleName: _sn, closerName: _cn,
+      agency: _ag, sale: _sa, closer: _cl, report: _rp, attachments: _at, createdAt: _ca, updatedAt: _ua,
+      ...data
+    } = dto;
+    const updated = await this.db.appointment.update({
       where: { id },
       data: {
         ...data,
@@ -280,20 +485,28 @@ export class AppointmentController {
         closer: { select: { id: true, name: true } },
       },
     });
+    this.realtime.emitChange('appointments', { agencyId: updated.agencyId });
+    void this.audit.log(userId, 'update', 'appointment', updated.id, {
+      changes: Object.keys(data),
+    });
+    return updated;
   }
 
   @Post(':id/confirm')
   @Roles('manager', 'super_admin', 'admin', 'closer')
   async confirm(@Param('id') id: string, @CurrentUser('id') userId: string) {
-    return this.db.appointment.update({
+    const r = await this.db.appointment.update({
       where: { id },
       data: { status: 'confirmed', confirmedById: userId, confirmedAt: new Date() },
     });
+    this.realtime.emitChange('appointments');
+    void this.audit.log(userId, 'update', 'appointment', id, { changes: ['status'], status: 'confirmed' });
+    return r;
   }
 
   @Post(':id/check-in')
-  async checkIn(@Param('id') id: string, @Body() dto: any) {
-    return this.db.appointment.update({
+  async checkIn(@Param('id') id: string, @CurrentUser('id') userId: string, @Body() dto: any) {
+    const r = await this.db.appointment.update({
       where: { id },
       data: {
         status: 'checked_in',
@@ -303,23 +516,32 @@ export class AppointmentController {
         notes: dto.notes || null,
       },
     });
+    this.realtime.emitChange('appointments');
+    void this.audit.log(userId, 'update', 'appointment', id, { changes: ['status'], status: 'checked_in' });
+    return r;
   }
 
   @Post(':id/complete')
-  async complete(@Param('id') id: string) {
-    return this.db.appointment.update({
+  async complete(@Param('id') id: string, @CurrentUser('id') userId: string) {
+    const r = await this.db.appointment.update({
       where: { id },
       data: { status: 'completed', checkOutAt: new Date() },
     });
+    this.realtime.emitChange('appointments');
+    void this.audit.log(userId, 'update', 'appointment', id, { changes: ['status'], status: 'completed' });
+    return r;
   }
 
   @Post(':id/no-show')
   @Roles('manager', 'super_admin', 'admin', 'closer')
-  async noShow(@Param('id') id: string, @Body() dto: any) {
-    return this.db.appointment.update({
+  async noShow(@Param('id') id: string, @CurrentUser('id') userId: string, @Body() dto: any) {
+    const r = await this.db.appointment.update({
       where: { id },
       data: { status: 'no_show', notes: dto.notes || null },
     });
+    this.realtime.emitChange('appointments');
+    void this.audit.log(userId, 'update', 'appointment', id, { changes: ['status'], status: 'no_show' });
+    return r;
   }
 
   @Post(':id/cancel')
@@ -334,10 +556,15 @@ export class AppointmentController {
     const canCancel = ['manager', 'super_admin', 'admin', 'closer'].includes(role)
       || appt.createdById === userId || appt.saleId === userId;
     if (!canCancel) throw new ForbiddenException();
-    return this.db.appointment.update({
+    const r = await this.db.appointment.update({
       where: { id },
       data: { status: 'cancelled', cancelReason: dto.reason || null },
     });
+    this.realtime.emitChange('appointments', { agencyId: appt.agencyId });
+    void this.audit.log(userId, 'update', 'appointment', id, {
+      changes: ['status'], status: 'cancelled', reason: dto.reason || null,
+    });
+    return r;
   }
 
   @Post(':id/report')
@@ -352,8 +579,10 @@ export class AppointmentController {
 
   @Delete(':id')
   @Roles('manager', 'super_admin', 'admin')
-  async remove(@Param('id') id: string) {
+  async remove(@Param('id') id: string, @CurrentUser('id') userId: string) {
     await this.db.appointment.delete({ where: { id } });
+    this.realtime.emitChange('appointments');
+    void this.audit.log(userId, 'delete', 'appointment', id, {});
     return { ok: true };
   }
 }

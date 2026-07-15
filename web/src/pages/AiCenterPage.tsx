@@ -6,14 +6,13 @@ import {
   TextField, Select, MenuItem, FormControl, InputLabel,
 } from '@mui/material';
 import {
-  Psychology, AutoAwesome, Route, CalendarMonth, Assessment, Stars, Warning,
+  Psychology, AutoAwesome, Route, Assessment, Stars, Warning,
   TrendingUp, Lightbulb, ArrowForward, CheckCircle, Speed, Favorite,
 } from '@mui/icons-material';
 import { api } from '../api/client';
 
 const AI_MODULES = [
   { key: 'assignment', label: 'AI Assignment', icon: <Psychology />, desc: 'Automatically assign staff to Agency by level', color: '#4F46E5', route: '/auto-assign' },
-  { key: 'scheduler', label: 'AI Scheduler', icon: <CalendarMonth />, desc: 'Auto-generate monthly work schedules', color: '#7C3AED', route: '/scheduling' },
   { key: 'route', label: 'AI Route', icon: <Route />, desc: 'Optimal visit routes', color: '#2563EB', route: '/route' },
   { key: 'performance', label: 'AI Performance', icon: <Assessment />, desc: 'Analyze team and individual performance', color: '#16A34A', route: '/analytics' },
   { key: 'score', label: 'AI Agency Score', icon: <Stars />, desc: 'Auto-calculate Agency scores', color: '#D97706', route: '/agencies' },
@@ -109,7 +108,7 @@ export default function AiCenterPage() {
                   <Typography variant="subtitle1" fontWeight={700} mb={2}>AI Status</Typography>
                   <List dense>
                     {AI_MODULES.map(m => (
-                      <ListItem key={m.key} sx={{ borderRadius: 1, mb: 0.5, bgcolor: '#F8FAFC' }}>
+                      <ListItem key={m.key} sx={{ borderRadius: 1, mb: 0.5, bgcolor: 'action.hover' }}>
                         <ListItemIcon sx={{ minWidth: 32, color: m.color }}>{m.icon}</ListItemIcon>
                         <ListItemText primary={m.label} secondary={m.route ? 'Active' : 'Coming Soon'} />
                         <Chip
@@ -182,7 +181,7 @@ export default function AiCenterPage() {
               </Button>
               {calcResult && <Alert severity={calcResult.includes('error') ? 'error' : 'success'} sx={{ py: 0.5 }}>{calcResult}</Alert>}
             </Box>
-            <Paper variant="outlined" sx={{ p: 2, bgcolor: '#F8FAFC' }}>
+            <Paper variant="outlined" sx={{ p: 2, bgcolor: 'action.hover' }}>
               <Typography variant="subtitle2" mb={1}>AI Agency Scoring Algorithm</Typography>
               {[
                 { label: 'Visit Score (40%)', desc: 'Consistency of visits vs. target' },
@@ -215,7 +214,7 @@ export default function AiCenterPage() {
                 '⚠️ High-risk Agencies: 3 — TH-001, TH-045, TH-112',
                 '🏆 Top KPI performer: Somchai (95%)',
                 '📋 Overdue tasks: 7 items awaiting action',
-                '💰 PR pending approval: 2 items totaling ฿45,000',
+                '💰 PR pending approval: 2 items totaling THB 45,000',
               ].map((line, i) => (
                 <Box key={i} display="flex" gap={1} mb={0.5}>
                   <Typography variant="body2">{line}</Typography>

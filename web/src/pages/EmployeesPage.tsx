@@ -33,9 +33,15 @@ import {
   Card,
   CardContent,
   Grid,
+  useMediaQuery,
 } from '@mui/material';
 import EditIcon from '@mui/icons-material/Edit';
+import GroupsIcon from '@mui/icons-material/Groups';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import DeleteIcon from '@mui/icons-material/Delete';
+import BlockIcon from '@mui/icons-material/Block';
+import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import EventBusyIcon from '@mui/icons-material/EventBusy';
 import LinkIcon from '@mui/icons-material/Link';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
@@ -73,11 +79,49 @@ interface Employee {
   inTraining?: boolean;
   isActive: boolean;
   lineUserId?: string;
+  telegramChatId?: string;
+  whatsappNumber?: string;
+  wecomUserId?: string;
   user?: { email: string; role: string } | null;
   team?: { id: string; name: string } | null;
   _count: { assignments: number };
 }
-interface Team { id: string; name: string }
+
+// Messaging channels — connected = filled colour dot, not connected = grey outline
+const CHANNELS: { key: keyof Employee; label: string; short: string; color: string }[] = [
+  { key: 'lineUserId', label: 'LINE', short: 'L', color: '#06C755' },
+  { key: 'telegramChatId', label: 'Telegram', short: 'T', color: '#229ED9' },
+  { key: 'whatsappNumber', label: 'WhatsApp', short: 'W', color: '#25D366' },
+  { key: 'wecomUserId', label: 'WeChat Work', short: 'C', color: '#07C160' },
+];
+
+function ChannelDots({ emp }: { emp: Employee }) {
+  return (
+    <Stack direction="row" spacing={0.5} className="notranslate" translate="no">
+      {CHANNELS.map((c) => {
+        const on = !!emp[c.key];
+        return (
+          <Tooltip key={c.key} title={`${c.label}: ${on ? 'Connected' : 'Not connected'}`}>
+            <Box
+              sx={{
+                width: 18, height: 18, borderRadius: '50%',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                fontSize: 10, fontWeight: 700, lineHeight: 1,
+                bgcolor: on ? c.color : 'transparent',
+                color: on ? '#fff' : 'text.disabled',
+                border: on ? 'none' : '1.5px dashed',
+                borderColor: on ? 'transparent' : 'divider',
+              }}
+            >
+              {c.short}
+            </Box>
+          </Tooltip>
+        );
+      })}
+    </Stack>
+  );
+}
+interface Team { id: string; name: string; leaderId?: string | null; members?: { id: string; name: string }[] }
 
 interface EmployeeInventory {
   id: string;
@@ -115,18 +159,29 @@ interface EmployeeDetails extends Employee {
 
 type LinkMode = 'none' | 'existing' | 'new';
 const emptyCreate = {
-  code: '', name: '', phone: '', zone: '', lineUserId: '',
+  code: '', name: '', phone: '', zone: '', lineUserId: '', position: 'sales',
   email: '', password: '',
   linkMode: 'none' as LinkMode,
   userId: '',
 };
 const thisYM = () => new Date().toISOString().slice(0, 7);
 
+// Job positions (highest → lowest): Agency Support Manager > Agency Support > Closer > Sales
+const POSITIONS: { value: string; label: string; color: 'warning' | 'info' | 'secondary' | 'primary' }[] = [
+  { value: 'agency_support_manager', label: 'Agency Support Manager', color: 'warning' },
+  { value: 'agency_support', label: 'Agency Support', color: 'info' },
+  { value: 'closer', label: 'Closer', color: 'secondary' },
+  { value: 'sales', label: 'Sales', color: 'primary' },
+];
+const posLabel = (p?: string) => POSITIONS.find((x) => x.value === p)?.label ?? 'Sales';
+const posColor = (p?: string) => POSITIONS.find((x) => x.value === p)?.color ?? 'primary';
+
 const DOW_TH = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
 const DOW_EN = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 
 export default function EmployeesPage() {
   const { t, lang } = useT();
+  const isMobile = useMediaQuery('(max-width:600px)');
   const [rows, setRows] = useState<Employee[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
   const [users, setUsers] = useState<UserOption[]>([]);
@@ -211,7 +266,7 @@ export default function EmployeesPage() {
   };
   // ──────────────────────────────────────────────────────────────────────────
 
-  const load = () => api.get('/employees').then((r) => setRows(r.data));
+  const load = () => api.get('/employees').then((r) => setRows(Array.isArray(r.data) ? r.data : [])).catch(() => {});
   const loadUsers = () => api.get('/users').then((r) => setUsers(r.data)).catch(() => {});
   useEffect(() => {
     load();
@@ -242,6 +297,7 @@ export default function EmployeesPage() {
         phone: form.phone || undefined,
         zone: form.zone || undefined,
         lineUserId: form.lineUserId || undefined,
+        position: form.position || undefined,
         ...(form.linkMode === 'existing' && form.userId
           ? { userId: form.userId }
           : form.linkMode === 'new'
@@ -262,6 +318,7 @@ export default function EmployeesPage() {
     setError('');
     try {
       await api.patch(`/employees/${edit.id}`, {
+        code: edit.code?.trim() || undefined,
         name: edit.name,
         phone: edit.phone || undefined,
         zone: edit.zone || undefined,
@@ -281,16 +338,68 @@ export default function EmployeesPage() {
     }
   };
 
+  // ── Team management: edit team inline in the table + create/delete teams ──
+  const [teamDlgOpen, setTeamDlgOpen] = useState(false);
+  const [newTeamName, setNewTeamName] = useState('');
+  const [newTeamZone, setNewTeamZone] = useState('');
+  const reloadTeams = () => api.get('/scheduling/teams').then((r) => setTeams(r.data)).catch(() => {});
+  const changeTeam = async (empId: string, teamId: string) => {
+    setRows((rs) => rs.map((r) => r.id === empId ? { ...r, teamId: teamId || null, team: teams.find((t) => t.id === teamId) ?? null } : r));
+    try { await api.patch(`/employees/${empId}`, { teamId }); } catch (e) { setError(errMsg(e)); load(); }
+  };
+  const createTeam = async () => {
+    if (!newTeamName.trim()) return;
+    try {
+      await api.post('/scheduling/teams', { name: newTeamName.trim(), zone: newTeamZone.trim() || undefined });
+      setNewTeamName(''); setNewTeamZone(''); reloadTeams();
+    } catch (e) { setError(errMsg(e)); }
+  };
+  const deleteTeam = async (id: string) => {
+    try { await api.delete(`/scheduling/teams/${id}`); reloadTeams(); load(); } catch (e) { setError(errMsg(e)); }
+  };
+  const setLeader = async (teamId: string, leaderId: string) => {
+    setTeams((ts) => ts.map((t) => t.id === teamId ? { ...t, leaderId: leaderId || null } : t));
+    try { await api.put(`/scheduling/teams/${teamId}`, { leaderId }); } catch (e) { setError(errMsg(e)); reloadTeams(); }
+  };
+
   const deleteEmployee = async () => {
     if (!deleteFor) return;
     setError('');
     try {
       await api.delete(`/employees/${deleteFor.id}`);
-      setNotifyMsg(`${deleteFor.name} (${deleteFor.code}) ลบแล้ว`);
+      setNotifyMsg(`${deleteFor.name} (${deleteFor.code}) deleted`);
       setDeleteFor(null);
       load();
     } catch (e) {
       setError(errMsg(e));
+    }
+  };
+
+  const resetAgencies = async (e: Employee) => {
+    if (!window.confirm(`Return all agencies of ${e.name} (${e.code}) back to the pool?\n(The sales rep stays active but will have no agencies to manage until reassigned)`)) return;
+    setError('');
+    try {
+      const { data } = await api.post(`/employees/${e.id}/release-agencies`);
+      setNotifyMsg(`${e.name} (${e.code}) — returned ${data?.returnedAgencies ?? 0} agencies to the pool`);
+      load();
+    } catch (err) {
+      setError(errMsg(err));
+    }
+  };
+
+  const toggleActive = async (e: Employee) => {
+    setError('');
+    try {
+      const { data } = await api.patch(`/employees/${e.id}/active`, { isActive: !e.isActive });
+      const returned = data?.returnedAgencies ?? 0;
+      setNotifyMsg(
+        e.isActive
+          ? `${e.name} (${e.code}) disabled — returned ${returned} agencies to the pool`
+          : `${e.name} (${e.code}) enabled`,
+      );
+      load();
+    } catch (err) {
+      setError(errMsg(err));
     }
   };
 
@@ -302,6 +411,7 @@ export default function EmployeesPage() {
         <Typography variant="h5" fontWeight={700}>{t('page.employees')}</Typography>
         <Stack direction="row" spacing={1}>
           <ExportPdfButton tableId="employees-table" filename="employees" title="Employees" size="small" variant="outlined" />
+          <Button variant="outlined" startIcon={<GroupsIcon />} onClick={() => setTeamDlgOpen(true)}>Manage Teams</Button>
           <Button variant="outlined" onClick={runNotify} disabled={notifying}>
             {notifying ? t('emp.notifying') : t('emp.notify')}
           </Button>
@@ -315,7 +425,82 @@ export default function EmployeesPage() {
         <Alert severity="info" sx={{ mb: 2 }} onClose={() => setNotifyMsg('')}>{notifyMsg}</Alert>
       )}
 
-      <Paper>
+      {/* App connection summary — how many staff have linked each messaging channel */}
+      {rows.length > 0 && (
+        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap mb={2} alignItems="center">
+          <Typography variant="caption" color="text.secondary" className="notranslate" translate="no">App connections:</Typography>
+          {CHANNELS.map((c) => {
+            const n = rows.filter((e) => !!e[c.key]).length;
+            return (
+              <Chip key={c.key} size="small" variant={n > 0 ? 'filled' : 'outlined'}
+                className="notranslate" translate="no"
+                label={`${c.label} ${n}/${rows.length}`}
+                sx={n > 0 ? { bgcolor: c.color, color: '#fff', fontWeight: 700 } : undefined} />
+            );
+          })}
+        </Stack>
+      )}
+
+      {isMobile ? (
+        <Stack spacing={1}>
+          {rows.map((e) => (
+            <Paper key={e.id} variant="outlined" sx={{ p: 1.5, opacity: e.isActive ? 1 : 0.5, cursor: 'pointer' }} onClick={() => openDetail(e)}>
+              <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography variant="body2" fontWeight={700}><span className="notranslate" translate="no">{e.code}</span></Typography>
+                  <Typography variant="caption" color="text.secondary"><span className="notranslate" translate="no">{e.name}</span>{e.inTraining ? ' 🎓' : ''}</Typography>
+                </Box>
+                <Chip size="small" label={posLabel(e.position)} color={posColor(e.position)} variant="outlined" />
+              </Stack>
+              <Stack spacing={0.5} mt={1}>
+                <Stack direction="row" alignItems="center" spacing={1} onClick={(ev) => ev.stopPropagation()}>
+                  <Typography variant="caption" color="text.secondary">{t('c.team')}:</Typography>
+                  <Select size="small" variant="standard" value={e.teamId ?? ''} displayEmpty
+                    onChange={(ev) => changeTeam(e.id, ev.target.value)} sx={{ minWidth: 90, fontSize: 13 }}>
+                    <MenuItem value=""><em>{t('emp.noTeam')}</em></MenuItem>
+                    {teams.map((tm) => <MenuItem key={tm.id} value={tm.id}>{tm.name}</MenuItem>)}
+                  </Select>
+                </Stack>
+                <Typography variant="caption" color="text.secondary">{t('c.zone')}: {e.zone || '-'}</Typography>
+                <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap>
+                  <Typography variant="caption" color="text.secondary">{t('emp.loginAcct')}:</Typography>
+                  {e.user ? <Chip size="small" color="success" label={e.user.email} /> : <Chip size="small" label={t('c.none')} />}
+                </Stack>
+                <Typography variant="caption" color="text.secondary">Agency Managed: {e._count.assignments}</Typography>
+                <Stack direction="row" alignItems="center" spacing={1}>
+                  <Typography variant="caption" color="text.secondary"><span className="notranslate" translate="no">Apps</span>:</Typography>
+                  <ChannelDots emp={e} />
+                </Stack>
+              </Stack>
+              <Stack direction="row" spacing={0.5} mt={1} justifyContent="flex-end">
+                <Tooltip title={t('emp.manageLeave')}>
+                  <IconButton size="small" color="error" onClick={(ev) => { ev.stopPropagation(); openLeave(e); }}>
+                    <EventBusyIcon fontSize="small" />
+                  </IconButton>
+                </Tooltip>
+                <Tooltip title="View Details">
+                  <IconButton size="small" onClick={(ev) => { ev.stopPropagation(); openDetail(e); }}>
+                    <VisibilityIcon fontSize="small" />
+                  </IconButton>
+                </Tooltip>
+                <IconButton size="small" onClick={(ev) => { ev.stopPropagation(); setError(''); setEditEmail(e.user?.email ?? ''); setEditLinkUserId(''); setEdit({ ...e }); }}><EditIcon fontSize="small" /></IconButton>
+                <Tooltip title="Reset agencies (return to pool)">
+                  <IconButton size="small" color="info" onClick={(ev) => { ev.stopPropagation(); resetAgencies(e); }}>
+                    <RestartAltIcon fontSize="small" />
+                  </IconButton>
+                </Tooltip>
+                <Tooltip title={e.isActive ? 'Disable' : 'Enable'}>
+                  <IconButton size="small" color={e.isActive ? 'warning' : 'success'} onClick={(ev) => { ev.stopPropagation(); toggleActive(e); }}>
+                    {e.isActive ? <BlockIcon fontSize="small" /> : <CheckCircleIcon fontSize="small" />}
+                  </IconButton>
+                </Tooltip>
+                <IconButton size="small" color="error" title="Delete employee" onClick={(ev) => { ev.stopPropagation(); setError(''); setDeleteFor(e); }}><DeleteIcon fontSize="small" /></IconButton>
+              </Stack>
+            </Paper>
+          ))}
+        </Stack>
+      ) : (
+      <Paper sx={{ overflowX: 'auto' }}>
         <Table id="employees-table" size="small">
           <TableHead>
             <TableRow>
@@ -325,6 +510,7 @@ export default function EmployeesPage() {
               <TableCell>{t('c.team')}</TableCell>
               <TableCell>{t('c.zone')}</TableCell>
               <TableCell>{t('emp.loginAcct')}</TableCell>
+              <TableCell align="center"><span className="notranslate" translate="no">Apps</span></TableCell>
               <TableCell align="right">Agency Managed</TableCell>
               <TableCell align="center">{t('emp.dayOff')}</TableCell>
               <TableCell align="center">{t('common.edit')}</TableCell>
@@ -333,16 +519,23 @@ export default function EmployeesPage() {
           <TableBody>
             {rows.map((e) => (
               <TableRow key={e.id} sx={{ opacity: e.isActive ? 1 : 0.5, cursor: 'pointer', '&:hover': { bgcolor: 'action.hover' } }} onClick={() => openDetail(e)}>
-                <TableCell>{e.code}</TableCell>
-                <TableCell>{e.name}{e.inTraining ? ' 🎓' : ''}</TableCell>
+                <TableCell><span className="notranslate" translate="no">{e.code}</span></TableCell>
+                <TableCell><span className="notranslate" translate="no">{e.name}</span>{e.inTraining ? ' 🎓' : ''}</TableCell>
                 <TableCell>
-                  <Chip size="small" label={e.position === 'closer' ? 'Closer' : 'Sales'} color={e.position === 'closer' ? 'secondary' : 'primary'} variant="outlined" />
+                  <Chip size="small" label={posLabel(e.position)} color={posColor(e.position)} variant="outlined" />
                 </TableCell>
-                <TableCell>{e.team?.name ?? '-'}</TableCell>
+                <TableCell onClick={(ev) => ev.stopPropagation()}>
+                  <Select size="small" variant="standard" value={e.teamId ?? ''} displayEmpty
+                    onChange={(ev) => changeTeam(e.id, ev.target.value)} sx={{ minWidth: 90, fontSize: 13 }}>
+                    <MenuItem value=""><em>{t('emp.noTeam')}</em></MenuItem>
+                    {teams.map((tm) => <MenuItem key={tm.id} value={tm.id}>{tm.name}</MenuItem>)}
+                  </Select>
+                </TableCell>
                 <TableCell>{e.zone || '-'}</TableCell>
                 <TableCell>
                   {e.user ? <Chip size="small" color="success" label={e.user.email} /> : <Chip size="small" label={t('c.none')} />}
                 </TableCell>
+                <TableCell align="center"><ChannelDots emp={e} /></TableCell>
                 <TableCell align="right">{e._count.assignments}</TableCell>
                 <TableCell align="center">
                   <Tooltip title={t('emp.manageLeave')}>
@@ -359,6 +552,16 @@ export default function EmployeesPage() {
                       </IconButton>
                     </Tooltip>
                     <IconButton size="small" onClick={(ev) => { ev.stopPropagation(); setError(''); setEditEmail(e.user?.email ?? ''); setEditLinkUserId(''); setEdit({ ...e }); }}><EditIcon fontSize="small" /></IconButton>
+                    <Tooltip title="Reset agencies (return to pool)">
+                      <IconButton size="small" color="info" onClick={(ev) => { ev.stopPropagation(); resetAgencies(e); }}>
+                        <RestartAltIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                    <Tooltip title={e.isActive ? 'Disable' : 'Enable'}>
+                      <IconButton size="small" color={e.isActive ? 'warning' : 'success'} onClick={(ev) => { ev.stopPropagation(); toggleActive(e); }}>
+                        {e.isActive ? <BlockIcon fontSize="small" /> : <CheckCircleIcon fontSize="small" />}
+                      </IconButton>
+                    </Tooltip>
                     <IconButton size="small" color="error" title="Delete employee" onClick={(ev) => { ev.stopPropagation(); setError(''); setDeleteFor(e); }}><DeleteIcon fontSize="small" /></IconButton>
                   </Stack>
                 </TableCell>
@@ -367,8 +570,9 @@ export default function EmployeesPage() {
           </TableBody>
         </Table>
       </Paper>
+      )}
 
-      {/* ---- วันหยุดพนักงาน ---- */}
+      {/* ---- Employee leave ---- */}
       <Dialog open={!!leaveEmp} onClose={() => setLeaveEmp(null)} fullWidth maxWidth="sm">
         <DialogTitle>
           {t('emp.manageLeave')} — {leaveEmp?.name}
@@ -424,7 +628,7 @@ export default function EmployeesPage() {
         </DialogActions>
       </Dialog>
 
-      {/* ---- เพิ่มพนักงาน ---- */}
+      {/* ---- Add employee ---- */}
       <Dialog open={createOpen} onClose={() => setCreateOpen(false)} fullWidth maxWidth="sm">
         <DialogTitle>{t('emp.addTitle')}</DialogTitle>
         <DialogContent>
@@ -435,7 +639,12 @@ export default function EmployeesPage() {
               <TextField label={t('c.zone')} value={form.zone} onChange={(e) => setForm({ ...form, zone: e.target.value })} sx={{ flex: 1 }} />
             </Stack>
             <TextField label={t('d.fullName')} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
-            <TextField label={t('c.phone')} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+            <Stack direction="row" spacing={2}>
+              <TextField label={t('c.phone')} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} sx={{ flex: 1 }} />
+              <TextField select label={t('c.position')} value={form.position} onChange={(e) => setForm({ ...form, position: e.target.value })} sx={{ flex: 1 }}>
+                {POSITIONS.map((p) => <MenuItem key={p.value} value={p.value}>{p.label}</MenuItem>)}
+              </TextField>
+            </Stack>
             <TextField label="LINE User ID" value={form.lineUserId} onChange={(e) => setForm({ ...form, lineUserId: e.target.value })} placeholder="Uxxxxxxxx..." />
 
             <Divider />
@@ -466,7 +675,7 @@ export default function EmployeesPage() {
                   <MenuItem value=""><em>— Select User —</em></MenuItem>
                   {users.filter((u) => !u.employee).map((u) => (
                     <MenuItem key={u.id} value={u.id}>
-                      {u.name} &lt;{u.email}&gt; [{u.role}]
+                      <span className="notranslate" translate="no">{u.name} &lt;{u.email}&gt;</span> [{u.role}]
                     </MenuItem>
                   ))}
                 </Select>
@@ -492,12 +701,12 @@ export default function EmployeesPage() {
         <DialogTitle>
           <Stack direction="row" alignItems="center" spacing={2}>
             <Avatar sx={{ width: 56, height: 56, bgcolor: 'primary.main' }}>
-              {detailEmp?.name.charAt(0).toUpperCase()}
+              {detailEmp?.name?.charAt(0)?.toUpperCase() ?? '?'}
             </Avatar>
             <Stack>
               <Typography variant="h6">{detailEmp?.name}</Typography>
               <Typography variant="caption" color="text.secondary">
-                {detailEmp?.code} • {detailEmp?.position === 'closer' ? 'Closer' : 'Sales'}
+                {detailEmp?.code} • {posLabel(detailEmp?.position)}
               </Typography>
             </Stack>
           </Stack>
@@ -723,22 +932,24 @@ export default function EmployeesPage() {
         </DialogActions>
       </Dialog>
 
-      {/* ---- แก้ไขพนักงาน ---- */}
+      {/* ---- Edit employee ---- */}
       <Dialog open={!!edit} onClose={() => setEdit(null)} fullWidth maxWidth="sm">
         <DialogTitle>{t('emp.editTitle')}: {edit?.code}</DialogTitle>
         <DialogContent>
           {edit && (
             <Stack spacing={2} mt={1}>
               {error && <Alert severity="error">{error}</Alert>}
-              <TextField label={t('d.fullName')} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} />
+              <Stack direction="row" spacing={2}>
+                <TextField label={t('emp.empCode')} placeholder="SALE-001" value={edit.code ?? ''} onChange={(e) => setEdit({ ...edit, code: e.target.value })} sx={{ flex: 1 }} />
+                <TextField label={t('d.fullName')} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} sx={{ flex: 2 }} />
+              </Stack>
               <Stack direction="row" spacing={2}>
                 <TextField label={t('c.phone')} value={edit.phone ?? ''} onChange={(e) => setEdit({ ...edit, phone: e.target.value })} sx={{ flex: 1 }} />
                 <TextField label={t('c.zone')} value={edit.zone ?? ''} onChange={(e) => setEdit({ ...edit, zone: e.target.value })} sx={{ flex: 1 }} />
               </Stack>
               <Stack direction="row" spacing={2}>
                 <TextField select label={t('c.position')} value={edit.position ?? 'sales'} onChange={(e) => setEdit({ ...edit, position: e.target.value })} sx={{ flex: 1 }}>
-                  <MenuItem value="sales">Sales</MenuItem>
-                  <MenuItem value="closer">Closer</MenuItem>
+                  {POSITIONS.map((p) => <MenuItem key={p.value} value={p.value}>{p.label}</MenuItem>)}
                 </TextField>
                 <TextField select label={t('c.team')} value={edit.teamId ?? ''} onChange={(e) => setEdit({ ...edit, teamId: e.target.value })} sx={{ flex: 1 }}>
                   <MenuItem value="">{t('emp.noTeam')}</MenuItem>
@@ -789,6 +1000,43 @@ export default function EmployeesPage() {
         </DialogActions>
       </Dialog>
 
+      {/* ---- Manage teams (create/delete) ---- */}
+      <Dialog open={teamDlgOpen} onClose={() => setTeamDlgOpen(false)} fullWidth maxWidth="xs">
+        <DialogTitle>Manage Teams</DialogTitle>
+        <DialogContent dividers>
+          <Typography variant="caption" color="text.secondary">Create new team</Typography>
+          <Stack direction="row" spacing={1} mt={0.5} mb={2}>
+            <TextField size="small" label="Team name" value={newTeamName} onChange={(e) => setNewTeamName(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && createTeam()} sx={{ flex: 1 }} />
+            <TextField size="small" label="Zone (optional)" value={newTeamZone} onChange={(e) => setNewTeamZone(e.target.value)} sx={{ width: 110 }} />
+            <Button variant="contained" onClick={createTeam} disabled={!newTeamName.trim()}>Add</Button>
+          </Stack>
+          <Typography variant="caption" color="text.secondary">Existing teams ({teams.length})</Typography>
+          <Stack mt={0.5} spacing={0.5}>
+            {teams.length === 0 && <Typography variant="body2" color="text.disabled">No teams yet</Typography>}
+            {teams.map((tm) => (
+              <Stack key={tm.id} direction="row" alignItems="center" spacing={1} sx={{ p: 0.5, borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } }}>
+                <Typography variant="body2" sx={{ minWidth: 70 }}>{tm.name}</Typography>
+                <Select size="small" variant="standard" displayEmpty value={tm.leaderId ?? ''} sx={{ flex: 1, fontSize: 12 }}
+                  onChange={(e) => setLeader(tm.id, e.target.value)}>
+                  <MenuItem value=""><em>— No leader —</em></MenuItem>
+                  {rows.filter((r) => ['closer', 'manager', 'agency_support_manager'].includes(r.position ?? '') || r.teamId === tm.id).map((r) => (
+                    <MenuItem key={r.id} value={r.id}>{r.name}{r.position === 'closer' ? ' (closer)' : ''}</MenuItem>
+                  ))}
+                </Select>
+                <IconButton size="small" color="error" onClick={() => deleteTeam(tm.id)}><DeleteOutlineIcon fontSize="small" /></IconButton>
+              </Stack>
+            ))}
+          </Stack>
+          <Typography variant="caption" color="text.secondary" mt={1} display="block">
+            * Change each person's team directly in the table (Team column) · Deleting a team leaves its members with no team
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setTeamDlgOpen(false)}>{t('common.close')}</Button>
+        </DialogActions>
+      </Dialog>
+
       {/* ---- Delete Confirmation ---- */}
       <Dialog open={!!deleteFor} onClose={() => setDeleteFor(null)} maxWidth="xs">
         <DialogTitle color="error">Delete Employee</DialogTitle>
@@ -797,7 +1045,7 @@ export default function EmployeesPage() {
             Delete <strong>{deleteFor?.name}</strong> ({deleteFor?.code})?
           </Typography>
           <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>
-            This action cannot be undone.
+            Permanently deletes the employee along with related work data — cannot be undone. To keep the history, use the Disable button instead.
           </Typography>
         </DialogContent>
         <DialogActions>
