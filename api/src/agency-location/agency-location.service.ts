@@ -203,6 +203,98 @@ export class AgencyLocationService {
     return out;
   }
 
+  /**
+   * "แก้ตัวไหนก่อน" — agency ที่พิกัดน่าสงสัย เรียงตามงานจริงที่เกิดขึ้น
+   *
+   * verify ทั้ง 1,500 รายไม่ไหวและไม่คุ้ม จึงจัดลำดับจาก agency ที่ทีมเยี่ยมจริง
+   * หลักฐานที่ใช้:
+   *  - shared_coordinate : ใช้พิกัดร่วมกับรายอื่น = geocoder คืนจุดกลางเมือง ไม่ใช่ที่อยู่จริง
+   *  - checkin_far       : เช็คอินจริงห่างจากพิกัดที่บันทึกไว้มาก (คนไปถึงหน้างานแล้ว → พิกัดผิด ไม่ใช่คนผิด)
+   *  - auto_geocoded     : พิกัดมาจาก google/venio ยังไม่มีใครยืนยัน
+   */
+  async suspicious(limit = 100) {
+    const clusters = await this.prisma.$queryRawUnsafe<Array<{ latitude: number; longitude: number; c: bigint }>>(
+      `SELECT latitude, longitude, COUNT(*)::bigint AS c FROM "agencies"
+       WHERE latitude IS NOT NULL AND longitude IS NOT NULL
+       GROUP BY latitude, longitude HAVING COUNT(*) > 1`,
+    );
+    const clusterSize = new Map(clusters.map((c) => [this.coordKey(c.latitude, c.longitude), Number(c.c)]));
+
+    // เอาเฉพาะ agency ที่มีงานจริง — ที่ไม่เคยแตะ ไม่ต้องรีบ verify
+    const plans = await this.prisma.visitPlan.findMany({
+      select: {
+        agencyId: true, planDate: true,
+        checkin: { select: { distanceMeters: true, withinRadius: true } },
+      },
+      take: 5000,
+    }).catch(() => [] as any[]);
+
+    const activity = new Map<string, { visits: number; distances: number[]; lastVisit: Date | null }>();
+    for (const p of plans as any[]) {
+      if (!p.agencyId) continue;
+      const a = activity.get(p.agencyId) ?? { visits: 0, distances: [], lastVisit: null };
+      a.visits++;
+      if (p.checkin?.distanceMeters != null) a.distances.push(p.checkin.distanceMeters);
+      if (!a.lastVisit || new Date(p.planDate) > a.lastVisit) a.lastVisit = new Date(p.planDate);
+      activity.set(p.agencyId, a);
+    }
+    if (!activity.size) return { summary: this.emptySummary(clusterSize), rows: [] };
+
+    const agencies = await this.prisma.agency.findMany({
+      where: { id: { in: [...activity.keys()] } },
+      select: {
+        id: true, code: true, name: true, province: true, zone: true, address: true,
+        latitude: true, longitude: true, geocodeSource: true, verificationStatus: true,
+      },
+    });
+
+    const rows = agencies.map((a) => {
+      const act = activity.get(a.id)!;
+      const key = a.latitude != null && a.longitude != null ? this.coordKey(a.latitude, a.longitude) : null;
+      const shared = key ? (clusterSize.get(key) ?? 0) : 0;
+      const dists = act.distances.slice().sort((x, y) => x - y);
+      const median = dists.length ? dists[Math.floor(dists.length / 2)] : null;
+
+      const reasons: string[] = [];
+      if (shared > 1) reasons.push('shared_coordinate');
+      if (median != null && median > 300) reasons.push('checkin_far');
+      if (a.latitude == null) reasons.push('no_coordinate');
+      else if (a.geocodeSource && a.geocodeSource !== 'manual') reasons.push('auto_geocoded');
+
+      // เยี่ยมบ่อย + พิกัดยิ่งพัง = ยิ่งต้องแก้ก่อน
+      const severity = (shared > 1 ? Math.min(3, Math.log10(shared) + 1) : 0)
+        + (median != null && median > 300 ? 2 : 0)
+        + (a.latitude == null ? 3 : 0);
+      return {
+        ...a,
+        googleMapUrl: a.latitude != null && a.longitude != null ? this.mapUrl(a.latitude, a.longitude) : null,
+        reasons,
+        sharedWith: shared > 1 ? shared : 0,
+        visits: act.visits,
+        checkins: dists.length,
+        medianDistanceMeters: median,
+        maxDistanceMeters: dists.length ? dists[dists.length - 1] : null,
+        lastVisit: act.lastVisit,
+        score: Math.round(severity * act.visits * 10) / 10,
+      };
+    })
+      .filter((r) => r.reasons.length && r.verificationStatus !== 'verified')
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit);
+
+    return { summary: this.emptySummary(clusterSize, rows.length), rows };
+  }
+
+  private emptySummary(clusterSize: Map<string, number>, suspicious = 0) {
+    let agenciesOnSharedCoords = 0;
+    let biggestCluster = 0;
+    for (const n of clusterSize.values()) {
+      agenciesOnSharedCoords += n;
+      if (n > biggestCluster) biggestCluster = n;
+    }
+    return { sharedCoordPoints: clusterSize.size, agenciesOnSharedCoords, biggestCluster, suspicious };
+  }
+
   // ── Verify (เสนอพิกัดใหม่ — ไม่บันทึก) ───────────────────────────────────────
   async verify(id: string, userId: string) {
     const agency = await this.getAgency(id);

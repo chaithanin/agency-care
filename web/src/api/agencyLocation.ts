@@ -47,6 +47,27 @@ export interface DuplicateCluster {
   agencies: { id: string; code: string; name: string; province?: string | null; zone?: string | null }[];
 }
 
+export interface SuspiciousRow {
+  id: string; code: string; name: string;
+  province?: string | null; zone?: string | null; address?: string | null;
+  latitude?: number | null; longitude?: number | null;
+  googleMapUrl?: string | null;
+  geocodeSource?: string | null; verificationStatus?: string | null;
+  /** shared_coordinate | checkin_far | auto_geocoded | no_coordinate */
+  reasons: string[];
+  sharedWith: number;
+  visits: number;
+  checkins: number;
+  medianDistanceMeters: number | null;
+  maxDistanceMeters: number | null;
+  lastVisit?: string | null;
+  score: number;
+}
+export interface SuspiciousResult {
+  summary: { sharedCoordPoints: number; agenciesOnSharedCoords: number; biggestCluster: number; suspicious: number };
+  rows: SuspiciousRow[];
+}
+
 export interface LocHistory {
   id: string; agencyId: string; action: string;
   oldLatitude?: number | null; oldLongitude?: number | null;
@@ -76,6 +97,8 @@ export const agencyLocationApi = {
   bulkVerify: (ids: string[]) =>
     api.post<{ total: number; verified: number; needReview: number; incorrect: number; notFound: number; results: any[] }>('/agency-locations/bulk-verify', { ids }).then((r) => r.data),
   duplicates: () => api.get<DuplicateCluster[]>('/agency-locations/duplicates').then((r) => r.data),
+  suspicious: (limit = 100) =>
+    api.get<SuspiciousResult>('/agency-locations/suspicious', { params: { limit } }).then((r) => r.data),
   history: (id: string) => api.get<LocHistory[]>(`/agency-locations/history/${id}`).then((r) => r.data),
   exportUrl: (params: Record<string, string>) => {
     const qs = new URLSearchParams(params).toString();

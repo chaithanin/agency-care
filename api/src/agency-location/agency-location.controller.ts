@@ -27,6 +27,12 @@ export class AgencyLocationController {
     return this.svc.duplicates();
   }
 
+  /** agency ที่พิกัดน่าสงสัย เรียงตามงานจริง — ใช้ไล่ verify ให้คุ้มแรง */
+  @Get('suspicious')
+  suspicious(@Query('limit') limit?: string) {
+    return this.svc.suspicious(limit ? Number(limit) : 100);
+  }
+
   @Get('history/:id')
   history(@Param('id') id: string) {
     return this.svc.history(id);
