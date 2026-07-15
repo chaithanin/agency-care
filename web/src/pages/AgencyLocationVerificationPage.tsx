@@ -11,13 +11,14 @@ import CheckIcon from '@mui/icons-material/Check';
 import CloseIcon from '@mui/icons-material/Close';
 import HistoryIcon from '@mui/icons-material/History';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
+import PriorityHighIcon from '@mui/icons-material/PriorityHigh';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import DownloadIcon from '@mui/icons-material/Download';
 import { useAuth } from '../auth/AuthContext';
 import { api } from '../api/client';
 import LocationMap from '../components/LocationMap';
 import {
-  agencyLocationApi, AgencyLoc, GeocodeCandidate, DuplicateCluster, LocHistory, STATUS_META,
+  agencyLocationApi, AgencyLoc, GeocodeCandidate, DuplicateCluster, LocHistory, SuspiciousResult, STATUS_META,
 } from '../api/agencyLocation';
 
 const STATUS_OPTIONS = ['', 'not_verified', 'verified', 'need_review', 'incorrect', 'updated', 'not_found'];
@@ -28,6 +29,13 @@ const FILTER_OPTIONS = [
   { v: 'verified', l: 'Verified' },
   { v: 'not_verified', l: 'Not verified' },
 ];
+
+const REASON_LABEL: Record<string, string> = {
+  shared_coordinate: 'Shared coordinate (auto-geocoded)',
+  checkin_far: 'Check-ins land far away',
+  auto_geocoded: 'Never verified by a human',
+  no_coordinate: 'No coordinate at all',
+};
 
 function StatusChip({ s }: { s?: string | null }) {
   const m = STATUS_META[s ?? 'not_verified'] ?? STATUS_META.not_verified;
@@ -62,6 +70,8 @@ export default function AgencyLocationVerificationPage() {
 
   const [dupOpen, setDupOpen] = useState(false);
   const [dups, setDups] = useState<DuplicateCluster[] | null>(null);
+  const [susOpen, setSusOpen] = useState(false);
+  const [sus, setSus] = useState<SuspiciousResult | null>(null);
   const [histOpen, setHistOpen] = useState(false);
   const [hist, setHist] = useState<LocHistory[] | null>(null);
 
@@ -139,6 +149,10 @@ export default function AgencyLocationVerificationPage() {
   };
 
   const openDup = async () => { setDupOpen(true); setDups(null); try { setDups(await agencyLocationApi.duplicates()); } catch { setDups([]); } };
+  const openSus = async () => {
+    setSusOpen(true); setSus(null);
+    try { setSus(await agencyLocationApi.suspicious(100)); } catch { setSus({ summary: { sharedCoordPoints: 0, agenciesOnSharedCoords: 0, biggestCluster: 0, suspicious: 0 }, rows: [] }); }
+  };
   const openHist = async () => { if (!selected) return; setHistOpen(true); setHist(null); try { setHist(await agencyLocationApi.history(selected.id)); } catch { setHist([]); } };
 
   const exportCsv = async () => {
@@ -158,6 +172,7 @@ export default function AgencyLocationVerificationPage() {
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1} flexWrap="wrap" gap={1}>
         <Typography variant="h5" fontWeight={700}>📍 Agency Location Verification</Typography>
         <Stack direction="row" spacing={1}>
+          <Button size="small" variant="contained" color="warning" startIcon={<PriorityHighIcon />} onClick={openSus}>Fix first</Button>
           <Button size="small" variant="outlined" startIcon={<ContentCopyIcon />} onClick={openDup}>Duplicate coordinates</Button>
           <Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={exportCsv}>Export</Button>
         </Stack>
@@ -322,6 +337,78 @@ export default function AgencyLocationVerificationPage() {
           )}
         </DialogContent>
         <DialogActions><Button onClick={() => setDupOpen(false)}>Close</Button></DialogActions>
+      </Dialog>
+
+      {/* Fix-first dialog — พิกัดน่าสงสัย เรียงตามงานจริง */}
+      <Dialog open={susOpen} onClose={() => setSusOpen(false)} maxWidth="lg" fullWidth>
+        <DialogTitle>Fix These First</DialogTitle>
+        <DialogContent dividers>
+          {sus === null ? <LinearProgress /> : (
+            <>
+              <Alert severity="info" sx={{ mb: 1.5 }}>
+                Only agencies the team actually visits are listed — verifying the rest is not worth the effort yet.
+                {sus.summary.biggestCluster > 1 && (
+                  <> <b>{sus.summary.agenciesOnSharedCoords}</b> agencies share just <b>{sus.summary.sharedCoordPoints}</b> coordinate points
+                  (biggest: <b>{sus.summary.biggestCluster}</b> on one spot) — those came from automatic geocoding, not a real address.</>
+                )}
+              </Alert>
+              {sus.rows.length === 0 ? (
+                <Typography color="text.secondary">Nothing suspicious among the agencies with activity.</Typography>
+              ) : (
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Agency</TableCell>
+                      <TableCell align="center">Visits</TableCell>
+                      <TableCell align="center">Check-ins</TableCell>
+                      <TableCell align="center">Distance</TableCell>
+                      <TableCell>Why suspicious</TableCell>
+                      <TableCell align="right">Map</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {sus.rows.map((r) => (
+                      <TableRow key={r.id} hover>
+                        <TableCell>
+                          <Typography variant="body2" fontWeight={600}>{r.name}</Typography>
+                          <Typography variant="caption" color="text.secondary">{r.code}{r.province ? ` · ${r.province}` : ''}</Typography>
+                        </TableCell>
+                        <TableCell align="center">{r.visits}</TableCell>
+                        <TableCell align="center">{r.checkins || <Typography variant="caption" color="text.disabled">—</Typography>}</TableCell>
+                        <TableCell align="center">
+                          {r.medianDistanceMeters != null
+                            ? <Chip size="small" color={r.medianDistanceMeters > 300 ? 'error' : 'default'}
+                                label={`${r.medianDistanceMeters} m`} />
+                            : <Typography variant="caption" color="text.disabled">no data</Typography>}
+                        </TableCell>
+                        <TableCell>
+                          <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                            {r.reasons.map((why) => (
+                              <Chip key={why} size="small" variant="outlined"
+                                color={why === 'checkin_far' || why === 'no_coordinate' ? 'error' : 'warning'}
+                                label={REASON_LABEL[why] ?? why} />
+                            ))}
+                            {r.sharedWith > 1 && (
+                              <Chip size="small" variant="outlined" color="warning" label={`${r.sharedWith} agencies on this spot`} />
+                            )}
+                          </Stack>
+                        </TableCell>
+                        <TableCell align="right">
+                          {r.googleMapUrl && (
+                            <IconButton size="small" component="a" href={r.googleMapUrl} target="_blank">
+                              <OpenInNewIcon fontSize="small" />
+                            </IconButton>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </>
+          )}
+        </DialogContent>
+        <DialogActions><Button onClick={() => setSusOpen(false)}>Close</Button></DialogActions>
       </Dialog>
 
       {/* History dialog */}
