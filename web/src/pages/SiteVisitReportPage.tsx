@@ -7,6 +7,7 @@ import {
   Chip,
   Collapse,
   Dialog,
+  DialogActions,
   DialogContent,
   DialogTitle,
   Divider,
@@ -214,9 +215,42 @@ function exportCsv(rows: ReportRow[]) {
 }
 
 // ─── KPI Card ─────────────────────────────────────────────────────────────────
-function KpiCard({ icon, label, value, color }: { icon: React.ReactNode; label: string; value: number; color: string }) {
+/**
+ * ตัวกรองของแต่ละการ์ดใน Daily overview — ต้องตรงกับ VisitService.reportDashboard เป๊ะ
+ * ไม่งั้นเลขในการ์ดกับจำนวนแถวใน popup จะไม่ตรงกัน
+ * หมายเหตุ: dashboard นับเฉพาะ VisitPlan → ต้องตัดแถว appointment ออกก่อน
+ */
+type KpiKey = 'scheduled' | 'completed' | 'confirmed' | 'overdue' | 'cancelled' | 'checkinSuccess' | 'photosUploaded';
+const KPI_FILTER: Record<KpiKey, (r: ReportRow) => boolean> = {
+  scheduled: () => true,
+  completed: (r) => r.status === 'done',
+  confirmed: (r) => r.status === 'confirmed',
+  overdue: (r) => ['pending', 'waiting_confirmation', 'on_route'].includes(r.status),
+  cancelled: (r) => r.status === 'cancelled',
+  checkinSuccess: (r) => r.checkin?.withinRadius === true,
+  photosUploaded: (r) => (r.checkin?.photos.length ?? 0) > 0,
+};
+const KPI_TITLE: Record<KpiKey, string> = {
+  scheduled: 'Scheduled visits', completed: 'Completed visits', confirmed: 'Confirmed visits',
+  overdue: 'Overdue visits', cancelled: 'Cancelled visits',
+  checkinSuccess: 'Successful check-ins', photosUploaded: 'Visits with photos',
+};
+
+function KpiCard({ icon, label, value, color, onClick }: {
+  icon: React.ReactNode; label: string; value: number; color: string; onClick?: () => void;
+}) {
+  const clickable = !!onClick && value > 0;
   return (
-    <Paper sx={{ p: 2, borderRadius: 3, flex: 1, minWidth: 120 }}>
+    <Paper
+      onClick={clickable ? onClick : undefined}
+      sx={{
+        p: 2, borderRadius: 3, flex: 1, minWidth: 120,
+        ...(clickable ? {
+          cursor: 'pointer',
+          transition: 'transform .12s, box-shadow .12s',
+          '&:hover': { transform: 'translateY(-2px)', boxShadow: 4 },
+        } : {}),
+      }}>
       <Stack direction="row" alignItems="center" spacing={1.5}>
         <Box sx={{ color, opacity: 0.85 }}>{icon}</Box>
         <Box>
@@ -511,6 +545,10 @@ export default function SiteVisitReportPage() {
 
   // Detail dialog
   const [selected, setSelected] = useState<ReportRow | null>(null);
+  const [dashRows, setDashRows] = useState<ReportRow[]>([]);
+  const [kpiOpen, setKpiOpen] = useState<KpiKey | null>(null);
+  const [agencyFor, setAgencyFor] = useState<{ id: string; name: string } | null>(null);
+  const [noteFor, setNoteFor] = useState<ReportRow | null>(null);
 
   // Dropdown options
   const [employees, setEmployees] = useState<{ id: string; name: string; code: string; position?: string }[]>([]);
@@ -524,6 +562,10 @@ export default function SiteVisitReportPage() {
     api.get('/visits/report-dashboard', { params: { date: d } })
       .then((r) => setSummary(r.data))
       .catch(() => setSummary(null));
+    // แถวของวันนั้นไว้ให้ popup ตอนคลิกการ์ด — ตัด appointment ออกให้ตรงกับที่ dashboard นับ
+    api.get<ReportRow[]>('/visits/report', { params: { date: d } })
+      .then((r) => setDashRows((r.data ?? []).filter((x) => x.sourceType !== 'appointment')))
+      .catch(() => setDashRows([]));
   }, []);
 
   const loadReport = useCallback((f: typeof appliedFilters) => {
@@ -652,13 +694,13 @@ export default function SiteVisitReportPage() {
             InputLabelProps={{ shrink: true }} sx={{ width: 160 }} />
         </Stack>
         <Stack direction="row" flexWrap="wrap" gap={2}>
-          <KpiCard icon={<Schedule />} label="Scheduled" value={summary?.scheduled ?? 0} color="primary.main" />
-          <KpiCard icon={<CheckCircle />} label="Completed" value={summary?.completed ?? 0} color="success.main" />
-          <KpiCard icon={<CalendarToday />} label="Confirmed" value={summary?.confirmed ?? 0} color="info.main" />
-          <KpiCard icon={<Warning />} label="Overdue" value={summary?.overdue ?? 0} color="warning.main" />
-          <KpiCard icon={<Close sx={{ fontSize: 20 }} />} label="Cancelled" value={summary?.cancelled ?? 0} color="error.main" />
-          <KpiCard icon={<Place />} label={t('svr.checkinSuccess')} value={summary?.checkinSuccess ?? 0} color="success.dark" />
-          <KpiCard icon={<PhotoCamera />} label="Photos" value={summary?.photosUploaded ?? 0} color="secondary.main" />
+          <KpiCard icon={<Schedule />} label="Scheduled" value={summary?.scheduled ?? 0} color="primary.main" onClick={() => setKpiOpen('scheduled')} />
+          <KpiCard icon={<CheckCircle />} label="Completed" value={summary?.completed ?? 0} color="success.main" onClick={() => setKpiOpen('completed')} />
+          <KpiCard icon={<CalendarToday />} label="Confirmed" value={summary?.confirmed ?? 0} color="info.main" onClick={() => setKpiOpen('confirmed')} />
+          <KpiCard icon={<Warning />} label="Overdue" value={summary?.overdue ?? 0} color="warning.main" onClick={() => setKpiOpen('overdue')} />
+          <KpiCard icon={<Close sx={{ fontSize: 20 }} />} label="Cancelled" value={summary?.cancelled ?? 0} color="error.main" onClick={() => setKpiOpen('cancelled')} />
+          <KpiCard icon={<Place />} label={t('svr.checkinSuccess')} value={summary?.checkinSuccess ?? 0} color="success.dark" onClick={() => setKpiOpen('checkinSuccess')} />
+          <KpiCard icon={<PhotoCamera />} label="Photos" value={summary?.photosUploaded ?? 0} color="secondary.main" onClick={() => setKpiOpen('photosUploaded')} />
         </Stack>
       </Paper>
 
@@ -874,17 +916,22 @@ export default function SiteVisitReportPage() {
               {rows.map((r) => {
                 const photoCount = (r.checkin?.photos.length ?? 0) + r.workPhotos.length;
                 const needsCheckin = expectsCheckin(r.actionType);
-                const summary = rowSummary(r);
+                const rowNote = rowSummary(r); // อย่าตั้งชื่อ summary — ชนกับ state ของ dashboard
                 return (
                   <TableRow key={r.id} hover>
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>{fmtDate(r.planDate)}</TableCell>
                     <TableCell>
-                      <Typography variant="body2" fontWeight={600} noWrap sx={{ maxWidth: 160 }}>
-                        {r.agency.code}
-                      </Typography>
-                      <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', maxWidth: 160 }}>
-                        {r.agency.name}
-                      </Typography>
+                      <Box
+                        onClick={() => setAgencyFor({ id: r.agency.id, name: r.agency.name })}
+                        sx={{ cursor: 'pointer', '&:hover .agName': { textDecoration: 'underline' } }}>
+                        <Typography variant="body2" fontWeight={600} noWrap sx={{ maxWidth: 160 }}>
+                          {r.agency.code}
+                        </Typography>
+                        <Typography className="agName" variant="caption" color="primary.main" noWrap
+                          sx={{ display: 'block', maxWidth: 160 }}>
+                          {r.agency.name}
+                        </Typography>
+                      </Box>
                     </TableCell>
                     <TableCell>
                       <Typography variant="body2">{r.employee.name}</Typography>
@@ -940,13 +987,14 @@ export default function SiteVisitReportPage() {
                         : <Typography variant="caption" color="text.disabled">-</Typography>}
                     </TableCell>
                     <TableCell>
-                      {summary ? (
-                        <Tooltip title={summary}>
-                          <Typography variant="caption" sx={{
+                      {rowNote ? (
+                        <Tooltip title="Click to read the full note">
+                          <Typography variant="caption" onClick={() => setNoteFor(r)} sx={{
                             display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical',
-                            overflow: 'hidden', maxWidth: 260,
+                            overflow: 'hidden', maxWidth: 260, cursor: 'pointer',
+                            '&:hover': { textDecoration: 'underline' },
                           }}>
-                            {summary}
+                            {rowNote}
                           </Typography>
                         </Tooltip>
                       ) : <Typography variant="caption" color="text.disabled">-</Typography>}
@@ -967,6 +1015,218 @@ export default function SiteVisitReportPage() {
 
       {/* ── Section 4: Detail Dialog ── */}
       <VisitDetailDialog row={selected} onClose={() => setSelected(null)} />
+
+      {/* Daily overview drill-down — คลิกการ์ดแล้วเห็นงานที่อยู่เบื้องหลังตัวเลข */}
+      <KpiDrillDialog
+        kpi={kpiOpen}
+        date={dashDate}
+        rows={dashRows}
+        totalPhotos={summary?.photosUploaded ?? 0}
+        onClose={() => setKpiOpen(null)}
+        onPick={(r) => { setKpiOpen(null); setSelected(r); }}
+      />
+
+      {/* ข้อมูล Agency */}
+      <AgencyInfoDialog agency={agencyFor} onClose={() => setAgencyFor(null)} />
+
+      {/* Note / Summary เต็ม ๆ */}
+      <NoteDialog row={noteFor} onClose={() => setNoteFor(null)} />
     </Box>
+  );
+}
+
+/** รายการงานเบื้องหลังตัวเลขในการ์ด Daily overview */
+function KpiDrillDialog({ kpi, date, rows, totalPhotos, onClose, onPick }: {
+  kpi: KpiKey | null; date: string; rows: ReportRow[]; totalPhotos: number;
+  onClose: () => void; onPick: (r: ReportRow) => void;
+}) {
+  if (!kpi) return null;
+  const list = rows.filter(KPI_FILTER[kpi]);
+  return (
+    <Dialog open onClose={onClose} maxWidth="md" fullWidth>
+      <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <Box>
+          <Typography fontWeight={700}>{KPI_TITLE[kpi]}</Typography>
+          <Typography variant="caption" color="text.secondary">
+            {fmtDate(date)} · {list.length} visit(s)
+            {kpi === 'photosUploaded' && ` · ${totalPhotos} photo(s) in total`}
+          </Typography>
+        </Box>
+        <IconButton onClick={onClose} size="small"><Close /></IconButton>
+      </DialogTitle>
+      <DialogContent dividers>
+        {list.length === 0 ? (
+          <Typography color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>Nothing to show for this day.</Typography>
+        ) : (
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell>Agency</TableCell>
+                <TableCell>Sales</TableCell>
+                <TableCell>Activity</TableCell>
+                <TableCell>Status</TableCell>
+                <TableCell align="center">Photos</TableCell>
+                <TableCell>Note</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {list.map((r) => (
+                <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => onPick(r)}>
+                  <TableCell>
+                    <Typography variant="body2" fontWeight={600}>{r.agency.name}</Typography>
+                    <Typography variant="caption" color="text.secondary">{r.agency.code}</Typography>
+                  </TableCell>
+                  <TableCell><Typography variant="body2">{r.employee.name}</Typography></TableCell>
+                  <TableCell><Chip size="small" variant="outlined" label={activityLabel(r.actionType)} /></TableCell>
+                  <TableCell><Chip size="small" label={r.status} /></TableCell>
+                  <TableCell align="center">{(r.checkin?.photos.length ?? 0) + r.workPhotos.length || '—'}</TableCell>
+                  <TableCell>
+                    <Typography variant="caption" sx={{
+                      display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical',
+                      overflow: 'hidden', maxWidth: 240,
+                    }}>
+                      {rowSummary(r) || '—'}
+                    </Typography>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </DialogContent>
+      <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
+    </Dialog>
+  );
+}
+
+/** ข้อมูล Agency — ดึงตอนเปิด ไม่ preload ทั้งหมด */
+function AgencyInfoDialog({ agency, onClose }: { agency: { id: string; name: string } | null; onClose: () => void }) {
+  const [data, setData] = useState<any>(null);
+  const [err, setErr] = useState('');
+
+  useEffect(() => {
+    if (!agency) { setData(null); setErr(''); return; }
+    let alive = true;
+    api.get(`/agencies/${agency.id}`)
+      .then((r) => { if (alive) setData(r.data); })
+      .catch((e) => { if (alive) setErr(errMsg(e)); });
+    return () => { alive = false; };
+  }, [agency]);
+
+  if (!agency) return null;
+  const F = ({ label, value }: { label: string; value?: any }) =>
+    value ? (
+      <Grid item xs={6}>
+        <Typography variant="caption" color="text.secondary" display="block">{label}</Typography>
+        <Typography variant="body2">{String(value)}</Typography>
+      </Grid>
+    ) : null;
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <Typography fontWeight={700}>{agency.name}</Typography>
+        <IconButton onClick={onClose} size="small"><Close /></IconButton>
+      </DialogTitle>
+      <DialogContent dividers>
+        {err && <Alert severity="error">{err}</Alert>}
+        {!data && !err ? <LinearProgress /> : data && (
+          <Stack spacing={2}>
+            <Grid container spacing={2}>
+              <F label="Code" value={data.code} />
+              <F label="Status" value={data.status} />
+              <F label="Grade" value={data.gradeRelationship} />
+              <F label="Tier / Stage" value={[data.tier, data.pipelineStage].filter(Boolean).join(' / ')} />
+              <F label="Zone" value={data.zone} />
+              <F label="Province" value={data.province} />
+              <F label="Phone" value={data.phone} />
+              <F label="Email" value={data.email} />
+              <F label="Owner" value={data.ownerName} />
+              <F label="Manager" value={data.managerName} />
+              <F label="LINE" value={data.lineId} />
+              <F label="Website" value={data.website} />
+              <F label="Address" value={data.address} />
+            </Grid>
+            {(data.assignments ?? []).length > 0 && (
+              <Box>
+                <Typography variant="caption" color="text.secondary" display="block" mb={0.5}>Assigned Seller</Typography>
+                <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                  {(data.assignments ?? []).filter((a: any) => a.employee).map((a: any) => (
+                    <Chip key={a.employee.id} size="small" label={a.employee.name} />
+                  ))}
+                </Stack>
+              </Box>
+            )}
+            {data.latitude != null && data.longitude != null && (
+              <Button size="small" variant="outlined" startIcon={<Place />} component="a" target="_blank"
+                href={`https://www.google.com/maps?q=${data.latitude},${data.longitude}`}>
+                Google Map
+              </Button>
+            )}
+          </Stack>
+        )}
+      </DialogContent>
+      <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
+    </Dialog>
+  );
+}
+
+/** Note / Summary เต็ม — ในตารางถูกตัดเหลือ 2 บรรทัด */
+function NoteDialog({ row, onClose }: { row: ReportRow | null; onClose: () => void }) {
+  if (!row) return null;
+  const Block = ({ label, value }: { label: string; value?: string | null }) =>
+    value ? (
+      <Box>
+        <Typography variant="caption" color="text.secondary" display="block">{label}</Typography>
+        <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{value}</Typography>
+      </Box>
+    ) : null;
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <Box>
+          <Typography fontWeight={700}>Note / Summary</Typography>
+          <Typography variant="caption" color="text.secondary">
+            {row.agency.name} · {row.employee.name} · {fmtDate(row.planDate)}
+          </Typography>
+        </Box>
+        <IconButton onClick={onClose} size="small"><Close /></IconButton>
+      </DialogTitle>
+      <DialogContent dividers>
+        <Stack spacing={2}>
+          <Block label="Visit report summary" value={row.report?.summary} />
+          <Block label="Note" value={row.note} />
+          <Block label="Call note" value={row.callNote} />
+          <Block label="Request details" value={row.requestDetails} />
+          <Block label="Problems" value={row.report?.problems} />
+          <Block label="Action plan" value={row.report?.actionPlan} />
+          {(row.conversationLogs ?? []).length > 0 && (
+            <Box>
+              <Divider sx={{ mb: 1 }}><Typography variant="caption" color="text.secondary">Conversation log</Typography></Divider>
+              <Stack spacing={1}>
+                {(row.conversationLogs ?? []).map((c) => (
+                  <Paper key={c.id} variant="outlined" sx={{ p: 1 }}>
+                    <Typography variant="caption" color="text.secondary">
+                      {c.authorName} · {fmtDate(c.createdAt)}
+                    </Typography>
+                    {c.topic && <Typography variant="body2" fontWeight={600}>{c.topic}</Typography>}
+                    {c.details && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{c.details}</Typography>}
+                    {c.result && <Typography variant="caption" color="text.secondary">Result: {c.result}</Typography>}
+                    {c.nextAction && <Typography variant="caption" color="text.secondary" display="block">Next: {c.nextAction}</Typography>}
+                  </Paper>
+                ))}
+              </Stack>
+            </Box>
+          )}
+          {!rowSummary(row) && (row.conversationLogs ?? []).length === 0 && (
+            <Typography color="text.secondary">No note was recorded for this visit.</Typography>
+          )}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Close</Button>
+      </DialogActions>
+    </Dialog>
   );
 }
