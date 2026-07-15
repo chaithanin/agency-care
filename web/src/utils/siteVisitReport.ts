@@ -54,7 +54,7 @@ export function openSiteVisitReport(rows: SiteVisitReportRow[], subtitle: string
       <td style="${col}">${esc(r.closer?.name ?? '—')}</td>
       <td style="${col}text-align:center">${esc(statusTH[r.status] ?? r.status)}</td>
       <td style="${col}text-align:center">${fmtTime(r.checkin?.checkinAt)}</td>
-      <td style="${col}text-align:center">${r.checkin?.durationMinutes ? r.checkin.durationMinutes + ' min' : '—'}</td>
+      <td style="${col}text-align:center">${r.checkin?.durationMinutes != null ? r.checkin.durationMinutes + ' min' : '—'}</td>
       <td style="${col}text-align:center">${r.checkin?.distanceMeters != null ? r.checkin.distanceMeters + ' m' : '—'}</td>
       <td style="${col}text-align:center">${photos || '—'}</td>
       <td style="${col}text-align:center">${r.report?.newLeads ?? '—'}</td>

@@ -130,6 +130,7 @@ const ACTIVITY_LABEL: Record<string, string> = {
   'visit': 'Site Visit', 'site visit': 'Site Visit', 'visit agency office': 'Site Visit (Office)',
   'visit us': 'Agency Visits Us', 'bring customer': 'Brings Customer',
   'call': 'Call', 'call agency': 'Call', 'training': 'Training', 'other': 'Other',
+  'appointment': 'Appointment',
 };
 const activityLabel = (a?: string | null) => ACTIVITY_LABEL[normAction(a)] ?? (a || '—');
 /** เฉพาะงานที่ต้องไปหน้างานเท่านั้นที่ต้องเช็คอิน — call / visit_us / bring_customer ไม่เกี่ยว */
@@ -269,7 +270,8 @@ function VisitDetailDialog({ row, onClose }: { row: ReportRow | null; onClose: (
               <Grid container spacing={2}>
                 <InfoItem label={t('svr.arrivalTime')} value={fmtTime(row.checkin.checkinAt)} />
                 <InfoItem label={t('svr.departTime')} value={fmtTime(row.checkin.checkOutAt)} />
-                <InfoItem label={t('svr.duration')} value={row.checkin.durationMinutes ? `${row.checkin.durationMinutes} ${t('svr.minuteUnit')}` : '-'} />
+                <InfoItem label={t('svr.duration')}
+                  value={row.checkin.durationMinutes != null ? `${row.checkin.durationMinutes} ${t('svr.minuteUnit')}` : '-'} />
                 <InfoItem label={t('svr.distance')}
                   value={row.checkin.distanceMeters != null ? `${row.checkin.distanceMeters} ${t('svr.meterUnit')}` : 'n/a'} />
                 <InfoItem label="GPS"
@@ -809,14 +811,18 @@ export default function SiteVisitReportPage() {
                         {t('svr.time')}: {fmtTime(r.checkin.checkinAt)}{r.checkin.checkOutAt && ` – ${fmtTime(r.checkin.checkOutAt)}`}
                       </Typography>
                     )}
-                    {r.checkin?.durationMinutes ? (
+                    {r.checkin?.durationMinutes != null ? (
                       <Typography variant="caption" color="text.secondary">{t('svr.duration')}: {r.checkin.durationMinutes} {t('svr.minuteUnit')}</Typography>
                     ) : null}
                     <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
                       {r.checkin && (
-                        <Tooltip title={`${r.checkin.distanceMeters} ${t('svr.meterUnit')}`}>
+                        <Tooltip title={r.checkin.distanceMeters == null
+                          ? 'Checked in from Appointments — no GPS recorded'
+                          : `${r.checkin.distanceMeters} ${t('svr.meterUnit')}${r.checkin.withinRadius === false ? ' — outside allowed radius' : ''}`}>
                           <Chip size="small" variant="outlined"
-                            icon={<CheckCircle color={r.checkin.withinRadius ? 'success' : 'error'} fontSize="small" />}
+                            icon={<CheckCircle
+                              color={r.checkin.withinRadius == null ? 'disabled' : r.checkin.withinRadius ? 'success' : 'warning'}
+                              fontSize="small" />}
                             label="Check-in" />
                         </Tooltip>
                       )}
@@ -903,9 +909,9 @@ export default function SiteVisitReportPage() {
                       ) : <NotApplicable expected={needsCheckin} />}
                     </TableCell>
                     <TableCell align="center">
-                      {r.checkin?.durationMinutes
+                      {r.checkin?.durationMinutes != null
                         ? `${r.checkin.durationMinutes} ${t('svr.minuteUnit')}`
-                        : <NotApplicable expected={needsCheckin} />}
+                        : <NotApplicable expected={needsCheckin || !!r.checkin} />}
                     </TableCell>
                     <TableCell align="center">
                       {r.checkin
