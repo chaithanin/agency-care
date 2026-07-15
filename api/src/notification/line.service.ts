@@ -56,6 +56,29 @@ export class LineService {
     return this.push(lineUserId, { type: 'flex', altText, contents });
   }
 
+  /**
+   * โควตาข้อความของ LINE OA — ใช้วินิจฉัยตอน push ได้ 429
+   * type 'none' = ไม่จำกัด (paid), 'limited' = มีเพดาน (free plan 200/เดือน)
+   */
+  async quota(): Promise<{ enabled: boolean; type?: string; limit?: number | null; used?: number; remaining?: number | null; error?: string }> {
+    if (!this.enabled) return { enabled: false, error: 'LINE_CHANNEL_ACCESS_TOKEN is not configured' };
+    try {
+      const headers = { Authorization: `Bearer ${this.token}` };
+      const [qRes, cRes] = await Promise.all([
+        fetch(`${this.baseUrl}/quota`, { headers }),
+        fetch(`${this.baseUrl}/quota/consumption`, { headers }),
+      ]);
+      if (!qRes.ok) return { enabled: true, error: `HTTP ${qRes.status} ${(await qRes.text().catch(() => '')).slice(0, 200)}` };
+      const q = (await qRes.json()) as { type?: string; value?: number };
+      const c = cRes.ok ? ((await cRes.json()) as { totalUsage?: number }) : { totalUsage: undefined };
+      const limit = q.type === 'limited' ? (q.value ?? null) : null;
+      const used = c.totalUsage ?? 0;
+      return { enabled: true, type: q.type, limit, used, remaining: limit === null ? null : Math.max(0, limit - used) };
+    } catch (err: unknown) {
+      return { enabled: true, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
   private async push(lineUserId: string, message: object): Promise<boolean> {
     try {
       const res = await fetch(`${this.baseUrl}/push`, {
@@ -64,7 +87,12 @@ export class LineService {
         body: JSON.stringify({ to: lineUserId, messages: [message] }),
       });
       if (!res.ok) {
-        this.logger.warn(`LINE push failed to ${lineUserId}: HTTP ${res.status}`);
+        // LINE ใส่เหตุผลจริงไว้ใน body — 429 = โควตาข้อความรายเดือนหมด หรือยิงถี่เกินไป
+        const body = await res.text().catch(() => '');
+        const hint = res.status === 429
+          ? ' — LINE OA monthly push quota is likely exhausted (free plan = 200 messages/month). Check the LINE Official Account Manager.'
+          : '';
+        this.logger.warn(`LINE push failed to ${lineUserId}: HTTP ${res.status} ${body.slice(0, 200)}${hint}`);
         return false;
       }
       return true;

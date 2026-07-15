@@ -309,7 +309,8 @@ function CreateAnnouncementDialog({ open, onClose, onSaved }: { open: boolean; o
         priority, requireAck, isPinned,
         publishAt: publishAt || undefined, expiredAt: expiredAt || undefined,
       });
-      if (publishNow) await api.post(`/announcements/${data.id}/publish`);
+      // ถ้าตั้งเวลาไว้ ปล่อยให้ scheduler เผยแพร่ตามเวลานั้น — อย่า publish ทันที
+      if (publishNow && !publishAt) await api.post(`/announcements/${data.id}/publish`);
       onSaved(); onClose();
       setTitle(''); setSummary(''); setContent(''); setCoverImage(''); setAttachments([]); setLinkUrl('');
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }

@@ -3,6 +3,7 @@ import { IsOptional, IsString, IsBoolean } from 'class-validator';
 import { NotificationService } from './notification.service';
 import { SmartNotificationService } from './smart-notification.service';
 import { PlanEscalationService } from './plan-escalation.service';
+import { LineService } from './line.service';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 
@@ -42,7 +43,15 @@ export class NotificationController {
     private service: NotificationService,
     private smart: SmartNotificationService,
     private escalation: PlanEscalationService,
+    private line: LineService,
   ) {}
+
+  /** โควตา LINE OA ที่เหลือ — ใช้เช็คเวลาแจ้งเตือนไม่เข้า (push ได้ 429) */
+  @Roles('admin', 'manager', 'super_admin')
+  @Get('line-quota')
+  lineQuota() {
+    return this.line.quota();
+  }
 
   // ---- Plan adherence: manager report (off-plan activities + notification history) ----
   @Roles('admin', 'closer', 'manager', 'super_admin')

@@ -11,6 +11,28 @@ export class HomeService {
     return this.prisma.employee.findFirst({ where: { userId }, select: { id: true, name: true, teamId: true } });
   }
 
+  /** ข้อมูลที่ใช้ตัดสินว่าประกาศส่งถึง user คนนี้ไหม (ให้ตรงกับ AnnouncementService.matches) */
+  private async announcementCtx(userId: string) {
+    const [user, emp] = await Promise.all([
+      this.prisma.user.findUnique({ where: { id: userId }, select: { role: true } }).catch(() => null),
+      this.prisma.employee.findFirst({ where: { userId }, select: { position: true, teamId: true } }).catch(() => null),
+    ]);
+    return { userId, role: user?.role ?? '', position: emp?.position ?? null, teamId: emp?.teamId ?? null };
+  }
+
+  private announcementMatches(a: any, ctx: { userId: string; role: string; position?: string | null; teamId?: string | null }) {
+    switch (a.audienceType) {
+      case 'role':
+        return (a.audienceRoles ?? []).some((r: string) => r === ctx.role || r === ctx.position);
+      case 'team':
+        return !!ctx.teamId && (a.audienceTeamIds ?? []).includes(ctx.teamId);
+      case 'user':
+        return (a.audienceUserIds ?? []).includes(ctx.userId);
+      default:
+        return true; // all
+    }
+  }
+
   /** Unified activity feed — aggregates recent events from customer records + tasks + visit reports. */
   async feed(userId: string, params: { type?: string; scope?: string; limit?: string }) {
     const emp = await this.resolveEmployee(userId);
@@ -192,6 +214,37 @@ export class HomeService {
           customerName: c.visitPlan?.agency?.name ?? '',
           description: `${c.distanceMeters ?? '?'} m · ${c.gpsStatus ?? ''}`,
           status: 'done',
+        });
+      }
+    }
+
+    // Announcements / company news — ประกาศที่เผยแพร่แล้วและส่งถึง user คนนี้
+    if (!type || ['announcement', 'news'].includes(type)) {
+      const anns = await this.prisma.announcement.findMany({
+        where: { status: 'published' },
+        orderBy: [{ isPinned: 'desc' }, { publishedAt: 'desc' }], take: 40,
+      }).catch(() => [] as any[]);
+      const ctx = await this.announcementCtx(userId);
+      const visible = (anns as any[]).filter((a) => {
+        if (a.expiredAt && new Date(a.expiredAt).getTime() <= Date.now()) return false;
+        return this.announcementMatches(a, ctx);
+      });
+      const authorIds = [...new Set(visible.map((a) => a.authorId).filter(Boolean))];
+      const authors = authorIds.length
+        ? await this.prisma.user.findMany({ where: { id: { in: authorIds } }, select: { id: true, name: true } }).catch(() => [])
+        : [];
+      const authorName = new Map(authors.map((u) => [u.id, u.name]));
+      for (const a of visible) {
+        posts.push({
+          id: `ann-${a.id}`, type: 'announcement',
+          occurredAt: a.publishedAt ?? a.createdAt,
+          actor: authorName.get(a.authorId) ?? '',
+          title: `${a.isPinned ? '📌 ' : '📢 '}${a.title}`,
+          customerName: '',
+          description: a.summary ?? (a.content ? String(a.content).replace(/<[^>]*>/g, '').slice(0, 160) : ''),
+          status: a.priority,
+          link: `/news?id=${a.id}`,
+          isPinned: a.isPinned,
         });
       }
     }

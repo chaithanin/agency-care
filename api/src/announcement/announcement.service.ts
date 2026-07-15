@@ -102,7 +102,8 @@ export class AnnouncementService {
     if (!ANN_CATEGORIES.includes(dto.category as never)) throw new BadRequestException('category ไม่ถูกต้อง');
     const priority = ANN_PRIORITIES.includes((dto.priority ?? '') as never) ? dto.priority! : 'normal';
     const publishAt = dto.publishAt ? new Date(dto.publishAt) : null;
-    const status = publishAt && publishAt.getTime() > Date.now() ? 'scheduled' : 'draft';
+    // ตั้งเวลาไว้ = scheduled เสมอ (ถ้าเวลาผ่านไปแล้ว sweep จะเผยแพร่ในรอบถัดไป ไม่ค้างเป็น draft)
+    const status = publishAt ? 'scheduled' : 'draft';
 
     const a = await this.prisma.announcement.create({
       data: {

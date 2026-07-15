@@ -30,8 +30,9 @@ function relTime(d?: string) {
   const dd = Math.round(h / 24); if (dd < 30) return `${dd} days ago`;
   return `${Math.round(dd / 30)} months ago`;
 }
-const TYPE_ICON: Record<string, any> = { conversation: ChatIcon, deal: HandshakeIcon, task: TaskAltIcon, task_completed: TaskAltIcon, assigned: EventIcon, activity: EventIcon, case: ReportProblemIcon, expense: PaymentsIcon, quotation: DescriptionIcon };
-const FEED_FILTERS = ['All', 'Activity', 'Task', 'Conversation', 'Expense', 'Case', 'Deal'];
+const TYPE_ICON: Record<string, any> = { conversation: ChatIcon, deal: HandshakeIcon, task: TaskAltIcon, task_completed: TaskAltIcon, assigned: EventIcon, activity: EventIcon, case: ReportProblemIcon, expense: PaymentsIcon, quotation: DescriptionIcon, announcement: CampaignIcon };
+const PRIORITY_COLOR: Record<string, string> = { normal: '#0369A1', important: '#F59E0B', urgent: '#EF4444', critical: '#991B1B' };
+const FEED_FILTERS = ['All', 'Announcement', 'Activity', 'Task', 'Conversation', 'Expense', 'Case', 'Deal'];
 
 // Manager quick actions — access to every module
 const QUICK_MANAGER = [
@@ -65,12 +66,14 @@ export default function HomePage() {
   const [lbMetric, setLbMetric] = useState('activity');
   const [leaderboard, setLeaderboard] = useState<any[]>([]);
   const [pending, setPending] = useState<any[]>([]);
+  const [news, setNews] = useState<any[]>([]);
 
   useEffect(() => {
     api.get('/home/summary').then((r) => setSummary(r.data)).catch(() => {});
     api.get('/home/performance-week').then((r) => setPerf(r.data)).catch(() => {});
     api.get('/home/overdue').then((r) => setOverdue(r.data ?? [])).catch(() => {});
     api.get('/home/pending-replies').then((r) => setPending(r.data ?? [])).catch(() => {});
+    api.get('/announcements', { params: { limit: 5 } }).then((r) => setNews(r.data ?? [])).catch(() => {});
   }, []);
   useEffect(() => {
     setFeedLoading(true);
@@ -158,10 +161,35 @@ export default function HomePage() {
           </Paper>
 
           <Paper sx={{ p: 2, mb: 2 }}>
-            <Stack direction="row" alignItems="center" spacing={1} mb={1}>
-              <CampaignIcon color="primary" /><Typography variant="subtitle2" fontWeight={700}>Announcement</Typography>
+            <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
+              <Stack direction="row" alignItems="center" spacing={1}>
+                <CampaignIcon color="primary" /><Typography variant="subtitle2" fontWeight={700}>Announcement</Typography>
+                {news.some((n) => !n.isRead) && <Chip size="small" color="error" label={`${news.filter((n) => !n.isRead).length} new`} sx={{ height: 18, fontSize: 10 }} />}
+              </Stack>
+              <Button size="small" onClick={() => navigate('/news')}>See All</Button>
             </Stack>
-            <Typography variant="body2" color="text.secondary">Welcome to Agency Care — an all-in-one CRM. See your team's latest activity feed below.</Typography>
+            {news.length === 0 ? (
+              <Typography variant="body2" color="text.secondary">No announcements yet.</Typography>
+            ) : (
+              <Stack spacing={1}>
+                {news.slice(0, 4).map((n) => (
+                  <Paper key={n.id} variant="outlined" onClick={() => navigate(`/news?id=${n.id}`)}
+                    sx={{
+                      p: 1, cursor: 'pointer', borderLeft: 3,
+                      borderLeftColor: PRIORITY_COLOR[n.priority] ?? 'primary.main',
+                      '&:hover': { bgcolor: 'action.hover' },
+                    }}>
+                    <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                      <Typography variant="body2" fontWeight={n.isRead ? 500 : 700} noWrap>
+                        {n.isPinned ? '📌 ' : ''}{n.title}
+                      </Typography>
+                      <Typography variant="caption" color="text.disabled" sx={{ whiteSpace: 'nowrap' }}>{relTime(n.publishedAt)}</Typography>
+                    </Stack>
+                    {n.summary && <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{n.summary}</Typography>}
+                  </Paper>
+                ))}
+              </Stack>
+            )}
           </Paper>
 
           {/* Activity feed */}
@@ -178,8 +206,15 @@ export default function HomePage() {
                 <Stack spacing={1.5}>
                   {feed.map((p) => {
                     const Icon = TYPE_ICON[p.type] ?? EventIcon;
+                    const isAnn = p.type === 'announcement';
                     return (
-                      <Paper key={p.id} variant="outlined" sx={{ p: 1.5 }}>
+                      <Paper key={p.id} variant="outlined"
+                        onClick={p.link ? () => navigate(p.link!) : undefined}
+                        sx={{
+                          p: 1.5,
+                          ...(p.link ? { cursor: 'pointer', '&:hover': { borderColor: 'primary.main' } } : {}),
+                          ...(isAnn ? { borderLeft: 3, borderLeftColor: p.status === 'critical' || p.status === 'urgent' ? 'error.main' : 'primary.main' } : {}),
+                        }}>
                         <Stack direction="row" spacing={1.5}>
                           <Avatar sx={{ width: 34, height: 34, bgcolor: 'primary.light' }}><Icon fontSize="small" /></Avatar>
                           <Box sx={{ flex: 1, minWidth: 0 }}>
