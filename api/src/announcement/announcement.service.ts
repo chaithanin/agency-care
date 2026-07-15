@@ -41,11 +41,12 @@ export class AnnouncementService {
     private storage: StorageService,
   ) {}
 
-  /** ผู้ที่สร้าง/แก้/เผยแพร่ประกาศได้ */
+  /** สร้าง/แก้ไข/เผยแพร่ได้: Admin · IT(super_admin) · Manager · HR · Marketing */
   private canAuthor(user: RequestUser) {
     const role = user.role ?? user.activeRole ?? '';
-    return ['admin', 'super_admin', 'manager'].includes(role);
+    return ['admin', 'super_admin', 'manager', 'hr', 'marketing'].includes(role);
   }
+  /** ลบได้เฉพาะ Admin และ IT(super_admin) */
   private canDelete(user: RequestUser) {
     const role = user.role ?? user.activeRole ?? '';
     return ['admin', 'super_admin'].includes(role);

@@ -40,11 +40,12 @@ const CAT_LABEL: Record<string, string> = {
 const PRIORITY_COLOR: Record<string, 'info' | 'warning' | 'error' | 'default'> = {
   normal: 'default', important: 'warning', urgent: 'error', critical: 'error',
 };
-const AUDIENCE_ROLES = ['sales', 'closer', 'agency_support', 'agency_support_manager', 'manager', 'admin'];
+const AUDIENCE_ROLES = ['sales', 'closer', 'agency_support', 'agency_support_manager', 'manager', 'admin', 'hr', 'marketing', 'super_admin'];
 
 export default function NewsFeedPage() {
   const { user } = useAuth();
-  const canAuthor = ['admin', 'super_admin', 'manager'].includes(user?.role ?? '');
+  // Admin · IT(super_admin) · Manager · HR · Marketing can publish announcements
+  const canAuthor = ['admin', 'super_admin', 'manager', 'hr', 'marketing'].includes(user?.role ?? '');
   const [sp, setSp] = useSearchParams();
   const [rows, setRows] = useState<Ann[]>([]);
   const [loading, setLoading] = useState(false);

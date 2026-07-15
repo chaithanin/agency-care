@@ -90,10 +90,12 @@ function initials(name?: string) {
 
 const roleLabel: Record<Role, string> = {
   manager: 'Manager',
-  super_admin: 'Super Admin',
+  super_admin: 'IT / Super Admin',
   admin: 'Admin',
   closer: 'Closer',
   sales: 'Sales',
+  hr: 'HR',
+  marketing: 'Marketing',
 };
 
 export default function Layout({ children }: { children: ReactNode }) {
@@ -110,6 +112,8 @@ export default function Layout({ children }: { children: ReactNode }) {
   const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? '');
   const isCloser = user?.activeRole === 'closer';
   const isManager = isAdmin || isCloser;
+  // HR / Marketing get their own focused menu (not the field/sales tools)
+  const isStaff = ['hr', 'marketing'].includes(user?.activeRole ?? '');
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -226,8 +230,18 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/workflows', label: 'Workflow', icon: <AccountTreeRoundedIcon /> },
     { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
   ];
-  // flat list — used to look up the current page label (export) + render the sales menu
-  const navItems = isManager ? managerGroups.flatMap((g) => g.items) : salesNav;
+  // HR / Marketing — office roles: announcements + help desk, not the field tools
+  const staffNav = [
+    { to: '/home', label: 'Home', icon: <HomeRoundedIcon /> },
+    { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
+    { to: '/help-requests', label: 'Help Requests', icon: <HelpOutlineRoundedIcon /> },
+    { to: '/tasks', label: 'Task', icon: <AssignmentRoundedIcon /> },
+    { to: '/docs', label: 'Documents', icon: <FolderSpecialRoundedIcon /> },
+    { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
+    { to: '/notification-center', label: 'Notification Center', icon: <CampaignRoundedIcon /> },
+  ];
+  // flat list — used to look up the current page label (export) + render the sales/staff menu
+  const navItems = isManager ? managerGroups.flatMap((g) => g.items) : isStaff ? staffNav : salesNav;
 
   // Auto-open the group that contains the current page
   const activeGroupKey = managerGroups.find((g) => g.items.some((it) => it.to === loc.pathname))?.key;

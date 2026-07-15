@@ -12,7 +12,10 @@ const RECIPIENT_ROLES = [
   { key: 'agency_support', label: 'Agency Support' },
   { key: 'agency_support_manager', label: 'Agency Support Manager' },
   { key: 'manager', label: 'Sales Manager' },
-  { key: 'admin', label: 'IT Support / Admin' },
+  { key: 'super_admin', label: 'IT Support' },
+  { key: 'hr', label: 'HR' },
+  { key: 'marketing', label: 'Marketing' },
+  { key: 'admin', label: 'Admin' },
 ];
 
 const CATEGORY_LABEL: Record<string, string> = {

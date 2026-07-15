@@ -219,6 +219,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "activity_conversations_activity_version" ON "activity_conversations"("activity_id","version")`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "activity_conversations_agency" ON "activity_conversations"("agency_id")`).catch(() => {});
     // Plan-adherence escalation tracking
+    // New roles: HR / Marketing (IT = super_admin). ALTER TYPE must run outside a transaction.
+    await this.$executeRawUnsafe(`ALTER TYPE "UserRole" ADD VALUE IF NOT EXISTS 'hr'`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TYPE "UserRole" ADD VALUE IF NOT EXISTS 'marketing'`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "reminder_sent_at" TIMESTAMP(3)`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "escalated_at" TIMESTAMP(3)`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "escalation_notified_at" TIMESTAMP(3)`).catch(() => {});

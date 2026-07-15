@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { api, tokenStore } from '../api/client';
 import { connectRealtime, disconnectRealtime } from '../realtime/realtime';
 
-export type Role = 'manager' | 'super_admin' | 'admin' | 'closer' | 'sales';
+export type Role = 'manager' | 'super_admin' | 'admin' | 'closer' | 'sales' | 'hr' | 'marketing';
 
 export interface AuthUser {
   id: string;

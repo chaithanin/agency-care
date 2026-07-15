@@ -29,12 +29,14 @@ interface User {
   assignedAgencies?: string[];
 }
 
-const ROLES: Role[] = ['manager', 'super_admin', 'admin', 'closer', 'sales'];
+const ROLES: Role[] = ['manager', 'super_admin', 'admin', 'closer', 'sales', 'hr', 'marketing'];
 const roleColor = (r: string) =>
-  r === 'manager' ? 'success' : r === 'super_admin' ? 'secondary' : r === 'admin' ? 'error' : r === 'closer' ? 'warning' : 'primary';
+  r === 'manager' ? 'success' : r === 'super_admin' ? 'secondary' : r === 'admin' ? 'error'
+    : r === 'closer' ? 'warning' : r === 'hr' ? 'info' : r === 'marketing' ? 'secondary' : 'primary';
 
 const roleLabel: Record<string, string> = {
-  manager: 'Manager', super_admin: 'Super Admin', admin: 'Admin', closer: 'Closer', sales: 'Sales',
+  manager: 'Manager', super_admin: 'IT / Super Admin', admin: 'Admin', closer: 'Closer', sales: 'Sales',
+  hr: 'HR', marketing: 'Marketing',
 };
 
 const emptyCreate = { email: '', name: '', password: '', role: 'sales', photoUrl: '' };
