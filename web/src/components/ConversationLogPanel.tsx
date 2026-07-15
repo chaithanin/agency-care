@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Box, Paper, Stack, Typography, TextField, Button, IconButton, Chip, Divider,
-  Dialog, DialogTitle, DialogContent, DialogActions, Link as MuiLink, CircularProgress, Alert,
+  Dialog, DialogTitle, DialogContent, DialogActions, Link as MuiLink, CircularProgress, Alert, MenuItem,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import EditIcon from '@mui/icons-material/Edit';
 import HistoryIcon from '@mui/icons-material/History';
 import DeleteIcon from '@mui/icons-material/Delete';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
+import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 
@@ -15,12 +16,19 @@ interface Attachment { url: string; name?: string }
 interface Log {
   id: string; authorId: string; authorName?: string;
   topic?: string; details?: string; customerNeeds?: string; result?: string;
+  painPoint?: string; competitor?: string; interestLevel?: string;
   nextAction?: string; nextVisitDate?: string; attachments: Attachment[];
   editCount: number; createdAt: string; updatedAt: string;
 }
 interface Version { id: string; version: number; editorName?: string; snapshot: any; createdAt: string }
 
-const emptyForm = { topic: '', details: '', customerNeeds: '', result: '', nextAction: '', nextVisitDate: '', attachments: [] as Attachment[] };
+const emptyForm = {
+  topic: '', details: '', customerNeeds: '', painPoint: '', competitor: '', interestLevel: '',
+  result: '', nextAction: '', nextVisitDate: '', attachments: [] as Attachment[],
+};
+const INTEREST_LEVELS = [
+  { key: 'hot', label: '🔥 Hot' }, { key: 'warm', label: '🌤 Warm' }, { key: 'cold', label: '❄️ Cold' },
+];
 
 export default function ConversationLogPanel({ visitPlanId, agencyId }: { visitPlanId?: string; agencyId?: string }) {
   const { user } = useAuth();
@@ -36,6 +44,8 @@ export default function ConversationLogPanel({ visitPlanId, agencyId }: { visitP
   const fileRef = useRef<HTMLInputElement>(null);
   const [versionsFor, setVersionsFor] = useState<Log | null>(null);
   const [versions, setVersions] = useState<Version[]>([]);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [ai, setAi] = useState<{ summary: string; aiEnabled: boolean; note?: string } | null>(null);
 
   const load = useCallback(() => {
     if (!visitPlanId && !agencyId) return;
@@ -51,15 +61,27 @@ export default function ConversationLogPanel({ visitPlanId, agencyId }: { visitP
   const canEdit = (l: Log) => isAdmin || l.authorId === user?.id;
   const upd = (k: keyof typeof form, v: any) => setForm((f) => ({ ...f, [k]: v }));
 
-  const openNew = () => { setEditId(null); setForm(emptyForm); setShowForm(true); };
+  const openNew = () => { setEditId(null); setForm(emptyForm); setAi(null); setShowForm(true); };
   const openEdit = (l: Log) => {
-    setEditId(l.id);
+    setEditId(l.id); setAi(null);
     setForm({
       topic: l.topic ?? '', details: l.details ?? '', customerNeeds: l.customerNeeds ?? '',
+      painPoint: l.painPoint ?? '', competitor: l.competitor ?? '', interestLevel: l.interestLevel ?? '',
       result: l.result ?? '', nextAction: l.nextAction ?? '',
       nextVisitDate: l.nextVisitDate ? l.nextVisitDate.slice(0, 10) : '', attachments: l.attachments ?? [],
     });
     setShowForm(true);
+  };
+
+  const runAiSummary = async () => {
+    setAiBusy(true); setErr(''); setAi(null);
+    try {
+      const { data } = await api.post<{ summary: string; aiEnabled: boolean; note?: string }>(
+        '/conversation-logs/ai-summary',
+        { topic: form.topic, details: form.details, customerNeeds: form.customerNeeds, painPoint: form.painPoint, competitor: form.competitor },
+      );
+      setAi(data);
+    } catch (e) { setErr(errMsg(e)); } finally { setAiBusy(false); }
   };
 
   const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -133,6 +155,9 @@ export default function ConversationLogPanel({ visitPlanId, agencyId }: { visitP
               <Stack spacing={0.3} mt={1}>
                 {l.details && <Field label="Discussion" value={l.details} />}
                 {l.customerNeeds && <Field label="Customer needs" value={l.customerNeeds} />}
+                {l.painPoint && <Field label="Pain point" value={l.painPoint} />}
+                {l.competitor && <Field label="Competitor" value={l.competitor} />}
+                {l.interestLevel && <Field label="Interest" value={INTEREST_LEVELS.find((x) => x.key === l.interestLevel)?.label ?? l.interestLevel} />}
                 {l.result && <Field label="Result" value={l.result} />}
                 {l.nextAction && <Field label="Next action" value={l.nextAction} />}
                 {l.nextVisitDate && <Field label="Next visit" value={fmtDay(l.nextVisitDate)} />}
@@ -157,6 +182,30 @@ export default function ConversationLogPanel({ visitPlanId, agencyId }: { visitP
             <TextField label="Topic" size="small" value={form.topic} onChange={(e) => upd('topic', e.target.value)} fullWidth />
             <TextField label="Discussion details" size="small" multiline minRows={2} value={form.details} onChange={(e) => upd('details', e.target.value)} fullWidth />
             <TextField label="Customer needs" size="small" multiline minRows={2} value={form.customerNeeds} onChange={(e) => upd('customerNeeds', e.target.value)} fullWidth />
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+              <TextField label="Pain point" size="small" value={form.painPoint} onChange={(e) => upd('painPoint', e.target.value)} fullWidth />
+              <TextField label="Competitor" size="small" value={form.competitor} onChange={(e) => upd('competitor', e.target.value)} fullWidth />
+              <TextField label="Interest" select size="small" value={form.interestLevel} onChange={(e) => upd('interestLevel', e.target.value)} sx={{ minWidth: 130 }}>
+                <MenuItem value="">—</MenuItem>
+                {INTEREST_LEVELS.map((l) => <MenuItem key={l.key} value={l.key}>{l.label}</MenuItem>)}
+              </TextField>
+            </Stack>
+
+            {/* AI Summary */}
+            <Box>
+              <Button size="small" variant="outlined" startIcon={aiBusy ? <CircularProgress size={14} /> : <AutoAwesomeIcon />}
+                onClick={runAiSummary} disabled={aiBusy || !(form.topic || form.details || form.customerNeeds)}>
+                {aiBusy ? 'Summarising…' : 'AI Summary'}
+              </Button>
+              {ai && (
+                <Alert severity={ai.aiEnabled ? 'success' : 'info'} sx={{ mt: 1 }} onClose={() => setAi(null)}
+                  action={<Button size="small" onClick={() => { upd('result', ai.summary); setAi(null); }}>Use</Button>}>
+                  <Typography variant="body2">{ai.summary}</Typography>
+                  {ai.note && <Typography variant="caption" color="text.secondary">{ai.note}</Typography>}
+                </Alert>
+              )}
+            </Box>
+
             <TextField label="Result / outcome" size="small" multiline minRows={2} value={form.result} onChange={(e) => upd('result', e.target.value)} fullWidth />
             <TextField label="Next action" size="small" value={form.nextAction} onChange={(e) => upd('nextAction', e.target.value)} fullWidth />
             <TextField label="Next appointment date" type="date" size="small" value={form.nextVisitDate} onChange={(e) => upd('nextVisitDate', e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 220 }} />

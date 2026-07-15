@@ -42,6 +42,7 @@ import TodayRoundedIcon from '@mui/icons-material/TodayRounded';
 import NotificationsRoundedIcon from '@mui/icons-material/NotificationsRounded';
 import AssignmentRoundedIcon from '@mui/icons-material/AssignmentRounded';
 import AccountTreeRoundedIcon from '@mui/icons-material/AccountTreeRounded';
+import ViewKanbanRoundedIcon from '@mui/icons-material/ViewKanbanRounded';
 import PushBanner from './PushBanner';
 import ErrorBoundary from './ErrorBoundary';
 import GoogleTranslate from './GoogleTranslate';
@@ -188,6 +189,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/tasks', label: 'Task', icon: <AssignmentRoundedIcon /> },
       { to: '/help-requests', label: 'Help Requests', icon: <HelpOutlineRoundedIcon /> },
       { to: '/workflows', label: 'Workflow', icon: <AccountTreeRoundedIcon /> },
+      { to: '/workflow-board', label: 'Follow-up Board', icon: <ViewKanbanRoundedIcon /> },
       { to: '/approvals', label: 'Approvals', icon: <HowToVoteRoundedIcon /> },
       { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
       { to: '/pr', label: 'PR Tracking', icon: <ReceiptLongRoundedIcon /> },

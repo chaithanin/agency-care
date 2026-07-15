@@ -20,6 +20,12 @@ export class ConversationLogController {
     return this.svc.list({ visitPlanId, agencyId, customerLeadId });
   }
 
+  /** AI Summary of the conversation notes */
+  @Post('ai-summary')
+  aiSummary(@Body() body: any) {
+    return this.svc.aiSummary(body ?? {});
+  }
+
   @Post()
   create(@CurrentUser() user: RequestUser, @Body() body: any) {
     return this.svc.create(user, body);

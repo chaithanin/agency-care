@@ -17,6 +17,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { PhotoPhase } from '@prisma/client';
 import { VisitService } from './visit.service';
+import { VisitWorkflowService } from './visit-workflow.service';
 import {
   CallConfirmDto,
   CheckinDto,
@@ -39,6 +40,7 @@ export class VisitController {
     private taskService: TaskService,
     private line: LineService,
     private prisma: PrismaService,
+    private workflowSvc: VisitWorkflowService,
   ) {}
 
   // ---- Plans ----
@@ -159,9 +161,59 @@ export class VisitController {
     });
   }
 
+  // ---- Guided workflow (stepper / checklist / outcome / next action) ----
+  @Get('plans/:id/workflow')
+  workflow(@Param('id') id: string) {
+    return this.workflowSvc.progress(id);
+  }
+
+  @Patch('plans/:id/workflow/checklist')
+  setChecklist(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: Record<string, boolean>) {
+    return this.workflowSvc.setChecklist(user, id, body ?? {});
+  }
+
+  @Patch('plans/:id/workflow/outcome')
+  setOutcome(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { outcome: string }) {
+    return this.workflowSvc.setOutcome(user, id, body?.outcome);
+  }
+
+  @Patch('plans/:id/workflow/next-action')
+  setNextAction(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { type: string; at?: string }) {
+    return this.workflowSvc.setNextAction(user, id, body?.type, body?.at);
+  }
+
+  /** เลือก workflow template (routine_visit | onboarding | call_followup | bring_customer | training) */
+  @Patch('plans/:id/workflow/template')
+  setTemplate(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { template: string }) {
+    return this.workflowSvc.setTemplate(user, id, body?.template);
+  }
+
+  /** ติ๊ก step ที่ต้องทำเอง (Agreement / Unit Viewing / Certificate ...) */
+  @Patch('plans/:id/workflow/step')
+  toggleStep(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { step: string; done: boolean }) {
+    return this.workflowSvc.toggleStep(user, id, body?.step, !!body?.done);
+  }
+
+  /** Manager board — who is on which step today */
+  @Roles('admin', 'manager', 'super_admin', 'closer')
+  @Get('workflow-board')
+  workflowBoard(@Query('date') date?: string) {
+    return this.workflowSvc.managerBoard(date);
+  }
+
+  /** KPI dashboard — 8 ตัวชี้วัด */
+  @Roles('admin', 'manager', 'super_admin', 'closer')
+  @Get('workflow-kpi')
+  workflowKpi(@Query('from') from?: string, @Query('to') to?: string) {
+    return this.workflowSvc.kpi(from, to);
+  }
+
   // ---- Check-out ----
   @Post('checkins/:checkinId/checkout')
   async checkout(@CurrentUser() user: RequestUser, @Param('checkinId') checkinId: string) {
+    // Gate: a Conversation must be recorded before checking out
+    const ck = await this.prisma.visitCheckin.findUnique({ where: { id: checkinId }, select: { visitPlanId: true } });
+    if (ck?.visitPlanId) await this.workflowSvc.assertCanCheckout(ck.visitPlanId);
     const result = await this.service.checkout(user, checkinId);
     if (result.visitPlanId) {
       this.service.getPlanById(result.visitPlanId).then(async (plan) => {

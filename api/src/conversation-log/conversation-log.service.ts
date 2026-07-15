@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { StorageService, UploadFile } from '../storage/storage.service';
@@ -11,16 +11,20 @@ interface LogDto {
   topic?: string;
   details?: string;
   customerNeeds?: string;
+  painPoint?: string;
+  competitor?: string;
+  interestLevel?: string;
   result?: string;
   nextAction?: string;
   nextVisitDate?: string;
   attachments?: { url: string; name?: string }[];
 }
 
-const SNAP_FIELDS = ['topic', 'details', 'customerNeeds', 'result', 'nextAction', 'nextVisitDate', 'attachments'] as const;
+const SNAP_FIELDS = ['topic', 'details', 'customerNeeds', 'painPoint', 'competitor', 'interestLevel', 'result', 'nextAction', 'nextVisitDate', 'attachments'] as const;
 
 @Injectable()
 export class ConversationLogService {
+  private readonly logger = new Logger(ConversationLogService.name);
   constructor(
     private prisma: PrismaService,
     private audit: AuditService,
@@ -63,6 +67,9 @@ export class ConversationLogService {
       topic: dto.topic ?? null,
       details: dto.details ?? null,
       customerNeeds: dto.customerNeeds ?? null,
+      painPoint: dto.painPoint ?? null,
+      competitor: dto.competitor ?? null,
+      interestLevel: dto.interestLevel ?? null,
       result: dto.result ?? null,
       nextAction: dto.nextAction ?? null,
       nextVisitDate: dto.nextVisitDate ? new Date(dto.nextVisitDate) : null,
@@ -85,7 +92,7 @@ export class ConversationLogService {
       throw new ForbiddenException('แก้ไขได้เฉพาะบันทึกของตนเอง (หรือ Admin)');
     }
     const patch: any = {};
-    for (const f of ['topic', 'details', 'customerNeeds', 'result', 'nextAction'] as const) {
+    for (const f of ['topic', 'details', 'customerNeeds', 'painPoint', 'competitor', 'interestLevel', 'result', 'nextAction'] as const) {
       if (dto[f] !== undefined) patch[f] = dto[f];
     }
     if (dto.nextVisitDate !== undefined) patch.nextVisitDate = dto.nextVisitDate ? new Date(dto.nextVisitDate) : null;
@@ -126,5 +133,56 @@ export class ConversationLogService {
   async upload(file: UploadFile) {
     const url = await this.storage.save(file);
     return { url, name: file.originalname };
+  }
+
+  /**
+   * AI Summary — ย่อบทสนทนาที่จดไว้ให้สั้น + ดึง next action
+   * ใช้ Gemini (GEMINI_API_KEY / Vertex). ถ้ายังไม่ได้ตั้งคีย์ → คืนสรุปแบบตัดข้อความให้ใช้ไปก่อน
+   */
+  async aiSummary(input: { topic?: string; details?: string; customerNeeds?: string; painPoint?: string; competitor?: string }) {
+    const source = [
+      input.topic && `Topic: ${input.topic}`,
+      input.details && `Discussion: ${input.details}`,
+      input.customerNeeds && `Customer needs: ${input.customerNeeds}`,
+      input.painPoint && `Pain point: ${input.painPoint}`,
+      input.competitor && `Competitor: ${input.competitor}`,
+    ].filter(Boolean).join('\n');
+    if (!source.trim()) throw new BadRequestException('ต้องมีเนื้อหาบทสนทนาก่อนจึงจะสรุปได้');
+
+    const apiKey = process.env.GEMINI_API_KEY;
+    const useVertex = process.env.GEMINI_VERTEX === 'true';
+    if (!apiKey && !useVertex) {
+      // graceful fallback — ตัดข้อความให้สั้น ไม่ทำให้ปุ่มพัง
+      const flat = source.replace(/\s+/g, ' ').trim();
+      return {
+        summary: flat.length > 240 ? `${flat.slice(0, 240)}…` : flat,
+        aiEnabled: false,
+        note: 'AI summary is not configured — set GEMINI_API_KEY to enable. Showing a trimmed summary instead.',
+      };
+    }
+
+    try {
+      const { GoogleGenAI } = await import('@google/genai');
+      const ai = useVertex
+        ? new GoogleGenAI({ vertexai: true, project: process.env.GCP_PROJECT ?? process.env.GOOGLE_CLOUD_PROJECT, location: process.env.VERTEX_LOCATION ?? 'asia-southeast1' })
+        : new GoogleGenAI({ apiKey: apiKey! });
+      const res = await ai.models.generateContent({
+        model: process.env.GEMINI_MODEL ?? 'gemini-2.5-flash',
+        contents:
+          'Summarise this sales conversation with a real-estate agency in 2-3 short English sentences. ' +
+          'State what was discussed, what the agency wants, and the recommended next action.\n\n' + source,
+      });
+      const summary = (res.text ?? '').trim();
+      if (!summary) throw new Error('empty response');
+      return { summary, aiEnabled: true };
+    } catch (e) {
+      this.logger.warn(`AI summary failed: ${(e as Error).message}`);
+      const flat = source.replace(/\s+/g, ' ').trim();
+      return {
+        summary: flat.length > 240 ? `${flat.slice(0, 240)}…` : flat,
+        aiEnabled: false,
+        note: `AI summary failed (${(e as Error).message}). Showing a trimmed summary instead.`,
+      };
+    }
   }
 }

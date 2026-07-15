@@ -29,6 +29,7 @@ import PremiumActivityCalendar from './pages/PremiumActivityCalendar';
 import ModernDashboard from './pages/ModernDashboard';
 import TasksPage from './pages/TasksPage';
 import WorkflowsPage from './pages/WorkflowsPage';
+import WorkflowBoardPage from './pages/WorkflowBoardPage';
 import CustomerManagementPage from './pages/CustomerManagementPage';
 import CustomerDetailPage from './pages/CustomerDetailPage';
 import HomePage from './pages/HomePage';
@@ -164,6 +165,7 @@ export default function App() {
             <Route path="/deals-venio" element={<Navigate to="/venio?section=deals" replace />} />
             <Route path="/venio-insights" element={<Navigate to="/venio?section=insights" replace />} />
             <Route path="/broadcast" element={<BroadcastPage />} />
+            <Route path="/workflow-board" element={<WorkflowBoardPage />} />
           </>
         ) : (
           <>

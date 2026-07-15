@@ -222,6 +222,18 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // New roles: HR / Marketing (IT = super_admin). ALTER TYPE must run outside a transaction.
     await this.$executeRawUnsafe(`ALTER TYPE "UserRole" ADD VALUE IF NOT EXISTS 'hr'`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TYPE "UserRole" ADD VALUE IF NOT EXISTS 'marketing'`).catch(() => {});
+    // Guided workflow fields
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "checklist" JSONB NOT NULL DEFAULT '{}'`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "outcome" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "next_action_type" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "next_action_at" TIMESTAMP(3)`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "step_updated_at" TIMESTAMP(3)`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "stuck_reminded_at" TIMESTAMP(3)`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "workflow_template" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "workflow_steps" JSONB NOT NULL DEFAULT '{}'`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "conversation_logs" ADD COLUMN IF NOT EXISTS "pain_point" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "conversation_logs" ADD COLUMN IF NOT EXISTS "competitor" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "conversation_logs" ADD COLUMN IF NOT EXISTS "interest_level" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "reminder_sent_at" TIMESTAMP(3)`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "escalated_at" TIMESTAMP(3)`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "escalation_notified_at" TIMESTAMP(3)`).catch(() => {});

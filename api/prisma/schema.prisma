@@ -448,6 +448,15 @@ model VisitPlan {
   reminderSentAt        DateTime? @map("reminder_sent_at")
   escalatedAt           DateTime? @map("escalated_at")
   escalationNotifiedAt  DateTime? @map("escalation_notified_at")
+  // ── Guided workflow (Plan → Checklist → Check-in → Activity → Conversation → Outcome → Next → Check-out)
+  checklist        Json      @default("{}") @map("checklist")       // {brochure,priceList,promotion,contract,appointmentSet,customerConfirmed}
+  outcome          String?                                            // success|follow_up|no_interest|cannot_contact|need_manager
+  nextActionType   String?   @map("next_action_type")               // call_again|visit_again|send_promotion|send_price|prepare_contract|bring_customer|training|other
+  nextActionAt     DateTime? @map("next_action_at")
+  stepUpdatedAt    DateTime? @map("step_updated_at")                // for the "stuck on a step" reminder
+  stuckRemindedAt  DateTime? @map("stuck_reminded_at")
+  workflowTemplate String?   @map("workflow_template")             // onboarding|routine_visit|call_followup|bring_customer|training
+  workflowSteps    Json      @default("{}") @map("workflow_steps")  // manual step completion {stepKey:true}
   createdAt  DateTime    @default(now()) @map("created_at")
   updatedAt  DateTime    @updatedAt @map("updated_at")
 
@@ -2488,6 +2497,9 @@ model ConversationLog {
   topic          String?                             // หัวข้อการสนทนา
   details        String?                             // รายละเอียดการพูดคุย
   customerNeeds  String?   @map("customer_needs")   // ความต้องการของลูกค้า
+  painPoint      String?   @map("pain_point")       // ปัญหา/อุปสรรคของ agency
+  competitor     String?                             // คู่แข่งที่พูดถึง
+  interestLevel  String?   @map("interest_level")   // high|medium|low
   result         String?                             // ผลการเข้าพบ
   nextAction     String?   @map("next_action")      // งานที่ต้องติดตามต่อ
   nextVisitDate  DateTime? @map("next_visit_date") @db.Date

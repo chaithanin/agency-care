@@ -47,6 +47,7 @@ import VisitActivities from './VisitActivities';
 import CameraCapture from '../components/CameraCapture';
 import ConversationLogPanel from '../components/ConversationLogPanel';
 import RequestHelpDialog from '../components/RequestHelpDialog';
+import VisitWorkflowPanel from '../components/VisitWorkflowPanel';
 
 interface Photo { id: string; url: string; phase: string }
 interface Checkin {
@@ -288,6 +289,9 @@ export default function VisitDetailPage() {
       </Paper>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+      {/* Guided workflow: stepper + checklist + outcome + next action */}
+      <VisitWorkflowPanel planId={plan.id} isSales={isSales} />
 
       {!plan.checkin ? (
         isSales ? (

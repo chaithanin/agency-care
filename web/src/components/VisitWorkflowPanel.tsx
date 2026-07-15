@@ -1,0 +1,179 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Box, Paper, Stack, Typography, Chip, Button, LinearProgress, Checkbox, FormControlLabel,
+  MenuItem, TextField, Alert, CircularProgress, Divider,
+} from '@mui/material';
+import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
+import { api, errMsg } from '../api/client';
+
+interface Step { key: string; label: string; done: boolean; manual?: boolean }
+interface ChecklistItem { key: string; label: string; done: boolean }
+export interface WorkflowProgress {
+  planId: string;
+  template: string; templateLabel: string;
+  templates: { key: string; label: string }[];
+  hasChecklist: boolean;
+  steps: Step[];
+  checklist: { items: ChecklistItem[]; completed: number; total: number };
+  currentStep: string; currentLabel: string; percent: number;
+  outcome: string | null; nextActionType: string | null; nextActionAt: string | null;
+  canCheckout: boolean;
+}
+
+const OUTCOMES = [
+  { key: 'success', label: '🟢 Success' },
+  { key: 'follow_up', label: '🟡 Follow-up' },
+  { key: 'no_interest', label: '🔴 No Interest' },
+  { key: 'cannot_contact', label: '⚫ Cannot Contact' },
+  { key: 'need_manager', label: '🟣 Need Manager' },
+];
+const NEXT_ACTIONS = [
+  { key: 'call_again', label: 'Call Again' }, { key: 'visit_again', label: 'Visit Again' },
+  { key: 'send_promotion', label: 'Send Promotion' }, { key: 'send_price', label: 'Send Price' },
+  { key: 'prepare_contract', label: 'Prepare Contract' }, { key: 'bring_customer', label: 'Bring Customer' },
+  { key: 'training', label: 'Training' }, { key: 'other', label: 'Other' },
+];
+
+export default function VisitWorkflowPanel({
+  planId, isSales, onChanged,
+}: { planId: string; isSales: boolean; onChanged?: (p: WorkflowProgress) => void }) {
+  const [wf, setWf] = useState<WorkflowProgress | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState('');
+  const [nextType, setNextType] = useState('');
+  const [nextAt, setNextAt] = useState('');
+
+  const apply = useCallback((p: WorkflowProgress) => { setWf(p); onChanged?.(p); }, [onChanged]);
+
+  const load = useCallback(() => {
+    setLoading(true);
+    api.get<WorkflowProgress>(`/visits/plans/${planId}/workflow`)
+      .then((r) => apply(r.data)).catch((e) => setErr(errMsg(e))).finally(() => setLoading(false));
+  }, [planId, apply]);
+  useEffect(() => { load(); }, [load]);
+
+  const toggle = async (key: string, val: boolean) => {
+    if (!wf) return;
+    const next: Record<string, boolean> = {};
+    for (const i of wf.checklist.items) next[i.key] = i.key === key ? val : i.done;
+    try { const { data } = await api.patch<WorkflowProgress>(`/visits/plans/${planId}/workflow/checklist`, next); apply(data); }
+    catch (e) { setErr(errMsg(e)); }
+  };
+  const setTemplate = async (template: string) => {
+    try { const { data } = await api.patch<WorkflowProgress>(`/visits/plans/${planId}/workflow/template`, { template }); apply(data); }
+    catch (e) { setErr(errMsg(e)); }
+  };
+  const toggleStep = async (step: string, done: boolean) => {
+    try { const { data } = await api.patch<WorkflowProgress>(`/visits/plans/${planId}/workflow/step`, { step, done }); apply(data); }
+    catch (e) { setErr(errMsg(e)); }
+  };
+  const setOutcome = async (outcome: string) => {
+    try { const { data } = await api.patch<WorkflowProgress>(`/visits/plans/${planId}/workflow/outcome`, { outcome }); apply(data); }
+    catch (e) { setErr(errMsg(e)); }
+  };
+  const saveNext = async () => {
+    if (!nextType) return;
+    try {
+      const { data } = await api.patch<WorkflowProgress>(`/visits/plans/${planId}/workflow/next-action`, { type: nextType, at: nextAt || undefined });
+      apply(data); setNextType(''); setNextAt('');
+    } catch (e) { setErr(errMsg(e)); }
+  };
+
+  if (loading && !wf) return <Paper sx={{ p: 2, mb: 2, textAlign: 'center' }}><CircularProgress size={22} /></Paper>;
+  if (!wf) return null;
+
+  return (
+    <Paper sx={{ p: 2, mb: 2 }}>
+      <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1} flexWrap="wrap" gap={1}>
+        <Typography variant="h6" fontWeight={700}>Workflow</Typography>
+        <Stack direction="row" spacing={1} alignItems="center">
+          <TextField select size="small" label="Template" value={wf.template} disabled={!isSales}
+            onChange={(e) => setTemplate(e.target.value)} sx={{ minWidth: 190 }}>
+            {wf.templates.map((t) => <MenuItem key={t.key} value={t.key}>{t.label}</MenuItem>)}
+          </TextField>
+          <Chip size="small" color={wf.percent === 100 ? 'success' : 'primary'}
+            label={wf.percent === 100 ? 'Completed' : `${wf.percent}% · ${wf.currentLabel}`} />
+        </Stack>
+      </Stack>
+      {err && <Alert severity="error" sx={{ mb: 1 }} onClose={() => setErr('')}>{err}</Alert>}
+
+      <LinearProgress variant="determinate" value={wf.percent} sx={{ height: 8, borderRadius: 4, mb: 1.5 }} />
+
+      {/* stepper ●────●────● */}
+      <Stack direction="row" spacing={0} mb={2} sx={{ overflowX: 'auto', pb: 0.5 }}>
+        {wf.steps.map((s, i) => (
+          <Stack key={s.key} direction="row" alignItems="center" sx={{ flexShrink: 0 }}>
+            <Stack alignItems="center" sx={{ minWidth: 68, cursor: s.manual && isSales ? 'pointer' : 'default' }}
+              onClick={s.manual && isSales ? () => toggleStep(s.key, !s.done) : undefined}
+              title={s.manual && isSales ? 'Click to mark this step done' : undefined}>
+              {s.done
+                ? <CheckCircleIcon fontSize="small" color="success" />
+                : <RadioButtonUncheckedIcon fontSize="small" color={s.key === wf.currentStep ? 'primary' : 'disabled'} />}
+              <Typography variant="caption" sx={{ fontSize: 10, mt: 0.3, textAlign: 'center' }}
+                color={s.done ? 'success.main' : s.key === wf.currentStep ? 'primary.main' : 'text.disabled'}
+                fontWeight={s.key === wf.currentStep ? 700 : 400}>
+                {s.label}{s.manual ? ' *' : ''}
+              </Typography>
+            </Stack>
+            {i < wf.steps.length - 1 && (
+              <Box sx={{ width: 18, height: 2, bgcolor: s.done ? 'success.main' : 'divider', mb: 2 }} />
+            )}
+          </Stack>
+        ))}
+      </Stack>
+
+      {/* Step 2 — Before-visit checklist (only on templates that have one) */}
+      {wf.hasChecklist && (<>
+      <Divider sx={{ my: 1 }}>
+        <Typography variant="caption" color="text.secondary">
+          Before Visit Checklist — {wf.checklist.completed}/{wf.checklist.total} completed
+        </Typography>
+      </Divider>
+      <Stack direction="row" flexWrap="wrap" useFlexGap>
+        {wf.checklist.items.map((i) => (
+          <FormControlLabel key={i.key} sx={{ width: { xs: '100%', sm: '48%' } }}
+            control={<Checkbox size="small" checked={i.done} disabled={!isSales} onChange={(e) => toggle(i.key, e.target.checked)} />}
+            label={<Typography variant="body2">{i.label}</Typography>} />
+        ))}
+      </Stack>
+      </>)}
+
+      {/* Step 7 — Outcome */}
+      <Divider sx={{ my: 1.5 }}><Typography variant="caption" color="text.secondary">Outcome</Typography></Divider>
+      <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap>
+        {OUTCOMES.map((o) => (
+          <Chip key={o.key} size="small" label={o.label} clickable={isSales}
+            variant={wf.outcome === o.key ? 'filled' : 'outlined'}
+            color={wf.outcome === o.key ? 'primary' : 'default'}
+            onClick={isSales ? () => setOutcome(o.key) : undefined} />
+        ))}
+      </Stack>
+
+      {/* Step 8 — Next action (auto-creates a task) */}
+      <Divider sx={{ my: 1.5 }}><Typography variant="caption" color="text.secondary">Next Action</Typography></Divider>
+      {wf.nextActionType ? (
+        <Chip size="small" color="success"
+          label={`${NEXT_ACTIONS.find((n) => n.key === wf.nextActionType)?.label ?? wf.nextActionType}${wf.nextActionAt ? ` · ${new Date(wf.nextActionAt).toLocaleDateString()}` : ''} — task created`} />
+      ) : isSales ? (
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+          <TextField select size="small" label="Next action" value={nextType} onChange={(e) => setNextType(e.target.value)} sx={{ minWidth: 180 }}>
+            {NEXT_ACTIONS.map((n) => <MenuItem key={n.key} value={n.key}>{n.label}</MenuItem>)}
+          </TextField>
+          <TextField size="small" type="date" label="When" value={nextAt} onChange={(e) => setNextAt(e.target.value)} InputLabelProps={{ shrink: true }} />
+          <Button size="small" variant="contained" onClick={saveNext} disabled={!nextType}>Save</Button>
+        </Stack>
+      ) : <Typography variant="body2" color="text.secondary">—</Typography>}
+
+      {wf.steps.some((s) => s.manual) && isSales && (
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
+          * Steps marked with an asterisk are ticked manually — click the circle above.
+        </Typography>
+      )}
+
+      {!wf.canCheckout && (
+        <Alert severity="info" sx={{ mt: 2 }}>Conversation is required before you can check out.</Alert>
+      )}
+    </Paper>
+  );
+}
