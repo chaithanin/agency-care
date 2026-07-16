@@ -230,6 +230,12 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(
       `UPDATE "tasks" SET "assignee_ids" = ARRAY["assigned_to_id"] WHERE cardinality("assignee_ids") = 0`,
     ).catch(() => {});
+    // Workflow: หลายคนร่วมทำ workflow เดียวกัน
+    await this.$executeRawUnsafe(`ALTER TABLE "workflow_instances" ADD COLUMN IF NOT EXISTS "assignee_ids" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
+    await this.$executeRawUnsafe(
+      `UPDATE "workflow_instances" SET "assignee_ids" = ARRAY["assigned_to_id"]
+       WHERE cardinality("assignee_ids") = 0 AND "assigned_to_id" IS NOT NULL`,
+    ).catch(() => {});
     // Guided workflow fields
     await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "checklist" JSONB NOT NULL DEFAULT '{}'`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "outcome" TEXT`).catch(() => {});

@@ -2172,7 +2172,8 @@ model WorkflowInstance {
   name         String
   entityType   String?  @map("entity_type") // agency / customer / appointment / general
   entityId     String?  @map("entity_id")
-  assignedToId String?  @map("assigned_to_id") // Employee id
+  assignedToId String?  @map("assigned_to_id") // Employee id — เจ้าของหลัก
+  assigneeIds  String[] @default([]) @map("assignee_ids") // workflow เดียวกันหลายคนร่วมทำ (รวมเจ้าของหลัก)
   status       String   @default("active")     // active / done / cancelled
   currentStep  Int      @default(0) @map("current_step")
   totalSteps   Int      @default(0) @map("total_steps")

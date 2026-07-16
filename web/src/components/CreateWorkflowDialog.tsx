@@ -24,6 +24,7 @@ export default function CreateWorkflowDialog({
   const [tab, setTab] = useState(0);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [employees, setEmployees] = useState<Emp[]>([]);
+  const [shareWith, setShareWith] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -47,6 +48,7 @@ export default function CreateWorkflowDialog({
     try {
       await api.post('/workflows/instances', {
         templateId: tplId, name: entityName, assignedToId: assignee,
+        assigneeIds: shareWith.length ? shareWith : undefined,
         entityType, entityId, agencyId: agencyId ?? (entityType === 'agency' ? entityId : undefined),
       });
       onCreated?.(); onClose();
@@ -59,7 +61,8 @@ export default function CreateWorkflowDialog({
     try {
       await api.post('/tasks', {
         title: taskTitle, tag: taskTag || undefined, dueDate: taskDue || undefined,
-        assignedToId: assignee, agencyId: agencyId ?? (entityType === 'agency' ? entityId : undefined),
+        assignedToId: assignee, assigneeIds: shareWith.length ? shareWith : undefined,
+        agencyId: agencyId ?? (entityType === 'agency' ? entityId : undefined),
         customerName: entityType === 'customer' ? entityName : undefined,
       });
       onCreated?.(); onClose();
@@ -101,6 +104,14 @@ export default function CreateWorkflowDialog({
                 {employees.map(e => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
               </Select>
             </FormControl>
+            <FormControl fullWidth size="small">
+              <InputLabel>Share with (optional)</InputLabel>
+              <Select multiple value={shareWith} label="Share with (optional)"
+                onChange={e => setShareWith(e.target.value as string[])}
+                renderValue={sel => (sel as string[]).map(id => employees.find(x => x.id === id)?.name ?? id).join(', ')}>
+                {employees.filter(e => e.id !== assignee).map(e => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
+              </Select>
+            </FormControl>
             <Alert severity="info">The first step is created immediately with a push notification to the seller; subsequent steps are created automatically once the previous one is done.</Alert>
           </Stack>
         )}
@@ -121,6 +132,14 @@ export default function CreateWorkflowDialog({
               <InputLabel>Assign to</InputLabel>
               <Select value={assignee} label="Assign to" onChange={e => setAssignee(e.target.value)}>
                 {employees.map(e => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
+              </Select>
+            </FormControl>
+            <FormControl fullWidth size="small">
+              <InputLabel>Share with (optional)</InputLabel>
+              <Select multiple value={shareWith} label="Share with (optional)"
+                onChange={e => setShareWith(e.target.value as string[])}
+                renderValue={sel => (sel as string[]).map(id => employees.find(x => x.id === id)?.name ?? id).join(', ')}>
+                {employees.filter(e => e.id !== assignee).map(e => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
               </Select>
             </FormControl>
             <Alert severity="info">The task is added to the seller's schedule with a push notification on mobile.</Alert>

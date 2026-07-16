@@ -8,6 +8,7 @@ export interface WorkflowStep {
   tag?: string;        // call/visit/orientation/customer/followup/followup_hold/...
   offsetDays?: number; // due date offset from the previous step (or from start for step 0)
   assigneeRole?: string;
+  priority?: string;   // urgent / high(Priority) / medium(Regular) / follow_up — ถ้าไม่ระบุใช้ medium
 }
 
 @Injectable()
@@ -52,7 +53,10 @@ export class WorkflowService {
       where: {
         ...(params.entityType ? { entityType: params.entityType } : {}),
         ...(params.entityId ? { entityId: params.entityId } : {}),
-        ...(params.assignedToId ? { assignedToId: params.assignedToId } : {}),
+        // "workflow ของคนนี้" = เจ้าของหลัก หรือเป็นผู้ร่วมทำ
+        ...(params.assignedToId
+          ? { OR: [{ assignedToId: params.assignedToId }, { assigneeIds: { has: params.assignedToId } }] }
+          : {}),
         ...(params.status ? { status: params.status } : {}),
       },
       orderBy: { createdAt: 'desc' },
@@ -82,7 +86,8 @@ export class WorkflowService {
     steps?: WorkflowStep[];
     entityType?: string;
     entityId?: string;
-    assignedToId: string; // Employee id
+    assignedToId: string; // Employee id — เจ้าของหลัก
+    assigneeIds?: string[]; // ผู้ร่วมทำคนอื่น ๆ (ถ้ามี)
     agencyId?: string;
   }) {
     let steps: WorkflowStep[] = dto.steps ?? [];
@@ -95,6 +100,9 @@ export class WorkflowService {
     }
     if (!steps.length) throw new NotFoundException('workflow ไม่มีขั้นตอน');
 
+    // เจ้าของหลักต้องอยู่ในรายชื่อผู้ร่วมทำเสมอ ไม่งั้น task ที่ spawn ออกมาจะไม่ถึงเขา
+    const assigneeIds = [...new Set([dto.assignedToId, ...(dto.assigneeIds ?? [])])];
+
     const inst = await this.prisma.workflowInstance.create({
       data: {
         templateId: dto.templateId,
@@ -102,6 +110,7 @@ export class WorkflowService {
         entityType: dto.entityType,
         entityId: dto.entityId,
         assignedToId: dto.assignedToId,
+        assigneeIds,
         status: 'active',
         currentStep: 0,
         totalSteps: steps.length,
@@ -111,6 +120,7 @@ export class WorkflowService {
 
     await this.spawnStepTask(inst.id, 0, steps[0], {
       assignedToId: dto.assignedToId,
+      assigneeIds,
       agencyId: dto.agencyId ?? (dto.entityType === 'agency' ? dto.entityId : undefined),
       createdById: userId,
       instanceName: name,
@@ -147,6 +157,8 @@ export class WorkflowService {
     const prevTask = await this.prisma.task.findFirst({ where: { workflowInstanceId: instanceId, workflowStep: completedStep } });
     await this.spawnStepTask(instanceId, nextStep, steps[nextStep], {
       assignedToId: inst.assignedToId ?? prevTask?.assignedToId ?? '',
+      // ต้องสืบทอดผู้ร่วมทำไปทุก step ไม่งั้นการแชร์จะหลุดหลังจบ step แรก
+      assigneeIds: inst.assigneeIds?.length ? inst.assigneeIds : (prevTask?.assigneeIds ?? []),
       agencyId: prevTask?.agencyId ?? undefined,
       createdById: inst.createdById ?? undefined,
       instanceName: inst.name,
@@ -159,20 +171,23 @@ export class WorkflowService {
     instanceId: string,
     stepIdx: number,
     step: WorkflowStep,
-    ctx: { assignedToId: string; agencyId?: string; createdById?: string; instanceName: string },
+    ctx: { assignedToId: string; assigneeIds?: string[]; agencyId?: string; createdById?: string; instanceName: string },
   ) {
     if (!ctx.assignedToId) return;
     const due = new Date();
     due.setDate(due.getDate() + (step.offsetDays ?? 0));
+    // workflow ที่หลายคนร่วมทำ → task ของทุก step ต้องแชร์ให้ครบคนเดิม ไม่ใช่ตกกับเจ้าของหลักคนเดียว
+    const assigneeIds = [...new Set([ctx.assignedToId, ...(ctx.assigneeIds ?? [])])];
     const task = await this.prisma.task.create({
       data: {
         title: step.title,
         description: step.description ?? `Workflow: ${ctx.instanceName} — ขั้นที่ ${stepIdx + 1}`,
         dueDate: due,
-        priority: 'medium',
+        priority: (step.priority as never) ?? 'medium',
         status: 'pending',
         type: 'auto',
         assignedToId: ctx.assignedToId,
+        assigneeIds,
         agencyId: ctx.agencyId,
         tag: step.tag,
         createdById: ctx.createdById,
@@ -180,8 +195,10 @@ export class WorkflowService {
         workflowStep: stepIdx,
       },
     });
-    // notify the assignee (in-app)
-    await this.notifyAssignee(ctx.assignedToId, `งานใหม่: ${step.title}`, `จาก workflow "${ctx.instanceName}" (ขั้นที่ ${stepIdx + 1})`);
+    // แจ้งผู้ร่วมทำทุกคน ไม่ใช่แค่เจ้าของหลัก
+    for (const empId of assigneeIds) {
+      await this.notifyAssignee(empId, `งานใหม่: ${step.title}`, `จาก workflow "${ctx.instanceName}" (ขั้นที่ ${stepIdx + 1})`);
+    }
     return task;
   }
 

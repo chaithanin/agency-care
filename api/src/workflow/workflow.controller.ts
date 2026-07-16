@@ -49,7 +49,7 @@ export class WorkflowController {
   @Post('instances')
   createInstance(@Req() req: ReqUser, @Body() dto: {
     templateId?: string; name?: string; steps?: WorkflowStep[];
-    entityType?: string; entityId?: string; assignedToId: string; agencyId?: string;
+    entityType?: string; entityId?: string; assignedToId: string; assigneeIds?: string[]; agencyId?: string;
   }) {
     return this.svc.createInstance(req.user.id, dto);
   }
