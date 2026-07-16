@@ -85,8 +85,9 @@ export class BroadcastScheduler {
 
     switch (b.recurringFreq) {
       case 'daily':   return true;
-      case 'weekly':  return b.recurringDay == null || b.recurringDay === np.dow;
-      case 'monthly': return b.recurringDay == null || b.recurringDay === np.day;
+      // null day → default (Mon / 1st) แทนการยิงทุกวัน
+      case 'weekly':  return (b.recurringDay ?? 1) === np.dow;
+      case 'monthly': return (b.recurringDay ?? 1) === np.day;
       default:        return false;
     }
   }

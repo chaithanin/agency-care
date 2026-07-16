@@ -23,7 +23,7 @@ interface Broadcast {
   imageUrl?: string; buttons?: { label: string; url: string }[];
   recipientType: string; recipientIds: string[];
   scheduleType: string; scheduledAt?: string;
-  recurringFreq?: string; recurringTime?: string;
+  recurringFreq?: string; recurringTime?: string; recurringDay?: number; recurringUntil?: string;
   status: string;
   sentCount: number; deliveredCount: number; readCount: number; clickCount: number; failedCount: number;
   approvalRequired: boolean; approvedBy?: { name: string }; rejectedReason?: string;
@@ -60,7 +60,7 @@ const EMPTY_FORM = {
   imageUrl: '', buttons: [] as { label: string; url: string }[],
   recipientType: 'all', recipientIds: [] as string[],
   scheduleType: 'immediate', scheduledAt: '',
-  recurringFreq: 'weekly', recurringTime: '08:30',
+  recurringFreq: 'weekly', recurringTime: '08:30', recurringDay: 1, recurringUntil: '',
   approvalRequired: false,
 };
 
@@ -190,6 +190,7 @@ export default function BroadcastPage() {
       scheduleType: b.scheduleType,
       scheduledAt: b.scheduledAt ? b.scheduledAt.slice(0, 16) : '',
       recurringFreq: b.recurringFreq ?? 'weekly', recurringTime: b.recurringTime ?? '08:30',
+      recurringDay: b.recurringDay ?? 1, recurringUntil: b.recurringUntil ? b.recurringUntil.slice(0, 10) : '',
       approvalRequired: b.approvalRequired,
     });
     setFormOpen(true);
@@ -198,10 +199,15 @@ export default function BroadcastPage() {
   const save = async (): Promise<string | null> => {
     if (!form.title || !form.content) { flash('Please enter a title and content', true); return null; }
     try {
+      const rec = form.scheduleType === 'recurring';
       const payload = {
         ...form,
         imageUrl: form.imageUrl || undefined,
         scheduledAt: form.scheduleType === 'scheduled' && form.scheduledAt ? new Date(form.scheduledAt).toISOString() : undefined,
+        recurringFreq: rec ? form.recurringFreq : undefined,
+        recurringTime: rec ? form.recurringTime : undefined,
+        recurringDay: rec && form.recurringFreq !== 'daily' ? Number(form.recurringDay) : undefined,
+        recurringUntil: rec && form.recurringUntil ? new Date(form.recurringUntil).toISOString() : undefined,
       };
       let savedId: string;
       if (editId) {
@@ -698,6 +704,36 @@ export default function BroadcastPage() {
                   <TextField label="Time" type="time" fullWidth size="small"
                     value={form.recurringTime} InputLabelProps={{ shrink: true }}
                     onChange={e => setForm(f => ({ ...f, recurringTime: e.target.value }))} />
+                </Grid>
+                {form.recurringFreq === 'weekly' && (
+                  <Grid item xs={6} sm={4}>
+                    <FormControl fullWidth size="small">
+                      <InputLabel>Day of week</InputLabel>
+                      <Select value={form.recurringDay} label="Day of week"
+                        onChange={e => setForm(f => ({ ...f, recurringDay: Number(e.target.value) }))}>
+                        {['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((d, i) => (
+                          <MenuItem key={i} value={i}>{d}</MenuItem>
+                        ))}
+                      </Select>
+                    </FormControl>
+                  </Grid>
+                )}
+                {form.recurringFreq === 'monthly' && (
+                  <Grid item xs={6} sm={4}>
+                    <TextField label="Day of month" type="number" fullWidth size="small"
+                      inputProps={{ min: 1, max: 28 }} value={form.recurringDay}
+                      onChange={e => setForm(f => ({ ...f, recurringDay: Math.min(28, Math.max(1, Number(e.target.value) || 1)) }))} />
+                  </Grid>
+                )}
+                <Grid item xs={6} sm={4}>
+                  <TextField label="Until (optional)" type="date" fullWidth size="small"
+                    value={form.recurringUntil} InputLabelProps={{ shrink: true }}
+                    onChange={e => setForm(f => ({ ...f, recurringUntil: e.target.value }))} />
+                </Grid>
+                <Grid item xs={12}>
+                  <Typography variant="caption" color="text.secondary">
+                    🔄 Recurring sends automatically at the set time (Thailand time) once approved. Times shown are Asia/Bangkok.
+                  </Typography>
                 </Grid>
               </>
             )}
