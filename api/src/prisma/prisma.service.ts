@@ -669,6 +669,11 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       CREATE INDEX IF NOT EXISTS "broadcasts_status_idx" ON "broadcasts"("status")
     `).catch(() => {});
 
+    // last_run_at — gate สำหรับ scheduler (scheduled/recurring) กันยิงซ้ำ
+    await this.$executeRawUnsafe(`
+      ALTER TABLE "broadcasts" ADD COLUMN IF NOT EXISTS "last_run_at" TIMESTAMP(3)
+    `).catch(() => {});
+
     // Foreign keys — silently skip if already exist
     for (const sql of [
       `ALTER TABLE "broadcasts" ADD CONSTRAINT "broadcasts_approved_by_id_fkey"

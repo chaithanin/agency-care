@@ -1540,6 +1540,7 @@ model Broadcast {
   recurringDay    Int?     @map("recurring_day")
   recurringTime   String?  @map("recurring_time")  // "08:30"
   recurringUntil  DateTime? @map("recurring_until")
+  lastRunAt       DateTime? @map("last_run_at")  // ครั้งล่าสุดที่ scheduler ยิง (กันยิงซ้ำใน recurring)
   status          String   @default("draft") // draft/pending_approval/approved/scheduled/sending/sent/failed/cancelled
   sentCount       Int      @default(0) @map("sent_count")
   deliveredCount  Int      @default(0) @map("delivered_count")
