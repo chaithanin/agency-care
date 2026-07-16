@@ -55,6 +55,7 @@ import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
 import VisibilityRoundedIcon from '@mui/icons-material/VisibilityRounded';
 import SettingsRoundedIcon from '@mui/icons-material/SettingsRounded';
 import AssessmentRoundedIcon from '@mui/icons-material/AssessmentRounded';
+import InsightsRoundedIcon from '@mui/icons-material/InsightsRounded';
 import DirectionsWalkRoundedIcon from '@mui/icons-material/DirectionsWalkRounded';
 import AddBusinessRoundedIcon from '@mui/icons-material/AddBusinessRounded';
 import BeachAccessRoundedIcon from '@mui/icons-material/BeachAccessRounded';
@@ -207,6 +208,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { key: 'ai', label: 'AI & Analytics', items: [
       { to: '/ai-center', label: 'AI Center', icon: <PsychologyRoundedIcon /> },
       { to: '/reports', label: 'Reports & KPI', icon: <AssessmentRoundedIcon /> },
+      { to: '/seller-performance', label: 'Seller Insights', icon: <InsightsRoundedIcon /> },
       { to: '/evaluations', label: 'Evaluation', icon: <HowToVoteRoundedIcon /> },
     ] },
     { key: 'comms', label: 'Communication', items: [
