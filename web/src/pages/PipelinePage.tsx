@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Box, Typography, Paper, Stack, LinearProgress, Grid, Chip } from '@mui/material';
 import { api } from '../api/client';
 import { useT } from '../i18n';
@@ -28,6 +29,7 @@ const TIER_ORDER = [
 
 export default function PipelinePage() {
   const { t } = useT();
+  const navigate = useNavigate();
   const [data, setData] = useState<Pipeline | null>(null);
 
   useEffect(() => {
@@ -57,7 +59,9 @@ export default function PipelinePage() {
               {STAGE_ORDER.map((s) => {
                 const n = data.stages[s.key] ?? 0;
                 return (
-                  <Box key={s.key}>
+                  // คลิก stage → ไปหน้า agencies กรอง stage นั้น (ดูรายชื่อ + ค้นหาต่อได้)
+                  <Box key={s.key} onClick={() => n && navigate(`/agencies?stage=${s.key}`)}
+                    sx={{ cursor: n ? 'pointer' : 'default', '&:hover': n ? { opacity: 0.75 } : {} }}>
                     <Stack direction="row" justifyContent="space-between" mb={0.3}>
                       <Typography variant="body2" fontWeight={600}>{t('st.' + s.key)}</Typography>
                       <Typography variant="body2" color="text.secondary">{n.toLocaleString()}</Typography>

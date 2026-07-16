@@ -547,11 +547,13 @@ export default function AgenciesPage() {
   const [filterStatus, setFilterStatus] = useState('');
   // ค้นในช่อง tag/note โดยเฉพาะ — คั่นด้วย , = ทุกคำต้องเจอ (สเปก: search by 1 tag or few tags)
   const [filterTags, setFilterTags] = useState('');
+  // stage มาจาก URL ?stage= (คลิกจากหน้า Pipeline funnel)
+  const [filterStage, setFilterStage] = useState(() => new URLSearchParams(window.location.search).get('stage') ?? '');
 
   const clearFilters = () => {
-    setFilterQ(''); setFilterGrade(''); setFilterZone(''); setFilterSeller(''); setFilterClassification(''); setFilterStatus(''); setFilterTags('');
+    setFilterQ(''); setFilterGrade(''); setFilterZone(''); setFilterSeller(''); setFilterClassification(''); setFilterStatus(''); setFilterTags(''); setFilterStage('');
   };
-  const hasFilter = !!(filterQ || filterGrade || filterZone || filterSeller || filterClassification || filterStatus || filterTags);
+  const hasFilter = !!(filterQ || filterGrade || filterZone || filterSeller || filterClassification || filterStatus || filterTags || filterStage);
 
   // ── Sort (คลิกหัวคอลัมน์ → น้อยไปมาก / มากไปน้อย) ─────────────────────────
   const [sortKey, setSortKey] = useState<SortKey | ''>('');
@@ -628,9 +630,10 @@ export default function AgenciesPage() {
         if ((a.assignments ?? []).some((x) => x.employee)) return false; // ยังไม่ได้ assign seller เท่านั้น
       } else if (filterSeller && !(a.assignments ?? []).some((x) => x.employee?.id === filterSeller)) return false;
       if (filterClassification && a.classification !== filterClassification) return false;
+      if (filterStage && (a.pipelineStage ?? 'active') !== filterStage) return false;
       return true;
     });
-  }, [rows, filterQ, filterGrade, filterZone, filterSeller, filterClassification, filterStatus, filterTags]);
+  }, [rows, filterQ, filterGrade, filterZone, filterSeller, filterClassification, filterStatus, filterTags, filterStage]);
 
   const sorted = useMemo(() => {
     if (!sortKey) return filtered;
@@ -849,6 +852,13 @@ export default function AgenciesPage() {
           <TextField size="small" label="Has tag / note" placeholder="e.g. renew, VIP" value={filterTags}
             onChange={(e) => setFilterTags(e.target.value)} sx={{ minWidth: 170 }}
             helperText="comma = all must match" FormHelperTextProps={{ sx: { m: 0, fontSize: 10 } }} />
+          <TextField select size="small" label="Stage" value={filterStage}
+            onChange={(e) => setFilterStage(e.target.value)} sx={{ minWidth: 140 }}>
+            <MenuItem value="">{t('c.all')}</MenuItem>
+            {['new', 'prospect', 'onboarding', 'active', 'grade_a', 'at_risk', 'inactive'].map((s) => (
+              <MenuItem key={s} value={s}>{t('st.' + s)}</MenuItem>
+            ))}
+          </TextField>
           <TextField select size="small" label={t('ag.filterGrade')} value={filterGrade}
             onChange={(e) => setFilterGrade(e.target.value)} sx={{ minWidth: 130 }}>
             <MenuItem value="">{t('c.all')}</MenuItem>
