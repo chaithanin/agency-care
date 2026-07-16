@@ -3,7 +3,10 @@ import { useNavigate } from 'react-router-dom';
 import {
   Box, Grid, Paper, Stack, Typography, Avatar, Chip, Button, Divider, Tabs, Tab,
   Select, MenuItem, FormControl, Card, CardContent, CircularProgress, Badge,
+  ToggleButton, ToggleButtonGroup, TextField,
 } from '@mui/material';
+import ViewListIcon from '@mui/icons-material/ViewList';
+import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
 import ChatIcon from '@mui/icons-material/ChatBubbleOutline';
 import EventIcon from '@mui/icons-material/EventNote';
 import HandshakeIcon from '@mui/icons-material/Handshake';
@@ -32,6 +35,20 @@ function relTime(d?: string) {
 }
 const TYPE_ICON: Record<string, any> = { conversation: ChatIcon, deal: HandshakeIcon, task: TaskAltIcon, task_completed: TaskAltIcon, assigned: EventIcon, activity: EventIcon, case: ReportProblemIcon, expense: PaymentsIcon, quotation: DescriptionIcon, announcement: CampaignIcon };
 const PRIORITY_COLOR: Record<string, string> = { normal: '#0369A1', important: '#F59E0B', urgent: '#EF4444', critical: '#991B1B' };
+
+/** ตัวย่อชื่อ ใช้ตอนพนักงานยังไม่ได้อัปโหลดรูป */
+const initials = (name: string) =>
+  name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('');
+
+const ymd = (d: Date) => d.toLocaleDateString('sv-SE');
+const RANGE_PRESETS: { label: string; get: () => { from: string; to: string } }[] = [
+  { label: 'Today', get: () => ({ from: ymd(new Date()), to: ymd(new Date()) }) },
+  { label: '7 days', get: () => ({ from: ymd(new Date(Date.now() - 6 * 86400000)), to: ymd(new Date()) }) },
+  { label: 'This month', get: () => {
+    const n = new Date();
+    return { from: ymd(new Date(n.getFullYear(), n.getMonth(), 1)), to: ymd(new Date(n.getFullYear(), n.getMonth() + 1, 0)) };
+  } },
+];
 const FEED_FILTERS = ['All', 'Announcement', 'Activity', 'Task', 'Conversation', 'Expense', 'Case', 'Deal'];
 
 // Manager quick actions — access to every module
@@ -63,6 +80,9 @@ export default function HomePage() {
   const [feed, setFeed] = useState<any[]>([]);
   const [feedFilter, setFeedFilter] = useState('All');
   const [feedLoading, setFeedLoading] = useState(true);
+  const [feedView, setFeedView] = useState<'list' | 'calendar'>('list');
+  const [feedFrom, setFeedFrom] = useState('');
+  const [feedTo, setFeedTo] = useState('');
   const [lbMetric, setLbMetric] = useState('activity');
   const [leaderboard, setLeaderboard] = useState<any[]>([]);
   const [pending, setPending] = useState<any[]>([]);
@@ -77,8 +97,13 @@ export default function HomePage() {
   }, []);
   useEffect(() => {
     setFeedLoading(true);
-    api.get('/home/feed', { params: { type: feedFilter.toLowerCase() } }).then((r) => setFeed(r.data ?? [])).catch(() => {}).finally(() => setFeedLoading(false));
-  }, [feedFilter]);
+    const params: Record<string, string> = { type: feedFilter.toLowerCase() };
+    if (feedFrom) params.from = feedFrom;
+    if (feedTo) params.to = feedTo;
+    // มุมมองปฏิทินต้องเห็นทั้งเดือน ไม่ใช่แค่ 40 รายการล่าสุด
+    if (feedView === 'calendar') params.limit = '500';
+    api.get('/home/feed', { params }).then((r) => setFeed(r.data ?? [])).catch(() => {}).finally(() => setFeedLoading(false));
+  }, [feedFilter, feedFrom, feedTo, feedView]);
   useEffect(() => {
     api.get('/home/leaderboard', { params: { metric: lbMetric } }).then((r) => setLeaderboard(r.data ?? [])).catch(() => {});
   }, [lbMetric]);
@@ -194,13 +219,44 @@ export default function HomePage() {
 
           {/* Activity feed */}
           <Paper sx={{ p: 1.5 }}>
-            <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
+            <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1} flexWrap="wrap" gap={1}>
               <Typography variant="subtitle2" fontWeight={700}>Activity Feed</Typography>
-              <FormControl size="small"><Select value={feedFilter} onChange={(e) => setFeedFilter(e.target.value)} sx={{ minWidth: 130 }}>
-                {FEED_FILTERS.map((f) => <MenuItem key={f} value={f}>{f}</MenuItem>)}
-              </Select></FormControl>
+              <Stack direction="row" spacing={1} alignItems="center">
+                <ToggleButtonGroup size="small" exclusive value={feedView}
+                  onChange={(_, v) => v && setFeedView(v)}>
+                  <ToggleButton value="list" sx={{ px: 1 }}><ViewListIcon sx={{ fontSize: 18 }} /></ToggleButton>
+                  <ToggleButton value="calendar" sx={{ px: 1 }}><CalendarMonthIcon sx={{ fontSize: 18 }} /></ToggleButton>
+                </ToggleButtonGroup>
+                <FormControl size="small"><Select value={feedFilter} onChange={(e) => setFeedFilter(e.target.value)} sx={{ minWidth: 120 }}>
+                  {FEED_FILTERS.map((f) => <MenuItem key={f} value={f}>{f}</MenuItem>)}
+                </Select></FormControl>
+              </Stack>
+            </Stack>
+
+            {/* ช่วงวันที่ */}
+            <Stack direction="row" spacing={1} alignItems="center" mb={1.5} flexWrap="wrap" useFlexGap>
+              <TextField type="date" size="small" label="From" value={feedFrom} InputLabelProps={{ shrink: true }}
+                onChange={(e) => setFeedFrom(e.target.value)} sx={{ width: 155 }} />
+              <TextField type="date" size="small" label="To" value={feedTo} InputLabelProps={{ shrink: true }}
+                onChange={(e) => setFeedTo(e.target.value)} sx={{ width: 155 }} />
+              {RANGE_PRESETS.map((r) => (
+                <Chip key={r.label} size="small" label={r.label} variant="outlined"
+                  onClick={() => { const v = r.get(); setFeedFrom(v.from); setFeedTo(v.to); }} />
+              ))}
+              {(feedFrom || feedTo) && (
+                <Chip size="small" color="primary" label="Clear dates"
+                  onDelete={() => { setFeedFrom(''); setFeedTo(''); }}
+                  onClick={() => { setFeedFrom(''); setFeedTo(''); }} />
+              )}
             </Stack>
             {feedLoading ? <Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress size={24} /></Box>
+              : feedView === 'calendar' ? (
+                <FeedCalendar
+                  posts={feed}
+                  month={feedFrom || feedTo || ymd(new Date())}
+                  onPickDay={(d) => { setFeedFrom(d); setFeedTo(d); setFeedView('list'); }}
+                />
+              )
               : feed.length === 0 ? <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>No activity yet</Typography>
               : (
                 <Stack spacing={1.5}>
@@ -216,7 +272,23 @@ export default function HomePage() {
                           ...(isAnn ? { borderLeft: 3, borderLeftColor: p.status === 'critical' || p.status === 'urgent' ? 'error.main' : 'primary.main' } : {}),
                         }}>
                         <Stack direction="row" spacing={1.5}>
-                          <Avatar sx={{ width: 34, height: 34, bgcolor: 'primary.light' }}><Icon fontSize="small" /></Avatar>
+                          {/* รูปพนักงาน + ป้ายเล็กบอกประเภทงาน — เห็นทั้งคนและงานพร้อมกัน */}
+                          <Badge
+                            overlap="circular"
+                            anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+                            badgeContent={
+                              <Box sx={{
+                                bgcolor: 'background.paper', borderRadius: '50%', p: '2px',
+                                display: 'flex', border: '1px solid', borderColor: 'divider',
+                              }}>
+                                <Icon sx={{ fontSize: 11, color: 'text.secondary' }} />
+                              </Box>
+                            }>
+                            <Avatar src={p.actorPhoto || undefined}
+                              sx={{ width: 36, height: 36, bgcolor: 'primary.light', fontSize: 13, fontWeight: 700 }}>
+                              {p.actor ? initials(p.actor) : <Icon fontSize="small" />}
+                            </Avatar>
+                          </Badge>
                           <Box sx={{ flex: 1, minWidth: 0 }}>
                             <Stack direction="row" justifyContent="space-between">
                               <Typography variant="body2" fontWeight={700}>{p.actor ?? 'System'} · <span style={{ textTransform: 'capitalize', fontWeight: 400 }}>{String(p.type).replace('_', ' ')}</span></Typography>
@@ -298,6 +370,97 @@ export default function HomePage() {
           </Paper>
         </Grid>
       </Grid>
+    </Box>
+  );
+}
+
+/**
+ * มุมมองปฏิทินของ Activity Feed — นับงานรายวันในเดือนนั้น
+ * คลิกวันไหน = กรอง feed เหลือวันนั้นแล้วสลับกลับเป็น list
+ */
+function FeedCalendar({ posts, month, onPickDay }: {
+  posts: any[]; month: string; onPickDay: (day: string) => void;
+}) {
+  const [cursor, setCursor] = useState(() => {
+    const d = month ? new Date(`${month}T00:00:00`) : new Date();
+    return new Date(d.getFullYear(), d.getMonth(), 1);
+  });
+
+  const byDay = new Map<string, any[]>();
+  for (const p of posts) {
+    if (!p.occurredAt) continue;
+    const k = new Date(p.occurredAt).toLocaleDateString('sv-SE');
+    byDay.set(k, [...(byDay.get(k) ?? []), p]);
+  }
+
+  const year = cursor.getFullYear();
+  const mon = cursor.getMonth();
+  const first = new Date(year, mon, 1);
+  const daysInMonth = new Date(year, mon + 1, 0).getDate();
+  const startPad = first.getDay(); // 0 = Sunday
+  const cells: (number | null)[] = [
+    ...Array.from({ length: startPad }, () => null),
+    ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
+  ];
+  const today = new Date().toLocaleDateString('sv-SE');
+  const monthTotal = [...byDay.entries()]
+    .filter(([k]) => k.startsWith(`${year}-${String(mon + 1).padStart(2, '0')}`))
+    .reduce((s, [, v]) => s + v.length, 0);
+
+  return (
+    <Box>
+      <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
+        <Button size="small" onClick={() => setCursor(new Date(year, mon - 1, 1))}>‹</Button>
+        <Typography variant="body2" fontWeight={700}>
+          {first.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
+          <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
+            {monthTotal} activities
+          </Typography>
+        </Typography>
+        <Button size="small" onClick={() => setCursor(new Date(year, mon + 1, 1))}>›</Button>
+      </Stack>
+
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 0.5 }}>
+        {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => (
+          <Typography key={i} variant="caption" color="text.secondary" align="center" sx={{ fontWeight: 700 }}>{d}</Typography>
+        ))}
+        {cells.map((day, i) => {
+          if (day === null) return <Box key={`pad-${i}`} />;
+          const key = `${year}-${String(mon + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+          const items = byDay.get(key) ?? [];
+          const isToday = key === today;
+          return (
+            <Paper
+              key={key}
+              variant="outlined"
+              onClick={items.length ? () => onPickDay(key) : undefined}
+              sx={{
+                minHeight: 54, p: 0.5, display: 'flex', flexDirection: 'column', alignItems: 'center',
+                justifyContent: 'flex-start', gap: 0.3,
+                ...(isToday ? { borderColor: 'primary.main', borderWidth: 2 } : {}),
+                ...(items.length ? { cursor: 'pointer', '&:hover': { bgcolor: 'action.hover' } } : { opacity: 0.55 }),
+              }}>
+              <Typography variant="caption" fontWeight={isToday ? 800 : 500}>{day}</Typography>
+              {items.length > 0 && (
+                <>
+                  <Chip size="small" label={items.length}
+                    sx={{ height: 16, fontSize: 10, '& .MuiChip-label': { px: 0.6 } }}
+                    color={items.length >= 10 ? 'error' : items.length >= 4 ? 'warning' : 'primary'} />
+                  <Stack direction="row" spacing={0.2}>
+                    {[...new Set(items.map((x: any) => x.actor).filter(Boolean))].slice(0, 3).map((name: any) => {
+                      const photo = items.find((x: any) => x.actor === name)?.actorPhoto;
+                      return <Avatar key={name} src={photo || undefined} sx={{ width: 12, height: 12, fontSize: 7 }}>{initials(name)}</Avatar>;
+                    })}
+                  </Stack>
+                </>
+              )}
+            </Paper>
+          );
+        })}
+      </Box>
+      <Typography variant="caption" color="text.disabled" sx={{ display: 'block', mt: 1, textAlign: 'center' }}>
+        Tap a day to see its activities
+      </Typography>
     </Box>
   );
 }

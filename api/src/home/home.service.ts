@@ -34,11 +34,14 @@ export class HomeService {
   }
 
   /** Unified activity feed — aggregates recent events from customer records + tasks + visit reports. */
-  async feed(userId: string, params: { type?: string; scope?: string; limit?: string }) {
+  async feed(userId: string, params: { type?: string; scope?: string; limit?: string; from?: string; to?: string }) {
     const emp = await this.resolveEmployee(userId);
-    const limit = Math.min(100, Number(params.limit ?? 40));
+    const limit = Math.min(500, Number(params.limit ?? 40));
     const type = params.type && params.type !== 'all' ? params.type : undefined;
     const posts: any[] = [];
+    // ช่วงวันที่ — กรองตอนท้ายด้วย occurredAt เพราะแต่ละแหล่งใช้ชื่อคอลัมน์เวลาต่างกัน
+    const fromTs = params.from ? new Date(`${params.from}T00:00:00.000Z`).getTime() : null;
+    const toTs = params.to ? new Date(`${params.to}T23:59:59.999Z`).getTime() : null;
 
     // customer sub-records (conversation/deal/task/case/expense/quotation/...)
     if (!type || ['conversation', 'deal', 'task', 'case', 'expense', 'quotation', 'sales_order', 'contract', 'activity'].includes(type)) {
@@ -66,13 +69,18 @@ export class HomeService {
     if (!type || ['task', 'activity'].includes(type)) {
       const tasks = await this.prisma.task.findMany({
         where: {}, orderBy: { updatedAt: 'desc' }, take: 100,
-        include: { agency: { select: { name: true } }, assignedTo: { select: { name: true } } },
+        include: {
+          agency: { select: { name: true } },
+          // Employee ไม่มีรูป ต้องดึงผ่าน user ที่ผูกไว้
+          assignedTo: { select: { name: true, user: { select: { photoUrl: true } } } },
+        },
       });
       for (const t of tasks) {
         posts.push({
           id: `task-${t.id}`, type: t.status === 'done' ? 'task_completed' : 'assigned',
           occurredAt: t.doneAt ?? t.updatedAt,
           actor: t.assignedTo?.name,
+          actorPhoto: t.assignedTo?.user?.photoUrl ?? null,
           title: t.title,
           customerName: t.agency?.name ?? t.customerName ?? '',
           description: t.description ?? '',
@@ -85,13 +93,21 @@ export class HomeService {
     if (!type || type === 'activity') {
       const reports = await this.prisma.visitReport.findMany({
         where: { summary: { not: null } }, orderBy: { createdAt: 'desc' }, take: 60,
-        include: { visitPlan: { include: { agency: { select: { name: true } }, employee: { select: { name: true } } } } },
+        include: {
+          visitPlan: {
+            include: {
+              agency: { select: { name: true } },
+              employee: { select: { name: true, user: { select: { photoUrl: true } } } },
+            },
+          },
+        },
       });
       for (const r of reports) {
         posts.push({
           id: `vr-${r.id}`, type: 'activity',
           occurredAt: r.createdAt,
           actor: r.visitPlan?.employee?.name,
+          actorPhoto: r.visitPlan?.employee?.user?.photoUrl ?? null,
           title: 'Site Visit',
           customerName: r.visitPlan?.agency?.name ?? '',
           description: r.summary ?? '',
@@ -106,14 +122,16 @@ export class HomeService {
       const saleIds = [...new Set(bookings.map((b) => b.saleId).filter(Boolean) as string[])];
       const [ags, sales] = await Promise.all([
         agIds.length ? this.prisma.agency.findMany({ where: { id: { in: agIds } }, select: { id: true, name: true } }) : [],
-        saleIds.length ? this.prisma.user.findMany({ where: { id: { in: saleIds } }, select: { id: true, name: true } }) : [],
+        saleIds.length ? this.prisma.user.findMany({ where: { id: { in: saleIds } }, select: { id: true, name: true, photoUrl: true } }) : [],
       ]);
       const agMap = new Map(ags.map((a) => [a.id, a.name]));
       const saleMap = new Map(sales.map((s) => [s.id, s.name]));
+      const salePhoto = new Map(sales.map((s) => [s.id, s.photoUrl]));
       for (const b of bookings) {
         posts.push({
           id: `bk-${b.id}`, type: 'booking', occurredAt: b.createdAt,
           actor: b.saleId ? saleMap.get(b.saleId) : undefined,
+          actorPhoto: b.saleId ? salePhoto.get(b.saleId) ?? null : null,
           title: `Booking · ${b.status}`,
           customerName: (b.agencyId ? agMap.get(b.agencyId) : undefined) ?? b.projectName ?? '',
           description: [b.customerName, b.unit].filter(Boolean).join(' · '),
@@ -146,10 +164,11 @@ export class HomeService {
       const saleIds = [...new Set(ovs.map((o) => o.saleId).filter(Boolean) as string[])];
       const [ags, sales] = await Promise.all([
         agIds.length ? this.prisma.agency.findMany({ where: { id: { in: agIds } }, select: { id: true, name: true } }) : [],
-        saleIds.length ? this.prisma.user.findMany({ where: { id: { in: saleIds } }, select: { id: true, name: true } }) : [],
+        saleIds.length ? this.prisma.user.findMany({ where: { id: { in: saleIds } }, select: { id: true, name: true, photoUrl: true } }) : [],
       ]);
       const agMap = new Map(ags.map((a) => [a.id, a.name]));
       const saleMap = new Map(sales.map((s) => [s.id, s.name]));
+      const salePhoto = new Map(sales.map((s) => [s.id, s.photoUrl]));
       const purposeLabel: Record<string, string> = {
         walk_in: 'Walk-in', appointment: 'Appointment', payment: 'Payment',
         document: 'Document', inspection: 'Follow-up', other: 'Other',
@@ -159,6 +178,7 @@ export class HomeService {
         posts.push({
           id: `ov-${o.id}`, type: 'office_visit', occurredAt: o.visitAt,
           actor: o.saleId ? saleMap.get(o.saleId) : undefined,
+          actorPhoto: o.saleId ? salePhoto.get(o.saleId) ?? null : null,
           title: `Office visit · ${purposeLabel[o.purpose] ?? o.purpose}`,
           customerName: o.customerName ?? (o.agencyId ? agMap.get(o.agencyId) : '') ?? '',
           description: [o.agencyId ? agMap.get(o.agencyId) : null, o.note, photoCount ? `📷 ${photoCount} photos` : null].filter(Boolean).join(' · '),
@@ -176,7 +196,7 @@ export class HomeService {
       const audits = await this.prisma.auditLog.findMany({
         where: entWhere as any,
         orderBy: { createdAt: 'desc' }, take: 150,
-        include: { user: { select: { name: true } } },
+        include: { user: { select: { name: true, photoUrl: true } } },
       }).catch(() => [] as any[]);
       const agIds = [...new Set(audits.filter((a) => a.entity === 'agency').map((a) => a.entityId).filter(Boolean) as string[])];
       const ags = agIds.length ? await this.prisma.agency.findMany({ where: { id: { in: agIds } }, select: { id: true, name: true } }) : [];
@@ -192,6 +212,7 @@ export class HomeService {
         posts.push({
           id: `au-${a.id}`, type: a.entity, occurredAt: a.createdAt,
           actor: a.user?.name,
+          actorPhoto: a.user?.photoUrl ?? null,
           title: `${verb[a.action] ?? a.action} ${entLabel[a.entity] ?? a.entity}`,
           customerName: name ?? '',
           description: changes.length ? `Changed: ${changes.join(', ')}` : (meta.action || ''),
@@ -204,12 +225,16 @@ export class HomeService {
     if (!type || ['visit', 'activity'].includes(type)) {
       const checkins = await this.prisma.visitCheckin.findMany({
         orderBy: { checkinAt: 'desc' }, take: 60,
-        include: { employee: { select: { name: true } }, visitPlan: { include: { agency: { select: { name: true } } } } },
+        include: {
+          employee: { select: { name: true, user: { select: { photoUrl: true } } } },
+          visitPlan: { include: { agency: { select: { name: true } } } },
+        },
       }).catch(() => [] as any[]);
       for (const c of checkins as any[]) {
         posts.push({
           id: `ci-${c.id}`, type: 'visit', occurredAt: c.checkinAt,
           actor: c.employee?.name,
+          actorPhoto: c.employee?.user?.photoUrl ?? null,
           title: 'Site Visit check-in',
           customerName: c.visitPlan?.agency?.name ?? '',
           description: `${c.distanceMeters ?? '?'} m · ${c.gpsStatus ?? ''}`,
@@ -231,14 +256,16 @@ export class HomeService {
       });
       const authorIds = [...new Set(visible.map((a) => a.authorId).filter(Boolean))];
       const authors = authorIds.length
-        ? await this.prisma.user.findMany({ where: { id: { in: authorIds } }, select: { id: true, name: true } }).catch(() => [])
+        ? await this.prisma.user.findMany({ where: { id: { in: authorIds } }, select: { id: true, name: true, photoUrl: true } }).catch(() => [])
         : [];
       const authorName = new Map(authors.map((u) => [u.id, u.name]));
+      const authorPhoto = new Map(authors.map((u) => [u.id, u.photoUrl]));
       for (const a of visible) {
         posts.push({
           id: `ann-${a.id}`, type: 'announcement',
           occurredAt: a.publishedAt ?? a.createdAt,
           actor: authorName.get(a.authorId) ?? '',
+          actorPhoto: authorPhoto.get(a.authorId) ?? null,
           title: `${a.isPinned ? '📌 ' : '📢 '}${a.title}`,
           customerName: '',
           description: a.summary ?? (a.content ? String(a.content).replace(/<[^>]*>/g, '').slice(0, 160) : ''),
@@ -249,9 +276,18 @@ export class HomeService {
       }
     }
 
-    posts.sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime());
+    const inRange = (fromTs == null && toTs == null)
+      ? posts
+      : posts.filter((p) => {
+          const ts = new Date(p.occurredAt).getTime();
+          if (Number.isNaN(ts)) return false;
+          if (fromTs != null && ts < fromTs) return false;
+          if (toTs != null && ts > toTs) return false;
+          return true;
+        });
+    inRange.sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime());
     void emp; // scope filtering hook (Me/team) — extend when owners are populated
-    return posts.slice(0, limit);
+    return inRange.slice(0, limit);
   }
 
   /** "Your Performance This Week" — user's counts this week. */
