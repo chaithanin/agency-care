@@ -27,6 +27,7 @@ import { ConversationLogModule } from './conversation-log/conversation-log.modul
 import { ActivityConversationModule } from './activity-conversation/activity-conversation.module';
 import { HelpRequestModule } from './help-request/help-request.module';
 import { AnnouncementModule } from './announcement/announcement.module';
+import { PromotionModule } from './promotion/promotion.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { SchedulingModule } from './scheduling/scheduling.module';
@@ -105,6 +106,7 @@ import { AgencyLocationModule } from './agency-location/agency-location.module';
     ActivityConversationModule,
     HelpRequestModule,
     AnnouncementModule,
+    PromotionModule,
     AnalyticsModule,
     DashboardModule,
     SchedulingModule,

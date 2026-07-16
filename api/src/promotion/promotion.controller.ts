@@ -1,0 +1,90 @@
+import {
+  BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query,
+  UploadedFile, UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
+import { PromotionService, PROMO_CATEGORIES, PROMO_PRIORITIES } from './promotion.service';
+import { Roles } from '../auth/guards';
+import { CurrentUser, RequestUser } from '../common/current-user.decorator';
+
+@Controller('promotions')
+export class PromotionController {
+  constructor(private svc: PromotionService) {}
+
+  /** ตัวเลือกสำหรับฟอร์ม */
+  @Get('options')
+  options() {
+    return { categories: PROMO_CATEGORIES, priorities: PROMO_PRIORITIES };
+  }
+
+  /** Promotion Feed — ทุก role ดูได้ (Sales/Agency Support ดูอย่างเดียว) */
+  @Get()
+  feed(
+    @CurrentUser() user: RequestUser,
+    @Query('category') category?: string,
+    @Query('status') status?: string,
+    @Query('projectId') projectId?: string,
+    @Query('search') search?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.svc.feed(user, { category, status, projectId, search, from, to, limit });
+  }
+
+  /** โปรฯ ที่ใช้ได้ตอนนี้ — สำหรับปุ่ม Apply Promotion ในหน้า Lead / Booking */
+  @Get('active')
+  active(@CurrentUser() user: RequestUser, @Query('projectId') projectId?: string) {
+    return this.svc.active(user, projectId);
+  }
+
+  @Get('dashboard')
+  dashboard(@CurrentUser() user: RequestUser) {
+    return this.svc.dashboard(user);
+  }
+
+  @Get(':id')
+  get(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.svc.get(user, id);
+  }
+
+  // ── สร้าง/แก้ไข/เผยแพร่: Admin · IT · Management · Marketing ────────────────
+  @Roles('admin', 'super_admin', 'manager', 'marketing')
+  @Post()
+  create(@CurrentUser() user: RequestUser, @Body() body: any) {
+    return this.svc.create(user, body);
+  }
+
+  @Roles('admin', 'super_admin', 'manager', 'marketing')
+  @Patch(':id')
+  update(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: any) {
+    return this.svc.update(user, id, body);
+  }
+
+  @Roles('admin', 'super_admin', 'manager', 'marketing')
+  @Post(':id/publish')
+  publish(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.svc.publish(user, id);
+  }
+
+  @Roles('admin', 'super_admin', 'manager', 'marketing')
+  @Post(':id/cancel')
+  cancel(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.svc.cancel(user, id);
+  }
+
+  @Roles('admin', 'super_admin')
+  @Delete(':id')
+  remove(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.svc.remove(user, id);
+  }
+
+  @Roles('admin', 'super_admin', 'manager', 'marketing')
+  @Post('upload')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } }))
+  upload(@UploadedFile() file?: Express.Multer.File) {
+    if (!file) throw new BadRequestException('ต้องแนบไฟล์');
+    return this.svc.upload({ buffer: file.buffer, originalname: file.originalname, mimetype: file.mimetype });
+  }
+}
