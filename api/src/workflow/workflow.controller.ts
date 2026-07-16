@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
-import { JwtAuthGuard } from '../auth/guards';
+import { JwtAuthGuard, Roles } from '../auth/guards';
 import { WorkflowService, WorkflowStep } from './workflow.service';
 
 interface ReqUser { user: { id: string } }
@@ -44,6 +44,13 @@ export class WorkflowController {
   @Get('instances/:id')
   instance(@Param('id') id: string) {
     return this.svc.getInstance(id);
+  }
+
+  /** ยกเลิก workflow ที่สร้างผิด — ลบ instance พร้อมงานที่ยังไม่เสร็จของมัน */
+  @Roles('admin', 'manager', 'super_admin', 'closer')
+  @Delete('instances/:id')
+  deleteInstance(@Param('id') id: string) {
+    return this.svc.deleteInstance(id);
   }
 
   @Post('instances')

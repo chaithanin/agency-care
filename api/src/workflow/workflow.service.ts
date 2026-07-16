@@ -47,6 +47,27 @@ export class WorkflowService {
     return this.prisma.workflowTemplate.update({ where: { id }, data: { isActive: false } });
   }
 
+  /**
+   * ยกเลิก workflow ทั้งอัน — ลบเฉพาะงานที่ยังไม่เสร็จ
+   * งานที่ทำเสร็จไปแล้วเก็บไว้ (ตัดสายจาก workflow เฉย ๆ) เพราะเป็นประวัติการทำงานจริง ไม่ควรลบทิ้ง
+   */
+  async deleteInstance(id: string) {
+    const inst = await this.prisma.workflowInstance.findUnique({ where: { id } });
+    if (!inst) throw new NotFoundException('ไม่พบ workflow');
+    const removed = await this.prisma.task.deleteMany({
+      where: { workflowInstanceId: id, status: { not: 'done' } },
+    });
+    const kept = await this.prisma.task.updateMany({
+      where: { workflowInstanceId: id, status: 'done' },
+      data: { workflowInstanceId: null, workflowStep: null },
+    });
+    await this.prisma.workflowInstance.delete({ where: { id } });
+    this.logger.log(
+      `Workflow ${id} deleted — removed ${removed.count} unfinished task(s), kept ${kept.count} completed`,
+    );
+    return { ok: true, removedTasks: removed.count, keptCompletedTasks: kept.count };
+  }
+
   // ── Instances ────────────────────────────────────────────────────────
   async listInstances(params: { entityType?: string; entityId?: string; assignedToId?: string; status?: string }) {
     const instances = await this.prisma.workflowInstance.findMany({
