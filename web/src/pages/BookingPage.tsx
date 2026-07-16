@@ -6,6 +6,7 @@ import {
 } from '@mui/material';
 import { Add, ArrowForward, Cancel, Refresh } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
+import AgencyCard from '../components/AgencyCard';
 
 const STAGES = ['reserve', 'booking', 'deposit', 'contract', 'transfer', 'completed'] as const;
 const STAGE_LABEL: Record<string, string> = {
@@ -34,6 +35,7 @@ const emptyForm = {
 };
 
 export default function BookingPage() {
+  const [cardFor, setCardFor] = useState<string | null>(null);
   const isMobile = useMediaQuery('(max-width:600px)');
   const [rows, setRows] = useState<Booking[]>([]);
   const [summary, setSummary] = useState<Record<string, number>>({});
@@ -184,7 +186,12 @@ export default function BookingPage() {
                   <TableRow key={b.id} hover>
                     <TableCell sx={{ fontWeight: 700 }}>{b.bookingNo}</TableCell>
                     <TableCell>{b.projectDisplay ?? '-'}</TableCell>
-                    <TableCell sx={{ maxWidth: 160 }}><Typography variant="body2" noWrap>{b.agencyName ?? '-'}</Typography></TableCell>
+                    <TableCell sx={{ maxWidth: 160 }}>
+                      {b.agencyName && (b as any).agencyId ? (
+                        <Typography variant="body2" noWrap onClick={() => setCardFor((b as any).agencyId)}
+                          sx={{ cursor: 'pointer', color: 'primary.main', '&:hover': { textDecoration: 'underline' } }}>{b.agencyName}</Typography>
+                      ) : <Typography variant="body2" noWrap>{b.agencyName ?? '-'}</Typography>}
+                    </TableCell>
                     <TableCell><Typography variant="caption">{[b.building, b.floor, b.unit, b.roomType].filter(Boolean).join(' / ') || '-'}</Typography></TableCell>
                     <TableCell>{b.customerName ?? '-'}</TableCell>
                     <TableCell>{b.saleName ?? '-'}</TableCell>
@@ -288,6 +295,8 @@ export default function BookingPage() {
           <Button variant="contained" color="error" onClick={doCancel}>Confirm Cancel</Button>
         </DialogActions>
       </Dialog>
+
+      <AgencyCard agencyId={cardFor} onClose={() => setCardFor(null)} />
     </Box>
   );
 }

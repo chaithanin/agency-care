@@ -7,6 +7,7 @@ import {
 } from '@mui/material';
 import { Refresh, Stars, TrendingUp, Search, Groups } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
+import AgencyCard from '../components/AgencyCard';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import { useRegisterExport } from '../context/ExportContext';
 
@@ -29,6 +30,7 @@ interface AgencyReport {
 }
 
 export default function AgencyScorePage() {
+  const [cardFor, setCardFor] = useState<string | null>(null);
   const [report, setReport] = useState<AgencyReport[]>([]);
   const [scores, setScores] = useState<Score[]>([]);
   const [leaderboard, setLeaderboard] = useState<Score[]>([]);
@@ -178,7 +180,8 @@ export default function AgencyScorePage() {
                   ) : filtered.slice(0, 500).map((r) => (
                     <TableRow key={r.id} hover>
                       <TableCell sx={{ maxWidth: 200 }}>
-                        <Typography variant="body2" fontWeight={700} noWrap>{r.name}</Typography>
+                        <Typography variant="body2" fontWeight={700} noWrap onClick={() => setCardFor(r.id)}
+                          sx={{ cursor: 'pointer', color: 'primary.main', '&:hover': { textDecoration: 'underline' } }}>{r.name}</Typography>
                         <Typography variant="caption" color="text.secondary">{r.code} · {r.province || r.zone || '—'} · <Chip component="span" label={r.level ?? '—'} size="small" sx={{ height: 16, fontSize: 9 }} /></Typography>
                       </TableCell>
                       <TableCell>{r.nationality || '—'}</TableCell>
@@ -263,6 +266,7 @@ export default function AgencyScorePage() {
           </Paper>
         </>
       )}
+      <AgencyCard agencyId={cardFor} onClose={() => setCardFor(null)} />
     </Box>
   );
 }

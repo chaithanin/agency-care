@@ -8,6 +8,7 @@ import AddBusinessRoundedIcon from '@mui/icons-material/AddBusinessRounded';
 import PhotoCameraRoundedIcon from '@mui/icons-material/PhotoCameraRounded';
 import CloseRoundedIcon from '@mui/icons-material/Close';
 import { api } from '../api/client';
+import AgencyCard from '../components/AgencyCard';
 import { useAuth } from '../auth/AuthContext';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import OfficeVisitDialog from '../components/OfficeVisitDialog';
@@ -19,6 +20,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 interface UserOpt { id: string; name: string }
 
 export default function OfficeVisitsPage() {
+  const [cardFor, setCardFor] = useState<string | null>(null);
   const { user } = useAuth();
   const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '');
   const isMobile = useMediaQuery('(max-width:600px)');
@@ -143,7 +145,14 @@ export default function OfficeVisitsPage() {
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>{new Date(r.visitAt).toLocaleString('th-TH', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</TableCell>
                   <TableCell>{r.customerName}</TableCell>
                   <TableCell>{purposeEmoji(r.purpose)} {purposeLabel(r.purpose)}</TableCell>
-                  <TableCell>{r.agencyName ?? '-'}</TableCell>
+                  <TableCell>
+                    {r.agencyName && (r as any).agencyId ? (
+                      <Typography variant="body2" onClick={() => setCardFor((r as any).agencyId)}
+                        sx={{ cursor: 'pointer', color: 'primary.main', '&:hover': { textDecoration: 'underline' } }}>
+                        {r.agencyName}
+                      </Typography>
+                    ) : (r.agencyName ?? '-')}
+                  </TableCell>
                   <TableCell>{r.saleName ?? '-'}</TableCell>
                   <TableCell align="center">{(r.photoCount ?? r.photos?.length ?? 0) > 0 ? `📷 ${r.photoCount ?? r.photos.length}` : '-'}</TableCell>
                   <TableCell>
@@ -200,6 +209,8 @@ export default function OfficeVisitsPage() {
           </>
         )}
       </Dialog>
+
+      <AgencyCard agencyId={cardFor} onClose={() => setCardFor(null)} />
     </Box>
   );
 }

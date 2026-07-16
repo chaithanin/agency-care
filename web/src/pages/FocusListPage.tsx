@@ -7,6 +7,7 @@ import StarIcon from '@mui/icons-material/Star';
 import StarBorderIcon from '@mui/icons-material/StarBorder';
 import GpsFixedIcon from '@mui/icons-material/GpsFixed';
 import { api } from '../api/client';
+import AgencyCard from '../components/AgencyCard';
 
 interface FocusRow {
   id: string; code: string; name: string; zone?: string; tier: string; grade?: string;
@@ -14,6 +15,7 @@ interface FocusRow {
 }
 
 export default function FocusListPage() {
+  const [cardFor, setCardFor] = useState<string | null>(null);
   const isMobile = useMediaQuery('(max-width:600px)');
   const [rows, setRows] = useState<FocusRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -57,7 +59,8 @@ export default function FocusListPage() {
                         </IconButton>
                       </Tooltip>
                       <Box sx={{ minWidth: 0 }}>
-                        <Typography variant="body2" fontWeight={600} noWrap>{r.name}</Typography>
+                        <Typography variant="body2" fontWeight={600} noWrap onClick={() => setCardFor(r.id)}
+                          sx={{ cursor: 'pointer', color: 'primary.main', '&:hover': { textDecoration: 'underline' } }}>{r.name}</Typography>
                         <Typography variant="caption" color="text.secondary">{r.code}{r.phone ? ` · ${r.phone}` : ''}</Typography>
                       </Box>
                     </Stack>
@@ -91,7 +94,8 @@ export default function FocusListPage() {
                         </IconButton>
                       </Tooltip>
                     </TableCell>
-                    <TableCell><Typography variant="body2" fontWeight={600}>{r.name}</Typography>
+                    <TableCell><Typography variant="body2" fontWeight={600} onClick={() => setCardFor(r.id)}
+                      sx={{ cursor: 'pointer', color: 'primary.main', '&:hover': { textDecoration: 'underline' } }}>{r.name}</Typography>
                       <Typography variant="caption" color="text.secondary">{r.code}{r.phone ? ` · ${r.phone}` : ''}</Typography></TableCell>
                     <TableCell>{r.grade ? <Chip size="small" color={r.grade.startsWith('A') ? 'success' : 'default'} label={r.grade} /> : <Typography variant="caption" color="text.disabled">—</Typography>}</TableCell>
                     <TableCell><Typography variant="caption">{r.zone || '—'}</Typography></TableCell>
@@ -106,6 +110,8 @@ export default function FocusListPage() {
             </Table>
           )}
       </Paper>
+
+      <AgencyCard agencyId={cardFor} onClose={() => setCardFor(null)} onSaved={load} />
     </Box>
   );
 }
