@@ -583,6 +583,31 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     `);
     await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "units_project_room_key" ON "units"("project","room")`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "units_project_status_idx" ON "units"("project","status")`).catch(() => {});
+    // promo / furniture columns (docx: mark priority/hot-deal units)
+    for (const col of [
+      `ADD COLUMN IF NOT EXISTS "furniture" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "is_promo" BOOLEAN NOT NULL DEFAULT false`,
+      `ADD COLUMN IF NOT EXISTS "promo_note" TEXT`,
+    ]) {
+      await this.$executeRawUnsafe(`ALTER TABLE "units" ${col}`).catch(() => {});
+    }
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "units_is_promo_idx" ON "units"("is_promo")`).catch(() => {});
+    // price history table (docx: keep price history)
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "unit_price_history" (
+        "id" TEXT NOT NULL,
+        "unit_id" TEXT NOT NULL,
+        "price_tc" DOUBLE PRECISION,
+        "price_fq" DOUBLE PRECISION,
+        "price_tq" DOUBLE PRECISION,
+        "changed_by" TEXT,
+        "source" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "unit_price_history_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "unit_price_history_unit_id_created_at_idx" ON "unit_price_history"("unit_id","created_at")`).catch(() => {});
+    this.logger.log('units promo/price-history ready');
 
     await this.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "broadcasts" (

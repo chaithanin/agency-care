@@ -23,13 +23,33 @@ export class BookingController {
   }
 
   @Get('units')
-  units(@Query('project') project?: string, @Query('status') status?: string, @Query('q') q?: string) {
-    return this.service.listUnits({ project, status, q });
+  units(
+    @Query('project') project?: string, @Query('status') status?: string, @Query('q') q?: string,
+    @Query('type') type?: string, @Query('promo') promo?: string,
+    @Query('minPrice') minPrice?: string, @Query('maxPrice') maxPrice?: string,
+  ) {
+    return this.service.listUnits({ project, status, q, type, promo, minPrice, maxPrice });
+  }
+
+  // สรุป price list ต่อโครงการ (จำนวน/ว่าง/จอง/promo/ช่วงราคา)
+  @Get('price-list-stats')
+  priceListStats() {
+    return this.service.priceListStats();
+  }
+
+  @Get('units/:id/price-history')
+  unitPriceHistory(@Param('id') id: string) {
+    return this.service.unitPriceHistory(id);
+  }
+
+  @Patch('units/:id/promo')
+  setUnitPromo(@Param('id') id: string, @Body() body: { isPromo: boolean; promoNote?: string }) {
+    return this.service.setUnitPromo(id, !!body.isPromo, body.promoNote);
   }
 
   @Post('units/import')
-  importUnits(@Body() body: { rows: Record<string, unknown>[] }) {
-    return this.service.bulkImportUnits(body.rows ?? []);
+  importUnits(@Body() body: { rows: Record<string, unknown>[] }, @CurrentUser('id') userId?: string) {
+    return this.service.bulkImportUnits(body.rows ?? [], userId);
   }
 
   @Post()

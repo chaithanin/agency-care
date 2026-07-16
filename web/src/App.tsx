@@ -70,6 +70,7 @@ import ProjectsPage from './pages/ProjectsPage';
 import BlueprintPage from './pages/BlueprintPage';
 import AgencyMatrixPage from './pages/AgencyMatrixPage';
 import BookingPage from './pages/BookingPage';
+import PriceListPage from './pages/PriceListPage';
 import VenioHub from './pages/VenioHub';
 import AgencyHub from './pages/AgencyHub';
 import ReportsHub from './pages/ReportsHub';
@@ -166,6 +167,7 @@ export default function App() {
             <Route path="/deposits" element={<DepositTrackingPage />} />
             <Route path="/onboarding" element={<OnboardingPage />} />
             <Route path="/projects" element={<ProjectsPage />} />
+            <Route path="/price-list" element={<PriceListPage />} />
             <Route path="/venio" element={<VenioHub />} />
             <Route path="/expenses-venio" element={<Navigate to="/venio?section=expense" replace />} />
             <Route path="/deals-venio" element={<Navigate to="/venio?section=deals" replace />} />
@@ -183,6 +185,7 @@ export default function App() {
             <Route path="/promotions" element={<PromotionsPage />} />
             <Route path="/regulations" element={<RegulationsPage />} />
             <Route path="/agency-location-verification" element={<AgencyLocationVerificationPage />} />
+            <Route path="/price-list" element={<PriceListPage />} />
             <Route path="/my-day" element={<MyDayPage />} />
             <Route path="/calendar" element={<CalendarPage />} />
             <Route path="/activity-calendar" element={<PremiumActivityCalendar />} />

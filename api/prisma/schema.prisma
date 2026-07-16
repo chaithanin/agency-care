@@ -2455,14 +2455,35 @@ model Unit {
   priceTC   Float?   @map("price_tc")
   priceFQ   Float?   @map("price_fq")
   priceTQ   Float?   @map("price_tq")
+  furniture String?
+  isPromo   Boolean  @default(false) @map("is_promo")   // hot deal / priority unit (docx: mark priority units)
+  promoNote String?  @map("promo_note")                 // เงื่อนไขโปร/ส่วนลดของยูนิตนี้
   note      String?
   bookingId String?  @map("booking_id")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
+  priceHistory UnitPriceHistory[]
 
   @@unique([project, room])
   @@index([project, status])
+  @@index([isPromo])
   @@map("units")
+}
+
+// ประวัติราคา — บันทึกทุกครั้งที่ราคายูนิตเปลี่ยน (docx: keep price history)
+model UnitPriceHistory {
+  id        String   @id @default(cuid())
+  unitId    String   @map("unit_id")
+  unit      Unit     @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  priceTC   Float?   @map("price_tc")
+  priceFQ   Float?   @map("price_fq")
+  priceTQ   Float?   @map("price_tq")
+  changedBy String?  @map("changed_by")   // user id/ชื่อ ที่ทำให้เปลี่ยน (import/manual)
+  source    String?  // import / manual
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([unitId, createdAt])
+  @@map("unit_price_history")
 }
 
 // Agency Activity Matrix — ปฏิทิน matrix (แถว=agency, คอลัมน์=วัน×5 กิจกรรม P/C/V/U/B)

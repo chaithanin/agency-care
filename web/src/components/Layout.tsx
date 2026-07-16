@@ -181,6 +181,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/agency-location-verification', label: 'Location Verification', icon: <MyLocationRoundedIcon /> },
       { to: '/onboarding', label: 'Onboarding', icon: <RocketLaunchRoundedIcon /> },
       { to: '/projects', label: 'Projects & Assets', icon: <ApartmentRoundedIcon /> },
+      { to: '/price-list', label: 'Price List', icon: <SellRoundedIcon /> },
       { to: '/team', label: 'Team', icon: <GroupsRoundedIcon /> },
     ] },
     { key: 'field', label: 'Field', items: [
@@ -234,6 +235,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },
     { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
     { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
+    { to: '/price-list', label: 'Price List', icon: <ApartmentRoundedIcon /> },
     { to: '/my-day', label: 'My Day', icon: <TodayRoundedIcon /> },
     { to: '/route', label: 'Route', icon: <RouteRoundedIcon /> },
     { to: '/tasks', label: 'Task', icon: <AssignmentRoundedIcon /> },

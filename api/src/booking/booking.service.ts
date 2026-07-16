@@ -129,35 +129,96 @@ export class BookingService {
     return rows.map((r) => r.project);
   }
 
-  async listUnits(params: { project?: string; status?: string; q?: string }) {
+  async listUnits(params: { project?: string; status?: string; q?: string; type?: string; promo?: string; minPrice?: string; maxPrice?: string }) {
     const where: Record<string, unknown> = {};
     if (params.project) where.project = params.project;
     if (params.status) where.status = params.status;
-    if (params.q) where.room = { contains: params.q, mode: 'insensitive' };
-    return this.prisma.unit.findMany({ where, orderBy: [{ building: 'asc' }, { room: 'asc' }], take: 2000 });
+    if (params.type) where.roomType = params.type;
+    if (params.promo === 'true') where.isPromo = true;
+    if (params.q) {
+      where.OR = [
+        { room: { contains: params.q, mode: 'insensitive' } },
+        { view: { contains: params.q, mode: 'insensitive' } },
+        { roomType: { contains: params.q, mode: 'insensitive' } },
+      ];
+    }
+    // ช่วงราคา — เทียบกับ priceFQ (ราคาอ้างอิงหลัก)
+    const min = params.minPrice ? Number(params.minPrice) : undefined;
+    const max = params.maxPrice ? Number(params.maxPrice) : undefined;
+    if (min != null || max != null) {
+      where.priceFQ = { ...(min != null ? { gte: min } : {}), ...(max != null ? { lte: max } : {}) };
+    }
+    return this.prisma.unit.findMany({ where, orderBy: [{ building: 'asc' }, { floor: 'asc' }, { room: 'asc' }], take: 3000 });
   }
 
-  async bulkImportUnits(rows: Record<string, unknown>[]) {
-    let created = 0, updated = 0;
+  // สรุป price list ต่อโครงการ — จำนวนยูนิต/ว่าง/จอง/promo + ช่วงราคา (สำหรับหน้า Price List)
+  async priceListStats() {
+    const grouped = await this.prisma.unit.groupBy({ by: ['project', 'status'], _count: { _all: true } });
+    const promo = await this.prisma.unit.groupBy({ by: ['project'], where: { isPromo: true }, _count: { _all: true } });
+    const price = await this.prisma.unit.groupBy({ by: ['project'], _min: { priceFQ: true }, _max: { priceFQ: true } });
+    const promoMap = new Map(promo.map((p) => [p.project, p._count._all]));
+    const priceMap = new Map(price.map((p) => [p.project, { min: p._min.priceFQ, max: p._max.priceFQ }]));
+    const byProject: Record<string, { project: string; total: number; available: number; booked: number; other: number; promo: number; minPrice: number | null; maxPrice: number | null }> = {};
+    for (const g of grouped) {
+      const p = (byProject[g.project] ??= { project: g.project, total: 0, available: 0, booked: 0, other: 0, promo: promoMap.get(g.project) ?? 0, minPrice: priceMap.get(g.project)?.min ?? null, maxPrice: priceMap.get(g.project)?.max ?? null });
+      const n = g._count._all;
+      p.total += n;
+      if (g.status === 'available') p.available += n;
+      else if (g.status === 'booked') p.booked += n;
+      else p.other += n;
+    }
+    return Object.values(byProject).sort((a, b) => b.total - a.total);
+  }
+
+  // ตั้ง/ยกเลิก promo (hot deal) ให้ยูนิต
+  async setUnitPromo(id: string, isPromo: boolean, promoNote?: string) {
+    return this.prisma.unit.update({ where: { id }, data: { isPromo, promoNote: promoNote ?? null } });
+  }
+
+  async unitPriceHistory(id: string) {
+    return this.prisma.unitPriceHistory.findMany({ where: { unitId: id }, orderBy: { createdAt: 'desc' }, take: 100 });
+  }
+
+  async bulkImportUnits(rows: Record<string, unknown>[], changedBy?: string) {
+    let created = 0, updated = 0, priceChanges = 0;
+    const num = (v: unknown) => {
+      if (v == null || v === '' || v === '-') return null;
+      const n = Number(String(v).replace(/[,\s]/g, ''));   // "2,574,000.00" → 2574000
+      return Number.isFinite(n) ? n : null;
+    };
     for (const r of rows) {
       const project = String(r.project || '').trim();
       const room = String(r.room || '').trim();
       if (!project || !room) continue;
       const data = {
-        building: (r.building as string) || null, floor: (r.floor as string) || null,
+        building: (r.building as string) || null, floor: (r.floor as string) ? String(r.floor) : null,
         roomType: (r.roomType as string) || null,
-        status: (r.status as string) || 'available',
-        size: (r.size as string) || null, view: (r.view as string) || null,
-        priceTC: r.priceTC == null ? null : Number(r.priceTC),
-        priceFQ: r.priceFQ == null ? null : Number(r.priceFQ),
-        priceTQ: r.priceTQ == null ? null : Number(r.priceTQ),
+        status: String(r.status || 'available').trim().toLowerCase(),
+        size: r.size != null ? String(r.size) : null, view: (r.view as string) || null,
+        priceTC: num(r.priceTC), priceFQ: num(r.priceFQ), priceTQ: num(r.priceTQ),
+        furniture: (r.furniture as string) || null,
         note: (r.note as string) || null,
       };
       const ex = await this.prisma.unit.findUnique({ where: { project_room: { project, room } } });
-      if (ex) { await this.prisma.unit.update({ where: { id: ex.id }, data }); updated++; }
-      else { await this.prisma.unit.create({ data: { project, room, ...data } }); created++; }
+      if (ex) {
+        const priceChanged = ex.priceTC !== data.priceTC || ex.priceFQ !== data.priceFQ || ex.priceTQ !== data.priceTQ;
+        await this.prisma.unit.update({ where: { id: ex.id }, data });
+        if (priceChanged) {
+          await this.prisma.unitPriceHistory.create({
+            data: { unitId: ex.id, priceTC: data.priceTC, priceFQ: data.priceFQ, priceTQ: data.priceTQ, changedBy: changedBy ?? null, source: 'import' },
+          }).catch(() => {});
+          priceChanges++;
+        }
+        updated++;
+      } else {
+        const u = await this.prisma.unit.create({ data: { project, room, ...data } });
+        await this.prisma.unitPriceHistory.create({
+          data: { unitId: u.id, priceTC: data.priceTC, priceFQ: data.priceFQ, priceTQ: data.priceTQ, changedBy: changedBy ?? null, source: 'import' },
+        }).catch(() => {});
+        created++;
+      }
     }
-    return { created, updated };
+    return { created, updated, priceChanges };
   }
 
   async summary(user: RequestUser) {
