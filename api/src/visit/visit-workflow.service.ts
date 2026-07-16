@@ -32,6 +32,7 @@ const STEP_LABELS: Record<string, string> = {
   customer_arrival: 'Customer Arrival', unit_viewing: 'Unit Viewing', feedback: 'Feedback',
   attendance: 'Attendance', training: 'Training', evaluation: 'Evaluation', certificate: 'Certificate',
   follow_up: 'Follow-up',
+  appointment_set: 'Appointment Set', confirm_appointment: 'Confirm Appointment',
 };
 const AUTO_STEPS = new Set(['plan', 'checklist', 'checkin', 'activity', 'conversation', 'outcome', 'next_action', 'checkout']);
 
@@ -48,6 +49,11 @@ export const WORKFLOW_TEMPLATES: Record<string, { label: string; steps: string[]
   call_followup: {
     label: 'Call Follow-up',
     steps: ['plan', 'call', 'conversation', 'outcome', 'next_action'],
+  },
+  // โทรเพื่อ "นัดหมาย" — ต่างจาก Call Follow-up ตรงที่จบด้วยการยืนยันนัดและลงวันในปฏิทิน
+  call_appointment: {
+    label: 'Call Appointment',
+    steps: ['plan', 'call', 'conversation', 'appointment_set', 'confirm_appointment', 'outcome', 'next_action'],
   },
   bring_customer: {
     label: 'Bring Customer',
