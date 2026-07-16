@@ -36,9 +36,12 @@ export class AppointmentController {
 
   @Get('dashboard')
   async dashboard() {
-    const now = new Date();
-    const todayStart = new Date(now.toISOString().slice(0, 10) + 'T00:00:00+07:00');
-    const todayEnd = new Date(now.toISOString().slice(0, 10) + 'T23:59:59+07:00');
+    // apptDate / planDate เป็น @db.Date (เก็บเที่ยงคืน UTC) — Postgres จะ cast ขอบเวลาเป็น DATE ก่อนเทียบ
+    // ขอบแบบ +07:00 จึงกลายเป็น 2026-07-15 ถึง 2026-07-16 = คร่อม 2 วัน ทำให้งานเมื่อวานปนเข้ามา
+    // ต้องใช้ขอบ UTC ของวันเดียวกัน และคิด "วันนี้" ตามเวลาไทย ไม่ใช่ UTC (ก่อน 07:00 ไทย วันที่ UTC ยังเป็นเมื่อวาน)
+    const bkkToday = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
+    const todayStart = new Date(`${bkkToday}T00:00:00.000Z`);
+    const todayEnd = new Date(`${bkkToday}T23:59:59.999Z`);
 
     const [total, confirmed, pending, cancelled, completed, noShow, apptToday, plansToday] = await Promise.all([
       this.db.appointment.count({ where: { apptDate: { gte: todayStart, lte: todayEnd } } }),
