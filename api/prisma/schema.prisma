@@ -2620,6 +2620,79 @@ model HelpRequestEvent {
 // Announcement / News Feed — ประกาศข่าวสารถึงกลุ่มเป้าหมาย + read tracking
 // ============================================================
 // ============================================================
+// Rules & Regulations — เอกสารทางการที่ต้องมีเวอร์ชันและต้องกดรับทราบ
+//
+// แกนที่ต่างจาก Announcement: การรับทราบผูกกับ "เวอร์ชัน" ไม่ใช่ตัวเอกสาร
+// พอออก V3 ทุกคนต้องกดรับทราบใหม่ แต่ประวัติที่เคยกด V1/V2 ต้องอยู่ครบ
+// ถ้าผูกกับเอกสาร (แบบ AnnouncementRead) จะต้องเลือกอย่างใดอย่างหนึ่ง:
+// ล้างของเก่าทิ้ง (เสียประวัติ) หรือไม่ล้าง (คนไม่ต้องอ่านฉบับใหม่) — ผิดทั้งคู่
+// ============================================================
+model Regulation {
+  id          String   @id @default(cuid())
+  title       String
+  docNumber   String?  @map("doc_number")
+  category    String   // company_policy|sales_sop|agency_sop|hr_policy|code_of_conduct|it_policy|compliance|commission|other
+  description String?
+
+  // audience — กติกาเดียวกับ Announcement/Promotion
+  audienceType String   @default("all") @map("audience_type") // all|role|team|user
+  audienceRoles String[] @default([]) @map("audience_roles")
+  audienceTeamIds String[] @default([]) @map("audience_team_ids")
+  audienceUserIds String[] @default([]) @map("audience_user_ids")
+
+  isActive    Boolean  @default(true) @map("is_active")
+  authorId    String   @map("author_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  versions    RegulationVersion[]
+
+  @@index([category])
+  @@map("regulations")
+}
+
+model RegulationVersion {
+  id           String    @id @default(cuid())
+  regulationId String    @map("regulation_id")
+  version      Int                                 // 1, 2, 3...
+  content      String?   @db.Text                  // rich text
+  attachments  Json      @default("[]")            // [{url,name,size}]
+  effectiveDate DateTime @map("effective_date") @db.Date
+  expiryDate   DateTime? @map("expiry_date") @db.Date
+  changeNote   String?   @map("change_note")       // แก้อะไรจากเวอร์ชันก่อน
+  status       String    @default("draft")         // draft|published|superseded|expired
+  publishedAt  DateTime? @map("published_at")
+  authorId     String    @map("author_id")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  regulation   Regulation @relation(fields: [regulationId], references: [id], onDelete: Cascade)
+  acks         RegulationAck[]
+
+  @@unique([regulationId, version])
+  @@index([status])
+  @@map("regulation_versions")
+}
+
+// การรับทราบ — ผูกกับเวอร์ชัน ทำให้ V3 ต้องกดใหม่ โดยที่ของ V1/V2 ยังอยู่เป็นประวัติ
+model RegulationAck {
+  id        String   @id @default(cuid())
+  versionId String   @map("version_id")
+  userId    String   @map("user_id")
+  readAt    DateTime @default(now()) @map("read_at")
+  ackedAt   DateTime? @map("acked_at")
+  ipAddress String?  @map("ip_address")
+  device    String?
+  // กันเตือนซ้ำ — เตือน 1/3/7 วันอย่างละครั้ง
+  remindersSent String[] @default([]) @map("reminders_sent")
+
+  version   RegulationVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+
+  @@unique([versionId, userId])
+  @@index([userId])
+  @@map("regulation_acks")
+}
+
+// ============================================================
 // Promotion — แยกตารางจาก Announcement เพราะมี "ช่วงเวลาโปรฯ" ที่ Announcement ไม่มี
 // ช่วงโปรฯ (start_date–end_date) คนละเรื่องกับช่วงประกาศ (publish_at–expired_at)
 // เช่น ประกาศ 25 ก.ค. ว่าโปรฯ ใช้ได้ 1–31 ส.ค. → ประกาศขึ้นแล้วแต่โปรฯ ยังไม่เริ่ม

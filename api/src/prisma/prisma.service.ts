@@ -278,6 +278,57 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     )`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "promotion_reads_unique" ON "promotion_reads"("promotion_id", "user_id")`).catch(() => {});
     this.logger.log('Promotion tables ready');
+    // Rules & Regulations — การรับทราบผูกกับเวอร์ชัน ไม่ใช่ตัวเอกสาร
+    await this.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "regulations" (
+      "id" TEXT NOT NULL,
+      "title" TEXT NOT NULL,
+      "doc_number" TEXT,
+      "category" TEXT NOT NULL,
+      "description" TEXT,
+      "audience_type" TEXT NOT NULL DEFAULT 'all',
+      "audience_roles" TEXT[] DEFAULT '{}',
+      "audience_team_ids" TEXT[] DEFAULT '{}',
+      "audience_user_ids" TEXT[] DEFAULT '{}',
+      "is_active" BOOLEAN NOT NULL DEFAULT true,
+      "author_id" TEXT NOT NULL,
+      "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "regulations_pkey" PRIMARY KEY ("id")
+    )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "regulations_category_idx" ON "regulations"("category")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "regulation_versions" (
+      "id" TEXT NOT NULL,
+      "regulation_id" TEXT NOT NULL,
+      "version" INTEGER NOT NULL,
+      "content" TEXT,
+      "attachments" JSONB NOT NULL DEFAULT '[]',
+      "effective_date" DATE NOT NULL,
+      "expiry_date" DATE,
+      "change_note" TEXT,
+      "status" TEXT NOT NULL DEFAULT 'draft',
+      "published_at" TIMESTAMP(3),
+      "author_id" TEXT NOT NULL,
+      "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "regulation_versions_pkey" PRIMARY KEY ("id"),
+      CONSTRAINT "regulation_versions_reg_fk" FOREIGN KEY ("regulation_id") REFERENCES "regulations"("id") ON DELETE CASCADE
+    )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "regulation_versions_unique" ON "regulation_versions"("regulation_id", "version")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "regulation_versions_status_idx" ON "regulation_versions"("status")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "regulation_acks" (
+      "id" TEXT NOT NULL,
+      "version_id" TEXT NOT NULL,
+      "user_id" TEXT NOT NULL,
+      "read_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "acked_at" TIMESTAMP(3),
+      "ip_address" TEXT,
+      "device" TEXT,
+      "reminders_sent" TEXT[] DEFAULT '{}',
+      CONSTRAINT "regulation_acks_pkey" PRIMARY KEY ("id"),
+      CONSTRAINT "regulation_acks_ver_fk" FOREIGN KEY ("version_id") REFERENCES "regulation_versions"("id") ON DELETE CASCADE
+    )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "regulation_acks_unique" ON "regulation_acks"("version_id", "user_id")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "regulation_acks_user_idx" ON "regulation_acks"("user_id")`).catch(() => {});
+    this.logger.log('Regulation tables ready');
     await this.$executeRawUnsafe(
       `UPDATE "workflow_instances" SET "assignee_ids" = ARRAY["assigned_to_id"]
        WHERE cardinality("assignee_ids") = 0 AND "assigned_to_id" IS NOT NULL`,
