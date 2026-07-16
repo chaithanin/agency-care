@@ -16,6 +16,7 @@ import { useRealtime } from '../realtime/realtime';
 import { useAuth } from '../auth/AuthContext';
 import { ActivityExportDialog } from '../components/ActivityExportDialog';
 import CreateWorkflowDialog from '../components/CreateWorkflowDialog';
+import AgencyCard from '../components/AgencyCard';
 import SalePlanView from './SalePlanView';
 import AgencyMatrixPage from './AgencyMatrixPage';
 import MeetingLogView from './MeetingLogView';
@@ -1332,45 +1333,9 @@ export default function AppointmentPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Agency Detail Modal */}
-      <Dialog open={agencyDetailOpen} maxWidth="sm" fullWidth onClose={() => setAgencyDetailOpen(false)}>
-        <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Typography fontWeight={700}>Agency Details</Typography>
-          <IconButton onClick={() => setAgencyDetailOpen(false)} size="small"><Close /></IconButton>
-        </DialogTitle>
-        <DialogContent>
-          {selectedAgencyId ? (
-            <Stack spacing={1.5}>
-              {agencyOpts.find(a => a.id === selectedAgencyId) && (
-                <>
-                  <Box>
-                    <Typography variant="caption" color="text.secondary" display="block">Agency Name</Typography>
-                    <Typography fontWeight={700}>{agencyOpts.find(a => a.id === selectedAgencyId)?.name}</Typography>
-                  </Box>
-                  <Box>
-                    <Typography variant="caption" color="text.secondary" display="block">Agency Code</Typography>
-                    <Typography>{agencyOpts.find(a => a.id === selectedAgencyId)?.code}</Typography>
-                  </Box>
-                  {agencyOpts.find(a => a.id === selectedAgencyId)?.phone && (
-                    <Box>
-                      <Typography variant="caption" color="text.secondary" display="block">Phone</Typography>
-                      <Typography>{agencyOpts.find(a => a.id === selectedAgencyId)?.phone}</Typography>
-                    </Box>
-                  )}
-                  {agencyOpts.find(a => a.id === selectedAgencyId)?.managerName && (
-                    <Box>
-                      <Typography variant="caption" color="text.secondary" display="block">Manager</Typography>
-                      <Typography>{agencyOpts.find(a => a.id === selectedAgencyId)?.managerName}</Typography>
-                    </Box>
-                  )}
-                </>
-              )}
-            </Stack>
-          ) : (
-            <Typography color="text.secondary">Loading...</Typography>
-          )}
-        </DialogContent>
-      </Dialog>
+      {/* การ์ด agency ตัวเต็ม — ของเดิมโชว์แค่ 4 ฟิลด์จากข้อมูลที่ preload ไว้ */}
+      <AgencyCard agencyId={agencyDetailOpen ? selectedAgencyId : null} onClose={() => setAgencyDetailOpen(false)} />
+
     </Box>
   );
 }

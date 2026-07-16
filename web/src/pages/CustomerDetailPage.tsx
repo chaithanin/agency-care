@@ -6,12 +6,14 @@ import {
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import EditIcon from '@mui/icons-material/Edit';
+import AddTaskIcon from '@mui/icons-material/AddTask';
 import PhoneIcon from '@mui/icons-material/Phone';
 import SmartphoneIcon from '@mui/icons-material/Smartphone';
 import EmailIcon from '@mui/icons-material/Email';
 import StorefrontIcon from '@mui/icons-material/Storefront';
 import { api, errMsg } from '../api/client';
 import CustomerFormDialog from '../components/CustomerFormDialog';
+import CreateWorkflowDialog from '../components/CreateWorkflowDialog';
 import CustomerRecords from '../components/CustomerRecords';
 import QuotationTab from '../components/QuotationTab';
 
@@ -25,6 +27,7 @@ const TAB_KIND: Record<string, string> = { Contact: 'contact', Address: 'address
 const QUOTE_KIND: Record<string, string> = { Quotation: 'quotation', 'Sales Order': 'sales_order' };
 
 export default function CustomerDetailPage() {
+  const [taskOpen, setTaskOpen] = useState(false);
   const { id } = useParams();
   const navigate = useNavigate();
   const [c, setC] = useState<any>(null);
@@ -61,8 +64,20 @@ export default function CustomerDetailPage() {
         <Typography variant="h5" fontWeight={800}>{c.name}</Typography>
         <Chip size="small" label={c.languageTag || 'N/A'} />
         <Box sx={{ flexGrow: 1 }} />
+        {/* workflow ผูก customer ได้อยู่แล้ว (entityType) — ขาดแค่ทางเข้าจากหน้านี้ */}
+        <Button variant="outlined" startIcon={<AddTaskIcon />} onClick={() => setTaskOpen(true)}>
+          Create Task / Workflow
+        </Button>
         <Button variant="outlined" startIcon={<EditIcon />} onClick={() => setEditOpen(true)}>Edit</Button>
       </Stack>
+
+      {taskOpen && (
+        <CreateWorkflowDialog
+          entityType="customer" entityId={c.id} entityName={c.name}
+          agencyId={(c as any).agencyId ?? undefined}
+          onClose={() => setTaskOpen(false)}
+        />
+      )}
 
       <Grid container spacing={2}>
         {/* Main tab area */}
