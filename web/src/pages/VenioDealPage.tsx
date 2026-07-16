@@ -47,6 +47,7 @@ export default function VenioDealPage() {
   const [q, setQ] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [stageFilter, setStageFilter] = useState<string[]>([]); // เลือกได้หลาย stage พร้อมกัน (สเปก)
   const [pageSize, setPageSize] = useState<number | 'all'>(20);
 
   const load = useCallback(async () => {
@@ -81,9 +82,16 @@ export default function VenioDealPage() {
       }
       if (dateFrom && (!r.expectedCloseDate || r.expectedCloseDate.slice(0, 10) < dateFrom)) return false;
       if (dateTo && (!r.expectedCloseDate || r.expectedCloseDate.slice(0, 10) > dateTo)) return false;
+      if (stageFilter.length && !stageFilter.includes(r.stage)) return false;
       return true;
     });
-  }, [rows, q, dateFrom, dateTo]);
+  }, [rows, q, dateFrom, dateTo, stageFilter]);
+
+  // stage ที่มีอยู่จริงในข้อมูล — ไม่ hardcode เผื่อ Venio เพิ่ม stage ใหม่
+  const stageOptions = useMemo(
+    () => [...new Set(rows.map((r) => r.stage).filter(Boolean))].sort(),
+    [rows],
+  );
 
   const totalValue = filtered.reduce((s, r) => s + (r.value || 0), 0);
   const avgProb = filtered.length ? Math.round(filtered.reduce((s, r) => s + (r.probability || 0), 0) / filtered.length) : 0;
@@ -125,6 +133,15 @@ export default function VenioDealPage() {
           InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} />
         <TextField size="small" type="date" label="Close from" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
         <TextField size="small" type="date" label="To" value={dateTo} onChange={(e) => setDateTo(e.target.value)} InputLabelProps={{ shrink: true }} />
+        <TextField select size="small" label="Stage" value={stageFilter} sx={{ minWidth: 180 }}
+          SelectProps={{
+            multiple: true,
+            renderValue: (s: any) => (s as string[]).length ? (s as string[]).join(', ') : 'All stages',
+            displayEmpty: true,
+          }}
+          onChange={(e) => setStageFilter(typeof e.target.value === 'string' ? e.target.value.split(',') : (e.target.value as string[]))}>
+          {stageOptions.map((s) => <MenuItem key={s} value={s}>{s}</MenuItem>)}
+        </TextField>
         <TextField
           select size="small" label="Show" sx={{ minWidth: 110 }}
           value={String(pageSize)}
