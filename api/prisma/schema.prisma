@@ -2619,6 +2619,75 @@ model HelpRequestEvent {
 // ============================================================
 // Announcement / News Feed — ประกาศข่าวสารถึงกลุ่มเป้าหมาย + read tracking
 // ============================================================
+/**
+ * โปรโมชั่น — แยกตารางจาก Announcement เพราะมี "ช่วงเวลาโปรฯ" ที่ Announcement ไม่มี
+ *
+ * จุดสำคัญ: ช่วงโปรฯ (startDate–endDate) คนละเรื่องกับช่วงประกาศ (publishAt–expiredAt)
+ * เช่น ประกาศวันที่ 25 ก.ค. ว่าโปรฯ ใช้ได้ 1–31 ส.ค. → ประกาศขึ้นแล้วแต่โปรฯ ยังไม่เริ่ม
+ * สถานะ active/expired จึงยึดจากช่วงโปรฯ ไม่ใช่วันประกาศ
+ */
+model Promotion {
+  id           String    @id @default(cuid())
+  title        String
+  promoCode    String?   @map("promo_code")
+  category     String                              // project|sales|campaign|discount|free_gift|cashback|bank|commission|limited_time|other
+  description  String?   @db.Text
+  coverImage   String?   @map("cover_image")
+  attachments  Json      @default("[]")            // [{url,name,size}]
+  linkUrl      String?   @map("link_url")
+
+  // รายละเอียดโปรฯ
+  projectIds   String[]  @default([]) @map("project_ids") // โครงการที่ใช้ได้ (ว่าง = ทุกโครงการ)
+  discount     String?                             // "10%" หรือ "50,000 THB"
+  freeGifts    String?   @map("free_gifts")
+  eligibleCustomers String? @map("eligible_customers")
+  terms        String?   @db.Text                  // เงื่อนไข
+
+  // ช่วงเวลาที่โปรฯ ใช้ได้จริง
+  startDate    DateTime  @map("start_date") @db.Date
+  endDate      DateTime  @map("end_date") @db.Date
+
+  // ช่วงเวลาที่ "ประกาศ" ขึ้นหน้าจอ — คนละเรื่องกับช่วงโปรฯ
+  publishAt    DateTime? @map("publish_at")
+  expiredAt    DateTime? @map("expired_at")
+  publishedAt  DateTime? @map("published_at")
+
+  // audience — ใช้กติกาเดียวกับ Announcement
+  audienceType String    @default("all") @map("audience_type") // all|role|team|user
+  audienceRoles String[] @default([]) @map("audience_roles")
+  audienceTeamIds String[] @default([]) @map("audience_team_ids")
+  audienceUserIds String[] @default([]) @map("audience_user_ids")
+
+  priority     String    @default("normal")        // normal|important|urgent
+  status       String    @default("draft")         // draft|scheduled|active|expired|cancelled
+  isPinned     Boolean   @default(false) @map("is_pinned")
+
+  // กันเตือนซ้ำ — เตือนล่วงหน้า 7/3/1 วัน และวันหมดอายุ อย่างละครั้งเดียว
+  remindersSent String[] @default([]) @map("reminders_sent") // ['start','d7','d3','d1','expired']
+
+  authorId     String    @map("author_id")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  reads        PromotionRead[]
+
+  @@index([status, startDate, endDate])
+  @@index([category])
+  @@map("promotions")
+}
+
+model PromotionRead {
+  id          String    @id @default(cuid())
+  promotionId String    @map("promotion_id")
+  userId      String    @map("user_id")
+  readAt      DateTime  @default(now()) @map("read_at")
+
+  promotion   Promotion @relation(fields: [promotionId], references: [id], onDelete: Cascade)
+
+  @@unique([promotionId, userId])
+  @@map("promotion_reads")
+}
+
 model Announcement {
   id           String    @id @default(cuid())
   title        String

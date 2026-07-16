@@ -233,6 +233,51 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // Workflow: หลายคนร่วมทำ workflow เดียวกัน
     await this.$executeRawUnsafe(`ALTER TABLE "workflow_instances" ADD COLUMN IF NOT EXISTS "assignee_ids" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "workflow_instances" ADD COLUMN IF NOT EXISTS "steps" JSONB NOT NULL DEFAULT '[]'`).catch(() => {});
+    // Promotion — ช่วงโปรฯ (start/end) แยกจากช่วงประกาศ (publish/expired)
+    await this.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "promotions" (
+      "id" TEXT NOT NULL,
+      "title" TEXT NOT NULL,
+      "promo_code" TEXT,
+      "category" TEXT NOT NULL,
+      "description" TEXT,
+      "cover_image" TEXT,
+      "attachments" JSONB NOT NULL DEFAULT '[]',
+      "link_url" TEXT,
+      "project_ids" TEXT[] DEFAULT '{}',
+      "discount" TEXT,
+      "free_gifts" TEXT,
+      "eligible_customers" TEXT,
+      "terms" TEXT,
+      "start_date" DATE NOT NULL,
+      "end_date" DATE NOT NULL,
+      "publish_at" TIMESTAMP(3),
+      "expired_at" TIMESTAMP(3),
+      "published_at" TIMESTAMP(3),
+      "audience_type" TEXT NOT NULL DEFAULT 'all',
+      "audience_roles" TEXT[] DEFAULT '{}',
+      "audience_team_ids" TEXT[] DEFAULT '{}',
+      "audience_user_ids" TEXT[] DEFAULT '{}',
+      "priority" TEXT NOT NULL DEFAULT 'normal',
+      "status" TEXT NOT NULL DEFAULT 'draft',
+      "is_pinned" BOOLEAN NOT NULL DEFAULT false,
+      "reminders_sent" TEXT[] DEFAULT '{}',
+      "author_id" TEXT NOT NULL,
+      "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "promotions_pkey" PRIMARY KEY ("id")
+    )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "promotions_status_dates_idx" ON "promotions"("status", "start_date", "end_date")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "promotions_category_idx" ON "promotions"("category")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "promotion_reads" (
+      "id" TEXT NOT NULL,
+      "promotion_id" TEXT NOT NULL,
+      "user_id" TEXT NOT NULL,
+      "read_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "promotion_reads_pkey" PRIMARY KEY ("id"),
+      CONSTRAINT "promotion_reads_promotion_fk" FOREIGN KEY ("promotion_id") REFERENCES "promotions"("id") ON DELETE CASCADE
+    )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "promotion_reads_unique" ON "promotion_reads"("promotion_id", "user_id")`).catch(() => {});
+    this.logger.log('Promotion tables ready');
     await this.$executeRawUnsafe(
       `UPDATE "workflow_instances" SET "assignee_ids" = ARRAY["assigned_to_id"]
        WHERE cardinality("assignee_ids") = 0 AND "assigned_to_id" IS NOT NULL`,
