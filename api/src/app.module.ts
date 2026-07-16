@@ -28,6 +28,7 @@ import { ActivityConversationModule } from './activity-conversation/activity-con
 import { HelpRequestModule } from './help-request/help-request.module';
 import { AnnouncementModule } from './announcement/announcement.module';
 import { PromotionModule } from './promotion/promotion.module';
+import { RegulationModule } from './regulation/regulation.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { SchedulingModule } from './scheduling/scheduling.module';
@@ -107,6 +108,7 @@ import { AgencyLocationModule } from './agency-location/agency-location.module';
     HelpRequestModule,
     AnnouncementModule,
     PromotionModule,
+    RegulationModule,
     AnalyticsModule,
     DashboardModule,
     SchedulingModule,
