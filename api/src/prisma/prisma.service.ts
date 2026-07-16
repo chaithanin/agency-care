@@ -329,6 +329,27 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "regulation_acks_unique" ON "regulation_acks"("version_id", "user_id")`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "regulation_acks_user_idx" ON "regulation_acks"("user_id")`).catch(() => {});
     this.logger.log('Regulation tables ready');
+    // AgencyStaff — พนักงานในออฟฟิศ agency (ลาออกแล้ว mark isActive=false เก็บเป็น ex-staff)
+    await this.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "agency_staff" (
+      "id" TEXT NOT NULL,
+      "agency_id" TEXT NOT NULL,
+      "name" TEXT NOT NULL,
+      "position" TEXT,
+      "phone" TEXT,
+      "email" TEXT,
+      "line_id" TEXT,
+      "photo_url" TEXT,
+      "sold_for_us" BOOLEAN NOT NULL DEFAULT false,
+      "note" TEXT,
+      "is_active" BOOLEAN NOT NULL DEFAULT true,
+      "left_at" TIMESTAMP(3),
+      "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "agency_staff_pkey" PRIMARY KEY ("id"),
+      CONSTRAINT "agency_staff_agency_fk" FOREIGN KEY ("agency_id") REFERENCES "agencies"("id") ON DELETE CASCADE
+    )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "agency_staff_agency_idx" ON "agency_staff"("agency_id")`).catch(() => {});
+    this.logger.log('AgencyStaff table ready');
     await this.$executeRawUnsafe(
       `UPDATE "workflow_instances" SET "assignee_ids" = ARRAY["assigned_to_id"]
        WHERE cardinality("assignee_ids") = 0 AND "assigned_to_id" IS NOT NULL`,

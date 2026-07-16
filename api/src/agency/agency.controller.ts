@@ -117,6 +117,30 @@ export class AgencyController {
     return this.service.getTimeline(id, { from, to, type, employeeId });
   }
 
+  // ── พนักงานในออฟฟิศของ agency ────────────────────────────────────────────
+  @Get(':id/staff')
+  listStaff(@Param('id') id: string) {
+    return this.service.listStaff(id);
+  }
+
+  @Roles('admin', 'closer')
+  @Post(':id/staff')
+  addStaff(@Param('id') id: string, @Body() body: any) {
+    return this.service.addStaff(id, body);
+  }
+
+  @Roles('admin', 'closer')
+  @Patch('staff/:staffId')
+  updateStaff(@Param('staffId') staffId: string, @Body() body: any) {
+    return this.service.updateStaff(staffId, body);
+  }
+
+  @Roles('admin', 'closer')
+  @Delete('staff/:staffId')
+  removeStaff(@Param('staffId') staffId: string) {
+    return this.service.removeStaff(staffId);
+  }
+
   // เติมพิกัดอัตโนมัติเป็นชุด (ทีละ limit ร้าน)
   @Roles('admin', 'closer')
   @Post('geocode')

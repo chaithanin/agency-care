@@ -349,6 +349,7 @@ model Agency {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   assignments AgencyAssignment[]
+  staff       AgencyStaff[]
   visitPlans  VisitPlan[]
   models      Model[] // อุปกรณ์ที่อยู่ที่ร้านนี้ตอนนี้
   modelTxns   ModelTransaction[]
@@ -2627,6 +2628,33 @@ model HelpRequestEvent {
 // ถ้าผูกกับเอกสาร (แบบ AnnouncementRead) จะต้องเลือกอย่างใดอย่างหนึ่ง:
 // ล้างของเก่าทิ้ง (เสียประวัติ) หรือไม่ล้าง (คนไม่ต้องอ่านฉบับใหม่) — ผิดทั้งคู่
 // ============================================================
+// ============================================================
+// AgencyStaff — พนักงานที่ทำงานในออฟฟิศของ agency (คนละเรื่องกับ seller ของเรา)
+// เก็บหลายคนต่อ agency พร้อมรูปหน้า และ mark ว่ายังทำงานอยู่ไหม
+// คนที่ลาออกไม่ลบทิ้ง — mark isActive=false แล้วยังหาเจอในฐานะ "ex-staff" ของ agency นี้
+// ============================================================
+model AgencyStaff {
+  id        String   @id @default(cuid())
+  agencyId  String   @map("agency_id")
+  name      String
+  position  String?
+  phone     String?
+  email     String?
+  lineId    String?  @map("line_id")
+  photoUrl  String?  @map("photo_url")
+  soldForUs Boolean  @default(false) @map("sold_for_us") // เคยขายให้เราไหม
+  note      String?
+  isActive  Boolean  @default(true) @map("is_active")     // false = ลาออกแล้ว (ex-staff)
+  leftAt    DateTime? @map("left_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  agency    Agency   @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+
+  @@index([agencyId])
+  @@map("agency_staff")
+}
+
 model Regulation {
   id          String   @id @default(cuid())
   title       String

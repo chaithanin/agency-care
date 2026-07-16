@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Box, Dialog, DialogTitle, DialogContent, DialogActions, Stack, Typography, Button,
   IconButton, Chip, Grid, TextField, Tabs, Tab, LinearProgress, Alert, Divider,
+  FormControlLabel, Switch,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import EditIcon from '@mui/icons-material/Edit';
@@ -153,6 +154,7 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
           <Tab label="History" />
           {/* ประวัติงานของ agency นี้โดยเฉพาะ — History รวมทุกอย่างจนหา task ยาก */}
           <Tab label="Task history" />
+          <Tab label="Staff" />
         </Tabs>
 
         <DialogContent dividers sx={{ minHeight: 380 }}>
@@ -248,6 +250,7 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
 
           {data && tab === 1 && <AgencyTimeline agencyId={agencyId} />}
           {data && tab === 2 && <AgencyTimeline agencyId={agencyId} initialTypes={['task', 'followup']} />}
+          {data && tab === 3 && <AgencyStaffTab agencyId={agencyId} />}
         </DialogContent>
 
         <DialogActions sx={{ justifyContent: 'space-between' }}>
@@ -277,5 +280,161 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
         />
       )}
     </>
+  );
+}
+
+/** People working at this agency office — add/edit, mark still-working, show face photo */
+function AgencyStaffTab({ agencyId }: { agencyId: string }) {
+  const [rows, setRows] = useState<any[]>([]);
+  const [err, setErr] = useState('');
+  const [editing, setEditing] = useState<any | null>(null);
+  const [adding, setAdding] = useState(false);
+
+  const load = useCallback(() => {
+    api.get(`/agencies/${agencyId}/staff`).then((r) => setRows(r.data ?? [])).catch((e) => setErr(errMsg(e)));
+  }, [agencyId]);
+  useEffect(() => { load(); }, [load]);
+
+  const toggleActive = async (s: any) => {
+    try { await api.patch(`/agencies/staff/${s.id}`, { isActive: !s.isActive }); load(); }
+    catch (e) { setErr(errMsg(e)); }
+  };
+  const remove = async (s: any) => {
+    if (!window.confirm(`Delete ${s.name}? Use "mark left" to keep them as ex-staff instead.`)) return;
+    try { await api.delete(`/agencies/staff/${s.id}`); load(); }
+    catch (e) { setErr(errMsg(e)); }
+  };
+
+  const active = rows.filter((s) => s.isActive);
+  const ex = rows.filter((s) => !s.isActive);
+
+  const Row = ({ s }: { s: any }) => (
+    <Box sx={{ p: 1, border: 1, borderColor: 'divider', borderRadius: 1 }}>
+      <Stack direction="row" spacing={1.5} alignItems="center">
+        <StaffAvatar src={s.photoUrl} name={s.name} dim={!s.isActive} />
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography variant="body2" fontWeight={600}>
+            {s.name}{!s.isActive && <Chip size="small" label="ex-staff" sx={{ ml: 0.5, height: 16, fontSize: 9 }} />}
+          </Typography>
+          <Typography variant="caption" color="text.secondary">
+            {[s.position, s.phone].filter(Boolean).join(' · ') || '—'}
+          </Typography>
+          {s.soldForUs && <Chip size="small" color="success" label="Sold for us" sx={{ ml: 0.5, height: 16, fontSize: 9 }} />}
+        </Box>
+        <Button size="small" onClick={() => setEditing(s)}>Edit</Button>
+        <Button size="small" color={s.isActive ? 'warning' : 'success'} onClick={() => toggleActive(s)}>
+          {s.isActive ? 'Mark left' : 'Reactivate'}
+        </Button>
+      </Stack>
+    </Box>
+  );
+
+  return (
+    <Stack spacing={1.5}>
+      {err && <Alert severity="error" onClose={() => setErr('')}>{err}</Alert>}
+      <Stack direction="row" justifyContent="space-between" alignItems="center">
+        <Typography variant="caption" color="text.secondary">People working at this agency office</Typography>
+        <Button size="small" variant="outlined" onClick={() => setAdding(true)}>+ Add staff</Button>
+      </Stack>
+
+      {active.map((s) => <Row key={s.id} s={s} />)}
+      {!active.length && <Typography variant="body2" color="text.disabled">No active staff recorded.</Typography>}
+
+      {ex.length > 0 && (
+        <>
+          <Divider><Typography variant="caption" color="text.secondary">Ex-staff ({ex.length})</Typography></Divider>
+          {ex.map((s) => <Row key={s.id} s={s} />)}
+        </>
+      )}
+
+      {(adding || editing) && (
+        <StaffFormDialog
+          agencyId={agencyId}
+          staff={editing}
+          onClose={() => { setAdding(false); setEditing(null); }}
+          onSaved={() => { setAdding(false); setEditing(null); load(); }}
+          onDelete={editing ? () => { remove(editing); setEditing(null); } : undefined}
+        />
+      )}
+    </Stack>
+  );
+}
+
+function StaffAvatar({ src, name, dim }: { src?: string; name: string; dim?: boolean }) {
+  const ini = name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('');
+  return (
+    <Box sx={{
+      width: 38, height: 38, borderRadius: '50%', flexShrink: 0, overflow: 'hidden',
+      bgcolor: 'primary.light', color: '#fff', display: 'grid', placeItems: 'center',
+      fontSize: 13, fontWeight: 700, opacity: dim ? 0.5 : 1,
+      ...(src ? { backgroundImage: `url(${src})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}),
+    }}>
+      {!src && ini}
+    </Box>
+  );
+}
+
+function StaffFormDialog({ agencyId, staff, onClose, onSaved, onDelete }: {
+  agencyId: string; staff: any | null; onClose: () => void; onSaved: () => void; onDelete?: () => void;
+}) {
+  const [f, setF] = useState({
+    name: staff?.name ?? '', position: staff?.position ?? '', phone: staff?.phone ?? '',
+    email: staff?.email ?? '', lineId: staff?.lineId ?? '', photoUrl: staff?.photoUrl ?? '',
+    soldForUs: staff?.soldForUs ?? false, note: staff?.note ?? '',
+  });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const upd = (k: string, v: any) => setF((p) => ({ ...p, [k]: v }));
+
+  const save = async () => {
+    setBusy(true); setErr('');
+    try {
+      if (staff) await api.patch(`/agencies/staff/${staff.id}`, f);
+      else await api.post(`/agencies/${agencyId}/staff`, f);
+      onSaved();
+    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+  const onPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]; e.target.value = ''; if (!file) return;
+    setBusy(true);
+    try {
+      const fd = new FormData(); fd.append('file', file);
+      const { data } = await api.post<{ url: string }>('/announcements/upload', fd);
+      upd('photoUrl', data.url);
+    } catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
+  };
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
+      <DialogTitle>{staff ? 'Edit staff' : 'Add staff'}</DialogTitle>
+      <DialogContent dividers>
+        {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
+        <Stack spacing={2} sx={{ mt: 0.5 }}>
+          <Stack direction="row" spacing={1.5} alignItems="center">
+            <StaffAvatar src={f.photoUrl} name={f.name || '?'} />
+            <Button size="small" variant="outlined" component="label" disabled={busy}>
+              Photo<input type="file" accept="image/*" hidden onChange={onPhoto} />
+            </Button>
+            {f.photoUrl && <Chip size="small" label="clear" onClick={() => upd('photoUrl', '')} onDelete={() => upd('photoUrl', '')} />}
+          </Stack>
+          <TextField size="small" fullWidth label="Name *" value={f.name} onChange={(e) => upd('name', e.target.value)} />
+          <TextField size="small" fullWidth label="Position" value={f.position} onChange={(e) => upd('position', e.target.value)} />
+          <Stack direction="row" spacing={1}>
+            <TextField size="small" fullWidth label="Phone" value={f.phone} onChange={(e) => upd('phone', e.target.value)} />
+            <TextField size="small" fullWidth label="LINE ID" value={f.lineId} onChange={(e) => upd('lineId', e.target.value)} />
+          </Stack>
+          <TextField size="small" fullWidth label="Email" value={f.email} onChange={(e) => upd('email', e.target.value)} />
+          <FormControlLabel control={<Switch size="small" checked={f.soldForUs} onChange={(e) => upd('soldForUs', e.target.checked)} />} label="Has sold for us" />
+          <TextField size="small" fullWidth multiline minRows={2} label="Note" value={f.note} onChange={(e) => upd('note', e.target.value)} />
+        </Stack>
+      </DialogContent>
+      <DialogActions sx={{ justifyContent: 'space-between' }}>
+        {onDelete ? <Button size="small" color="error" onClick={onDelete}>Delete</Button> : <span />}
+        <Stack direction="row" spacing={1}>
+          <Button onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button variant="contained" onClick={save} disabled={!f.name.trim() || busy}>Save</Button>
+        </Stack>
+      </DialogActions>
+    </Dialog>
   );
 }

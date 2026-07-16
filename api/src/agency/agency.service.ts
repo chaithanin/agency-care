@@ -108,6 +108,47 @@ export class AgencyService {
     return agency;
   }
 
+  // ── พนักงานในออฟฟิศของ agency ────────────────────────────────────────────
+  /** คนที่ยังทำงานอยู่ก่อน แล้วต่อด้วย ex-staff — ทั้งคู่ยังหาเจอใต้ agency นี้ */
+  async listStaff(agencyId: string) {
+    return this.prisma.agencyStaff.findMany({
+      where: { agencyId },
+      orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
+    });
+  }
+
+  async addStaff(agencyId: string, dto: any) {
+    const agency = await this.prisma.agency.findUnique({ where: { id: agencyId }, select: { id: true } });
+    if (!agency) throw new NotFoundException('ไม่พบ Agency');
+    return this.prisma.agencyStaff.create({
+      data: {
+        agencyId,
+        name: String(dto.name ?? '').trim(),
+        position: dto.position ?? null, phone: dto.phone ?? null, email: dto.email ?? null,
+        lineId: dto.lineId ?? null, photoUrl: dto.photoUrl ?? null,
+        soldForUs: !!dto.soldForUs, note: dto.note ?? null,
+      },
+    });
+  }
+
+  async updateStaff(staffId: string, dto: any) {
+    const data: any = {};
+    for (const k of ['name', 'position', 'phone', 'email', 'lineId', 'photoUrl', 'soldForUs', 'note'] as const) {
+      if (dto[k] !== undefined) data[k] = dto[k];
+    }
+    // mark ว่าลาออก — เก็บวันที่ไว้ ไม่ลบทิ้ง กลายเป็น ex-staff ที่ยังหาเจอ
+    if (dto.isActive !== undefined) {
+      data.isActive = !!dto.isActive;
+      data.leftAt = dto.isActive ? null : new Date();
+    }
+    return this.prisma.agencyStaff.update({ where: { id: staffId }, data });
+  }
+
+  async removeStaff(staffId: string) {
+    await this.prisma.agencyStaff.delete({ where: { id: staffId } });
+    return { ok: true };
+  }
+
   // Phase 7: สรุป pipeline (จำนวนต่อ stage + tier)
   async pipelineStats() {
     const [byStage, byTier, total] = await Promise.all([
