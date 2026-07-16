@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AgencyAssignmentEngine } from './agency-assignment.engine';
 import { AutoRescheduleService } from './auto-reschedule.service';
 import { OnboardingService } from '../onboarding/onboarding.service';
+import { AuditService } from '../audit/audit.service';
 
 @Injectable()
 export class AssignmentService {
@@ -11,6 +12,7 @@ export class AssignmentService {
     private agencyEngine: AgencyAssignmentEngine,
     private autoReschedule: AutoRescheduleService,
     private onboarding: OnboardingService,
+    private audit: AuditService,
   ) {}
 
   // Capacity Matrix — เซลแต่ละคนรับได้เท่าไร (capacity) / รับไปแล้วกี่ราย (assigned) / เหลือ (remaining)
@@ -69,7 +71,7 @@ export class AssignmentService {
     return { assigned, ownersSet };
   }
 
-  async assign(agencyId: string, employeeId: string) {
+  async assign(agencyId: string, employeeId: string, userId?: string) {
     const [agency, employee] = await Promise.all([
       this.prisma.agency.findUnique({ where: { id: agencyId } }),
       this.prisma.employee.findUnique({ where: { id: employeeId } }),
@@ -83,6 +85,12 @@ export class AssignmentService {
       update: { isActive: true, assignedAt: new Date() },
     });
 
+    // ประวัติการมอบหมาย — AgencyAssignment เก็บแค่สถานะปัจจุบัน จึงต้อง log แยกไว้ที่ audit
+    // ไม่งั้นย้าย seller แล้วรู้ไม่ได้เลยว่าใครเคยดูแลร้านนี้มาก่อน
+    void this.audit.log(userId ?? employeeId, 'assign', 'agency', agencyId, {
+      agencyName: agency.name, employeeId, employeeName: employee.name,
+    });
+
     // agency ใหม่ (ยังไม่ active) → สร้าง Onboarding Task อัตโนมัติ (ตาม GTG workflow)
     if (['new', 'prospect', 'onboarding'].includes(agency.pipelineStage)) {
       await this.onboarding.start(agencyId, employeeId).catch(() => {});
@@ -90,12 +98,35 @@ export class AssignmentService {
     return res;
   }
 
-  async unassign(agencyId: string, employeeId: string) {
+  async unassign(agencyId: string, employeeId: string, userId?: string) {
     await this.prisma.agencyAssignment.updateMany({
       where: { agencyId, employeeId },
       data: { isActive: false },
     });
+    const [agency, employee] = await Promise.all([
+      this.prisma.agency.findUnique({ where: { id: agencyId }, select: { name: true } }),
+      this.prisma.employee.findUnique({ where: { id: employeeId }, select: { name: true } }),
+    ]);
+    void this.audit.log(userId ?? employeeId, 'unassign', 'agency', agencyId, {
+      agencyName: agency?.name, employeeId, employeeName: employee?.name,
+    });
     return { ok: true };
+  }
+
+  /** ประวัติการมอบหมายของ agency นี้ — ใครเคยดูแล มอบเมื่อไร ถอนเมื่อไร */
+  async history(agencyId: string) {
+    const logs = await this.prisma.auditLog.findMany({
+      where: { entity: 'agency', entityId: agencyId, action: { in: ['assign', 'unassign'] } },
+      orderBy: { createdAt: 'desc' }, take: 200,
+      include: { user: { select: { name: true } } },
+    }).catch(() => [] as any[]);
+    return logs.map((l: any) => ({
+      id: l.id,
+      action: l.action,
+      at: l.createdAt,
+      by: l.user?.name ?? '',
+      employeeName: (l.metadata as any)?.employeeName ?? '',
+    }));
   }
 
   // agency ที่เซลส์คนนี้ดูแล
