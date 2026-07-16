@@ -154,11 +154,20 @@ function Kpi({ label, value, color }: { label: string; value: number | string; c
 }
 
 function RegDetail({ id, onClose, onChanged, canAuthor }: { id: string | null; onClose: () => void; onChanged: () => void; canAuthor: boolean }) {
+  const { user } = useAuth();
+  const isAdmin = ['admin', 'super_admin'].includes(user?.role ?? '');
   const [data, setData] = useState<any>(null);
   const [err, setErr] = useState('');
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [newVerOpen, setNewVerOpen] = useState(false);
+
+  const removeDoc = async () => {
+    if (!id || !window.confirm('Cancel this document? Acknowledgement history is kept.')) return;
+    setBusy(true);
+    try { await api.delete(`/regulations/${id}`); onChanged(); onClose(); }
+    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
 
   const load = useCallback(() => {
     if (!id) return;
@@ -249,7 +258,10 @@ function RegDetail({ id, onClose, onChanged, canAuthor }: { id: string | null; o
           )}
         </DialogContent>
         <DialogActions sx={{ justifyContent: 'space-between' }}>
-          {canAuthor ? <Button size="small" onClick={() => setNewVerOpen(true)}>+ New Version</Button> : <span />}
+          <Stack direction="row" spacing={1}>
+            {canAuthor && <Button size="small" onClick={() => setNewVerOpen(true)}>+ New Version</Button>}
+            {isAdmin && <Button size="small" color="error" disabled={busy} onClick={removeDoc}>Cancel Doc</Button>}
+          </Stack>
           <Button onClick={onClose}>Close</Button>
         </DialogActions>
       </Dialog>

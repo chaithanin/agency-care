@@ -1,4 +1,4 @@
-import {
+import { Delete,
   BadRequestException, Body, Controller, Get, Param, Post, Query, Req,
   UploadedFile, UseInterceptors,
 } from '@nestjs/common';
@@ -46,6 +46,13 @@ export class RegulationController {
   @Get(':id/compliance')
   compliance(@CurrentUser() user: RequestUser, @Param('id') id: string) {
     return this.svc.compliance(user, id);
+  }
+
+  /** ยกเลิกเอกสาร — เฉพาะ Admin */
+  @Roles('admin', 'super_admin')
+  @Delete(':id')
+  remove(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.svc.remove(user, id);
   }
 
   /** กดรับทราบ — ทุก role ทำได้ตาม permission matrix */

@@ -264,6 +264,18 @@ export class RegulationService {
   }
 
   /** Read & Approval dashboard — ใครอ่าน ใครกด ของเวอร์ชันปัจจุบัน */
+  /** ยกเลิกเอกสารที่สร้างผิด — soft delete (isActive=false) เก็บประวัติ ack ไว้ตามหลัก compliance */
+  async remove(user: RequestUser, id: string) {
+    const role = user.role ?? user.activeRole ?? '';
+    if (!['admin', 'super_admin'].includes(role)) throw new ForbiddenException('เฉพาะ Admin เท่านั้นที่ลบได้');
+    const reg = await this.prisma.regulation.findUnique({ where: { id } });
+    if (!reg) throw new NotFoundException('ไม่พบเอกสาร');
+    await this.prisma.regulation.update({ where: { id }, data: { isActive: false } });
+    void this.audit.log(user.id, 'delete', 'regulation', id, {});
+    this.realtime.emitChange('regulations', { id });
+    return { ok: true };
+  }
+
   async compliance(user: RequestUser, id: string) {
     this.assertAuthor(user);
     const reg = await this.prisma.regulation.findUnique({ where: { id }, include: { versions: { orderBy: { version: 'desc' } } } });
