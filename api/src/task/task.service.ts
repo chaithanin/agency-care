@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, TaskType } from '@prisma/client';
@@ -7,14 +7,19 @@ import { RequestUser } from '../common/current-user.decorator';
 import { CreateTaskDto, UpdateTaskDto } from './dto/task.dto';
 import { WorkflowService } from '../workflow/workflow.service';
 import { AuditService } from '../audit/audit.service';
+import { MessagingService } from '../notification/messaging.service';
+import { NotificationService } from '../notification/notification.service';
 
 @Injectable()
 export class TaskService {
+  private readonly logger = new Logger(TaskService.name);
   constructor(
     private prisma: PrismaService,
     private config: ConfigService,
     private workflow: WorkflowService,
     private readonly audit: AuditService,
+    private readonly messaging: MessagingService,
+    private readonly notif: NotificationService,
   ) {}
 
   private async callerEmployee(userId: string) {
@@ -347,5 +352,90 @@ export class TaskService {
   async aiTaskCron() {
     if (this.config.get('AI_TASK_ENABLED') !== 'true') return;
     await this.createAiTasksForStaleAgencies();
+  }
+
+  /** เตือนงานค้างทุกเช้า 09:00 — ย้ำทุกวันจนกว่าจะกดเสร็จ */
+  @Cron('0 9 * * *', { timeZone: 'Asia/Bangkok' })
+  async dailyTaskReminderCron() {
+    if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
+    await this.sendDailyTaskReminders();
+  }
+
+  /**
+   * งานที่ยังไม่เสร็จและถึงกำหนดแล้ว → เตือนผู้รับผิดชอบ "ทุกคน" ของงานนั้น
+   * ต้องยิงตาม assigneeIds ไม่ใช่ assignedToId อย่างเดียว ไม่งั้นคนที่ถูกแชร์งานจะไม่เคยถูกเตือนเลย
+   */
+  async sendDailyTaskReminders(dateStr?: string, preview = false) {
+    const day = dateStr ?? new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
+    const endOfDay = new Date(`${day}T23:59:59.999Z`);
+
+    const tasks = await this.prisma.task.findMany({
+      where: {
+        status: { in: ['pending', 'in_progress', 'overdue'] },
+        dueDate: { lte: endOfDay },
+      },
+      select: {
+        id: true, title: true, priority: true, dueDate: true, carryCount: true,
+        assignedToId: true, assigneeIds: true,
+        agency: { select: { name: true } },
+      },
+      take: 2000,
+    });
+    if (!tasks.length) return { people: 0, tasks: 0 };
+
+    // งานหนึ่งใบอาจมีหลายคนรับผิดชอบ → จัดกลุ่มเป็นรายคน
+    const byEmployee = new Map<string, typeof tasks>();
+    for (const t of tasks) {
+      const people = t.assigneeIds?.length ? t.assigneeIds : [t.assignedToId];
+      for (const empId of new Set(people)) {
+        byEmployee.set(empId, [...(byEmployee.get(empId) ?? []), t]);
+      }
+    }
+
+    const emps = await this.prisma.employee.findMany({
+      where: { id: { in: [...byEmployee.keys()], }, isActive: true },
+      select: { id: true, name: true, userId: true },
+    });
+
+    const RANK: Record<string, number> = { urgent: 0, high: 1, medium: 2, follow_up: 3, low: 4 };
+    const LABEL: Record<string, string> = { urgent: '🔴 Urgent', high: '🟠 Priority', medium: '🔵 Regular', follow_up: '🟣 Follow up', low: '⚪ Low' };
+    let sent = 0;
+    const previewRows: { name: string; tasks: number; sharedTasks: number; topPriority: string }[] = [];
+
+    for (const emp of emps) {
+      const list = (byEmployee.get(emp.id) ?? []).sort(
+        (a, b) => (RANK[a.priority] ?? 9) - (RANK[b.priority] ?? 9),
+      );
+      if (!list.length) continue;
+
+      const lines = list.slice(0, 10).map((t) => {
+        const overdue = t.dueDate && new Date(t.dueDate) < new Date(`${day}T00:00:00.000Z`);
+        const carried = (t.carryCount ?? 0) > 0 ? ` · ค้าง ${t.carryCount} วัน` : '';
+        return `${LABEL[t.priority] ?? ''} ${t.title}${t.agency ? ` — ${t.agency.name}` : ''}${overdue ? ' ⚠️ เลยกำหนด' : ''}${carried}`;
+      });
+      const more = list.length > 10 ? `\n…และอีก ${list.length - 10} งาน` : '';
+      const text = `⏰ งานค้างของคุณ (${list.length})\n${lines.join('\n')}${more}\n👉 ${this.config.get('APP_URL') ?? 'https://agency.chaithanin.com'}/tasks`;
+
+      // preview = ดูว่าใครจะโดนเตือนบ้าง โดยไม่ส่งข้อความจริง (ใช้ตรวจก่อนเปิดใช้งาน)
+      if (preview) {
+        previewRows.push({
+          name: emp.name,
+          tasks: list.length,
+          sharedTasks: list.filter((t) => (t.assigneeIds?.length ?? 0) > 1).length,
+          topPriority: list[0]?.priority ?? '',
+        });
+        sent++;
+        continue;
+      }
+
+      if (emp.userId) {
+        await this.notif.createInApp(emp.userId, `⏰ งานค้าง ${list.length} รายการ`, lines.slice(0, 3).join('\n'), 'task_reminder', '/tasks').catch(() => {});
+      }
+      await this.messaging.notifyEmployee(emp.id, text).catch(() => {});
+      sent++;
+    }
+    if (preview) return { preview: true, day, people: sent, tasks: tasks.length, rows: previewRows };
+    this.logger.log(`Daily task reminder → ${sent} employee(s), ${tasks.length} unfinished task(s)`);
+    return { people: sent, tasks: tasks.length };
   }
 }
