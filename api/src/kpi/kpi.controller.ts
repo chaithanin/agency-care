@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query } from '@nestjs/common'
+import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common'
 import { KpiService } from './kpi.service'
 import { Roles } from '../auth/guards'
 import { CurrentUser, RequestUser } from '../common/current-user.decorator'
@@ -11,6 +11,23 @@ export class KpiController {
   getOrg(@Query('period') period: string) {
     const p = period ?? new Date().toISOString().slice(0, 7)
     return this.service.getOrgKpi(p)
+  }
+
+  /** ตั้งเป้า KPI ให้ seller คนเดียว — เฉพาะ manager/admin/closer */
+  @Roles('admin', 'super_admin', 'manager', 'closer')
+  @Post('target/:employeeId')
+  setTarget(@Param('employeeId') employeeId: string, @Query('period') period: string, @Body() body: any) {
+    const p = period ?? new Date().toISOString().slice(0, 7)
+    return this.service.setTarget(employeeId, p, body)
+  }
+
+  /** ตั้งเป้าให้หลาย seller พร้อมกัน */
+  @Roles('admin', 'super_admin', 'manager', 'closer')
+  @Post('target-bulk')
+  setTargetBulk(@Query('period') period: string, @Body() body: { employeeIds: string[]; [k: string]: any }) {
+    const p = period ?? new Date().toISOString().slice(0, 7)
+    const { employeeIds, ...dto } = body
+    return this.service.setTargetBulk(employeeIds ?? [], p, dto)
   }
 
   @Get('team')

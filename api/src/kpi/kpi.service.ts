@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common'
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common'
 import { PrismaService } from '../prisma/prisma.service'
 
 @Injectable()
@@ -83,6 +83,31 @@ export class KpiService {
       visitRate, newAgencyRate: newAgRate,
       overallRate: Math.round((visitRate + newAgRate) / 2),
     }
+  }
+
+  /** ตั้งเป้า KPI ให้ seller — period = "YYYY-MM". actual คำนวณเองตอนอ่าน จึงตั้งแค่ target */
+  async setTarget(employeeId: string, period: string, dto: {
+    visitTarget?: number; newAgencyTarget?: number; salesTarget?: number; followupTarget?: number;
+  }) {
+    if (!/^\d{4}-\d{2}$/.test(period)) throw new BadRequestException('period ต้องเป็นรูปแบบ YYYY-MM');
+    const emp = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { id: true } });
+    if (!emp) throw new NotFoundException('ไม่พบพนักงาน');
+    const data: any = {};
+    for (const k of ['visitTarget', 'newAgencyTarget', 'salesTarget', 'followupTarget'] as const) {
+      if (dto[k] !== undefined) data[k] = dto[k] === null ? null : Number(dto[k]);
+    }
+    return this.prisma.kpiTarget.upsert({
+      where: { employeeId_period: { employeeId, period } },
+      create: { employeeId, period, ...data },
+      update: data,
+    });
+  }
+
+  /** ตั้งเป้าให้หลายคนพร้อมกัน (สเปก: for each seller or few sellers) */
+  async setTargetBulk(employeeIds: string[], period: string, dto: any) {
+    let n = 0;
+    for (const id of employeeIds) { await this.setTarget(id, period, dto).catch(() => {}); n++; }
+    return { updated: n };
   }
 
   // Get KPI for all employees in a period (team summary)

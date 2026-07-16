@@ -25,13 +25,14 @@ import {
   Dialog,
   DialogTitle,
   DialogContent,
+  DialogActions,
   CircularProgress,
   useMediaQuery,
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import DownloadIcon from '@mui/icons-material/Download';
 import { openKpiReport } from '../utils/saleReports';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
 import { PdfExportButton } from '../utils/pdf';
 import { useT } from '../i18n';
 import { useAuth } from '../auth/AuthContext';
@@ -205,11 +206,15 @@ function TeamKpiTable({
   searchQ,
   dateRangeStart,
   dateRangeEnd,
+  canSetTarget,
+  onSetTarget,
 }: {
   rows: TeamKpiRow[];
   searchQ: string;
   dateRangeStart?: string;
   dateRangeEnd?: string;
+  canSetTarget?: boolean;
+  onSetTarget?: (r: TeamKpiRow) => void;
 }) {
   const { t } = useT();
   const isMobile = useMediaQuery('(max-width:600px)');
@@ -329,6 +334,7 @@ function TeamKpiTable({
             <TableCell align="center">{t('kpi.holdingCount')}</TableCell>
             <TableCell align="center">{t('kpi.followup')}</TableCell>
             <TableCell align="right">{t('kpi.sales')}</TableCell>
+            {canSetTarget && <TableCell align="center">Target</TableCell>}
           </TableRow>
         </TableHead>
         <TableBody>
@@ -362,6 +368,11 @@ function TeamKpiTable({
                 <TableCell align="center">{numCell(r, r.holdingCount ?? 0, 'followup_hold', t('kpi.holdingCount'))}</TableCell>
                 <TableCell align="center">{numCell(r, r.followupActual, 'followup', t('kpi.followup'))}</TableCell>
                 <TableCell align="right">{isNaN(salesNum) ? 0 : salesNum.toLocaleString()}</TableCell>
+                {canSetTarget && (
+                  <TableCell align="center">
+                    <Button size="small" onClick={() => onSetTarget?.(r)}>Set</Button>
+                  </TableCell>
+                )}
               </TableRow>
             );
           })}
@@ -466,6 +477,8 @@ export default function KpiPage() {
   const [dateRangeEnd, setDateRangeEnd] = useState<string>('');
 
   const activeRole = user?.activeRole;
+  const canSetTarget = ['admin', 'super_admin', 'manager', 'closer'].includes(activeRole ?? '');
+  const [targetFor, setTargetFor] = useState<TeamKpiRow | null>(null);
   const employeeId = user?.employee?.id ?? '';
 
   const loadData = useCallback(async () => {
@@ -781,6 +794,8 @@ export default function KpiPage() {
                   searchQ={sellerSearch}
                   dateRangeStart={dateRangeStart}
                   dateRangeEnd={dateRangeEnd}
+                  canSetTarget={canSetTarget}
+                  onSetTarget={(r) => setTargetFor(r)}
                 />
               </Box>
             </>
@@ -794,6 +809,53 @@ export default function KpiPage() {
           {t('kpi.noData')}
         </Typography>
       )}
+
+      {targetFor && (
+        <SetTargetDialog row={targetFor} period={period}
+          onClose={() => setTargetFor(null)}
+          onSaved={() => { setTargetFor(null); loadData(); }} />
+      )}
     </Box>
+  );
+}
+
+/** ตั้งเป้า KPI ให้ seller — visit / new agency / follow-up / ยอดขาย */
+function SetTargetDialog({ row, period, onClose, onSaved }: {
+  row: TeamKpiRow; period: string; onClose: () => void; onSaved: () => void;
+}) {
+  const [f, setF] = useState({
+    visitTarget: row.visitTarget ?? 0,
+    newAgencyTarget: row.newAgencyTarget ?? 0,
+    followupTarget: (row as any).followupTarget ?? 0,
+    salesTarget: (row as any).salesTarget ?? 0,
+  });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const upd = (k: string, v: string) => setF((p) => ({ ...p, [k]: Number(v) }));
+
+  const save = async () => {
+    setBusy(true); setErr('');
+    try { await api.post(`/kpi/target/${row.employeeId}`, f, { params: { period } }); onSaved(); }
+    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
+      <DialogTitle>Set KPI Target — {row.employee?.name}</DialogTitle>
+      <DialogContent dividers>
+        {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
+        <Typography variant="caption" color="text.secondary" display="block" mb={1.5}>Period: {period}</Typography>
+        <Stack spacing={2}>
+          <TextField size="small" fullWidth type="number" label="Visit target" value={f.visitTarget} onChange={(e) => upd('visitTarget', e.target.value)} />
+          <TextField size="small" fullWidth type="number" label="New agency target" value={f.newAgencyTarget} onChange={(e) => upd('newAgencyTarget', e.target.value)} />
+          <TextField size="small" fullWidth type="number" label="Follow-up target" value={f.followupTarget} onChange={(e) => upd('followupTarget', e.target.value)} />
+          <TextField size="small" fullWidth type="number" label="Sales target (THB)" value={f.salesTarget} onChange={(e) => upd('salesTarget', e.target.value)} />
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button variant="contained" onClick={save} disabled={busy}>Save</Button>
+      </DialogActions>
+    </Dialog>
   );
 }
