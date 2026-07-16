@@ -2,7 +2,7 @@ import { useEffect, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Box, Typography, Paper, Grid, Card, CardContent, Chip, Tabs, Tab, Table,
-  TableHead, TableRow, TableCell, TableBody, Button, CircularProgress, Alert,
+  TableHead, TableRow, TableCell, TableBody, Button, CircularProgress, Alert, Stack,
   Dialog, DialogTitle, DialogContent, DialogActions, TextField, Tooltip, IconButton,
   Select, MenuItem, FormControl, InputLabel,
 } from '@mui/material';
@@ -11,10 +11,10 @@ import { api, errMsg } from '../api/client';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 
 const MODULE_LABELS: Record<string, string> = {
-  leave: 'Leave', pr: 'PR', document: 'Document', expense: 'Expense', agency: 'Agency',
+  leave: 'Leave', pr: 'PR', document: 'Document', expense: 'Expense', agency: 'Agency', request: 'Request',
 };
 const MODULE_COLOR: Record<string, 'primary'|'secondary'|'success'|'warning'|'error'> = {
-  leave: 'secondary', pr: 'primary', document: 'success', expense: 'warning', agency: 'error',
+  leave: 'secondary', pr: 'primary', document: 'success', expense: 'warning', agency: 'error', request: 'primary',
 };
 
 interface QueueItem {
@@ -37,6 +37,7 @@ export default function ApprovalCenterPage() {
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState('');
+  const [createOpen, setCreateOpen] = useState(false);
 
   // Filter state
   const [searchText, setSearchText] = useState('');
@@ -44,7 +45,7 @@ export default function ApprovalCenterPage() {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
 
-  const modules = ['', 'leave', 'pr', 'document', 'expense', 'agency'];
+  const modules = ['', 'request', 'leave', 'pr', 'document', 'expense', 'agency'];
   const selectedModule = modules[tab];
 
   const load = async () => {
@@ -137,7 +138,7 @@ export default function ApprovalCenterPage() {
           <Typography variant="h5" fontWeight={700}>Approval Center</Typography>
           <Typography variant="body2" color="text.secondary">All pending approval items</Typography>
         </Box>
-        <IconButton onClick={load}><Refresh /></IconButton>
+        <Box display="flex" gap={1} alignItems="center"><Button variant="contained" size="small" onClick={() => setCreateOpen(true)}>+ New Request</Button><IconButton onClick={load}><Refresh /></IconButton></Box>
       </Box>
 
       {success && <Alert severity="success" sx={{ mb: 2 }}>{success}</Alert>}
@@ -169,7 +170,7 @@ export default function ApprovalCenterPage() {
       {/* Tabs */}
       <Paper sx={{ overflowX: 'auto' }}>
         <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ borderBottom: '1px solid #E2E8F0', px: 2 }}>
-          {['All','Leave','PR','Document','Expense','Agency'].map((t, i) => (
+          {['All','Request','Leave','PR','Document','Expense','Agency'].map((t, i) => (
             <Tab key={i} label={t} />
           ))}
         </Tabs>
@@ -320,6 +321,56 @@ export default function ApprovalCenterPage() {
           </Button>
         </DialogActions>
       </Dialog>
+
+      {createOpen && <CreateRequestDialog onClose={() => setCreateOpen(false)} onSaved={() => { setCreateOpen(false); load(); }} />}
     </Box>
+  );
+}
+
+/** สร้างคำขออนุมัติ + tag ผู้อนุมัติ */
+function CreateRequestDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+  const [f, setF] = useState({ title: '', detail: '', category: 'other', approverId: '' });
+  const [approvers, setApprovers] = useState<{ id: string; name: string }[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  useEffect(() => {
+    // ผู้อนุมัติ = manager/admin — ดึงจาก users
+    api.get('/users').then((r) => {
+      const list = (r.data ?? []).filter((u: any) => ['manager', 'super_admin', 'admin', 'closer'].includes(u.role));
+      setApprovers(list.map((u: any) => ({ id: u.id, name: u.name })));
+    }).catch(() => {});
+  }, []);
+
+  const save = async () => {
+    setBusy(true); setErr('');
+    try { await api.post('/approvals/requests', f); onSaved(); }
+    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle>New Approval Request</DialogTitle>
+      <DialogContent dividers>
+        {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
+        <Stack spacing={2} sx={{ mt: 0.5 }}>
+          <TextField size="small" fullWidth label="Title *" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
+          <TextField size="small" fullWidth select label="Category" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>
+            {['budget', 'discount', 'leave_special', 'policy_exception', 'other'].map((c) => <MenuItem key={c} value={c}>{c.replace(/_/g, ' ')}</MenuItem>)}
+          </TextField>
+          <TextField size="small" fullWidth multiline minRows={3} label="Detail" value={f.detail} onChange={(e) => setF({ ...f, detail: e.target.value })} />
+          <TextField size="small" fullWidth select label="Send to (approver) *" value={f.approverId} onChange={(e) => setF({ ...f, approverId: e.target.value })}>
+            {approvers.map((a) => <MenuItem key={a.id} value={a.id}>{a.name}</MenuItem>)}
+          </TextField>
+          <Typography variant="caption" color="text.secondary">
+            The approver gets a notification and it appears in their approval queue until they decide.
+          </Typography>
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button variant="contained" onClick={save} disabled={!f.title.trim() || !f.approverId || busy}>Send Request</Button>
+      </DialogActions>
+    </Dialog>
   );
 }

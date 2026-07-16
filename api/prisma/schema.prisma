@@ -2629,6 +2629,30 @@ model HelpRequestEvent {
 // ล้างของเก่าทิ้ง (เสียประวัติ) หรือไม่ล้าง (คนไม่ต้องอ่านฉบับใหม่) — ผิดทั้งคู่
 // ============================================================
 // ============================================================
+// ApprovalRequest — คำขออนุมัติแบบ custom ที่ผู้ใช้สร้างเอง แล้ว tag ผู้อนุมัติ
+// ต่างจาก approval ของ leave/PR/expense ที่ผูกกับ module — อันนี้เปิดกว้าง สร้างได้ทุกเรื่อง
+// เข้า queue เดียวกับ Approval Center ที่มีอยู่ (module = 'request')
+// ============================================================
+model ApprovalRequest {
+  id          String   @id @default(cuid())
+  title       String
+  detail      String?
+  category    String?                             // budget|discount|leave_special|policy_exception|other
+  requesterId String   @map("requester_id")       // User id คนขอ
+  approverId  String   @map("approver_id")         // User id ผู้อนุมัติที่ถูก tag
+  status      String   @default("pending")         // pending|approved|rejected
+  decisionNote String? @map("decision_note")
+  decidedAt   DateTime? @map("decided_at")
+  attachments Json     @default("[]")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([approverId, status])
+  @@index([requesterId])
+  @@map("approval_requests")
+}
+
+// ============================================================
 // AgencyStaff — พนักงานที่ทำงานในออฟฟิศของ agency (คนละเรื่องกับ seller ของเรา)
 // เก็บหลายคนต่อ agency พร้อมรูปหน้า และ mark ว่ายังทำงานอยู่ไหม
 // คนที่ลาออกไม่ลบทิ้ง — mark isActive=false แล้วยังหาเจอในฐานะ "ex-staff" ของ agency นี้

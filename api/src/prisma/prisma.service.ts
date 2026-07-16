@@ -350,6 +350,25 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     )`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "agency_staff_agency_idx" ON "agency_staff"("agency_id")`).catch(() => {});
     this.logger.log('AgencyStaff table ready');
+    // ApprovalRequest — คำขออนุมัติ custom + tag ผู้อนุมัติ
+    await this.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "approval_requests" (
+      "id" TEXT NOT NULL,
+      "title" TEXT NOT NULL,
+      "detail" TEXT,
+      "category" TEXT,
+      "requester_id" TEXT NOT NULL,
+      "approver_id" TEXT NOT NULL,
+      "status" TEXT NOT NULL DEFAULT 'pending',
+      "decision_note" TEXT,
+      "decided_at" TIMESTAMP(3),
+      "attachments" JSONB NOT NULL DEFAULT '[]',
+      "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "approval_requests_pkey" PRIMARY KEY ("id")
+    )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "approval_requests_approver_idx" ON "approval_requests"("approver_id", "status")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "approval_requests_requester_idx" ON "approval_requests"("requester_id")`).catch(() => {});
+    this.logger.log('ApprovalRequest table ready');
     await this.$executeRawUnsafe(
       `UPDATE "workflow_instances" SET "assignee_ids" = ARRAY["assigned_to_id"]
        WHERE cardinality("assignee_ids") = 0 AND "assigned_to_id" IS NOT NULL`,
