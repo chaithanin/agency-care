@@ -47,6 +47,7 @@ import {
 } from '@mui/icons-material';
 import { Link } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
+import AgencyCard from '../components/AgencyCard';
 import { useAuth } from '../auth/AuthContext';
 import { openSiteVisitReport } from '../utils/siteVisitReport';
 import { ddmmyy } from '../utils/exportName';
@@ -1027,7 +1028,7 @@ export default function SiteVisitReportPage() {
       />
 
       {/* ข้อมูล Agency */}
-      <AgencyInfoDialog agency={agencyFor} onClose={() => setAgencyFor(null)} />
+      <AgencyCard agencyId={agencyFor?.id ?? null} onClose={() => setAgencyFor(null)} />
 
       {/* Note / Summary เต็ม ๆ */}
       <NoteDialog row={noteFor} onClose={() => setNoteFor(null)} />
@@ -1092,78 +1093,6 @@ function KpiDrillDialog({ kpi, date, rows, totalPhotos, onClose, onPick }: {
               ))}
             </TableBody>
           </Table>
-        )}
-      </DialogContent>
-      <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
-    </Dialog>
-  );
-}
-
-/** ข้อมูล Agency — ดึงตอนเปิด ไม่ preload ทั้งหมด */
-function AgencyInfoDialog({ agency, onClose }: { agency: { id: string; name: string } | null; onClose: () => void }) {
-  const [data, setData] = useState<any>(null);
-  const [err, setErr] = useState('');
-
-  useEffect(() => {
-    if (!agency) { setData(null); setErr(''); return; }
-    let alive = true;
-    api.get(`/agencies/${agency.id}`)
-      .then((r) => { if (alive) setData(r.data); })
-      .catch((e) => { if (alive) setErr(errMsg(e)); });
-    return () => { alive = false; };
-  }, [agency]);
-
-  if (!agency) return null;
-  const F = ({ label, value }: { label: string; value?: any }) =>
-    value ? (
-      <Grid item xs={6}>
-        <Typography variant="caption" color="text.secondary" display="block">{label}</Typography>
-        <Typography variant="body2">{String(value)}</Typography>
-      </Grid>
-    ) : null;
-
-  return (
-    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Typography fontWeight={700}>{agency.name}</Typography>
-        <IconButton onClick={onClose} size="small"><Close /></IconButton>
-      </DialogTitle>
-      <DialogContent dividers>
-        {err && <Alert severity="error">{err}</Alert>}
-        {!data && !err ? <LinearProgress /> : data && (
-          <Stack spacing={2}>
-            <Grid container spacing={2}>
-              <F label="Code" value={data.code} />
-              <F label="Status" value={data.status} />
-              <F label="Grade" value={data.gradeRelationship} />
-              <F label="Tier / Stage" value={[data.tier, data.pipelineStage].filter(Boolean).join(' / ')} />
-              <F label="Zone" value={data.zone} />
-              <F label="Province" value={data.province} />
-              <F label="Phone" value={data.phone} />
-              <F label="Email" value={data.email} />
-              <F label="Owner" value={data.ownerName} />
-              <F label="Manager" value={data.managerName} />
-              <F label="LINE" value={data.lineId} />
-              <F label="Website" value={data.website} />
-              <F label="Address" value={data.address} />
-            </Grid>
-            {(data.assignments ?? []).length > 0 && (
-              <Box>
-                <Typography variant="caption" color="text.secondary" display="block" mb={0.5}>Assigned Seller</Typography>
-                <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
-                  {(data.assignments ?? []).filter((a: any) => a.employee).map((a: any) => (
-                    <Chip key={a.employee.id} size="small" label={a.employee.name} />
-                  ))}
-                </Stack>
-              </Box>
-            )}
-            {data.latitude != null && data.longitude != null && (
-              <Button size="small" variant="outlined" startIcon={<Place />} component="a" target="_blank"
-                href={`https://www.google.com/maps?q=${data.latitude},${data.longitude}`}>
-                Google Map
-              </Button>
-            )}
-          </Stack>
         )}
       </DialogContent>
       <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
