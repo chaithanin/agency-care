@@ -545,11 +545,13 @@ export default function AgenciesPage() {
   const [filterSeller, setFilterSeller] = useState('');
   const [filterClassification, setFilterClassification] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
+  // ค้นในช่อง tag/note โดยเฉพาะ — คั่นด้วย , = ทุกคำต้องเจอ (สเปก: search by 1 tag or few tags)
+  const [filterTags, setFilterTags] = useState('');
 
   const clearFilters = () => {
-    setFilterQ(''); setFilterGrade(''); setFilterZone(''); setFilterSeller(''); setFilterClassification(''); setFilterStatus('');
+    setFilterQ(''); setFilterGrade(''); setFilterZone(''); setFilterSeller(''); setFilterClassification(''); setFilterStatus(''); setFilterTags('');
   };
-  const hasFilter = !!(filterQ || filterGrade || filterZone || filterSeller || filterClassification || filterStatus);
+  const hasFilter = !!(filterQ || filterGrade || filterZone || filterSeller || filterClassification || filterStatus || filterTags);
 
   // ── Sort (คลิกหัวคอลัมน์ → น้อยไปมาก / มากไปน้อย) ─────────────────────────
   const [sortKey, setSortKey] = useState<SortKey | ''>('');
@@ -603,6 +605,8 @@ export default function AgenciesPage() {
   const filtered = useMemo(() => {
     // Multi-word search (every word must match) across all fields + tags + assigned seller names
     const words = filterQ.toLowerCase().split(/\s+/).filter(Boolean);
+    // ค้น tag/note หลายคำ คั่นด้วย , — ทุกคำต้องเจอในช่อง tags
+    const tagWords = filterTags.toLowerCase().split(',').map((w) => w.trim()).filter(Boolean);
     return rows.filter((a) => {
       if (words.length) {
         const hay = [
@@ -613,6 +617,10 @@ export default function AgenciesPage() {
         ].filter(Boolean).join(' ').toLowerCase();
         if (!words.every((w) => hay.includes(w))) return false;
       }
+      if (tagWords.length) {
+        const tagHay = (a.tags ?? '').toLowerCase();
+        if (!tagWords.every((w) => tagHay.includes(w))) return false;
+      }
       if (filterStatus && a.status !== filterStatus) return false;
       if (filterGrade && a.gradeRelationship !== filterGrade) return false;
       if (filterZone && a.zone !== filterZone) return false;
@@ -622,7 +630,7 @@ export default function AgenciesPage() {
       if (filterClassification && a.classification !== filterClassification) return false;
       return true;
     });
-  }, [rows, filterQ, filterGrade, filterZone, filterSeller, filterClassification, filterStatus]);
+  }, [rows, filterQ, filterGrade, filterZone, filterSeller, filterClassification, filterStatus, filterTags]);
 
   const sorted = useMemo(() => {
     if (!sortKey) return filtered;
@@ -838,6 +846,9 @@ export default function AgenciesPage() {
             <MenuItem value="active">🟢 Active</MenuItem>
             <MenuItem value="inactive">⚫ Inactive</MenuItem>
           </TextField>
+          <TextField size="small" label="Has tag / note" placeholder="e.g. renew, VIP" value={filterTags}
+            onChange={(e) => setFilterTags(e.target.value)} sx={{ minWidth: 170 }}
+            helperText="comma = all must match" FormHelperTextProps={{ sx: { m: 0, fontSize: 10 } }} />
           <TextField select size="small" label={t('ag.filterGrade')} value={filterGrade}
             onChange={(e) => setFilterGrade(e.target.value)} sx={{ minWidth: 130 }}>
             <MenuItem value="">{t('c.all')}</MenuItem>
