@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { EmployeeService } from './employee.service';
 import { CreateEmployeeDto, UpdateEmployeeDto } from './dto/employee.dto';
 import { Roles } from '../auth/guards';
@@ -17,6 +17,12 @@ export class EmployeeController {
   @Get(':id')
   get(@Param('id') id: string) {
     return this.service.get(id);
+  }
+
+  /** งานของ seller คนนี้ — วันนี้ เมื่อวาน แผนต่อไป และประวัติ */
+  @Get(':id/activity')
+  activity(@Param('id') id: string, @Query('from') from?: string, @Query('to') to?: string) {
+    return this.service.activity(id, { from, to });
   }
 
   @Post()

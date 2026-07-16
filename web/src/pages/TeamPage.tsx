@@ -7,6 +7,7 @@ import {
 import SearchIcon from '@mui/icons-material/Search';
 import GroupsIcon from '@mui/icons-material/Groups';
 import { api } from '../api/client';
+import SellerCard from '../components/SellerCard';
 import { useAuth } from '../auth/AuthContext';
 
 interface TeamMember { id: string; name: string; code: string; position?: string }
@@ -80,6 +81,7 @@ interface Resp { summary: { prospectPendingDeal: number; overdueActivity: number
 const num = (n: number) => (n ? <Typography variant="body2" fontWeight={700}>{n}</Typography> : <Typography variant="caption" color="text.disabled">–</Typography>);
 
 export default function TeamPage() {
+  const [sellerFor, setSellerFor] = useState<string | null>(null);
   const { user } = useAuth();
   const isMobile = useMediaQuery('(max-width:600px)');
   const isManager = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? user?.role ?? '');
@@ -133,7 +135,8 @@ export default function TeamPage() {
                 <Stack direction="row" spacing={1} alignItems="center">
                   <Avatar src={r.photoUrl || undefined} sx={{ width: 30, height: 30, fontSize: 12 }}>{r.name.slice(0, 2).toUpperCase()}</Avatar>
                   <Box>
-                    <Typography variant="body2" fontWeight={600}>{r.name}</Typography>
+                    <Typography variant="body2" fontWeight={600} onClick={() => setSellerFor(r.id)}
+                          sx={{ cursor: 'pointer', color: 'primary.main', '&:hover': { textDecoration: 'underline' } }}>{r.name}</Typography>
                     <Typography variant="caption" color="text.secondary">{r.position ?? ''}</Typography>
                   </Box>
                 </Stack>
@@ -179,7 +182,8 @@ export default function TeamPage() {
                   <TableCell>
                     <Stack direction="row" spacing={1} alignItems="center">
                       <Avatar src={r.photoUrl || undefined} sx={{ width: 30, height: 30, fontSize: 12 }}>{r.name.slice(0, 2).toUpperCase()}</Avatar>
-                      <Box><Typography variant="body2" fontWeight={600}>{r.name}</Typography>
+                      <Box><Typography variant="body2" fontWeight={600} onClick={() => setSellerFor(r.id)}
+                          sx={{ cursor: 'pointer', color: 'primary.main', '&:hover': { textDecoration: 'underline' } }}>{r.name}</Typography>
                         <Typography variant="caption" color="text.secondary">{r.position ?? ''}</Typography></Box>
                     </Stack>
                   </TableCell>
@@ -198,6 +202,8 @@ export default function TeamPage() {
           </Table>
         )}
       </Paper>
+
+      <SellerCard employeeId={sellerFor} onClose={() => setSellerFor(null)} />
     </Box>
   );
 }

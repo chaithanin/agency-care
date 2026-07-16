@@ -28,6 +28,73 @@ export class EmployeeService {
     return emp;
   }
 
+  /**
+   * งานของ seller คนนี้ — เขาทำอะไรไปแล้ว และมีแผนอะไรต่อ
+   * รวมจากหลายตารางเพราะงานของ seller กระจายอยู่คนละที่ (แผนเยี่ยม / task / เข้าออฟฟิศ)
+   */
+  async activity(id: string, q: { from?: string; to?: string } = {}) {
+    const emp = await this.prisma.employee.findUnique({
+      where: { id },
+      select: { id: true, name: true, code: true, position: true, teamId: true, userId: true, user: { select: { photoUrl: true, email: true } } },
+    });
+    if (!emp) throw new NotFoundException('ไม่พบพนักงาน');
+
+    const from = q.from ? new Date(`${q.from}T00:00:00.000Z`) : new Date(Date.now() - 30 * 86400000);
+    const to = q.to ? new Date(`${q.to}T23:59:59.999Z`) : new Date(Date.now() + 30 * 86400000);
+
+    const [plans, tasks, officeVisits, agencies] = await Promise.all([
+      this.prisma.visitPlan.findMany({
+        where: { employeeId: id, planDate: { gte: from, lte: to } },
+        select: {
+          id: true, planDate: true, status: true, actionType: true, note: true,
+          agency: { select: { id: true, name: true } },
+          checkin: { select: { checkinAt: true, distanceMeters: true, withinRadius: true } },
+        },
+        orderBy: { planDate: 'desc' }, take: 300,
+      }).catch(() => [] as any[]),
+      this.prisma.task.findMany({
+        where: {
+          OR: [{ assignedToId: id }, { assigneeIds: { has: id } }], // งานที่แชร์ก็เป็นงานของเขา
+          dueDate: { gte: from, lte: to },
+        },
+        select: { id: true, title: true, status: true, priority: true, dueDate: true, tag: true, agency: { select: { id: true, name: true } } },
+        orderBy: { dueDate: 'desc' }, take: 300,
+      }).catch(() => [] as any[]),
+      this.prisma.officeVisit.findMany({
+        where: { saleId: emp.userId ?? '__none__', visitAt: { gte: from, lte: to } },
+        select: { id: true, visitAt: true, purpose: true, customerName: true, agencyId: true, note: true },
+        orderBy: { visitAt: 'desc' }, take: 100,
+      }).catch(() => [] as any[]),
+      this.prisma.agencyAssignment.findMany({
+        where: { employeeId: id, isActive: true },
+        select: { agency: { select: { id: true, name: true, code: true } } },
+      }).catch(() => [] as any[]),
+    ]);
+
+    const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
+    const isDay = (d: Date | string, day: string) => new Date(d).toISOString().slice(0, 10) === day;
+    const yesterday = new Date(Date.now() - 86400000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
+
+    return {
+      employee: emp,
+      agencies: agencies.map((a: any) => a.agency).filter(Boolean),
+      summary: {
+        plansTotal: plans.length,
+        plansDone: plans.filter((p: any) => p.status === 'done').length,
+        checkins: plans.filter((p: any) => p.checkin).length,
+        tasksTotal: tasks.length,
+        tasksDone: tasks.filter((t: any) => t.status === 'done').length,
+        tasksOverdue: tasks.filter((t: any) => ['pending', 'in_progress', 'overdue'].includes(t.status) && t.dueDate && new Date(t.dueDate) < new Date(`${today}T00:00:00.000Z`)).length,
+        officeVisits: officeVisits.length,
+        // "วันนี้ทำอะไร / เมื่อวานทำอะไร / แผนต่อไป" ตามที่สเปกขอ
+        today: plans.filter((p: any) => isDay(p.planDate, today)).length,
+        yesterday: plans.filter((p: any) => isDay(p.planDate, yesterday)).length,
+        upcoming: plans.filter((p: any) => p.planDate.toISOString().slice(0, 10) > today && p.status !== 'done').length,
+      },
+      plans, tasks, officeVisits,
+    };
+  }
+
   async create(dto: CreateEmployeeDto) {
     const dup = await this.prisma.employee.findUnique({ where: { code: dto.code } });
     if (dup) throw new BadRequestException(`รหัสพนักงาน ${dto.code} ถูกใช้แล้ว`);
