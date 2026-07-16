@@ -318,7 +318,7 @@ export class SchedulingService {
     const { y, m, gte, lt } = this.ym(year, month);
     const sellers = await this.prisma.employee.findMany({
       where: { isActive: true, position: { in: ['sales', 'closer'] } },
-      select: { id: true, name: true, code: true, position: true, inTraining: true, team: { select: { name: true } } },
+      select: { id: true, name: true, code: true, position: true, inTraining: true, team: { select: { name: true } }, user: { select: { photoUrl: true } } },
       orderBy: [{ position: 'asc' }, { code: 'asc' }],
     });
     if (!sellers.length) return { sellers: [], selected: null };

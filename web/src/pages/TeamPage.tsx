@@ -71,7 +71,7 @@ function TeamLeaderManager() {
 }
 
 interface Row {
-  id: string; name: string; code: string; position?: string;
+  id: string; name: string; code: string; position?: string; photoUrl?: string | null;
   lead: number; prospect: number; customer: number;
   activity: number; task: number; deal: number; chat: number; quotation: number; salesOrder: number;
 }
@@ -131,7 +131,7 @@ export default function TeamPage() {
             {rows.map((r) => (
               <Paper key={r.id} variant="outlined" sx={{ p: 1.5 }}>
                 <Stack direction="row" spacing={1} alignItems="center">
-                  <Avatar sx={{ width: 30, height: 30, fontSize: 12 }}>{r.name.slice(0, 2).toUpperCase()}</Avatar>
+                  <Avatar src={r.photoUrl || undefined} sx={{ width: 30, height: 30, fontSize: 12 }}>{r.name.slice(0, 2).toUpperCase()}</Avatar>
                   <Box>
                     <Typography variant="body2" fontWeight={600}>{r.name}</Typography>
                     <Typography variant="caption" color="text.secondary">{r.position ?? ''}</Typography>
@@ -178,7 +178,7 @@ export default function TeamPage() {
                 <TableRow key={r.id} hover>
                   <TableCell>
                     <Stack direction="row" spacing={1} alignItems="center">
-                      <Avatar sx={{ width: 30, height: 30, fontSize: 12 }}>{r.name.slice(0, 2).toUpperCase()}</Avatar>
+                      <Avatar src={r.photoUrl || undefined} sx={{ width: 30, height: 30, fontSize: 12 }}>{r.name.slice(0, 2).toUpperCase()}</Avatar>
                       <Box><Typography variant="body2" fontWeight={600}>{r.name}</Typography>
                         <Typography variant="caption" color="text.secondary">{r.position ?? ''}</Typography></Box>
                     </Stack>

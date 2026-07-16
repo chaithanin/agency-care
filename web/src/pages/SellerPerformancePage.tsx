@@ -141,7 +141,7 @@ export default function SellerPerformancePage() {
           return (
             <Chip
               key={s.id}
-              avatar={<Avatar sx={{ bgcolor: on ? 'primary.main' : 'grey.300' }}>{initials(s.name)}</Avatar>}
+              avatar={<Avatar src={(s as any).user?.photoUrl || undefined} sx={{ bgcolor: on ? 'primary.main' : 'grey.300' }}>{initials(s.name)}</Avatar>}
               label={`${s.name}${s.position === 'closer' ? ' (Closer)' : ''}${s.inTraining ? ' 🎓' : ''}`}
               color={on ? 'primary' : 'default'}
               variant={on ? 'filled' : 'outlined'}
@@ -316,7 +316,7 @@ export default function SellerPerformancePage() {
                   <TableCell sx={{ fontWeight: 700, color: 'primary.main' }}>{r.rank}</TableCell>
                   <TableCell>
                     <Stack direction="row" alignItems="center" spacing={1}>
-                      <Avatar sx={{ width: 24, height: 24, fontSize: 11 }}>{initials(r.name)}</Avatar>
+                      <Avatar src={(r as any).user?.photoUrl || undefined} sx={{ width: 24, height: 24, fontSize: 11 }}>{initials(r.name)}</Avatar>
                       <span>{r.name}{r.me ? ` (${t('sp.you')})` : ''}</span>
                     </Stack>
                   </TableCell>

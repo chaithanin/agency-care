@@ -11,7 +11,7 @@ export class EmployeeService {
     return this.prisma.employee.findMany({
       orderBy: { code: 'asc' },
       include: {
-        user: { select: { email: true, role: true, isActive: true } },
+        user: { select: { email: true, role: true, isActive: true, photoUrl: true } },
         team: { select: { id: true, name: true } },
         // นับเฉพาะร้านที่ยัง active (ที่ดูแลอยู่จริง) — ให้ตรงกับปุ่ม reset/disable
         _count: { select: { assignments: { where: { isActive: true } } } },
@@ -22,7 +22,7 @@ export class EmployeeService {
   async get(id: string) {
     const emp = await this.prisma.employee.findUnique({
       where: { id },
-      include: { user: { select: { email: true, role: true } } },
+      include: { user: { select: { email: true, role: true, photoUrl: true } } },
     });
     if (!emp) throw new NotFoundException('ไม่พบพนักงาน');
     return emp;

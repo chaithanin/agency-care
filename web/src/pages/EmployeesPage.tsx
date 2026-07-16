@@ -700,7 +700,7 @@ export default function EmployeesPage() {
       <Dialog open={!!detailEmp} onClose={() => setDetailEmp(null)} fullWidth maxWidth="md">
         <DialogTitle>
           <Stack direction="row" alignItems="center" spacing={2}>
-            <Avatar sx={{ width: 56, height: 56, bgcolor: 'primary.main' }}>
+            <Avatar src={(detailEmp as any)?.user?.photoUrl || undefined} sx={{ width: 56, height: 56, bgcolor: 'primary.main' }}>
               {detailEmp?.name?.charAt(0)?.toUpperCase() ?? '?'}
             </Avatar>
             <Stack>

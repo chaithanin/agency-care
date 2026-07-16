@@ -99,7 +99,7 @@ export default function ProfilePage() {
       {/* User Info Card */}
       <Paper sx={{ p: 3, mb: 2, borderRadius: 3 }}>
         <Stack direction="row" spacing={2} alignItems="center" mb={2}>
-          <Avatar sx={{ width: 64, height: 64, bgcolor: '#4F46E5', fontSize: 26 }}>
+          <Avatar src={(me as any)?.photoUrl || (user as any)?.photoUrl || undefined} sx={{ width: 64, height: 64, bgcolor: '#4F46E5', fontSize: 26 }}>
             {(me?.name ?? user?.name ?? 'U')[0].toUpperCase()}
           </Avatar>
           <Box>

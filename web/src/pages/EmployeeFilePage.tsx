@@ -76,7 +76,7 @@ export default function EmployeeFilePage() {
       <Paper sx={{ p: 3, mb: 3 }}>
         <Grid container spacing={3}>
           <Grid item xs="auto">
-            <Avatar sx={{ width: 80, height: 80, bgcolor: '#1e3a5f', fontSize: 32 }}>{emp.name[0]}</Avatar>
+            <Avatar src={(emp as any)?.user?.photoUrl || undefined} sx={{ width: 80, height: 80, bgcolor: '#1e3a5f', fontSize: 32 }}>{emp.name[0]}</Avatar>
           </Grid>
           <Grid item xs>
             <Typography variant="h5" fontWeight={700}>{emp.name}</Typography>

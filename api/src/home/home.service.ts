@@ -336,7 +336,7 @@ export class HomeService {
   async leaderboard(metric: string, userId: string) {
     const employees = await this.prisma.employee.findMany({
       where: { isActive: true, position: { in: ['sales', 'closer'] } },
-      select: { id: true, name: true, code: true, userId: true },
+      select: { id: true, name: true, code: true, userId: true, user: { select: { photoUrl: true } } },
     });
     const monthAgo = new Date(Date.now() - 30 * DAY);
     const rows = await Promise.all(employees.map(async (e) => {
@@ -345,7 +345,7 @@ export class HomeService {
       else if (metric === 'won') score = await this.prisma.visitPlan.count({ where: { employeeId: e.id, status: 'done', report: { visitType: 'agency_brings_client' } } });
       else if (metric === 'closed') { const done = await this.prisma.visitPlan.count({ where: { employeeId: e.id, status: 'done' } }); const total = await this.prisma.visitPlan.count({ where: { employeeId: e.id } }); score = total ? Math.round((done / total) * 100) : 0; }
       else score = await this.prisma.visitPlan.count({ where: { employeeId: e.id, status: 'done', planDate: { gte: monthAgo } } }); // activity
-      return { id: e.id, name: e.name, code: e.code, score, isMe: e.userId === userId };
+      return { id: e.id, name: e.name, code: e.code, photoUrl: (e as any).user?.photoUrl ?? null, score, isMe: e.userId === userId };
     }));
     rows.sort((a, b) => b.score - a.score);
     return rows.map((r, i) => ({ ...r, rank: i + 1 }));
@@ -356,7 +356,7 @@ export class HomeService {
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const employees = await this.prisma.employee.findMany({
       where: { isActive: true, ...(params.teamId ? { teamId: params.teamId } : {}) },
-      select: { id: true, name: true, code: true, position: true, userId: true },
+      select: { id: true, name: true, code: true, position: true, userId: true, user: { select: { photoUrl: true } } },
       orderBy: { name: 'asc' },
     });
     const empByUser = new Map(employees.filter((e) => e.userId).map((e) => [e.userId as string, e.id]));
@@ -377,7 +377,7 @@ export class HomeService {
     for (const p of plans) { const m = map.get(p.employeeId); if (m) m.activity += p._count._all; }
     for (const r of records) { const eid = r.createdById ? empByUser.get(r.createdById) : undefined; const m = eid ? map.get(eid) : undefined; if (!m) continue; if (r.kind === 'deal') m.deal++; else if (r.kind === 'conversation') m.chat++; else if (r.kind === 'quotation') m.quotation++; else if (r.kind === 'sales_order') m.salesOrder++; }
 
-    let rows = employees.map((e) => ({ id: e.id, name: e.name, code: e.code, position: e.position, ...map.get(e.id)! }));
+    let rows = employees.map((e) => ({ id: e.id, name: e.name, code: e.code, position: e.position, photoUrl: e.user?.photoUrl ?? null, ...map.get(e.id)! }));
     if (params.role) rows = rows.filter((r) => (r.position ?? '').toLowerCase().includes(params.role!.toLowerCase()));
 
     const summary = {
