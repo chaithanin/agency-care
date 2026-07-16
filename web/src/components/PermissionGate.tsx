@@ -2,14 +2,12 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
   Box, Paper, Stack, Typography, Button, CircularProgress, Alert, Chip, Divider,
 } from '@mui/material';
-import NotificationsActiveIcon from '@mui/icons-material/NotificationsActive';
 import LocationOnIcon from '@mui/icons-material/LocationOn';
 import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import BlockIcon from '@mui/icons-material/Block';
 import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
 import { useAuth } from '../auth/AuthContext';
-import { enablePush } from '../push';
 
 /**
  * granted     = อนุญาตแล้ว → ผ่าน
@@ -19,21 +17,14 @@ import { enablePush } from '../push';
  * unsupported = เบราว์เซอร์ไม่รองรับ API → ผ่าน
  */
 type PermState = 'granted' | 'prompt' | 'denied' | 'unavailable' | 'unsupported' | 'checking';
-type PermKey = 'notification' | 'location' | 'camera';
+type PermKey = 'location' | 'camera';
 
 const PASS: PermState[] = ['granted', 'unavailable', 'unsupported'];
 
 const ITEMS: { key: PermKey; label: string; icon: typeof LocationOnIcon; why: string }[] = [
-  { key: 'notification', label: 'Notifications', icon: NotificationsActiveIcon, why: 'Visit reminders, escalations and company announcements.' },
   { key: 'location', label: 'Location (GPS)', icon: LocationOnIcon, why: 'Required to check in and out at an agency.' },
   { key: 'camera', label: 'Camera', icon: PhotoCameraIcon, why: 'Required to take visit photos and proof of work.' },
 ];
-
-async function checkNotification(): Promise<PermState> {
-  if (!('Notification' in window)) return 'unsupported';
-  const p = Notification.permission;
-  return p === 'granted' ? 'granted' : p === 'denied' ? 'denied' : 'prompt';
-}
 
 async function checkLocation(): Promise<PermState> {
   if (!navigator.geolocation) return 'unsupported';
@@ -58,12 +49,6 @@ async function checkCamera(): Promise<PermState> {
   } catch {
     return 'prompt'; // Safari/Firefox ไม่รองรับ permissions.query ชื่อ 'camera'
   }
-}
-
-async function requestNotification(): Promise<void> {
-  // enablePush ขอ permission แล้ว subscribe web push ให้ในตัว
-  const r = await enablePush();
-  if (!r.ok && Notification.permission === 'default') await Notification.requestPermission();
 }
 
 async function requestLocation(): Promise<void> {
@@ -92,14 +77,14 @@ export default function PermissionGate({ children }: { children: ReactNode }) {
   const gated = ['sales', 'closer'].includes(user?.role ?? '');
 
   const [state, setState] = useState<Record<PermKey, PermState>>({
-    notification: 'checking', location: 'checking', camera: 'checking',
+    location: 'checking', camera: 'checking',
   });
   const [busy, setBusy] = useState<PermKey | 'all' | null>(null);
   const [err, setErr] = useState('');
 
   const check = useCallback(async () => {
-    const [notification, location, camera] = await Promise.all([checkNotification(), checkLocation(), checkCamera()]);
-    setState({ notification, location, camera });
+    const [location, camera] = await Promise.all([checkLocation(), checkCamera()]);
+    setState({ location, camera });
   }, []);
 
   useEffect(() => { if (gated) void check(); }, [gated, check]);
@@ -119,7 +104,6 @@ export default function PermissionGate({ children }: { children: ReactNode }) {
   const request = async (key: PermKey) => {
     setBusy(key); setErr('');
     try {
-      if (key === 'notification') await requestNotification();
       if (key === 'location') await requestLocation();
       if (key === 'camera') await requestCamera();
     } catch (e) {
@@ -137,7 +121,6 @@ export default function PermissionGate({ children }: { children: ReactNode }) {
     for (const i of ITEMS) {
       if (PASS.includes(state[i.key])) continue;
       try {
-        if (i.key === 'notification') await requestNotification();
         if (i.key === 'location') await requestLocation();
         if (i.key === 'camera') await requestCamera();
       } catch { /* ค่อยไปสรุปที่ check() */ }
@@ -162,7 +145,7 @@ export default function PermissionGate({ children }: { children: ReactNode }) {
       <Paper sx={{ p: { xs: 2.5, sm: 4 }, maxWidth: 520, width: '100%' }}>
         <Typography variant="h5" fontWeight={800} mb={0.5}>Permissions required</Typography>
         <Typography variant="body2" color="text.secondary" mb={2.5}>
-          Agency Care needs these before you can start work. Check-in, photos and reminders will not work without them.
+          Agency Care needs these before you can start work. Check-in and visit photos will not work without them.
         </Typography>
 
         {err && <Alert severity="warning" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
@@ -204,8 +187,8 @@ export default function PermissionGate({ children }: { children: ReactNode }) {
               <Typography variant="body2" fontWeight={700} mb={0.5}>The browser will not ask again — unblock it manually:</Typography>
               <Typography variant="caption" component="div">
                 • <b>Chrome / Edge (Android, desktop):</b> tap the lock or ⓘ icon next to the address bar → Permissions → set to Allow → reload.<br />
-                • <b>Safari (iPhone):</b> Settings → Safari → Location / Camera → Allow. For notifications: Settings → Notifications → Safari.<br />
-                • <b>Installed app (Add to Home Screen):</b> iPhone Settings → Agency Care → turn on Location, Camera and Notifications.
+                • <b>Safari (iPhone):</b> Settings → Safari → Location / Camera → Allow.<br />
+                • <b>Installed app (Add to Home Screen):</b> iPhone Settings → Agency Care → turn on Location and Camera.
               </Typography>
             </Alert>
             <Button fullWidth sx={{ mt: 1 }} onClick={() => window.location.reload()}>I have allowed it — re-check</Button>
