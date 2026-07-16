@@ -111,6 +111,7 @@ export class WorkflowService {
         entityId: dto.entityId,
         assignedToId: dto.assignedToId,
         assigneeIds,
+        steps: steps as never, // เก็บติดตัว instance เพื่อให้ step ถัดไปหาเจอแม้ไม่ได้มาจาก template
         status: 'active',
         currentStep: 0,
         totalSteps: steps.length,
@@ -143,11 +144,13 @@ export class WorkflowService {
   async advanceOnTaskDone(instanceId: string, completedStep: number) {
     const inst = await this.prisma.workflowInstance.findUnique({ where: { id: instanceId } });
     if (!inst || inst.status !== 'active') return;
-    const tpl = inst.templateId
-      ? await this.prisma.workflowTemplate.findUnique({ where: { id: inst.templateId } })
-      : null;
-    // steps: prefer template; else reconstruct from existing tasks isn't possible → require template
-    const steps: WorkflowStep[] = tpl ? ((tpl.steps as unknown as WorkflowStep[]) ?? []) : [];
+    // step ของ instance มาก่อน — workflow ที่สร้าง step เองไม่มี template ให้อ่าน
+    // ของเดิมอ่านจาก template อย่างเดียว ทำให้ workflow แบบ ad-hoc ปิดตัวเองทิ้ง step ที่เหลือหายหมด
+    let steps: WorkflowStep[] = (inst.steps as unknown as WorkflowStep[]) ?? [];
+    if (!steps.length && inst.templateId) {
+      const tpl = await this.prisma.workflowTemplate.findUnique({ where: { id: inst.templateId } });
+      steps = (tpl?.steps as unknown as WorkflowStep[]) ?? [];
+    }
     const nextStep = completedStep + 1;
     if (!steps.length || nextStep >= inst.totalSteps) {
       await this.prisma.workflowInstance.update({ where: { id: instanceId }, data: { status: 'done', currentStep: inst.totalSteps } });

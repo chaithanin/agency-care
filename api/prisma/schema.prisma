@@ -2169,6 +2169,9 @@ model WorkflowTemplate {
 model WorkflowInstance {
   id           String   @id @default(cuid())
   templateId   String?  @map("template_id")
+  // เก็บ step ของ instance เอง — workflow ที่สร้าง step สด ๆ (ไม่ใช้ template) ต้องรู้ step ของตัวเอง
+  // ไม่งั้นพอ step แรกเสร็จจะหา step ถัดไปไม่เจอ แล้วปิด workflow ทิ้งทั้งอัน
+  steps        Json     @default("[]")
   name         String
   entityType   String?  @map("entity_type") // agency / customer / appointment / general
   entityId     String?  @map("entity_id")
