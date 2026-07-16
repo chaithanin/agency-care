@@ -24,8 +24,10 @@ enum UserRole {
 }
 
 enum TaskPriority {
-  high
-  medium
+  urgent    // 🔴 เร่งด่วน
+  high      // 🟠 Priority
+  medium    // 🔵 Regular (ค่าเริ่มต้น)
+  follow_up // 🟣 Follow up
   low
 }
 
@@ -733,7 +735,8 @@ model Task {
   priority     TaskPriority @default(medium)
   status       TaskStatus   @default(pending)
   type         TaskType     @default(manual)
-  assignedToId String       @map("assigned_to_id")
+  assignedToId String       @map("assigned_to_id") // เจ้าของงานหลัก (ต้องมีเสมอ เพื่อความเข้ากันได้กับข้อมูลเดิม)
+  assigneeIds  String[]     @default([]) @map("assignee_ids") // งานชิ้นเดียวกันที่หลายคนรับผิดชอบร่วม (รวม assignedToId ด้วย)
   agencyId     String?      @map("agency_id")
   visitPlanId  String?      @map("visit_plan_id")
   createdById  String?      @map("created_by_id")

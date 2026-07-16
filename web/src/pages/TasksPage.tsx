@@ -27,7 +27,8 @@ interface Task {
   title: string;
   description?: string;
   dueDate?: string;
-  priority: 'high' | 'medium' | 'low';
+  priority: string;
+  assigneeIds?: string[];
   status: 'pending' | 'in_progress' | 'done' | 'overdue' | 'cancelled';
   type: 'manual' | 'auto' | 'ai';
   tag?: string | null;
@@ -48,7 +49,16 @@ interface FollowUp {
 interface Opt { id: string; code: string; name: string; }
 interface Summary { pending: number; inProgress: number; done: number; overdue: number; total: number }
 
-const priorityColor = (p: string) => p === 'high' ? 'error' : p === 'medium' ? 'warning' : 'default';
+/** 4 ระดับตามที่ทีมใช้จริง — high/medium คือค่าเดิมในฐานข้อมูล แค่เปลี่ยนป้ายที่แสดง */
+const PRIORITY_OPTIONS = [
+  { v: 'urgent', label: 'Urgent', color: 'error' },
+  { v: 'high', label: 'Priority', color: 'warning' },
+  { v: 'medium', label: 'Regular', color: 'info' },
+  { v: 'follow_up', label: 'Follow up', color: 'secondary' },
+  { v: 'low', label: 'Low', color: 'default' },
+] as const;
+const priorityLabel = (p: string) => PRIORITY_OPTIONS.find((o) => o.v === p)?.label ?? p;
+const priorityColor = (p: string) => PRIORITY_OPTIONS.find((o) => o.v === p)?.color ?? 'default';
 const statusColor = (s: string) => s === 'done' ? 'success' : s === 'overdue' ? 'error' : s === 'cancelled' ? 'default' : s === 'in_progress' ? 'info' : 'default';
 // Color by number of days carried over (roll-over): green → yellow → orange → red
 const agingColor = (d: number) => d >= 6 ? '#B04A38' : d >= 4 ? '#E4762B' : d >= 2 ? '#B87A15' : '#157A5B';
@@ -83,7 +93,7 @@ export default function TasksPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [form, setForm] = useState({
     title: '', description: '', dueDate: '', priority: 'medium',
-    tag: '', customerName: '', agencyId: '', assignedToId: '',
+    tag: '', customerName: '', agencyId: '', assignedToId: '', assigneeIds: [] as string[],
     isRecurring: false, recurringFreq: 'weekly', recurringUntil: '',
   });
   const [createError, setCreateError] = useState('');
@@ -144,12 +154,13 @@ export default function TasksPage() {
         customerName: form.customerName || undefined,
         agencyId: form.agencyId || undefined,
         assignedToId: form.assignedToId || undefined,
+        assigneeIds: form.assigneeIds.length ? form.assigneeIds : undefined,
         isRecurring: form.isRecurring,
         recurringFreq: form.isRecurring ? form.recurringFreq : undefined,
         recurringUntil: form.isRecurring ? form.recurringUntil : undefined,
       });
       setCreateOpen(false);
-      setForm({ title: '', description: '', dueDate: '', priority: 'medium', tag: '', customerName: '', agencyId: '', assignedToId: '', isRecurring: false, recurringFreq: 'weekly', recurringUntil: '' });
+      setForm({ title: '', description: '', dueDate: '', priority: 'medium', tag: '', customerName: '', agencyId: '', assignedToId: '', assigneeIds: [], isRecurring: false, recurringFreq: 'weekly', recurringUntil: '' });
       load();
     } catch (e) { setCreateError(errMsg(e)); }
   };
@@ -324,7 +335,7 @@ export default function TasksPage() {
                         {tk.title}
                       </Typography>
                       {tk.isRecurring && <Tooltip title={t('task.recurring')}><RepeatIcon fontSize="small" color="action" /></Tooltip>}
-                      <Chip size="small" label={t(`tk.${tk.priority}`)} color={priorityColor(tk.priority) as any} />
+                      <Chip size="small" label={priorityLabel(tk.priority)} color={priorityColor(tk.priority) as any} />
                       <Chip size="small" label={t(`tk.${tk.status}`)} color={statusColor(tk.status) as any} variant="outlined" />
                       <Chip size="small" label={t(`tk.${tk.type}`)} variant="outlined" />
                       {tk.tag && <Chip size="small" label={tk.tag} variant="outlined" color="info" />}
@@ -337,7 +348,11 @@ export default function TasksPage() {
                     )}
                     {tk.description && <Typography variant="body2" color="text.secondary" mt={0.5}>{tk.description}</Typography>}
                     <Stack direction="row" spacing={2} mt={0.5} flexWrap="wrap">
-                      <Typography variant="caption" color="text.secondary">{t('tk.assignTo')}: {tk.assignedTo.name}</Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {t('tk.assignTo')}: {tk.assignedTo.name}
+                        {/* งานที่แชร์กัน — บอกให้รู้ว่าไม่ได้รับผิดชอบคนเดียว */}
+                        {(tk.assigneeIds?.length ?? 0) > 1 && ` +${tk.assigneeIds!.length - 1} more`}
+                      </Typography>
                       {tk.agency && <Typography variant="caption" color="text.secondary">🏪 {tk.agency.name}</Typography>}
                       {tk.customerName && <Typography variant="caption" color="text.secondary">👤 {tk.customerName}</Typography>}
                       {tk.dueDate && (
@@ -486,9 +501,7 @@ export default function TasksPage() {
                 InputLabelProps={{ shrink: true }} size="small" fullWidth />
               <TextField select label={t('tk.priority')} value={form.priority}
                 onChange={(e) => setForm({ ...form, priority: e.target.value })} size="small" fullWidth>
-                <MenuItem value="high">{t('tk.high')}</MenuItem>
-                <MenuItem value="medium">{t('tk.medium')}</MenuItem>
-                <MenuItem value="low">{t('tk.low')}</MenuItem>
+                {PRIORITY_OPTIONS.map((o) => <MenuItem key={o.v} value={o.v}>{o.label}</MenuItem>)}
               </TextField>
             </Stack>
             <Stack direction="row" spacing={2}>
@@ -512,6 +525,32 @@ export default function TasksPage() {
                   <MenuItem value="">— Unassigned (Self) —</MenuItem>
                   {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
                 </Select>
+              </FormControl>
+            )}
+
+            {/* งานชิ้นเดียวกัน หลายคนรับผิดชอบร่วม — ใครกดเสร็จก็จบทั้งใบ */}
+            {isManager && employees.length > 0 && (
+              <FormControl size="small" fullWidth>
+                <InputLabel>Share with (optional)</InputLabel>
+                <Select
+                  multiple
+                  value={form.assigneeIds}
+                  label="Share with (optional)"
+                  onChange={(e) => setForm({ ...form, assigneeIds: e.target.value as string[] })}
+                  renderValue={(sel) => (
+                    <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                      {(sel as string[]).map((id) => (
+                        <Chip key={id} size="small" label={employees.find((e) => e.id === id)?.name ?? id} />
+                      ))}
+                    </Stack>
+                  )}>
+                  {employees
+                    .filter((e) => e.id !== form.assignedToId)
+                    .map((e) => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
+                </Select>
+                <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5 }}>
+                  One shared task — everyone selected sees it, anyone can complete it.
+                </Typography>
               </FormControl>
             )}
 
@@ -556,9 +595,7 @@ export default function TasksPage() {
                 InputLabelProps={{ shrink: true }} size="small" fullWidth />
               <TextField select label={t('tk.priority')} value={editForm.priority}
                 onChange={(e) => setEditForm({ ...editForm, priority: e.target.value })} size="small" fullWidth>
-                <MenuItem value="high">{t('tk.high')}</MenuItem>
-                <MenuItem value="medium">{t('tk.medium')}</MenuItem>
-                <MenuItem value="low">{t('tk.low')}</MenuItem>
+                {PRIORITY_OPTIONS.map((o) => <MenuItem key={o.v} value={o.v}>{o.label}</MenuItem>)}
               </TextField>
             </Stack>
             <Stack direction="row" spacing={2}>

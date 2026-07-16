@@ -1,4 +1,4 @@
-import { IsBoolean, IsEnum, IsISO8601, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsArray, IsBoolean, IsEnum, IsISO8601, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 import { TaskPriority, TaskType } from '@prisma/client';
 
 export class CreateTaskDto {
@@ -25,6 +25,12 @@ export class CreateTaskDto {
   @IsOptional()
   @IsString()
   assignedToId?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  assigneeIds?: string[];
+
 
   @IsOptional()
   @IsString()
@@ -80,6 +86,12 @@ export class UpdateTaskDto {
   @IsOptional()
   @IsString()
   assignedToId?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  assigneeIds?: string[];
+
 
   @IsOptional()
   @IsString()

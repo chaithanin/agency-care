@@ -32,12 +32,19 @@ export class TaskService {
       throw new ForbiddenException('เซลส์สร้างงานให้ตัวเองเท่านั้น');
     }
 
+    // งานชิ้นเดียวหลายคนรับผิดชอบร่วมกัน — assignedToId คือเจ้าของหลัก, assigneeIds รวมทุกคน (มีเจ้าของหลักด้วยเสมอ)
+    const assigneeIds = [...new Set([assignedToId, ...(dto.assigneeIds ?? [])])];
+    if (user.activeRole === 'sales' && assigneeIds.some((id) => id !== callerEmp.id)) {
+      throw new ForbiddenException('เซลส์สร้างงานให้ตัวเองเท่านั้น');
+    }
+
     const baseData = {
       title: dto.title,
       description: dto.description,
       priority: dto.priority ?? 'medium',
       type: dto.type ?? 'manual',
       assignedToId,
+      assigneeIds,
       agencyId: dto.agencyId,
       visitPlanId: dto.visitPlanId,
       createdById: callerEmp.id,
@@ -91,21 +98,26 @@ export class TaskService {
   }) {
     const where: Prisma.TaskWhereInput = {};
 
+    // งานชิ้นเดียวมีได้หลายผู้รับผิดชอบ — "เกี่ยวข้องกับคนนี้" = เจ้าของหลัก หรืออยู่ใน assigneeIds
+    const involves = (empId: string): Prisma.TaskWhereInput => ({
+      OR: [{ assignedToId: empId }, { assigneeIds: { has: empId } }],
+    });
+    // เก็บเงื่อนไขเป็น AND — ถ้าเขียน where.OR ทับกัน ขอบเขตสิทธิ์จะถูกล้างโดยตัวกรอง
+    const and: Prisma.TaskWhereInput[] = [];
+
     // RBAC ใช้ role จริง (ไม่ใช่ activeRole) — manager/super_admin/admin เห็นทุก task เสมอ
     if (user.role === 'sales') {
       const emp = await this.callerEmployee(user.id);
-      where.assignedToId = emp.id;
+      and.push(involves(emp.id));
     } else if (user.role === 'closer') {
       const emp = await this.callerEmployee(user.id);
-      if (emp.teamId) {
-        where.assignedTo = { teamId: emp.teamId };
-      } else {
-        where.assignedToId = emp.id;
-      }
+      if (emp.teamId) where.assignedTo = { teamId: emp.teamId };
+      else and.push(involves(emp.id));
     }
 
     if (params.status) where.status = params.status as any;
-    if (params.assignedToId && user.role !== 'sales') where.assignedToId = params.assignedToId;
+    if (params.assignedToId && user.role !== 'sales') and.push(involves(params.assignedToId));
+    if (and.length) where.AND = and;
     if (params.agencyId) where.agencyId = params.agencyId;
     if (params.tag) where.tag = params.tag;
     if (params.customerName) where.customerName = { contains: params.customerName, mode: 'insensitive' };
@@ -131,7 +143,7 @@ export class TaskService {
     if (!task) throw new NotFoundException('ไม่พบงาน');
     if (user.activeRole === 'sales') {
       const emp = await this.callerEmployee(user.id);
-      if (task.assignedToId !== emp.id) throw new ForbiddenException('ไม่ใช่งานของคุณ');
+      if (task.assignedToId !== emp.id && !(task.assigneeIds ?? []).includes(emp.id)) throw new ForbiddenException('ไม่ใช่งานของคุณ');
     }
     const data: Prisma.TaskUpdateInput = {};
     if (dto.title !== undefined) data.title = dto.title;
@@ -143,6 +155,11 @@ export class TaskService {
       if (dto.status === 'done') data.doneAt = new Date();
     }
     if (dto.assignedToId !== undefined && user.activeRole !== 'sales') data.assignedTo = { connect: { id: dto.assignedToId } };
+    if (dto.assigneeIds !== undefined && user.activeRole !== 'sales') {
+      // เจ้าของหลักต้องอยู่ในรายชื่อผู้รับผิดชอบเสมอ ไม่งั้นเขาจะมองไม่เห็นงานตัวเอง
+      const owner = dto.assignedToId ?? task.assignedToId;
+      data.assigneeIds = [...new Set([owner, ...dto.assigneeIds])];
+    }
     if (dto.tag !== undefined) data.tag = dto.tag;
     if (dto.reason !== undefined) data.reason = dto.reason;
     if (dto.customerName !== undefined) data.customerName = dto.customerName;
@@ -174,7 +191,7 @@ export class TaskService {
     if (!task) throw new NotFoundException('ไม่พบงาน');
     if (user.activeRole === 'sales') {
       const emp = await this.callerEmployee(user.id);
-      if (task.assignedToId !== emp.id) throw new ForbiddenException('ไม่ใช่งานของคุณ');
+      if (task.assignedToId !== emp.id && !(task.assigneeIds ?? []).includes(emp.id)) throw new ForbiddenException('ไม่ใช่งานของคุณ');
       if (task.type !== 'manual') throw new ForbiddenException('ลบได้เฉพาะ Manual Task');
     }
     const deleted = await this.prisma.task.delete({ where: { id } });

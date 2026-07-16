@@ -222,6 +222,14 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // New roles: HR / Marketing (IT = super_admin). ALTER TYPE must run outside a transaction.
     await this.$executeRawUnsafe(`ALTER TYPE "UserRole" ADD VALUE IF NOT EXISTS 'hr'`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TYPE "UserRole" ADD VALUE IF NOT EXISTS 'marketing'`).catch(() => {});
+    // Task: ระดับความสำคัญ 4 ระดับ (urgent / high=Priority / medium=Regular / follow_up) + งานที่หลายคนรับผิดชอบร่วม
+    await this.$executeRawUnsafe(`ALTER TYPE "TaskPriority" ADD VALUE IF NOT EXISTS 'urgent'`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TYPE "TaskPriority" ADD VALUE IF NOT EXISTS 'follow_up'`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "assignee_ids" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
+    // งานเดิมมีเจ้าของคนเดียว — เติมเข้า assignee_ids ให้ตัวกรอง "งานของฉัน" เห็นครบทั้งเก่าและใหม่
+    await this.$executeRawUnsafe(
+      `UPDATE "tasks" SET "assignee_ids" = ARRAY["assigned_to_id"] WHERE cardinality("assignee_ids") = 0`,
+    ).catch(() => {});
     // Guided workflow fields
     await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "checklist" JSONB NOT NULL DEFAULT '{}'`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "outcome" TEXT`).catch(() => {});
