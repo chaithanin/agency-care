@@ -10,6 +10,8 @@ import AddIcon from '@mui/icons-material/Add';
 import PrintIcon from '@mui/icons-material/Print';
 import { Link } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
+import AgencyCard from '../components/AgencyCard';
 import { useRealtime } from '../realtime/realtime';
 import { useT } from '../i18n';
 import { useAuth } from '../auth/AuthContext';
@@ -58,6 +60,7 @@ const priorityColor: Record<string, 'error' | 'warning' | 'default'> = {
 };
 
 export default function PlansPage() {
+  const [cardFor, setCardFor] = useState<string | null>(null);
   const { t } = useT();
   const { user } = useAuth();
   const isManager = user?.activeRole !== 'sales';
@@ -474,6 +477,11 @@ export default function PlansPage() {
                     sx={{ textDecoration: 'none', color: 'inherit', '&:hover': { textDecoration: 'underline' } }}>
                     {p.agency.code} — {p.agency.name}
                   </Typography>
+                  <Tooltip title="Open agency card">
+                    <IconButton size="small" onClick={() => setCardFor(p.agency.id)} sx={{ p: 0.2 }}>
+                      <InfoOutlinedIcon sx={{ fontSize: 15 }} />
+                    </IconButton>
+                  </Tooltip>
                   <Chip size="small" label={p.status} color={statusColor[p.status] ?? 'default'} />
                 </Stack>
                 <Stack spacing={0.5} mt={1}>
@@ -560,6 +568,11 @@ export default function PlansPage() {
                     sx={{ textDecoration: 'none', color: 'inherit', '&:hover': { textDecoration: 'underline' } }}>
                     {p.agency.code} — {p.agency.name}
                   </Typography>
+                  <Tooltip title="Open agency card">
+                    <IconButton size="small" onClick={() => setCardFor(p.agency.id)} sx={{ p: 0.2 }}>
+                      <InfoOutlinedIcon sx={{ fontSize: 15 }} />
+                    </IconButton>
+                  </Tooltip>
                 </TableCell>
                 <TableCell>
                   {p.agency.phone ? (
@@ -916,6 +929,8 @@ export default function PlansPage() {
           <Button onClick={() => setSuggestFor(null)}>{t('pl2.closeBtn')}</Button>
         </DialogActions>
       </Dialog>
+
+      <AgencyCard agencyId={cardFor} onClose={() => setCardFor(null)} />
     </Box>
   );
 }

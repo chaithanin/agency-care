@@ -151,6 +151,8 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
         <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ px: 2, borderBottom: 1, borderColor: 'divider' }}>
           <Tab label="Information" />
           <Tab label="History" />
+          {/* ประวัติงานของ agency นี้โดยเฉพาะ — History รวมทุกอย่างจนหา task ยาก */}
+          <Tab label="Task history" />
         </Tabs>
 
         <DialogContent dividers sx={{ minHeight: 380 }}>
@@ -245,6 +247,7 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
           )}
 
           {data && tab === 1 && <AgencyTimeline agencyId={agencyId} />}
+          {data && tab === 2 && <AgencyTimeline agencyId={agencyId} initialTypes={['task', 'followup']} />}
         </DialogContent>
 
         <DialogActions sx={{ justifyContent: 'space-between' }}>

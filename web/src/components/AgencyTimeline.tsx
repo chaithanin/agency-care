@@ -11,13 +11,13 @@ import { eventLabel, TIMELINE_TYPES, type TimelineEvent } from '../utils/timelin
 interface Emp { id: string; name: string }
 
 // Full, filterable Agency History / Sales Activity timeline (auto-recorded, read-only)
-export default function AgencyTimeline({ agencyId }: { agencyId: string }) {
+export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: string; initialTypes?: string[] }) {
   const [events, setEvents] = useState<TimelineEvent[]>([]);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const [types, setTypes] = useState<string[]>([]);
+  const [types, setTypes] = useState<string[]>(initialTypes ?? []);
   const [employeeId, setEmployeeId] = useState('');
   const [employees, setEmployees] = useState<Emp[]>([]);
 
