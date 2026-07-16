@@ -1,0 +1,439 @@
+import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import {
+  Box, Paper, Stack, Typography, Button, Chip, TextField, MenuItem, Dialog, DialogTitle,
+  DialogContent, DialogActions, Alert, LinearProgress, IconButton, Divider, Checkbox,
+  FormControlLabel, ToggleButton, ToggleButtonGroup, Table, TableHead, TableBody, TableRow, TableCell,
+} from '@mui/material';
+import AddIcon from '@mui/icons-material/Add';
+import CloseIcon from '@mui/icons-material/Close';
+import MenuBookIcon from '@mui/icons-material/MenuBook';
+import AttachFileIcon from '@mui/icons-material/AttachFile';
+import HistoryIcon from '@mui/icons-material/History';
+import AssessmentIcon from '@mui/icons-material/Assessment';
+import { api, errMsg } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
+
+interface RegRow {
+  id: string; title: string; docNumber?: string | null; category: string; description?: string | null;
+  currentVersion: number | null; currentVersionId: string | null; effectiveDate: string | null;
+  totalVersions: number; hasDraft: boolean; isAcknowledged: boolean; acknowledgedAt?: string | null;
+}
+
+const CAT_LABEL: Record<string, string> = {
+  company_policy: 'Company Policy', sales_sop: 'Sales SOP', agency_sop: 'Agency SOP',
+  hr_policy: 'HR Policy', code_of_conduct: 'Code of Conduct', it_policy: 'IT Policy',
+  compliance: 'Compliance Rules', commission: 'Commission Rules', other: 'Other',
+};
+const fmt = (d?: string | null) =>
+  d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '—';
+const fmtDT = (d?: string | null) =>
+  d ? new Date(d).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+
+export default function RegulationsPage() {
+  const { user } = useAuth();
+  const canAuthor = ['admin', 'super_admin', 'manager', 'hr'].includes(user?.role ?? '');
+
+  const [sp, setSp] = useSearchParams();
+  const [rows, setRows] = useState<RegRow[]>([]);
+  const [dash, setDash] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState('');
+  const [createOpen, setCreateOpen] = useState(false);
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [complianceFor, setComplianceFor] = useState<RegRow | null>(null);
+
+  const category = sp.get('category') ?? '';
+  const search = sp.get('search') ?? '';
+  const status = sp.get('status') ?? '';
+  const setParam = (k: string, v: string) => {
+    const n = new URLSearchParams(sp); v ? n.set(k, v) : n.delete(k); setSp(n, { replace: true });
+  };
+
+  const load = useCallback(() => {
+    setLoading(true);
+    const params: Record<string, string> = {};
+    if (category) params.category = category;
+    if (search) params.search = search;
+    if (status) params.status = status;
+    api.get<RegRow[]>('/regulations', { params })
+      .then((r) => setRows(r.data ?? [])).catch((e) => setErr(errMsg(e))).finally(() => setLoading(false));
+    if (canAuthor) api.get('/regulations/dashboard').then((r) => setDash(r.data)).catch(() => {});
+  }, [category, search, status, canAuthor]);
+  useEffect(() => { load(); }, [load]);
+
+  const openId = sp.get('id');
+  useEffect(() => { if (openId) setDetailId(openId); }, [openId]);
+
+  return (
+    <Box>
+      <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
+        <Stack direction="row" spacing={1} alignItems="center">
+          <MenuBookIcon color="primary" />
+          <Typography variant="h5" fontWeight={800}>Rules & Regulations</Typography>
+        </Stack>
+        {canAuthor && <Button variant="contained" startIcon={<AddIcon />} onClick={() => setCreateOpen(true)}>New Document</Button>}
+      </Stack>
+
+      {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
+
+      {/* Management dashboard */}
+      {canAuthor && dash && (
+        <Stack direction="row" spacing={1.5} mb={2} flexWrap="wrap" useFlexGap>
+          <Kpi label="Total Documents" value={dash.totalDocuments} />
+          <Kpi label="Pending Acknowledgement" value={dash.pendingAcknowledgement} color="warning.main" />
+          <Kpi label="Completed" value={dash.completed} color="success.main" />
+          <Kpi label="Compliance Rate" value={`${dash.complianceRate}%`} color="info.main" />
+        </Stack>
+      )}
+
+      {/* Search & filter */}
+      <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
+        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+          <TextField size="small" placeholder="Search — title / number / detail" value={search}
+            onChange={(e) => setParam('search', e.target.value)} sx={{ minWidth: 240, flex: 1 }} />
+          <TextField select size="small" label="Category" value={category}
+            onChange={(e) => setParam('category', e.target.value)} sx={{ minWidth: 180 }}>
+            <MenuItem value="">All</MenuItem>
+            {Object.entries(CAT_LABEL).map(([k, v]) => <MenuItem key={k} value={k}>{v}</MenuItem>)}
+          </TextField>
+          <ToggleButtonGroup size="small" exclusive value={status} onChange={(_, v) => setParam('status', v ?? '')}>
+            <ToggleButton value="">All</ToggleButton>
+            <ToggleButton value="pending">Need my ack</ToggleButton>
+            <ToggleButton value="acknowledged">Acknowledged</ToggleButton>
+          </ToggleButtonGroup>
+        </Stack>
+      </Paper>
+
+      {loading ? <LinearProgress /> : rows.length === 0 ? (
+        <Paper sx={{ p: 5, textAlign: 'center' }}><Typography color="text.secondary">No documents yet.</Typography></Paper>
+      ) : (
+        <Stack spacing={1.5}>
+          {rows.map((r) => (
+            <Paper key={r.id} sx={{ p: 1.5 }}>
+              <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1} flexWrap="wrap">
+                <Box sx={{ minWidth: 0, cursor: 'pointer' }} onClick={() => setDetailId(r.id)}>
+                  <Typography variant="subtitle1" fontWeight={700}>{r.title}</Typography>
+                  <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 0.3 }}>
+                    <Chip size="small" variant="outlined" label={CAT_LABEL[r.category] ?? r.category} />
+                    {r.docNumber && <Chip size="small" variant="outlined" label={r.docNumber} />}
+                    {r.currentVersion ? <Chip size="small" color="primary" label={`Version ${r.currentVersion}`} /> : <Chip size="small" label="No published version" />}
+                    {r.effectiveDate && <Chip size="small" variant="outlined" label={`Effective ${fmt(r.effectiveDate)}`} />}
+                  </Stack>
+                </Box>
+                <Stack direction="row" spacing={1} alignItems="center">
+                  {r.currentVersion ? (
+                    r.isAcknowledged
+                      ? <Chip color="success" label={`✅ Acknowledged · ${fmt(r.acknowledgedAt)}`} />
+                      : <Chip color="warning" label="Needs acknowledgement" />
+                  ) : null}
+                  {canAuthor && (
+                    <IconButton size="small" title="Read & Approval" onClick={() => setComplianceFor(r)}><AssessmentIcon fontSize="small" /></IconButton>
+                  )}
+                </Stack>
+              </Stack>
+            </Paper>
+          ))}
+        </Stack>
+      )}
+
+      <RegDetail id={detailId} onClose={() => { setDetailId(null); if (openId) setParam('id', ''); }} onChanged={load} canAuthor={canAuthor} />
+      {complianceFor && <ComplianceDialog reg={complianceFor} onClose={() => setComplianceFor(null)} />}
+      {canAuthor && <CreateRegDialog open={createOpen} onClose={() => setCreateOpen(false)} onSaved={load} />}
+    </Box>
+  );
+}
+
+function Kpi({ label, value, color }: { label: string; value: number | string; color?: string }) {
+  return (
+    <Paper sx={{ p: 1.5, flex: '1 1 160px', minWidth: 140 }}>
+      <Typography variant="h5" fontWeight={800} color={color}>{value}</Typography>
+      <Typography variant="caption" color="text.secondary">{label}</Typography>
+    </Paper>
+  );
+}
+
+function RegDetail({ id, onClose, onChanged, canAuthor }: { id: string | null; onClose: () => void; onChanged: () => void; canAuthor: boolean }) {
+  const [data, setData] = useState<any>(null);
+  const [err, setErr] = useState('');
+  const [checked, setChecked] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [newVerOpen, setNewVerOpen] = useState(false);
+
+  const load = useCallback(() => {
+    if (!id) return;
+    api.get(`/regulations/${id}`).then((r) => { setData(r.data); setChecked(false); }).catch((e) => setErr(errMsg(e)));
+  }, [id]);
+  useEffect(() => { if (!id) { setData(null); return; } load(); }, [id, load]);
+
+  if (!id) return null;
+  const cur = data?.current;
+
+  const acknowledge = async () => {
+    if (!cur) return;
+    setBusy(true); setErr('');
+    try { await api.post(`/regulations/versions/${cur.id}/acknowledge`); load(); onChanged(); }
+    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+  const publish = async (versionId: string) => {
+    setBusy(true);
+    try { await api.post(`/regulations/versions/${versionId}/publish`); load(); onChanged(); }
+    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+
+  return (
+    <>
+      <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+        <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+          <Box>
+            <Typography fontWeight={700}>{data?.title ?? 'Document'}</Typography>
+            {cur && <Typography variant="caption" color="text.secondary">Version {cur.version} · Effective {fmt(cur.effectiveDate)}</Typography>}
+          </Box>
+          <IconButton size="small" onClick={onClose}><CloseIcon /></IconButton>
+        </DialogTitle>
+        <DialogContent dividers>
+          {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
+          {!data && !err && <LinearProgress />}
+          {data && (
+            <Stack spacing={2}>
+              {data.description && <Typography variant="body2" color="text.secondary">{data.description}</Typography>}
+              {cur?.content && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{cur.content}</Typography>}
+              {!cur && <Alert severity="info">No published version yet.</Alert>}
+              {(cur?.attachments ?? []).length > 0 && (
+                <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                  {cur.attachments.map((a: any, i: number) => (
+                    <Chip key={i} size="small" icon={<AttachFileIcon />} label={a.name || `file ${i + 1}`} component="a" href={a.url} target="_blank" clickable />
+                  ))}
+                </Stack>
+              )}
+
+              {/* Acknowledge — สเปกบังคับ checkbox ก่อนกด */}
+              {cur && (
+                data.isAcknowledged ? (
+                  <Alert severity="success">
+                    ✅ You acknowledged Version {cur.version} on {fmtDT(data.versions.find((v: any) => v.id === cur.id)?.myAckedAt)}
+                  </Alert>
+                ) : (
+                  <Paper variant="outlined" sx={{ p: 1.5 }}>
+                    <FormControlLabel
+                      control={<Checkbox checked={checked} onChange={(e) => setChecked(e.target.checked)} />}
+                      label="I have read and understood this document." />
+                    <Button fullWidth variant="contained" sx={{ mt: 1 }} disabled={!checked || busy} onClick={acknowledge}>
+                      Acknowledge
+                    </Button>
+                  </Paper>
+                )
+              )}
+
+              {/* Version history */}
+              <Divider><Typography variant="caption" color="text.secondary"><HistoryIcon sx={{ fontSize: 13, verticalAlign: 'middle' }} /> Version History</Typography></Divider>
+              <Stack spacing={0.5}>
+                {(data.versions ?? []).map((v: any) => (
+                  <Stack key={v.id} direction="row" justifyContent="space-between" alignItems="center"
+                    sx={{ px: 1, py: 0.5, borderRadius: 1, bgcolor: v.id === cur?.id ? 'action.hover' : 'transparent' }}>
+                    <Typography variant="body2">
+                      V{v.version} · {fmt(v.effectiveDate)}
+                      {v.changeNote ? ` — ${v.changeNote}` : ''}
+                    </Typography>
+                    <Stack direction="row" spacing={0.5} alignItems="center">
+                      <Chip size="small" label={v.status} color={v.status === 'published' ? 'success' : v.status === 'draft' ? 'warning' : 'default'} />
+                      {v.myAckedAt && <Chip size="small" variant="outlined" label="you acked" />}
+                      {canAuthor && v.status === 'draft' && (
+                        <Button size="small" disabled={busy} onClick={() => publish(v.id)}>Publish</Button>
+                      )}
+                    </Stack>
+                  </Stack>
+                ))}
+              </Stack>
+            </Stack>
+          )}
+        </DialogContent>
+        <DialogActions sx={{ justifyContent: 'space-between' }}>
+          {canAuthor ? <Button size="small" onClick={() => setNewVerOpen(true)}>+ New Version</Button> : <span />}
+          <Button onClick={onClose}>Close</Button>
+        </DialogActions>
+      </Dialog>
+      {newVerOpen && (
+        <NewVersionDialog regId={id} onClose={() => setNewVerOpen(false)} onSaved={() => { setNewVerOpen(false); load(); onChanged(); }} />
+      )}
+    </>
+  );
+}
+
+function NewVersionDialog({ regId, onClose, onSaved }: { regId: string; onClose: () => void; onSaved: () => void }) {
+  const [f, setF] = useState({ content: '', effectiveDate: '', expiryDate: '', changeNote: '', attachments: [] as any[] });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const upd = (k: string, v: any) => setF((p) => ({ ...p, [k]: v }));
+
+  const save = async () => {
+    setBusy(true); setErr('');
+    try { await api.post(`/regulations/${regId}/versions`, { ...f, expiryDate: f.expiryDate || undefined }); onSaved(); }
+    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+  const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []); e.target.value = '';
+    setBusy(true);
+    try { for (const file of files) { const fd = new FormData(); fd.append('file', file); const { data } = await api.post('/regulations/upload', fd); upd('attachments', [...f.attachments, data]); } }
+    catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
+  };
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle>New Version</DialogTitle>
+      <DialogContent dividers>
+        {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
+        <Alert severity="info" sx={{ mb: 2 }}>Publishing a new version asks everyone to acknowledge again. Previous acknowledgements are kept as history.</Alert>
+        <Stack spacing={2}>
+          <TextField size="small" fullWidth label="What changed?" value={f.changeNote} onChange={(e) => upd('changeNote', e.target.value)} />
+          <TextField size="small" fullWidth multiline minRows={4} label="Content" value={f.content} onChange={(e) => upd('content', e.target.value)} />
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+            <TextField size="small" fullWidth type="date" label="Effective Date *" value={f.effectiveDate} onChange={(e) => upd('effectiveDate', e.target.value)} InputLabelProps={{ shrink: true }} />
+            <TextField size="small" fullWidth type="date" label="Expiry (optional)" value={f.expiryDate} onChange={(e) => upd('expiryDate', e.target.value)} InputLabelProps={{ shrink: true }} />
+          </Stack>
+          <Box>
+            <Button size="small" variant="outlined" component="label" startIcon={<AttachFileIcon />} disabled={busy}>
+              Attach PDF / Word<input type="file" hidden multiple onChange={onFile} />
+            </Button>
+            <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
+              {f.attachments.map((a, i) => <Chip key={i} size="small" label={a.name} onDelete={() => upd('attachments', f.attachments.filter((_, j) => j !== i))} />)}
+            </Stack>
+          </Box>
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button variant="contained" onClick={save} disabled={!f.effectiveDate || busy}>Create Version (Draft)</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+function ComplianceDialog({ reg, onClose }: { reg: RegRow; onClose: () => void }) {
+  const [data, setData] = useState<any>(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    api.get(`/regulations/${reg.id}/compliance`).then((r) => setData(r.data)).catch((e) => setErr(errMsg(e)));
+  }, [reg.id]);
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <Box>
+          <Typography fontWeight={700}>Read &amp; Approval — {reg.title}</Typography>
+          {data?.version && <Typography variant="caption" color="text.secondary">Version {data.version} · {data.rate}% acknowledged</Typography>}
+        </Box>
+        <IconButton size="small" onClick={onClose}><CloseIcon /></IconButton>
+      </DialogTitle>
+      <DialogContent dividers>
+        {err && <Alert severity="error">{err}</Alert>}
+        {!data && !err && <LinearProgress />}
+        {data && (data.rows?.length ? (
+          <>
+            <Stack direction="row" spacing={1} mb={1.5}>
+              <Chip size="small" color="success" label={`Acknowledged ${data.acked}`} />
+              <Chip size="small" color="warning" label={`Pending ${data.pending}`} />
+            </Stack>
+            <Table size="small">
+              <TableHead><TableRow><TableCell>Employee</TableCell><TableCell align="center">Read</TableCell><TableCell align="center">Acknowledged</TableCell><TableCell>Date</TableCell></TableRow></TableHead>
+              <TableBody>
+                {data.rows.map((r: any) => (
+                  <TableRow key={r.userId} hover>
+                    <TableCell>{r.name}</TableCell>
+                    <TableCell align="center">{r.read ? '✅' : '❌'}</TableCell>
+                    <TableCell align="center">{r.acknowledged ? '✅' : '❌'}</TableCell>
+                    <TableCell>{r.ackedAt ? fmt(r.ackedAt) : '—'}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </>
+        ) : <Typography color="text.secondary">No published version to track yet.</Typography>)}
+      </DialogContent>
+      <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
+    </Dialog>
+  );
+}
+
+function CreateRegDialog({ open, onClose, onSaved }: { open: boolean; onClose: () => void; onSaved: () => void }) {
+  const [f, setF] = useState({
+    title: '', docNumber: '', category: 'company_policy', description: '',
+    content: '', effectiveDate: '', expiryDate: '', changeNote: 'Initial version',
+    audienceType: 'all' as 'all' | 'role', audienceRoles: [] as string[], attachments: [] as any[],
+  });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const upd = (k: string, v: any) => setF((p) => ({ ...p, [k]: v }));
+
+  const submit = async (publishNow: boolean) => {
+    setBusy(true); setErr('');
+    try {
+      const { data } = await api.post<{ id: string; versions: { id: string }[] }>('/regulations', {
+        ...f, docNumber: f.docNumber || undefined,
+        expiryDate: f.expiryDate || undefined,
+        audienceRoles: f.audienceType === 'role' ? f.audienceRoles : [],
+      });
+      if (publishNow && data.versions?.[0]) await api.post(`/regulations/versions/${data.versions[0].id}/publish`);
+      onSaved(); onClose();
+      setF({ ...f, title: '', docNumber: '', description: '', content: '', effectiveDate: '', expiryDate: '', attachments: [] });
+    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+  const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []); e.target.value = '';
+    setBusy(true);
+    try { for (const file of files) { const fd = new FormData(); fd.append('file', file); const { data } = await api.post('/regulations/upload', fd); upd('attachments', [...f.attachments, data]); } }
+    catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
+  };
+
+  return (
+    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle>New Rules &amp; Regulations</DialogTitle>
+      <DialogContent dividers>
+        {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
+        <Stack spacing={2} sx={{ mt: 0.5 }}>
+          <TextField size="small" fullWidth label="Document Title *" value={f.title} onChange={(e) => upd('title', e.target.value)} />
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+            <TextField size="small" fullWidth label="Document Number" value={f.docNumber} onChange={(e) => upd('docNumber', e.target.value)} />
+            <TextField select size="small" fullWidth label="Category" value={f.category} onChange={(e) => upd('category', e.target.value)}>
+              {Object.entries(CAT_LABEL).map(([k, v]) => <MenuItem key={k} value={k}>{v}</MenuItem>)}
+            </TextField>
+          </Stack>
+          <TextField size="small" fullWidth label="Description" value={f.description} onChange={(e) => upd('description', e.target.value)} />
+          <TextField size="small" fullWidth multiline minRows={4} label="Content" value={f.content} onChange={(e) => upd('content', e.target.value)} />
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+            <TextField size="small" fullWidth type="date" label="Effective Date *" value={f.effectiveDate} onChange={(e) => upd('effectiveDate', e.target.value)} InputLabelProps={{ shrink: true }} />
+            <TextField size="small" fullWidth type="date" label="Expiry (optional)" value={f.expiryDate} onChange={(e) => upd('expiryDate', e.target.value)} InputLabelProps={{ shrink: true }} />
+          </Stack>
+          <Box>
+            <Button size="small" variant="outlined" component="label" startIcon={<AttachFileIcon />} disabled={busy}>
+              Attach PDF / Word<input type="file" hidden multiple onChange={onFile} />
+            </Button>
+            <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
+              {f.attachments.map((a, i) => <Chip key={i} size="small" label={a.name} onDelete={() => upd('attachments', f.attachments.filter((_, j) => j !== i))} />)}
+            </Stack>
+          </Box>
+          <Divider><Typography variant="caption" color="text.secondary">Target Audience</Typography></Divider>
+          <ToggleButtonGroup size="small" exclusive value={f.audienceType} onChange={(_, v) => v && upd('audienceType', v)}>
+            <ToggleButton value="all">All Employees</ToggleButton>
+            <ToggleButton value="role">By Role</ToggleButton>
+          </ToggleButtonGroup>
+          {f.audienceType === 'role' && (
+            <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap>
+              {['sales', 'closer', 'agency_support', 'agency_support_manager', 'marketing', 'manager', 'hr'].map((r) => (
+                <Chip key={r} size="small" label={r.replace(/_/g, ' ')}
+                  variant={f.audienceRoles.includes(r) ? 'filled' : 'outlined'}
+                  color={f.audienceRoles.includes(r) ? 'primary' : 'default'}
+                  onClick={() => upd('audienceRoles', f.audienceRoles.includes(r) ? f.audienceRoles.filter((x) => x !== r) : [...f.audienceRoles, r])} />
+              ))}
+            </Stack>
+          )}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button onClick={() => submit(false)} disabled={!f.title.trim() || !f.effectiveDate || busy}>Save Draft</Button>
+        <Button variant="contained" onClick={() => submit(true)} disabled={!f.title.trim() || !f.effectiveDate || busy}>Publish Now</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
