@@ -59,6 +59,7 @@ export class CustomerLeadService {
     search?: string; type?: string; source?: string; owner?: string; classification?: string;
     group?: string; interestedIn?: string; status?: string; tags?: string;
     followup?: string; recent?: string; ageMin?: string; ageMax?: string;
+    from?: string; to?: string; // ช่วงวันที่เพิ่มเข้าระบบ
     sort?: string; dir?: string; page?: string; limit?: string;
   }) {
     const where: Prisma.CustomerLeadWhereInput = {};
@@ -107,6 +108,18 @@ export class CustomerLeadService {
       where.createdAt = { ...(gte ? { gte } : {}), ...(lte ? { lte } : {}) };
     }
 
+    // ช่วงวันที่ที่เพิ่มเข้าระบบ — ต้อง merge กับ createdAt ของ age filter ข้างบน ไม่ใช่เขียนทับ
+    // ไม่งั้นใช้ทั้งสองพร้อมกันแล้วอันหนึ่งจะหายเงียบ ๆ
+    const fromDate = params.from ? new Date(`${params.from}T00:00:00.000Z`) : undefined;
+    const toDate = params.to ? new Date(`${params.to}T23:59:59.999Z`) : undefined;
+    if (fromDate || toDate) {
+      where.createdAt = {
+        ...((where.createdAt as object) ?? {}),
+        ...(fromDate ? { gte: fromDate } : {}),
+        ...(toDate ? { lte: toDate } : {}),
+      };
+    }
+
     let rows: any[] = await this.prisma.customerLead.findMany({ where, take: 3000 });
 
     // ── Merge Agencies as customer rows (sync with the Agency Activity Report) ──
@@ -117,7 +130,14 @@ export class CustomerLeadService {
       const seenAgencyIds = new Set(rows.map((r) => r.agencyId).filter(Boolean));
       const seenNames = new Set(rows.map((r) => (r.name ?? '').trim().toLowerCase()).filter(Boolean));
       const agencies = await this.prisma.agency.findMany({
-        where: { status: 'active' },
+        // agency ถูกดึงมาคนละ query กับ customerLead — ต้องกรองวันที่ด้วย
+        // ไม่งั้นผู้ใช้กรองช่วงวันแล้ว agency ยังโผล่มาครบ ตัวเลขจะไม่ตรงกับที่กรอง
+        where: {
+          status: 'active',
+          ...(fromDate || toDate
+            ? { createdAt: { ...(fromDate ? { gte: fromDate } : {}), ...(toDate ? { lte: toDate } : {}) } }
+            : {}),
+        },
         select: {
           id: true, name: true, phone: true, status: true, zone: true,
           gradeRelationship: true, lastVisitAt: true, createdAt: true, updatedAt: true,

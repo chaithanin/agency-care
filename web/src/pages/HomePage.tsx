@@ -81,6 +81,7 @@ export default function HomePage() {
   const [feedFilter, setFeedFilter] = useState('All');
   const [feedLoading, setFeedLoading] = useState(true);
   const [feedView, setFeedView] = useState<'list' | 'calendar'>('list');
+  const [feedSearch, setFeedSearch] = useState('');
   const [feedFrom, setFeedFrom] = useState('');
   const [feedTo, setFeedTo] = useState('');
   const [lbMetric, setLbMetric] = useState('activity');
@@ -107,6 +108,15 @@ export default function HomePage() {
   useEffect(() => {
     api.get('/home/leaderboard', { params: { metric: lbMetric } }).then((r) => setLeaderboard(r.data ?? [])).catch(() => {});
   }, [lbMetric]);
+
+  // ค้นหลายคำ ทุกคำต้องเจอ — ครอบคลุมชื่อคน/เรื่อง/agency/รายละเอียด
+  const feedWords = feedSearch.toLowerCase().split(/\s+/).filter(Boolean);
+  const shownFeed = feedWords.length
+    ? feed.filter((p: any) => {
+        const hay = [p.actor, p.title, p.customerName, p.description, p.type].filter(Boolean).join(' ').toLowerCase();
+        return feedWords.every((w) => hay.includes(w));
+      })
+    : feed;
 
   const summaryCards = summary ? [
     { l: 'Visit', v: summary.visit, c: '#0ea5e9' }, { l: 'New Leads', v: summary.newLeads, c: '#6366f1' },
@@ -233,8 +243,10 @@ export default function HomePage() {
               </Stack>
             </Stack>
 
-            {/* ช่วงวันที่ */}
+            {/* ค้นหา + ช่วงวันที่ */}
             <Stack direction="row" spacing={1} alignItems="center" mb={1.5} flexWrap="wrap" useFlexGap>
+              <TextField size="small" placeholder="Search — person / agency / detail" value={feedSearch}
+                onChange={(e) => setFeedSearch(e.target.value)} sx={{ minWidth: 240, flex: 1 }} />
               <TextField type="date" size="small" label="From" value={feedFrom} InputLabelProps={{ shrink: true }}
                 onChange={(e) => setFeedFrom(e.target.value)} sx={{ width: 155 }} />
               <TextField type="date" size="small" label="To" value={feedTo} InputLabelProps={{ shrink: true }}
@@ -252,15 +264,15 @@ export default function HomePage() {
             {feedLoading ? <Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress size={24} /></Box>
               : feedView === 'calendar' ? (
                 <FeedCalendar
-                  posts={feed}
+                  posts={shownFeed}
                   month={feedFrom || feedTo || ymd(new Date())}
                   onPickDay={(d) => { setFeedFrom(d); setFeedTo(d); setFeedView('list'); }}
                 />
               )
-              : feed.length === 0 ? <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>No activity yet</Typography>
+              : shownFeed.length === 0 ? <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>No activity yet</Typography>
               : (
                 <Stack spacing={1.5}>
-                  {feed.map((p) => {
+                  {shownFeed.map((p) => {
                     const Icon = TYPE_ICON[p.type] ?? EventIcon;
                     const isAnn = p.type === 'announcement';
                     return (

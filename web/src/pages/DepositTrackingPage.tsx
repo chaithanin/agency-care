@@ -40,8 +40,21 @@ export default function DepositTrackingPage() {
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
+  const [search, setSearch] = useState('');
 
   // Edit dialog
+  // list โหลดมาครบอยู่แล้ว จึงกรองฝั่ง client ไม่ต้องแตะ API
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = words.length
+    ? rows.filter((d) => {
+        const hay = [
+          d.lead?.agencyName, d.lead?.contactPerson, d.depositStatus,
+          d.paymentMethod, d.bankAccount, d.transferReference, String(d.depositAmount),
+        ].filter(Boolean).join(' ').toLowerCase();
+        return words.every((w) => hay.includes(w));
+      })
+    : rows;
+
   const [editOpen, setEditOpen] = useState(false);
   const [editing, setEditing] = useState<Deposit | null>(null);
   const [editStatus, setEditStatus] = useState('pending');
@@ -202,15 +215,21 @@ export default function DepositTrackingPage() {
 
       <Paper sx={{ borderRadius: 2, overflow: 'hidden' }}>
         <Box sx={{ p: 1.5, borderBottom: '1px solid', borderColor: 'divider' }}>
-          <Typography fontWeight={700}>Deposits ({rows.length})</Typography>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} justifyContent="space-between">
+            <Typography fontWeight={700}>
+              Deposits ({shown.length}{shown.length !== rows.length ? ` / ${rows.length}` : ''})
+            </Typography>
+            <TextField size="small" placeholder="Search — agency / contact / status / reference"
+              value={search} onChange={(e) => setSearch(e.target.value)} sx={{ minWidth: 280 }} />
+          </Stack>
         </Box>
         {loading ? (
           <Box sx={{ p: 4, textAlign: 'center' }}><CircularProgress /></Box>
-        ) : rows.length === 0 ? (
+        ) : shown.length === 0 ? (
           <Box sx={{ p: 4, textAlign: 'center', color: 'text.secondary' }}>No deposits yet</Box>
         ) : isMobile ? (
           <Stack spacing={1} sx={{ p: 1 }}>
-            {rows.map((d) => {
+            {shown.map((d) => {
               const rl = riskLevel(d.aiRiskScore);
               return (
                 <Paper key={d.id} variant="outlined" sx={{ p: 1.5 }}>
@@ -262,7 +281,7 @@ export default function DepositTrackingPage() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {rows.map((d) => {
+                {shown.map((d) => {
                   const rl = riskLevel(d.aiRiskScore);
                   return (
                     <TableRow key={d.id} hover>

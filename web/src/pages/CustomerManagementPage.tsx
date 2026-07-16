@@ -120,6 +120,8 @@ export default function CustomerManagementPage() {
   const fOwner = sp.get('owner') ?? '';
   const fFollowup = sp.get('followup') ?? '';
   const fRecent = sp.get('recent') ?? '';
+  const fFrom = sp.get('from') ?? '';
+  const fTo = sp.get('to') ?? '';
   const fAgeMin = sp.get('ageMin') ?? '';
   const fAgeMax = sp.get('ageMax') ?? '';
   const sort = sp.get('sort') ?? 'updatedAt';
@@ -147,6 +149,8 @@ export default function CustomerManagementPage() {
     if (fOwner) q.owner = fOwner;
     if (fFollowup) q.followup = fFollowup;
     if (fRecent) q.recent = fRecent;
+    if (fFrom) q.from = fFrom;
+    if (fTo) q.to = fTo;
     if (fAgeMin) q.ageMin = fAgeMin;
     if (fAgeMax) q.ageMax = fAgeMax;
     api.get<ListResp>('/customer-leads', { params: q })
@@ -264,6 +268,10 @@ export default function CustomerManagementPage() {
           <FilterSelect label="Classification" value={fClassification} options={opts.classifications.length ? opts.classifications : ['Chi', 'Eng', 'Ind', 'Rus', 'Tha']} onChange={(v) => setParam('classification', v)} />
           <FilterSelect label="Group" value={fGroup} options={opts.groups} onChange={(v) => setParam('group', v)} />
           {primary === 'all' && <FilterSelect label="Owner" value={employees.find((e) => e.id === fOwner)?.name ?? ''} options={employees.map((e) => e.name)} onChange={(name) => setParam('owner', employees.find((e) => e.name === name)?.id ?? '')} />}
+          <TextField size="small" type="date" label="From" value={fFrom} InputLabelProps={{ shrink: true }}
+            onChange={(e) => setParam('from', e.target.value)} sx={{ width: 150 }} />
+          <TextField size="small" type="date" label="To" value={fTo} InputLabelProps={{ shrink: true }}
+            onChange={(e) => setParam('to', e.target.value)} sx={{ width: 150 }} />
           <AgeFilter min={fAgeMin} max={fAgeMax} onChange={(mn, mx) => { setParam('ageMin', mn); setParam('ageMax', mx); }} />
           <FormControl size="small" sx={{ minWidth: 120 }}>
             <InputLabel>Status</InputLabel>
