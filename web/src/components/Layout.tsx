@@ -58,6 +58,7 @@ import AssessmentRoundedIcon from '@mui/icons-material/AssessmentRounded';
 import DirectionsWalkRoundedIcon from '@mui/icons-material/DirectionsWalkRounded';
 import AddBusinessRoundedIcon from '@mui/icons-material/AddBusinessRounded';
 import BeachAccessRoundedIcon from '@mui/icons-material/BeachAccessRounded';
+import LocalOfferRoundedIcon from '@mui/icons-material/LocalOfferRounded';
 import CampaignRoundedIcon from '@mui/icons-material/CampaignRounded';
 import HelpOutlineRoundedIcon from '@mui/icons-material/HelpOutlineRounded';
 import ReceiptLongRoundedIcon from '@mui/icons-material/ReceiptLongRounded';
@@ -167,6 +168,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/home', label: 'Home', icon: <HomeRoundedIcon /> },
       { to: '/dashboard', label: 'Dashboard', icon: <DashboardRoundedIcon /> },
       { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
+      { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
     ] },
     { key: 'crm', label: 'CRM', items: [
       { to: '/customers', label: 'Customers / Leads', icon: <PeopleAltRoundedIcon /> },
@@ -220,6 +222,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   const salesNav = [
     { to: '/home', label: 'Home', icon: <HomeRoundedIcon /> },
     { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
+      { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
     { to: '/help-requests', label: 'Request Help', icon: <HelpOutlineRoundedIcon /> },
     { to: '/my-visits', label: 'Site Visit', icon: <DirectionsWalkRoundedIcon /> },
     { to: '/office-visits', label: 'Office Visits', icon: <AddBusinessRoundedIcon /> },
@@ -236,6 +239,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   const staffNav = [
     { to: '/home', label: 'Home', icon: <HomeRoundedIcon /> },
     { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
+      { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
     { to: '/help-requests', label: 'Help Requests', icon: <HelpOutlineRoundedIcon /> },
     { to: '/tasks', label: 'Task', icon: <AssignmentRoundedIcon /> },
     { to: '/docs', label: 'Documents', icon: <FolderSpecialRoundedIcon /> },

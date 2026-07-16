@@ -17,6 +17,7 @@ import MyVisitsPage from './pages/MyVisitsPage';
 import OfficeVisitsPage from './pages/OfficeVisitsPage';
 import HelpRequestsPage from './pages/HelpRequestsPage';
 import NewsFeedPage from './pages/NewsFeedPage';
+import PromotionsPage from './pages/PromotionsPage';
 import AgencyLocationVerificationPage from './pages/AgencyLocationVerificationPage';
 import VisitDetailPage from './pages/VisitDetailPage';
 import SchedulingPage from './pages/SchedulingPage';
@@ -124,6 +125,7 @@ export default function App() {
             <Route path="/office-visits" element={<OfficeVisitsPage />} />
             <Route path="/help-requests" element={<HelpRequestsPage />} />
             <Route path="/news" element={<NewsFeedPage />} />
+            <Route path="/promotions" element={<PromotionsPage />} />
             <Route path="/employees" element={<EmployeesPage />} />
             <Route path="/plans" element={<PlansPage />} />
             <Route path="/posm" element={<PosmPage />} />
@@ -176,6 +178,7 @@ export default function App() {
             <Route path="/office-visits" element={<OfficeVisitsPage />} />
             <Route path="/help-requests" element={<HelpRequestsPage />} />
             <Route path="/news" element={<NewsFeedPage />} />
+            <Route path="/promotions" element={<PromotionsPage />} />
             <Route path="/agency-location-verification" element={<AgencyLocationVerificationPage />} />
             <Route path="/my-day" element={<MyDayPage />} />
             <Route path="/calendar" element={<CalendarPage />} />
