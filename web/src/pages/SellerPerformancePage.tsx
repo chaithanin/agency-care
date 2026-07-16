@@ -57,6 +57,32 @@ interface Perf {
 const initials = (n: string) => n.slice(0, 2).toUpperCase();
 const statusColor: Record<string, string> = { done: '#1C7A62', plan: '#E8C77E', miss: '#B0593E' };
 
+// Insights (customer/deal statistics per seller) — deterministic, from /insights/seller/:id
+interface SellerInsight {
+  employee: { id: string; name: string; position: string };
+  period: string;
+  customers: number; closed: number; closedThisMonth: number; activePipeline: number;
+  dealValueOpen: number; byStage: Record<string, number>;
+  visits: { today: number; thisWeek: number; thisMonth: number };
+  newCustomers: { today: number; thisWeek: number; thisMonth: number };
+  todayActions: { type: 'followup' | 'task'; title: string; stage: string; agency?: string | null; due: string | null; overdue: boolean }[];
+  followSchedule: { date: string; count: number }[];
+  overdueCount: number;
+}
+const STAGE_LABEL: Record<string, string> = {
+  no_stage: 'No stage', open: 'Open', first_followup: '1st Follow-up', second_followup: '2nd Follow-up',
+  third_followup: '3rd Follow-up', pending: 'Pending', holding: 'Holding', waiting_money: 'Waiting money',
+  sold: 'Sold', rented: 'Rented', cancelled: 'Cancelled', cancelled_holding: 'Cancelled holding',
+  lost: 'Lost', other: 'Other',
+};
+const STAGE_COLOR: Record<string, string> = {
+  sold: '#1C7A62', rented: '#2E7D5B', holding: '#E8C77E', waiting_money: '#C99A3E',
+  first_followup: '#5B8DB8', second_followup: '#4A7BA8', third_followup: '#3A6998',
+  open: '#8AA0B0', pending: '#B0A080', lost: '#B0593E', cancelled: '#9E9E9E', cancelled_holding: '#B0593E',
+  no_stage: '#CCCCCC', other: '#BDBDBD',
+};
+const fmtMoney = (n: number) => n >= 1e6 ? `฿${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `฿${Math.round(n / 1e3)}K` : `฿${n}`;
+
 function Kpi({ value, sub, label, color }: { value: number | string; sub?: string; label: string; color?: string }) {
   return (
     <Paper sx={{ p: 1.5, textAlign: 'center', height: '100%' }}>
@@ -78,6 +104,8 @@ export default function SellerPerformancePage() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
 
+  const [insight, setInsight] = useState<SellerInsight | null>(null);
+
   const load = useCallback(async (id?: string) => {
     const r = await api.get('/scheduling/seller-performance', { params: { employeeId: id } });
     setData(r.data);
@@ -86,6 +114,16 @@ export default function SellerPerformancePage() {
   useEffect(() => {
     load(selId);
   }, [load, selId]);
+
+  // load customer/deal insights for the currently-selected seller
+  const selectedId = data?.selected?.id;
+  useEffect(() => {
+    if (!selectedId) { setInsight(null); return; }
+    let alive = true;
+    setInsight(null);
+    api.get(`/insights/seller/${selectedId}`).then((r) => { if (alive) setInsight(r.data); }).catch(() => { if (alive) setInsight(null); });
+    return () => { alive = false; };
+  }, [selectedId]);
 
   // Filter leaderboard data
   const filteredLeaderboard = useMemo(() => {
@@ -167,6 +205,78 @@ export default function SellerPerformancePage() {
           <Kpi value={kpis.newAgencies} sub={String(kpis.newAgencyTarget)} label={t('sp.newAgency')} color={kpis.newAgencies >= kpis.newAgencyTarget ? 'success.main' : 'warning.main'} />
         </Grid>
       </Grid>
+
+      {/* Customer & Deal Insights (statistics per seller) */}
+      {insight && (
+        <Paper sx={{ p: 2, mb: 2 }}>
+          <Typography variant="subtitle1" fontWeight={700} mb={1.5}>
+            Customer &amp; Deal Insights
+            {insight.overdueCount > 0 && (
+              <Chip size="small" color="error" label={`${insight.overdueCount} overdue`} sx={{ ml: 1, height: 20 }} />
+            )}
+          </Typography>
+
+          {/* deal KPI row */}
+          <Grid container spacing={1.5} mb={2}>
+            <Grid item xs={6} md={2.4}><Kpi value={insight.customers} label="Customers" color="primary.main" /></Grid>
+            <Grid item xs={6} md={2.4}><Kpi value={insight.closed} sub={insight.closedThisMonth ? `+${insight.closedThisMonth} mo` : undefined} label="Closed (sold/rent)" color="success.main" /></Grid>
+            <Grid item xs={6} md={2.4}><Kpi value={insight.activePipeline} label="Active pipeline" /></Grid>
+            <Grid item xs={6} md={2.4}><Kpi value={fmtMoney(insight.dealValueOpen)} label="Open value" color="warning.main" /></Grid>
+            <Grid item xs={6} md={2.4}><Kpi value={insight.newCustomers.thisMonth} sub={`${insight.newCustomers.today} today`} label="New this month" /></Grid>
+          </Grid>
+
+          <Grid container spacing={2}>
+            {/* stage distribution */}
+            <Grid item xs={12} md={5}>
+              <Typography variant="caption" color="text.secondary" fontWeight={700}>STAGE DISTRIBUTION</Typography>
+              <Stack direction="row" flexWrap="wrap" gap={0.75} mt={1}>
+                {Object.entries(insight.byStage).sort((a, b) => b[1] - a[1]).map(([st, n]) => (
+                  <Chip key={st} size="small" label={`${STAGE_LABEL[st] ?? st}: ${n}`}
+                    sx={{ bgcolor: STAGE_COLOR[st] ?? '#BDBDBD', color: '#fff', fontWeight: 600 }} />
+                ))}
+                {Object.keys(insight.byStage).length === 0 && <Typography variant="caption" color="text.disabled">No customers assigned</Typography>}
+              </Stack>
+              <Stack direction="row" spacing={3} mt={2}>
+                <Box><Typography variant="caption" color="text.secondary">Visits (today / week / month)</Typography>
+                  <Typography fontWeight={700}>{insight.visits.today} / {insight.visits.thisWeek} / {insight.visits.thisMonth}</Typography></Box>
+                <Box><Typography variant="caption" color="text.secondary">New customers (today / week / month)</Typography>
+                  <Typography fontWeight={700}>{insight.newCustomers.today} / {insight.newCustomers.thisWeek} / {insight.newCustomers.thisMonth}</Typography></Box>
+              </Stack>
+            </Grid>
+
+            {/* today's actions */}
+            <Grid item xs={12} md={4}>
+              <Typography variant="caption" color="text.secondary" fontWeight={700}>WHAT TO DO TODAY ({insight.todayActions.length})</Typography>
+              <Stack spacing={0.5} mt={1} sx={{ maxHeight: 190, overflowY: 'auto' }}>
+                {insight.todayActions.length === 0 && <Typography variant="caption" color="text.disabled">Nothing due today 🎉</Typography>}
+                {insight.todayActions.map((a, i) => (
+                  <Stack key={i} direction="row" alignItems="center" spacing={1}
+                    sx={{ p: 0.75, borderRadius: 1, bgcolor: a.overdue ? 'error.50' : 'grey.50', border: 1, borderColor: a.overdue ? 'error.light' : 'divider' }}>
+                    <Chip size="small" label={a.type === 'followup' ? (STAGE_LABEL[a.stage] ?? a.stage) : (a.stage || 'task')}
+                      sx={{ height: 18, fontSize: 10, bgcolor: a.type === 'followup' ? (STAGE_COLOR[a.stage] ?? '#5B8DB8') : '#8AA0B0', color: '#fff' }} />
+                    <Typography variant="caption" noWrap title={a.title} sx={{ flex: 1 }}>{a.title}</Typography>
+                    {a.overdue && <Typography variant="caption" color="error" fontWeight={700}>overdue</Typography>}
+                  </Stack>
+                ))}
+              </Stack>
+            </Grid>
+
+            {/* follow-up schedule (next 14 days) */}
+            <Grid item xs={12} md={3}>
+              <Typography variant="caption" color="text.secondary" fontWeight={700}>FOLLOW-UP SCHEDULE (14d)</Typography>
+              <Stack spacing={0.5} mt={1} sx={{ maxHeight: 190, overflowY: 'auto' }}>
+                {insight.followSchedule.length === 0 && <Typography variant="caption" color="text.disabled">No upcoming follow-ups</Typography>}
+                {insight.followSchedule.map((f) => (
+                  <Stack key={f.date} direction="row" justifyContent="space-between" sx={{ px: 1, py: 0.5, borderRadius: 1, bgcolor: 'grey.50' }}>
+                    <Typography variant="caption">{new Date(f.date).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}</Typography>
+                    <Typography variant="caption" fontWeight={700}>{f.count}</Typography>
+                  </Stack>
+                ))}
+              </Stack>
+            </Grid>
+          </Grid>
+        </Paper>
+      )}
 
       <Grid container spacing={2}>
         {/* weekly schedule */}

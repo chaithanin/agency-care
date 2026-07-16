@@ -69,6 +69,7 @@ import { CustomerLeadModule } from './customer-lead/customer-lead.module';
 import { HomeModule } from './home/home.module';
 import { OfficeVisitModule } from './office-visit/office-visit.module';
 import { AgencyLocationModule } from './agency-location/agency-location.module';
+import { InsightsModule } from './insights/insights.module';
 
 @Module({
   imports: [
@@ -149,6 +150,7 @@ import { AgencyLocationModule } from './agency-location/agency-location.module';
     HomeModule,
     OfficeVisitModule,
     AgencyLocationModule,
+    InsightsModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
