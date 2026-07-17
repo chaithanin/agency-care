@@ -32,6 +32,16 @@ export class DealsController {
     return this.service.meta(user);
   }
 
+  @Get('report')
+  report(@CurrentUser() user: RequestUser, @Query('period') period?: string, @Query('owner') owner?: string) {
+    return this.service.report(user, { period, owner });
+  }
+
+  @Post(':id/ai-probability')
+  applyAi(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.applyAiProbability(user, id);
+  }
+
   @Post('stages')
   @Roles('manager', 'super_admin', 'admin')
   createStage(@CurrentUser() user: RequestUser, @Body() body: any) {

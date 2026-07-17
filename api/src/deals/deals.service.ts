@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { NotificationService } from '../notification/notification.service';
 
 /**
  * Deals = Booking ที่ขยายให้ครอบคลุมต้นน้ำ (Open → … → Completed)
@@ -16,6 +17,7 @@ export class DealsService {
     private prisma: PrismaService,
     private audit: AuditService,
     private realtime: RealtimeGateway,
+    private notify: NotificationService,
   ) {}
 
   private isManager(user: RequestUser) {
@@ -67,6 +69,118 @@ export class DealsService {
     await this.prisma.dealStage.delete({ where: { id } });
     void this.audit.log(userId, 'delete', 'deal_stage', id, { before: { key: stage.key, label: stage.label } });
     return { ok: true };
+  }
+
+  // ── AI Probability (deterministic — ไม่เรียก LLM, ให้ผลคงที่ตรวจสอบได้) ──
+  // ให้คะแนนโอกาสปิดจากสัญญาณจริงของดีล: ตำแหน่ง stage + ความเคลื่อนไหว + นัด + objection
+  computeAiProbability(
+    deal: { status: string; objection: string | null; nextFollowUpAt: Date | null; closerId: string | null; stageChangedAt: Date | null; updatedAt: Date },
+    stages: { key: string; sortOrder: number; isWon: boolean; isLost: boolean }[],
+    now = new Date(),
+  ): { score: number; factors: string[] } {
+    const stage = stages.find((s) => s.key === deal.status);
+    if (stage?.isWon) return { score: 100, factors: ['ปิดการขายสำเร็จแล้ว'] };
+    if (stage?.isLost) return { score: 0, factors: ['ดีลปิดแล้ว (ไม่สำเร็จ)'] };
+
+    const factors: string[] = [];
+    // base ตามลำดับ stage ในกลุ่มที่ยัง active (10–80%)
+    const open = stages.filter((s) => !s.isWon && !s.isLost).sort((a, b) => a.sortOrder - b.sortOrder);
+    const rank = Math.max(0, open.findIndex((s) => s.key === deal.status));
+    const base = open.length > 1 ? 10 + (70 * rank) / (open.length - 1) : 40;
+    let score = base;
+    factors.push(`อยู่ stage ลำดับ ${rank + 1}/${open.length}`);
+
+    if (deal.objection) { score -= 10; factors.push('มีข้อโต้แย้งค้างอยู่ (−10)'); }
+    if (deal.closerId) { score += 7; factors.push('มี closer ดูแล (+7)'); }
+
+    if (deal.nextFollowUpAt) {
+      if (deal.nextFollowUpAt < now) { score -= 12; factors.push('เลยกำหนดนัดติดตาม (−12)'); }
+      else { score += 8; factors.push('มีนัดติดตามล่วงหน้า (+8)'); }
+    } else {
+      score -= 5; factors.push('ยังไม่ได้ตั้งนัดติดตาม (−5)');
+    }
+
+    // ความนิ่ง: กี่วันแล้วที่ไม่ขยับ stage/ไม่มีอัปเดต
+    const lastMove = deal.stageChangedAt ?? deal.updatedAt;
+    const days = Math.floor((now.getTime() - new Date(lastMove).getTime()) / 86400000);
+    if (days > 30) { score -= 15; factors.push(`ไม่เคลื่อนไหว ${days} วัน (−15)`); }
+    else if (days > 14) { score -= 8; factors.push(`ไม่เคลื่อนไหว ${days} วัน (−8)`); }
+
+    return { score: Math.round(Math.min(95, Math.max(5, score))), factors };
+  }
+
+  async applyAiProbability(user: RequestUser, id: string) {
+    const d = await this.prisma.booking.findUnique({ where: { id } });
+    if (!d || d.deletedAt) throw new NotFoundException('ไม่พบดีล');
+    if (!this.isManager(user) && d.saleId !== user.id && d.closerId !== user.id && d.createdById !== user.id) {
+      throw new BadRequestException('ไม่ใช่ดีลของคุณ');
+    }
+    const stages = await this.prisma.dealStage.findMany({ select: { key: true, sortOrder: true, isWon: true, isLost: true } });
+    const ai = this.computeAiProbability(d, stages);
+    await this.prisma.booking.update({ where: { id }, data: { probability: ai.score, probabilityNote: `AI: ${ai.factors.join(' · ')}` } });
+    void this.audit.log(user.id, 'update', 'deal', id, { changes: ['probability'], after: { probability: ai.score }, remark: 'ใช้ค่า AI probability' });
+    return ai;
+  }
+
+  // ── รายงานกิจกรรมดีล (funnel + win rate + pipeline ถ่วงน้ำหนัก + per-owner) ──
+  async report(user: RequestUser, f: { period?: string; owner?: string }) {
+    const where: any = { deletedAt: null };
+    const and: any[] = [];
+    if (!this.isManager(user)) and.push({ OR: [{ saleId: user.id }, { closerId: user.id }, { createdById: user.id }] });
+    if (f.owner) and.push({ OR: [{ saleId: f.owner }, { closerId: f.owner }] });
+    if (and.length) where.AND = and;
+
+    const [stages, deals] = await Promise.all([
+      this.prisma.dealStage.findMany({ orderBy: { sortOrder: 'asc' } }),
+      this.prisma.booking.findMany({ where, take: 3000 }),
+    ]);
+    const now = new Date();
+    const stageMeta = new Map(stages.map((s) => [s.key, s]));
+    const val = (d: (typeof deals)[number]) => (d.sellingPrice ?? 0) - (d.discount ?? 0);
+
+    // funnel ตาม stage
+    const funnel = stages.map((s) => {
+      const list = deals.filter((d) => d.status === s.key);
+      return { key: s.key, label: s.label, color: s.color, isWon: s.isWon, isLost: s.isLost,
+        count: list.length, units: list.reduce((n, d) => n + (d.unitCount || 0), 0), value: list.reduce((n, d) => n + val(d), 0) };
+    });
+
+    const won = deals.filter((d) => stageMeta.get(d.status)?.isWon);
+    const lost = deals.filter((d) => stageMeta.get(d.status)?.isLost);
+    const openDeals = deals.filter((d) => { const s = stageMeta.get(d.status); return s && !s.isWon && !s.isLost; });
+    const closed = won.length + lost.length;
+
+    // pipeline ถ่วงน้ำหนักด้วยโอกาสปิด (ใช้ค่าที่ตั้งไว้ ไม่มีก็คำนวณ AI)
+    const stageArr = stages.map((s) => ({ key: s.key, sortOrder: s.sortOrder, isWon: s.isWon, isLost: s.isLost }));
+    const weighted = openDeals.reduce((n, d) => {
+      const p = d.probability ?? this.computeAiProbability(d, stageArr, now).score;
+      return n + (val(d) * p) / 100;
+    }, 0);
+
+    // per-owner (sale)
+    const ownerIds = [...new Set(deals.map((d) => d.saleId).filter(Boolean))] as string[];
+    const users = ownerIds.length ? await this.prisma.user.findMany({ where: { id: { in: ownerIds } }, select: { id: true, name: true } }) : [];
+    const uName = new Map(users.map((u) => [u.id, u.name]));
+    const byOwner = ownerIds.map((oid) => {
+      const list = deals.filter((d) => d.saleId === oid);
+      const w = list.filter((d) => stageMeta.get(d.status)?.isWon).length;
+      const l = list.filter((d) => stageMeta.get(d.status)?.isLost).length;
+      return { ownerId: oid, name: uName.get(oid) ?? '—', total: list.length, won: w, lost: l,
+        openValue: list.filter((d) => { const s = stageMeta.get(d.status); return s && !s.isWon && !s.isLost; }).reduce((n, d) => n + val(d), 0) };
+    }).sort((a, b) => b.total - a.total);
+
+    return {
+      totals: {
+        deals: deals.length, open: openDeals.length, won: won.length, lost: lost.length,
+        winRate: closed ? Math.round((won.length / closed) * 100) : 0,
+        pipelineValue: openDeals.reduce((n, d) => n + val(d), 0),
+        weightedValue: Math.round(weighted),
+        wonValue: won.reduce((n, d) => n + val(d), 0),
+        overdue: openDeals.filter((d) => d.nextFollowUpAt && d.nextFollowUpAt < now).length,
+      },
+      funnel,
+      byOwner,
+    };
   }
 
   // ── ตัวเลือกฟิลเตอร์ (เฉพาะที่มีจริงบนบอร์ด) ──────────────────────────────
@@ -219,6 +333,18 @@ export class DealsService {
       remark: `ย้าย stage: ${before.status} → ${stage}`,
     });
     this.realtime.emitChange('deals', { id });
+
+    // แจ้งเตือนเมื่อดีลเข้า stage ปิด (won/lost) — ส่ง in-app ให้เจ้าของดีลเท่านั้น
+    // (เจ้าของ = sale/closer ของดีลนั้น ไม่ใช่ broadcast หาสตาฟทั้งทีม)
+    if (target.isWon || target.isLost) {
+      const owners = [...new Set([before.saleId, before.closerId].filter((x) => x && x !== user.id))] as string[];
+      const name = before.customerName || before.dealName || before.bookingNo || 'ดีล';
+      const title = target.isWon ? `🎉 ปิดการขายสำเร็จ: ${name}` : `❌ ดีลปิด (ไม่สำเร็จ): ${name}`;
+      const body = `ย้ายเข้า stage "${target.label}" โดย ${user.name ?? 'ทีม'}`;
+      for (const uid of owners) {
+        void this.notify.createInApp(uid, title, body, 'deal_stage', '/deals').catch(() => {});
+      }
+    }
     return updated;
   }
 
@@ -247,6 +373,9 @@ export class DealsService {
     ]);
     const uName = new Map(users.map((u) => [u.id, u.name]));
 
+    const allStages = await this.prisma.dealStage.findMany({ select: { key: true, sortOrder: true, isWon: true, isLost: true } });
+    const ai = this.computeAiProbability(d, allStages);
+
     return {
       deal: {
         ...d,
@@ -256,6 +385,7 @@ export class DealsService {
         closerName: d.closerId ? uName.get(d.closerId) ?? null : null,
         agency,
       },
+      aiProbability: ai, // { score, factors[] } — คำแนะนำ ไม่เขียนทับค่าที่ตั้งเอง
       tasks,
       timeline: logs.map((l) => ({
         id: l.id, action: l.action, at: l.createdAt,

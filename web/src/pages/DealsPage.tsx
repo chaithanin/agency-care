@@ -16,6 +16,9 @@ import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import ViewKanbanIcon from '@mui/icons-material/ViewKanban';
 import TableRowsIcon from '@mui/icons-material/TableRows';
 import ClearIcon from '@mui/icons-material/Clear';
+import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
+import AssessmentIcon from '@mui/icons-material/Assessment';
+import LinearProgress from '@mui/material/LinearProgress';
 import { ToggleButton, ToggleButtonGroup, Autocomplete, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Paper } from '@mui/material';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
@@ -70,6 +73,7 @@ export default function DealsPage() {
   const [view, setView] = useState<'kanban' | 'list'>(() => (localStorage.getItem('deals_view') as any) || 'kanban');
   const [meta, setMeta] = useState<DealsMeta>({ owners: [], agencies: [], projects: [], labels: [] });
   const [stagesOpen, setStagesOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const [openDealId, setOpenDealId] = useState<string | null>(null);
 
   useEffect(() => { localStorage.setItem('deals_view', view); }, [view]);
@@ -145,6 +149,7 @@ export default function DealsPage() {
           <ToggleButton value="kanban"><Tooltip title="Kanban"><ViewKanbanIcon fontSize="small" /></Tooltip></ToggleButton>
           <ToggleButton value="list"><Tooltip title="ตาราง"><TableRowsIcon fontSize="small" /></Tooltip></ToggleButton>
         </ToggleButtonGroup>
+        <Tooltip title="รายงาน"><IconButton onClick={() => setReportOpen(true)}><AssessmentIcon /></IconButton></Tooltip>
         <Tooltip title="รีเฟรช"><IconButton onClick={load}><RefreshIcon /></IconButton></Tooltip>
         {isManager && (
           <Tooltip title="ตั้งค่า stage"><IconButton onClick={() => setStagesOpen(true)}><SettingsIcon /></IconButton></Tooltip>
@@ -307,6 +312,7 @@ export default function DealsPage() {
       )}
 
       {stagesOpen && <StageManager onClose={() => { setStagesOpen(false); load(); }} />}
+      {reportOpen && <DealReport owners={meta.owners} onClose={() => setReportOpen(false)} />}
       {openDealId && (
         <DealDetail
           id={openDealId}
@@ -468,6 +474,7 @@ type DealFull = {
 };
 type DetailResp = {
   deal: DealFull;
+  aiProbability: { score: number; factors: string[] };
   tasks: { id: string; title: string; status: string; dueDate: string | null }[];
   timeline: { id: string; action: string; at: string; by: string | null; detail: any }[];
 };
@@ -539,6 +546,18 @@ function DealDetail({ id, onClose, onSaved }: { id: string; onClose: () => void;
     finally { setSaving(false); }
   };
 
+  const applyAi = async () => {
+    setSaving(true);
+    try {
+      setErr('');
+      const { data: ai } = await api.post<{ score: number }>(`/deals/${id}/ai-probability`);
+      setForm((s) => ({ ...s, probability: ai.score }));
+      await load();
+      onSaved();
+    } catch (e) { setErr(errMsg(e)); }
+    finally { setSaving(false); }
+  };
+
   const d = data?.deal;
   const f = (k: string) => (e: any) => setForm((s) => ({ ...s, [k]: e.target.value }));
 
@@ -565,6 +584,24 @@ function DealDetail({ id, onClose, onSaved }: { id: string; onClose: () => void;
             <Typography fontSize={12} color="text.secondary" sx={{ mb: 2 }}>
               {d.bookingNo}{d.saleName ? ` · Sales: ${d.saleName}` : ''}{d.closerName ? ` · Closer: ${d.closerName}` : ''}
             </Typography>
+
+            {/* AI probability — คำแนะนำ deterministic ไม่เขียนทับค่าที่ตั้งเอง */}
+            {data.aiProbability && (
+              <Box sx={{ mb: 2, p: 1.25, borderRadius: 1, bgcolor: 'action.hover' }}>
+                <Stack direction="row" alignItems="center" spacing={1}>
+                  <AutoAwesomeIcon fontSize="small" color="secondary" />
+                  <Typography fontSize={13} fontWeight={600}>AI แนะนำโอกาสปิด: {data.aiProbability.score}%</Typography>
+                  <Box sx={{ flex: 1 }} />
+                  <Button size="small" onClick={applyAi} disabled={saving}>ใช้ค่านี้</Button>
+                </Stack>
+                <Typography fontSize={11} color="text.secondary" sx={{ mt: 0.5 }}>
+                  {data.aiProbability.factors.join(' · ')}
+                </Typography>
+                {d.probability != null && (
+                  <Typography fontSize={11} sx={{ mt: 0.5 }}>ค่าปัจจุบัน: <b>{d.probability}%</b></Typography>
+                )}
+              </Box>
+            )}
 
             <Stack spacing={1.5}>
               <TextField size="small" label="ชื่อดีล" value={form.dealName} onChange={f('dealName')} fullWidth />
@@ -638,5 +675,125 @@ function DealDetail({ id, onClose, onSaved }: { id: string; onClose: () => void;
         )}
       </Box>
     </Drawer>
+  );
+}
+
+// ── Deal Activity Report (funnel + win rate + weighted pipeline + per-owner) ──
+type ReportResp = {
+  totals: {
+    deals: number; open: number; won: number; lost: number; winRate: number;
+    pipelineValue: number; weightedValue: number; wonValue: number; overdue: number;
+  };
+  funnel: { key: string; label: string; color: string; isWon: boolean; isLost: boolean; count: number; units: number; value: number }[];
+  byOwner: { ownerId: string; name: string; total: number; won: number; lost: number; openValue: number }[];
+};
+
+function DealReport({ owners, onClose }: { owners: { id: string; name: string }[]; onClose: () => void }) {
+  const [data, setData] = useState<ReportResp | null>(null);
+  const [owner, setOwner] = useState('');
+  const [err, setErr] = useState('');
+
+  const load = useCallback(async () => {
+    try {
+      setErr('');
+      const { data } = await api.get<ReportResp>('/deals/report', { params: owner ? { owner } : {} });
+      setData(data);
+    } catch (e) { setErr(errMsg(e)); }
+  }, [owner]);
+  useEffect(() => { load(); }, [load]);
+
+  const t = data?.totals;
+  const maxFunnel = data ? Math.max(1, ...data.funnel.map((s) => s.count)) : 1;
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="md" fullWidth>
+      <DialogTitle>
+        <Stack direction="row" alignItems="center" spacing={1}>
+          <AssessmentIcon color="primary" />
+          <Typography variant="h6" fontWeight={700} sx={{ flex: 1 }}>รายงานกิจกรรมดีล</Typography>
+          <TextField
+            size="small" select label="เจ้าของ" value={owner} onChange={(e) => setOwner(e.target.value)} sx={{ minWidth: 160 }}
+          >
+            <MenuItem value="">ทั้งหมด</MenuItem>
+            {owners.map((o) => <MenuItem key={o.id} value={o.id}>{o.name}</MenuItem>)}
+          </TextField>
+        </Stack>
+      </DialogTitle>
+      <DialogContent dividers>
+        {err && <Alert severity="error" sx={{ mb: 2 }}>{err}</Alert>}
+        {!data && <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress /></Box>}
+        {t && (
+          <>
+            {/* KPI cards */}
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2,1fr)', sm: 'repeat(4,1fr)' }, gap: 1, mb: 2 }}>
+              <KpiBox label="ดีลทั้งหมด" value={`${t.deals}`} sub={`เปิด ${t.open}`} />
+              <KpiBox label="Win rate" value={`${t.winRate}%`} sub={`ชนะ ${t.won} · แพ้ ${t.lost}`} color="success.main" />
+              <KpiBox label="Pipeline" value={money(t.pipelineValue)} sub={`ถ่วงน้ำหนัก ${money(t.weightedValue)}`} />
+              <KpiBox label="เลยนัดติดตาม" value={`${t.overdue}`} sub={`ปิดได้ ${money(t.wonValue)}`} color={t.overdue ? 'error.main' : 'text.primary'} />
+            </Box>
+
+            {/* Funnel */}
+            <Typography fontWeight={600} fontSize={14} sx={{ mb: 1 }}>Funnel ตาม Stage</Typography>
+            <Stack spacing={0.75} sx={{ mb: 2 }}>
+              {data.funnel.map((s) => (
+                <Box key={s.key}>
+                  <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.25 }}>
+                    <Box sx={{ width: 10, height: 10, borderRadius: '2px', bgcolor: s.color }} />
+                    <Typography fontSize={12} sx={{ flex: 1 }}>{s.label}</Typography>
+                    <Typography fontSize={12} color="text.secondary">{s.count} ดีล · {s.units} u · {money(s.value)}</Typography>
+                  </Stack>
+                  <LinearProgress
+                    variant="determinate" value={(s.count / maxFunnel) * 100}
+                    sx={{ height: 8, borderRadius: 1, '& .MuiLinearProgress-bar': { bgcolor: s.color } }}
+                  />
+                </Box>
+              ))}
+            </Stack>
+
+            {/* per-owner */}
+            {data.byOwner.length > 0 && (
+              <>
+                <Typography fontWeight={600} fontSize={14} sx={{ mb: 1 }}>แยกตามเจ้าของ</Typography>
+                <TableContainer component={Paper} variant="outlined">
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell>เจ้าของ</TableCell>
+                        <TableCell align="right">ดีล</TableCell>
+                        <TableCell align="right">ชนะ</TableCell>
+                        <TableCell align="right">แพ้</TableCell>
+                        <TableCell align="right">Pipeline เปิด</TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {data.byOwner.map((o) => (
+                        <TableRow key={o.ownerId}>
+                          <TableCell>{o.name}</TableCell>
+                          <TableCell align="right">{o.total}</TableCell>
+                          <TableCell align="right">{o.won}</TableCell>
+                          <TableCell align="right">{o.lost}</TableCell>
+                          <TableCell align="right">{money(o.openValue)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              </>
+            )}
+          </>
+        )}
+      </DialogContent>
+      <DialogActions><Button onClick={onClose}>ปิด</Button></DialogActions>
+    </Dialog>
+  );
+}
+
+function KpiBox({ label, value, sub, color }: { label: string; value: string; sub?: string; color?: string }) {
+  return (
+    <Paper variant="outlined" sx={{ p: 1.25 }}>
+      <Typography fontSize={11} color="text.secondary">{label}</Typography>
+      <Typography fontSize={20} fontWeight={700} sx={{ color: color ?? 'text.primary', lineHeight: 1.2 }}>{value}</Typography>
+      {sub && <Typography fontSize={10.5} color="text.secondary">{sub}</Typography>}
+    </Paper>
   );
 }
