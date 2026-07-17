@@ -31,6 +31,12 @@ export class VenioController {
     return this.svc.fetchDealsRawSample();
   }
 
+  // auto-probe — หา endpoint conversation/activity จริงของ Venio (docx 77)
+  @Get('probe-conversations')
+  probeConversations() {
+    return this.svc.probeConversations();
+  }
+
   // ดึง deals จาก Venio แล้ว upsert เข้า DB (link agency by code)
   @Post('import-deals')
   importDeals() {

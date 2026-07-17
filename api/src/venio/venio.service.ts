@@ -65,6 +65,50 @@ export class VenioService {
     return j.access_token;
   }
 
+  // Auto-probe — ลองยิง candidate endpoint ของ conversation/activity เพื่อหา path จริง (docx 77)
+  // คืน status + ตัวอย่าง response ของแต่ละ path ให้ดูว่าอันไหนใช้ได้
+  async probeConversations() {
+    const token = await this.getToken();
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      'Ocp-Apim-Subscription-Key': this.subKey,
+      'x-appname': 'venio',
+      'Content-Type': 'application/json',
+    };
+    // candidate paths (เดาจาก pattern ของ Venio V4) — GET ก่อน; ถ้า 405 แปลว่า path มีแต่ต้องใช้ method อื่น
+    const candidates = [
+      'Activity', 'Activities', 'Activity/All', 'Conversation', 'Conversations',
+      'Note', 'Notes', 'Timeline', 'CustomerActivity', 'CustomerActivities',
+      'Customer/Activities', 'Deal/Activities', 'v2/Activity', 'v2/Activity/All',
+      'Communication', 'Communications', 'ActivityLog', 'CallLog', 'Chat', 'Message', 'Messages',
+    ];
+    const results: { path: string; method: string; status: number; ok: boolean; sample?: string }[] = [];
+    for (const path of candidates) {
+      const url = `${API_BASE}/${path}`;
+      for (const method of ['GET', 'POST'] as const) {
+        try {
+          const res = await fetch(url, {
+            method,
+            headers,
+            ...(method === 'POST' ? { body: JSON.stringify({ skip: 0, take: 1, pagelength: 1 }) } : {}),
+          });
+          const status = res.status;
+          // ข้าม 404/405 ที่ไม่มีความหมาย เว้นแต่ตอบ 2xx/400 (path มีจริง)
+          if (status === 404) { results.push({ path, method, status, ok: false }); continue; }
+          let sample: string | undefined;
+          try { sample = (await res.text()).slice(0, 400); } catch { /* ignore */ }
+          results.push({ path, method, status, ok: res.ok, sample });
+        } catch (e) {
+          results.push({ path, method, status: 0, ok: false, sample: String(e).slice(0, 120) });
+        }
+      }
+    }
+    // เรียงให้ path ที่ตอบ 2xx ขึ้นก่อน แล้วตามด้วยที่ไม่ใช่ 404
+    const rank = (r: { status: number }) => (r.status >= 200 && r.status < 300 ? 0 : r.status === 404 || r.status === 0 ? 2 : 1);
+    results.sort((a, b) => rank(a) - rank(b));
+    return { apiBase: API_BASE, probed: results.length, hits: results.filter((r) => r.status && r.status !== 404), results };
+  }
+
   // ดึงลูกค้าทั้งหมดจาก Venio (paginate ด้วย take/skip)
   async fetchAllCustomers(): Promise<VenioCustomer[]> {
     const token = await this.getToken();
