@@ -58,6 +58,7 @@ import { ProjectModule } from './project/project.module';
 import { AgencyMatrixModule } from './agency-matrix/agency-matrix.module';
 import { LocationModule } from './location/location.module';
 import { BookingModule } from './booking/booking.module';
+import { DealsModule } from './deals/deals.module';
 import { AcquisitionModule } from './acquisition/acquisition.module';
 import { DepositsModule } from './deposits/deposits.module';
 import { VenioModule } from './venio/venio.module';
@@ -140,6 +141,7 @@ import { UnitRequestModule } from './unit-request/unit-request.module';
     AgencyMatrixModule,
     LocationModule,
     BookingModule,
+    DealsModule,
     AcquisitionModule,
     DepositsModule,
     VenioModule,

@@ -2454,10 +2454,31 @@ model Location {
 }
 
 // Booking Module — จองยูนิต (Available→Reserve→Booking→Deposit→Contract→Transfer→Completed)
+// Deal stage ที่ปรับเองได้ (Kanban column) — ผู้ดูแลเพิ่ม/ลบ/เรียงลำดับได้เอง
+model DealStage {
+  id        String   @id @default(cuid())
+  key       String   @unique          // ตรงกับ Booking.status
+  label     String
+  color     String   @default("#64748B")
+  sortOrder Int      @default(0) @map("sort_order")
+  isWon     Boolean  @default(false) @map("is_won")    // ปิดการขายสำเร็จ
+  isLost    Boolean  @default(false) @map("is_lost")   // เสียดีล
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([sortOrder])
+  @@map("deal_stages")
+}
+
+// Deal = Booking ที่ขยายให้ครอบคลุมต้นน้ำ (Open → … → Completed)
+// จงใจใช้ `status` เป็น stage ตัวเดียว ไม่เพิ่มฟิลด์ stage ซ้ำ — deal เดิมจึงใช้ต่อได้ทันที
 model Booking {
   id           String    @id @default(cuid())
   bookingNo    String    @unique @map("booking_no")
-  status       String    @default("reserve") // reserve/booking/deposit/contract/transfer/completed/cancelled
+  // stage: open/register_only/sent_quotation/not_meet_closer/meet_closer/first_follow_up
+  //        /reserve/booking/deposit/contract/transfer/completed/cancelled  (ดู DealStage)
+  status       String    @default("reserve")
   agencyId     String?   @map("agency_id")
   projectId    String?   @map("project_id")
   projectName  String?   @map("project_name")   // กรณีโครงการ Other
@@ -2478,12 +2499,30 @@ model Booking {
   lostReason   String?   @map("lost_reason")     // เหตุผลเมื่อ cancelled
   note         String?
   createdById  String?   @map("created_by_id")
+  // ── Deal fields ──
+  dealName        String?   @map("deal_name")            // ชื่อดีล เช่น "Rolf TWN2422"
+  closerId        String?   @map("closer_id")            // User — 1 ดีลมีทั้ง sale + closer
+  customerPhone   String?   @map("customer_phone")
+  leadId          String?   @map("lead_id")              // เชื่อม CustomerLead
+  unitCount       Int       @default(1) @map("unit_count")
+  interestedProjects String[] @default([]) @map("interested_projects") // สนใจได้หลายโครงการ
+  labels          String[]  @default([])                 // FO / TC / TO
+  probability     Float?                                  // % โอกาสปิด (AI)
+  probabilityNote String?   @map("probability_note")     // เหตุผลที่ AI ให้
+  objection       String?                                 // ข้อโต้แย้ง/เหตุผลที่ยังไม่จอง
+  nextFollowUpAt  DateTime? @map("next_follow_up_at")    // Next Action (upcoming/overdue)
+  commissionPct   Float?    @map("commission_pct")
+  cashback        Float?
+  cashBonus       Float?    @map("cash_bonus")
+  stageChangedAt  DateTime? @map("stage_changed_at")     // ใช้ทำ timeline
   createdAt    DateTime  @default(now()) @map("created_at")
   updatedAt    DateTime  @updatedAt @map("updated_at")
 
   @@index([status])
   @@index([agencyId])
   @@index([saleId])
+  @@index([closerId])
+  @@index([nextFollowUpAt])
   @@map("bookings")
 }
 

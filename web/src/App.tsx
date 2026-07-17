@@ -70,6 +70,7 @@ import ProjectsPage from './pages/ProjectsPage';
 import BlueprintPage from './pages/BlueprintPage';
 import AgencyMatrixPage from './pages/AgencyMatrixPage';
 import BookingPage from './pages/BookingPage';
+import DealsPage from './pages/DealsPage';
 import PriceListPage from './pages/PriceListPage';
 import VenioHub from './pages/VenioHub';
 import AgencyHub from './pages/AgencyHub';
@@ -214,6 +215,7 @@ export default function App() {
         <Route path="/blueprint" element={<BlueprintPage />} />
         <Route path="/agency-matrix" element={<AgencyMatrixPage />} />
         <Route path="/bookings" element={<BookingPage />} />
+        <Route path="/deals" element={<DealsPage />} />
         <Route path="/notifications" element={<NotificationsPage />} />
         <Route path="/visits/:id" element={<VisitDetailPage />} />
         <Route path="/profile" element={<ProfilePage />} />

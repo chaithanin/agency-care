@@ -175,6 +175,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     ] },
     { key: 'crm', label: 'CRM', items: [
       { to: '/customers', label: 'Customers / Leads', icon: <PeopleAltRoundedIcon /> },
+      { to: '/deals', label: 'Deals', icon: <ViewKanbanRoundedIcon /> },
       { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
       { to: '/contacts', label: 'Contact', icon: <ContactsRoundedIcon /> },
       { to: '/agencies', label: 'Agency', icon: <StorefrontRoundedIcon /> },
@@ -234,6 +235,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/office-visits', label: 'Office Visits', icon: <AddBusinessRoundedIcon /> },
     { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },
     { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
+    { to: '/deals', label: 'Deals', icon: <ViewKanbanRoundedIcon /> },
     { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
     { to: '/price-list', label: 'Price List', icon: <ApartmentRoundedIcon /> },
     { to: '/my-day', label: 'My Day', icon: <TodayRoundedIcon /> },

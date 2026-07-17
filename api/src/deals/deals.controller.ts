@@ -1,0 +1,51 @@
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { DealsService } from './deals.service';
+import { CurrentUser, RequestUser } from '../common/current-user.decorator';
+import { Roles } from '../auth/guards';
+
+@Controller('deals')
+export class DealsController {
+  constructor(private service: DealsService) {}
+
+  @Get('board')
+  board(
+    @CurrentUser() user: RequestUser,
+    @Query('saleId') saleId?: string,
+    @Query('closerId') closerId?: string,
+    @Query('agencyId') agencyId?: string,
+    @Query('project') project?: string,
+    @Query('label') label?: string,
+    @Query('nextAction') nextAction?: string,
+    @Query('q') q?: string,
+  ) {
+    return this.service.board(user, { saleId, closerId, agencyId, project, label, nextAction, q });
+  }
+
+  @Get('stages')
+  stages() {
+    return this.service.listStages();
+  }
+
+  @Post('stages')
+  @Roles('manager', 'super_admin', 'admin')
+  createStage(@CurrentUser() user: RequestUser, @Body() body: any) {
+    return this.service.createStage(user.id, body);
+  }
+
+  @Patch('stages/:id')
+  @Roles('manager', 'super_admin', 'admin')
+  updateStage(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: any) {
+    return this.service.updateStage(user.id, id, body);
+  }
+
+  @Delete('stages/:id')
+  @Roles('manager', 'super_admin', 'admin')
+  removeStage(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.removeStage(user.id, id);
+  }
+
+  @Patch(':id/stage')
+  moveStage(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { stage: string }) {
+    return this.service.moveStage(user, id, body.stage);
+  }
+}

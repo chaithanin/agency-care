@@ -1162,6 +1162,74 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "nationality" TEXT`).catch(() => {});
     this.logger.log('Agency nationality column ready');
 
+    // ── Deals: stage ที่ปรับเองได้ + ฟิลด์ deal บน bookings ──
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "deal_stages" (
+        "id" TEXT NOT NULL,
+        "key" TEXT NOT NULL,
+        "label" TEXT NOT NULL,
+        "color" TEXT NOT NULL DEFAULT '#64748B',
+        "sort_order" INTEGER NOT NULL DEFAULT 0,
+        "is_won" BOOLEAN NOT NULL DEFAULT false,
+        "is_lost" BOOLEAN NOT NULL DEFAULT false,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "deal_stages_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "deal_stages_key_key" ON "deal_stages"("key")`).catch(() => {});
+    for (const col of [
+      `ADD COLUMN IF NOT EXISTS "deal_name" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "closer_id" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "customer_phone" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "lead_id" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "unit_count" INTEGER NOT NULL DEFAULT 1`,
+      `ADD COLUMN IF NOT EXISTS "interested_projects" TEXT[] DEFAULT ARRAY[]::TEXT[]`,
+      `ADD COLUMN IF NOT EXISTS "labels" TEXT[] DEFAULT ARRAY[]::TEXT[]`,
+      `ADD COLUMN IF NOT EXISTS "probability" DOUBLE PRECISION`,
+      `ADD COLUMN IF NOT EXISTS "probability_note" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "objection" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "next_follow_up_at" TIMESTAMP(3)`,
+      `ADD COLUMN IF NOT EXISTS "commission_pct" DOUBLE PRECISION`,
+      `ADD COLUMN IF NOT EXISTS "cashback" DOUBLE PRECISION`,
+      `ADD COLUMN IF NOT EXISTS "cash_bonus" DOUBLE PRECISION`,
+      `ADD COLUMN IF NOT EXISTS "stage_changed_at" TIMESTAMP(3)`,
+    ]) {
+      await this.$executeRawUnsafe(`ALTER TABLE "bookings" ${col}`).catch(() => {});
+    }
+    for (const idx of [
+      `CREATE INDEX IF NOT EXISTS "bookings_closer_id_idx" ON "bookings"("closer_id")`,
+      `CREATE INDEX IF NOT EXISTS "bookings_next_follow_up_at_idx" ON "bookings"("next_follow_up_at")`,
+    ]) {
+      await this.$executeRawUnsafe(idx).catch(() => {});
+    }
+    // seed stage มาตรฐาน (ต้นน้ำจากสเปก + สถานะ booking เดิม) — ไม่ทับของที่ผู้ดูแลแก้ไว้
+    const DEAL_STAGES: [string, string, string, number, boolean, boolean][] = [
+      ['open', 'Open', '#64748B', 10, false, false],
+      ['register_only', 'Register Only', '#78909C', 20, false, false],
+      ['sent_quotation', 'Sent Quotation', '#5C6BC0', 30, false, false],
+      ['not_meet_closer', 'Not Meet Closer', '#8D6E63', 40, false, false],
+      ['meet_closer', 'Meet Closer', '#7E57C2', 50, false, false],
+      ['first_follow_up', '1st Follow Up', '#EC407A', 60, false, false],
+      ['reserve', 'Reservation', '#FFA726', 70, false, false],
+      ['booking', 'Booking', '#FB8C00', 80, false, false],
+      ['deposit', 'Deposit', '#F4511E', 90, false, false],
+      ['contract', 'Contract', '#26A69A', 100, false, false],
+      ['transfer', 'Transfer', '#43A047', 110, false, false],
+      ['completed', 'Completed', '#2E7D32', 120, true, false],
+      ['cancelled', 'Cancelled', '#B0593E', 130, false, true],
+    ];
+    for (const [key, label, color, order, isWon, isLost] of DEAL_STAGES) {
+      await this.$executeRawUnsafe(
+        `INSERT INTO "deal_stages" ("id","key","label","color","sort_order","is_won","is_lost","updated_at")
+         VALUES (gen_random_uuid()::text,$1,$2,$3,$4,$5,$6,CURRENT_TIMESTAMP)
+         ON CONFLICT ("key") DO NOTHING`,
+        key, label, color, order, isWon, isLost,
+      ).catch(() => {});
+    }
+    this.logger.log('deal_stages + booking deal columns ready');
+
     // ── Customer duplicate override (ขออนุมัติ manager เมื่อลูกค้าชนสิทธิ์ agency อื่น) ──
     await this.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "customer_duplicate_overrides" (
