@@ -127,6 +127,13 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
         CONSTRAINT "projects_pkey" PRIMARY KEY ("id")
       )
     `);
+    // Project media & sale-doc columns (docx: floor plans/bank account/draft contract/facilities)
+    for (const col of [
+      'video_link', 'virtual_tour_link', 'floor_plan_link', 'unit_plan_link', 'map_link',
+      'webpage_link', 'draft_contract_link', 'bank_account', 'payment_plan', 'facilities',
+    ]) {
+      await this.$executeRawUnsafe(`ALTER TABLE "projects" ADD COLUMN IF NOT EXISTS "${col}" TEXT`).catch(() => {});
+    }
 
     // Agency Activity Matrix — ตาราง matrix กิจกรรม agency (P/C/V/U/B) + GPS/รูป
     await this.$executeRawUnsafe(`

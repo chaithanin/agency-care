@@ -2385,6 +2385,17 @@ model Project {
   photoLink     String?  @map("photo_link")     // ลิงก์รูป/วิดีโอ
   brochureLink  String?  @map("brochure_link")
   pitch         String?  // จุดขาย/pitch สั้นๆ
+  // Project media & sale documents (docx: photos/floor plans/bank account/draft contract/facilities)
+  videoLink        String? @map("video_link")
+  virtualTourLink  String? @map("virtual_tour_link")
+  floorPlanLink    String? @map("floor_plan_link")
+  unitPlanLink     String? @map("unit_plan_link")
+  mapLink          String? @map("map_link")
+  webpageLink      String? @map("webpage_link")
+  draftContractLink String? @map("draft_contract_link")
+  bankAccount      String? @map("bank_account")   // บัญชีบริษัทสำหรับรับชำระ
+  paymentPlan      String? @map("payment_plan")   // แผนผ่อน/เงื่อนไขการชำระ
+  facilities       String? // สิ่งอำนวยความสะดวก โครงการ/ห้อง
   sortOrder     Int      @default(0) @map("sort_order")
   isActive      Boolean  @default(true) @map("is_active")
   createdAt     DateTime @default(now()) @map("created_at")

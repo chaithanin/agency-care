@@ -15,6 +15,9 @@ import { api } from '../api/client';
 interface Project {
   id: string; name: string; nameTh?: string; location?: string; developer?: string; status: string;
   priceRange?: string; marketingLink?: string; photoLink?: string; brochureLink?: string; pitch?: string;
+  videoLink?: string; virtualTourLink?: string; floorPlanLink?: string; unitPlanLink?: string;
+  mapLink?: string; webpageLink?: string; draftContractLink?: string; bankAccount?: string;
+  paymentPlan?: string; facilities?: string;
 }
 const STATUS = ['active', 'upcoming', 'sold_out', 'inactive'];
 const STATUS_COLOR: Record<string, 'success' | 'info' | 'warning' | 'default'> = { active: 'success', upcoming: 'info', sold_out: 'warning', inactive: 'default' };
@@ -137,6 +140,26 @@ export default function ProjectsPage() {
               <TextField size="small" label="Photo / Video Link" value={form.photoLink ?? ''} onChange={(e) => setForm({ ...form, photoLink: e.target.value })} fullWidth />
               <TextField size="small" label="Brochure Link" value={form.brochureLink ?? ''} onChange={(e) => setForm({ ...form, brochureLink: e.target.value })} fullWidth />
               <TextField size="small" label="Pitch / Selling Points" value={form.pitch ?? ''} onChange={(e) => setForm({ ...form, pitch: e.target.value })} multiline minRows={2} fullWidth />
+
+              <Typography variant="caption" color="text.secondary" fontWeight={700} sx={{ pt: 1 }}>MEDIA & PLANS</Typography>
+              <Stack direction="row" spacing={1}>
+                <TextField size="small" label="Video Link" value={form.videoLink ?? ''} onChange={(e) => setForm({ ...form, videoLink: e.target.value })} fullWidth />
+                <TextField size="small" label="Virtual Tour" value={form.virtualTourLink ?? ''} onChange={(e) => setForm({ ...form, virtualTourLink: e.target.value })} fullWidth />
+              </Stack>
+              <Stack direction="row" spacing={1}>
+                <TextField size="small" label="Floor Plan Link" value={form.floorPlanLink ?? ''} onChange={(e) => setForm({ ...form, floorPlanLink: e.target.value })} fullWidth />
+                <TextField size="small" label="Unit Plan Link" value={form.unitPlanLink ?? ''} onChange={(e) => setForm({ ...form, unitPlanLink: e.target.value })} fullWidth />
+              </Stack>
+              <Stack direction="row" spacing={1}>
+                <TextField size="small" label="Map Location Link" value={form.mapLink ?? ''} onChange={(e) => setForm({ ...form, mapLink: e.target.value })} fullWidth />
+                <TextField size="small" label="Webpage Link" value={form.webpageLink ?? ''} onChange={(e) => setForm({ ...form, webpageLink: e.target.value })} fullWidth />
+              </Stack>
+              <TextField size="small" label="Facilities (project / room)" value={form.facilities ?? ''} onChange={(e) => setForm({ ...form, facilities: e.target.value })} multiline minRows={2} fullWidth />
+
+              <Typography variant="caption" color="text.secondary" fontWeight={700} sx={{ pt: 1 }}>SALE DOCUMENTS</Typography>
+              <TextField size="small" label="Payment Plan" value={form.paymentPlan ?? ''} onChange={(e) => setForm({ ...form, paymentPlan: e.target.value })} multiline minRows={2} fullWidth />
+              <TextField size="small" label="Company Bank Account (for payment)" value={form.bankAccount ?? ''} onChange={(e) => setForm({ ...form, bankAccount: e.target.value })} multiline minRows={2} fullWidth />
+              <TextField size="small" label="Draft Contract Link" value={form.draftContractLink ?? ''} onChange={(e) => setForm({ ...form, draftContractLink: e.target.value })} fullWidth />
             </Stack>
           )}
         </DialogContent>

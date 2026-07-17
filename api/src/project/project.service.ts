@@ -5,6 +5,9 @@ type ProjectInput = {
   name?: string; nameTh?: string; location?: string; developer?: string; status?: string;
   priceRange?: string; marketingLink?: string; photoLink?: string; brochureLink?: string;
   pitch?: string; sortOrder?: number; isActive?: boolean;
+  videoLink?: string; virtualTourLink?: string; floorPlanLink?: string; unitPlanLink?: string;
+  mapLink?: string; webpageLink?: string; draftContractLink?: string; bankAccount?: string;
+  paymentPlan?: string; facilities?: string;
 };
 
 @Injectable()

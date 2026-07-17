@@ -32,6 +32,12 @@ interface UnitRequest {
   appointmentAt?: string | null; followUpAt?: string | null; createdAt: string;
 }
 interface UserRef { id: string; name: string; role: string; }
+interface ProjectMeta {
+  id: string; name: string; location?: string; priceRange?: string; pitch?: string;
+  marketingLink?: string; photoLink?: string; brochureLink?: string; videoLink?: string;
+  virtualTourLink?: string; floorPlanLink?: string; unitPlanLink?: string; mapLink?: string;
+  webpageLink?: string; draftContractLink?: string; bankAccount?: string; paymentPlan?: string; facilities?: string;
+}
 
 interface Unit {
   id: string; project: string; building?: string | null; floor?: string | null; room: string;
@@ -105,10 +111,18 @@ export default function PriceListPage() {
   const [reqUnit, setReqUnit] = useState<Unit | null>(null);   // unit being requested (dialog open)
   const [closers, setClosers] = useState<UserRef[]>([]);
   const [reqStats, setReqStats] = useState<Record<string, number>>({});
+  const [projectsMeta, setProjectsMeta] = useState<ProjectMeta[]>([]);
   useEffect(() => {
     api.get<UserRef[]>('/users').then((r) => setClosers((r.data ?? []).filter((u) => ['closer', 'manager', 'admin', 'super_admin'].includes(u.role)))).catch(() => {});
     api.get<Record<string, number>>('/unit-requests/stats').then((r) => setReqStats(r.data ?? {})).catch(() => {});
+    api.get<ProjectMeta[]>('/projects').then((r) => setProjectsMeta(r.data ?? [])).catch(() => {});
   }, []);
+  const projectMeta = useMemo(() => {
+    if (!project) return null;
+    const p = project.toLowerCase();
+    return projectsMeta.find((m) => m.name.toLowerCase() === p)
+      ?? projectsMeta.find((m) => p.includes(m.name.toLowerCase()) || m.name.toLowerCase().includes(p)) ?? null;
+  }, [project, projectsMeta]);
   const reqPendingCount = (reqStats.new ?? 0) + (reqStats.closer_review ?? 0);
 
   const loadStats = useCallback(() => {
@@ -217,6 +231,8 @@ export default function PriceListPage() {
           </Stack>
         </Paper>
       )}
+
+      {projectMeta && <ProjectInfoPanel meta={projectMeta} />}
 
       {loading && <LinearProgress />}
 
@@ -364,6 +380,42 @@ function HistoryDialog({ unit, onClose }: { unit: Unit; onClose: () => void }) {
       </DialogContent>
       <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
     </Dialog>
+  );
+}
+
+// ข้อมูลโครงการ — media links + bank account + payment plan + facilities (docx บรรทัด 36/39)
+function ProjectInfoPanel({ meta }: { meta: ProjectMeta }) {
+  const [open, setOpen] = useState(false);
+  const links: [string, string | undefined][] = [
+    ['Photos', meta.photoLink], ['Video', meta.videoLink], ['Virtual tour', meta.virtualTourLink],
+    ['Floor plan', meta.floorPlanLink], ['Unit plan', meta.unitPlanLink], ['Brochure', meta.brochureLink],
+    ['Map', meta.mapLink], ['Webpage', meta.webpageLink], ['Marketing', meta.marketingLink],
+    ['Draft contract', meta.draftContractLink],
+  ];
+  const available = links.filter(([, u]) => u);
+  const hasDocs = meta.bankAccount || meta.paymentPlan || meta.facilities;
+  if (!available.length && !hasDocs && !meta.pitch) return null;
+  return (
+    <Paper sx={{ p: 1.5, mb: 2, bgcolor: 'grey.50' }}>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ cursor: 'pointer' }} onClick={() => setOpen((o) => !o)}>
+        <Typography variant="subtitle2" fontWeight={700}>Project info — {meta.name}</Typography>
+        <ExpandMoreRoundedIcon sx={{ transform: open ? 'none' : 'rotate(-90deg)', transition: '0.2s' }} />
+      </Stack>
+      {meta.pitch && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>{meta.pitch}</Typography>}
+      <Stack direction="row" flexWrap="wrap" gap={0.75} sx={{ mt: 1 }}>
+        {available.map(([label, url]) => (
+          <Button key={label} size="small" variant="outlined" component="a" href={url!} target="_blank" rel="noreferrer" sx={{ textTransform: 'none' }}>{label}</Button>
+        ))}
+        {available.length === 0 && <Typography variant="caption" color="text.disabled">No media links added yet.</Typography>}
+      </Stack>
+      <Collapse in={open}>
+        <Stack spacing={1} sx={{ mt: 1.5 }}>
+          {meta.facilities && <Box><Typography variant="caption" fontWeight={700}>Facilities</Typography><Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{meta.facilities}</Typography></Box>}
+          {meta.paymentPlan && <Box><Typography variant="caption" fontWeight={700}>Payment plan</Typography><Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{meta.paymentPlan}</Typography></Box>}
+          {meta.bankAccount && <Box><Typography variant="caption" fontWeight={700}>Company bank account</Typography><Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{meta.bankAccount}</Typography></Box>}
+        </Stack>
+      </Collapse>
+    </Paper>
   );
 }
 
