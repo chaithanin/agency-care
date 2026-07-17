@@ -212,6 +212,8 @@ export default function AppointmentPage() {
   const [detail, setDetail] = useState<Appointment | null>(null);
   const [ovDetail, setOvDetail] = useState<OfficeVisit | null>(null);
   const openOfficeVisit = (id: string) => { officeVisitsApi.get(id).then(setOvDetail).catch(() => {}); };
+  // แก้ site-visit plan ในปฏิทินโดยตรง (สถานะ / เลื่อนวัน) — docx 114
+  const [planEditId, setPlanEditId] = useState<string | null>(null);
   const [checkinOpen, setCheckinOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [workflowOpen, setWorkflowOpen] = useState(false);
@@ -425,7 +427,7 @@ export default function AppointmentPage() {
       }}
     >
       {ev.startTime && <span>{ev.startTime}</span>}
-      <span onClick={e => { e.stopPropagation(); if (ev.sourceType === 'appointment') { setDetailId(ev.id); setDetail(null); } else if (ev.sourceType === 'office_visit') { openOfficeVisit(ev.id); } }} style={{ cursor: 'pointer', flex: 1, minWidth: 0, textOverflow: 'ellipsis', overflow: 'hidden' }} title={ev.title}>
+      <span onClick={e => { e.stopPropagation(); if (ev.sourceType === 'appointment') { setDetailId(ev.id); setDetail(null); } else if (ev.sourceType === 'office_visit') { openOfficeVisit(ev.id); } else if (ev.sourceType === 'site_visit') { setPlanEditId(ev.id); } }} style={{ cursor: 'pointer', flex: 1, minWidth: 0, textOverflow: 'ellipsis', overflow: 'hidden' }} title={ev.title}>
         {ev.title}
       </span>
       {!!ev.photoCount && <span style={{ whiteSpace: 'nowrap' }} title={`${ev.photoCount} photos`}>📷{ev.photoCount}</span>}
@@ -1072,6 +1074,13 @@ export default function AppointmentPage() {
         )}
       </Dialog>
 
+      {/* ── PLAN QUICK-EDIT (site-visit plan clicked in calendar) ── */}
+      {planEditId && (
+        <PlanQuickEditDialog planId={planEditId}
+          onClose={() => setPlanEditId(null)}
+          onSaved={() => { setPlanEditId(null); fetchEvents(); fetchDashboard(); }} />
+      )}
+
       {/* ── DETAIL DIALOG ── */}
       {detailId && (
         <Dialog open maxWidth="sm" fullWidth onClose={() => { setDetailId(null); setDetail(null); }}>
@@ -1337,5 +1346,62 @@ export default function AppointmentPage() {
       <AgencyCard agencyId={agencyDetailOpen ? selectedAgencyId : null} onClose={() => setAgencyDetailOpen(false)} />
 
     </Box>
+  );
+}
+
+// แก้ site-visit plan จากปฏิทินโดยตรง — อัปเดตสถานะ + เลื่อนวัน (docx 114)
+const PLAN_STATUSES = ['pending', 'waiting_confirmation', 'confirmed', 'on_route', 'done', 'rescheduled', 'cancelled'];
+function PlanQuickEditDialog({ planId, onClose, onSaved }: { planId: string; onClose: () => void; onSaved: () => void }) {
+  const [plan, setPlan] = useState<any>(null);
+  const [status, setStatus] = useState('');
+  const [newDate, setNewDate] = useState('');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  useEffect(() => {
+    api.get(`/visits/plans/${planId}`).then((r) => {
+      setPlan(r.data);
+      setStatus(r.data?.status ?? 'pending');
+      setNewDate(r.data?.planDate ? String(r.data.planDate).slice(0, 10) : '');
+    }).catch((e) => setErr(e?.response?.data?.message ?? 'Load failed'));
+  }, [planId]);
+
+  const saveStatus = async () => {
+    setBusy(true); setErr('');
+    try { await api.patch(`/visits/plans/${planId}/status`, { status }); onSaved(); }
+    catch (e: any) { setErr(e?.response?.data?.message ?? 'Save failed'); setBusy(false); }
+  };
+  const reschedule = async () => {
+    if (!newDate) return;
+    setBusy(true); setErr('');
+    try { await api.post(`/visits/plans/${planId}/reschedule`, { reason: reason || 'Rescheduled from calendar', newDate: new Date(newDate).toISOString() }); onSaved(); }
+    catch (e: any) { setErr(e?.response?.data?.message ?? 'Reschedule failed'); setBusy(false); }
+  };
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
+      <DialogTitle>Edit plan{plan?.agency?.name ? ` — ${plan.agency.name}` : ''}</DialogTitle>
+      <DialogContent dividers>
+        {!plan && !err && <Typography variant="body2" color="text.secondary">Loading…</Typography>}
+        {plan && (
+          <Stack spacing={2} sx={{ mt: 0.5 }}>
+            <Typography variant="caption" color="text.secondary">
+              {plan.planDate ? new Date(plan.planDate).toLocaleDateString() : ''}{plan.note ? ` · ${plan.note}` : ''}
+            </Typography>
+            <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} fullWidth>
+              {PLAN_STATUSES.map((s) => <MenuItem key={s} value={s}>{s.replace(/_/g, ' ')}</MenuItem>)}
+            </TextField>
+            <Button variant="contained" size="small" disabled={busy || status === plan.status} onClick={saveStatus}>Update status</Button>
+            <Divider>reschedule</Divider>
+            <TextField type="date" size="small" label="New date" InputLabelProps={{ shrink: true }} value={newDate} onChange={(e) => setNewDate(e.target.value)} fullWidth />
+            <TextField size="small" label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} fullWidth />
+            <Button variant="outlined" size="small" disabled={busy || !newDate} onClick={reschedule}>Move date</Button>
+            {err && <Typography variant="caption" color="error">{err}</Typography>}
+          </Stack>
+        )}
+      </DialogContent>
+      <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
+    </Dialog>
   );
 }
