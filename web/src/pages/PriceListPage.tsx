@@ -9,8 +9,29 @@ import StarBorderRoundedIcon from '@mui/icons-material/StarBorderRounded';
 import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
 import UploadFileRoundedIcon from '@mui/icons-material/UploadFileRounded';
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
+import RequestQuoteRoundedIcon from '@mui/icons-material/RequestQuoteRounded';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+
+const REQUEST_TYPES = [
+  { v: 'hold', label: 'Hold' }, { v: 'booking', label: 'Booking' },
+  { v: 'quotation', label: 'Quotation' }, { v: 'inquiry', label: 'Inquiry' },
+];
+const REQ_STATUS_COLOR: Record<string, 'default' | 'info' | 'warning' | 'success' | 'error'> = {
+  new: 'warning', closer_review: 'info', appointment_set: 'info', followed_up: 'default', won: 'success', lost: 'error',
+};
+const REQ_STATUS_LABEL: Record<string, string> = {
+  new: 'New', closer_review: 'Closer review', appointment_set: 'Appointment set', followed_up: 'Followed up', won: 'Won', lost: 'Lost',
+};
+interface UnitRequest {
+  id: string; requestType: string; project?: string | null; room?: string | null; status: string;
+  budget?: string | null; wantType?: string | null; location?: string | null;
+  customerName?: string | null; nationality?: string | null; customerInThailand?: boolean | null;
+  buyerType?: string | null; agencyName?: string | null; closerId?: string | null;
+  requestedByName?: string | null; closerName?: string | null; closerNote?: string | null;
+  appointmentAt?: string | null; followUpAt?: string | null; createdAt: string;
+}
+interface UserRef { id: string; name: string; role: string; }
 
 interface Unit {
   id: string; project: string; building?: string | null; floor?: string | null; room: string;
@@ -80,6 +101,16 @@ export default function PriceListPage() {
   const [histUnit, setHistUnit] = useState<Unit | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
+  const [view, setView] = useState<'units' | 'requests'>('units');
+  const [reqUnit, setReqUnit] = useState<Unit | null>(null);   // unit being requested (dialog open)
+  const [closers, setClosers] = useState<UserRef[]>([]);
+  const [reqStats, setReqStats] = useState<Record<string, number>>({});
+  useEffect(() => {
+    api.get<UserRef[]>('/users').then((r) => setClosers((r.data ?? []).filter((u) => ['closer', 'manager', 'admin', 'super_admin'].includes(u.role)))).catch(() => {});
+    api.get<Record<string, number>>('/unit-requests/stats').then((r) => setReqStats(r.data ?? {})).catch(() => {});
+  }, []);
+  const reqPendingCount = (reqStats.new ?? 0) + (reqStats.closer_review ?? 0);
+
   const loadStats = useCallback(() => {
     api.get<ProjectStat[]>('/bookings/price-list-stats').then((r) => {
       setStats(r.data);
@@ -123,14 +154,26 @@ export default function PriceListPage() {
           <Typography variant="h5" fontWeight={700}>Price List</Typography>
           <Typography variant="caption" color="text.secondary">Unit availability & pricing (FQ / TQ / TC) per project</Typography>
         </Box>
-        {canManage && (
-          <Button variant="outlined" startIcon={<UploadFileRoundedIcon />} onClick={() => setImportOpen(true)}>
-            Import from sheet
+        <Stack direction="row" spacing={1}>
+          <Button size="small" variant={view === 'units' ? 'contained' : 'outlined'} onClick={() => setView('units')}>Units</Button>
+          <Button size="small" variant={view === 'requests' ? 'contained' : 'outlined'} onClick={() => setView('requests')}>
+            Requests{reqPendingCount ? ` (${reqPendingCount})` : ''}
           </Button>
-        )}
+          {canManage && (
+            <Button variant="outlined" startIcon={<UploadFileRoundedIcon />} onClick={() => setImportOpen(true)}>
+              Import
+            </Button>
+          )}
+        </Stack>
       </Stack>
       {msg && <Typography variant="caption" color="error">{msg}</Typography>}
 
+      {view === 'requests' && (
+        <RequestsPanel closers={closers} canManage={canManage} currentUserId={user?.id ?? ''}
+          onChange={() => api.get<Record<string, number>>('/unit-requests/stats').then((r) => setReqStats(r.data ?? {})).catch(() => {})} />
+      )}
+
+      {view === 'units' && <>
       {/* project cards */}
       <Stack direction="row" spacing={1.5} sx={{ overflowX: 'auto', py: 1.5 }}>
         {stats.length === 0 && <Typography variant="body2" color="text.secondary">No units imported yet. {canManage ? 'Use “Import from sheet”.' : ''}</Typography>}
@@ -221,9 +264,18 @@ export default function PriceListPage() {
                         ) : (u.isPromo && <StarRoundedIcon fontSize="small" color="warning" />)}
                       </TableCell>
                       <TableCell align="center">
-                        <Tooltip title="Price history">
-                          <IconButton size="small" onClick={() => setHistUnit(u)}><HistoryRoundedIcon fontSize="small" /></IconButton>
-                        </Tooltip>
+                        <Stack direction="row" spacing={0}>
+                          <Tooltip title="Request hold / booking / quotation">
+                            <span>
+                              <IconButton size="small" color="primary" disabled={u.status !== 'available'} onClick={() => setReqUnit(u)}>
+                                <RequestQuoteRoundedIcon fontSize="small" />
+                              </IconButton>
+                            </span>
+                          </Tooltip>
+                          <Tooltip title="Price history">
+                            <IconButton size="small" onClick={() => setHistUnit(u)}><HistoryRoundedIcon fontSize="small" /></IconButton>
+                          </Tooltip>
+                        </Stack>
                       </TableCell>
                     </TableRow>
                   ))}
@@ -234,9 +286,12 @@ export default function PriceListPage() {
         );
       })}
       {project && !loading && units.length === 0 && <Typography color="text.secondary" sx={{ p: 2 }}>No units match the filters.</Typography>}
+      </>}
 
       {importOpen && <ImportDialog onClose={() => setImportOpen(false)} onDone={() => { setImportOpen(false); loadStats(); loadUnits(); }} />}
       {histUnit && <HistoryDialog unit={histUnit} onClose={() => setHistUnit(null)} />}
+      {reqUnit && <RequestDialog unit={reqUnit} closers={closers} onClose={() => setReqUnit(null)}
+        onDone={() => { setReqUnit(null); setView('requests'); api.get<Record<string, number>>('/unit-requests/stats').then((r) => setReqStats(r.data ?? {})).catch(() => {}); }} />}
     </Box>
   );
 }
@@ -308,6 +363,205 @@ function HistoryDialog({ unit, onClose }: { unit: Unit; onClose: () => void }) {
         )}
       </DialogContent>
       <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
+    </Dialog>
+  );
+}
+
+// สร้างคำขอ hold/booking/quotation จากยูนิต — เก็บ 5 ข้อมูลตาม GTG inquiry flow
+function RequestDialog({ unit, closers, onClose, onDone }: { unit: Unit; closers: UserRef[]; onClose: () => void; onDone: () => void }) {
+  const [f, setF] = useState({
+    requestType: 'hold', budget: '', wantType: unit.roomType ?? '', location: '',
+    customerName: '', customerAge: '', nationality: '', customerInThailand: 'true',
+    familyType: '', buyerType: 'first_time', repeatDetail: '', agencyName: '', closerId: '', note: '',
+  });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const set = (k: string, v: string) => setF((p) => ({ ...p, [k]: v }));
+
+  const save = async () => {
+    setBusy(true); setErr('');
+    try {
+      await api.post('/unit-requests', {
+        requestType: f.requestType, unitId: unit.id, project: unit.project, room: unit.room,
+        budget: f.budget || undefined, wantType: f.wantType || undefined, location: f.location || undefined,
+        customerName: f.customerName || undefined, customerAge: f.customerAge || undefined, nationality: f.nationality || undefined,
+        customerInThailand: f.customerInThailand === 'true', familyType: f.familyType || undefined,
+        buyerType: f.buyerType, repeatDetail: f.buyerType === 'repeat' ? (f.repeatDetail || undefined) : undefined,
+        agencyName: f.agencyName || undefined, closerId: f.closerId || undefined, note: f.note || undefined,
+      });
+      onDone();
+    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle>Request — {unit.project} / {unit.room}</DialogTitle>
+      <DialogContent>
+        <Typography variant="caption" color="text.secondary">Capture the 5 qualifying points, then hand off to a Closer for the best offer.</Typography>
+        <Stack spacing={1.5} sx={{ mt: 1.5 }}>
+          <TextField select size="small" label="Request type" value={f.requestType} onChange={(e) => set('requestType', e.target.value)}>
+            {REQUEST_TYPES.map((t) => <MenuItem key={t.v} value={t.v}>{t.label}</MenuItem>)}
+          </TextField>
+          <TextField size="small" label="1) Budget" value={f.budget} onChange={(e) => set('budget', e.target.value)} />
+          <Stack direction="row" spacing={1.5}>
+            <TextField size="small" label="2) Type wanted" value={f.wantType} onChange={(e) => set('wantType', e.target.value)} sx={{ flex: 1 }} />
+            <TextField size="small" label="3) Location" value={f.location} onChange={(e) => set('location', e.target.value)} sx={{ flex: 1 }} />
+          </Stack>
+          <Typography variant="caption" color="text.secondary" fontWeight={700}>4) Customer</Typography>
+          <Stack direction="row" spacing={1.5}>
+            <TextField size="small" label="Name" value={f.customerName} onChange={(e) => set('customerName', e.target.value)} sx={{ flex: 2 }} />
+            <TextField size="small" label="Age" value={f.customerAge} onChange={(e) => set('customerAge', e.target.value)} sx={{ flex: 1 }} />
+            <TextField size="small" label="Nationality" value={f.nationality} onChange={(e) => set('nationality', e.target.value)} sx={{ flex: 1 }} />
+          </Stack>
+          <Stack direction="row" spacing={1.5}>
+            <TextField select size="small" label="Where" value={f.customerInThailand} onChange={(e) => set('customerInThailand', e.target.value)} sx={{ flex: 1 }}>
+              <MenuItem value="true">In Thailand</MenuItem>
+              <MenuItem value="false">Overseas (video call)</MenuItem>
+            </TextField>
+            <TextField select size="small" label="Family" value={f.familyType} onChange={(e) => set('familyType', e.target.value)} sx={{ flex: 1 }}>
+              <MenuItem value="">—</MenuItem><MenuItem value="family">Family</MenuItem>
+              <MenuItem value="retiree">Retiree</MenuItem><MenuItem value="single">Single</MenuItem>
+            </TextField>
+          </Stack>
+          <Typography variant="caption" color="text.secondary" fontWeight={700}>5) Buyer</Typography>
+          <Stack direction="row" spacing={1.5}>
+            <TextField select size="small" label="Buyer type" value={f.buyerType} onChange={(e) => set('buyerType', e.target.value)} sx={{ flex: 1 }}>
+              <MenuItem value="first_time">First-time</MenuItem><MenuItem value="repeat">Repeat</MenuItem>
+            </TextField>
+            {f.buyerType === 'repeat' && (
+              <TextField size="small" label="Last project / type / spend" value={f.repeatDetail} onChange={(e) => set('repeatDetail', e.target.value)} sx={{ flex: 2 }} />
+            )}
+          </Stack>
+          <TextField size="small" label="Agency" value={f.agencyName} onChange={(e) => set('agencyName', e.target.value)} />
+          <TextField select size="small" label="Assign Closer (optional)" value={f.closerId} onChange={(e) => set('closerId', e.target.value)}>
+            <MenuItem value="">— assign later —</MenuItem>
+            {closers.map((c) => <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>)}
+          </TextField>
+          <TextField size="small" label="Note" multiline minRows={2} value={f.note} onChange={(e) => set('note', e.target.value)} />
+          {err && <Typography variant="caption" color="error">{err}</Typography>}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="contained" disabled={busy} onClick={save}>Create request</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+// รายการคำขอ + จัดการสถานะ (assign closer / นัดหมาย / won-lost)
+function RequestsPanel({ closers, canManage, currentUserId, onChange }: { closers: UserRef[]; canManage: boolean; currentUserId: string; onChange: () => void }) {
+  const [rows, setRows] = useState<UnitRequest[] | null>(null);
+  const [statusF, setStatusF] = useState('');
+  const [manage, setManage] = useState<UnitRequest | null>(null);
+  const load = useCallback(() => {
+    api.get<UnitRequest[]>('/unit-requests', { params: { status: statusF || undefined } })
+      .then((r) => setRows(r.data)).catch(() => setRows([]));
+  }, [statusF]);
+  useEffect(() => { load(); }, [load]);
+
+  return (
+    <Box>
+      <Stack direction="row" spacing={1.5} alignItems="center" mb={1.5}>
+        <TextField select size="small" label="Status" value={statusF} onChange={(e) => setStatusF(e.target.value)} sx={{ minWidth: 160 }}>
+          <MenuItem value="">All</MenuItem>
+          {Object.keys(REQ_STATUS_LABEL).map((s) => <MenuItem key={s} value={s}>{REQ_STATUS_LABEL[s]}</MenuItem>)}
+        </TextField>
+        <Typography variant="caption" color="text.secondary">{rows?.length ?? 0} requests</Typography>
+      </Stack>
+      {rows === null && <LinearProgress />}
+      {rows && rows.length === 0 && <Typography color="text.secondary" sx={{ p: 2 }}>No requests yet.</Typography>}
+      {rows && rows.length > 0 && (
+        <Paper>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell>Type</TableCell><TableCell>Unit</TableCell><TableCell>Customer</TableCell>
+                <TableCell>Agency</TableCell><TableCell>Sales</TableCell><TableCell>Closer</TableCell>
+                <TableCell>Status</TableCell><TableCell>Appointment</TableCell><TableCell></TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {rows.map((r) => (
+                <TableRow key={r.id} hover>
+                  <TableCell sx={{ textTransform: 'capitalize' }}>{r.requestType}</TableCell>
+                  <TableCell>{r.project} / {r.room}</TableCell>
+                  <TableCell><Typography variant="caption">{[r.customerName, r.nationality].filter(Boolean).join(', ') || '—'}{r.customerInThailand === false && ' 🌏'}</Typography></TableCell>
+                  <TableCell>{r.agencyName || '—'}</TableCell>
+                  <TableCell>{r.requestedByName || '—'}</TableCell>
+                  <TableCell>{r.closerName || <Chip size="small" label="unassigned" sx={{ height: 18 }} />}</TableCell>
+                  <TableCell><Chip size="small" color={REQ_STATUS_COLOR[r.status] ?? 'default'} label={REQ_STATUS_LABEL[r.status] ?? r.status} sx={{ height: 20 }} /></TableCell>
+                  <TableCell><Typography variant="caption">{r.appointmentAt ? new Date(r.appointmentAt).toLocaleString() : '—'}</Typography></TableCell>
+                  <TableCell><Button size="small" onClick={() => setManage(r)}>Manage</Button></TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Paper>
+      )}
+      {manage && <ManageRequestDialog req={manage} closers={closers} canManage={canManage} currentUserId={currentUserId}
+        onClose={() => setManage(null)} onDone={() => { setManage(null); load(); onChange(); }} />}
+    </Box>
+  );
+}
+
+function ManageRequestDialog({ req, closers, canManage, currentUserId, onClose, onDone }: { req: UnitRequest; closers: UserRef[]; canManage: boolean; currentUserId: string; onClose: () => void; onDone: () => void }) {
+  const [closerId, setCloserId] = useState(req.closerId ?? '');
+  const [closerNote, setCloserNote] = useState(req.closerNote ?? '');
+  const [appointmentAt, setAppointmentAt] = useState(req.appointmentAt ? req.appointmentAt.slice(0, 16) : '');
+  const [followUpAt, setFollowUpAt] = useState(req.followUpAt ? req.followUpAt.slice(0, 10) : '');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const isCloser = req.closerId === currentUserId || canManage;
+
+  const patch = async (extra: Record<string, unknown>) => {
+    setBusy(true); setErr('');
+    try { await api.patch(`/unit-requests/${req.id}`, extra); onDone(); }
+    catch (e) { setErr(errMsg(e)); setBusy(false); }
+  };
+  const assign = async () => {
+    if (!closerId) return;
+    setBusy(true); setErr('');
+    try { await api.patch(`/unit-requests/${req.id}/assign`, { closerId }); onDone(); }
+    catch (e) { setErr(errMsg(e)); setBusy(false); }
+  };
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle>{req.requestType.toUpperCase()} — {req.project} / {req.room}</DialogTitle>
+      <DialogContent>
+        <Stack spacing={0.5} sx={{ mb: 2 }}>
+          <Typography variant="body2"><b>Budget:</b> {req.budget || '—'} · <b>Type:</b> {req.wantType || '—'} · <b>Location:</b> {req.location || '—'}</Typography>
+          <Typography variant="body2"><b>Customer:</b> {[req.customerName, req.nationality].filter(Boolean).join(', ') || '—'} {req.customerInThailand === false ? '(overseas → video call)' : ''}</Typography>
+          <Typography variant="body2"><b>Buyer:</b> {req.buyerType || '—'} · <b>Sales:</b> {req.requestedByName || '—'}</Typography>
+        </Stack>
+
+        {canManage && (
+          <Stack direction="row" spacing={1} alignItems="center" mb={2}>
+            <TextField select size="small" label="Closer" value={closerId} onChange={(e) => setCloserId(e.target.value)} sx={{ flex: 1 }}>
+              <MenuItem value="">—</MenuItem>
+              {closers.map((c) => <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>)}
+            </TextField>
+            <Button variant="outlined" size="small" disabled={busy || !closerId} onClick={assign}>Assign</Button>
+          </Stack>
+        )}
+
+        {isCloser && <>
+          <TextField fullWidth size="small" label="Closer note (best offer / story)" multiline minRows={2} value={closerNote} onChange={(e) => setCloserNote(e.target.value)} sx={{ mb: 2 }} />
+          <Stack direction="row" spacing={1.5} mb={2}>
+            <TextField size="small" type="datetime-local" label="Appointment" InputLabelProps={{ shrink: true }} value={appointmentAt} onChange={(e) => setAppointmentAt(e.target.value)} sx={{ flex: 1 }} />
+            <TextField size="small" type="date" label="Follow-up" InputLabelProps={{ shrink: true }} value={followUpAt} onChange={(e) => setFollowUpAt(e.target.value)} sx={{ flex: 1 }} />
+          </Stack>
+        </>}
+        {err && <Typography variant="caption" color="error">{err}</Typography>}
+      </DialogContent>
+      <DialogActions sx={{ flexWrap: 'wrap', gap: 0.5 }}>
+        <Button onClick={onClose}>Close</Button>
+        {isCloser && <Button disabled={busy} onClick={() => patch({ closerNote, appointmentAt: appointmentAt || null, followUpAt: followUpAt || null })}>Save</Button>}
+        {isCloser && <Button color="info" disabled={busy} onClick={() => patch({ status: 'followed_up', followUpAt: followUpAt || null })}>Followed up</Button>}
+        {isCloser && <Button color="success" variant="contained" disabled={busy} onClick={() => patch({ status: 'won' })}>Won</Button>}
+        {isCloser && <Button color="error" disabled={busy} onClick={() => patch({ status: 'lost' })}>Lost</Button>}
+      </DialogActions>
     </Dialog>
   );
 }

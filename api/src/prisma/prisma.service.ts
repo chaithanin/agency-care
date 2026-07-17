@@ -609,6 +609,47 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "unit_price_history_unit_id_created_at_idx" ON "unit_price_history"("unit_id","created_at")`).catch(() => {});
     this.logger.log('units promo/price-history ready');
 
+    // Unit requests (hold/booking/quotation/inquiry จาก Price List — GTG sales flow)
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "unit_requests" (
+        "id" TEXT NOT NULL,
+        "request_type" TEXT NOT NULL DEFAULT 'hold',
+        "unit_id" TEXT,
+        "project" TEXT,
+        "room" TEXT,
+        "budget" TEXT,
+        "want_type" TEXT,
+        "location" TEXT,
+        "customer_name" TEXT,
+        "customer_age" TEXT,
+        "nationality" TEXT,
+        "customer_in_thailand" BOOLEAN,
+        "family_type" TEXT,
+        "buyer_type" TEXT,
+        "repeat_detail" TEXT,
+        "agency_id" TEXT,
+        "agency_name" TEXT,
+        "requested_by_id" TEXT,
+        "closer_id" TEXT,
+        "status" TEXT NOT NULL DEFAULT 'new',
+        "closer_note" TEXT,
+        "appointment_at" TIMESTAMP(3),
+        "follow_up_at" TIMESTAMP(3),
+        "note" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "unit_requests_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    for (const idx of [
+      `CREATE INDEX IF NOT EXISTS "unit_requests_status_idx" ON "unit_requests"("status")`,
+      `CREATE INDEX IF NOT EXISTS "unit_requests_closer_id_idx" ON "unit_requests"("closer_id")`,
+      `CREATE INDEX IF NOT EXISTS "unit_requests_requested_by_id_idx" ON "unit_requests"("requested_by_id")`,
+    ]) {
+      await this.$executeRawUnsafe(idx).catch(() => {});
+    }
+    this.logger.log('unit_requests ready');
+
     await this.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "broadcasts" (
         "id" TEXT NOT NULL,

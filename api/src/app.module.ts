@@ -70,6 +70,7 @@ import { HomeModule } from './home/home.module';
 import { OfficeVisitModule } from './office-visit/office-visit.module';
 import { AgencyLocationModule } from './agency-location/agency-location.module';
 import { InsightsModule } from './insights/insights.module';
+import { UnitRequestModule } from './unit-request/unit-request.module';
 
 @Module({
   imports: [
@@ -151,6 +152,7 @@ import { InsightsModule } from './insights/insights.module';
     OfficeVisitModule,
     AgencyLocationModule,
     InsightsModule,
+    UnitRequestModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],

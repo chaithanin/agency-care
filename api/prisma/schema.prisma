@@ -2486,6 +2486,43 @@ model UnitPriceHistory {
   @@map("unit_price_history")
 }
 
+// Unit inquiry / hold / booking / quotation request — จาก Price List
+// ตาม GTG sales flow: Sales เก็บ 5 ข้อมูล → hand off Closer → นัดพาลูกค้าเข้า office → follow up
+model UnitRequest {
+  id            String   @id @default(cuid())
+  requestType   String   @default("hold") @map("request_type") // hold / booking / quotation / inquiry
+  unitId        String?  @map("unit_id")
+  project       String?
+  room          String?
+  // 5 qualifying points (GTG inquiry flow)
+  budget        String?                                      // 1) งบลูกค้า
+  wantType      String?  @map("want_type")                   // 2) ประเภทยูนิตที่ต้องการ
+  location      String?                                      // 3) ทำเลที่ต้องการ
+  customerName  String?  @map("customer_name")               // 4) ข้อมูลลูกค้า
+  customerAge   String?  @map("customer_age")
+  nationality   String?
+  customerInThailand Boolean? @map("customer_in_thailand")   // false=ต่างประเทศ → video call
+  familyType    String?  @map("family_type")                 // family / retiree / single
+  buyerType     String?  @map("buyer_type")                  // 5) first_time / repeat
+  repeatDetail  String?  @map("repeat_detail")               // ถ้า repeat: โครงการ/ยูนิต/ราคาที่เคยซื้อ
+  agencyId      String?  @map("agency_id")
+  agencyName    String?  @map("agency_name")
+  requestedById String?  @map("requested_by_id")             // Sales rep (User)
+  closerId      String?  @map("closer_id")                   // Closer ที่รับ (User)
+  status        String   @default("new")                     // new / closer_review / appointment_set / followed_up / won / lost
+  closerNote    String?  @map("closer_note")                 // best-offer / story จาก Closer
+  appointmentAt DateTime? @map("appointment_at")
+  followUpAt    DateTime? @map("follow_up_at")
+  note          String?
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@index([status])
+  @@index([closerId])
+  @@index([requestedById])
+  @@map("unit_requests")
+}
+
 // Agency Activity Matrix — ปฏิทิน matrix (แถว=agency, คอลัมน์=วัน×5 กิจกรรม P/C/V/U/B)
 // คลิกช่อง → บันทึกรายงานพร้อม GPS/รูปเป็นหลักฐาน
 model AgencyActivityMark {
