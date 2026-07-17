@@ -263,6 +263,8 @@ model Agency {
   phone       String?
   email       String?
   lineId      String? @map("line_id")
+  lineUserId  String? @map("line_user_id")   // LINE userId ที่ push ได้ (หลัง agency ผูกผ่าน bot)
+  lineBindCode String? @map("line_bind_code") // โค้ดชั่วคราวสำหรับผูก LINE (agency ส่งโค้ดให้ bot)
 
   // ข้อมูลจัดกลุ่ม/อ้างอิง (จากไฟล์ Agency List)
   classification    String? // เช่น Rus / Eng / Freelance / Office in Pattaya

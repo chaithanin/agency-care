@@ -226,4 +226,18 @@ export class AgencyController {
   toggleAutomation(@Param('id') id: string) {
     return this.service.toggleAutomation(id);
   }
+
+  // สร้างโค้ดผูก LINE ให้ agency (agency ส่งโค้ดนี้ให้ bot เพื่อรับ price list/promo)
+  @Post(':id/line-bind-code')
+  @Roles('admin', 'closer', 'super_admin', 'manager', 'sales')
+  lineBindCode(@Param('id') id: string) {
+    return this.service.generateLineBindCode(id);
+  }
+
+  // ยกเลิกการผูก LINE ของ agency
+  @Delete(':id/line')
+  @Roles('admin', 'closer', 'super_admin', 'manager')
+  unlinkLine(@Param('id') id: string) {
+    return this.service.unlinkLine(id);
+  }
 }

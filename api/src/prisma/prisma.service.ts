@@ -1153,6 +1153,11 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "nationality" TEXT`).catch(() => {});
     this.logger.log('Agency nationality column ready');
 
+    // ── Agency LINE onboarding (push broadcasts to agencies) ──
+    await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "line_user_id" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "line_bind_code" TEXT`).catch(() => {});
+    this.logger.log('Agency LINE columns ready');
+
     // ── Workflow / Task automation engine ──
     await this.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "workflow_templates" (

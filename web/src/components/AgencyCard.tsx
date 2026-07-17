@@ -183,6 +183,8 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
                 </Alert>
               )}
 
+              <AgencyLineBind agencyId={data.id} linked={!!(data as any).lineUserId} />
+
               <Divider><Typography variant="caption" color="text.secondary">Contact</Typography></Divider>
               <Grid container spacing={1.5}>
                 <Field label="Phone" value={data.phone} />
@@ -436,5 +438,47 @@ function StaffFormDialog({ agencyId, staff, onClose, onSaved, onDelete }: {
         </Stack>
       </DialogActions>
     </Dialog>
+  );
+}
+
+// LINE broadcast onboarding — สร้างโค้ดให้ agency ผูก LINE เพื่อรับ price list/promo
+function AgencyLineBind({ agencyId, linked }: { agencyId: string; linked: boolean }) {
+  const [code, setCode] = useState<string | null>(null);
+  const [instructions, setInstructions] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [isLinked, setIsLinked] = useState(linked);
+
+  const gen = async () => {
+    setBusy(true);
+    try {
+      const r = await api.post<{ code: string; instructions: string; alreadyLinked: boolean }>(`/agencies/${agencyId}/line-bind-code`);
+      setCode(r.data.code); setInstructions(r.data.instructions);
+    } catch (e) { setInstructions(errMsg(e)); } finally { setBusy(false); }
+  };
+  const unlink = async () => {
+    setBusy(true);
+    try { await api.delete(`/agencies/${agencyId}/line`); setIsLinked(false); setCode(null); } catch { /* ignore */ } finally { setBusy(false); }
+  };
+
+  return (
+    <Box sx={{ p: 1, borderRadius: 1, bgcolor: 'action.hover' }}>
+      <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap>
+        <Typography variant="caption" fontWeight={700}>LINE broadcast:</Typography>
+        {isLinked ? (
+          <>
+            <Chip size="small" color="success" label="Linked — receives price lists & promos" sx={{ height: 20 }} />
+            <Button size="small" color="inherit" disabled={busy} onClick={unlink}>Unlink</Button>
+          </>
+        ) : (
+          <Button size="small" variant="outlined" disabled={busy} onClick={gen}>Get LINE link code</Button>
+        )}
+      </Stack>
+      {code && !isLinked && (
+        <Alert severity="info" sx={{ mt: 1, py: 0.4 }}>
+          <Typography variant="body2" fontWeight={700}>Code: {code}</Typography>
+          <Typography variant="caption" sx={{ whiteSpace: 'pre-line' }}>{instructions}</Typography>
+        </Alert>
+      )}
+    </Box>
   );
 }

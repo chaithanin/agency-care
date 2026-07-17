@@ -639,7 +639,8 @@ export default function BroadcastPage() {
                   {[
                     { v: 'all', l: '👥 Everyone' }, { v: 'sale', l: '🏃 Sale' },
                     { v: 'closer', l: '💼 Closer' }, { v: 'admin', l: '⚙️ Admin' },
-                    { v: 'executive', l: '👑 Executive' }, { v: 'individual', l: '👤 Select Individuals' },
+                    { v: 'executive', l: '👑 Executive' }, { v: 'agency', l: '🏢 Agencies (LINE-linked)' },
+                    { v: 'individual', l: '👤 Select Individuals' },
                   ].map(o => <MenuItem key={o.v} value={o.v}>{o.l}</MenuItem>)}
                 </Select>
               </FormControl>

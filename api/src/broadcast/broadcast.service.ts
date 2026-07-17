@@ -20,11 +20,20 @@ export class BroadcastService {
 
     await this.db.broadcast.update({ where: { id }, data: { status: 'sending' } });
 
-    const empWhere = this.buildEmployeeWhere(broadcast.recipientType, broadcast.recipientIds, broadcast.recipientFilter as any);
-    const employees = await this.db.employee.findMany({
-      where: { ...empWhere, lineUserId: { not: null } },
-      select: { id: true, lineUserId: true, name: true },
-    });
+    // recipients: agency vs employee. agency มี lineUserId ต่างหาก (ผูกผ่าน bot); ไม่มี BroadcastRecipient FK จึงไม่บันทึกรายตัว
+    const isAgency = broadcast.recipientType === 'agency';
+    const recipients: { id: string; lineUserId: string }[] = isAgency
+      ? (await this.db.agency.findMany({
+          where: {
+            lineUserId: { not: null },
+            ...(broadcast.recipientIds?.length ? { id: { in: broadcast.recipientIds } } : {}),
+          },
+          select: { id: true, lineUserId: true },
+        })).map((a) => ({ id: a.id, lineUserId: a.lineUserId! }))
+      : (await this.db.employee.findMany({
+          where: { ...this.buildEmployeeWhere(broadcast.recipientType, broadcast.recipientIds, broadcast.recipientFilter as any), lineUserId: { not: null } },
+          select: { id: true, lineUserId: true },
+        })).map((e) => ({ id: e.id, lineUserId: e.lineUserId! }));
 
     const token = this.config.get<string>('LINE_CHANNEL_ACCESS_TOKEN', '');
     const message = this.buildLineMessage(broadcast);
@@ -33,9 +42,9 @@ export class BroadcastService {
     let failedCount = 0;
     const batchSize = 500; // LINE multicast limit per call
 
-    for (let i = 0; i < employees.length; i += batchSize) {
-      const batch = employees.slice(i, i + batchSize);
-      const lineUserIds = batch.map((e) => e.lineUserId!);
+    for (let i = 0; i < recipients.length; i += batchSize) {
+      const batch = recipients.slice(i, i + batchSize);
+      const lineUserIds = batch.map((e) => e.lineUserId);
       try {
         if (token) {
           const res = await fetch('https://api.line.me/v2/bot/message/multicast', {
@@ -54,16 +63,13 @@ export class BroadcastService {
           sentCount += batch.length; // dev mode — simulate
         }
 
-        await this.db.broadcastRecipient.createMany({
-          data: batch.map((e) => ({
-            broadcastId: id,
-            employeeId: e.id,
-            lineUserId: e.lineUserId!,
-            status: 'sent',
-            sentAt: new Date(),
-          })),
-          skipDuplicates: true,
-        });
+        // per-recipient tracking รองรับเฉพาะ employee (FK employees); agency ข้าม
+        if (!isAgency) {
+          await this.db.broadcastRecipient.createMany({
+            data: batch.map((e) => ({ broadcastId: id, employeeId: e.id, lineUserId: e.lineUserId, status: 'sent', sentAt: new Date() })),
+            skipDuplicates: true,
+          });
+        }
       } catch (err) {
         this.logger.error(`Send batch error: ${String(err)}`);
         failedCount += batch.length;

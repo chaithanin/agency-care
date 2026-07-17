@@ -89,7 +89,21 @@ export class LineWebhookController {
 
     // Text message
     if (event.type === 'message' && event.message?.type === 'text') {
-      const text = (event.message.text ?? '').trim().toLowerCase();
+      const raw = (event.message.text ?? '').trim();
+      const text = raw.toLowerCase();
+
+      // Agency LINE binding — agency ส่งโค้ด "AG-XXXXXX" ที่ได้จากเซลส์ → ผูก lineUserId
+      if (/^ag-[a-z0-9]{4,8}$/i.test(raw)) {
+        const code = raw.toUpperCase();
+        const agency = await this.db.agency.findFirst({ where: { lineBindCode: code } });
+        if (agency) {
+          await this.db.agency.update({ where: { id: agency.id }, data: { lineUserId, lineBindCode: null } });
+          await this.replyText(event.replyToken, `✅ Linked to ${agency.name}. You'll now receive our price lists and promotions here.`);
+        } else {
+          await this.replyText(event.replyToken, '❌ Invalid or expired code. Please ask your GTG sales contact for a new link code.');
+        }
+        return;
+      }
 
       if (text === 'ผูก' || text === 'bind' || text === 'link') {
         await this.replyText(event.replyToken, '🔗 Sign in to Agency Care and click "Link LINE" in your Profile page.');

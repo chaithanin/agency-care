@@ -844,6 +844,28 @@ export class AgencyService {
     return { id, automationPaused: next, message: next ? `หยุด Automation สำหรับ ${agency.name} แล้ว` : `เปิด Automation สำหรับ ${agency.name} แล้ว` };
   }
 
+  // สร้างโค้ดผูก LINE (agency ส่งโค้ดให้ bot → webhook ผูก lineUserId)
+  async generateLineBindCode(id: string) {
+    const agency = await this.prisma.agency.findUnique({ where: { id }, select: { id: true, name: true, lineUserId: true } });
+    if (!agency) throw new NotFoundException('Agency not found');
+    // โค้ด AG-XXXXXX (ตัดตัวที่สับสน 0/O/1/I ออก)
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let code = 'AG-';
+    for (let i = 0; i < 6; i++) code += alphabet[Math.floor(Math.random() * alphabet.length)];
+    await this.prisma.agency.update({ where: { id }, data: { lineBindCode: code } });
+    const botId = process.env.LINE_BOT_BASIC_ID ?? '';
+    return {
+      code,
+      alreadyLinked: !!agency.lineUserId,
+      instructions: `1) Add our LINE Official Account${botId ? ` (${botId})` : ''}\n2) Send this code in the chat: ${code}`,
+    };
+  }
+
+  async unlinkLine(id: string) {
+    await this.prisma.agency.update({ where: { id }, data: { lineUserId: null, lineBindCode: null } });
+    return { id, unlinked: true };
+  }
+
   // ── Send Welcome Email (called from approveAgency) ────────────────────────
   async sendWelcomeEmail(agency: { name: string; email: string | null; code: string }, assigneeName: string) {
     if (!agency.email) return false;
