@@ -43,6 +43,12 @@ export class VenioController {
     return this.svc.probeConversationsDeep();
   }
 
+  // scan — ยิง /Conversations หลาย customer หาว่ามีใครมีแชตจริง
+  @Get('probe-conversations-scan')
+  probeConversationsScan(@Query('limit') limit?: string) {
+    return this.svc.probeConversationsScan(limit ? Number(limit) : 60);
+  }
+
   // ดึง deals จาก Venio แล้ว upsert เข้า DB (link agency by code)
   @Post('import-deals')
   importDeals() {

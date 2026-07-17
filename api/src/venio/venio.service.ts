@@ -161,6 +161,53 @@ export class VenioService {
     return { sampleCustomer: { customerId: sampleId, customerCode: sampleCode }, withData, results };
   }
 
+  // Scan — ยิง /Conversations ทีละ customer หลายราย เพื่อหาว่ามีใครมีแชตจริงไหม
+  // (พิสูจน์ว่า endpoint ใช้ได้จริง ไม่ใช่ scope ปัญหา) + ลอง dealId ด้วย
+  async probeConversationsScan(limit = 60) {
+    const token = await this.getToken();
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      'Ocp-Apim-Subscription-Key': this.subKey,
+      'x-appname': 'venio',
+      'Content-Type': 'application/json',
+    };
+    // ดึง customer หลายราย
+    const custRes = await fetch(`${API_BASE}/Customer?take=${limit}&skip=0`, { headers });
+    const custJson = (await custRes.json()) as { data?: { customers?: VenioCustomer[] } };
+    const customers = custJson?.data?.customers ?? [];
+
+    const nonEmpty: { customerId: number; customerCode: string; totalRecords: number; sample: string }[] = [];
+    let scanned = 0;
+    for (const c of customers) {
+      scanned++;
+      try {
+        const res = await fetch(`${API_BASE}/Conversations?customerId=${c.customerId}`, { headers });
+        if (res.status !== 200) continue;
+        const txt = await res.text();
+        let total = 0;
+        try { const j = JSON.parse(txt); total = j?.totalRecords ?? j?.data?.totalRecords ?? 0; } catch { /* ignore */ }
+        if (total > 0) nonEmpty.push({ customerId: c.customerId, customerCode: c.customerCode, totalRecords: total, sample: txt.slice(0, 600) });
+        if (nonEmpty.length >= 5) break; // พอเจอ 5 รายก็หยุด
+      } catch { /* ignore */ }
+    }
+
+    // ลอง dealId variants (conversation อาจผูกกับ deal ไม่ใช่ customer)
+    const dealTries: { query: string; status: number; totalRecords?: number; sample?: string }[] = [];
+    try {
+      const deals = await this.fetchDeals().catch(() => [] as any[]);
+      const d = Array.isArray(deals) ? deals[0] : null;
+      const dealNo = d?.dealNo ?? d?.dealsName ?? null;
+      for (const q of [dealNo ? `dealId=${encodeURIComponent(String(dealNo))}` : '', dealNo ? `dealNo=${encodeURIComponent(String(dealNo))}` : ''].filter(Boolean)) {
+        const res = await fetch(`${API_BASE}/Conversations?${q}`, { headers });
+        const txt = res.status === 204 ? '' : await res.text();
+        let total: number | undefined; try { total = JSON.parse(txt)?.totalRecords; } catch { /* ignore */ }
+        dealTries.push({ query: q, status: res.status, totalRecords: total, sample: txt.slice(0, 300) });
+      }
+    } catch { /* ignore */ }
+
+    return { scanned, nonEmptyCount: nonEmpty.length, nonEmpty, dealTries };
+  }
+
   // ดึงลูกค้าทั้งหมดจาก Venio (paginate ด้วย take/skip)
   async fetchAllCustomers(): Promise<VenioCustomer[]> {
     const token = await this.getToken();
