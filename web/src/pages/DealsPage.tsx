@@ -47,6 +47,8 @@ type DealsMeta = {
   projects: string[];
   labels: string[];
 };
+type UserOpt = { id: string; name: string; role?: string };
+type AgencyOpt = { id: string; name: string; code?: string | null };
 
 const money = (n: number) =>
   n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : `${n}`;
@@ -75,9 +77,19 @@ export default function DealsPage() {
   const [meta, setMeta] = useState<DealsMeta>({ owners: [], agencies: [], projects: [], labels: [] });
   const [stagesOpen, setStagesOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const [newDealOpen, setNewDealOpen] = useState(false);
   const [openDealId, setOpenDealId] = useState<string | null>(null);
+  const [users, setUsers] = useState<UserOpt[]>([]);
+  const [agencies, setAgencies] = useState<AgencyOpt[]>([]);
+  const [lostDrag, setLostDrag] = useState<{ dealId: string; stageKey: string; stageLabel: string } | null>(null);
 
   useEffect(() => { localStorage.setItem('deals_view', view); }, [view]);
+
+  // โหลด user/agency ทั้งหมดไว้ทำ dropdown สร้าง/โอนดีล
+  useEffect(() => {
+    api.get('/users?limit=200').then((r) => setUsers(Array.isArray(r.data) ? r.data : (r.data?.users ?? []))).catch(() => {});
+    api.get('/agencies?q=&limit=500').then((r) => setAgencies(Array.isArray(r.data) ? r.data : (r.data?.items ?? []))).catch(() => {});
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -121,12 +133,21 @@ export default function DealsPage() {
     const deal = board.columns.flatMap((c) => c.deals).find((d) => d.id === draggableId);
     if (!target || !deal) return;
 
-    // optimistic — ย้ายการ์ดทันที แล้วค่อย reload ยืนยัน
+    // ย้ายเข้า stage แพ้ → ถามเหตุผลก่อน (ยังไม่ commit)
+    if (target.isLost) {
+      setLostDrag({ dealId: deal.id, stageKey: target.key, stageLabel: target.label });
+      return;
+    }
+    await commitMove(deal, target.key, target.label);
+  };
+
+  const commitMove = async (deal: Deal, stageKey: string, stageLabel: string, reason?: string) => {
+    if (!board) return;
     const prev = board;
-    setBoard(moveLocally(board, deal, destination.droppableId));
+    setBoard(moveLocally(board, deal, stageKey)); // optimistic
     try {
-      await api.patch(`/deals/${deal.id}/stage`, { stage: target.key });
-      setToast(`ย้าย "${deal.customerName || deal.dealName || deal.bookingNo}" → ${target.label}`);
+      await api.patch(`/deals/${deal.id}/stage`, { stage: stageKey, reason });
+      setToast(`ย้าย "${deal.customerName || deal.dealName || deal.bookingNo}" → ${stageLabel}`);
       load();
     } catch (e) {
       setBoard(prev); // ย้อนกลับเมื่อ API ปฏิเสธ
@@ -158,6 +179,7 @@ export default function DealsPage() {
         {isManager && (
           <Tooltip title="ตั้งค่า stage"><IconButton onClick={() => setStagesOpen(true)}><SettingsIcon /></IconButton></Tooltip>
         )}
+        <Button variant="contained" startIcon={<AddIcon />} onClick={() => setNewDealOpen(true)}>ดีลใหม่</Button>
       </Stack>
 
       {/* Filter bar */}
@@ -317,9 +339,27 @@ export default function DealsPage() {
 
       {stagesOpen && <StageManager onClose={() => { setStagesOpen(false); load(); }} />}
       {reportOpen && <DealReport owners={meta.owners} onClose={() => setReportOpen(false)} />}
+      {newDealOpen && (
+        <NewDealDialog
+          users={users} agencies={agencies} stages={board?.columns ?? []}
+          onClose={() => setNewDealOpen(false)}
+          onCreated={(id) => { setNewDealOpen(false); load(); setOpenDealId(id); }}
+        />
+      )}
+      {lostDrag && (
+        <LostReasonDialog
+          stageLabel={lostDrag.stageLabel}
+          onCancel={() => setLostDrag(null)}
+          onConfirm={(reason) => {
+            const deal = board?.columns.flatMap((c) => c.deals).find((d) => d.id === lostDrag.dealId);
+            if (deal) commitMove(deal, lostDrag.stageKey, lostDrag.stageLabel, reason);
+            setLostDrag(null);
+          }}
+        />
+      )}
       {openDealId && (
         <DealDetail
-          id={openDealId}
+          id={openDealId} isManager={isManager} users={users} agencies={agencies}
           onClose={() => setOpenDealId(null)}
           onSaved={() => { load(); setToast('บันทึกแล้ว'); }}
         />
@@ -477,11 +517,13 @@ type DealFull = {
   unitCount: number; labels: string[]; interestedProjects: string[];
 };
 type DetailResp = {
-  deal: DealFull;
+  deal: DealFull & { saleId: string | null; closerId: string | null; agencyId: string | null; leadId: string | null; lostReason?: string | null };
   aiProbability: { score: number; factors: string[] };
+  lead: { id: string; name: string; firstName: string | null; lastName: string | null; phone: string | null; primaryType: string; status: string; lastContactedAt: string | null; nextFollowUpAt: string | null } | null;
   tasks: { id: string; title: string; status: string; dueDate: string | null }[];
   timeline: { id: string; action: string; at: string; by: string | null; detail: any }[];
 };
+type LeadOpt = { id: string; name: string; firstName: string | null; lastName: string | null; phone: string | null; primaryType: string };
 
 const ACTION_LABEL: Record<string, string> = {
   create: 'สร้างดีล', update: 'แก้ไข', delete: 'ลบดีล',
@@ -509,11 +551,15 @@ function fromLocalInput(v: string) {
   return new Date(`${v}:00+07:00`).toISOString();
 }
 
-function DealDetail({ id, onClose, onSaved }: { id: string; onClose: () => void; onSaved: () => void }) {
+function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
+  id: string; isManager: boolean; users: UserOpt[]; agencies: AgencyOpt[];
+  onClose: () => void; onSaved: () => void;
+}) {
   const [data, setData] = useState<DetailResp | null>(null);
   const [err, setErr] = useState('');
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<Record<string, any>>({});
+  const [leadOpts, setLeadOpts] = useState<LeadOpt[]>([]);
 
   const load = useCallback(async () => {
     try {
@@ -528,10 +574,18 @@ function DealDetail({ id, onClose, onSaved }: { id: string; onClose: () => void;
         nextFollowUp: toLocalInput(d.nextFollowUpAt),
         commissionPct: d.commissionPct ?? '', cashback: d.cashback ?? '', cashBonus: d.cashBonus ?? '',
         unitCount: d.unitCount ?? 1,
+        saleId: d.saleId ?? '', closerId: d.closerId ?? '', agencyId: d.agencyId ?? '',
+        leadId: d.leadId ?? '',
       });
     } catch (e) { setErr(errMsg(e)); }
   }, [id]);
   useEffect(() => { load(); }, [load]);
+
+  const searchLeads = async (q: string) => {
+    if (q.trim().length < 2) return;
+    try { const { data } = await api.get<LeadOpt[]>(`/deals/lead-search?q=${encodeURIComponent(q)}`); setLeadOpts(data); }
+    catch { /* ignore */ }
+  };
 
   const save = async () => {
     setSaving(true);
@@ -543,6 +597,9 @@ function DealDetail({ id, onClose, onSaved }: { id: string; onClose: () => void;
         nextFollowUpAt: fromLocalInput(form.nextFollowUp),
         commissionPct: form.commissionPct, cashback: form.cashback, cashBonus: form.cashBonus,
         unitCount: form.unitCount,
+        closerId: form.closerId || null, leadId: form.leadId || null,
+        // sale/agency ส่งเฉพาะ manager (backend ก็กันซ้ำ)
+        ...(isManager ? { saleId: form.saleId || null, agencyId: form.agencyId || null } : {}),
       });
       await load();
       onSaved();
@@ -614,6 +671,61 @@ function DealDetail({ id, onClose, onSaved }: { id: string; onClose: () => void;
                 size="small" label="ข้อโต้แย้ง / เหตุผลที่ยังไม่จอง (Objection)" value={form.objection}
                 onChange={f('objection')} fullWidth multiline minRows={2}
               />
+
+              {/* ลูกค้าที่ผูก (leadId) */}
+              <Autocomplete
+                size="small" options={leadOpts}
+                getOptionLabel={(o) => `${o.name}${o.phone ? ` · ${o.phone}` : ''}`}
+                isOptionEqualToValue={(a, b) => a.id === b.id}
+                value={data.lead ? { id: data.lead.id, name: data.lead.name, firstName: data.lead.firstName, lastName: data.lead.lastName, phone: data.lead.phone, primaryType: data.lead.primaryType } : null}
+                onInputChange={(_, v) => searchLeads(v)}
+                onChange={(_, v) => setForm((s) => ({ ...s, leadId: v?.id ?? '' }))}
+                renderInput={(p) => <TextField {...p} label="ลูกค้าที่ผูก (พิมพ์ชื่อ/เบอร์ ≥2 ตัว)" />}
+              />
+              {data.lead && (
+                <Box sx={{ p: 1, borderRadius: 1, bgcolor: 'action.hover', fontSize: 12 }}>
+                  <Typography fontSize={12} fontWeight={600}>{data.lead.name} <Chip size="small" label={data.lead.primaryType} sx={{ height: 16, fontSize: 9 }} /></Typography>
+                  {data.lead.phone && <Typography fontSize={11} color="text.secondary">☎ {data.lead.phone}</Typography>}
+                  <Typography fontSize={11} color="text.secondary">
+                    {data.lead.lastContactedAt ? `ติดต่อล่าสุด ${fmtDate(data.lead.lastContactedAt)}` : 'ยังไม่มีบันทึกติดต่อ'}
+                    {data.lead.nextFollowUpAt ? ` · นัดถัดไป ${fmtDate(data.lead.nextFollowUpAt)}` : ''}
+                  </Typography>
+                </Box>
+              )}
+
+              {/* โอน/เปลี่ยนผู้รับผิดชอบ */}
+              <Autocomplete
+                size="small" options={users}
+                getOptionLabel={(o) => o.name}
+                isOptionEqualToValue={(a, b) => a.id === b.id}
+                value={users.find((u) => u.id === form.closerId) ?? null}
+                onChange={(_, v) => setForm((s) => ({ ...s, closerId: v?.id ?? '' }))}
+                renderInput={(p) => <TextField {...p} label="Closer" />}
+              />
+              {isManager && (
+                <>
+                  <Autocomplete
+                    size="small" options={users}
+                    getOptionLabel={(o) => o.name}
+                    isOptionEqualToValue={(a, b) => a.id === b.id}
+                    value={users.find((u) => u.id === form.saleId) ?? null}
+                    onChange={(_, v) => setForm((s) => ({ ...s, saleId: v?.id ?? '' }))}
+                    renderInput={(p) => <TextField {...p} label="เซลส์ (โอนดีล)" />}
+                  />
+                  <Autocomplete
+                    size="small" options={agencies}
+                    getOptionLabel={(o) => o.name}
+                    isOptionEqualToValue={(a, b) => a.id === b.id}
+                    value={agencies.find((a) => a.id === form.agencyId) ?? null}
+                    onChange={(_, v) => setForm((s) => ({ ...s, agencyId: v?.id ?? '' }))}
+                    renderInput={(p) => <TextField {...p} label="Agency" />}
+                  />
+                </>
+              )}
+              {d.lostReason && (
+                <Alert severity="warning" sx={{ py: 0 }}>เหตุผลที่แพ้: {d.lostReason}</Alert>
+              )}
+
               <TextField
                 size="small" type="datetime-local" label="นัดติดตามถัดไป (Next Follow-up)"
                 value={form.nextFollowUp} onChange={f('nextFollowUp')} fullWidth InputLabelProps={{ shrink: true }}
@@ -799,5 +911,129 @@ function KpiBox({ label, value, sub, color }: { label: string; value: string; su
       <Typography fontSize={20} fontWeight={700} sx={{ color: color ?? 'text.primary', lineHeight: 1.2 }}>{value}</Typography>
       {sub && <Typography fontSize={10.5} color="text.secondary">{sub}</Typography>}
     </Paper>
+  );
+}
+
+// ── สร้างดีลใหม่จากบอร์ด ────────────────────────────────────────────────
+function NewDealDialog({ users, agencies, stages, onClose, onCreated }: {
+  users: UserOpt[]; agencies: AgencyOpt[]; stages: Column[];
+  onClose: () => void; onCreated: (id: string) => void;
+}) {
+  const [f, setF] = useState<Record<string, any>>({
+    customerName: '', customerPhone: '', dealName: '', projectName: '',
+    agencyId: '', saleId: '', closerId: '', stage: stages[0]?.key ?? 'open',
+    sellingPrice: '', discount: '', unitCount: 1,
+  });
+  const [leadOpts, setLeadOpts] = useState<LeadOpt[]>([]);
+  const [leadId, setLeadId] = useState('');
+  const [err, setErr] = useState('');
+  const [saving, setSaving] = useState(false);
+  const set = (k: string) => (e: any) => setF((s) => ({ ...s, [k]: e.target.value }));
+
+  const searchLeads = async (q: string) => {
+    if (q.trim().length < 2) return;
+    try { const { data } = await api.get<LeadOpt[]>(`/deals/lead-search?q=${encodeURIComponent(q)}`); setLeadOpts(data); }
+    catch { /* ignore */ }
+  };
+
+  const submit = async () => {
+    if (!f.customerName.trim() && !f.dealName.trim()) { setErr('กรอกชื่อลูกค้าหรือชื่อดีลอย่างน้อย 1 อย่าง'); return; }
+    setSaving(true);
+    try {
+      setErr('');
+      const { data } = await api.post<{ id: string }>('/deals', { ...f, leadId: leadId || null });
+      onCreated(data.id);
+    } catch (e) { setErr(errMsg(e)); }
+    finally { setSaving(false); }
+  };
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle>ดีลใหม่</DialogTitle>
+      <DialogContent dividers>
+        {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
+        <Stack spacing={1.5} sx={{ mt: 0.5 }}>
+          <Stack direction="row" spacing={1}>
+            <TextField size="small" label="ชื่อลูกค้า" value={f.customerName} onChange={set('customerName')} sx={{ flex: 1 }} autoFocus />
+            <TextField size="small" label="เบอร์โทร" value={f.customerPhone} onChange={set('customerPhone')} sx={{ width: 150 }} />
+          </Stack>
+          <Autocomplete
+            size="small" options={leadOpts}
+            getOptionLabel={(o) => `${o.name}${o.phone ? ` · ${o.phone}` : ''}`}
+            onInputChange={(_, v) => searchLeads(v)}
+            onChange={(_, v) => { setLeadId(v?.id ?? ''); if (v) setF((s) => ({ ...s, customerName: s.customerName || v.name, customerPhone: s.customerPhone || (v.phone ?? '') })); }}
+            renderInput={(p) => <TextField {...p} label="ผูกลูกค้าเดิม (พิมพ์ ≥2 ตัว, ไม่บังคับ)" />}
+          />
+          <TextField size="small" label="ชื่อดีล (ไม่บังคับ)" value={f.dealName} onChange={set('dealName')} fullWidth />
+          <Autocomplete
+            size="small" options={agencies} getOptionLabel={(o) => o.name}
+            isOptionEqualToValue={(a, b) => a.id === b.id}
+            value={agencies.find((a) => a.id === f.agencyId) ?? null}
+            onChange={(_, v) => setF((s) => ({ ...s, agencyId: v?.id ?? '' }))}
+            renderInput={(p) => <TextField {...p} label="Agency" />}
+          />
+          <Stack direction="row" spacing={1}>
+            <Autocomplete
+              size="small" sx={{ flex: 1 }} options={users} getOptionLabel={(o) => o.name}
+              isOptionEqualToValue={(a, b) => a.id === b.id}
+              value={users.find((u) => u.id === f.saleId) ?? null}
+              onChange={(_, v) => setF((s) => ({ ...s, saleId: v?.id ?? '' }))}
+              renderInput={(p) => <TextField {...p} label="เซลส์ (ว่าง = ตัวเอง)" />}
+            />
+            <Autocomplete
+              size="small" sx={{ flex: 1 }} options={users} getOptionLabel={(o) => o.name}
+              isOptionEqualToValue={(a, b) => a.id === b.id}
+              value={users.find((u) => u.id === f.closerId) ?? null}
+              onChange={(_, v) => setF((s) => ({ ...s, closerId: v?.id ?? '' }))}
+              renderInput={(p) => <TextField {...p} label="Closer" />}
+            />
+          </Stack>
+          <Stack direction="row" spacing={1}>
+            <TextField size="small" select label="Stage" value={f.stage} onChange={set('stage')} sx={{ flex: 1 }}>
+              {stages.map((s) => <MenuItem key={s.key} value={s.key}>{s.label}</MenuItem>)}
+            </TextField>
+            <TextField size="small" label="โครงการ" value={f.projectName} onChange={set('projectName')} sx={{ flex: 1 }} />
+          </Stack>
+          <Stack direction="row" spacing={1}>
+            <TextField size="small" type="number" label="ราคาขาย" value={f.sellingPrice} onChange={set('sellingPrice')} sx={{ flex: 1 }} />
+            <TextField size="small" type="number" label="ส่วนลด" value={f.discount} onChange={set('discount')} sx={{ flex: 1 }} />
+            <TextField size="small" type="number" label="Units" value={f.unitCount} onChange={set('unitCount')} sx={{ width: 90 }} />
+          </Stack>
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>ยกเลิก</Button>
+        <Button variant="contained" onClick={submit} disabled={saving}>{saving ? 'กำลังสร้าง…' : 'สร้างดีล'}</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+// ── ถามเหตุผลตอนดีลแพ้ (ลากเข้า stage lost) ─────────────────────────────
+const LOST_REASONS = ['ราคาสูงกว่าคู่แข่ง', 'เลือกคู่แข่ง', 'งบไม่พอ', 'ลูกค้าไม่สนใจแล้ว', 'ข้อมูลซ้ำ', 'ติดต่อไม่ได้'];
+function LostReasonDialog({ stageLabel, onCancel, onConfirm }: {
+  stageLabel: string; onCancel: () => void; onConfirm: (reason: string) => void;
+}) {
+  const [reason, setReason] = useState('');
+  return (
+    <Dialog open onClose={onCancel} maxWidth="xs" fullWidth>
+      <DialogTitle>ย้ายเข้า “{stageLabel}”</DialogTitle>
+      <DialogContent dividers>
+        <Typography fontSize={13} color="text.secondary" sx={{ mb: 1.5 }}>ระบุเหตุผลที่ดีลนี้ไม่สำเร็จ (ช่วยวิเคราะห์ทีหลัง)</Typography>
+        <Stack direction="row" spacing={0.5} sx={{ mb: 1.5, flexWrap: 'wrap', gap: 0.5 }}>
+          {LOST_REASONS.map((r) => (
+            <Chip key={r} label={r} size="small" variant={reason === r ? 'filled' : 'outlined'} color={reason === r ? 'primary' : 'default'} onClick={() => setReason(r)} />
+          ))}
+        </Stack>
+        <TextField
+          size="small" fullWidth multiline minRows={2} label="เหตุผล" value={reason}
+          onChange={(e) => setReason(e.target.value)} autoFocus
+        />
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onCancel}>ยกเลิก</Button>
+        <Button variant="contained" color="warning" onClick={() => onConfirm(reason)}>ยืนยันย้าย</Button>
+      </DialogActions>
+    </Dialog>
   );
 }

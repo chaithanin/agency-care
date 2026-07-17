@@ -22,6 +22,16 @@ export class DealsController {
     return this.service.board(user, { owner, saleId, closerId, agencyId, project, label, nextAction, q });
   }
 
+  @Post()
+  create(@CurrentUser() user: RequestUser, @Body() body: Record<string, unknown>) {
+    return this.service.create(user, body);
+  }
+
+  @Get('lead-search')
+  leadSearch(@Query('q') q?: string) {
+    return this.service.leadSearch(q ?? '');
+  }
+
   @Get('stages')
   stages() {
     return this.service.listStages();
@@ -66,8 +76,8 @@ export class DealsController {
   }
 
   @Patch(':id/stage')
-  moveStage(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { stage: string }) {
-    return this.service.moveStage(user, id, body.stage);
+  moveStage(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { stage: string; reason?: string }) {
+    return this.service.moveStage(user, id, body.stage, body.reason);
   }
 
   @Patch(':id')

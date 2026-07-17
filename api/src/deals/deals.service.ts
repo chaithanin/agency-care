@@ -214,6 +214,69 @@ export class DealsService {
     };
   }
 
+  // ── สร้างดีลใหม่จากบอร์ด ────────────────────────────────────────────────
+  private async genBookingNo() {
+    const d = new Date();
+    const p = (n: number) => String(n).padStart(2, '0');
+    const prefix = `BK-${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}`;
+    const count = await this.prisma.booking.count({ where: { bookingNo: { startsWith: prefix } } });
+    return `${prefix}-${p(count + 1)}`;
+  }
+
+  async create(user: RequestUser, dto: Record<string, unknown>) {
+    const num = (v: unknown) => (v === '' || v == null ? null : Number(v));
+    const str = (v: unknown) => (v == null ? null : String(v).trim() || null);
+    const stageKey = str(dto.stage) || 'open';
+    const stage = await this.prisma.dealStage.findUnique({ where: { key: stageKey } });
+    if (!stage) throw new BadRequestException(`ไม่รู้จัก stage "${stageKey}"`);
+
+    const bookingNo = await this.genBookingNo();
+    const created = await this.prisma.booking.create({
+      data: {
+        bookingNo,
+        status: stageKey,
+        stageChangedAt: new Date(),
+        dealName: str(dto.dealName),
+        customerName: str(dto.customerName),
+        customerPhone: str(dto.customerPhone),
+        agencyId: str(dto.agencyId),
+        projectName: str(dto.projectName),
+        leadId: str(dto.leadId),
+        saleId: str(dto.saleId) || user.id, // ไม่ระบุ → ผู้สร้างเป็นเซลส์
+        closerId: str(dto.closerId),
+        sellingPrice: num(dto.sellingPrice),
+        discount: num(dto.discount),
+        unitCount: dto.unitCount == null ? 1 : Math.max(1, Number(dto.unitCount) || 1),
+        createdById: user.id,
+      },
+    });
+    void this.audit.log(user.id, 'create', 'deal', created.id, {
+      after: { stage: stageKey, customerName: created.customerName, bookingNo },
+      remark: 'สร้างดีลใหม่',
+    });
+    this.realtime.emitChange('deals', { id: created.id });
+    return created;
+  }
+
+  // ── ค้นลูกค้า (CustomerLead) เพื่อผูกกับดีล ────────────────────────────────
+  async leadSearch(q: string) {
+    const term = (q ?? '').trim();
+    if (term.length < 2) return [];
+    const rows = await this.prisma.customerLead.findMany({
+      where: {
+        OR: [
+          { name: { contains: term, mode: 'insensitive' } },
+          { firstName: { contains: term, mode: 'insensitive' } },
+          { lastName: { contains: term, mode: 'insensitive' } },
+          { phone: { contains: term } },
+        ],
+      },
+      select: { id: true, name: true, firstName: true, lastName: true, phone: true, primaryType: true },
+      take: 15,
+    });
+    return rows;
+  }
+
   // ── Kanban board ───────────────────────────────────────────────────────
   async board(user: RequestUser, f: { owner?: string; saleId?: string; closerId?: string; agencyId?: string; project?: string; q?: string; label?: string; nextAction?: string }) {
     const stages = await this.prisma.dealStage.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } });
@@ -311,7 +374,7 @@ export class DealsService {
   }
 
   // ── ลากเปลี่ยน stage ────────────────────────────────────────────────────
-  async moveStage(user: RequestUser, id: string, stage: string) {
+  async moveStage(user: RequestUser, id: string, stage: string, reason?: string) {
     const target = await this.prisma.dealStage.findUnique({ where: { key: stage } });
     if (!target) throw new BadRequestException(`ไม่รู้จัก stage "${stage}"`);
     const before = await this.prisma.booking.findUnique({ where: { id } });
@@ -321,16 +384,22 @@ export class DealsService {
     }
     if (before.status === stage) return before;
 
+    const lostReason = reason?.trim() || null;
     const updated = await this.prisma.booking.update({
       where: { id },
-      data: { status: stage, stageChangedAt: new Date() },
+      data: {
+        status: stage,
+        stageChangedAt: new Date(),
+        // เก็บเหตุผลตอนแพ้; ออกจาก lost แล้วล้างทิ้ง
+        lostReason: target.isLost ? lostReason : null,
+      },
     });
     // สเปกข้อ 28 — ทุกการเปลี่ยน stage ต้องบันทึกไว้ตรวจย้อนหลัง
     void this.audit.log(user.id, 'update', 'deal', id, {
       changes: ['stage'],
       before: { stage: before.status },
-      after: { stage },
-      remark: `ย้าย stage: ${before.status} → ${stage}`,
+      after: { stage, ...(target.isLost && lostReason ? { lostReason } : {}) },
+      remark: `ย้าย stage: ${before.status} → ${stage}` + (target.isLost && lostReason ? ` (เหตุผล: ${lostReason})` : ''),
     });
     this.realtime.emitChange('deals', { id });
 
@@ -357,7 +426,7 @@ export class DealsService {
     }
 
     const userIds = [d.saleId, d.closerId, d.createdById, d.deletedById].filter(Boolean) as string[];
-    const [stage, users, agency, tasks, logs] = await Promise.all([
+    const [stage, users, agency, tasks, logs, lead] = await Promise.all([
       this.prisma.dealStage.findUnique({ where: { key: d.status } }),
       userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [],
       d.agencyId ? this.prisma.agency.findUnique({ where: { id: d.agencyId }, select: { id: true, name: true, code: true } }) : null,
@@ -370,6 +439,13 @@ export class DealsService {
         take: 100,
         include: { user: { select: { id: true, name: true } } },
       }),
+      // ลูกค้าที่ผูกไว้ (leadId) — โชว์ชื่อ/เบอร์/ประวัติติดต่อล่าสุด
+      d.leadId
+        ? this.prisma.customerLead.findUnique({
+            where: { id: d.leadId },
+            select: { id: true, name: true, firstName: true, lastName: true, phone: true, primaryType: true, status: true, lastContactedAt: true, nextFollowUpAt: true },
+          })
+        : null,
     ]);
     const uName = new Map(users.map((u) => [u.id, u.name]));
 
@@ -386,6 +462,7 @@ export class DealsService {
         agency,
       },
       aiProbability: ai, // { score, factors[] } — คำแนะนำ ไม่เขียนทับค่าที่ตั้งเอง
+      lead, // ลูกค้าที่ผูกไว้ (null ถ้ายังไม่ผูก)
       tasks,
       timeline: logs.map((l) => ({
         id: l.id, action: l.action, at: l.createdAt,
@@ -417,6 +494,7 @@ export class DealsService {
     set('probabilityNote', str(dto.probabilityNote));
     set('customerPhone', str(dto.customerPhone));
     set('closerId', str(dto.closerId));
+    set('leadId', str(dto.leadId)); // ผูก/ยกเลิกผูกลูกค้า
     set('probability', num(dto.probability));
     set('commissionPct', num(dto.commissionPct));
     set('cashback', num(dto.cashback));
@@ -425,6 +503,11 @@ export class DealsService {
     if (dto.labels !== undefined) set('labels', Array.isArray(dto.labels) ? dto.labels.map(String) : []);
     if (dto.interestedProjects !== undefined) set('interestedProjects', Array.isArray(dto.interestedProjects) ? dto.interestedProjects.map(String) : []);
     if (dto.nextFollowUpAt !== undefined) set('nextFollowUpAt', dto.nextFollowUpAt ? new Date(dto.nextFollowUpAt as string) : null);
+    // โอน/เปลี่ยนผู้รับผิดชอบ (เซลส์) และย้าย agency — เฉพาะ manager+ (เป็นการโอนกรรมสิทธิ์ดีล)
+    if (this.isManager(user)) {
+      set('saleId', str(dto.saleId));
+      set('agencyId', str(dto.agencyId));
+    }
 
     if (!changes.length) return this.detail(user, id);
 
