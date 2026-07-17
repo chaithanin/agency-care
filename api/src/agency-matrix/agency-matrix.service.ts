@@ -362,9 +362,7 @@ export class AgencyMatrixService {
     // Rule 4 — 1 วัน/1 agency เป็นได้อย่างเดียว: Visit Agency หรือ Visit Us → ล้างอีกฝั่งอัตโนมัติ
     if (finalStatus === 'done' && (body.activityType === 'visit' || body.activityType === 'visit_us')) {
       const opposite = body.activityType === 'visit' ? 'visit_us' : 'visit';
-      await this.prisma.agencyActivityMark.deleteMany({
-        where: { agencyId: body.agencyId, employeeId, date, activityType: opposite },
-      }).catch(() => {});
+      await this.clearMatrixCell(body.agencyId, employeeId, date, opposite).catch(() => {});
     }
 
     // ทำงานตามแผนแล้ว (call/visit เป็น done) → ปิดแผน (P) ของวันเดียวกันให้อัตโนมัติ
@@ -374,6 +372,30 @@ export class AgencyMatrixService {
 
     this.realtime.emitChange('matrix', { agencyId: body.agencyId, employeeId, date: body.date });
     return saved;
+  }
+
+  /**
+   * ล้างช่องหนึ่งใน Matrix ให้หายจริง
+   *
+   * ต้องเคลียร์ทั้ง mark และ VisitPlan ที่ synth เป็นช่องนั้น — ลบแค่ mark ไม่พอ เพราะ Matrix
+   * synth VisitPlan กลับมาโชว์ช่องเดิมอีก (matrix อ่านจาก mark + VisitPlan + Appointment)
+   */
+  private async clearMatrixCell(agencyId: string, employeeId: string, date: Date, type: 'call' | 'visit' | 'visit_us') {
+    await this.prisma.agencyActivityMark.deleteMany({ where: { agencyId, employeeId, date, activityType: type } });
+    if (type === 'visit') {
+      // actionType 'visit' ใช้ร่วมกับ plan — ถอยเป็น pending (synth กลับเป็น P) แทนการยกเลิกทิ้ง
+      // ไม่งั้นจะลบแผนของวันนั้นหายไปด้วย
+      await this.prisma.visitPlan.updateMany({
+        where: { agencyId, employeeId, planDate: date, actionType: 'visit', status: 'done' as never },
+        data: { status: 'pending' as never },
+      });
+    } else {
+      // call / visit_us มี actionType ของตัวเอง → cancel ได้เลย (matrix ไม่แสดง cancelled)
+      await this.prisma.visitPlan.updateMany({
+        where: { agencyId, employeeId, planDate: date, actionType: type },
+        data: { status: 'cancelled' as never },
+      });
+    }
   }
 
   /**
@@ -410,21 +432,21 @@ export class AgencyMatrixService {
       create: { agencyId: appt.agencyId, employeeId, date, activityType, status: 'done', note: '[appointment]', createdById: userId },
       update: { status: 'done' },
     });
-    const clearMarks = (types: string[]) => this.prisma.agencyActivityMark.deleteMany({
-      where: { agencyId: appt.agencyId, employeeId, date, activityType: { in: types } },
-    });
+    // ล้างต้อง clear ทั้ง mark + VisitPlan ไม่งั้น matrix synth กลับมาโชว์ใหม่
+    const clearCells = (types: ('call' | 'visit' | 'visit_us')[]) =>
+      Promise.all(types.map((t) => this.clearMatrixCell(appt.agencyId, employeeId, date, t)));
 
     if (action === 'create') {
       await setMark('plan');                                   // Rule 1
     } else if (action === 'edit') {
-      await clearMarks(['call', 'visit', 'visit_us']);         // Rule 3 — แผนใหม่ ต้องโทรยืนยันใหม่
+      await clearCells(['call', 'visit', 'visit_us']);         // Rule 3 — แผนใหม่ ต้องโทรยืนยันใหม่
       await setMark('plan');
     } else if (['completed', 'checked_in', 'done'].includes(appt.status)) {
       const actual = appt.apptType === 'site_visit' ? 'visit' : 'visit_us';   // V หรือ U
       await setMark('plan');
       await setMark('call');                                   // Rule 2 — มีนัดได้ = โทรนัดมาแล้ว
       await setMark(actual);
-      await clearMarks([actual === 'visit' ? 'visit_us' : 'visit']);          // Rule 4
+      await clearCells([actual === 'visit' ? 'visit_us' : 'visit']);          // Rule 4
     } else {
       return;                                                  // สถานะอื่น (pending/confirmed) ไม่เปลี่ยน matrix
     }
