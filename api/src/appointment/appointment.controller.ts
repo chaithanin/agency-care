@@ -17,7 +17,10 @@ function taskPriorityColor(priority?: string): string {
 }
 
 function apptColor(apptType: string, meetingType?: string): string {
+  // สีตรงกับ Matrix (V เขียว · C ม่วง · B ชมพู)
   if (apptType === 'site_visit') return '#16A34A';
+  if (apptType === 'call') return '#7030A0';
+  if (apptType === 'bring_customer') return '#E91E63';
   const map: Record<string, string> = {
     training: '#D97706', contract: '#DC2626',
     marketing: '#7C3AED', campaign: '#9333EA',

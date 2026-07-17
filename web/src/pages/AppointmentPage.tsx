@@ -113,7 +113,10 @@ function makeBKK(date: string, time: string) {
   return `${date}T${time}:00+07:00`;
 }
 function getColor(apptType: string, meetingType?: string) {
+  // สีตรงกับ Matrix (V เขียว · C ม่วง · B ชมพู)
   if (apptType === 'site_visit') return '#16A34A';
+  if (apptType === 'call') return '#7030A0';
+  if (apptType === 'bring_customer') return '#E91E63';
   return MEETING_TYPES.find(m => m.key === meetingType)?.color ?? '#2563EB';
 }
 function getMonthGrid(year: number, month: number): Date[] {
@@ -478,8 +481,11 @@ export default function AppointmentPage() {
             <FormControl size="small" fullWidth>
               <InputLabel>Appointment Type</InputLabel>
               <Select value={form.apptType} label="Appointment Type" onChange={e => setForm(f => ({ ...f, apptType: e.target.value }))}>
-                <MenuItem value="showroom">🏢 Showroom Visit</MenuItem>
-                <MenuItem value="site_visit">🚗 Field Visit</MenuItem>
+                {/* ใช้ชื่อ/โค้ดเดียวกับ Matrix (P·C·V·U·B) เพื่อให้เลือกแล้วรู้ว่าจะไปลงช่องไหน */}
+                <MenuItem value="site_visit">🚗 V · Visit Agency — เราไปหา Agency</MenuItem>
+                <MenuItem value="showroom">🏢 U · Visit Us — Agency มาหาเรา</MenuItem>
+                <MenuItem value="call">📞 C · Call / LINE — นัดคุยทางโทร/LINE</MenuItem>
+                <MenuItem value="bring_customer">💗 B · Bring Customer — Agency พาลูกค้ามา</MenuItem>
               </Select>
             </FormControl>
           </Grid>

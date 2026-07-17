@@ -26,6 +26,14 @@ function bkkToday(): string {
   return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
 }
 
+// Appointment.apptType → ช่องใน Matrix (ตรงกับตัวเลือกในฟอร์มสร้างนัด)
+function apptTypeToMatrix(apptType?: string | null): 'visit' | 'visit_us' | 'call' | 'bring_customer' {
+  if (apptType === 'site_visit') return 'visit';            // V — เราไปหา agency
+  if (apptType === 'call') return 'call';                   // C — นัดคุยทางโทร/LINE
+  if (apptType === 'bring_customer') return 'bring_customer'; // B — agency พาลูกค้ามา
+  return 'visit_us';                                        // U — showroom/อื่นๆ = agency มาหาเรา
+}
+
 // Flags a mark can carry (follow-up needs). Accepts array, JSON string, or comma-separated string.
 const ALLOWED_TAGS = ['need_answer', 'need_contract', 'report'];
 function parseTags(raw?: string | string[]): string[] | undefined {
@@ -240,7 +248,7 @@ export class AgencyMatrixService {
         select: { id: true, agencyId: true, apptDate: true, apptType: true, status: true, meetingRoom: true, customerName: true },
       });
       for (const ap of appts) {
-        const type = ap.apptType === 'site_visit' ? 'visit' : 'visit_us';
+        const type = apptTypeToMatrix(ap.apptType);
         const dstr = ymd(ap.apptDate);
         const key = `${ap.agencyId}|${dstr}|${type}`;
         if (seen.has(key)) continue;
@@ -442,11 +450,14 @@ export class AgencyMatrixService {
       await clearCells(['call', 'visit', 'visit_us']);         // Rule 3 — แผนใหม่ ต้องโทรยืนยันใหม่
       await setMark('plan');
     } else if (['completed', 'checked_in', 'done'].includes(appt.status)) {
-      const actual = appt.apptType === 'site_visit' ? 'visit' : 'visit_us';   // V หรือ U
+      const actual = apptTypeToMatrix(appt.apptType);           // V / U / C / B ตามประเภทนัด
       await setMark('plan');
       await setMark('call');                                   // Rule 2 — มีนัดได้ = โทรนัดมาแล้ว
-      await setMark(actual);
-      await clearCells([actual === 'visit' ? 'visit_us' : 'visit']);          // Rule 4
+      if (actual !== 'call') await setMark(actual);             // นัดแบบ call → C ถูกติ๊กไปแล้ว
+      // Rule 4 — V กับ U อยู่ด้วยกันไม่ได้ (B ไม่เกี่ยว ไปคนละช่อง)
+      if (actual === 'visit' || actual === 'visit_us') {
+        await clearCells([actual === 'visit' ? 'visit_us' : 'visit']);
+      }
     } else {
       return;                                                  // สถานะอื่น (pending/confirmed) ไม่เปลี่ยน matrix
     }
