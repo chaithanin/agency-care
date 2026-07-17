@@ -258,6 +258,7 @@ export class ReportService {
     const appts = await this.prisma.appointment.findMany({
       where: {
         apptDate: { gte: fromD, lte: toD },
+        deletedAt: null,   // งานที่ถูกลบต้องไม่นับในรายงาน
         ...(rf.employeeId && user.activeRole === 'sales' ? { saleId: user.id } : {}),
       },
       include: {

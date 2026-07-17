@@ -323,6 +323,7 @@ export class ReminderService {
         where: {
           startTime: { gte: earliest, lte: latest },
           status: { in: ['pending', 'confirmed'] },
+          deletedAt: null,   // ไม่เตือนงานที่ถูกลบไปแล้ว
           [w.field]: false,
         },
         include: {

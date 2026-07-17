@@ -752,7 +752,7 @@ export class VisitService {
    * ระบบนั้นบันทึกแค่เวลา ไม่เก็บพิกัด distance/GPS จึงเป็น null (แสดงเป็น n/a)
    */
   private async appointmentCheckinRows(params: { from?: string; to?: string; date?: string; agencyId?: string }) {
-    const where: Prisma.AppointmentWhereInput = { checkInAt: { not: null } };
+    const where: Prisma.AppointmentWhereInput = { checkInAt: { not: null }, deletedAt: null };
     if (params.date) {
       where.apptDate = new Date(params.date);
     } else {

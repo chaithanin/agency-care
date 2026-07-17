@@ -90,7 +90,7 @@ export class AgencyScoresController {
         select: { agencyId: true, employee: { select: { name: true, code: true, position: true } } },
       }),
       this.db.visitPlan.groupBy({ by: ['agencyId'], _count: { _all: true } }),
-      this.db.appointment.groupBy({ by: ['agencyId'], _count: { _all: true } }),
+      this.db.appointment.groupBy({ by: ['agencyId'], where: { deletedAt: null }, _count: { _all: true } }),
       this.db.agencyCommission.groupBy({ by: ['agencyId'], _sum: { amount: true } }),
       this.db.visitReport.findMany({ where: { OR: [{ newLeads: { gt: 0 } }, { visitType: 'agency_brings_client' }] }, select: { newLeads: true, visitType: true, visitPlan: { select: { agencyId: true } } } }),
       this.db.meetingReport.findMany({ where: { newLeads: { gt: 0 } }, select: { newLeads: true, appointment: { select: { agencyId: true } } } }),

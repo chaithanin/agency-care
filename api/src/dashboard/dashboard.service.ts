@@ -145,7 +145,7 @@ export class DashboardService {
       this.prisma.employeeHoliday.findMany({ where: { date: d0 }, select: { employeeId: true } }),
       this.prisma.leaveRequest.findMany({ where: { status: 'approved', startDate: { lte: d0 }, endDate: { gte: d0 } }, select: { employeeId: true, leaveType: true } }),
       this.prisma.appointment.findMany({
-        where: { apptDate: d0, status: { not: 'cancelled' } },
+        where: { apptDate: d0, status: { not: 'cancelled' }, deletedAt: null },
         select: {
           id: true, apptType: true, meetingType: true, status: true, startTime: true,
           contactPerson: true, saleId: true,

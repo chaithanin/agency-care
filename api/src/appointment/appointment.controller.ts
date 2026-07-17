@@ -52,14 +52,14 @@ export class AppointmentController {
     const todayEnd = new Date(`${bkkToday}T23:59:59.999Z`);
 
     const [total, confirmed, pending, cancelled, completed, noShow, apptToday, plansToday] = await Promise.all([
-      this.db.appointment.count({ where: { apptDate: { gte: todayStart, lte: todayEnd } } }),
-      this.db.appointment.count({ where: { apptDate: { gte: todayStart, lte: todayEnd }, status: 'confirmed' } }),
-      this.db.appointment.count({ where: { apptDate: { gte: todayStart, lte: todayEnd }, status: 'pending' } }),
-      this.db.appointment.count({ where: { apptDate: { gte: todayStart, lte: todayEnd }, status: 'cancelled' } }),
-      this.db.appointment.count({ where: { apptDate: { gte: todayStart, lte: todayEnd }, status: 'completed' } }),
-      this.db.appointment.count({ where: { apptDate: { gte: todayStart, lte: todayEnd }, status: 'no_show' } }),
+      this.db.appointment.count({ where: { apptDate: { gte: todayStart, lte: todayEnd }, deletedAt: null } }),
+      this.db.appointment.count({ where: { apptDate: { gte: todayStart, lte: todayEnd }, status: 'confirmed', deletedAt: null } }),
+      this.db.appointment.count({ where: { apptDate: { gte: todayStart, lte: todayEnd }, status: 'pending', deletedAt: null } }),
+      this.db.appointment.count({ where: { apptDate: { gte: todayStart, lte: todayEnd }, status: 'cancelled', deletedAt: null } }),
+      this.db.appointment.count({ where: { apptDate: { gte: todayStart, lte: todayEnd }, status: 'completed', deletedAt: null } }),
+      this.db.appointment.count({ where: { apptDate: { gte: todayStart, lte: todayEnd }, status: 'no_show', deletedAt: null } }),
       this.db.appointment.findMany({
-        where: { apptDate: { gte: todayStart, lte: todayEnd } },
+        where: { apptDate: { gte: todayStart, lte: todayEnd }, deletedAt: null },
         orderBy: { startTime: 'asc' },
         include: {
           agency: { select: { id: true, name: true, code: true } },
@@ -123,7 +123,7 @@ export class AppointmentController {
 
       const [appts, visits, officeVisits, tasks] = await Promise.all([
         this.db.appointment.findMany({
-          where: { apptDate: { gte: fromDate, lte: toDateEnd }, status: { not: 'cancelled' } },
+          where: { apptDate: { gte: fromDate, lte: toDateEnd }, status: { not: 'cancelled' }, deletedAt: null },
           include: {
             agency: { select: { id: true, name: true } },
             sale: { select: { id: true, name: true } },
@@ -303,7 +303,7 @@ export class AppointmentController {
     const take = Math.min(parseInt(limit) || 50, 200);
     const skip = parseInt(offset) || 0;
 
-    const where: any = {};
+    const where: any = { deletedAt: null };
     if (!isAdmin) {
       where.OR = [{ saleId: userId }, { closerId: userId }, { createdById: userId }];
     }
@@ -479,8 +479,8 @@ export class AppointmentController {
 
   @Get(':id')
   async findOne(@Param('id') id: string) {
-    const appt = await this.db.appointment.findUnique({
-      where: { id },
+    const appt = await this.db.appointment.findFirst({
+      where: { id, deletedAt: null },
       include: {
         agency: { select: { id: true, name: true, code: true, phone: true } },
         sale: { select: { id: true, name: true } },
@@ -501,7 +501,7 @@ export class AppointmentController {
     @CurrentUser('role') role: string,
     @Body() dto: any,
   ) {
-    const appt = await this.db.appointment.findUnique({ where: { id } });
+    const appt = await this.db.appointment.findFirst({ where: { id, deletedAt: null } });
     if (!appt) throw new NotFoundException();
     const isAdmin = ['manager', 'super_admin', 'admin'].includes(role);
     if (!isAdmin && appt.createdById !== userId && appt.saleId !== userId) throw new ForbiddenException();
@@ -594,7 +594,7 @@ export class AppointmentController {
     @CurrentUser('role') role: string,
     @Body() dto: any,
   ) {
-    const appt = await this.db.appointment.findUnique({ where: { id } });
+    const appt = await this.db.appointment.findFirst({ where: { id, deletedAt: null } });
     if (!appt) throw new NotFoundException();
     const canCancel = ['manager', 'super_admin', 'admin', 'closer'].includes(role)
       || appt.createdById === userId || appt.saleId === userId;
@@ -620,12 +620,45 @@ export class AppointmentController {
     return this.db.meetingReport.create({ data: { ...fields, appointmentId: id, createdById: userId } });
   }
 
+  // ลบงาน — Agency Support Manager ขึ้นไป (role manager/admin/super_admin หรือ position=agency_support_manager)
+  // เป็น soft delete: เก็บแถวไว้เป็นหลักฐานว่าใครลบเมื่อไหร่ แต่ซ่อนจากทุกหน้าและทุกรายงาน
+  // (agency_support_manager เป็น "ตำแหน่ง" ไม่ใช่ role จึง gate ด้วย @Roles ไม่ได้ ต้องเช็คในโค้ด)
   @Delete(':id')
-  @Roles('manager', 'super_admin', 'admin')
-  async remove(@Param('id') id: string, @CurrentUser('id') userId: string) {
-    await this.db.appointment.delete({ where: { id } });
+  async remove(
+    @Param('id') id: string,
+    @CurrentUser() user: { id: string; role?: string },
+    @Query('reason') reason?: string,
+  ) {
+    let allowed = ['manager', 'super_admin', 'admin'].includes(user.role ?? '');
+    if (!allowed) {
+      const emp = await this.db.employee.findFirst({ where: { userId: user.id }, select: { position: true } });
+      allowed = emp?.position === 'agency_support_manager';
+    }
+    if (!allowed) throw new ForbiddenException('Only Agency Support Manager and above can delete appointments');
+
+    const appt = await this.db.appointment.findFirst({
+      where: { id, deletedAt: null },
+      select: {
+        id: true, apptNo: true, apptDate: true, status: true, apptType: true, customerName: true,
+        agency: { select: { name: true } }, sale: { select: { name: true } },
+      },
+    });
+    if (!appt) throw new NotFoundException('Appointment not found');
+
+    await this.db.appointment.update({
+      where: { id },
+      data: { deletedAt: new Date(), deletedById: user.id, deleteReason: reason ?? null },
+    });
     this.realtime.emitChange('appointments');
-    void this.audit.log(userId, 'delete', 'appointment', id, {});
-    return { ok: true };
+    // เก็บ snapshot ไว้ใน audit เพราะแถวจะถูกซ่อนจากทุก query หลังจากนี้
+    void this.audit.log(user.id, 'delete', 'appointment', id, {
+      reason: reason ?? null,
+      before: {
+        apptNo: appt.apptNo, agency: appt.agency?.name, sale: appt.sale?.name,
+        customer: appt.customerName, apptType: appt.apptType,
+        apptDate: appt.apptDate?.toISOString().slice(0, 10), status: appt.status,
+      },
+    });
+    return { ok: true, deleted: appt.apptNo };
   }
 }

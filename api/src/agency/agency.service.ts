@@ -450,7 +450,7 @@ export class AgencyService {
     const visitIds = visits.map((v) => v.id);
     const [appts, followUps, tasks, convLogs, leads] = await Promise.all([
       this.prisma.appointment.findMany({
-        where: { agencyId }, include: { sale: { select: { name: true } } }, orderBy: { apptDate: 'desc' }, take: 50,
+        where: { agencyId, deletedAt: null }, include: { sale: { select: { name: true } } }, orderBy: { apptDate: 'desc' }, take: 50,
       }).catch(() => [] as any[]),
       this.prisma.followUpTask.findMany({
         where: { agencyId }, orderBy: { createdAt: 'desc' }, take: 50,

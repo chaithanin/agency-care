@@ -230,6 +230,7 @@ export class AgencyMatrixService {
           OR: [{ saleId: employee.userId }, { closerId: employee.userId }, { createdById: employee.userId }],
           apptDate: { gte: from, lte: to },
           status: { not: 'cancelled' },
+          deletedAt: null,
         },
         select: { id: true, agencyId: true, apptDate: true, apptType: true, status: true, meetingRoom: true, customerName: true },
       });

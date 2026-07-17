@@ -11,7 +11,7 @@ import {
   ChevronLeft, ChevronRight, Close, Business, Schedule, Person,
   MeetingRoom, Login as LoginIcon, Assignment, Edit, Refresh, AccountTree,
 } from '@mui/icons-material';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
 import { useRealtime } from '../realtime/realtime';
 import { useAuth } from '../auth/AuthContext';
 import { ActivityExportDialog } from '../components/ActivityExportDialog';
@@ -180,6 +180,9 @@ const blankForm = () => ({
 export default function AppointmentPage() {
   const { user } = useAuth();
   const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? '');
+  // ลบงานได้เฉพาะ Agency Support Manager ขึ้นไป — เช็คจาก role ถาวร (ไม่ใช่ activeRole) เหมือนฝั่ง API
+  const canDeleteAppt = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '')
+    || user?.employee?.position === 'agency_support_manager';
   const isCloser = ['manager', 'super_admin', 'admin', 'closer'].includes(user?.activeRole ?? '');
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -215,6 +218,16 @@ export default function AppointmentPage() {
   // แก้ site-visit plan ในปฏิทินโดยตรง (สถานะ / เลื่อนวัน) — docx 114
   const [planEditId, setPlanEditId] = useState<string | null>(null);
   const [taskEdit, setTaskEdit] = useState<CalendarEvent | null>(null);
+
+  // ลบงาน (soft delete) — ระบบเก็บ log ว่าใครลบไว้ และงานจะหายจากทุกหน้า/รายงาน
+  const deleteAppt = async (a: Appointment) => {
+    const reason = window.prompt(`Delete appointment "${a.apptNo}" (${a.agency?.name ?? ''})?\n\nงานจะถูกซ่อนจากทุกหน้าและรายงาน แต่ระบบเก็บบันทึกไว้ว่าคุณเป็นผู้ลบ\n\nระบุเหตุผล (ไม่บังคับ):`);
+    if (reason === null) return;   // กด Cancel
+    try {
+      await api.delete(`/appointments/${a.id}`, { params: reason ? { reason } : undefined });
+      fetchDashboard(); fetchEvents(); if (view === 'list') fetchList();
+    } catch (e) { window.alert(errMsg(e)); }
+  };
   const [checkinOpen, setCheckinOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [workflowOpen, setWorkflowOpen] = useState(false);
@@ -634,6 +647,14 @@ export default function AppointmentPage() {
                           {a.sale && <Typography variant="caption" color="text.secondary">Sales: {a.sale.name}{a.closer && ` · Closer: ${a.closer.name}`}</Typography>}
                         </Box>
                         <StatusChip s={a.status} />
+                        {canDeleteAppt && a.sourceType !== 'site_visit' && (
+                          <Tooltip title="Delete appointment">
+                            <IconButton size="small" color="error"
+                              onClick={(e) => { e.stopPropagation(); deleteAppt(a); }}>
+                              <DeleteOutline fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        )}
                       </Box>
                     ))}
                   </Stack>

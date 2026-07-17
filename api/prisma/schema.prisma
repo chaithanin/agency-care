@@ -1645,6 +1645,10 @@ model Appointment {
   reminder1dSent  Boolean  @default(false) @map("reminder_1d_sent")
   reminder2hSent  Boolean  @default(false) @map("reminder_2h_sent")
   reminder30mSent Boolean  @default(false) @map("reminder_30m_sent")
+  // Soft delete — ลบแล้วเก็บแถวไว้เป็นหลักฐาน แต่ต้องไม่โผล่ในทุกหน้า/รายงาน
+  deletedAt       DateTime? @map("deleted_at")
+  deletedById     String?   @map("deleted_by_id")
+  deleteReason    String?   @map("delete_reason")
   report          MeetingReport?
   attachments     ApptAttachment[]
   createdAt       DateTime @default(now()) @map("created_at")
@@ -1654,6 +1658,7 @@ model Appointment {
   @@index([saleId])
   @@index([apptDate])
   @@index([status])
+  @@index([deletedAt])
   @@map("appointments")
 }
 
