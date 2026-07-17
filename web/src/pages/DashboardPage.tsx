@@ -29,15 +29,21 @@ interface TodayPlan {
   report?: { id: string } | null;
 }
 
+interface OvWeek {
+  planned: number; completed: number; missed: number;
+  agencyClosed: number; visitedSuccessfully: number; completionPct: number;
+}
 interface OvSeller {
   id: string; name: string; code: string; position: string;
   agencies: number; visitsDone: number; visitsPlanned: number; calls: number;
   customers: number; appointmentsToday: number; status: string; offReason: string | null;
+  week?: OvWeek;
 }
 interface OvAppt { id: string; time: string; seller: string; agency: string; contact: string; type: string; status: string }
 interface Overview {
   date: string;
   totals: { agencies: number; activeAssignments: number; holdings: number; appointmentsToday: number; sellers: number };
+  weekPlan?: OvWeek;
   customers: { today: number; week: number; month: number };
   attendance: { working: { name: string; code: string }[]; off: { name: string; code: string; reason: string | null }[] };
   sellers: OvSeller[];
@@ -196,6 +202,30 @@ export default function DashboardPage() {
             ))}
           </Grid>
 
+          {/* Plan vs Actual สัปดาห์นี้ — Agency Closed แยกจาก Completed และ Missed
+              (Planned = Visited Successfully + Agency Closed + Missed) */}
+          {ov.weekPlan && (
+            <Grid container spacing={2} mb={1}>
+              {([
+                ['Planned', ov.weekPlan.planned, '#475569', 'This Week'],
+                ['Visited Successfully', ov.weekPlan.visitedSuccessfully, '#16a34a', 'เข้าพบสำเร็จ'],
+                ['Agency Closed', ov.weekPlan.agencyClosed, '#0891b2', 'ไปตามแผน แต่ agency ปิด'],
+                ['Missed', ov.weekPlan.missed, '#dc2626', 'เลยกำหนด ยังไม่ปิดงาน'],
+                ['Plan Completion', `${ov.weekPlan.completionPct}%`, '#7c3aed', `${ov.weekPlan.completed} ÷ ${ov.weekPlan.planned}`],
+              ] as [string, number | string, string, string][]).map(([label, val, color, sub]) => (
+                <Grid item xs={6} sm={4} md={2.4} key={label}>
+                  <Card variant="outlined" sx={{ borderTop: `3px solid ${color}`, height: '100%' }}>
+                    <CardContent sx={{ py: 1.5, textAlign: 'center', '&:last-child': { pb: 1.5 } }}>
+                      <Typography variant="h5" fontWeight={800} sx={{ color }}>{val}</Typography>
+                      <Typography variant="caption" color="text.secondary" display="block">{label}</Typography>
+                      <Typography variant="caption" color="text.disabled" sx={{ fontSize: 10 }}>{sub}</Typography>
+                    </CardContent>
+                  </Card>
+                </Grid>
+              ))}
+            </Grid>
+          )}
+
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '2fr 1fr' }, gap: 2 }}>
             {/* Per-seller interactive table */}
             <Paper sx={{ p: 2 }}>
@@ -209,11 +239,15 @@ export default function DashboardPage() {
                     <TableCell>Seller</TableCell><TableCell align="center">Agency</TableCell>
                     <TableCell align="center">Visits</TableCell><TableCell align="center">Calls</TableCell>
                     <TableCell align="center">Customers</TableCell><TableCell align="center">Appts Today</TableCell>
+                    {/* Plan vs Actual สัปดาห์นี้ */}
+                    <TableCell align="center">Planned</TableCell><TableCell align="center">Completed</TableCell>
+                    <TableCell align="center">Missed</TableCell><TableCell align="center">Closed</TableCell>
+                    <TableCell align="center">Completion</TableCell>
                     <TableCell align="center">Status</TableCell>
                   </TableRow></TableHead>
                   <TableBody>
                     {sellersFiltered.length === 0 ? (
-                      <TableRow><TableCell colSpan={7} align="center" sx={{ py: 3, color: 'text.secondary' }}>No sellers found</TableCell></TableRow>
+                      <TableRow><TableCell colSpan={12} align="center" sx={{ py: 3, color: 'text.secondary' }}>No sellers found</TableCell></TableRow>
                     ) : sellersFiltered.map((s) => (
                       <TableRow key={s.id} hover sx={{ cursor: 'pointer' }} onClick={() => setDrill({ title: s.name, kind: 'seller', seller: s })}>
                         <TableCell><Typography variant="body2" fontWeight={600}>{s.name}</Typography><Typography variant="caption" color="text.secondary">{s.code}</Typography></TableCell>
@@ -222,6 +256,20 @@ export default function DashboardPage() {
                         <TableCell align="center">{s.calls || '—'}</TableCell>
                         <TableCell align="center">{s.customers || '—'}</TableCell>
                         <TableCell align="center">{s.appointmentsToday ? <Chip size="small" color="primary" label={s.appointmentsToday} /> : '—'}</TableCell>
+                        <TableCell align="center">{s.week?.planned ?? 0}</TableCell>
+                        <TableCell align="center" sx={{ fontWeight: 700 }}>{s.week?.completed ?? 0}</TableCell>
+                        <TableCell align="center">
+                          {s.week?.missed ? <Typography variant="body2" color="error" fontWeight={700}>{s.week.missed}</Typography> : '—'}
+                        </TableCell>
+                        <TableCell align="center">
+                          {s.week?.agencyClosed ? <Chip size="small" color="info" label={s.week.agencyClosed} /> : '—'}
+                        </TableCell>
+                        <TableCell align="center">
+                          {s.week?.planned
+                            ? <Chip size="small" label={`${s.week.completionPct}%`}
+                                color={s.week.completionPct >= 90 ? 'success' : s.week.completionPct >= 75 ? 'warning' : 'error'} />
+                            : '—'}
+                        </TableCell>
                         <TableCell align="center">
                           {s.status === 'off'
                             ? <Chip size="small" color="error" icon={<DoNotDisturbOn />} label={s.offReason || 'off'} />

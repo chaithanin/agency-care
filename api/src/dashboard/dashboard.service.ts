@@ -127,6 +127,7 @@ export class DashboardService {
       employees, assignments, visitDoneGroups, visitPlanGroups, callGroups, leadGroups,
       leadsToday, leadsWeek, leadsMonth, holdings, holsToday, leavesToday,
       todayAppts, totalAgencies,
+      weekPlans,
     ] = await Promise.all([
       this.prisma.employee.findMany({
         where: { isActive: true, position: { in: ['sales', 'closer'] } },
@@ -155,7 +156,37 @@ export class DashboardService {
         orderBy: { startTime: 'asc' },
       }),
       this.prisma.agency.count({ where: { status: 'active' } }),
+      // แผนของสัปดาห์นี้ — ใช้คำนวณ Planned/Completed/Missed/Agency Closed ต่อคน
+      this.prisma.visitPlan.findMany({
+        where: { planDate: { gte: weekStart, lte: dayEnd } },
+        select: { employeeId: true, planDate: true, status: true, outcome: true },
+      }),
     ]);
+
+    // Plan adherence รายสัปดาห์: Agency Closed = ไปตามแผนแต่ agency ปิด (นับเป็นทำตามแผน ไม่ใช่ visit สำเร็จ)
+    type WeekStat = { planned: number; completed: number; missed: number; agencyClosed: number; visitedSuccessfully: number };
+    const weekMap = new Map<string, WeekStat>();
+    const isMissed = (p: { planDate: Date; status: string }) =>
+      p.planDate.toISOString().slice(0, 10) < todayStr
+      && !['done', 'cancelled', 'rescheduled', 'postponed'].includes(p.status);
+    for (const p of weekPlans) {
+      if (!weekMap.has(p.employeeId)) weekMap.set(p.employeeId, { planned: 0, completed: 0, missed: 0, agencyClosed: 0, visitedSuccessfully: 0 });
+      const w = weekMap.get(p.employeeId)!;
+      w.planned++;
+      if (p.status === 'done') {
+        w.completed++;
+        if (p.outcome === 'agency_closed') w.agencyClosed++;
+        else w.visitedSuccessfully++;
+      } else if (isMissed(p)) w.missed++;
+    }
+    const weekTotals = [...weekMap.values()].reduce(
+      (a, w) => ({
+        planned: a.planned + w.planned, completed: a.completed + w.completed,
+        missed: a.missed + w.missed, agencyClosed: a.agencyClosed + w.agencyClosed,
+        visitedSuccessfully: a.visitedSuccessfully + w.visitedSuccessfully,
+      }),
+      { planned: 0, completed: 0, missed: 0, agencyClosed: 0, visitedSuccessfully: 0 },
+    );
 
     const asgMap = new Map(assignments.map((g) => [g.employeeId, g._count._all]));
     const doneMap = new Map(visitDoneGroups.map((g) => [g.employeeId, g._count._all]));
@@ -179,6 +210,11 @@ export class DashboardService {
       appointmentsToday: e.userId ? (userToApptCount.get(e.userId) ?? 0) : 0,
       status: offSet.get(e.id) ? 'off' : 'working',
       offReason: offSet.get(e.id) ?? null,
+      // Plan vs Actual สัปดาห์นี้ (ผู้จัดการเทียบแผนกับผลได้จากหน้านี้)
+      week: (() => {
+        const w = weekMap.get(e.id) ?? { planned: 0, completed: 0, missed: 0, agencyClosed: 0, visitedSuccessfully: 0 };
+        return { ...w, completionPct: w.planned > 0 ? Math.round((w.completed / w.planned) * 100) : 0 };
+      })(),
     }));
 
     const attendance = {
@@ -195,6 +231,8 @@ export class DashboardService {
         appointmentsToday: todayAppts.length,
         sellers: sellers.length,
       },
+      // Plan adherence รวมของสัปดาห์นี้ — Planned = Visited Successfully + Agency Closed + Missed
+      weekPlan: { ...weekTotals, completionPct: weekTotals.planned > 0 ? Math.round((weekTotals.completed / weekTotals.planned) * 100) : 0 },
       customers: { today: leadsToday, week: leadsWeek, month: leadsMonth },
       attendance,
       sellers,
