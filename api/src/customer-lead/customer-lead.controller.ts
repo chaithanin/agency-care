@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards';
 import { CustomerLeadService, Segment } from './customer-lead.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -74,6 +74,31 @@ export class CustomerLeadController {
   @Post()
   create(@Req() req: ReqUser, @Body() dto: any) {
     return this.svc.create(dto, req.user.id);
+  }
+
+  // เช็คว่าลูกค้าซ้ำกับ agency อื่น / walk-in ของเราไหม (เกณฑ์: ชื่อ+นามสกุล+เบอร์ 4 ตัวท้าย, สิทธิ์ 6 เดือน)
+  @Post('check-duplicate')
+  checkDuplicate(@Body() body: { firstName?: string; lastName?: string; phone?: string; mobile?: string; excludeId?: string }) {
+    return this.svc.checkDuplicate(body ?? {});
+  }
+
+  // ขออนุมัติผู้จัดการเพื่อลงทะเบียนลูกค้าที่ชนสิทธิ์
+  @Post('duplicate-override')
+  requestOverride(@Req() req: ReqUser, @Body() body: any) {
+    return this.svc.requestOverride(req.user.id, body ?? {});
+  }
+
+  @Get('duplicate-override/list')
+  listOverrides(@Req() req: ReqUser, @Query('status') status?: string, @Query('scope') scope?: string) {
+    const isManager = ['manager', 'super_admin', 'admin', 'closer'].includes(req.user.activeRole ?? req.user.role ?? '');
+    return this.svc.listOverrides({ status, requestedById: !isManager || scope === 'mine' ? req.user.id : undefined });
+  }
+
+  @Patch('duplicate-override/:id')
+  decideOverride(@Req() req: ReqUser, @Param('id') id: string, @Body() body: { approve: boolean; note?: string }) {
+    const isManager = ['manager', 'super_admin', 'admin', 'closer'].includes(req.user.activeRole ?? req.user.role ?? '');
+    if (!isManager) throw new ForbiddenException('เฉพาะผู้จัดการเท่านั้นที่อนุมัติได้');
+    return this.svc.decideOverride(req.user.id, id, !!body?.approve, body?.note);
   }
 
   @Patch(':id')

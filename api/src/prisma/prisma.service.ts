@@ -1162,6 +1162,36 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "nationality" TEXT`).catch(() => {});
     this.logger.log('Agency nationality column ready');
 
+    // ── Customer duplicate override (ขออนุมัติ manager เมื่อลูกค้าชนสิทธิ์ agency อื่น) ──
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "customer_duplicate_overrides" (
+        "id" TEXT NOT NULL,
+        "match_key" TEXT NOT NULL,
+        "first_name" TEXT,
+        "last_name" TEXT,
+        "phone_last4" TEXT,
+        "conflict_with" TEXT,
+        "reason" TEXT,
+        "requested_by_id" TEXT NOT NULL,
+        "approver_id" TEXT,
+        "status" TEXT NOT NULL DEFAULT 'pending',
+        "decision_note" TEXT,
+        "decided_at" TIMESTAMP(3),
+        "used_at" TIMESTAMP(3),
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "customer_duplicate_overrides_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    for (const idx of [
+      `CREATE INDEX IF NOT EXISTS "cdo_match_key_status_idx" ON "customer_duplicate_overrides"("match_key","status")`,
+      `CREATE INDEX IF NOT EXISTS "cdo_requested_by_idx" ON "customer_duplicate_overrides"("requested_by_id")`,
+      `CREATE INDEX IF NOT EXISTS "cdo_status_idx" ON "customer_duplicate_overrides"("status")`,
+    ]) {
+      await this.$executeRawUnsafe(idx).catch(() => {});
+    }
+    this.logger.log('customer_duplicate_overrides ready');
+
     // ── Visit outcome note (เหตุผล เช่น Agency ปิดทำการ) ──
     await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "outcome_note" TEXT`).catch(() => {});
     this.logger.log('visit_plans outcome_note ready');

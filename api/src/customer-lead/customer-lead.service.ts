@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -6,6 +6,25 @@ import { VenioService } from '../venio/venio.service';
 import { AuditService } from '../audit/audit.service';
 
 const DAY = 86400000;
+
+// ── Customer duplicate protection ────────────────────────────────────────────
+// เกณฑ์ชนสิทธิ์ (ตกลงกับธุรกิจ): ชื่อ + นามสกุล + เบอร์ 4 ตัวท้าย ต้องตรง "ครบทั้งสาม"
+// ผู้ที่ลงทะเบียนก่อนถือสิทธิ์ 6 เดือน — พ้นกำหนดแล้ว agency อื่นเคลมได้
+export const CLAIM_MONTHS = 6;
+const norm = (s?: string | null) => (s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+const last4 = (p?: string | null) => {
+  const digits = (p ?? '').replace(/\D/g, '');
+  return digits.length >= 4 ? digits.slice(-4) : '';
+};
+export function buildMatchKey(firstName?: string | null, lastName?: string | null, phone?: string | null) {
+  return `${norm(firstName)}|${norm(lastName)}|${last4(phone)}`;
+}
+// วันหมดสิทธิ์ = วันที่ลงทะเบียน + 6 เดือน
+function claimExpiry(claimedAt: Date) {
+  const d = new Date(claimedAt);
+  d.setMonth(d.getMonth() + CLAIM_MONTHS);
+  return d;
+}
 
 export type Segment =
   | 'all' | 'unassigned' | 'open_deals' | 'upcoming_followup' | 'pending_update'
@@ -228,6 +247,203 @@ export class CustomerLeadService {
     return this.prisma.customerLead.findUnique({ where: { id } });
   }
 
+  /**
+   * เช็คว่าลูกค้าคนนี้ถูก agency อื่น (หรือ walk-in ของเรา) ลงทะเบียนไว้แล้วหรือยัง
+   *
+   * ตรวจจากข้อมูลจริงที่มีอยู่ ไม่ใช้ตารางทะเบียนแยก — ลูกค้าเก่าทั้งหมดจึงถูกคุ้มครองทันที
+   * โดยไม่ต้อง backfill ข้อมูล
+   *
+   * แรง (บล็อกได้)  : CustomerLead, OfficeVisit (walk-in) — มีเบอร์ให้เทียบ 4 ตัวท้าย
+   * อ่อน (เตือนเฉยๆ): Booking, UnitRequest — เก็บแต่ชื่อ ไม่มีเบอร์ เทียบครบเกณฑ์ไม่ได้
+   */
+  async checkDuplicate(params: {
+    firstName?: string; lastName?: string; phone?: string; mobile?: string; excludeId?: string;
+  }) {
+    const fn = norm(params.firstName);
+    const ln = norm(params.lastName);
+    const full = [fn, ln].filter(Boolean).join(' ');
+    const keys = [last4(params.phone), last4(params.mobile)].filter(Boolean);
+    // ต้องมีชื่อ + อย่างน้อย 1 เบอร์ จึงจะเทียบตามเกณฑ์ได้
+    if (!full) return { checked: false, blocked: false, matches: [], weakMatches: [], reason: 'ต้องมีชื่อ' };
+
+    const nameWhere: Prisma.CustomerLeadWhereInput = {
+      OR: [
+        ...(fn && ln ? [{ AND: [
+          { firstName: { equals: fn, mode: 'insensitive' as const } },
+          { lastName: { equals: ln, mode: 'insensitive' as const } },
+        ] }] : []),
+        // ข้อมูลเก่าเก็บชื่อเต็มไว้ที่ name (ไม่มี firstName/lastName)
+        { name: { equals: full, mode: 'insensitive' as const } },
+      ],
+    };
+
+    const [leads, walkIns, bookings, unitReqs] = await Promise.all([
+      this.prisma.customerLead.findMany({
+        where: { ...nameWhere, ...(params.excludeId ? { id: { not: params.excludeId } } : {}) },
+        select: {
+          id: true, name: true, firstName: true, lastName: true, phone: true, mobile: true,
+          agencyId: true, agencyName: true, ownerIds: true, ownerName: true, createdAt: true,
+        },
+        take: 50,
+      }),
+      this.prisma.officeVisit.findMany({
+        where: { customerName: { equals: full, mode: 'insensitive' } },
+        select: { id: true, customerName: true, customerPhone: true, agencyId: true, saleId: true, visitAt: true },
+        take: 50,
+      }).catch(() => [] as any[]),
+      this.prisma.booking.findMany({
+        where: { customerName: { equals: full, mode: 'insensitive' } },
+        select: { id: true, customerName: true, agencyId: true, saleId: true, createdAt: true },
+        take: 20,
+      }).catch(() => [] as any[]),
+      this.prisma.unitRequest.findMany({
+        where: { customerName: { equals: full, mode: 'insensitive' } },
+        select: { id: true, customerName: true, agencyId: true, agencyName: true, requestedById: true, closerId: true, createdAt: true },
+        take: 20,
+      }).catch(() => [] as any[]),
+    ]);
+
+    // ชื่อ agency ของ walk-in/booking ที่เก็บแค่ id
+    const agIds = [...new Set([...walkIns, ...bookings, ...unitReqs].map((x: any) => x.agencyId).filter(Boolean))] as string[];
+    const ags = agIds.length ? await this.prisma.agency.findMany({ where: { id: { in: agIds } }, select: { id: true, name: true } }) : [];
+    const agName = new Map(ags.map((a) => [a.id, a.name]));
+
+    // ชื่อเจ้าของ (sale/closer) — CustomerLead ใช้ Employee id, ตัวอื่นใช้ User id
+    const empIds = [...new Set(leads.flatMap((l) => l.ownerIds ?? []))];
+    const userIds = [...new Set([
+      ...walkIns.map((w: any) => w.saleId), ...bookings.map((b: any) => b.saleId),
+      ...unitReqs.flatMap((u: any) => [u.requestedById, u.closerId]),
+    ].filter(Boolean))] as string[];
+    const [emps, users] = await Promise.all([
+      empIds.length ? this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, name: true } }) : [],
+      userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [],
+    ]);
+    const empName = new Map(emps.map((e) => [e.id, e.name]));
+    const userName = new Map(users.map((u) => [u.id, u.name]));
+
+    const now = Date.now();
+    const shape = (o: {
+      source: string; id: string; displayName: string; agencyId?: string | null; agencyName?: string | null;
+      owners: string[]; claimedAt: Date; strong: boolean;
+    }) => {
+      const expiresAt = claimExpiry(o.claimedAt);
+      return {
+        source: o.source, id: o.id, displayName: o.displayName,
+        // ไม่มี agency = ลูกค้า walk-in ของเราเอง
+        owner: o.agencyName || (o.agencyId ? agName.get(o.agencyId) ?? 'Agency' : 'Walk-in (ของเราเอง)'),
+        isWalkIn: !o.agencyId && !o.agencyName,
+        agencyId: o.agencyId ?? null,
+        owners: o.owners.filter(Boolean),
+        claimedAt: o.claimedAt, expiresAt,
+        active: expiresAt.getTime() > now,   // ยังอยู่ในสิทธิ์คุ้มครอง 6 เดือน
+        strong: o.strong,
+      };
+    };
+
+    // เทียบ 4 ตัวท้ายใน JS — เบอร์เก็บได้หลายรูปแบบ (มีขีด/เว้นวรรค/รหัสประเทศ)
+    const phoneHit = (...phones: (string | null | undefined)[]) =>
+      keys.length > 0 && phones.some((p) => { const l = last4(p); return l && keys.includes(l); });
+
+    const matches = [
+      ...leads.filter((l) => phoneHit(l.phone, l.mobile)).map((l) => shape({
+        source: 'customer_lead', id: l.id, displayName: l.name,
+        agencyId: l.agencyId, agencyName: l.agencyName,
+        owners: [...(l.ownerIds ?? []).map((id) => empName.get(id) ?? '').filter(Boolean), ...(l.ownerName ? [l.ownerName] : [])],
+        claimedAt: l.createdAt, strong: true,
+      })),
+      ...walkIns.filter((w: any) => phoneHit(w.customerPhone)).map((w: any) => shape({
+        source: 'walk_in', id: w.id, displayName: w.customerName,
+        agencyId: w.agencyId, agencyName: null,
+        owners: [w.saleId ? userName.get(w.saleId) ?? '' : ''],
+        claimedAt: w.visitAt, strong: true,
+      })),
+    ];
+
+    // ชื่อตรงแต่เทียบเบอร์ไม่ได้ (ไม่มีเบอร์เก็บไว้) → เตือน ไม่บล็อก
+    const weakMatches = [
+      ...leads.filter((l) => !phoneHit(l.phone, l.mobile)).map((l) => shape({
+        source: 'customer_lead', id: l.id, displayName: l.name, agencyId: l.agencyId, agencyName: l.agencyName,
+        owners: (l.ownerIds ?? []).map((id) => empName.get(id) ?? '').filter(Boolean),
+        claimedAt: l.createdAt, strong: false,
+      })),
+      ...bookings.map((b: any) => shape({
+        source: 'booking', id: b.id, displayName: b.customerName, agencyId: b.agencyId, agencyName: null,
+        owners: [b.saleId ? userName.get(b.saleId) ?? '' : ''], claimedAt: b.createdAt, strong: false,
+      })),
+      ...unitReqs.map((u: any) => shape({
+        source: 'unit_request', id: u.id, displayName: u.customerName, agencyId: u.agencyId, agencyName: u.agencyName,
+        owners: [u.requestedById ? userName.get(u.requestedById) ?? '' : '', u.closerId ? userName.get(u.closerId) ?? '' : ''],
+        claimedAt: u.createdAt, strong: false,
+      })),
+    ];
+
+    const blockers = matches.filter((m) => m.active);
+    return {
+      checked: keys.length > 0,
+      blocked: blockers.length > 0,
+      matchKey: keys.length ? buildMatchKey(params.firstName, params.lastName, params.phone || params.mobile) : null,
+      matches: blockers,
+      expiredMatches: matches.filter((m) => !m.active),   // เคยเป็นของใคร แต่พ้น 6 เดือนแล้ว → เคลมได้
+      weakMatches,
+      reason: keys.length ? undefined : 'ไม่มีเบอร์โทร — เทียบเกณฑ์ 4 ตัวท้ายไม่ได้ (เตือนจากชื่อเท่านั้น)',
+    };
+  }
+
+  // ── Override: ขออนุมัติ manager เพื่อลงทะเบียนลูกค้าที่ชนสิทธิ์ ────────────
+  async requestOverride(userId: string, dto: {
+    firstName?: string; lastName?: string; phone?: string; mobile?: string;
+    reason?: string; approverId?: string;
+  }) {
+    const dup = await this.checkDuplicate(dto);
+    if (!dup.blocked || !dup.matchKey) throw new BadRequestException('ลูกค้ารายนี้ไม่ได้ชนสิทธิ์ใคร — ลงทะเบียนได้เลย');
+    if (!dto.reason?.trim()) throw new BadRequestException('กรุณาระบุเหตุผลที่ขอลงทะเบียนซ้ำ');
+
+    const conflictWith = dup.matches
+      .map((m) => `${m.owner}${m.owners.length ? ` (${m.owners.join(', ')})` : ''} — ลงเมื่อ ${m.claimedAt.toISOString().slice(0, 10)}`)
+      .join(' · ');
+
+    return this.prisma.customerDuplicateOverride.create({
+      data: {
+        matchKey: dup.matchKey,
+        firstName: dto.firstName?.trim() || null,
+        lastName: dto.lastName?.trim() || null,
+        phoneLast4: dup.matchKey.split('|')[2] || null,
+        conflictWith,
+        reason: dto.reason.trim(),
+        requestedById: userId,
+        approverId: dto.approverId || null,
+      },
+    });
+  }
+
+  async listOverrides(params: { status?: string; requestedById?: string }) {
+    const rows = await this.prisma.customerDuplicateOverride.findMany({
+      where: { ...(params.status ? { status: params.status } : {}), ...(params.requestedById ? { requestedById: params.requestedById } : {}) },
+      orderBy: { createdAt: 'desc' }, take: 200,
+    });
+    const ids = [...new Set(rows.flatMap((r) => [r.requestedById, r.approverId]).filter(Boolean))] as string[];
+    const users = ids.length ? await this.prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [];
+    const nameById = new Map(users.map((u) => [u.id, u.name]));
+    return rows.map((r) => ({
+      ...r,
+      requestedByName: nameById.get(r.requestedById) ?? '',
+      approverName: r.approverId ? nameById.get(r.approverId) ?? '' : '',
+    }));
+  }
+
+  async decideOverride(userId: string, id: string, approve: boolean, note?: string) {
+    const row = await this.prisma.customerDuplicateOverride.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException('ไม่พบคำขอ');
+    if (row.status !== 'pending') throw new BadRequestException(`คำขอนี้ถูก${row.status === 'used' ? 'ใช้' : 'ตัดสิน'}ไปแล้ว`);
+    return this.prisma.customerDuplicateOverride.update({
+      where: { id },
+      data: {
+        status: approve ? 'approved' : 'rejected',
+        approverId: userId, decisionNote: note ?? null, decidedAt: new Date(),
+      },
+    });
+  }
+
   async create(dto: any, userId?: string) {
     const d = this.clean(dto);
     // Company is optional — a Lead can be an individual. Derive the display name.
@@ -235,6 +451,33 @@ export class CustomerLeadService {
     if (!d.name || !String(d.name).trim()) d.name = fullName || d.companyName || '';
     if (!d.name) throw new BadRequestException('First name or company name is required');
     if (!d.phone && !d.mobile && !d.email) throw new BadRequestException('At least one of phone or email is required');
+
+    // ── กันลูกค้าซ้ำ: ถ้าชนสิทธิ์ agency อื่น/walk-in ที่ยังไม่หมด 6 เดือน → บล็อก
+    //    เว้นแต่ manager อนุมัติ override ให้แล้ว (ใช้ได้ครั้งเดียว)
+    const dup = await this.checkDuplicate({
+      firstName: d.firstName, lastName: d.lastName, phone: d.phone, mobile: d.mobile,
+    });
+    if (dup.blocked) {
+      const override = dup.matchKey
+        ? await this.prisma.customerDuplicateOverride.findFirst({
+            where: { matchKey: dup.matchKey, status: 'approved', ...(userId ? { requestedById: userId } : {}) },
+            orderBy: { decidedAt: 'desc' },
+          }).catch(() => null)
+        : null;
+      if (!override) {
+        throw new ConflictException({
+          message: 'ลูกค้ารายนี้ถูกลงทะเบียนไว้แล้ว — ขออนุมัติผู้จัดการก่อนจึงจะลงทะเบียนซ้ำได้',
+          code: 'DUPLICATE_CUSTOMER',
+          matchKey: dup.matchKey,
+          matches: dup.matches,
+        });
+      }
+      // ใช้สิทธิ์ override แล้ว ปิดไม่ให้ใช้ซ้ำ
+      await this.prisma.customerDuplicateOverride.update({
+        where: { id: override.id }, data: { status: 'used', usedAt: new Date() },
+      }).catch(() => {});
+    }
+
     const created = await this.prisma.customerLead.create({ data: d });
     void this.audit.log(userId, 'create', 'customer_lead', created.id, {
       after: { name: created.name, primaryType: created.primaryType },

@@ -2265,6 +2265,31 @@ model CustomerLead {
   @@map("customer_leads")
 }
 
+// ขออนุมัติ manager เพื่อลงทะเบียนลูกค้าที่ "ชนสิทธิ์" agency อื่น/walk-in
+// (เกณฑ์ชน = ชื่อ + นามสกุล + เบอร์ 4 ตัวท้าย ภายใน 6 เดือน)
+model CustomerDuplicateOverride {
+  id            String    @id @default(cuid())
+  matchKey      String    @map("match_key")      // firstname|lastname|last4 (normalize แล้ว)
+  firstName     String?   @map("first_name")
+  lastName      String?   @map("last_name")
+  phoneLast4    String?   @map("phone_last4")
+  conflictWith  String?   @map("conflict_with")  // สรุปว่าชนกับใคร ณ ตอนขอ (agency/sale/closer)
+  reason        String?
+  requestedById String    @map("requested_by_id")
+  approverId    String?   @map("approver_id")
+  status        String    @default("pending")    // pending | approved | rejected | used
+  decisionNote  String?   @map("decision_note")
+  decidedAt     DateTime? @map("decided_at")
+  usedAt        DateTime? @map("used_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  @@index([matchKey, status])
+  @@index([requestedById])
+  @@index([status])
+  @@map("customer_duplicate_overrides")
+}
+
 // Flexible per-customer sub-records (contact/address/task/conversation/deal/quotation/case/expense/event/...)
 model CustomerRecord {
   id             String   @id @default(cuid())

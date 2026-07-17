@@ -2,10 +2,25 @@ import { useEffect, useState } from 'react';
 import {
   Dialog, DialogTitle, DialogContent, DialogActions, Button, Stack, TextField,
   Select, MenuItem, FormControl, InputLabel, Chip, Box, Autocomplete, Divider, Typography,
+  Alert, AlertTitle,
 } from '@mui/material';
+import Block from '@mui/icons-material/Block';
 import { api, errMsg } from '../api/client';
 
 interface Emp { id: string; name: string; code: string }
+interface DupMatch {
+  source: string; id: string; displayName: string; owner: string; isWalkIn: boolean;
+  owners: string[]; claimedAt: string; expiresAt: string; active: boolean;
+}
+interface DupResult {
+  checked: boolean; blocked: boolean; matchKey: string | null;
+  matches: DupMatch[]; expiredMatches: DupMatch[]; weakMatches: DupMatch[]; reason?: string;
+}
+const SRC_LABEL: Record<string, string> = {
+  customer_lead: 'Customer / Lead', walk_in: 'Walk-in (Office Visit)',
+  booking: 'Booking', unit_request: 'Hold / Quotation',
+};
+const fmtD = (s: string) => new Date(s).toLocaleDateString('en-GB');
 interface CustomerForm {
   id?: string;
   firstName: string; lastName: string; companyName: string;
@@ -53,6 +68,42 @@ export default function CustomerFormDialog({ id, onClose, onSaved }: { id?: stri
   const fullName = [form.firstName, form.lastName].map((x) => x.trim()).filter(Boolean).join(' ');
   const displayName = fullName || form.companyName.trim();
 
+  // ── กันลูกค้าซ้ำ: เช็คสดขณะพิมพ์ (ชื่อ+นามสกุล+เบอร์ 4 ตัวท้าย · สิทธิ์ 6 เดือน) ──
+  const [dup, setDup] = useState<DupResult | null>(null);
+  const [dupBusy, setDupBusy] = useState(false);
+  const [ovOpen, setOvOpen] = useState(false);
+  const [ovReason, setOvReason] = useState('');
+  const [ovSent, setOvSent] = useState(false);
+  const dupKey = `${form.firstName}|${form.lastName}|${form.telephone}|${form.mobile}`;
+
+  useEffect(() => {
+    if (editing) return;                                   // แก้ของเดิมไม่ต้องเช็คซ้ำกับตัวเอง
+    if (!form.firstName.trim() || (!form.telephone.trim() && !form.mobile.trim())) { setDup(null); return; }
+    let alive = true;
+    setDupBusy(true);
+    const t = setTimeout(() => {
+      api.post<DupResult>('/customer-leads/check-duplicate', {
+        firstName: form.firstName, lastName: form.lastName, phone: form.telephone, mobile: form.mobile,
+      }).then((r) => { if (alive) { setDup(r.data); setOvSent(false); } })
+        .catch(() => { if (alive) setDup(null); })
+        .finally(() => { if (alive) setDupBusy(false); });
+    }, 600);
+    return () => { alive = false; clearTimeout(t); setDupBusy(false); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dupKey, editing]);
+
+  const sendOverride = async () => {
+    if (!ovReason.trim()) return;
+    setBusy(true);
+    try {
+      await api.post('/customer-leads/duplicate-override', {
+        firstName: form.firstName, lastName: form.lastName, phone: form.telephone, mobile: form.mobile,
+        reason: ovReason.trim(),
+      });
+      setOvSent(true); setOvOpen(false); setOvReason('');
+    } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
+  };
+
   const save = async () => {
     // Company is optional; require a first name (or company) + at least one contact channel
     if (!form.firstName.trim() && !form.companyName.trim()) { setError('Please enter a first name (or a company)'); return; }
@@ -82,6 +133,66 @@ export default function CustomerFormDialog({ id, onClose, onSaved }: { id?: stri
       <DialogTitle>{editing ? 'Edit Contact' : 'Register Contact'}</DialogTitle>
       <DialogContent>
         {error && <Typography color="error" variant="body2" sx={{ mb: 1 }}>{error}</Typography>}
+
+        {/* ลูกค้าซ้ำ — ติดสิทธิ์ agency อื่น / walk-in ของเราที่ยังไม่ครบ 6 เดือน */}
+        {dup?.blocked && (
+          <Alert severity="error" sx={{ mb: 1.5 }} icon={<Block fontSize="small" />}>
+            <AlertTitle sx={{ fontWeight: 700 }}>ลูกค้ารายนี้ถูกลงทะเบียนไว้แล้ว — ลงซ้ำไม่ได้</AlertTitle>
+            {dup.matches.map((m) => (
+              <Box key={`${m.source}-${m.id}`} sx={{ mb: 0.75 }}>
+                <Typography variant="body2" fontWeight={700}>
+                  {m.isWalkIn ? '🏢 Walk-in ของเราเอง' : `🤝 ${m.owner}`}
+                  <Chip size="small" label={SRC_LABEL[m.source] ?? m.source} sx={{ ml: 0.75, height: 18 }} />
+                </Typography>
+                <Typography variant="caption" display="block">
+                  {m.owners.length > 0 && <>ผู้ดูแล: <b>{m.owners.join(', ')}</b> · </>}
+                  ลงทะเบียน {fmtD(m.claimedAt)} · สิทธิ์ถึง <b>{fmtD(m.expiresAt)}</b>
+                </Typography>
+              </Box>
+            ))}
+            {!ovSent ? (
+              <Button size="small" variant="outlined" color="error" sx={{ mt: 0.5 }} onClick={() => setOvOpen((v) => !v)}>
+                ขออนุมัติผู้จัดการเพื่อลงซ้ำ
+              </Button>
+            ) : (
+              <Typography variant="body2" color="success.main" fontWeight={700} sx={{ mt: 0.5 }}>
+                ✅ ส่งคำขอให้ผู้จัดการแล้ว — เมื่ออนุมัติ กลับมากด Create ได้เลย
+              </Typography>
+            )}
+            {ovOpen && !ovSent && (
+              <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
+                <TextField size="small" fullWidth autoFocus placeholder="เหตุผลที่ขอลงทะเบียนซ้ำ (บังคับ)"
+                  value={ovReason} onChange={(e) => setOvReason(e.target.value)} />
+                <Button size="small" variant="contained" disabled={!ovReason.trim() || busy} onClick={sendOverride}>ส่ง</Button>
+              </Stack>
+            )}
+          </Alert>
+        )}
+
+        {/* ชื่อตรงแต่เบอร์ไม่ตรง / เคยเป็นของใครแต่พ้น 6 เดือนแล้ว → เตือน ไม่บล็อก */}
+        {!dup?.blocked && dup && (dup.weakMatches.length > 0 || dup.expiredMatches.length > 0) && (
+          <Alert severity="warning" sx={{ mb: 1.5 }}>
+            <AlertTitle sx={{ fontWeight: 700 }}>พบชื่อใกล้เคียง — ลงทะเบียนได้ แต่ตรวจสอบก่อน</AlertTitle>
+            {dup.expiredMatches.map((m) => (
+              <Typography key={m.id} variant="caption" display="block">
+                • {m.isWalkIn ? 'Walk-in' : m.owner} — สิทธิ์<b>หมดอายุแล้ว</b> ({fmtD(m.expiresAt)}) เคลมใหม่ได้
+              </Typography>
+            ))}
+            {dup.weakMatches.slice(0, 4).map((m) => (
+              <Typography key={`${m.source}-${m.id}`} variant="caption" display="block">
+                • ชื่อตรงกับ {SRC_LABEL[m.source] ?? m.source} ของ {m.isWalkIn ? 'Walk-in' : m.owner} — แต่เบอร์ไม่ตรง/ไม่มีเบอร์
+              </Typography>
+            ))}
+          </Alert>
+        )}
+
+        {!editing && dupBusy && (
+          <Typography variant="caption" color="text.secondary" sx={{ mb: 1, display: 'block' }}>กำลังตรวจสอบลูกค้าซ้ำ…</Typography>
+        )}
+        {!editing && dup && !dup.blocked && dup.checked && dup.weakMatches.length === 0 && dup.expiredMatches.length === 0 && (
+          <Alert severity="success" sx={{ mb: 1.5, py: 0.2 }}>ลูกค้ารายนี้ยังไม่มีใครลงทะเบียน — ลงได้เลย</Alert>
+        )}
+
         <Stack spacing={2} sx={{ mt: 1 }}>
           <Stack direction="row" spacing={1}>
             <TextField label="First Name *" value={form.firstName} onChange={(e) => upd('firstName', e.target.value)} fullWidth size="small" autoFocus
@@ -148,7 +259,8 @@ export default function CustomerFormDialog({ id, onClose, onSaved }: { id?: stri
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
         <Button variant="contained" onClick={save}
-          disabled={busy || (!form.firstName.trim() && !form.companyName.trim()) || (!form.telephone.trim() && !form.mobile.trim() && !form.email.trim())}>
+          disabled={busy || (!form.firstName.trim() && !form.companyName.trim()) || (!form.telephone.trim() && !form.mobile.trim() && !form.email.trim())
+            || (!!dup?.blocked && !ovSent)}>
           {editing ? 'Save' : 'Create'}
         </Button>
       </DialogActions>
