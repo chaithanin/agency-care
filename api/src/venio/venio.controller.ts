@@ -37,6 +37,12 @@ export class VenioController {
     return this.svc.probeConversations();
   }
 
+  // deep probe — ยิง endpoint ที่เจอด้วย param จริง เพื่อหา query shape ที่คืนข้อมูล
+  @Get('probe-conversations-deep')
+  probeConversationsDeep() {
+    return this.svc.probeConversationsDeep();
+  }
+
   // ดึง deals จาก Venio แล้ว upsert เข้า DB (link agency by code)
   @Post('import-deals')
   importDeals() {

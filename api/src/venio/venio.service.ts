@@ -109,6 +109,58 @@ export class VenioService {
     return { apiBase: API_BASE, probed: results.length, hits: results.filter((r) => r.status && r.status !== 404), results };
   }
 
+  // Deep probe — ยิง endpoint ที่เจอ (Conversations/Activity/All/Customer/Activities) ด้วย param จริง
+  // เพื่อหา query shape ที่คืนข้อมูล (customerId / customerCode / date / pagination)
+  async probeConversationsDeep() {
+    const token = await this.getToken();
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      'Ocp-Apim-Subscription-Key': this.subKey,
+      'x-appname': 'venio',
+      'Content-Type': 'application/json',
+    };
+    // หา customer ตัวอย่าง (id + code) มาใช้เป็น param
+    let sampleId: number | null = null, sampleCode: string | null = null;
+    try {
+      const res = await fetch(`${API_BASE}/Customer?take=1&skip=0`, { headers });
+      const j = (await res.json()) as { data?: { customers?: VenioCustomer[] } };
+      const c = j?.data?.customers?.[0];
+      if (c) { sampleId = c.customerId; sampleCode = c.customerCode; }
+    } catch { /* ignore */ }
+
+    const endpoints = ['Conversations', 'Activity/All', 'Customer/Activities'];
+    const variants = (id: number | null, code: string | null): string[] => [
+      id != null ? `customerId=${id}` : '',
+      id != null ? `customerId=${id}&take=20&skip=0` : '',
+      id != null ? `id=${id}&take=20&skip=0` : '',
+      code ? `customerCode=${encodeURIComponent(code)}` : '',
+      id != null ? `customerId=${id}&dateFrom=2015-01-01&dateTo=2027-12-31&take=20` : '',
+      `take=20&skip=0`,
+    ].filter(Boolean);
+
+    const results: { path: string; query: string; status: number; totalRecords?: number; sample?: string }[] = [];
+    for (const ep of endpoints) {
+      for (const q of variants(sampleId, sampleCode)) {
+        const url = `${API_BASE}/${ep}?${q}`;
+        try {
+          const res = await fetch(url, { headers });
+          const status = res.status;
+          let sample: string | undefined; let totalRecords: number | undefined;
+          if (status !== 204) {
+            const txt = await res.text();
+            sample = txt.slice(0, 500);
+            try { const j = JSON.parse(txt); totalRecords = j?.totalRecords ?? j?.data?.totalRecords; } catch { /* ignore */ }
+          }
+          results.push({ path: ep, query: q, status, totalRecords, sample });
+        } catch (e) {
+          results.push({ path: ep, query: q, status: 0, sample: String(e).slice(0, 120) });
+        }
+      }
+    }
+    const withData = results.filter((r) => (r.totalRecords ?? 0) > 0 || (r.status === 200 && r.sample && !/\[\]|"totalRecords":0/.test(r.sample)));
+    return { sampleCustomer: { customerId: sampleId, customerCode: sampleCode }, withData, results };
+  }
+
   // ดึงลูกค้าทั้งหมดจาก Venio (paginate ด้วย take/skip)
   async fetchAllCustomers(): Promise<VenioCustomer[]> {
     const token = await this.getToken();
