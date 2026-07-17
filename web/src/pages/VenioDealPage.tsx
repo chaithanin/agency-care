@@ -2,16 +2,18 @@ import { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   Alert, Box, Button, Chip, CircularProgress, Grid, LinearProgress, Paper, Stack,
   Table, TableBody, TableCell, TableHead, TableRow, Typography, TextField, InputAdornment,
-  MenuItem, useMediaQuery,
+  MenuItem, useMediaQuery, IconButton, Tooltip,
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import SaveAltIcon from '@mui/icons-material/SaveAlt';
 import SearchIcon from '@mui/icons-material/Search';
 import HandshakeIcon from '@mui/icons-material/Handshake';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
+import AddTaskIcon from '@mui/icons-material/AddTask';
 import { api, errMsg } from '../api/client';
 import { useRegisterExport } from '../context/ExportContext';
 import { openDealSummaryReport } from '../utils/saleReports';
+import CreateWorkflowDialog from '../components/CreateWorkflowDialog';
 
 interface Deal {
   no: string;
@@ -49,6 +51,17 @@ export default function VenioDealPage() {
   const [dateTo, setDateTo] = useState('');
   const [stageFilter, setStageFilter] = useState<string[]>([]); // เลือกได้หลาย stage พร้อมกัน (สเปก)
   const [pageSize, setPageSize] = useState<number | 'all'>(20);
+  // สร้าง task/workflow บน deal (docx 80) — resolve agency จาก customerCode
+  const [wfDeal, setWfDeal] = useState<Deal | null>(null);
+  const [agencyByCode, setAgencyByCode] = useState<Record<string, string>>({});
+  useEffect(() => {
+    api.get<{ id: string; code: string }[]>('/agencies', { params: { take: 5000 } })
+      .then((r) => {
+        const m: Record<string, string> = {};
+        for (const a of (r.data ?? [])) if (a.code) m[a.code.trim().toUpperCase()] = a.id;
+        setAgencyByCode(m);
+      }).catch(() => {});
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true); setErr('');
@@ -178,7 +191,12 @@ export default function VenioDealPage() {
                     <Typography variant="body2" fontWeight={700} sx={{ color: 'primary.main' }}>{r.no || '—'}</Typography>
                     <Typography variant="caption" color="text.secondary" display="block">{r.name || '—'}</Typography>
                   </Box>
-                  {r.stage && <Chip size="small" label={r.stage} variant="outlined" />}
+                  <Stack direction="row" spacing={0.5} alignItems="center">
+                    {r.stage && <Chip size="small" label={r.stage} variant="outlined" />}
+                    <Tooltip title="Create task / workflow">
+                      <IconButton size="small" color="primary" onClick={() => setWfDeal(r)}><AddTaskIcon fontSize="small" /></IconButton>
+                    </Tooltip>
+                  </Stack>
                 </Stack>
                 <Stack spacing={0.5} mt={1}>
                   <Typography variant="caption" color="text.secondary">
@@ -215,6 +233,7 @@ export default function VenioDealPage() {
                   <TableCell align="right">Value</TableCell>
                   <TableCell>Expected Close</TableCell>
                   <TableCell sx={{ width: 130 }}>Probability</TableCell>
+                  <TableCell align="center">Task</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -233,6 +252,11 @@ export default function VenioDealPage() {
                         <Typography variant="caption" fontWeight={700}>{Math.round(r.probability)}%</Typography>
                       </Stack>
                     </TableCell>
+                    <TableCell align="center">
+                      <Tooltip title="Create task / workflow for this deal">
+                        <IconButton size="small" color="primary" onClick={() => setWfDeal(r)}><AddTaskIcon fontSize="small" /></IconButton>
+                      </Tooltip>
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -240,6 +264,17 @@ export default function VenioDealPage() {
           </Box>
         )}
       </Paper>
+
+      {wfDeal && (
+        <CreateWorkflowDialog
+          entityType="deal"
+          entityId={wfDeal.no}
+          entityName={`${wfDeal.name}${wfDeal.customerName ? ` (${wfDeal.customerName})` : ''}`}
+          agencyId={wfDeal.customerCode ? agencyByCode[wfDeal.customerCode.trim().toUpperCase()] : undefined}
+          onClose={() => setWfDeal(null)}
+          onCreated={() => setWfDeal(null)}
+        />
+      )}
     </Box>
   );
 }

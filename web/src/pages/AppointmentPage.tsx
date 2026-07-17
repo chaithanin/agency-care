@@ -134,7 +134,7 @@ function getWeekDays(date: Date): Date[] {
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface CalendarEvent {
-  id: string; sourceType: 'appointment' | 'site_visit' | 'office_visit';
+  id: string; sourceType: 'appointment' | 'site_visit' | 'office_visit' | 'task';
   title: string; date: string; startTime?: string; endTime?: string;
   status: string; apptType: string; meetingType?: string;
   agencyId: string; agencyName: string; saleId?: string; saleName?: string;
@@ -214,6 +214,7 @@ export default function AppointmentPage() {
   const openOfficeVisit = (id: string) => { officeVisitsApi.get(id).then(setOvDetail).catch(() => {}); };
   // แก้ site-visit plan ในปฏิทินโดยตรง (สถานะ / เลื่อนวัน) — docx 114
   const [planEditId, setPlanEditId] = useState<string | null>(null);
+  const [taskEdit, setTaskEdit] = useState<CalendarEvent | null>(null);
   const [checkinOpen, setCheckinOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [workflowOpen, setWorkflowOpen] = useState(false);
@@ -427,7 +428,7 @@ export default function AppointmentPage() {
       }}
     >
       {ev.startTime && <span>{ev.startTime}</span>}
-      <span onClick={e => { e.stopPropagation(); if (ev.sourceType === 'appointment') { setDetailId(ev.id); setDetail(null); } else if (ev.sourceType === 'office_visit') { openOfficeVisit(ev.id); } else if (ev.sourceType === 'site_visit') { setPlanEditId(ev.id); } }} style={{ cursor: 'pointer', flex: 1, minWidth: 0, textOverflow: 'ellipsis', overflow: 'hidden' }} title={ev.title}>
+      <span onClick={e => { e.stopPropagation(); if (ev.sourceType === 'appointment') { setDetailId(ev.id); setDetail(null); } else if (ev.sourceType === 'office_visit') { openOfficeVisit(ev.id); } else if (ev.sourceType === 'site_visit') { setPlanEditId(ev.id); } else if (ev.sourceType === 'task') { setTaskEdit(ev); } }} style={{ cursor: 'pointer', flex: 1, minWidth: 0, textOverflow: 'ellipsis', overflow: 'hidden' }} title={ev.title}>
         {ev.title}
       </span>
       {!!ev.photoCount && <span style={{ whiteSpace: 'nowrap' }} title={`${ev.photoCount} photos`}>📷{ev.photoCount}</span>}
@@ -1081,6 +1082,13 @@ export default function AppointmentPage() {
           onSaved={() => { setPlanEditId(null); fetchEvents(); fetchDashboard(); }} />
       )}
 
+      {/* ── TASK QUICK-EDIT (task clicked in calendar) — docx 114 ── */}
+      {taskEdit && (
+        <TaskQuickEditDialog task={taskEdit}
+          onClose={() => setTaskEdit(null)}
+          onSaved={() => { setTaskEdit(null); fetchEvents(); fetchDashboard(); }} />
+      )}
+
       {/* ── DETAIL DIALOG ── */}
       {detailId && (
         <Dialog open maxWidth="sm" fullWidth onClose={() => { setDetailId(null); setDetail(null); }}>
@@ -1402,6 +1410,51 @@ function PlanQuickEditDialog({ planId, onClose, onSaved }: { planId: string; onC
         )}
       </DialogContent>
       <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
+    </Dialog>
+  );
+}
+
+// แก้ task จากปฏิทินโดยตรง — อัปเดตสถานะ + เลื่อนวัน (docx 114)
+const TASK_STATUSES = ['pending', 'in_progress', 'done', 'cancelled'];
+function TaskQuickEditDialog({ task, onClose, onSaved }: { task: { id: string; title: string; status: string; date: string }; onClose: () => void; onSaved: () => void }) {
+  const [status, setStatus] = useState(task.status || 'pending');
+  const [dueDate, setDueDate] = useState(task.date || '');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  const save = async () => {
+    setBusy(true); setErr('');
+    try {
+      await api.patch(`/tasks/${task.id}`, { status, dueDate: dueDate || undefined });
+      onSaved();
+    } catch (e: any) { setErr(e?.response?.data?.message ?? 'Save failed'); setBusy(false); }
+  };
+  const markDone = async () => {
+    setBusy(true); setErr('');
+    try { await api.patch(`/tasks/${task.id}`, { status: 'done' }); onSaved(); }
+    catch (e: any) { setErr(e?.response?.data?.message ?? 'Save failed'); setBusy(false); }
+  };
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
+      <DialogTitle sx={{ pr: 6 }}>Edit task
+        <IconButton onClick={onClose} sx={{ position: 'absolute', right: 8, top: 8 }}><Close /></IconButton>
+      </DialogTitle>
+      <DialogContent dividers>
+        <Stack spacing={2} sx={{ mt: 0.5 }}>
+          <Typography variant="body2" fontWeight={600}>{task.title.replace(/^📋\s*/, '')}</Typography>
+          <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} fullWidth>
+            {TASK_STATUSES.map((s) => <MenuItem key={s} value={s}>{s.replace(/_/g, ' ')}</MenuItem>)}
+          </TextField>
+          <TextField type="date" size="small" label="Due date" InputLabelProps={{ shrink: true }} value={dueDate} onChange={(e) => setDueDate(e.target.value)} fullWidth />
+          {err && <Typography variant="caption" color="error">{err}</Typography>}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Close</Button>
+        <Button color="success" disabled={busy} onClick={markDone}>Mark done</Button>
+        <Button variant="contained" disabled={busy} onClick={save}>Save</Button>
+      </DialogActions>
     </Dialog>
   );
 }

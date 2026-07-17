@@ -7,6 +7,14 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { AuditService } from '../audit/audit.service';
 
+// สี event ของ task ตาม priority (ตรงกับ PRIORITY_OPTIONS ฝั่ง web)
+function taskPriorityColor(priority?: string): string {
+  const map: Record<string, string> = {
+    urgent: '#DC2626', high: '#EA580C', medium: '#0284C7', follow_up: '#7C3AED', low: '#64748B',
+  };
+  return map[priority ?? 'medium'] ?? '#0284C7';
+}
+
 function apptColor(apptType: string, meetingType?: string): string {
   if (apptType === 'site_visit') return '#16A34A';
   const map: Record<string, string> = {
@@ -113,7 +121,7 @@ export class AppointmentController {
       const toDateEnd = new Date(toDate);
       toDateEnd.setHours(23, 59, 59);
 
-      const [appts, visits, officeVisits] = await Promise.all([
+      const [appts, visits, officeVisits, tasks] = await Promise.all([
         this.db.appointment.findMany({
           where: { apptDate: { gte: fromDate, lte: toDateEnd }, status: { not: 'cancelled' } },
           include: {
@@ -134,6 +142,12 @@ export class AppointmentController {
         this.db.officeVisit.findMany({
           where: { visitAt: { gte: fromDate, lte: toDateEnd } },
           orderBy: { visitAt: 'asc' },
+        }).catch(() => [] as any[]),
+        // Task ที่มีกำหนดส่งในช่วง (docx 114: task ต้องคลิกได้บนปฏิทิน)
+        this.db.task.findMany({
+          where: { dueDate: { gte: fromDate, lte: toDateEnd }, status: { notIn: ['cancelled'] as never } },
+          include: { agency: { select: { id: true, name: true } }, assignedTo: { select: { userId: true, name: true } } },
+          orderBy: { dueDate: 'asc' },
         }).catch(() => [] as any[]),
       ]);
 
@@ -240,6 +254,32 @@ export class AppointmentController {
           photoCount: Array.isArray(o.photos) ? o.photos.length : 0,
           color: ovColor[o.purpose] ?? '#0EA5E9',
         })),
+        // Tasks — สีตาม priority; คลิกเปิด quick-edit ในปฏิทิน
+        ...tasks
+          .filter((tk) => {
+            if (saleId && tk.assignedTo?.userId !== saleId) return false;
+            if (search) {
+              const hay = `${tk.title ?? ''} ${tk.agency?.name ?? ''} ${tk.customerName ?? ''}`.toLowerCase();
+              if (!hay.includes(search.toLowerCase())) return false;
+            }
+            return true;
+          })
+          .map((tk) => ({
+            id: tk.id,
+            sourceType: 'task',
+            title: `📋 ${tk.title}`,
+            date: toBKKDate(tk.dueDate as Date),
+            startTime: undefined as string | undefined,
+            endTime: undefined as string | undefined,
+            status: tk.status,
+            apptType: 'task',
+            meetingType: tk.tag ?? undefined,
+            agencyId: tk.agencyId ?? undefined,
+            agencyName: tk.agency?.name,
+            saleId: tk.assignedTo?.userId ?? undefined,
+            saleName: tk.assignedTo?.name,
+            color: taskPriorityColor((tk as { priority?: string }).priority),
+          })),
       ];
     } catch (error) {
       console.error('Calendar endpoint error:', error);
