@@ -60,7 +60,7 @@ export class DealsService {
     const stage = await this.prisma.dealStage.findUnique({ where: { id } });
     if (!stage) throw new NotFoundException('ไม่พบ stage');
     // มีดีลค้างอยู่ → ห้ามลบ ไม่งั้นดีลจะหลุดจากบอร์ด
-    const used = await this.prisma.booking.count({ where: { status: stage.key } });
+    const used = await this.prisma.booking.count({ where: { status: stage.key, deletedAt: null } });
     if (used > 0) throw new BadRequestException(`ลบไม่ได้ — มี ${used} ดีลอยู่ใน stage นี้ ย้ายดีลออกก่อน`);
     await this.prisma.dealStage.delete({ where: { id } });
     void this.audit.log(userId, 'delete', 'deal_stage', id, { before: { key: stage.key, label: stage.label } });
@@ -71,7 +71,7 @@ export class DealsService {
   async board(user: RequestUser, f: { saleId?: string; closerId?: string; agencyId?: string; project?: string; q?: string; label?: string; nextAction?: string }) {
     const stages = await this.prisma.dealStage.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } });
 
-    const where: any = {};
+    const where: any = { deletedAt: null }; // ดีลที่ถูกลบไม่ขึ้นบอร์ดและไม่ถูกนับในยอด
     if (!this.isManager(user)) where.OR = [{ saleId: user.id }, { closerId: user.id }, { createdById: user.id }];
     if (f.saleId) where.saleId = f.saleId;
     if (f.closerId) where.closerId = f.closerId;
@@ -184,5 +184,28 @@ export class DealsService {
     });
     this.realtime.emitChange('deals', { id });
     return updated;
+  }
+
+  /**
+   * ลบดีล — soft delete เท่านั้น (manager ขึ้นไป)
+   * แถวยังอยู่ในฐานเพื่อตรวจย้อนหลังได้ว่าใครลบและลบอะไรไป แต่ไม่ขึ้น board/report
+   */
+  async remove(user: RequestUser, id: string, reason?: string) {
+    const before = await this.prisma.booking.findUnique({ where: { id } });
+    if (!before) throw new NotFoundException('ไม่พบดีล');
+    if (before.deletedAt) return { ok: true, alreadyDeleted: true };
+    await this.prisma.booking.update({
+      where: { id },
+      data: { deletedAt: new Date(), deletedById: user.id },
+    });
+    void this.audit.log(user.id, 'delete', 'deal', id, {
+      before: {
+        stage: before.status, bookingNo: before.bookingNo,
+        customerName: before.customerName, value: (before.sellingPrice ?? 0) - (before.discount ?? 0),
+      },
+      remark: reason ? `ลบดีล: ${reason}` : 'ลบดีล',
+    });
+    this.realtime.emitChange('deals', { id });
+    return { ok: true };
   }
 }

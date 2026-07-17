@@ -48,4 +48,10 @@ export class DealsController {
   moveStage(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { stage: string }) {
     return this.service.moveStage(user, id, body.stage);
   }
+
+  @Delete(':id')
+  @Roles('manager', 'super_admin', 'admin')
+  remove(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body?: { reason?: string }) {
+    return this.service.remove(user, id, body?.reason);
+  }
 }

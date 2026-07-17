@@ -1195,12 +1195,15 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       `ADD COLUMN IF NOT EXISTS "cashback" DOUBLE PRECISION`,
       `ADD COLUMN IF NOT EXISTS "cash_bonus" DOUBLE PRECISION`,
       `ADD COLUMN IF NOT EXISTS "stage_changed_at" TIMESTAMP(3)`,
+      `ADD COLUMN IF NOT EXISTS "deleted_at" TIMESTAMP(3)`,
+      `ADD COLUMN IF NOT EXISTS "deleted_by_id" TEXT`,
     ]) {
       await this.$executeRawUnsafe(`ALTER TABLE "bookings" ${col}`).catch(() => {});
     }
     for (const idx of [
       `CREATE INDEX IF NOT EXISTS "bookings_closer_id_idx" ON "bookings"("closer_id")`,
       `CREATE INDEX IF NOT EXISTS "bookings_next_follow_up_at_idx" ON "bookings"("next_follow_up_at")`,
+      `CREATE INDEX IF NOT EXISTS "bookings_deleted_at_idx" ON "bookings"("deleted_at")`,
     ]) {
       await this.$executeRawUnsafe(idx).catch(() => {});
     }
