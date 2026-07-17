@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Box, Typography, Card, CardContent, Chip, Stack, Avatar, TextField, MenuItem,
   CircularProgress, Alert, Snackbar, IconButton, Tooltip, Button, Dialog, DialogTitle,
-  DialogContent, DialogActions, FormControlLabel, Checkbox, Divider,
+  DialogContent, DialogActions, FormControlLabel, Checkbox, Divider, Drawer, InputAdornment,
 } from '@mui/material';
 import { DragDropContext, Droppable, Draggable, DropResult } from 'react-beautiful-dnd';
 import SettingsIcon from '@mui/icons-material/Settings';
@@ -10,6 +10,9 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import DeleteIcon from '@mui/icons-material/Delete';
 import AddIcon from '@mui/icons-material/Add';
 import EventBusyIcon from '@mui/icons-material/EventBusy';
+import CloseIcon from '@mui/icons-material/Close';
+import HistoryIcon from '@mui/icons-material/History';
+import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 
@@ -50,6 +53,7 @@ export default function DealsPage() {
   const [q, setQ] = useState('');
   const [nextAction, setNextAction] = useState('');
   const [stagesOpen, setStagesOpen] = useState(false);
+  const [openDealId, setOpenDealId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -160,9 +164,11 @@ export default function DealsPage() {
                             {(dp, ds) => (
                               <Card
                                 ref={dp.innerRef} {...dp.draggableProps} {...dp.dragHandleProps}
+                                onClick={() => setOpenDealId(d.id)}
                                 sx={{
-                                  mb: 0.75, boxShadow: ds.isDragging ? 4 : 0,
+                                  mb: 0.75, boxShadow: ds.isDragging ? 4 : 0, cursor: 'pointer',
                                   border: '1px solid', borderColor: d.overdue ? 'error.light' : 'divider',
+                                  '&:hover': { borderColor: 'primary.main' },
                                 }}
                               >
                                 <CardContent sx={{ p: 1.25, '&:last-child': { pb: 1.25 } }}>
@@ -225,6 +231,13 @@ export default function DealsPage() {
       )}
 
       {stagesOpen && <StageManager onClose={() => { setStagesOpen(false); load(); }} />}
+      {openDealId && (
+        <DealDetail
+          id={openDealId}
+          onClose={() => setOpenDealId(null)}
+          onSaved={() => { load(); setToast('บันทึกแล้ว'); }}
+        />
+      )}
       <Snackbar open={!!toast} autoHideDuration={3000} onClose={() => setToast('')} message={toast} />
     </Box>
   );
@@ -308,5 +321,190 @@ function StageManager({ onClose }: { onClose: () => void }) {
       </DialogContent>
       <DialogActions><Button onClick={onClose}>ปิด</Button></DialogActions>
     </Dialog>
+  );
+}
+
+// ── Deal Detail panel (แก้ objection / next follow-up / commission + timeline + tasks) ──
+type DealFull = {
+  id: string; bookingNo: string | null; dealName: string | null; status: string; stageLabel: string;
+  customerName: string | null; customerPhone: string | null; value: number;
+  saleName: string | null; closerName: string | null;
+  agency: { id: string; name: string; code: string | null } | null;
+  objection: string | null; probability: number | null; probabilityNote: string | null;
+  nextFollowUpAt: string | null; commissionPct: number | null; cashback: number | null; cashBonus: number | null;
+  unitCount: number; labels: string[]; interestedProjects: string[];
+};
+type DetailResp = {
+  deal: DealFull;
+  tasks: { id: string; title: string; status: string; dueDate: string | null }[];
+  timeline: { id: string; action: string; at: string; by: string | null; detail: any }[];
+};
+
+const ACTION_LABEL: Record<string, string> = {
+  create: 'สร้างดีล', update: 'แก้ไข', delete: 'ลบดีล',
+};
+
+function dtLocal(iso: string) {
+  return new Date(iso).toLocaleString('en-GB', {
+    day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok',
+  });
+}
+// input datetime-local แสดง/รับเป็นเวลาไทย (Asia/Bangkok) ไม่ใช่ UTC
+function toLocalInput(iso: string | null) {
+  if (!iso) return '';
+  // ดึง Y-M-D H:m ของเวลาไทยออกมาตรง ๆ ผ่าน en-CA (จัดรูป YYYY-MM-DD)
+  const p = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }).formatToParts(new Date(iso));
+  const g = (t: string) => p.find((x) => x.type === t)?.value ?? '00';
+  return `${g('year')}-${g('month')}-${g('day')}T${g('hour')}:${g('minute')}`;
+}
+function fromLocalInput(v: string) {
+  if (!v) return null;
+  // v คือเวลาไทย → ต่อ +07:00 ให้ Date ตีความถูกโซน
+  return new Date(`${v}:00+07:00`).toISOString();
+}
+
+function DealDetail({ id, onClose, onSaved }: { id: string; onClose: () => void; onSaved: () => void }) {
+  const [data, setData] = useState<DetailResp | null>(null);
+  const [err, setErr] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [form, setForm] = useState<Record<string, any>>({});
+
+  const load = useCallback(async () => {
+    try {
+      setErr('');
+      const { data } = await api.get<DetailResp>(`/deals/${id}`);
+      setData(data);
+      const d = data.deal;
+      setForm({
+        dealName: d.dealName ?? '', customerPhone: d.customerPhone ?? '',
+        objection: d.objection ?? '', probability: d.probability ?? '',
+        probabilityNote: d.probabilityNote ?? '',
+        nextFollowUp: toLocalInput(d.nextFollowUpAt),
+        commissionPct: d.commissionPct ?? '', cashback: d.cashback ?? '', cashBonus: d.cashBonus ?? '',
+        unitCount: d.unitCount ?? 1,
+      });
+    } catch (e) { setErr(errMsg(e)); }
+  }, [id]);
+  useEffect(() => { load(); }, [load]);
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      setErr('');
+      await api.patch(`/deals/${id}`, {
+        dealName: form.dealName, customerPhone: form.customerPhone,
+        objection: form.objection, probability: form.probability, probabilityNote: form.probabilityNote,
+        nextFollowUpAt: fromLocalInput(form.nextFollowUp),
+        commissionPct: form.commissionPct, cashback: form.cashback, cashBonus: form.cashBonus,
+        unitCount: form.unitCount,
+      });
+      await load();
+      onSaved();
+    } catch (e) { setErr(errMsg(e)); }
+    finally { setSaving(false); }
+  };
+
+  const d = data?.deal;
+  const f = (k: string) => (e: any) => setForm((s) => ({ ...s, [k]: e.target.value }));
+
+  return (
+    <Drawer anchor="right" open onClose={onClose} PaperProps={{ sx: { width: { xs: '100%', sm: 460 } } }}>
+      <Box sx={{ p: 2 }}>
+        <Stack direction="row" alignItems="center" sx={{ mb: 1 }}>
+          <Typography variant="h6" fontWeight={700} sx={{ flex: 1 }} noWrap>
+            {d?.customerName || d?.dealName || d?.bookingNo || 'Deal'}
+          </Typography>
+          <IconButton onClick={onClose}><CloseIcon /></IconButton>
+        </Stack>
+
+        {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
+        {!data && <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress /></Box>}
+
+        {d && (
+          <>
+            <Stack direction="row" spacing={1} sx={{ mb: 1.5, flexWrap: 'wrap', gap: 0.5 }}>
+              <Chip size="small" label={d.stageLabel} color="primary" />
+              {d.agency && <Chip size="small" variant="outlined" label={d.agency.name} />}
+              {d.value > 0 && <Chip size="small" variant="outlined" label={`${money(d.value)}`} />}
+            </Stack>
+            <Typography fontSize={12} color="text.secondary" sx={{ mb: 2 }}>
+              {d.bookingNo}{d.saleName ? ` · Sales: ${d.saleName}` : ''}{d.closerName ? ` · Closer: ${d.closerName}` : ''}
+            </Typography>
+
+            <Stack spacing={1.5}>
+              <TextField size="small" label="ชื่อดีล" value={form.dealName} onChange={f('dealName')} fullWidth />
+              <TextField size="small" label="เบอร์ลูกค้า" value={form.customerPhone} onChange={f('customerPhone')} fullWidth />
+              <TextField
+                size="small" label="ข้อโต้แย้ง / เหตุผลที่ยังไม่จอง (Objection)" value={form.objection}
+                onChange={f('objection')} fullWidth multiline minRows={2}
+              />
+              <TextField
+                size="small" type="datetime-local" label="นัดติดตามถัดไป (Next Follow-up)"
+                value={form.nextFollowUp} onChange={f('nextFollowUp')} fullWidth InputLabelProps={{ shrink: true }}
+                helperText="ตั้งวันแล้วระบบสร้าง Task ติดตามดีลให้อัตโนมัติ"
+              />
+              <Stack direction="row" spacing={1}>
+                <TextField
+                  size="small" type="number" label="โอกาสปิด %" value={form.probability} onChange={f('probability')}
+                  sx={{ flex: 1 }} InputProps={{ endAdornment: <InputAdornment position="end">%</InputAdornment> }}
+                />
+                <TextField
+                  size="small" type="number" label="Commission %" value={form.commissionPct} onChange={f('commissionPct')}
+                  sx={{ flex: 1 }} InputProps={{ endAdornment: <InputAdornment position="end">%</InputAdornment> }}
+                />
+              </Stack>
+              <Stack direction="row" spacing={1}>
+                <TextField size="small" type="number" label="Cashback" value={form.cashback} onChange={f('cashback')} sx={{ flex: 1 }} />
+                <TextField size="small" type="number" label="Cash Bonus" value={form.cashBonus} onChange={f('cashBonus')} sx={{ flex: 1 }} />
+                <TextField size="small" type="number" label="Units" value={form.unitCount} onChange={f('unitCount')} sx={{ width: 90 }} />
+              </Stack>
+              <Button variant="contained" onClick={save} disabled={saving}>
+                {saving ? 'กำลังบันทึก…' : 'บันทึก'}
+              </Button>
+            </Stack>
+
+            <Divider sx={{ my: 2 }} />
+            <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 1 }}>
+              <TaskAltIcon fontSize="small" color="action" />
+              <Typography fontWeight={600} fontSize={14}>งานที่เกี่ยวข้อง ({data.tasks.length})</Typography>
+            </Stack>
+            {data.tasks.length === 0 && <Typography fontSize={12} color="text.disabled">ยังไม่มีงาน</Typography>}
+            <Stack spacing={0.5}>
+              {data.tasks.map((t) => (
+                <Stack key={t.id} direction="row" alignItems="center" spacing={1}>
+                  <Chip size="small" label={t.status} sx={{ height: 18, fontSize: 10 }}
+                    color={t.status === 'done' ? 'success' : t.status === 'cancelled' ? 'default' : 'warning'} />
+                  <Typography fontSize={12} sx={{ flex: 1 }} noWrap>{t.title}</Typography>
+                  {t.dueDate && <Typography fontSize={11} color="text.secondary">{fmtDate(t.dueDate)}</Typography>}
+                </Stack>
+              ))}
+            </Stack>
+
+            <Divider sx={{ my: 2 }} />
+            <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 1 }}>
+              <HistoryIcon fontSize="small" color="action" />
+              <Typography fontWeight={600} fontSize={14}>Timeline</Typography>
+            </Stack>
+            <Stack spacing={1}>
+              {data.timeline.map((e) => (
+                <Box key={e.id} sx={{ borderLeft: '2px solid', borderColor: 'divider', pl: 1.5, py: 0.25 }}>
+                  <Typography fontSize={12} fontWeight={600}>
+                    {ACTION_LABEL[e.action] ?? e.action}
+                    {e.detail?.remark ? `: ${e.detail.remark}` : ''}
+                  </Typography>
+                  <Typography fontSize={11} color="text.secondary">
+                    {dtLocal(e.at)}{e.by ? ` · ${e.by}` : ''}
+                  </Typography>
+                </Box>
+              ))}
+              {data.timeline.length === 0 && <Typography fontSize={12} color="text.disabled">ยังไม่มีประวัติ</Typography>}
+            </Stack>
+          </>
+        )}
+      </Box>
+    </Drawer>
   );
 }

@@ -1231,6 +1231,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
         key, label, color, order, isWon, isLost,
       ).catch(() => {});
     }
+    await this.$executeRawUnsafe(`ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "deal_id" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "tasks_deal_id_idx" ON "tasks"("deal_id")`).catch(() => {});
     this.logger.log('deal_stages + booking deal columns ready');
 
     // ── Customer duplicate override (ขออนุมัติ manager เมื่อลูกค้าชนสิทธิ์ agency อื่น) ──

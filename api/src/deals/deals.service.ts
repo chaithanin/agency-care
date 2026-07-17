@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { AuditService } from '../audit/audit.service';
@@ -10,6 +10,8 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
  */
 @Injectable()
 export class DealsService {
+  private readonly logger = new Logger(DealsService.name);
+
   constructor(
     private prisma: PrismaService,
     private audit: AuditService,
@@ -184,6 +186,141 @@ export class DealsService {
     });
     this.realtime.emitChange('deals', { id });
     return updated;
+  }
+
+  // ── Deal detail + timeline ──────────────────────────────────────────────
+  async detail(user: RequestUser, id: string) {
+    const d = await this.prisma.booking.findUnique({ where: { id } });
+    if (!d || d.deletedAt) throw new NotFoundException('ไม่พบดีล');
+    if (!this.isManager(user) && d.saleId !== user.id && d.closerId !== user.id && d.createdById !== user.id) {
+      throw new NotFoundException('ไม่พบดีล'); // ไม่บอกว่ามีอยู่ ถ้าไม่ใช่ของเขา
+    }
+
+    const userIds = [d.saleId, d.closerId, d.createdById, d.deletedById].filter(Boolean) as string[];
+    const [stage, users, agency, tasks, logs] = await Promise.all([
+      this.prisma.dealStage.findUnique({ where: { key: d.status } }),
+      userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [],
+      d.agencyId ? this.prisma.agency.findUnique({ where: { id: d.agencyId }, select: { id: true, name: true, code: true } }) : null,
+      // งานที่ผูกกับดีลนี้ (รวม Next Follow-up ที่ระบบสร้างให้)
+      this.prisma.task.findMany({ where: { dealId: id }, orderBy: { dueDate: 'asc' } }),
+      // timeline = audit log ของดีล (สร้าง/ย้าย stage/แก้ไข/ลบ)
+      this.prisma.auditLog.findMany({
+        where: { entity: 'deal', entityId: id },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+        include: { user: { select: { id: true, name: true } } },
+      }),
+    ]);
+    const uName = new Map(users.map((u) => [u.id, u.name]));
+
+    return {
+      deal: {
+        ...d,
+        value: (d.sellingPrice ?? 0) - (d.discount ?? 0),
+        stageLabel: stage?.label ?? d.status,
+        saleName: d.saleId ? uName.get(d.saleId) ?? null : null,
+        closerName: d.closerId ? uName.get(d.closerId) ?? null : null,
+        agency,
+      },
+      tasks,
+      timeline: logs.map((l) => ({
+        id: l.id, action: l.action, at: l.createdAt,
+        by: l.user?.name ?? null,
+        detail: (l.metadata ?? null) as Record<string, unknown> | null,
+      })),
+    };
+  }
+
+  // ── แก้ไขข้อมูลดีล (objection, next follow-up, commission ฯลฯ) ──────────────
+  async update(user: RequestUser, id: string, dto: Record<string, unknown>) {
+    const before = await this.prisma.booking.findUnique({ where: { id } });
+    if (!before || before.deletedAt) throw new NotFoundException('ไม่พบดีล');
+    if (!this.isManager(user) && before.saleId !== user.id && before.closerId !== user.id && before.createdById !== user.id) {
+      throw new BadRequestException('ไม่ใช่ดีลของคุณ');
+    }
+
+    const num = (v: unknown) => (v === '' || v == null ? null : Number(v));
+    const str = (v: unknown) => (v == null ? null : String(v).trim() || null);
+    const data: Record<string, unknown> = {};
+    const changes: string[] = [];
+    const set = (k: string, v: unknown) => {
+      if (dto[k] === undefined) return;
+      data[k] = v;
+      if ((before as any)[k] !== v) changes.push(k);
+    };
+    set('dealName', str(dto.dealName));
+    set('objection', str(dto.objection));
+    set('probabilityNote', str(dto.probabilityNote));
+    set('customerPhone', str(dto.customerPhone));
+    set('closerId', str(dto.closerId));
+    set('probability', num(dto.probability));
+    set('commissionPct', num(dto.commissionPct));
+    set('cashback', num(dto.cashback));
+    set('cashBonus', num(dto.cashBonus));
+    set('unitCount', dto.unitCount === undefined ? undefined : Math.max(1, Number(dto.unitCount) || 1));
+    if (dto.labels !== undefined) set('labels', Array.isArray(dto.labels) ? dto.labels.map(String) : []);
+    if (dto.interestedProjects !== undefined) set('interestedProjects', Array.isArray(dto.interestedProjects) ? dto.interestedProjects.map(String) : []);
+    if (dto.nextFollowUpAt !== undefined) set('nextFollowUpAt', dto.nextFollowUpAt ? new Date(dto.nextFollowUpAt as string) : null);
+
+    if (!changes.length) return this.detail(user, id);
+
+    const updated = await this.prisma.booking.update({ where: { id }, data });
+
+    // Next Follow-up → สร้าง/อัปเดต Task อัตโนมัติ (สเปกข้อ 8)
+    if (changes.includes('nextFollowUpAt')) {
+      await this.syncFollowUpTask(user, updated).catch((e) =>
+        this.logger.warn(`syncFollowUpTask(${id}) failed: ${(e as Error).message}`),
+      );
+    }
+
+    void this.audit.log(user.id, 'update', 'deal', id, {
+      changes,
+      before: Object.fromEntries(changes.map((k) => [k, (before as any)[k]])),
+      after: Object.fromEntries(changes.map((k) => [k, (data as any)[k]])),
+    });
+    this.realtime.emitChange('deals', { id });
+    return this.detail(user, id);
+  }
+
+  /**
+   * ผูก Next Follow-up ของดีลกับ Task 1 ใบ (ต่อดีล)
+   * - เจ้าของงาน = Employee ของ sale (ถ้าไม่มี ใช้ของผู้แก้ไข) — ถ้าไม่มี Employee เลย ข้าม
+   * - ล้างวันนัด → cancel Task ที่ค้าง
+   */
+  private async syncFollowUpTask(user: RequestUser, deal: { id: string; nextFollowUpAt: Date | null; saleId: string | null; agencyId: string | null; customerName: string | null; bookingNo: string | null }) {
+    const existing = await this.prisma.task.findFirst({
+      where: { dealId: deal.id, type: 'auto', status: { notIn: ['done', 'cancelled'] } },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!deal.nextFollowUpAt) {
+      if (existing) await this.prisma.task.update({ where: { id: existing.id }, data: { status: 'cancelled', reason: 'ยกเลิกนัดติดตามดีล' } });
+      return;
+    }
+
+    // หา Employee เจ้าของงาน: sale ก่อน แล้วค่อยผู้แก้ไข
+    const ownerUserIds = [deal.saleId, user.id].filter(Boolean) as string[];
+    const emp = ownerUserIds.length
+      ? await this.prisma.employee.findFirst({ where: { userId: { in: ownerUserIds } }, select: { id: true, userId: true } })
+      : null;
+    if (!emp) return; // ไม่มี Employee ผูก → สร้าง Task ไม่ได้ (ดีลยังบันทึกวันนัดไว้ปกติ)
+
+    const title = `ติดตามดีล: ${deal.customerName || deal.bookingNo || 'ไม่มีชื่อ'}`;
+    if (existing) {
+      await this.prisma.task.update({
+        where: { id: existing.id },
+        data: { dueDate: deal.nextFollowUpAt, title, assignedToId: emp.id, assigneeIds: [emp.id] },
+      });
+    } else {
+      await this.prisma.task.create({
+        data: {
+          title, type: 'auto', tag: 'followup', status: 'pending',
+          dueDate: deal.nextFollowUpAt, assignedToId: emp.id, assigneeIds: [emp.id],
+          agencyId: deal.agencyId, customerName: deal.customerName, dealId: deal.id,
+          createdById: user.id,
+        },
+      });
+    }
   }
 
   /**

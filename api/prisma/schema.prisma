@@ -756,6 +756,7 @@ model Task {
   doneAt       DateTime?    @map("done_at")
   workflowInstanceId String? @map("workflow_instance_id")
   workflowStep       Int?    @map("workflow_step")
+  dealId       String?      @map("deal_id")   // งานที่เกิดจาก Next Follow-up ของดีล
   createdAt    DateTime     @default(now()) @map("created_at")
   updatedAt    DateTime     @updatedAt @map("updated_at")
 
@@ -767,6 +768,7 @@ model Task {
   @@index([status, dueDate])
   @@index([agencyId])
   @@index([tag])
+  @@index([dealId])
   @@map("tasks")
 }
 

@@ -44,9 +44,19 @@ export class DealsController {
     return this.service.removeStage(user.id, id);
   }
 
+  @Get(':id')
+  detail(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.detail(user, id);
+  }
+
   @Patch(':id/stage')
   moveStage(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { stage: string }) {
     return this.service.moveStage(user, id, body.stage);
+  }
+
+  @Patch(':id')
+  update(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+    return this.service.update(user, id, body);
   }
 
   @Delete(':id')
