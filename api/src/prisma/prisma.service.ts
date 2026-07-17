@@ -49,11 +49,20 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   // Safety net: รับประกันว่าบัญชี admin หลักเข้าระบบได้เสมอ
   // - ถ้ามีอยู่แล้ว: reactivate เท่านั้น (ไม่ทับรหัสผ่านเดิม)
   // - ถ้าไม่มี: สร้างใหม่ด้วยรหัสเริ่มต้น
+  // - ถ้าตั้ง SEED_ADMIN_FORCE_RESET=true: รีเซ็ตรหัสเป็น SEED_ADMIN_PASSWORD (สำหรับกู้บัญชี)
+  //   ⚠️ ลบ flag ออกหลังใช้เสร็จ เพื่อไม่ให้รีเซ็ตทุกครั้งที่ deploy
   private async ensureAdminBootstrap() {
     const email = process.env.SEED_ADMIN_EMAIL || 'admin@example.com';
     const existing = await this.user.findUnique({ where: { email } });
     if (existing) {
-      if (!existing.isActive) {
+      if (process.env.SEED_ADMIN_FORCE_RESET === 'true' && process.env.SEED_ADMIN_PASSWORD) {
+        const passwordHash = await argon2.hash(process.env.SEED_ADMIN_PASSWORD);
+        await this.user.update({
+          where: { email },
+          data: { passwordHash, isActive: true, role: 'admin', activeRole: 'admin' },
+        });
+        this.logger.warn(`Admin bootstrap: FORCE-RESET password for ${email} (remove SEED_ADMIN_FORCE_RESET now)`);
+      } else if (!existing.isActive) {
         await this.user.update({ where: { email }, data: { isActive: true } });
         this.logger.log(`Admin bootstrap: reactivated ${email}`);
       }
