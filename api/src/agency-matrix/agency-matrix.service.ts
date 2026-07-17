@@ -304,6 +304,20 @@ export class AgencyMatrixService {
       );
     }
 
+    const finalStatus = body.status || 'done';
+
+    // Rule 5 — ต้องโทร/LINE ยืนยันนัดก่อน จึงจะติ๊ก Visit ได้ (บังคับลำดับการทำงาน)
+    // ใช้กับการติ๊กเองใน Matrix เท่านั้น; ถ้ามาจาก Appointment ระบบติ๊ก C ให้เอง (Rule 2)
+    if ((body.activityType === 'visit' || body.activityType === 'visit_us') && finalStatus === 'done') {
+      const call = await this.prisma.agencyActivityMark.findUnique({
+        where: { agencyId_employeeId_date_activityType: { agencyId: body.agencyId, employeeId, date, activityType: 'call' } },
+        select: { status: true },
+      });
+      if (call?.status !== 'done') {
+        throw new BadRequestException('กรุณาโทรหรือส่ง LINE เพื่อยืนยันการนัดหมายก่อน (ติ๊ก C ก่อน)');
+      }
+    }
+
     let photoUrl: string | undefined;
     if (file) photoUrl = await this.storage.save(file);
 
@@ -345,13 +359,92 @@ export class AgencyMatrixService {
       note: body.note, customerName: body.customerName, reason: body.reason,
     }).catch(() => {});
 
+    // Rule 4 — 1 วัน/1 agency เป็นได้อย่างเดียว: Visit Agency หรือ Visit Us → ล้างอีกฝั่งอัตโนมัติ
+    if (finalStatus === 'done' && (body.activityType === 'visit' || body.activityType === 'visit_us')) {
+      const opposite = body.activityType === 'visit' ? 'visit_us' : 'visit';
+      await this.prisma.agencyActivityMark.deleteMany({
+        where: { agencyId: body.agencyId, employeeId, date, activityType: opposite },
+      }).catch(() => {});
+    }
+
     // ทำงานตามแผนแล้ว (call/visit เป็น done) → ปิดแผน (P) ของวันเดียวกันให้อัตโนมัติ
-    if (((data.status as string) || 'done') === 'done' && (body.activityType === 'call' || body.activityType === 'visit')) {
+    if (finalStatus === 'done' && (body.activityType === 'call' || body.activityType === 'visit')) {
       await this.closePlanForDay(body.agencyId, employeeId, date, body.activityType).catch(() => {});
     }
 
     this.realtime.emitChange('matrix', { agencyId: body.agencyId, employeeId, date: body.date });
     return saved;
+  }
+
+  /**
+   * Sync สถานะ Appointment → Matrix (P · C · V · U) ให้เห็นลำดับการทำงานของแต่ละ Agency
+   *
+   * Rule 1 create : สร้างนัด           → P ✓ (C/V/U ว่าง)
+   * Rule 2 status : นัดสำเร็จ           → P ✓ C ✓ + (V หรือ U ตาม apptType) ✓
+   *                 auto-ติ๊ก C เพราะการมีนัดได้ = ต้องติดต่อนัดมาก่อนอยู่แล้ว
+   * Rule 3 edit   : แก้วัน/เวลา/ประเภท → reset เหลือ P ✓ (ต้องโทรยืนยันใหม่)
+   * Rule 4        : V กับ U อยู่ด้วยกันไม่ได้ → ตั้งอันหนึ่ง ล้างอีกอัน
+   * Rule 6        : Matrix อ่าน mark อยู่แล้ว จึง sync อัตโนมัติทันที
+   */
+  async syncFromAppointment(
+    userId: string,
+    appt: { id: string; agencyId: string; apptDate: Date; apptType: string; status: string; saleId?: string | null; createdById?: string | null },
+    action: 'create' | 'edit' | 'status',
+  ) {
+    const ownerUserId = appt.saleId || appt.createdById;
+    if (!ownerUserId || !appt.agencyId) return;
+    const emp = await this.prisma.employee.findFirst({ where: { userId: ownerUserId }, select: { id: true } });
+    if (!emp) return;                       // นัดของคนที่ไม่ใช่พนักงานในระบบ → ไม่มีแถวใน matrix
+    const employeeId = emp.id;
+    const date = new Date(ymd(appt.apptDate) + 'T00:00:00.000Z');
+
+    const before = await this.prisma.agencyActivityMark.findMany({
+      where: { agencyId: appt.agencyId, employeeId, date, activityType: { in: ['plan', 'call', 'visit', 'visit_us'] } },
+      select: { activityType: true, status: true },
+    });
+    const snapshot = (rows: { activityType: string; status: string }[]) =>
+      ['plan', 'call', 'visit', 'visit_us'].map((t) => `${ACTIVITY_META[t as ActivityType].code}=${rows.find((r) => r.activityType === t)?.status === 'done' ? '✓' : '-'}`).join(' ');
+
+    const setMark = (activityType: string) => this.prisma.agencyActivityMark.upsert({
+      where: { agencyId_employeeId_date_activityType: { agencyId: appt.agencyId, employeeId, date, activityType } },
+      create: { agencyId: appt.agencyId, employeeId, date, activityType, status: 'done', note: '[appointment]', createdById: userId },
+      update: { status: 'done' },
+    });
+    const clearMarks = (types: string[]) => this.prisma.agencyActivityMark.deleteMany({
+      where: { agencyId: appt.agencyId, employeeId, date, activityType: { in: types } },
+    });
+
+    if (action === 'create') {
+      await setMark('plan');                                   // Rule 1
+    } else if (action === 'edit') {
+      await clearMarks(['call', 'visit', 'visit_us']);         // Rule 3 — แผนใหม่ ต้องโทรยืนยันใหม่
+      await setMark('plan');
+    } else if (['completed', 'checked_in', 'done'].includes(appt.status)) {
+      const actual = appt.apptType === 'site_visit' ? 'visit' : 'visit_us';   // V หรือ U
+      await setMark('plan');
+      await setMark('call');                                   // Rule 2 — มีนัดได้ = โทรนัดมาแล้ว
+      await setMark(actual);
+      await clearMarks([actual === 'visit' ? 'visit_us' : 'visit']);          // Rule 4
+    } else {
+      return;                                                  // สถานะอื่น (pending/confirmed) ไม่เปลี่ยน matrix
+    }
+
+    const after = await this.prisma.agencyActivityMark.findMany({
+      where: { agencyId: appt.agencyId, employeeId, date, activityType: { in: ['plan', 'call', 'visit', 'visit_us'] } },
+      select: { activityType: true, status: true },
+    });
+    // Audit — ใคร/เมื่อไหร่/จากอะไรเป็นอะไร/นัดไหน เพื่อตรวจย้อนหลังได้
+    await this.prisma.auditLog.create({
+      data: {
+        userId, action: 'update', entity: 'agency_matrix', entityId: appt.agencyId,
+        metadata: {
+          via: `appointment_${action}`, appointmentId: appt.id, date: ymd(appt.apptDate),
+          before: snapshot(before), after: snapshot(after),
+          remark: action === 'edit' ? 'แก้ไขแผน → reset C/V/U' : action === 'create' ? 'สร้างแผนใหม่' : `นัดสำเร็จ (${appt.apptType})`,
+        } as never,
+      },
+    }).catch(() => {});
+    this.realtime.emitChange('matrix', { agencyId: appt.agencyId, employeeId, date: ymd(appt.apptDate) });
   }
 
   /**

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Box, Typography, Paper, Stack, TextField, MenuItem, Button, IconButton, Chip,
   Dialog, DialogTitle, DialogContent, DialogActions, CircularProgress, Alert,
-  ToggleButtonGroup, ToggleButton, Divider, useMediaQuery,
+  ToggleButtonGroup, ToggleButton, Divider, useMediaQuery, Tooltip,
   Table, TableHead, TableBody, TableRow, TableCell,
 } from '@mui/material';
 import {
@@ -22,6 +22,15 @@ const META: Record<ActType, { code: string; label: string; color: string }> = {
   visit_us:       { code: 'U', label: 'Visit Us',       color: '#FFC000' },
   bring_customer: { code: 'B', label: 'Bring Customer', color: '#E91E63' },
   other:          { code: 'O', label: 'Other',          color: '#8892A0' },
+};
+// อธิบายความหมายของแต่ละช่องตอน hover (ลำดับงาน: Plan → Call → Visit)
+const TIP: Record<ActType, string> = {
+  plan: 'P = Plan Created — วางแผนเข้าพบ',
+  call: 'C = Call / LINE Completed — โทร/LINE นัดหมายแล้ว (ต้องทำก่อนจึงจะ Visit ได้)',
+  visit: 'V = Visit Agency Completed — Sales เข้าเยี่ยม Agency',
+  visit_us: 'U = Visit Us Completed — Agency เข้ามาเยี่ยมโครงการ',
+  bring_customer: 'B = Bring Customer — Agency พาลูกค้ามา',
+  other: 'O = Other — กิจกรรมอื่น',
 };
 const DOW_TH = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 
@@ -224,7 +233,7 @@ export default function AgencyMatrixPage() {
                 {daysSlice.map((d) => TYPES.map((t, i) => (
                   <Box component="th" key={d.date + t}
                     sx={{ ...stickyHeadSub, top: 44, borderLeft: i === 0 ? '2px solid' : '1px solid', borderLeftColor: 'divider', color: META[t].color }}>
-                    {META[t].code}
+                    <Tooltip title={TIP[t]} arrow><span>{META[t].code}</span></Tooltip>
                   </Box>
                 )))}
               </Box>

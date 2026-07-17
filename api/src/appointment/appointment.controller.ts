@@ -6,6 +6,7 @@ import { JwtAuthGuard, CurrentUser, Roles } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { AuditService } from '../audit/audit.service';
+import { AgencyMatrixService } from '../agency-matrix/agency-matrix.service';
 
 // สี event ของ task ตาม priority (ตรงกับ PRIORITY_OPTIONS ฝั่ง web)
 function taskPriorityColor(priority?: string): string {
@@ -32,6 +33,7 @@ export class AppointmentController {
     private readonly db: PrismaService,
     private readonly realtime: RealtimeGateway,
     private readonly audit: AuditService,
+    private readonly matrix: AgencyMatrixService,
   ) {}
 
   private async genApptNo(): Promise<string> {
@@ -416,6 +418,8 @@ export class AppointmentController {
         closer: { select: { id: true, name: true } },
       },
     });
+    // Rule 1 — สร้างนัด → Matrix ติ๊ก P (C/V/U ว่าง)
+    await this.matrix.syncFromAppointment(userId, created, 'create').catch(() => {});
     this.realtime.emitChange('appointments', { agencyId: created.agencyId });
     void this.audit.log(userId, 'create', 'appointment', created.id, {
       apptNo: created.apptNo,
@@ -528,6 +532,11 @@ export class AppointmentController {
         closer: { select: { id: true, name: true } },
       },
     });
+    // Rule 3 — แก้วัน/เวลา/ประเภท/รายละเอียด = แผนใหม่ → reset workflow เหลือ P (ต้องโทรยืนยันใหม่)
+    const resetFields = ['apptDate', 'startTime', 'endTime', 'apptType', 'meetingType', 'agencyId', 'purpose', 'notes', 'meetingRoom'];
+    if (Object.keys(data).some((k) => resetFields.includes(k))) {
+      await this.matrix.syncFromAppointment(userId, updated, 'edit').catch(() => {});
+    }
     this.realtime.emitChange('appointments', { agencyId: updated.agencyId });
     void this.audit.log(userId, 'update', 'appointment', updated.id, {
       changes: Object.keys(data),
@@ -570,6 +579,8 @@ export class AppointmentController {
       where: { id },
       data: { status: 'completed', checkOutAt: new Date() },
     });
+    // Rule 2 — นัดสำเร็จ → P ✓ C ✓ + (V ถ้า site_visit / U ถ้าเข้ามาหาเรา) ✓ และล้างอีกฝั่ง (Rule 4)
+    await this.matrix.syncFromAppointment(userId, r, 'status').catch(() => {});
     this.realtime.emitChange('appointments');
     void this.audit.log(userId, 'update', 'appointment', id, { changes: ['status'], status: 'completed' });
     return r;

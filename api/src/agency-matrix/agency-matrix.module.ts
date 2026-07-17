@@ -8,5 +8,6 @@ import { StorageModule } from '../storage/storage.module';
   imports: [PrismaModule, StorageModule],
   controllers: [AgencyMatrixController],
   providers: [AgencyMatrixService],
+  exports: [AgencyMatrixService],   // AppointmentModule ใช้ sync สถานะ P/C/V/U
 })
 export class AgencyMatrixModule {}
