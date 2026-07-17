@@ -10,6 +10,7 @@ export class DealsController {
   @Get('board')
   board(
     @CurrentUser() user: RequestUser,
+    @Query('owner') owner?: string,
     @Query('saleId') saleId?: string,
     @Query('closerId') closerId?: string,
     @Query('agencyId') agencyId?: string,
@@ -18,12 +19,17 @@ export class DealsController {
     @Query('nextAction') nextAction?: string,
     @Query('q') q?: string,
   ) {
-    return this.service.board(user, { saleId, closerId, agencyId, project, label, nextAction, q });
+    return this.service.board(user, { owner, saleId, closerId, agencyId, project, label, nextAction, q });
   }
 
   @Get('stages')
   stages() {
     return this.service.listStages();
+  }
+
+  @Get('meta')
+  meta(@CurrentUser() user: RequestUser) {
+    return this.service.meta(user);
   }
 
   @Post('stages')

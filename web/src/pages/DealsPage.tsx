@@ -13,6 +13,10 @@ import EventBusyIcon from '@mui/icons-material/EventBusy';
 import CloseIcon from '@mui/icons-material/Close';
 import HistoryIcon from '@mui/icons-material/History';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
+import ViewKanbanIcon from '@mui/icons-material/ViewKanban';
+import TableRowsIcon from '@mui/icons-material/TableRows';
+import ClearIcon from '@mui/icons-material/Clear';
+import { ToggleButton, ToggleButtonGroup, Autocomplete, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Paper } from '@mui/material';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 
@@ -25,6 +29,7 @@ type Deal = {
   closerId: string | null; closerName: string | null;
   unitCount: number; value: number; labels: string[];
   probability: number | null; nextFollowUpAt: string | null; overdue: boolean;
+  updatedAt: string;
 };
 type Column = {
   id: string; key: string; label: string; color: string; sortOrder: number;
@@ -32,6 +37,12 @@ type Column = {
   deals: Deal[]; count: number; units: number; value: number;
 };
 type Board = { columns: Column[]; orphans: Deal[]; totals: { count: number; units: number; value: number } };
+type DealsMeta = {
+  owners: { id: string; name: string; role?: string }[];
+  agencies: { id: string; name: string }[];
+  projects: string[];
+  labels: string[];
+};
 
 const money = (n: number) =>
   n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : `${n}`;
@@ -52,8 +63,16 @@ export default function DealsPage() {
   const [toast, setToast] = useState('');
   const [q, setQ] = useState('');
   const [nextAction, setNextAction] = useState('');
+  const [ownerId, setOwnerId] = useState('');       // sale หรือ closer
+  const [agencyId, setAgencyId] = useState('');
+  const [project, setProject] = useState('');
+  const [label, setLabel] = useState('');
+  const [view, setView] = useState<'kanban' | 'list'>(() => (localStorage.getItem('deals_view') as any) || 'kanban');
+  const [meta, setMeta] = useState<DealsMeta>({ owners: [], agencies: [], projects: [], labels: [] });
   const [stagesOpen, setStagesOpen] = useState(false);
   const [openDealId, setOpenDealId] = useState<string | null>(null);
+
+  useEffect(() => { localStorage.setItem('deals_view', view); }, [view]);
 
   const load = useCallback(async () => {
     try {
@@ -61,6 +80,11 @@ export default function DealsPage() {
       const params: Record<string, string> = {};
       if (q.trim()) params.q = q.trim();
       if (nextAction) params.nextAction = nextAction;
+      // owner ค้นทั้ง sale และ closer (backend รับ saleId/closerId แยก — ส่งเป็น OR ผ่านทั้งคู่ไม่ได้ จึงกรองฝั่ง client ด้านล่างเสริม)
+      if (ownerId) params.owner = ownerId;
+      if (agencyId) params.agencyId = agencyId;
+      if (project) params.project = project;
+      if (label) params.label = label;
       const { data } = await api.get<Board>('/deals/board', { params });
       setBoard(data);
     } catch (e) {
@@ -68,7 +92,11 @@ export default function DealsPage() {
     } finally {
       setLoading(false);
     }
-  }, [q, nextAction]);
+  }, [q, nextAction, ownerId, agencyId, project, label]);
+
+  useEffect(() => {
+    api.get<DealsMeta>('/deals/meta').then((r) => setMeta(r.data)).catch(() => {});
+  }, []);
 
   // debounce การค้นหา — อย่ายิง API ทุกตัวอักษร
   useEffect(() => {
@@ -99,31 +127,75 @@ export default function DealsPage() {
   };
 
   const totals = board?.totals;
+  const activeFilters = [ownerId, agencyId, project, label, nextAction, q].filter(Boolean).length;
+  const clearFilters = () => { setOwnerId(''); setAgencyId(''); setProject(''); setLabel(''); setNextAction(''); setQ(''); };
 
   return (
     <Box sx={{ p: 2 }}>
-      <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: 2, flexWrap: 'wrap', gap: 1 }}>
+      <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: 1.5, flexWrap: 'wrap', gap: 1 }}>
         <Typography variant="h5" fontWeight={700}>Deals</Typography>
         {totals && (
           <Chip size="small" label={`${totals.count} deals · ${totals.units} units · ${money(totals.value)}`} />
         )}
         <Box sx={{ flex: 1 }} />
+        <ToggleButtonGroup
+          size="small" exclusive value={view}
+          onChange={(_, v) => v && setView(v)}
+        >
+          <ToggleButton value="kanban"><Tooltip title="Kanban"><ViewKanbanIcon fontSize="small" /></Tooltip></ToggleButton>
+          <ToggleButton value="list"><Tooltip title="ตาราง"><TableRowsIcon fontSize="small" /></Tooltip></ToggleButton>
+        </ToggleButtonGroup>
+        <Tooltip title="รีเฟรช"><IconButton onClick={load}><RefreshIcon /></IconButton></Tooltip>
+        {isManager && (
+          <Tooltip title="ตั้งค่า stage"><IconButton onClick={() => setStagesOpen(true)}><SettingsIcon /></IconButton></Tooltip>
+        )}
+      </Stack>
+
+      {/* Filter bar */}
+      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2, flexWrap: 'wrap', gap: 1 }}>
         <TextField
-          size="small" placeholder="ค้นชื่อลูกค้า / เลขดีล / เบอร์ / โครงการ"
-          value={q} onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 260 }}
+          size="small" placeholder="ค้นชื่อ / เลขดีล / เบอร์ / โครงการ"
+          value={q} onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 220 }}
         />
+        <Autocomplete
+          size="small" sx={{ minWidth: 170 }} options={meta.owners}
+          getOptionLabel={(o) => o.name}
+          value={meta.owners.find((o) => o.id === ownerId) ?? null}
+          onChange={(_, v) => setOwnerId(v?.id ?? '')}
+          renderInput={(p) => <TextField {...p} label="เจ้าของ (Sale/Closer)" />}
+        />
+        <Autocomplete
+          size="small" sx={{ minWidth: 170 }} options={meta.agencies}
+          getOptionLabel={(o) => o.name}
+          value={meta.agencies.find((o) => o.id === agencyId) ?? null}
+          onChange={(_, v) => setAgencyId(v?.id ?? '')}
+          renderInput={(p) => <TextField {...p} label="Agency" />}
+        />
+        {meta.projects.length > 0 && (
+          <Autocomplete
+            size="small" sx={{ minWidth: 150 }} options={meta.projects}
+            value={project || null} onChange={(_, v) => setProject(v ?? '')}
+            renderInput={(p) => <TextField {...p} label="โครงการ" />}
+          />
+        )}
+        {meta.labels.length > 0 && (
+          <Autocomplete
+            size="small" sx={{ minWidth: 130 }} options={meta.labels}
+            value={label || null} onChange={(_, v) => setLabel(v ?? '')}
+            renderInput={(p) => <TextField {...p} label="Label" />}
+          />
+        )}
         <TextField
           size="small" select label="Next action" value={nextAction}
-          onChange={(e) => setNextAction(e.target.value)} sx={{ minWidth: 150 }}
+          onChange={(e) => setNextAction(e.target.value)} sx={{ minWidth: 140 }}
         >
           <MenuItem value="">ทั้งหมด</MenuItem>
           <MenuItem value="overdue">เลยกำหนด</MenuItem>
           <MenuItem value="upcoming">มีนัดถัดไป</MenuItem>
           <MenuItem value="none">ยังไม่ตั้งนัด</MenuItem>
         </TextField>
-        <Tooltip title="รีเฟรช"><IconButton onClick={load}><RefreshIcon /></IconButton></Tooltip>
-        {isManager && (
-          <Tooltip title="ตั้งค่า stage"><IconButton onClick={() => setStagesOpen(true)}><SettingsIcon /></IconButton></Tooltip>
+        {activeFilters > 0 && (
+          <Button size="small" startIcon={<ClearIcon />} onClick={clearFilters}>ล้าง ({activeFilters})</Button>
         )}
       </Stack>
 
@@ -137,6 +209,9 @@ export default function DealsPage() {
               มี {board.orphans.length} ดีลที่อยู่ใน stage ที่ปิดใช้งาน — เปิด stage คืนหรือย้ายดีลออก
             </Alert>
           )}
+          {view === 'list' ? (
+            <DealsList board={board} onOpen={setOpenDealId} />
+          ) : (
           <DragDropContext onDragEnd={onDragEnd}>
             <Box sx={{ display: 'flex', gap: 1.5, overflowX: 'auto', pb: 1, alignItems: 'flex-start' }}>
               {board.columns.map((col) => (
@@ -227,6 +302,7 @@ export default function DealsPage() {
               ))}
             </Box>
           </DragDropContext>
+          )}
         </>
       )}
 
@@ -321,6 +397,62 @@ function StageManager({ onClose }: { onClose: () => void }) {
       </DialogContent>
       <DialogActions><Button onClick={onClose}>ปิด</Button></DialogActions>
     </Dialog>
+  );
+}
+
+// ── List / table view ──────────────────────────────────────────────────
+function DealsList({ board, onOpen }: { board: Board; onOpen: (id: string) => void }) {
+  // แผ่ทุก deal จากทุกคอลัมน์เป็นแถวเดียว เรียงตามอัปเดตล่าสุด
+  const rows = board.columns.flatMap((c) => c.deals.map((d) => ({ ...d, stageLabel: c.label, stageColor: c.color })));
+  rows.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+  return (
+    <TableContainer component={Paper} variant="outlined">
+      <Table size="small" stickyHeader>
+        <TableHead>
+          <TableRow>
+            <TableCell>ลูกค้า / ดีล</TableCell>
+            <TableCell>Stage</TableCell>
+            <TableCell>Agency</TableCell>
+            <TableCell>เจ้าของ</TableCell>
+            <TableCell align="right">Units</TableCell>
+            <TableCell align="right">มูลค่า</TableCell>
+            <TableCell>นัดถัดไป</TableCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {rows.map((d) => (
+            <TableRow key={d.id} hover sx={{ cursor: 'pointer' }} onClick={() => onOpen(d.id)}>
+              <TableCell>
+                <Typography fontSize={13} fontWeight={600} noWrap>{d.customerName || d.dealName || d.bookingNo || '(ไม่มีชื่อ)'}</Typography>
+                {d.labels.length > 0 && (
+                  <Stack direction="row" spacing={0.5} sx={{ mt: 0.25 }}>
+                    {d.labels.slice(0, 3).map((l) => <Chip key={l} size="small" label={l} sx={{ height: 16, fontSize: 9 }} />)}
+                  </Stack>
+                )}
+              </TableCell>
+              <TableCell><Chip size="small" label={d.stageLabel} sx={{ bgcolor: d.stageColor, color: '#fff', height: 20, fontSize: 11 }} /></TableCell>
+              <TableCell><Typography fontSize={12} noWrap>{d.agencyName ?? '—'}</Typography></TableCell>
+              <TableCell>
+                <Stack direction="row" spacing={0.5}>
+                  {d.saleName && <Tooltip title={`Sales: ${d.saleName}`}><Avatar sx={{ width: 22, height: 22, fontSize: 10, bgcolor: 'primary.main' }}>{initials(d.saleName)}</Avatar></Tooltip>}
+                  {d.closerName && <Tooltip title={`Closer: ${d.closerName}`}><Avatar sx={{ width: 22, height: 22, fontSize: 10, bgcolor: 'success.main' }}>{initials(d.closerName)}</Avatar></Tooltip>}
+                </Stack>
+              </TableCell>
+              <TableCell align="right">{d.unitCount}</TableCell>
+              <TableCell align="right"><Typography fontSize={12}>{d.value > 0 ? money(d.value) : '—'}</Typography></TableCell>
+              <TableCell>
+                {d.nextFollowUpAt
+                  ? <Typography fontSize={12} color={d.overdue ? 'error.main' : 'text.secondary'}>{fmtDate(d.nextFollowUpAt)}</Typography>
+                  : <Typography fontSize={12} color="text.disabled">—</Typography>}
+              </TableCell>
+            </TableRow>
+          ))}
+          {rows.length === 0 && (
+            <TableRow><TableCell colSpan={7}><Typography fontSize={13} color="text.disabled" sx={{ textAlign: 'center', py: 3 }}>ไม่มีดีลตามเงื่อนไข</Typography></TableCell></TableRow>
+          )}
+        </TableBody>
+      </Table>
+    </TableContainer>
   );
 }
 

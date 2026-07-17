@@ -69,15 +69,49 @@ export class DealsService {
     return { ok: true };
   }
 
+  // ── ตัวเลือกฟิลเตอร์ (เฉพาะที่มีจริงบนบอร์ด) ──────────────────────────────
+  async meta(user: RequestUser) {
+    const where: any = { deletedAt: null };
+    if (!this.isManager(user)) where.OR = [{ saleId: user.id }, { closerId: user.id }, { createdById: user.id }];
+    const deals = await this.prisma.booking.findMany({
+      where,
+      select: { saleId: true, closerId: true, agencyId: true, projectName: true, interestedProjects: true, labels: true },
+      take: 2000,
+    });
+
+    const userIds = [...new Set(deals.flatMap((d) => [d.saleId, d.closerId]).filter(Boolean))] as string[];
+    const agencyIds = [...new Set(deals.map((d) => d.agencyId).filter(Boolean))] as string[];
+    const projects = new Set<string>();
+    const labels = new Set<string>();
+    for (const d of deals) {
+      if (d.projectName) projects.add(d.projectName);
+      for (const p of d.interestedProjects ?? []) projects.add(p);
+      for (const l of d.labels ?? []) labels.add(l);
+    }
+    const [users, agencies] = await Promise.all([
+      userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true, role: true } }) : [],
+      agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
+    ]);
+    return {
+      owners: users.sort((a, b) => a.name.localeCompare(b.name)),
+      agencies: agencies.sort((a, b) => a.name.localeCompare(b.name)),
+      projects: [...projects].sort(),
+      labels: [...labels].sort(),
+    };
+  }
+
   // ── Kanban board ───────────────────────────────────────────────────────
-  async board(user: RequestUser, f: { saleId?: string; closerId?: string; agencyId?: string; project?: string; q?: string; label?: string; nextAction?: string }) {
+  async board(user: RequestUser, f: { owner?: string; saleId?: string; closerId?: string; agencyId?: string; project?: string; q?: string; label?: string; nextAction?: string }) {
     const stages = await this.prisma.dealStage.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } });
 
     const where: any = { deletedAt: null }; // ดีลที่ถูกลบไม่ขึ้นบอร์ดและไม่ถูกนับในยอด
-    if (!this.isManager(user)) where.OR = [{ saleId: user.id }, { closerId: user.id }, { createdById: user.id }];
+    const and: any[] = [];
+    if (!this.isManager(user)) and.push({ OR: [{ saleId: user.id }, { closerId: user.id }, { createdById: user.id }] });
+    if (f.owner) and.push({ OR: [{ saleId: f.owner }, { closerId: f.owner }] }); // owner = sale หรือ closer
     if (f.saleId) where.saleId = f.saleId;
     if (f.closerId) where.closerId = f.closerId;
     if (f.agencyId) where.agencyId = f.agencyId;
+    if (and.length) where.AND = and; // RBAC + owner filter (ประกอบกับ project/q ด้านล่าง)
     if (f.label) where.labels = { has: f.label };
     if (f.project) {
       where.AND = [...(where.AND ?? []), { OR: [{ projectName: { contains: f.project, mode: 'insensitive' } }, { interestedProjects: { has: f.project } }] }];
