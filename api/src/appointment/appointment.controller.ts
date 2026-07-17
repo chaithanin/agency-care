@@ -523,8 +523,10 @@ export class AppointmentController {
         apptDate: data.apptDate ? new Date(data.apptDate) : undefined,
         startTime: data.startTime ? new Date(data.startTime) : undefined,
         endTime: data.endTime ? new Date(data.endTime) : undefined,
-        saleId: data.saleId || null,
-        closerId: data.closerId || null,
+        // แตะเฉพาะเมื่อส่งมาจริง — เดิมเป็น `data.saleId || null` ทำให้ PATCH ที่ไม่ได้ส่ง saleId
+        // (เช่น เลื่อนเวลา) ล้างเซลส์ผู้รับผิดชอบทิ้งทั้งที่ไม่ได้ตั้งใจ
+        saleId: data.saleId !== undefined ? (data.saleId || null) : undefined,
+        closerId: data.closerId !== undefined ? (data.closerId || null) : undefined,
       },
       include: {
         agency: { select: { id: true, name: true } },
@@ -532,10 +534,21 @@ export class AppointmentController {
         closer: { select: { id: true, name: true } },
       },
     });
-    // Rule 3 — แก้วัน/เวลา/ประเภท/รายละเอียด = แผนใหม่ → reset workflow เหลือ P (ต้องโทรยืนยันใหม่)
-    const resetFields = ['apptDate', 'startTime', 'endTime', 'apptType', 'meetingType', 'agencyId', 'purpose', 'notes', 'meetingRoom'];
+    // Rule 3 — แก้วัน/เวลา/ประเภท/agency = เป็นแผนใหม่ → reset workflow เหลือ P (ต้องโทรยืนยันใหม่)
+    // จงใจไม่รวม note/purpose/ห้อง: แก้รายละเอียดเล็กน้อยไม่ควรล้างงานที่ทำไปแล้ว
+    const resetFields = ['apptDate', 'startTime', 'endTime', 'apptType', 'agencyId'];
     if (Object.keys(data).some((k) => resetFields.includes(k))) {
-      await this.matrix.syncFromAppointment(userId, updated, 'edit').catch(() => {});
+      let synced = updated;
+      // นัดที่ปิดไปแล้วแต่ถูกเลื่อน/เปลี่ยนประเภท = แผนใหม่ → ถอยสถานะกลับเป็น pending
+      // ไม่งั้น Matrix จะ synth V/U จากนัดที่ยัง completed อยู่ ทำให้ reset ไม่เห็นผล
+      if (['completed', 'checked_in'].includes(updated.status)) {
+        synced = await this.db.appointment.update({
+          where: { id },
+          data: { status: 'pending', checkInAt: null, checkOutAt: null },
+          include: { agency: { select: { id: true, name: true } }, sale: { select: { id: true, name: true } }, closer: { select: { id: true, name: true } } },
+        });
+      }
+      await this.matrix.syncFromAppointment(userId, synced, 'edit').catch(() => {});
     }
     this.realtime.emitChange('appointments', { agencyId: updated.agencyId });
     void this.audit.log(userId, 'update', 'appointment', updated.id, {
