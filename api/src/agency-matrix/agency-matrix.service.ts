@@ -21,6 +21,11 @@ function ymd(d: Date): string {
   return d.toISOString().slice(0, 10);
 }
 
+// "วันนี้" ตามเวลาไทย (GMT+7) — ใช้ตัดวันของล็อกแก้ไข ไม่ใช้ UTC ไม่งั้นจะล็อกตอน 7 โมงเช้าแทนเที่ยงคืน
+function bkkToday(): string {
+  return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
+}
+
 // Flags a mark can carry (follow-up needs). Accepts array, JSON string, or comma-separated string.
 const ALLOWED_TAGS = ['need_answer', 'need_contract', 'report'];
 function parseTags(raw?: string | string[]): string[] | undefined {
@@ -291,13 +296,12 @@ export class AgencyMatrixService {
     const lat = body.latitude != null && body.latitude !== '' ? Number(body.latitude) : undefined;
     const lng = body.longitude != null && body.longitude !== '' ? Number(body.longitude) : undefined;
 
-    // ล็อก: มาร์คที่บันทึกเป็น done/cancelled แล้ว แก้ไขไม่ได้ (ยกเว้น manager)
-    const prev = await this.prisma.agencyActivityMark.findUnique({
-      where: { agencyId_employeeId_date_activityType: { agencyId: body.agencyId, employeeId, date, activityType: body.activityType } },
-      select: { status: true },
-    });
-    if (prev && (prev.status === 'done' || prev.status === 'cancelled') && !this.isManager(user)) {
-      throw new BadRequestException('รายการนี้บันทึกแล้ว (done/cancelled) — แก้ไขไม่ได้');
+    // ล็อกตามวัน (เวลาไทย GMT+7): แก้สถานะได้ตลอดทั้งวันของวันนั้น พอข้ามเที่ยงคืนแล้วแก้ไม่ได้
+    // (วันในอนาคต = การวางแผนล่วงหน้า ยังแก้ได้; manager แก้ย้อนหลังได้เพื่อแก้ข้อผิดพลาด)
+    if (body.date < bkkToday() && !this.isManager(user)) {
+      throw new BadRequestException(
+        `วันที่ ${body.date} ผ่านเที่ยงคืนไปแล้ว — แก้ไขได้เฉพาะภายในวันนั้น หากต้องแก้กรุณาแจ้งผู้จัดการ`,
+      );
     }
 
     let photoUrl: string | undefined;
@@ -340,8 +344,39 @@ export class AgencyMatrixService {
     await this.syncVisitPlan(body.agencyId, employeeId, date, body.activityType, (data.status as string) || 'done', {
       note: body.note, customerName: body.customerName, reason: body.reason,
     }).catch(() => {});
+
+    // ทำงานตามแผนแล้ว (call/visit เป็น done) → ปิดแผน (P) ของวันเดียวกันให้อัตโนมัติ
+    if (((data.status as string) || 'done') === 'done' && (body.activityType === 'call' || body.activityType === 'visit')) {
+      await this.closePlanForDay(body.agencyId, employeeId, date, body.activityType).catch(() => {});
+    }
+
     this.realtime.emitChange('matrix', { agencyId: body.agencyId, employeeId, date: body.date });
     return saved;
+  }
+
+  /**
+   * ปิดแผน (P) ของวันนั้นเมื่อมีการบันทึก call/visit จริง — ไม่ต้องให้เซลส์ไปกดปิดเอง
+   * visit ใช้ actionType 'visit' ร่วมกับ plan อยู่แล้ว VisitPlan จึงถูกปิดโดย syncVisitPlan
+   * ส่วน call ไปคนละ actionType ต้องปิด VisitPlan ของแผนตรงนี้ ไม่งั้นแผนจะค้างและถูกนับเป็น missed
+   */
+  private async closePlanForDay(agencyId: string, employeeId: string, date: Date, via: 'call' | 'visit') {
+    await this.prisma.agencyActivityMark.updateMany({
+      where: { agencyId, employeeId, date, activityType: 'plan', status: { not: 'done' } },
+      data: { status: 'done' },
+    });
+
+    if (via === 'call') {
+      const planned = await this.prisma.visitPlan.findFirst({
+        where: {
+          agencyId, employeeId, planDate: date, actionType: 'visit',
+          status: { in: ['pending', 'waiting_confirmation', 'confirmed', 'on_route'] as never },
+        },
+        select: { id: true },
+      });
+      if (planned) {
+        await this.prisma.visitPlan.update({ where: { id: planned.id }, data: { status: 'done' as never } });
+      }
+    }
   }
 
   // map ประเภท matrix → VisitPlan actionType (เฉพาะที่มีความหมายตรงกัน)
@@ -424,6 +459,10 @@ export class AgencyMatrixService {
     if (!this.isManager(user)) {
       const myEmp = await this.myEmployeeId(user);
       if (mark.employeeId !== myEmp) throw new BadRequestException('ไม่มีสิทธิ์ลบรายการนี้');
+      // ล็อกเดียวกับการแก้ไข: ข้ามเที่ยงคืน (เวลาไทย) แล้วลบไม่ได้
+      if (ymd(mark.date) < bkkToday()) {
+        throw new BadRequestException('วันที่ผ่านเที่ยงคืนไปแล้ว — ลบได้เฉพาะภายในวันนั้น หากต้องแก้กรุณาแจ้งผู้จัดการ');
+      }
     }
     await this.prisma.agencyActivityMark.delete({ where: { id } });
     this.realtime.emitChange('matrix');

@@ -43,7 +43,8 @@ const TAG_OPTIONS: { key: string; label: string; color: 'error' | 'warning' | 'i
 interface MatrixResp { employee: { id: string; name: string; code: string }; days: Day[]; agencies: Agency[]; marks: Mark[] }
 interface Emp { id: string; name: string; code: string; position?: string }
 
-function todayStr() { return new Date().toISOString().slice(0, 10); }
+// "วันนี้" ตามเวลาไทย (GMT+7) — ต้องไม่ใช้ toISOString() ซึ่งเป็น UTC ไม่งั้นวันจะตัดตอน 7 โมงเช้า
+function todayStr() { return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' }); }
 
 function getGps(): Promise<{ latitude: number; longitude: number } | null> {
   return new Promise((resolve) => {
@@ -419,8 +420,9 @@ function CellDialog({
   onSaved: () => void;
 }) {
   const m = META[cell.type];
-  // finalized = saved as done/cancelled → lock editing (manager can still delete to fix mistakes)
-  const locked = !!existing && (existing.status === 'done' || existing.status === 'cancelled') && !existing.id.startsWith('ap:') && !existing.id.startsWith('vp:');
+  // ล็อกตามวัน (เวลาไทย GMT+7) ให้ตรงกับฝั่ง API: แก้สถานะได้ตลอดวันนั้น พอข้ามเที่ยงคืนแล้วล็อก
+  // (วันในอนาคต = วางแผนล่วงหน้า ยังแก้ได้; manager แก้ย้อนหลังได้)
+  const locked = cell.day.date < todayStr() && !isManager;
   const [status, setStatus] = useState(existing?.status ?? (cell.type === 'plan' ? 'planned' : 'done'));
   const [note, setNote] = useState(existing?.note ?? '');
   const [reason, setReason] = useState(existing?.reason ?? '');
@@ -498,13 +500,13 @@ function CellDialog({
         <DialogContent sx={{ pt: 1.5 }}>
           {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
           {locked && (
-            <Alert severity={existing?.status === 'done' ? 'success' : 'warning'} icon={<Lock fontSize="small" />} sx={{ mb: 1.5 }}>
-              Saved as{existing?.status === 'done' ? ' "Done"' : ' "Cancelled"'} — cannot edit
+            <Alert severity="warning" icon={<Lock fontSize="small" />} sx={{ mb: 1.5 }}>
+              วันที่ {cell.day.date} ผ่านเที่ยงคืนไปแล้ว — แก้ไขได้เฉพาะภายในวันนั้น หากต้องแก้กรุณาแจ้งผู้จัดการ
             </Alert>
           )}
           <TextField select size="small" fullWidth label="Status" value={status} disabled={locked}
             onChange={(e) => setStatus(e.target.value)} sx={{ mb: 1.5 }}
-            helperText={cell.type === 'plan' && !locked && status === 'planned' ? 'Choose "Done" or "Cancelled" — locks immediately once selected' : undefined}>
+            helperText={cell.type === 'plan' && !locked ? 'บันทึก Call หรือ Visit ของวันนี้ แผน (P) จะถูกปิดเป็น Done ให้อัตโนมัติ' : undefined}>
             <MenuItem value="planned">Planned</MenuItem>
             <MenuItem value="done">Done</MenuItem>
             <MenuItem value="cancelled">Cancelled</MenuItem>
