@@ -44,7 +44,16 @@ export class ReportService {
       call: number; orientation: number; customer: number; holding: number; followupCustomer: number;
       walkIn: number;
       total: number; completed: number; withReport: number; leads: number;
+      // Planned vs Actual — 2 มิติ: ทำตามแผนหรือไม่ (plan status) และผลการเข้าพบ (outcome)
+      planned: number; missed: number; rescheduled: number; cancelled: number;
+      agencyClosed: number; visitedSuccessfully: number;
     };
+
+    // "พลาด" = เลยวันนัดแล้วแต่ยังไม่ปิดงาน และไม่ได้ยกเลิก/เลื่อน
+    const todayStr = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
+    const isMissed = (p: { planDate: Date; status: string }) =>
+      p.planDate.toISOString().slice(0, 10) < todayStr
+      && !['done', 'cancelled', 'rescheduled', 'postponed'].includes(p.status);
 
     // แปลง actionType (เก็บได้ทั้ง key เช่น 'visit_agency' และ label เช่น 'Visit Agency Office')
     // → หมวดมาตรฐาน 1 ใน 9 คอลัมน์รายงาน
@@ -77,12 +86,24 @@ export class ReportService {
           visit_agency: 0, agency_brings_client: 0, training: 0, other: 0,
           call: 0, orientation: 0, customer: 0, holding: 0, followupCustomer: 0, walkIn: 0,
           total: 0, completed: 0, withReport: 0, leads: 0,
+          planned: 0, missed: 0, rescheduled: 0, cancelled: 0,
+          agencyClosed: 0, visitedSuccessfully: 0,
         });
       }
       const row = empMap.get(e.id)!;
       row.total++;
+      row.planned++;   // ทุกแผนในช่วง = สิ่งที่วางแผนไว้
 
-      if (p.status === 'done') row.completed++;
+      if (p.status === 'done') {
+        row.completed++;   // ทำตามแผนแล้ว (ไม่ว่าผลจะเป็นอย่างไร)
+        // ไปถึงตามแผนแต่ Agency ปิด → นับว่าทำตามแผน แต่ไม่ใช่ visit สำเร็จ
+        if (p.outcome === 'agency_closed') row.agencyClosed++;
+        else row.visitedSuccessfully++;
+      }
+      if (p.status === 'rescheduled' || p.status === 'postponed') row.rescheduled++;
+      if (p.status === 'cancelled') row.cancelled++;
+      if (isMissed(p)) row.missed++;
+
       if (p.report) {
         row.withReport++;
         row.leads += p.report.newLeads ?? 0;
@@ -110,6 +131,8 @@ export class ReportService {
           visit_agency: 0, agency_brings_client: 0, training: 0, other: 0,
           call: 0, orientation: 0, customer: 0, holding: 0, followupCustomer: 0, walkIn: 0,
           total: 0, completed: 0, withReport: 0, leads: 0,
+          planned: 0, missed: 0, rescheduled: 0, cancelled: 0,
+          agencyClosed: 0, visitedSuccessfully: 0,
         });
       }
     }
@@ -136,6 +159,8 @@ export class ReportService {
             visit_agency: 0, agency_brings_client: 0, training: 0, other: 0,
             call: 0, orientation: 0, customer: 0, holding: 0, followupCustomer: 0, walkIn: 0,
             total: 0, completed: 0, withReport: 0, leads: 0,
+            planned: 0, missed: 0, rescheduled: 0, cancelled: 0,
+            agencyClosed: 0, visitedSuccessfully: 0,
           });
         }
         empMap.get(emp.id)!.walkIn++;
@@ -211,7 +236,41 @@ export class ReportService {
       { visit_agency: 0, agency_brings_client: 0, training: 0, other: 0, total: 0, completed: 0, withReport: 0, leads: 0, call: 0, orientation: 0, customer: 0, holding: 0, followupCustomer: 0, walkIn: 0, overdue: 0 },
     );
 
-    return { from, to, rows, grand, actLabels: ACT_LABEL };
+    // ── Planned vs Actual: เติม % ต่อคน (Plan Completion Rate = Completed ÷ Planned) ──
+    const pct = (done: number, plan: number) => (plan > 0 ? Math.round((done / plan) * 100) : 0);
+    const rowsWithPct = rows.map((r) => ({ ...r, completionPct: pct(r.completed, r.planned) }));
+
+    // ── Activity Breakdown: แยกตามประเภทกิจกรรม (planned/completed/pending/cancelled/missed) ──
+    type BreakRow = { key: string; label: string; planned: number; completed: number; pending: number; cancelled: number; missed: number };
+    const breakMap = new Map<string, BreakRow>();
+    for (const p of plans) {
+      const hasTrain = (p.report?.purposes ?? []).includes('training');
+      const key = canonPlanKey(p.actionType, p.report?.visitType, hasTrain);
+      if (!breakMap.has(key)) {
+        breakMap.set(key, { key, label: (ACT_LABEL as Record<string, string>)[key] ?? key, planned: 0, completed: 0, pending: 0, cancelled: 0, missed: 0 });
+      }
+      const b = breakMap.get(key)!;
+      b.planned++;
+      if (p.status === 'done') b.completed++;
+      else if (p.status === 'cancelled') b.cancelled++;
+      else if (isMissed(p)) b.missed++;
+      else b.pending++;   // ยังไม่ถึงกำหนด/รอดำเนินการ
+    }
+    const breakdown = [...breakMap.values()].sort((a, b) => b.planned - a.planned);
+
+    // ── KPI: แยก Agency Closed ออกจาก Completed และ Missed ให้สะท้อนความจริง ──
+    const kpi = {
+      planned: grand.total,
+      completed: grand.completed,                                              // ทำตามแผน (รวม agency closed)
+      visitedSuccessfully: rowsWithPct.reduce((s, r) => s + r.visitedSuccessfully, 0),
+      agencyClosed: rowsWithPct.reduce((s, r) => s + r.agencyClosed, 0),
+      missed: rowsWithPct.reduce((s, r) => s + r.missed, 0),
+      rescheduled: rowsWithPct.reduce((s, r) => s + r.rescheduled, 0),
+      cancelled: rowsWithPct.reduce((s, r) => s + r.cancelled, 0),
+      completionPct: pct(grand.completed, grand.total),
+    };
+
+    return { from, to, rows: rowsWithPct, grand, actLabels: ACT_LABEL, breakdown, kpi };
   }
 
   // ── Sale Activity Report: รายละเอียดกิจกรรมแบบ log (visit + showroom) ────────

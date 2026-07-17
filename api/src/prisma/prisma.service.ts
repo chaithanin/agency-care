@@ -1162,6 +1162,10 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "nationality" TEXT`).catch(() => {});
     this.logger.log('Agency nationality column ready');
 
+    // ── Visit outcome note (เหตุผล เช่น Agency ปิดทำการ) ──
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "outcome_note" TEXT`).catch(() => {});
+    this.logger.log('visit_plans outcome_note ready');
+
     // ── Appointment soft delete (เก็บหลักฐานว่าใครลบ แต่ซ่อนจากทุกหน้า/รายงาน) ──
     for (const col of [
       `ADD COLUMN IF NOT EXISTS "deleted_at" TIMESTAMP(3)`,

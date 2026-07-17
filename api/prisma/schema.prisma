@@ -455,7 +455,10 @@ model VisitPlan {
   escalationNotifiedAt  DateTime? @map("escalation_notified_at")
   // ── Guided workflow (Plan → Checklist → Check-in → Activity → Conversation → Outcome → Next → Check-out)
   checklist        Json      @default("{}") @map("checklist")       // {brochure,priceList,promotion,contract,appointmentSet,customerConfirmed}
-  outcome          String?                                            // success|follow_up|no_interest|cannot_contact|need_manager
+  // Visit Outcome — มิติ "ผลการเข้าพบ" แยกจาก status ที่เป็นมิติ "ทำตามแผนหรือไม่"
+  // success|follow_up|no_interest|cannot_contact|need_manager|agency_closed|customer_not_available|cancelled_by_agency
+  outcome          String?
+  outcomeNote      String?   @map("outcome_note")                    // เหตุผล/หมายเหตุ (บังคับเมื่อ outcome=agency_closed)
   nextActionType   String?   @map("next_action_type")               // call_again|visit_again|send_promotion|send_price|prepare_contract|bring_customer|training|other
   nextActionAt     DateTime? @map("next_action_at")
   stepUpdatedAt    DateTime? @map("step_updated_at")                // for the "stuck on a step" reminder

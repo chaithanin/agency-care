@@ -18,7 +18,16 @@ export const CHECKLIST_ITEMS = [
   { key: 'customerConfirmed', label: 'Customer confirmed' },
 ] as const;
 
-export const OUTCOMES = ['success', 'follow_up', 'no_interest', 'cannot_contact', 'need_manager'] as const;
+// ผลการเข้าพบ (Visit Outcome) — คนละมิติกับ status (ทำตามแผนหรือไม่)
+// agency_closed = ไปถึงตามแผนแล้วแต่ Agency ปิด → นับว่าทำตามแผน แต่ไม่ใช่ visit สำเร็จ
+export const OUTCOMES = [
+  'success', 'follow_up', 'no_interest', 'cannot_contact', 'need_manager',
+  'agency_closed', 'customer_not_available', 'cancelled_by_agency',
+] as const;
+// outcome ที่ "ไปถึงแล้วแต่เข้าพบไม่สำเร็จ" — ต้องมีหลักฐาน GPS + รูป + เหตุผล
+export const EVIDENCE_REQUIRED_OUTCOMES = ['agency_closed'] as const;
+// outcome ที่ไม่นับเป็น Visit สำเร็จ (แต่ยังนับว่าทำตามแผน)
+export const NON_SUCCESS_OUTCOMES = ['agency_closed', 'customer_not_available', 'cancelled_by_agency', 'cannot_contact'] as const;
 export const NEXT_ACTIONS = [
   'call_again', 'visit_again', 'send_promotion', 'send_price', 'prepare_contract', 'bring_customer', 'training', 'other',
 ] as const;
@@ -196,10 +205,33 @@ export class VisitWorkflowService {
   }
 
   // ── Step 7: outcome ───────────────────────────────────────────────────────
-  async setOutcome(user: RequestUser, id: string, outcome: string) {
+  async setOutcome(user: RequestUser, id: string, outcome: string, note?: string) {
     if (!OUTCOMES.includes(outcome as never)) throw new BadRequestException('outcome ไม่ถูกต้อง');
-    await this.prisma.visitPlan.update({ where: { id }, data: { outcome, stepUpdatedAt: new Date(), stuckRemindedAt: null } });
-    void this.audit.log(user.id, 'update', 'visit_plan', id, { changes: ['outcome'], outcome });
+
+    // Agency Closed ฯลฯ = อ้างว่าไปถึงแล้วแต่เข้าพบไม่ได้ → ต้องมีหลักฐานครบก่อนปิดงาน
+    // (GPS + เวลา check-in จาก VisitCheckin, รูปถ่าย, และเหตุผล)
+    if (EVIDENCE_REQUIRED_OUTCOMES.includes(outcome as never)) {
+      const plan = await this.prisma.visitPlan.findUnique({
+        where: { id },
+        select: {
+          checkin: { select: { id: true, latitude: true, longitude: true, checkinAt: true, photos: { select: { id: true } } } },
+          workPhotos: { select: { id: true } },
+        },
+      });
+      if (!plan) throw new NotFoundException('ไม่พบแผน');
+      const missing: string[] = [];
+      if (!plan.checkin) missing.push('GPS check-in (ต้อง check-in ที่หน้างานก่อน)');
+      const photoCount = (plan.workPhotos?.length ?? 0) + (plan.checkin?.photos?.length ?? 0);
+      if (photoCount === 0) missing.push('รูปถ่ายเป็นหลักฐาน');
+      if (!note?.trim()) missing.push('เหตุผล/หมายเหตุ');
+      if (missing.length) throw new BadRequestException(`ต้องมีข้อมูลให้ครบก่อนบันทึก "${outcome}": ${missing.join(', ')}`);
+    }
+
+    await this.prisma.visitPlan.update({
+      where: { id },
+      data: { outcome, outcomeNote: note?.trim() || null, stepUpdatedAt: new Date(), stuckRemindedAt: null },
+    });
+    void this.audit.log(user.id, 'update', 'visit_plan', id, { changes: ['outcome'], outcome, note: note?.trim() || null });
     this.realtime.emitChange('visits', { id });
     return this.progress(id);
   }

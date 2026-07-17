@@ -46,6 +46,8 @@ import {
   Refresh,
   TableChart,
   TrendingUp,
+  LockOutlined,
+  ErrorOutline,
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import { eventLabel, type TimelineEvent } from '../utils/timelineEvents';
@@ -99,11 +101,21 @@ interface WeeklyRow {
   total: number; completed: number; withReport: number; leads: number;
   call: number; orientation: number; customer: number; holding: number; followupCustomer: number; overdue: number;
   walkIn: number;
+  // Planned vs Actual
+  planned: number; completionPct: number; missed: number; rescheduled: number; cancelled: number;
+  agencyClosed: number; visitedSuccessfully: number;
+}
+interface BreakdownRow { key: string; label: string; planned: number; completed: number; pending: number; cancelled: number; missed: number }
+interface WeeklyKpi {
+  planned: number; completed: number; visitedSuccessfully: number;
+  agencyClosed: number; missed: number; rescheduled: number; cancelled: number; completionPct: number;
 }
 interface WeeklyData {
   from: string; to: string;
   rows: WeeklyRow[];
-  grand: Omit<WeeklyRow, 'id' | 'code' | 'name'>;
+  grand: Omit<WeeklyRow, 'id' | 'code' | 'name' | 'planned' | 'completionPct' | 'missed' | 'rescheduled' | 'cancelled' | 'agencyClosed' | 'visitedSuccessfully'>;
+  breakdown?: BreakdownRow[];
+  kpi?: WeeklyKpi;
 }
 
 interface MonthlyEmpRow {
@@ -213,15 +225,101 @@ function WeeklyTab() {
       {loading && <LinearProgress sx={{ mb: 2 }} />}
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
-      {/* Summary KPIs */}
+      {/* Summary KPIs — Agency Closed แยกออกจาก Completed และ Missed เพื่อไม่ให้ KPI บิดเบือน */}
       {grand && (
         <Stack direction="row" flexWrap="wrap" gap={2} mb={3}>
-          <SummaryCard icon={<Assessment />} label={t('rpt.totalActivities')} value={grand.total} />
-          <SummaryCard icon={<CheckCircle />} label={t('rpt.completed')} value={grand.completed} sub={`${grand.total > 0 ? Math.round((grand.completed / grand.total) * 100) : 0}%`} />
+          <SummaryCard icon={<Assessment />} label="Planned" value={data?.kpi?.planned ?? grand.total} />
+          <SummaryCard icon={<CheckCircle />} label="Visited Successfully" value={data?.kpi?.visitedSuccessfully ?? grand.completed} />
+          <SummaryCard icon={<LockOutlined />} label="Agency Closed" value={data?.kpi?.agencyClosed ?? 0} sub="ไปตามแผน แต่ agency ปิด" />
+          <SummaryCard icon={<ErrorOutline />} label="Missed" value={data?.kpi?.missed ?? 0} />
+          <SummaryCard icon={<TrendingUp />} label="Plan Completion" value={`${data?.kpi?.completionPct ?? 0}%`} sub={`${data?.kpi?.completed ?? grand.completed} ÷ ${data?.kpi?.planned ?? grand.total}`} />
           <SummaryCard icon={<BarChart />} label={t('rpt.submitted')} value={grand.withReport} sub={`${grand.completed > 0 ? Math.round((grand.withReport / grand.completed) * 100) : 0}%`} />
           <SummaryCard icon={<TrendingUp />} label={t('rpt.newLead')} value={totalLeads} />
           <SummaryCard icon={<Groups />} label={t('rpt.activeSellers')} value={data?.rows.length ?? 0} />
         </Stack>
+      )}
+
+      {/* ── Planned vs Actual (ต่อคน) ── */}
+      {data && filteredRows.length > 0 && (
+        <Paper sx={{ borderRadius: 3, mb: 3 }}>
+          <Box sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
+            <Typography fontWeight={700}>Planned vs Actual Activity</Typography>
+            <Typography variant="caption" color="text.secondary">
+              เปรียบเทียบสิ่งที่วางแผนกับที่ทำจริง · Completion % = Completed ÷ Planned · Agency Closed นับเป็นทำตามแผน แต่ไม่ใช่ visit สำเร็จ
+            </Typography>
+          </Box>
+          <Box sx={{ overflowX: 'auto' }}>
+            <Table size="small">
+              <TableHead>
+                <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
+                  <TableCell>Employee</TableCell>
+                  <TableCell align="right">Planned</TableCell>
+                  <TableCell align="right">Actual</TableCell>
+                  <TableCell align="right">Completion %</TableCell>
+                  <TableCell align="right">Visited OK</TableCell>
+                  <TableCell align="right">Agency Closed</TableCell>
+                  <TableCell align="right">Missed</TableCell>
+                  <TableCell align="right">Rescheduled</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {filteredRows.map((r) => (
+                  <TableRow key={r.id} hover>
+                    <TableCell>
+                      <Typography variant="body2" fontWeight={600}>{r.name}</Typography>
+                      <Typography variant="caption" color="text.secondary">{r.code}</Typography>
+                    </TableCell>
+                    <TableCell align="right">{r.planned}</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 700 }}>{r.completed}</TableCell>
+                    <TableCell align="right">
+                      <Chip size="small" label={`${r.completionPct}%`}
+                        color={r.completionPct >= 90 ? 'success' : r.completionPct >= 75 ? 'warning' : 'error'} />
+                    </TableCell>
+                    <TableCell align="right">{r.visitedSuccessfully}</TableCell>
+                    <TableCell align="right">{r.agencyClosed > 0 ? <Chip size="small" label={r.agencyClosed} color="info" /> : '—'}</TableCell>
+                    <TableCell align="right">{r.missed > 0 ? <Typography variant="body2" color="error" fontWeight={700}>{r.missed}</Typography> : '—'}</TableCell>
+                    <TableCell align="right">{r.rescheduled || '—'}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </Box>
+        </Paper>
+      )}
+
+      {/* ── Activity Breakdown (ต่อประเภทกิจกรรม) ── */}
+      {data?.breakdown && data.breakdown.length > 0 && (
+        <Paper sx={{ borderRadius: 3, mb: 3 }}>
+          <Box sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
+            <Typography fontWeight={700}>Activity Breakdown</Typography>
+          </Box>
+          <Box sx={{ overflowX: 'auto' }}>
+            <Table size="small">
+              <TableHead>
+                <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
+                  <TableCell>Activity Type</TableCell>
+                  <TableCell align="right">Planned</TableCell>
+                  <TableCell align="right">Completed</TableCell>
+                  <TableCell align="right">Pending</TableCell>
+                  <TableCell align="right">Cancelled</TableCell>
+                  <TableCell align="right">Missed</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {data.breakdown.map((b) => (
+                  <TableRow key={b.key} hover>
+                    <TableCell><Typography variant="body2" fontWeight={600}>{b.label}</Typography></TableCell>
+                    <TableCell align="right">{b.planned}</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 700 }}>{b.completed}</TableCell>
+                    <TableCell align="right">{b.pending || '—'}</TableCell>
+                    <TableCell align="right">{b.cancelled || '—'}</TableCell>
+                    <TableCell align="right">{b.missed > 0 ? <Typography variant="body2" color="error" fontWeight={700}>{b.missed}</Typography> : '—'}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </Box>
+        </Paper>
       )}
 
       {/* Activity Matrix Table */}

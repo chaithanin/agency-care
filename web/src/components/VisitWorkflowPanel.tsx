@@ -21,11 +21,16 @@ export interface WorkflowProgress {
   canCheckout: boolean;
 }
 
+// ผลการเข้าพบ (Visit Outcome) — แยกจาก "ทำตามแผนหรือไม่"
+// agency_closed = ไปถึงตามแผนแล้วแต่ Agency ปิด → นับว่าทำตามแผน แต่ไม่ใช่ visit สำเร็จ
 const OUTCOMES = [
-  { key: 'success', label: '🟢 Success' },
+  { key: 'success', label: '🟢 Successful Visit' },
   { key: 'follow_up', label: '🟡 Follow-up' },
+  { key: 'agency_closed', label: '🔒 Agency Closed', needsNote: true },
+  { key: 'customer_not_available', label: '🟠 Customer Not Available' },
+  { key: 'cannot_contact', label: '⚫ No Contact' },
+  { key: 'cancelled_by_agency', label: '🔴 Cancelled by Agency' },
   { key: 'no_interest', label: '🔴 No Interest' },
-  { key: 'cannot_contact', label: '⚫ Cannot Contact' },
   { key: 'need_manager', label: '🟣 Need Manager' },
 ];
 const NEXT_ACTIONS = [
@@ -69,7 +74,15 @@ export default function VisitWorkflowPanel({
     catch (e) { setErr(errMsg(e)); }
   };
   const setOutcome = async (outcome: string) => {
-    try { const { data } = await api.patch<WorkflowProgress>(`/visits/plans/${planId}/workflow/outcome`, { outcome }); apply(data); }
+    // Agency Closed ต้องมีเหตุผล (ฝั่ง API ยังบังคับ GPS check-in + รูปถ่ายด้วย)
+    let note: string | undefined;
+    if (OUTCOMES.find((o) => o.key === outcome)?.needsNote) {
+      const r = window.prompt('เหตุผล / Reason (บังคับ)\nเช่น "Office closed due to holiday"\n\nระบบต้องมี GPS check-in และรูปถ่ายเป็นหลักฐานด้วย');
+      if (r === null) return;                       // กด Cancel
+      if (!r.trim()) { setErr('ต้องระบุเหตุผล'); return; }
+      note = r.trim();
+    }
+    try { const { data } = await api.patch<WorkflowProgress>(`/visits/plans/${planId}/workflow/outcome`, { outcome, note }); apply(data); }
     catch (e) { setErr(errMsg(e)); }
   };
   const saveNext = async () => {

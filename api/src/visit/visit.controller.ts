@@ -173,8 +173,8 @@ export class VisitController {
   }
 
   @Patch('plans/:id/workflow/outcome')
-  setOutcome(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { outcome: string }) {
-    return this.workflowSvc.setOutcome(user, id, body?.outcome);
+  setOutcome(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { outcome: string; note?: string }) {
+    return this.workflowSvc.setOutcome(user, id, body?.outcome, body?.note);
   }
 
   @Patch('plans/:id/workflow/next-action')
