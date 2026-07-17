@@ -315,7 +315,7 @@ export class DealsService {
     const target = await this.prisma.dealStage.findUnique({ where: { key: stage } });
     if (!target) throw new BadRequestException(`ไม่รู้จัก stage "${stage}"`);
     const before = await this.prisma.booking.findUnique({ where: { id } });
-    if (!before) throw new NotFoundException('ไม่พบดีล');
+    if (!before || before.deletedAt) throw new NotFoundException('ไม่พบดีล'); // ดีลที่ลบแล้วห้ามย้าย
     if (!this.isManager(user) && before.saleId !== user.id && before.closerId !== user.id && before.createdById !== user.id) {
       throw new BadRequestException('ไม่ใช่ดีลของคุณ');
     }
@@ -499,6 +499,13 @@ export class DealsService {
       where: { id },
       data: { deletedAt: new Date(), deletedById: user.id },
     });
+    // ลบดีลแล้ว → ยกเลิก follow-up task ที่ค้าง ไม่งั้นเหลือ task เตือนดีลที่ไม่มีอยู่แล้ว
+    await this.prisma.task
+      .updateMany({
+        where: { dealId: id, status: { notIn: ['done', 'cancelled'] } },
+        data: { status: 'cancelled', reason: 'ดีลถูกลบ' },
+      })
+      .catch(() => {});
     void this.audit.log(user.id, 'delete', 'deal', id, {
       before: {
         stage: before.status, bookingNo: before.bookingNo,

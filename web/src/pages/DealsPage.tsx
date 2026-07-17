@@ -22,6 +22,7 @@ import LinearProgress from '@mui/material/LinearProgress';
 import { ToggleButton, ToggleButtonGroup, Autocomplete, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Paper } from '@mui/material';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { useRealtime } from '../realtime/realtime';
 
 type Deal = {
   id: string; bookingNo: string | null; dealName: string | null; stage: string;
@@ -84,7 +85,7 @@ export default function DealsPage() {
       const params: Record<string, string> = {};
       if (q.trim()) params.q = q.trim();
       if (nextAction) params.nextAction = nextAction;
-      // owner ค้นทั้ง sale และ closer (backend รับ saleId/closerId แยก — ส่งเป็น OR ผ่านทั้งคู่ไม่ได้ จึงกรองฝั่ง client ด้านล่างเสริม)
+      // owner ค้นทั้ง sale และ closer — backend จับ OR ให้ผ่านพารามิเตอร์ owner
       if (ownerId) params.owner = ownerId;
       if (agencyId) params.agencyId = agencyId;
       if (project) params.project = project;
@@ -101,6 +102,9 @@ export default function DealsPage() {
   useEffect(() => {
     api.get<DealsMeta>('/deals/meta').then((r) => setMeta(r.data)).catch(() => {});
   }, []);
+
+  // อัปเดตบอร์ดสดเมื่อมีคนอื่นแก้ดีล (ย้าย stage / แก้ไข / ลบ)
+  useRealtime('deals', load);
 
   // debounce การค้นหา — อย่ายิง API ทุกตัวอักษร
   useEffect(() => {
