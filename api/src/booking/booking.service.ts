@@ -71,6 +71,7 @@ export class BookingService {
         discount: num(body.discount),
         promotion: (body.promotion as string) || null,
         customerName: (body.customerName as string) || null,
+        agentName: (body.agentName as string) || null, // เอเจนต์ผู้แนะนำ (จ่ายค่าคอม)
         saleId: (body.saleId as string) || user.id,
         bookingFee: num(body.bookingFee),
         deposit: num(body.deposit),

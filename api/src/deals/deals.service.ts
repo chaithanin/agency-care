@@ -169,6 +169,26 @@ export class DealsService {
         openValue: list.filter((d) => { const s = stageMeta.get(d.status); return s && !s.isWon && !s.isLost; }).reduce((n, d) => n + val(d), 0) };
     }).sort((a, b) => b.total - a.total);
 
+    // per-agent (เอเจนต์ผู้แนะนำ) — ดูค่าคอมต่อเอเจนต์; รวมค่าคอมจากดีลที่ปิดสำเร็จ
+    const agentMap = new Map<string, { name: string; total: number; won: number; wonValue: number; commission: number }>();
+    for (const d of deals) {
+      const name = (d.agentName ?? '').trim();
+      if (!name) continue;
+      const a = agentMap.get(name) ?? { name, total: 0, won: 0, wonValue: 0, commission: 0 };
+      a.total++;
+      if (stageMeta.get(d.status)?.isWon) {
+        a.won++;
+        const v = val(d);
+        a.wonValue += v;
+        // ค่าคอมโดยประมาณ = มูลค่า × commission% + cashback + cash bonus
+        a.commission += (v * (d.commissionPct ?? 0)) / 100 + (d.cashback ?? 0) + (d.cashBonus ?? 0);
+      }
+      agentMap.set(name, a);
+    }
+    const byAgent = [...agentMap.values()]
+      .map((a) => ({ ...a, wonValue: Math.round(a.wonValue), commission: Math.round(a.commission) }))
+      .sort((a, b) => b.commission - a.commission || b.total - a.total);
+
     return {
       totals: {
         deals: deals.length, open: openDeals.length, won: won.length, lost: lost.length,
@@ -180,6 +200,7 @@ export class DealsService {
       },
       funnel,
       byOwner,
+      byAgent, // ค่าคอมต่อเอเจนต์ผู้แนะนำ
     };
   }
 

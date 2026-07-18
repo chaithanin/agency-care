@@ -21,7 +21,7 @@ const STAGE_COLOR: Record<string, string> = {
 interface Booking {
   id: string; bookingNo: string; status: string; agencyName?: string | null; projectDisplay?: string | null;
   building?: string | null; floor?: string | null; unit?: string | null; roomType?: string | null;
-  sellingPrice?: number | null; customerName?: string | null; saleName?: string | null;
+  sellingPrice?: number | null; customerName?: string | null; saleName?: string | null; agentName?: string | null;
   bookingFee?: number | null; deposit?: number | null; bookingDate?: string | null; expireDate?: string | null;
 }
 interface AgencyOpt { id: string; name: string; code: string }
@@ -30,7 +30,7 @@ const fmtB = (n?: number | null) => (n != null ? 'THB ' + n.toLocaleString('th-T
 interface Unit { id: string; project: string; building?: string | null; floor?: string | null; room: string; roomType?: string | null; size?: string | null; view?: string | null; priceFQ?: number | null; priceTC?: number | null }
 const emptyForm = {
   projectId: '', projectName: '', agencyId: '', agencyName: '', building: '', floor: '', unit: '', roomType: '',
-  sellingPrice: '', discount: '', promotion: '', customerName: '', saleId: '', bookingFee: '', deposit: '',
+  sellingPrice: '', discount: '', promotion: '', customerName: '', agentName: '', saleId: '', bookingFee: '', deposit: '',
   paymentMethod: '', bookingDate: '', expireDate: '', note: '', status: 'reserve', unitId: '',
 };
 
@@ -173,12 +173,12 @@ export default function BookingPage() {
           <Table size="small">
             <TableHead>
               <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
-                {['Booking No.', 'Project', 'Agency', 'Unit', 'Customer', 'Sales', 'Price', 'Deposit', 'Status', 'Expire', ''].map((h) => <TableCell key={h}>{h}</TableCell>)}
+                {['Booking No.', 'Project', 'Agency', 'Agent', 'Unit', 'Customer', 'Sales', 'Price', 'Deposit', 'Status', 'Expire', ''].map((h) => <TableCell key={h}>{h}</TableCell>)}
               </TableRow>
             </TableHead>
             <TableBody>
               {rows.length === 0 ? (
-                <TableRow><TableCell colSpan={11} align="center" sx={{ py: 5, color: 'text.secondary' }}>No bookings yet</TableCell></TableRow>
+                <TableRow><TableCell colSpan={12} align="center" sx={{ py: 5, color: 'text.secondary' }}>No bookings yet</TableCell></TableRow>
               ) : rows.map((b) => {
                 const idx = STAGES.indexOf(b.status as never);
                 const canAdvance = idx >= 0 && idx < STAGES.length - 1;
@@ -192,6 +192,7 @@ export default function BookingPage() {
                           sx={{ cursor: 'pointer', color: 'primary.main', '&:hover': { textDecoration: 'underline' } }}>{b.agencyName}</Typography>
                       ) : <Typography variant="body2" noWrap>{b.agencyName ?? '-'}</Typography>}
                     </TableCell>
+                    <TableCell><Typography variant="body2" noWrap>{b.agentName ? `👤 ${b.agentName}` : '-'}</Typography></TableCell>
                     <TableCell><Typography variant="caption">{[b.building, b.floor, b.unit, b.roomType].filter(Boolean).join(' / ') || '-'}</Typography></TableCell>
                     <TableCell>{b.customerName ?? '-'}</TableCell>
                     <TableCell>{b.saleName ?? '-'}</TableCell>
@@ -264,6 +265,7 @@ export default function BookingPage() {
             <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="number" label="Discount" value={form.discount} onChange={(e) => setForm((f) => ({ ...f, discount: e.target.value }))} /></Grid>
             <Grid item xs={12} sm={6}><TextField size="small" fullWidth label="Promotion" value={form.promotion} onChange={(e) => setForm((f) => ({ ...f, promotion: e.target.value }))} /></Grid>
             <Grid item xs={12} sm={6}><TextField size="small" fullWidth label="Customer Name" value={form.customerName} onChange={(e) => setForm((f) => ({ ...f, customerName: e.target.value }))} /></Grid>
+            <Grid item xs={12} sm={6}><TextField size="small" fullWidth label="Agent (เอเจนต์ผู้แนะนำ)" value={form.agentName} onChange={(e) => setForm((f) => ({ ...f, agentName: e.target.value }))} /></Grid>
             <Grid item xs={12} sm={6}>
               <TextField select size="small" fullWidth label="Sales" value={form.saleId} onChange={(e) => setForm((f) => ({ ...f, saleId: e.target.value }))}>
                 <MenuItem value="">—</MenuItem>

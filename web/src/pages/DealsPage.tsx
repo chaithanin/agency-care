@@ -829,6 +829,7 @@ type ReportResp = {
   };
   funnel: { key: string; label: string; color: string; isWon: boolean; isLost: boolean; count: number; units: number; value: number }[];
   byOwner: { ownerId: string; name: string; total: number; won: number; lost: number; openValue: number }[];
+  byAgent: { name: string; total: number; won: number; wonValue: number; commission: number }[];
 };
 
 function DealReport({ owners, onClose }: { owners: { id: string; name: string }[]; onClose: () => void }) {
@@ -921,6 +922,40 @@ function DealReport({ owners, onClose }: { owners: { id: string; name: string }[
                     </TableBody>
                   </Table>
                 </TableContainer>
+              </>
+            )}
+
+            {/* per-agent — ค่าคอมต่อเอเจนต์ผู้แนะนำ */}
+            {data.byAgent && data.byAgent.length > 0 && (
+              <>
+                <Typography fontWeight={600} fontSize={14} sx={{ mt: 2, mb: 1 }}>👤 ค่าคอมต่อเอเจนต์ผู้แนะนำ</Typography>
+                <TableContainer component={Paper} variant="outlined">
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell>เอเจนต์</TableCell>
+                        <TableCell align="right">ดีล</TableCell>
+                        <TableCell align="right">ปิดได้</TableCell>
+                        <TableCell align="right">ยอดปิด</TableCell>
+                        <TableCell align="right">ค่าคอม (ประมาณ)</TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {data.byAgent.map((a) => (
+                        <TableRow key={a.name}>
+                          <TableCell>{a.name}</TableCell>
+                          <TableCell align="right">{a.total}</TableCell>
+                          <TableCell align="right">{a.won}</TableCell>
+                          <TableCell align="right">{money(a.wonValue)}</TableCell>
+                          <TableCell align="right" sx={{ fontWeight: 700 }}>{a.commission > 0 ? money(a.commission) : '—'}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+                <Typography fontSize={10.5} color="text.secondary" sx={{ mt: 0.5 }}>
+                  * ค่าคอมประมาณ = ยอดปิด × Commission% + Cashback + Cash Bonus (จากดีลที่ปิดสำเร็จ)
+                </Typography>
               </>
             )}
           </>
