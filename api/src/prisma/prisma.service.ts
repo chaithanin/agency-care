@@ -1197,6 +1197,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       `ADD COLUMN IF NOT EXISTS "stage_changed_at" TIMESTAMP(3)`,
       `ADD COLUMN IF NOT EXISTS "deleted_at" TIMESTAMP(3)`,
       `ADD COLUMN IF NOT EXISTS "deleted_by_id" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "agency_staff_id" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "agent_name" TEXT`,
     ]) {
       await this.$executeRawUnsafe(`ALTER TABLE "bookings" ${col}`).catch(() => {});
     }

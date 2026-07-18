@@ -2516,6 +2516,9 @@ model Booking {
   commissionPct   Float?    @map("commission_pct")
   cashback        Float?
   cashBonus       Float?    @map("cash_bonus")
+  // เอเจนต์ (คนของ Agency ที่แนะนำลูกค้ามา) — ใช้ตอนจ่ายค่าคอมให้รู้ว่าจ่ายใคร
+  agencyStaffId   String?   @map("agency_staff_id")
+  agentName       String?   @map("agent_name")           // denormalize เผื่อ staff ถูกลบ/พิมพ์เอง
   stageChangedAt  DateTime? @map("stage_changed_at")     // ใช้ทำ timeline
   // soft delete — ลบแล้วไม่หายจากฐาน ตรวจย้อนได้ว่าใครลบ และไม่ถูกนับใน board/report
   deletedAt       DateTime? @map("deleted_at")

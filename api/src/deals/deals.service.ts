@@ -244,6 +244,8 @@ export class DealsService {
         leadId: str(dto.leadId),
         saleId: str(dto.saleId) || user.id, // ไม่ระบุ → ผู้สร้างเป็นเซลส์
         closerId: str(dto.closerId),
+        agencyStaffId: str(dto.agencyStaffId),
+        agentName: str(dto.agentName),
         sellingPrice: num(dto.sellingPrice),
         discount: num(dto.discount),
         unitCount: dto.unitCount == null ? 1 : Math.max(1, Number(dto.unitCount) || 1),
@@ -330,6 +332,7 @@ export class DealsService {
       id: d.id, bookingNo: d.bookingNo, dealName: d.dealName, stage: d.status,
       customerName: d.customerName, customerPhone: d.customerPhone,
       agencyId: d.agencyId, agencyName: d.agencyId ? aName.get(d.agencyId) ?? null : null,
+      agentName: d.agentName ?? null, // เอเจนต์ผู้แนะนำ (จ่ายค่าคอม)
       projects: [...new Set([...(d.interestedProjects ?? []), ...(d.projectName ? [d.projectName] : [])])],
       saleId: d.saleId, saleName: d.saleId ? uName.get(d.saleId) ?? null : null,
       closerId: d.closerId, closerName: d.closerId ? uName.get(d.closerId) ?? null : null,
@@ -495,6 +498,8 @@ export class DealsService {
     set('customerPhone', str(dto.customerPhone));
     set('closerId', str(dto.closerId));
     set('leadId', str(dto.leadId)); // ผูก/ยกเลิกผูกลูกค้า
+    set('agencyStaffId', str(dto.agencyStaffId)); // เอเจนต์ผู้แนะนำ (จ่ายค่าคอม)
+    set('agentName', str(dto.agentName));
     set('probability', num(dto.probability));
     set('commissionPct', num(dto.commissionPct));
     set('cashback', num(dto.cashback));
