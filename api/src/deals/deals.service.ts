@@ -281,6 +281,21 @@ export class DealsService {
     return created;
   }
 
+  // ── resolve ชื่อพนักงาน → User (จับด้วย first-token เช่น "Anna Sale" → "Anna") ──
+  private async userFirstTokenMap(): Promise<Map<string, string>> {
+    const users = await this.prisma.user.findMany({ select: { id: true, name: true } });
+    const m = new Map<string, string>();
+    for (const u of users) {
+      const k = (u.name ?? '').trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+      if (k && !m.has(k)) m.set(k, u.id);
+    }
+    return m;
+  }
+  private resolveUserId(map: Map<string, string>, name?: string): string | null {
+    const k = (name ?? '').trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+    return k ? map.get(k) ?? null : null;
+  }
+
   // ── นำเข้าดีลจาก Venio (จาก VenioDeal ที่ sync ไว้แล้ว → Booking) ──────────
   // เทียบ stage Venio → stage เรา; กันซ้ำด้วย venioDealNo (idempotent, re-run ได้)
   private mapVenioStage(raw: string | null, keys: Set<string>): string {
@@ -310,6 +325,7 @@ export class DealsService {
     if (!venioDeals.length) {
       throw new BadRequestException('ยังไม่มีข้อมูล Venio ในระบบ — กด Sync ที่เมนู Venio ก่อน (import-deals)');
     }
+    const userMap = await this.userFirstTokenMap(); // seller = พนักงานเรา → saleId
 
     // ดีลที่เคย import แล้ว (กันซ้ำ)
     const existing = await this.prisma.booking.findMany({
@@ -333,12 +349,12 @@ export class DealsService {
       const prev = byNo.get(v.dealNo);
       if (prev) {
         if (prev.deletedAt) { skipped++; continue; } // ดีลที่ถูกลบ อย่าปลุกคืน
-        // re-import: Venio เป็นแหล่งจริง → อัปเดต value/probability/stage/agency; คงฟิลด์ที่แก้ในระบบ
+        // re-import: Venio เป็นแหล่งจริง → อัปเดต value/probability/stage/agency/sale; คงฟิลด์ที่แก้ในระบบ
         await this.prisma.booking.update({
           where: { id: prev.id },
           data: {
             dealName: v.name, customerName: v.name, sellingPrice: v.value, probability: v.probability,
-            agencyId: v.agencyId ?? undefined, agentName: v.seller ?? undefined,
+            agencyId: v.agencyId ?? undefined, saleId: this.resolveUserId(userMap, v.seller ?? undefined),
             status, stageChangedAt: prev.status !== status ? now : undefined,
           },
         });
@@ -348,9 +364,9 @@ export class DealsService {
           bookingNo: `VEN-${v.dealNo}`, venioDealNo: v.dealNo, source: 'venio',
           status, stageChangedAt: now,
           dealName: v.name, customerName: v.name, sellingPrice: v.value, probability: v.probability,
-          agencyId: v.agencyId, agentName: v.seller,
+          agencyId: v.agencyId, saleId: this.resolveUserId(userMap, v.seller ?? undefined),
           note: `Imported from Venio — stage: ${v.stage ?? '-'}, seller: ${v.seller ?? '-'}`,
-          saleId: user.id, createdById: user.id,
+          createdById: user.id,
         });
       }
     }
@@ -380,14 +396,8 @@ export class DealsService {
       : [];
     const codeToAgency = new Map(agencies.map((a) => [a.code!, a.id]));
 
-    const users = await this.prisma.user.findMany({ select: { id: true, name: true } });
-    const firstTok = (n: string) => (n ?? '').trim().split(/\s+/)[0]?.toLowerCase() ?? '';
-    const userByFirst = new Map<string, string>();
-    for (const u of users) { const k = firstTok(u.name); if (k && !userByFirst.has(k)) userByFirst.set(k, u.id); }
-    const resolveUser = (name?: string): string | null => {
-      const k = firstTok(name ?? '');
-      return k ? userByFirst.get(k) ?? null : null;
-    };
+    const userMap = await this.userFirstTokenMap();
+    const resolveUser = (name?: string) => this.resolveUserId(userMap, name);
 
     const dealNos = rows.map((r) => (r.dealNo ?? '').trim()).filter(Boolean);
     const existing = await this.prisma.booking.findMany({
@@ -435,10 +445,11 @@ export class DealsService {
         dealName: clean(r.buyerName), customerName: clean(r.buyerName),
         sellingPrice: r.value != null && r.value !== '' ? Number(r.value) || 0 : null,
         unitCount: r.quantity != null && Number(r.quantity) > 0 ? Number(r.quantity) : 1,
-        agencyId: agencyId ?? undefined,
-        agentName: clean(r.employeeName) ?? undefined, // เซลส์ที่ปิด (จาก Venio) เก็บชื่อไว้
-        saleId: saleId ?? undefined,
-        closerId: closerId ?? undefined,
+        // saleId = พนักงานของเรา (Venio employee); resolve ไม่ได้ = null (ไม่โยนให้ importer)
+        saleId: saleId ?? null,
+        closerId: closerId ?? null,
+        // agentName = เอเจนต์ของ agency (จ่ายค่าคอม) — ไฟล์นี้ไม่มี จึงไม่ตั้ง; ชื่อพนักงานอยู่ใน note แล้ว
+        agentName: null,
         projectName: projects[0] ?? null,
         interestedProjects: projects,
         unit: clean(r.unitNo),
@@ -454,7 +465,7 @@ export class DealsService {
         if (prev.deletedAt) { skipped++; continue; }
         await this.prisma.booking.update({
           where: { id: prev.id },
-          data: { ...common, status, stageChangedAt: prev.status !== status ? now : undefined },
+          data: { ...common, agencyId: agencyId ?? undefined, status, stageChangedAt: prev.status !== status ? now : undefined },
         });
         updated++;
       } else {
@@ -462,7 +473,6 @@ export class DealsService {
           bookingNo: `VEN-${dealNo}`, venioDealNo: dealNo, source: 'venio',
           status, stageChangedAt: now, createdById: user.id,
           ...common,
-          saleId: saleId ?? user.id,
           agencyId, // createMany ต้องเป็นค่า ไม่ใช่ undefined
         });
       }
