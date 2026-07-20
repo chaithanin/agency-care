@@ -366,6 +366,121 @@ export class DealsService {
     return { totalVenio: venioDeals.length, created: toCreate.length, updated, skipped, unlinked };
   }
 
+  // ── นำเข้าดีลจากไฟล์ DealSummary (Venio export) — ข้อมูลละเอียด resolve ครบ ──
+  async importRows(user: RequestUser, rows: any[]) {
+    if (!Array.isArray(rows) || !rows.length) throw new BadRequestException('ไม่มีข้อมูลให้นำเข้า');
+
+    const stageRows = await this.prisma.dealStage.findMany({ select: { key: true } });
+    const keys = new Set(stageRows.map((s) => s.key));
+
+    // ดัชนี resolve: agency by code, user by first-token ของชื่อ
+    const codes = [...new Set(rows.map((r) => (r.agencyCode ?? '').trim()).filter(Boolean))];
+    const agencies = codes.length
+      ? await this.prisma.agency.findMany({ where: { code: { in: codes } }, select: { id: true, code: true } })
+      : [];
+    const codeToAgency = new Map(agencies.map((a) => [a.code!, a.id]));
+
+    const users = await this.prisma.user.findMany({ select: { id: true, name: true } });
+    const firstTok = (n: string) => (n ?? '').trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+    const userByFirst = new Map<string, string>();
+    for (const u of users) { const k = firstTok(u.name); if (k && !userByFirst.has(k)) userByFirst.set(k, u.id); }
+    const resolveUser = (name?: string): string | null => {
+      const k = firstTok(name ?? '');
+      return k ? userByFirst.get(k) ?? null : null;
+    };
+
+    const dealNos = rows.map((r) => (r.dealNo ?? '').trim()).filter(Boolean);
+    const existing = await this.prisma.booking.findMany({
+      where: { venioDealNo: { in: dealNos } },
+      select: { id: true, venioDealNo: true, status: true, deletedAt: true },
+    });
+    const byNo = new Map(existing.map((b) => [b.venioDealNo!, b]));
+
+    const now = new Date();
+    const parseDate = (v: any): Date | null => {
+      if (!v || v === '-') return null;
+      const d = new Date(v);
+      return isNaN(d.getTime()) ? null : d;
+    };
+    const clean = (v: any): string | null => {
+      const s = (v ?? '').toString().trim();
+      return s && s !== '-' ? s : null;
+    };
+
+    const toCreate: any[] = [];
+    let updated = 0, skipped = 0;
+    const unresolvedAgencies = new Set<string>();
+    const unresolvedEmployees = new Set<string>();
+
+    for (const r of rows) {
+      const dealNo = (r.dealNo ?? '').trim();
+      if (!dealNo) { skipped++; continue; }
+      const status = this.mapVenioStage(r.stage, keys);
+      const agencyId = codeToAgency.get((r.agencyCode ?? '').trim()) ?? null;
+      if (!agencyId && clean(r.agencyName) && !/walk\s*in|online/i.test(r.agencyName)) unresolvedAgencies.add(`${r.agencyCode}=${r.agencyName}`);
+      const saleId = resolveUser(r.employeeName);
+      if (!saleId && clean(r.employeeName)) unresolvedEmployees.add(r.employeeName);
+      // closer = participant คนแรกที่ resolve ได้และไม่ใช่ตัว sale
+      const participants: string[] = Array.isArray(r.participants) ? r.participants : [];
+      let closerId: string | null = null;
+      for (const p of participants) { const id = resolveUser(p); if (id && id !== saleId) { closerId = id; break; } }
+
+      const projects = (clean(r.interest) ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+      const labels = (clean(r.labels) ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+      const isLost = status === 'cancelled';
+      const lostReason = isLost ? [clean(r.missedCategory), clean(r.missedReason)].filter(Boolean).join(' — ') || null : null;
+      const note = `Venio DealSummary — emp: ${clean(r.employeeName) ?? '-'}${clean(r.latestUpdate) ? ` · ${clean(r.latestUpdate)}` : ''}`;
+
+      const common = {
+        dealName: clean(r.buyerName), customerName: clean(r.buyerName),
+        sellingPrice: r.value != null && r.value !== '' ? Number(r.value) || 0 : null,
+        unitCount: r.quantity != null && Number(r.quantity) > 0 ? Number(r.quantity) : 1,
+        agencyId: agencyId ?? undefined,
+        agentName: clean(r.employeeName) ?? undefined, // เซลส์ที่ปิด (จาก Venio) เก็บชื่อไว้
+        saleId: saleId ?? undefined,
+        closerId: closerId ?? undefined,
+        projectName: projects[0] ?? null,
+        interestedProjects: projects,
+        unit: clean(r.unitNo),
+        probability: r.prob != null && r.prob !== '' ? Number(r.prob) || 0 : null,
+        labels,
+        lostReason,
+        expireDate: parseDate(r.expectedCloseDate),
+        note,
+      };
+
+      const prev = byNo.get(dealNo);
+      if (prev) {
+        if (prev.deletedAt) { skipped++; continue; }
+        await this.prisma.booking.update({
+          where: { id: prev.id },
+          data: { ...common, status, stageChangedAt: prev.status !== status ? now : undefined },
+        });
+        updated++;
+      } else {
+        toCreate.push({
+          bookingNo: `VEN-${dealNo}`, venioDealNo: dealNo, source: 'venio',
+          status, stageChangedAt: now, createdById: user.id,
+          ...common,
+          saleId: saleId ?? user.id,
+          agencyId, // createMany ต้องเป็นค่า ไม่ใช่ undefined
+        });
+      }
+    }
+
+    if (toCreate.length) await this.prisma.booking.createMany({ data: toCreate, skipDuplicates: true });
+    void this.audit.log(user.id, 'create', 'deal', undefined, {
+      remark: 'นำเข้าดีลจากไฟล์ Venio DealSummary',
+      after: { created: toCreate.length, updated, skipped },
+    });
+    this.realtime.emitChange('deals', {});
+    return {
+      total: rows.length, created: toCreate.length, updated, skipped,
+      unresolvedAgencies: [...unresolvedAgencies].slice(0, 50),
+      unresolvedEmployees: [...unresolvedEmployees],
+    };
+  }
+
   // ── ค้นลูกค้า (CustomerLead) เพื่อผูกกับดีล ────────────────────────────────
   async leadSearch(q: string) {
     const term = (q ?? '').trim();

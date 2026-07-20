@@ -38,6 +38,12 @@ export class DealsController {
     return this.service.importFromVenio(user, { scope: body?.scope });
   }
 
+  @Post('import-rows')
+  @Roles('manager', 'super_admin', 'admin')
+  importRows(@CurrentUser() user: RequestUser, @Body() body: { rows: any[] }) {
+    return this.service.importRows(user, body?.rows ?? []);
+  }
+
   @Get('stages')
   stages() {
     return this.service.listStages();
