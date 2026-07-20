@@ -372,4 +372,23 @@ export class VisitController {
   compliancePreview() {
     return this.complianceReminder.preview();
   }
+
+  // ── เฟส 4 — Visit Summary Report + Dashboard KPI ──
+  @Get('summary-report')
+  summaryReport(
+    @CurrentUser() user: RequestUser,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('employeeId') employeeId?: string,
+    @Query('agencyId') agencyId?: string,
+    @Query('result') result?: string,
+    @Query('q') q?: string,
+  ) {
+    return this.service.summaryReport(user, { from, to, employeeId, agencyId, result, q });
+  }
+
+  @Get('compliance-kpi')
+  complianceKpi(@CurrentUser() user: RequestUser, @Query('date') date?: string) {
+    return this.service.complianceKpi(user, date);
+  }
 }

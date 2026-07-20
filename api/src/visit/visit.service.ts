@@ -452,6 +452,99 @@ export class VisitService {
     return this.pendingReports(empId);
   }
 
+  // ── Visit Summary Report (เฟส 4) ──
+  async summaryReport(user: RequestUser, f: { from?: string; to?: string; employeeId?: string; agencyId?: string; result?: string; q?: string }) {
+    const roleFilter = await this.buildRoleFilter(user);
+    const where: any = { ...roleFilter, checkin: { isNot: null }, status: { notIn: ['cancelled'] } };
+    if (f.from || f.to) {
+      where.planDate = {};
+      if (f.from) where.planDate.gte = new Date(f.from);
+      if (f.to) where.planDate.lte = new Date(`${f.to}T23:59:59`);
+    }
+    if (f.employeeId) where.employeeId = f.employeeId;
+    if (f.agencyId) where.agencyId = f.agencyId;
+    if (f.result) where.outcome = f.result;
+
+    const plans = await this.prisma.visitPlan.findMany({
+      where,
+      include: {
+        agency: { select: { id: true, name: true, code: true } },
+        employee: { select: { name: true } },
+        checkin: { select: { checkinAt: true, checkOutAt: true, contactName: true } },
+        report: { select: { summary: true, conversation: true, actionPlan: true, interestLevel: true, newLeads: true, nextVisitDate: true, purposes: true } },
+      },
+      orderBy: { planDate: 'desc' },
+      take: 2000,
+    });
+
+    let rows = plans.map((p) => ({
+      planId: p.id,
+      visitDate: p.checkin?.checkinAt ?? p.planDate,
+      agency: p.agency.name,
+      agencyCode: p.agency.code,
+      sales: p.employee.name,
+      contact: p.checkin?.contactName ?? null,
+      purpose: (p.report?.purposes ?? []).join(', ') || p.actionType || null,
+      conversationSummary: p.report?.summary ?? null,
+      conversation: p.report?.conversation ?? null,
+      result: p.outcome ?? null,
+      nextAction: p.nextActionType ?? null,
+      followUpDate: p.nextActionAt ?? p.report?.nextVisitDate ?? null,
+      interestLevel: p.report?.interestLevel ?? null,
+      newLeads: p.report?.newLeads ?? 0,
+    }));
+    if (f.q) {
+      const q = f.q.toLowerCase();
+      rows = rows.filter((r) => [r.agency, r.sales, r.conversationSummary, r.contact, r.purpose].some((v) => (v ?? '').toLowerCase().includes(q)));
+    }
+    return { total: rows.length, rows };
+  }
+
+  /** Dashboard KPI (เฟส 4) — Planned vs Completed, Pending Reports, No Plan, Completion % */
+  async complianceKpi(user: RequestUser, date?: string) {
+    const roleFilter = await this.buildRoleFilter(user);
+    const day = date ? new Date(date) : new Date();
+    const planDate = new Date(day.toISOString().slice(0, 10));
+
+    const todayPlans = await this.prisma.visitPlan.findMany({
+      where: { ...roleFilter, planDate },
+      include: {
+        report: { select: { summary: true, conversation: true } },
+        checkin: { select: { latitude: true, photos: { select: { id: true } } } },
+        workPhotos: { select: { id: true } },
+      },
+    });
+    const visited = todayPlans.filter((p) => p.checkin);
+    const isComplete = (p: (typeof todayPlans)[number]) => {
+      const photos = (p.workPhotos?.length ?? 0) + (p.checkin?.photos?.length ?? 0);
+      return !!p.report?.summary?.trim() && !!p.outcome && !!p.nextActionType && photos > 0 && !!p.checkin;
+    };
+    const completed = visited.filter(isComplete).length;
+    const plansWithoutReport = visited.length - completed;
+
+    // สรุปข้ามทีม: ใครยังไม่มีแผน / มี report ค้าง
+    const sales = await this.prisma.employee.findMany({
+      where: { isActive: true, userId: { not: null }, position: { in: ['sales', 'closer'] as never } },
+      select: { id: true },
+    });
+    let noPlan = 0, pendingTotal = 0;
+    for (const s of sales) {
+      const has = await this.prisma.visitPlan.count({ where: { employeeId: s.id, planDate } });
+      if (!has) noPlan++;
+      pendingTotal += (await this.pendingReports(s.id)).length;
+    }
+
+    return {
+      date: planDate.toISOString().slice(0, 10),
+      todayPlan: todayPlans.length,
+      completed,
+      pendingReports: pendingTotal,
+      noPlanToday: noPlan,
+      plansWithoutReport,
+      reportCompletionPct: visited.length ? Math.round((completed / visited.length) * 100) : 100,
+    };
+  }
+
   /** Compliance summary — ใช้ในหน้า dashboard + notification */
   async compliance(employeeId: string) {
     const since = new Date();

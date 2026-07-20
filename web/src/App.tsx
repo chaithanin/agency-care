@@ -40,6 +40,7 @@ import TeamPage from './pages/TeamPage';
 import ContactPage from './pages/ContactPage';
 import NotificationsPage from './pages/NotificationsPage';
 import SiteVisitReportPage from './pages/SiteVisitReportPage';
+import VisitSummaryReportPage from './pages/VisitSummaryReportPage';
 import AgencyInfoFormPage from './pages/AgencyInfoFormPage';
 import SettingsPage from './pages/SettingsPage';
 import LeavePage from './pages/LeavePage';
@@ -147,6 +148,7 @@ export default function App() {
             {['manager', 'super_admin', 'admin'].includes(user.role) && <Route path="/users" element={<UsersPage />} />}
             <Route path="/analytics" element={<Navigate to="/ai-center?section=insight" replace />} />
             <Route path="/site-visit-report" element={<SiteVisitReportPage />} />
+            <Route path="/visit-summary-report" element={<VisitSummaryReportPage />} />
             <Route path="/reports" element={<ReportsHub />} />
             <Route path="/leave" element={<LeavePage />} />
             <Route path="/settings" element={<SettingsPage />} />

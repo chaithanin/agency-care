@@ -191,6 +191,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
       { to: '/assignments', label: 'Assignments', icon: <EventNoteRoundedIcon /> },
       { to: '/site-visit-report', label: 'Site Visit Report', icon: <SummarizeRoundedIcon /> },
+      { to: '/visit-summary-report', label: 'Visit Summary Report', icon: <AssessmentRoundedIcon /> },
     ] },
     { key: 'work', label: 'Work & Documents', items: [
       { to: '/tasks', label: 'Task', icon: <AssignmentRoundedIcon /> },
