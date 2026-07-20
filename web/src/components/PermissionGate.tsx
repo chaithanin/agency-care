@@ -73,8 +73,9 @@ function StatusChip({ state }: { state: PermState }) {
 
 export default function PermissionGate({ children }: { children: ReactNode }) {
   const { user } = useAuth();
-  // บังคับเฉพาะคนออกภาคสนาม — ใช้ role จริง ไม่ใช่ activeRole (role switcher เป็น UI-only)
-  const gated = ['sales', 'closer'].includes(user?.role ?? '');
+  // ปลดการบังคับสิทธิ์ กล้อง/GPS ทั้งหมด — ใช้ได้ทั้งคอมพิวเตอร์และมือถือ
+  // ระบบขอสิทธิ์แบบ just-in-time ตอนเปิดกล้อง/check-in จริงแทน (check-in ทำงานได้แม้ไม่มี GPS)
+  const gated = false;
 
   const [state, setState] = useState<Record<PermKey, PermState>>({
     location: 'checking', camera: 'checking',
