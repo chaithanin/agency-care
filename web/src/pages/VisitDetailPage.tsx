@@ -37,6 +37,7 @@ import LogoutIcon from '@mui/icons-material/Logout';
 import AddTaskIcon from '@mui/icons-material/AddTask';
 import EditIcon from '@mui/icons-material/Edit';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
 import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
 import { useParams } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
@@ -65,7 +66,8 @@ interface Checkin {
   contactPhone?: string | null;
   photos: Photo[];
 }
-interface Report { purposes: string[]; summary?: string; problems?: string; actionPlan?: string; visitType?: string; newLeads?: number; nextVisitDate?: string }
+interface Report { purposes: string[]; summary?: string; conversation?: string; problems?: string; actionPlan?: string; visitType?: string; newLeads?: number; nextVisitDate?: string }
+interface RptStatus { enforced: boolean; complete: boolean; missing: string[]; items: { key: string; label: string; ok: boolean }[] }
 interface WorkPhoto { id: string; url: string; caption?: string | null }
 interface Plan {
   id: string;
@@ -76,6 +78,8 @@ interface Plan {
   checkin?: Checkin | null;
   report?: Report | null;
   workPhotos?: WorkPhoto[];
+  outcome?: string | null;
+  nextActionType?: string | null;
 }
 interface FollowUp { id: string; title: string; detail?: string; dueDate?: string; status: string }
 
@@ -403,6 +407,7 @@ function CheckedInSection({
   const [visitType, setVisitType] = useState<string>(plan.report?.visitType ?? 'visit_agency');
   const [newLeads, setNewLeads] = useState<string>(plan.report?.newLeads != null ? String(plan.report.newLeads) : '');
   const [summary, setSummary] = useState(plan.report?.summary ?? '');
+  const [conversation, setConversation] = useState(plan.report?.conversation ?? '');
   const [problems, setProblems] = useState(plan.report?.problems ?? '');
   const [actionPlan, setActionPlan] = useState(plan.report?.actionPlan ?? '');
   const [nextVisitDate, setNextVisitDate] = useState(plan.report?.nextVisitDate ? plan.report.nextVisitDate.slice(0, 10) : '');
@@ -419,6 +424,11 @@ function CheckedInSection({
   const [ftDue, setFtDue] = useState('');
   const loadTasks = () => api.get(`/visits/plans/${plan.id}/followups`).then((r) => setTasks(r.data));
   useEffect(() => { loadTasks(); /* eslint-disable-next-line */ }, [plan.id]);
+
+  // Mandatory report gate (เฟส 1) — โชว์ว่าขาดอะไรก่อน Complete
+  const [rpt, setRpt] = useState<RptStatus | null>(null);
+  const loadRpt = () => api.get<RptStatus>(`/visits/plans/${plan.id}/report-status`).then((r) => setRpt(r.data)).catch(() => {});
+  useEffect(() => { loadRpt(); /* eslint-disable-next-line */ }, [plan.id, plan.outcome, plan.nextActionType, plan.report?.summary, plan.report?.conversation]);
 
   const pickPhoto = (p: string) => { setPhase(p); fileRef.current?.click(); };
   const pickGallery = (p: string) => { setPhase(p); galleryRef.current?.click(); };
@@ -449,14 +459,18 @@ function CheckedInSection({
         if (loc) { fd.append('latitude', String(loc.latitude)); fd.append('longitude', String(loc.longitude)); }
         await api.post(`/visits/checkins/${checkin.id}/photos`, fd);
       }
-      await reload();
+      await reload(); await loadRpt();
     } catch (e) { setErr(errMsg(e)); } finally { setUploading(false); }
   };
 
   const doCheckout = async () => {
     setErr('');
-    try { await api.post(`/visits/checkins/${checkin.id}/checkout`); await reload(); }
-    catch (e) { setErr(errMsg(e)); }
+    try { await api.post(`/visits/checkins/${checkin.id}/checkout`); await reload(); await loadRpt(); }
+    catch (e: any) {
+      const data = e?.response?.data;
+      if (data?.code === 'REPORT_INCOMPLETE') { setErr(data.message); await loadRpt(); }
+      else setErr(errMsg(e));
+    }
   };
   const saveContact = async () => {
     setErr('');
@@ -469,10 +483,11 @@ function CheckedInSection({
       await api.post(`/visits/plans/${plan.id}/report`, {
         purposes, visitType,
         newLeads: newLeads !== '' ? Number(newLeads) : undefined,
-        summary: summary || undefined, problems: problems || undefined, actionPlan: actionPlan || undefined,
+        summary: summary || undefined, conversation: conversation || undefined,
+        problems: problems || undefined, actionPlan: actionPlan || undefined,
         nextVisitDate: nextVisitDate || undefined,
       });
-      await reload();
+      await reload(); await loadRpt();
     } catch (e) { setErr(errMsg(e)); } finally { setSavingReport(false); }
   };
   const addTask = async () => {
@@ -501,10 +516,29 @@ function CheckedInSection({
 
       {err && <Alert severity="error" sx={{ mb: 2 }}>{err}</Alert>}
 
-      {/* check-out */}
+      {/* Mandatory report checklist (เฟส 1) — ต้องครบก่อน Complete/Check-out */}
+      {isSales && !checkin.checkOutAt && rpt?.enforced && !rpt.complete && (
+        <Alert severity="warning" icon={false} sx={{ mb: 2 }}>
+          <Typography fontWeight={700} fontSize={14} sx={{ mb: 0.5 }}>⭐ Report required before Complete</Typography>
+          <Stack spacing={0.25}>
+            {rpt.items.map((i) => (
+              <Stack key={i.key} direction="row" alignItems="center" spacing={1}>
+                {i.ok ? <CheckCircleIcon sx={{ fontSize: 16, color: 'success.main' }} /> : <RadioButtonUncheckedIcon sx={{ fontSize: 16, color: 'text.disabled' }} />}
+                <Typography fontSize={13} color={i.ok ? 'text.secondary' : 'text.primary'}>{i.label}{i.ok ? '' : ' *'}</Typography>
+              </Stack>
+            ))}
+          </Stack>
+        </Alert>
+      )}
+
+      {/* check-out = Complete Activity */}
       {isSales && !checkin.checkOutAt && (
-        <Button variant="outlined" color="warning" startIcon={<LogoutIcon />} onClick={doCheckout} sx={{ mb: 2 }}>
-          {t('vd.checkout')}
+        <Button
+          variant="contained" color={rpt?.enforced && !rpt.complete ? 'inherit' : 'warning'}
+          startIcon={<LogoutIcon />} onClick={doCheckout} sx={{ mb: 2 }}
+          disabled={!!(rpt?.enforced && !rpt.complete)}
+        >
+          {rpt?.enforced && !rpt.complete ? 'Complete a report first' : t('vd.checkout')}
         </Button>
       )}
 
@@ -585,7 +619,8 @@ function CheckedInSection({
         </FormGroup>
         <Divider sx={{ my: 2 }} />
         <Stack spacing={2}>
-          <TextField label={t('vd.summary')} multiline minRows={2} value={summary} onChange={(e) => setSummary(e.target.value)} disabled={!isSales} />
+          <TextField label={`${t('vd.summary')} *`} multiline minRows={2} value={summary} onChange={(e) => setSummary(e.target.value)} disabled={!isSales} />
+          <TextField label="Conversation *" placeholder="สิ่งที่คุยกับ agency วันนี้" multiline minRows={2} value={conversation} onChange={(e) => setConversation(e.target.value)} disabled={!isSales} />
           <TextField label={t('vd.problems')} multiline minRows={2} value={problems} onChange={(e) => setProblems(e.target.value)} disabled={!isSales} />
           <TextField label={t('vd.followNext')} multiline minRows={2} value={actionPlan} onChange={(e) => setActionPlan(e.target.value)} disabled={!isSales} />
           <TextField label={t('vd.nextVisitDate')} type="date" value={nextVisitDate} onChange={(e) => setNextVisitDate(e.target.value)} disabled={!isSales} InputLabelProps={{ shrink: true }} sx={{ width: 220 }} />

@@ -142,6 +142,10 @@ export class ReportDto {
 
   @IsOptional()
   @IsString()
+  conversation?: string;
+
+  @IsOptional()
+  @IsString()
   problems?: string;
 
   @IsOptional()

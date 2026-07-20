@@ -347,4 +347,10 @@ export class VisitController {
   ) {
     return this.service.submitReport(user, id, dto);
   }
+
+  // สถานะความครบของ report (mandatory gate) — UI ใช้โชว์ว่าขาดอะไร + ปิดปุ่ม Complete
+  @Get('plans/:id/report-status')
+  reportStatus(@Param('id') id: string) {
+    return this.service.reportStatus(id);
+  }
 }

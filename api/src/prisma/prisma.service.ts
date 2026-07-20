@@ -1240,6 +1240,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "tasks_deal_id_idx" ON "tasks"("deal_id")`).catch(() => {});
     this.logger.log('deal_stages + booking deal columns ready');
 
+    // VisitReport: ฟิลด์ conversation (mandatory report gate — เฟส 1)
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_reports" ADD COLUMN IF NOT EXISTS "conversation" TEXT`).catch(() => {});
+
     // ── Customer duplicate override (ขออนุมัติ manager เมื่อลูกค้าชนสิทธิ์ agency อื่น) ──
     await this.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "customer_duplicate_overrides" (

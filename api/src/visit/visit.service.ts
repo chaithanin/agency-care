@@ -341,7 +341,47 @@ export class VisitService {
     return { ...checkin, message: `Check-in successful (${dist} m away)${warn}${mockWarn}` };
   }
 
-  // ---- Check-out (คำนวณระยะเวลาหน้างาน) ----
+  // ---- Mandatory Report gate (เฟส 1) — ต้องกรอก report ครบก่อน Complete/Check-out ----
+  // ฟิลด์บังคับ: Meeting Summary, Conversation, Result(outcome), Next Action, Photo, GPS check-in
+  static readonly REPORT_GATE_ON = process.env.VISIT_REPORT_GATE !== 'off'; // kill switch ผ่าน env
+
+  async reportStatus(planId: string) {
+    const plan = await this.prisma.visitPlan.findUnique({
+      where: { id: planId },
+      include: {
+        report: { select: { summary: true, conversation: true } },
+        checkin: { select: { id: true, latitude: true, longitude: true, photos: { select: { id: true } } } },
+        workPhotos: { select: { id: true } },
+      },
+    });
+    if (!plan) throw new NotFoundException('Plan not found');
+    const photoCount = (plan.workPhotos?.length ?? 0) + (plan.checkin?.photos?.length ?? 0);
+    const hasGps = !!plan.checkin && plan.checkin.latitude != null && plan.checkin.longitude != null;
+    const items = [
+      { key: 'summary', label: 'Meeting Summary', ok: !!plan.report?.summary?.trim() },
+      { key: 'conversation', label: 'Conversation', ok: !!plan.report?.conversation?.trim() },
+      { key: 'result', label: 'Result (Outcome)', ok: !!plan.outcome },
+      { key: 'nextAction', label: 'Next Action', ok: !!plan.nextActionType },
+      { key: 'photo', label: 'Photo', ok: photoCount > 0 },
+      { key: 'gps', label: 'GPS Check-in', ok: hasGps },
+    ];
+    const missing = items.filter((i) => !i.ok).map((i) => i.label);
+    return { enforced: VisitService.REPORT_GATE_ON, complete: missing.length === 0, items, missing };
+  }
+
+  private async assertReportComplete(planId: string) {
+    if (!VisitService.REPORT_GATE_ON) return;
+    const st = await this.reportStatus(planId);
+    if (!st.complete) {
+      throw new BadRequestException({
+        code: 'REPORT_INCOMPLETE',
+        message: `Please complete the report first — missing: ${st.missing.join(', ')}`,
+        missing: st.missing,
+      });
+    }
+  }
+
+  // ---- Check-out (= Complete Activity; ต้องมี report ครบ) ----
   async checkout(user: RequestUser, checkinId: string) {
     const checkin = await this.prisma.visitCheckin.findUnique({ where: { id: checkinId } });
     if (!checkin) throw new NotFoundException('Check-in not found');
@@ -350,6 +390,7 @@ export class VisitService {
       if (checkin.employeeId !== emp.id) throw new ForbiddenException('This is not your task');
     }
     if (checkin.checkOutAt) throw new BadRequestException('Already checked out');
+    await this.assertReportComplete(checkin.visitPlanId); // ⭐ gate
     const now = new Date();
     const minutes = Math.max(1, Math.round((now.getTime() - checkin.checkinAt.getTime()) / 60000));
     return this.prisma.visitCheckin.update({
@@ -577,6 +618,7 @@ export class VisitService {
       purposes: dto.purposes,
       visitType: dto.visitType,
       summary: dto.summary,
+      conversation: dto.conversation,
       problems: dto.problems,
       actionPlan: dto.actionPlan,
       interestLevel: dto.interestLevel,

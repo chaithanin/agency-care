@@ -559,7 +559,8 @@ model VisitReport {
   // วัตถุประสงค์ (เลือกได้หลายข้อ) เช่น ["visit","close_sale","install_posm"]
   purposes   String[]
   visitType  String? @map("visit_type") // visit_agency | agency_brings_client
-  summary    String? // สรุปผล
+  summary    String? // สรุปผล (Meeting Summary *)
+  conversation String? // บทสนทนา/สิ่งที่คุยกับ agency (Conversation *)
   problems   String? // ปัญหาที่พบ
   actionPlan String?  @map("action_plan") // แผนต่อไป
 
