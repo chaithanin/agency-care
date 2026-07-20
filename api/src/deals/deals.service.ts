@@ -281,6 +281,91 @@ export class DealsService {
     return created;
   }
 
+  // ── นำเข้าดีลจาก Venio (จาก VenioDeal ที่ sync ไว้แล้ว → Booking) ──────────
+  // เทียบ stage Venio → stage เรา; กันซ้ำด้วย venioDealNo (idempotent, re-run ได้)
+  private mapVenioStage(raw: string | null, keys: Set<string>): string {
+    const s = (raw ?? '').toLowerCase();
+    const pick = (k: string, fb = 'open') => (keys.has(k) ? k : fb);
+    if (s.includes('won')) return pick('completed');
+    if (s.includes('cancel') || s.includes('missed') || s.includes('lost') || s.includes('reject')) return pick('cancelled');
+    if (s.includes('register')) return pick('register_only');
+    if (s.includes('quot')) return pick('sent_quotation');
+    if (s.includes('not meet')) return pick('not_meet_closer');
+    if (s.includes('meet')) return pick('meet_closer');
+    if (s.includes('follow') || s.includes('holding')) return pick('first_follow_up');
+    if (s.includes('reserv')) return pick('reserve');
+    if (s.includes('book')) return pick('booking');
+    if (s.includes('deposit')) return pick('deposit');
+    if (s.includes('contract')) return pick('contract');
+    if (s.includes('transfer')) return pick('transfer');
+    return 'open';
+  }
+
+  async importFromVenio(user: RequestUser, opts: { scope?: string }) {
+    const activeOnly = opts.scope === 'active';
+    const stageRows = await this.prisma.dealStage.findMany({ select: { key: true } });
+    const keys = new Set(stageRows.map((s) => s.key));
+
+    const venioDeals = await this.prisma.venioDeal.findMany({ take: 5000 });
+    if (!venioDeals.length) {
+      throw new BadRequestException('ยังไม่มีข้อมูล Venio ในระบบ — กด Sync ที่เมนู Venio ก่อน (import-deals)');
+    }
+
+    // ดีลที่เคย import แล้ว (กันซ้ำ)
+    const existing = await this.prisma.booking.findMany({
+      where: { venioDealNo: { in: venioDeals.map((v) => v.dealNo) } },
+      select: { id: true, venioDealNo: true, status: true, deletedAt: true },
+    });
+    const byNo = new Map(existing.map((b) => [b.venioDealNo!, b]));
+
+    const toCreate: any[] = [];
+    let updated = 0, skipped = 0, unlinked = 0;
+    const now = new Date();
+
+    for (const v of venioDeals) {
+      const status = this.mapVenioStage(v.stage, keys);
+      // ข้ามดีลปิดถ้าเลือกเฉพาะ active
+      const stageMeta = null; // (won/lost เช็คจาก mapped key)
+      void stageMeta;
+      if (activeOnly && (status === 'completed' || status === 'cancelled')) { skipped++; continue; }
+      if (!v.agencyId) unlinked++;
+
+      const prev = byNo.get(v.dealNo);
+      if (prev) {
+        if (prev.deletedAt) { skipped++; continue; } // ดีลที่ถูกลบ อย่าปลุกคืน
+        // re-import: Venio เป็นแหล่งจริง → อัปเดต value/probability/stage/agency; คงฟิลด์ที่แก้ในระบบ
+        await this.prisma.booking.update({
+          where: { id: prev.id },
+          data: {
+            dealName: v.name, customerName: v.name, sellingPrice: v.value, probability: v.probability,
+            agencyId: v.agencyId ?? undefined, agentName: v.seller ?? undefined,
+            status, stageChangedAt: prev.status !== status ? now : undefined,
+          },
+        });
+        updated++;
+      } else {
+        toCreate.push({
+          bookingNo: `VEN-${v.dealNo}`, venioDealNo: v.dealNo, source: 'venio',
+          status, stageChangedAt: now,
+          dealName: v.name, customerName: v.name, sellingPrice: v.value, probability: v.probability,
+          agencyId: v.agencyId, agentName: v.seller,
+          note: `Imported from Venio — stage: ${v.stage ?? '-'}, seller: ${v.seller ?? '-'}`,
+          saleId: user.id, createdById: user.id,
+        });
+      }
+    }
+
+    if (toCreate.length) {
+      await this.prisma.booking.createMany({ data: toCreate, skipDuplicates: true });
+    }
+    void this.audit.log(user.id, 'create', 'deal', undefined, {
+      remark: `นำเข้าดีลจาก Venio (${opts.scope ?? 'all'})`,
+      after: { created: toCreate.length, updated, skipped, unlinked },
+    });
+    this.realtime.emitChange('deals', {});
+    return { totalVenio: venioDeals.length, created: toCreate.length, updated, skipped, unlinked };
+  }
+
   // ── ค้นลูกค้า (CustomerLead) เพื่อผูกกับดีล ────────────────────────────────
   async leadSearch(q: string) {
     const term = (q ?? '').trim();

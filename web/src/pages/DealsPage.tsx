@@ -18,6 +18,7 @@ import TableRowsIcon from '@mui/icons-material/TableRows';
 import ClearIcon from '@mui/icons-material/Clear';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import AssessmentIcon from '@mui/icons-material/Assessment';
+import CloudSyncIcon from '@mui/icons-material/CloudSync';
 import LinearProgress from '@mui/material/LinearProgress';
 import { ToggleButton, ToggleButtonGroup, Autocomplete, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Paper } from '@mui/material';
 import { api, errMsg } from '../api/client';
@@ -78,6 +79,7 @@ export default function DealsPage() {
   const [meta, setMeta] = useState<DealsMeta>({ owners: [], agencies: [], projects: [], labels: [] });
   const [stagesOpen, setStagesOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const [venioOpen, setVenioOpen] = useState(false);
   const [newDealOpen, setNewDealOpen] = useState(false);
   const [openDealId, setOpenDealId] = useState<string | null>(null);
   const [users, setUsers] = useState<UserOpt[]>([]);
@@ -179,6 +181,9 @@ export default function DealsPage() {
         <Tooltip title="รีเฟรช"><IconButton onClick={load}><RefreshIcon /></IconButton></Tooltip>
         {isManager && (
           <Tooltip title="ตั้งค่า stage"><IconButton onClick={() => setStagesOpen(true)}><SettingsIcon /></IconButton></Tooltip>
+        )}
+        {isManager && (
+          <Tooltip title="นำเข้าดีลจาก Venio"><IconButton onClick={() => setVenioOpen(true)}><CloudSyncIcon /></IconButton></Tooltip>
         )}
         <Button variant="contained" startIcon={<AddIcon />} onClick={() => setNewDealOpen(true)}>ดีลใหม่</Button>
       </Stack>
@@ -341,6 +346,7 @@ export default function DealsPage() {
       )}
 
       {stagesOpen && <StageManager onClose={() => { setStagesOpen(false); load(); }} />}
+      {venioOpen && <VenioImportDialog onClose={() => setVenioOpen(false)} onDone={() => { load(); }} />}
       {reportOpen && <DealReport owners={meta.owners} onClose={() => setReportOpen(false)} />}
       {newDealOpen && (
         <NewDealDialog
@@ -1115,6 +1121,57 @@ function LostReasonDialog({ stageLabel, onCancel, onConfirm }: {
       <DialogActions>
         <Button onClick={onCancel}>ยกเลิก</Button>
         <Button variant="contained" color="warning" onClick={() => onConfirm(reason)}>ยืนยันย้าย</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+// ── นำเข้าดีลจาก Venio ──────────────────────────────────────────────────
+type VenioResult = { totalVenio: number; created: number; updated: number; skipped: number; unlinked: number };
+function VenioImportDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const [scope, setScope] = useState<'all' | 'active'>('active');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [result, setResult] = useState<VenioResult | null>(null);
+
+  const run = async () => {
+    setBusy(true); setErr('');
+    try {
+      const { data } = await api.post<VenioResult>('/deals/import-venio', { scope });
+      setResult(data);
+      onDone();
+    } catch (e) { setErr(errMsg(e)); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <Dialog open onClose={busy ? undefined : onClose} maxWidth="xs" fullWidth>
+      <DialogTitle>นำเข้าดีลจาก Venio</DialogTitle>
+      <DialogContent dividers>
+        {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
+        {!result ? (
+          <>
+            <Typography fontSize={13} color="text.secondary" sx={{ mb: 1.5 }}>
+              ดึงดีลที่ sync จาก Venio มาขึ้นบอร์ด (กันซ้ำอัตโนมัติ — รันซ้ำได้ ดีลเดิมจะอัปเดตไม่สร้างใหม่)
+            </Typography>
+            <TextField select size="small" fullWidth label="ขอบเขต" value={scope} onChange={(e) => setScope(e.target.value as any)}>
+              <MenuItem value="active">เฉพาะดีลที่ยังไม่ปิด (ไม่รวม Won/Cancelled/Missed)</MenuItem>
+              <MenuItem value="all">ทั้งหมด (รวมดีลที่ปิดแล้วเป็นประวัติ)</MenuItem>
+            </TextField>
+            {busy && <Box sx={{ mt: 2 }}><LinearProgress /><Typography fontSize={12} color="text.secondary" sx={{ mt: 0.5 }}>กำลังนำเข้า… (อาจใช้เวลาสักครู่)</Typography></Box>}
+          </>
+        ) : (
+          <Stack spacing={0.75}>
+            <Alert severity="success">นำเข้าเสร็จแล้ว</Alert>
+            <Typography fontSize={13}>ดีลใน Venio ทั้งหมด: <b>{result.totalVenio}</b></Typography>
+            <Typography fontSize={13}>สร้างใหม่: <b>{result.created}</b> · อัปเดต: <b>{result.updated}</b></Typography>
+            <Typography fontSize={13} color="text.secondary">ข้าม: {result.skipped} · ยังไม่ผูก agency: {result.unlinked}</Typography>
+          </Stack>
+        )}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={busy}>{result ? 'ปิด' : 'ยกเลิก'}</Button>
+        {!result && <Button variant="contained" onClick={run} disabled={busy}>{busy ? 'กำลังนำเข้า…' : 'นำเข้า'}</Button>}
       </DialogActions>
     </Dialog>
   );

@@ -32,6 +32,12 @@ export class DealsController {
     return this.service.leadSearch(q ?? '');
   }
 
+  @Post('import-venio')
+  @Roles('manager', 'super_admin', 'admin')
+  importVenio(@CurrentUser() user: RequestUser, @Body() body?: { scope?: string }) {
+    return this.service.importFromVenio(user, { scope: body?.scope });
+  }
+
   @Get('stages')
   stages() {
     return this.service.listStages();
