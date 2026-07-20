@@ -208,23 +208,9 @@ export class VisitWorkflowService {
   async setOutcome(user: RequestUser, id: string, outcome: string, note?: string) {
     if (!OUTCOMES.includes(outcome as never)) throw new BadRequestException('outcome ไม่ถูกต้อง');
 
-    // Agency Closed ฯลฯ = อ้างว่าไปถึงแล้วแต่เข้าพบไม่ได้ → ต้องมีหลักฐานครบก่อนปิดงาน
-    // (GPS + เวลา check-in จาก VisitCheckin, รูปถ่าย, และเหตุผล)
+    // Agency Closed ฯลฯ = อ้างว่าไปถึงแล้วแต่เข้าพบไม่ได้ → ปลดบังคับ GPS/รูปถ่ายแล้ว เหลือเฉพาะเหตุผล
     if (EVIDENCE_REQUIRED_OUTCOMES.includes(outcome as never)) {
-      const plan = await this.prisma.visitPlan.findUnique({
-        where: { id },
-        select: {
-          checkin: { select: { id: true, latitude: true, longitude: true, checkinAt: true, photos: { select: { id: true } } } },
-          workPhotos: { select: { id: true } },
-        },
-      });
-      if (!plan) throw new NotFoundException('ไม่พบแผน');
-      const missing: string[] = [];
-      if (!plan.checkin) missing.push('GPS check-in (ต้อง check-in ที่หน้างานก่อน)');
-      const photoCount = (plan.workPhotos?.length ?? 0) + (plan.checkin?.photos?.length ?? 0);
-      if (photoCount === 0) missing.push('รูปถ่ายเป็นหลักฐาน');
-      if (!note?.trim()) missing.push('เหตุผล/หมายเหตุ');
-      if (missing.length) throw new BadRequestException(`ต้องมีข้อมูลให้ครบก่อนบันทึก "${outcome}": ${missing.join(', ')}`);
+      if (!note?.trim()) throw new BadRequestException(`ต้องระบุเหตุผล/หมายเหตุก่อนบันทึก "${outcome}"`);
     }
 
     await this.prisma.visitPlan.update({

@@ -501,12 +501,12 @@ model VisitCheckin {
   checkOutAt      DateTime? @map("check_out_at") // เวลาเช็กเอาต์
   durationMinutes Int?      @map("duration_minutes") // ระยะเวลาอยู่หน้างาน (นาที)
 
-  // ตำแหน่งที่ผู้ใช้ check-in จริง
-  latitude  Float
-  longitude Float
+  // ตำแหน่งที่ผู้ใช้ check-in จริง (optional — ไม่บังคับ GPS แล้ว รองรับคอมพิวเตอร์)
+  latitude  Float?
+  longitude Float?
 
   // ผลตรวจระยะห่างจากพิกัด Agency (เมตร)
-  distanceMeters Int     @map("distance_meters")
+  distanceMeters Int?    @map("distance_meters")
   withinRadius   Boolean @map("within_radius") // ผ่านเงื่อนไขรัศมีหรือไม่
   gpsStatus      String  @default("in_area") @map("gps_status") // in_area / near / out (3 ระดับ)
   accuracyMeters Float?  @map("accuracy_meters") // ความแม่นยำ GPS

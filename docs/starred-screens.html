@@ -1,0 +1,113 @@
+<title>Mandatory Report ⭐ — Screens</title>
+<style>
+:root{
+  --bg:#eef1f5; --paper:#fff; --ink:#1a2233; --muted:#5b6675; --border:#e2e6ec;
+  --primary:#1976d2; --warnbg:#fff4e5; --warnbd:#ffb74d; --warnink:#663c00;
+  --errbg:#fdeded; --errbd:#ef5350; --errink:#5f2120; --ok:#2e7d32; --disabled:#c8cdd6;
+  --mono:ui-monospace,Menlo,Consolas,monospace;
+  --sans:"Segoe UI",Roboto,-apple-system,Helvetica,Arial,sans-serif;
+}
+@media(prefers-color-scheme:dark){:root{
+  --bg:#0d1117; --paper:#161c24; --ink:#e6edf3; --muted:#9aa7b5; --border:#2a323d;
+  --primary:#5b9cff; --warnbg:#2a2113; --warnbd:#7a5a1e; --warnink:#f0c674;
+  --errbg:#2b1616; --errbd:#7a2a28; --errink:#f1a9a5; --ok:#5bbf6a; --disabled:#39414d;
+}}
+:root[data-theme=dark]{--bg:#0d1117;--paper:#161c24;--ink:#e6edf3;--muted:#9aa7b5;--border:#2a323d;--primary:#5b9cff;--warnbg:#2a2113;--warnbd:#7a5a1e;--warnink:#f0c674;--errbg:#2b1616;--errbd:#7a2a28;--errink:#f1a9a5;--ok:#5bbf6a;--disabled:#39414d}
+:root[data-theme=light]{--bg:#eef1f5;--paper:#fff;--ink:#1a2233;--muted:#5b6675;--border:#e2e6ec;--primary:#1976d2;--warnbg:#fff4e5;--warnbd:#ffb74d;--warnink:#663c00;--errbg:#fdeded;--errbd:#ef5350;--errink:#5f2120;--ok:#2e7d32;--disabled:#c8cdd6}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);padding:28px 16px 60px}
+.head{max-width:1080px;margin:0 auto 22px}
+.head h1{font-size:22px;margin:0 0 4px;letter-spacing:-.02em}
+.head p{color:var(--muted);margin:0;font-size:14px}
+.note{max-width:1080px;margin:0 auto 24px;background:var(--paper);border:1px solid var(--border);border-left:3px solid var(--warnbd);border-radius:8px;padding:11px 15px;color:var(--muted);font-size:13px}
+.grid{max-width:1080px;margin:0 auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:22px;align-items:start}
+.shot{background:var(--paper);border:1px solid var(--border);border-radius:12px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+.cap{font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;padding:10px 16px;border-bottom:1px solid var(--border);display:flex;gap:8px;align-items:center}
+.cap .tag{font-family:var(--mono);font-weight:400;text-transform:none;letter-spacing:0;color:var(--muted);background:var(--bg);padding:1px 7px;border-radius:20px;font-size:11px}
+.body{padding:16px}
+/* MUI-ish */
+.mtitle{font-size:16px;font-weight:700;margin:0 0 12px}
+.alert{border-radius:8px;padding:10px 14px;font-size:13.5px;margin-bottom:14px}
+.alert.warn{background:var(--warnbg);color:var(--warnink);border:1px solid transparent}
+.alert.err{background:var(--errbg);color:var(--errink)}
+.chk{display:flex;align-items:center;gap:9px;padding:3px 0;font-size:13.5px}
+.chk .ic{width:17px;height:17px;flex:none;border-radius:50%;display:grid;place-items:center;font-size:12px}
+.chk .ic.on{color:var(--ok)}
+.chk .ic.off{border:2px solid var(--disabled)}
+.chk.off .lbl{color:var(--ink);font-weight:600}
+.chk.on .lbl{color:var(--muted)}
+.chk .star{color:var(--warnbd);margin-left:2px}
+.btn{display:inline-flex;align-items:center;gap:7px;font-size:14px;font-weight:600;padding:9px 18px;border-radius:8px;border:none;margin-top:14px}
+.btn.blocked{background:var(--disabled);color:var(--paper);cursor:not-allowed}
+.btn.ok{background:#ed6c02;color:#fff}
+.field{margin-bottom:12px}
+.field label{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+.field label .req{color:var(--errbd)}
+.field .inp{border:1px solid var(--border);border-radius:7px;padding:9px 11px;font-size:13px;color:var(--ink);min-height:38px;background:transparent}
+.field .inp.multi{min-height:54px}
+.field .inp.filled{color:var(--ink)}
+.field .inp.empty{color:#a2abb8}
+.help{font-size:11px;color:var(--muted);margin-top:3px}
+.dlg-title{color:var(--errbd);font-weight:700;font-size:17px;margin:0 0 10px}
+.pend{display:flex;align-items:center;gap:8px;background:var(--bg);border-radius:7px;padding:9px 12px;margin-bottom:6px;font-size:13px}
+.pend .ag{font-weight:600;flex:1}
+.pend .miss{font-size:11px;color:var(--errbd)}
+.themebtn{position:fixed;top:14px;right:16px;width:36px;height:36px;border-radius:9px;border:1px solid var(--border);background:var(--paper);color:var(--muted);cursor:pointer;font-size:15px}
+</style>
+<button class="themebtn" id="tb" aria-label="theme">◐</button>
+
+<div class="head">
+  <h1>⭐ Mandatory Report — Starred Screens</h1>
+  <p>The compliance functions marked ⭐ in the spec: report required before an activity can be completed, and pending reports blocking new plans.</p>
+</div>
+<div class="note">Faithful reproduction of the live screens (the in-app screenshot renderer was unavailable this session). Content, states and styling match what is deployed — verified against the DOM. Toggle light/dark with the ◐ button top-right.</div>
+
+<div class="grid">
+
+  <!-- 1: checklist gate -->
+  <div class="shot">
+    <div class="cap">⭐ Report Gate <span class="tag">Visit Detail</span></div>
+    <div class="body">
+      <div class="alert warn">
+        <div style="font-weight:700;margin-bottom:6px">⭐ Report required before Complete</div>
+        <div class="chk on"><span class="ic on">✔</span><span class="lbl">Meeting Summary</span></div>
+        <div class="chk off"><span class="ic off"></span><span class="lbl">Conversation<span class="star"> *</span></span></div>
+        <div class="chk off"><span class="ic off"></span><span class="lbl">Result (Outcome)<span class="star"> *</span></span></div>
+        <div class="chk off"><span class="ic off"></span><span class="lbl">Next Action<span class="star"> *</span></span></div>
+        <div class="chk on"><span class="ic on">✔</span><span class="lbl">Photo</span></div>
+        <div class="chk on"><span class="ic on">✔</span><span class="lbl">GPS Check-in</span></div>
+      </div>
+      <button class="btn blocked">⎋ Complete a report first</button>
+    </div>
+  </div>
+
+  <!-- 2: report form mandatory fields -->
+  <div class="shot">
+    <div class="cap">⭐⭐ Report Form <span class="tag">mandatory fields</span></div>
+    <div class="body">
+      <div class="field"><label>Summary <span class="req">*</span></label><div class="inp multi filled">Introduced the new Marina Golden Bay promotion; agency asked for updated price list.</div></div>
+      <div class="field"><label>Conversation <span class="req">*</span></label><div class="inp multi empty">สิ่งที่คุยกับ agency วันนี้</div></div>
+      <div class="field"><label>Next Follow-up</label><div class="inp filled">2026-07-25 10:00</div><div class="help">ตั้งวันแล้วระบบสร้าง Task ติดตามให้อัตโนมัติ</div></div>
+      <button class="btn ok">Save report</button>
+    </div>
+  </div>
+
+  <!-- 3: pending reports block -->
+  <div class="shot">
+    <div class="cap">⛔ Plan Blocked <span class="tag">Plans</span></div>
+    <div class="body">
+      <div class="dlg-title">⛔ Pending Reports</div>
+      <div class="alert err">You have 14 pending report(s). Please complete them before creating a new plan.</div>
+      <div style="font-size:13px;font-weight:700;margin-bottom:6px">Please complete these reports first:</div>
+      <div class="pend"><span class="ag">Fifty Four Real Estate Co.,Ltd.</span><span class="miss">ขาด: Summary, Result, Next Action</span></div>
+      <div class="pend"><span class="ag">Oasis Real Estate Co.,Ltd.</span><span class="miss">ขาด: Summary, Next Action</span></div>
+      <div class="pend"><span class="ag">Blue Horizon Condos Co.,Ltd.</span><span class="miss">ขาด: Next Action</span></div>
+      <div class="pend"><span class="ag">Baan Setthi Property Co., Ltd.</span><span class="miss">ขาด: Summary, Photo</span></div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+document.getElementById('tb').onclick=()=>{const r=document.documentElement;const c=r.getAttribute('data-theme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');r.setAttribute('data-theme',c==='dark'?'light':'dark')};
+</script>

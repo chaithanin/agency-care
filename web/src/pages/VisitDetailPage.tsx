@@ -56,9 +56,9 @@ interface Checkin {
   checkinAt: string;
   checkOutAt?: string | null;
   durationMinutes?: number | null;
-  latitude: number;
-  longitude: number;
-  distanceMeters: number;
+  latitude: number | null;
+  longitude: number | null;
+  distanceMeters: number | null;
   gpsStatus: string;
   isMockGps?: boolean;
   contactName?: string | null;
@@ -122,9 +122,9 @@ async function watermark(file: File, lines: string[]): Promise<Blob> {
 }
 
 const gpsChipColor = (s: string) =>
-  s === 'in_area' ? ('success' as const) : s === 'near' ? ('warning' as const) : ('error' as const);
+  s === 'in_area' ? ('success' as const) : s === 'near' ? ('warning' as const) : s === 'no_gps' ? ('default' as const) : ('error' as const);
 const gpsChipI18nKey = (s: string) =>
-  s === 'in_area' ? 'vd.gpsInArea' : s === 'near' ? 'vd.gpsNear' : 'vd.gpsOut';
+  s === 'in_area' ? 'vd.gpsInArea' : s === 'near' ? 'vd.gpsNear' : s === 'no_gps' ? 'vd.gpsInArea' : 'vd.gpsOut';
 
 export default function VisitDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -159,43 +159,28 @@ export default function VisitDetailPage() {
       navigator.geolocation.getCurrentPosition(resolve, reject, opts),
     );
 
-  const geoErrMsg = (err: GeolocationPositionError): string => {
-    if (err.code === err.PERMISSION_DENIED)
-      return 'Location permission denied. Please allow location access for this site in your browser/phone settings, then try again.';
-    if (err.code === err.POSITION_UNAVAILABLE)
-      return 'Cannot determine your location. Turn on GPS/Location and make sure you have a signal, then try again.';
-    if (err.code === err.TIMEOUT)
-      return 'Getting your location timed out. Move to an open area and try again.';
-    return `Failed to read GPS: ${err.message}`;
-  };
 
   const checkin = async () => {
     setError('');
-    if (!window.isSecureContext) return setError('GPS requires a secure (HTTPS) connection.');
-    if (!navigator.geolocation) return setError(t('vd.noGpsDevice'));
     setBusy(true);
     try {
-      // 1) ลองความแม่นยำสูงก่อน (12s) → 2) ถ้า timeout/ไม่ได้ ลอง low-accuracy (10s, cache 60s)
-      let pos: GeolocationPosition;
-      try {
-        pos = await getPosition({ enableHighAccuracy: true, timeout: 12000, maximumAge: 0 });
-      } catch (e1) {
-        const err = e1 as GeolocationPositionError;
-        if (err.code === err.PERMISSION_DENIED) { setError(geoErrMsg(err)); setBusy(false); return; }
-        pos = await getPosition({ enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 });
+      // GPS ไม่บังคับแล้ว — เก็บพิกัดถ้าได้ (มือถือ), ถ้าไม่ได้ (คอมพิวเตอร์/ไม่อนุญาต) เช็คอินได้เลย
+      let coords: { latitude: number; longitude: number; accuracy?: number } | null = null;
+      if (window.isSecureContext && navigator.geolocation) {
+        try {
+          const pos = await getPosition({ enableHighAccuracy: true, timeout: 12000, maximumAge: 0 });
+          coords = { latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy: pos.coords.accuracy };
+        } catch {
+          try {
+            const pos = await getPosition({ enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 });
+            coords = { latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy: pos.coords.accuracy };
+          } catch { coords = null; } // ไม่มี GPS ก็เช็คอินต่อได้
+        }
       }
-      await api.post(`/visits/plans/${id}/checkin`, {
-        latitude: pos.coords.latitude,
-        longitude: pos.coords.longitude,
-        accuracy: pos.coords.accuracy,
-      });
+      await api.post(`/visits/plans/${id}/checkin`, coords ?? {});
       await load();
     } catch (e) {
-      if (e && typeof e === 'object' && 'code' in e && 'PERMISSION_DENIED' in e) {
-        setError(geoErrMsg(e as GeolocationPositionError));
-      } else {
-        setError(errMsg(e));
-      }
+      setError(errMsg(e));
     } finally {
       setBusy(false);
     }
@@ -504,10 +489,10 @@ function CheckedInSection({
 
   return (
     <Box>
-      <Alert severity={checkin.gpsStatus === 'in_area' ? 'success' : 'warning'} sx={{ mb: 2 }}>
+      <Alert severity={checkin.gpsStatus === 'in_area' || checkin.gpsStatus === 'no_gps' ? 'success' : 'warning'} sx={{ mb: 2 }}>
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-          <Chip size="small" color={gpsChipColor(checkin.gpsStatus)} label={t(gpsChipI18nKey(checkin.gpsStatus))} />
-          <span>{t('vd.distanceAway')} {checkin.distanceMeters} {t('vd.meters')} · {t('vd.checkinTime')} {new Date(checkin.checkinAt).toLocaleTimeString('th-TH')}</span>
+          <Chip size="small" color={gpsChipColor(checkin.gpsStatus)} label={checkin.gpsStatus === 'no_gps' ? 'No GPS' : t(gpsChipI18nKey(checkin.gpsStatus))} />
+          <span>{checkin.distanceMeters != null ? `${t('vd.distanceAway')} ${checkin.distanceMeters} ${t('vd.meters')} · ` : ''}{t('vd.checkinTime')} {new Date(checkin.checkinAt).toLocaleTimeString('th-TH')}</span>
           {checkin.checkOutAt && <span>· {t('vd.checkoutTime')} {new Date(checkin.checkOutAt).toLocaleTimeString('th-TH')}</span>}
           {dur != null && <Chip size="small" label={`${t('vd.totalDur')} ${Math.floor(dur / 60)} ${t('vd.hours')} ${dur % 60} ${t('vd.minutes')}`} />}
           {checkin.isMockGps && <Chip size="small" color="error" label="⚠️ Fake GPS" />}

@@ -74,11 +74,13 @@ export class UpdatePlanStatusDto {
 }
 
 export class CheckinDto {
+  @IsOptional()
   @IsLatitude()
-  latitude!: number;
+  latitude?: number;
 
+  @IsOptional()
   @IsLongitude()
-  longitude!: number;
+  longitude?: number;
 
   @IsOptional()
   @IsNumber()

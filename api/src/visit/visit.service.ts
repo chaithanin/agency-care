@@ -291,9 +291,6 @@ export class VisitService {
     // manager ที่ไม่มี employee ของตัวเอง → บันทึกในนามเซลเจ้าของงาน
     const actingEmpId = emp?.id ?? plan.employeeId;
     if (plan.checkin) throw new BadRequestException('This plan is already checked in');
-    if (plan.agency.latitude == null || plan.agency.longitude == null) {
-      throw new BadRequestException('This agency has no GPS coordinates set — please contact an admin');
-    }
 
     // กันเช็กอินซ้ำร้านเดิมในวันเดียวกัน
     const startOfDay = new Date();
@@ -307,23 +304,25 @@ export class VisitService {
     });
     if (dup) throw new BadRequestException('You already checked in to this agency today');
 
-    const dist = distanceMeters(dto.latitude, dto.longitude, plan.agency.latitude, plan.agency.longitude);
-    // 3 ระดับ
-    let gpsStatus: 'in_area' | 'near' | 'out';
-    if (dist <= this.passRadius) gpsStatus = 'in_area';
-    else if (dist <= this.warnRadius) gpsStatus = 'near';
-    else gpsStatus = 'out';
-    // ไม่บล็อกการเช็คอินนอกรัศมีอีกต่อไป — พิกัด agency ส่วนใหญ่มาจาก geocode อัตโนมัติและยังไม่ verify
-    // การบล็อกทำให้ข้อมูลหายทั้งใบ (sale ไปกดจบงานที่ Matrix แทน) แทนที่จะบันทึกความจริงแล้วให้ manager ตรวจ
+    // GPS ไม่บังคับแล้ว — คำนวณระยะเฉพาะเมื่อมีพิกัดครบทั้งฝั่ง user และ agency
+    const hasGps = dto.latitude != null && dto.longitude != null;
+    const hasAgencyGps = plan.agency.latitude != null && plan.agency.longitude != null;
+    let dist: number | null = null;
+    let gpsStatus: 'in_area' | 'near' | 'out' | 'no_gps' = 'no_gps';
+    if (hasGps && hasAgencyGps) {
+      dist = distanceMeters(dto.latitude!, dto.longitude!, plan.agency.latitude!, plan.agency.longitude!);
+      gpsStatus = dist <= this.passRadius ? 'in_area' : dist <= this.warnRadius ? 'near' : 'out';
+    }
+    // ไม่บล็อกการเช็คอินนอกรัศมี/ไม่มี GPS — บันทึกความจริงแล้วให้ manager ตรวจ
 
     const checkin = await this.prisma.visitCheckin.create({
       data: {
         visitPlanId: plan.id,
         employeeId: actingEmpId,
-        latitude: dto.latitude,
-        longitude: dto.longitude,
+        latitude: dto.latitude ?? null,
+        longitude: dto.longitude ?? null,
         distanceMeters: dist,
-        withinRadius: gpsStatus === 'in_area',
+        withinRadius: gpsStatus === 'in_area' || gpsStatus === 'no_gps',
         gpsStatus,
         accuracyMeters: dto.accuracy,
         isMockGps: dto.isMock ?? false,
@@ -340,7 +339,8 @@ export class VisitService {
     const warn = gpsStatus === 'near' ? ' (⚠️ nearby, outside the accurate radius)'
       : gpsStatus === 'out' ? ` (⚠️ over ${this.warnRadius} m away — flagged for manager review)` : '';
     const mockWarn = dto.isMock ? ' ⚠️ Fake GPS signal detected' : '';
-    return { ...checkin, message: `Check-in successful (${dist} m away)${warn}${mockWarn}` };
+    const where = dist != null ? ` (${dist} m away)` : ' (no GPS)';
+    return { ...checkin, message: `Check-in successful${where}${warn}${mockWarn}` };
   }
 
   // ---- Mandatory Report gate (เฟส 1) — ต้องกรอก report ครบก่อน Complete/Check-out ----
@@ -357,17 +357,14 @@ export class VisitService {
       },
     });
     if (!plan) throw new NotFoundException('Plan not found');
-    const photoCount = (plan.workPhotos?.length ?? 0) + (plan.checkin?.photos?.length ?? 0);
-    const hasGps = !!plan.checkin && plan.checkin.latitude != null && plan.checkin.longitude != null;
     // Conversation ผ่านได้ทั้งช่องใน report หรือมี ConversationLog อย่างน้อย 1 รายการ
     const convCount = await this.prisma.conversationLog.count({ where: { visitPlanId: planId } }).catch(() => 0);
+    // Photo (กล้อง) + GPS (โลเคชั่น) ไม่บังคับแล้ว — เหลือเฉพาะฟิลด์เนื้อหา
     const items = [
       { key: 'summary', label: 'Meeting Summary', ok: !!plan.report?.summary?.trim() },
       { key: 'conversation', label: 'Conversation', ok: !!plan.report?.conversation?.trim() || convCount > 0 },
       { key: 'result', label: 'Result (Outcome)', ok: !!plan.outcome },
       { key: 'nextAction', label: 'Next Action', ok: !!plan.nextActionType },
-      { key: 'photo', label: 'Photo', ok: photoCount > 0 },
-      { key: 'gps', label: 'GPS Check-in', ok: hasGps },
     ];
     const missing = items.filter((i) => !i.ok).map((i) => i.label);
     return { enforced: VisitService.REPORT_GATE_ON, complete: missing.length === 0, items, missing };
@@ -416,14 +413,12 @@ export class VisitService {
 
     const pending: { planId: string; agency: string; planDate: Date; missing: string[] }[] = [];
     for (const p of plans) {
-      const photoCount = (p.workPhotos?.length ?? 0) + (p.checkin?.photos?.length ?? 0);
       const missing: string[] = [];
       if (!p.report?.summary?.trim()) missing.push('Meeting Summary');
       if (!p.report?.conversation?.trim() && !(convMap.get(p.id) ?? 0)) missing.push('Conversation');
       if (!p.outcome) missing.push('Result');
       if (!p.nextActionType) missing.push('Next Action');
-      if (photoCount === 0) missing.push('Photo');
-      if (!(p.checkin && p.checkin.latitude != null)) missing.push('GPS');
+      // Photo/GPS ไม่บังคับแล้ว
       if (missing.length) pending.push({ planId: p.id, agency: p.agency.name, planDate: p.planDate, missing });
     }
     return pending;
@@ -515,10 +510,9 @@ export class VisitService {
       },
     });
     const visited = todayPlans.filter((p) => p.checkin);
-    const isComplete = (p: (typeof todayPlans)[number]) => {
-      const photos = (p.workPhotos?.length ?? 0) + (p.checkin?.photos?.length ?? 0);
-      return !!p.report?.summary?.trim() && !!p.outcome && !!p.nextActionType && photos > 0 && !!p.checkin;
-    };
+    const isComplete = (p: (typeof todayPlans)[number]) =>
+      // Photo/GPS ไม่บังคับแล้ว — นับครบเมื่อมีเนื้อหา report
+      !!p.report?.summary?.trim() && !!p.outcome && !!p.nextActionType;
     const completed = visited.filter(isComplete).length;
     const plansWithoutReport = visited.length - completed;
 

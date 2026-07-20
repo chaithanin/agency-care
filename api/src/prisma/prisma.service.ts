@@ -1242,6 +1242,10 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // VisitReport: ฟิลด์ conversation (mandatory report gate — เฟส 1)
     await this.$executeRawUnsafe(`ALTER TABLE "visit_reports" ADD COLUMN IF NOT EXISTS "conversation" TEXT`).catch(() => {});
+    // ปลดบังคับ GPS: check-in lat/lng/distance เป็น nullable (รองรับคอมพิวเตอร์ที่ไม่มี GPS)
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_checkins" ALTER COLUMN "latitude" DROP NOT NULL`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_checkins" ALTER COLUMN "longitude" DROP NOT NULL`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_checkins" ALTER COLUMN "distance_meters" DROP NOT NULL`).catch(() => {});
 
     // ── Customer duplicate override (ขออนุมัติ manager เมื่อลูกค้าชนสิทธิ์ agency อื่น) ──
     await this.$executeRawUnsafe(`
