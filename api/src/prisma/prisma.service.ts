@@ -1492,5 +1492,29 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "venio_deals_agency_idx" ON "venio_deals"("agency_id")`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "venio_deals_stage_idx" ON "venio_deals"("stage")`).catch(() => {});
     this.logger.log('VenioDeal table ready');
+
+    // one-time i18n cleanup — แปล in-app notification เก่าที่ยังเป็นไทย → English
+    // (records ที่ถูกส่งก่อน i18n fix); UPDATE เป็น idempotent กลายเป็น no-op หลังรันครั้งแรก
+    const nt: [string, string][] = [
+      ['🔴 Report ค้างเกินกำหนด', '🔴 Reports over SLA'],
+      ['⭐ มี Report ค้าง', '⭐ Pending reports'],
+      ['📋 ยังไม่ได้สร้างแผนวันนี้', '📋 No plan created today'],
+      ['⚠️ Sales ยังไม่สร้างแผนวันนี้', '⚠️ Sales has no plan today'],
+      ['📣 เรื่องถูกส่งต่อผู้จัดการ', '📣 Escalated to management'],
+      ['📊 ดีลที่ต้องดูแลวันนี้', '📊 Deals to follow up today'],
+    ];
+    for (const [th, en] of nt) {
+      await this.$executeRawUnsafe(
+        `UPDATE "in_app_notifications" SET "title" = $1 WHERE "title" = $2`, en, th,
+      ).catch(() => {});
+    }
+    // parametric titles/bodies — ใช้ regex แทนค่าพารามิเตอร์ (…) ด้วย LIKE
+    await this.$executeRawUnsafe(
+      `UPDATE "in_app_notifications" SET "title" = 'Tomorrow''s plan incomplete' WHERE "title" LIKE 'พรุ่งนี้แผนไม่ครบ%'`,
+    ).catch(() => {});
+    await this.$executeRawUnsafe(
+      `UPDATE "in_app_notifications" SET "body" = 'Please schedule your plans.' WHERE "body" LIKE 'กรุณาจัดตารางงาน%'`,
+    ).catch(() => {});
+    this.logger.log('i18n notification cleanup done');
   }
 }

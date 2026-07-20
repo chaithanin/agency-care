@@ -37,7 +37,7 @@ export class NotificationService {
 
   async sendEmail(to: string, subject: string, html: string): Promise<boolean> {
     const m = this.getMailer();
-    if (!m) { this.logger.warn('SMTP ไม่ได้ตั้งค่า — ข้ามอีเมล'); return false; }
+    if (!m) { this.logger.warn('SMTP not configured — skipping email'); return false; }
     await m.sendMail({ from: this.config.get('MAIL_FROM', 'Agency Care <noreply@agencycare.local>'), to, subject, html });
     return true;
   }
@@ -151,17 +151,17 @@ export class NotificationService {
       const cnt = byEmp.get(s.id) ?? 0;
       if (cnt >= minPlans) continue;
       const text =
-        `⚠️ เตือนจัดตารางงานพรุ่งนี้ (${label})\n` +
-        `${s.name} — ขณะนี้มีแผน ${cnt}/${minPlans} แผน\n` +
-        `กรุณาจัดตารางงานให้ครบอย่างน้อย ${minPlans} แผน/วัน 🙏`;
+        `⚠️ Schedule reminder for tomorrow (${label})\n` +
+        `${s.name} — currently has ${cnt}/${minPlans} plans\n` +
+        `Please schedule at least ${minPlans} plans/day 🙏`;
       let sent = false; let reason: string | undefined;
       if (s.lineUserId && this.token) {
         try { await this.pushMessage(s.lineUserId, text); sent = true; }
         catch (err) { reason = (err as Error).message; }
       } else { reason = 'LINE not linked'; }
       if (s.userId) {
-        await this.createInApp(s.userId, `พรุ่งนี้แผนไม่ครบ (${cnt}/${minPlans})`,
-          `กรุณาจัดตารางงานอย่างน้อย ${minPlans} แผน`, 'plan_reminder', '/agency-matrix').catch(() => {});
+        await this.createInApp(s.userId, `Tomorrow's plan incomplete (${cnt}/${minPlans})`,
+          `Please schedule at least ${minPlans} plans`, 'plan_reminder', '/agency-matrix').catch(() => {});
       }
       results.push({ employee: s.name, count: cnt, sent, reason });
     }
@@ -409,7 +409,7 @@ export class NotificationService {
     try {
       const sched = await this.notifyDailySchedule();
       const r     = await this.notifyPendingVisits();
-      this.logger.log(`08:00: ตาราง ${sched.results.filter(x => x.sent).length}/${sched.total} · ค้าง ${r.results.filter(x => x.sent).length}/${r.totalEmployees}`);
+      this.logger.log(`08:00: scheduled ${sched.results.filter(x => x.sent).length}/${sched.total} · pending ${r.results.filter(x => x.sent).length}/${r.totalEmployees}`);
     } catch (e) { this.logger.error(`08:00: ${(e as Error).message}`); }
   }
 
@@ -472,7 +472,7 @@ export class NotificationService {
     if (this.config.get('DAILY_SUMMARY_ENABLED') !== 'true') return;
     try {
       const r = await this.dailyAdminSummary();
-      this.logger.log(`18:00 สรุป: LINE ${r.line} · email ${r.email} · in-app ${r.inApp}`);
+      this.logger.log(`18:00 summary: LINE ${r.line} · email ${r.email} · in-app ${r.inApp}`);
     } catch (e) { this.logger.error(`18:00: ${(e as Error).message}`); }
   }
 
@@ -481,7 +481,7 @@ export class NotificationService {
     if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
     try {
       const r = await this.notifyTomorrowSchedule();
-      this.logger.log(`19:00 พรุ่งนี้: ${r.results.filter(x => x.sent).length}/${r.results.length}`);
+      this.logger.log(`19:00 tomorrow: ${r.results.filter(x => x.sent).length}/${r.results.length}`);
     } catch (e) { this.logger.error(`19:00: ${(e as Error).message}`); }
   }
 
@@ -491,7 +491,7 @@ export class NotificationService {
     if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
     try {
       const r = await this.notifyUnderplanned();
-      this.logger.log(`19:30 แผนพรุ่งนี้ไม่ครบ 3: เตือน ${r.notified} คน`);
+      this.logger.log(`19:30 tomorrow plans <3: reminded ${r.notified}`);
     } catch (e) { this.logger.error(`19:30 underplanned: ${(e as Error).message}`); }
   }
 
