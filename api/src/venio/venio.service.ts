@@ -24,6 +24,8 @@ export interface NormalizedDeal {
   expectedCloseDate: string | null;
   probability: number;
   notes: string;
+  interest?: string | null;  // โครงการที่สนใจ (จาก Booking ที่ import)
+  unit?: string | null;      // เลขห้อง/ยูนิต (จาก Booking ที่ import)
 }
 
 export interface NormalizedExpense {
@@ -331,7 +333,25 @@ export class VenioService {
     if (res.status === 204) return { scopeReady: false, deals: [] as NormalizedDeal[] };
     if (!res.ok) throw new Error(`Venio deals ${res.status}: ${(await res.text()).slice(0, 200)}`);
     const j = await res.json();
-    return { scopeReady: true, deals: this.normalizeDeals(j) };
+    const deals = this.normalizeDeals(j);
+    await this.enrichWithBooking(deals); // เติม Interested(โครงการ) + Unit จาก Booking ที่ import ไว้
+    return { scopeReady: true, deals };
+  }
+
+  // join Booking ตาม venioDealNo → เติมโครงการที่สนใจ + เลขห้อง (มีเฉพาะดีลที่ import เข้ามาแล้ว)
+  private async enrichWithBooking(deals: NormalizedDeal[]) {
+    const nos = [...new Set(deals.map((d) => d.no).filter(Boolean))];
+    if (!nos.length) return;
+    const bookings = await this.prisma.booking.findMany({
+      where: { venioDealNo: { in: nos } },
+      select: { venioDealNo: true, projectName: true, interestedProjects: true, unit: true },
+    }).catch(() => [] as any[]);
+    const map = new Map(bookings.map((b) => [b.venioDealNo, b]));
+    for (const d of deals) {
+      const b = map.get(d.no);
+      d.interest = b ? (b.projectName || (b.interestedProjects ?? [])[0] || null) : null;
+      d.unit = b?.unit ?? null;
+    }
   }
 
   // debug — คืน raw sample ของ deal 2 รายการ (ดูโครงสร้าง assignToUser)

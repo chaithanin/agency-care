@@ -186,7 +186,7 @@ const MATRIX_COLS: { key: keyof SummaryMatrixRow; label: string; group: string }
   { key: 'holding', label: 'Holding', group: 'Meet Customer' },
   { key: 'orientation', label: 'Orientation', group: 'Meet Agency' },
   { key: 'call', label: 'Call', group: 'Meet Agency' },
-  { key: 'training', label: 'Internal Training', group: 'Meet Agency' },
+  { key: 'training', label: 'Old Customer', group: 'Meet Agency' },
   { key: 'visit_agency', label: 'Visit Agency Office', group: 'Visit' },
   { key: 'other', label: 'Other', group: 'Visit' },
 ];
@@ -243,6 +243,7 @@ export function openSaleActivitySummary(
 export interface DealSummaryRow {
   no: string; name: string; value: number; customerName: string;
   stage: string; expectedCloseDate: string | null; probability: number;
+  interest?: string | null; unit?: string | null; // โครงการที่สนใจ + เลขห้อง
 }
 export function openDealSummaryReport(rows: DealSummaryRow[], opts: { subtitle?: string } = {}): boolean {
   const money = (n: number) => `THB ${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
@@ -252,6 +253,8 @@ export function openDealSummaryReport(rows: DealSummaryRow[], opts: { subtitle?:
       <td style="${col}white-space:nowrap;color:#1d4ed8;font-weight:600">${esc(r.no)}</td>
       <td style="${col}">${esc(r.customerName || '-')}</td>
       <td style="${col}">${esc(r.name || '-')}</td>
+      <td style="${col}">${esc(r.interest || '-')}</td>
+      <td style="${col}text-align:center">${esc(r.unit || '-')}</td>
       <td style="${col}text-align:center">${esc(r.stage || '-')}</td>
       <td style="${col}white-space:nowrap">${r.expectedCloseDate ? fmtDate(r.expectedCloseDate) : '-'}</td>
       <td style="${col}text-align:center">${Math.round(r.probability || 0)}%</td>
@@ -266,8 +269,9 @@ export function openDealSummaryReport(rows: DealSummaryRow[], opts: { subtitle?:
     <span>Agency Care · Powered by Venio</span><span>Total ${rows.length} deals · Value ${money(total)}</span></div>
     <table style="width:100%;border-collapse:collapse">
       <tr><th style="${hStyle}">Deal No.</th><th style="${hStyle}">Agency / Customer</th><th style="${hStyle}">Deal Name</th>
+      <th style="${hStyle}">Interested</th><th style="${hStyle}">Unit</th>
       <th style="${hStyle}">Stage</th><th style="${hStyle}">Expected Close</th><th style="${hStyle}">Interest</th><th style="${hStyle}">Deal Value</th></tr>
-      ${body || `<tr><td colspan="7" style="${col}text-align:center;color:#94a3b8">No deals</td></tr>`}
+      ${body || `<tr><td colspan="9" style="${col}text-align:center;color:#94a3b8">No deals</td></tr>`}
     </table>
     <div class="no-print" style="margin-top:20px;text-align:center"><button onclick="window.print()" style="padding:10px 32px;background:#1d4ed8;color:#fff;border:none;border-radius:6px;font-size:14px;cursor:pointer">🖨️ Save as PDF / Print</button></div>
     <script>window.addEventListener('load',function(){setTimeout(function(){try{window.focus();window.print();}catch(e){}},500);});</script>

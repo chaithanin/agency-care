@@ -26,6 +26,8 @@ interface Deal {
   expectedCloseDate: string | null;
   probability: number;
   notes: string;
+  interest?: string | null; // โครงการที่สนใจ (จาก Booking)
+  unit?: string | null;     // เลขห้อง (จาก Booking)
 }
 
 const money = (n: number) => `THB ${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;

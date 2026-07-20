@@ -44,8 +44,9 @@ function computeRange(period: Period, ref: string): { from: string; to: string }
   if (isNaN(d.getTime())) return { from: ref, to: ref };
   if (period === 'day') return { from: toISO(d), to: toISO(d) };
   if (period === 'week') {
-    const s = new Date(d); s.setDate(d.getDate() - d.getDay()); // Sunday
-    const e = new Date(s); e.setDate(s.getDate() + 6);          // Saturday
+    // สัปดาห์เริ่มนับจากวันที่เลือก (reference) ไป 7 วัน เช่น 13 → 13–19
+    const s = new Date(d);
+    const e = new Date(s); e.setDate(s.getDate() + 6);
     return { from: toISO(s), to: toISO(e) };
   }
   const s = new Date(d.getFullYear(), d.getMonth(), 1);
