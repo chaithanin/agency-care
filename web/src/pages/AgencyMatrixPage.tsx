@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box, Typography, Paper, Stack, TextField, MenuItem, Button, IconButton, Chip,
   Dialog, DialogTitle, DialogContent, DialogActions, CircularProgress, Alert,
@@ -6,7 +6,7 @@ import {
   Table, TableHead, TableBody, TableRow, TableCell,
 } from '@mui/material';
 import {
-  Refresh, MyLocation, CameraAlt, Delete, SwapHoriz, Phone, Check, Close, EventRepeat as EventRepeatIcon, Lock,
+  Refresh, MyLocation, CameraAlt, UploadFile, Delete, SwapHoriz, Phone, Check, Close, EventRepeat as EventRepeatIcon, Lock,
 } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
 import { useRealtime } from '../realtime/realtime';
@@ -442,6 +442,12 @@ function CellDialog({
   const [gpsLoading, setGpsLoading] = useState(false);
   const [photoBlob, setPhotoBlob] = useState<Blob | null>(null);
   const [camOpen, setCamOpen] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const onPickFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (f) setPhotoBlob(f);
+  };
   const [saving, setSaving] = useState(false);
   const [subOpen, setSubOpen] = useState(false);
   const [rsOpen, setRsOpen] = useState(false);
@@ -539,9 +545,16 @@ function CellDialog({
             <Button size="small" variant="outlined" disabled={locked} startIcon={gpsLoading ? <CircularProgress size={14} /> : <MyLocation />} onClick={captureGps}>
               {gps ? 'Location set ✓' : 'Get location'}
             </Button>
-            <Button size="small" variant="outlined" disabled={locked} startIcon={<CameraAlt />} onClick={() => setCamOpen(true)}>
-              {photoBlob ? 'Retake' : 'Take photo'}
-            </Button>
+            {cell.type === 'call' ? (
+              <Button size="small" variant="outlined" disabled={locked} startIcon={<UploadFile />} onClick={() => fileRef.current?.click()}>
+                {photoBlob ? 'Change photo' : 'Upload photo'}
+              </Button>
+            ) : (
+              <Button size="small" variant="outlined" disabled={locked} startIcon={<CameraAlt />} onClick={() => setCamOpen(true)}>
+                {photoBlob ? 'Retake' : 'Take photo'}
+              </Button>
+            )}
+            <input ref={fileRef} type="file" accept="image/*" hidden onChange={onPickFile} />
           </Stack>
           {gps && <Typography variant="caption" color="text.secondary" display="block">📍 {gps.latitude.toFixed(5)}, {gps.longitude.toFixed(5)}</Typography>}
           {photoBlob ? (

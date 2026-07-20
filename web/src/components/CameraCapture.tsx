@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Dialog, DialogContent, DialogActions, Button, Box, CircularProgress, Typography } from '@mui/material';
+import { Dialog, DialogContent, DialogActions, Button, Box, CircularProgress, Typography, IconButton, Tooltip } from '@mui/material';
 import CameraAltIcon from '@mui/icons-material/CameraAlt';
+import FlipCameraIosIcon from '@mui/icons-material/FlipCameraIos';
 import { useT } from '../i18n';
 
 // In-app camera (getUserMedia) — photo capture only, no file picker option
@@ -18,6 +19,7 @@ export default function CameraCapture({
   const streamRef = useRef<MediaStream | null>(null);
   const [err, setErr] = useState('');
   const [ready, setReady] = useState(false);
+  const [facing, setFacing] = useState<'environment' | 'user'>('environment'); // หลัง/หน้า
 
   const stop = () => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -33,7 +35,7 @@ export default function CameraCapture({
       try {
         if (!navigator.mediaDevices?.getUserMedia) throw new Error(t('camera.noSupport'));
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' } },
+          video: { facingMode: { ideal: facing } },
           audio: false,
         });
         if (cancelled) {
@@ -55,7 +57,7 @@ export default function CameraCapture({
       stop();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, facing]);
 
   const capture = () => {
     const v = videoRef.current;
@@ -88,8 +90,16 @@ export default function CameraCapture({
         ) : (
           <Box sx={{ position: 'relative', minHeight: 240 }}>
             {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
-            <video ref={videoRef} playsInline muted style={{ width: '100%', borderRadius: 8, background: '#000' }} />
+            <video ref={videoRef} playsInline muted style={{ width: '100%', borderRadius: 8, background: '#000', transform: facing === 'user' ? 'scaleX(-1)' : 'none' }} />
             {!ready && <CircularProgress sx={{ position: 'absolute', top: '45%', left: '47%' }} />}
+            <Tooltip title={facing === 'environment' ? 'สลับกล้องหน้า' : 'สลับกล้องหลัง'}>
+              <IconButton
+                onClick={() => setFacing((f) => (f === 'environment' ? 'user' : 'environment'))}
+                sx={{ position: 'absolute', top: 8, right: 8, bgcolor: 'rgba(0,0,0,0.5)', color: '#fff', '&:hover': { bgcolor: 'rgba(0,0,0,0.7)' } }}
+              >
+                <FlipCameraIosIcon />
+              </IconButton>
+            </Tooltip>
           </Box>
         )}
       </DialogContent>
