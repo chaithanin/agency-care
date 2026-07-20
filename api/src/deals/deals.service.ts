@@ -512,7 +512,11 @@ export class DealsService {
   }
 
   // ── Kanban board ───────────────────────────────────────────────────────
-  async board(user: RequestUser, f: { owner?: string; saleId?: string; closerId?: string; agencyId?: string; project?: string; q?: string; label?: string; nextAction?: string }) {
+  async board(user: RequestUser, f: {
+    owner?: string; saleId?: string; closerId?: string; agencyId?: string; project?: string;
+    q?: string; label?: string; nextAction?: string;
+    probability?: string; stages?: string; dateField?: string; dateFrom?: string; dateTo?: string;
+  }) {
     const stages = await this.prisma.dealStage.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } });
 
     const where: any = { deletedAt: null }; // ดีลที่ถูกลบไม่ขึ้นบอร์ดและไม่ถูกนับในยอด
@@ -548,7 +552,32 @@ export class DealsService {
     else if (f.nextAction === 'upcoming') where.nextFollowUpAt = { gte: now };
     else if (f.nextAction === 'none') where.nextFollowUpAt = null;
 
-    const deals = await this.prisma.booking.findMany({ where, orderBy: { updatedAt: 'desc' }, take: 1000 });
+    // label = 'none' → ดีลที่ไม่มี label เลย
+    if (f.label === '__none__') where.labels = { isEmpty: true };
+
+    // probability bucket (Very Low … Very High)
+    const PROB: Record<string, [number, number]> = { vlow: [0, 20], low: [21, 40], med: [41, 60], high: [61, 80], vhigh: [81, 100] };
+    if (f.probability && PROB[f.probability]) {
+      const [lo, hi] = PROB[f.probability];
+      where.probability = { gte: lo, lte: hi };
+    }
+
+    // stage multi-select (คั่นด้วย comma)
+    if (f.stages) {
+      const list = f.stages.split(',').map((s) => s.trim()).filter(Boolean);
+      if (list.length) where.status = { in: list };
+    }
+
+    // date range ตามชนิดวันที่ที่เลือก
+    if (f.dateFrom || f.dateTo) {
+      const field = ({ created: 'createdAt', deal: 'bookingDate', expected: 'expireDate', stage: 'stageChangedAt' } as Record<string, string>)[f.dateField ?? 'created'] ?? 'createdAt';
+      const range: any = {};
+      if (f.dateFrom) range.gte = new Date(f.dateFrom);
+      if (f.dateTo) range.lte = new Date(`${f.dateTo}T23:59:59`);
+      where[field] = range;
+    }
+
+    const deals = await this.prisma.booking.findMany({ where, orderBy: { updatedAt: 'desc' }, take: 2000 });
 
     // ชื่อ sale/closer/agency
     const userIds = [...new Set(deals.flatMap((d) => [d.saleId, d.closerId]).filter(Boolean))] as string[];

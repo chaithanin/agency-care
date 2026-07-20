@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
   Box, Typography, Card, CardContent, Chip, Stack, Avatar, TextField, MenuItem,
   CircularProgress, Alert, Snackbar, IconButton, Tooltip, Button, Dialog, DialogTitle,
@@ -19,6 +19,7 @@ import ClearIcon from '@mui/icons-material/Clear';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import AssessmentIcon from '@mui/icons-material/Assessment';
 import CloudSyncIcon from '@mui/icons-material/CloudSync';
+import CheckIcon from '@mui/icons-material/Check';
 import LinearProgress from '@mui/material/LinearProgress';
 import { ToggleButton, ToggleButtonGroup, Autocomplete, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Paper } from '@mui/material';
 import { api, errMsg } from '../api/client';
@@ -75,6 +76,11 @@ export default function DealsPage() {
   const [agencyId, setAgencyId] = useState('');
   const [project, setProject] = useState('');
   const [label, setLabel] = useState('');
+  const [probability, setProbability] = useState('');
+  const [stageSel, setStageSel] = useState<string[]>([]); // ว่าง = ทุก stage
+  const [dateField, setDateField] = useState('created');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [view, setView] = useState<'kanban' | 'list'>(() => (localStorage.getItem('deals_view') as any) || 'kanban');
   const [meta, setMeta] = useState<DealsMeta>({ owners: [], agencies: [], projects: [], labels: [] });
   const [stagesOpen, setStagesOpen] = useState(false);
@@ -105,6 +111,9 @@ export default function DealsPage() {
       if (agencyId) params.agencyId = agencyId;
       if (project) params.project = project;
       if (label) params.label = label;
+      if (probability) params.probability = probability;
+      if (stageSel.length) params.stages = stageSel.join(',');
+      if (dateFrom || dateTo) { params.dateField = dateField; if (dateFrom) params.dateFrom = dateFrom; if (dateTo) params.dateTo = dateTo; }
       const { data } = await api.get<Board>('/deals/board', { params });
       setBoard(data);
     } catch (e) {
@@ -112,7 +121,7 @@ export default function DealsPage() {
     } finally {
       setLoading(false);
     }
-  }, [q, nextAction, ownerId, agencyId, project, label]);
+  }, [q, nextAction, ownerId, agencyId, project, label, probability, stageSel, dateField, dateFrom, dateTo]);
 
   useEffect(() => {
     api.get<DealsMeta>('/deals/meta').then((r) => setMeta(r.data)).catch(() => {});
@@ -159,82 +168,120 @@ export default function DealsPage() {
   };
 
   const totals = board?.totals;
-  const activeFilters = [ownerId, agencyId, project, label, nextAction, q].filter(Boolean).length;
-  const clearFilters = () => { setOwnerId(''); setAgencyId(''); setProject(''); setLabel(''); setNextAction(''); setQ(''); };
+  const activeFilters = [ownerId, agencyId, project, label, nextAction, q, probability, dateFrom, dateTo].filter(Boolean).length + stageSel.length;
+  const clearFilters = () => {
+    setOwnerId(''); setAgencyId(''); setProject(''); setLabel(''); setNextAction(''); setQ('');
+    setProbability(''); setStageSel([]); setDateFrom(''); setDateTo('');
+  };
+  const stageOpts = board?.columns ?? [];
 
   return (
     <Box sx={{ p: 2 }}>
-      <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: 1.5, flexWrap: 'wrap', gap: 1 }}>
+      <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: 2, flexWrap: 'wrap', gap: 1 }}>
         <Typography variant="h5" fontWeight={700}>Deals</Typography>
         {totals && (
           <Chip size="small" label={`${totals.count} deals · ${totals.units} units · ${money(totals.value)}`} />
         )}
         <Box sx={{ flex: 1 }} />
-        <ToggleButtonGroup
-          size="small" exclusive value={view}
-          onChange={(_, v) => v && setView(v)}
-        >
+        <ToggleButtonGroup size="small" exclusive value={view} onChange={(_, v) => v && setView(v)}>
           <ToggleButton value="kanban"><Tooltip title="Kanban"><ViewKanbanIcon fontSize="small" /></Tooltip></ToggleButton>
           <ToggleButton value="list"><Tooltip title="ตาราง"><TableRowsIcon fontSize="small" /></Tooltip></ToggleButton>
         </ToggleButtonGroup>
         <Tooltip title="รายงาน"><IconButton onClick={() => setReportOpen(true)}><AssessmentIcon /></IconButton></Tooltip>
         <Tooltip title="รีเฟรช"><IconButton onClick={load}><RefreshIcon /></IconButton></Tooltip>
-        {isManager && (
-          <Tooltip title="ตั้งค่า stage"><IconButton onClick={() => setStagesOpen(true)}><SettingsIcon /></IconButton></Tooltip>
-        )}
-        {isManager && (
-          <Tooltip title="นำเข้าดีลจาก Venio"><IconButton onClick={() => setVenioOpen(true)}><CloudSyncIcon /></IconButton></Tooltip>
-        )}
+        {isManager && <Tooltip title="ตั้งค่า stage"><IconButton onClick={() => setStagesOpen(true)}><SettingsIcon /></IconButton></Tooltip>}
+        {isManager && <Tooltip title="นำเข้าดีลจาก Venio"><IconButton onClick={() => setVenioOpen(true)}><CloudSyncIcon /></IconButton></Tooltip>}
         <Button variant="contained" startIcon={<AddIcon />} onClick={() => setNewDealOpen(true)}>ดีลใหม่</Button>
       </Stack>
 
-      {/* Filter bar */}
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2, flexWrap: 'wrap', gap: 1 }}>
-        <TextField
-          size="small" placeholder="ค้นชื่อ / เลขดีล / เบอร์ / โครงการ"
-          value={q} onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 220 }}
-        />
-        <Autocomplete
-          size="small" sx={{ minWidth: 170 }} options={meta.owners}
-          getOptionLabel={(o) => o.name}
-          value={meta.owners.find((o) => o.id === ownerId) ?? null}
-          onChange={(_, v) => setOwnerId(v?.id ?? '')}
-          renderInput={(p) => <TextField {...p} label="เจ้าของ (Sale/Closer)" />}
-        />
-        <Autocomplete
-          size="small" sx={{ minWidth: 170 }} options={meta.agencies}
-          getOptionLabel={(o) => o.name}
-          value={meta.agencies.find((o) => o.id === agencyId) ?? null}
-          onChange={(_, v) => setAgencyId(v?.id ?? '')}
-          renderInput={(p) => <TextField {...p} label="Agency" />}
-        />
-        {meta.projects.length > 0 && (
-          <Autocomplete
-            size="small" sx={{ minWidth: 150 }} options={meta.projects}
-            value={project || null} onChange={(_, v) => setProject(v ?? '')}
-            renderInput={(p) => <TextField {...p} label="โครงการ" />}
-          />
-        )}
-        {meta.labels.length > 0 && (
-          <Autocomplete
-            size="small" sx={{ minWidth: 130 }} options={meta.labels}
-            value={label || null} onChange={(_, v) => setLabel(v ?? '')}
-            renderInput={(p) => <TextField {...p} label="Label" />}
-          />
-        )}
-        <TextField
-          size="small" select label="Next action" value={nextAction}
-          onChange={(e) => setNextAction(e.target.value)} sx={{ minWidth: 140 }}
-        >
-          <MenuItem value="">ทั้งหมด</MenuItem>
-          <MenuItem value="overdue">เลยกำหนด</MenuItem>
-          <MenuItem value="upcoming">มีนัดถัดไป</MenuItem>
-          <MenuItem value="none">ยังไม่ตั้งนัด</MenuItem>
-        </TextField>
-        {activeFilters > 0 && (
-          <Button size="small" startIcon={<ClearIcon />} onClick={clearFilters}>ล้าง ({activeFilters})</Button>
-        )}
-      </Stack>
+      <Box sx={{ display: 'flex', gap: 2, alignItems: 'flex-start' }}>
+        {/* ── Filter sidebar (ซ้าย) แบบ Venio ── */}
+        <Box sx={{ width: 232, flexShrink: 0, display: { xs: 'none', md: 'block' } }}>
+          <Stack direction="row" alignItems="center" sx={{ mb: 1 }}>
+            <Typography fontSize={13} fontWeight={700} color="text.secondary" sx={{ flex: 1 }}>ตัวกรอง</Typography>
+            {activeFilters > 0 && <Button size="small" sx={{ minWidth: 0 }} onClick={clearFilters}>ล้างทั้งหมด</Button>}
+          </Stack>
+
+          <FilterSection title="Owner">
+            <Autocomplete
+              size="small" options={meta.owners} getOptionLabel={(o) => o.name}
+              value={meta.owners.find((o) => o.id === ownerId) ?? null}
+              onChange={(_, v) => setOwnerId(v?.id ?? '')}
+              renderInput={(p) => <TextField {...p} placeholder="ทุกคน" />}
+            />
+          </FilterSection>
+
+          {meta.projects.length > 0 && (
+            <FilterSection title="Interested In">
+              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+                {meta.projects.map((p) => (
+                  <Chip key={p} label={p} size="small"
+                    variant={project === p ? 'filled' : 'outlined'}
+                    color={project === p ? 'primary' : 'default'}
+                    onClick={() => setProject(project === p ? '' : p)} />
+                ))}
+              </Box>
+            </FilterSection>
+          )}
+
+          {meta.labels.length > 0 && (
+            <FilterSection title="Labels">
+              <SidebarRow active={label === ''} onClick={() => setLabel('')} text="All" />
+              {meta.labels.map((l) => (
+                <SidebarRow key={l} active={label === l} onClick={() => setLabel(l)} dot={labelColor(l)} text={l} />
+              ))}
+              <SidebarRow active={label === '__none__'} onClick={() => setLabel('__none__')} dot="#9CA3AF" text="No Labels" />
+            </FilterSection>
+          )}
+
+          <FilterSection title="Next Action">
+            {([['', 'All'], ['upcoming', 'Upcoming'], ['overdue', 'Overdue'], ['none', 'None']] as [string, string][]).map(([v, t]) => (
+              <SidebarRow key={v} active={nextAction === v} onClick={() => setNextAction(v)} text={t} />
+            ))}
+          </FilterSection>
+        </Box>
+
+        {/* ── Main content ── */}
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          {/* Top filter chips */}
+          <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2, flexWrap: 'wrap', gap: 1 }}>
+            <TextField size="small" placeholder="ค้นชื่อ / เลขดีล / เบอร์" value={q} onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 200 }} />
+            <Autocomplete
+              size="small" sx={{ minWidth: 180 }} options={meta.agencies} getOptionLabel={(o) => o.name}
+              value={meta.agencies.find((o) => o.id === agencyId) ?? null}
+              onChange={(_, v) => setAgencyId(v?.id ?? '')}
+              renderInput={(p) => <TextField {...p} label="Agency" />}
+            />
+            <TextField size="small" select label="Probability" value={probability} onChange={(e) => setProbability(e.target.value)} sx={{ minWidth: 150 }}>
+              <MenuItem value="">ทั้งหมด</MenuItem>
+              <MenuItem value="vlow">Very Low (0-20%)</MenuItem>
+              <MenuItem value="low">Low (21-40%)</MenuItem>
+              <MenuItem value="med">Medium (41-60%)</MenuItem>
+              <MenuItem value="high">High (61-80%)</MenuItem>
+              <MenuItem value="vhigh">Very High (81-100%)</MenuItem>
+            </TextField>
+            <TextField
+              size="small" select label="Deal Stage" value={stageSel}
+              SelectProps={{ multiple: true, renderValue: (s: any) => ((s as string[]).length ? `${(s as string[]).length} stage` : 'ทั้งหมด') }}
+              onChange={(e) => setStageSel(typeof e.target.value === 'string' ? e.target.value.split(',') : (e.target.value as string[]))}
+              sx={{ minWidth: 150 }}
+            >
+              {stageOpts.map((s) => (
+                <MenuItem key={s.key} value={s.key}>
+                  <Checkbox size="small" checked={stageSel.includes(s.key)} />{s.label}
+                </MenuItem>
+              ))}
+            </TextField>
+            <TextField size="small" select label="Date" value={dateField} onChange={(e) => setDateField(e.target.value)} sx={{ minWidth: 120 }}>
+              <MenuItem value="created">Created</MenuItem>
+              <MenuItem value="deal">Deal Date</MenuItem>
+              <MenuItem value="expected">Expected Close</MenuItem>
+              <MenuItem value="stage">Stage Changed</MenuItem>
+            </TextField>
+            <TextField size="small" type="date" label="From" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 145 }} />
+            <TextField size="small" type="date" label="To" value={dateTo} onChange={(e) => setDateTo(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 145 }} />
+            {activeFilters > 0 && <Button size="small" startIcon={<ClearIcon />} onClick={clearFilters}>ล้าง ({activeFilters})</Button>}
+          </Stack>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
       {loading && <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box>}
@@ -344,6 +391,8 @@ export default function DealsPage() {
           )}
         </>
       )}
+        </Box>
+      </Box>
 
       {stagesOpen && <StageManager onClose={() => { setStagesOpen(false); load(); }} />}
       {venioOpen && <VenioImportDialog onClose={() => setVenioOpen(false)} onDone={() => { load(); }} />}
@@ -1174,5 +1223,35 @@ function VenioImportDialog({ onClose, onDone }: { onClose: () => void; onDone: (
         {!result && <Button variant="contained" onClick={run} disabled={busy}>{busy ? 'กำลังนำเข้า…' : 'นำเข้า'}</Button>}
       </DialogActions>
     </Dialog>
+  );
+}
+
+// ── ตัวช่วย filter sidebar แบบ Venio ────────────────────────────────────
+const LABEL_COLOR: Record<string, string> = { FQ: '#7C3AED', TC: '#14B8A6', TQ: '#EC4899', FO: '#F59E0B', TO: '#3B82F6' };
+function labelColor(l: string) { return LABEL_COLOR[l] ?? '#9CA3AF'; }
+
+function FilterSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <Box sx={{ mb: 2 }}>
+      <Typography fontSize={13} fontWeight={700} sx={{ mb: 0.75, borderBottom: '1px solid', borderColor: 'divider', pb: 0.5 }}>{title}</Typography>
+      {children}
+    </Box>
+  );
+}
+
+function SidebarRow({ active, onClick, text, dot }: { active: boolean; onClick: () => void; text: string; dot?: string }) {
+  return (
+    <Stack
+      direction="row" alignItems="center" spacing={1} onClick={onClick}
+      sx={{
+        px: 1, py: 0.5, borderRadius: 1, cursor: 'pointer',
+        bgcolor: active ? 'action.selected' : 'transparent',
+        '&:hover': { bgcolor: 'action.hover' },
+      }}
+    >
+      {dot && <Box sx={{ width: 10, height: 10, borderRadius: '3px', bgcolor: dot, flexShrink: 0 }} />}
+      <Typography fontSize={13} sx={{ flex: 1 }} color={active ? 'text.primary' : 'text.secondary'} fontWeight={active ? 600 : 400}>{text}</Typography>
+      {active && <CheckIcon sx={{ fontSize: 15, color: 'primary.main' }} />}
+    </Stack>
   );
 }

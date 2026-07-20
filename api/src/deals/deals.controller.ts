@@ -18,8 +18,13 @@ export class DealsController {
     @Query('label') label?: string,
     @Query('nextAction') nextAction?: string,
     @Query('q') q?: string,
+    @Query('probability') probability?: string,
+    @Query('stages') stages?: string,
+    @Query('dateField') dateField?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
   ) {
-    return this.service.board(user, { owner, saleId, closerId, agencyId, project, label, nextAction, q });
+    return this.service.board(user, { owner, saleId, closerId, agencyId, project, label, nextAction, q, probability, stages, dateField, dateFrom, dateTo });
   }
 
   @Post()
