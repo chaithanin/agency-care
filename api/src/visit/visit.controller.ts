@@ -211,9 +211,8 @@ export class VisitController {
   // ---- Check-out ----
   @Post('checkins/:checkinId/checkout')
   async checkout(@CurrentUser() user: RequestUser, @Param('checkinId') checkinId: string) {
-    // Gate: a Conversation must be recorded before checking out
-    const ck = await this.prisma.visitCheckin.findUnique({ where: { id: checkinId }, select: { visitPlanId: true } });
-    if (ck?.visitPlanId) await this.workflowSvc.assertCanCheckout(ck.visitPlanId);
+    // Gate เต็ม (Mandatory Report — เฟส 1) อยู่ใน service.checkout() แล้ว
+    // ครอบคลุม Conversation + Summary/Result/Next Action/Photo/GPS พร้อม missing list
     const result = await this.service.checkout(user, checkinId);
     if (result.visitPlanId) {
       this.service.getPlanById(result.visitPlanId).then(async (plan) => {

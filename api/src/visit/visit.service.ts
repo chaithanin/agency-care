@@ -357,9 +357,11 @@ export class VisitService {
     if (!plan) throw new NotFoundException('Plan not found');
     const photoCount = (plan.workPhotos?.length ?? 0) + (plan.checkin?.photos?.length ?? 0);
     const hasGps = !!plan.checkin && plan.checkin.latitude != null && plan.checkin.longitude != null;
+    // Conversation ผ่านได้ทั้งช่องใน report หรือมี ConversationLog อย่างน้อย 1 รายการ
+    const convCount = await this.prisma.conversationLog.count({ where: { visitPlanId: planId } }).catch(() => 0);
     const items = [
       { key: 'summary', label: 'Meeting Summary', ok: !!plan.report?.summary?.trim() },
-      { key: 'conversation', label: 'Conversation', ok: !!plan.report?.conversation?.trim() },
+      { key: 'conversation', label: 'Conversation', ok: !!plan.report?.conversation?.trim() || convCount > 0 },
       { key: 'result', label: 'Result (Outcome)', ok: !!plan.outcome },
       { key: 'nextAction', label: 'Next Action', ok: !!plan.nextActionType },
       { key: 'photo', label: 'Photo', ok: photoCount > 0 },
