@@ -77,7 +77,7 @@ export default function DealsPage() {
   const [project, setProject] = useState('');
   const [label, setLabel] = useState('');
   const [probability, setProbability] = useState('');
-  const [stageSel, setStageSel] = useState<string[]>([]); // ว่าง = ทุก stage
+  const [stageSel, setStageSel] = useState<string[]>([]); // Empty = ทุก stage
   const [dateField, setDateField] = useState('created');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -94,7 +94,7 @@ export default function DealsPage() {
 
   useEffect(() => { localStorage.setItem('deals_view', view); }, [view]);
 
-  // โหลด user/agency ทั้งหมดไว้ทำ dropdown สร้าง/โอนดีล
+  // โหลด user/agency Allไว้ทำ dropdown สร้าง/โอนDeals
   useEffect(() => {
     api.get('/users?limit=200').then((r) => setUsers(Array.isArray(r.data) ? r.data : (r.data?.users ?? []))).catch(() => {});
     api.get('/agencies?q=&limit=500').then((r) => setAgencies(Array.isArray(r.data) ? r.data : (r.data?.items ?? []))).catch(() => {});
@@ -127,7 +127,7 @@ export default function DealsPage() {
     api.get<DealsMeta>('/deals/meta').then((r) => setMeta(r.data)).catch(() => {});
   }, []);
 
-  // อัปเดตบอร์ดสดเมื่อมีคนอื่นแก้ดีล (ย้าย stage / แก้ไข / ลบ)
+  // อัปเดตบอร์ดสดเมื่อมีคนอื่นแก้Deals (ย้าย stage / Edit / ลบ)
   useRealtime('deals', load);
 
   // debounce การค้นหา — อย่ายิง API ทุกตัวอักษร
@@ -145,7 +145,7 @@ export default function DealsPage() {
     const deal = board.columns.flatMap((c) => c.deals).find((d) => d.id === draggableId);
     if (!target || !deal) return;
 
-    // ย้ายเข้า stage แพ้ → ถามเหตุผลก่อน (ยังไม่ commit)
+    // ย้ายเข้า stage Lost → ถามReasonก่อน (ยังไม่ commit)
     if (target.isLost) {
       setLostDrag({ dealId: deal.id, stageKey: target.key, stageLabel: target.label });
       return;
@@ -159,7 +159,7 @@ export default function DealsPage() {
     setBoard(moveLocally(board, deal, stageKey)); // optimistic
     try {
       await api.patch(`/deals/${deal.id}/stage`, { stage: stageKey, reason });
-      setToast(`ย้าย "${deal.customerName || deal.dealName || deal.bookingNo}" → ${stageLabel}`);
+      setToast(`Moved "${deal.customerName || deal.dealName || deal.bookingNo}" → ${stageLabel}`);
       load();
     } catch (e) {
       setBoard(prev); // ย้อนกลับเมื่อ API ปฏิเสธ
@@ -185,21 +185,21 @@ export default function DealsPage() {
         <Box sx={{ flex: 1 }} />
         <ToggleButtonGroup size="small" exclusive value={view} onChange={(_, v) => v && setView(v)}>
           <ToggleButton value="kanban"><Tooltip title="Kanban"><ViewKanbanIcon fontSize="small" /></Tooltip></ToggleButton>
-          <ToggleButton value="list"><Tooltip title="ตาราง"><TableRowsIcon fontSize="small" /></Tooltip></ToggleButton>
+          <ToggleButton value="list"><Tooltip title="Table"><TableRowsIcon fontSize="small" /></Tooltip></ToggleButton>
         </ToggleButtonGroup>
-        <Tooltip title="รายงาน"><IconButton onClick={() => setReportOpen(true)}><AssessmentIcon /></IconButton></Tooltip>
-        <Tooltip title="รีเฟรช"><IconButton onClick={load}><RefreshIcon /></IconButton></Tooltip>
-        {isManager && <Tooltip title="ตั้งค่า stage"><IconButton onClick={() => setStagesOpen(true)}><SettingsIcon /></IconButton></Tooltip>}
-        {isManager && <Tooltip title="นำเข้าดีลจาก Venio"><IconButton onClick={() => setVenioOpen(true)}><CloudSyncIcon /></IconButton></Tooltip>}
-        <Button variant="contained" startIcon={<AddIcon />} onClick={() => setNewDealOpen(true)}>ดีลใหม่</Button>
+        <Tooltip title="Report"><IconButton onClick={() => setReportOpen(true)}><AssessmentIcon /></IconButton></Tooltip>
+        <Tooltip title="Refresh"><IconButton onClick={load}><RefreshIcon /></IconButton></Tooltip>
+        {isManager && <Tooltip title="Stage settings"><IconButton onClick={() => setStagesOpen(true)}><SettingsIcon /></IconButton></Tooltip>}
+        {isManager && <Tooltip title="Import Deals from Venio"><IconButton onClick={() => setVenioOpen(true)}><CloudSyncIcon /></IconButton></Tooltip>}
+        <Button variant="contained" startIcon={<AddIcon />} onClick={() => setNewDealOpen(true)}>New Deal</Button>
       </Stack>
 
       <Box sx={{ display: 'flex', gap: 2, alignItems: 'flex-start' }}>
         {/* ── Filter sidebar (ซ้าย) แบบ Venio ── */}
         <Box sx={{ width: 232, flexShrink: 0, display: { xs: 'none', md: 'block' } }}>
           <Stack direction="row" alignItems="center" sx={{ mb: 1 }}>
-            <Typography fontSize={13} fontWeight={700} color="text.secondary" sx={{ flex: 1 }}>ตัวกรอง</Typography>
-            {activeFilters > 0 && <Button size="small" sx={{ minWidth: 0 }} onClick={clearFilters}>ล้างทั้งหมด</Button>}
+            <Typography fontSize={13} fontWeight={700} color="text.secondary" sx={{ flex: 1 }}>Filters</Typography>
+            {activeFilters > 0 && <Button size="small" sx={{ minWidth: 0 }} onClick={clearFilters}>Clear all</Button>}
           </Stack>
 
           <FilterSection title="Owner">
@@ -207,7 +207,7 @@ export default function DealsPage() {
               size="small" options={meta.owners} getOptionLabel={(o) => o.name}
               value={meta.owners.find((o) => o.id === ownerId) ?? null}
               onChange={(_, v) => setOwnerId(v?.id ?? '')}
-              renderInput={(p) => <TextField {...p} placeholder="ทุกคน" />}
+              renderInput={(p) => <TextField {...p} placeholder="Everyone" />}
             />
           </FilterSection>
 
@@ -245,7 +245,7 @@ export default function DealsPage() {
         <Box sx={{ flex: 1, minWidth: 0 }}>
           {/* Top filter chips */}
           <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2, flexWrap: 'wrap', gap: 1 }}>
-            <TextField size="small" placeholder="ค้นชื่อ / เลขดีล / เบอร์" value={q} onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 200 }} />
+            <TextField size="small" placeholder="Search name / deal no. / phone" value={q} onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 200 }} />
             <Autocomplete
               size="small" sx={{ minWidth: 180 }} options={meta.agencies} getOptionLabel={(o) => o.name}
               value={meta.agencies.find((o) => o.id === agencyId) ?? null}
@@ -253,7 +253,7 @@ export default function DealsPage() {
               renderInput={(p) => <TextField {...p} label="Agency" />}
             />
             <TextField size="small" select label="Probability" value={probability} onChange={(e) => setProbability(e.target.value)} sx={{ minWidth: 150 }}>
-              <MenuItem value="">ทั้งหมด</MenuItem>
+              <MenuItem value="">All</MenuItem>
               <MenuItem value="vlow">Very Low (0-20%)</MenuItem>
               <MenuItem value="low">Low (21-40%)</MenuItem>
               <MenuItem value="med">Medium (41-60%)</MenuItem>
@@ -262,7 +262,7 @@ export default function DealsPage() {
             </TextField>
             <TextField
               size="small" select label="Deal Stage" value={stageSel}
-              SelectProps={{ multiple: true, renderValue: (s: any) => ((s as string[]).length ? `${(s as string[]).length} stage` : 'ทั้งหมด') }}
+              SelectProps={{ multiple: true, renderValue: (s: any) => ((s as string[]).length ? `${(s as string[]).length} stage` : 'All') }}
               onChange={(e) => setStageSel(typeof e.target.value === 'string' ? e.target.value.split(',') : (e.target.value as string[]))}
               sx={{ minWidth: 150 }}
             >
@@ -280,7 +280,7 @@ export default function DealsPage() {
             </TextField>
             <TextField size="small" type="date" label="From" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 145 }} />
             <TextField size="small" type="date" label="To" value={dateTo} onChange={(e) => setDateTo(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 145 }} />
-            {activeFilters > 0 && <Button size="small" startIcon={<ClearIcon />} onClick={clearFilters}>ล้าง ({activeFilters})</Button>}
+            {activeFilters > 0 && <Button size="small" startIcon={<ClearIcon />} onClick={clearFilters}>Clear ({activeFilters})</Button>}
           </Stack>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
@@ -290,7 +290,7 @@ export default function DealsPage() {
         <>
           {board.orphans.length > 0 && (
             <Alert severity="warning" sx={{ mb: 2 }}>
-              มี {board.orphans.length} ดีลที่อยู่ใน stage ที่ปิดใช้งาน — เปิด stage คืนหรือย้ายดีลออก
+              There are {board.orphans.length} deals in a disabled stage — re-enable it or move them out
             </Alert>
           )}
           {view === 'list' ? (
@@ -332,7 +332,7 @@ export default function DealsPage() {
                               >
                                 <CardContent sx={{ p: 1.25, '&:last-child': { pb: 1.25 } }}>
                                   <Typography fontWeight={600} fontSize={13} noWrap>
-                                    {d.customerName || d.dealName || d.bookingNo || '(ไม่มีชื่อ)'}
+                                    {d.customerName || d.dealName || d.bookingNo || '(no name)'}
                                   </Typography>
                                   {d.agencyName && (
                                     <Typography fontSize={11} color="text.secondary" noWrap>
@@ -368,7 +368,7 @@ export default function DealsPage() {
                                     <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mt: 0.5 }}>
                                       <EventBusyIcon sx={{ fontSize: 13, color: d.overdue ? 'error.main' : 'text.disabled' }} />
                                       <Typography fontSize={10.5} color={d.overdue ? 'error.main' : 'text.secondary'}>
-                                        {d.overdue ? 'เลยกำหนด ' : 'นัดถัดไป '}{fmtDate(d.nextFollowUpAt)}
+                                        {d.overdue ? 'Overdue ' : 'Next follow-up '}{fmtDate(d.nextFollowUpAt)}
                                       </Typography>
                                     </Stack>
                                   )}
@@ -379,7 +379,7 @@ export default function DealsPage() {
                         ))}
                         {provided.placeholder}
                         {col.deals.length === 0 && !snapshot.isDraggingOver && (
-                          <Typography fontSize={11} color="text.disabled" sx={{ textAlign: 'center', py: 2 }}>ว่าง</Typography>
+                          <Typography fontSize={11} color="text.disabled" sx={{ textAlign: 'center', py: 2 }}>Empty</Typography>
                         )}
                       </Box>
                     </Box>
@@ -419,7 +419,7 @@ export default function DealsPage() {
         <DealDetail
           id={openDealId} isManager={isManager} users={users} agencies={agencies}
           onClose={() => setOpenDealId(null)}
-          onSaved={() => { load(); setToast('บันทึกแล้ว'); }}
+          onSaved={() => { load(); setToast('Saved'); }}
         />
       )}
       <Snackbar open={!!toast} autoHideDuration={3000} onClose={() => setToast('')} message={toast} />
@@ -444,7 +444,7 @@ function moveLocally(board: Board, deal: Deal, toKey: string): Board {
 }
 const sum = (ds: Deal[], k: 'unitCount' | 'value') => ds.reduce((n, d) => n + (d[k] || 0), 0);
 
-// ── ตั้งค่า stage (manager ขึ้นไป) ────────────────────────────────────────
+// ── Stage settings (manager ขึ้นไป) ────────────────────────────────────────
 function StageManager({ onClose }: { onClose: () => void }) {
   const [rows, setRows] = useState<Column[]>([]);
   const [err, setErr] = useState('');
@@ -472,7 +472,7 @@ function StageManager({ onClose }: { onClose: () => void }) {
 
   return (
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>ตั้งค่า Stage</DialogTitle>
+      <DialogTitle>Stage Settings</DialogTitle>
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
         <Stack spacing={1}>
@@ -484,14 +484,14 @@ function StageManager({ onClose }: { onClose: () => void }) {
                 onBlur={(e) => e.target.value !== s.label && patch(s.id, { label: e.target.value })}
               />
               <TextField
-                size="small" type="number" defaultValue={s.sortOrder} sx={{ width: 80 }} label="ลำดับ"
+                size="small" type="number" defaultValue={s.sortOrder} sx={{ width: 80 }} label="Order"
                 onBlur={(e) => Number(e.target.value) !== s.sortOrder && patch(s.id, { sortOrder: Number(e.target.value) })}
               />
               <FormControlLabel
                 control={<Checkbox size="small" checked={s.isActive} onChange={(e) => patch(s.id, { isActive: e.target.checked })} />}
-                label={<Typography fontSize={12}>แสดง</Typography>}
+                label={<Typography fontSize={12}>Show</Typography>}
               />
-              <Tooltip title="ลบ (ต้องไม่มีดีลค้าง)">
+              <Tooltip title="Delete (must have no deals in this stage)">
                 <IconButton size="small" onClick={() => del(s.id)}><DeleteIcon fontSize="small" /></IconButton>
               </Tooltip>
             </Stack>
@@ -499,11 +499,11 @@ function StageManager({ onClose }: { onClose: () => void }) {
         </Stack>
         <Divider sx={{ my: 2 }} />
         <Stack direction="row" spacing={1}>
-          <TextField size="small" label="เพิ่ม stage ใหม่" value={newLabel} onChange={(e) => setNewLabel(e.target.value)} sx={{ flex: 1 }} />
-          <Button startIcon={<AddIcon />} onClick={add} variant="outlined">เพิ่ม</Button>
+          <TextField size="small" label="Add a new stage" value={newLabel} onChange={(e) => setNewLabel(e.target.value)} sx={{ flex: 1 }} />
+          <Button startIcon={<AddIcon />} onClick={add} variant="outlined">Add</Button>
         </Stack>
       </DialogContent>
-      <DialogActions><Button onClick={onClose}>ปิด</Button></DialogActions>
+      <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
     </Dialog>
   );
 }
@@ -518,20 +518,20 @@ function DealsList({ board, onOpen }: { board: Board; onOpen: (id: string) => vo
       <Table size="small" stickyHeader>
         <TableHead>
           <TableRow>
-            <TableCell>ลูกค้า / ดีล</TableCell>
+            <TableCell>Customer / Deal</TableCell>
             <TableCell>Stage</TableCell>
             <TableCell>Agency</TableCell>
-            <TableCell>เจ้าของ</TableCell>
+            <TableCell>Owner</TableCell>
             <TableCell align="right">Units</TableCell>
-            <TableCell align="right">มูลค่า</TableCell>
-            <TableCell>นัดถัดไป</TableCell>
+            <TableCell align="right">Value</TableCell>
+            <TableCell>Next follow-up</TableCell>
           </TableRow>
         </TableHead>
         <TableBody>
           {rows.map((d) => (
             <TableRow key={d.id} hover sx={{ cursor: 'pointer' }} onClick={() => onOpen(d.id)}>
               <TableCell>
-                <Typography fontSize={13} fontWeight={600} noWrap>{d.customerName || d.dealName || d.bookingNo || '(ไม่มีชื่อ)'}</Typography>
+                <Typography fontSize={13} fontWeight={600} noWrap>{d.customerName || d.dealName || d.bookingNo || '(no name)'}</Typography>
                 {d.labels.length > 0 && (
                   <Stack direction="row" spacing={0.5} sx={{ mt: 0.25 }}>
                     {d.labels.slice(0, 3).map((l) => <Chip key={l} size="small" label={l} sx={{ height: 16, fontSize: 9 }} />)}
@@ -556,7 +556,7 @@ function DealsList({ board, onOpen }: { board: Board; onOpen: (id: string) => vo
             </TableRow>
           ))}
           {rows.length === 0 && (
-            <TableRow><TableCell colSpan={7}><Typography fontSize={13} color="text.disabled" sx={{ textAlign: 'center', py: 3 }}>ไม่มีดีลตามเงื่อนไข</Typography></TableCell></TableRow>
+            <TableRow><TableCell colSpan={7}><Typography fontSize={13} color="text.disabled" sx={{ textAlign: 'center', py: 3 }}>No deals match the filters</Typography></TableCell></TableRow>
           )}
         </TableBody>
       </Table>
@@ -584,7 +584,7 @@ type DetailResp = {
 type LeadOpt = { id: string; name: string; firstName: string | null; lastName: string | null; phone: string | null; primaryType: string };
 
 const ACTION_LABEL: Record<string, string> = {
-  create: 'สร้างดีล', update: 'แก้ไข', delete: 'ลบดีล',
+  create: 'Create Deal', update: 'Edit', delete: 'Delete deal',
 };
 
 function dtLocal(iso: string) {
@@ -592,7 +592,7 @@ function dtLocal(iso: string) {
     day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok',
   });
 }
-// input datetime-local แสดง/รับเป็นเวลาไทย (Asia/Bangkok) ไม่ใช่ UTC
+// input datetime-local Show/รับเป็นเวลาไทย (Asia/Bangkok) ไม่ใช่ UTC
 function toLocalInput(iso: string | null) {
   if (!iso) return '';
   // ดึง Y-M-D H:m ของเวลาไทยออกมาตรง ๆ ผ่าน en-CA (จัดรูป YYYY-MM-DD)
@@ -641,7 +641,7 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
   }, [id]);
   useEffect(() => { load(); }, [load]);
 
-  // โหลดเอเจนต์ (staff) ของ agency บนดีล
+  // โหลดAgent (staff) ของ agency บนDeals
   useEffect(() => {
     const aid = data?.deal.agencyId;
     if (!aid) { setStaffOpts([]); return; }
@@ -719,24 +719,24 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
               <Box sx={{ mb: 2, p: 1.25, borderRadius: 1, bgcolor: 'action.hover' }}>
                 <Stack direction="row" alignItems="center" spacing={1}>
                   <AutoAwesomeIcon fontSize="small" color="secondary" />
-                  <Typography fontSize={13} fontWeight={600}>AI แนะนำโอกาสปิด: {data.aiProbability.score}%</Typography>
+                  <Typography fontSize={13} fontWeight={600}>AI suggested win probability: {data.aiProbability.score}%</Typography>
                   <Box sx={{ flex: 1 }} />
-                  <Button size="small" onClick={applyAi} disabled={saving}>ใช้ค่านี้</Button>
+                  <Button size="small" onClick={applyAi} disabled={saving}>Use this</Button>
                 </Stack>
                 <Typography fontSize={11} color="text.secondary" sx={{ mt: 0.5 }}>
                   {data.aiProbability.factors.join(' · ')}
                 </Typography>
                 {d.probability != null && (
-                  <Typography fontSize={11} sx={{ mt: 0.5 }}>ค่าปัจจุบัน: <b>{d.probability}%</b></Typography>
+                  <Typography fontSize={11} sx={{ mt: 0.5 }}>Current: <b>{d.probability}%</b></Typography>
                 )}
               </Box>
             )}
 
             <Stack spacing={1.5}>
-              <TextField size="small" label="ชื่อดีล" value={form.dealName} onChange={f('dealName')} fullWidth />
-              <TextField size="small" label="เบอร์ลูกค้า" value={form.customerPhone} onChange={f('customerPhone')} fullWidth />
+              <TextField size="small" label="Deal name" value={form.dealName} onChange={f('dealName')} fullWidth />
+              <TextField size="small" label="Customer phone" value={form.customerPhone} onChange={f('customerPhone')} fullWidth />
               <TextField
-                size="small" label="ข้อโต้แย้ง / เหตุผลที่ยังไม่จอง (Objection)" value={form.objection}
+                size="small" label="Objection / reason not booked" value={form.objection}
                 onChange={f('objection')} fullWidth multiline minRows={2}
               />
 
@@ -748,15 +748,15 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
                 value={data.lead ? { id: data.lead.id, name: data.lead.name, firstName: data.lead.firstName, lastName: data.lead.lastName, phone: data.lead.phone, primaryType: data.lead.primaryType } : null}
                 onInputChange={(_, v) => searchLeads(v)}
                 onChange={(_, v) => setForm((s) => ({ ...s, leadId: v?.id ?? '' }))}
-                renderInput={(p) => <TextField {...p} label="ลูกค้าที่ผูก (พิมพ์ชื่อ/เบอร์ ≥2 ตัว)" />}
+                renderInput={(p) => <TextField {...p} label="Linked customer (type name/phone ≥2 chars)" />}
               />
               {data.lead && (
                 <Box sx={{ p: 1, borderRadius: 1, bgcolor: 'action.hover', fontSize: 12 }}>
                   <Typography fontSize={12} fontWeight={600}>{data.lead.name} <Chip size="small" label={data.lead.primaryType} sx={{ height: 16, fontSize: 9 }} /></Typography>
                   {data.lead.phone && <Typography fontSize={11} color="text.secondary">☎ {data.lead.phone}</Typography>}
                   <Typography fontSize={11} color="text.secondary">
-                    {data.lead.lastContactedAt ? `ติดต่อล่าสุด ${fmtDate(data.lead.lastContactedAt)}` : 'ยังไม่มีบันทึกติดต่อ'}
-                    {data.lead.nextFollowUpAt ? ` · นัดถัดไป ${fmtDate(data.lead.nextFollowUpAt)}` : ''}
+                    {data.lead.lastContactedAt ? `Last contacted ${fmtDate(data.lead.lastContactedAt)}` : 'No contact log yet'}
+                    {data.lead.nextFollowUpAt ? ` · Next ${fmtDate(data.lead.nextFollowUpAt)}` : ''}
                   </Typography>
                 </Box>
               )}
@@ -778,7 +778,7 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
                     isOptionEqualToValue={(a, b) => a.id === b.id}
                     value={users.find((u) => u.id === form.saleId) ?? null}
                     onChange={(_, v) => setForm((s) => ({ ...s, saleId: v?.id ?? '' }))}
-                    renderInput={(p) => <TextField {...p} label="เซลส์ (โอนดีล)" />}
+                    renderInput={(p) => <TextField {...p} label="Sales (transfer deal)" />}
                   />
                   <Autocomplete
                     size="small" options={agencies}
@@ -791,16 +791,16 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
                 </>
               )}
               {d.lostReason && (
-                <Alert severity="warning" sx={{ py: 0 }}>เหตุผลที่แพ้: {d.lostReason}</Alert>
+                <Alert severity="warning" sx={{ py: 0 }}>Lost reason: {d.lostReason}</Alert>
               )}
 
               <TextField
-                size="small" type="datetime-local" label="นัดติดตามถัดไป (Next Follow-up)"
+                size="small" type="datetime-local" label="Next Follow-up"
                 value={form.nextFollowUp} onChange={f('nextFollowUp')} fullWidth InputLabelProps={{ shrink: true }}
-                helperText="ตั้งวันแล้วระบบสร้าง Task ติดตามดีลให้อัตโนมัติ"
+                helperText="Setting a date auto-creates a follow-up Task"
               />
 
-              {/* เอเจนต์ผู้แนะนำ (จ่ายค่าคอม) — เลือกจาก staff ของ agency หรือพิมพ์เอง */}
+              {/* Agentผู้แนะนำ (จ่ายค่าคอม) — เลือกจาก staff ของ agency หรือพิมพ์เอง */}
               <Autocomplete
                 size="small" freeSolo options={staffOpts}
                 getOptionLabel={(o) => (typeof o === 'string' ? o : o.name)}
@@ -811,11 +811,11 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
                 }}
                 onInputChange={(_, v, reason) => { if (reason === 'input') setForm((s) => ({ ...s, agentName: v, agencyStaffId: '' })); }}
                 renderOption={(props, o) => <li {...props}>{o.name}{o.position ? ` · ${o.position}` : ''}</li>}
-                renderInput={(p) => <TextField {...p} label="เอเจนต์ผู้แนะนำ (สำหรับจ่ายค่าคอม)" />}
+                renderInput={(p) => <TextField {...p} label="Referring agent (for commission)" />}
               />
               <Stack direction="row" spacing={1}>
                 <TextField
-                  size="small" type="number" label="โอกาสปิด %" value={form.probability} onChange={f('probability')}
+                  size="small" type="number" label="Win probability %" value={form.probability} onChange={f('probability')}
                   sx={{ flex: 1 }} InputProps={{ endAdornment: <InputAdornment position="end">%</InputAdornment> }}
                 />
                 <TextField
@@ -829,16 +829,16 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
                 <TextField size="small" type="number" label="Units" value={form.unitCount} onChange={f('unitCount')} sx={{ width: 90 }} />
               </Stack>
               <Button variant="contained" onClick={save} disabled={saving}>
-                {saving ? 'กำลังบันทึก…' : 'บันทึก'}
+                {saving ? 'Saving…' : 'Save'}
               </Button>
             </Stack>
 
             <Divider sx={{ my: 2 }} />
             <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 1 }}>
               <TaskAltIcon fontSize="small" color="action" />
-              <Typography fontWeight={600} fontSize={14}>งานที่เกี่ยวข้อง ({data.tasks.length})</Typography>
+              <Typography fontWeight={600} fontSize={14}>Related tasks ({data.tasks.length})</Typography>
             </Stack>
-            {data.tasks.length === 0 && <Typography fontSize={12} color="text.disabled">ยังไม่มีงาน</Typography>}
+            {data.tasks.length === 0 && <Typography fontSize={12} color="text.disabled">No tasks yet</Typography>}
             <Stack spacing={0.5}>
               {data.tasks.map((t) => (
                 <Stack key={t.id} direction="row" alignItems="center" spacing={1}>
@@ -867,7 +867,7 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
                   </Typography>
                 </Box>
               ))}
-              {data.timeline.length === 0 && <Typography fontSize={12} color="text.disabled">ยังไม่มีประวัติ</Typography>}
+              {data.timeline.length === 0 && <Typography fontSize={12} color="text.disabled">No history yet</Typography>}
             </Stack>
           </>
         )}
@@ -909,11 +909,11 @@ function DealReport({ owners, onClose }: { owners: { id: string; name: string }[
       <DialogTitle>
         <Stack direction="row" alignItems="center" spacing={1}>
           <AssessmentIcon color="primary" />
-          <Typography variant="h6" fontWeight={700} sx={{ flex: 1 }}>รายงานกิจกรรมดีล</Typography>
+          <Typography variant="h6" fontWeight={700} sx={{ flex: 1 }}>Deal Activity Report</Typography>
           <TextField
-            size="small" select label="เจ้าของ" value={owner} onChange={(e) => setOwner(e.target.value)} sx={{ minWidth: 160 }}
+            size="small" select label="Owner" value={owner} onChange={(e) => setOwner(e.target.value)} sx={{ minWidth: 160 }}
           >
-            <MenuItem value="">ทั้งหมด</MenuItem>
+            <MenuItem value="">All</MenuItem>
             {owners.map((o) => <MenuItem key={o.id} value={o.id}>{o.name}</MenuItem>)}
           </TextField>
         </Stack>
@@ -925,21 +925,21 @@ function DealReport({ owners, onClose }: { owners: { id: string; name: string }[
           <>
             {/* KPI cards */}
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2,1fr)', sm: 'repeat(4,1fr)' }, gap: 1, mb: 2 }}>
-              <KpiBox label="ดีลทั้งหมด" value={`${t.deals}`} sub={`เปิด ${t.open}`} />
-              <KpiBox label="Win rate" value={`${t.winRate}%`} sub={`ชนะ ${t.won} · แพ้ ${t.lost}`} color="success.main" />
-              <KpiBox label="Pipeline" value={money(t.pipelineValue)} sub={`ถ่วงน้ำหนัก ${money(t.weightedValue)}`} />
-              <KpiBox label="เลยนัดติดตาม" value={`${t.overdue}`} sub={`ปิดได้ ${money(t.wonValue)}`} color={t.overdue ? 'error.main' : 'text.primary'} />
+              <KpiBox label="Total deals" value={`${t.deals}`} sub={`Open ${t.open}`} />
+              <KpiBox label="Win rate" value={`${t.winRate}%`} sub={`Won ${t.won} · Lost ${t.lost}`} color="success.main" />
+              <KpiBox label="Pipeline" value={money(t.pipelineValue)} sub={`Weighted ${money(t.weightedValue)}`} />
+              <KpiBox label="Overdue follow-up" value={`${t.overdue}`} sub={`Won ${money(t.wonValue)}`} color={t.overdue ? 'error.main' : 'text.primary'} />
             </Box>
 
             {/* Funnel */}
-            <Typography fontWeight={600} fontSize={14} sx={{ mb: 1 }}>Funnel ตาม Stage</Typography>
+            <Typography fontWeight={600} fontSize={14} sx={{ mb: 1 }}>Funnel by Stage</Typography>
             <Stack spacing={0.75} sx={{ mb: 2 }}>
               {data.funnel.map((s) => (
                 <Box key={s.key}>
                   <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.25 }}>
                     <Box sx={{ width: 10, height: 10, borderRadius: '2px', bgcolor: s.color }} />
                     <Typography fontSize={12} sx={{ flex: 1 }}>{s.label}</Typography>
-                    <Typography fontSize={12} color="text.secondary">{s.count} ดีล · {s.units} u · {money(s.value)}</Typography>
+                    <Typography fontSize={12} color="text.secondary">{s.count} deals · {s.units} u · {money(s.value)}</Typography>
                   </Stack>
                   <LinearProgress
                     variant="determinate" value={(s.count / maxFunnel) * 100}
@@ -952,16 +952,16 @@ function DealReport({ owners, onClose }: { owners: { id: string; name: string }[
             {/* per-owner */}
             {data.byOwner.length > 0 && (
               <>
-                <Typography fontWeight={600} fontSize={14} sx={{ mb: 1 }}>แยกตามเจ้าของ</Typography>
+                <Typography fontWeight={600} fontSize={14} sx={{ mb: 1 }}>By Owner</Typography>
                 <TableContainer component={Paper} variant="outlined">
                   <Table size="small">
                     <TableHead>
                       <TableRow>
-                        <TableCell>เจ้าของ</TableCell>
-                        <TableCell align="right">ดีล</TableCell>
-                        <TableCell align="right">ชนะ</TableCell>
-                        <TableCell align="right">แพ้</TableCell>
-                        <TableCell align="right">Pipeline เปิด</TableCell>
+                        <TableCell>Owner</TableCell>
+                        <TableCell align="right">Deals</TableCell>
+                        <TableCell align="right">Won</TableCell>
+                        <TableCell align="right">Lost</TableCell>
+                        <TableCell align="right">Open Pipeline</TableCell>
                       </TableRow>
                     </TableHead>
                     <TableBody>
@@ -980,19 +980,19 @@ function DealReport({ owners, onClose }: { owners: { id: string; name: string }[
               </>
             )}
 
-            {/* per-agent — ค่าคอมต่อเอเจนต์ผู้แนะนำ */}
+            {/* per-agent — ค่าคอมต่อAgentผู้แนะนำ */}
             {data.byAgent && data.byAgent.length > 0 && (
               <>
-                <Typography fontWeight={600} fontSize={14} sx={{ mt: 2, mb: 1 }}>👤 ค่าคอมต่อเอเจนต์ผู้แนะนำ</Typography>
+                <Typography fontWeight={600} fontSize={14} sx={{ mt: 2, mb: 1 }}>👤 Commission by Referring Agent</Typography>
                 <TableContainer component={Paper} variant="outlined">
                   <Table size="small">
                     <TableHead>
                       <TableRow>
-                        <TableCell>เอเจนต์</TableCell>
-                        <TableCell align="right">ดีล</TableCell>
-                        <TableCell align="right">ปิดได้</TableCell>
-                        <TableCell align="right">ยอดปิด</TableCell>
-                        <TableCell align="right">ค่าคอม (ประมาณ)</TableCell>
+                        <TableCell>Agent</TableCell>
+                        <TableCell align="right">Deals</TableCell>
+                        <TableCell align="right">Won</TableCell>
+                        <TableCell align="right">Won value</TableCell>
+                        <TableCell align="right">Commission (est.)</TableCell>
                       </TableRow>
                     </TableHead>
                     <TableBody>
@@ -1009,14 +1009,14 @@ function DealReport({ owners, onClose }: { owners: { id: string; name: string }[
                   </Table>
                 </TableContainer>
                 <Typography fontSize={10.5} color="text.secondary" sx={{ mt: 0.5 }}>
-                  * ค่าคอมประมาณ = ยอดปิด × Commission% + Cashback + Cash Bonus (จากดีลที่ปิดสำเร็จ)
+                  * Est. commission = won value × Commission% + Cashback + Cash Bonus (from won deals)
                 </Typography>
               </>
             )}
           </>
         )}
       </DialogContent>
-      <DialogActions><Button onClick={onClose}>ปิด</Button></DialogActions>
+      <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
     </Dialog>
   );
 }
@@ -1031,7 +1031,7 @@ function KpiBox({ label, value, sub, color }: { label: string; value: string; su
   );
 }
 
-// ── สร้างดีลใหม่จากบอร์ด ────────────────────────────────────────────────
+// ── Create Dealใหม่จากบอร์ด ────────────────────────────────────────────────
 function NewDealDialog({ users, agencies, stages, onClose, onCreated }: {
   users: UserOpt[]; agencies: AgencyOpt[]; stages: Column[];
   onClose: () => void; onCreated: (id: string) => void;
@@ -1054,14 +1054,14 @@ function NewDealDialog({ users, agencies, stages, onClose, onCreated }: {
     catch { /* ignore */ }
   };
 
-  // โหลดเอเจนต์ (staff) ของ agency ที่เลือก
+  // โหลดAgent (staff) ของ agency ที่เลือก
   useEffect(() => {
     if (!f.agencyId) { setStaffOpts([]); return; }
     api.get<StaffOpt[]>(`/agencies/${f.agencyId}/staff`).then((r) => setStaffOpts(Array.isArray(r.data) ? r.data : [])).catch(() => setStaffOpts([]));
   }, [f.agencyId]);
 
   const submit = async () => {
-    if (!f.customerName.trim() && !f.dealName.trim()) { setErr('กรอกชื่อลูกค้าหรือชื่อดีลอย่างน้อย 1 อย่าง'); return; }
+    if (!f.customerName.trim() && !f.dealName.trim()) { setErr('Enter at least a customer name or a deal name'); return; }
     setSaving(true);
     try {
       setErr('');
@@ -1073,22 +1073,22 @@ function NewDealDialog({ users, agencies, stages, onClose, onCreated }: {
 
   return (
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>ดีลใหม่</DialogTitle>
+      <DialogTitle>New Deal</DialogTitle>
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
         <Stack spacing={1.5} sx={{ mt: 0.5 }}>
           <Stack direction="row" spacing={1}>
-            <TextField size="small" label="ชื่อลูกค้า" value={f.customerName} onChange={set('customerName')} sx={{ flex: 1 }} autoFocus />
-            <TextField size="small" label="เบอร์โทร" value={f.customerPhone} onChange={set('customerPhone')} sx={{ width: 150 }} />
+            <TextField size="small" label="Customer name" value={f.customerName} onChange={set('customerName')} sx={{ flex: 1 }} autoFocus />
+            <TextField size="small" label="Phone" value={f.customerPhone} onChange={set('customerPhone')} sx={{ width: 150 }} />
           </Stack>
           <Autocomplete
             size="small" options={leadOpts}
             getOptionLabel={(o) => `${o.name}${o.phone ? ` · ${o.phone}` : ''}`}
             onInputChange={(_, v) => searchLeads(v)}
             onChange={(_, v) => { setLeadId(v?.id ?? ''); if (v) setF((s) => ({ ...s, customerName: s.customerName || v.name, customerPhone: s.customerPhone || (v.phone ?? '') })); }}
-            renderInput={(p) => <TextField {...p} label="ผูกลูกค้าเดิม (พิมพ์ ≥2 ตัว, ไม่บังคับ)" />}
+            renderInput={(p) => <TextField {...p} label="Link existing customer (type ≥2 chars, optional)" />}
           />
-          <TextField size="small" label="ชื่อดีล (ไม่บังคับ)" value={f.dealName} onChange={set('dealName')} fullWidth />
+          <TextField size="small" label="Deal name (optional)" value={f.dealName} onChange={set('dealName')} fullWidth />
           <Autocomplete
             size="small" options={agencies} getOptionLabel={(o) => o.name}
             isOptionEqualToValue={(a, b) => a.id === b.id}
@@ -1096,7 +1096,7 @@ function NewDealDialog({ users, agencies, stages, onClose, onCreated }: {
             onChange={(_, v) => setF((s) => ({ ...s, agencyId: v?.id ?? '', agencyStaffId: '', agentName: '' }))}
             renderInput={(p) => <TextField {...p} label="Agency" />}
           />
-          {/* เอเจนต์ผู้แนะนำ (จ่ายค่าคอม) — เลือกจาก staff ของ agency หรือพิมพ์เอง */}
+          {/* Agentผู้แนะนำ (จ่ายค่าคอม) — เลือกจาก staff ของ agency หรือพิมพ์เอง */}
           <Autocomplete
             size="small" freeSolo options={staffOpts}
             getOptionLabel={(o) => (typeof o === 'string' ? o : o.name)}
@@ -1107,7 +1107,7 @@ function NewDealDialog({ users, agencies, stages, onClose, onCreated }: {
             }}
             onInputChange={(_, v, reason) => { if (reason === 'input') setF((s) => ({ ...s, agentName: v, agencyStaffId: '' })); }}
             renderOption={(props, o) => <li {...props}>{o.name}{o.position ? ` · ${o.position}` : ''}</li>}
-            renderInput={(p) => <TextField {...p} label="เอเจนต์ผู้แนะนำ (สำหรับจ่ายค่าคอม)" placeholder={f.agencyId ? 'เลือกหรือพิมพ์ชื่อ' : 'เลือก Agency ก่อน'} />}
+            renderInput={(p) => <TextField {...p} label="Referring agent (for commission)" placeholder={f.agencyId ? 'Select or type a name' : 'Select an Agency first'} />}
           />
           <Stack direction="row" spacing={1}>
             <Autocomplete
@@ -1115,7 +1115,7 @@ function NewDealDialog({ users, agencies, stages, onClose, onCreated }: {
               isOptionEqualToValue={(a, b) => a.id === b.id}
               value={users.find((u) => u.id === f.saleId) ?? null}
               onChange={(_, v) => setF((s) => ({ ...s, saleId: v?.id ?? '' }))}
-              renderInput={(p) => <TextField {...p} label="เซลส์ (ว่าง = ตัวเอง)" />}
+              renderInput={(p) => <TextField {...p} label="Sales (blank = yourself)" />}
             />
             <Autocomplete
               size="small" sx={{ flex: 1 }} options={users} getOptionLabel={(o) => o.name}
@@ -1129,53 +1129,53 @@ function NewDealDialog({ users, agencies, stages, onClose, onCreated }: {
             <TextField size="small" select label="Stage" value={f.stage} onChange={set('stage')} sx={{ flex: 1 }}>
               {stages.map((s) => <MenuItem key={s.key} value={s.key}>{s.label}</MenuItem>)}
             </TextField>
-            <TextField size="small" label="โครงการ" value={f.projectName} onChange={set('projectName')} sx={{ flex: 1 }} />
+            <TextField size="small" label="Project" value={f.projectName} onChange={set('projectName')} sx={{ flex: 1 }} />
           </Stack>
           <Stack direction="row" spacing={1}>
-            <TextField size="small" type="number" label="ราคาขาย" value={f.sellingPrice} onChange={set('sellingPrice')} sx={{ flex: 1 }} />
-            <TextField size="small" type="number" label="ส่วนลด" value={f.discount} onChange={set('discount')} sx={{ flex: 1 }} />
+            <TextField size="small" type="number" label="Selling price" value={f.sellingPrice} onChange={set('sellingPrice')} sx={{ flex: 1 }} />
+            <TextField size="small" type="number" label="Discount" value={f.discount} onChange={set('discount')} sx={{ flex: 1 }} />
             <TextField size="small" type="number" label="Units" value={f.unitCount} onChange={set('unitCount')} sx={{ width: 90 }} />
           </Stack>
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>ยกเลิก</Button>
-        <Button variant="contained" onClick={submit} disabled={saving}>{saving ? 'กำลังสร้าง…' : 'สร้างดีล'}</Button>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="contained" onClick={submit} disabled={saving}>{saving ? 'Creating…' : 'Create Deal'}</Button>
       </DialogActions>
     </Dialog>
   );
 }
 
-// ── ถามเหตุผลตอนดีลแพ้ (ลากเข้า stage lost) ─────────────────────────────
-const LOST_REASONS = ['ราคาสูงกว่าคู่แข่ง', 'เลือกคู่แข่ง', 'งบไม่พอ', 'ลูกค้าไม่สนใจแล้ว', 'ข้อมูลซ้ำ', 'ติดต่อไม่ได้'];
+// ── ถามReasonตอนDealsLost (ลากเข้า stage lost) ─────────────────────────────
+const LOST_REASONS = ['Price higher than competitor', 'Chose a competitor', 'Insufficient budget', 'No longer interested', 'Duplicate', 'Unreachable'];
 function LostReasonDialog({ stageLabel, onCancel, onConfirm }: {
   stageLabel: string; onCancel: () => void; onConfirm: (reason: string) => void;
 }) {
   const [reason, setReason] = useState('');
   return (
     <Dialog open onClose={onCancel} maxWidth="xs" fullWidth>
-      <DialogTitle>ย้ายเข้า “{stageLabel}”</DialogTitle>
+      <DialogTitle>Move to “{stageLabel}”</DialogTitle>
       <DialogContent dividers>
-        <Typography fontSize={13} color="text.secondary" sx={{ mb: 1.5 }}>ระบุเหตุผลที่ดีลนี้ไม่สำเร็จ (ช่วยวิเคราะห์ทีหลัง)</Typography>
+        <Typography fontSize={13} color="text.secondary" sx={{ mb: 1.5 }}>Give the reason this deal was lost (helps later analysis)</Typography>
         <Stack direction="row" spacing={0.5} sx={{ mb: 1.5, flexWrap: 'wrap', gap: 0.5 }}>
           {LOST_REASONS.map((r) => (
             <Chip key={r} label={r} size="small" variant={reason === r ? 'filled' : 'outlined'} color={reason === r ? 'primary' : 'default'} onClick={() => setReason(r)} />
           ))}
         </Stack>
         <TextField
-          size="small" fullWidth multiline minRows={2} label="เหตุผล" value={reason}
+          size="small" fullWidth multiline minRows={2} label="Reason" value={reason}
           onChange={(e) => setReason(e.target.value)} autoFocus
         />
       </DialogContent>
       <DialogActions>
-        <Button onClick={onCancel}>ยกเลิก</Button>
-        <Button variant="contained" color="warning" onClick={() => onConfirm(reason)}>ยืนยันย้าย</Button>
+        <Button onClick={onCancel}>Cancel</Button>
+        <Button variant="contained" color="warning" onClick={() => onConfirm(reason)}>Confirm move</Button>
       </DialogActions>
     </Dialog>
   );
 }
 
-// ── นำเข้าดีลจาก Venio ──────────────────────────────────────────────────
+// ── Import Deals from Venio ──────────────────────────────────────────────────
 type VenioResult = { totalVenio: number; created: number; updated: number; skipped: number; unlinked: number };
 function VenioImportDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const [scope, setScope] = useState<'all' | 'active'>('active');
@@ -1195,32 +1195,32 @@ function VenioImportDialog({ onClose, onDone }: { onClose: () => void; onDone: (
 
   return (
     <Dialog open onClose={busy ? undefined : onClose} maxWidth="xs" fullWidth>
-      <DialogTitle>นำเข้าดีลจาก Venio</DialogTitle>
+      <DialogTitle>Import Deals from Venio</DialogTitle>
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
         {!result ? (
           <>
             <Typography fontSize={13} color="text.secondary" sx={{ mb: 1.5 }}>
-              ดึงดีลที่ sync จาก Venio มาขึ้นบอร์ด (กันซ้ำอัตโนมัติ — รันซ้ำได้ ดีลเดิมจะอัปเดตไม่สร้างใหม่)
+              Pull synced Venio deals onto the board (auto-dedup — safe to re-run; existing deals update instead of duplicating)
             </Typography>
-            <TextField select size="small" fullWidth label="ขอบเขต" value={scope} onChange={(e) => setScope(e.target.value as any)}>
-              <MenuItem value="active">เฉพาะดีลที่ยังไม่ปิด (ไม่รวม Won/Cancelled/Missed)</MenuItem>
-              <MenuItem value="all">ทั้งหมด (รวมดีลที่ปิดแล้วเป็นประวัติ)</MenuItem>
+            <TextField select size="small" fullWidth label="Scope" value={scope} onChange={(e) => setScope(e.target.value as any)}>
+              <MenuItem value="active">Only open deals (exclude Won/Cancelled/Missed)</MenuItem>
+              <MenuItem value="all">All (include closed deals as history)</MenuItem>
             </TextField>
-            {busy && <Box sx={{ mt: 2 }}><LinearProgress /><Typography fontSize={12} color="text.secondary" sx={{ mt: 0.5 }}>กำลังนำเข้า… (อาจใช้เวลาสักครู่)</Typography></Box>}
+            {busy && <Box sx={{ mt: 2 }}><LinearProgress /><Typography fontSize={12} color="text.secondary" sx={{ mt: 0.5 }}>Importing… (may take a moment)</Typography></Box>}
           </>
         ) : (
           <Stack spacing={0.75}>
-            <Alert severity="success">นำเข้าเสร็จแล้ว</Alert>
-            <Typography fontSize={13}>ดีลใน Venio ทั้งหมด: <b>{result.totalVenio}</b></Typography>
-            <Typography fontSize={13}>สร้างใหม่: <b>{result.created}</b> · อัปเดต: <b>{result.updated}</b></Typography>
-            <Typography fontSize={13} color="text.secondary">ข้าม: {result.skipped} · ยังไม่ผูก agency: {result.unlinked}</Typography>
+            <Alert severity="success">Import complete</Alert>
+            <Typography fontSize={13}>Total Venio deals: <b>{result.totalVenio}</b></Typography>
+            <Typography fontSize={13}>Created: <b>{result.created}</b> · Updated: <b>{result.updated}</b></Typography>
+            <Typography fontSize={13} color="text.secondary">Skipped: {result.skipped} · Unlinked agency: {result.unlinked}</Typography>
           </Stack>
         )}
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose} disabled={busy}>{result ? 'ปิด' : 'ยกเลิก'}</Button>
-        {!result && <Button variant="contained" onClick={run} disabled={busy}>{busy ? 'กำลังนำเข้า…' : 'นำเข้า'}</Button>}
+        <Button onClick={onClose} disabled={busy}>{result ? 'Close' : 'Cancel'}</Button>
+        {!result && <Button variant="contained" onClick={run} disabled={busy}>{busy ? 'Importing…' : 'Import'}</Button>}
       </DialogActions>
     </Dialog>
   );

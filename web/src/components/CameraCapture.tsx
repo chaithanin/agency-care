@@ -92,7 +92,7 @@ export default function CameraCapture({
             {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
             <video ref={videoRef} playsInline muted style={{ width: '100%', borderRadius: 8, background: '#000', transform: facing === 'user' ? 'scaleX(-1)' : 'none' }} />
             {!ready && <CircularProgress sx={{ position: 'absolute', top: '45%', left: '47%' }} />}
-            <Tooltip title={facing === 'environment' ? 'สลับกล้องหน้า' : 'สลับกล้องหลัง'}>
+            <Tooltip title={facing === 'environment' ? 'Switch to front camera' : 'Switch to back camera'}>
               <IconButton
                 onClick={() => setFacing((f) => (f === 'environment' ? 'user' : 'environment'))}
                 sx={{ position: 'absolute', top: 8, right: 8, bgcolor: 'rgba(0,0,0,0.5)', color: '#fff', '&:hover': { bgcolor: 'rgba(0,0,0,0.7)' } }}

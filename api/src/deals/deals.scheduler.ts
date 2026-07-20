@@ -5,7 +5,7 @@ import { NotificationService } from '../notification/notification.service';
 
 /**
  * แจ้งเตือนดีลรายวัน — สรุป "ดีลที่ต้องดูแล" ให้เจ้าของแต่ละคน 1 ครั้ง/วัน
- * ส่ง in-app ให้เจ้าของดีลเท่านั้น (ไม่ broadcast หาสตาฟทั้งทีม) และรวมเป็นสรุป
+ * ส่ง in-app ให้เจ้าของดีลเท่านั้น (ไม่ broadcast หาสตาฟทั้งteam) และรวมเป็นสรุป
  * ไม่ยิงรายดีลเพื่อเลี่ยงสแปมและไม่ซ้ำกับ task reminder
  */
 @Injectable()
@@ -46,10 +46,10 @@ export class DealsScheduler {
     for (const [userId, a] of byOwner) {
       if (a.overdue === 0 && a.stale === 0) continue;
       const parts: string[] = [];
-      if (a.overdue) parts.push(`เลยนัดติดตาม ${a.overdue}`);
-      if (a.stale) parts.push(`ไม่เคลื่อนไหว >14 วัน ${a.stale}`);
+      if (a.overdue) parts.push(`overdue ${a.overdue}`);
+      if (a.stale) parts.push(`stale >14d ${a.stale}`);
       await this.notify
-        .createInApp(userId, '📊 ดีลที่ต้องดูแลวันนี้', parts.join(' · '), 'deal_digest', '/deals?nextAction=overdue')
+        .createInApp(userId, '📊 Deals to follow up today', parts.join(' · '), 'deal_digest', '/deals?nextAction=overdue')
         .catch(() => {});
       sent++;
     }

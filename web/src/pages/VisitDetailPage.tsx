@@ -174,7 +174,7 @@ export default function VisitDetailPage() {
           try {
             const pos = await getPosition({ enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 });
             coords = { latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy: pos.coords.accuracy };
-          } catch { coords = null; } // ไม่มี GPS ก็เช็คอินต่อได้
+          } catch { coords = null; } // ไม่There are GPS ก็เช็คอินต่อได้
         }
       }
       await api.post(`/visits/plans/${id}/checkin`, coords ?? {});
@@ -605,7 +605,7 @@ function CheckedInSection({
         <Divider sx={{ my: 2 }} />
         <Stack spacing={2}>
           <TextField label={`${t('vd.summary')} *`} multiline minRows={2} value={summary} onChange={(e) => setSummary(e.target.value)} disabled={!isSales} />
-          <TextField label="Conversation *" placeholder="สิ่งที่คุยกับ agency วันนี้" multiline minRows={2} value={conversation} onChange={(e) => setConversation(e.target.value)} disabled={!isSales} />
+          <TextField label="Conversation *" placeholder="What you discussed with the agency today" multiline minRows={2} value={conversation} onChange={(e) => setConversation(e.target.value)} disabled={!isSales} />
           <TextField label={t('vd.problems')} multiline minRows={2} value={problems} onChange={(e) => setProblems(e.target.value)} disabled={!isSales} />
           <TextField label={t('vd.followNext')} multiline minRows={2} value={actionPlan} onChange={(e) => setActionPlan(e.target.value)} disabled={!isSales} />
           <TextField label={t('vd.nextVisitDate')} type="date" value={nextVisitDate} onChange={(e) => setNextVisitDate(e.target.value)} disabled={!isSales} InputLabelProps={{ shrink: true }} sx={{ width: 220 }} />

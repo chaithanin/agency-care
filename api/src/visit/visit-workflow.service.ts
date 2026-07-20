@@ -113,7 +113,7 @@ export class VisitWorkflowService {
   /** Which steps are done → currentStep + % (used by the stepper and the manager board) */
   async progress(id: string) {
     const p = await this.planWithWorkflow(id);
-    if (!p) throw new NotFoundException('ไม่พบแผนการเข้าเยี่ยม');
+    if (!p) throw new NotFoundException('Visit plan not found');
     const convCount = await this.prisma.conversationLog.count({ where: { visitPlanId: id } }).catch(() => 0);
     return this.computeProgress(p, convCount > 0);
   }
@@ -168,7 +168,7 @@ export class VisitWorkflowService {
 
   /** เลือก template ของงานนี้ */
   async setTemplate(user: RequestUser, id: string, template: string) {
-    if (!WORKFLOW_TEMPLATES[template]) throw new BadRequestException('template ไม่ถูกต้อง');
+    if (!WORKFLOW_TEMPLATES[template]) throw new BadRequestException('Invalid template');
     await this.prisma.visitPlan.update({ where: { id }, data: { workflowTemplate: template, stepUpdatedAt: new Date(), stuckRemindedAt: null } });
     void this.audit.log(user.id, 'update', 'visit_plan', id, { changes: ['workflowTemplate'], workflowTemplate: template });
     this.realtime.emitChange('visits', { id });
@@ -177,10 +177,10 @@ export class VisitWorkflowService {
 
   /** ติ๊ก step ที่ไม่ได้มาจากข้อมูลอัตโนมัติ (เช่น Agreement, Unit Viewing, Certificate) */
   async toggleStep(user: RequestUser, id: string, stepKey: string, done: boolean) {
-    if (AUTO_STEPS.has(stepKey)) throw new BadRequestException('ขั้นตอนนี้ระบบคำนวณให้อัตโนมัติ ติ๊กเองไม่ได้');
-    if (!STEP_LABELS[stepKey]) throw new BadRequestException('ขั้นตอนไม่ถูกต้อง');
+    if (AUTO_STEPS.has(stepKey)) throw new BadRequestException('This step is auto-computed and cannot be toggled manually');
+    if (!STEP_LABELS[stepKey]) throw new BadRequestException('Invalid step');
     const p = await this.prisma.visitPlan.findUnique({ where: { id }, select: { workflowSteps: true } });
-    if (!p) throw new NotFoundException('ไม่พบแผนการเข้าเยี่ยม');
+    if (!p) throw new NotFoundException('Visit plan not found');
     const next = { ...((p.workflowSteps ?? {}) as Record<string, boolean>), [stepKey]: !!done };
     await this.prisma.visitPlan.update({ where: { id }, data: { workflowSteps: next as never, stepUpdatedAt: new Date(), stuckRemindedAt: null } });
     void this.audit.log(user.id, 'update', 'visit_plan', id, { changes: ['workflowSteps'], step: stepKey, done });
@@ -195,7 +195,7 @@ export class VisitWorkflowService {
   // ── Step 2: checklist ─────────────────────────────────────────────────────
   async setChecklist(user: RequestUser, id: string, checklist: Record<string, boolean>) {
     const p = await this.prisma.visitPlan.findUnique({ where: { id }, select: { id: true, checklist: true } });
-    if (!p) throw new NotFoundException('ไม่พบแผนการเข้าเยี่ยม');
+    if (!p) throw new NotFoundException('Visit plan not found');
     const clean: Record<string, boolean> = {};
     for (const i of CHECKLIST_ITEMS) clean[i.key] = !!checklist?.[i.key];
     await this.prisma.visitPlan.update({ where: { id }, data: { checklist: clean as never, stepUpdatedAt: new Date(), stuckRemindedAt: null } });
@@ -206,11 +206,11 @@ export class VisitWorkflowService {
 
   // ── Step 7: outcome ───────────────────────────────────────────────────────
   async setOutcome(user: RequestUser, id: string, outcome: string, note?: string) {
-    if (!OUTCOMES.includes(outcome as never)) throw new BadRequestException('outcome ไม่ถูกต้อง');
+    if (!OUTCOMES.includes(outcome as never)) throw new BadRequestException('Invalid outcome');
 
     // Agency Closed ฯลฯ = อ้างว่าไปถึงแล้วแต่เข้าพบไม่ได้ → ปลดบังคับ GPS/รูปถ่ายแล้ว เหลือเฉพาะเหตุผล
     if (EVIDENCE_REQUIRED_OUTCOMES.includes(outcome as never)) {
-      if (!note?.trim()) throw new BadRequestException(`ต้องระบุเหตุผล/หมายเหตุก่อนบันทึก "${outcome}"`);
+      if (!note?.trim()) throw new BadRequestException(`A reason/note is required before saving "${outcome}"`);
     }
 
     await this.prisma.visitPlan.update({
@@ -224,9 +224,9 @@ export class VisitWorkflowService {
 
   // ── Step 8: next action (auto-creates a follow-up task) ───────────────────
   async setNextAction(user: RequestUser, id: string, type: string, at?: string) {
-    if (!NEXT_ACTIONS.includes(type as never)) throw new BadRequestException('next action ไม่ถูกต้อง');
+    if (!NEXT_ACTIONS.includes(type as never)) throw new BadRequestException('Invalid next action');
     const p = await this.planWithWorkflow(id);
-    if (!p) throw new NotFoundException('ไม่พบแผนการเข้าเยี่ยม');
+    if (!p) throw new NotFoundException('Visit plan not found');
     const when = at ? new Date(at) : null;
     await this.prisma.visitPlan.update({
       where: { id }, data: { nextActionType: type, nextActionAt: when, stepUpdatedAt: new Date(), stuckRemindedAt: null },

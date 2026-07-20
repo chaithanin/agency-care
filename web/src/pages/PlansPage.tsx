@@ -218,7 +218,7 @@ export default function PlansPage() {
   };
 
   const deletePlanRow = async (p: Plan) => {
-    if (!window.confirm(`Delete plan "${p.agency?.name ?? ''}" by ${p.employee?.name ?? ''}?\nลบถาวร (รวม check-in/report ของแผนนี้)`)) return;
+    if (!window.confirm(`Delete plan "${p.agency?.name ?? ''}" by ${p.employee?.name ?? ''}?\nPermanent delete (incl. this plan's check-in/report)`)) return;
     try { await api.delete(`/visits/plans/${p.id}`); loadPlans(); }
     catch (e) { alert(errMsg(e)); }
   };
@@ -290,7 +290,7 @@ export default function PlansPage() {
     URL.revokeObjectURL(url);
   };
 
-  // ─── Export PDF (รูปแบบรายงาน — ไม่ใช่ภาพแคปหน้าจอ) ─────────────────────────
+  // ─── Export PDF (รูปแบบReport — ไม่ใช่ภาพแคปหน้าจอ) ─────────────────────────
   const exportPdfReport = () => {
     if (plans.length === 0) return;
     const empName = filterEmployee
@@ -950,12 +950,12 @@ export default function PlansPage() {
                 sx={{ p: 0.75, borderRadius: 1, bgcolor: 'action.hover', cursor: 'pointer', '&:hover': { bgcolor: 'action.selected' } }}
                 onClick={() => { window.location.href = `/visits/${p.planId}`; }}>
                 <Typography fontSize={13} sx={{ flex: 1 }} fontWeight={600}>{p.agency}</Typography>
-                <Typography fontSize={11} color="error.main">ขาด: {p.missing.join(', ')}</Typography>
+                <Typography fontSize={11} color="error.main">Missing: {p.missing.join(', ')}</Typography>
               </Stack>
             ))}
           </Stack>
         </DialogContent>
-        <DialogActions><Button onClick={() => setPendingBlock(null)}>ปิด</Button></DialogActions>
+        <DialogActions><Button onClick={() => setPendingBlock(null)}>Close</Button></DialogActions>
       </Dialog>
     </Box>
   );

@@ -31,11 +31,11 @@ export class DealsService {
   }
 
   async createStage(userId: string, dto: { key?: string; label: string; color?: string; sortOrder?: number; isWon?: boolean; isLost?: boolean }) {
-    if (!dto.label?.trim()) throw new BadRequestException('ต้องมีชื่อ stage');
+    if (!dto.label?.trim()) throw new BadRequestException('Stage name is required');
     const key = (dto.key || dto.label).trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
-    if (!key) throw new BadRequestException('ชื่อ stage ไม่ถูกต้อง');
+    if (!key) throw new BadRequestException('Invalid stage name');
     const exists = await this.prisma.dealStage.findUnique({ where: { key } });
-    if (exists) throw new BadRequestException(`มี stage "${key}" อยู่แล้ว`);
+    if (exists) throw new BadRequestException(`Stage "${key}" already exists`);
     const last = await this.prisma.dealStage.findFirst({ orderBy: { sortOrder: 'desc' }, select: { sortOrder: true } });
     const created = await this.prisma.dealStage.create({
       data: {
@@ -50,7 +50,7 @@ export class DealsService {
 
   async updateStage(userId: string, id: string, dto: any) {
     const before = await this.prisma.dealStage.findUnique({ where: { id } });
-    if (!before) throw new NotFoundException('ไม่พบ stage');
+    if (!before) throw new NotFoundException('Stage not found');
     const data: any = {};
     for (const k of ['label', 'color', 'sortOrder', 'isWon', 'isLost', 'isActive'] as const) {
       if (dto[k] !== undefined) data[k] = dto[k];
@@ -62,10 +62,10 @@ export class DealsService {
 
   async removeStage(userId: string, id: string) {
     const stage = await this.prisma.dealStage.findUnique({ where: { id } });
-    if (!stage) throw new NotFoundException('ไม่พบ stage');
+    if (!stage) throw new NotFoundException('Stage not found');
     // มีดีลค้างอยู่ → ห้ามลบ ไม่งั้นดีลจะหลุดจากบอร์ด
     const used = await this.prisma.booking.count({ where: { status: stage.key, deletedAt: null } });
-    if (used > 0) throw new BadRequestException(`ลบไม่ได้ — มี ${used} ดีลอยู่ใน stage นี้ ย้ายดีลออกก่อน`);
+    if (used > 0) throw new BadRequestException(`Cannot delete — ${used} deal(s) in this stage; move them out first`);
     await this.prisma.dealStage.delete({ where: { id } });
     void this.audit.log(userId, 'delete', 'deal_stage', id, { before: { key: stage.key, label: stage.label } });
     return { ok: true };
@@ -79,8 +79,8 @@ export class DealsService {
     now = new Date(),
   ): { score: number; factors: string[] } {
     const stage = stages.find((s) => s.key === deal.status);
-    if (stage?.isWon) return { score: 100, factors: ['ปิดการขายสำเร็จแล้ว'] };
-    if (stage?.isLost) return { score: 0, factors: ['ดีลปิดแล้ว (ไม่สำเร็จ)'] };
+    if (stage?.isWon) return { score: 100, factors: ['Deal already won'] };
+    if (stage?.isLost) return { score: 0, factors: ['Deal closed (lost)'] };
 
     const factors: string[] = [];
     // base ตามลำดับ stage ในกลุ่มที่ยัง active (10–80%)
@@ -88,37 +88,37 @@ export class DealsService {
     const rank = Math.max(0, open.findIndex((s) => s.key === deal.status));
     const base = open.length > 1 ? 10 + (70 * rank) / (open.length - 1) : 40;
     let score = base;
-    factors.push(`อยู่ stage ลำดับ ${rank + 1}/${open.length}`);
+    factors.push(`Stage rank ${rank + 1}/${open.length}`);
 
-    if (deal.objection) { score -= 10; factors.push('มีข้อโต้แย้งค้างอยู่ (−10)'); }
-    if (deal.closerId) { score += 7; factors.push('มี closer ดูแล (+7)'); }
+    if (deal.objection) { score -= 10; factors.push('Open objection (−10)'); }
+    if (deal.closerId) { score += 7; factors.push('Has a closer (+7)'); }
 
     if (deal.nextFollowUpAt) {
-      if (deal.nextFollowUpAt < now) { score -= 12; factors.push('เลยกำหนดนัดติดตาม (−12)'); }
-      else { score += 8; factors.push('มีนัดติดตามล่วงหน้า (+8)'); }
+      if (deal.nextFollowUpAt < now) { score -= 12; factors.push('Follow-up overdue (−12)'); }
+      else { score += 8; factors.push('Upcoming follow-up (+8)'); }
     } else {
-      score -= 5; factors.push('ยังไม่ได้ตั้งนัดติดตาม (−5)');
+      score -= 5; factors.push('No follow-up set (−5)');
     }
 
     // ความนิ่ง: กี่วันแล้วที่ไม่ขยับ stage/ไม่มีอัปเดต
     const lastMove = deal.stageChangedAt ?? deal.updatedAt;
     const days = Math.floor((now.getTime() - new Date(lastMove).getTime()) / 86400000);
-    if (days > 30) { score -= 15; factors.push(`ไม่เคลื่อนไหว ${days} วัน (−15)`); }
-    else if (days > 14) { score -= 8; factors.push(`ไม่เคลื่อนไหว ${days} วัน (−8)`); }
+    if (days > 30) { score -= 15; factors.push(`Stale ${days}d (−15)`); }
+    else if (days > 14) { score -= 8; factors.push(`Stale ${days}d (−8)`); }
 
     return { score: Math.round(Math.min(95, Math.max(5, score))), factors };
   }
 
   async applyAiProbability(user: RequestUser, id: string) {
     const d = await this.prisma.booking.findUnique({ where: { id } });
-    if (!d || d.deletedAt) throw new NotFoundException('ไม่พบดีล');
+    if (!d || d.deletedAt) throw new NotFoundException('Deal not found');
     if (!this.isManager(user) && d.saleId !== user.id && d.closerId !== user.id && d.createdById !== user.id) {
-      throw new BadRequestException('ไม่ใช่ดีลของคุณ');
+      throw new BadRequestException('This is not your deal');
     }
     const stages = await this.prisma.dealStage.findMany({ select: { key: true, sortOrder: true, isWon: true, isLost: true } });
     const ai = this.computeAiProbability(d, stages);
     await this.prisma.booking.update({ where: { id }, data: { probability: ai.score, probabilityNote: `AI: ${ai.factors.join(' · ')}` } });
-    void this.audit.log(user.id, 'update', 'deal', id, { changes: ['probability'], after: { probability: ai.score }, remark: 'ใช้ค่า AI probability' });
+    void this.audit.log(user.id, 'update', 'deal', id, { changes: ['probability'], after: { probability: ai.score }, remark: 'Applied AI probability' });
     return ai;
   }
 
@@ -235,7 +235,7 @@ export class DealsService {
     };
   }
 
-  // ── สร้างดีลใหม่จากบอร์ด ────────────────────────────────────────────────
+  // ── Created new dealจากบอร์ด ────────────────────────────────────────────────
   private async genBookingNo() {
     const d = new Date();
     const p = (n: number) => String(n).padStart(2, '0');
@@ -249,7 +249,7 @@ export class DealsService {
     const str = (v: unknown) => (v == null ? null : String(v).trim() || null);
     const stageKey = str(dto.stage) || 'open';
     const stage = await this.prisma.dealStage.findUnique({ where: { key: stageKey } });
-    if (!stage) throw new BadRequestException(`ไม่รู้จัก stage "${stageKey}"`);
+    if (!stage) throw new BadRequestException(`Unknown stage "${stageKey}"`);
 
     const bookingNo = await this.genBookingNo();
     const created = await this.prisma.booking.create({
@@ -275,7 +275,7 @@ export class DealsService {
     });
     void this.audit.log(user.id, 'create', 'deal', created.id, {
       after: { stage: stageKey, customerName: created.customerName, bookingNo },
-      remark: 'สร้างดีลใหม่',
+      remark: 'Created new deal',
     });
     this.realtime.emitChange('deals', { id: created.id });
     return created;
@@ -296,7 +296,7 @@ export class DealsService {
     return k ? map.get(k) ?? null : null;
   }
 
-  // ── นำเข้าดีลจาก Venio (จาก VenioDeal ที่ sync ไว้แล้ว → Booking) ──────────
+  // ── Imported deals from Venio (จาก VenioDeal ที่ sync ไว้แล้ว → Booking) ──────────
   // เทียบ stage Venio → stage เรา; กันซ้ำด้วย venioDealNo (idempotent, re-run ได้)
   private mapVenioStage(raw: string | null, keys: Set<string>): string {
     const s = (raw ?? '').toLowerCase();
@@ -323,7 +323,7 @@ export class DealsService {
 
     const venioDeals = await this.prisma.venioDeal.findMany({ take: 5000 });
     if (!venioDeals.length) {
-      throw new BadRequestException('ยังไม่มีข้อมูล Venio ในระบบ — กด Sync ที่เมนู Venio ก่อน (import-deals)');
+      throw new BadRequestException('No Venio data yet — sync from the Venio menu first (import-deals)');
     }
     const userMap = await this.userFirstTokenMap(); // seller = พนักงานเรา → saleId
 
@@ -376,7 +376,7 @@ export class DealsService {
       await this.prisma.booking.createMany({ data: toCreate, skipDuplicates: true });
     }
     void this.audit.log(user.id, 'create', 'deal', undefined, {
-      remark: `นำเข้าดีลจาก Venio (${opts.scope ?? 'all'})`,
+      remark: `Imported deals from Venio (${opts.scope ?? 'all'})`,
       after: { created: toCreate.length, updated, skipped, unlinked },
     });
     this.realtime.emitChange('deals', {});
@@ -385,7 +385,7 @@ export class DealsService {
 
   // ── นำเข้าดีลจากไฟล์ DealSummary (Venio export) — ข้อมูลละเอียด resolve ครบ ──
   async importRows(user: RequestUser, rows: any[]) {
-    if (!Array.isArray(rows) || !rows.length) throw new BadRequestException('ไม่มีข้อมูลให้นำเข้า');
+    if (!Array.isArray(rows) || !rows.length) throw new BadRequestException('No data to import');
 
     const stageRows = await this.prisma.dealStage.findMany({ select: { key: true } });
     const keys = new Set(stageRows.map((s) => s.key));
@@ -486,7 +486,7 @@ export class DealsService {
 
     if (toCreate.length) await this.prisma.booking.createMany({ data: toCreate, skipDuplicates: true });
     void this.audit.log(user.id, 'create', 'deal', undefined, {
-      remark: 'นำเข้าดีลจากไฟล์ Venio DealSummary',
+      remark: 'Imported deals from Venio DealSummary file',
       after: { created: toCreate.length, updated, skipped },
     });
     this.realtime.emitChange('deals', {});
@@ -645,11 +645,11 @@ export class DealsService {
   // ── ลากเปลี่ยน stage ────────────────────────────────────────────────────
   async moveStage(user: RequestUser, id: string, stage: string, reason?: string) {
     const target = await this.prisma.dealStage.findUnique({ where: { key: stage } });
-    if (!target) throw new BadRequestException(`ไม่รู้จัก stage "${stage}"`);
+    if (!target) throw new BadRequestException(`Unknown stage "${stage}"`);
     const before = await this.prisma.booking.findUnique({ where: { id } });
-    if (!before || before.deletedAt) throw new NotFoundException('ไม่พบดีล'); // ดีลที่ลบแล้วห้ามย้าย
+    if (!before || before.deletedAt) throw new NotFoundException('Deal not found'); // ดีลที่ลบแล้วห้ามย้าย
     if (!this.isManager(user) && before.saleId !== user.id && before.closerId !== user.id && before.createdById !== user.id) {
-      throw new BadRequestException('ไม่ใช่ดีลของคุณ');
+      throw new BadRequestException('This is not your deal');
     }
     if (before.status === stage) return before;
 
@@ -668,17 +668,17 @@ export class DealsService {
       changes: ['stage'],
       before: { stage: before.status },
       after: { stage, ...(target.isLost && lostReason ? { lostReason } : {}) },
-      remark: `ย้าย stage: ${before.status} → ${stage}` + (target.isLost && lostReason ? ` (เหตุผล: ${lostReason})` : ''),
+      remark: `Moved stage: ${before.status} → ${stage}` + (target.isLost && lostReason ? ` (reason: ${lostReason})` : ''),
     });
     this.realtime.emitChange('deals', { id });
 
     // แจ้งเตือนเมื่อดีลเข้า stage ปิด (won/lost) — ส่ง in-app ให้เจ้าของดีลเท่านั้น
-    // (เจ้าของ = sale/closer ของดีลนั้น ไม่ใช่ broadcast หาสตาฟทั้งทีม)
+    // (เจ้าของ = sale/closer ของดีลนั้น ไม่ใช่ broadcast หาสตาฟทั้งteam)
     if (target.isWon || target.isLost) {
       const owners = [...new Set([before.saleId, before.closerId].filter((x) => x && x !== user.id))] as string[];
-      const name = before.customerName || before.dealName || before.bookingNo || 'ดีล';
-      const title = target.isWon ? `🎉 ปิดการขายสำเร็จ: ${name}` : `❌ ดีลปิด (ไม่สำเร็จ): ${name}`;
-      const body = `ย้ายเข้า stage "${target.label}" โดย ${user.name ?? 'ทีม'}`;
+      const name = before.customerName || before.dealName || before.bookingNo || 'deal';
+      const title = target.isWon ? `🎉 Deal won: ${name}` : `❌ Deal lost: ${name}`;
+      const body = `Moved to stage "${target.label}" by ${user.name ?? 'team'}`;
       for (const uid of owners) {
         void this.notify.createInApp(uid, title, body, 'deal_stage', '/deals').catch(() => {});
       }
@@ -689,9 +689,9 @@ export class DealsService {
   // ── Deal detail + timeline ──────────────────────────────────────────────
   async detail(user: RequestUser, id: string) {
     const d = await this.prisma.booking.findUnique({ where: { id } });
-    if (!d || d.deletedAt) throw new NotFoundException('ไม่พบดีล');
+    if (!d || d.deletedAt) throw new NotFoundException('Deal not found');
     if (!this.isManager(user) && d.saleId !== user.id && d.closerId !== user.id && d.createdById !== user.id) {
-      throw new NotFoundException('ไม่พบดีล'); // ไม่บอกว่ามีอยู่ ถ้าไม่ใช่ของเขา
+      throw new NotFoundException('Deal not found'); // ไม่บอกว่ามีอยู่ ถ้าไม่ใช่ของเขา
     }
 
     const userIds = [d.saleId, d.closerId, d.createdById, d.deletedById].filter(Boolean) as string[];
@@ -744,9 +744,9 @@ export class DealsService {
   // ── แก้ไขข้อมูลดีล (objection, next follow-up, commission ฯลฯ) ──────────────
   async update(user: RequestUser, id: string, dto: Record<string, unknown>) {
     const before = await this.prisma.booking.findUnique({ where: { id } });
-    if (!before || before.deletedAt) throw new NotFoundException('ไม่พบดีล');
+    if (!before || before.deletedAt) throw new NotFoundException('Deal not found');
     if (!this.isManager(user) && before.saleId !== user.id && before.closerId !== user.id && before.createdById !== user.id) {
-      throw new BadRequestException('ไม่ใช่ดีลของคุณ');
+      throw new BadRequestException('This is not your deal');
     }
 
     const num = (v: unknown) => (v === '' || v == null ? null : Number(v));
@@ -812,7 +812,7 @@ export class DealsService {
     });
 
     if (!deal.nextFollowUpAt) {
-      if (existing) await this.prisma.task.update({ where: { id: existing.id }, data: { status: 'cancelled', reason: 'ยกเลิกนัดติดตามดีล' } });
+      if (existing) await this.prisma.task.update({ where: { id: existing.id }, data: { status: 'cancelled', reason: 'Cancelled deal follow-up' } });
       return;
     }
 
@@ -823,7 +823,7 @@ export class DealsService {
       : null;
     if (!emp) return; // ไม่มี Employee ผูก → สร้าง Task ไม่ได้ (ดีลยังบันทึกวันนัดไว้ปกติ)
 
-    const title = `ติดตามดีล: ${deal.customerName || deal.bookingNo || 'ไม่มีชื่อ'}`;
+    const title = `Follow up deal: ${deal.customerName || deal.bookingNo || 'no name'}`;
     if (existing) {
       await this.prisma.task.update({
         where: { id: existing.id },
@@ -842,22 +842,22 @@ export class DealsService {
   }
 
   /**
-   * ลบดีล — soft delete เท่านั้น (manager ขึ้นไป)
+   * Deleted deal — soft delete เท่านั้น (manager ขึ้นไป)
    * แถวยังอยู่ในฐานเพื่อตรวจย้อนหลังได้ว่าใครลบและลบอะไรไป แต่ไม่ขึ้น board/report
    */
   async remove(user: RequestUser, id: string, reason?: string) {
     const before = await this.prisma.booking.findUnique({ where: { id } });
-    if (!before) throw new NotFoundException('ไม่พบดีล');
+    if (!before) throw new NotFoundException('Deal not found');
     if (before.deletedAt) return { ok: true, alreadyDeleted: true };
     await this.prisma.booking.update({
       where: { id },
       data: { deletedAt: new Date(), deletedById: user.id },
     });
-    // ลบดีลแล้ว → ยกเลิก follow-up task ที่ค้าง ไม่งั้นเหลือ task เตือนดีลที่ไม่มีอยู่แล้ว
+    // Deleted dealแล้ว → ยกเลิก follow-up task ที่ค้าง ไม่งั้นเหลือ task เตือนดีลที่ไม่มีอยู่แล้ว
     await this.prisma.task
       .updateMany({
         where: { dealId: id, status: { notIn: ['done', 'cancelled'] } },
-        data: { status: 'cancelled', reason: 'ดีลถูกลบ' },
+        data: { status: 'cancelled', reason: 'Deal deleted' },
       })
       .catch(() => {});
     void this.audit.log(user.id, 'delete', 'deal', id, {
@@ -865,7 +865,7 @@ export class DealsService {
         stage: before.status, bookingNo: before.bookingNo,
         customerName: before.customerName, value: (before.sellingPrice ?? 0) - (before.discount ?? 0),
       },
-      remark: reason ? `ลบดีล: ${reason}` : 'ลบดีล',
+      remark: reason ? `Deleted deal: ${reason}` : 'Deleted deal',
     });
     this.realtime.emitChange('deals', { id });
     return { ok: true };

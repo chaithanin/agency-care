@@ -6,7 +6,7 @@ import { VisitService } from './visit.service';
 
 /**
  * Compliance reminders (เฟส 3) — แจ้งเตือนเรื่อง "ยังไม่สร้างแผนวันนี้" และ "report ค้าง"
- * ส่ง in-app ให้เจ้าตัว/หัวหน้าทีมเท่านั้น (ไม่ broadcast) ยิงตาม schedule
+ * ส่ง in-app ให้เจ้าตัว/หัวหน้าteamเท่านั้น (ไม่ broadcast) ยิงตาม schedule
  *
  *  Rule 1 (09:00) Sales ยังไม่มีแผนวันนี้        → เตือน Sales
  *  Rule 4 (09:00) Sales มี report ค้าง            → เตือน Sales
@@ -39,7 +39,7 @@ export class ComplianceReminderService {
     });
   }
 
-  /** userId ของผู้จัดการที่ควรรับเรื่องของ sales คนนี้ = role managers + หัวหน้าทีม */
+  /** userId ของผู้จัดการที่ควรรับเรื่องของ sales คนนี้ = role managers + หัวหน้าteam */
   private async managerUserIds(teamId: string | null): Promise<string[]> {
     const mgrs = await this.prisma.user.findMany({
       where: { role: { in: ['manager', 'super_admin', 'admin'] as never }, isActive: true },
@@ -69,12 +69,12 @@ export class ComplianceReminderService {
     let noPlan = 0, pendingWarned = 0;
     for (const s of sales) {
       if (!(await this.hasPlanToday(s.id))) {
-        await this.notify.createInApp(s.userId!, '📋 ยังไม่ได้สร้างแผนวันนี้', 'You have not created today\'s plan. กรุณาสร้างแผนการเข้าเยี่ยม', 'compliance_no_plan', '/plans').catch(() => {});
+        await this.notify.createInApp(s.userId!, '📋 No plan created today', 'You have not created today\'s plan. Please create your visit plan.', 'compliance_no_plan', '/plans').catch(() => {});
         noPlan++;
       }
       const pending = await this.visit.pendingReports(s.id);
       if (pending.length) {
-        await this.notify.createInApp(s.userId!, '⭐ มี Report ค้าง', `You have ${pending.length} pending report(s). Please complete them.`, 'compliance_pending_report', '/plans').catch(() => {});
+        await this.notify.createInApp(s.userId!, '⭐ Pending reports', `You have ${pending.length} pending report(s). Please complete them.`, 'compliance_pending_report', '/plans').catch(() => {});
         pendingWarned++;
       }
     }
@@ -91,10 +91,10 @@ export class ComplianceReminderService {
       if (await this.hasPlanToday(s.id)) continue;
       const mgrIds = await this.managerUserIds(s.teamId);
       for (const mid of mgrIds) {
-        await this.notify.createInApp(mid, '⚠️ Sales ยังไม่สร้างแผนวันนี้', `${s.name} has not created today's plan.`, 'compliance_escalation', '/plans').catch(() => {});
+        await this.notify.createInApp(mid, '⚠️ Sales has no plan today', `${s.name} has not created today's plan.`, 'compliance_escalation', '/plans').catch(() => {});
       }
       // Rule 3 — บอก sales ว่าถูก escalate แล้ว
-      await this.notify.createInApp(s.userId!, '📣 เรื่องถูกส่งต่อผู้จัดการ', "Management has been notified that today's plan has not been created.", 'compliance_escalation_notice', '/plans').catch(() => {});
+      await this.notify.createInApp(s.userId!, '📣 Escalated to management', "Management has been notified that today's plan has not been created.", 'compliance_escalation_notice', '/plans').catch(() => {});
       escalated++;
     }
     this.logger.log(`escalateNoPlan: ${escalated} sales escalated`);
@@ -111,7 +111,7 @@ export class ComplianceReminderService {
       if (!pending.length) continue;
       const mgrIds = await this.managerUserIds(s.teamId);
       for (const mid of mgrIds) {
-        await this.notify.createInApp(mid, '🔴 Report ค้างเกินกำหนด', `${s.name} still has ${pending.length} pending report(s).`, 'compliance_sla', '/plans').catch(() => {});
+        await this.notify.createInApp(mid, '🔴 Reports over SLA', `${s.name} still has ${pending.length} pending report(s).`, 'compliance_sla', '/plans').catch(() => {});
       }
       alerted++;
     }

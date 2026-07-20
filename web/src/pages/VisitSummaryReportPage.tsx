@@ -96,7 +96,7 @@ export default function VisitSummaryReportPage() {
           <MenuItem value="">All</MenuItem>
           {RESULTS.map((r) => <MenuItem key={r} value={r}>{r}</MenuItem>)}
         </TextField>
-        <TextField size="small" placeholder="ค้น agency / sales / สรุป" value={q} onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 200 }} />
+        <TextField size="small" placeholder="Search agency / sales / summary" value={q} onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 200 }} />
         <Box sx={{ flex: 1 }} />
         <Button variant="outlined" startIcon={<DownloadIcon />} onClick={exportCsv} disabled={!rows.length}>Export CSV</Button>
       </Stack>
@@ -127,7 +127,7 @@ export default function VisitSummaryReportPage() {
                     <TableCell><Typography fontSize={12} color={r.followUpDate ? 'text.primary' : 'text.disabled'}>{fmtDate(r.followUpDate)}</Typography></TableCell>
                   </TableRow>
                 ))}
-                {rows.length === 0 && <TableRow><TableCell colSpan={8}><Typography fontSize={13} color="text.disabled" sx={{ textAlign: 'center', py: 3 }}>ไม่มีข้อมูลตามเงื่อนไข</Typography></TableCell></TableRow>}
+                {rows.length === 0 && <TableRow><TableCell colSpan={8}><Typography fontSize={13} color="text.disabled" sx={{ textAlign: 'center', py: 3 }}>No data matches the filters</Typography></TableCell></TableRow>}
               </TableBody>
             </Table>
           </TableContainer>
