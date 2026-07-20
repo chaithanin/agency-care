@@ -57,6 +57,7 @@ import SettingsRoundedIcon from '@mui/icons-material/SettingsRounded';
 import AssessmentRoundedIcon from '@mui/icons-material/AssessmentRounded';
 import InsightsRoundedIcon from '@mui/icons-material/InsightsRounded';
 import DirectionsWalkRoundedIcon from '@mui/icons-material/DirectionsWalkRounded';
+import AddBusinessRoundedIcon from '@mui/icons-material/AddBusinessRounded';
 import BeachAccessRoundedIcon from '@mui/icons-material/BeachAccessRounded';
 import MenuBookRoundedIcon from '@mui/icons-material/MenuBookRounded';
 import LocalOfferRoundedIcon from '@mui/icons-material/LocalOfferRounded';
@@ -186,6 +187,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     ] },
     { key: 'field', label: 'Field', items: [
       { to: '/plans', label: 'Activity Plan', icon: <DirectionsWalkRoundedIcon /> },
+      { to: '/office-visits', label: 'Office Visits', icon: <AddBusinessRoundedIcon /> },
       { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
       { to: '/assignments', label: 'Assignments', icon: <EventNoteRoundedIcon /> },
       { to: '/site-visit-report', label: 'Site Visit Report', icon: <SummarizeRoundedIcon /> },
