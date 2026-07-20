@@ -457,7 +457,12 @@ export class DealsService {
         probability: r.prob != null && r.prob !== '' ? Number(r.prob) || 0 : null,
         labels,
         lostReason,
-        expireDate: parseDate(r.expectedCloseDate),
+        // วันจริงจาก Venio → filter Date range ใช้งานได้จริง
+        createdAt: parseDate(r.createdDate) ?? undefined,   // Created Date
+        bookingDate: parseDate(r.dealDate),                 // Deal Date
+        expireDate: parseDate(r.expectedCloseDate),         // Expected Close Date
+        // Stage Changed ใช้ Close/Effective/Deal date (ดีลปิดเมื่อไหร่)
+        stageChangedAt: parseDate(r.closeDate) ?? parseDate(r.effectiveDate) ?? parseDate(r.dealDate) ?? now,
         note,
       };
 
@@ -466,13 +471,13 @@ export class DealsService {
         if (prev.deletedAt) { skipped++; continue; }
         await this.prisma.booking.update({
           where: { id: prev.id },
-          data: { ...common, agencyId: agencyId ?? undefined, status, stageChangedAt: prev.status !== status ? now : undefined },
+          data: { ...common, agencyId: agencyId ?? undefined, status },
         });
         updated++;
       } else {
         toCreate.push({
           bookingNo: `VEN-${dealNo}`, venioDealNo: dealNo, source: 'venio',
-          status, stageChangedAt: now, createdById: user.id,
+          status, createdById: user.id,
           ...common,
           agencyId, // createMany ต้องเป็นค่า ไม่ใช่ undefined
         });
