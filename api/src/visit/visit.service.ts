@@ -93,6 +93,7 @@ export class VisitService {
     ]);
     if (!agency) throw new NotFoundException('Agency not found');
     if (!employee) throw new NotFoundException('Employee not found');
+    await this.assertNoPendingReports(dto.employeeId); // ⭐ เฟส 2 — มี report ค้าง สร้างแผนใหม่ไม่ได้
 
     const baseData = {
       agencyId: dto.agencyId,
@@ -146,6 +147,7 @@ export class VisitService {
   }, userId?: string) {
     if (!dto.agencyIds?.length) return { created: 0 };
     if (!dto.employeeId) throw new BadRequestException('Please select a seller');
+    await this.assertNoPendingReports(dto.employeeId); // ⭐ เฟส 2 — report ค้าง สร้างแผนใหม่ไม่ได้
     const dateStr = dto.planDate || (dto as { date?: string }).date;
     const planDate = dateStr ? new Date(dateStr) : new Date(NaN);
     if (isNaN(planDate.getTime())) throw new BadRequestException('Please provide a valid date');
@@ -381,6 +383,93 @@ export class VisitService {
         missing: st.missing,
       });
     }
+  }
+
+  // ── Compliance Engine (เฟส 2) — Pending Report + Plan Validation ──────────
+  static readonly PLAN_GATE_ON = process.env.VISIT_PLAN_GATE !== 'off'; // kill switch
+  static readonly PENDING_WINDOW_DAYS = Number(process.env.VISIT_PENDING_DAYS || 7); // นับ report ค้างย้อนหลังกี่วัน
+
+  /** รายการ report ค้างของพนักงาน (เยี่ยมแล้ว/check-in แล้วแต่ report ไม่ครบ) ในช่วง N วันล่าสุด */
+  async pendingReports(employeeId: string, days = VisitService.PENDING_WINDOW_DAYS) {
+    const since = new Date();
+    since.setDate(since.getDate() - days);
+    const plans = await this.prisma.visitPlan.findMany({
+      where: {
+        employeeId,
+        planDate: { gte: new Date(since.toISOString().slice(0, 10)) },
+        checkin: { isNot: null },
+        status: { notIn: ['cancelled', 'rescheduled'] },
+      },
+      include: {
+        report: { select: { summary: true, conversation: true } },
+        checkin: { select: { latitude: true, longitude: true, photos: { select: { id: true } } } },
+        workPhotos: { select: { id: true } },
+        agency: { select: { name: true } },
+      },
+      orderBy: { planDate: 'desc' },
+      take: 300,
+    });
+    if (!plans.length) return [];
+    const ids = plans.map((p) => p.id);
+    const convGroups = await this.prisma.conversationLog.groupBy({ by: ['visitPlanId'], where: { visitPlanId: { in: ids } }, _count: { _all: true } }).catch(() => [] as any[]);
+    const convMap = new Map<string, number>(convGroups.map((g: any) => [g.visitPlanId, g._count._all]));
+
+    const pending: { planId: string; agency: string; planDate: Date; missing: string[] }[] = [];
+    for (const p of plans) {
+      const photoCount = (p.workPhotos?.length ?? 0) + (p.checkin?.photos?.length ?? 0);
+      const missing: string[] = [];
+      if (!p.report?.summary?.trim()) missing.push('Meeting Summary');
+      if (!p.report?.conversation?.trim() && !(convMap.get(p.id) ?? 0)) missing.push('Conversation');
+      if (!p.outcome) missing.push('Result');
+      if (!p.nextActionType) missing.push('Next Action');
+      if (photoCount === 0) missing.push('Photo');
+      if (!(p.checkin && p.checkin.latitude != null)) missing.push('GPS');
+      if (missing.length) pending.push({ planId: p.id, agency: p.agency.name, planDate: p.planDate, missing });
+    }
+    return pending;
+  }
+
+  /** Gate: มี report ค้าง → สร้าง plan ใหม่ไม่ได้ (เฟส 2 สเปก C) */
+  private async assertNoPendingReports(employeeId: string) {
+    if (!VisitService.PLAN_GATE_ON) return;
+    const pending = await this.pendingReports(employeeId);
+    if (pending.length > 0) {
+      throw new BadRequestException({
+        code: 'PENDING_REPORTS',
+        message: `You have ${pending.length} pending report(s). Please complete them before creating a new plan.`,
+        pending: pending.map((p) => ({ planId: p.planId, agency: p.agency, missing: p.missing })),
+      });
+    }
+  }
+
+  /** compliance ของ user ปัจจุบัน (หรือ employeeId ที่ manager ระบุ) */
+  async complianceForUser(user: RequestUser, employeeId?: string) {
+    const empId = employeeId || (await this.requireEmployee(user.id)).id;
+    return this.compliance(empId);
+  }
+  async pendingReportsForUser(user: RequestUser, employeeId?: string) {
+    const empId = employeeId || (await this.requireEmployee(user.id)).id;
+    return this.pendingReports(empId);
+  }
+
+  /** Compliance summary — ใช้ในหน้า dashboard + notification */
+  async compliance(employeeId: string) {
+    const since = new Date();
+    since.setDate(since.getDate() - VisitService.PENDING_WINDOW_DAYS);
+    const [visited, pending] = await Promise.all([
+      this.prisma.visitPlan.count({
+        where: {
+          employeeId,
+          planDate: { gte: new Date(since.toISOString().slice(0, 10)) },
+          checkin: { isNot: null },
+          status: { notIn: ['cancelled', 'rescheduled'] },
+        },
+      }),
+      this.pendingReports(employeeId),
+    ]);
+    const completed = Math.max(0, visited - pending.length);
+    const score = visited > 0 ? Math.round((completed / visited) * 100) : 100;
+    return { windowDays: VisitService.PENDING_WINDOW_DAYS, visited, reported: completed, pendingCount: pending.length, complianceScore: score, pending };
   }
 
   // ---- Check-out (= Complete Activity; ต้องมี report ครบ) ----

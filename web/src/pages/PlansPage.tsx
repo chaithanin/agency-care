@@ -151,6 +151,8 @@ export default function PlansPage() {
   });
   const [agencySearch, setAgencySearch] = useState('');
   const [error, setError] = useState('');
+  // เฟส 2 — report ค้าง บล็อกสร้างแผนใหม่
+  const [pendingBlock, setPendingBlock] = useState<{ message: string; pending: { planId: string; agency: string; missing: string[] }[] } | null>(null);
   const [createLoading, setCreateLoading] = useState(false);
 
   // ─── Call Confirm ─────────────────────────────────────────────────────────
@@ -188,7 +190,11 @@ export default function PlansPage() {
       setBulkMsg(`Created ${data.created} plans successfully`);
       setBulkSelected([]);
       loadPlans();
-    } catch (e) { setBulkMsg(errMsg(e)); }
+    } catch (e: any) {
+      const d = e?.response?.data;
+      if (d?.code === 'PENDING_REPORTS') { setPendingBlock({ message: d.message, pending: d.pending ?? [] }); setBulkMsg(d.message); }
+      else setBulkMsg(errMsg(e));
+    }
     finally { setBulkLoading(false); }
   };
 
@@ -251,10 +257,10 @@ export default function PlansPage() {
       setAgencySearch('');
       setError('');
       loadPlans();
-    } catch (e) {
-      const msg = errMsg(e) || 'Failed to create plan';
-      setError(msg);
-      console.error('Create plan error:', e);
+    } catch (e: any) {
+      const d = e?.response?.data;
+      if (d?.code === 'PENDING_REPORTS') { setPendingBlock({ message: d.message, pending: d.pending ?? [] }); setError(d.message); }
+      else setError(errMsg(e) || 'Failed to create plan');
     } finally {
       setCreateLoading(false);
     }
@@ -931,6 +937,26 @@ export default function PlansPage() {
       </Dialog>
 
       <AgencyCard agencyId={cardFor} onClose={() => setCardFor(null)} />
+
+      {/* เฟส 2 — report ค้าง บล็อกสร้างแผนใหม่ */}
+      <Dialog open={!!pendingBlock} onClose={() => setPendingBlock(null)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ color: 'error.main', fontWeight: 700 }}>⛔ Pending Reports</DialogTitle>
+        <DialogContent dividers>
+          <Alert severity="error" sx={{ mb: 1.5 }}>{pendingBlock?.message}</Alert>
+          <Typography fontSize={13} fontWeight={700} sx={{ mb: 0.5 }}>Please complete these reports first:</Typography>
+          <Stack spacing={0.5}>
+            {(pendingBlock?.pending ?? []).map((p) => (
+              <Stack key={p.planId} direction="row" alignItems="center" spacing={1}
+                sx={{ p: 0.75, borderRadius: 1, bgcolor: 'action.hover', cursor: 'pointer', '&:hover': { bgcolor: 'action.selected' } }}
+                onClick={() => { window.location.href = `/visits/${p.planId}`; }}>
+                <Typography fontSize={13} sx={{ flex: 1 }} fontWeight={600}>{p.agency}</Typography>
+                <Typography fontSize={11} color="error.main">ขาด: {p.missing.join(', ')}</Typography>
+              </Stack>
+            ))}
+          </Stack>
+        </DialogContent>
+        <DialogActions><Button onClick={() => setPendingBlock(null)}>ปิด</Button></DialogActions>
+      </Dialog>
     </Box>
   );
 }

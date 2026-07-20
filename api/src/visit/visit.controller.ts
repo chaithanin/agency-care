@@ -352,4 +352,15 @@ export class VisitController {
   reportStatus(@Param('id') id: string) {
     return this.service.reportStatus(id);
   }
+
+  // ── Compliance (เฟส 2) ──
+  @Get('compliance')
+  compliance(@CurrentUser() user: RequestUser, @Query('employeeId') employeeId?: string) {
+    return this.service.complianceForUser(user, employeeId);
+  }
+
+  @Get('pending-reports')
+  pendingReports(@CurrentUser() user: RequestUser, @Query('employeeId') employeeId?: string) {
+    return this.service.pendingReportsForUser(user, employeeId);
+  }
 }
