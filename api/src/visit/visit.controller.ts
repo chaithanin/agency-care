@@ -18,6 +18,7 @@ import { memoryStorage } from 'multer';
 import { PhotoPhase } from '@prisma/client';
 import { VisitService } from './visit.service';
 import { VisitWorkflowService } from './visit-workflow.service';
+import { ComplianceReminderService } from './compliance-reminder.service';
 import {
   CallConfirmDto,
   CheckinDto,
@@ -41,6 +42,7 @@ export class VisitController {
     private line: LineService,
     private prisma: PrismaService,
     private workflowSvc: VisitWorkflowService,
+    private complianceReminder: ComplianceReminderService,
   ) {}
 
   // ---- Plans ----
@@ -362,5 +364,12 @@ export class VisitController {
   @Get('pending-reports')
   pendingReports(@CurrentUser() user: RequestUser, @Query('employeeId') employeeId?: string) {
     return this.service.pendingReportsForUser(user, employeeId);
+  }
+
+  // Dry-run ของ notification rules (เฟส 3) — ดูว่าจะแจ้งใครบ้างโดยไม่ส่งจริง
+  @Get('compliance-preview')
+  @Roles('manager', 'super_admin', 'admin')
+  compliancePreview() {
+    return this.complianceReminder.preview();
   }
 }
