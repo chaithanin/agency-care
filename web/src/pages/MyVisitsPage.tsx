@@ -105,7 +105,7 @@ export default function MyVisitsPage() {
     <Box>
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2}>
         <Typography variant="h5" fontWeight={700}>
-          {t('mv.title')}
+          Activity Plan
         </Typography>
         <Stack direction="row" spacing={1} alignItems="center">
           <ToggleButtonGroup
@@ -201,92 +201,80 @@ export default function MyVisitsPage() {
       )}
 
       {plans === null && <LinearProgress />}
-      {plans?.length === 0 && (
-        <Typography color="text.secondary" textAlign="center" mt={4}>
-          {isHoliday ? '🏖️ Today is a holiday' : t('mv.noJobs')}
-        </Typography>
-      )}
-
-      <Stack id="my-visits-table" spacing={1.5}>
-        {plans?.map((p) => (
-          <Card key={p.id} variant="outlined">
-            <CardActionArea onClick={() => nav(`/visits/${p.id}`)}>
-              <CardContent>
-                <Stack direction="row" justifyContent="space-between" alignItems="center">
-                  <Box>
-                    <Typography variant="h6" fontWeight={700}>
-                      {p.agency.name}
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary">
-                      {p.agency.code} {p.agency.zone ? `· ${p.agency.zone}` : ''}
-                    </Typography>
-                  </Box>
-                  {p.status === 'done' ? (
-                    <Chip icon={<CheckCircleIcon />} color="success" label={t('c.done')} />
-                  ) : (
-                    <Chip icon={<LocationOnIcon />} color="warning" label={t('mv.pending')} />
-                  )}
-                </Stack>
-              </CardContent>
-            </CardActionArea>
-          </Card>
-        ))}
-      </Stack>
-
-      {/* ── Customer Visits (customer visits the office) ─────────────────────────── */}
-      <Box mt={4}>
-        <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1.5}>
-          <Typography variant="h6" fontWeight={700}>
-            🏢 Customer Office Visits {officeVisits ? `(${officeVisits.length})` : ''}
-          </Typography>
-        </Stack>
-
-        {officeVisits === null && <LinearProgress />}
-        {officeVisits?.length === 0 && (
-          <Typography color="text.secondary" textAlign="center" py={3}>
-            No records yet — press <b>Walk-in</b> to record a customer who came in
-          </Typography>
-        )}
-
-        <Stack spacing={1.5}>
-          {officeVisits?.map((o) => (
-            <Card key={o.id} variant="outlined">
-              <CardActionArea onClick={() => setDetail(o)}>
-                <CardContent>
-                  <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
-                    <Box>
-                      <Typography variant="subtitle1" fontWeight={700}>
-                        {purposeEmoji(o.purpose)} {o.customerName}
-                        <Chip size="small" label={purposeLabel(o.purpose)} sx={{ ml: 1 }} variant="outlined" />
-                      </Typography>
-                      <Typography variant="body2" color="text.secondary">
-                        {new Date(o.visitAt).toLocaleString('th-TH', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
-                        {o.agencyName ? ` · ${o.agencyName}` : ''}
-                        {o.saleName ? ` · ${o.saleName}` : ''}
-                      </Typography>
-                      {o.note && (
-                        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }} noWrap>
-                          {o.note}
+      {/* ── Activity Plan — รวม Site Visit + Office Visit เป็น list เดียว ── */}
+      {(() => {
+        const acts = [
+          ...(plans ?? []).map((p) => ({ kind: 'site' as const, id: p.id, done: p.status === 'done', plan: p, at: 0 })),
+          ...(officeVisits ?? []).map((o) => ({ kind: 'office' as const, id: o.id, done: o.status === 'completed', office: o, at: new Date(o.visitAt).getTime() })),
+        ].sort((a, b) => (Number(a.done) - Number(b.done)) || (b.at - a.at));
+        const loading = plans === null || officeVisits === null;
+        if (loading) return <LinearProgress />;
+        if (acts.length === 0) {
+          return (
+            <Typography color="text.secondary" textAlign="center" mt={4}>
+              {isHoliday ? '🏖️ Today is a holiday' : 'No activities — press Walk-in to log a customer, or wait for assigned site visits'}
+            </Typography>
+          );
+        }
+        return (
+          <Stack id="my-visits-table" spacing={1.5}>
+            {acts.map((a) => a.kind === 'site' ? (
+              <Card key={`s-${a.id}`} variant="outlined">
+                <CardActionArea onClick={() => nav(`/visits/${a.id}`)}>
+                  <CardContent>
+                    <Stack direction="row" justifyContent="space-between" alignItems="center">
+                      <Box>
+                        <Stack direction="row" spacing={1} alignItems="center">
+                          <Chip size="small" label="🚗 Site Visit" color="info" variant="outlined" />
+                          <Typography variant="h6" fontWeight={700}>{a.plan.agency.name}</Typography>
+                        </Stack>
+                        <Typography variant="body2" color="text.secondary">
+                          {a.plan.agency.code}{a.plan.agency.zone ? ` · ${a.plan.agency.zone}` : ''}
                         </Typography>
-                      )}
-                    </Box>
-                    <Stack alignItems="flex-end" spacing={0.5}>
-                      {(o.photoCount ?? o.photos?.length ?? 0) > 0 && (
-                        <Chip size="small" icon={<PhotoCameraRoundedIcon />} label={o.photoCount ?? o.photos.length} variant="outlined" />
-                      )}
-                      <Chip
-                        size="small"
-                        color={o.status === 'completed' ? 'success' : 'warning'}
-                        label={o.status === 'completed' ? 'Completed' : 'Checked In'}
-                      />
+                      </Box>
+                      {a.done
+                        ? <Chip icon={<CheckCircleIcon />} color="success" label={t('c.done')} />
+                        : <Chip icon={<LocationOnIcon />} color="warning" label={t('mv.pending')} />}
                     </Stack>
-                  </Stack>
-                </CardContent>
-              </CardActionArea>
-            </Card>
-          ))}
-        </Stack>
-      </Box>
+                  </CardContent>
+                </CardActionArea>
+              </Card>
+            ) : (
+              <Card key={`o-${a.id}`} variant="outlined">
+                <CardActionArea onClick={() => setDetail(a.office)}>
+                  <CardContent>
+                    <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
+                      <Box>
+                        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                          <Chip size="small" label="🏢 Office Visit" color="secondary" variant="outlined" />
+                          <Typography variant="subtitle1" fontWeight={700}>
+                            {purposeEmoji(a.office.purpose)} {a.office.customerName}
+                          </Typography>
+                          <Chip size="small" label={purposeLabel(a.office.purpose)} variant="outlined" />
+                        </Stack>
+                        <Typography variant="body2" color="text.secondary">
+                          {new Date(a.office.visitAt).toLocaleString('th-TH', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                          {a.office.agencyName ? ` · ${a.office.agencyName}` : ''}
+                          {a.office.saleName ? ` · ${a.office.saleName}` : ''}
+                        </Typography>
+                        {a.office.note && (
+                          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }} noWrap>{a.office.note}</Typography>
+                        )}
+                      </Box>
+                      <Stack alignItems="flex-end" spacing={0.5}>
+                        {(a.office.photoCount ?? a.office.photos?.length ?? 0) > 0 && (
+                          <Chip size="small" icon={<PhotoCameraRoundedIcon />} label={a.office.photoCount ?? a.office.photos.length} variant="outlined" />
+                        )}
+                        <Chip size="small" color={a.done ? 'success' : 'warning'} label={a.done ? 'Completed' : 'Checked In'} />
+                      </Stack>
+                    </Stack>
+                  </CardContent>
+                </CardActionArea>
+              </Card>
+            ))}
+          </Stack>
+        );
+      })()}
 
       <OfficeVisitDialog open={walkInOpen} onClose={() => setWalkInOpen(false)} onSaved={fetchOfficeVisits} />
 
