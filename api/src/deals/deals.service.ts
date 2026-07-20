@@ -355,6 +355,7 @@ export class DealsService {
           data: {
             dealName: v.name, customerName: v.name, sellingPrice: v.value, probability: v.probability,
             agencyId: v.agencyId ?? undefined, saleId: this.resolveUserId(userMap, v.seller ?? undefined),
+            agentName: null, // ล้างชื่อพนักงานที่เคยตั้งผิดใน agentName (สงวนไว้ให้เอเจนต์ค่าคอม)
             status, stageChangedAt: prev.status !== status ? now : undefined,
           },
         });
