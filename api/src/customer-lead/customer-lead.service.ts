@@ -455,6 +455,33 @@ export class CustomerLeadService {
     });
   }
 
+  // Venio master import (non-agency customers) → CustomerLead, จับคู่ด้วยชื่อ, เติมช่องว่าง
+  async importMaster(rows: any[]): Promise<{ created: number; updated: number; skipped: number }> {
+    let created = 0, updated = 0, skipped = 0;
+    const FILL = ['phone', 'mobile', 'email', 'classification', 'source', 'group', 'note', 'interestedIn', 'primaryType', 'languageTag'];
+    for (const row of rows) {
+      const name = String(row.name || '').trim();
+      if (!name || name === '-' || name === '- -' || name.replace(/[-\s]/g, '') === '') { skipped++; continue; }
+      if (!row.phone && !row.mobile && !row.email) { skipped++; continue; }
+      try {
+        const existing = await this.prisma.customerLead.findFirst({ where: { name: { equals: name, mode: 'insensitive' } } });
+        if (existing) {
+          const data: any = {}; const cur = existing as any;
+          for (const f of FILL) if (row[f] != null && String(row[f]).trim() !== '' && (cur[f] == null || String(cur[f]).trim() === '')) data[f] = String(row[f]).trim();
+          if (row.tags?.length && !(cur.tags?.length)) data.tags = row.tags;
+          if (Object.keys(data).length) { await this.prisma.customerLead.update({ where: { id: existing.id }, data }); updated++; } else skipped++;
+        } else {
+          const data: any = { name, primaryType: row.primaryType || 'lead' };
+          for (const f of FILL) if (row[f] != null && String(row[f]).trim() !== '' && f !== 'primaryType') data[f] = String(row[f]).trim();
+          if (Array.isArray(row.tags)) data.tags = row.tags;
+          await this.prisma.customerLead.create({ data });
+          created++;
+        }
+      } catch { skipped++; }
+    }
+    return { created, updated, skipped };
+  }
+
   async create(dto: any, userId?: string) {
     const d = this.clean(dto);
     // Company is optional — a Lead can be an individual. Derive the display name.

@@ -146,4 +146,9 @@ export class CustomerLeadController {
   importVenio() {
     return this.svc.importFromVenio();
   }
+
+  @Post('import-master')
+  importMaster(@Body() body: { rows: any[] }) {
+    return this.svc.importMaster(body.rows ?? []);
+  }
 }

@@ -247,11 +247,23 @@ export class AgencyService {
       'classification', 'source', 'gradeQuality', 'gradeRelationship', 'language', 'interestedIn', 'tags', 'remark',
       'type', 'address', 'province', 'zone', 'contactName', 'contactPosition', 'geocodeSource'];
 
+    const DATE = ['lastSaleDate', 'agreementStartDate', 'agreementExpiry'];
+    const NUM = ['totalUnitsSold', 'lastUnitsSold'];
+    const BOOL = ['sellsOurProjects', 'agreementActive'];
+    const applyExtra = (data: any, cur: any, row: any) => {
+      for (const f of DATE) if (row[f] && cur[f] == null) data[f] = new Date(row[f]);
+      for (const f of NUM) if (row[f] != null && cur[f] == null) data[f] = Number(row[f]);
+      for (const f of BOOL) if (row[f] != null && cur[f] == null) data[f] = Boolean(row[f]);
+    };
+
     for (const row of rows) {
       const name = String(row.name || '').trim();
-      if (!name || name === '-' || name === '- -' || name.replace(/[-\s]/g, '') === '') { skipped++; continue; }
+      const vcode = String(row.venioCode || '').trim();
+      if ((!name || name === '-' || name === '- -' || name.replace(/[-\s]/g, '') === '') && !vcode) { skipped++; continue; }
       try {
-        const existing = await this.prisma.agency.findFirst({ where: { name: { equals: name, mode: 'insensitive' } } });
+        // จับคู่ด้วย venioCode ก่อน (ถ้ามี) แล้วค่อยด้วยชื่อ
+        const existing = (vcode ? await this.prisma.agency.findFirst({ where: { venioCode: vcode } }) : null)
+          || (name ? await this.prisma.agency.findFirst({ where: { name: { equals: name, mode: 'insensitive' } } }) : null);
         if (existing) {
           const data: any = {};
           const cur = existing as any;
@@ -263,10 +275,12 @@ export class AgencyService {
           if (cur.latitude == null && row.latitude != null) data.latitude = Number(row.latitude);
           if (cur.longitude == null && row.longitude != null) data.longitude = Number(row.longitude);
           if (cur.advertisesOurProjects == null && row.advertisesOurProjects != null) data.advertisesOurProjects = Boolean(row.advertisesOurProjects);
+          applyExtra(data, cur, row);
           if (Object.keys(data).length) { await this.prisma.agency.update({ where: { id: existing.id }, data }); updated++; }
           else skipped++;
         } else {
-          const code = String(row.venioCode || '').trim() || `VEN${Date.now().toString(36)}${created}`;
+          if (!name || name === '-' || name === '- -') { skipped++; continue; }
+          const code = vcode || `VEN${Date.now().toString(36)}${created}`;
           if (await this.prisma.agency.findUnique({ where: { code } })) { skipped++; continue; }
           const data: any = { code, name, venioCode: row.venioCode ? String(row.venioCode) : null };
           for (const f of TEXT) if (row[f] != null && String(row[f]).trim() !== '') data[f] = String(row[f]).trim();
@@ -274,6 +288,7 @@ export class AgencyService {
           if (row.longitude != null) data.longitude = Number(row.longitude);
           if (row.advertisesOurProjects != null) data.advertisesOurProjects = Boolean(row.advertisesOurProjects);
           if (row.status) data.status = row.status;
+          applyExtra(data, {}, row);
           await this.prisma.agency.create({ data });
           created++;
         }
