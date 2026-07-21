@@ -1537,5 +1537,10 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       `INSERT INTO "daily_planning_compliance_settings" ("id") VALUES ('singleton') ON CONFLICT ("id") DO NOTHING`,
     ).catch(() => {});
     this.logger.log('DailyPlanningComplianceSetting table ready');
+
+    // Original message fields on agencies (register contact)
+    await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "original_message" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "original_message_file" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "original_message_file_name" TEXT`).catch(() => {});
   }
 }

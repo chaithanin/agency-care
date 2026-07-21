@@ -297,6 +297,11 @@ model Agency {
   // หมายเหตุ
   remark      String? // บันทึกภายในเพิ่มเติม
 
+  // Original inquiry/message ตอน register contact (paste text + optional file)
+  originalMessage         String? @map("original_message")
+  originalMessageFile     String? @map("original_message_file")      // storage path
+  originalMessageFileName String? @map("original_message_file_name") // display name
+
   // ข้อมูลสัญญา
   agreementActive      Boolean?  @default(false) @map("agreement_active")
   agreementStartDate   DateTime? @map("agreement_start_date") @db.Date

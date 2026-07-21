@@ -95,6 +95,10 @@ export class CreateAgencyDto {
   remark?: string;
 
   @IsOptional()
+  @IsString()
+  originalMessage?: string;
+
+  @IsOptional()
   profileData?: Record<string, unknown>;
 
   @IsOptional()

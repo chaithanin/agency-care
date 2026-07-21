@@ -44,6 +44,25 @@ export class AgencyController {
     return this.service.removeAgreementFile(id, body.path);
   }
 
+  // Original message attachment (register contact) — 1 ไฟล์/agency
+  @Post(':id/original-message-file')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } }))
+  async uploadOriginalMessageFile(@Param('id') id: string, @UploadedFile() file: Express.Multer.File) {
+    if (!file) throw new BadRequestException('Please attach a file');
+    const { path } = await this.storage.savePrivate(file, 'original-messages');
+    return this.service.setOriginalMessageFile(id, { path, name: file.originalname });
+  }
+
+  @Get(':id/original-message-file/download')
+  async downloadOriginalMessageFile(@Param('id') id: string, @Res() res: Response) {
+    const path = await this.service.getOriginalMessageFilePath(id);
+    if (!path) throw new BadRequestException('File not found');
+    const { buffer, contentType } = await this.storage.getPrivate(path);
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', 'inline');
+    res.send(buffer);
+  }
+
   // อ่านได้ทุก role — sales เห็นเฉพาะ agency ที่ตัวเองดูแล, closer เห็นของทีม, manager เห็นทั้งหมด
   @Get()
   list(

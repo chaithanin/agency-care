@@ -238,6 +238,19 @@ export class AgencyService {
     return agency;
   }
 
+  async setOriginalMessageFile(id: string, file: { path: string; name: string }) {
+    await this.prisma.agency.update({
+      where: { id },
+      data: { originalMessageFile: file.path, originalMessageFileName: file.name },
+    });
+    return { originalMessageFile: file.path, originalMessageFileName: file.name };
+  }
+
+  async getOriginalMessageFilePath(id: string): Promise<string | null> {
+    const ag = await this.prisma.agency.findUnique({ where: { id }, select: { originalMessageFile: true } });
+    return ag?.originalMessageFile ?? null;
+  }
+
   async addAgreementFile(id: string, file: { name: string; path: string; type: string; size: number }) {
     const ag = await this.prisma.agency.findUnique({ where: { id }, select: { agreementFiles: true } });
     const files = Array.isArray(ag?.agreementFiles) ? (ag!.agreementFiles as any[]) : [];

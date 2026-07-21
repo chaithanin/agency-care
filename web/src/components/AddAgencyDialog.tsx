@@ -152,6 +152,7 @@ const emptyForm = {
   type: '',
   classification: '',
   remark: '',
+  originalMessage: '',
   propertyTypes: [] as string[],
   mainProjects: [] as string[],
   // tag input buffer
@@ -210,6 +211,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
 
   const [form, setForm] = useState<FormState>({ ...emptyForm });
   const [agreementFile, setAgreementFile] = useState<File | null>(null);
+  const [messageFile, setMessageFile] = useState<File | null>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [snack, setSnack] = useState('');
@@ -290,6 +292,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
         type: editFor.type ?? '',
         classification: editFor.classification ?? '',
         remark: editFor.remark ?? '',
+        originalMessage: (editFor as { originalMessage?: string }).originalMessage ?? '',
         propertyTypes: editFor.propertyTypes ?? [],
         mainProjects: editFor.mainProjects ?? [],
         _projectInput: '',
@@ -300,6 +303,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
     } else {
       setForm({ ...emptyForm });
       setAgreementFile(null);
+      setMessageFile(null);
       setPhotoPreview('');
       setSellerId(''); origSellerRef.current = '';
     }
@@ -509,6 +513,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       type: form.type || undefined,
       classification: form.classification || undefined,
       remark: form.remark || undefined,
+      originalMessage: form.originalMessage || undefined,
       propertyTypes: form.propertyTypes.length ? form.propertyTypes : undefined,
       mainProjects: form.mainProjects.length ? form.mainProjects : undefined,
     };
@@ -519,17 +524,24 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       fd.append('file', agreementFile);
       await api.post(`/agencies/${agencyId}/agreement-file`, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
     };
+    const uploadMessageFile = async (agencyId: string) => {
+      if (!messageFile) return;
+      const fd = new FormData();
+      fd.append('file', messageFile);
+      await api.post(`/agencies/${agencyId}/original-message-file`, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+    };
 
     try {
       let agencyId = editFor?.id ?? '';
       if (editFor) {
         await api.patch(`/agencies/${editFor.id}`, payload);
         await uploadAgreement(editFor.id);
+        await uploadMessageFile(editFor.id);
         setSnack('Agency saved successfully');
       } else {
         const { data } = await api.post('/agencies', payload);
         agencyId = data?.id ?? '';
-        if (data?.id) await uploadAgreement(data.id);
+        if (data?.id) { await uploadAgreement(data.id); await uploadMessageFile(data.id); }
         setSnack('Agency created successfully');
       }
       // reassign the seller (if changed) — unassign the old one + assign the new one (auto-affects Matrix/Sale Plan/Reports)
@@ -539,6 +551,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
         origSellerRef.current = sellerId;
       }
       setAgreementFile(null);
+      setMessageFile(null);
       onSaved();
       onClose();
     } catch (e) {
@@ -677,6 +690,30 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   <MenuItem value="">— None —</MenuItem>
                   {sellers.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}{s.position === 'closer' ? ' (closer)' : ''}</MenuItem>)}
                 </TextField>
+              </Stack>
+
+              {/* Attach Original Message — บันทึกข้อความ/inquiry แรกตอน register contact */}
+              <TextField
+                label="Attach Original Message"
+                value={form.originalMessage}
+                onChange={(e) => setStr('originalMessage', e.target.value)}
+                size="small"
+                multiline
+                minRows={3}
+                fullWidth
+                placeholder="Paste the original inquiry / first message from the agency (LINE / Facebook / WhatsApp …)"
+                helperText="Optional — record the first-contact message, or attach a screenshot below"
+              />
+              <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
+                <Button component="label" variant="outlined" size="small" startIcon={<UploadFileIcon />} sx={{ textTransform: 'none' }}>
+                  {messageFile ? 'Change Attachment' : 'Attach Screenshot / File'}
+                  <input type="file" hidden accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" onChange={(e) => setMessageFile(e.target.files?.[0] ?? null)} />
+                </Button>
+                {messageFile
+                  ? <Typography variant="caption" color="text.secondary">{messageFile.name}</Typography>
+                  : (editFor as { originalMessageFileName?: string })?.originalMessageFileName
+                    ? <Typography variant="caption" color="text.secondary">Current: {(editFor as { originalMessageFileName?: string }).originalMessageFileName}</Typography>
+                    : null}
               </Stack>
             </Section>
 
