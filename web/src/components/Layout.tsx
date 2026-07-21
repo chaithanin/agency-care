@@ -232,6 +232,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/regulations', label: 'Rules & Regulations', icon: <MenuBookRoundedIcon /> },
     { to: '/help-requests', label: 'Request Help', icon: <HelpOutlineRoundedIcon /> },
     { to: '/my-visits', label: 'Activity Plan', icon: <DirectionsWalkRoundedIcon /> },
+    { to: '/customers', label: 'My Leads', icon: <PeopleAltRoundedIcon /> },
     { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },
     { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
     { to: '/deals', label: 'Deals', icon: <ViewKanbanRoundedIcon /> },

@@ -409,7 +409,12 @@ export default function CustomerManagementPage() {
                     </TableCell>
                     <TableCell><Typography variant="caption">{r.interestedIn || '-'}</Typography></TableCell>
                     <TableCell>
-                      {r.ownerName ? <Tooltip title={r.ownerName}><Avatar sx={{ width: 24, height: 24, fontSize: 11 }}>{r.ownerName.slice(0, 2).toUpperCase()}</Avatar></Tooltip> : <Typography variant="caption" color="text.disabled">-</Typography>}
+                      {r.ownerName
+                        ? <Stack direction="row" spacing={0.75} alignItems="center" sx={{ maxWidth: 180 }}>
+                            <Avatar sx={{ width: 24, height: 24, fontSize: 11 }}>{r.ownerName.slice(0, 2).toUpperCase()}</Avatar>
+                            <Typography variant="caption" noWrap title={r.ownerName}>{r.ownerName}</Typography>
+                          </Stack>
+                        : <Chip size="small" label="Unassigned" color="warning" variant="outlined" sx={{ height: 20, fontSize: 10 }} />}
                     </TableCell>
                     <TableCell align="center"><Typography variant="caption">{r.ongoingAppointments > 0 ? `📅${r.ongoingAppointments}` : ''} {r.ongoingDealsClosed > 0 ? `🤝${r.ongoingDealsClosed}` : (r.ongoingAppointments === 0 ? '-' : '')}</Typography></TableCell>
                     <TableCell align="center"><Typography variant="caption">💬{r.conversationsThisYear} 📅{r.appointmentsThisYear}</Typography></TableCell>
