@@ -478,6 +478,12 @@ export class CustomerLeadService {
       }).catch(() => {});
     }
 
+    // ถ้าไม่ได้เลือก Owner → ผูกให้คนที่สร้าง (sales) อัตโนมัติ ลูกค้าจะ "วิ่งเข้าไปที่ sale" ทันที
+    if ((!Array.isArray(d.ownerIds) || !d.ownerIds.length) && userId) {
+      const emp = await this.prisma.employee.findFirst({ where: { userId }, select: { id: true } }).catch(() => null);
+      if (emp) d.ownerIds = [emp.id];
+    }
+
     const created = await this.prisma.customerLead.create({ data: d });
     void this.audit.log(userId, 'create', 'customer_lead', created.id, {
       after: { name: created.name, primaryType: created.primaryType },
