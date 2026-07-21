@@ -155,15 +155,16 @@ export class AnnouncementService {
     const published = await this.prisma.announcement.update({
       where: { id }, data: { status: 'published', publishedAt: new Date(), publishAt: a.publishAt ?? new Date() },
     });
-    await this.notifyAudience(published);
+    const notified = await this.notifyAudience(published);
     void this.audit.log(user.id, 'update', 'announcement', id, { changes: ['status'], status: 'published' });
     this.realtime.emitChange('announcements', { id });
-    return published;
+    return { ...published, notified };
   }
 
-  private async notifyAudience(a: any) {
+  private async notifyAudience(a: any): Promise<{ total: number; web: number; line: number }> {
     const userIds = (await this.audienceUserIds(a)).filter((u) => u !== a.authorId);
     const link = `/news?id=${a.id}`;
+    let web = 0, line = 0;
     const bubble = this.line.buildCard({
       title: `📢 ${this.catLabel(a.category)}`,
       headerColor: PRIORITY_COLOR[a.priority] ?? '#0369A1',
@@ -177,16 +178,19 @@ export class AnnouncementService {
       url: `${APP_URL}${link}`,
     });
     for (const uid of userIds) {
-      await this.notif.createInApp(uid, `📢 New Announcement`, `${a.title}${a.summary ? ` — ${a.summary}` : ''}`, 'announcement', link).catch(() => {});
+      await this.notif.createInApp(uid, `📢 New Announcement`, `${a.title}${a.summary ? ` — ${a.summary}` : ''}`, 'announcement', link)
+        .then(() => { web++; }).catch(() => {});
       const emp = await this.prisma.employee.findFirst({ where: { userId: uid }, select: { id: true } }).catch(() => null);
       if (emp) {
-        await this.messaging.notifyEmployeeCard(
+        const r = await this.messaging.notifyEmployeeCard(
           emp.id, `📢 ${a.title}`, bubble,
           `📢 Company Announcement\n${a.title}\nPlease check the Announcement Feed.\n👉 ${APP_URL}${link}`,
-        ).catch(() => {});
+        ).catch(() => null);
+        if (r?.line) line++;
       }
     }
-    this.logger.log(`Announcement "${a.title}" → ${userIds.length} user(s)`);
+    this.logger.log(`Announcement "${a.title}" → web ${web}, LINE ${line} / ${userIds.length} user(s)`);
+    return { total: userIds.length, web, line };
   }
 
   private catLabel(c: string) { return c.replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase()); }

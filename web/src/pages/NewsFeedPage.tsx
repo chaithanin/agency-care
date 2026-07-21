@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import {
   Box, Paper, Stack, Typography, Chip, Button, IconButton, Divider, TextField, MenuItem,
   Dialog, DialogTitle, DialogContent, DialogActions, CircularProgress, Alert, Grid,
-  ToggleButtonGroup, ToggleButton, Link as MuiLink, Switch, FormControlLabel,
+  ToggleButtonGroup, ToggleButton, Link as MuiLink, Switch, FormControlLabel, Snackbar,
 } from '@mui/material';
 import CampaignIcon from '@mui/icons-material/Campaign';
 import AddIcon from '@mui/icons-material/Add';
@@ -53,6 +53,7 @@ export default function NewsFeedPage() {
   const [detail, setDetail] = useState<Ann | null>(null);
   const [comment, setComment] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  const [toast, setToast] = useState('');
   const [statsFor, setStatsFor] = useState<any | null>(null);
   const category = sp.get('category') ?? '';
   const search = sp.get('search') ?? '';
@@ -253,13 +254,16 @@ export default function NewsFeedPage() {
         <DialogActions><Button onClick={() => setStatsFor(null)}>Close</Button></DialogActions>
       </Dialog>
 
-      {canAuthor && <CreateAnnouncementDialog open={createOpen} onClose={() => setCreateOpen(false)} onSaved={load} />}
+      {canAuthor && <CreateAnnouncementDialog open={createOpen} onClose={() => setCreateOpen(false)} onSaved={(msg) => { load(); if (msg) setToast(msg); }} />}
+      <Snackbar open={!!toast} autoHideDuration={6000} onClose={() => setToast('')} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
+        <Alert severity="success" variant="filled" onClose={() => setToast('')}>{toast}</Alert>
+      </Snackbar>
     </Box>
   );
 }
 
 // ─────────── create ───────────
-function CreateAnnouncementDialog({ open, onClose, onSaved }: { open: boolean; onClose: () => void; onSaved: () => void }) {
+function CreateAnnouncementDialog({ open, onClose, onSaved }: { open: boolean; onClose: () => void; onSaved: (msg?: string) => void }) {
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState('company_news');
   const [summary, setSummary] = useState('');
@@ -310,8 +314,15 @@ function CreateAnnouncementDialog({ open, onClose, onSaved }: { open: boolean; o
         publishAt: publishAt || undefined, expiredAt: expiredAt || undefined,
       });
       // ถ้าตั้งเวลาไว้ ปล่อยให้ scheduler เผยแพร่ตามเวลานั้น — อย่า publish ทันที
-      if (publishNow && !publishAt) await api.post(`/announcements/${data.id}/publish`);
-      onSaved(); onClose();
+      let msg = '';
+      if (publishNow && !publishAt) {
+        const { data: pub } = await api.post<{ notified?: { web: number; line: number; total: number } }>(`/announcements/${data.id}/publish`);
+        const n = pub?.notified;
+        msg = n ? `Published — sent to ${n.web} web notification(s) · ${n.line} LINE` : 'Published';
+      } else if (publishAt) {
+        msg = 'Scheduled — will be sent (Web + LINE) at the set time';
+      }
+      onSaved(msg); onClose();
       setTitle(''); setSummary(''); setContent(''); setCoverImage(''); setAttachments([]); setLinkUrl('');
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
