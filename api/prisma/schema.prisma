@@ -2254,6 +2254,7 @@ model CustomerLead {
   status        String   @default("active")     // active / ended / closed
   ownerIds      String[] @default([]) @map("owner_ids")   // Employee ids (multi-owner)
   ownerName     String?  @map("owner_name")      // free-text owner (e.g. imported Venio seller)
+  note          String?  // บันทึกเพิ่มเติมตอน register contact
   dealStages    String[] @default([]) @map("deal_stages") // Open, 1st Follow Up, Holding, ...
   interestedIn  String?  @map("interested_in")
   source        String?

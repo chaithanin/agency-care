@@ -27,12 +27,12 @@ interface CustomerForm {
   primaryType: string; customerType: string; sourceOfCustomer: string; interestedIn: string;
   classification: string; group: string; tags: string[];
   telephone: string; mobile: string; email: string;
-  languageTag: string; ownerIds: string[];
+  languageTag: string; ownerIds: string[]; note: string;
 }
 
 const empty: CustomerForm = {
   firstName: '', lastName: '', companyName: '', primaryType: 'lead', customerType: 'Individual', sourceOfCustomer: '', interestedIn: '',
-  classification: '', group: '', tags: [], telephone: '', mobile: '', email: '', languageTag: '', ownerIds: [],
+  classification: '', group: '', tags: [], telephone: '', mobile: '', email: '', languageTag: '', ownerIds: [], note: '',
 };
 
 const LANGS = ['', 'Eng', 'Tha', 'Rus', 'Ind', 'Chi'];
@@ -59,7 +59,7 @@ export default function CustomerFormDialog({ id, onClose, onSaved }: { id?: stri
           primaryType: d.primaryType ?? 'lead', customerType: d.companyType ?? 'Individual', sourceOfCustomer: d.source ?? '', interestedIn: d.interestedIn ?? '',
           classification: d.classification ?? '', group: d.group ?? '', tags: d.tags ?? [],
           telephone: d.phone ?? '', mobile: d.mobile ?? '', email: d.email ?? '',
-          languageTag: d.languageTag ?? '', ownerIds: d.ownerIds ?? [],
+          languageTag: d.languageTag ?? '', ownerIds: d.ownerIds ?? [], note: d.note ?? '',
         });
       }).catch((e) => setError(errMsg(e)));
     }
@@ -118,6 +118,7 @@ export default function CustomerFormDialog({ id, onClose, onSaved }: { id?: stri
       group: form.group || undefined, tags: form.tags,
       phone: form.telephone || undefined, mobile: form.mobile || undefined, email: form.email || undefined,
       languageTag: form.languageTag || undefined, ownerIds: form.ownerIds,
+      note: form.note.trim() || undefined,
     };
     try {
       if (editing) await api.patch(`/customer-leads/${id}`, payload);
@@ -254,6 +255,9 @@ export default function CustomerFormDialog({ id, onClose, onSaved }: { id?: stri
               {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
             </Select>
           </FormControl>
+          <TextField label="Note" size="small" fullWidth multiline minRows={3}
+            value={form.note} onChange={(e) => upd('note', e.target.value)}
+            placeholder="Additional notes about this contact…" />
         </Stack>
       </DialogContent>
       <DialogActions>

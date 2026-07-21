@@ -1542,5 +1542,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "original_message" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "original_message_file" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "original_message_file_name" TEXT`).catch(() => {});
+
+    // Note field on customer leads (register contact)
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "note" TEXT`).catch(() => {});
   }
 }
