@@ -162,7 +162,8 @@ export class AnnouncementService {
   }
 
   private async notifyAudience(a: any): Promise<{ total: number; web: number; line: number }> {
-    const userIds = (await this.audienceUserIds(a)).filter((u) => u !== a.authorId);
+    // รวม author ด้วย (จะได้เห็นว่าส่งออกจริง) — dedupe กันซ้ำ
+    const userIds = [...new Set([...(await this.audienceUserIds(a)), a.authorId].filter(Boolean) as string[])];
     const link = `/news?id=${a.id}`;
     let web = 0, line = 0;
     const bubble = this.line.buildCard({
