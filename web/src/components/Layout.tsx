@@ -44,6 +44,7 @@ import AssignmentRoundedIcon from '@mui/icons-material/AssignmentRounded';
 import AccountTreeRoundedIcon from '@mui/icons-material/AccountTreeRounded';
 import ViewKanbanRoundedIcon from '@mui/icons-material/ViewKanbanRounded';
 import PushBanner from './PushBanner';
+import NotificationToaster from './NotificationToaster';
 import ErrorBoundary from './ErrorBoundary';
 import GoogleTranslate from './GoogleTranslate';
 import PeopleAltRoundedIcon from '@mui/icons-material/PeopleAltRounded';
@@ -591,6 +592,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           <Box sx={{ flex: 1, px: { xs: 2, md: 3.5 }, pb: 5, pt: 1 }}><PushBanner /><ErrorBoundary key={loc.pathname}>{children}</ErrorBoundary></Box>
         </Box>
       </Box>
+      <NotificationToaster />
 
       <Snackbar
         open={!!loginMsg}

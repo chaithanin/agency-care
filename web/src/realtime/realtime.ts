@@ -30,6 +30,8 @@ export function connectRealtime() {
   socket.on('data:changed', (p: { resource?: string; meta?: unknown }) => {
     if (p?.resource) dispatch(p.resource, p.meta);
   });
+  // per-user balloon notification (แสดง toast มุมขวาล่างทุกหน้า)
+  socket.on('notify:new', (p: unknown) => dispatch('@notify', p));
 }
 
 /** ตัดการเชื่อมต่อ (เรียกตอน logout) */

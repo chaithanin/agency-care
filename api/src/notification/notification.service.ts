@@ -4,6 +4,7 @@ import { Cron } from '@nestjs/schedule';
 import * as nodemailer from 'nodemailer';
 import { PrismaService } from '../prisma/prisma.service';
 import { PushService } from '../push/push.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 
 @Injectable()
 export class NotificationService {
@@ -14,6 +15,7 @@ export class NotificationService {
     private prisma: PrismaService,
     private config: ConfigService,
     private push: PushService,
+    private realtime: RealtimeGateway,
   ) {}
 
   private get token(): string | undefined {
@@ -56,6 +58,8 @@ export class NotificationService {
   // ---- In-App Notification ----
   async createInApp(userId: string, title: string, body: string, type: string, link?: string) {
     const n = await this.prisma.inAppNotification.create({ data: { userId, title, body, type, link } });
+    // live balloon toast → เฉพาะเจ้าตัว (ทุกหน้า) ผ่าน per-user socket room
+    this.realtime.emitToUser(userId, 'notify:new', { id: n.id, title, body, type, link: link ?? null });
     // also deliver as a real device push (fire-and-forget)
     this.push.sendToUser(userId, { title, body, link, tag: type, requireInteraction: true }).catch(() => {});
     return n;

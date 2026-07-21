@@ -24,6 +24,8 @@ export class RealtimeGateway implements OnGatewayConnection {
       }
       const payload = this.jwt.verify(token, { secret: process.env.JWT_ACCESS_SECRET });
       client.data.user = payload;
+      // join per-user room → ใช้ยิง notification เฉพาะเจ้าตัว (balloon toast)
+      if (payload?.sub) client.join(`user:${payload.sub}`);
       // join team room (ถ้ามี) เผื่อ scope การกระจายในอนาคต
       if (payload?.teamId) client.join(`team:${payload.teamId}`);
     } catch {
@@ -41,6 +43,15 @@ export class RealtimeGateway implements OnGatewayConnection {
       this.server?.emit('data:changed', { resource, meta: meta ?? null, at: Date.now() });
     } catch (e) {
       this.logger.warn(`emitChange(${resource}) failed: ${(e as Error).message}`);
+    }
+  }
+
+  /** ยิง event ให้เฉพาะ user คนเดียว (per-user room) — ใช้กับ balloon notification */
+  emitToUser(userId: string, event: string, payload?: Record<string, unknown>) {
+    try {
+      this.server?.to(`user:${userId}`).emit(event, { ...(payload ?? {}), at: Date.now() });
+    } catch (e) {
+      this.logger.warn(`emitToUser(${event}) failed: ${(e as Error).message}`);
     }
   }
 }
