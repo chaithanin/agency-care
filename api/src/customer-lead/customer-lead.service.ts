@@ -141,6 +141,17 @@ export class CustomerLeadService {
 
     let rows: any[] = await this.prisma.customerLead.findMany({ where, take: 3000 });
 
+    // resolve owner name จาก ownerIds → ชื่อพนักงาน (lead ที่ assign ผ่าน ownerIds จะได้โชว์ owner)
+    const leadOwnerIds = [...new Set(rows.flatMap((r) => (r.ownerIds ?? []) as string[]))];
+    if (leadOwnerIds.length) {
+      const emps = await this.prisma.employee.findMany({ where: { id: { in: leadOwnerIds } }, select: { id: true, name: true } });
+      const empName = new Map(emps.map((e) => [e.id, e.name]));
+      for (const r of rows) {
+        const names = ((r.ownerIds ?? []) as string[]).map((id) => empName.get(id)).filter(Boolean);
+        if (names.length) r.ownerName = names.join(', '); // ชื่อจาก ownerIds ชนะ free-text เดิม
+      }
+    }
+
     // ── Merge Agencies as customer rows (sync with the Agency Activity Report) ──
     // Agencies without an active seller assignment become "unassigned" here, so /customers
     // and /reports show the same set. Only when the primary tab is All or Agency.
