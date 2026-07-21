@@ -7,7 +7,7 @@ import Layout from './components/Layout';
 import LoginPage from './pages/LoginPage';
 import DashboardPage from './pages/DashboardPage';
 import EmployeesPage from './pages/EmployeesPage';
-import PlansPage from './pages/PlansPage';
+import ActivityPlanPage from './pages/ActivityPlanPage';
 import PosmPage from './pages/PosmPage';
 import ProductsPage from './pages/ProductsPage';
 import ModelsPage from './pages/ModelsPage';
@@ -126,13 +126,13 @@ export default function App() {
             <Route path="/agencies" element={<AgencyHub />} />
             <Route path="/agencies/:id/form" element={<AgencyInfoFormPage />} />
             <Route path="/agency-location-verification" element={<AgencyLocationVerificationPage />} />
-            <Route path="/office-visits" element={<OfficeVisitsPage />} />
+            <Route path="/office-visits" element={<Navigate to="/plans?tab=office" replace />} />
             <Route path="/help-requests" element={<HelpRequestsPage />} />
             <Route path="/news" element={<NewsFeedPage />} />
             <Route path="/promotions" element={<PromotionsPage />} />
             <Route path="/regulations" element={<RegulationsPage />} />
             <Route path="/employees" element={<EmployeesPage />} />
-            <Route path="/plans" element={<PlansPage />} />
+            <Route path="/plans" element={<ActivityPlanPage />} />
             <Route path="/posm" element={<PosmPage />} />
             <Route path="/products" element={<ProductsPage />} />
             <Route path="/models" element={<ModelsPage />} />
