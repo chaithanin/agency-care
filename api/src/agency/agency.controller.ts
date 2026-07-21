@@ -179,6 +179,13 @@ export class AgencyController {
     return this.service.bulkImport(body.rows ?? []);
   }
 
+  // Venio master import — name-based (safe: fill empty only + create new)
+  @Post('import-master')
+  @Roles('admin', 'manager', 'super_admin')
+  importMaster(@Body() body: { rows: any[] }) {
+    return this.service.importMaster(body.rows ?? []);
+  }
+
   @Roles('admin', 'closer')
   @Post()
   create(@CurrentUser() user: RequestUser, @Body() dto: CreateAgencyDto) {

@@ -292,7 +292,17 @@ model Agency {
 
   // ข้อมูลติดต่อเพิ่มเติม
   website      String? // เว็บไซต์
+  youtube      String?
   locationLink String? @map("location_link") // ลิงก์ Google Maps/Drive สำหรับ map พิกัด
+
+  // Venio import fields
+  venioCode      String? @map("venio_code")       // รหัสลูกค้าจาก Venio (C-code/L-code)
+  taxId          String? @map("tax_id")
+  customerAlias  String? @map("customer_alias")
+  contactName    String? @map("contact_name")     // ชื่อผู้ติดต่อหลัก
+  contactPosition String? @map("contact_position")
+  language       String?                            // ภาษาที่ใช้สื่อสาร
+  interestedIn   String? @map("interested_in")
 
   // หมายเหตุ
   remark      String? // บันทึกภายในเพิ่มเติม

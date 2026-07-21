@@ -1545,5 +1545,10 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // Note field on customer leads (register contact)
     await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "note" TEXT`).catch(() => {});
+
+    // Venio import fields on agencies
+    for (const col of ['youtube TEXT', 'venio_code TEXT', 'tax_id TEXT', 'customer_alias TEXT', 'contact_name TEXT', 'contact_position TEXT', 'language TEXT', 'interested_in TEXT']) {
+      await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "${col.split(' ')[0]}" ${col.split(' ')[1]}`).catch(() => {});
+    }
   }
 }

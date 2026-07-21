@@ -40,7 +40,14 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
 
   const toggleType = (k: string) => setTypes((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
   const reset = () => { setFrom(''); setTo(''); setTypes([]); setEmployeeId(''); };
-  const fmt = (d: string) => new Date(d).toLocaleString();
+  const fmt = (d: string) =>
+    new Date(d).toLocaleString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
 
   return (
     <Paper sx={{ p: 2 }}>

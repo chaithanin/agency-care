@@ -238,6 +238,53 @@ export class AgencyService {
     return agency;
   }
 
+  // Name-based Venio master import — จับคู่ด้วยชื่อ, เติมเฉพาะช่องว่าง (ไม่ทับของเดิม), สร้างใหม่ถ้าไม่มี
+  async importMaster(rows: any[]): Promise<{ created: number; updated: number; skipped: number; errors: string[] }> {
+    let created = 0, updated = 0, skipped = 0;
+    const errors: string[] = [];
+    // text fields ที่เติมได้ (เฉพาะตอนของเดิมว่าง)
+    const TEXT = ['phone', 'email', 'website', 'tiktok', 'youtube', 'facebook', 'instagram', 'taxId', 'customerAlias',
+      'classification', 'source', 'gradeQuality', 'gradeRelationship', 'language', 'interestedIn', 'tags', 'remark',
+      'type', 'address', 'province', 'zone', 'contactName', 'contactPosition', 'geocodeSource'];
+
+    for (const row of rows) {
+      const name = String(row.name || '').trim();
+      if (!name || name === '-' || name === '- -' || name.replace(/[-\s]/g, '') === '') { skipped++; continue; }
+      try {
+        const existing = await this.prisma.agency.findFirst({ where: { name: { equals: name, mode: 'insensitive' } } });
+        if (existing) {
+          const data: any = {};
+          const cur = existing as any;
+          for (const f of TEXT) {
+            const v = row[f];
+            if (v != null && String(v).trim() !== '' && (cur[f] == null || String(cur[f]).trim() === '')) data[f] = String(v).trim();
+          }
+          if (cur.venioCode == null && row.venioCode) data.venioCode = String(row.venioCode);
+          if (cur.latitude == null && row.latitude != null) data.latitude = Number(row.latitude);
+          if (cur.longitude == null && row.longitude != null) data.longitude = Number(row.longitude);
+          if (cur.advertisesOurProjects == null && row.advertisesOurProjects != null) data.advertisesOurProjects = Boolean(row.advertisesOurProjects);
+          if (Object.keys(data).length) { await this.prisma.agency.update({ where: { id: existing.id }, data }); updated++; }
+          else skipped++;
+        } else {
+          const code = String(row.venioCode || '').trim() || `VEN${Date.now().toString(36)}${created}`;
+          if (await this.prisma.agency.findUnique({ where: { code } })) { skipped++; continue; }
+          const data: any = { code, name, venioCode: row.venioCode ? String(row.venioCode) : null };
+          for (const f of TEXT) if (row[f] != null && String(row[f]).trim() !== '') data[f] = String(row[f]).trim();
+          if (row.latitude != null) data.latitude = Number(row.latitude);
+          if (row.longitude != null) data.longitude = Number(row.longitude);
+          if (row.advertisesOurProjects != null) data.advertisesOurProjects = Boolean(row.advertisesOurProjects);
+          if (row.status) data.status = row.status;
+          await this.prisma.agency.create({ data });
+          created++;
+        }
+      } catch (e: any) {
+        errors.push(`${name}: ${e.message}`);
+        if (errors.length >= 30) break;
+      }
+    }
+    return { created, updated, skipped, errors };
+  }
+
   async setOriginalMessageFile(id: string, file: { path: string; name: string }) {
     await this.prisma.agency.update({
       where: { id },
@@ -373,13 +420,13 @@ export class AgencyService {
       if (a.action === 'create') {
         events.push({ type: 'created', date: a.createdAt.toISOString(),
           actor: a.user?.name ?? 'System', icon: 'create',
-          description: 'เพิ่ม Agency เข้าระบบ' });
+          description: 'Added agency to the system' });
       } else if (a.action === 'update') {
         const meta = a.metadata as any;
         const changed: string[] = meta?.changes ?? [];
         events.push({ type: 'updated', date: a.createdAt.toISOString(),
           actor: a.user?.name ?? 'System', icon: 'edit',
-          description: `แก้ไขข้อมูล${changed.length ? ': ' + changed.join(', ') : ''}`,
+          description: `Updated${changed.length ? ': ' + changed.join(', ') : ''}`,
           metadata: meta });
       }
     }
@@ -388,16 +435,16 @@ export class AgencyService {
     for (const asg of assignments) {
       events.push({ type: 'assigned', date: asg.assignedAt.toISOString(),
         actor: 'System', icon: 'person',
-        description: `มอบหมายให้ ${asg.employee.name} (${asg.employee.code})${asg.isActive ? '' : ' [ยกเลิกแล้ว]'}` });
+        description: `Assigned to ${asg.employee.name} (${asg.employee.code})${asg.isActive ? '' : ' [removed]'}` });
     }
 
     // Visit events
     for (const v of visits) {
       const statusLabel: Record<string, string> = {
-        done: '✅ เสร็จสิ้น', cancelled: '❌ ยกเลิก', pending: '📅 รอ',
-        on_route: '🚗 กำลังเดินทาง', waiting_confirmation: '⏳ รอยืนยัน', postponed: '📌 เลื่อน',
+        done: '✅ Done', cancelled: '❌ Cancelled', pending: '📅 Pending',
+        on_route: '🚗 On route', waiting_confirmation: '⏳ Awaiting confirmation', postponed: '📌 Postponed',
       };
-      const typeLabel = v.report?.visitType === 'agency_brings_client' ? 'AG พา Client มา' : 'ไปเยี่ยม Agency';
+      const typeLabel = v.report?.visitType === 'agency_brings_client' ? 'Agency brings client' : 'Visit agency';
       events.push({
         type: 'visit', date: v.planDate.toISOString(),
         actor: v.employee.name, icon: 'visit',
@@ -420,7 +467,7 @@ export class AgencyService {
     for (const b of bookings) {
       events.push({
         type: 'booking', date: b.createdAt.toISOString(), icon: 'booking',
-        description: `📄 Booking [${b.status}]${b.projectName ? ' · ' + b.projectName : ''}${b.unit ? ' ห้อง ' + b.unit : ''}${b.customerName ? ' · ลูกค้า ' + b.customerName : ''}`,
+        description: `📄 Booking [${b.status}]${b.projectName ? ' · ' + b.projectName : ''}${b.unit ? ' · Unit ' + b.unit : ''}${b.customerName ? ' · Customer ' + b.customerName : ''}`,
         metadata: { status: b.status, project: b.projectName, unit: b.unit, customer: b.customerName },
       });
     }
@@ -429,7 +476,7 @@ export class AgencyService {
     for (const d of deposits) {
       events.push({
         type: 'deposit', date: d.createdAt.toISOString(), icon: 'deposit',
-        description: `💰 เงินจอง ฿${Number(d.depositAmount).toLocaleString()} [${d.depositStatus}]${d.paymentMethod ? ' · ' + d.paymentMethod : ''}`,
+        description: `💰 Deposit ฿${Number(d.depositAmount).toLocaleString()} [${d.depositStatus}]${d.paymentMethod ? ' · ' + d.paymentMethod : ''}`,
         metadata: { amount: Number(d.depositAmount), status: d.depositStatus, method: d.paymentMethod },
       });
     }
@@ -442,15 +489,15 @@ export class AgencyService {
         : [];
       const ovSaleMap = new Map(ovSales.map((u) => [u.id, u.name]));
       const purposeLabel: Record<string, string> = {
-        walk_in: 'Walk-in', appointment: 'นัดหมาย', payment: 'ชำระเงิน',
-        document: 'เซ็นเอกสาร', inspection: 'ติดตามงาน', other: 'อื่น ๆ',
+        walk_in: 'Walk-in', appointment: 'Appointment', payment: 'Payment',
+        document: 'Document signing', inspection: 'Follow-up', other: 'Other',
       };
       for (const o of officeVisits as any[]) {
         const photoCount = Array.isArray(o.photos) ? o.photos.length : 0;
         events.push({
           type: 'office_visit', date: new Date(o.visitAt).toISOString(),
           actor: o.saleId ? ovSaleMap.get(o.saleId) : undefined, icon: 'office_visit',
-          description: `🏢 ลูกค้าเข้าออฟฟิศ · ${purposeLabel[o.purpose] ?? o.purpose} · ${o.customerName}${photoCount ? ` · 📷 ${photoCount} รูป` : ''}${o.status === 'completed' ? ' ✅' : ''}`,
+          description: `🏢 Customer office visit · ${purposeLabel[o.purpose] ?? o.purpose} · ${o.customerName}${photoCount ? ` · 📷 ${photoCount} photos` : ''}${o.status === 'completed' ? ' ✅' : ''}`,
           metadata: {
             visitId: o.id, purpose: o.purpose, customerName: o.customerName,
             note: o.note, result: o.result, status: o.status, photoCount, photos: o.photos,
