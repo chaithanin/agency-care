@@ -4,8 +4,9 @@ import {
   Box, Typography, Paper, Stack, Tabs, Tab, Chip, TextField, InputAdornment, ToggleButtonGroup,
   ToggleButton, Table, TableHead, TableRow, TableCell, TableBody, Avatar, IconButton, Tooltip,
   Button, Select, MenuItem, FormControl, InputLabel, TableSortLabel, Badge, CircularProgress, Menu, Fab, Slider, Collapse,
-  Dialog, DialogTitle, DialogContent, DialogActions, Alert, useMediaQuery,
+  Dialog, DialogTitle, DialogContent, DialogActions, Alert, useMediaQuery, Checkbox, ListItemText, Divider,
 } from '@mui/material';
+import ViewColumnIcon from '@mui/icons-material/ViewColumn';
 import CancelIcon from '@mui/icons-material/Cancel';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
@@ -103,7 +104,12 @@ export default function CustomerManagementPage() {
     } catch (e) { setError(errMsg(e)); }
     finally { setClosing(false); }
   };
-  const [opts, setOpts] = useState<{ types: string[]; sources: string[]; tags: string[]; groups: string[]; classifications: string[] }>({ types: [], sources: [], tags: [], groups: [], classifications: [] });
+  const [opts, setOpts] = useState<{ types: string[]; sources: string[]; tags: string[]; groups: string[]; classifications: string[]; interestedIn: string[] }>({ types: [], sources: [], tags: [], groups: [], classifications: [], interestedIn: [] });
+  const [cols, setColsState] = useState<Record<string, boolean>>(() => {
+    try { return JSON.parse(localStorage.getItem('cust_cols') || '{}'); } catch { return {}; }
+  });
+  const setCols = (c: Record<string, boolean>) => { setColsState(c); localStorage.setItem('cust_cols', JSON.stringify(c)); };
+  const show = (k: string) => cols[k] !== false;
   const [employees, setEmployees] = useState<{ id: string; name: string; code: string }[]>([]);
 
   // URL-synced state
@@ -118,6 +124,7 @@ export default function CustomerManagementPage() {
   const fClassification = sp.get('classification') ?? '';
   const fGroup = sp.get('group') ?? '';
   const fOwner = sp.get('owner') ?? '';
+  const fInterested = sp.get('interestedIn') ?? '';
   const fFollowup = sp.get('followup') ?? '';
   const fRecent = sp.get('recent') ?? '';
   const fFrom = sp.get('from') ?? '';
@@ -147,6 +154,7 @@ export default function CustomerManagementPage() {
     if (fClassification) q.classification = fClassification;
     if (fGroup) q.group = fGroup;
     if (fOwner) q.owner = fOwner;
+    if (fInterested) q.interestedIn = fInterested;
     if (fFollowup) q.followup = fFollowup;
     if (fRecent) q.recent = fRecent;
     if (fFrom) q.from = fFrom;
@@ -262,11 +270,12 @@ export default function CustomerManagementPage() {
       <Paper sx={{ p: 1.5, mb: 2 }}>
         <Stack direction="row" spacing={1} flexWrap={{ xs: 'nowrap', md: 'wrap' }} useFlexGap alignItems="center"
           sx={{ overflowX: { xs: 'auto', md: 'visible' }, pb: { xs: 0.5, md: 0 }, '& > *': { flexShrink: 0 } }}>
-          <FilterSelect label="Type" value={fType} options={opts.types.length ? opts.types : ['Individual', 'Business']} onChange={(v) => setParam('type', v)} />
-          <FilterSelect label="Tags" value={fOwnerTags} options={opts.tags} onChange={(v) => setParam('tags', v)} />
-          <FilterSelect label="Source" value={fSource} options={opts.sources} onChange={(v) => setParam('source', v)} />
-          <FilterSelect label="Classification" value={fClassification} options={opts.classifications.length ? opts.classifications : ['Chi', 'Eng', 'Ind', 'Rus', 'Tha']} onChange={(v) => setParam('classification', v)} />
-          <FilterSelect label="Group" value={fGroup} options={opts.groups} onChange={(v) => setParam('group', v)} />
+          <MultiFilterSelect label="Type" value={fType} options={opts.types.length ? opts.types : ['Individual', 'Business']} onChange={(v) => setParam('type', v)} />
+          <MultiFilterSelect label="Tags" value={fOwnerTags} options={opts.tags} onChange={(v) => setParam('tags', v)} />
+          <MultiFilterSelect label="Source" value={fSource} options={opts.sources} onChange={(v) => setParam('source', v)} />
+          <MultiFilterSelect label="Interested In" value={fInterested} options={opts.interestedIn} onChange={(v) => setParam('interestedIn', v)} />
+          <MultiFilterSelect label="Classification" value={fClassification} options={opts.classifications.length ? opts.classifications : ['Chi', 'Eng', 'Ind', 'Rus', 'Tha']} onChange={(v) => setParam('classification', v)} />
+          <MultiFilterSelect label="Group" value={fGroup} options={opts.groups} onChange={(v) => setParam('group', v)} />
           {primary === 'all' && <FilterSelect label="Owner" value={employees.find((e) => e.id === fOwner)?.name ?? ''} options={employees.map((e) => e.name)} onChange={(name) => setParam('owner', employees.find((e) => e.name === name)?.id ?? '')} />}
           <TextField size="small" type="date" label="From" value={fFrom} InputLabelProps={{ shrink: true }}
             onChange={(e) => setParam('from', e.target.value)} sx={{ width: 150 }} />
@@ -282,6 +291,7 @@ export default function CustomerManagementPage() {
               <MenuItem value="closed">Closed</MenuItem>
             </Select>
           </FormControl>
+          <ColumnChooser cols={cols} setCols={setCols} />
           <Typography variant="caption" color="text.secondary">{data?.total ?? 0} records</Typography>
         </Stack>
       </Paper>
@@ -363,17 +373,17 @@ export default function CustomerManagementPage() {
             <TableHead>
               <TableRow sx={{ '& th': { fontWeight: 700, fontSize: 12, whiteSpace: 'nowrap' } }}>
                 <TableCell>Name</TableCell>
-                <TableCell>Contact</TableCell>
-                <TableCell>Deal Stage</TableCell>
-                <TableCell>Interested In</TableCell>
-                <TableCell>Owner</TableCell>
-                <TableCell align="center">Ongoing</TableCell>
-                <TableCell align="center">This Year</TableCell>
-                <TableCell><TableSortLabel active={sort === 'nextFollowUpAt'} direction={dir as any} onClick={() => toggleSort('nextFollowUpAt')}>Next Follow-up</TableSortLabel></TableCell>
-                <TableCell align="center">Satisfaction</TableCell>
-                <TableCell><TableSortLabel active={sort === 'createdAt'} direction={dir as any} onClick={() => toggleSort('createdAt')}>Age</TableSortLabel></TableCell>
-                <TableCell><TableSortLabel active={sort === 'updatedAt'} direction={dir as any} onClick={() => toggleSort('updatedAt')}>Last Updated</TableSortLabel></TableCell>
-                <TableCell>Status</TableCell>
+                {show('contact') && <TableCell>Contact</TableCell>}
+                {show('dealStage') && <TableCell>Deal Stage</TableCell>}
+                {show('interestedIn') && <TableCell>Interested In</TableCell>}
+                {show('owner') && <TableCell>Owner</TableCell>}
+                {show('ongoing') && <TableCell align="center">Ongoing</TableCell>}
+                {show('thisYear') && <TableCell align="center">This Year</TableCell>}
+                {show('nextFollowUp') && <TableCell><TableSortLabel active={sort === 'nextFollowUpAt'} direction={dir as any} onClick={() => toggleSort('nextFollowUpAt')}>Next Follow-up</TableSortLabel></TableCell>}
+                {show('satisfaction') && <TableCell align="center">Satisfaction</TableCell>}
+                {show('age') && <TableCell><TableSortLabel active={sort === 'createdAt'} direction={dir as any} onClick={() => toggleSort('createdAt')}>Age</TableSortLabel></TableCell>}
+                {show('lastUpdated') && <TableCell><TableSortLabel active={sort === 'updatedAt'} direction={dir as any} onClick={() => toggleSort('updatedAt')}>Last Updated</TableSortLabel></TableCell>}
+                {show('status') && <TableCell>Status</TableCell>}
               </TableRow>
             </TableHead>
             <TableBody>
@@ -395,41 +405,41 @@ export default function CustomerManagementPage() {
                       </Stack>
                       {r.agencyName && <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', maxWidth: 180 }}>{r.agencyName}</Typography>}
                     </TableCell>
-                    <TableCell>
+                    {show('contact') && <TableCell>
                       <Stack direction="row" spacing={0.3} onClick={(e) => e.stopPropagation()}>
                         <IconButton size="small" disabled={!r.phone} onClick={() => { if (r.phone) window.location.href = `tel:${r.phone}`; }}><PhoneIcon sx={{ fontSize: 15 }} color={r.phone ? 'primary' : 'disabled'} /></IconButton>
                         <IconButton size="small" disabled={!r.mobile} onClick={() => { if (r.mobile) window.location.href = `sms:${r.mobile}`; }}><SmartphoneIcon sx={{ fontSize: 15 }} color={r.mobile ? 'primary' : 'disabled'} /></IconButton>
                         <IconButton size="small" disabled={!r.email} onClick={() => { if (r.email) window.location.href = `mailto:${r.email}`; }}><EmailIcon sx={{ fontSize: 15 }} color={r.email ? 'primary' : 'disabled'} /></IconButton>
                       </Stack>
-                    </TableCell>
-                    <TableCell>
+                    </TableCell>}
+                    {show('dealStage') && <TableCell>
                       <Stack direction="row" spacing={0.3} flexWrap="wrap" useFlexGap sx={{ maxWidth: 160 }}>
                         {r.dealStages.length ? r.dealStages.map((s) => <Chip key={s} size="small" variant="outlined" label={s} sx={{ height: 18, fontSize: 10 }} />) : <span>-</span>}
                       </Stack>
-                    </TableCell>
-                    <TableCell><Typography variant="caption">{r.interestedIn || '-'}</Typography></TableCell>
-                    <TableCell>
+                    </TableCell>}
+                    {show('interestedIn') && <TableCell><Typography variant="caption">{r.interestedIn || '-'}</Typography></TableCell>}
+                    {show('owner') && <TableCell>
                       {r.ownerName
                         ? <Stack direction="row" spacing={0.75} alignItems="center" sx={{ maxWidth: 180 }}>
                             <Avatar sx={{ width: 24, height: 24, fontSize: 11 }}>{r.ownerName.slice(0, 2).toUpperCase()}</Avatar>
                             <Typography variant="caption" noWrap title={r.ownerName}>{r.ownerName}</Typography>
                           </Stack>
                         : <Chip size="small" label="Unassigned" color="warning" variant="outlined" sx={{ height: 20, fontSize: 10 }} />}
-                    </TableCell>
-                    <TableCell align="center"><Typography variant="caption">{r.ongoingAppointments > 0 ? `📅${r.ongoingAppointments}` : ''} {r.ongoingDealsClosed > 0 ? `🤝${r.ongoingDealsClosed}` : (r.ongoingAppointments === 0 ? '-' : '')}</Typography></TableCell>
-                    <TableCell align="center"><Typography variant="caption">💬{r.conversationsThisYear} 📅{r.appointmentsThisYear}</Typography></TableCell>
-                    <TableCell>
+                    </TableCell>}
+                    {show('ongoing') && <TableCell align="center"><Typography variant="caption">{r.ongoingAppointments > 0 ? `📅${r.ongoingAppointments}` : ''} {r.ongoingDealsClosed > 0 ? `🤝${r.ongoingDealsClosed}` : (r.ongoingAppointments === 0 ? '-' : '')}</Typography></TableCell>}
+                    {show('thisYear') && <TableCell align="center"><Typography variant="caption">💬{r.conversationsThisYear} 📅{r.appointmentsThisYear}</Typography></TableCell>}
+                    {show('nextFollowUp') && <TableCell>
                       {r.nextFollowUpAt ? (
                         <Box>
                           <Typography variant="caption" fontWeight={700} color={fu.overdue ? 'error.main' : 'text.primary'}>{fu.text}</Typography>
                           <Typography variant="caption" color="text.disabled" sx={{ display: 'block', fontSize: 10 }}>{new Date(r.nextFollowUpAt).toLocaleString('th-TH', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</Typography>
                         </Box>
                       ) : '-'}
-                    </TableCell>
-                    <TableCell align="center"><Typography variant="caption">{r.satisfactionScore != null ? `⭐${r.satisfactionScore}` : '-'}</Typography></TableCell>
-                    <TableCell><Typography variant="caption" noWrap>{ageStr(r.createdAt)}</Typography></TableCell>
-                    <TableCell><Typography variant="caption" noWrap>{relTime(r.updatedAt).text}</Typography></TableCell>
-                    <TableCell onClick={(e) => e.stopPropagation()}>
+                    </TableCell>}
+                    {show('satisfaction') && <TableCell align="center"><Typography variant="caption">{r.satisfactionScore != null ? `⭐${r.satisfactionScore}` : '-'}</Typography></TableCell>}
+                    {show('age') && <TableCell><Typography variant="caption" noWrap>{ageStr(r.createdAt)}</Typography></TableCell>}
+                    {show('lastUpdated') && <TableCell><Typography variant="caption" noWrap>{relTime(r.updatedAt).text}</Typography></TableCell>}
+                    {show('status') && <TableCell onClick={(e) => e.stopPropagation()}>
                       <Stack direction="row" spacing={0.5} alignItems="center">
                         <Chip size="small" label={r.status} color={statusColor(r.status)} sx={{ height: 18, fontSize: 10 }} />
                         {r.status === 'active' && !isAgencyRow(r) && (
@@ -440,11 +450,11 @@ export default function CustomerManagementPage() {
                           </Tooltip>
                         )}
                       </Stack>
-                    </TableCell>
+                    </TableCell>}
                   </TableRow>
                   {!isAgencyRow(r) && (
                   <TableRow>
-                    <TableCell colSpan={12} sx={{ py: 0, borderBottom: expanded === r.id ? undefined : 'none' }}>
+                    <TableCell colSpan={1 + COLUMNS.filter((c) => show(c.k)).length} sx={{ py: 0, borderBottom: expanded === r.id ? undefined : 'none' }}>
                       <Collapse in={expanded === r.id} unmountOnExit>
                         <SubContacts customerId={r.id} />
                       </Collapse>
@@ -540,11 +550,19 @@ function AgeFilter({ min, max, onChange }: { min: string; max: string; onChange:
   const [anchor, setAnchor] = useState<null | HTMLElement>(null);
   const active = min || max;
   const label = active ? `Age: ${min || 0}-${max || '∞'}mo` : 'Age';
+  const rng: [number, number] = [Number(min) || 0, max ? Number(max) : 120];
   return (
     <>
       <Button size="small" variant={active ? 'contained' : 'outlined'} onClick={(e) => setAnchor(e.currentTarget)}>{label}</Button>
       <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)}>
-        <MenuItem onClick={() => { onChange('', ''); setAnchor(null); }}><em>All</em></MenuItem>
+        <Box sx={{ px: 2.5, py: 1, width: 260 }} onClick={(e) => e.stopPropagation()}>
+          <Typography variant="caption" color="text.secondary">Age range (months)</Typography>
+          <Slider size="small" value={rng} min={0} max={120} step={1} valueLabelDisplay="auto"
+            marks={[{ value: 0, label: '0' }, { value: 30, label: '30' }, { value: 90, label: '90' }, { value: 120, label: '120+' }]}
+            onChange={(_, v) => { const [a, b] = v as number[]; onChange(a > 0 ? String(a) : '', b < 120 ? String(b) : ''); }} />
+        </Box>
+        <Divider />
+        <MenuItem onClick={() => { onChange('', ''); setAnchor(null); }}><em>All ages</em></MenuItem>
         {AGE_SHORTCUTS.map((s) => (
           <MenuItem key={s.l} selected={min === s.min && max === s.max} onClick={() => { onChange(s.min, s.max); setAnchor(null); }}>{s.l}</MenuItem>
         ))}
@@ -560,9 +578,66 @@ function FilterSelect({ label, value, options, onChange }: { label: string; valu
       <Button size="small" variant={value ? 'contained' : 'outlined'} onClick={(e) => setAnchor(e.currentTarget)}>
         {label}{value ? `: ${value}` : ''}
       </Button>
-      <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)}>
+      <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)} PaperProps={{ sx: { maxHeight: 400 } }}>
         <MenuItem onClick={() => { onChange(''); setAnchor(null); }}><em>All</em></MenuItem>
         {options.map((o) => <MenuItem key={o} selected={o === value} onClick={() => { onChange(o); setAnchor(null); }}>{o}</MenuItem>)}
+      </Menu>
+    </>
+  );
+}
+
+// multi-select filter with Select All
+function MultiFilterSelect({ label, value, options, onChange }: { label: string; value: string; options: string[]; onChange: (v: string) => void }) {
+  const [anchor, setAnchor] = useState<null | HTMLElement>(null);
+  const sel = value ? value.split(',').filter(Boolean) : [];
+  const allSel = options.length > 0 && sel.length >= options.length;
+  const toggle = (o: string) => { const n = sel.includes(o) ? sel.filter((x) => x !== o) : [...sel, o]; onChange(n.join(',')); };
+  return (
+    <>
+      <Button size="small" variant={sel.length ? 'contained' : 'outlined'} onClick={(e) => setAnchor(e.currentTarget)}>
+        {label}{sel.length ? ` (${sel.length})` : ''}
+      </Button>
+      <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)} PaperProps={{ sx: { maxHeight: 400 } }}>
+        <MenuItem onClick={() => onChange(allSel ? '' : options.join(','))} sx={{ fontWeight: 700 }}>
+          <Checkbox size="small" checked={allSel} indeterminate={sel.length > 0 && !allSel} sx={{ p: 0.5, mr: 0.5 }} />Select All
+        </MenuItem>
+        <Divider />
+        {options.map((o) => (
+          <MenuItem key={o} onClick={() => toggle(o)} dense>
+            <Checkbox size="small" checked={sel.includes(o)} sx={{ p: 0.5, mr: 0.5 }} />
+            <ListItemText primary={o} primaryTypographyProps={{ fontSize: 13 }} />
+          </MenuItem>
+        ))}
+        {!options.length && <MenuItem disabled>No options</MenuItem>}
+      </Menu>
+    </>
+  );
+}
+
+const COLUMNS: { k: string; l: string }[] = [
+  { k: 'contact', l: 'Contact' }, { k: 'dealStage', l: 'Deal Stage' }, { k: 'interestedIn', l: 'Interested In' },
+  { k: 'owner', l: 'Owner' }, { k: 'ongoing', l: 'Ongoing' }, { k: 'thisYear', l: 'This Year' },
+  { k: 'nextFollowUp', l: 'Next Follow-up' }, { k: 'satisfaction', l: 'Satisfaction' }, { k: 'age', l: 'Age' },
+  { k: 'lastUpdated', l: 'Last Updated' }, { k: 'status', l: 'Status' },
+];
+
+function ColumnChooser({ cols, setCols }: { cols: Record<string, boolean>; setCols: (c: Record<string, boolean>) => void }) {
+  const [anchor, setAnchor] = useState<null | HTMLElement>(null);
+  const allSel = COLUMNS.every((c) => cols[c.k] !== false);
+  return (
+    <>
+      <Button size="small" variant="outlined" startIcon={<ViewColumnIcon />} onClick={(e) => setAnchor(e.currentTarget)}>Columns</Button>
+      <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)} PaperProps={{ sx: { maxHeight: 420 } }}>
+        <MenuItem onClick={() => setCols(Object.fromEntries(COLUMNS.map((c) => [c.k, !allSel])))} sx={{ fontWeight: 700 }}>
+          <Checkbox size="small" checked={allSel} sx={{ p: 0.5, mr: 0.5 }} />Select All
+        </MenuItem>
+        <Divider />
+        {COLUMNS.map((c) => (
+          <MenuItem key={c.k} onClick={() => setCols({ ...cols, [c.k]: cols[c.k] === false })} dense>
+            <Checkbox size="small" checked={cols[c.k] !== false} sx={{ p: 0.5, mr: 0.5 }} />
+            <ListItemText primary={c.l} primaryTypographyProps={{ fontSize: 13 }} />
+          </MenuItem>
+        ))}
       </Menu>
     </>
   );

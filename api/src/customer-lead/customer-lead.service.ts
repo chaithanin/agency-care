@@ -105,7 +105,9 @@ export class CustomerLeadService {
     if (owners?.length) where.ownerIds = { hasSome: owners };
     const tags = inList(params.tags);
     if (tags?.length) where.tags = { hasSome: tags };
-    if (params.interestedIn) where.interestedIn = { contains: params.interestedIn, mode: 'insensitive' };
+    const ints = inList(params.interestedIn);
+    if (ints?.length === 1) where.interestedIn = { contains: ints[0], mode: 'insensitive' };
+    else if (ints && ints.length > 1) where.interestedIn = { in: ints };
     if (params.search) {
       const q = params.search;
       where.OR = [

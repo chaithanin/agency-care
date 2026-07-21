@@ -53,7 +53,7 @@ export class CustomerLeadController {
   @Get('filter-options')
   async filterOptions() {
     const rows = await this.prisma.customerLead.findMany({
-      select: { companyType: true, source: true, group: true, languageTag: true, tags: true },
+      select: { companyType: true, source: true, group: true, languageTag: true, tags: true, interestedIn: true },
       take: 5000,
     });
     const uniq = (arr: (string | null | undefined)[]) => [...new Set(arr.filter(Boolean) as string[])].sort();
@@ -63,6 +63,7 @@ export class CustomerLeadController {
       groups: uniq(rows.map((r) => r.group)),
       classifications: uniq(rows.map((r) => r.languageTag)), // Classification = language
       tags: uniq(rows.flatMap((r) => r.tags)),
+      interestedIn: uniq(rows.map((r) => r.interestedIn)),
     };
   }
 
