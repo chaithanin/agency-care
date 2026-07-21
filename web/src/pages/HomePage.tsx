@@ -358,7 +358,7 @@ export default function HomePage() {
               {leaderboard.slice(0, 8).map((r) => (
                 <Stack key={r.id} direction="row" alignItems="center" spacing={1} sx={{ p: 0.5, borderRadius: 1, bgcolor: r.isMe ? 'primary.main' : 'transparent', color: r.isMe ? '#fff' : 'inherit' }}>
                   <Typography variant="caption" fontWeight={700} sx={{ width: 20 }}>{r.rank}</Typography>
-                  <Avatar sx={{ width: 24, height: 24, fontSize: 10 }}>{r.name?.slice(0, 2).toUpperCase()}</Avatar>
+                  <Avatar src={r.photoUrl || undefined} sx={{ width: 24, height: 24, fontSize: 10 }}>{r.name?.slice(0, 2).toUpperCase()}</Avatar>
                   <Typography variant="body2" sx={{ flex: 1 }} noWrap>{r.name}</Typography>
                   <Typography variant="body2" fontWeight={800}>{r.score}{lbMetric === 'closed' ? '%' : ''}</Typography>
                 </Stack>
