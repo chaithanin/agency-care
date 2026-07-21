@@ -533,7 +533,12 @@ function CellDialog({
           )}
 
           <TextField size="small" fullWidth multiline minRows={2} label="Report / Notes" value={note} disabled={locked}
-            onChange={(e) => setNote(e.target.value)} sx={{ mb: 1.5 }} />
+            onChange={(e) => setNote(e.target.value)} sx={{ mb: 0.75 }} />
+
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
+            Type: <b>{m.code} · {m.label}</b>
+            {existing?.recordedAt && <> · Created: <b>{new Date(existing.recordedAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' })}</b></>}
+          </Typography>
 
           {status === 'cancelled' && (
             <TextField size="small" fullWidth label="Reason not done (office closed / unavailable...)" value={reason} disabled={locked}

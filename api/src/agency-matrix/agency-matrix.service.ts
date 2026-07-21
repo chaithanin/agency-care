@@ -220,7 +220,7 @@ export class AgencyMatrixService {
     const seen = new Set(out.map((m) => `${m.agencyId}|${m.date}|${m.activityType}`));
     const vps = await this.prisma.visitPlan.findMany({
       where: { employeeId, planDate: { gte: from, lte: to }, status: { not: 'cancelled' } },
-      select: { id: true, agencyId: true, planDate: true, actionType: true, status: true, note: true },
+      select: { id: true, agencyId: true, planDate: true, actionType: true, status: true, note: true, createdAt: true },
     });
     for (const vp of vps) {
       const type = this.visitActionToMatrix(vp.actionType, vp.status);
@@ -232,7 +232,7 @@ export class AgencyMatrixService {
         id: `vp:${vp.id}`, agencyId: vp.agencyId, date: dstr, activityType: type,
         status: vp.status === 'done' ? 'done' : 'planned',
         note: vp.note, reason: null, customerName: null, tags: [],
-        hasPhoto: false, photoUrl: null, latitude: null, longitude: null, substituteForId: null, recordedAt: null,
+        hasPhoto: false, photoUrl: null, latitude: null, longitude: null, substituteForId: null, recordedAt: vp.createdAt as Date | null,
       });
     }
 
@@ -245,7 +245,7 @@ export class AgencyMatrixService {
           status: { not: 'cancelled' },
           deletedAt: null,
         },
-        select: { id: true, agencyId: true, apptDate: true, apptType: true, status: true, meetingRoom: true, customerName: true },
+        select: { id: true, agencyId: true, apptDate: true, apptType: true, status: true, meetingRoom: true, customerName: true, createdAt: true },
       });
       for (const ap of appts) {
         const type = apptTypeToMatrix(ap.apptType);
@@ -256,8 +256,8 @@ export class AgencyMatrixService {
         out.push({
           id: `ap:${ap.id}`, agencyId: ap.agencyId, date: dstr, activityType: type,
           status: ['completed', 'done', 'checked_in'].includes(ap.status) ? 'done' : 'planned',
-          note: `นัด${ap.meetingRoom ? ' @' + ap.meetingRoom : ''}`, reason: null, customerName: ap.customerName ?? null, tags: [],
-          hasPhoto: false, photoUrl: null, latitude: null, longitude: null, substituteForId: null, recordedAt: null,
+          note: `Appointment${ap.meetingRoom ? ' @' + ap.meetingRoom : ''}`, reason: null, customerName: ap.customerName ?? null, tags: [],
+          hasPhoto: false, photoUrl: null, latitude: null, longitude: null, substituteForId: null, recordedAt: ap.createdAt as Date | null,
         });
       }
     }
