@@ -1417,6 +1417,64 @@ function DailyTrackerTab() {
 }
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
+interface DPCRow { name: string; position: string; planned: number; target: number; status: string }
+interface DPCKpi { date: string; totalUsers: number; meetingTarget: number; belowTarget: number }
+function DailyComplianceTab() {
+  const [rows, setRows] = useState<DPCRow[] | null>(null);
+  const [kpi, setKpi] = useState<DPCKpi | null>(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    Promise.all([api.get<DPCRow[]>('/daily-compliance/report'), api.get<DPCKpi>('/daily-compliance/kpi')])
+      .then(([r, k]) => { setRows(r.data); setKpi(k.data); })
+      .catch((e) => setErr(errMsg(e)));
+  }, []);
+  if (err) return <Alert severity="error">{err}</Alert>;
+  if (!rows || !kpi) return <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box>;
+  return (
+    <Box>
+      <Typography variant="h6" fontWeight={800} mb={0.5}>Daily Planning Compliance</Typography>
+      <Typography variant="caption" color="text.secondary" display="block" mb={2}>Active plans for today · {kpi.date}</Typography>
+      <Grid container spacing={1.5} mb={2}>
+        {([
+          ['Total Users', kpi.totalUsers, '#6366f1'],
+          ['Meeting Target', kpi.meetingTarget, '#22c55e'],
+          ['Below Target', kpi.belowTarget, kpi.belowTarget ? '#ef4444' : '#94a3b8'],
+        ] as [string, number, string][]).map(([label, val, color]) => (
+          <Grid item xs={4} sm={3} md={2} key={label}>
+            <Paper variant="outlined" sx={{ p: 1.5, textAlign: 'center', borderTop: `3px solid ${color}` }}>
+              <Typography variant="h5" fontWeight={800} sx={{ color }}>{val}</Typography>
+              <Typography variant="caption" color="text.secondary">{label}</Typography>
+            </Paper>
+          </Grid>
+        ))}
+      </Grid>
+      <Paper variant="outlined">
+        <Table size="small">
+          <TableHead>
+            <TableRow sx={{ '& th': { fontWeight: 700 } }}>
+              <TableCell>User</TableCell><TableCell align="center">Planned</TableCell>
+              <TableCell align="center">Target</TableCell><TableCell align="center">Status</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {rows.map((r) => (
+              <TableRow key={r.name + r.position} hover>
+                <TableCell>{r.name} <Typography component="span" variant="caption" color="text.secondary">· {r.position}</Typography></TableCell>
+                <TableCell align="center">{r.planned}</TableCell>
+                <TableCell align="center">{r.target}</TableCell>
+                <TableCell align="center">
+                  <Chip size="small" label={r.status} color={r.status === 'Compliant' ? 'success' : 'error'} variant={r.status === 'Compliant' ? 'outlined' : 'filled'} />
+                </TableCell>
+              </TableRow>
+            ))}
+            {!rows.length && <TableRow><TableCell colSpan={4}><Typography variant="caption" color="text.secondary" sx={{ py: 2, display: 'block', textAlign: 'center' }}>No active Sales/Closer found.</Typography></TableCell></TableRow>}
+          </TableBody>
+        </Table>
+      </Paper>
+    </Box>
+  );
+}
+
 export default function ReportsPage() {
   const { t } = useT();
   const [tab, setTab] = useState(0);
@@ -1434,6 +1492,7 @@ export default function ReportsPage() {
           <Tab icon={<TableChart fontSize="small" />} iconPosition="start" label={t('svr.dailyTracker')} />
           <Tab icon={<TrendingUp fontSize="small" />} iconPosition="start" label="Sales Dashboard" />
           <Tab icon={<Assessment fontSize="small" />} iconPosition="start" label="OneReport" />
+          <Tab icon={<Assessment fontSize="small" />} iconPosition="start" label="Daily Planning Compliance" />
         </Tabs>
       </Paper>
 
@@ -1444,6 +1503,7 @@ export default function ReportsPage() {
       <Box hidden={tab !== 4}><DailyTrackerTab /></Box>
       <Box hidden={tab !== 5}><SalesDashboardTab /></Box>
       <Box hidden={tab !== 6}><OneReportTab /></Box>
+      <Box hidden={tab !== 7}><DailyComplianceTab /></Box>
     </Box>
   );
 }

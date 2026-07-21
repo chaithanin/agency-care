@@ -1516,5 +1516,26 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       `UPDATE "in_app_notifications" SET "body" = 'Please schedule your plans.' WHERE "body" LIKE 'กรุณาจัดตารางงาน%'`,
     ).catch(() => {});
     this.logger.log('i18n notification cleanup done');
+
+    // Daily Planning Compliance settings (single-row config)
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "daily_planning_compliance_settings" (
+        "id" TEXT PRIMARY KEY,
+        "min_sales" INTEGER NOT NULL DEFAULT 3,
+        "min_closer" INTEGER NOT NULL DEFAULT 3,
+        "check_time" TEXT NOT NULL DEFAULT '07:30',
+        "manager_time" TEXT NOT NULL DEFAULT '07:45',
+        "escalation_time" TEXT NOT NULL DEFAULT '08:00',
+        "enabled" BOOLEAN NOT NULL DEFAULT false,
+        "last_l1_date" TEXT,
+        "last_l2_date" TEXT,
+        "last_l3_date" TEXT,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(
+      `INSERT INTO "daily_planning_compliance_settings" ("id") VALUES ('singleton') ON CONFLICT ("id") DO NOTHING`,
+    ).catch(() => {});
+    this.logger.log('DailyPlanningComplianceSetting table ready');
   }
 }

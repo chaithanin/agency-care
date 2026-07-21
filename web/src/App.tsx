@@ -43,6 +43,7 @@ import SiteVisitReportPage from './pages/SiteVisitReportPage';
 import VisitSummaryReportPage from './pages/VisitSummaryReportPage';
 import AgencyInfoFormPage from './pages/AgencyInfoFormPage';
 import SettingsPage from './pages/SettingsPage';
+import DailyComplianceSettingsPage from './pages/DailyComplianceSettingsPage';
 import LeavePage from './pages/LeavePage';
 import NotificationCenterPage from './pages/NotificationCenterPage';
 import PrPage from './pages/PrPage';
@@ -152,6 +153,7 @@ export default function App() {
             <Route path="/reports" element={<ReportsHub />} />
             <Route path="/leave" element={<LeavePage />} />
             <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/daily-compliance-settings" element={<DailyComplianceSettingsPage />} />
             <Route path="/notification-center" element={<NotificationCenterPage />} />
             <Route path="/approvals" element={<ApprovalCenterPage />} />
             <Route path="/ai-center" element={<AiHub />} />

@@ -72,6 +72,7 @@ import { OfficeVisitModule } from './office-visit/office-visit.module';
 import { AgencyLocationModule } from './agency-location/agency-location.module';
 import { InsightsModule } from './insights/insights.module';
 import { UnitRequestModule } from './unit-request/unit-request.module';
+import { DailyComplianceModule } from './daily-compliance/daily-compliance.module';
 
 @Module({
   imports: [
@@ -103,6 +104,7 @@ import { UnitRequestModule } from './unit-request/unit-request.module';
     SalesModule,
     KpiModule,
     NotificationModule,
+    DailyComplianceModule,
     ModelModule,
     RouteModule,
     AutoAssignModule,

@@ -8,7 +8,7 @@ import {
   Search, Groups, EventNote, PeopleAlt, Close,
   CheckCircle, DoNotDisturbOn, Store,
 } from '@mui/icons-material';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { useT } from '../i18n';
 import { ExportPdfButton } from '../components/ExportPdfButton';
@@ -133,9 +133,13 @@ export default function DashboardPage() {
   const [search, setSearch] = useState('');
   const [drill, setDrill] = useState<{ title: string; kind: 'seller' | 'appts' | 'attendance' | 'sellers'; seller?: OvSeller } | null>(null);
 
+  const navigate = useNavigate();
+  const [dpc, setDpc] = useState<{ totalUsers: number; meetingTarget: number; belowTarget: number; minSales: number } | null>(null);
+
   useEffect(() => {
     api.get('/dashboard/weekly').then((r) => setWeekDays(r.data.days ?? []));
     api.get<Overview>('/dashboard/overview').then((r) => setOv(r.data)).catch(() => {});
+    api.get('/daily-compliance/kpi').then((r) => setDpc(r.data)).catch(() => {});
   }, []);
 
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
@@ -201,6 +205,32 @@ export default function DashboardPage() {
               </Grid>
             ))}
           </Grid>
+
+          {/* Daily Activity Compliance widget */}
+          {dpc && (
+            <Paper sx={{ p: 2, mb: 2 }}>
+              <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1.5}>
+                <Typography variant="subtitle1" fontWeight={800}>Daily Activity Compliance</Typography>
+                <Chip size="small" label={`Target ≥ ${dpc.minSales}`} variant="outlined" onClick={() => navigate('/reports')} sx={{ cursor: 'pointer' }} />
+              </Stack>
+              <Grid container spacing={2}>
+                {([
+                  ['Total Users', dpc.totalUsers, '#6366f1'],
+                  [`Meeting Target (≥${dpc.minSales})`, dpc.meetingTarget, '#22c55e'],
+                  ['Below Target', dpc.belowTarget, dpc.belowTarget ? '#ef4444' : '#94a3b8'],
+                ] as [string, number, string][]).map(([label, val, color]) => (
+                  <Grid item xs={4} key={label}>
+                    <Card variant="outlined" sx={{ borderTop: `3px solid ${color}`, cursor: 'pointer', '&:hover': { boxShadow: 3 } }} onClick={() => navigate('/reports')}>
+                      <CardContent sx={{ py: 1.5, textAlign: 'center', '&:last-child': { pb: 1.5 } }}>
+                        <Typography variant="h5" fontWeight={800} sx={{ color }}>{val}</Typography>
+                        <Typography variant="caption" color="text.secondary">{label}</Typography>
+                      </CardContent>
+                    </Card>
+                  </Grid>
+                ))}
+              </Grid>
+            </Paper>
+          )}
 
           {/* Plan vs Actual สัปดาห์นี้ — Agency Closed แยกจาก Completed และ Missed
               (Planned = Visited Successfully + Agency Closed + Missed) */}

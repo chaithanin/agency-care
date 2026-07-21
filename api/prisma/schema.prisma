@@ -1056,6 +1056,23 @@ model NotificationSetting {
   @@map("notification_settings")
 }
 
+// Daily Planning Compliance — ตั้งค่าได้จาก Admin (แถวเดียว id=singleton)
+model DailyPlanningComplianceSetting {
+  id             String   @id @default("singleton")
+  minSales       Int      @default(3) @map("min_sales")        // ขั้นต่ำ activities/วัน ของ Sales
+  minCloser      Int      @default(3) @map("min_closer")       // ขั้นต่ำ activities/วัน ของ Closer
+  checkTime      String   @default("07:30") @map("check_time")      // L1 เตือน Sales/Closer
+  managerTime    String   @default("07:45") @map("manager_time")    // L2 แจ้ง Manager
+  escalationTime String   @default("08:00") @map("escalation_time") // L3 ยังต่ำกว่าเป้า แจ้งซ้ำ
+  enabled        Boolean  @default(false)
+  lastL1Date     String?  @map("last_l1_date") // YYYY-MM-DD กันยิงซ้ำ/วัน
+  lastL2Date     String?  @map("last_l2_date")
+  lastL3Date     String?  @map("last_l3_date")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@map("daily_planning_compliance_settings")
+}
+
 // เทมเพลตข้อความแจ้งเตือน (ใช้กับหลายช่องทาง)
 model NotificationTemplate {
   id        String   @id @default(cuid())
