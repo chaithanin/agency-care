@@ -15,7 +15,7 @@ export class DepositsController {
   @Post('upload')
   @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } }))
   async uploadAttachment(@UploadedFile() file: Express.Multer.File) {
-    if (!file) throw new BadRequestException('กรุณาแนบไฟล์');
+    if (!file) throw new BadRequestException('Please attach a file');
     const url = await this.storage.save({ buffer: file.buffer, originalname: file.originalname, mimetype: file.mimetype }, 'deposits');
     return { url, name: file.originalname, type: file.mimetype, size: file.size };
   }

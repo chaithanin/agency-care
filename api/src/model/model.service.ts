@@ -63,16 +63,16 @@ export class ModelService {
 
   async create(dto: CreateModelDto) {
     const dup = await this.prisma.model.findUnique({ where: { code: dto.code } });
-    if (dup) throw new BadRequestException(`รหัส ${dto.code} ถูกใช้แล้ว`);
+    if (dup) throw new BadRequestException(`Code ${dto.code} is already in use`);
     return this.prisma.model.create({ data: dto });
   }
 
   // ส่งอุปกรณ์ไปติดตั้งที่ร้าน
   async deploy(user: RequestUser, dto: MoveModelDto) {
-    if (!dto.agencyId) throw new BadRequestException('ต้องระบุร้านปลายทาง');
+    if (!dto.agencyId) throw new BadRequestException('A destination store is required');
     if (dto.visitPlanId) await assertVisitAccess(this.prisma, user, dto.visitPlanId);
     const model = await this.prisma.model.findUnique({ where: { id: dto.modelId } });
-    if (!model) throw new NotFoundException('ไม่พบอุปกรณ์');
+    if (!model) throw new NotFoundException('Device not found');
 
     await this.prisma.modelTransaction.create({
       data: {
@@ -94,7 +94,7 @@ export class ModelService {
   async returnToStock(user: RequestUser, dto: MoveModelDto) {
     if (dto.visitPlanId) await assertVisitAccess(this.prisma, user, dto.visitPlanId);
     const model = await this.prisma.model.findUnique({ where: { id: dto.modelId } });
-    if (!model) throw new NotFoundException('ไม่พบอุปกรณ์');
+    if (!model) throw new NotFoundException('Device not found');
 
     await this.prisma.modelTransaction.create({
       data: {
@@ -113,13 +113,13 @@ export class ModelService {
 
   async update(id: string, dto: UpdateModelDto) {
     const model = await this.prisma.model.findUnique({ where: { id } });
-    if (!model) throw new NotFoundException('ไม่พบอุปกรณ์');
+    if (!model) throw new NotFoundException('Device not found');
     return this.prisma.model.update({ where: { id }, data: dto });
   }
 
   async setStatus(id: string, dto: UpdateModelStatusDto) {
     const model = await this.prisma.model.findUnique({ where: { id } });
-    if (!model) throw new NotFoundException('ไม่พบอุปกรณ์');
+    if (!model) throw new NotFoundException('Device not found');
     return this.prisma.model.update({ where: { id }, data: { status: dto.status } });
   }
 }

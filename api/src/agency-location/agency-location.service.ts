@@ -45,7 +45,7 @@ export class AgencyLocationService {
     name: string; province?: string | null; zone?: string | null; address?: string | null;
     latitude?: number | null; longitude?: number | null;
   }): Promise<GeocodeCandidate | null> {
-    if (!this.mapsKey) throw new BadRequestException('ยังไม่ได้ตั้ง GOOGLE_MAPS_API_KEY');
+    if (!this.mapsKey) throw new BadRequestException('GOOGLE_MAPS_API_KEY is not set');
     const name = (agency.name || '').trim();
     if (!name) { this.lastGeoDebug = 'empty-name'; return null; }
 
@@ -310,7 +310,7 @@ export class AgencyLocationService {
 
   // ── Accept (บันทึกพิกัดใหม่) ─────────────────────────────────────────────────
   async accept(id: string, dto: { latitude: number; longitude: number; googleMapUrl?: string; formattedAddress?: string }, userId: string) {
-    if (dto.latitude == null || dto.longitude == null) throw new BadRequestException('ต้องระบุ latitude/longitude');
+    if (dto.latitude == null || dto.longitude == null) throw new BadRequestException('latitude/longitude are required');
     const agency = await this.getAgency(id);
     const distance = agency.latitude != null && agency.longitude != null
       ? haversineMeters(agency.latitude, agency.longitude, dto.latitude, dto.longitude) : null;
@@ -344,7 +344,7 @@ export class AgencyLocationService {
 
   // ── Update manual (ลากหมุด / กรอกเอง) ───────────────────────────────────────
   async updateManual(id: string, dto: { latitude: number; longitude: number; remark?: string }, userId: string) {
-    if (dto.latitude == null || dto.longitude == null) throw new BadRequestException('ต้องระบุ latitude/longitude');
+    if (dto.latitude == null || dto.longitude == null) throw new BadRequestException('latitude/longitude are required');
     const agency = await this.getAgency(id);
     const distance = agency.latitude != null && agency.longitude != null
       ? haversineMeters(agency.latitude, agency.longitude, dto.latitude, dto.longitude) : null;
@@ -365,7 +365,7 @@ export class AgencyLocationService {
 
   // ── Bulk verify (auto-accept ถ้า <30m) ──────────────────────────────────────
   async bulkVerify(ids: string[], userId: string) {
-    if (!Array.isArray(ids) || !ids.length) throw new BadRequestException('เลือก agency อย่างน้อย 1 ราย');
+    if (!Array.isArray(ids) || !ids.length) throw new BadRequestException('Select at least 1 agency');
     const capped = ids.slice(0, 100);
     const results: Array<{ id: string; status: string; distanceMeters: number | null; confidence?: number }> = [];
     let verified = 0, needReview = 0, incorrect = 0, notFound = 0;
@@ -430,7 +430,7 @@ export class AgencyLocationService {
       where: { id },
       select: { id: true, code: true, name: true, province: true, zone: true, address: true, latitude: true, longitude: true, verificationStatus: true },
     });
-    if (!a) throw new NotFoundException('ไม่พบ Agency');
+    if (!a) throw new NotFoundException('Agency not found');
     return a;
   }
 

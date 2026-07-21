@@ -521,7 +521,7 @@ function CellDialog({
           )}
           <TextField select size="small" fullWidth label="Status" value={status} disabled={locked}
             onChange={(e) => setStatus(e.target.value)} sx={{ mb: 1.5 }}
-            helperText={cell.type === 'plan' && !locked ? 'บันทึก Call หรือ Visit ของวันนี้ แผน (P) จะถูกปิดเป็น Done ให้อัตโนมัติ' : undefined}>
+            helperText={cell.type === 'plan' && !locked ? 'Record today\'s Call or Visit — the plan (P) will be auto-closed to Done' : undefined}>
             <MenuItem value="planned">Planned</MenuItem>
             <MenuItem value="done">Done</MenuItem>
             <MenuItem value="cancelled">Cancelled</MenuItem>

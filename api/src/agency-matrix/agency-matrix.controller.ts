@@ -48,7 +48,7 @@ export class AgencyMatrixController {
 
   @Delete('mark/:id')
   remove(@CurrentUser() user: RequestUser, @Param('id') id: string) {
-    if (!id) throw new BadRequestException('ต้องมี id');
+    if (!id) throw new BadRequestException('id is required');
     return this.service.removeMark(user, id);
   }
 
@@ -59,7 +59,7 @@ export class AgencyMatrixController {
     @Param('id') id: string,
     @Body() body: { tags?: string | string[] },
   ) {
-    if (!id) throw new BadRequestException('ต้องมี id');
+    if (!id) throw new BadRequestException('id is required');
     return this.service.updateTags(user, id, body?.tags ?? []);
   }
 

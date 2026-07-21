@@ -124,7 +124,7 @@ export class AnalyticsService {
           generatedAt: new Date().toISOString(),
           insights: [
             {
-              title: `ยังไม่ได้ตั้งค่า API key ของ ${provider}`,
+              title: `API key for ${provider} is not configured`,
               detail:
                 'ใส่ GEMINI_API_KEY (จาก aistudio.google.com) หรือ ANTHROPIC_API_KEY ใน .env — ด้านล่างคือสถิติดิบ',
               severity: 'low',
@@ -141,7 +141,7 @@ export class AnalyticsService {
         generatedAt: new Date().toISOString(),
         insights: [
           {
-            title: 'วิเคราะห์ด้วย AI ไม่สำเร็จ',
+            title: 'AI analysis failed',
             detail: (e as Error).message,
             severity: 'medium',
             recommendation: 'ตรวจสอบ API key / โควต้า แล้วลองใหม่',

@@ -175,11 +175,11 @@ export class PrService {
       where: { id },
       include: this._include(),
     });
-    if (!pr) throw new NotFoundException('PR ไม่พบ');
+    if (!pr) throw new NotFoundException('PR not found');
     if (userRole === 'sales') {
       const isOwner = pr.createdById === userId;
       const isResp = pr.responsible?.userId === userId;
-      if (!isOwner && !isResp) throw new ForbiddenException('ไม่มีสิทธิ์ดู PR นี้');
+      if (!isOwner && !isResp) throw new ForbiddenException('You do not have permission to view this PR');
     }
     return pr;
   }
@@ -187,8 +187,8 @@ export class PrService {
   async update(id: string, userId: string, userRole: string, dto: UpdatePrDto) {
     const pr = await this.prisma.purchaseRequest.findUniqueOrThrow({ where: { id } });
     if (userRole === 'sales') {
-      if (pr.createdById !== userId) throw new ForbiddenException('ไม่มีสิทธิ์แก้ไข');
-      if (!['draft', 'submitted'].includes(pr.status)) throw new ForbiddenException('ไม่สามารถแก้ไข PR ที่อนุมัติแล้ว');
+      if (pr.createdById !== userId) throw new ForbiddenException('You do not have permission to edit');
+      if (!['draft', 'submitted'].includes(pr.status)) throw new ForbiddenException('Cannot edit an approved PR');
     }
     const updated = await this.prisma.purchaseRequest.update({
       where: { id },
@@ -211,7 +211,7 @@ export class PrService {
       if (userRole === 'sales' && pr.createdById !== userId) throw new ForbiddenException();
     }
     if (['approved', 'cancelled'].includes(newStatus)) {
-      if (!['manager', 'super_admin', 'admin', 'closer'].includes(userRole)) throw new ForbiddenException('เฉพาะหัวหน้าหรือ Admin เท่านั้น');
+      if (!['manager', 'super_admin', 'admin', 'closer'].includes(userRole)) throw new ForbiddenException('Managers or Admin only');
     }
 
     const isClosing = CLOSED_STATUSES.includes(newStatus);

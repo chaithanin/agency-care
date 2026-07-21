@@ -99,7 +99,7 @@ export class BroadcastService {
         broadcastId: id,
         action: opts.keepActive ? 'auto_sent_recurring' : 'sent',
         userId,
-        detail: `ส่งสำเร็จ ${sentCount} ราย, ล้มเหลว ${failedCount} ราย${opts.keepActive ? ' (อัตโนมัติ)' : ''}`,
+        detail: `Sent ${sentCount}, failed ${failedCount}${opts.keepActive ? ' (automatic)' : ''}`,
       },
     });
 

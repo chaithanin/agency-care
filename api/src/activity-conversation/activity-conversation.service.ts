@@ -29,8 +29,8 @@ export class ActivityConversationService {
 
   // Create the next version (never overwrites; previous versions become read-only archives)
   async createVersion(user: RequestUser, dto: NewVersionDto) {
-    if (!dto.activityId) throw new BadRequestException('ต้องระบุ activityId');
-    if (!dto.conversation?.trim()) throw new BadRequestException('ต้องมีเนื้อหา conversation');
+    if (!dto.activityId) throw new BadRequestException('activityId is required');
+    if (!dto.conversation?.trim()) throw new BadRequestException('Conversation content is required');
 
     const existing = await this.prisma.activityConversation.findMany({
       where: { activityId: dto.activityId }, orderBy: { version: 'desc' }, take: 1,

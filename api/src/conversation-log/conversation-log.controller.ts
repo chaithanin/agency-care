@@ -51,7 +51,7 @@ export class ConversationLogController {
   @Post('upload')
   @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } }))
   upload(@UploadedFile() file?: Express.Multer.File) {
-    if (!file) throw new BadRequestException('ต้องแนบไฟล์');
+    if (!file) throw new BadRequestException('A file is required');
     return this.svc.upload({ buffer: file.buffer, originalname: file.originalname, mimetype: file.mimetype });
   }
 }

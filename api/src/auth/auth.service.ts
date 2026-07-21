@@ -23,11 +23,11 @@ export class AuthService {
   async login(email: string, password: string, ip?: string) {
     const user = await this.prisma.user.findUnique({ where: { email } });
     if (!user || !user.isActive) {
-      throw new UnauthorizedException('อีเมลหรือรหัสผ่านไม่ถูกต้อง');
+      throw new UnauthorizedException('Invalid email or password');
     }
     const ok = await argon2.verify(user.passwordHash, password);
     if (!ok) {
-      throw new UnauthorizedException('อีเมลหรือรหัสผ่านไม่ถูกต้อง');
+      throw new UnauthorizedException('Invalid email or password');
     }
 
     const tokens = await this.issueTokens({
@@ -72,7 +72,7 @@ export class AuthService {
         additionalRoles: user.additionalRoles,
       });
     } catch {
-      throw new UnauthorizedException('refresh token ไม่ถูกต้องหรือหมดอายุ');
+      throw new UnauthorizedException('Refresh token is invalid or expired');
     }
   }
 
@@ -100,7 +100,7 @@ export class AuthService {
 
     const allowed = [user.role as string, ...user.additionalRoles];
     if (!allowed.includes(newRole)) {
-      throw new ForbiddenException('ไม่มีสิทธิ์ role นี้');
+      throw new ForbiddenException('You do not have this role');
     }
 
     const activeRole = newRole as UserRole;
@@ -119,10 +119,10 @@ export class AuthService {
   async impersonate(adminId: string, targetId: string) {
     const admin = await this.prisma.user.findUnique({ where: { id: adminId } });
     if (!admin || !['admin', 'super_admin'].includes(admin.role)) {
-      throw new ForbiddenException('เฉพาะ Admin เท่านั้น');
+      throw new ForbiddenException('Admin only');
     }
     if (adminId === targetId) {
-      throw new ForbiddenException('ไม่สามารถ Impersonate ตัวเองได้');
+      throw new ForbiddenException('Cannot impersonate yourself');
     }
 
     const target = await this.prisma.user.findUnique({
@@ -132,7 +132,7 @@ export class AuthService {
         activeRole: true, additionalRoles: true, isActive: true,
       },
     });
-    if (!target || !target.isActive) throw new NotFoundException('ไม่พบผู้ใช้');
+    if (!target || !target.isActive) throw new NotFoundException('User not found');
 
     const impersonateToken = await this.jwt.signAsync(
       {
@@ -174,7 +174,7 @@ export class AuthService {
       include: { employee: { select: { id: true, lineUserId: true } } },
     });
     if (!user) throw new UnauthorizedException();
-    if (!user.employee) throw new BadRequestException('ผู้ใช้ไม่มีข้อมูลพนักงาน กรุณาติดต่อ Admin');
+    if (!user.employee) throw new BadRequestException('This user has no employee record; please contact Admin');
 
     const token = await this.jwt.signAsync(
       { sub: userId, employeeId: user.employee.id, purpose: 'line-link' },
@@ -295,9 +295,9 @@ export class AuthService {
         secret: this.config.get<string>('JWT_ACCESS_SECRET'),
       });
     } catch {
-      throw new UnauthorizedException('token หมดอายุหรือไม่ถูกต้อง กรุณาลองใหม่จากแอป');
+      throw new UnauthorizedException('Token expired or invalid; please try again from the app');
     }
-    if (payload.purpose !== 'line-link') throw new UnauthorizedException('token ไม่ถูกต้อง');
+    if (payload.purpose !== 'line-link') throw new UnauthorizedException('Invalid token');
 
     // ถ้า lineUserId นี้ถูก link กับ employee คนอื่นอยู่ → unlink ก่อน
     const existing = await this.prisma.employee.findFirst({ where: { lineUserId } });
@@ -320,7 +320,7 @@ export class AuthService {
       }
     }
 
-    return { ok: true, message: 'ผูกบัญชี LINE สำเร็จ', photoUrl: pictureUrl ?? null };
+    return { ok: true, message: 'LINE account linked successfully', photoUrl: pictureUrl ?? null };
   }
 
   async unlinkLine(userId: string) {
@@ -328,7 +328,7 @@ export class AuthService {
       where: { id: userId },
       include: { employee: { select: { id: true } } },
     });
-    if (!user?.employee) throw new BadRequestException('ไม่พบข้อมูลพนักงาน');
+    if (!user?.employee) throw new BadRequestException('Employee record not found');
     await this.prisma.employee.update({ where: { id: user.employee.id }, data: { lineUserId: null } });
     return { ok: true };
   }

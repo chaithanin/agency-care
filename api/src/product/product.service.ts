@@ -82,19 +82,19 @@ export class ProductService {
 
   async create(dto: CreateProductDto) {
     const dup = await this.prisma.product.findUnique({ where: { code: dto.code } });
-    if (dup) throw new BadRequestException(`รหัส ${dto.code} ถูกใช้แล้ว`);
+    if (dup) throw new BadRequestException(`Code ${dto.code} is already in use`);
     return this.prisma.product.create({ data: dto });
   }
 
   async update(id: string, dto: UpdateProductDto) {
     const p = await this.prisma.product.findUnique({ where: { id } });
-    if (!p) throw new NotFoundException('ไม่พบสินค้า');
+    if (!p) throw new NotFoundException('Product not found');
     return this.prisma.product.update({ where: { id }, data: dto });
   }
 
   async remove(id: string) {
     const p = await this.prisma.product.findUnique({ where: { id } });
-    if (!p) throw new NotFoundException('ไม่พบสินค้า');
+    if (!p) throw new NotFoundException('Product not found');
     return this.prisma.product.update({ where: { id }, data: { isActive: false } });
   }
 }

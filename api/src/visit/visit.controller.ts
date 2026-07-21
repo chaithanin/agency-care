@@ -66,7 +66,7 @@ export class VisitController {
   @Post('plans/reset-all')
   async resetAllPlans(@Query('confirm') confirm?: string, @Query('scope') scope?: string) {
     if (confirm !== 'RESET_ALL') {
-      throw new BadRequestException('ต้องส่ง ?confirm=RESET_ALL เพื่อยืนยันการลบ VisitPlan + site visit ทั้งหมด');
+      throw new BadRequestException('Send ?confirm=RESET_ALL to confirm deleting all VisitPlans + site visits');
     }
     const result: Record<string, number | string | boolean> = { ok: true, scope: scope ?? 'plans' };
     result.plansBefore = await this.prisma.visitPlan.count();
@@ -156,7 +156,7 @@ export class VisitController {
     @Body('latitude') latitude?: string,
     @Body('longitude') longitude?: string,
   ) {
-    if (!file) throw new BadRequestException('กรุณาแนบรูปภาพ');
+    if (!file) throw new BadRequestException('Please attach an image');
     return this.service.addWorkPhoto(user, id, file, caption, {
       latitude: latitude ? Number(latitude) : undefined,
       longitude: longitude ? Number(longitude) : undefined,
@@ -330,7 +330,7 @@ export class VisitController {
     @Body('latitude') latitude?: string,
     @Body('longitude') longitude?: string,
   ) {
-    if (!file) throw new BadRequestException('กรุณาแนบรูปภาพ');
+    if (!file) throw new BadRequestException('Please attach an image');
     const valid = ['before', 'during', 'after', 'office', 'activity', 'material', 'selfie'];
     const ph: PhotoPhase = (valid.includes(phase as string) ? phase : 'during') as PhotoPhase;
     return this.service.addPhoto(user, checkinId, file, ph, {

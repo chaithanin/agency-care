@@ -84,7 +84,7 @@ export class TrainingController {
     }),
   )
   async upload(@UploadedFile() file: Express.Multer.File) {
-    if (!file) throw new BadRequestException('กรุณาแนบไฟล์');
+    if (!file) throw new BadRequestException('Please attach a file');
     const url = await this.storage.save(file, 'training');
     return { name: file.originalname, url, type: file.mimetype, size: file.size };
   }

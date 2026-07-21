@@ -55,7 +55,7 @@ export class PromotionService {
     return ['admin', 'super_admin', 'manager', 'marketing'].includes(role);
   }
   private assertAuthor(user: RequestUser) {
-    if (!this.canAuthor(user)) throw new ForbiddenException('ไม่มีสิทธิ์สร้าง/แก้ไขโปรโมชั่น');
+    if (!this.canAuthor(user)) throw new ForbiddenException('You do not have permission to create/edit promotions');
   }
 
   /** โปรฯ นี้ถึงผู้ใช้คนนี้ไหม — กติกาเดียวกับ Announcement */
@@ -108,10 +108,10 @@ export class PromotionService {
 
   async create(user: RequestUser, dto: PromoDto) {
     this.assertAuthor(user);
-    if (!dto.title?.trim()) throw new BadRequestException('ต้องระบุชื่อโปรโมชั่น');
-    if (!PROMO_CATEGORIES.includes(dto.category as never)) throw new BadRequestException('category ไม่ถูกต้อง');
-    if (!dto.startDate || !dto.endDate) throw new BadRequestException('ต้องระบุช่วงเวลาโปรโมชั่น');
-    if (dayUtc(dto.endDate) < dayUtc(dto.startDate)) throw new BadRequestException('วันสิ้นสุดต้องไม่ก่อนวันเริ่ม');
+    if (!dto.title?.trim()) throw new BadRequestException('A promotion name is required');
+    if (!PROMO_CATEGORIES.includes(dto.category as never)) throw new BadRequestException('Invalid category');
+    if (!dto.startDate || !dto.endDate) throw new BadRequestException('A promotion date range is required');
+    if (dayUtc(dto.endDate) < dayUtc(dto.startDate)) throw new BadRequestException('End date cannot be before the start date');
 
     const priority = PROMO_PRIORITIES.includes((dto.priority ?? '') as never) ? dto.priority! : 'normal';
     const p = await this.prisma.promotion.create({
@@ -138,7 +138,7 @@ export class PromotionService {
   async update(user: RequestUser, id: string, dto: Partial<PromoDto>) {
     this.assertAuthor(user);
     const cur = await this.prisma.promotion.findUnique({ where: { id } });
-    if (!cur) throw new NotFoundException('ไม่พบโปรโมชั่น');
+    if (!cur) throw new NotFoundException('Promotion not found');
     const data: any = {};
     for (const k of ['title', 'promoCode', 'category', 'description', 'coverImage', 'linkUrl',
       'discount', 'freeGifts', 'eligibleCustomers', 'terms', 'audienceType', 'priority', 'isPinned'] as const) {
@@ -162,7 +162,7 @@ export class PromotionService {
 
   async remove(user: RequestUser, id: string) {
     const role = user.role ?? user.activeRole ?? '';
-    if (!['admin', 'super_admin'].includes(role)) throw new ForbiddenException('เฉพาะ Admin เท่านั้นที่ลบได้');
+    if (!['admin', 'super_admin'].includes(role)) throw new ForbiddenException('Only Admin can delete');
     await this.prisma.promotion.delete({ where: { id } });
     void this.audit.log(user.id, 'delete', 'promotion', id, {});
     this.realtime.emitChange('promotions');
@@ -181,8 +181,8 @@ export class PromotionService {
   async publish(user: RequestUser, id: string) {
     this.assertAuthor(user);
     const p = await this.prisma.promotion.findUnique({ where: { id } });
-    if (!p) throw new NotFoundException('ไม่พบโปรโมชั่น');
-    if (p.status !== 'draft') throw new BadRequestException('โปรโมชั่นนี้เผยแพร่แล้ว');
+    if (!p) throw new NotFoundException('Promotion not found');
+    if (p.status !== 'draft') throw new BadRequestException('This promotion is already published');
 
     const published = await this.prisma.promotion.update({
       where: { id },
@@ -264,10 +264,10 @@ export class PromotionService {
 
   async get(user: RequestUser, id: string) {
     const p = await this.prisma.promotion.findUnique({ where: { id } });
-    if (!p) throw new NotFoundException('ไม่พบโปรโมชั่น');
+    if (!p) throw new NotFoundException('Promotion not found');
     const ctx = await this.userCtx(user);
     if (p.status !== 'draft' && !this.matches(p, ctx) && !this.canAuthor(user)) {
-      throw new ForbiddenException('โปรโมชั่นนี้ไม่ได้ส่งถึงคุณ');
+      throw new ForbiddenException('This promotion was not sent to you');
     }
     if (p.status !== 'draft') {
       await this.prisma.promotionRead.upsert({

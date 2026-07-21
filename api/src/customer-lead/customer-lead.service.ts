@@ -395,8 +395,8 @@ export class CustomerLeadService {
     reason?: string; approverId?: string;
   }) {
     const dup = await this.checkDuplicate(dto);
-    if (!dup.blocked || !dup.matchKey) throw new BadRequestException('ลูกค้ารายนี้ไม่ได้ชนสิทธิ์ใคร — ลงทะเบียนได้เลย');
-    if (!dto.reason?.trim()) throw new BadRequestException('กรุณาระบุเหตุผลที่ขอลงทะเบียนซ้ำ');
+    if (!dup.blocked || !dup.matchKey) throw new BadRequestException('This customer does not conflict with anyone — you can register');
+    if (!dto.reason?.trim()) throw new BadRequestException('Please provide a reason for re-registering');
 
     const conflictWith = dup.matches
       .map((m) => `${m.owner}${m.owners.length ? ` (${m.owners.join(', ')})` : ''} — ลงเมื่อ ${m.claimedAt.toISOString().slice(0, 10)}`)
@@ -433,8 +433,8 @@ export class CustomerLeadService {
 
   async decideOverride(userId: string, id: string, approve: boolean, note?: string) {
     const row = await this.prisma.customerDuplicateOverride.findUnique({ where: { id } });
-    if (!row) throw new NotFoundException('ไม่พบคำขอ');
-    if (row.status !== 'pending') throw new BadRequestException(`คำขอนี้ถูก${row.status === 'used' ? 'ใช้' : 'ตัดสิน'}ไปแล้ว`);
+    if (!row) throw new NotFoundException('Request not found');
+    if (row.status !== 'pending') throw new BadRequestException(`This request was already ${row.status === 'used' ? 'used' : 'resolved'}`);
     return this.prisma.customerDuplicateOverride.update({
       where: { id },
       data: {
@@ -466,7 +466,7 @@ export class CustomerLeadService {
         : null;
       if (!override) {
         throw new ConflictException({
-          message: 'ลูกค้ารายนี้ถูกลงทะเบียนไว้แล้ว — ขออนุมัติผู้จัดการก่อนจึงจะลงทะเบียนซ้ำได้',
+          message: 'This customer is already registered — get manager approval before re-registering',
           code: 'DUPLICATE_CUSTOMER',
           matchKey: dup.matchKey,
           matches: dup.matches,
@@ -491,7 +491,7 @@ export class CustomerLeadService {
     if (isClosing) {
       if (!dto.lostReason) {
         const cur = await this.prisma.customerLead.findUnique({ where: { id }, select: { lostReason: true } });
-        if (!cur?.lostReason) throw new BadRequestException('กรุณาระบุเหตุผลที่ปิด/เสียโอกาส (Closed Reason)');
+        if (!cur?.lostReason) throw new BadRequestException('Please provide a Closed Reason');
       }
       if (!dto.closedAt) dto.closedAt = new Date();
     }
@@ -581,7 +581,7 @@ export class CustomerLeadService {
     });
     const agencyRows = agencies.map((a) => ({
       id: `ag-${a.id}`, customerLeadId: '', agencyId: a.id,
-      name: a.managerName ?? a.ownerName ?? a.name, position: a.managerName ? 'ผู้จัดการร้าน' : 'ผู้ติดต่อร้าน (Agency)',
+      name: a.managerName ?? a.ownerName ?? a.name, position: a.managerName ? 'Store manager' : 'Store contact (Agency)',
       phone: a.phone ?? '', mobile: '', email: a.email ?? '', birthdate: '',
       tags: [a.code, ...(a.lineId ? ['LINE'] : [])].filter(Boolean) as string[],
       company: a.name, ownerIds: a.assignments.map((x) => x.employeeId), updatedAt: a.updatedAt as Date | null,

@@ -53,7 +53,7 @@ export class WorkflowService {
    */
   async deleteInstance(id: string) {
     const inst = await this.prisma.workflowInstance.findUnique({ where: { id } });
-    if (!inst) throw new NotFoundException('ไม่พบ workflow');
+    if (!inst) throw new NotFoundException('Workflow not found');
     const removed = await this.prisma.task.deleteMany({
       where: { workflowInstanceId: id, status: { not: 'done' } },
     });
@@ -115,11 +115,11 @@ export class WorkflowService {
     let name = dto.name ?? 'Workflow';
     if (dto.templateId) {
       const tpl = await this.prisma.workflowTemplate.findUnique({ where: { id: dto.templateId } });
-      if (!tpl) throw new NotFoundException('ไม่พบ template');
+      if (!tpl) throw new NotFoundException('Template not found');
       steps = (tpl.steps as unknown as WorkflowStep[]) ?? [];
       name = dto.name ?? tpl.name;
     }
-    if (!steps.length) throw new NotFoundException('workflow ไม่มีขั้นตอน');
+    if (!steps.length) throw new NotFoundException('Workflow has no steps');
 
     // เจ้าของหลักต้องอยู่ในรายชื่อผู้ร่วมทำเสมอ ไม่งั้น task ที่ spawn ออกมาจะไม่ถึงเขา
     const assigneeIds = [...new Set([dto.assignedToId, ...(dto.assigneeIds ?? [])])];
@@ -153,7 +153,7 @@ export class WorkflowService {
 
   async getInstance(id: string) {
     const inst = await this.prisma.workflowInstance.findUnique({ where: { id } });
-    if (!inst) throw new NotFoundException('ไม่พบ workflow');
+    if (!inst) throw new NotFoundException('Workflow not found');
     const tasks = await this.prisma.task.findMany({
       where: { workflowInstanceId: id },
       orderBy: { workflowStep: 'asc' },

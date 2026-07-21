@@ -187,7 +187,7 @@ export class BroadcastController {
   async send(@Param('id') id: string, @CurrentUser('id') userId: string) {
     const broadcast = await this.db.broadcast.findUniqueOrThrow({ where: { id } });
     if (!['draft', 'approved', 'scheduled', 'failed'].includes(broadcast.status)) {
-      throw new BadRequestException(`ไม่สามารถส่งได้: สถานะปัจจุบันคือ "${broadcast.status}"`);
+      throw new BadRequestException(`Cannot send: current status is "${broadcast.status}"`);
     }
     // manual send → one-time semantics (ปิดเป็น sent) แม้ต้นฉบับจะเป็น recurring
     return this.broadcast.sendBroadcast(id, userId, { keepActive: false });

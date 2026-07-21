@@ -137,33 +137,33 @@ export default function CustomerFormDialog({ id, onClose, onSaved }: { id?: stri
         {/* ลูกค้าซ้ำ — ติดสิทธิ์ agency อื่น / walk-in ของเราที่ยังไม่ครบ 6 เดือน */}
         {dup?.blocked && (
           <Alert severity="error" sx={{ mb: 1.5 }} icon={<Block fontSize="small" />}>
-            <AlertTitle sx={{ fontWeight: 700 }}>ลูกค้ารายนี้ถูกลงทะเบียนไว้แล้ว — ลงซ้ำไม่ได้</AlertTitle>
+            <AlertTitle sx={{ fontWeight: 700 }}>This customer is already registered — cannot re-register</AlertTitle>
             {dup.matches.map((m) => (
               <Box key={`${m.source}-${m.id}`} sx={{ mb: 0.75 }}>
                 <Typography variant="body2" fontWeight={700}>
-                  {m.isWalkIn ? '🏢 Walk-in ของเราเอง' : `🤝 ${m.owner}`}
+                  {m.isWalkIn ? '🏢 Our own Walk-in' : `🤝 ${m.owner}`}
                   <Chip size="small" label={SRC_LABEL[m.source] ?? m.source} sx={{ ml: 0.75, height: 18 }} />
                 </Typography>
                 <Typography variant="caption" display="block">
-                  {m.owners.length > 0 && <>ผู้ดูแล: <b>{m.owners.join(', ')}</b> · </>}
-                  ลงทะเบียน {fmtD(m.claimedAt)} · สิทธิ์ถึง <b>{fmtD(m.expiresAt)}</b>
+                  {m.owners.length > 0 && <>Owner: <b>{m.owners.join(', ')}</b> · </>}
+                  Registered {fmtD(m.claimedAt)} · valid until <b>{fmtD(m.expiresAt)}</b>
                 </Typography>
               </Box>
             ))}
             {!ovSent ? (
               <Button size="small" variant="outlined" color="error" sx={{ mt: 0.5 }} onClick={() => setOvOpen((v) => !v)}>
-                ขออนุมัติผู้จัดการเพื่อลงซ้ำ
+                Request manager approval to re-register
               </Button>
             ) : (
               <Typography variant="body2" color="success.main" fontWeight={700} sx={{ mt: 0.5 }}>
-                ✅ ส่งคำขอให้ผู้จัดการแล้ว — เมื่ออนุมัติ กลับมากด Create ได้เลย
+                ✅ Request sent to the manager — once approved, come back and press Create
               </Typography>
             )}
             {ovOpen && !ovSent && (
               <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
-                <TextField size="small" fullWidth autoFocus placeholder="เหตุผลที่ขอลงทะเบียนซ้ำ (บังคับ)"
+                <TextField size="small" fullWidth autoFocus placeholder="Reason for re-registering (required)"
                   value={ovReason} onChange={(e) => setOvReason(e.target.value)} />
-                <Button size="small" variant="contained" disabled={!ovReason.trim() || busy} onClick={sendOverride}>ส่ง</Button>
+                <Button size="small" variant="contained" disabled={!ovReason.trim() || busy} onClick={sendOverride}>Send</Button>
               </Stack>
             )}
           </Alert>
@@ -172,25 +172,25 @@ export default function CustomerFormDialog({ id, onClose, onSaved }: { id?: stri
         {/* ชื่อตรงแต่เบอร์ไม่ตรง / เคยเป็นของใครแต่พ้น 6 เดือนแล้ว → เตือน ไม่บล็อก */}
         {!dup?.blocked && dup && (dup.weakMatches.length > 0 || dup.expiredMatches.length > 0) && (
           <Alert severity="warning" sx={{ mb: 1.5 }}>
-            <AlertTitle sx={{ fontWeight: 700 }}>พบชื่อใกล้เคียง — ลงทะเบียนได้ แต่ตรวจสอบก่อน</AlertTitle>
+            <AlertTitle sx={{ fontWeight: 700 }}>Similar name found — you can register, but verify first</AlertTitle>
             {dup.expiredMatches.map((m) => (
               <Typography key={m.id} variant="caption" display="block">
-                • {m.isWalkIn ? 'Walk-in' : m.owner} — สิทธิ์<b>หมดอายุแล้ว</b> ({fmtD(m.expiresAt)}) เคลมใหม่ได้
+                • {m.isWalkIn ? 'Walk-in' : m.owner} — rights <b>expired</b> ({fmtD(m.expiresAt)}) can be re-claimed
               </Typography>
             ))}
             {dup.weakMatches.slice(0, 4).map((m) => (
               <Typography key={`${m.source}-${m.id}`} variant="caption" display="block">
-                • ชื่อตรงกับ {SRC_LABEL[m.source] ?? m.source} ของ {m.isWalkIn ? 'Walk-in' : m.owner} — แต่เบอร์ไม่ตรง/ไม่มีเบอร์
+                • Name matches {SRC_LABEL[m.source] ?? m.source} of {m.isWalkIn ? 'Walk-in' : m.owner} — but phone differs/missing
               </Typography>
             ))}
           </Alert>
         )}
 
         {!editing && dupBusy && (
-          <Typography variant="caption" color="text.secondary" sx={{ mb: 1, display: 'block' }}>กำลังตรวจสอบลูกค้าซ้ำ…</Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ mb: 1, display: 'block' }}>Checking for duplicate customers…</Typography>
         )}
         {!editing && dup && !dup.blocked && dup.checked && dup.weakMatches.length === 0 && dup.expiredMatches.length === 0 && (
-          <Alert severity="success" sx={{ mb: 1.5, py: 0.2 }}>ลูกค้ารายนี้ยังไม่มีใครลงทะเบียน — ลงได้เลย</Alert>
+          <Alert severity="success" sx={{ mb: 1.5, py: 0.2 }}>This customer is not registered by anyone — you can register</Alert>
         )}
 
         <Stack spacing={2} sx={{ mt: 1 }}>

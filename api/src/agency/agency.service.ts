@@ -104,7 +104,7 @@ export class AgencyService {
         },
       },
     });
-    if (!agency) throw new NotFoundException('ไม่พบ Agency');
+    if (!agency) throw new NotFoundException('Agency not found');
     return agency;
   }
 
@@ -119,7 +119,7 @@ export class AgencyService {
 
   async addStaff(agencyId: string, dto: any) {
     const agency = await this.prisma.agency.findUnique({ where: { id: agencyId }, select: { id: true } });
-    if (!agency) throw new NotFoundException('ไม่พบ Agency');
+    if (!agency) throw new NotFoundException('Agency not found');
     return this.prisma.agencyStaff.create({
       data: {
         agencyId,
@@ -222,7 +222,7 @@ export class AgencyService {
     // code ว่างได้ → gen ให้อัตโนมัติ (ไม่ชนกับ code เดิม)
     const code = dto.code?.trim() || `AG${Date.now().toString().slice(-8)}`;
     const dup = await this.prisma.agency.findUnique({ where: { code } });
-    if (dup) throw new BadRequestException(`รหัส Agency ${code} ถูกใช้แล้ว`);
+    if (dup) throw new BadRequestException(`Agency code ${code} is already in use`);
     const { profileData: pd, code: _c, ...rest } = dto;
     const agency = await this.prisma.agency.create({
       data: { ...rest, code, ...(pd !== undefined ? { profileData: pd as Prisma.InputJsonValue } : {}) } as Prisma.AgencyUncheckedCreateInput,
@@ -340,7 +340,7 @@ export class AgencyService {
       }).catch(() => [] as any[]),
     ]);
 
-    if (!agency) throw new NotFoundException('ไม่พบ Agency');
+    if (!agency) throw new NotFoundException('Agency not found');
 
     // เงินจอง (Deposit) — link ผ่าน AgencyLead.agencyName = ชื่อ agency (ไม่มี FK ตรง)
     const deposits = await this.prisma.agencyDeposit.findMany({
@@ -611,7 +611,7 @@ export class AgencyService {
 
   async resolveMapLink(url: string): Promise<{ latitude: number; longitude: number }> {
     const raw = (url || '').trim();
-    if (!raw) throw new BadRequestException('กรุณาวางลิงก์ Google Maps');
+    if (!raw) throw new BadRequestException('Please paste a Google Maps link');
     // 1) ลองอ่านจากลิงก์ตรง ๆ ก่อน
     let hit = AgencyService.extractLatLng(raw);
     // 2) ถ้าไม่เจอ (เช่นลิงก์ย่อ) → follow redirect เอา URL ปลายทาง + body มาอ่าน
@@ -627,17 +627,17 @@ export class AgencyService {
           hit = AgencyService.extractLatLng(body);
         }
       } catch (e) {
-        throw new BadRequestException('เปิดลิงก์ไม่สำเร็จ — ตรวจสอบว่าเป็นลิงก์ Google Maps ที่ถูกต้อง');
+        throw new BadRequestException('Failed to open the link — check that it is a valid Google Maps link');
       }
     }
-    if (!hit) throw new BadRequestException('ไม่พบพิกัดในลิงก์นี้ — ลองใช้ลิงก์เต็มจาก Google Maps (มี @lat,long)');
+    if (!hit) throw new BadRequestException('No coordinates found in this link — try the full Google Maps link (with @lat,long)');
     return { latitude: hit.lat, longitude: hit.lng };
   }
 
   async geocodeMissing(limit = 50) {
     const key = this.config.get<string>('GOOGLE_MAPS_API_KEY');
     if (!key) {
-      throw new BadRequestException('ยังไม่ได้ตั้ง GOOGLE_MAPS_API_KEY ใน .env');
+      throw new BadRequestException('GOOGLE_MAPS_API_KEY is not set in .env');
     }
     const targets = await this.prisma.agency.findMany({
       where: { latitude: null },
@@ -723,10 +723,10 @@ export class AgencyService {
       const now = new Date();
       const addDays = (d: number) => { const dt = new Date(now); dt.setDate(dt.getDate() + d); return dt; };
       const onboardingTasks = [
-        { title: `[Onboarding] เข้าเยี่ยมแนะนำตัวครั้งแรก — ${agency.name}`, tag: 'visit', dueDate: addDays(7), priority: 'high' as const },
-        { title: `[Onboarding] ส่งสื่อโครงการ/แคตตาล็อก — ${agency.name}`, tag: 'delivery', dueDate: addDays(3), priority: 'medium' as const },
-        { title: `[Onboarding] โทรติดตาม 1 สัปดาห์หลัง Approve — ${agency.name}`, tag: 'call', dueDate: addDays(14), priority: 'medium' as const },
-        { title: `[Onboarding] นัด Orientation ลูกค้า — ${agency.name}`, tag: 'orientation', dueDate: addDays(21), priority: 'medium' as const },
+        { title: `[Onboarding] First introductory visit — ${agency.name}`, tag: 'visit', dueDate: addDays(7), priority: 'high' as const },
+        { title: `[Onboarding] Send project materials/catalog — ${agency.name}`, tag: 'delivery', dueDate: addDays(3), priority: 'medium' as const },
+        { title: `[Onboarding] Follow-up call 1 week after Approve — ${agency.name}`, tag: 'call', dueDate: addDays(14), priority: 'medium' as const },
+        { title: `[Onboarding] Schedule customer Orientation — ${agency.name}`, tag: 'orientation', dueDate: addDays(21), priority: 'medium' as const },
       ];
       await Promise.all(
         onboardingTasks.map((task) =>
@@ -841,7 +841,7 @@ export class AgencyService {
     if (!agency) throw new NotFoundException('Agency not found');
     const next = !agency.automationPaused;
     await this.prisma.agency.update({ where: { id }, data: { automationPaused: next } });
-    return { id, automationPaused: next, message: next ? `หยุด Automation สำหรับ ${agency.name} แล้ว` : `เปิด Automation สำหรับ ${agency.name} แล้ว` };
+    return { id, automationPaused: next, message: next ? `Automation paused for ${agency.name}` : `Automation enabled for ${agency.name}` };
   }
 
   // สร้างโค้ดผูก LINE (agency ส่งโค้ดให้ bot → webhook ผูก lineUserId)
@@ -871,22 +871,22 @@ export class AgencyService {
     if (!agency.email) return false;
     const appUrl = process.env.APP_URL ?? 'https://agency.chaithanin.com';
     const html = `
-<h2>ยินดีต้อนรับสู่ Chaithanin Agency Network!</h2>
-<p>เรียน ทีมงาน ${agency.name},</p>
-<p>ยินดีต้อนรับสู่โครงการ Chaithanin! ทางทีมของเราได้อนุมัติการเป็น Agency Partner เรียบร้อยแล้ว</p>
-<h3>ข้อมูลสำหรับเข้าระบบ</h3>
+<h2>Welcome to the Chaithanin Agency Network!</h2>
+<p>Dear ${agency.name} team,</p>
+<p>Welcome to Chaithanin! Your Agency Partner application has been approved.</p>
+<h3>Login details</h3>
 <ul>
-  <li><b>รหัส Agency:</b> ${agency.code}</li>
-  <li><b>ลิงก์ดู Price List & ขอใบเสนอราคา:</b> <a href="${appUrl}/products">${appUrl}/products</a></li>
+  <li><b>Agency code:</b> ${agency.code}</li>
+  <li><b>Price List & quote request link:</b> <a href="${appUrl}/products">${appUrl}/products</a></li>
 </ul>
-<h3>ขั้นตอนถัดไป</h3>
+<h3>Next steps</h3>
 <ol>
-  <li>ดาวน์โหลดแคตตาล็อกและข้อมูลโครงการได้ที่ลิงก์ด้านบน</li>
-  <li>ทีม Seller ของเราจะติดต่อนัดหมาย Orientation ภายใน 7 วัน</li>
-  <li>รับสื่อการตลาด (POSM) พร้อมเริ่มแนะนำลูกค้า</li>
+  <li>Download the catalog and project information from the link above</li>
+  <li>Our Seller team will contact you to schedule an Orientation within 7 days</li>
+  <li>Receive marketing materials (POSM) and start referring customers</li>
 </ol>
-<p>หากมีข้อสงสัยติดต่อ Seller ของท่าน: <b>${assigneeName}</b></p>
-<p>ขอบคุณที่ร่วมเป็นส่วนหนึ่งของครอบครัว Chaithanin 🙏</p>`;
-    return this.notif.sendEmail(agency.email, `ยินดีต้อนรับ ${agency.name} สู่ Chaithanin Agency Network!`, html);
+<p>For questions, contact your Seller: <b>${assigneeName}</b></p>
+<p>Thank you for being part of the Chaithanin family 🙏</p>`;
+    return this.notif.sendEmail(agency.email, `Welcome ${agency.name} to the Chaithanin Agency Network!`, html);
   }
 }

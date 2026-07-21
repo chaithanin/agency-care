@@ -44,7 +44,7 @@ export class FollowupService {
 
   async markDone(user: RequestUser, id: string) {
     const item = await this.prisma.followUpTask.findUnique({ where: { id } });
-    if (!item) throw new NotFoundException('ไม่พบ follow-up task');
+    if (!item) throw new NotFoundException('Follow-up task not found');
     return this.prisma.followUpTask.update({
       where: { id },
       data: { status: 'done', doneAt: new Date() },

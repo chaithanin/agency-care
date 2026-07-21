@@ -17,7 +17,7 @@ export class UserService {
   // ไม่ทับรูปที่ผู้ใช้อัปโหลดเอง (อัปเดตเฉพาะเมื่อยังไม่มีรูป หรือรูปเดิมมาจาก LINE)
   async syncLinePhotos(actorId?: string) {
     if (!this.line.enabled) {
-      throw new BadRequestException('LINE ยังไม่ได้ตั้งค่า channel access token');
+      throw new BadRequestException('LINE channel access token is not configured');
     }
     const emps = await this.prisma.employee.findMany({
       where: { lineUserId: { not: null }, userId: { not: null } },
@@ -64,7 +64,7 @@ export class UserService {
 
   private async getOrThrow(id: string) {
     const u = await this.prisma.user.findUnique({ where: { id } });
-    if (!u) throw new NotFoundException('ไม่พบผู้ใช้');
+    if (!u) throw new NotFoundException('User not found');
     return u;
   }
 
@@ -73,7 +73,7 @@ export class UserService {
     const email = dto.email.includes('@') ? dto.email : `${dto.email}@agencycare.local`;
 
     const dup = await this.prisma.user.findUnique({ where: { email } });
-    if (dup) throw new BadRequestException(`ผู้ใช้ ${dto.email} ถูกใช้แล้ว`);
+    if (dup) throw new BadRequestException(`User ${dto.email} is already in use`);
     const passwordHash = await argon2.hash(dto.password);
     const role = dto.role ?? 'sales';
     const u = await this.prisma.user.create({
@@ -93,7 +93,7 @@ export class UserService {
     if (dto.email !== undefined && dto.email.trim() !== '') {
       email = dto.email.includes('@') ? dto.email.trim() : `${dto.email.trim()}@agencycare.local`;
       const dup = await this.prisma.user.findFirst({ where: { email, NOT: { id } } });
-      if (dup) throw new BadRequestException(`อีเมล ${email} ถูกใช้แล้ว`);
+      if (dup) throw new BadRequestException(`Email ${email} is already in use`);
     }
 
     const u = await this.prisma.user.update({

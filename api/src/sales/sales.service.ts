@@ -34,7 +34,7 @@ export class SalesService {
   async record(user: RequestUser, dto: CreateSalesDto) {
     await assertVisitAccess(this.prisma, user, dto.visitPlanId);
     const product = await this.prisma.product.findUnique({ where: { id: dto.productId } });
-    if (!product) throw new NotFoundException('ไม่พบสินค้า');
+    if (!product) throw new NotFoundException('Product not found');
 
     // ถ้าไม่กรอกยอด ใช้ qtySold * ราคาสินค้า
     const amount =

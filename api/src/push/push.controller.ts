@@ -31,8 +31,8 @@ export class PushController {
   @UseGuards(JwtAuthGuard)
   test(@Req() req: ReqUser) {
     return this.svc.sendToUser(req.user.id, {
-      title: 'ทดสอบการแจ้งเตือน 🔔',
-      body: 'Push notification ทำงานแล้ว — คุณจะได้รับแจ้งเตือนงานใหม่บนมือถือ',
+      title: 'Test notification 🔔',
+      body: 'Push notifications are working — you will receive new task alerts on mobile',
       link: '/notifications',
       requireInteraction: true,
     });

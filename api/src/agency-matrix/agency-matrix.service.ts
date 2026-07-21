@@ -145,7 +145,7 @@ export class AgencyMatrixService {
       const d = await this.defaultEmployeeId();
       if (d) return d;
     }
-    throw new BadRequestException('ไม่พบพนักงานที่เชื่อมกับผู้ใช้นี้ กรุณาระบุ employeeId');
+    throw new BadRequestException('No employee linked to this user; please provide employeeId');
   }
 
   /** ข้อมูล matrix: วัน + agency (ชื่อ+เบอร์) + marks */
@@ -175,7 +175,7 @@ export class AgencyMatrixService {
       where: { id: employeeId },
       select: { id: true, name: true, code: true, userId: true },
     });
-    if (!employee) throw new NotFoundException('ไม่พบพนักงาน');
+    if (!employee) throw new NotFoundException('Employee not found');
 
     // agency ที่เซลคนนี้ดูแล (active)
     const assignments = await this.prisma.agencyAssignment.findMany({
@@ -295,10 +295,10 @@ export class AgencyMatrixService {
   ) {
     const employeeId = await this.resolveEmployeeId(user, body.employeeId);
     if (!body.agencyId || !body.date || !body.activityType) {
-      throw new BadRequestException('ต้องมี agencyId, date, activityType');
+      throw new BadRequestException('agencyId, date, activityType are required');
     }
     if (!ACTIVITY_TYPES.includes(body.activityType as ActivityType)) {
-      throw new BadRequestException('activityType ไม่ถูกต้อง');
+      throw new BadRequestException('Invalid activityType');
     }
     const date = new Date(body.date + 'T00:00:00.000Z');
     const lat = body.latitude != null && body.latitude !== '' ? Number(body.latitude) : undefined;
@@ -322,7 +322,7 @@ export class AgencyMatrixService {
         select: { status: true },
       });
       if (call?.status !== 'done') {
-        throw new BadRequestException('กรุณาโทรหรือส่ง LINE เพื่อยืนยันการนัดหมายก่อน (ติ๊ก C ก่อน)');
+        throw new BadRequestException('Please call or LINE to confirm the appointment first (check C first)');
       }
     }
 
@@ -570,24 +570,24 @@ export class AgencyMatrixService {
     if (id.startsWith('vp:')) {
       const vpId = id.slice(3);
       const vp = await this.prisma.visitPlan.findUnique({ where: { id: vpId }, select: { id: true, employeeId: true } });
-      if (!vp) throw new NotFoundException('ไม่พบรายการ');
+      if (!vp) throw new NotFoundException('Item not found');
       if (!this.isManager(user)) {
         const myEmp = await this.myEmployeeId(user);
-        if (vp.employeeId !== myEmp) throw new BadRequestException('ไม่มีสิทธิ์ลบรายการนี้');
+        if (vp.employeeId !== myEmp) throw new BadRequestException('You do not have permission to delete this item');
       }
       await this.prisma.visitPlan.update({ where: { id: vpId }, data: { status: 'cancelled' } });
       this.realtime.emitChange('matrix');
       return { ok: true };
     }
     const mark = await this.prisma.agencyActivityMark.findUnique({ where: { id } });
-    if (!mark) throw new NotFoundException('ไม่พบรายการ');
+    if (!mark) throw new NotFoundException('Item not found');
     // ใช้ employee ของผู้ใช้ที่ resolve จาก userId (RequestUser.employeeId ว่างเสมอ)
     if (!this.isManager(user)) {
       const myEmp = await this.myEmployeeId(user);
-      if (mark.employeeId !== myEmp) throw new BadRequestException('ไม่มีสิทธิ์ลบรายการนี้');
+      if (mark.employeeId !== myEmp) throw new BadRequestException('You do not have permission to delete this item');
       // ล็อกเดียวกับการแก้ไข: ข้ามเที่ยงคืน (เวลาไทย) แล้วลบไม่ได้
       if (ymd(mark.date) < bkkToday()) {
-        throw new BadRequestException('วันที่ผ่านเที่ยงคืนไปแล้ว — ลบได้เฉพาะภายในวันนั้น หากต้องแก้กรุณาแจ้งผู้จัดการ');
+        throw new BadRequestException('The date has passed midnight — can only delete within the same day; contact your manager to change it');
       }
     }
     await this.prisma.agencyActivityMark.delete({ where: { id } });
@@ -598,13 +598,13 @@ export class AgencyMatrixService {
   /** อัปเดตเฉพาะ tags (need_answer / need_contract / report) — แก้ได้แม้ mark ถูกล็อก done/cancelled */
   async updateTags(user: RequestUser, id: string, tags: string | string[]) {
     if (id.startsWith('vp:') || id.startsWith('ap:')) {
-      throw new BadRequestException('รายการนี้ยังไม่ได้บันทึกเป็นมาร์ค — บันทึกก่อนจึงจะติดแท็กได้');
+      throw new BadRequestException('This item is not saved as a mark yet — save it first before tagging');
     }
     const mark = await this.prisma.agencyActivityMark.findUnique({ where: { id }, select: { id: true, employeeId: true } });
-    if (!mark) throw new NotFoundException('ไม่พบรายการ');
+    if (!mark) throw new NotFoundException('Item not found');
     if (!this.isManager(user)) {
       const myEmp = await this.myEmployeeId(user);
-      if (mark.employeeId !== myEmp) throw new BadRequestException('ไม่มีสิทธิ์แก้ไขรายการนี้');
+      if (mark.employeeId !== myEmp) throw new BadRequestException('You do not have permission to edit this item');
     }
     const saved = await this.prisma.agencyActivityMark.update({
       where: { id }, data: { tags: parseTags(tags) ?? [] },
@@ -620,7 +620,7 @@ export class AgencyMatrixService {
   ) {
     const employeeId = await this.resolveEmployeeId(user, body.employeeId);
     if (!body.date || !body.fromAgencyId || !body.toAgencyId) {
-      throw new BadRequestException('ต้องมี date, fromAgencyId, toAgencyId');
+      throw new BadRequestException('date, fromAgencyId, toAgencyId are required');
     }
     const date = new Date(body.date + 'T00:00:00.000Z');
 
@@ -662,11 +662,11 @@ export class AgencyMatrixService {
     body: { employeeId?: string; agencyId: string; date: string; toDate: string; reason?: string },
   ) {
     const employeeId = await this.resolveEmployeeId(user, body.employeeId);
-    if (!body.agencyId || !body.date || !body.toDate) throw new BadRequestException('ต้องมี agencyId, date, toDate');
-    if (body.toDate <= body.date) throw new BadRequestException('วันใหม่ต้องอยู่หลังวันเดิม');
+    if (!body.agencyId || !body.date || !body.toDate) throw new BadRequestException('agencyId, date, toDate are required');
+    if (body.toDate <= body.date) throw new BadRequestException('The new date must be after the original date');
     // เงื่อนไข: ต้องอยู่ภายในเดือนเดียวกัน
     if (body.toDate.slice(0, 7) !== body.date.slice(0, 7)) {
-      throw new BadRequestException('เลื่อนได้เฉพาะภายในเดือนเดียวกันเท่านั้น');
+      throw new BadRequestException('Can only reschedule within the same month');
     }
     const dOld = new Date(body.date + 'T00:00:00.000Z');
     const dNew = new Date(body.toDate + 'T00:00:00.000Z');

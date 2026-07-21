@@ -69,7 +69,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     } else {
       const passwordHash = await argon2.hash(process.env.SEED_ADMIN_PASSWORD || 'Admin@1234');
       await this.user.create({
-        data: { email, passwordHash, name: 'ผู้ดูแลระบบ', role: 'admin', activeRole: 'admin', isActive: true },
+        data: { email, passwordHash, name: 'System Admin', role: 'admin', activeRole: 'admin', isActive: true },
       });
       this.logger.log(`Admin bootstrap: created ${email}`);
     }

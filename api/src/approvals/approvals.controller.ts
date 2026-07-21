@@ -31,7 +31,7 @@ export class ApprovalsController {
         orderBy: { createdAt: 'asc' },
         take: 50,
       });
-      results.push(...leaves.map(l => ({ ...l, _module: 'leave', _label: `ลาหยุด: ${l.employee.name}` })));
+      results.push(...leaves.map(l => ({ ...l, _module: 'leave', _label: `Leave: ${l.employee.name}` })));
     }
 
     if (!module || module === 'pr') {
@@ -64,7 +64,7 @@ export class ApprovalsController {
         orderBy: { createdAt: 'asc' },
         take: 50,
       });
-      results.push(...expenses.map(e => ({ ...e, _module: 'expense', _label: `ค่าใช้จ่าย: ${e.employee.name} ฿${e.amount}` })));
+      results.push(...expenses.map(e => ({ ...e, _module: 'expense', _label: `Expense: ${e.employee.name} ฿${e.amount}` })));
     }
 
     if (!module || module === 'agency') {

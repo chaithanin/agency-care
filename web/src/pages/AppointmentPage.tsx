@@ -482,10 +482,10 @@ export default function AppointmentPage() {
               <InputLabel>Appointment Type</InputLabel>
               <Select value={form.apptType} label="Appointment Type" onChange={e => setForm(f => ({ ...f, apptType: e.target.value }))}>
                 {/* ใช้ชื่อ/โค้ดเดียวกับ Matrix (P·C·V·U·B) เพื่อให้เลือกแล้วรู้ว่าจะไปลงช่องไหน */}
-                <MenuItem value="site_visit">🚗 V · Visit Agency — เราไปหา Agency</MenuItem>
-                <MenuItem value="showroom">🏢 U · Visit Us — Agency มาหาเรา</MenuItem>
-                <MenuItem value="call">📞 C · Call / LINE — นัดคุยทางโทร/LINE</MenuItem>
-                <MenuItem value="bring_customer">💗 B · Bring Customer — Agency พาลูกค้ามา</MenuItem>
+                <MenuItem value="site_visit">🚗 V · Visit Agency — we visit the Agency</MenuItem>
+                <MenuItem value="showroom">🏢 U · Visit Us — the Agency comes to us</MenuItem>
+                <MenuItem value="call">📞 C · Call / LINE — appointment by phone/LINE</MenuItem>
+                <MenuItem value="bring_customer">💗 B · Bring Customer — the Agency brings a customer</MenuItem>
               </Select>
             </FormControl>
           </Grid>

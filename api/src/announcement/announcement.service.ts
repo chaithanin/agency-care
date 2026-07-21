@@ -52,7 +52,7 @@ export class AnnouncementService {
     return ['admin', 'super_admin'].includes(role);
   }
   private assertAuthor(user: RequestUser) {
-    if (!this.canAuthor(user)) throw new ForbiddenException('ไม่มีสิทธิ์สร้าง/แก้ไขประกาศ');
+    if (!this.canAuthor(user)) throw new ForbiddenException('You do not have permission to create/edit announcements');
   }
 
   /** ประกาศนี้ถึงผู้ใช้คนนี้หรือไม่ */
@@ -98,8 +98,8 @@ export class AnnouncementService {
   // ── create / update / delete ──────────────────────────────────────────────
   async create(user: RequestUser, dto: AnnDto) {
     this.assertAuthor(user);
-    if (!dto.title?.trim()) throw new BadRequestException('ต้องระบุ Title');
-    if (!ANN_CATEGORIES.includes(dto.category as never)) throw new BadRequestException('category ไม่ถูกต้อง');
+    if (!dto.title?.trim()) throw new BadRequestException('Title is required');
+    if (!ANN_CATEGORIES.includes(dto.category as never)) throw new BadRequestException('Invalid category');
     const priority = ANN_PRIORITIES.includes((dto.priority ?? '') as never) ? dto.priority! : 'normal';
     const publishAt = dto.publishAt ? new Date(dto.publishAt) : null;
     // ตั้งเวลาไว้ = scheduled เสมอ (ถ้าเวลาผ่านไปแล้ว sweep จะเผยแพร่ในรอบถัดไป ไม่ค้างเป็น draft)
@@ -123,7 +123,7 @@ export class AnnouncementService {
   async update(user: RequestUser, id: string, dto: Partial<AnnDto>) {
     this.assertAuthor(user);
     const cur = await this.prisma.announcement.findUnique({ where: { id } });
-    if (!cur) throw new NotFoundException('ไม่พบประกาศ');
+    if (!cur) throw new NotFoundException('Announcement not found');
     const data: any = {};
     for (const k of ['title', 'category', 'summary', 'content', 'coverImage', 'linkUrl', 'audienceType', 'priority', 'requireAck', 'isPinned'] as const) {
       if (dto[k] !== undefined) data[k] = dto[k];
@@ -139,7 +139,7 @@ export class AnnouncementService {
   }
 
   async remove(user: RequestUser, id: string) {
-    if (!this.canDelete(user)) throw new ForbiddenException('เฉพาะ Admin เท่านั้นที่ลบประกาศได้');
+    if (!this.canDelete(user)) throw new ForbiddenException('Only Admin can delete announcements');
     await this.prisma.announcement.delete({ where: { id } });
     void this.audit.log(user.id, 'delete', 'announcement', id, {});
     this.realtime.emitChange('announcements');
@@ -150,8 +150,8 @@ export class AnnouncementService {
   async publish(user: RequestUser, id: string) {
     this.assertAuthor(user);
     const a = await this.prisma.announcement.findUnique({ where: { id } });
-    if (!a) throw new NotFoundException('ไม่พบประกาศ');
-    if (a.status === 'published') throw new BadRequestException('ประกาศนี้เผยแพร่แล้ว');
+    if (!a) throw new NotFoundException('Announcement not found');
+    if (a.status === 'published') throw new BadRequestException('This announcement is already published');
     const published = await this.prisma.announcement.update({
       where: { id }, data: { status: 'published', publishedAt: new Date(), publishAt: a.publishAt ?? new Date() },
     });
@@ -242,10 +242,10 @@ export class AnnouncementService {
   /** เปิดอ่าน → บันทึก read tracking */
   async get(user: RequestUser, id: string) {
     const a = await this.prisma.announcement.findUnique({ where: { id } });
-    if (!a) throw new NotFoundException('ไม่พบประกาศ');
+    if (!a) throw new NotFoundException('Announcement not found');
     const ctx = await this.userCtx(user);
     if (a.status === 'published' && !this.matches(a, ctx) && !this.canAuthor(user)) {
-      throw new ForbiddenException('ประกาศนี้ไม่ได้ส่งถึงคุณ');
+      throw new ForbiddenException('This announcement was not sent to you');
     }
     if (a.status === 'published') {
       await this.prisma.announcementRead.upsert({
@@ -279,8 +279,8 @@ export class AnnouncementService {
 
   /** like / bookmark = toggle; comment / download = append */
   async interact(user: RequestUser, id: string, kind: string, message?: string) {
-    if (!['like', 'bookmark', 'comment', 'download'].includes(kind)) throw new BadRequestException('kind ไม่ถูกต้อง');
-    if (kind === 'comment' && !message?.trim()) throw new BadRequestException('ต้องมีข้อความ');
+    if (!['like', 'bookmark', 'comment', 'download'].includes(kind)) throw new BadRequestException('Invalid kind');
+    if (kind === 'comment' && !message?.trim()) throw new BadRequestException('A message is required');
     if (kind === 'like' || kind === 'bookmark') {
       const existing = await this.prisma.announcementInteraction.findFirst({ where: { announcementId: id, userId: user.id, kind } });
       if (existing) {
@@ -300,7 +300,7 @@ export class AnnouncementService {
   async stats(user: RequestUser, id: string) {
     this.assertAuthor(user);
     const a = await this.prisma.announcement.findUnique({ where: { id } });
-    if (!a) throw new NotFoundException('ไม่พบประกาศ');
+    if (!a) throw new NotFoundException('Announcement not found');
     const audience = await this.audienceUserIds(a);
     const [reads, inter] = await Promise.all([
       this.prisma.announcementRead.findMany({ where: { announcementId: id } }),

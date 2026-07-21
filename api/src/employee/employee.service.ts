@@ -24,7 +24,7 @@ export class EmployeeService {
       where: { id },
       include: { user: { select: { email: true, role: true, photoUrl: true } } },
     });
-    if (!emp) throw new NotFoundException('ไม่พบพนักงาน');
+    if (!emp) throw new NotFoundException('Employee not found');
     return emp;
   }
 
@@ -37,7 +37,7 @@ export class EmployeeService {
       where: { id },
       select: { id: true, name: true, code: true, position: true, teamId: true, userId: true, user: { select: { photoUrl: true, email: true } } },
     });
-    if (!emp) throw new NotFoundException('ไม่พบพนักงาน');
+    if (!emp) throw new NotFoundException('Employee not found');
 
     const from = q.from ? new Date(`${q.from}T00:00:00.000Z`) : new Date(Date.now() - 30 * 86400000);
     const to = q.to ? new Date(`${q.to}T23:59:59.999Z`) : new Date(Date.now() + 30 * 86400000);
@@ -97,28 +97,28 @@ export class EmployeeService {
 
   async create(dto: CreateEmployeeDto) {
     const dup = await this.prisma.employee.findUnique({ where: { code: dto.code } });
-    if (dup) throw new BadRequestException(`รหัสพนักงาน ${dto.code} ถูกใช้แล้ว`);
+    if (dup) throw new BadRequestException(`Employee code ${dto.code} is already in use`);
 
     let userId: string | undefined;
 
     if (dto.userId) {
       // เชื่อมกับ User ที่มีอยู่แล้ว
       const user = await this.prisma.user.findUnique({ where: { id: dto.userId } });
-      if (!user) throw new BadRequestException('ไม่พบ User ที่ระบุ');
+      if (!user) throw new BadRequestException('Specified user not found');
       const already = await this.prisma.employee.findUnique({ where: { userId: dto.userId } });
-      if (already) throw new BadRequestException(`User นี้ถูกเชื่อมกับพนักงาน ${already.code} แล้ว`);
+      if (already) throw new BadRequestException(`This user is already linked to employee ${already.code}`);
       userId = dto.userId;
     } else if (dto.email && dto.password) {
       // สร้างบัญชี login ใหม่
       const dupUser = await this.prisma.user.findUnique({ where: { email: dto.email } });
-      if (dupUser) throw new BadRequestException(`อีเมล ${dto.email} ถูกใช้แล้ว`);
+      if (dupUser) throw new BadRequestException(`Email ${dto.email} is already in use`);
       const passwordHash = await argon2.hash(dto.password);
       const user = await this.prisma.user.create({
         data: { email: dto.email, passwordHash, name: dto.name, role: 'sales' },
       });
       userId = user.id;
     } else if (dto.email || dto.password) {
-      throw new BadRequestException('ต้องใส่ทั้งอีเมลและรหัสผ่านเพื่อสร้างบัญชี login');
+      throw new BadRequestException('Both email and password are required to create a login account');
     }
 
     return this.prisma.employee.create({
@@ -141,16 +141,16 @@ export class EmployeeService {
     // แก้ CODE — กันซ้ำกับพนักงานคนอื่น (code เป็น unique)
     if (rest.code !== undefined) {
       const code = rest.code.trim();
-      if (!code) throw new BadRequestException('รหัสพนักงานห้ามว่าง');
+      if (!code) throw new BadRequestException('Employee code cannot be empty');
       const dup = await this.prisma.employee.findFirst({ where: { code, NOT: { id } } });
-      if (dup) throw new BadRequestException(`รหัสพนักงาน ${code} ถูกใช้แล้ว`);
+      if (dup) throw new BadRequestException(`Employee code ${code} is already in use`);
       rest.code = code;
     }
 
     if (email) {
-      if (!emp.userId) throw new BadRequestException('พนักงานนี้ยังไม่มีบัญชี login');
+      if (!emp.userId) throw new BadRequestException('This employee has no login account yet');
       const dup = await this.prisma.user.findFirst({ where: { email, NOT: { id: emp.userId } } });
-      if (dup) throw new BadRequestException(`อีเมล ${email} ถูกใช้แล้ว`);
+      if (dup) throw new BadRequestException(`Email ${email} is already in use`);
       await this.prisma.user.update({ where: { id: emp.userId }, data: { email } });
     }
 
@@ -161,11 +161,11 @@ export class EmployeeService {
         resolvedUserId = null; // unlink
       } else {
         const user = await this.prisma.user.findUnique({ where: { id: linkUserId } });
-        if (!user) throw new BadRequestException('ไม่พบ User ที่ระบุ');
+        if (!user) throw new BadRequestException('Specified user not found');
         const already = await this.prisma.employee.findFirst({
           where: { userId: linkUserId, NOT: { id } },
         });
-        if (already) throw new BadRequestException(`User นี้ถูกเชื่อมกับพนักงาน ${already.code} แล้ว`);
+        if (already) throw new BadRequestException(`This user is already linked to employee ${already.code}`);
         resolvedUserId = linkUserId;
       }
     }
@@ -193,10 +193,10 @@ export class EmployeeService {
   ) {
     const primaryAdminEmail = process.env.SEED_ADMIN_EMAIL || 'admin@example.com';
     if (emp.user?.email === primaryAdminEmail) {
-      throw new BadRequestException(`ไม่สามารถ${action}บัญชีผู้ดูแลระบบหลัก (${primaryAdminEmail}) ได้`);
+      throw new BadRequestException(`Cannot ${action} the primary admin account (${primaryAdminEmail})`);
     }
     if (currentUserId && emp.userId && emp.userId === currentUserId) {
-      throw new BadRequestException(`ไม่สามารถ${action}บัญชีของตัวเองได้`);
+      throw new BadRequestException(`Cannot ${action} your own account`);
     }
   }
 

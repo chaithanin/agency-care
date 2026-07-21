@@ -378,7 +378,7 @@ const dict: Record<Lang, Record<string, string>> = {
     'sched.companyHolidays': 'วันหยุดบริษัท', 'sched.monthlyTargets': 'เป้าหมายรายเดือน',
     'sched.colEmployee': 'พนักงาน', 'sched.colPosition': 'ตำแหน่ง',
     'sched.colVisitTarget': 'เป้าการเยี่ยม', 'sched.colNewAgencyTarget': 'เป้า Agency ใหม่',
-    'sched.noEmployees': 'ไม่พบพนักงาน',
+    'sched.noEmployees': 'Employee not found',
     'sched.holidayLabel': 'หยุด',
     'sched.holidayClickHint': 'คลิกวันเพื่อตั้ง/ยกเลิกวันหยุดบริษัท (มีผลพนักงานทุกคน)',
     'sched.targetEditHint': 'คลิกตัวเลขเพื่อแก้ไข กด Enter หรือคลิกออกเพื่อบันทึก',

@@ -206,7 +206,7 @@ export class SchedulingService {
   // ตารางของฉัน (เซลส์/closer) — VisitPlan วันนี้ (เช็คอินได้) จัดลำดับ route + เป้าเดือน
   async myDay(userId: string, dateStr?: string) {
     const emp = await this.prisma.employee.findUnique({ where: { userId } });
-    if (!emp) return { error: 'บัญชีนี้ไม่ผูกกับพนักงาน' };
+    if (!emp) return { error: 'This account is not linked to an employee' };
     const n = dateStr ? new Date(dateStr) : new Date();
     const date = new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate()));
     const { y, m, gte, lt } = this.ym();
@@ -273,7 +273,7 @@ export class SchedulingService {
 
   // จัดการทีม + พนักงาน (สำหรับหน้า admin)
   async createTeam(data: { name: string; zone?: string; code?: string; leaderId?: string }) {
-    if (!data.name?.trim()) throw new BadRequestException('ต้องระบุชื่อทีม');
+    if (!data.name?.trim()) throw new BadRequestException('A team name is required');
     let code = (data.code || '').trim().toUpperCase();
     if (!code) {
       const n = await this.prisma.team.count();
@@ -598,9 +598,9 @@ export class SchedulingService {
 
   // ย้ายแผนที่ค้างมาลงวันที่ที่เลือก (คงร้านเดิม) — set planDate + status pending
   async movePlan(planId: string, date: string) {
-    if (!planId || !date) throw new BadRequestException('ต้องมี planId และ date');
+    if (!planId || !date) throw new BadRequestException('planId and date are required');
     const plan = await this.prisma.visitPlan.findUnique({ where: { id: planId } });
-    if (!plan) throw new NotFoundException('ไม่พบแผน');
+    if (!plan) throw new NotFoundException('Plan not found');
     const stamp = `[ย้ายมาลง ${date}]`;
     const note = plan.note ? `${plan.note}\n${stamp}` : stamp;
     return this.prisma.visitPlan.update({
@@ -654,7 +654,7 @@ export class SchedulingService {
       const actedIds = new Set(
         data.activities.filter((a) => a.employeeId === s.id && a.agencyId).map((a) => a.agencyId as string),
       );
-      const extra = [...actedIds].filter((id) => !assignedIds.has(id)).map((id) => ({ id, name: agencyNameById.get(id) ?? '(อื่นๆ)' }));
+      const extra = [...actedIds].filter((id) => !assignedIds.has(id)).map((id) => ({ id, name: agencyNameById.get(id) ?? '(Other)' }));
       const rows = [...assigned, ...extra];
       if (!rows.length) continue; // ข้ามเซลที่ไม่มีร้าน
 
@@ -806,7 +806,7 @@ export class SchedulingService {
   // sales ดูปฏิทินตัวเอง
   async myCalendar(userId: string, year?: number, month?: number) {
     const emp = await this.prisma.employee.findUnique({ where: { userId } });
-    if (!emp) return { error: 'บัญชีนี้ไม่ผูกกับพนักงาน', days: {}, holidays: [], empHolidays: [], sales: [] };
+    if (!emp) return { error: 'This account is not linked to an employee', days: {}, holidays: [], empHolidays: [], sales: [] };
     const cal = await this.calendar(year, month, emp.id);
     return { ...cal, self: { id: emp.id, name: emp.name } };
   }
@@ -814,7 +814,7 @@ export class SchedulingService {
   // sales ตั้งวันหยุดตัวเอง
   async toggleMyHoliday(userId: string, dateStr: string) {
     const emp = await this.prisma.employee.findUnique({ where: { userId } });
-    if (!emp) throw new ForbiddenException('บัญชีนี้ไม่ผูกกับพนักงาน');
+    if (!emp) throw new ForbiddenException('This account is not linked to an employee');
     return this.toggleHoliday(emp.id, dateStr);
   }
 

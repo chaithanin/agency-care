@@ -184,7 +184,7 @@ export class AssignmentPlanService {
       where: { period, status: { in: ['published', 'active'] } },
     });
     if (existing) {
-      throw new BadRequestException(`มีแผน ${period} ที่ Published/Active อยู่แล้ว (ID: ${existing.id})`);
+      throw new BadRequestException(`A Published/Active ${period} plan already exists (ID: ${existing.id})`);
     }
 
     const cap = maxPerSales && maxPerSales > 0 ? maxPerSales : undefined;
@@ -210,7 +210,7 @@ export class AssignmentPlanService {
     ]);
 
     if (employees.length === 0) {
-      throw new BadRequestException('ยังไม่มีเซลส์/Closer ในระบบ');
+      throw new BadRequestException('No sales/closer in the system yet');
     }
 
     // เซลที่ดูแล agency อยู่แล้ว (ล่าสุดก่อน) — ใช้จัดลำดับความสำคัญ
@@ -251,7 +251,7 @@ export class AssignmentPlanService {
         data: {
           id: planId,
           period,
-          title: title ?? `แผนประจำเดือน ${period}`,
+          title: title ?? `Monthly plan ${period}`,
           status: 'draft',
           totalAgencies: proposalItems.length,
           totalSales: employees.length,
@@ -293,7 +293,7 @@ export class AssignmentPlanService {
       },
       select: { agencyId: true, employeeId: true },
     });
-    if (!assignments.length) throw new BadRequestException('ไม่มี agency assignment ที่ active');
+    if (!assignments.length) throw new BadRequestException('No active agency assignment');
 
     const items = assignments.map((a) => ({ agencyId: a.agencyId, employeeId: a.employeeId }));
     const workingDays = this.computeWorkingDays(period);
@@ -365,16 +365,16 @@ export class AssignmentPlanService {
         },
       },
     });
-    if (!plan) throw new NotFoundException('ไม่พบแผน');
+    if (!plan) throw new NotFoundException('Plan not found');
     return plan;
   }
 
   // ─── แก้ไข items → สร้าง version ใหม่ ───────────────────────────────────
   async saveVersion(user: RequestUser, planId: string, dto: SaveVersionDto) {
     const plan = await this.prisma.assignmentPlan.findUnique({ where: { id: planId } });
-    if (!plan) throw new NotFoundException('ไม่พบแผน');
+    if (!plan) throw new NotFoundException('Plan not found');
     if (['published', 'active', 'closed'].includes(plan.status)) {
-      throw new ForbiddenException('แผนที่ Published/Active/Closed ไม่สามารถแก้ไขได้');
+      throw new ForbiddenException('Published/Active/Closed plans cannot be edited');
     }
 
     // หา version ปัจจุบัน
@@ -429,9 +429,9 @@ export class AssignmentPlanService {
   // ─── ส่งอนุมัติ: draft → pending_approval ─────────────────────────────
   async submit(user: RequestUser, planId: string, dto: SubmitPlanDto) {
     const plan = await this.prisma.assignmentPlan.findUnique({ where: { id: planId } });
-    if (!plan) throw new NotFoundException('ไม่พบแผน');
+    if (!plan) throw new NotFoundException('Plan not found');
     if (plan.status !== 'draft') {
-      throw new BadRequestException('เฉพาะแผน Draft เท่านั้นที่ส่งอนุมัติได้');
+      throw new BadRequestException('Only Draft plans can be submitted for approval');
     }
     return this.prisma.assignmentPlan.update({
       where: { id: planId },
@@ -442,12 +442,12 @@ export class AssignmentPlanService {
   // ─── อนุมัติ: pending_approval → approved (admin/super_admin only) ────
   async approve(user: RequestUser, planId: string, dto: ApprovePlanDto) {
     if (!['admin', 'super_admin'].includes(user.role)) {
-      throw new ForbiddenException('เฉพาะ Admin เท่านั้น');
+      throw new ForbiddenException('Admin only');
     }
     const plan = await this.prisma.assignmentPlan.findUnique({ where: { id: planId } });
-    if (!plan) throw new NotFoundException('ไม่พบแผน');
+    if (!plan) throw new NotFoundException('Plan not found');
     if (plan.status !== 'pending_approval') {
-      throw new BadRequestException('เฉพาะแผนที่รอการอนุมัติเท่านั้น');
+      throw new BadRequestException('Only plans pending approval');
     }
     return this.prisma.assignmentPlan.update({
       where: { id: planId },
@@ -462,7 +462,7 @@ export class AssignmentPlanService {
   // ─── Publish → apply AgencyAssignment ────────────────────────────────────
   async publish(user: RequestUser, planId: string) {
     if (!['admin', 'super_admin'].includes(user.role)) {
-      throw new ForbiddenException('เฉพาะ Admin เท่านั้น');
+      throw new ForbiddenException('Admin only');
     }
     const plan = await this.prisma.assignmentPlan.findUnique({
       where: { id: planId },
@@ -474,14 +474,14 @@ export class AssignmentPlanService {
         },
       },
     });
-    if (!plan) throw new NotFoundException('ไม่พบแผน');
+    if (!plan) throw new NotFoundException('Plan not found');
     if (plan.status !== 'approved') {
-      throw new BadRequestException('ต้องอนุมัติก่อน Publish');
+      throw new BadRequestException('Must be approved before publishing');
     }
 
     const currentVersion = plan.versions[0];
     if (!currentVersion || !currentVersion.items.length) {
-      throw new BadRequestException('ยังไม่มี assignment items');
+      throw new BadRequestException('No assignment items yet');
     }
 
     const items = currentVersion.items;
@@ -565,14 +565,14 @@ export class AssignmentPlanService {
   // ─── สร้าง Task สำหรับแผนที่ published แล้ว (sync/สร้างงานใหม่) ──────────
   async createTasksForPlan(user: RequestUser, planId: string) {
     if (!['admin', 'super_admin'].includes(user.role)) {
-      throw new ForbiddenException('เฉพาะ Admin เท่านั้น');
+      throw new ForbiddenException('Admin only');
     }
     const plan = await this.prisma.assignmentPlan.findUnique({
       where: { id: planId },
     });
-    if (!plan) throw new NotFoundException('ไม่พบแผน');
+    if (!plan) throw new NotFoundException('Plan not found');
     if (!['published', 'active'].includes(plan.status)) {
-      throw new BadRequestException('เฉพาะแผน Published เท่านั้น');
+      throw new BadRequestException('Only Published plans');
     }
 
     // ดึง AgencyAssignment ที่เกี่ยวข้องกับแผนนี้ (จำนวน agency ที่ assign)
@@ -582,7 +582,7 @@ export class AssignmentPlanService {
     });
 
     if (!assignments.length) {
-      throw new BadRequestException('ไม่พบการ assign agency สำหรับแผนนี้');
+      throw new BadRequestException('No agency assignment found for this plan');
     }
 
     // คำนวณวันทำการเพื่อกระจาย task ให้ employee
@@ -642,12 +642,12 @@ export class AssignmentPlanService {
   // ─── ลบ Task ที่สร้างจากแผน ──────
   async deleteTasksForPlan(user: RequestUser, planId: string) {
     if (!['admin', 'super_admin'].includes(user.role)) {
-      throw new ForbiddenException('เฉพาะ Admin เท่านั้น');
+      throw new ForbiddenException('Admin only');
     }
     const plan = await this.prisma.assignmentPlan.findUnique({
       where: { id: planId },
     });
-    if (!plan) throw new NotFoundException('ไม่พบแผน');
+    if (!plan) throw new NotFoundException('Plan not found');
 
     // ลบ Task ที่สร้างจากแผนนี้ (โดยใช้ description เป็น identifier)
     const result = await this.prisma.task.deleteMany({
@@ -661,23 +661,23 @@ export class AssignmentPlanService {
     return {
       deleted: true,
       tasksDeleted: result.count,
-      message: `ลบ ${result.count} งานที่สร้างจากแผน ${plan.period}`,
+      message: `Deleted ${result.count} tasks created from plan ${plan.period}`,
     };
   }
 
   // ─── Rollback ไป version เก่า (สร้าง version ใหม่จาก version นั้น) ──────
   async rollback(user: RequestUser, planId: string, targetVersionId: string) {
     const plan = await this.prisma.assignmentPlan.findUnique({ where: { id: planId } });
-    if (!plan) throw new NotFoundException('ไม่พบแผน');
+    if (!plan) throw new NotFoundException('Plan not found');
     if (['published', 'active', 'closed'].includes(plan.status)) {
-      throw new ForbiddenException('ไม่สามารถ Rollback แผนที่ Published แล้ว');
+      throw new ForbiddenException('Cannot roll back a Published plan');
     }
 
     const targetVersion = await this.prisma.planVersion.findFirst({
       where: { id: targetVersionId, planId },
       include: { items: true },
     });
-    if (!targetVersion) throw new NotFoundException('ไม่พบ version');
+    if (!targetVersion) throw new NotFoundException('Version not found');
 
     const currentVersion = await this.prisma.planVersion.findFirst({
       where: { planId, isCurrent: true },
@@ -722,10 +722,10 @@ export class AssignmentPlanService {
   // ─── ลบแผน ────────────────────────────────────────────────────────────────
   async delete(user: RequestUser, planId: string) {
     if (!['admin', 'super_admin'].includes(user.role)) {
-      throw new ForbiddenException('เฉพาะ Admin เท่านั้น');
+      throw new ForbiddenException('Admin only');
     }
     const plan = await this.prisma.assignmentPlan.findUnique({ where: { id: planId } });
-    if (!plan) throw new NotFoundException('ไม่พบแผน');
+    if (!plan) throw new NotFoundException('Plan not found');
 
     // Admin ลบแผนสถานะใดก็ได้ — ล้าง visit plans/tasks ที่แผนสร้าง (เฉพาะ pending
     // เพื่อรักษาประวัติการเยี่ยมที่ทำจริงไปแล้ว) แล้วลบ versions/items/plan
@@ -773,7 +773,7 @@ export class AssignmentPlanService {
     });
 
     return {
-      message: 'ลบแผนเสร็จสิ้น',
+      message: 'Plan deleted',
       id: planId,
       period: plan.period,
       visitPlansDeleted,

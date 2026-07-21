@@ -100,13 +100,13 @@ export class HelpRequestService {
 
   // ── create ────────────────────────────────────────────────────────────────
   async create(user: RequestUser, dto: CreateDto) {
-    if (!dto.subject?.trim()) throw new BadRequestException('ต้องระบุ Subject');
-    if (!HELP_CATEGORIES.includes(dto.category as never)) throw new BadRequestException('category ไม่ถูกต้อง');
+    if (!dto.subject?.trim()) throw new BadRequestException('Subject is required');
+    if (!HELP_CATEGORIES.includes(dto.category as never)) throw new BadRequestException('Invalid category');
     const priority = HELP_PRIORITIES.includes((dto.priority ?? '') as never) ? dto.priority! : 'normal';
-    if (!['role', 'team', 'user'].includes(dto.recipientType)) throw new BadRequestException('recipientType ไม่ถูกต้อง');
+    if (!['role', 'team', 'user'].includes(dto.recipientType)) throw new BadRequestException('Invalid recipientType');
 
     const recipients = await this.resolveRecipients(dto);
-    if (!recipients.length) throw new BadRequestException('ไม่พบผู้รับตามที่เลือก');
+    if (!recipients.length) throw new BadRequestException('No recipients found for the selection');
 
     const slaDueAt = new Date(Date.now() + SLA_MINUTES[priority] * 60000);
     const req = await this.prisma.helpRequest.create({
@@ -211,8 +211,8 @@ export class HelpRequestService {
 
   async get(user: RequestUser, id: string) {
     const req = await this.prisma.helpRequest.findUnique({ where: { id } });
-    if (!req) throw new NotFoundException('ไม่พบคำขอ');
-    if (!this.isHandler(user) && req.requesterId !== user.id) throw new ForbiddenException('ดูได้เฉพาะคำขอของตนเอง');
+    if (!req) throw new NotFoundException('Request not found');
+    if (!this.isHandler(user) && req.requesterId !== user.id) throw new ForbiddenException('You can only view your own requests');
     const [decorated] = await this.decorate([req]);
     const events = await this.prisma.helpRequestEvent.findMany({ where: { requestId: id }, orderBy: { createdAt: 'asc' } });
     const actorIds = [...new Set(events.map((e) => e.actorId).filter(Boolean) as string[])];
@@ -228,10 +228,10 @@ export class HelpRequestService {
 
   // ── accept / reject / status / comment ────────────────────────────────────
   async accept(user: RequestUser, id: string) {
-    if (!this.isHandler(user)) throw new ForbiddenException('เฉพาะผู้รับงานเท่านั้นที่รับงานได้');
+    if (!this.isHandler(user)) throw new ForbiddenException('Only the assignee can accept the task');
     const req = await this.prisma.helpRequest.findUnique({ where: { id } });
-    if (!req) throw new NotFoundException('ไม่พบคำขอ');
-    if (req.status !== 'pending') throw new BadRequestException('คำขอนี้ถูกดำเนินการแล้ว');
+    if (!req) throw new NotFoundException('Request not found');
+    if (req.status !== 'pending') throw new BadRequestException('This request has already been processed');
     const updated = await this.prisma.helpRequest.update({
       where: { id }, data: { status: 'accepted', acceptedById: user.id, acceptedAt: new Date() },
     });
@@ -243,10 +243,10 @@ export class HelpRequestService {
   }
 
   async reject(user: RequestUser, id: string, reason?: string) {
-    if (!this.isHandler(user)) throw new ForbiddenException('เฉพาะผู้รับงานเท่านั้น');
+    if (!this.isHandler(user)) throw new ForbiddenException('Assignee only');
     const req = await this.prisma.helpRequest.findUnique({ where: { id } });
-    if (!req) throw new NotFoundException('ไม่พบคำขอ');
-    if (!reason?.trim()) throw new BadRequestException('กรุณาระบุเหตุผลที่ปฏิเสธ');
+    if (!req) throw new NotFoundException('Request not found');
+    if (!reason?.trim()) throw new BadRequestException('Please provide a reason for rejection');
     const updated = await this.prisma.helpRequest.update({
       where: { id }, data: { status: 'rejected', rejectReason: reason.trim() },
     });
@@ -258,12 +258,12 @@ export class HelpRequestService {
   }
 
   async updateStatus(user: RequestUser, id: string, status: string) {
-    if (!HELP_STATUSES.includes(status as never)) throw new BadRequestException('status ไม่ถูกต้อง');
+    if (!HELP_STATUSES.includes(status as never)) throw new BadRequestException('Invalid status');
     const req = await this.prisma.helpRequest.findUnique({ where: { id } });
-    if (!req) throw new NotFoundException('ไม่พบคำขอ');
+    if (!req) throw new NotFoundException('Request not found');
     // requester may cancel own; handlers may move any status
     const canCancel = status === 'cancelled' && req.requesterId === user.id;
-    if (!this.isHandler(user) && !canCancel) throw new ForbiddenException('ไม่มีสิทธิ์เปลี่ยนสถานะ');
+    if (!this.isHandler(user) && !canCancel) throw new ForbiddenException('You do not have permission to change the status');
     const updated = await this.prisma.helpRequest.update({
       where: { id },
       data: { status, ...(status === 'completed' ? { completedAt: new Date() } : {}) },
@@ -278,10 +278,10 @@ export class HelpRequestService {
   }
 
   async comment(user: RequestUser, id: string, message: string) {
-    if (!message?.trim()) throw new BadRequestException('ต้องมีข้อความ');
+    if (!message?.trim()) throw new BadRequestException('A message is required');
     const req = await this.prisma.helpRequest.findUnique({ where: { id } });
-    if (!req) throw new NotFoundException('ไม่พบคำขอ');
-    if (!this.isHandler(user) && req.requesterId !== user.id) throw new ForbiddenException('ไม่มีสิทธิ์');
+    if (!req) throw new NotFoundException('Request not found');
+    if (!this.isHandler(user) && req.requesterId !== user.id) throw new ForbiddenException('You do not have permission');
     await this.addEvent(id, user.id, 'comment', message.trim());
     // notify the other side
     const targets = req.requesterId === user.id

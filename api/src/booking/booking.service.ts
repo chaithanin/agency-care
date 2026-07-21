@@ -106,9 +106,9 @@ export class BookingService {
   // เลื่อนไปสถานะถัดไปใน workflow
   async advance(id: string, userId?: string) {
     const b = await this.prisma.booking.findUnique({ where: { id }, select: { status: true } });
-    if (!b) throw new NotFoundException('ไม่พบ Booking');
+    if (!b) throw new NotFoundException('Booking not found');
     const idx = BOOKING_STAGES.indexOf(b.status as never);
-    if (idx < 0 || idx >= BOOKING_STAGES.length - 1) throw new BadRequestException('อยู่สถานะสุดท้ายแล้ว');
+    if (idx < 0 || idx >= BOOKING_STAGES.length - 1) throw new BadRequestException('Already at the final status');
     const nextStage = BOOKING_STAGES[idx + 1];
     const updated = await this.prisma.booking.update({ where: { id }, data: { status: nextStage } });
     await this.audit.log(userId, 'update', 'booking', id, { changes: ['stage'], stage: nextStage });

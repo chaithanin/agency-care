@@ -42,7 +42,7 @@ export class AssignmentService {
   }
 
   async setCapacity(employeeId: string, capacity: number) {
-    if (capacity == null || capacity < 0) throw new NotFoundException('capacity ไม่ถูกต้อง');
+    if (capacity == null || capacity < 0) throw new NotFoundException('Invalid capacity');
     return this.prisma.employee.update({ where: { id: employeeId }, data: { capacity } });
   }
 
@@ -76,8 +76,8 @@ export class AssignmentService {
       this.prisma.agency.findUnique({ where: { id: agencyId } }),
       this.prisma.employee.findUnique({ where: { id: employeeId } }),
     ]);
-    if (!agency) throw new NotFoundException('ไม่พบ Agency');
-    if (!employee) throw new NotFoundException('ไม่พบพนักงาน');
+    if (!agency) throw new NotFoundException('Agency not found');
+    if (!employee) throw new NotFoundException('Employee not found');
 
     const res = await this.prisma.agencyAssignment.upsert({
       where: { agencyId_employeeId: { agencyId, employeeId } },

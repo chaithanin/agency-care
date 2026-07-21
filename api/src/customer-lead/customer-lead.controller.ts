@@ -97,7 +97,7 @@ export class CustomerLeadController {
   @Patch('duplicate-override/:id')
   decideOverride(@Req() req: ReqUser, @Param('id') id: string, @Body() body: { approve: boolean; note?: string }) {
     const isManager = ['manager', 'super_admin', 'admin', 'closer'].includes(req.user.activeRole ?? req.user.role ?? '');
-    if (!isManager) throw new ForbiddenException('เฉพาะผู้จัดการเท่านั้นที่อนุมัติได้');
+    if (!isManager) throw new ForbiddenException('Only managers can approve');
     return this.svc.decideOverride(req.user.id, id, !!body?.approve, body?.note);
   }
 

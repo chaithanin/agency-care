@@ -25,7 +25,7 @@ export class UserController {
   @Post('photo')
   @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } }))
   async uploadPhoto(@UploadedFile() file: Express.Multer.File) {
-    if (!file) throw new BadRequestException('กรุณาแนบไฟล์รูป');
+    if (!file) throw new BadRequestException('Please attach an image');
     const url = await this.storage.save({ buffer: file.buffer, originalname: file.originalname, mimetype: file.mimetype }, 'user-photos');
     return { url };
   }

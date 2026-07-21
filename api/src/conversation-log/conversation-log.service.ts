@@ -57,7 +57,7 @@ export class ConversationLogService {
 
   async create(user: RequestUser, dto: LogDto) {
     if (!dto.visitPlanId && !dto.agencyId && !dto.customerLeadId) {
-      throw new BadRequestException('ต้องระบุ visitPlanId, agencyId หรือ customerLeadId อย่างน้อย 1 รายการ');
+      throw new BadRequestException('At least one of visitPlanId, agencyId or customerLeadId is required');
     }
     const data: any = {
       visitPlanId: dto.visitPlanId ?? null,
@@ -86,10 +86,10 @@ export class ConversationLogService {
 
   async update(user: RequestUser, id: string, dto: LogDto) {
     const log = await this.prisma.conversationLog.findUnique({ where: { id } });
-    if (!log) throw new NotFoundException('ไม่พบบันทึกบทสนทนา');
+    if (!log) throw new NotFoundException('Conversation log not found');
     // Permission: author (own) or admin/super_admin (edit all). Manager = view only.
     if (log.authorId !== user.id && !this.isAdmin(user)) {
-      throw new ForbiddenException('แก้ไขได้เฉพาะบันทึกของตนเอง (หรือ Admin)');
+      throw new ForbiddenException('You can only edit your own logs (or Admin)');
     }
     const patch: any = {};
     for (const f of ['topic', 'details', 'customerNeeds', 'painPoint', 'competitor', 'interestLevel', 'result', 'nextAction'] as const) {
@@ -121,9 +121,9 @@ export class ConversationLogService {
 
   async remove(user: RequestUser, id: string) {
     const log = await this.prisma.conversationLog.findUnique({ where: { id }, select: { id: true, authorId: true } });
-    if (!log) throw new NotFoundException('ไม่พบบันทึกบทสนทนา');
+    if (!log) throw new NotFoundException('Conversation log not found');
     if (log.authorId !== user.id && !this.isAdmin(user)) {
-      throw new ForbiddenException('ลบได้เฉพาะบันทึกของตนเอง (หรือ Admin)');
+      throw new ForbiddenException('You can only delete your own logs (or Admin)');
     }
     await this.prisma.conversationLog.delete({ where: { id } });
     void this.audit.log(user.id, 'delete', 'conversation_log', id, {});
@@ -147,7 +147,7 @@ export class ConversationLogService {
       input.painPoint && `Pain point: ${input.painPoint}`,
       input.competitor && `Competitor: ${input.competitor}`,
     ].filter(Boolean).join('\n');
-    if (!source.trim()) throw new BadRequestException('ต้องมีเนื้อหาบทสนทนาก่อนจึงจะสรุปได้');
+    if (!source.trim()) throw new BadRequestException('Conversation content is required before it can be summarized');
 
     const apiKey = process.env.GEMINI_API_KEY;
     const useVertex = process.env.GEMINI_VERTEX === 'true';

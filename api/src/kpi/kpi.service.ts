@@ -89,9 +89,9 @@ export class KpiService {
   async setTarget(employeeId: string, period: string, dto: {
     visitTarget?: number; newAgencyTarget?: number; salesTarget?: number; followupTarget?: number;
   }) {
-    if (!/^\d{4}-\d{2}$/.test(period)) throw new BadRequestException('period ต้องเป็นรูปแบบ YYYY-MM');
+    if (!/^\d{4}-\d{2}$/.test(period)) throw new BadRequestException('period must be in YYYY-MM format');
     const emp = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { id: true } });
-    if (!emp) throw new NotFoundException('ไม่พบพนักงาน');
+    if (!emp) throw new NotFoundException('Employee not found');
     const data: any = {};
     for (const k of ['visitTarget', 'newAgencyTarget', 'salesTarget', 'followupTarget'] as const) {
       if (dto[k] !== undefined) data[k] = dto[k] === null ? null : Number(dto[k]);

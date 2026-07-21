@@ -47,7 +47,7 @@ export class RegulationService {
     return ['admin', 'super_admin', 'manager', 'hr'].includes(role);
   }
   private assertAuthor(user: RequestUser) {
-    if (!this.canAuthor(user)) throw new ForbiddenException('ไม่มีสิทธิ์สร้าง/แก้ไขเอกสาร');
+    if (!this.canAuthor(user)) throw new ForbiddenException('You do not have permission to create/edit documents');
   }
 
   private matches(r: any, ctx: { userId: string; role: string; position?: string | null; teamId?: string | null }) {
@@ -87,9 +87,9 @@ export class RegulationService {
   // ── เอกสาร + เวอร์ชันแรก ───────────────────────────────────────────────────
   async create(user: RequestUser, dto: RegDto) {
     this.assertAuthor(user);
-    if (!dto.title?.trim()) throw new BadRequestException('ต้องระบุชื่อเอกสาร');
-    if (!REG_CATEGORIES.includes(dto.category as never)) throw new BadRequestException('category ไม่ถูกต้อง');
-    if (!dto.effectiveDate) throw new BadRequestException('ต้องระบุวันที่มีผลบังคับใช้');
+    if (!dto.title?.trim()) throw new BadRequestException('A document name is required');
+    if (!REG_CATEGORIES.includes(dto.category as never)) throw new BadRequestException('Invalid category');
+    if (!dto.effectiveDate) throw new BadRequestException('An effective date is required');
 
     const reg = await this.prisma.regulation.create({
       data: {
@@ -118,8 +118,8 @@ export class RegulationService {
   async newVersion(user: RequestUser, regulationId: string, dto: { content?: string; attachments?: any[]; effectiveDate: string; expiryDate?: string; changeNote?: string }) {
     this.assertAuthor(user);
     const reg = await this.prisma.regulation.findUnique({ where: { id: regulationId }, include: { versions: { orderBy: { version: 'desc' }, take: 1 } } });
-    if (!reg) throw new NotFoundException('ไม่พบเอกสาร');
-    if (!dto.effectiveDate) throw new BadRequestException('ต้องระบุวันที่มีผลบังคับใช้');
+    if (!reg) throw new NotFoundException('Document not found');
+    if (!dto.effectiveDate) throw new BadRequestException('An effective date is required');
     const next = (reg.versions[0]?.version ?? 0) + 1;
 
     const v = await this.prisma.regulationVersion.create({
@@ -139,8 +139,8 @@ export class RegulationService {
   async publishVersion(user: RequestUser, versionId: string) {
     this.assertAuthor(user);
     const v = await this.prisma.regulationVersion.findUnique({ where: { id: versionId }, include: { regulation: true } });
-    if (!v) throw new NotFoundException('ไม่พบเวอร์ชัน');
-    if (v.status !== 'draft') throw new BadRequestException('เวอร์ชันนี้เผยแพร่แล้ว');
+    if (!v) throw new NotFoundException('Version not found');
+    if (v.status !== 'draft') throw new BadRequestException('This version is already published');
 
     // เวอร์ชันก่อนหน้าเลิกใช้ — แต่แถว ack ของมันไม่ถูกแตะ จึงเป็นประวัติต่อไป
     await this.prisma.regulationVersion.updateMany({
@@ -223,9 +223,9 @@ export class RegulationService {
     const reg = await this.prisma.regulation.findUnique({
       where: { id }, include: { versions: { orderBy: { version: 'desc' } } },
     });
-    if (!reg) throw new NotFoundException('ไม่พบเอกสาร');
+    if (!reg) throw new NotFoundException('Document not found');
     const ctx = await this.userCtx(user);
-    if (!this.matches(reg, ctx) && !this.canAuthor(user)) throw new ForbiddenException('เอกสารนี้ไม่ได้ส่งถึงคุณ');
+    if (!this.matches(reg, ctx) && !this.canAuthor(user)) throw new ForbiddenException('This document was not sent to you');
 
     const current = reg.versions.find((v) => v.status === 'published') ?? null;
     // เปิดอ่าน = บันทึก read (ยังไม่ใช่ acknowledge)
@@ -251,8 +251,8 @@ export class RegulationService {
   /** กดรับทราบ — ผูกกับเวอร์ชัน ไม่ใช่เอกสาร */
   async acknowledge(user: RequestUser, versionId: string, meta?: { ip?: string; device?: string }) {
     const v = await this.prisma.regulationVersion.findUnique({ where: { id: versionId } });
-    if (!v) throw new NotFoundException('ไม่พบเวอร์ชัน');
-    if (v.status !== 'published') throw new BadRequestException('เวอร์ชันนี้ยังไม่เผยแพร่');
+    if (!v) throw new NotFoundException('Version not found');
+    if (v.status !== 'published') throw new BadRequestException('This version is not published yet');
     const ack = await this.prisma.regulationAck.upsert({
       where: { versionId_userId: { versionId, userId: user.id } },
       create: { versionId, userId: user.id, ackedAt: new Date(), ipAddress: meta?.ip ?? null, device: meta?.device?.slice(0, 300) ?? null },
@@ -267,9 +267,9 @@ export class RegulationService {
   /** ยกเลิกเอกสารที่สร้างผิด — soft delete (isActive=false) เก็บประวัติ ack ไว้ตามหลัก compliance */
   async remove(user: RequestUser, id: string) {
     const role = user.role ?? user.activeRole ?? '';
-    if (!['admin', 'super_admin'].includes(role)) throw new ForbiddenException('เฉพาะ Admin เท่านั้นที่ลบได้');
+    if (!['admin', 'super_admin'].includes(role)) throw new ForbiddenException('Only Admin can delete');
     const reg = await this.prisma.regulation.findUnique({ where: { id } });
-    if (!reg) throw new NotFoundException('ไม่พบเอกสาร');
+    if (!reg) throw new NotFoundException('Document not found');
     await this.prisma.regulation.update({ where: { id }, data: { isActive: false } });
     void this.audit.log(user.id, 'delete', 'regulation', id, {});
     this.realtime.emitChange('regulations', { id });
@@ -279,7 +279,7 @@ export class RegulationService {
   async compliance(user: RequestUser, id: string) {
     this.assertAuthor(user);
     const reg = await this.prisma.regulation.findUnique({ where: { id }, include: { versions: { orderBy: { version: 'desc' } } } });
-    if (!reg) throw new NotFoundException('ไม่พบเอกสาร');
+    if (!reg) throw new NotFoundException('Document not found');
     const current = reg.versions.find((v) => v.status === 'published');
     if (!current) return { version: null, rows: [], read: 0, acked: 0, pending: 0, rate: 0 };
 

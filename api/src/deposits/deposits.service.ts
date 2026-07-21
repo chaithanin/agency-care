@@ -217,8 +217,8 @@ export class DepositsService {
       (Date.now() - new Date(deposit.createdAt).getTime()) / 86_400_000,
     );
     let recommendation = 'Monitor';
-    if (riskScore >= 70) recommendation = '📞 โทรด่วน! พิจารณาให้ closer ช่วย';
-    else if (riskScore >= 40) recommendation = '⏰ ติดต่อภายใน 2 วัน';
+    if (riskScore >= 70) recommendation = '📞 Call now! Consider getting a closer to help';
+    else if (riskScore >= 40) recommendation = '⏰ Contact within 2 days';
 
     const lead = deposit.lead;
     const lineUserId = lead?.assignedTo?.lineUserId;

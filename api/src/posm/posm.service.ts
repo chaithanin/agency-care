@@ -15,13 +15,13 @@ export class PosmService {
 
   async createItem(dto: CreatePosmItemDto) {
     const dup = await this.prisma.posmItem.findUnique({ where: { code: dto.code } });
-    if (dup) throw new BadRequestException(`รหัส ${dto.code} ถูกใช้แล้ว`);
+    if (dup) throw new BadRequestException(`Code ${dto.code} is already in use`);
     return this.prisma.posmItem.create({ data: dto });
   }
 
   async updateItem(id: string, dto: UpdatePosmItemDto) {
     const item = await this.prisma.posmItem.findUnique({ where: { id } });
-    if (!item) throw new NotFoundException('ไม่พบรายการสื่อ');
+    if (!item) throw new NotFoundException('Media item not found');
     return this.prisma.posmItem.update({ where: { id }, data: dto });
   }
 
@@ -29,9 +29,9 @@ export class PosmService {
   async adjustStock(id: string, delta: number) {
     return this.prisma.$transaction(async (tx) => {
       const item = await tx.posmItem.findUnique({ where: { id } });
-      if (!item) throw new NotFoundException('ไม่พบรายการสื่อ');
+      if (!item) throw new NotFoundException('Media item not found');
       const next = item.stockQty + delta;
-      if (next < 0) throw new BadRequestException(`สต็อกไม่พอ (เหลือ ${item.stockQty})`);
+      if (next < 0) throw new BadRequestException(`Not enough stock (remaining ${item.stockQty})`);
       return tx.posmItem.update({ where: { id }, data: { stockQty: next } });
     });
   }
@@ -172,7 +172,7 @@ export class PosmService {
 
     return this.prisma.$transaction(async (tx) => {
       const item = await tx.posmItem.findUnique({ where: { id: dto.posmItemId } });
-      if (!item) throw new NotFoundException('ไม่พบรายการสื่อ');
+      if (!item) throw new NotFoundException('Media item not found');
       if (item.stockQty < dto.quantity) {
         throw new BadRequestException(
           `สต็อก ${item.name} เหลือ ${item.stockQty} ${item.unit} (ขอ ${dto.quantity})`,

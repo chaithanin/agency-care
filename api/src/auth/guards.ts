@@ -52,11 +52,11 @@ export class RolesGuard implements CanActivate {
     ]);
     if (!required || required.length === 0) return true;
     const { user } = context.switchToHttp().getRequest();
-    if (!user) throw new ForbiddenException('คุณไม่มีสิทธิ์เข้าถึงส่วนนี้');
+    if (!user) throw new ForbiddenException('You do not have access to this section');
     // manager and super_admin bypass all role checks
     if (user.role === 'manager' || user.role === 'super_admin') return true;
     if (!required.includes(user.role)) {
-      throw new ForbiddenException('คุณไม่มีสิทธิ์เข้าถึงส่วนนี้');
+      throw new ForbiddenException('You do not have access to this section');
     }
     return true;
   }

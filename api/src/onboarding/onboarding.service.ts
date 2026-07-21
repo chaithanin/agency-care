@@ -37,7 +37,7 @@ export class OnboardingService {
     const existing = await this.prisma.agencyOnboarding.findUnique({ where: { agencyId } });
     if (existing) return existing;
     const agency = await this.prisma.agency.findUnique({ where: { id: agencyId } });
-    if (!agency) throw new NotFoundException('ไม่พบ Agency');
+    if (!agency) throw new NotFoundException('Agency not found');
     return this.prisma.agencyOnboarding.create({
       data: {
         agencyId, employeeId: employeeId ?? null, createdById: createdById ?? null,
@@ -53,7 +53,7 @@ export class OnboardingService {
   // ติ๊ก/ยกเลิกติ๊ก 1 ข้อ — ถ้าครบทุกข้อ ปิดงาน + set agency ACTIVE
   async toggleItem(agencyId: string, key: string, done: boolean, userId?: string) {
     const ob = await this.prisma.agencyOnboarding.findUnique({ where: { agencyId } });
-    if (!ob) throw new NotFoundException('ยังไม่ได้เริ่ม onboarding');
+    if (!ob) throw new NotFoundException('Onboarding has not started');
     const items = (ob.items as unknown as Item[]).map((it) =>
       it.key === key ? { ...it, done, doneAt: done ? new Date().toISOString() : null, doneById: done ? userId ?? null : null } : it,
     );

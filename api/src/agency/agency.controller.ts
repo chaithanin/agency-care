@@ -21,7 +21,7 @@ export class AgencyController {
   @Post(':id/agreement-file')
   @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } }))
   async uploadAgreementFile(@Param('id') id: string, @UploadedFile() file: Express.Multer.File) {
-    if (!file) throw new BadRequestException('กรุณาแนบไฟล์');
+    if (!file) throw new BadRequestException('Please attach a file');
     const { path } = await this.storage.savePrivate(file, 'agreements');
     return this.service.addAgreementFile(id, { name: file.originalname, path, type: file.mimetype, size: file.size });
   }
@@ -32,7 +32,7 @@ export class AgencyController {
     if (!path) throw new BadRequestException('missing path');
     // ยืนยันว่า path เป็นของ agency นี้จริง (กันเดา path)
     const ok = await this.service.agencyHasFile(id, path);
-    if (!ok) throw new BadRequestException('ไม่พบไฟล์');
+    if (!ok) throw new BadRequestException('File not found');
     const { buffer, contentType } = await this.storage.getPrivate(path);
     res.setHeader('Content-Type', contentType);
     res.setHeader('Content-Disposition', 'inline');
