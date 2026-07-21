@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type CSSProperties } from 'react';
 import {
   Box, Typography, Paper, Stack, TextField, MenuItem, Button, Chip,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow, CircularProgress, Alert,
 } from '@mui/material';
 import DownloadIcon from '@mui/icons-material/Download';
+import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
 import { api, errMsg } from '../api/client';
+import { exportTableToPdf } from '../utils/exportPdf';
 
 type Row = {
   planId: string; visitDate: string; agency: string; agencyCode: string; sales: string;
@@ -68,6 +70,8 @@ export default function VisitSummaryReportPage() {
     URL.revokeObjectURL(url);
   };
 
+  const exportPdf = () => exportTableToPdf('visit-summary-print', `visit-summary-${from}_${to}`, `Visit Summary Report · ${from} → ${to}`);
+
   return (
     <Box sx={{ p: 2 }}>
       <Typography variant="h5" fontWeight={700} sx={{ mb: 2 }}>Visit Summary Report</Typography>
@@ -99,6 +103,7 @@ export default function VisitSummaryReportPage() {
         <TextField size="small" placeholder="Search agency / sales / summary" value={q} onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 200 }} />
         <Box sx={{ flex: 1 }} />
         <Button variant="outlined" startIcon={<DownloadIcon />} onClick={exportCsv} disabled={!rows.length}>Export CSV</Button>
+        <Button variant="contained" color="error" startIcon={<PictureAsPdfIcon />} onClick={exportPdf} disabled={!rows.length}>Export PDF</Button>
       </Stack>
 
       {err && <Alert severity="error" sx={{ mb: 2 }}>{err}</Alert>}
@@ -133,6 +138,59 @@ export default function VisitSummaryReportPage() {
           </TableContainer>
         </>
       )}
+
+      {/* Off-screen full-column table used only for PDF export — every field, full wrapped text */}
+      <Box sx={{ position: 'absolute', left: -99999, top: 0, width: 1600, bgcolor: '#fff' }} aria-hidden>
+        <Box id="visit-summary-print" sx={{ p: 2, bgcolor: '#fff' }}>
+          <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 2 }}>Visit Summary Report</div>
+          <div style={{ fontSize: 12, color: '#555', marginBottom: 10 }}>
+            {from} → {to}
+            {employeeId && ` · Sales: ${emps.find((e) => e.id === employeeId)?.name ?? employeeId}`}
+            {result && ` · Result: ${result}`}
+            {q.trim() && ` · Search: "${q.trim()}"`}
+            {` · ${rows.length} visits`}
+          </div>
+          {kpi && (
+            <div style={{ fontSize: 11, color: '#333', marginBottom: 10 }}>
+              Today's Plan {kpi.todayPlan} · Completed {kpi.completed} · Pending Reports {kpi.pendingReports}
+              {' '}· No Plan Today {kpi.noPlanToday} · Plans w/o Report {kpi.plansWithoutReport} · Report Completion {kpi.reportCompletionPct}%
+            </div>
+          )}
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontFamily: 'Arial, sans-serif', tableLayout: 'fixed' }}>
+            <colgroup>
+              {[70, 62, 150, 110, 100, 130, 320, 90, 180, 78, 80, 50].map((w, i) => <col key={i} style={{ width: w }} />)}
+            </colgroup>
+            <thead>
+              <tr style={{ background: '#1976d2', color: '#fff' }}>
+                {['Date', 'Code', 'Agency', 'Contact', 'Sales', 'Purpose', 'Conversation Summary', 'Result', 'Next Action', 'Follow-up', 'Interest', 'Leads'].map((h) => (
+                  <th key={h} style={{ border: '1px solid #90caf9', padding: '5px 6px', fontSize: 11, textAlign: 'left', verticalAlign: 'top', wordBreak: 'break-word' }}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => {
+                const td: CSSProperties = { border: '1px solid #ddd', padding: '4px 6px', fontSize: 10.5, textAlign: 'left', verticalAlign: 'top', wordBreak: 'break-word', whiteSpace: 'pre-wrap' };
+                return (
+                  <tr key={r.planId} style={{ background: i % 2 ? '#f6f9ff' : '#fff' }}>
+                    <td style={td}>{fmtDate(r.visitDate)}</td>
+                    <td style={td}>{r.agencyCode || '—'}</td>
+                    <td style={{ ...td, fontWeight: 600 }}>{r.agency}</td>
+                    <td style={td}>{r.contact || '—'}</td>
+                    <td style={td}>{r.sales}</td>
+                    <td style={td}>{r.purpose || '—'}</td>
+                    <td style={td}>{r.conversationSummary || '—'}</td>
+                    <td style={td}>{r.result || '—'}</td>
+                    <td style={td}>{r.nextAction || '—'}</td>
+                    <td style={td}>{fmtDate(r.followUpDate)}</td>
+                    <td style={td}>{r.interestLevel || '—'}</td>
+                    <td style={{ ...td, textAlign: 'center' }}>{r.newLeads}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </Box>
+      </Box>
     </Box>
   );
 }
