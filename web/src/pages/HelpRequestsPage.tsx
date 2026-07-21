@@ -32,8 +32,8 @@ const STATUS_COLOR: Record<string, 'default' | 'info' | 'warning' | 'success' | 
   pending: 'warning', accepted: 'info', in_progress: 'info', waiting: 'default',
   completed: 'success', cancelled: 'default', rejected: 'error',
 };
-const label = (s: string) => (s ?? '').replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase());
-const STATUS_FLOW = ['in_progress', 'waiting', 'completed', 'cancelled'];
+const STATUS_LABEL: Record<string, string> = { in_progress: 'On Process', completed: 'Done' };
+const label = (s: string) => STATUS_LABEL[s] ?? (s ?? '').replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase());
 
 export default function HelpRequestsPage() {
   const { user } = useAuth();
@@ -222,10 +222,17 @@ export default function HelpRequestsPage() {
                       <Button size="small" variant="outlined" color="error" startIcon={<CloseIcon />} onClick={() => { setRejectReason(''); setRejectFor(detail); }}>Reject</Button>
                     </>
                   )}
-                  {['accepted', 'in_progress', 'waiting'].includes(detail.status) && (
-                    <TextField select size="small" label="Update status" value="" onChange={(e) => setStatus(detail, e.target.value)} sx={{ minWidth: 170 }}>
-                      {STATUS_FLOW.map((s) => <MenuItem key={s} value={s}>{label(s)}</MenuItem>)}
-                    </TextField>
+                  {['pending', 'accepted', 'in_progress', 'waiting'].includes(detail.status) && (
+                    <>
+                      {detail.status !== 'in_progress' && (
+                        <Button size="small" variant="outlined" color="info" onClick={() => setStatus(detail, 'in_progress')}>On Process</Button>
+                      )}
+                      <Button size="small" variant="contained" color="primary" onClick={() => setStatus(detail, 'completed')}>Done</Button>
+                      <TextField select size="small" label="More" value="" onChange={(e) => setStatus(detail, e.target.value)} sx={{ minWidth: 120 }}>
+                        <MenuItem value="waiting">Waiting</MenuItem>
+                        <MenuItem value="cancelled">Cancelled</MenuItem>
+                      </TextField>
+                    </>
                   )}
                 </Stack>
               )}
