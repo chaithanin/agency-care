@@ -1593,5 +1593,21 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       await this.$executeRawUnsafe(`ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "${col}" ${type}`).catch(() => {});
     }
     this.logger.log('Management task fields ready');
+
+    // ── Legacy separation fields (customer_leads / bookings / agencies) ──
+    const legacyCols: [string, string][] = [
+      ['data_source', "TEXT DEFAULT 'system'"], ['data_scope', "TEXT DEFAULT 'operational'"],
+      ['report_eligible', 'BOOLEAN DEFAULT true'], ['import_batch_id', 'TEXT'],
+      ['imported_at', 'TIMESTAMP(3)'], ['original_created_at', 'TIMESTAMP(3)'],
+      ['external_record_id', 'TEXT'], ['activated_at', 'TIMESTAMP(3)'], ['activated_by_user_id', 'TEXT'],
+    ];
+    for (const table of ['customer_leads', 'bookings', 'agencies']) {
+      for (const [col, type] of legacyCols) {
+        await this.$executeRawUnsafe(`ALTER TABLE "${table}" ADD COLUMN IF NOT EXISTS "${col}" ${type}`).catch(() => {});
+      }
+      await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "${table}_data_scope_idx" ON "${table}" ("data_scope")`).catch(() => {});
+      await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "${table}_report_eligible_idx" ON "${table}" ("report_eligible")`).catch(() => {});
+    }
+    this.logger.log('Legacy separation fields ready');
   }
 }

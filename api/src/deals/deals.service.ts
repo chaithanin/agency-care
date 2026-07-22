@@ -130,6 +130,8 @@ export class DealsService {
     if (f.owner) and.push({ OR: [{ saleId: f.owner }, { closerId: f.owner }] });
     if (and.length) where.AND = and;
 
+    // แสดงเฉพาะดีลที่ใช้งานจริง — ดีลที่ import (legacy) อยู่ที่หน้า /venio
+    (where as any).dataScope = { not: 'legacy' };
     const [stages, deals] = await Promise.all([
       this.prisma.dealStage.findMany({ orderBy: { sortOrder: 'asc' } }),
       this.prisma.booking.findMany({ where, take: 3000 }),
@@ -582,6 +584,7 @@ export class DealsService {
       where[field] = range;
     }
 
+    (where as any).dataScope = { not: 'legacy' };
     const deals = await this.prisma.booking.findMany({ where, orderBy: { updatedAt: 'desc' }, take: 2000 });
 
     // ชื่อ sale/closer/agency

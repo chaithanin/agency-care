@@ -74,6 +74,7 @@ import { InsightsModule } from './insights/insights.module';
 import { UnitRequestModule } from './unit-request/unit-request.module';
 import { DailyComplianceModule } from './daily-compliance/daily-compliance.module';
 import { ManagementModule } from './management/management.module';
+import { LegacyModule } from './legacy/legacy.module';
 
 @Module({
   imports: [
@@ -107,6 +108,7 @@ import { ManagementModule } from './management/management.module';
     NotificationModule,
     DailyComplianceModule,
     ManagementModule,
+    LegacyModule,
     ModelModule,
     RouteModule,
     AutoAssignModule,
