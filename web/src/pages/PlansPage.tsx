@@ -189,6 +189,7 @@ export default function PlansPage() {
       });
       setBulkMsg(`Created ${data.created} plans successfully`);
       setBulkSelected([]);
+      if (data?.pendingWarning) setPendingBlock({ message: data.pendingWarning.message, pending: data.pendingWarning.pending ?? [] });
       loadPlans();
     } catch (e: any) {
       const d = e?.response?.data;
@@ -240,7 +241,7 @@ export default function PlansPage() {
 
     setCreateLoading(true);
     try {
-      await api.post('/visits/plans', {
+      const { data: created } = await api.post('/visits/plans', {
         agencyId: form.agencyId,
         employeeId: form.employeeId,
         planDate: form.date,
@@ -256,6 +257,8 @@ export default function PlansPage() {
       setForm({ agencyId: '', employeeId: '', date: todayStr(), note: '', actionType: 'AG Bring Customer', requestDetails: '', priority: 'medium', isRecurring: false, recurringFreq: 'monthly', recurringUntil: '' });
       setAgencySearch('');
       setError('');
+      // สร้างแผนสำเร็จแล้ว — ถ้ามี report ค้าง แค่เตือน (ไม่บล็อก)
+      if (created?.pendingWarning) setPendingBlock({ message: created.pendingWarning.message, pending: created.pendingWarning.pending ?? [] });
       loadPlans();
     } catch (e: any) {
       const d = e?.response?.data;
@@ -938,24 +941,26 @@ export default function PlansPage() {
 
       <AgencyCard agencyId={cardFor} onClose={() => setCardFor(null)} />
 
-      {/* เฟส 2 — report ค้าง บล็อกสร้างแผนใหม่ */}
+      {/* เฟส 2 — report ค้าง: เตือน (ไม่บล็อก) แผนถูกสร้างแล้ว */}
       <Dialog open={!!pendingBlock} onClose={() => setPendingBlock(null)} maxWidth="xs" fullWidth>
-        <DialogTitle sx={{ color: 'error.main', fontWeight: 700 }}>⛔ Pending Reports</DialogTitle>
+        <DialogTitle sx={{ color: 'warning.main', fontWeight: 700 }}>⚠️ Pending Reports</DialogTitle>
         <DialogContent dividers>
-          <Alert severity="error" sx={{ mb: 1.5 }}>{pendingBlock?.message}</Alert>
-          <Typography fontSize={13} fontWeight={700} sx={{ mb: 0.5 }}>Please complete these reports first:</Typography>
+          <Alert severity="success" sx={{ mb: 1 }}>Plan created successfully.</Alert>
+          <Alert severity="warning" sx={{ mb: 1.5 }}>{pendingBlock?.message}</Alert>
+          <Typography fontSize={13} fontWeight={700} sx={{ mb: 0.5 }}>Reports still waiting to be completed:</Typography>
           <Stack spacing={0.5}>
             {(pendingBlock?.pending ?? []).map((p) => (
               <Stack key={p.planId} direction="row" alignItems="center" spacing={1}
                 sx={{ p: 0.75, borderRadius: 1, bgcolor: 'action.hover', cursor: 'pointer', '&:hover': { bgcolor: 'action.selected' } }}
                 onClick={() => { window.location.href = `/visits/${p.planId}`; }}>
                 <Typography fontSize={13} sx={{ flex: 1 }} fontWeight={600}>{p.agency}</Typography>
-                <Typography fontSize={11} color="error.main">Missing: {p.missing.join(', ')}</Typography>
+                <Typography fontSize={11} color="warning.main">Missing: {p.missing.join(', ')}</Typography>
               </Stack>
             ))}
           </Stack>
+          <Typography fontSize={11} color="text.secondary" sx={{ mt: 1.5 }}>Click a row to open and complete that report.</Typography>
         </DialogContent>
-        <DialogActions><Button onClick={() => setPendingBlock(null)}>Close</Button></DialogActions>
+        <DialogActions><Button onClick={() => setPendingBlock(null)}>Got it</Button></DialogActions>
       </Dialog>
     </Box>
   );

@@ -93,7 +93,7 @@ export class VisitService {
     ]);
     if (!agency) throw new NotFoundException('Agency not found');
     if (!employee) throw new NotFoundException('Employee not found');
-    await this.assertNoPendingReports(dto.employeeId); // ⭐ เฟส 2 — มี report ค้าง สร้างแผนใหม่ไม่ได้
+    const pendingWarning = await this.checkPendingReports(dto.employeeId); // ⭐ เฟส 2 — เตือน report ค้าง (ไม่บล็อก)
 
     const baseData = {
       agencyId: dto.agencyId,
@@ -113,7 +113,7 @@ export class VisitService {
       });
       await this.auditPlan(userId, 'create', plan.id, { after: { agency: agency.name, employee: employee.name, actionType: dto.actionType, planDate: dto.planDate } });
       this.realtime.emitChange('plans', { agencyId: dto.agencyId });
-      return plan;
+      return { ...plan, pendingWarning };
     }
 
     // Build recurring dates
@@ -132,7 +132,7 @@ export class VisitService {
     });
     await this.auditPlan(userId, 'create', dto.agencyId, { after: { agency: agency.name, employee: employee.name, actionType: dto.actionType, recurring: true, count: dates.length } });
     this.realtime.emitChange('plans', { agencyId: dto.agencyId });
-    return { created: dates.length };
+    return { created: dates.length, pendingWarning };
   }
 
   // Bulk create — หลาย agency วันเดียวกัน
@@ -147,7 +147,7 @@ export class VisitService {
   }, userId?: string) {
     if (!dto.agencyIds?.length) return { created: 0 };
     if (!dto.employeeId) throw new BadRequestException('Please select a seller');
-    await this.assertNoPendingReports(dto.employeeId); // ⭐ เฟส 2 — report ค้าง สร้างแผนใหม่ไม่ได้
+    const pendingWarning = await this.checkPendingReports(dto.employeeId); // ⭐ เฟส 2 — เตือน report ค้าง (ไม่บล็อก)
     const dateStr = dto.planDate || (dto as { date?: string }).date;
     const planDate = dateStr ? new Date(dateStr) : new Date(NaN);
     if (isNaN(planDate.getTime())) throw new BadRequestException('Please provide a valid date');
@@ -166,7 +166,7 @@ export class VisitService {
     });
     await this.auditPlan(userId, 'create', dto.employeeId, { after: { employeeId: dto.employeeId, agencyCount: dto.agencyIds.length, planDate: dto.planDate, actionType: dto.actionType ?? 'visit', created: result.count } });
     this.realtime.emitChange('plans', { employeeId: dto.employeeId });
-    return { created: result.count };
+    return { created: result.count, pendingWarning };
   }
 
   // list ตามช่วงวัน/เซลส์ — admin เห็นหมด, sales เห็นเฉพาะตัวเอง
@@ -383,7 +383,8 @@ export class VisitService {
   }
 
   // ── Compliance Engine (เฟส 2) — Pending Report + Plan Validation ──────────
-  static readonly PLAN_GATE_ON = process.env.VISIT_PLAN_GATE !== 'off'; // kill switch
+  // โหมด gate: warn (ค่าเริ่มต้น — เตือนแต่สร้างแผนได้) | block (บล็อกเหมือนเดิม) | off (ไม่ตรวจเลย)
+  static readonly PLAN_GATE_MODE = (process.env.VISIT_PLAN_GATE || 'warn').toLowerCase();
   static readonly PENDING_WINDOW_DAYS = Number(process.env.VISIT_PENDING_DAYS || 7); // นับ report ค้างย้อนหลังกี่วัน
 
   /** รายการ report ค้างของพนักงาน (เยี่ยมแล้ว/check-in แล้วแต่ report ไม่ครบ) ในช่วง N วันล่าสุด */
@@ -424,17 +425,26 @@ export class VisitService {
     return pending;
   }
 
-  /** Gate: มี report ค้าง → สร้าง plan ใหม่ไม่ได้ (เฟส 2 สเปก C) */
-  private async assertNoPendingReports(employeeId: string) {
-    if (!VisitService.PLAN_GATE_ON) return;
+  /**
+   * ตรวจ report ค้าง (เฟส 2 สเปก C)
+   *  - warn  (ค่าเริ่มต้น) → คืน payload ไว้เตือน แต่ยังสร้างแผนได้
+   *  - block → โยน error บล็อกการสร้างแผน (พฤติกรรมเดิม)
+   *  - off   → ไม่ตรวจเลย
+   */
+  private async checkPendingReports(employeeId: string) {
+    const mode = VisitService.PLAN_GATE_MODE;
+    if (mode === 'off') return null;
     const pending = await this.pendingReports(employeeId);
-    if (pending.length > 0) {
-      throw new BadRequestException({
-        code: 'PENDING_REPORTS',
-        message: `You have ${pending.length} pending report(s). Please complete them before creating a new plan.`,
-        pending: pending.map((p) => ({ planId: p.planId, agency: p.agency, missing: p.missing })),
-      });
+    if (!pending.length) return null;
+    const payload = {
+      code: 'PENDING_REPORTS',
+      message: `You have ${pending.length} pending report(s). Please complete them.`,
+      pending: pending.map((p) => ({ planId: p.planId, agency: p.agency, missing: p.missing })),
+    };
+    if (mode === 'block') {
+      throw new BadRequestException({ ...payload, message: `${payload.message.replace(/\.$/, '')} before creating a new plan.` });
     }
+    return payload; // soft warning
   }
 
   /** compliance ของ user ปัจจุบัน (หรือ employeeId ที่ manager ระบุ) */
