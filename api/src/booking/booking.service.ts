@@ -97,7 +97,13 @@ export class BookingService {
     delete data.id; delete data.bookingNo; delete data.createdAt; delete data.updatedAt; delete data.createdById;
     delete data.agencyName; delete data.projectDisplay; delete data.saleName;
     for (const k of ['sellingPrice', 'discount', 'bookingFee', 'deposit']) if (k in data) data[k] = data[k] === '' || data[k] == null ? null : Number(data[k]);
-    for (const k of ['bookingDate', 'expireDate']) if (data[k]) data[k] = new Date(data[k] as string);
+    // "" ต้องกลายเป็น null ไม่ใช่ปล่อยเป็นสตริงว่าง (Prisma จะ error: Expected ISO-8601 DateTime)
+    for (const k of ['bookingDate', 'expireDate']) {
+      if (k in data) {
+        const d = data[k] ? new Date(data[k] as string) : null;
+        data[k] = d && !isNaN(d.getTime()) ? d : null;
+      }
+    }
     const b = await this.prisma.booking.update({ where: { id }, data: data as never });
     await this.audit.log(userId, 'update', 'booking', id, { changes: Object.keys(data) });
     return b;

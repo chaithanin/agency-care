@@ -93,9 +93,9 @@ export default function BookingPage() {
         projectName: form.projectId === '__other__' ? form.projectName : '',
       };
       if (editId) {
-        // แก้ไข: ห้ามส่ง relation id ที่ว่าง (Prisma จะพัง) และไม่เปลี่ยน stage จากฟอร์ม
-        for (const k of ['projectId', 'agencyId', 'saleId', 'unitId']) if (!payload[k]) delete payload[k];
-        delete payload.status;
+        // แก้ไข: ส่งเฉพาะช่องที่กรอกจริง — ไม่งั้นค่าว่างจะไปทับข้อมูลเดิมที่ฟอร์มไม่ได้โหลดมา
+        for (const k of Object.keys(payload)) if (payload[k] === '' || payload[k] == null) delete payload[k];
+        delete payload.status; // เปลี่ยน stage ด้วยปุ่ม ← / → เท่านั้น
         await api.patch(`/bookings/${editId}`, payload);
       } else {
         await api.post('/bookings', payload);
@@ -108,7 +108,8 @@ export default function BookingPage() {
     setForm({
       ...emptyForm,
       projectName: b.projectName ?? '', agencyId: b.agencyId ?? '', agencyName: b.agencyName ?? '',
-      unit: b.unit ?? '', sellingPrice: b.sellingPrice != null ? String(b.sellingPrice) : '',
+      building: b.building ?? '', floor: b.floor ?? '', unit: b.unit ?? '', roomType: b.roomType ?? '',
+      sellingPrice: b.sellingPrice != null ? String(b.sellingPrice) : '',
       customerName: b.customerName ?? '', agentName: b.agentName ?? '',
       bookingFee: b.bookingFee != null ? String(b.bookingFee) : '',
       deposit: b.deposit != null ? String(b.deposit) : '',
