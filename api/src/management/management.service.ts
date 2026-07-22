@@ -85,7 +85,7 @@ export class ManagementService {
   async team() {
     const today = this.today();
     const emps = await this.prisma.employee.findMany({
-      where: { isActive: true, position: { in: ['sales', 'closer', 'admin'] as never } },
+      where: { isActive: true, position: { in: ['sales', 'closer', 'agency_support', 'agency_support_manager'] as never } },
       select: { id: true, name: true, position: true, userId: true },
       orderBy: { name: 'asc' },
     });
