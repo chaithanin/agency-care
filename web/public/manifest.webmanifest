@@ -1,13 +1,14 @@
 {
   "name": "Agency Care",
   "short_name": "AgencyCare",
-  "description": "ระบบจัดการ Agency ภาคสนาม",
+  "description": "Field agency management system — Connect · Visit · Grow",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#1e88e5",
+  "background_color": "#01030d",
+  "theme_color": "#01030d",
   "icons": [
-    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
-    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

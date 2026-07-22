@@ -325,7 +325,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column', p: 1.5 }}>
       {/* Logo */}
       <Box sx={{ px: 1, py: 1.5, mb: 1, textAlign: 'center' }}>
-        <Box component="img" src="/logo.png" alt="Agency Care" sx={{ width: '100%', maxWidth: 180, height: 'auto', display: 'block', mx: 'auto' }} />
+        <Box component="img" src="/logo.png" alt="Agency Care" sx={{ width: '100%', maxWidth: 180, height: 'auto', display: 'block', mx: 'auto', borderRadius: 2 }} />
       </Box>
 
       {/* Nav */}
