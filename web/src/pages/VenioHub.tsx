@@ -1,4 +1,5 @@
 import HubTabs from '../components/HubTabs';
+import LegacyDataPage from './LegacyDataPage';
 import VenioDealPage from './VenioDealPage';
 import VenioExpensePage from './VenioExpensePage';
 import VenioInsightsPage from './VenioInsightsPage';
@@ -9,6 +10,7 @@ export default function VenioHub() {
   return (
     <HubTabs
       tabs={[
+        { key: 'legacy', label: 'Legacy Data', render: () => <LegacyDataPage /> },
         { key: 'deals', label: 'Deals', render: () => <VenioDealPage /> },
         { key: 'expense', label: 'Expense', render: () => <VenioExpensePage /> },
         { key: 'insights', label: 'Insights', render: () => <VenioInsightsPage /> },

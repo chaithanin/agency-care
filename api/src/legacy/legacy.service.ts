@@ -73,7 +73,15 @@ export class LegacyService {
       };
       const venio = await mark('venio_import', rule.venio);
       const excel = await mark('excel_import', `NOT (${rule.venio}) AND ${rule.excel}`);
-      result[table] = { venio, excel };
+      // unknown source → legacy ด้วย (ตามที่ Management ตัดสินใจ) แต่ติดป้ายแยกไว้ให้ตรวจย้อนหลังได้
+      let unknown = 0;
+      if (opts.includeUnknown !== false) {
+        const hasCreatedBy = table === 'bookings' ? 'created_by_id IS NOT NULL'
+          : table === 'agencies' ? 'added_by_id IS NOT NULL' : 'FALSE';
+        unknown = await mark('unknown_import' as never,
+          `NOT (${rule.venio}) AND NOT (${rule.excel}) AND NOT (${hasCreatedBy})`);
+      }
+      result[table] = { venio, excel, unknown };
     }
     await this.audit.log(user.id, 'update', 'legacy_backfill', batch, { result, batch }).catch(() => {});
     this.logger.log(`legacy backfill ${batch}: ${JSON.stringify(result)}`);
