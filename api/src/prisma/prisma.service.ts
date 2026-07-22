@@ -29,9 +29,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       this.logger.warn(`Broadcast migration deferred: ${String(err).slice(0, 200)}`),
     );
 
-    // Add 30 second timeout for migrations
+    // Add timeout for migrations (migration ยาวขึ้นเรื่อย ๆ — 30s ไม่พอ)
     const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('Migration timeout')), 30000),
+      setTimeout(() => reject(new Error('Migration timeout')), 180000),
     );
 
     Promise.race([migrationPromise, timeoutPromise]).catch((err) =>
@@ -1601,12 +1601,11 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       ['imported_at', 'TIMESTAMP(3)'], ['original_created_at', 'TIMESTAMP(3)'],
       ['external_record_id', 'TEXT'], ['activated_at', 'TIMESTAMP(3)'], ['activated_by_user_id', 'TEXT'],
     ];
+    // รวมเป็น ALTER เดียวต่อตาราง — แยกทีละคอลัมน์ทำให้ migration timeout
+    const addCols = legacyCols.map(([c, t]) => `ADD COLUMN IF NOT EXISTS "${c}" ${t}`).join(', ');
     for (const table of ['customer_leads', 'bookings', 'agencies']) {
-      for (const [col, type] of legacyCols) {
-        await this.$executeRawUnsafe(`ALTER TABLE "${table}" ADD COLUMN IF NOT EXISTS "${col}" ${type}`).catch(() => {});
-      }
+      await this.$executeRawUnsafe(`ALTER TABLE "${table}" ${addCols}`).catch(() => {});
       await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "${table}_data_scope_idx" ON "${table}" ("data_scope")`).catch(() => {});
-      await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "${table}_report_eligible_idx" ON "${table}" ("report_eligible")`).catch(() => {});
     }
     this.logger.log('Legacy separation fields ready');
   }
