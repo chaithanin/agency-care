@@ -43,8 +43,10 @@ export class LegacyService {
       const total = await this.count(table, '1=1');
       const venio = await this.count(table, rule.venio);
       const excel = await this.count(table, `NOT (${rule.venio}) AND ${rule.excel}`);
-      // system = มีคนสร้างจริงในระบบ (มี created_by_id) และไม่ใช่ import
-      const hasCreatedBy = table === 'customer_leads' ? 'FALSE' : 'created_by_id IS NOT NULL';
+      // system = มีคนสร้างจริงในระบบ และไม่ใช่ import (แต่ละตารางใช้คอลัมน์ผู้สร้างต่างกัน)
+      const hasCreatedBy = table === 'bookings' ? 'created_by_id IS NOT NULL'
+        : table === 'agencies' ? 'added_by_id IS NOT NULL'
+        : 'FALSE'; // customer_leads ไม่มีคอลัมน์ผู้สร้าง → จัดเป็น unknown ให้ Admin ตรวจ
       const system = await this.count(table, `NOT (${rule.venio}) AND NOT (${rule.excel}) AND ${hasCreatedBy}`);
       const unknown = total - venio - excel - system;
       out[table] = { total, venio, excel, system, unknown: unknown < 0 ? 0 : unknown };
