@@ -24,6 +24,11 @@ interface NotifSetting {
   channelSms: boolean;
 }
 
+interface CatalogItem {
+  key: string; category: string; label: string; time: string; days: string;
+  channels: string[]; to: string; description: string; control: string;
+}
+
 interface NotifTemplate {
   id: string;
   name: string;
@@ -87,6 +92,7 @@ export default function NotificationCenterPage() {
   const { t } = useT();
   const [tab, setTab] = useState(0);
   const [settings, setSettings] = useState<NotifSetting[]>([]);
+  const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [logs, setLogs] = useState<NotifLog[]>([]);
   const [loadingSettings, setLoadingSettings] = useState(true);
   const [loadingLogs, setLoadingLogs] = useState(false);
@@ -200,6 +206,7 @@ export default function NotificationCenterPage() {
     } finally {
       setLoadingSettings(false);
     }
+    api.get<CatalogItem[]>('/notifications/scheduled-catalog').then((r) => setCatalog(r.data)).catch(() => {});
   };
 
   const fetchLogs = async () => {
@@ -394,6 +401,44 @@ export default function NotificationCenterPage() {
                 </Grid>
               ))}
             </Grid>
+          )}
+
+          {/* All scheduled notifications (system catalog, read-only) */}
+          {catalog.length > 0 && (
+            <Box mt={4}>
+              <Typography variant="subtitle1" fontWeight={700} mb={0.5}>All Scheduled Notifications</Typography>
+              <Typography variant="caption" color="text.secondary" sx={{ mb: 2, display: 'block' }}>
+                Every automated notification configured in the system ({catalog.length})
+              </Typography>
+              {[...new Set(catalog.map((c) => c.category))].map((cat) => (
+                <Box key={cat} mb={2}>
+                  <Typography variant="overline" color="text.secondary">{cat}</Typography>
+                  <Grid container spacing={2} sx={{ mt: 0 }}>
+                    {catalog.filter((c) => c.category === cat).map((c) => (
+                      <Grid item xs={12} sm={6} md={4} key={c.key}>
+                        <Card variant="outlined" sx={{ borderLeft: '4px solid #0ea5e9', height: '100%' }}>
+                          <CardContent sx={{ py: 1.5 }}>
+                            <Box display="flex" alignItems="center" justifyContent="space-between" gap={1} mb={0.5}>
+                              <Typography variant="subtitle2" fontWeight={700} sx={{ lineHeight: 1.2 }}>{c.label}</Typography>
+                              <Chip label={c.time} size="small" color="primary" variant="outlined" sx={{ fontWeight: 700, flexShrink: 0 }} />
+                            </Box>
+                            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>{c.description}</Typography>
+                            <Box display="flex" flexWrap="wrap" gap={0.5} alignItems="center">
+                              {c.channels.map((ch) => <Chip key={ch} label={ch} size="small" sx={{ height: 20, fontSize: 10 }} />)}
+                              <Chip label={`👤 ${c.to}`} size="small" variant="outlined" sx={{ height: 20, fontSize: 10 }} />
+                              <Chip label={c.days} size="small" variant="outlined" sx={{ height: 20, fontSize: 10 }} />
+                              <Chip label={c.control} size="small"
+                                color={c.control === 'Configurable' || c.control === 'Settings toggle' ? 'success' : c.control === 'Env' ? 'warning' : 'default'}
+                                variant="outlined" sx={{ height: 20, fontSize: 10 }} />
+                            </Box>
+                          </CardContent>
+                        </Card>
+                      </Grid>
+                    ))}
+                  </Grid>
+                </Box>
+              ))}
+            </Box>
           )}
 
           {/* LINE OA info */}
