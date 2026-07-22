@@ -185,6 +185,9 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/price-list', label: 'Price List', icon: <SellRoundedIcon /> },
       { to: '/team', label: 'Team', icon: <GroupsRoundedIcon /> },
     ] },
+    { key: 'mgmt', label: 'Management', items: [
+      { to: '/management', label: 'Management', icon: <AssignmentRoundedIcon /> },
+    ] },
     { key: 'field', label: 'Field', items: [
       { to: '/plans', label: 'Activity Plan', icon: <DirectionsWalkRoundedIcon /> },
       { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
@@ -232,6 +235,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/regulations', label: 'Rules & Regulations', icon: <MenuBookRoundedIcon /> },
     { to: '/help-requests', label: 'Request Help', icon: <HelpOutlineRoundedIcon /> },
     { to: '/my-visits', label: 'Activity Plan', icon: <DirectionsWalkRoundedIcon /> },
+    { to: '/management/my-tasks', label: 'My Tasks', icon: <AssignmentRoundedIcon /> },
     { to: '/customers', label: 'My Leads', icon: <PeopleAltRoundedIcon /> },
     { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },
     { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },

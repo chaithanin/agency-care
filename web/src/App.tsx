@@ -44,6 +44,11 @@ import VisitSummaryReportPage from './pages/VisitSummaryReportPage';
 import AgencyInfoFormPage from './pages/AgencyInfoFormPage';
 import SettingsPage from './pages/SettingsPage';
 import DailyComplianceSettingsPage from './pages/DailyComplianceSettingsPage';
+import ManagementDashboard from './pages/management/ManagementDashboard';
+import ManagementTasks from './pages/management/ManagementTasks';
+import TaskDetailPage from './pages/management/TaskDetailPage';
+import MyTasksPage from './pages/management/MyTasksPage';
+import MgmtTeamPage from './pages/management/TeamPage';
 import LeavePage from './pages/LeavePage';
 import NotificationCenterPage from './pages/NotificationCenterPage';
 import PrPage from './pages/PrPage';
@@ -154,6 +159,11 @@ export default function App() {
             <Route path="/leave" element={<LeavePage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/daily-compliance-settings" element={<DailyComplianceSettingsPage />} />
+            <Route path="/management" element={<ManagementDashboard />} />
+            <Route path="/management/tasks" element={<ManagementTasks />} />
+            <Route path="/management/tasks/:id" element={<TaskDetailPage />} />
+            <Route path="/management/team" element={<MgmtTeamPage />} />
+            <Route path="/management/my-tasks" element={<MyTasksPage />} />
             <Route path="/notification-center" element={<NotificationCenterPage />} />
             <Route path="/approvals" element={<ApprovalCenterPage />} />
             <Route path="/ai-center" element={<AiHub />} />
@@ -184,6 +194,8 @@ export default function App() {
           <>
             <Route path="/" element={<Navigate to="/agency-matrix" replace />} />
             <Route path="/my-visits" element={<MyVisitsPage />} />
+            <Route path="/management/my-tasks" element={<MyTasksPage />} />
+            <Route path="/management/tasks/:id" element={<TaskDetailPage />} />
             <Route path="/office-visits" element={<OfficeVisitsPage />} />
             <Route path="/help-requests" element={<HelpRequestsPage />} />
             <Route path="/news" element={<NewsFeedPage />} />

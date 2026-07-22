@@ -1580,5 +1580,18 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       ).catch(() => {});
     }
     this.logger.log('Scheduled notification settings seeded');
+
+    // ── Management task flow: สถานะใหม่ + ฟิลด์สำหรับ มอบหมาย→ทำ→ส่งตรวจ→อนุมัติ ──
+    for (const v of ['waiting', 'submitted']) {
+      await this.$executeRawUnsafe(`ALTER TYPE "TaskStatus" ADD VALUE IF NOT EXISTS '${v}'`).catch(() => {});
+    }
+    for (const [col, type] of [
+      ['checklist', 'JSONB DEFAULT \'[]\''], ['started_at', 'TIMESTAMP(3)'], ['submitted_at', 'TIMESTAMP(3)'],
+      ['approved_at', 'TIMESTAMP(3)'], ['approved_by_id', 'TEXT'], ['reject_reason', 'TEXT'],
+      ['project_name', 'TEXT'], ['unit_no', 'TEXT'],
+    ] as [string, string][]) {
+      await this.$executeRawUnsafe(`ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "${col}" ${type}`).catch(() => {});
+    }
+    this.logger.log('Management task fields ready');
   }
 }

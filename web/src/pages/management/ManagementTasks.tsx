@@ -1,0 +1,112 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Box, Button, CircularProgress, Grid, InputAdornment, Paper, Stack, TextField, Typography,
+} from '@mui/material';
+import SearchIcon from '@mui/icons-material/Search';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { api } from '../../api/client';
+import MgmtNav from './MgmtNav';
+import AssignTaskWizard from './AssignTaskWizard';
+import { BIG, dueText, shownStatus } from './mgmt';
+
+interface Task {
+  id: string; title: string; status: string; assignee?: string | null;
+  dueDate?: string | null; overdueDays: number; unitNo?: string | null;
+  projectName?: string | null; customerName?: string | null;
+}
+
+const FILTERS = [
+  { k: 'all', l: 'All tasks' }, { k: 'today', l: 'Today' }, { k: 'overdue', l: 'Overdue' },
+  { k: 'awaiting', l: 'Waiting for approval' }, { k: 'done', l: 'Completed' },
+];
+
+export default function ManagementTasks() {
+  const [sp, setSp] = useSearchParams();
+  const filter = sp.get('filter') ?? 'all';
+  const [search, setSearch] = useState('');
+  const [rows, setRows] = useState<Task[] | null>(null);
+  const [open, setOpen] = useState(false);
+  const nav = useNavigate();
+
+  const load = useCallback(() => {
+    setRows(null);
+    api.get<Task[]>('/management/tasks', { params: { filter, search } })
+      .then((r) => setRows(r.data)).catch(() => setRows([]));
+  }, [filter, search]);
+  useEffect(() => { const t = setTimeout(load, search ? 350 : 0); return () => clearTimeout(t); }, [load, search]);
+
+  const bigBtn = { minHeight: BIG.btnHeight, fontSize: BIG.body, fontWeight: 700, textTransform: 'none' as const, borderRadius: 2 };
+
+  return (
+    <Box sx={{ p: { xs: 2, md: 3 } }}>
+      <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'center' }} gap={2} mb={2}>
+        <Typography sx={{ fontSize: BIG.title, fontWeight: 800 }}>All tasks</Typography>
+        <Button variant="contained" onClick={() => setOpen(true)} sx={{ ...bigBtn, px: 4, fontSize: 20 }}>+ Assign a new task</Button>
+      </Stack>
+
+      <MgmtNav />
+
+      {/* ปุ่มกรองขนาดใหญ่ */}
+      <Grid container spacing={1.5} mb={2}>
+        {FILTERS.map((f) => (
+          <Grid item xs={6} sm="auto" key={f.k}>
+            <Button fullWidth variant={filter === f.k ? 'contained' : 'outlined'}
+              onClick={() => { const n = new URLSearchParams(sp); n.set('filter', f.k); setSp(n, { replace: true }); }}
+              sx={{ ...bigBtn, px: 3, borderWidth: 2, '&:hover': { borderWidth: 2 } }}>{f.l}</Button>
+          </Grid>
+        ))}
+      </Grid>
+
+      <TextField
+        fullWidth value={search} onChange={(e) => setSearch(e.target.value)}
+        placeholder="Search by customer, unit, project or person"
+        InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon /></InputAdornment> }}
+        sx={{ mb: 3, '& input': { fontSize: BIG.body, py: 2 } }}
+      />
+
+      {!rows ? <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress /></Box> : (
+        <Stack spacing={1.5}>
+          {rows.length === 0 && (
+            <Paper sx={{ p: 4, textAlign: 'center' }}>
+              <Typography sx={{ fontSize: BIG.body }} color="text.secondary">No tasks found.</Typography>
+            </Paper>
+          )}
+          {rows.map((t) => {
+            const st = shownStatus(t);
+            return (
+              <Paper key={t.id} onClick={() => nav(`/management/tasks/${t.id}`)}
+                sx={{ p: 2.5, borderLeft: `8px solid ${st.bg}`, borderRadius: 2, cursor: 'pointer', '&:hover': { boxShadow: 5 } }}>
+                <Grid container spacing={1.5} alignItems="center">
+                  <Grid item xs={12} md={5}>
+                    <Typography sx={{ fontSize: BIG.body, fontWeight: 800 }}>{t.title}</Typography>
+                    <Typography sx={{ fontSize: 16 }} color="text.secondary">
+                      {[t.projectName, t.unitNo, t.customerName].filter(Boolean).join(' · ') || '—'}
+                    </Typography>
+                  </Grid>
+                  <Grid item xs={6} md={2}>
+                    <Typography sx={{ fontSize: 15 }} color="text.secondary">Responsible</Typography>
+                    <Typography sx={{ fontSize: 17, fontWeight: 700 }}>{t.assignee ?? '—'}</Typography>
+                  </Grid>
+                  <Grid item xs={6} md={2}>
+                    <Typography sx={{ fontSize: 15 }} color="text.secondary">Due</Typography>
+                    <Typography sx={{ fontSize: 17, fontWeight: 700 }}>{dueText(t.dueDate, t.overdueDays)}</Typography>
+                  </Grid>
+                  <Grid item xs={12} md={3}>
+                    <Stack direction="row" spacing={1.5} alignItems="center" justifyContent={{ md: 'flex-end' }}>
+                      <Box sx={{ px: 1.5, py: 0.6, borderRadius: 1.5, bgcolor: st.bg, color: st.color }}>
+                        <Typography sx={{ fontSize: 15, fontWeight: 800 }}>{st.label}</Typography>
+                      </Box>
+                      <Button variant="outlined" sx={{ ...bigBtn, borderWidth: 2, '&:hover': { borderWidth: 2 } }}>Open</Button>
+                    </Stack>
+                  </Grid>
+                </Grid>
+              </Paper>
+            );
+          })}
+        </Stack>
+      )}
+
+      <AssignTaskWizard open={open} onClose={() => setOpen(false)} onDone={load} />
+    </Box>
+  );
+}

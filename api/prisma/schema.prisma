@@ -34,6 +34,8 @@ enum TaskPriority {
 enum TaskStatus {
   pending
   in_progress
+  waiting     // รอข้อมูล — รอลูกค้า/เอกสาร/แผนกอื่น
+  submitted   // รออนุมัติ — ลูกทีมส่งงานกลับมาแล้ว
   done
   overdue
   cancelled
@@ -773,6 +775,15 @@ model Task {
   workflowInstanceId String? @map("workflow_instance_id")
   workflowStep       Int?    @map("workflow_step")
   dealId       String?      @map("deal_id")   // งานที่เกิดจาก Next Follow-up ของดีล
+  // ── Management flow (มอบหมาย → ทำ → ส่งตรวจ → อนุมัติ) ──
+  checklist    Json?        @default("[]")            // [{text, done}]
+  startedAt    DateTime?    @map("started_at")
+  submittedAt  DateTime?    @map("submitted_at")
+  approvedAt   DateTime?    @map("approved_at")
+  approvedById String?      @map("approved_by_id")
+  rejectReason String?      @map("reject_reason")     // เหตุผลตอนส่งกลับให้แก้ไข
+  projectName  String?      @map("project_name")
+  unitNo       String?      @map("unit_no")
   createdAt    DateTime     @default(now()) @map("created_at")
   updatedAt    DateTime     @updatedAt @map("updated_at")
 

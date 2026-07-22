@@ -73,6 +73,7 @@ import { AgencyLocationModule } from './agency-location/agency-location.module';
 import { InsightsModule } from './insights/insights.module';
 import { UnitRequestModule } from './unit-request/unit-request.module';
 import { DailyComplianceModule } from './daily-compliance/daily-compliance.module';
+import { ManagementModule } from './management/management.module';
 
 @Module({
   imports: [
@@ -105,6 +106,7 @@ import { DailyComplianceModule } from './daily-compliance/daily-compliance.modul
     KpiModule,
     NotificationModule,
     DailyComplianceModule,
+    ManagementModule,
     ModelModule,
     RouteModule,
     AutoAssignModule,
