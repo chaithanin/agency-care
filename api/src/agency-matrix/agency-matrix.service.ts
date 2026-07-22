@@ -314,10 +314,10 @@ export class AgencyMatrixService {
 
     const finalStatus = body.status || 'done';
 
-    // Rule 5 — ต้องโทร/LINE ยืนยันนัดก่อน จึงจะติ๊ก Visit Agency (V) ได้ (บังคับลำดับการทำงาน)
-    // ไม่ใช้กับ Visit Us (U) — Agency มาหาเราเอง ไม่ต้องโทรนัดก่อน
-    // ใช้กับการติ๊กเองใน Matrix เท่านั้น; ถ้ามาจาก Appointment ระบบติ๊ก C ให้เอง (Rule 2)
-    if (body.activityType === 'visit' && finalStatus === 'done') {
+    // Rule 5 — เดิมบังคับว่าต้องโทร/LINE (C) ก่อน จึงจะติ๊ก Visit Agency (V) ได้
+    // ปิดเป็นค่าเริ่มต้นแล้ว: เซลส์ไปเยี่ยม+เช็คอินจริงแล้ว ไม่ควรถูกบล็อกไม่ให้บันทึกผลงาน
+    // เปิดกลับได้ด้วย env MATRIX_CALL_FIRST=on
+    if (process.env.MATRIX_CALL_FIRST === 'on' && body.activityType === 'visit' && finalStatus === 'done') {
       const call = await this.prisma.agencyActivityMark.findUnique({
         where: { agencyId_employeeId_date_activityType: { agencyId: body.agencyId, employeeId, date, activityType: 'call' } },
         select: { status: true },
