@@ -218,12 +218,31 @@ export class AgencyService {
     });
   }
 
+  /**
+   * ฟอร์มส่งวันที่มาเป็น "YYYY-MM-DD" แต่ Prisma ต้องการ ISO-8601 DateTime
+   * ไม่แปลงจะ 500: Invalid value ... Expected ISO-8601 DateTime
+   */
+  private coerceDates<T extends Record<string, any>>(obj: T): T {
+    const DATE_FIELDS = ['agreementStartDate', 'agreementExpiry', 'lastSaleDate', 'lastVisitAt', 'lastVerifiedAt'];
+    for (const f of DATE_FIELDS) {
+      const v = (obj as any)[f];
+      if (typeof v === 'string' && v.trim()) {
+        const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(v.trim()) ? `${v.trim()}T00:00:00.000Z` : v);
+        (obj as any)[f] = isNaN(d.getTime()) ? undefined : d;
+      } else if (v === '') {
+        (obj as any)[f] = undefined;
+      }
+    }
+    return obj;
+  }
+
   async create(dto: CreateAgencyDto, userId?: string) {
     // code ว่างได้ → gen ให้อัตโนมัติ (ไม่ชนกับ code เดิม)
     const code = dto.code?.trim() || `AG${Date.now().toString().slice(-8)}`;
     const dup = await this.prisma.agency.findUnique({ where: { code } });
     if (dup) throw new BadRequestException(`Agency code ${code} is already in use`);
     const { profileData: pd, code: _c, ...rest } = dto;
+    this.coerceDates(rest);
     const agency = await this.prisma.agency.create({
       data: { ...rest, code, ...(pd !== undefined ? { profileData: pd as Prisma.InputJsonValue } : {}) } as Prisma.AgencyUncheckedCreateInput,
     });
@@ -340,6 +359,7 @@ export class AgencyService {
       dto.agencyScore = calcAgencyScore(dto.totalUnitsSold);
     }
     const { profileData: pd, ...rest } = dto;
+    this.coerceDates(rest);
     const data: Prisma.AgencyUpdateInput = {
       ...rest,
       ...(pd !== undefined ? { profileData: pd as Prisma.InputJsonValue } : {}),
