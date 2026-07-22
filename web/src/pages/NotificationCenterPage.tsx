@@ -329,7 +329,7 @@ export default function NotificationCenterPage() {
             <Alert severity="info">No settings found (migration may not have run yet)</Alert>
           ) : (
             <Grid container spacing={2}>
-              {settings.map((s) => (
+              {settings.filter((s) => ['daily_brief', 'midday', 'afternoon', 'evening'].includes(s.notifType)).map((s) => (
                 <Grid item xs={12} sm={6} key={s.notifType}>
                   <Card variant="outlined" sx={{ borderLeft: `4px solid ${s.isEnabled ? '#4F46E5' : '#CBD5E1'}` }}>
                     <CardHeader
@@ -414,9 +414,12 @@ export default function NotificationCenterPage() {
                 <Box key={cat} mb={2}>
                   <Typography variant="overline" color="text.secondary">{cat}</Typography>
                   <Grid container spacing={2} sx={{ mt: 0 }}>
-                    {catalog.filter((c) => c.category === cat).map((c) => (
+                    {catalog.filter((c) => c.category === cat).map((c) => {
+                      const st = settings.find((s) => s.notifType === c.key);
+                      const enabled = st ? st.isEnabled : true;
+                      return (
                       <Grid item xs={12} sm={6} md={4} key={c.key}>
-                        <Card variant="outlined" sx={{ borderLeft: '4px solid #0ea5e9', height: '100%' }}>
+                        <Card variant="outlined" sx={{ borderLeft: `4px solid ${enabled ? '#0ea5e9' : '#CBD5E1'}`, height: '100%', opacity: enabled ? 1 : 0.65 }}>
                           <CardContent sx={{ py: 1.5 }}>
                             <Box display="flex" alignItems="center" justifyContent="space-between" gap={1} mb={0.5}>
                               <Typography variant="subtitle2" fontWeight={700} sx={{ lineHeight: 1.2 }}>{c.label}</Typography>
@@ -427,14 +430,18 @@ export default function NotificationCenterPage() {
                               {c.channels.map((ch) => <Chip key={ch} label={ch} size="small" sx={{ height: 20, fontSize: 10 }} />)}
                               <Chip label={`👤 ${c.to}`} size="small" variant="outlined" sx={{ height: 20, fontSize: 10 }} />
                               <Chip label={c.days} size="small" variant="outlined" sx={{ height: 20, fontSize: 10 }} />
-                              <Chip label={c.control} size="small"
-                                color={c.control === 'Configurable' || c.control === 'Settings toggle' ? 'success' : c.control === 'Env' ? 'warning' : 'default'}
-                                variant="outlined" sx={{ height: 20, fontSize: 10 }} />
+                            </Box>
+                            <Box mt={0.5}>
+                              <FormControlLabel
+                                control={<Switch size="small" checked={enabled} disabled={saving === c.key}
+                                  onChange={(e) => patchSetting(c.key, { isEnabled: e.target.checked })} />}
+                                label={<Typography variant="caption">{enabled ? 'Enabled' : 'Disabled'}</Typography>}
+                              />
                             </Box>
                           </CardContent>
                         </Card>
                       </Grid>
-                    ))}
+                    ); })}
                   </Grid>
                 </Box>
               ))}

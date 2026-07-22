@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
+import { notifEnabled } from '../notification/notif-enabled.util';
 
 /**
  * แจ้งเตือนดีลรายวัน — สรุป "ดีลที่ต้องดูแล" ให้เจ้าของแต่ละคน 1 ครั้ง/วัน
@@ -19,6 +20,7 @@ export class DealsScheduler {
 
   @Cron('5 8 * * *', { timeZone: 'Asia/Bangkok' })
   async dailyDealDigest() {
+    if (!(await notifEnabled(this.prisma, 'deal_digest'))) return;
     const now = new Date();
     const stages = await this.prisma.dealStage.findMany({ select: { key: true, isWon: true, isLost: true } });
     const openKeys = new Set(stages.filter((s) => !s.isWon && !s.isLost).map((s) => s.key));

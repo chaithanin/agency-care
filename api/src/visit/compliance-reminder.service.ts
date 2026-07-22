@@ -3,6 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
 import { VisitService } from './visit.service';
+import { notifEnabled } from '../notification/notif-enabled.util';
 
 /**
  * Compliance reminders (เฟส 3) — แจ้งเตือนเรื่อง "ยังไม่สร้างแผนวันนี้" และ "report ค้าง"
@@ -65,6 +66,7 @@ export class ComplianceReminderService {
   @Cron('0 9 * * *', { timeZone: 'Asia/Bangkok' })
   async morningSalesReminders() {
     if (!this.enabled) return;
+    if (!(await notifEnabled(this.prisma, 'visit_no_plan'))) return;
     const sales = await this.activeSales();
     let noPlan = 0, pendingWarned = 0;
     for (const s of sales) {
@@ -85,6 +87,7 @@ export class ComplianceReminderService {
   @Cron('0 10 * * *', { timeZone: 'Asia/Bangkok' })
   async escalateNoPlan() {
     if (!this.enabled) return;
+    if (!(await notifEnabled(this.prisma, 'visit_escalate'))) return;
     const sales = await this.activeSales();
     let escalated = 0;
     for (const s of sales) {
@@ -104,6 +107,7 @@ export class ComplianceReminderService {
   @Cron('0 14 * * *', { timeZone: 'Asia/Bangkok' })
   async slaPendingReports() {
     if (!this.enabled) return;
+    if (!(await notifEnabled(this.prisma, 'visit_sla'))) return;
     const sales = await this.activeSales();
     let alerted = 0;
     for (const s of sales) {

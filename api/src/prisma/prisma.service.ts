@@ -1550,5 +1550,35 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     for (const col of ['youtube TEXT', 'venio_code TEXT', 'tax_id TEXT', 'customer_alias TEXT', 'contact_name TEXT', 'contact_position TEXT', 'language TEXT', 'interested_in TEXT']) {
       await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "${col.split(' ')[0]}" ${col.split(' ')[1]}`).catch(() => {});
     }
+
+    // Seed scheduled-notification settings (ให้เปิด/ปิดได้จากหน้า Notification Center)
+    // [notifType, label, cronTime, line]
+    const notifSeed: [string, string, string, boolean][] = [
+      ['visit_no_plan', 'No Plan Reminder', '0 9 * * *', false],
+      ['visit_escalate', 'Escalate No Plan', '0 10 * * *', false],
+      ['visit_sla', 'Pending Reports (SLA)', '0 14 * * *', false],
+      ['deal_digest', 'Deals to Follow Up', '5 8 * * *', false],
+      ['dpc_l1', 'Daily Planning · L1 Notify Sales', '30 7 * * *', true],
+      ['dpc_l2', 'Daily Planning · L2 Notify Manager', '45 7 * * *', true],
+      ['dpc_l3', 'Daily Planning · L3 Re-alert', '0 8 * * *', true],
+      ['plan_reminder', 'Plan Reminder', '0 17 * * *', true],
+      ['plan_escalation', 'Plan Escalation', '30 17 * * *', true],
+      ['contract_expiry', 'Contract Expiry Alert', '15 8 * * *', false],
+      ['daily_reminders', 'Daily Reminders (No visit / No sales)', '0 8 * * *', false],
+      ['pr_morning', 'PR Morning Alert', '30 8 * * *', false],
+      ['confirm_appointment', 'Confirm Appointment', '*/15 * * * *', true],
+      ['notif_daily', 'Daily Schedule Push', '0 8 * * *', true],
+      ['notif_summary', 'Evening Summary', '0 18 * * *', true],
+      ['notif_tomorrow', "Tomorrow's Plans", '0 19 * * *', true],
+      ['notif_underplanned', 'Underplanned Warning (<3)', '30 19 * * *', true],
+    ];
+    for (const [nt, label, cron, line] of notifSeed) {
+      await this.$executeRawUnsafe(
+        `INSERT INTO "notification_settings" ("id","notif_type","label","is_enabled","cron_time","channel_in_app","channel_push","channel_line","channel_email","channel_sms","updated_at")
+         VALUES ($1,$2,$3,true,$4,true,false,$5,false,false,CURRENT_TIMESTAMP) ON CONFLICT ("notif_type") DO NOTHING`,
+        nt, nt, label, cron, line,
+      ).catch(() => {});
+    }
+    this.logger.log('Scheduled notification settings seeded');
   }
 }

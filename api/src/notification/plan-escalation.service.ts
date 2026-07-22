@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
+import { notifEnabled } from './notif-enabled.util';
 import { MessagingService } from './messaging.service';
 import { LineService } from './line.service';
 
@@ -63,6 +64,7 @@ export class PlanEscalationService {
   // ── L1: 17:00 เตือน Sales ─────────────────────────────────────────────
   @Cron('0 17 * * *', { timeZone: 'Asia/Bangkok' })
   async runReminders() {
+    if (!(await notifEnabled(this.prisma, 'plan_reminder'))) return;
     const { start, end } = this.todayRange();
     const plans = await this.prisma.visitPlan.findMany({
       where: { ...this.pendingWhere(start, end), reminderSentAt: null },
@@ -111,6 +113,7 @@ export class PlanEscalationService {
   // ── L2 + L3: 17:30 พ้น grace → แจ้ง Manager แล้วบอก Sales ────────────────
   @Cron('30 17 * * *', { timeZone: 'Asia/Bangkok' })
   async runEscalations() {
+    if (!(await notifEnabled(this.prisma, 'plan_escalation'))) return;
     const { start, end } = this.todayRange();
     const cutoff = new Date(Date.now() - this.graceMinutes() * 60000);
     const plans = await this.prisma.visitPlan.findMany({

@@ -16,32 +16,33 @@ class RunDto {
 // แคตตาล็อกการแจ้งเตือนอัตโนมัติ (scheduled) ทั้งหมดในระบบ — สำหรับแสดงในหน้า Notification Center
 const SCHEDULED_CATALOG = [
   // Smart digests (ตั้งค่าเปิด/ปิดได้ในการ์ดด้านบน)
-  { key: 'daily_brief', category: 'Daily Digest', label: 'Morning Brief', time: '08:00', days: 'Mon–Sat', channels: ['In-App', 'LINE'], to: 'Sales · Closer · Manager', description: "Today's tasks & overdue summary", control: 'Configurable' },
-  { key: 'midday', category: 'Daily Digest', label: 'Midday Update', time: '12:00', days: 'Mon–Sat', channels: ['LINE'], to: 'Sales · Closer · Manager', description: 'Pending tasks at midday', control: 'Configurable' },
-  { key: 'afternoon', category: 'Daily Digest', label: 'Afternoon Update', time: '16:00', days: 'Mon–Sat', channels: ['LINE'], to: 'Sales · Closer · Manager', description: 'Remaining tasks before end of day', control: 'Configurable' },
-  { key: 'evening', category: 'Daily Digest', label: 'Evening Summary', time: '18:00', days: 'Mon–Sat', channels: ['LINE'], to: 'Sales · Closer · Manager', description: 'End-of-day performance summary', control: 'Configurable' },
+  { key: 'daily_brief', category: 'Daily Digest', label: 'Morning Brief', time: '08:00', days: 'Mon–Sat', channels: ['In-App', 'LINE'], to: 'Sales · Closer · Manager', description: "Today's tasks & overdue summary", control: 'Editable' },
+  { key: 'midday', category: 'Daily Digest', label: 'Midday Update', time: '12:00', days: 'Mon–Sat', channels: ['LINE'], to: 'Sales · Closer · Manager', description: 'Pending tasks at midday', control: 'Editable' },
+  { key: 'afternoon', category: 'Daily Digest', label: 'Afternoon Update', time: '16:00', days: 'Mon–Sat', channels: ['LINE'], to: 'Sales · Closer · Manager', description: 'Remaining tasks before end of day', control: 'Editable' },
+  { key: 'evening', category: 'Daily Digest', label: 'Evening Summary', time: '18:00', days: 'Mon–Sat', channels: ['LINE'], to: 'Sales · Closer · Manager', description: 'End-of-day performance summary', control: 'Editable' },
   // Daily Planning Compliance (ตั้งค่าใน Settings → Daily Planning Compliance)
-  { key: 'dpc_l1', category: 'Planning Compliance', label: 'Daily Planning · L1 Notify Sales', time: '07:30', days: 'Daily', channels: ['In-App', 'LINE'], to: 'Sales · Closer', description: 'Below minimum activities today → remind the user', control: 'Settings toggle' },
-  { key: 'dpc_l2', category: 'Planning Compliance', label: 'Daily Planning · L2 Notify Manager', time: '07:45', days: 'Daily', channels: ['In-App', 'LINE'], to: 'Manager', description: 'List of users below target', control: 'Settings toggle' },
-  { key: 'dpc_l3', category: 'Planning Compliance', label: 'Daily Planning · L3 Re-alert', time: '08:00', days: 'Daily', channels: ['In-App', 'LINE'], to: 'Manager', description: 'Still below target → re-alert', control: 'Settings toggle' },
+  { key: 'dpc_l1', category: 'Planning Compliance', label: 'Daily Planning · L1 Notify Sales', time: '07:30', days: 'Daily', channels: ['In-App', 'LINE'], to: 'Sales · Closer', description: 'Below minimum activities today → remind the user', control: 'Editable' },
+  { key: 'dpc_l2', category: 'Planning Compliance', label: 'Daily Planning · L2 Notify Manager', time: '07:45', days: 'Daily', channels: ['In-App', 'LINE'], to: 'Manager', description: 'List of users below target', control: 'Editable' },
+  { key: 'dpc_l3', category: 'Planning Compliance', label: 'Daily Planning · L3 Re-alert', time: '08:00', days: 'Daily', channels: ['In-App', 'LINE'], to: 'Manager', description: 'Still below target → re-alert', control: 'Editable' },
   // Visit compliance (env VISIT_COMPLIANCE_REMINDERS)
-  { key: 'visit_no_plan', category: 'Visit Compliance', label: 'No Plan Reminder', time: '09:00', days: 'Daily', channels: ['In-App'], to: 'Sales', description: 'Sales has no visit plan today', control: 'Env' },
-  { key: 'visit_escalate', category: 'Visit Compliance', label: 'Escalate No Plan', time: '10:00', days: 'Daily', channels: ['In-App'], to: 'Manager', description: 'Escalate sales with no plan', control: 'Env' },
-  { key: 'visit_sla', category: 'Visit Compliance', label: 'Pending Reports (SLA)', time: '14:00', days: 'Daily', channels: ['In-App'], to: 'Manager', description: 'Reports pending over SLA', control: 'Env' },
+  { key: 'visit_no_plan', category: 'Visit Compliance', label: 'No Plan Reminder', time: '09:00', days: 'Daily', channels: ['In-App'], to: 'Sales', description: 'Sales has no visit plan today', control: 'Editable' },
+  { key: 'visit_escalate', category: 'Visit Compliance', label: 'Escalate No Plan', time: '10:00', days: 'Daily', channels: ['In-App'], to: 'Manager', description: 'Escalate sales with no plan', control: 'Editable' },
+  { key: 'visit_sla', category: 'Visit Compliance', label: 'Pending Reports (SLA)', time: '14:00', days: 'Daily', channels: ['In-App'], to: 'Manager', description: 'Reports pending over SLA', control: 'Editable' },
   // Deals
-  { key: 'deal_digest', category: 'Deals', label: 'Deals to Follow Up', time: '08:05', days: 'Daily', channels: ['In-App'], to: 'Deal owner', description: 'Overdue & stale deals per owner', control: 'Always on' },
+  { key: 'deal_digest', category: 'Deals', label: 'Deals to Follow Up', time: '08:05', days: 'Daily', channels: ['In-App'], to: 'Deal owner', description: 'Overdue & stale deals per owner', control: 'Editable' },
   // Plan adherence
-  { key: 'plan_reminder', category: 'Plan Adherence', label: 'Plan Reminder', time: '17:00', days: 'Daily', channels: ['In-App', 'LINE'], to: 'Sales', description: 'Planned visit not executed yet', control: 'Always on' },
-  { key: 'plan_escalation', category: 'Plan Adherence', label: 'Plan Escalation', time: '17:30', days: 'Daily', channels: ['In-App', 'LINE'], to: 'Manager', description: 'Escalate unexecuted plans', control: 'Always on' },
+  { key: 'plan_reminder', category: 'Plan Adherence', label: 'Plan Reminder', time: '17:00', days: 'Daily', channels: ['In-App', 'LINE'], to: 'Sales', description: 'Planned visit not executed yet', control: 'Editable' },
+  { key: 'plan_escalation', category: 'Plan Adherence', label: 'Plan Escalation', time: '17:30', days: 'Daily', channels: ['In-App', 'LINE'], to: 'Manager', description: 'Escalate unexecuted plans', control: 'Editable' },
   // Reminders
-  { key: 'contract_expiry', category: 'Reminders', label: 'Contract Expiry Alert', time: '08:15', days: 'Daily', channels: ['In-App'], to: 'Owner · Manager', description: 'Agency agreement expiring soon', control: 'Always on' },
-  { key: 'no_visit_30', category: 'Reminders', label: 'No Visit in 30 Days', time: '08:00', days: 'Daily', channels: ['In-App'], to: 'Owner', description: 'Agency not visited for 30 days', control: 'Always on' },
-  { key: 'no_sales_60', category: 'Reminders', label: 'No Sales in 60 Days', time: '08:30', days: 'Daily', channels: ['In-App'], to: 'Owner', description: 'Agency with no sales for 60 days', control: 'Always on' },
-  { key: 'confirm_tomorrow', category: 'Reminders', label: 'Confirm Appointment (T-1d/2h/30m)', time: 'every 15 min', days: 'Daily', channels: ['In-App', 'LINE'], to: 'Sales', description: 'Confirm upcoming appointment', control: 'Always on' },
-  // Company-wide push (env NOTIFY_ENABLED)
-  { key: 'daily_schedule', category: 'Daily Push', label: 'Daily Schedule Push', time: '08:00', days: 'Daily', channels: ['LINE', 'In-App'], to: 'Sales', description: "Today's plan pushed to LINE", control: 'Env' },
-  { key: 'tomorrow_plans', category: 'Daily Push', label: "Tomorrow's Plans", time: '19:00', days: 'Daily', channels: ['LINE', 'In-App'], to: 'Sales', description: 'Preview tomorrow plans', control: 'Env' },
-  { key: 'underplanned', category: 'Daily Push', label: 'Underplanned Warning (<3)', time: '19:30', days: 'Daily', channels: ['LINE', 'In-App'], to: 'Sales', description: 'Fewer than 3 plans for tomorrow', control: 'Env' },
+  { key: 'contract_expiry', category: 'Reminders', label: 'Contract Expiry Alert', time: '08:15', days: 'Daily', channels: ['In-App'], to: 'Owner · Manager', description: 'Agency agreement expiring soon', control: 'Editable' },
+  { key: 'daily_reminders', category: 'Reminders', label: 'Daily Reminders (No visit / No sales)', time: '08:00', days: 'Daily', channels: ['In-App'], to: 'Owner', description: 'No visit 30d / no sales 60d / no follow-up', control: 'Editable' },
+  { key: 'pr_morning', category: 'Reminders', label: 'PR Morning Alert', time: '08:30', days: 'Daily', channels: ['In-App', 'LINE'], to: 'PR owner', description: 'Open/overdue PRs each morning', control: 'Editable' },
+  { key: 'confirm_appointment', category: 'Reminders', label: 'Confirm Appointment (T-1d/2h/30m)', time: 'every 15 min', days: 'Daily', channels: ['In-App', 'LINE'], to: 'Sales', description: 'Confirm upcoming appointment', control: 'Editable' },
+  // Daily push
+  { key: 'notif_daily', category: 'Daily Push', label: 'Daily Schedule Push', time: '08:00', days: 'Daily', channels: ['LINE', 'In-App'], to: 'Sales', description: "Today's plan pushed to LINE", control: 'Editable' },
+  { key: 'notif_summary', category: 'Daily Push', label: 'Evening Summary', time: '18:00', days: 'Daily', channels: ['LINE', 'In-App'], to: 'Sales · Manager', description: 'End-of-day org summary', control: 'Editable' },
+  { key: 'notif_tomorrow', category: 'Daily Push', label: "Tomorrow's Plans", time: '19:00', days: 'Daily', channels: ['LINE', 'In-App'], to: 'Sales', description: 'Preview tomorrow plans', control: 'Editable' },
+  { key: 'notif_underplanned', category: 'Daily Push', label: 'Underplanned Warning (<3)', time: '19:30', days: 'Daily', channels: ['LINE', 'In-App'], to: 'Sales', description: 'Fewer than 3 plans for tomorrow', control: 'Editable' },
 ];
 
 class BindLineDto {

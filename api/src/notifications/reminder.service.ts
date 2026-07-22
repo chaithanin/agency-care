@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
+import { notifEnabled } from '../notification/notif-enabled.util';
 import { LineService } from '../notification/line.service';
 import { PrService } from '../pr/pr.service';
 import { PushService } from '../push/push.service';
@@ -19,6 +20,7 @@ export class ReminderService {
   // ── Agency agreement expiry reminders — notify assigned sellers at 30/15/7 days ──
   @Cron('15 8 * * *', { timeZone: 'Asia/Bangkok' })
   async runAgreementReminders() {
+    if (!(await notifEnabled(this.prisma, 'contract_expiry'))) return;
     const MS = 86400000;
     const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0);
     for (const daysBefore of [30, 15, 7]) {
@@ -44,6 +46,7 @@ export class ReminderService {
   // Run daily at 08:00 Bangkok time
   @Cron('0 8 * * *', { timeZone: 'Asia/Bangkok' })
   async runDailyReminders() {
+    if (!(await notifEnabled(this.prisma, 'daily_reminders'))) return;
     this.logger.log('Running daily reminders...');
     await Promise.allSettled([
       this.contractExpiryAlerts(),
@@ -209,6 +212,7 @@ export class ReminderService {
   // Run daily at 08:30 Bangkok time (after daily reminders at 08:00)
   @Cron('30 8 * * *', { timeZone: 'Asia/Bangkok' })
   async runPrMorningAlert() {
+    if (!(await notifEnabled(this.prisma, 'pr_morning'))) return;
     if (!this.line.enabled) return;
     this.logger.log('Running PR morning alerts...');
     try {
@@ -308,6 +312,7 @@ export class ReminderService {
   // 5b. Appointment reminders: 1 day / 2 hours / 30 minutes before
   @Cron('*/15 * * * *', { timeZone: 'Asia/Bangkok' })
   async appointmentReminders() {
+    if (!(await notifEnabled(this.prisma, 'confirm_appointment'))) return;
     const now = new Date();
     const windows = [
       { field: 'reminder1dSent' as const, sentFlag: 'reminder_1d_sent', minMs: 23 * 60 * 60 * 1000, maxMs: 25 * 60 * 60 * 1000, label: '1 day' },

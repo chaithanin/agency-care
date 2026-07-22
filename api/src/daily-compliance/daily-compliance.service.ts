@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
 import { LineService } from '../notification/line.service';
 import { MessagingService } from '../notification/messaging.service';
+import { notifEnabled } from '../notification/notif-enabled.util';
 
 // "Active" plan สำหรับวันนี้ = แผนที่ยังจะเกิดขึ้นจริง (ไม่นับ done/cancelled/rescheduled/postponed)
 // กันการสร้างแผนหลอกให้ครบ 3 แต่ไม่มีการดำเนินการจริง
@@ -185,21 +186,21 @@ export class DailyComplianceService {
     const now = this.bkkNowMinutes();
 
     // L1 — เตือนผู้ใช้
-    if (now >= this.parseHHMM(s.checkTime) && s.lastL1Date !== today) {
+    if (now >= this.parseHHMM(s.checkTime) && s.lastL1Date !== today && (await notifEnabled(this.prisma, 'dpc_l1'))) {
       const below = (await this.rows()).filter((r) => r.status === 'Below Target');
       await this.runLevel1(below);
       await this.prisma.dailyPlanningComplianceSetting.update({ where: { id: 'singleton' }, data: { lastL1Date: today } }).catch(() => {});
       this.logger.log(`L1 daily planning: reminded ${below.length} user(s)`);
     }
     // L2 — แจ้ง Manager
-    if (now >= this.parseHHMM(s.managerTime) && s.lastL2Date !== today) {
+    if (now >= this.parseHHMM(s.managerTime) && s.lastL2Date !== today && (await notifEnabled(this.prisma, 'dpc_l2'))) {
       const below = (await this.rows()).filter((r) => r.status === 'Below Target');
       await this.notifyManagers(below, false);
       await this.prisma.dailyPlanningComplianceSetting.update({ where: { id: 'singleton' }, data: { lastL2Date: today } }).catch(() => {});
       this.logger.log(`L2 daily planning: alerted managers, ${below.length} below target`);
     }
     // L3 — ยังต่ำกว่าเป้า แจ้งซ้ำ
-    if (now >= this.parseHHMM(s.escalationTime) && s.lastL3Date !== today) {
+    if (now >= this.parseHHMM(s.escalationTime) && s.lastL3Date !== today && (await notifEnabled(this.prisma, 'dpc_l3'))) {
       const below = (await this.rows()).filter((r) => r.status === 'Below Target');
       if (below.length) await this.notifyManagers(below, true);
       await this.prisma.dailyPlanningComplianceSetting.update({ where: { id: 'singleton' }, data: { lastL3Date: today } }).catch(() => {});

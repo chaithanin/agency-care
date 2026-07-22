@@ -4,6 +4,7 @@ import { Cron } from '@nestjs/schedule';
 import * as nodemailer from 'nodemailer';
 import { PrismaService } from '../prisma/prisma.service';
 import { PushService } from '../push/push.service';
+import { notifEnabled } from './notif-enabled.util';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 
 @Injectable()
@@ -408,6 +409,7 @@ export class NotificationService {
 
   @Cron('0 8 * * *', { timeZone: 'Asia/Bangkok' })
   async dailyReminder() {
+    if (!(await notifEnabled(this.prisma, 'notif_daily'))) return;
     if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
     if (!this.token) return;
     try {
@@ -473,6 +475,7 @@ export class NotificationService {
 
   @Cron('0 18 * * *', { timeZone: 'Asia/Bangkok' })
   async dailySummaryCron() {
+    if (!(await notifEnabled(this.prisma, 'notif_summary'))) return;
     if (this.config.get('DAILY_SUMMARY_ENABLED') !== 'true') return;
     try {
       const r = await this.dailyAdminSummary();
@@ -482,6 +485,7 @@ export class NotificationService {
 
   @Cron('0 19 * * *', { timeZone: 'Asia/Bangkok' })
   async tomorrowReminderCron() {
+    if (!(await notifEnabled(this.prisma, 'notif_tomorrow'))) return;
     if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
     try {
       const r = await this.notifyTomorrowSchedule();
@@ -492,6 +496,7 @@ export class NotificationService {
   // 19:30 — เตือนเซลที่พรุ่งนี้มีแผน < 3 ให้จัดตารางเพิ่ม
   @Cron('30 19 * * *', { timeZone: 'Asia/Bangkok' })
   async underplannedCron() {
+    if (!(await notifEnabled(this.prisma, 'notif_underplanned'))) return;
     if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
     try {
       const r = await this.notifyUnderplanned();
