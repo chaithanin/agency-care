@@ -26,7 +26,7 @@ interface NotifSetting {
 
 interface CatalogItem {
   key: string; category: string; label: string; time: string; days: string;
-  channels: string[]; to: string; description: string; control: string;
+  channels: string[]; to: string; description: string; control: string; sample?: string;
 }
 
 interface NotifTemplate {
@@ -426,6 +426,12 @@ export default function NotificationCenterPage() {
                               <Chip label={c.time} size="small" color="primary" variant="outlined" sx={{ fontWeight: 700, flexShrink: 0 }} />
                             </Box>
                             <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>{c.description}</Typography>
+                            {c.sample && (
+                              <Box sx={{ bgcolor: 'action.hover', borderRadius: 1.5, p: 1, mb: 1, borderLeft: '3px solid', borderColor: 'primary.light' }}>
+                                <Typography variant="caption" color="text.disabled" sx={{ display: 'block', fontWeight: 700, mb: 0.25 }}>PREVIEW</Typography>
+                                <Typography variant="caption" sx={{ whiteSpace: 'pre-line', lineHeight: 1.4 }}>{c.sample}</Typography>
+                              </Box>
+                            )}
                             <Box display="flex" flexWrap="wrap" gap={0.5} alignItems="center">
                               {c.channels.map((ch) => <Chip key={ch} label={ch} size="small" sx={{ height: 20, fontSize: 10 }} />)}
                               <Chip label={`👤 ${c.to}`} size="small" variant="outlined" sx={{ height: 20, fontSize: 10 }} />
