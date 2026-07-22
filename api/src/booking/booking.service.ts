@@ -115,6 +115,19 @@ export class BookingService {
     return updated;
   }
 
+  // ถอยกลับไปสถานะก่อนหน้า (เช่น Booking → Reserve) — กรณีติ๊กผิด/ลูกค้าขอกลับขั้นเดิม
+  async revert(id: string, userId?: string) {
+    const b = await this.prisma.booking.findUnique({ where: { id }, select: { status: true } });
+    if (!b) throw new NotFoundException('Booking not found');
+    if (b.status === 'cancelled') throw new BadRequestException('This booking is cancelled — reopen it first');
+    const idx = BOOKING_STAGES.indexOf(b.status as never);
+    if (idx <= 0) throw new BadRequestException('Already at the first status');
+    const prevStage = BOOKING_STAGES[idx - 1];
+    const updated = await this.prisma.booking.update({ where: { id }, data: { status: prevStage } });
+    await this.audit.log(userId, 'update', 'booking', id, { changes: ['stage'], stage: prevStage, direction: 'back' });
+    return updated;
+  }
+
   async cancel(id: string, lostReason?: string, userId?: string) {
     // คืนห้องเป็น available
     await this.prisma.unit.updateMany({ where: { bookingId: id }, data: { status: 'available', bookingId: null } }).catch(() => {});

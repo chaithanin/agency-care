@@ -67,6 +67,11 @@ export class BookingController {
     return this.service.advance(id, userId);
   }
 
+  @Post(':id/revert')
+  revert(@Param('id') id: string, @CurrentUser('id') userId?: string) {
+    return this.service.revert(id, userId);
+  }
+
   @Post(':id/cancel')
   cancel(@Param('id') id: string, @Body() body: { lostReason?: string }, @CurrentUser('id') userId?: string) {
     return this.service.cancel(id, body?.lostReason, userId);
