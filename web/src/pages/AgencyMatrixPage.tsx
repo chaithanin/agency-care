@@ -36,7 +36,16 @@ const TIP: Record<ActType, string> = {
 };
 const DOW_TH = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 
-interface Agency { id: string; code: string; name: string; phone: string | null; latitude: number | null; longitude: number | null; isFocus?: boolean; gradeRelationship?: string | null }
+interface Agency { id: string; code: string; name: string; phone: string | null; latitude: number | null; longitude: number | null; isFocus?: boolean; gradeRelationship?: string | null; officeType?: string | null }
+
+// ประเภทสำนักงานของ agency — โชว์ต่อท้ายเบอร์ + สรุปรวมบนหัวตาราง
+const OFFICE_META: Record<string, { label: string; color: string }> = {
+  physical_office: { label: 'Office', color: '#16A34A' },
+  booth: { label: 'Booth', color: '#D97706' },
+  non_physical: { label: 'Non-office', color: '#64748B' },
+  none: { label: 'n/a', color: '#CBD5E1' },
+};
+const officeKey = (t?: string | null) => (t && OFFICE_META[t] ? t : 'none');
 interface Day { date: string; dow: number; dom: number }
 interface PreCheckItemSaved {
   done: boolean; photoUrl: string | null;
@@ -172,6 +181,13 @@ export default function AgencyMatrixPage() {
 
   const daysSlice = useMemo(() => (data?.days ?? []).slice(half * 10, half * 10 + 10), [data, half]);
 
+  // สรุปว่า agency ในตารางนี้เป็นสำนักงานแบบไหนบ้าง — โชว์ในช่องว่างใต้หัว "Agency"
+  const officeSummary = useMemo(() => {
+    const c: Record<string, number> = { physical_office: 0, booth: 0, non_physical: 0, none: 0 };
+    for (const a of data?.agencies ?? []) c[officeKey(a.officeType)] += 1;
+    return c;
+  }, [data]);
+
   // ─── mobile view: pick a day → agency list ───
   const isMobile = useMediaQuery('(max-width:600px)');
   const [mobileDay, setMobileDay] = useState('');
@@ -253,7 +269,15 @@ export default function AgencyMatrixPage() {
                 <Box minWidth={0} mb={0.9}>
                   <Typography variant="body2" fontWeight={700} noWrap sx={{ cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
                     onClick={() => setInfoAgencyId(ag.id)}>{ri + 1}. {ag.name}{ag.isFocus ? ' ⭐' : ''}</Typography>
-                  {ag.phone && <Typography component="a" href={`tel:${ag.phone}`} variant="caption" color="primary" sx={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 0.3 }}><Phone sx={{ fontSize: 12 }} />{ag.phone}</Typography>}
+                  <Stack direction="row" alignItems="center" spacing={0.75}>
+                    {ag.phone && <Typography component="a" href={`tel:${ag.phone}`} variant="caption" color="primary" sx={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 0.3 }}><Phone sx={{ fontSize: 12 }} />{ag.phone}</Typography>}
+                    <Box component="span" sx={{
+                      px: 0.6, py: '1px', borderRadius: 0.7, fontSize: 10, fontWeight: 800,
+                      color: '#fff', bgcolor: OFFICE_META[officeKey(ag.officeType)].color,
+                    }}>
+                      {OFFICE_META[officeKey(ag.officeType)].label}
+                    </Box>
+                  </Stack>
                 </Box>
                 <Stack direction="row" spacing={0.6}>
                   {TYPES.map((t) => {
@@ -295,7 +319,26 @@ export default function AgencyMatrixPage() {
               </Box>
               {/* P C V U B sub-header */}
               <Box component="tr">
-                <Box component="th" sx={{ ...stickyHead, left: 0, zIndex: 5, top: 44 }} />
+                <Box component="th" sx={{ ...stickyHead, left: 0, zIndex: 5, top: 44, px: 1, py: 0.5, textAlign: 'left' }}>
+                  <Stack direction="row" spacing={0.4} flexWrap="wrap" useFlexGap>
+                    {(['physical_office', 'booth', 'non_physical', 'none'] as const).map((k) => (
+                      <Tooltip key={k} title={`${OFFICE_META[k].label}: ${officeSummary[k]} agency(s)`}>
+                        <Box sx={{
+                          display: 'flex', alignItems: 'center', gap: 0.35,
+                          px: 0.6, py: '1px', borderRadius: 0.7,
+                          border: '1px solid', borderColor: 'divider',
+                          opacity: officeSummary[k] ? 1 : 0.45,
+                        }}>
+                          <Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: OFFICE_META[k].color }} />
+                          <Box component="span" sx={{ fontSize: 9.5, fontWeight: 700, color: 'text.secondary' }}>
+                            {OFFICE_META[k].label}
+                          </Box>
+                          <Box component="span" sx={{ fontSize: 10, fontWeight: 800 }}>{officeSummary[k]}</Box>
+                        </Box>
+                      </Tooltip>
+                    ))}
+                  </Stack>
+                </Box>
                 {daysSlice.map((d) => TYPES.map((t, i) => (
                   <Box component="th" key={d.date + t}
                     sx={{ ...stickyHeadSub, top: 44, borderLeft: i === 0 ? '2px solid' : '1px solid', borderLeftColor: 'divider', color: META[t].color }}>
@@ -313,11 +356,19 @@ export default function AgencyMatrixPage() {
                       onClick={() => setInfoAgencyId(ag.id)}>
                       {ri + 1}. {ag.name}{ag.isFocus ? ' ⭐' : ''}
                     </Typography>
-                    {ag.phone && (
-                      <Typography variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', gap: 0.3 }}>
-                        <Phone sx={{ fontSize: 11 }} />{ag.phone}
-                      </Typography>
-                    )}
+                    <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mt: 0.1 }}>
+                      {ag.phone && (
+                        <Typography variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', gap: 0.3 }}>
+                          <Phone sx={{ fontSize: 11 }} />{ag.phone}
+                        </Typography>
+                      )}
+                      <Box component="span" sx={{
+                        px: 0.6, py: '1px', borderRadius: 0.7, fontSize: 9.5, fontWeight: 800, whiteSpace: 'nowrap',
+                        color: '#fff', bgcolor: OFFICE_META[officeKey(ag.officeType)].color,
+                      }}>
+                        {OFFICE_META[officeKey(ag.officeType)].label}
+                      </Box>
+                    </Stack>
                   </Box>
                   {daysSlice.map((d) => TYPES.map((t, i) => {
                     const mk = markMap.get(`${ag.id}|${d.date}|${t}`);

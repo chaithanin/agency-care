@@ -183,7 +183,8 @@ export class AgencyMatrixService {
       where: { employeeId, isActive: true },
       select: {
         agency: {
-          select: { id: true, code: true, name: true, phone: true, latitude: true, longitude: true, gradeRelationship: true, isFocus: true },
+          // officeType — โชว์ต่อท้ายเบอร์โทร + สรุปรวมบนหัวตาราง
+          select: { id: true, code: true, name: true, phone: true, latitude: true, longitude: true, gradeRelationship: true, isFocus: true, officeType: true },
         },
       },
     });
