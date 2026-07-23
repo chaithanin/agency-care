@@ -1,7 +1,7 @@
 import {
-  BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, UploadedFile, UseInterceptors,
+  BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, UploadedFiles, UseInterceptors,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
+import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { AgencyMatrixService } from './agency-matrix.service';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
@@ -26,24 +26,35 @@ export class AgencyMatrixController {
     return this.service.visibleSellers(user);
   }
 
+  // photo = หลักฐานของกิจกรรม, ที่เหลือ = รูปแนบของการตรวจก่อนวางแผน (ADS / Promotion / Open-Close)
   @Post('mark')
   @UseInterceptors(
-    FileInterceptor('photo', {
-      storage: memoryStorage(),
-      limits: { fileSize: 8 * 1024 * 1024 },
-      fileFilter: (_req, file, cb) => cb(null, /^image\//.test(file.mimetype)),
-    }),
+    FileFieldsInterceptor(
+      [
+        { name: 'photo', maxCount: 1 },
+        { name: 'adsPhoto', maxCount: 1 },
+        { name: 'promotionPhoto', maxCount: 1 },
+        { name: 'openClosePhoto', maxCount: 1 },
+      ],
+      {
+        storage: memoryStorage(),
+        limits: { fileSize: 8 * 1024 * 1024 },
+        fileFilter: (_req, file, cb) => cb(null, /^image\//.test(file.mimetype)),
+      },
+    ),
   )
   mark(
     @CurrentUser() user: RequestUser,
     @Body() body: Record<string, string>,
-    @UploadedFile() file?: Express.Multer.File,
+    @UploadedFiles() files?: Record<string, Express.Multer.File[]>,
   ) {
-    return this.service.upsertMark(
-      user,
-      body as never,
-      file ? { buffer: file.buffer, originalname: file.originalname, mimetype: file.mimetype } : undefined,
-    );
+    const pick = (k: string) => {
+      const f = files?.[k]?.[0];
+      return f ? { buffer: f.buffer, originalname: f.originalname, mimetype: f.mimetype } : undefined;
+    };
+    return this.service.upsertMark(user, body as never, pick('photo'), {
+      ads: pick('adsPhoto'), promotion: pick('promotionPhoto'), openClose: pick('openClosePhoto'),
+    });
   }
 
   @Delete('mark/:id')

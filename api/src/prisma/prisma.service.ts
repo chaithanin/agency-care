@@ -1608,5 +1608,11 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "${table}_data_scope_idx" ON "${table}" ("data_scope")`).catch(() => {});
     }
     this.logger.log('Legacy separation fields ready');
+
+    // ── ตรวจก่อนวางแผน (P): ADS / Promotion / Open-Close ──
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "agency_activity_marks" ADD COLUMN IF NOT EXISTS "pre_check" JSONB`,
+    ).catch(() => {});
+    this.logger.log('Matrix plan pre-check field ready');
   }
 }

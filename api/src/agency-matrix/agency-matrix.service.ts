@@ -213,6 +213,7 @@ export class AgencyMatrixService {
       latitude: m.latitude,
       longitude: m.longitude,
       substituteForId: m.substituteForId,
+      preCheck: m.preCheck ?? null,
       recordedAt: m.createdAt as Date | null,
     }));
 
@@ -232,7 +233,7 @@ export class AgencyMatrixService {
         id: `vp:${vp.id}`, agencyId: vp.agencyId, date: dstr, activityType: type,
         status: vp.status === 'done' ? 'done' : 'planned',
         note: vp.note, reason: null, customerName: null, tags: [],
-        hasPhoto: false, photoUrl: null, latitude: null, longitude: null, substituteForId: null, recordedAt: vp.createdAt as Date | null,
+        hasPhoto: false, photoUrl: null, latitude: null, longitude: null, substituteForId: null, preCheck: null, recordedAt: vp.createdAt as Date | null,
       });
     }
 
@@ -257,7 +258,7 @@ export class AgencyMatrixService {
           id: `ap:${ap.id}`, agencyId: ap.agencyId, date: dstr, activityType: type,
           status: ['completed', 'done', 'checked_in'].includes(ap.status) ? 'done' : 'planned',
           note: `Appointment${ap.meetingRoom ? ' @' + ap.meetingRoom : ''}`, reason: null, customerName: ap.customerName ?? null, tags: [],
-          hasPhoto: false, photoUrl: null, latitude: null, longitude: null, substituteForId: null, recordedAt: ap.createdAt as Date | null,
+          hasPhoto: false, photoUrl: null, latitude: null, longitude: null, substituteForId: null, preCheck: null, recordedAt: ap.createdAt as Date | null,
         });
       }
     }
@@ -275,6 +276,43 @@ export class AgencyMatrixService {
   }
 
   /** สร้าง/อัปเดต mark 1 ช่อง (พร้อมรูป optional) */
+  private static readonly PRE_CHECK_ITEMS: [string, string][] = [
+    ['ads', 'Ads'], ['promotion', 'Promotion'], ['openClose', 'Open / Close'],
+  ];
+
+  /**
+   * ตรวจและเก็บผลการเช็คก่อนวางแผน
+   * คืน undefined ถ้าฟอร์มไม่ได้ส่งมาเลย (ให้ผู้เรียกตัดสินว่าจะบล็อกไหม)
+   */
+  private async buildPreCheck(
+    raw?: string,
+    files?: Record<string, { buffer: Buffer; originalname: string; mimetype: string } | undefined>,
+  ): Promise<Record<string, unknown> | undefined> {
+    if (!raw) return undefined;
+    let parsed: Record<string, { done?: boolean; photoUrl?: string }>;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new BadRequestException('Invalid pre-plan check data');
+    }
+    const out: Record<string, unknown> = {};
+    for (const [key, label] of AgencyMatrixService.PRE_CHECK_ITEMS) {
+      const item = parsed?.[key];
+      if (!item || typeof item.done !== 'boolean') {
+        throw new BadRequestException(`Answer the pre-plan check for "${label}" — Done or Not done`);
+      }
+      let photoUrl = item.photoUrl;
+      const f = files?.[key];
+      if (f) photoUrl = await this.storage.save(f);
+      if (item.done && !photoUrl) {
+        throw new BadRequestException(`Attach a photo for "${label}" — it is marked as Done`);
+      }
+      out[key] = { done: item.done, photoUrl: photoUrl ?? null };
+    }
+    out.checkedAt = new Date().toISOString();
+    return out;
+  }
+
   async upsertMark(
     user: RequestUser,
     body: {
@@ -290,8 +328,10 @@ export class AgencyMatrixService {
       latitude?: string | number;
       longitude?: string | number;
       substituteForId?: string;
+      preCheck?: string;
     },
     file?: { buffer: Buffer; originalname: string; mimetype: string },
+    preCheckFiles?: Record<string, { buffer: Buffer; originalname: string; mimetype: string } | undefined>,
   ) {
     const employeeId = await this.resolveEmployeeId(user, body.employeeId);
     if (!body.agencyId || !body.date || !body.activityType) {
@@ -327,6 +367,29 @@ export class AgencyMatrixService {
       }
     }
 
+    // ── ตรวจก่อนวางแผน (P): ADS / Promotion / Open-Close ──
+    // ต้องตอบครบ 3 ข้อ ข้อไหนตอบว่า "ทำ" ต้องแนบรูป — ปิดกติกาได้ด้วย MATRIX_PLAN_PRECHECK=off
+    let preCheck: Record<string, unknown> | undefined;
+    if (body.activityType === 'plan') {
+      preCheck = await this.buildPreCheck(body.preCheck, preCheckFiles);
+      if (!preCheck && process.env.MATRIX_PLAN_PRECHECK !== 'off') {
+        // แก้แผนเดิมที่ตรวจไปแล้ว ไม่ต้องตรวจซ้ำ
+        const prev = await this.prisma.agencyActivityMark.findUnique({
+          where: {
+            agencyId_employeeId_date_activityType: {
+              agencyId: body.agencyId, employeeId, date, activityType: 'plan',
+            },
+          },
+          select: { preCheck: true },
+        });
+        if (!prev?.preCheck) {
+          throw new BadRequestException(
+            'Complete the pre-plan check first — Ads, Promotion and Open / Close',
+          );
+        }
+      }
+    }
+
     let photoUrl: string | undefined;
     if (file) photoUrl = await this.storage.save(file);
 
@@ -344,6 +407,7 @@ export class AgencyMatrixService {
     };
     if (tags) data.tags = tags;
     if (photoUrl) data.photoUrl = photoUrl;
+    if (preCheck) data.preCheck = preCheck;
 
     const saved = await this.prisma.agencyActivityMark.upsert({
       where: {

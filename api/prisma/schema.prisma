@@ -2728,6 +2728,8 @@ model AgencyActivityMark {
   latitude        Float?
   longitude       Float?
   photoUrl        String?  @map("photo_url")
+  // ตรวจก่อนวางแผน (P) — { ads|promotion|openClose: { done, photoUrl }, checkedAt }
+  preCheck        Json?    @map("pre_check")
   substituteForId String?  @map("substitute_for_id") // ถ้าเป็นนัดสำรองแทน agency อื่น
   createdById     String?  @map("created_by_id")
   createdAt       DateTime @default(now()) @map("created_at")

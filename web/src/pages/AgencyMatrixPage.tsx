@@ -3,7 +3,7 @@ import {
   Box, Typography, Paper, Stack, TextField, MenuItem, Button, IconButton, Chip,
   Dialog, DialogTitle, DialogContent, DialogActions, CircularProgress, Alert,
   ToggleButtonGroup, ToggleButton, Divider, useMediaQuery, Tooltip,
-  Table, TableHead, TableBody, TableRow, TableCell,
+  Table, TableHead, TableBody, TableRow, TableCell, Checkbox, FormControlLabel,
 } from '@mui/material';
 import {
   Refresh, MyLocation, CameraAlt, UploadFile, Delete, SwapHoriz, Phone, Check, Close, EventRepeat as EventRepeatIcon, Lock,
@@ -36,12 +36,25 @@ const DOW_TH = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 
 interface Agency { id: string; code: string; name: string; phone: string | null; latitude: number | null; longitude: number | null; isFocus?: boolean; gradeRelationship?: string | null }
 interface Day { date: string; dow: number; dom: number }
+interface PreCheckSaved { [k: string]: { done: boolean; photoUrl: string | null } | string | null }
 interface Mark {
   id: string; agencyId: string; date: string; activityType: ActType; status: string;
   note?: string | null; reason?: string | null; customerName?: string | null;
   tags?: string[]; recordedAt?: string | null;
   hasPhoto?: boolean; photoUrl?: string | null; latitude?: number | null; longitude?: number | null; substituteForId?: string | null;
+  preCheck?: PreCheckSaved | null;
 }
+
+// ตรวจ 3 ข้อก่อนวางแผน (P) — ต้องตอบครบ ข้อที่ตอบว่า Done ต้องแนบรูป
+const PRE_CHECK_ITEMS: { key: 'ads' | 'promotion' | 'openClose'; label: string; hint: string; field: string }[] = [
+  { key: 'ads', label: 'Ads', hint: 'Has a new ad been posted for this agency?', field: 'adsPhoto' },
+  { key: 'promotion', label: 'Promotion', hint: 'Has the current promotion been sent to this agency?', field: 'promotionPhoto' },
+  { key: 'openClose', label: 'Open / Close', hint: 'Has the open / close status been checked?', field: 'openClosePhoto' },
+];
+type PreState = Record<string, { done: boolean | null; file: File | null }>;
+const EMPTY_PRE: PreState = {
+  ads: { done: null, file: null }, promotion: { done: null, file: null }, openClose: { done: null, file: null },
+};
 
 // Follow-up flag tags shown under Evidence
 const TAG_OPTIONS: { key: string; label: string; color: 'error' | 'warning' | 'info' }[] = [
@@ -455,6 +468,18 @@ function CellDialog({
   const [tags, setTags] = useState<string[]>(existing?.tags ?? []);
   const [savingTags, setSavingTags] = useState(false);
 
+  // วางแผนใหม่ (P) ต้องตรวจ 3 ข้อก่อน — แผนที่ตรวจไปแล้วไม่ต้องตรวจซ้ำ
+  const needsPreCheck = cell.type === 'plan' && !existing && !locked;
+  const [step, setStep] = useState<'precheck' | 'form'>(needsPreCheck ? 'precheck' : 'form');
+  const [pre, setPre] = useState<PreState>(EMPTY_PRE);
+  const setPreVal = (k: string, patch: Partial<{ done: boolean | null; file: File | null }>) =>
+    setPre((p) => ({ ...p, [k]: { ...p[k], ...patch } }));
+  // ตอบครบทุกข้อ + ข้อที่ตอบว่า Done ต้องมีรูป จึงจะไป Next ได้
+  const preComplete = PRE_CHECK_ITEMS.every(({ key }) => {
+    const v = pre[key];
+    return v.done !== null && (!v.done || !!v.file);
+  });
+
   const toggleTag = (k: string) => setTags((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
 
   // Tags are follow-up flags — editable even after the mark is locked (done/cancelled).
@@ -488,6 +513,14 @@ function CellDialog({
       fd.append('tags', tags.join(','));
       if (gps) { fd.append('latitude', String(gps.latitude)); fd.append('longitude', String(gps.longitude)); }
       if (photoBlob) fd.append('photo', photoBlob, 'proof.jpg');
+      if (needsPreCheck) {
+        fd.append('preCheck', JSON.stringify(
+          Object.fromEntries(PRE_CHECK_ITEMS.map(({ key }) => [key, { done: !!pre[key].done }])),
+        ));
+        for (const { key, field } of PRE_CHECK_ITEMS) {
+          if (pre[key].file) fd.append(field, pre[key].file as File);
+        }
+      }
       await api.post('/agency-matrix/mark', fd);
       onSaved();
     } catch (e) { setErr(errMsg(e)); setSaving(false); }
@@ -511,6 +544,11 @@ function CellDialog({
           <Typography variant="body2" color="text.secondary" mt={0.5}>
             {cell.agency.name}{cell.agency.phone ? ` · ${cell.agency.phone}` : ''} · Day {cell.day.dom}
           </Typography>
+          {needsPreCheck && (
+            <Typography variant="caption" color="primary" fontWeight={700} display="block" mt={0.5}>
+              {step === 'precheck' ? 'Step 1 of 2 — Check before planning' : 'Step 2 of 2 — Plan details'}
+            </Typography>
+          )}
         </DialogTitle>
         <DialogContent sx={{ pt: 1.5 }}>
           {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
@@ -519,6 +557,59 @@ function CellDialog({
               วันที่ {cell.day.date} ผ่านเที่ยงคืนไปแล้ว — แก้ไขได้เฉพาะภายในวันนั้น หากต้องแก้กรุณาแจ้งผู้จัดการ
             </Alert>
           )}
+          {step === 'precheck' ? (
+            <Box>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                Check these three things before creating the plan. Answer all three —
+                and attach a photo for anything marked <b>Done</b>.
+              </Typography>
+              <Stack spacing={1.5}>
+                {PRE_CHECK_ITEMS.map(({ key, label, hint }, i) => {
+                  const v = pre[key];
+                  const missingPhoto = v.done === true && !v.file;
+                  return (
+                    <Paper key={key} variant="outlined"
+                      sx={{ p: 1.5, borderColor: missingPhoto ? 'warning.main' : undefined }}>
+                      <Typography variant="subtitle2" fontWeight={700}>{i + 1}. {label}</Typography>
+                      <Typography variant="caption" color="text.secondary" display="block">{hint}</Typography>
+                      <Stack direction="row" spacing={2} alignItems="center" sx={{ mt: 0.25 }}>
+                        <FormControlLabel label="Done"
+                          control={<Checkbox size="small" checked={v.done === true}
+                            onChange={() => setPreVal(key, { done: v.done === true ? null : true })} />} />
+                        <FormControlLabel label="Not done"
+                          control={<Checkbox size="small" checked={v.done === false}
+                            onChange={() => setPreVal(key, { done: v.done === false ? null : false, file: null })} />} />
+                      </Stack>
+                      {v.done === true && (
+                        <Stack direction="row" spacing={1} alignItems="center">
+                          <Button size="small" component="label" startIcon={<CameraAlt />}
+                            variant={v.file ? 'outlined' : 'contained'} color={v.file ? 'inherit' : 'warning'}>
+                            {v.file ? 'Change photo' : 'Attach photo *'}
+                            <input type="file" accept="image/*" hidden
+                              onChange={(e) => {
+                                const f = e.target.files?.[0]; e.target.value = '';
+                                if (f) setPreVal(key, { file: f });
+                              }} />
+                          </Button>
+                          {v.file && <Typography variant="caption" color="success.main">✓ attached</Typography>}
+                        </Stack>
+                      )}
+                      {v.file && (
+                        <Box component="img" src={URL.createObjectURL(v.file)}
+                          sx={{ mt: 1, width: '100%', maxHeight: 140, objectFit: 'cover', borderRadius: 1 }} />
+                      )}
+                    </Paper>
+                  );
+                })}
+              </Stack>
+              {!preComplete && (
+                <Alert severity="info" sx={{ mt: 1.5 }}>
+                  Answer all three checks — and attach a photo for each one marked Done — before you continue.
+                </Alert>
+              )}
+            </Box>
+          ) : (
+          <>
           <TextField select size="small" fullWidth label="Status" value={status} disabled={locked}
             onChange={(e) => setStatus(e.target.value)} sx={{ mb: 1.5 }}
             helperText={cell.type === 'plan' && !locked ? 'Record today\'s Call or Visit — the plan (P) will be auto-closed to Done' : undefined}>
@@ -543,6 +634,29 @@ function CellDialog({
           {status === 'cancelled' && (
             <TextField size="small" fullWidth label="Reason not done (office closed / unavailable...)" value={reason} disabled={locked}
               onChange={(e) => setReason(e.target.value)} sx={{ mb: 1.5 }} />
+          )}
+
+          {existing?.preCheck && (
+            <>
+              <Divider sx={{ my: 1 }}>
+                <Typography variant="caption" color="text.secondary">Checked before planning</Typography>
+              </Divider>
+              <Stack spacing={0.5} sx={{ mb: 1 }}>
+                {PRE_CHECK_ITEMS.map(({ key, label }) => {
+                  const v = existing.preCheck?.[key] as { done: boolean; photoUrl: string | null } | undefined;
+                  if (!v || typeof v.done !== 'boolean') return null;
+                  return (
+                    <Stack key={key} direction="row" spacing={1} alignItems="center">
+                      <Chip size="small" label={`${label}: ${v.done ? 'Done' : 'Not done'}`}
+                        color={v.done ? 'success' : 'default'} variant={v.done ? 'filled' : 'outlined'} />
+                      {v.photoUrl && (
+                        <Button size="small" component="a" href={v.photoUrl} target="_blank">View photo</Button>
+                      )}
+                    </Stack>
+                  );
+                })}
+              </Stack>
+            </>
           )}
 
           <Divider sx={{ my: 1 }}><Typography variant="caption" color="text.secondary">Evidence</Typography></Divider>
@@ -610,12 +724,23 @@ function CellDialog({
               </Button>
             </>
           )}
+          </>
+          )}
         </DialogContent>
         <DialogActions sx={{ justifyContent: 'space-between', px: 3, pb: 2 }}>
-          {existing && (!locked || isManager) ? <Button color="error" startIcon={<Delete />} onClick={del} disabled={saving}>Delete</Button> : <span />}
+          {step === 'form' && existing && (!locked || isManager)
+            ? <Button color="error" startIcon={<Delete />} onClick={del} disabled={saving}>Delete</Button>
+            : <span />}
           <Box>
+            {step === 'form' && needsPreCheck && (
+              <Button onClick={() => setStep('precheck')} disabled={saving}>Back</Button>
+            )}
             <Button onClick={onClose} disabled={saving}>{locked ? 'Close' : 'Cancel'}</Button>
-            {!locked && <Button variant="contained" onClick={save} disabled={saving} startIcon={saving ? <CircularProgress size={16} /> : undefined}>Save</Button>}
+            {step === 'precheck' ? (
+              <Button variant="contained" onClick={() => setStep('form')} disabled={!preComplete}>Next</Button>
+            ) : (
+              !locked && <Button variant="contained" onClick={save} disabled={saving} startIcon={saving ? <CircularProgress size={16} /> : undefined}>Save</Button>
+            )}
           </Box>
         </DialogActions>
       </Dialog>
