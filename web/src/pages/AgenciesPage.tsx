@@ -29,6 +29,8 @@ import {
   Tooltip,
   Typography,
   useMediaQuery,
+  ToggleButton,
+  ToggleButtonGroup,
 } from '@mui/material';
 import AddAgencyDialog from '../components/AddAgencyDialog';
 import CreateWorkflowDialog from '../components/CreateWorkflowDialog';
@@ -604,12 +606,20 @@ export default function AgenciesPage() {
     }
   };
 
+  // Closer เห็นของทั้งทีม — ให้แยกดูได้ว่าอันไหนของตัวเอง อันไหนของลูกทีม
+  const [ownerScope, setOwnerScope] = useState<'all' | 'mine' | 'team'>('all');
+  const hasTeamRows = useMemo(
+    () => rows.some((a) => (a as any).ownership === 'mine') && rows.some((a) => (a as any).ownership === 'team'),
+    [rows],
+  );
+
   const filtered = useMemo(() => {
     // Multi-word search (every word must match) across all fields + tags + assigned seller names
     const words = filterQ.toLowerCase().split(/\s+/).filter(Boolean);
     // ค้น tag/note หลายคำ คั่นด้วย , — ทุกคำต้องเจอในช่อง tags
     const tagWords = filterTags.toLowerCase().split(',').map((w) => w.trim()).filter(Boolean);
     return rows.filter((a) => {
+      if (ownerScope !== 'all' && (a as any).ownership !== ownerScope) return false;
       if (words.length) {
         const hay = [
           a.name, a.code, a.tags, a.zone, a.province, a.address, a.phone, a.email,
@@ -633,7 +643,7 @@ export default function AgenciesPage() {
       if (filterStage && (a.pipelineStage ?? 'active') !== filterStage) return false;
       return true;
     });
-  }, [rows, filterQ, filterGrade, filterZone, filterSeller, filterClassification, filterStatus, filterTags, filterStage]);
+  }, [rows, ownerScope, filterQ, filterGrade, filterZone, filterSeller, filterClassification, filterStatus, filterTags, filterStage]);
 
   const sorted = useMemo(() => {
     if (!sortKey) return filtered;
@@ -830,6 +840,15 @@ export default function AgenciesPage() {
       {/* ── Filter bar ── */}
       <Paper sx={{ p: 1.5, mb: 1.5 }}>
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
+          {/* โผล่เฉพาะตอนที่เห็นทั้งของตัวเองและของลูกทีม (เช่น Closer) */}
+          {hasTeamRows && (
+            <ToggleButtonGroup size="small" exclusive value={ownerScope}
+              onChange={(_e: unknown, v: 'all' | 'mine' | 'team' | null) => v && setOwnerScope(v)}>
+              <ToggleButton value="all" sx={{ px: 1.5, fontWeight: 700 }}>All</ToggleButton>
+              <ToggleButton value="mine" sx={{ px: 1.5, fontWeight: 700 }}>Mine</ToggleButton>
+              <ToggleButton value="team" sx={{ px: 1.5, fontWeight: 700 }}>My team</ToggleButton>
+            </ToggleButtonGroup>
+          )}
           <TextField
             size="small" placeholder="Search everything — multiple words at once (name/code/tag/seller/zone/phone/project)"
             value={filterQ} onChange={(e) => setFilterQ(e.target.value)}
