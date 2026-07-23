@@ -51,6 +51,7 @@ export const POSITIONS: { code: string; name: string; dept: string }[] = [
   { code: 'GENERAL_MANAGER', name: 'General Manager', dept: 'MANAGEMENT' },
   { code: 'DIRECTOR', name: 'Director', dept: 'MANAGEMENT' },
   { code: 'CEO', name: 'CEO', dept: 'MANAGEMENT' },
+  { code: 'BUSINESSMAN', name: 'Businessman', dept: 'MANAGEMENT' },
 ];
 
 export const ZONES: { code: string; name: string }[] = [
@@ -92,3 +93,27 @@ export const DEFAULT_PERMISSIONS: Record<string, boolean> = {
   canViewDashboard: true, canAssignLead: false, canReceiveLead: false,
   canReceiveNotification: true,
 };
+
+/**
+ * ตำแหน่งใหม่ (JobPosition) → ตำแหน่งเดิม (EmployeePosition enum)
+ *
+ * ตรรกะเดิมหลายที่ยังอ่าน Employee.position อยู่ (closer เห็นทีมตัวเอง,
+ * agency_support_manager ลบแผนได้, businessman ไม่ต้องมีแผน) จึงต้องเซ็ตคู่กันไว้
+ * ไม่งั้นเลือกตำแหน่งในฟอร์มใหม่แล้วสิทธิ์จะไม่ขยับ
+ */
+export function legacyPositionFor(positionCode?: string | null): 'sales' | 'closer' | 'agency_support' | 'agency_support_manager' | 'businessman' {
+  switch (positionCode) {
+    case 'CLOSER':
+    case 'CLOSING_MANAGER':
+      return 'closer';
+    case 'AGENCY_SUPPORT':
+    case 'SENIOR_AGENCY_SUPPORT':
+      return 'agency_support';
+    case 'AGENCY_SUPPORT_MANAGER':
+      return 'agency_support_manager';
+    case 'BUSINESSMAN':
+      return 'businessman';
+    default:
+      return 'sales';
+  }
+}

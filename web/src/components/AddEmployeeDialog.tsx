@@ -20,13 +20,12 @@ interface FormOptions {
 
 // สิทธิ์เข้าระบบ — คนละเรื่องกับตำแหน่งงาน
 const SYSTEM_ROLES: { value: string; label: string; hint: string }[] = [
-  { value: 'super_admin', label: 'Super Admin', hint: 'Full system access (IT)' },
-  { value: 'admin', label: 'Admin', hint: 'Manage the organisation' },
-  { value: 'manager', label: 'Manager', hint: 'See everything, approve work' },
-  { value: 'closer', label: 'Closer', hint: 'Team-level access' },
-  { value: 'sales', label: 'Staff / Sales', hint: 'Own work only' },
-  { value: 'hr', label: 'HR', hint: 'People and announcements' },
-  { value: 'marketing', label: 'Marketing', hint: 'Campaigns and promotions' },
+  { value: 'super_admin', label: 'Super Admin', hint: 'Everything, including system settings' },
+  { value: 'admin', label: 'Admin', hint: 'Run the organisation' },
+  { value: 'manager', label: 'Manager', hint: 'See all work and approve it' },
+  { value: 'staff', label: 'Staff', hint: 'Own work only' },
+  { value: 'read_only', label: 'Read Only', hint: 'Can look, cannot change anything' },
+  { value: 'agency_user', label: 'Agency User', hint: 'Outside the company (agency side)' },
 ];
 
 const PERM_LABEL: Record<string, string> = {
@@ -38,7 +37,7 @@ const PERM_LABEL: Record<string, string> = {
 };
 
 const EMPTY = {
-  email: '', password: '', systemRole: 'sales',
+  email: '', password: '', systemRole: 'staff',
   photoUrl: '', code: '', name: '', nickname: '', phone: '', lineUserId: '',
   departmentId: '', positionId: '', zoneId: '', teamId: '', reportsToId: '',
   isActive: true,

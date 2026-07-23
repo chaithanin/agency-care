@@ -2,7 +2,9 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { api, tokenStore } from '../api/client';
 import { connectRealtime, disconnectRealtime } from '../realtime/realtime';
 
-export type Role = 'manager' | 'super_admin' | 'admin' | 'closer' | 'sales' | 'hr' | 'marketing';
+export type Role = 'manager' | 'super_admin' | 'admin' | 'closer' | 'sales' | 'hr' | 'marketing'
+  // ชุดใหม่ — role = สิทธิ์เข้าระบบเท่านั้น (แผนก/ตำแหน่งอยู่ที่ Department/Position)
+  | 'staff' | 'read_only' | 'agency_user';
 
 export interface AuthUser {
   id: string;

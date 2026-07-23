@@ -86,6 +86,13 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // Uses the shared connection pool (connection_limit=1).
 
     // เพิ่มตำแหน่งงานใหม่เข้า enum EmployeePosition (management hierarchy)
+    // System Role ชุดใหม่ — เพิ่มคู่กับของเดิม แล้วค่อยย้ายทีละกลุ่ม
+    for (const val of ['staff', 'read_only', 'agency_user']) {
+      await this.$executeRawUnsafe(
+        `ALTER TYPE "UserRole" ADD VALUE IF NOT EXISTS '${val}'`,
+      ).catch(() => {});
+    }
+
     for (const val of ['agency_support', 'agency_support_manager', 'businessman']) {
       await this.$executeRawUnsafe(
         `ALTER TYPE "EmployeePosition" ADD VALUE IF NOT EXISTS '${val}'`,

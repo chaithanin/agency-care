@@ -21,6 +21,10 @@ enum UserRole {
   sales // เซลส์ภาคสนาม — เห็นงานตัวเอง
   hr // ฝ่ายบุคคล — ประกาศข่าว/นโยบาย
   marketing // การตลาด — ประกาศโปรโมชัน/แคมเปญ
+  // ── ชุดใหม่: role = สิทธิ์เข้าระบบเท่านั้น (แผนก/ตำแหน่งอยู่ที่ Department/JobPosition) ──
+  staff // พนักงานทั่วไป — เห็นงานตัวเอง (แทน sales/hr/marketing เดิม)
+  read_only // ดูได้อย่างเดียว เขียนไม่ได้
+  agency_user // บัญชีฝั่ง agency (ภายนอกองค์กร)
 }
 
 enum TaskPriority {

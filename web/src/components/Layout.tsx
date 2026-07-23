@@ -92,10 +92,15 @@ function initials(name?: string) {
   return (p[0]?.[0] ?? '') + (p[1]?.[0] ?? '');
 }
 
-const roleLabel: Record<Role, string> = {
-  manager: 'Manager',
-  super_admin: 'IT / Super Admin',
+const roleLabel: Record<string, string> = {
+  // ชุดใหม่ — role = สิทธิ์เข้าระบบเท่านั้น
+  super_admin: 'Super Admin',
   admin: 'Admin',
+  manager: 'Manager',
+  staff: 'Staff',
+  read_only: 'Read Only',
+  agency_user: 'Agency User',
+  // ค่าเดิม ยังมีผู้ใช้อยู่ระหว่างช่วงย้าย
   closer: 'Closer',
   sales: 'Sales',
   hr: 'HR',

@@ -3,7 +3,7 @@ import * as argon2 from 'argon2';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RequestUser } from '../common/current-user.decorator';
-import { DEFAULT_PERMISSIONS, PERMISSION_KEYS } from '../prisma/people-seed';
+import { DEFAULT_PERMISSIONS, PERMISSION_KEYS, legacyPositionFor } from '../prisma/people-seed';
 
 export interface CreateEmployeeDto {
   // User account
@@ -116,6 +116,15 @@ export class PeopleService {
     return { ok: true };
   }
 
+  /** ตำแหน่งเดิมที่ต้องเซ็ตคู่กัน — ตรรกะสิทธิ์หลายที่ยังอ่านช่องนี้อยู่ */
+  private async legacyPositionOf(positionId?: string | null) {
+    if (!positionId) return undefined;
+    const pos = await this.prisma.jobPosition.findUnique({
+      where: { id: positionId }, select: { code: true },
+    }).catch(() => null);
+    return legacyPositionFor(pos?.code);
+  }
+
   // ── สร้างพนักงาน = User + Employee ในทีเดียว ───────────────────────────
   async createEmployee(user: RequestUser, dto: CreateEmployeeDto) {
     const email = String(dto.email ?? '').trim().toLowerCase();
@@ -142,6 +151,7 @@ export class PeopleService {
     if (dupEmp) throw new BadRequestException(`Staff code ${code} is already in use`);
 
     const permissions = { ...DEFAULT_PERMISSIONS, ...(dto.permissions ?? {}) };
+    const legacyPosition = await this.legacyPositionOf(dto.positionId);
     // System Role คนละเรื่องกับ Position — ค่าเริ่มต้นเป็น sales (สิทธิ์ต่ำสุดที่ใช้งานได้)
     const role = (dto.systemRole ?? 'sales') as never;
     const isActive = dto.isActive ?? true;
@@ -162,6 +172,7 @@ export class PeopleService {
           departmentId: dto.departmentId ?? null, positionId: dto.positionId ?? null,
           teamId: dto.teamId ?? null, zoneId: dto.zoneId ?? null,
           reportsToId: dto.reportsToId ?? null,
+          ...(legacyPosition ? { position: legacyPosition as never } : {}),
           permissions: permissions as never,
           isActive,
         },
@@ -188,6 +199,10 @@ export class PeopleService {
     for (const k of ['name', 'nickname', 'phone', 'lineUserId', 'photoUrl',
       'departmentId', 'positionId', 'teamId', 'zoneId', 'reportsToId'] as const) {
       if (dto[k] !== undefined) data[k] = (dto as any)[k] || null;
+    }
+    if (dto.positionId !== undefined) {
+      const legacy = await this.legacyPositionOf(dto.positionId);
+      if (legacy) data.position = legacy;
     }
     if (dto.permissions) data.permissions = { ...DEFAULT_PERMISSIONS, ...dto.permissions };
     if (dto.isActive !== undefined) data.isActive = dto.isActive;
