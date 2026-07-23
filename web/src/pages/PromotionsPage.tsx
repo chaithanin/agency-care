@@ -48,6 +48,32 @@ const STATUS_META: Record<string, { label: string; color: any }> = {
 };
 const PRIORITY_COLOR: Record<string, string> = { normal: '#0369A1', important: '#F59E0B', urgent: '#EF4444' };
 
+// สีประจำหมวด — ใช้เป็นภาพแทนเมื่อโปรฯ ไม่มีรูปปก (ตอนนี้ส่วนใหญ่ไม่มี การ์ดเลยจืด)
+const CAT_COLOR: Record<string, string> = {
+  project: '#4F46E5', sales: '#059669', campaign: '#7C3AED', discount: '#E11D48',
+  free_gift: '#D97706', cashback: '#0D9488', bank: '#2563EB', commission: '#0891B2',
+  limited_time: '#EA580C', other: '#64748B',
+};
+
+/**
+ * ช่อง Discount ถูกใช้กรอกสิทธิประโยชน์ยาว ๆ คั่นด้วย ● หรือ ,
+ * ถ้าโยนลง Chip เดียวจะยาวทะลุการ์ด — แตกเป็นรายการทีละบรรทัดแทน
+ */
+function benefitsOf(text?: string | null): string[] {
+  if (!text) return [];
+  return text
+    .split(/[●•·\r\n]+|,(?=\s)/g)
+    .map((t) => t.trim().replace(/^[-–,]\s*/, ''))
+    .filter((t) => t.length > 1);
+}
+
+/** เดินมาถึงไหนแล้วของช่วงโปรฯ (0-100) */
+function periodProgress(start: string, end: string): number {
+  const s = new Date(start).getTime(); const e = new Date(end).getTime(); const n = Date.now();
+  if (!isFinite(s) || !isFinite(e) || e <= s) return 0;
+  return Math.min(100, Math.max(0, ((n - s) / (e - s)) * 100));
+}
+
 const fmt = (d?: string) =>
   d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '—';
 
@@ -107,13 +133,29 @@ export default function PromotionsPage() {
     catch (e) { setErr(errMsg(e)); }
   };
 
-  const Kpi = ({ label, value, color }: { label: string; value: number; color: string }) => (
-    <Paper sx={{ p: 1.5, flex: '1 1 140px', minWidth: 120, cursor: 'pointer' }}
-      onClick={() => setParam('status', label === 'Ending Soon' ? 'active' : label.toLowerCase() === 'upcoming' ? 'scheduled' : label.toLowerCase())}>
-      <Typography variant="h5" fontWeight={800} color={color}>{value}</Typography>
-      <Typography variant="caption" color="text.secondary">{label}</Typography>
-    </Paper>
-  );
+  // กล่องสรุปที่กดกรองได้ — ทำให้เห็นชัดว่ากดได้ และตอนนี้กรองอะไรอยู่
+  const Kpi = ({ label, value, color, filter }:
+    { label: string; value: number; color: string; filter: string }) => {
+    const active = status === filter && filter !== '';
+    return (
+      <Paper
+        variant="outlined"
+        onClick={() => setParam('status', active ? '' : filter)}
+        sx={{
+          p: 1.5, flex: '1 1 150px', minWidth: 130, cursor: 'pointer', borderRadius: 2,
+          position: 'relative', overflow: 'hidden', transition: 'all .15s',
+          borderColor: active ? color : 'divider',
+          bgcolor: active ? `${color}14` : 'background.paper',
+          '&:hover': { borderColor: color, transform: 'translateY(-2px)', boxShadow: 2 },
+        }}>
+        <Box sx={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 4, bgcolor: color }} />
+        <Typography variant="h4" fontWeight={800} sx={{ color, lineHeight: 1.1, pl: 0.5 }}>{value}</Typography>
+        <Typography variant="caption" sx={{ pl: 0.5, fontWeight: 700, color: active ? color : 'text.secondary' }}>
+          {label}
+        </Typography>
+      </Paper>
+    );
+  };
 
   return (
     <Box>
@@ -133,10 +175,10 @@ export default function PromotionsPage() {
       {/* Dashboard widget */}
       {dash && (
         <Stack direction="row" spacing={1.5} mb={2} flexWrap="wrap" useFlexGap>
-          <Kpi label="Active" value={dash.active} color="success.main" />
-          <Kpi label="Ending Soon" value={dash.endingSoon} color="warning.main" />
-          <Kpi label="Upcoming" value={dash.upcoming} color="info.main" />
-          <Kpi label="Expired" value={dash.expired} color="error.main" />
+          <Kpi label="Active" value={dash.active} color="#16A34A" filter="active" />
+          <Kpi label="Ending Soon" value={dash.endingSoon} color="#D97706" filter="active" />
+          <Kpi label="Upcoming" value={dash.upcoming} color="#2563EB" filter="scheduled" />
+          <Kpi label="Expired" value={dash.expired} color="#DC2626" filter="expired" />
         </Stack>
       )}
 
@@ -160,57 +202,141 @@ export default function PromotionsPage() {
       </Paper>
 
       {loading ? <LinearProgress /> : rows.length === 0 ? (
-        <Paper sx={{ p: 5, textAlign: 'center' }}>
-          <Typography color="text.secondary">No promotions yet.</Typography>
+        <Paper variant="outlined" sx={{ p: 6, textAlign: 'center', borderRadius: 2, borderStyle: 'dashed' }}>
+          <CampaignIcon sx={{ fontSize: 42, color: 'text.disabled', mb: 1 }} />
+          <Typography fontWeight={700} sx={{ mb: 0.5 }}>
+            {status || category || search ? 'Nothing matches these filters' : 'No promotions yet'}
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            {status || category || search
+              ? 'Try clearing the filters to see everything.'
+              : canAuthor ? 'Create the first one to share it with the team.' : 'Check back later.'}
+          </Typography>
+          {(status || category || search) && (
+            <Button sx={{ mt: 1.5 }} onClick={() => { setParam('status', ''); setParam('category', ''); setParam('search', ''); }}>
+              Clear filters
+            </Button>
+          )}
         </Paper>
       ) : (
         <Grid container spacing={2}>
           {rows.map((p) => {
             const st = STATUS_META[p.status] ?? STATUS_META.draft;
             const endingSoon = p.status === 'active' && p.daysLeft <= 7;
+            const catColor = CAT_COLOR[p.category] ?? CAT_COLOR.other;
+            const benefits = benefitsOf(p.discount);
             return (
-              <Grid item xs={12} md={6} key={p.id}>
+              <Grid item xs={12} sm={6} lg={4} key={p.id}>
                 <Paper
+                  variant="outlined"
                   onClick={() => api.get<Promo>(`/promotions/${p.id}`).then((r) => setDetail(r.data)).catch((e) => setErr(errMsg(e)))}
                   sx={{
-                    overflow: 'hidden', cursor: 'pointer', height: '100%',
-                    borderLeft: 4, borderLeftColor: PRIORITY_COLOR[p.priority] ?? 'primary.main',
-                    '&:hover': { boxShadow: 4 },
+                    overflow: 'hidden', cursor: 'pointer', height: '100%', borderRadius: 2,
+                    display: 'flex', flexDirection: 'column', transition: 'all .15s',
+                    '&:hover': { boxShadow: 6, transform: 'translateY(-3px)', borderColor: catColor },
                   }}>
-                  {p.coverImage && (
-                    <Box component="img" src={p.coverImage} alt=""
-                      sx={{ width: '100%', height: isMobile ? 120 : 150, objectFit: 'cover', display: 'block' }} />
+                  {/* ความสำคัญ — โชว์เฉพาะที่ไม่ปกติ ไม่งั้นทุกใบมีแถบเหมือนกันจนไม่มีความหมาย */}
+                  {p.priority !== 'normal' && (
+                    <Box sx={{ height: 4, bgcolor: PRIORITY_COLOR[p.priority], flexShrink: 0 }} />
                   )}
-                  <Box sx={{ p: 1.5 }}>
-                    <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
-                      <Typography variant="subtitle1" fontWeight={700}>
-                        {p.isPinned ? '📌 ' : ''}{p.title}
-                      </Typography>
-                      <Chip size="small" color={st.color} label={st.label} />
-                    </Stack>
-                    <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
-                      <Chip size="small" variant="outlined" label={CAT_LABEL[p.category] ?? p.category} />
-                      {p.discount && <Chip size="small" color="success" label={p.discount} />}
-                      {p.promoCode && <Chip size="small" variant="outlined" label={`🎫 ${p.promoCode}`} />}
-                    </Stack>
-                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.7 }}>
-                      📅 {fmt(p.startDate)} – {fmt(p.endDate)}
-                    </Typography>
-                    {/* เตือนสายตาเฉพาะที่ใกล้หมดจริง — ไม่ขึ้นกับของที่หมดไปแล้ว */}
-                    {endingSoon && (
-                      <Chip size="small" color="warning" sx={{ mt: 0.5 }}
-                        label={p.daysLeft === 0 ? 'Last day' : `${p.daysLeft} day(s) left`} />
+                  {/* หัวการ์ด — ใช้รูปปกถ้ามี ไม่มีก็ใช้สีประจำหมวดแทน ไม่ปล่อยให้การ์ดโล่ง */}
+                  <Box sx={{
+                    position: 'relative', height: isMobile ? 96 : 112, flexShrink: 0,
+                    background: p.coverImage ? undefined
+                      : `linear-gradient(135deg, ${catColor} 0%, ${catColor}B0 60%, ${catColor}80 100%)`,
+                  }}>
+                    {p.coverImage && (
+                      <Box component="img" src={p.coverImage} alt=""
+                        sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
                     )}
-                    {canAuthor && (
-                      <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
-                        {p.status === 'draft' && (
-                          <Button size="small" variant="contained"
-                            onClick={(e) => { e.stopPropagation(); publish(p.id); }}>Publish</Button>
+                    <Box sx={{
+                      position: 'absolute', inset: 0, p: 1.25,
+                      display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
+                      ...(p.coverImage ? { background: 'linear-gradient(180deg, rgba(0,0,0,.45), rgba(0,0,0,.15) 45%, rgba(0,0,0,.55))' } : {}),
+                    }}>
+                      <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
+                        <Chip size="small" label={CAT_LABEL[p.category] ?? p.category}
+                          sx={{ bgcolor: 'rgba(255,255,255,.92)', color: catColor, fontWeight: 800, height: 22 }} />
+                        <Stack direction="row" spacing={0.5}>
+                          {p.isPinned && (
+                            <Chip size="small" label="📌"
+                              sx={{ bgcolor: 'rgba(255,255,255,.92)', height: 22, '& .MuiChip-label': { px: 0.75 } }} />
+                          )}
+                          <Chip size="small" color={st.color} label={st.label}
+                            sx={{ height: 22, fontWeight: 700 }} />
+                        </Stack>
+                      </Stack>
+                      <Typography sx={{
+                        color: '#fff', fontWeight: 800, lineHeight: 1.25,
+                        fontSize: isMobile ? 14 : 15, textShadow: '0 1px 3px rgba(0,0,0,.5)',
+                        display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
+                      }}>
+                        {p.title}
+                      </Typography>
+                    </Box>
+                  </Box>
+
+                  <Box sx={{ p: 1.5, flex: 1, display: 'flex', flexDirection: 'column' }}>
+                    {/* สิทธิประโยชน์ — เดิมยัดลง chip เดียวยาวทะลุการ์ด */}
+                    {benefits.length > 0 && (
+                      <Stack spacing={0.4} sx={{ mb: 1 }}>
+                        {benefits.slice(0, 3).map((b, i) => (
+                          <Stack key={i} direction="row" spacing={0.75} alignItems="flex-start">
+                            <Box sx={{ width: 5, height: 5, borderRadius: '50%', bgcolor: catColor, mt: 0.7, flexShrink: 0 }} />
+                            <Typography variant="body2" sx={{
+                              lineHeight: 1.35,
+                              display: '-webkit-box', WebkitLineClamp: 1, WebkitBoxOrient: 'vertical', overflow: 'hidden',
+                            }}>{b}</Typography>
+                          </Stack>
+                        ))}
+                        {benefits.length > 3 && (
+                          <Typography variant="caption" sx={{ color: catColor, fontWeight: 700, pl: 1.5 }}>
+                            +{benefits.length - 3} more
+                          </Typography>
                         )}
-                        <Button size="small" variant="outlined" startIcon={<EditIcon />}
-                          onClick={(e) => { e.stopPropagation(); openEdit(p); }}>Edit</Button>
                       </Stack>
                     )}
+
+                    {p.promoCode && (
+                      <Chip size="small" variant="outlined" label={`🎫 ${p.promoCode}`}
+                        sx={{ alignSelf: 'flex-start', mb: 1 }} />
+                    )}
+
+                    <Box sx={{ mt: 'auto' }}>
+                      {/* ช่วงเวลาโปรฯ — เห็นทันทีว่าเดินมาถึงไหนและเหลืออีกกี่วัน */}
+                      <Stack direction="row" justifyContent="space-between" alignItems="baseline" sx={{ mb: 0.4 }}>
+                        <Typography variant="caption" color="text.secondary">
+                          {fmt(p.startDate)} – {fmt(p.endDate)}
+                        </Typography>
+                        {p.status === 'active' && (
+                          <Typography variant="caption" fontWeight={800}
+                            sx={{ color: endingSoon ? 'warning.main' : 'success.main' }}>
+                            {p.daysLeft <= 0 ? 'Last day' : `${p.daysLeft}d left`}
+                          </Typography>
+                        )}
+                      </Stack>
+                      <LinearProgress
+                        variant="determinate"
+                        value={p.status === 'expired' ? 100 : periodProgress(p.startDate, p.endDate)}
+                        sx={{
+                          height: 4, borderRadius: 2, bgcolor: 'action.hover',
+                          '& .MuiLinearProgress-bar': {
+                            borderRadius: 2,
+                            bgcolor: p.status === 'expired' ? '#DC2626' : endingSoon ? '#D97706' : '#16A34A',
+                          },
+                        }} />
+
+                      {canAuthor && (
+                        <Stack direction="row" spacing={1} sx={{ mt: 1.25 }}>
+                          {p.status === 'draft' && (
+                            <Button size="small" variant="contained" fullWidth
+                              onClick={(e) => { e.stopPropagation(); publish(p.id); }}>Publish</Button>
+                          )}
+                          <Button size="small" variant="outlined" fullWidth startIcon={<EditIcon />}
+                            onClick={(e) => { e.stopPropagation(); openEdit(p); }}>Edit</Button>
+                        </Stack>
+                      )}
+                    </Box>
                   </Box>
                 </Paper>
               </Grid>
@@ -270,7 +396,24 @@ function PromoDetail({ promo, onClose, onEdit }: { promo: Promo | null; onClose:
         )}
         <Block label="Promotion Period" value={`${fmt(promo.startDate)} – ${fmt(promo.endDate)}`} />
         <Block label="Description" value={promo.description} />
-        <Block label="Discount" value={promo.discount} />
+        {(() => {
+          const bs = benefitsOf(promo.discount);
+          if (!bs.length) return null;
+          return (
+            <Box sx={{ mb: 1.5 }}>
+              <Typography variant="caption" color="text.secondary" display="block">What you get</Typography>
+              <Stack spacing={0.5} sx={{ mt: 0.3 }}>
+                {bs.map((b, i) => (
+                  <Stack key={i} direction="row" spacing={1} alignItems="flex-start">
+                    <Box sx={{ width: 6, height: 6, borderRadius: '50%', mt: 0.75, flexShrink: 0,
+                      bgcolor: CAT_COLOR[promo.category] ?? CAT_COLOR.other }} />
+                    <Typography variant="body2">{b}</Typography>
+                  </Stack>
+                ))}
+              </Stack>
+            </Box>
+          );
+        })()}
         <Block label="Free Gifts" value={promo.freeGifts} />
         <Block label="Eligible Customers" value={promo.eligibleCustomers} />
         <Block label="Promotion Code" value={promo.promoCode} />
