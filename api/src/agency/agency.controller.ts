@@ -217,10 +217,11 @@ export class AgencyController {
     return this.service.create(dto, user.id);
   }
 
-  @Roles('admin', 'closer')
+  // Sales แก้ได้เฉพาะ agency ที่ตัวเองดูแล — ตรวจระดับ record ใน service
+  @Roles('admin', 'super_admin', 'manager', 'closer', 'sales', 'staff')
   @Patch(':id')
   update(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: UpdateAgencyDto) {
-    return this.service.update(id, dto, user.id);
+    return this.service.update(id, dto, user.id, user);
   }
 
   // ─── Commission / Bonus ────────────────────────────────────────────────────

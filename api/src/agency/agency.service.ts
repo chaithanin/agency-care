@@ -384,7 +384,22 @@ export class AgencyService {
     return files.some((f) => f.path === path);
   }
 
-  async update(id: string, dto: UpdateAgencyDto, userId?: string) {
+  /** sales/staff แก้ได้เฉพาะ agency ที่ถูก assign ให้ตัวเอง — manager ขึ้นไปแก้ได้ทุกตัว */
+  private async assertCanEditAgency(agencyId: string, user?: RequestUser) {
+    if (!user) return;
+    const role = (user.role ?? '') as string;
+    if (['manager', 'super_admin', 'admin', 'closer'].includes(role)) return;
+    const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
+    const mine = emp && await this.prisma.agencyAssignment.findFirst({
+      where: { agencyId, employeeId: emp.id, isActive: true }, select: { id: true },
+    });
+    if (!mine) {
+      throw new BadRequestException('You can only edit agencies assigned to you');
+    }
+  }
+
+  async update(id: string, dto: UpdateAgencyDto, userId?: string, user?: RequestUser) {
+    await this.assertCanEditAgency(id, user);
     const before = await this.get(id);
     if (dto.totalUnitsSold !== undefined) {
       dto.agencyScore = calcAgencyScore(dto.totalUnitsSold);

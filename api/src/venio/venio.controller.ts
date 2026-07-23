@@ -2,12 +2,14 @@ import { Controller, Get, Post, Query } from '@nestjs/common';
 import { VenioService } from './venio.service';
 import { Roles } from '../auth/guards';
 
-@Roles('admin', 'super_admin', 'closer')
+// อ่านข้อมูลเก่าได้ทุก role ที่ล็อกอิน — การนำเข้า (@Post) ยังจำกัดไว้ด้านล่าง
+@Roles('admin', 'super_admin', 'manager', 'closer', 'sales', 'staff', 'read_only')
 @Controller('venio')
 export class VenioController {
   constructor(private svc: VenioService) {}
 
   // ดึงลูกค้าจาก Venio แล้ว upsert เข้า Agency
+  @Roles('admin', 'super_admin', 'manager')
   @Post('import-customers')
   importCustomers() {
     return this.svc.importCustomers();
@@ -50,6 +52,7 @@ export class VenioController {
   }
 
   // ดึง deals จาก Venio แล้ว upsert เข้า DB (link agency by code)
+  @Roles('admin', 'super_admin', 'manager')
   @Post('import-deals')
   importDeals() {
     return this.svc.importDeals();
