@@ -329,14 +329,21 @@ export class PromotionService {
     return { url, ...meta };
   }
 
-  async readAttachment(id: string, index: number) {
+  /** คืนไฟล์จาก private bucket, หรือชี้ไป url เดิมถ้าไฟล์อยู่ถังปกติ */
+  async readAttachment(id: string, index: number): Promise<
+    { kind: 'file'; buffer: Buffer; contentType: string; name: string } | { kind: 'redirect'; url: string }
+  > {
     const promo = await this.prisma.promotion.findUnique({ where: { id }, select: { attachments: true } });
     if (!promo) throw new NotFoundException('Promotion not found');
     const list = Array.isArray(promo.attachments) ? (promo.attachments as any[]) : [];
     const a = list[index];
-    if (!a?.path) throw new NotFoundException('Attachment not found');
-    const { buffer, contentType } = await this.storage.getPrivate(a.path);
-    return { buffer, contentType, name: String(a.name ?? `file-${index + 1}`) };
+    if (!a) throw new NotFoundException('Attachment not found');
+    if (a.path) {
+      const { buffer, contentType } = await this.storage.getPrivate(a.path);
+      return { kind: 'file', buffer, contentType, name: String(a.name ?? `file-${index + 1}`) };
+    }
+    if (a.url) return { kind: 'redirect', url: String(a.url) };
+    throw new NotFoundException('Attachment not found');
   }
 
   /**

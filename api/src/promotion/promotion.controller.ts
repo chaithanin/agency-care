@@ -106,9 +106,10 @@ export class PromotionController {
   /** ดาวน์โหลดไฟล์แนบ — path อ่านจาก record เอง ไม่รับจาก client (กัน path traversal) */
   @Get(':id/attachments/:index/download')
   async downloadAttachment(@Param('id') id: string, @Param('index') index: string, @Res() res: Response) {
-    const { buffer, contentType, name } = await this.svc.readAttachment(id, Number(index));
-    res.setHeader('Content-Type', contentType);
-    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(name)}"`);
-    res.send(buffer);
+    const a = await this.svc.readAttachment(id, Number(index));
+    if (a.kind === 'redirect') return res.redirect(a.url);
+    res.setHeader('Content-Type', a.contentType);
+    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(a.name)}"`);
+    res.send(a.buffer);
   }
 }
