@@ -57,7 +57,7 @@ export default function AgencyInfoDialog({
                 <Chip size="small" label={data.status}
                   color={data.status === 'active' ? 'success' : 'default'} />
               )}
-              {data?.dataScope === 'legacy' && <Chip size="small" color="info" variant="outlined" label="Legacy record" />}
+              {/* ไม่โชว์ป้าย legacy — ตอนนี้ agency ทุกตัวเป็น legacy ป้ายจึงไม่ได้บอกอะไร */}
             </Stack>
           </Box>
           <IconButton size="small" onClick={onClose}><CloseIcon /></IconButton>
