@@ -1,7 +1,12 @@
-import { useEffect, useState } from 'react';
-import { Box, Alert, Button, Stack, Typography, IconButton, Collapse } from '@mui/material';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Box, Alert, Button, Stack, Typography, IconButton, Collapse, Paper, Chip, Tooltip,
+} from '@mui/material';
 import NotificationsActiveIcon from '@mui/icons-material/NotificationsActive';
 import CloseIcon from '@mui/icons-material/Close';
+import CheckIcon from '@mui/icons-material/Check';
+import DoneAllIcon from '@mui/icons-material/DoneAll';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { pushSupported, isPushEnabled, enablePush } from '../push';
@@ -9,6 +14,25 @@ import { pushSupported, isPushEnabled, enablePush } from '../push';
 interface Notif { id: string; title: string; body: string; type: string; read: boolean; link?: string; createdAt: string }
 
 const TWO_DAYS = 2 * 24 * 60 * 60 * 1000;
+const MAX_COLLAPSED = 3;
+
+type Severity = 'error' | 'warning' | 'info';
+const SEV_COLOR: Record<Severity, string> = { error: '#DC2626', warning: '#D97706', info: '#2563EB' };
+
+/** อีโมจินำหน้าหัวข้อ = ระดับความเร่งด่วน — ดึงออกมาแสดงเป็นแถบสีแทนการปนอยู่ในข้อความ */
+function splitTitle(raw: string): { emoji: string; text: string; severity: Severity } {
+  const m = raw.match(/^(\p{Extended_Pictographic}+)\s*/u);
+  const emoji = m?.[1] ?? '';
+  const text = raw.slice(m?.[0].length ?? 0).trim() || raw;
+  const lower = raw.toLowerCase();
+  const severity: Severity =
+    /🔴|🚨|❗|overdue|sla|urgent|late/.test(lower) ? 'error'
+      : /📢|announce|news|promotion/.test(lower) ? 'info'
+        : 'warning';
+  return { emoji, text, severity };
+}
+
+interface Group { key: string; emoji: string; text: string; severity: Severity; items: Notif[] }
 
 export default function PushBanner() {
   const navigate = useNavigate();
@@ -16,6 +40,8 @@ export default function PushBanner() {
   const [pushOn, setPushOn] = useState(true); // assume on until checked (hide prompt)
   const [promptDismissed, setPromptDismissed] = useState(() => localStorage.getItem('pushPromptDismissed') === '1');
   const [msg, setMsg] = useState('');
+  const [expanded, setExpanded] = useState(false);
+  const [openGroup, setOpenGroup] = useState<string | null>(null);
 
   const load = async () => {
     try {
@@ -34,9 +60,28 @@ export default function PushBanner() {
     return () => clearInterval(t);
   }, []);
 
+  // รวมแจ้งเตือนหัวข้อเดียวกันเป็นบรรทัดเดียว — ไม่งั้น "Reports over SLA" โผล่ซ้ำ 4 บรรทัด
+  const groups = useMemo<Group[]>(() => {
+    const map = new Map<string, Group>();
+    for (const n of items) {
+      const { emoji, text, severity } = splitTitle(n.title);
+      const g = map.get(text);
+      if (g) g.items.push(n);
+      else map.set(text, { key: text, emoji, text, severity, items: [n] });
+    }
+    // เร่งด่วนก่อน แล้วเรียงตามจำนวน
+    const rank = { error: 0, warning: 1, info: 2 };
+    return [...map.values()].sort((a, b) => rank[a.severity] - rank[b.severity] || b.items.length - a.items.length);
+  }, [items]);
+
   const ack = async (id: string) => {
     await api.patch(`/notifications/my/${id}/read`).catch(() => {});
     setItems(prev => prev.filter(n => n.id !== id));
+  };
+  const ackGroup = async (g: Group) => {
+    const ids = g.items.map(n => n.id);
+    setItems(prev => prev.filter(n => !ids.includes(n.id)));
+    await Promise.all(ids.map(id => api.patch(`/notifications/my/${id}/read`).catch(() => {})));
   };
   const ackAll = async () => {
     await api.patch('/notifications/my/read-all').catch(() => {});
@@ -54,6 +99,9 @@ export default function PushBanner() {
   const showPrompt = pushSupported() && !pushOn && !promptDismissed;
 
   if (!items.length && !showPrompt && !msg) return null;
+
+  const shown = expanded ? groups : groups.slice(0, MAX_COLLAPSED);
+  const hiddenCount = groups.slice(MAX_COLLAPSED).reduce((s, g) => s + g.items.length, 0);
 
   return (
     <Box sx={{ mb: 2 }}>
@@ -78,27 +126,113 @@ export default function PushBanner() {
 
       {/* unacknowledged notifications (stay until acknowledged, up to 2 days) */}
       {items.length > 0 && (
-        <Alert
-          severity="warning"
-          icon={<NotificationsActiveIcon />}
-          action={<Button color="inherit" size="small" onClick={ackAll}>Acknowledge All</Button>}
+        <Paper
+          variant="outlined"
+          sx={{
+            borderRadius: 2, overflow: 'hidden',
+            borderColor: 'warning.light',
+            bgcolor: (t) => t.palette.mode === 'dark' ? 'rgba(217,119,6,0.10)' : 'rgba(255,251,235,0.9)',
+          }}
         >
-          <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 0.5 }}>
-            {items.length} unacknowledged task(s) / notification(s)
-          </Typography>
-          <Stack spacing={0.5}>
-            {items.slice(0, 5).map(n => (
-              <Stack key={n.id} direction="row" alignItems="center" spacing={1} justifyContent="space-between">
-                <Box sx={{ cursor: n.link ? 'pointer' : 'default', flex: 1, minWidth: 0 }} onClick={() => { if (n.link) navigate(n.link); }}>
-                  <Typography variant="body2" fontWeight={600} noWrap>{n.title}</Typography>
-                  <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{n.body}</Typography>
-                </Box>
-                <Button size="small" variant="outlined" color="warning" onClick={() => ack(n.id)}>Acknowledge</Button>
-              </Stack>
-            ))}
-            {items.length > 5 && <Typography variant="caption" color="text.secondary">and {items.length - 5} more…</Typography>}
+          {/* หัวเรื่อง */}
+          <Stack direction="row" alignItems="center" spacing={1.25}
+            sx={{ px: 2, py: 1.25, borderBottom: '1px solid', borderColor: 'divider' }}>
+            <NotificationsActiveIcon sx={{ fontSize: 20, color: 'warning.main' }} />
+            <Typography variant="subtitle2" fontWeight={800} sx={{ flex: 1 }}>
+              {items.length} need{items.length === 1 ? 's' : ''} your attention
+            </Typography>
+            <Button size="small" startIcon={<DoneAllIcon />} onClick={ackAll}
+              sx={{ textTransform: 'none', fontWeight: 700 }}>
+              Acknowledge all
+            </Button>
           </Stack>
-        </Alert>
+
+          {/* รายการที่รวมหัวข้อเดียวกันแล้ว */}
+          <Stack divider={<Box sx={{ borderBottom: '1px solid', borderColor: 'divider' }} />}>
+            {shown.map((g) => {
+              const many = g.items.length > 1;
+              const isOpen = openGroup === g.key;
+              const single = g.items[0];
+              return (
+                <Box key={g.key}>
+                  <Stack direction="row" alignItems="center" spacing={1.25}
+                    sx={{
+                      px: 2, py: 1.1, position: 'relative',
+                      '&:hover': { bgcolor: 'action.hover' },
+                      cursor: many || single.link ? 'pointer' : 'default',
+                    }}
+                    onClick={() => {
+                      if (many) setOpenGroup(isOpen ? null : g.key);
+                      else if (single.link) navigate(single.link);
+                    }}
+                  >
+                    {/* แถบสีบอกความเร่งด่วน */}
+                    <Box sx={{
+                      position: 'absolute', left: 0, top: 6, bottom: 6, width: 3,
+                      borderRadius: 3, bgcolor: SEV_COLOR[g.severity],
+                    }} />
+                    {g.emoji && <Box component="span" sx={{ fontSize: 15, lineHeight: 1 }}>{g.emoji}</Box>}
+
+                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                      <Stack direction="row" alignItems="center" spacing={0.75}>
+                        <Typography variant="body2" fontWeight={700} noWrap>{g.text}</Typography>
+                        {many && (
+                          <Chip size="small" label={g.items.length}
+                            sx={{ height: 18, fontSize: 11, fontWeight: 700,
+                              bgcolor: SEV_COLOR[g.severity], color: '#fff' }} />
+                        )}
+                      </Stack>
+                      <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>
+                        {many ? g.items.map(n => n.body).join(' · ') : single.body}
+                      </Typography>
+                    </Box>
+
+                    {many && (
+                      <ExpandMoreIcon sx={{
+                        fontSize: 18, color: 'text.disabled',
+                        transform: isOpen ? 'rotate(180deg)' : 'none', transition: 'transform .15s',
+                      }} />
+                    )}
+                    <Tooltip title={many ? `Acknowledge all ${g.items.length}` : 'Acknowledge'}>
+                      <IconButton size="small"
+                        onClick={(e) => { e.stopPropagation(); if (many) ackGroup(g); else ack(single.id); }}
+                        sx={{ color: 'text.secondary', '&:hover': { color: 'success.main' } }}>
+                        <CheckIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                  </Stack>
+
+                  {/* กางดูทีละรายการ */}
+                  <Collapse in={many && isOpen}>
+                    <Stack sx={{ bgcolor: 'action.hover', pl: 4.5, pr: 1.5, py: 0.5 }}>
+                      {g.items.map((n) => (
+                        <Stack key={n.id} direction="row" alignItems="center" spacing={1} sx={{ py: 0.4 }}>
+                          <Typography variant="caption" sx={{ flex: 1, minWidth: 0, cursor: n.link ? 'pointer' : 'default' }}
+                            noWrap onClick={() => n.link && navigate(n.link)}>
+                            {n.body}
+                          </Typography>
+                          <IconButton size="small" onClick={() => ack(n.id)}
+                            sx={{ color: 'text.disabled', '&:hover': { color: 'success.main' } }}>
+                            <CheckIcon sx={{ fontSize: 15 }} />
+                          </IconButton>
+                        </Stack>
+                      ))}
+                    </Stack>
+                  </Collapse>
+                </Box>
+              );
+            })}
+          </Stack>
+
+          {groups.length > MAX_COLLAPSED && (
+            <Box sx={{ textAlign: 'center', borderTop: '1px solid', borderColor: 'divider' }}>
+              <Button size="small" onClick={() => setExpanded(v => !v)}
+                sx={{ textTransform: 'none', fontWeight: 700, py: 0.6 }}>
+                {expanded ? 'Show less' : `Show ${hiddenCount} more`}
+              </Button>
+            </Box>
+          )}
+        </Paper>
       )}
     </Box>
   );
