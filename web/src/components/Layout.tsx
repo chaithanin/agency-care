@@ -116,6 +116,11 @@ export default function Layout({ children }: { children: ReactNode }) {
   const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? '');
   const isCloser = user?.activeRole === 'closer';
   const isManager = isAdmin || isCloser;
+  // Management = เฉพาะ Businessman
+  const isBusinessman = user?.employee?.position === 'businessman';
+  // System / Communication / AI & Analytics = Agency Support Manager ขึ้นไป
+  const isSupportManagerUp = isAdmin
+    || ['agency_support_manager', 'businessman'].includes(user?.employee?.position ?? '');
   // HR / Marketing get their own focused menu (not the field/sales tools)
   const isStaff = ['hr', 'marketing'].includes(user?.activeRole ?? '');
 
@@ -169,6 +174,10 @@ export default function Layout({ children }: { children: ReactNode }) {
     { key: 'overview', label: 'Overview', items: [
       { to: '/home', label: 'Home', icon: <HomeRoundedIcon /> },
       { to: '/dashboard', label: 'Dashboard', icon: <DashboardRoundedIcon /> },
+      // Management อยู่ใต้ Dashboard และเห็นเฉพาะ Businessman
+      ...(isBusinessman
+        ? [{ to: '/management', label: 'Management', icon: <AssignmentRoundedIcon /> }]
+        : []),
       { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
       { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
       { to: '/regulations', label: 'Rules & Regulations', icon: <MenuBookRoundedIcon /> },
@@ -184,9 +193,6 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/projects', label: 'Projects & Assets', icon: <ApartmentRoundedIcon /> },
       { to: '/price-list', label: 'Price List', icon: <SellRoundedIcon /> },
       { to: '/team', label: 'Team', icon: <GroupsRoundedIcon /> },
-    ] },
-    { key: 'mgmt', label: 'Management', items: [
-      { to: '/management', label: 'Management', icon: <AssignmentRoundedIcon /> },
     ] },
     { key: 'field', label: 'Field', items: [
       { to: '/plans', label: 'Activity Plan', icon: <DirectionsWalkRoundedIcon /> },
@@ -210,17 +216,17 @@ export default function Layout({ children }: { children: ReactNode }) {
     { key: 'venio', label: 'Venio', items: [
       { to: '/venio', label: 'Venio (Deals · Expense · Insights)', icon: <HandshakeRoundedIcon /> },
     ] },
-    { key: 'ai', label: 'AI & Analytics', items: [
+    { key: 'ai', label: 'AI & Analytics', visible: isSupportManagerUp, items: [
       { to: '/ai-center', label: 'AI Center', icon: <PsychologyRoundedIcon /> },
       { to: '/reports', label: 'Reports & KPI', icon: <AssessmentRoundedIcon /> },
       { to: '/seller-performance', label: 'Seller Insights', icon: <InsightsRoundedIcon /> },
       { to: '/evaluations', label: 'Evaluation', icon: <HowToVoteRoundedIcon /> },
     ] },
-    { key: 'comms', label: 'Communication', items: [
+    { key: 'comms', label: 'Communication', visible: isSupportManagerUp, items: [
       { to: '/notification-center', label: 'Notification Center', icon: <CampaignRoundedIcon /> },
       { to: '/broadcast', label: 'LINE Broadcast', icon: <CampaignRoundedIcon sx={{ color: '#06C755' }} /> },
     ] },
-    { key: 'system', label: 'System', items: [
+    { key: 'system', label: 'System', visible: isSupportManagerUp, items: [
       { to: '/blueprint', label: 'Company Blueprint', icon: <HubRoundedIcon /> },
       { to: '/master-data', label: 'Master Data', icon: <StorageRoundedIcon /> },
       { to: '/training', label: 'Training', icon: <StorageRoundedIcon /> },
@@ -336,7 +342,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       <List sx={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', px: 0.5, py: 0,
         '&::-webkit-scrollbar': { width: 5 } }}>
         {isManager
-          ? managerGroups.map((g) => {
+          ? managerGroups.filter((g) => (g as { visible?: boolean }).visible !== false).map((g) => {
               const open = openGroups.has(g.key);
               // Hide adminOnly menus (e.g. Audit) from closer — visible only to admin/manager/super_admin
               const items = g.items.filter((it) => !(it as { adminOnly?: boolean }).adminOnly || isAdmin);
