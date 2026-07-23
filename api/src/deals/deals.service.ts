@@ -627,10 +627,17 @@ export class DealsService {
     // ชื่อ sale/closer/agency
     const userIds = [...new Set(deals.flatMap((d) => [d.saleId, d.closerId]).filter(Boolean))] as string[];
     const agencyIds = [...new Set(deals.map((d) => d.agencyId).filter(Boolean))] as string[];
-    const [users, agencies] = await Promise.all([
+    // ลูกค้า (Lead) ที่ผูกกับดีล — เอาสถานะมาโชว์บนการ์ด ไม่งั้นสองฝั่งไม่เชื่อมกันเลย
+    const leadIds = [...new Set(deals.map((d) => d.leadId).filter(Boolean))] as string[];
+    const [users, agencies, leads] = await Promise.all([
       userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [],
       agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
+      leadIds.length ? this.prisma.customerLead.findMany({
+        where: { id: { in: leadIds } },
+        select: { id: true, name: true, status: true, dealStages: true, quotationStatus: true },
+      }) : [],
     ]);
+    const leadMap = new Map(leads.map((l) => [l.id, l]));
     const uName = new Map(users.map((u) => [u.id, u.name]));
     const aName = new Map(agencies.map((a) => [a.id, a.name]));
 
@@ -649,6 +656,17 @@ export class DealsService {
       nextFollowUpAt: d.nextFollowUpAt,
       overdue: !!d.nextFollowUpAt && d.nextFollowUpAt < now,
       updatedAt: d.updatedAt,
+      // ── เชื่อมกับ Leads ──
+      leadId: d.leadId ?? null,
+      lead: d.leadId && leadMap.get(d.leadId)
+        ? {
+            id: d.leadId,
+            name: leadMap.get(d.leadId)!.name,
+            status: leadMap.get(d.leadId)!.status,
+            stages: leadMap.get(d.leadId)!.dealStages ?? [],
+            quotationStatus: leadMap.get(d.leadId)!.quotationStatus,
+          }
+        : null,
     });
 
     const byStage = new Map<string, ReturnType<typeof card>[]>();

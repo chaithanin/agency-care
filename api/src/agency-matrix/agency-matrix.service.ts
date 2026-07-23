@@ -489,6 +489,12 @@ export class AgencyMatrixService {
       await this.closePlanForDay(body.agencyId, employeeId, date, body.activityType).catch(() => {});
     }
 
+    // Bring Customer (B) — ลูกค้าที่ agency พามาต้องเข้าฐานลูกค้าด้วย ไม่ใช่จบที่ช่องข้อความ
+    if (body.activityType === 'bring_customer' && body.customerName?.trim()) {
+      await this.linkBroughtCustomer(body.agencyId, employeeId, body.customerName.trim(), date)
+        .catch(() => {});
+    }
+
     this.realtime.emitChange('matrix', { agencyId: body.agencyId, employeeId, date: body.date });
     return saved;
   }
@@ -795,4 +801,39 @@ export class AgencyMatrixService {
     });
     return { cancelled, moved };
   }
+
+  /**
+   * ลูกค้าที่ agency พามา → บันทึกเข้าฐานลูกค้า (CustomerLead)
+   * มีชื่อซ้ำกับ agency เดิมอยู่แล้วก็ไม่สร้างซ้ำ แค่เก็บว่ามาอีกครั้ง
+   */
+  private async linkBroughtCustomer(agencyId: string, employeeId: string, name: string, date: Date) {
+    const agency = await this.prisma.agency.findUnique({
+      where: { id: agencyId }, select: { name: true },
+    });
+    const existing = await this.prisma.customerLead.findFirst({
+      where: { name: { equals: name, mode: 'insensitive' }, agencyId },
+      select: { id: true },
+    });
+    if (existing) {
+      await this.prisma.customerLead.update({
+        where: { id: existing.id },
+        data: { lastContactedAt: date, ownerIds: { set: [employeeId] } },
+      }).catch(() => {});
+      return existing.id;
+    }
+    const created = await this.prisma.customerLead.create({
+      data: {
+        name,
+        agencyId,
+        agencyName: agency?.name ?? null,
+        primaryType: 'customer',
+        source: 'bring_customer',
+        status: 'active',
+        ownerIds: [employeeId],
+        lastContactedAt: date,
+      } as never,
+    });
+    return created.id;
+  }
+
 }

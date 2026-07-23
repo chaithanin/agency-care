@@ -36,6 +36,9 @@ type Deal = {
   unitCount: number; value: number; labels: string[];
   probability: number | null; nextFollowUpAt: string | null; overdue: boolean;
   updatedAt: string;
+  // ลูกค้า (Lead) ที่ผูกกับดีลนี้
+  leadId?: string | null;
+  lead?: { id: string; name: string; status: string; stages: string[]; quotationStatus: string } | null;
 };
 type StaffOpt = { id: string; name: string; position?: string | null };
 type Column = {
@@ -351,6 +354,18 @@ export default function DealsPage() {
                                       {d.agencyName}{d.agentName ? ` · 👤 ${d.agentName}` : ''}
                                     </Typography>
                                   )}
+                                  {/* Leads Status — เห็นได้จากบนบอร์ดว่าดีลนี้มาจากลูกค้าคนไหน */}
+                                  <Tooltip title={d.lead
+                                    ? `Lead: ${d.lead.name} · ${d.lead.status}${d.lead.stages?.length ? ` · ${d.lead.stages.join(', ')}` : ''}`
+                                    : 'Not linked to a lead yet'}>
+                                    <Chip
+                                      size="small"
+                                      label={d.lead ? `🔗 ${d.lead.status}` : 'No lead'}
+                                      color={d.lead ? 'info' : 'default'}
+                                      variant={d.lead ? 'filled' : 'outlined'}
+                                      sx={{ height: 17, fontSize: 9.5, mt: 0.4 }}
+                                    />
+                                  </Tooltip>
                                   <Stack direction="row" spacing={0.5} sx={{ mt: 0.5, flexWrap: 'wrap', gap: 0.5 }}>
                                     {d.projects.slice(0, 2).map((p) => (
                                       <Chip key={p} size="small" label={p} sx={{ height: 18, fontSize: 10 }} />

@@ -46,6 +46,10 @@ export class AgencyService {
         where.assignments = { some: { isActive: true, employeeId: emp?.id ?? '__none__' } };
       }
     }
+    // Closer เห็นของทั้งทีม — ต้องแยกได้ว่าอันไหนของตัวเอง อันไหนของลูกทีม
+    const meEmp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
+    const myEmployeeId = meEmp?.id ?? null;
+
     const take = params.limit && params.limit > 0 ? Math.min(params.limit, 500) : undefined;
     const agencies = await this.prisma.agency.findMany({
       where,
@@ -81,8 +85,12 @@ export class AgencyService {
       const totalBonus = a.commissions
         .filter((c) => c.type === 'bonus')
         .reduce((s, c) => s + Number(c.amount), 0);
+      const owners = a.assignments.map((x) => x.employeeId);
       return {
         ...a,
+        // 'mine' = ตัวเองดูแล, 'team' = คนอื่นในทีมดูแล (ใช้แยกรายการฝั่ง closer)
+        ownership: myEmployeeId && owners.includes(myEmployeeId) ? 'mine' : 'team',
+        ownerNames: a.assignments.map((x) => x.employee?.name).filter(Boolean),
         lastVisitDate: a.visitPlans[0]?.planDate?.toISOString().slice(0, 10) ?? null,
         completedVisits: a._count.visitPlans,
         callCount: a._count.tasks,
