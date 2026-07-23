@@ -21,8 +21,9 @@ const SEV_COLOR: Record<Severity, string> = { error: '#DC2626', warning: '#D9770
 
 /** อีโมจินำหน้าหัวข้อ = ระดับความเร่งด่วน — ดึงออกมาแสดงเป็นแถบสีแทนการปนอยู่ในข้อความ */
 function splitTitle(raw: string): { emoji: string; text: string; severity: Severity } {
-  const m = raw.match(/^(\p{Extended_Pictographic}+)\s*/u);
-  const emoji = m?.[1] ?? '';
+  // ต้องกิน variation selector (U+FE0F) / ZWJ / skin tone ด้วย ไม่งั้นเหลือขยะค้างหน้าข้อความ
+  const m = raw.match(/^(?:[\p{Extended_Pictographic}\p{Emoji_Modifier}️‍⃣]+)\s*/u);
+  const emoji = (m?.[0] ?? '').trim();
   const text = raw.slice(m?.[0].length ?? 0).trim() || raw;
   const lower = raw.toLowerCase();
   const severity: Severity =
