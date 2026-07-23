@@ -37,6 +37,7 @@ export class AuthService {
       role: user.role,
       activeRole: user.activeRole,
       additionalRoles: user.additionalRoles,
+      deptCode: await this.deptCodeOf(user.id),
     });
 
     await this.prisma.auditLog.create({
@@ -70,6 +71,7 @@ export class AuthService {
         role: user.role,
         activeRole: user.activeRole, // re-fetched from DB
         additionalRoles: user.additionalRoles,
+        deptCode: await this.deptCodeOf(user.id),
       });
     } catch {
       throw new UnauthorizedException('Refresh token is invalid or expired');
@@ -331,6 +333,15 @@ export class AuthService {
     if (!user?.employee) throw new BadRequestException('Employee record not found');
     await this.prisma.employee.update({ where: { id: user.employee.id }, data: { lineUserId: null } });
     return { ok: true };
+  }
+
+  /** รหัสแผนกของผู้ใช้ — ใส่ใน token เพื่อให้สิทธิ์ที่เคยผูกกับ role hr/marketing */
+  private async deptCodeOf(userId: string): Promise<string | undefined> {
+    const emp = await this.prisma.employee.findFirst({
+      where: { userId },
+      select: { department: { select: { code: true } } },
+    }).catch(() => null);
+    return emp?.department?.code ?? undefined;
   }
 
   private async issueTokens(payload: JwtPayload) {

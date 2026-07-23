@@ -238,6 +238,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/people/master?tab=teams', label: 'Teams', icon: <GroupsRoundedIcon /> },
       { to: '/people/master?tab=zones', label: 'Zones', icon: <MyLocationRoundedIcon /> },
       { to: '/users', label: 'User Permissions', icon: <AccountCircleRoundedIcon />, adminOnly: true },
+      { to: '/people/roles', label: 'Roles', icon: <HowToVoteRoundedIcon />, adminOnly: true },
     ] },
     { key: 'system', label: 'System', visible: isSupportManagerUp, items: [
       { to: '/blueprint', label: 'Company Blueprint', icon: <HubRoundedIcon /> },

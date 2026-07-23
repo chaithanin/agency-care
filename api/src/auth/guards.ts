@@ -64,10 +64,27 @@ export const ROLE_IMPLIES: Record<string, string[]> = {
   marketing: ['marketing', 'staff'],
 };
 
+/**
+ * สิทธิ์ที่มาจาก "แผนก" ไม่ใช่ role
+ *
+ * เดิม HR/Marketing เป็น role ซึ่งผิดหลัก (มันคือแผนก) พอย้ายคนกลุ่มนี้ไปเป็น Staff
+ * สิทธิ์ประกาศข่าว/โปรโมชันจะหายไป จึงให้แผนกเป็นตัวให้สิทธิ์แทน
+ */
+export const DEPARTMENT_GRANTS: Record<string, string[]> = {
+  HR: ['hr'],
+  MARKETING: ['marketing'],
+};
+
 /** role นี้ถือสิทธิ์อะไรได้บ้าง */
 export function roleGrants(role?: string): string[] {
   if (!role) return [];
   return ROLE_IMPLIES[role] ?? [role];
+}
+
+/** สิทธิ์ทั้งหมดของผู้ใช้ = จาก role + จากแผนก */
+export function userGrants(user?: { role?: string; deptCode?: string }): string[] {
+  if (!user) return [];
+  return [...roleGrants(user.role), ...(DEPARTMENT_GRANTS[user.deptCode ?? ''] ?? [])];
 }
 
 /** Read Only ห้ามเขียน — ปิดทุก method ที่ไม่ใช่การอ่าน */
@@ -95,7 +112,7 @@ export class RolesGuard implements CanActivate {
     // manager and super_admin bypass all role checks
     if (user.role === 'manager' || user.role === 'super_admin') return true;
     // ค่าใหม่ (staff/read_only) ผ่านด่านที่เขียนด้วยชื่อเดิมได้ผ่าน ROLE_IMPLIES
-    if (!roleGrants(user.role).some((r) => (required as string[]).includes(r))) {
+    if (!userGrants(user).some((r) => (required as string[]).includes(r))) {
       throw new ForbiddenException('You do not have access to this section');
     }
     return true;

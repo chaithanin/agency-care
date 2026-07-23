@@ -224,6 +224,113 @@ export class PeopleService {
     return updated;
   }
 
+  // ── ย้าย System Role ชุดเดิม → ชุดใหม่ ─────────────────────────────────
+  /** ค่าเดิม → ค่าใหม่ (ค่าที่ไม่อยู่ในนี้ = ไม่ต้องย้าย) */
+  private static readonly ROLE_MAP: Record<string, string> = {
+    closer: 'staff', sales: 'staff', hr: 'staff', marketing: 'staff',
+  };
+
+  static readonly SYSTEM_ROLES = [
+    { value: 'super_admin', label: 'Super Admin', desc: 'Everything, including system settings' },
+    { value: 'admin', label: 'Admin', desc: 'Run the organisation' },
+    { value: 'manager', label: 'Manager', desc: 'See all work and approve it' },
+    { value: 'staff', label: 'Staff', desc: 'Own work only' },
+    { value: 'read_only', label: 'Read Only', desc: 'Can look, cannot change anything' },
+    { value: 'agency_user', label: 'Agency User', desc: 'Outside the company (agency side)' },
+  ];
+
+  /**
+   * ดูก่อนย้าย — ใครจะเปลี่ยนเป็นอะไร และใครยังย้ายไม่ได้เพราะอะไร
+   * ไม่แก้ข้อมูลใด ๆ
+   */
+  async roleMigrationPreview() {
+    const users = await this.prisma.user.findMany({
+      select: {
+        id: true, email: true, name: true, role: true, isActive: true,
+        employee: {
+          select: {
+            id: true, position: true,
+            department: { select: { code: true, name: true } },
+            jobPosition: { select: { code: true, name: true } },
+          },
+        },
+      },
+      orderBy: { name: 'asc' },
+    });
+
+    const rows = users.map((u) => {
+      const to = PeopleService.ROLE_MAP[u.role];
+      const emp = u.employee;
+      const blockers: string[] = [];
+      if (to) {
+        // closer เดิมได้สิทธิ์เห็นทีมจาก role — ย้ายแล้วต้องได้จากตำแหน่งแทน
+        if (u.role === 'closer' && emp?.position !== 'closer') {
+          blockers.push('Set their Position to Closer first, or they lose team visibility');
+        }
+        // hr/marketing เดิมได้สิทธิ์จาก role — ย้ายแล้วต้องได้จากแผนกแทน
+        if (u.role === 'hr' && emp?.department?.code !== 'HR') {
+          blockers.push('Set their Department to HR first, or they lose HR pages');
+        }
+        if (u.role === 'marketing' && emp?.department?.code !== 'MARKETING') {
+          blockers.push('Set their Department to Marketing first, or they lose Marketing pages');
+        }
+        if (!emp) blockers.push('No staff profile linked — cannot carry department/position rights');
+      }
+      return {
+        userId: u.id, name: u.name, email: u.email, isActive: u.isActive,
+        from: u.role, to: to ?? null,
+        department: emp?.department?.name ?? null,
+        position: emp?.jobPosition?.name ?? null,
+        legacyPosition: emp?.position ?? null,
+        ready: !!to && blockers.length === 0,
+        blockers,
+      };
+    });
+
+    return {
+      total: rows.length,
+      toMigrate: rows.filter((r) => r.to).length,
+      ready: rows.filter((r) => r.ready).length,
+      blocked: rows.filter((r) => r.to && !r.ready).length,
+      unchanged: rows.filter((r) => !r.to).length,
+      rows,
+      note: 'Nothing has been changed. Only rows marked ready are moved when you apply.',
+    };
+  }
+
+  /** ย้ายจริง — เฉพาะแถวที่พร้อม เว้นแต่สั่ง force */
+  async applyRoleMigration(user: RequestUser, opts: { force?: boolean; userIds?: string[] } = {}) {
+    const preview = await this.roleMigrationPreview();
+    let targets = preview.rows.filter((r) => r.to && (opts.force || r.ready));
+    if (opts.userIds?.length) targets = targets.filter((r) => opts.userIds!.includes(r.userId));
+
+    const moved: { name: string; from: string; to: string }[] = [];
+    for (const r of targets) {
+      await this.prisma.user.update({
+        where: { id: r.userId },
+        data: { role: r.to as never, activeRole: r.to as never },
+      }).catch(() => null);
+      moved.push({ name: r.name, from: r.from, to: r.to as string });
+    }
+    await this.audit.log(user.id, 'update', 'role_migration', 'bulk', {
+      moved, force: !!opts.force,
+    }).catch(() => {});
+    return { movedCount: moved.length, moved, skipped: preview.blocked };
+  }
+
+  /** สรุป System Role + จำนวนผู้ใช้ต่อ role */
+  async roleSummary() {
+    const counts = await this.prisma.user.groupBy({ by: ['role'], _count: { _all: true } });
+    const byRole = Object.fromEntries(counts.map((c) => [c.role, c._count._all]));
+    const legacy = Object.entries(byRole)
+      .filter(([r]) => !PeopleService.SYSTEM_ROLES.some((s) => s.value === r))
+      .map(([role, count]) => ({ role, count }));
+    return {
+      roles: PeopleService.SYSTEM_ROLES.map((r) => ({ ...r, count: byRole[r.value] ?? 0 })),
+      legacy,
+    };
+  }
+
   /** รายชื่อพนักงานพร้อมข้อมูลโครงสร้างใหม่ */
   async listEmployees() {
     const rows = await this.prisma.employee.findMany({

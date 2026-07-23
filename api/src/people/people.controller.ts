@@ -28,6 +28,20 @@ export class PeopleController {
   @Get('employees')
   employees() { return this.svc.listEmployees(); }
 
+  // ── System Role ────────────────────────────────────────────────────────
+  @Get('roles')
+  roles() { return this.svc.roleSummary(); }
+
+  @Roles('manager', 'super_admin', 'admin')
+  @Get('role-migration/preview')
+  migrationPreview() { return this.svc.roleMigrationPreview(); }
+
+  @Roles('super_admin', 'admin')
+  @Post('role-migration/apply')
+  applyMigration(@CurrentUser() user: RequestUser, @Body() body: { force?: boolean; userIds?: string[] }) {
+    return this.svc.applyRoleMigration(user, body ?? {});
+  }
+
   // ── แก้ master data — Admin ขึ้นไป ─────────────────────────────────────
   @Roles('manager', 'super_admin', 'admin')
   @Post('departments')
