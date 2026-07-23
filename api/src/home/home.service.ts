@@ -436,12 +436,22 @@ export class HomeService {
         ? meta.changes
         : [...new Set([...Object.keys(before), ...Object.keys(after)])];
 
+      // ผู้เขียน audit บางที่เก็บค่าใหม่ไว้ระดับบนสุด (meta.outcome) ไม่ได้อยู่ใน meta.after
       const changes = fields.map((f) => ({
         field: f,
         label: this.fieldLabel(f),
         before: this.pretty(before?.[f]),
-        after: this.pretty(after?.[f]),
+        after: this.pretty(after?.[f] ?? meta?.[f]),
       }));
+
+      // ข้อมูลอื่นที่ผู้เขียน audit แนบมา เช่น reason / nextActionAt / note
+      const SKIP = new Set(['before', 'after', 'changes', 'remark', 'action', 'agencyName', 'customerName', ...fields]);
+      const extras: Record<string, string> = {};
+      for (const [k, v] of Object.entries(meta)) {
+        if (SKIP.has(k) || v === null || v === undefined || v === '') continue;
+        if (typeof v === 'object') continue;
+        extras[this.fieldLabel(k)] = this.pretty(v);
+      }
 
       // บริบทของสิ่งที่ถูกแก้ — ให้รู้ว่าแก้ของ agency ไหน วันไหน
       let context: Record<string, string> = {};
@@ -475,6 +485,7 @@ export class HomeService {
       } else if (meta.agencyName || meta.customerName) {
         context = { Name: meta.agencyName ?? meta.customerName };
       }
+      context = { ...context, ...extras };
 
       return {
         kind: 'audit',
