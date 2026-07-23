@@ -59,6 +59,18 @@ export class DealsController {
     return this.service.meta(user);
   }
 
+  // วันเริ่มต้นของข้อมูลที่แสดงบนบอร์ด — อ่านได้ทุกคน แก้ได้เฉพาะ manager ขึ้นไป
+  @Get('settings')
+  getSettings() {
+    return this.service.getSettings();
+  }
+
+  @Roles('manager', 'super_admin', 'admin')
+  @Patch('settings')
+  updateSettings(@CurrentUser() user: RequestUser, @Body() body: { startDate?: string | null }) {
+    return this.service.updateSettings(user, body);
+  }
+
   @Get('report')
   report(@CurrentUser() user: RequestUser, @Query('period') period?: string, @Query('owner') owner?: string) {
     return this.service.report(user, { period, owner });

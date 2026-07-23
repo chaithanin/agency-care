@@ -1614,5 +1614,20 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       `ALTER TABLE "agency_activity_marks" ADD COLUMN IF NOT EXISTS "pre_check" JSONB`,
     ).catch(() => {});
     this.logger.log('Matrix plan pre-check field ready');
+
+    // ── Deals: วันเริ่มต้นของข้อมูลที่ถือว่าใช้งานจริง ──
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "deals_settings" (
+        "id" TEXT PRIMARY KEY DEFAULT 'singleton',
+        "start_date" TEXT,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    // ค่าเริ่มต้น 2026-07-20 (จันทร์) ตามที่ Management กำหนด — แก้ได้ในหน้า Deals
+    await this.$executeRawUnsafe(
+      `INSERT INTO "deals_settings" ("id", "start_date", "updated_at")
+       VALUES ('singleton', '2026-07-20', CURRENT_TIMESTAMP)
+       ON CONFLICT ("id") DO NOTHING`,
+    ).catch(() => {});
+    this.logger.log('Deals start-date setting ready');
   }
 }

@@ -132,6 +132,8 @@ export class DealsService {
 
     // แสดงเฉพาะดีลที่ใช้งานจริง — ดีลที่ import (legacy) อยู่ที่หน้า /venio
     (where as any).dataScope = { not: 'legacy' };
+    const reportFloor = await this.startDateFilter();
+    if (reportFloor) (where.AND = where.AND ?? []).push({ createdAt: reportFloor });
     const [stages, deals] = await Promise.all([
       this.prisma.dealStage.findMany({ orderBy: { sortOrder: 'asc' } }),
       this.prisma.booking.findMany({ where, take: 3000 }),
@@ -518,6 +520,38 @@ export class DealsService {
     return rows;
   }
 
+  /** อ่าน/สร้างค่าตั้งต้นของหน้า Deals */
+  async getSettings() {
+    const row = await this.prisma.dealsSetting.findUnique({ where: { id: 'singleton' } }).catch(() => null);
+    return { startDate: row?.startDate ?? null, updatedAt: row?.updatedAt ?? null };
+  }
+
+  async updateSettings(user: RequestUser, body: { startDate?: string | null }) {
+    const raw = (body?.startDate ?? '').trim();
+    if (raw && !/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+      throw new BadRequestException('Start date must be in YYYY-MM-DD format');
+    }
+    const startDate = raw || null;
+    const saved = await this.prisma.dealsSetting.upsert({
+      where: { id: 'singleton' },
+      create: { id: 'singleton', startDate },
+      update: { startDate },
+    });
+    void this.audit.log(user.id, 'update', 'deals_settings', 'singleton', { after: { startDate } });
+    return { startDate: saved.startDate, updatedAt: saved.updatedAt };
+  }
+
+  /**
+   * ดีลที่เก่ากว่าวันเริ่มต้นไม่ต้องขึ้นบอร์ด/รายงาน — ข้อมูลยังอยู่ ไม่ได้ลบ
+   * นับจาก createdAt (วันที่ข้อมูลเข้าระบบ) ตรงกับตัวกรอง Date=Created บนหน้าจอ
+   */
+  private async startDateFilter(): Promise<{ gte: Date } | undefined> {
+    const { startDate } = await this.getSettings();
+    if (!startDate) return undefined;
+    const d = new Date(`${startDate}T00:00:00.000Z`);
+    return isNaN(d.getTime()) ? undefined : { gte: d };
+  }
+
   // ── Kanban board ───────────────────────────────────────────────────────
   async board(user: RequestUser, f: {
     owner?: string; saleId?: string; closerId?: string; agencyId?: string; project?: string;
@@ -585,6 +619,9 @@ export class DealsService {
     }
 
     (where as any).dataScope = { not: 'legacy' };
+    // ตัดข้อมูลเก่าออกตามวันเริ่มต้นที่ตั้งไว้ (ใช้ AND กันชนกับตัวกรองวันที่ของผู้ใช้)
+    const startFloor = await this.startDateFilter();
+    if (startFloor) (where.AND = where.AND ?? []).push({ createdAt: startFloor });
     const deals = await this.prisma.booking.findMany({ where, orderBy: { updatedAt: 'desc' }, take: 2000 });
 
     // ชื่อ sale/closer/agency

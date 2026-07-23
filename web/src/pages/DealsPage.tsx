@@ -168,6 +168,11 @@ export default function DealsPage() {
   };
 
   const totals = board?.totals;
+  const [dealsStart, setDealsStart] = useState('');
+  useEffect(() => {
+    api.get<{ startDate: string | null }>('/deals/settings')
+      .then((r) => setDealsStart(r.data.startDate ?? '')).catch(() => {});
+  }, [board]);
   const activeFilters = [ownerId, agencyId, project, label, nextAction, q, probability, dateFrom, dateTo].filter(Boolean).length + stageSel.length;
   const clearFilters = () => {
     setOwnerId(''); setAgencyId(''); setProject(''); setLabel(''); setNextAction(''); setQ('');
@@ -181,6 +186,13 @@ export default function DealsPage() {
         <Typography variant="h5" fontWeight={700}>Deals</Typography>
         {totals && (
           <Chip size="small" label={`${totals.count} deals · ${totals.units} units · ${money(totals.value)}`} />
+        )}
+        {/* บอกให้ชัดว่าบอร์ดถูกตัดตามวันเริ่มต้น ไม่ใช่ข้อมูลหาย */}
+        {dealsStart && (
+          <Tooltip title="Older deals are hidden from the board, not deleted. A manager can change this in Stage Settings.">
+            <Chip size="small" variant="outlined" color="info"
+              label={`from ${new Date(`${dealsStart}T00:00:00`).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}`} />
+          </Tooltip>
         )}
         <Box sx={{ flex: 1 }} />
         <ToggleButtonGroup size="small" exclusive value={view} onChange={(_, v) => v && setView(v)}>
@@ -394,7 +406,7 @@ export default function DealsPage() {
         </Box>
       </Box>
 
-      {stagesOpen && <StageManager onClose={() => { setStagesOpen(false); load(); }} />}
+      {stagesOpen && <StageManager onClose={() => { setStagesOpen(false); load(); }} onSettingsSaved={load} />}
       {venioOpen && <VenioImportDialog onClose={() => setVenioOpen(false)} onDone={() => { load(); }} />}
       {reportOpen && <DealReport owners={meta.owners} onClose={() => setReportOpen(false)} />}
       {newDealOpen && (
@@ -445,10 +457,23 @@ function moveLocally(board: Board, deal: Deal, toKey: string): Board {
 const sum = (ds: Deal[], k: 'unitCount' | 'value') => ds.reduce((n, d) => n + (d[k] || 0), 0);
 
 // ── Stage settings (manager ขึ้นไป) ────────────────────────────────────────
-function StageManager({ onClose }: { onClose: () => void }) {
+function StageManager({ onClose, onSettingsSaved }: { onClose: () => void; onSettingsSaved?: () => void }) {
   const [rows, setRows] = useState<Column[]>([]);
   const [err, setErr] = useState('');
   const [newLabel, setNewLabel] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [savingStart, setSavingStart] = useState(false);
+
+  useEffect(() => {
+    api.get<{ startDate: string | null }>('/deals/settings')
+      .then((r) => setStartDate(r.data.startDate ?? '')).catch(() => {});
+  }, []);
+
+  const saveStart = async () => {
+    setSavingStart(true); setErr('');
+    try { await api.patch('/deals/settings', { startDate: startDate || null }); onSettingsSaved?.(); }
+    catch (e) { setErr(errMsg(e)); } finally { setSavingStart(false); }
+  };
 
   const load = useCallback(async () => {
     const { data } = await api.get<Column[]>('/deals/stages');
@@ -502,6 +527,20 @@ function StageManager({ onClose }: { onClose: () => void }) {
           <TextField size="small" label="Add a new stage" value={newLabel} onChange={(e) => setNewLabel(e.target.value)} sx={{ flex: 1 }} />
           <Button startIcon={<AddIcon />} onClick={add} variant="outlined">Add</Button>
         </Stack>
+
+        {/* จุดเริ่มต้นของข้อมูล — ดีลที่เก่ากว่านี้ไม่ขึ้นบอร์ด/รายงาน แต่ไม่ได้ถูกลบ */}
+        <Divider sx={{ my: 2 }}><Typography variant="caption" color="text.secondary">Data start date</Typography></Divider>
+        <Stack direction="row" spacing={1} alignItems="center">
+          <TextField size="small" type="date" label="Show deals created from" value={startDate}
+            onChange={(e) => setStartDate(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ flex: 1 }} />
+          <Button variant="contained" onClick={saveStart} disabled={savingStart}>Save</Button>
+          {startDate && <Button onClick={() => { setStartDate(''); }}>Clear</Button>}
+        </Stack>
+        <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.75 }}>
+          Deals created before this date are hidden from the board and the deal reports so the pipeline
+          only shows current work. Nothing is deleted — the older records stay in the database and remain
+          visible under Venio. Leave it empty to show everything.
+        </Typography>
       </DialogContent>
       <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
     </Dialog>

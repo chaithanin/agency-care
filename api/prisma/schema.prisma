@@ -1094,6 +1094,16 @@ model NotificationSetting {
 }
 
 // Daily Planning Compliance — ตั้งค่าได้จาก Admin (แถวเดียว id=singleton)
+// ตั้งค่าหน้า Deals — จุดเริ่มต้นของข้อมูลที่ถือว่า "ใช้งานจริง"
+// ดีลที่เก่ากว่านี้ยังอยู่ในฐานข้อมูล แต่ไม่แสดงบนบอร์ด/รายงาน (ดูได้ที่ /venio)
+model DealsSetting {
+  id        String   @id @default("singleton")
+  startDate String?  @map("start_date") // YYYY-MM-DD; ว่าง = แสดงทั้งหมด
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("deals_settings")
+}
+
 model DailyPlanningComplianceSetting {
   id             String   @id @default("singleton")
   minSales       Int      @default(3) @map("min_sales") // ขั้นต่ำ activities/วัน ของ Sales
