@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Box, Grid, Paper, Stack, Typography, Avatar, Chip, Button, Divider, Tabs, Tab,
-  Select, MenuItem, FormControl, Card, CardContent, CircularProgress, Badge,
+  Select, MenuItem, FormControl, CircularProgress, Badge,
   ToggleButton, ToggleButtonGroup, TextField,
 } from '@mui/material';
 import ViewListIcon from '@mui/icons-material/ViewList';
@@ -130,30 +130,44 @@ export default function HomePage() {
 
   return (
     <Box>
+      {/* ── แถบต้อนรับ + ตัวเลขสรุป (เต็มความกว้าง) ──────────────────────────
+          เดิมอยู่ในคอลัมน์ซ้ายแคบ ๆ ทำให้การ์ดตัวเลขต้องเลื่อนแนวนอน
+          (มือถือเห็น 319px แต่เนื้อหากว้าง 704px) ย้ายมาไว้บนสุดเป็นกริดแทน */}
+      <Paper variant="outlined" sx={{ p: { xs: 1.5, md: 2 }, mb: 2, borderRadius: 2 }}>
+        <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: summaryCards.length ? 2 : 0 }}>
+          <Avatar sx={{ width: 44, height: 44, fontSize: 16, fontWeight: 700 }}>
+            {user?.name?.slice(0, 2).toUpperCase()}
+          </Avatar>
+          <Box sx={{ minWidth: 0, flex: 1 }}>
+            <Typography variant="h6" fontWeight={800} noWrap sx={{ lineHeight: 1.2 }}>{user?.name}</Typography>
+            <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', textTransform: 'capitalize' }}>
+              {(user?.activeRole ?? user?.role ?? '').replace(/_/g, ' ')} · {user?.email}
+            </Typography>
+          </Box>
+        </Stack>
+
+        {summaryCards.length > 0 && (
+          <Grid container spacing={1}>
+            {summaryCards.map((s) => (
+              <Grid item xs={6} sm={4} lg={2} key={s.l}>
+                <Box sx={{
+                  p: 1.25, borderRadius: 2, height: '100%',
+                  color: '#fff', background: `linear-gradient(135deg, ${s.c}, ${s.c}CC)`,
+                }}>
+                  <Typography variant="caption" sx={{ opacity: 0.92, display: 'block', lineHeight: 1.3 }} noWrap>{s.l}</Typography>
+                  <Typography fontWeight={800} sx={{ fontSize: { xs: 18, md: 20 }, lineHeight: 1.25 }} noWrap>
+                    {s.v ?? 0}
+                  </Typography>
+                </Box>
+              </Grid>
+            ))}
+          </Grid>
+        )}
+      </Paper>
+
       <Grid container spacing={2}>
-        {/* LEFT column */}
-        <Grid item xs={12} md={3}>
-          <Paper sx={{ p: 2, mb: 2, textAlign: 'center', background: (t) => t.palette.mode === 'dark' ? 'linear-gradient(180deg, rgba(59,130,246,0.18), transparent 60%)' : 'linear-gradient(180deg,#e3f0ff,transparent 60%)' }}>
-            <Avatar sx={{ width: 84, height: 84, mx: 'auto', mb: 1, fontSize: 30 }}>{user?.name?.slice(0, 2).toUpperCase()}</Avatar>
-            <Typography variant="h6" fontWeight={800}>{user?.name}</Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'capitalize' }}>{user?.activeRole ?? user?.role}</Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>✉ {user?.email}</Typography>
-          </Paper>
-
-          <Paper sx={{ p: 1.5, mb: 2 }}>
-            <Typography variant="subtitle2" fontWeight={700} mb={1}>Summary</Typography>
-            <Box sx={{ display: 'flex', gap: 1, overflowX: 'auto', pb: 1 }}>
-              {summaryCards.map((s) => (
-                <Card key={s.l} sx={{ minWidth: 110, bgcolor: s.c, color: '#fff', flexShrink: 0 }}>
-                  <CardContent sx={{ p: 1.2, '&:last-child': { pb: 1.2 } }}>
-                    <Typography variant="caption" sx={{ opacity: 0.9 }}>{s.l}</Typography>
-                    <Typography variant="h6" fontWeight={800}>{s.v ?? 0}</Typography>
-                  </CardContent>
-                </Card>
-              ))}
-            </Box>
-          </Paper>
-
+        {/* LEFT column — บนมือถือให้อยู่หลัง Quick actions */}
+        <Grid item xs={12} md={3} sx={{ order: { xs: 2, md: 1 } }}>
           <Paper sx={{ p: 1.5 }}>
             <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
               <Typography variant="subtitle2" fontWeight={700}>Overdue Tasks <Chip size="small" color="error" label={overdue.length} /></Typography>
@@ -177,17 +191,22 @@ export default function HomePage() {
           </Paper>
         </Grid>
 
-        {/* CENTER column */}
-        <Grid item xs={12} md={6}>
+        {/* CENTER column — ปุ่มลัดต้องเจอก่อนบนมือถือ จึงดัน order ขึ้นเป็น 1 */}
+        <Grid item xs={12} md={6} sx={{ order: { xs: 1, md: 2 } }}>
           <Paper sx={{ p: 1.5, mb: 2 }}>
             <Grid container spacing={1}>
               {QUICK.map((q) => {
                 const Icon = q.icon;
                 return (
-                  <Grid item xs={3} key={q.label}>
-                    <Button fullWidth onClick={() => navigate(q.to)} sx={{ flexDirection: 'column', textTransform: 'none', color: 'text.primary', borderRadius: 3, py: 1 }}>
-                      <Icon color="primary" fontSize="small" />
-                      <Typography variant="caption" sx={{ mt: 0.3 }}>{q.label}</Typography>
+                  <Grid item xs={4} sm={3} key={q.label}>
+                    <Button fullWidth onClick={() => navigate(q.to)}
+                      sx={{
+                        flexDirection: 'column', textTransform: 'none', color: 'text.primary',
+                        borderRadius: 2, py: 1.25, minHeight: 68, gap: 0.3,
+                        '&:hover': { bgcolor: 'action.hover' },
+                      }}>
+                      <Icon color="primary" />
+                      <Typography variant="caption" sx={{ lineHeight: 1.2, textAlign: 'center' }}>{q.label}</Typography>
                     </Button>
                   </Grid>
                 );
@@ -323,7 +342,7 @@ export default function HomePage() {
         </Grid>
 
         {/* RIGHT column */}
-        <Grid item xs={12} md={3}>
+        <Grid item xs={12} md={3} sx={{ order: { xs: 3, md: 3 } }}>
           <Paper sx={{ p: 1.5, mb: 2 }}>
             <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
               <Typography variant="subtitle2" fontWeight={700}>Pending Replies <Badge badgeContent={pending.length} color="error" sx={{ ml: 1 }} /></Typography>
@@ -366,20 +385,7 @@ export default function HomePage() {
             </Stack>
           </Paper>
 
-          <Paper sx={{ p: 1.5, mb: 2 }}>
-            <Stack direction="row" justifyContent="space-between" alignItems="center">
-              <Typography variant="subtitle2" fontWeight={700}>📍 Map</Typography>
-              <Button size="small" onClick={() => navigate('/agencies')}>Show Map</Button>
-            </Stack>
-            <Box sx={{ height: 90, bgcolor: 'action.hover', borderRadius: 2, mt: 1, display: 'grid', placeItems: 'center' }}>
-              <Typography variant="caption" color="text.secondary">Customer locations (see the Agency page)</Typography>
-            </Box>
-          </Paper>
 
-          <Paper sx={{ p: 1.5 }}>
-            <Typography variant="subtitle2" fontWeight={700} mb={1}>Target Summary</Typography>
-            <Typography variant="caption" color="text.secondary">Not enough target data yet — set targets on the KPI page</Typography>
-          </Paper>
         </Grid>
       </Grid>
     </Box>
