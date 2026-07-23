@@ -9,6 +9,8 @@ import { Download, Phone, SwapHoriz, DeleteOutline } from '@mui/icons-material';
 import AddIcon from '@mui/icons-material/Add';
 import PrintIcon from '@mui/icons-material/Print';
 import { Link } from 'react-router-dom';
+import SearchIcon from '@mui/icons-material/Search';
+import AgencyInfoDialog from '../components/AgencyInfoDialog';
 import { api, errMsg } from '../api/client';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import AgencyCard from '../components/AgencyCard';
@@ -150,6 +152,7 @@ export default function PlansPage() {
     isRecurring: false, recurringFreq: 'monthly', recurringUntil: '',
   });
   const [agencySearch, setAgencySearch] = useState('');
+  const [infoAgencyId, setInfoAgencyId] = useState<string | null>(null);
   const [error, setError] = useState('');
   // เฟส 2 — report ค้าง บล็อกสร้างแผนใหม่
   const [pendingBlock, setPendingBlock] = useState<{ message: string; pending: { planId: string; agency: string; missing: string[] }[] } | null>(null);
@@ -746,17 +749,29 @@ export default function PlansPage() {
         <DialogContent>
           <Stack spacing={2} mt={1}>
             {error && <Alert severity="error">{error}</Alert>}
-            <Autocomplete
-              size="small"
-              options={agencies}
-              getOptionLabel={(option) => `${option.code} — ${option.name}`}
-              value={agencies.find(a => a.id === form.agencyId) || null}
-              onChange={(_event, value) => setForm({ ...form, agencyId: value?.id || '' })}
-              inputValue={agencySearch}
-              onInputChange={(_event, value) => setAgencySearch(value)}
-              isOptionEqualToValue={(option, value) => option.id === value.id}
-              renderInput={(params) => <TextField {...params} label="Agency" placeholder="Search agency..." />}
-            />
+            {/* เลือก agency แล้วกดแว่นขยายดูข้อมูลได้เลย ไม่ต้องออกไปหน้าอื่น */}
+            <Stack direction="row" spacing={1} alignItems="center">
+              <Autocomplete
+                size="small"
+                sx={{ flex: 1 }}
+                options={agencies}
+                getOptionLabel={(option) => `${option.code} — ${option.name}`}
+                value={agencies.find(a => a.id === form.agencyId) || null}
+                onChange={(_event, value) => setForm({ ...form, agencyId: value?.id || '' })}
+                inputValue={agencySearch}
+                onInputChange={(_event, value) => setAgencySearch(value)}
+                isOptionEqualToValue={(option, value) => option.id === value.id}
+                renderInput={(params) => <TextField {...params} label="Agency" placeholder="Search agency..." />}
+              />
+              <Tooltip title={form.agencyId ? 'View agency details' : 'Choose an agency first'}>
+                <span>
+                  <IconButton color="primary" disabled={!form.agencyId}
+                    onClick={() => setInfoAgencyId(form.agencyId)}>
+                    <SearchIcon />
+                  </IconButton>
+                </span>
+              </Tooltip>
+            </Stack>
             <TextField select label={t('c.seller')} value={form.employeeId}
               onChange={(e) => setForm({ ...form, employeeId: e.target.value })} size="small" fullWidth>
               {employees.map((e) => (
@@ -962,6 +977,8 @@ export default function PlansPage() {
         </DialogContent>
         <DialogActions><Button onClick={() => setPendingBlock(null)}>Got it</Button></DialogActions>
       </Dialog>
+      <AgencyInfoDialog agencyId={infoAgencyId} onClose={() => setInfoAgencyId(null)} />
+
     </Box>
   );
 }

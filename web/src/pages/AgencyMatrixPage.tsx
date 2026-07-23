@@ -6,7 +6,7 @@ import {
   Table, TableHead, TableBody, TableRow, TableCell, Checkbox, FormControlLabel,
 } from '@mui/material';
 import {
-  Refresh, MyLocation, CameraAlt, UploadFile, Delete, SwapHoriz, Phone, Check, Close, EventRepeat as EventRepeatIcon, Lock,
+  Refresh, MyLocation, CameraAlt, UploadFile, Delete, SwapHoriz, Phone, Check, Close, EventRepeat as EventRepeatIcon, Lock, Search,
 } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
 import { useRealtime } from '../realtime/realtime';
@@ -584,6 +584,7 @@ function CellDialog({
   // ต้องมีข้อมูล agency หัวข้อ 3-6 ครบก่อน ถึงจะวางแผนได้
   const [profile, setProfile] = useState<{ complete: boolean; missing: string[] } | null>(null);
   const [fixAgency, setFixAgency] = useState<any | null>(null);
+  const [agencyInfo, setAgencyInfo] = useState<string | null>(null);
   const loadProfile = useCallback(() => {
     if (!needsPreCheck) return;
     api.get<{ complete: boolean; missing: string[] }>(`/agencies/${cell.agency.id}/profile-status`)
@@ -676,9 +677,17 @@ function CellDialog({
             <Box sx={{ width: 26, height: 26, borderRadius: 1, bgcolor: m.color, color: cell.type === 'visit_us' ? '#000' : '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 14 }}>{m.code}</Box>
             <span>{m.label}</span>
           </Stack>
-          <Typography variant="body2" color="text.secondary" mt={0.5}>
-            {cell.agency.name}{cell.agency.phone ? ` · ${cell.agency.phone}` : ''} · Day {cell.day.dom}
-          </Typography>
+          {/* ชื่อ agency ในกล่อง Plan — กดแว่นขยายดู/แก้ข้อมูล agency ได้ทันที */}
+          <Stack direction="row" alignItems="center" spacing={0.5} mt={0.5}>
+            <Typography variant="body2" color="text.secondary" sx={{ minWidth: 0 }} noWrap>
+              {cell.agency.name}{cell.agency.phone ? ` · ${cell.agency.phone}` : ''} · Day {cell.day.dom}
+            </Typography>
+            <Tooltip title="View / edit agency details">
+              <IconButton size="small" sx={{ p: 0.3 }} onClick={() => setAgencyInfo(cell.agency.id)}>
+                <Search sx={{ fontSize: 16 }} />
+              </IconButton>
+            </Tooltip>
+          </Stack>
           {needsPreCheck && (
             <Typography variant="caption" color="primary" fontWeight={700} display="block" mt={0.5}>
               {step === 'precheck' ? 'Step 1 of 2 — Check before planning' : 'Step 2 of 2 — Plan details'}
@@ -934,6 +943,8 @@ function CellDialog({
       </Dialog>
 
       <CameraCapture open={camOpen} onClose={() => setCamOpen(false)} onCapture={(b) => setPhotoBlob(b)} />
+
+      <AgencyInfoDialog agencyId={agencyInfo} onClose={() => setAgencyInfo(null)} onSaved={loadProfile} />
 
       {/* เติมข้อมูล agency ที่ขาด — ใช้ฟอร์มเดียวกับหน้า /agencies */}
       <AddAgencyDialog
