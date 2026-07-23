@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { missingAgencyProfile } from './agency-profile.util';
 import { NotificationService } from '../notification/notification.service';
 import { LineService } from '../notification/line.service';
 import { CreateAgencyDto, UpdateAgencyDto } from './dto/agency.dto';
@@ -236,6 +237,14 @@ export class AgencyService {
     return obj;
   }
 
+  /** หัวข้อ 3-6 ครบหรือยัง (ใช้ทั้งใน Matrix และหน้า agency) */
+  async profileStatus(id: string) {
+    const a = await this.prisma.agency.findUnique({ where: { id } });
+    if (!a) throw new NotFoundException('Agency not found');
+    const missing = missingAgencyProfile(a as never);
+    return { agencyId: id, name: a.name, complete: missing.length === 0, missing };
+  }
+
   async create(dto: CreateAgencyDto, userId?: string) {
     // code ว่างได้ → gen ให้อัตโนมัติ (ไม่ชนกับ code เดิม)
     const code = dto.code?.trim() || `AG${Date.now().toString().slice(-8)}`;
@@ -243,6 +252,20 @@ export class AgencyService {
     if (dup) throw new BadRequestException(`Agency code ${code} is already in use`);
     const { profileData: pd, code: _c, ...rest } = dto;
     this.coerceDates(rest);
+
+    // หัวข้อ 3-6 ต้องครบตอนสร้างใหม่ (แก้ไขภายหลังไม่บังคับ เพื่อไม่ล็อกข้อมูลเก่าที่ import มา)
+    // ปิดได้ด้วย AGENCY_PROFILE_REQUIRED=off
+    if (process.env.AGENCY_PROFILE_REQUIRED !== 'off') {
+      const missing = missingAgencyProfile(rest as never);
+      if (missing.length) {
+        throw new BadRequestException({
+          message: `Please complete the agency information — missing: ${missing.join(', ')}`,
+          code: 'AGENCY_PROFILE_INCOMPLETE',
+          missing,
+        });
+      }
+    }
+
     const agency = await this.prisma.agency.create({
       data: { ...rest, code, ...(pd !== undefined ? { profileData: pd as Prisma.InputJsonValue } : {}) } as Prisma.AgencyUncheckedCreateInput,
     });

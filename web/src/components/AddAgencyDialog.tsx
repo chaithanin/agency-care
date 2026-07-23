@@ -16,10 +16,15 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  Checkbox,
+  FormControl,
   FormControlLabel,
   FormGroup,
+  FormHelperText,
   FormLabel,
   MenuItem,
+  Radio,
+  RadioGroup,
   Snackbar,
   Stack,
   Switch,
@@ -123,11 +128,13 @@ const emptyForm = {
   agreementStartDate: '',
   agreementExpiry: '',
   // Section 3 — Sales
+  isNewAgency: false,
   sellsOurProjects: false,
   lastSaleDate: '',
   lastUnitsSold: '',
   totalUnitsSold: '',
   // Section 4 — Office
+  officeType: '',
   physicalOffice: false,
   address: '',
   province: '',
@@ -135,10 +142,12 @@ const emptyForm = {
   latitude: '',
   longitude: '',
   // Section 5 — Marketing
+  photos: [] as { url: string; name?: string }[],
   numSalesAgents: '',
   advertisesOurProjects: false,
   paidAds: false,
   // Section 6 — Social
+  existingRelationship: '',
   facebook: '',
   instagram: '',
   tiktok: '',
@@ -160,6 +169,45 @@ const emptyForm = {
 };
 
 type FormState = typeof emptyForm;
+
+export const OFFICE_TYPES: { value: string; label: string }[] = [
+  { value: 'physical_office', label: 'Physical Office' },
+  { value: 'booth', label: 'Booth' },
+  { value: 'non_physical', label: 'Non-Physical Office' },
+];
+
+/**
+ * หัวข้อ 3-6 ที่ยังขาด — ต้องตรงกับ missingAgencyProfile() ฝั่ง API
+ * (api/src/agency/agency-profile.util.ts) แก้ที่ไหนต้องแก้ทั้งสองที่
+ */
+function missingProfile(f: FormState): string[] {
+  const miss: string[] = [];
+  // 3. Sales — agency ใหม่ยังไม่มีประวัติการขาย
+  if (!f.isNewAgency) {
+    if (!f.lastSaleDate) miss.push('Last Sale Date (Section 3)');
+    if (f.lastUnitsSold === '') miss.push('Last Units Sold (Section 3)');
+    if (f.totalUnitsSold === '') miss.push('Total Units Sold (Section 3)');
+  }
+  // 4. Office
+  if (!f.officeType) miss.push('Office Type (Section 4)');
+  if (!f.province.trim()) miss.push('Province (Section 4)');
+  if (!f.zone.trim()) miss.push('Zone (Section 4)');
+  if (f.officeType && f.officeType !== 'non_physical') {
+    if (!f.address.trim()) miss.push('Address (Section 4)');
+    if (f.latitude === '') miss.push('Latitude (Section 4)');
+    if (f.longitude === '') miss.push('Longitude (Section 4)');
+  }
+  // 5. Photos + marketing
+  if (!f.photos.length) miss.push('Agency Photos — at least 1 (Section 5)');
+  if (f.numSalesAgents === '') miss.push('Number of Sales Agents (Section 5)');
+  // 6. Existing project / relationship
+  if (!f.existingRelationship) miss.push('Existing Project / Relationship (Section 6)');
+  else if (f.existingRelationship === 'have'
+    && ![f.facebook, f.instagram, f.tiktok, f.linkedin, f.otherSocial].some((v) => v.trim())) {
+    miss.push('At least one relationship detail (Section 6)');
+  }
+  return miss;
+}
 
 // ── Section wrapper ──────────────────────────────────────────────────────────
 
@@ -215,6 +263,24 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [snack, setSnack] = useState('');
+  const [photoBusy, setPhotoBusy] = useState(false);
+
+  // อัปโหลดรูป agency ทีละหลายไฟล์ — เก็บ url ไว้ในฟอร์ม แล้วบันทึกพร้อม agency
+  const onPickPhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (!files.length) return;
+    setPhotoBusy(true); setError('');
+    try {
+      const added: { url: string; name?: string }[] = [];
+      for (const file of files) {
+        const fd = new FormData(); fd.append('file', file);
+        const { data } = await api.post<{ url: string; name: string }>('/agencies/photos/upload', fd);
+        added.push(data);
+      }
+      setForm((p) => ({ ...p, photos: [...p.photos, ...added] }));
+    } catch (x) { setError(errMsg(x)); } finally { setPhotoBusy(false); }
+  };
 
   // duplicate check
   const [dupHits, setDupHits] = useState<DupHit[]>([]);
@@ -264,6 +330,10 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
         website: editFor.website ?? '',
         locationLink: editFor.locationLink ?? '',
         status: editFor.status ?? 'active',
+        isNewAgency: (editFor as any).isNewAgency ?? false,
+        officeType: (editFor as any).officeType ?? '',
+        photos: Array.isArray((editFor as any).photos) ? (editFor as any).photos : [],
+        existingRelationship: (editFor as any).existingRelationship ?? '',
         agreementActive: editFor.agreementActive ?? false,
         agreementStartDate: editFor.agreementStartDate ?? '',
         agreementExpiry: editFor.agreementExpiry ?? '',
@@ -468,6 +538,9 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
     if (!editFor) {
       if (!form.ownerName.trim()) missing.push('Contact Person (Section 2)');
       if (!form.phone.trim()) missing.push('Phone (Section 2)');
+      // Sections 3-6 are required for a NEW agency. Editing stays open so the
+      // 1,800+ imported agencies can still be corrected a field at a time.
+      missing.push(...missingProfile(form));
     }
     if (missing.length) {
       setError(`Some required fields are missing — please fill in: ${missing.join(' · ')}`);
@@ -488,6 +561,10 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       agreementActive: form.agreementStartDate || form.agreementExpiry ? true : form.agreementActive,
       agreementStartDate: form.agreementStartDate || undefined,
       agreementExpiry: form.agreementExpiry || undefined,
+      isNewAgency: form.isNewAgency,
+      officeType: form.officeType || undefined,
+      photos: form.photos,
+      existingRelationship: form.existingRelationship || undefined,
       sellsOurProjects: form.sellsOurProjects,
       lastSaleDate: form.lastSaleDate || undefined,
       lastUnitsSold: form.lastUnitsSold ? Number(form.lastUnitsSold) : undefined,
@@ -777,7 +854,17 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
             </Section>
 
             {/* ── SECTION 3: Sales Performance ── */}
-            <Section title="3. Sales Performance">
+            <Section title="3. Sales Performance" defaultExpanded={!editFor}>
+              {/* Agency ใหม่ = ยังไม่มีประวัติการขาย จึงไม่บังคับ 3 ช่องล่าง */}
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    checked={form.isNewAgency}
+                    onChange={(e) => setBool('isNewAgency', e.target.checked)}
+                  />
+                }
+                label="New Agency (no sales history yet)"
+              />
               <FormControlLabel
                 control={
                   <Switch
@@ -790,7 +877,9 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
 
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems="flex-start">
                 <TextField
-                  label="Last Sale Date"
+                  label={form.isNewAgency ? "Last Sale Date" : "Last Sale Date *"}
+                  required={!form.isNewAgency}
+                  error={!editFor && !form.isNewAgency && form.lastSaleDate === ''}
                   type="date"
                   value={form.lastSaleDate}
                   onChange={(e) => setStr('lastSaleDate', e.target.value)}
@@ -799,7 +888,9 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   sx={{ flex: 1 }}
                 />
                 <TextField
-                  label="Last Units Sold"
+                  label={form.isNewAgency ? "Last Units Sold" : "Last Units Sold *"}
+                  required={!form.isNewAgency}
+                  error={!editFor && !form.isNewAgency && form.lastUnitsSold === ''}
                   type="number"
                   value={form.lastUnitsSold}
                   onChange={(e) => setStr('lastUnitsSold', e.target.value)}
@@ -808,7 +899,9 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   inputProps={{ min: 0 }}
                 />
                 <TextField
-                  label="Total Units Sold"
+                  label={form.isNewAgency ? "Total Units Sold" : "Total Units Sold *"}
+                  required={!form.isNewAgency}
+                  error={!editFor && !form.isNewAgency && form.totalUnitsSold === ''}
                   type="number"
                   value={form.totalUnitsSold}
                   onChange={(e) => setStr('totalUnitsSold', e.target.value)}
@@ -833,19 +926,28 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
             </Section>
 
             {/* ── SECTION 4: Office Information ── */}
-            <Section title="4. Office Information">
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={form.physicalOffice}
-                    onChange={(e) => setBool('physicalOffice', e.target.checked)}
-                  />
-                }
-                label="Physical Office"
-              />
+            <Section title="4. Office Information" defaultExpanded={!editFor}>
+              {/* ต้องเลือกประเภทก่อน — Non-Physical Office ไม่บังคับที่อยู่/พิกัด */}
+              <FormControl error={!editFor && !form.officeType}>
+                <FormLabel sx={{ fontSize: 13, fontWeight: 700 }}>Office Type *</FormLabel>
+                <RadioGroup row value={form.officeType}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setStr('officeType', v);
+                    setBool('physicalOffice', v === 'physical_office');
+                  }}>
+                  {OFFICE_TYPES.map((o) => (
+                    <FormControlLabel key={o.value} value={o.value} control={<Radio size="small" />} label={o.label} />
+                  ))}
+                </RadioGroup>
+                {!editFor && !form.officeType && (
+                  <FormHelperText>Choose one before saving</FormHelperText>
+                )}
+              </FormControl>
 
               <TextField
-                label="Address"
+                label={form.officeType === 'non_physical' ? "Address" : "Address *"}
+                  error={!editFor && form.officeType !== 'non_physical' && form.address === ''}
                 value={form.address}
                 onChange={(e) => setStr('address', e.target.value)}
                 multiline
@@ -855,14 +957,16 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
 
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
                 <TextField
-                  label="Province"
+                  label="Province *"
+                  error={!editFor && !form.province.trim()}
                   value={form.province}
                   onChange={(e) => setStr('province', e.target.value)}
                   size="small"
                   sx={{ flex: 1 }}
                 />
                 <TextField
-                  label="Zone"
+                  label="Zone *"
+                  error={!editFor && !form.zone.trim()}
                   value={form.zone}
                   onChange={(e) => setStr('zone', e.target.value)}
                   size="small"
@@ -893,7 +997,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
 
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems="center">
                 <TextField
-                  label="Latitude"
+                  label={form.officeType === 'non_physical' ? "Latitude" : "Latitude *"}
+                  error={!editFor && form.officeType !== 'non_physical' && form.latitude === ''}
                   type="number"
                   value={form.latitude}
                   onChange={(e) => setStr('latitude', e.target.value)}
@@ -902,7 +1007,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   sx={{ flex: 1 }}
                 />
                 <TextField
-                  label="Longitude"
+                  label={form.officeType === 'non_physical' ? "Longitude" : "Longitude *"}
+                  error={!editFor && form.officeType !== 'non_physical' && form.longitude === ''}
                   type="number"
                   value={form.longitude}
                   onChange={(e) => setStr('longitude', e.target.value)}
@@ -953,9 +1059,41 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
             </Section>
 
             {/* ── SECTION 5: Marketing Information ── */}
-            <Section title="5. Marketing Information">
+            <Section title="5. Marketing Information" defaultExpanded={!editFor}>
+              {/* รูป agency — หลายรูปได้ ต้องมีอย่างน้อย 1 รูป */}
+              <Box>
+                <FormLabel sx={{ fontSize: 13, fontWeight: 700, display: 'block', mb: 0.5 }}>
+                  Agency Photos *
+                </FormLabel>
+                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                  <Button size="small" variant={form.photos.length ? 'outlined' : 'contained'}
+                    component="label" startIcon={<UploadFileIcon />} disabled={photoBusy}>
+                    {photoBusy ? 'Uploading…' : 'Add photos'}
+                    <input type="file" hidden multiple accept="image/jpeg,image/jpg,image/png,image/webp"
+                      onChange={onPickPhotos} />
+                  </Button>
+                  <Typography variant="caption" color={!editFor && !form.photos.length ? 'error' : 'text.secondary'}>
+                    {form.photos.length
+                      ? `${form.photos.length} photo(s) attached`
+                      : 'JPG, JPEG, PNG or WEBP — at least one photo is required'}
+                  </Typography>
+                </Stack>
+                {form.photos.length > 0 && (
+                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
+                    {form.photos.map((ph, i) => (
+                      <Box key={i} sx={{ position: 'relative' }}>
+                        <Box component="img" src={ph.url} alt={ph.name ?? ''}
+                          sx={{ width: 88, height: 88, objectFit: 'cover', borderRadius: 1, border: '1px solid', borderColor: 'divider' }} />
+                        <Chip size="small" label="✕" onClick={() => setForm((p) => ({ ...p, photos: p.photos.filter((_, x) => x !== i) }))}
+                          sx={{ position: 'absolute', top: 2, right: 2, height: 20, cursor: 'pointer' }} />
+                      </Box>
+                    ))}
+                  </Stack>
+                )}
+              </Box>
+
               <TextField
-                label="Number of Sales Agents"
+                label="Number of Sales Agents *"
                 type="number"
                 value={form.numSalesAgents}
                 onChange={(e) => setStr('numSalesAgents', e.target.value)}
@@ -984,7 +1122,24 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
             </Section>
 
             {/* ── SECTION 6: Social Media ── */}
-            <Section title="6. Social Media">
+            <Section title="6. Social Media" defaultExpanded={!editFor}>
+              {/* เลือก Have แล้วต้องกรอกรายละเอียดด้านล่างอย่างน้อย 1 ช่อง */}
+              <FormControl error={!editFor && !form.existingRelationship}>
+                <FormLabel sx={{ fontSize: 13, fontWeight: 700 }}>Existing Project / Relationship *</FormLabel>
+                <RadioGroup row value={form.existingRelationship}
+                  onChange={(e) => setStr('existingRelationship', e.target.value)}>
+                  <FormControlLabel value="have" control={<Radio size="small" />} label="Have" />
+                  <FormControlLabel value="no_have" control={<Radio size="small" />} label="No Have" />
+                </RadioGroup>
+                <FormHelperText>
+                  {form.existingRelationship === 'have'
+                    ? 'Fill in at least one of the details below.'
+                    : form.existingRelationship === 'no_have'
+                      ? 'No further details needed.'
+                      : 'Choose one before saving'}
+                </FormHelperText>
+              </FormControl>
+
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
                 <TextField
                   label="Facebook URL"

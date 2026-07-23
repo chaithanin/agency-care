@@ -13,6 +13,7 @@ import { useRealtime } from '../realtime/realtime';
 import { useAuth } from '../auth/AuthContext';
 import CameraCapture from '../components/CameraCapture';
 import AgencyInfoDialog from '../components/AgencyInfoDialog';
+import AddAgencyDialog from '../components/AddAgencyDialog';
 
 type ActType = 'plan' | 'call' | 'visit' | 'visit_us' | 'bring_customer' | 'other';
 const TYPES: ActType[] = ['plan', 'call', 'visit', 'visit_us', 'bring_customer', 'other'];
@@ -528,6 +529,25 @@ function CellDialog({
   const needsPreCheck = cell.type === 'plan' && !existing && !locked;
   const [step, setStep] = useState<'precheck' | 'form'>(needsPreCheck ? 'precheck' : 'form');
   const [pre, setPre] = useState<PreState>(EMPTY_PRE);
+
+  // ต้องมีข้อมูล agency หัวข้อ 3-6 ครบก่อน ถึงจะวางแผนได้
+  const [profile, setProfile] = useState<{ complete: boolean; missing: string[] } | null>(null);
+  const [fixAgency, setFixAgency] = useState<any | null>(null);
+  const loadProfile = useCallback(() => {
+    if (!needsPreCheck) return;
+    api.get<{ complete: boolean; missing: string[] }>(`/agencies/${cell.agency.id}/profile-status`)
+      .then((r) => setProfile(r.data))
+      .catch(() => setProfile({ complete: true, missing: [] })); // อ่านไม่ได้ = ไม่บล็อกหน้างาน
+  }, [needsPreCheck, cell.agency.id]);
+  useEffect(() => { loadProfile(); }, [loadProfile]);
+  const profileBlocked = needsPreCheck && !!profile && !profile.complete;
+
+  const openFixAgency = async () => {
+    try {
+      const { data } = await api.get(`/agencies/${cell.agency.id}`);
+      setFixAgency(data);
+    } catch (e) { setErr(errMsg(e)); }
+  };
   const setAds = (patch: Partial<PreState['ads']>) => setPre((p) => ({ ...p, ads: { ...p.ads, ...patch } }));
   const setPromo = (patch: Partial<PreState['promotion']>) => setPre((p) => ({ ...p, promotion: { ...p.promotion, ...patch } }));
   const setOpen = (patch: Partial<PreState['openClose']>) => setPre((p) => ({ ...p, openClose: { ...p.openClose, ...patch } }));
@@ -621,7 +641,29 @@ function CellDialog({
               วันที่ {cell.day.date} ผ่านเที่ยงคืนไปแล้ว — แก้ไขได้เฉพาะภายในวันนั้น หากต้องแก้กรุณาแจ้งผู้จัดการ
             </Alert>
           )}
-          {step === 'precheck' ? (
+          {profileBlocked ? (
+            /* ข้อมูล agency ยังไม่ครบ — เติมให้ครบก่อนถึงจะวางแผนได้ */
+            <Box>
+              <Alert severity="warning" sx={{ mb: 1.5 }}>
+                This agency's information is not complete yet. Add the missing details
+                before you can create a plan.
+              </Alert>
+              <Typography variant="caption" color="text.secondary" fontWeight={700} display="block" sx={{ mb: 0.5 }}>
+                Still missing ({profile?.missing.length})
+              </Typography>
+              <Stack spacing={0.5} sx={{ mb: 2 }}>
+                {profile?.missing.map((m) => (
+                  <Stack key={m} direction="row" spacing={1} alignItems="center">
+                    <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: 'warning.main', flexShrink: 0 }} />
+                    <Typography variant="body2">{m}</Typography>
+                  </Stack>
+                ))}
+              </Stack>
+              <Button fullWidth variant="contained" onClick={openFixAgency}>
+                Add the missing information
+              </Button>
+            </Box>
+          ) : step === 'precheck' ? (
             <Box>
               <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
                 Please do this before creating a meeting plan with the Agent.
@@ -823,15 +865,15 @@ function CellDialog({
           )}
         </DialogContent>
         <DialogActions sx={{ justifyContent: 'space-between', px: 3, pb: 2 }}>
-          {step === 'form' && existing && (!locked || isManager)
+          {!profileBlocked && step === 'form' && existing && (!locked || isManager)
             ? <Button color="error" startIcon={<Delete />} onClick={del} disabled={saving}>Delete</Button>
             : <span />}
           <Box>
-            {step === 'form' && needsPreCheck && (
+            {!profileBlocked && step === 'form' && needsPreCheck && (
               <Button onClick={() => setStep('precheck')} disabled={saving}>Back</Button>
             )}
             <Button onClick={onClose} disabled={saving}>{locked ? 'Close' : 'Cancel'}</Button>
-            {step === 'precheck' ? (
+            {profileBlocked ? null : step === 'precheck' ? (
               <Button variant="contained" onClick={() => setStep('form')} disabled={!preComplete}>Next</Button>
             ) : (
               !locked && <Button variant="contained" onClick={save} disabled={saving} startIcon={saving ? <CircularProgress size={16} /> : undefined}>Save</Button>
@@ -841,6 +883,14 @@ function CellDialog({
       </Dialog>
 
       <CameraCapture open={camOpen} onClose={() => setCamOpen(false)} onCapture={(b) => setPhotoBlob(b)} />
+
+      {/* เติมข้อมูล agency ที่ขาด — ใช้ฟอร์มเดียวกับหน้า /agencies */}
+      <AddAgencyDialog
+        open={!!fixAgency}
+        editFor={fixAgency}
+        onClose={() => setFixAgency(null)}
+        onSaved={() => { setFixAgency(null); loadProfile(); }}
+      />
 
       {subOpen && (
         <SubstituteDialog

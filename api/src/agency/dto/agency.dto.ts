@@ -234,6 +234,23 @@ export class CreateAgencyDto {
   @IsOptional()
   @IsString()
   approvalStatus?: string;
+
+  // ── หัวข้อ 3-6 ที่บังคับตอนสร้างใหม่ ──
+  @IsOptional()
+  @IsBoolean()
+  isNewAgency?: boolean;
+
+  @IsOptional()
+  @IsString()
+  officeType?: string; // physical_office | booth | non_physical
+
+  @IsOptional()
+  @IsArray()
+  photos?: { url: string; name?: string }[];
+
+  @IsOptional()
+  @IsString()
+  existingRelationship?: string; // have | no_have
 }
 
 export class UpdateAgencyDto extends CreateAgencyDto {

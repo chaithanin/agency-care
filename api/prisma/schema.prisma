@@ -363,6 +363,11 @@ model Agency {
   // รูป (เก็บ url/path)
   photoFront  String? @map("photo_front")
   photoInside String? @map("photo_inside")
+  // ── ข้อมูลบังคับตอนสร้าง agency ใหม่ (หัวข้อ 3-6) ──
+  isNewAgency          Boolean @default(false) @map("is_new_agency") // agency ใหม่ → ไม่ต้องมีประวัติการขาย
+  officeType           String? @map("office_type") // physical_office | booth | non_physical
+  photos               Json    @default("[]") // [{url,name}] รูป agency อย่างน้อย 1 รูป
+  existingRelationship String? @map("existing_relationship") // have | no_have
   logo        String?
 
   // ── Legacy separation (ข้อมูลเก่าที่ import ไม่ปะปนกับข้อมูลใช้งานจริง) ──

@@ -1629,5 +1629,20 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
        ON CONFLICT ("id") DO NOTHING`,
     ).catch(() => {});
     this.logger.log('Deals start-date setting ready');
+
+    // ── ข้อมูล agency ที่บังคับตอนสร้างใหม่ (หัวข้อ 3-6) ──
+    await this.$executeRawUnsafe(`
+      ALTER TABLE "agencies"
+        ADD COLUMN IF NOT EXISTS "is_new_agency" BOOLEAN NOT NULL DEFAULT false,
+        ADD COLUMN IF NOT EXISTS "office_type" TEXT,
+        ADD COLUMN IF NOT EXISTS "photos" JSONB NOT NULL DEFAULT '[]'::jsonb,
+        ADD COLUMN IF NOT EXISTS "existing_relationship" TEXT
+    `).catch(() => {});
+    // agency เดิมที่มี physical office อยู่แล้ว เดาประเภทให้ก่อน ผู้ใช้แก้ทีหลังได้
+    await this.$executeRawUnsafe(
+      `UPDATE "agencies" SET "office_type" = 'physical_office'
+       WHERE "office_type" IS NULL AND "physical_office" = true`,
+    ).catch(() => {});
+    this.logger.log('Agency profile fields ready');
   }
 }

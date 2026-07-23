@@ -15,7 +15,7 @@ import { useT } from '../i18n';
 export default function LoginPage() {
   const { login } = useAuth();
   const { t, lang, setLang } = useT();
-  const [email, setEmail] = useState('admin@example.com');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);

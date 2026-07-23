@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { missingAgencyProfile } from '../agency/agency-profile.util';
 
 export const ACTIVITY_TYPES = ['plan', 'call', 'visit', 'visit_us', 'bring_customer', 'other'] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
@@ -394,6 +395,21 @@ export class AgencyMatrixService {
       });
       if (call?.status !== 'done') {
         throw new BadRequestException('Please call or LINE to confirm the appointment first (check C first)');
+      }
+    }
+
+    // ── วางแผนได้ต่อเมื่อข้อมูล agency หัวข้อ 3-6 ครบแล้ว ──
+    // ปิดได้ด้วย AGENCY_PROFILE_REQUIRED=off (ตัวเดียวกับตอนสร้าง agency)
+    if (body.activityType === 'plan' && process.env.AGENCY_PROFILE_REQUIRED !== 'off') {
+      const ag = await this.prisma.agency.findUnique({ where: { id: body.agencyId } });
+      const missing = ag ? missingAgencyProfile(ag as never) : [];
+      if (missing.length) {
+        throw new BadRequestException({
+          message: `Complete this agency's information before planning — missing: ${missing.join(', ')}`,
+          code: 'AGENCY_PROFILE_INCOMPLETE',
+          agencyId: body.agencyId,
+          missing,
+        });
       }
     }
 

@@ -44,6 +44,31 @@ export class AgencyController {
     return this.service.removeAgreementFile(id, body.path);
   }
 
+  /**
+   * รูป agency — อัปโหลดได้หลายรูป (JPG/JPEG/PNG/WEBP)
+   * คืน { url, name } ให้ฟอร์มถือไว้ แล้วบันทึกพร้อมตัว agency
+   */
+  @Post('photos/upload')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: 10 * 1024 * 1024 },
+      fileFilter: (_req, file, cb) =>
+        cb(null, /^image\/(jpe?g|png|webp)$/i.test(file.mimetype)),
+    }),
+  )
+  async uploadAgencyPhoto(@UploadedFile() file?: Express.Multer.File) {
+    if (!file) throw new BadRequestException('Please attach a JPG, JPEG, PNG or WEBP image');
+    const url = await this.storage.save(file, 'agency-photos');
+    return { url, name: file.originalname };
+  }
+
+  /** หัวข้อ 3-6 ครบหรือยัง — Matrix ใช้ตรวจก่อนให้วางแผน */
+  @Get(':id/profile-status')
+  profileStatus(@Param('id') id: string) {
+    return this.service.profileStatus(id);
+  }
+
   // Original message attachment (register contact) — 1 ไฟล์/agency
   @Post(':id/original-message-file')
   @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } }))
