@@ -1,4 +1,4 @@
-import { Controller, Get, Query, Req, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Query, Req, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards';
 import { HomeService } from './home.service';
 
@@ -12,6 +12,12 @@ export class HomeController {
   @Get('feed')
   feed(@Req() req: ReqUser, @Query() q: any) {
     return this.svc.feed(req.user.id, q);
+  }
+
+  /** รายละเอียดของรายการใน Activity Feed — เปิดเป็น popup ตอนคลิก */
+  @Get('feed/:id')
+  feedDetail(@Param('id') id: string) {
+    return this.svc.feedDetail(id);
   }
 
   @Get('performance-week')

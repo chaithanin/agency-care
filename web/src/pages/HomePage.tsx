@@ -21,6 +21,7 @@ import EmailIcon from '@mui/icons-material/EmailOutlined';
 import TodayIcon from '@mui/icons-material/Today';
 import CampaignIcon from '@mui/icons-material/Campaign';
 import { api } from '../api/client';
+import FeedDetailDialog from '../components/FeedDetailDialog';
 import { useAuth } from '../auth/AuthContext';
 
 function relTime(d?: string) {
@@ -88,6 +89,7 @@ export default function HomePage() {
   const [leaderboard, setLeaderboard] = useState<any[]>([]);
   const [pending, setPending] = useState<any[]>([]);
   const [news, setNews] = useState<any[]>([]);
+  const [feedDetailId, setFeedDetailId] = useState<string | null>(null);
 
   useEffect(() => {
     api.get('/home/summary').then((r) => setSummary(r.data)).catch(() => {});
@@ -297,10 +299,11 @@ export default function HomePage() {
                     const isAnn = p.type === 'announcement';
                     return (
                       <Paper key={p.id} variant="outlined"
-                        onClick={p.link ? () => navigate(p.link!) : undefined}
+                        onClick={() => (p.link ? navigate(p.link) : setFeedDetailId(p.id))}
                         sx={{
-                          p: 1.5,
-                          ...(p.link ? { cursor: 'pointer', '&:hover': { borderColor: 'primary.main' } } : {}),
+                          p: 1.5, cursor: 'pointer',
+                          transition: 'border-color .15s, box-shadow .15s',
+                          '&:hover': { borderColor: 'primary.main', boxShadow: 1 },
                           ...(isAnn ? { borderLeft: 3, borderLeftColor: p.status === 'critical' || p.status === 'urgent' ? 'error.main' : 'primary.main' } : {}),
                         }}>
                         <Stack direction="row" spacing={1.5}>
@@ -389,6 +392,8 @@ export default function HomePage() {
 
         </Grid>
       </Grid>
+      <FeedDetailDialog feedId={feedDetailId} onClose={() => setFeedDetailId(null)} />
+
     </Box>
   );
 }

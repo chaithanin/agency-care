@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 
 const DAY = 86400000;
@@ -395,5 +395,124 @@ export class HomeService {
       where: { userId, read: false }, orderBy: { createdAt: 'desc' }, take: 10,
     });
     return n.map((x) => ({ id: x.id, title: x.title, body: x.body, createdAt: x.createdAt }));
+  }
+
+  // ── รายละเอียดของรายการใน Activity Feed ────────────────────────────────
+  /** ทำค่าให้อ่านออก — ค่าว่าง/วันที่/บูลีน ไม่ควรโชว์ดิบ ๆ */
+  private pretty(v: unknown): string {
+    if (v === null || v === undefined || v === '') return '—';
+    if (typeof v === 'boolean') return v ? 'Yes' : 'No';
+    if (v instanceof Date) return v.toISOString().slice(0, 16).replace('T', ' ');
+    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v)) return v.slice(0, 16).replace('T', ' ');
+    if (typeof v === 'object') return JSON.stringify(v);
+    return String(v);
+  }
+
+  /** แยกชื่อฟิลด์ให้อ่านง่าย: nextActionType → Next action type */
+  private fieldLabel(f: string): string {
+    return f.replace(/([A-Z])/g, ' $1').replace(/[_-]+/g, ' ')
+      .replace(/^./, (c) => c.toUpperCase()).trim();
+  }
+
+  /**
+   * คลิกรายการใน feed แล้วดูรายละเอียด
+   * จุดสำคัญคือ audit log — feed บอกแค่ "Changed: outcome" แต่ของจริงมี before/after อยู่
+   */
+  async feedDetail(feedId: string) {
+    const [prefix, ...rest] = String(feedId).split('-');
+    const id = rest.join('-');
+    if (!id) throw new NotFoundException('Item not found');
+
+    if (prefix === 'au') {
+      const a = await this.prisma.auditLog.findUnique({
+        where: { id },
+        include: { user: { select: { name: true, email: true, photoUrl: true } } },
+      });
+      if (!a) throw new NotFoundException('Item not found');
+      const meta: any = a.metadata ?? {};
+      const before: any = meta.before ?? {};
+      const after: any = meta.after ?? {};
+      const fields: string[] = Array.isArray(meta.changes) && meta.changes.length
+        ? meta.changes
+        : [...new Set([...Object.keys(before), ...Object.keys(after)])];
+
+      const changes = fields.map((f) => ({
+        field: f,
+        label: this.fieldLabel(f),
+        before: this.pretty(before?.[f]),
+        after: this.pretty(after?.[f]),
+      }));
+
+      // บริบทของสิ่งที่ถูกแก้ — ให้รู้ว่าแก้ของ agency ไหน วันไหน
+      let context: Record<string, string> = {};
+      let link: string | null = null;
+      if (a.entity === 'visit_plan' && a.entityId) {
+        const vp = await this.prisma.visitPlan.findUnique({
+          where: { id: a.entityId },
+          select: { planDate: true, status: true, actionType: true, note: true,
+            agency: { select: { name: true, code: true } }, employee: { select: { name: true } } },
+        }).catch(() => null);
+        if (vp) {
+          context = {
+            Agency: vp.agency?.name ?? '—',
+            'Agency code': vp.agency?.code ?? '—',
+            Owner: vp.employee?.name ?? '—',
+            'Plan date': vp.planDate ? vp.planDate.toISOString().slice(0, 10) : '—',
+            Status: vp.status ?? '—',
+            Type: vp.actionType ?? '—',
+            ...(vp.note ? { Note: vp.note } : {}),
+          };
+          link = '/plans';
+        }
+      } else if (a.entity === 'agency' && a.entityId) {
+        const ag = await this.prisma.agency.findUnique({
+          where: { id: a.entityId }, select: { name: true, code: true, phone: true, zone: true },
+        }).catch(() => null);
+        if (ag) {
+          context = { Agency: ag.name, Code: ag.code, Phone: ag.phone ?? '—', Zone: ag.zone ?? '—' };
+          link = `/agencies?search=${encodeURIComponent(ag.name)}`;
+        }
+      } else if (meta.agencyName || meta.customerName) {
+        context = { Name: meta.agencyName ?? meta.customerName };
+      }
+
+      return {
+        kind: 'audit',
+        action: a.action,
+        entity: a.entity,
+        actor: a.user?.name ?? 'System',
+        actorPhoto: a.user?.photoUrl ?? null,
+        occurredAt: a.createdAt,
+        changes,
+        context,
+        link,
+        remark: meta.remark ?? meta.action ?? null,
+      };
+    }
+
+    // รายการที่ไม่ใช่ audit — ชี้ไปยังตัวงานจริง
+    const loaders: Record<string, () => Promise<any>> = {
+      task: async () => {
+        const t = await this.prisma.task.findUnique({
+          where: { id },
+          select: { title: true, description: true, status: true, dueDate: true, createdAt: true,
+            agency: { select: { name: true } }, assignedTo: { select: { name: true } } },
+        });
+        return t && { kind: 'task', title: t.title, occurredAt: t.createdAt, link: '/tasks',
+          context: { Status: t.status ?? '—', Due: t.dueDate ? t.dueDate.toISOString().slice(0, 10) : '—',
+            Agency: t.agency?.name ?? '—', 'Assigned to': t.assignedTo?.name ?? '—',
+            ...(t.description ? { Details: t.description } : {}) } };
+      },
+      ann: async () => {
+        const n = await this.prisma.announcement.findUnique({
+          where: { id }, select: { title: true, summary: true, content: true, createdAt: true, priority: true },
+        });
+        return n && { kind: 'announcement', title: n.title, occurredAt: n.createdAt, link: '/news',
+          context: { Priority: n.priority ?? '—', ...((n.summary || n.content) ? { Message: (n.summary || n.content) as string } : {}) } };
+      },
+    };
+    const found = await loaders[prefix]?.().catch(() => null);
+    if (found) return found;
+    throw new NotFoundException('No extra detail for this item');
   }
 }
