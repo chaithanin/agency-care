@@ -4,6 +4,7 @@ import {
   Box, Paper, Stack, Typography, Button, Chip, TextField, MenuItem, Dialog, DialogTitle,
   DialogContent, DialogActions, Alert, LinearProgress, IconButton, Grid, Divider,
   ToggleButton, ToggleButtonGroup, Switch, FormControlLabel, useMediaQuery,
+  Checkbox, ListItemText,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import CloseIcon from '@mui/icons-material/Close';
@@ -437,11 +438,41 @@ function PromoFormDialog({ open, onClose, onSaved, editing }:
             <TextField size="small" fullWidth label="Free Gifts" value={f.freeGifts} onChange={(e) => upd('freeGifts', e.target.value)} />
           </Stack>
           <TextField size="small" fullWidth label="Eligible Customers" value={f.eligibleCustomers} onChange={(e) => upd('eligibleCustomers', e.target.value)} />
-          <TextField select size="small" fullWidth label="Applicable Projects (leave empty = all)"
-            SelectProps={{ multiple: true, renderValue: (s: any) => (s as string[]).map((id) => projects.find((p) => p.id === id)?.name ?? id).join(', ') }}
+          {/* เลือกได้หลายโครงการ — ต้องมี checkbox ให้เห็นชัดว่าคลิกติดแล้ว
+              (ของเดิมคลิกแล้วเมนูไม่ปิดและไม่มีอะไรเปลี่ยน คนใช้เลยนึกว่าเลือกไม่ได้) */}
+          <TextField select size="small" fullWidth label="Applicable Projects"
+            helperText={f.projectIds.length
+              ? 'Only these projects can use this promotion.'
+              : 'Nothing selected = the promotion applies to every project.'}
+            SelectProps={{
+              multiple: true,
+              displayEmpty: true,
+              MenuProps: { PaperProps: { sx: { maxHeight: 320 } } },
+              renderValue: (s: any) => {
+                const ids = s as string[];
+                if (!ids.length) return <Box component="span" sx={{ color: 'text.secondary' }}>All projects</Box>;
+                return ids.length === 1
+                  ? (projects.find((p) => p.id === ids[0])?.name ?? ids[0])
+                  : `${ids.length} projects selected`;
+              },
+            }}
             value={f.projectIds} onChange={(e) => upd('projectIds', e.target.value as unknown as string[])}>
-            {projects.map((p) => <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>)}
+            {projects.map((p) => (
+              <MenuItem key={p.id} value={p.id}>
+                <Checkbox size="small" sx={{ p: 0.5, mr: 1 }} checked={f.projectIds.includes(p.id)} />
+                <ListItemText primary={p.name} />
+              </MenuItem>
+            ))}
           </TextField>
+          {f.projectIds.length > 0 && (
+            <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: -1 }}>
+              {f.projectIds.map((id) => (
+                <Chip key={id} size="small" color="primary" variant="outlined"
+                  label={projects.find((p) => p.id === id)?.name ?? id}
+                  onDelete={() => upd('projectIds', f.projectIds.filter((x) => x !== id))} />
+              ))}
+            </Stack>
+          )}
           <TextField size="small" fullWidth multiline minRows={2} label="Terms & Conditions" value={f.terms} onChange={(e) => upd('terms', e.target.value)} />
 
           <Divider><Typography variant="caption" color="text.secondary">Documents — e.g. the signed copy of the promotion</Typography></Divider>
