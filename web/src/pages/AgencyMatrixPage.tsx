@@ -37,7 +37,11 @@ const DOW_TH = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 
 interface Agency { id: string; code: string; name: string; phone: string | null; latitude: number | null; longitude: number | null; isFocus?: boolean; gradeRelationship?: string | null }
 interface Day { date: string; dow: number; dom: number }
-interface PreCheckSaved { [k: string]: { done: boolean; photoUrl: string | null } | string | null }
+interface PreCheckItemSaved {
+  done: boolean; photoUrl: string | null;
+  forOurProject?: boolean | null; note?: string | null; placeType?: string | null;
+}
+interface PreCheckSaved { [k: string]: PreCheckItemSaved | string | null }
 interface Mark {
   id: string; agencyId: string; date: string; activityType: ActType; status: string;
   note?: string | null; reason?: string | null; customerName?: string | null;
@@ -46,16 +50,61 @@ interface Mark {
   preCheck?: PreCheckSaved | null;
 }
 
-// ตรวจ 3 ข้อก่อนวางแผน (P) — ต้องตอบครบ ข้อที่ตอบว่า Done ต้องแนบรูป
-const PRE_CHECK_ITEMS: { key: 'ads' | 'promotion' | 'openClose'; label: string; hint: string; field: string }[] = [
-  { key: 'ads', label: 'Ads', hint: 'Has a new ad been posted for this agency?', field: 'adsPhoto' },
-  { key: 'promotion', label: 'Promotion', hint: 'Has the current promotion been sent to this agency?', field: 'promotionPhoto' },
-  { key: 'openClose', label: 'Open / Close', hint: 'Has the open / close status been checked?', field: 'openClosePhoto' },
-];
-type PreState = Record<string, { done: boolean | null; file: File | null }>;
-const EMPTY_PRE: PreState = {
-  ads: { done: null, file: null }, promotion: { done: null, file: null }, openClose: { done: null, file: null },
+// ตรวจ 3 ข้อก่อนวางแผน (P) — แต่ละข้อมีเงื่อนไขไม่เหมือนกัน
+const PRE_CHECK_LABELS: Record<string, string> = { ads: 'Ads', promotion: 'Promotion', openClose: 'Open / Close' };
+const PROMO_NOTE_MAX = 500;
+type PreState = {
+  ads: { answer: boolean | null; forOurProject: boolean | null; file: File | null };
+  promotion: { answer: boolean | null; note: string; file: File | null };
+  openClose: { answer: boolean | null; placeType: 'office' | 'booths' | null; file: File | null };
 };
+const EMPTY_PRE: PreState = {
+  ads: { answer: null, forOurProject: null, file: null },
+  promotion: { answer: null, note: '', file: null },
+  openClose: { answer: null, placeType: null, file: null },
+};
+
+/** ตอบ Yes/No แบบ checkbox 2 ช่อง — กดซ้ำที่ช่องเดิม = ล้างคำตอบ */
+function YesNo({ value, onChange }: { value: boolean | null; onChange: (v: boolean | null) => void }) {
+  return (
+    <Stack direction="row" spacing={2} alignItems="center" sx={{ mt: 0.25 }}>
+      <FormControlLabel label="Yes"
+        control={<Checkbox size="small" checked={value === true}
+          onChange={() => onChange(value === true ? null : true)} />} />
+      <FormControlLabel label="No"
+        control={<Checkbox size="small" checked={value === false}
+          onChange={() => onChange(value === false ? null : false)} />} />
+    </Stack>
+  );
+}
+
+/** ปุ่มแนบรูป + พรีวิว */
+function PhotoPick({ file, onPick, label, required }:
+  { file: File | null; onPick: (f: File | null) => void; label: string; required?: boolean }) {
+  return (
+    <>
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.75 }}>
+        <Button size="small" component="label" startIcon={<CameraAlt />}
+          variant={file ? 'outlined' : required ? 'contained' : 'outlined'}
+          color={file ? 'inherit' : required ? 'warning' : 'primary'}>
+          {file ? 'Change photo' : label}
+          <input type="file" accept="image/*" hidden
+            onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onPick(f); }} />
+        </Button>
+        {file && (
+          <>
+            <Typography variant="caption" color="success.main">✓ attached</Typography>
+            <Button size="small" color="inherit" onClick={() => onPick(null)}>Remove</Button>
+          </>
+        )}
+      </Stack>
+      {file && (
+        <Box component="img" src={URL.createObjectURL(file)}
+          sx={{ mt: 1, width: '100%', maxHeight: 140, objectFit: 'cover', borderRadius: 1 }} />
+      )}
+    </>
+  );
+}
 
 // Follow-up flag tags shown under Evidence
 const TAG_OPTIONS: { key: string; label: string; color: 'error' | 'warning' | 'info' }[] = [
@@ -479,13 +528,19 @@ function CellDialog({
   const needsPreCheck = cell.type === 'plan' && !existing && !locked;
   const [step, setStep] = useState<'precheck' | 'form'>(needsPreCheck ? 'precheck' : 'form');
   const [pre, setPre] = useState<PreState>(EMPTY_PRE);
-  const setPreVal = (k: string, patch: Partial<{ done: boolean | null; file: File | null }>) =>
-    setPre((p) => ({ ...p, [k]: { ...p[k], ...patch } }));
-  // ตอบครบทุกข้อ + ข้อที่ตอบว่า Done ต้องมีรูป จึงจะไป Next ได้
-  const preComplete = PRE_CHECK_ITEMS.every(({ key }) => {
-    const v = pre[key];
-    return v.done !== null && (!v.done || !!v.file);
-  });
+  const setAds = (patch: Partial<PreState['ads']>) => setPre((p) => ({ ...p, ads: { ...p.ads, ...patch } }));
+  const setPromo = (patch: Partial<PreState['promotion']>) => setPre((p) => ({ ...p, promotion: { ...p.promotion, ...patch } }));
+  const setOpen = (patch: Partial<PreState['openClose']>) => setPre((p) => ({ ...p, openClose: { ...p.openClose, ...patch } }));
+
+  // เงื่อนไขผ่านของแต่ละข้อ — ต่างกันตามที่ Management กำหนด
+  //  1 Ads      : ตอบ Yes/No; ถ้า Yes ต้องระบุว่าเป็นโครงการเราไหม (รูปแนบหรือไม่ก็ได้)
+  //  2 Promotion: ตอบ Yes/No; ถ้า Yes ต้องมี note หรือรูป อย่างน้อยหนึ่งอย่าง
+  //  3 Open/Close: ตอบ Yes/No + เลือก Office/Booths + บังคับแนบรูปเสมอ
+  const adsOk = pre.ads.answer !== null && (!pre.ads.answer || pre.ads.forOurProject !== null);
+  const promoOk = pre.promotion.answer !== null
+    && (!pre.promotion.answer || !!pre.promotion.note.trim() || !!pre.promotion.file);
+  const openOk = pre.openClose.answer !== null && !!pre.openClose.placeType && !!pre.openClose.file;
+  const preComplete = adsOk && promoOk && openOk;
 
   const toggleTag = (k: string) => setTags((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
 
@@ -521,12 +576,14 @@ function CellDialog({
       if (gps) { fd.append('latitude', String(gps.latitude)); fd.append('longitude', String(gps.longitude)); }
       if (photoBlob) fd.append('photo', photoBlob, 'proof.jpg');
       if (needsPreCheck) {
-        fd.append('preCheck', JSON.stringify(
-          Object.fromEntries(PRE_CHECK_ITEMS.map(({ key }) => [key, { done: !!pre[key].done }])),
-        ));
-        for (const { key, field } of PRE_CHECK_ITEMS) {
-          if (pre[key].file) fd.append(field, pre[key].file as File);
-        }
+        fd.append('preCheck', JSON.stringify({
+          ads: { done: !!pre.ads.answer, forOurProject: pre.ads.answer ? !!pre.ads.forOurProject : null },
+          promotion: { done: !!pre.promotion.answer, note: pre.promotion.note.trim() || null },
+          openClose: { done: !!pre.openClose.answer, placeType: pre.openClose.placeType },
+        }));
+        if (pre.ads.file) fd.append('adsPhoto', pre.ads.file);
+        if (pre.promotion.file) fd.append('promotionPhoto', pre.promotion.file);
+        if (pre.openClose.file) fd.append('openClosePhoto', pre.openClose.file);
       }
       await api.post('/agency-matrix/mark', fd);
       onSaved();
@@ -567,51 +624,74 @@ function CellDialog({
           {step === 'precheck' ? (
             <Box>
               <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-                Check these three things before creating the plan. Answer all three —
-                and attach a photo for anything marked <b>Done</b>.
+                Please do this before creating a meeting plan with the Agent.
               </Typography>
               <Stack spacing={1.5}>
-                {PRE_CHECK_ITEMS.map(({ key, label, hint }, i) => {
-                  const v = pre[key];
-                  const missingPhoto = v.done === true && !v.file;
-                  return (
-                    <Paper key={key} variant="outlined"
-                      sx={{ p: 1.5, borderColor: missingPhoto ? 'warning.main' : undefined }}>
-                      <Typography variant="subtitle2" fontWeight={700}>{i + 1}. {label}</Typography>
-                      <Typography variant="caption" color="text.secondary" display="block">{hint}</Typography>
-                      <Stack direction="row" spacing={2} alignItems="center" sx={{ mt: 0.25 }}>
-                        <FormControlLabel label="Done"
-                          control={<Checkbox size="small" checked={v.done === true}
-                            onChange={() => setPreVal(key, { done: v.done === true ? null : true })} />} />
-                        <FormControlLabel label="Not done"
-                          control={<Checkbox size="small" checked={v.done === false}
-                            onChange={() => setPreVal(key, { done: v.done === false ? null : false, file: null })} />} />
-                      </Stack>
-                      {v.done === true && (
-                        <Stack direction="row" spacing={1} alignItems="center">
-                          <Button size="small" component="label" startIcon={<CameraAlt />}
-                            variant={v.file ? 'outlined' : 'contained'} color={v.file ? 'inherit' : 'warning'}>
-                            {v.file ? 'Change photo' : 'Attach photo *'}
-                            <input type="file" accept="image/*" hidden
-                              onChange={(e) => {
-                                const f = e.target.files?.[0]; e.target.value = '';
-                                if (f) setPreVal(key, { file: f });
-                              }} />
-                          </Button>
-                          {v.file && <Typography variant="caption" color="success.main">✓ attached</Typography>}
-                        </Stack>
-                      )}
-                      {v.file && (
-                        <Box component="img" src={URL.createObjectURL(v.file)}
-                          sx={{ mt: 1, width: '100%', maxHeight: 140, objectFit: 'cover', borderRadius: 1 }} />
-                      )}
-                    </Paper>
-                  );
-                })}
+                {/* ── 1. Ads ─────────────────────────────────────────────── */}
+                <Paper variant="outlined" sx={{ p: 1.5, borderColor: adsOk ? undefined : 'warning.main' }}>
+                  <Typography variant="subtitle2" fontWeight={700}>1. Ads</Typography>
+                  <Typography variant="caption" color="text.secondary" display="block">
+                    Has a new ad been posted from this agency?
+                  </Typography>
+                  <YesNo value={pre.ads.answer}
+                    onChange={(v) => setAds({ answer: v, ...(v ? {} : { forOurProject: null }) })} />
+
+                  {pre.ads.answer === true && (
+                    <Box sx={{ mt: 0.5, pl: 1, borderLeft: '3px solid', borderColor: 'divider' }}>
+                      <Typography variant="caption" color="text.secondary" display="block">For our project?</Typography>
+                      <YesNo value={pre.ads.forOurProject} onChange={(v) => setAds({ forOurProject: v })} />
+                      <PhotoPick file={pre.ads.file} onPick={(f) => setAds({ file: f })} label="Attach photo" />
+                    </Box>
+                  )}
+                </Paper>
+
+                {/* ── 2. Promotion ───────────────────────────────────────── */}
+                <Paper variant="outlined" sx={{ p: 1.5, borderColor: promoOk ? undefined : 'warning.main' }}>
+                  <Typography variant="subtitle2" fontWeight={700}>2. Promotion</Typography>
+                  <Typography variant="caption" color="text.secondary" display="block">
+                    Has the current promotion been sent to this agency?
+                  </Typography>
+                  <YesNo value={pre.promotion.answer}
+                    onChange={(v) => setPromo({ answer: v, ...(v ? {} : { note: '', file: null }) })} />
+
+                  {pre.promotion.answer === true && (
+                    <Box sx={{ mt: 0.5, pl: 1, borderLeft: '3px solid', borderColor: 'divider' }}>
+                      <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 0.5 }}>
+                        Add a note, a photo, or both.
+                      </Typography>
+                      <TextField size="small" fullWidth multiline minRows={2} label="Note"
+                        value={pre.promotion.note}
+                        onChange={(e) => setPromo({ note: e.target.value.slice(0, PROMO_NOTE_MAX) })}
+                        helperText={`${pre.promotion.note.length} / ${PROMO_NOTE_MAX}`} />
+                      <PhotoPick file={pre.promotion.file} onPick={(f) => setPromo({ file: f })} label="Attach photo" />
+                    </Box>
+                  )}
+                </Paper>
+
+                {/* ── 3. Open / Close ────────────────────────────────────── */}
+                <Paper variant="outlined" sx={{ p: 1.5, borderColor: openOk ? undefined : 'warning.main' }}>
+                  <Typography variant="subtitle2" fontWeight={700}>3. Open / Close</Typography>
+                  <Typography variant="caption" color="text.secondary" display="block">
+                    Is the agent office open?
+                  </Typography>
+                  <YesNo value={pre.openClose.answer} onChange={(v) => setOpen({ answer: v })} />
+
+                  <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
+                    What did you check?
+                  </Typography>
+                  <ToggleButtonGroup size="small" exclusive value={pre.openClose.placeType}
+                    onChange={(_, v) => v && setOpen({ placeType: v })} sx={{ mt: 0.3 }}>
+                    <ToggleButton value="office" sx={{ px: 2 }}>Office</ToggleButton>
+                    <ToggleButton value="booths" sx={{ px: 2 }}>Booths</ToggleButton>
+                  </ToggleButtonGroup>
+
+                  <PhotoPick file={pre.openClose.file} onPick={(f) => setOpen({ file: f })}
+                    label="Attach photo *" required />
+                </Paper>
               </Stack>
               {!preComplete && (
                 <Alert severity="info" sx={{ mt: 1.5 }}>
-                  Answer all three checks — and attach a photo for each one marked Done — before you continue.
+                  Answer all three questions before you can proceed to the next step.
                 </Alert>
               )}
             </Box>
@@ -649,13 +729,21 @@ function CellDialog({
                 <Typography variant="caption" color="text.secondary">Checked before planning</Typography>
               </Divider>
               <Stack spacing={0.5} sx={{ mb: 1 }}>
-                {PRE_CHECK_ITEMS.map(({ key, label }) => {
-                  const v = existing.preCheck?.[key] as { done: boolean; photoUrl: string | null } | undefined;
+                {Object.keys(PRE_CHECK_LABELS).map((key) => {
+                  const v = existing.preCheck?.[key] as PreCheckItemSaved | undefined;
                   if (!v || typeof v.done !== 'boolean') return null;
+                  // รายละเอียดเสริมของแต่ละข้อ (ต่างกันตามข้อ)
+                  const extra = [
+                    v.forOurProject === true ? 'for our project' : v.forOurProject === false ? 'not our project' : null,
+                    v.placeType ? (v.placeType === 'booths' ? 'Booths' : 'Office') : null,
+                  ].filter(Boolean).join(' · ');
                   return (
-                    <Stack key={key} direction="row" spacing={1} alignItems="center">
-                      <Chip size="small" label={`${label}: ${v.done ? 'Done' : 'Not done'}`}
+                    <Stack key={key} direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                      <Chip size="small" label={`${PRE_CHECK_LABELS[key]}: ${v.done ? 'Yes' : 'No'}${extra ? ` (${extra})` : ''}`}
                         color={v.done ? 'success' : 'default'} variant={v.done ? 'filled' : 'outlined'} />
+                      {v.note && (
+                        <Typography variant="caption" color="text.secondary" sx={{ flexBasis: '100%' }}>{v.note}</Typography>
+                      )}
                       {v.photoUrl && (
                         <Button size="small" component="a" href={v.photoUrl} target="_blank">View photo</Button>
                       )}

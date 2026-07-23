@@ -279,6 +279,8 @@ export class AgencyMatrixService {
   private static readonly PRE_CHECK_ITEMS: [string, string][] = [
     ['ads', 'Ads'], ['promotion', 'Promotion'], ['openClose', 'Open / Close'],
   ];
+  private static readonly PROMO_NOTE_MAX = 500;
+  private static readonly PLACE_TYPES = ['office', 'booths'];
 
   /**
    * ตรวจและเก็บผลการเช็คก่อนวางแผน
@@ -295,20 +297,48 @@ export class AgencyMatrixService {
     } catch {
       throw new BadRequestException('Invalid pre-plan check data');
     }
-    const out: Record<string, unknown> = {};
+    const out: Record<string, any> = {};
     for (const [key, label] of AgencyMatrixService.PRE_CHECK_ITEMS) {
       const item = parsed?.[key];
       if (!item || typeof item.done !== 'boolean') {
-        throw new BadRequestException(`Answer the pre-plan check for "${label}" — Done or Not done`);
+        throw new BadRequestException(`Answer the pre-plan check for "${label}" — Yes or No`);
       }
       let photoUrl = item.photoUrl;
       const f = files?.[key];
       if (f) photoUrl = await this.storage.save(f);
-      if (item.done && !photoUrl) {
-        throw new BadRequestException(`Attach a photo for "${label}" — it is marked as Done`);
-      }
       out[key] = { done: item.done, photoUrl: photoUrl ?? null };
     }
+
+    // 1 Ads — ตอบ Yes แล้วต้องระบุว่าเป็นโครงการเราไหม (รูปไม่บังคับ)
+    const ads = parsed.ads as { forOurProject?: boolean | null };
+    if (out.ads.done) {
+      if (typeof ads?.forOurProject !== 'boolean') {
+        throw new BadRequestException('Answer "For our project?" for the Ads check');
+      }
+      out.ads.forOurProject = ads.forOurProject;
+    } else {
+      out.ads.forOurProject = null;
+    }
+
+    // 2 Promotion — ตอบ Yes แล้วต้องมี note หรือรูป อย่างน้อยหนึ่งอย่าง
+    const promo = parsed.promotion as { note?: string | null };
+    const note = (promo?.note ?? '').toString().trim().slice(0, AgencyMatrixService.PROMO_NOTE_MAX);
+    if (out.promotion.done && !note && !out.promotion.photoUrl) {
+      throw new BadRequestException('Add a note or attach a photo for the Promotion check');
+    }
+    out.promotion.note = note || null;
+
+    // 3 Open / Close — ต้องเลือก Office/Booths และแนบรูปเสมอ
+    const oc = parsed.openClose as { placeType?: string | null };
+    const placeType = (oc?.placeType ?? '').toString();
+    if (!AgencyMatrixService.PLACE_TYPES.includes(placeType)) {
+      throw new BadRequestException('Choose Office or Booths for the Open / Close check');
+    }
+    if (!out.openClose.photoUrl) {
+      throw new BadRequestException('Attach a photo for the Open / Close check');
+    }
+    out.openClose.placeType = placeType;
+
     out.checkedAt = new Date().toISOString();
     return out;
   }
