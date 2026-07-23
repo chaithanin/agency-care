@@ -108,6 +108,12 @@ export default function PromotionsPage() {
     v ? n.set(k, v) : n.delete(k);
     setSp(n, { replace: true });
   };
+  // ต้องล้างทีเดียว — เรียก setParam ทีละตัวจะอ่าน sp ค่าเดิมทั้งสามครั้ง ตัวสุดท้ายทับหมด
+  const clearFilters = () => {
+    const n = new URLSearchParams(sp);
+    ['status', 'category', 'search'].forEach((k) => n.delete(k));
+    setSp(n, { replace: true });
+  };
 
   const load = useCallback(() => {
     setLoading(true);
@@ -213,9 +219,7 @@ export default function PromotionsPage() {
               : canAuthor ? 'Create the first one to share it with the team.' : 'Check back later.'}
           </Typography>
           {(status || category || search) && (
-            <Button sx={{ mt: 1.5 }} onClick={() => { setParam('status', ''); setParam('category', ''); setParam('search', ''); }}>
-              Clear filters
-            </Button>
+            <Button sx={{ mt: 1.5 }} onClick={clearFilters}>Clear filters</Button>
           )}
         </Paper>
       ) : (
