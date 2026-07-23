@@ -262,6 +262,22 @@ export default function AgencyMatrixPage() {
             })}
           </Box>
 
+          {/* สรุปประเภทสำนักงาน — บนมือถือไม่มีหัวตาราง จึงวางไว้เหนือรายการ */}
+          <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mb: 1 }}>
+            {(['physical_office', 'booth', 'non_physical', 'none'] as const).map((k) => (
+              <Box key={k} sx={{
+                display: 'flex', alignItems: 'center', gap: 0.4,
+                px: 0.8, py: 0.3, borderRadius: 1,
+                border: '1px solid', borderColor: 'divider',
+                opacity: officeSummary[k] ? 1 : 0.5,
+              }}>
+                <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: OFFICE_META[k].color }} />
+                <Typography variant="caption" color="text.secondary" fontWeight={700}>{OFFICE_META[k].label}</Typography>
+                <Typography variant="caption" fontWeight={800}>{officeSummary[k]}</Typography>
+              </Box>
+            ))}
+          </Stack>
+
           {/* agency list for the selected day */}
           <Stack spacing={1}>
             {data.agencies.map((ag, ri) => (
