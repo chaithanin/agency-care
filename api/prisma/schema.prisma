@@ -211,8 +211,22 @@ model Employee {
   createdAt      DateTime         @default(now()) @map("created_at")
   updatedAt      DateTime         @updatedAt @map("updated_at")
 
+  // ── โครงสร้างใหม่ — เก็บคู่กับของเดิม (position/zone เดิมยังใช้อยู่ ไม่ลบเพื่อไม่ให้ RBAC พัง) ──
+  nickname     String?
+  photoUrl     String? @map("photo_url")
+  departmentId String? @map("department_id")
+  positionId   String? @map("position_id")
+  zoneId       String? @map("zone_id")
+  reportsToId  String? @map("reports_to_id") // หัวหน้าโดยตรง — ใช้กับ approval/leave/notification
+  permissions  Json    @default("{}") // สิทธิ์เฉพาะทางแบบ checkbox
+
   user                User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
   team                Team?                @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  department          Department?          @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  jobPosition         JobPosition?         @relation(fields: [positionId], references: [id], onDelete: SetNull)
+  workZone            WorkZone?            @relation(fields: [zoneId], references: [id], onDelete: SetNull)
+  reportsTo           Employee?            @relation("EmployeeReportsTo", fields: [reportsToId], references: [id], onDelete: SetNull)
+  directReports       Employee[]           @relation("EmployeeReportsTo")
   assignments         AgencyAssignment[]
   visitPlans          VisitPlan[]
   checkins            VisitCheckin[]
@@ -860,6 +874,40 @@ model AuditLog {
 // ============================================================
 
 // ทีม (เช่น ทีม A / ทีม B) รวม sales + closer
+// ── People master data — 3 มิติแยกกันชัดเจน ──────────────────────────────
+// Department = สังกัด, Position = ตำแหน่งงาน, System Role (User.role) = สิทธิ์เข้าระบบ
+// ห้ามเอาสามอย่างนี้มาปนกัน (เดิมใช้ role เป็นทั้งแผนก/ตำแหน่ง/สิทธิ์)
+model JobPosition {
+  id           String   @id @default(cuid())
+  code         String   @unique
+  name         String
+  departmentId String?  @map("department_id")
+  sortOrder    Int      @default(0) @map("sort_order")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  department Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  employees  Employee[]
+
+  @@index([departmentId])
+  @@map("job_positions")
+}
+
+model WorkZone {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  name      String
+  sortOrder Int      @default(0) @map("sort_order")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  employees Employee[]
+
+  @@map("work_zones")
+}
+
 model Team {
   id        String   @id @default(cuid())
   code      String   @unique // TEAM-A
@@ -1474,9 +1522,13 @@ model Department {
   code      String   @unique
   name      String
   managerId String?  @map("manager_id")
+  sortOrder Int      @default(0) @map("sort_order")
   isActive  Boolean  @default(true) @map("is_active")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
+
+  positions JobPosition[]
+  employees Employee[]
 
   @@map("departments")
 }

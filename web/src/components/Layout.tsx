@@ -226,6 +226,14 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/notification-center', label: 'Notification Center', icon: <CampaignRoundedIcon /> },
       { to: '/broadcast', label: 'LINE Broadcast', icon: <CampaignRoundedIcon sx={{ color: '#06C755' }} /> },
     ] },
+    { key: 'people', label: 'People', visible: isSupportManagerUp, items: [
+      { to: '/employees', label: 'All Employees', icon: <GroupsRoundedIcon /> },
+      { to: '/people/master?tab=departments', label: 'Departments', icon: <HubRoundedIcon /> },
+      { to: '/people/master?tab=positions', label: 'Positions', icon: <AssignmentRoundedIcon /> },
+      { to: '/people/master?tab=teams', label: 'Teams', icon: <GroupsRoundedIcon /> },
+      { to: '/people/master?tab=zones', label: 'Zones', icon: <MyLocationRoundedIcon /> },
+      { to: '/users', label: 'User Permissions', icon: <AccountCircleRoundedIcon />, adminOnly: true },
+    ] },
     { key: 'system', label: 'System', visible: isSupportManagerUp, items: [
       { to: '/blueprint', label: 'Company Blueprint', icon: <HubRoundedIcon /> },
       { to: '/master-data', label: 'Master Data', icon: <StorageRoundedIcon /> },

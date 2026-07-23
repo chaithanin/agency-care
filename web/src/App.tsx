@@ -26,6 +26,7 @@ import MyDayPage from './pages/MyDayPage';
 import SellerPerformancePage from './pages/SellerPerformancePage';
 import PipelinePage from './pages/PipelinePage';
 import UsersPage from './pages/UsersPage';
+import PeopleMasterPage from './pages/PeopleMasterPage';
 import CalendarPage from './pages/CalendarPage';
 import PremiumActivityCalendar from './pages/PremiumActivityCalendar';
 import ModernDashboard from './pages/ModernDashboard';
@@ -138,6 +139,7 @@ export default function App() {
             <Route path="/promotions" element={<PromotionsPage />} />
             <Route path="/regulations" element={<RegulationsPage />} />
             <Route path="/employees" element={<EmployeesPage />} />
+            <Route path="/people/master" element={<PeopleMasterPage />} />
             <Route path="/plans" element={<ActivityPlanPage />} />
             <Route path="/posm" element={<PosmPage />} />
             <Route path="/products" element={<ProductsPage />} />

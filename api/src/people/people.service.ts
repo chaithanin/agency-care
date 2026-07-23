@@ -1,0 +1,238 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import * as argon2 from 'argon2';
+import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
+import { RequestUser } from '../common/current-user.decorator';
+import { DEFAULT_PERMISSIONS, PERMISSION_KEYS } from '../prisma/people-seed';
+
+export interface CreateEmployeeDto {
+  // User account
+  email: string;
+  password: string;
+  systemRole?: string; // สิทธิ์เข้าระบบ — คนละเรื่องกับ position
+  // Staff profile
+  photoUrl?: string;
+  code: string;
+  name: string;
+  nickname?: string;
+  phone?: string;
+  lineUserId?: string;
+  departmentId?: string;
+  positionId?: string;
+  teamId?: string;
+  zoneId?: string;
+  reportsToId?: string;
+  permissions?: Record<string, boolean>;
+  isActive?: boolean;
+}
+
+/**
+ * People — คนหนึ่งคน = User (บัญชี login) + Employee (โปรไฟล์พนักงาน)
+ * สร้างพร้อมกันในทีเดียวจากหน้า Add Employee ไม่ต้องกรอกสองที่
+ */
+@Injectable()
+export class PeopleService {
+  constructor(private prisma: PrismaService, private audit: AuditService) {}
+
+  // ── master data ────────────────────────────────────────────────────────
+  listDepartments() {
+    return this.prisma.department.findMany({
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+      include: { _count: { select: { employees: true, positions: true } } },
+    });
+  }
+
+  listPositions(departmentId?: string) {
+    return this.prisma.jobPosition.findMany({
+      where: departmentId ? { departmentId } : undefined,
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+      include: { department: { select: { id: true, name: true } }, _count: { select: { employees: true } } },
+    });
+  }
+
+  listZones() {
+    return this.prisma.workZone.findMany({
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+      include: { _count: { select: { employees: true } } },
+    });
+  }
+
+  listTeams() {
+    return this.prisma.team.findMany({
+      where: { isActive: true },
+      orderBy: { name: 'asc' },
+      include: { _count: { select: { members: true } } },
+    });
+  }
+
+  /** ตัวเลือกทั้งหมดของฟอร์ม Add Employee ในคำขอเดียว */
+  async formOptions() {
+    const [departments, positions, zones, teams, managers] = await Promise.all([
+      this.listDepartments(), this.listPositions(), this.listZones(), this.listTeams(),
+      this.prisma.employee.findMany({
+        where: { isActive: true },
+        select: { id: true, name: true, code: true },
+        orderBy: { name: 'asc' },
+      }),
+    ]);
+    return {
+      departments, positions, zones, teams, managers,
+      permissionKeys: PERMISSION_KEYS,
+      defaultPermissions: DEFAULT_PERMISSIONS,
+    };
+  }
+
+  private async upsertMaster(table: 'department' | 'jobPosition' | 'workZone', dto: any, id?: string) {
+    const name = String(dto?.name ?? '').trim();
+    if (!name) throw new BadRequestException('Name is required');
+    const data: any = { name, isActive: dto.isActive ?? true };
+    if (dto.sortOrder !== undefined) data.sortOrder = Number(dto.sortOrder) || 0;
+    if (table === 'jobPosition' && dto.departmentId !== undefined) data.departmentId = dto.departmentId || null;
+    const model = this.prisma[table] as any;
+    if (id) return model.update({ where: { id }, data });
+    const code = String(dto?.code ?? name).trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_|_$/g, '');
+    const dup = await model.findUnique({ where: { code } });
+    if (dup) throw new BadRequestException(`Code "${code}" already exists`);
+    return model.create({ data: { ...data, code } });
+  }
+
+  createDepartment(dto: any) { return this.upsertMaster('department', dto); }
+  updateDepartment(id: string, dto: any) { return this.upsertMaster('department', dto, id); }
+  createPosition(dto: any) { return this.upsertMaster('jobPosition', dto); }
+  updatePosition(id: string, dto: any) { return this.upsertMaster('jobPosition', dto, id); }
+  createZone(dto: any) { return this.upsertMaster('workZone', dto); }
+  updateZone(id: string, dto: any) { return this.upsertMaster('workZone', dto, id); }
+
+  /** ลบได้เฉพาะที่ไม่มีคนใช้อยู่ — ไม่งั้นพนักงานจะหลุดสังกัด */
+  async removeMaster(kind: 'department' | 'position' | 'zone', id: string) {
+    const where =
+      kind === 'department' ? { departmentId: id }
+        : kind === 'position' ? { positionId: id } : { zoneId: id };
+    const used = await this.prisma.employee.count({ where });
+    if (used > 0) throw new BadRequestException(`Cannot delete — ${used} employee(s) still use it`);
+    const model = kind === 'department' ? this.prisma.department
+      : kind === 'position' ? this.prisma.jobPosition : this.prisma.workZone;
+    await (model as any).delete({ where: { id } });
+    return { ok: true };
+  }
+
+  // ── สร้างพนักงาน = User + Employee ในทีเดียว ───────────────────────────
+  async createEmployee(user: RequestUser, dto: CreateEmployeeDto) {
+    const email = String(dto.email ?? '').trim().toLowerCase();
+    const code = String(dto.code ?? '').trim();
+    const name = String(dto.name ?? '').trim();
+    const missing: string[] = [];
+    if (!email) missing.push('Email');
+    if (!dto.password || String(dto.password).length < 6) missing.push('Password (at least 6 characters)');
+    if (!name) missing.push('Full Name');
+    if (!code) missing.push('Staff Code');
+    if (!dto.departmentId) missing.push('Department');
+    if (!dto.positionId) missing.push('Position');
+    if (missing.length) {
+      throw new BadRequestException({
+        message: `Please complete: ${missing.join(', ')}`, code: 'EMPLOYEE_INCOMPLETE', missing,
+      });
+    }
+
+    const [dupUser, dupEmp] = await Promise.all([
+      this.prisma.user.findUnique({ where: { email } }),
+      this.prisma.employee.findUnique({ where: { code } }),
+    ]);
+    if (dupUser) throw new BadRequestException(`Email ${email} is already in use`);
+    if (dupEmp) throw new BadRequestException(`Staff code ${code} is already in use`);
+
+    const permissions = { ...DEFAULT_PERMISSIONS, ...(dto.permissions ?? {}) };
+    // System Role คนละเรื่องกับ Position — ค่าเริ่มต้นเป็น sales (สิทธิ์ต่ำสุดที่ใช้งานได้)
+    const role = (dto.systemRole ?? 'sales') as never;
+    const isActive = dto.isActive ?? true;
+
+    // สร้าง User + Employee ในทรานแซกชันเดียว — ไม่ให้เหลือ user ลอยถ้า employee พัง
+    const result = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.user.create({
+        data: {
+          email, name, passwordHash: await argon2.hash(String(dto.password)),
+          role, activeRole: role, isActive, photoUrl: dto.photoUrl ?? null,
+        },
+      });
+      const emp = await tx.employee.create({
+        data: {
+          userId: created.id, code, name,
+          nickname: dto.nickname ?? null, phone: dto.phone ?? null,
+          photoUrl: dto.photoUrl ?? null, lineUserId: dto.lineUserId ?? null,
+          departmentId: dto.departmentId ?? null, positionId: dto.positionId ?? null,
+          teamId: dto.teamId ?? null, zoneId: dto.zoneId ?? null,
+          reportsToId: dto.reportsToId ?? null,
+          permissions: permissions as never,
+          isActive,
+        },
+      });
+      return { user: created, employee: emp };
+    });
+
+    await this.audit.log(user.id, 'create', 'employee', result.employee.id, {
+      after: { email, code, name, role },
+      remark: 'Created user account + staff profile together',
+    }).catch(() => {});
+
+    return {
+      employeeId: result.employee.id,
+      userId: result.user.id,
+      created: ['User account', 'Staff profile', 'Permissions', 'Employee record'],
+    };
+  }
+
+  async updateEmployeeProfile(user: RequestUser, id: string, dto: Partial<CreateEmployeeDto>) {
+    const emp = await this.prisma.employee.findUnique({ where: { id } });
+    if (!emp) throw new NotFoundException('Employee not found');
+    const data: any = {};
+    for (const k of ['name', 'nickname', 'phone', 'lineUserId', 'photoUrl',
+      'departmentId', 'positionId', 'teamId', 'zoneId', 'reportsToId'] as const) {
+      if (dto[k] !== undefined) data[k] = (dto as any)[k] || null;
+    }
+    if (dto.permissions) data.permissions = { ...DEFAULT_PERMISSIONS, ...dto.permissions };
+    if (dto.isActive !== undefined) data.isActive = dto.isActive;
+    // กัน loop: ห้ามให้ตัวเองเป็นหัวหน้าตัวเอง
+    if (data.reportsToId === id) throw new BadRequestException('An employee cannot report to themselves');
+
+    const updated = await this.prisma.employee.update({ where: { id }, data });
+    if (emp.userId && (dto.isActive !== undefined || dto.name || dto.systemRole)) {
+      await this.prisma.user.update({
+        where: { id: emp.userId },
+        data: {
+          ...(dto.name ? { name: dto.name } : {}),
+          ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+          ...(dto.systemRole ? { role: dto.systemRole as never, activeRole: dto.systemRole as never } : {}),
+        },
+      }).catch(() => {});
+    }
+    await this.audit.log(user.id, 'update', 'employee', id, { changes: Object.keys(data) }).catch(() => {});
+    return updated;
+  }
+
+  /** รายชื่อพนักงานพร้อมข้อมูลโครงสร้างใหม่ */
+  async listEmployees() {
+    const rows = await this.prisma.employee.findMany({
+      orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
+      include: {
+        user: { select: { id: true, email: true, role: true, isActive: true } },
+        department: { select: { id: true, name: true } },
+        jobPosition: { select: { id: true, name: true } },
+        workZone: { select: { id: true, name: true } },
+        team: { select: { id: true, name: true } },
+        reportsTo: { select: { id: true, name: true } },
+      },
+    });
+    return rows.map((e) => ({
+      id: e.id, code: e.code, name: e.name, nickname: e.nickname, phone: e.phone,
+      photoUrl: e.photoUrl, isActive: e.isActive,
+      email: e.user?.email ?? null, systemRole: e.user?.role ?? null,
+      department: e.department?.name ?? null, departmentId: e.departmentId,
+      position: e.jobPosition?.name ?? null, positionId: e.positionId,
+      zone: e.workZone?.name ?? e.zone ?? null, zoneId: e.zoneId,
+      team: e.team?.name ?? null, teamId: e.teamId,
+      reportsTo: e.reportsTo?.name ?? null, reportsToId: e.reportsToId,
+      permissions: e.permissions ?? {},
+      legacyPosition: e.position, // ตำแหน่งเดิมที่ RBAC ยังใช้อยู่
+    }));
+  }
+}

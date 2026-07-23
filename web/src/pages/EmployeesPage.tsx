@@ -58,6 +58,7 @@ import AssignmentLateIcon from '@mui/icons-material/AssignmentLate';
 import ThumbUpIcon from '@mui/icons-material/ThumbUp';
 import { api, errMsg } from '../api/client';
 import { useT } from '../i18n';
+import AddEmployeeDialog from '../components/AddEmployeeDialog';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 
 interface UserOption {
@@ -188,6 +189,7 @@ export default function EmployeesPage() {
   const [teams, setTeams] = useState<Team[]>([]);
   const [users, setUsers] = useState<UserOption[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
+  const [addEmployeeOpen, setAddEmployeeOpen] = useState(false);
   const [form, setForm] = useState({ ...emptyCreate });
   const [edit, setEdit] = useState<Employee | null>(null);
   const [editEmail, setEditEmail] = useState('');
@@ -417,8 +419,9 @@ export default function EmployeesPage() {
           <Button variant="outlined" onClick={runNotify} disabled={notifying}>
             {notifying ? t('emp.notifying') : t('emp.notify')}
           </Button>
-          <Button variant="contained" onClick={() => { setError(''); setCreateOpen(true); }}>
-            {t('emp.add')}
+          {/* หน้าเดียวจบ — สร้าง user + staff + permission พร้อมกัน */}
+          <Button variant="contained" onClick={() => setAddEmployeeOpen(true)}>
+            + Add Employee
           </Button>
         </Stack>
       </Stack>
@@ -1057,6 +1060,12 @@ export default function EmployeesPage() {
           </Button>
         </DialogActions>
       </Dialog>
+      <AddEmployeeDialog
+        open={addEmployeeOpen}
+        onClose={() => setAddEmployeeOpen(false)}
+        onSaved={() => { setAddEmployeeOpen(false); load(); }}
+      />
+
     </Box>
   );
 }

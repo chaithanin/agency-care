@@ -1644,5 +1644,80 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
        WHERE "office_type" IS NULL AND "physical_office" = true`,
     ).catch(() => {});
     this.logger.log('Agency profile fields ready');
+
+    // ── People structure: Department / Position / Zone + ฟิลด์ใหม่ของ Employee ──
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "departments" ADD COLUMN IF NOT EXISTS "sort_order" INTEGER NOT NULL DEFAULT 0`,
+    ).catch(() => {});
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "job_positions" (
+        "id" TEXT PRIMARY KEY,
+        "code" TEXT NOT NULL UNIQUE,
+        "name" TEXT NOT NULL,
+        "department_id" TEXT,
+        "sort_order" INTEGER NOT NULL DEFAULT 0,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "work_zones" (
+        "id" TEXT PRIMARY KEY,
+        "code" TEXT NOT NULL UNIQUE,
+        "name" TEXT NOT NULL,
+        "sort_order" INTEGER NOT NULL DEFAULT 0,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`
+      ALTER TABLE "employees"
+        ADD COLUMN IF NOT EXISTS "nickname" TEXT,
+        ADD COLUMN IF NOT EXISTS "photo_url" TEXT,
+        ADD COLUMN IF NOT EXISTS "department_id" TEXT,
+        ADD COLUMN IF NOT EXISTS "position_id" TEXT,
+        ADD COLUMN IF NOT EXISTS "zone_id" TEXT,
+        ADD COLUMN IF NOT EXISTS "reports_to_id" TEXT,
+        ADD COLUMN IF NOT EXISTS "permissions" JSONB NOT NULL DEFAULT '{}'::jsonb
+    `).catch(() => {});
+    for (const [col, idx] of [['department_id', 'employees_department_id_idx'],
+      ['position_id', 'employees_position_id_idx'], ['zone_id', 'employees_zone_id_idx']]) {
+      await this.$executeRawUnsafe(
+        `CREATE INDEX IF NOT EXISTS "${idx}" ON "employees" ("${col}")`,
+      ).catch(() => {});
+    }
+    await this.seedPeopleMasterData();
+    this.logger.log('People structure (department/position/zone) ready');
+  }
+
+  /** seed Department / Position / Zone — เพิ่มเฉพาะที่ยังไม่มี ไม่ทับของที่แก้เอง */
+  private async seedPeopleMasterData() {
+    const { DEPARTMENTS, POSITIONS, ZONES } = await import('./people-seed');
+    const cuid = (p: string, i: number) => `seed_${p}_${i.toString().padStart(3, '0')}`;
+
+    for (const [i, d] of DEPARTMENTS.entries()) {
+      await this.$executeRawUnsafe(
+        `INSERT INTO "departments" ("id","code","name","sort_order","is_active","created_at","updated_at")
+         VALUES ($1,$2,$3,$4,true,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
+         ON CONFLICT ("code") DO NOTHING`,
+        cuid('dept', i), d.code, d.name, (i + 1) * 10,
+      ).catch(() => {});
+    }
+    for (const [i, z] of ZONES.entries()) {
+      await this.$executeRawUnsafe(
+        `INSERT INTO "work_zones" ("id","code","name","sort_order","is_active","created_at","updated_at")
+         VALUES ($1,$2,$3,$4,true,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
+         ON CONFLICT ("code") DO NOTHING`,
+        cuid('zone', i), z.code, z.name, (i + 1) * 10,
+      ).catch(() => {});
+    }
+    for (const [i, pos] of POSITIONS.entries()) {
+      await this.$executeRawUnsafe(
+        `INSERT INTO "job_positions" ("id","code","name","department_id","sort_order","is_active","created_at","updated_at")
+         VALUES ($1,$2,$3,(SELECT "id" FROM "departments" WHERE "code" = $4),$5,true,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
+         ON CONFLICT ("code") DO NOTHING`,
+        cuid('pos', i), pos.code, pos.name, pos.dept, (i + 1) * 10,
+      ).catch(() => {});
+    }
   }
 }
