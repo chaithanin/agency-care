@@ -7,7 +7,8 @@ import { Roles } from '../auth/guards';
 export class ProjectController {
   constructor(private service: ProjectService) {}
 
-  @Roles('admin', 'closer', 'sales')
+  // อ่านได้ทุก role ที่ล็อกอิน — marketing/hr ต้องใช้ตอนผูกโปรโมชันกับโครงการด้วย
+  @Roles('admin', 'super_admin', 'manager', 'closer', 'sales', 'marketing', 'hr')
   @Get()
   list(@Query('q') q?: string) {
     return this.service.list(q);

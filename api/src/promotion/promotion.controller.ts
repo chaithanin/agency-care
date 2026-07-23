@@ -1,9 +1,10 @@
 import {
   BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query,
-  UploadedFile, UseInterceptors,
+  Res, UploadedFile, UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
+import type { Response } from 'express';
 import { PromotionService, PROMO_CATEGORIES, PROMO_PRIORITIES } from './promotion.service';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
@@ -86,5 +87,28 @@ export class PromotionController {
   upload(@UploadedFile() file?: Express.Multer.File) {
     if (!file) throw new BadRequestException('A file is required');
     return this.svc.upload({ buffer: file.buffer, originalname: file.originalname, mimetype: file.mimetype });
+  }
+
+  /**
+   * แนบเอกสาร (เช่น สำเนาโปรโมชันที่เซ็นแล้ว) — เก็บใน private bucket
+   * คืน { path, name, size, mime } ให้ฟอร์มถือไว้ แล้วบันทึกพร้อมตัวโปรโมชัน
+   */
+  @Roles('admin', 'super_admin', 'manager', 'marketing')
+  @Post('upload-file')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } }))
+  async uploadFile(@UploadedFile() file?: Express.Multer.File) {
+    if (!file) throw new BadRequestException('A file is required');
+    return this.svc.uploadFile({
+      buffer: file.buffer, originalname: file.originalname, mimetype: file.mimetype, size: file.size,
+    });
+  }
+
+  /** ดาวน์โหลดไฟล์แนบ — path อ่านจาก record เอง ไม่รับจาก client (กัน path traversal) */
+  @Get(':id/attachments/:index/download')
+  async downloadAttachment(@Param('id') id: string, @Param('index') index: string, @Res() res: Response) {
+    const { buffer, contentType, name } = await this.svc.readAttachment(id, Number(index));
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(name)}"`);
+    res.send(buffer);
   }
 }

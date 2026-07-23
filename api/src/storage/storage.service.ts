@@ -31,6 +31,11 @@ export class StorageService {
     }
   }
 
+  /** ตั้ง GCS_PRIVATE_BUCKET แล้วหรือยัง — ถ้ายัง savePrivate จะตกไปที่ดิสก์ซึ่งหายเมื่อ restart */
+  get privateReady(): boolean {
+    return !!(this.storage && this.privateBucket);
+  }
+
   /** Save to the PRIVATE bucket and return the object path (not a public URL). */
   async savePrivate(file: UploadFile, prefix = 'private'): Promise<{ path: string }> {
     const name = `${Date.now()}-${Math.round(Math.random() * 1e6)}${extname(file.originalname)}`;

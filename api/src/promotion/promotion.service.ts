@@ -20,7 +20,9 @@ const PRIORITY_COLOR: Record<string, string> = { normal: '#0369A1', important: '
 
 interface PromoDto {
   title: string; promoCode?: string; category: string; description?: string;
-  coverImage?: string; attachments?: { url: string; name?: string }[]; linkUrl?: string;
+  coverImage?: string; linkUrl?: string;
+  // ไฟล์ใหม่เก็บเป็น path ใน private bucket, ของเก่าอาจเป็น url ตรง
+  attachments?: { path?: string; url?: string; name?: string; size?: number; mime?: string }[];
   projectIds?: string[]; discount?: string; freeGifts?: string; eligibleCustomers?: string; terms?: string;
   startDate: string; endDate: string;
   publishAt?: string; expiredAt?: string;
@@ -311,6 +313,30 @@ export class PromotionService {
   async upload(file: UploadFile) {
     const url = await this.storage.save(file);
     return { url, name: file.originalname };
+  }
+
+  /**
+   * เอกสารแนบ — ปกติเก็บใน private bucket แล้วเปิดผ่าน endpoint ที่เช็ค login
+   * ถ้ายังไม่ได้ตั้ง GCS_PRIVATE_BUCKET ให้ลงถังปกติแทน (ไม่งั้นไฟล์จะหายตอน restart)
+   */
+  async uploadFile(file: UploadFile & { size?: number }) {
+    const meta = { name: file.originalname, size: file.size ?? 0, mime: file.mimetype };
+    if (this.storage.privateReady) {
+      const { path } = await this.storage.savePrivate(file, 'promotion-files');
+      return { path, ...meta };
+    }
+    const url = await this.storage.save(file, 'promotion-files');
+    return { url, ...meta };
+  }
+
+  async readAttachment(id: string, index: number) {
+    const promo = await this.prisma.promotion.findUnique({ where: { id }, select: { attachments: true } });
+    if (!promo) throw new NotFoundException('Promotion not found');
+    const list = Array.isArray(promo.attachments) ? (promo.attachments as any[]) : [];
+    const a = list[index];
+    if (!a?.path) throw new NotFoundException('Attachment not found');
+    const { buffer, contentType } = await this.storage.getPrivate(a.path);
+    return { buffer, contentType, name: String(a.name ?? `file-${index + 1}`) };
   }
 
   /**

@@ -9,20 +9,28 @@ import AddIcon from '@mui/icons-material/Add';
 import CloseIcon from '@mui/icons-material/Close';
 import CampaignIcon from '@mui/icons-material/Campaign';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
+import EditIcon from '@mui/icons-material/Edit';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 
+/** ไฟล์แนบ: ของใหม่เก็บเป็น path (private bucket), ของเก่าอาจเป็น url ตรง */
+interface Attach { path?: string; url?: string; name?: string; size?: number; mime?: string }
+
 interface Promo {
   id: string; title: string; promoCode?: string | null; category: string;
   description?: string | null; coverImage?: string | null; linkUrl?: string | null;
-  attachments?: { url: string; name?: string }[];
+  attachments?: Attach[];
   projectIds: string[]; discount?: string | null; freeGifts?: string | null;
   eligibleCustomers?: string | null; terms?: string | null;
-  startDate: string; endDate: string; status: string; priority: string;
+  startDate: string; endDate: string; publishAt?: string | null;
+  status: string; priority: string;
   isPinned: boolean; daysLeft: number; isRead?: boolean;
+  audienceType?: string; audienceRoles?: string[];
   projects?: { id: string; name: string }[]; authorName?: string;
 }
+
+const fmtSize = (n?: number) => (!n ? '' : n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 const CAT_LABEL: Record<string, string> = {
   project: 'Project Promotion', sales: 'Sales Promotion', campaign: 'Campaign',
@@ -54,7 +62,16 @@ export default function PromotionsPage() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  const [editing, setEditing] = useState<Promo | null>(null);
   const [detail, setDetail] = useState<Promo | null>(null);
+
+  // แก้ไข: ต้องโหลดตัวเต็มก่อน (การ์ดในลิสต์ไม่มีทุกฟิลด์)
+  const openEdit = async (p: Promo) => {
+    try {
+      const { data } = await api.get<Promo>(`/promotions/${p.id}`);
+      setDetail(null); setEditing(data); setCreateOpen(true);
+    } catch (e) { setErr(errMsg(e)); }
+  };
 
   const status = sp.get('status') ?? '';
   const category = sp.get('category') ?? '';
@@ -105,7 +122,8 @@ export default function PromotionsPage() {
           <Typography variant="h5" fontWeight={800}>Promotion</Typography>
         </Stack>
         {canAuthor && (
-          <Button variant="contained" startIcon={<AddIcon />} onClick={() => setCreateOpen(true)}>New Promotion</Button>
+          <Button variant="contained" startIcon={<AddIcon />}
+            onClick={() => { setEditing(null); setCreateOpen(true); }}>New Promotion</Button>
         )}
       </Stack>
 
@@ -182,9 +200,15 @@ export default function PromotionsPage() {
                       <Chip size="small" color="warning" sx={{ mt: 0.5 }}
                         label={p.daysLeft === 0 ? 'Last day' : `${p.daysLeft} day(s) left`} />
                     )}
-                    {p.status === 'draft' && canAuthor && (
-                      <Button size="small" variant="contained" sx={{ mt: 1 }}
-                        onClick={(e) => { e.stopPropagation(); publish(p.id); }}>Publish</Button>
+                    {canAuthor && (
+                      <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
+                        {p.status === 'draft' && (
+                          <Button size="small" variant="contained"
+                            onClick={(e) => { e.stopPropagation(); publish(p.id); }}>Publish</Button>
+                        )}
+                        <Button size="small" variant="outlined" startIcon={<EditIcon />}
+                          onClick={(e) => { e.stopPropagation(); openEdit(p); }}>Edit</Button>
+                      </Stack>
                     )}
                   </Box>
                 </Paper>
@@ -194,15 +218,30 @@ export default function PromotionsPage() {
         </Grid>
       )}
 
-      <PromoDetail promo={detail} onClose={() => { setDetail(null); if (openId) setParam('id', ''); }} />
-      {canAuthor && <CreatePromoDialog open={createOpen} onClose={() => setCreateOpen(false)} onSaved={load} />}
+      <PromoDetail promo={detail} onEdit={canAuthor ? openEdit : undefined}
+        onClose={() => { setDetail(null); if (openId) setParam('id', ''); }} />
+      {canAuthor && (
+        <PromoFormDialog open={createOpen} editing={editing}
+          onClose={() => { setCreateOpen(false); setEditing(null); }} onSaved={load} />
+      )}
     </Box>
   );
 }
 
-function PromoDetail({ promo, onClose }: { promo: Promo | null; onClose: () => void }) {
+function PromoDetail({ promo, onClose, onEdit }: { promo: Promo | null; onClose: () => void; onEdit?: (p: Promo) => void }) {
   if (!promo) return null;
   const st = STATUS_META[promo.status] ?? STATUS_META.draft;
+
+  // ไฟล์แนบอยู่ใน private bucket → ต้องดึงผ่าน API ที่แนบ token แล้วเปิดเป็น blob
+  const openAttachment = async (a: Attach, i: number) => {
+    if (a.url && !a.path) { window.open(a.url, '_blank'); return; }
+    try {
+      const res = await api.get(`/promotions/${promo.id}/attachments/${i}/download`, { responseType: 'blob' });
+      const url = URL.createObjectURL(res.data as Blob);
+      window.open(url, '_blank');
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch { /* ignore */ }
+  };
   const Block = ({ label, value }: { label: string; value?: any }) =>
     value ? (
       <Box sx={{ mb: 1.5 }}>
@@ -253,8 +292,9 @@ function PromoDetail({ promo, onClose }: { promo: Promo | null; onClose: () => v
             <Divider sx={{ my: 1.5 }}><Typography variant="caption" color="text.secondary">Attachments</Typography></Divider>
             <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
               {promo.attachments!.map((a, i) => (
-                <Chip key={i} size="small" icon={<AttachFileIcon />} label={a.name || `file ${i + 1}`}
-                  component="a" href={a.url} target="_blank" clickable />
+                <Chip key={i} size="small" icon={<AttachFileIcon />} clickable
+                  label={`${a.name || `file ${i + 1}`}${a.size ? ` · ${fmtSize(a.size)}` : ''}`}
+                  onClick={() => openAttachment(a, i)} />
               ))}
             </Stack>
           </>
@@ -264,20 +304,30 @@ function PromoDetail({ promo, onClose }: { promo: Promo | null; onClose: () => v
             component="a" href={promo.linkUrl} target="_blank">Open link</Button>
         )}
       </DialogContent>
-      <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
+      <DialogActions>
+        {onEdit && (
+          <Button startIcon={<EditIcon />} onClick={() => onEdit(promo)} sx={{ mr: 'auto' }}>Edit</Button>
+        )}
+        <Button onClick={onClose}>Close</Button>
+      </DialogActions>
     </Dialog>
   );
 }
 
-function CreatePromoDialog({ open, onClose, onSaved }: { open: boolean; onClose: () => void; onSaved: () => void }) {
-  const [f, setF] = useState({
-    title: '', promoCode: '', category: 'campaign', description: '',
-    discount: '', freeGifts: '', eligibleCustomers: '', terms: '',
-    startDate: '', endDate: '', publishAt: '',
-    priority: 'normal', isPinned: false, coverImage: '',
-    audienceType: 'all' as 'all' | 'role', audienceRoles: [] as string[],
-    projectIds: [] as string[],
-  });
+const EMPTY_FORM = {
+  title: '', promoCode: '', category: 'campaign', description: '',
+  discount: '', freeGifts: '', eligibleCustomers: '', terms: '',
+  startDate: '', endDate: '', publishAt: '',
+  priority: 'normal', isPinned: false, coverImage: '',
+  audienceType: 'all' as 'all' | 'role', audienceRoles: [] as string[],
+  projectIds: [] as string[], attachments: [] as Attach[],
+};
+const dateInput = (d?: string | null) => (d ? new Date(d).toISOString().slice(0, 10) : '');
+const dtLocalInput = (d?: string | null) => (d ? new Date(d).toISOString().slice(0, 16) : '');
+
+function PromoFormDialog({ open, onClose, onSaved, editing }:
+  { open: boolean; onClose: () => void; onSaved: () => void; editing?: Promo | null }) {
+  const [f, setF] = useState({ ...EMPTY_FORM });
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -287,20 +337,61 @@ function CreatePromoDialog({ open, onClose, onSaved }: { open: boolean; onClose:
     if (open) api.get('/projects').then((r) => setProjects(r.data ?? [])).catch(() => {});
   }, [open]);
 
+  // เปิดฟอร์มแต่ละครั้ง: แก้ไข = เติมค่าเดิมทั้งหมด, สร้างใหม่ = ล้างฟอร์ม
+  useEffect(() => {
+    if (!open) return;
+    if (!editing) { setF({ ...EMPTY_FORM }); setErr(''); return; }
+    setErr('');
+    setF({
+      title: editing.title ?? '', promoCode: editing.promoCode ?? '',
+      category: editing.category ?? 'campaign', description: editing.description ?? '',
+      discount: editing.discount ?? '', freeGifts: editing.freeGifts ?? '',
+      eligibleCustomers: editing.eligibleCustomers ?? '', terms: editing.terms ?? '',
+      startDate: dateInput(editing.startDate), endDate: dateInput(editing.endDate),
+      publishAt: dtLocalInput(editing.publishAt),
+      priority: editing.priority ?? 'normal', isPinned: !!editing.isPinned,
+      coverImage: editing.coverImage ?? '',
+      audienceType: (editing.audienceType === 'role' ? 'role' : 'all') as 'all' | 'role',
+      audienceRoles: editing.audienceRoles ?? [],
+      projectIds: editing.projectIds ?? [], attachments: editing.attachments ?? [],
+    });
+  }, [open, editing]);
+
   const submit = async (publishNow: boolean) => {
     setBusy(true); setErr('');
     try {
-      const { data } = await api.post<{ id: string }>('/promotions', {
+      const payload = {
         ...f,
         promoCode: f.promoCode || undefined,
         publishAt: f.publishAt || undefined,
         audienceRoles: f.audienceType === 'role' ? f.audienceRoles : [],
-      });
-      // ตั้งเวลาไว้ → ปล่อยให้ scheduler เผยแพร่ ไม่ยิงทันที
-      if (publishNow && !f.publishAt) await api.post(`/promotions/${data.id}/publish`);
+      };
+      if (editing) {
+        await api.patch(`/promotions/${editing.id}`, payload);
+      } else {
+        const { data } = await api.post<{ id: string }>('/promotions', payload);
+        // ตั้งเวลาไว้ → ปล่อยให้ scheduler เผยแพร่ ไม่ยิงทันที
+        if (publishNow && !f.publishAt) await api.post(`/promotions/${data.id}/publish`);
+      }
       onSaved(); onClose();
-      setF({ ...f, title: '', promoCode: '', description: '', discount: '', freeGifts: '', eligibleCustomers: '', terms: '', startDate: '', endDate: '', publishAt: '', coverImage: '' });
+      setF({ ...EMPTY_FORM });
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+
+  // เอกสารแนบ เช่น สำเนาโปรโมชันที่เซ็นแล้ว — อัปโหลดได้ทีละหลายไฟล์
+  const onAttach = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []); e.target.value = '';
+    if (!files.length) return;
+    setBusy(true); setErr('');
+    try {
+      const added: Attach[] = [];
+      for (const file of files) {
+        const fd = new FormData(); fd.append('file', file);
+        const { data } = await api.post<Attach>('/promotions/upload-file', fd);
+        added.push(data);
+      }
+      upd('attachments', [...f.attachments, ...added]);
+    } catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
   };
 
   const onCover = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -317,7 +408,7 @@ function CreatePromoDialog({ open, onClose, onSaved }: { open: boolean; onClose:
 
   return (
     <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>New Promotion</DialogTitle>
+      <DialogTitle>{editing ? 'Edit Promotion' : 'New Promotion'}</DialogTitle>
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
         <Stack spacing={2} sx={{ mt: 0.5 }}>
@@ -353,6 +444,27 @@ function CreatePromoDialog({ open, onClose, onSaved }: { open: boolean; onClose:
           </TextField>
           <TextField size="small" fullWidth multiline minRows={2} label="Terms & Conditions" value={f.terms} onChange={(e) => upd('terms', e.target.value)} />
 
+          <Divider><Typography variant="caption" color="text.secondary">Documents — e.g. the signed copy of the promotion</Typography></Divider>
+          <Stack spacing={1}>
+            <Button size="small" variant="outlined" component="label" startIcon={<AttachFileIcon />} disabled={busy} sx={{ alignSelf: 'flex-start' }}>
+              Attach files
+              <input type="file" multiple hidden
+                accept=".pdf,.doc,.docx,.xls,.xlsx,image/*" onChange={onAttach} />
+            </Button>
+            {f.attachments.length > 0 && (
+              <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                {f.attachments.map((a, i) => (
+                  <Chip key={i} size="small" icon={<AttachFileIcon />}
+                    label={`${a.name || `file ${i + 1}`}${a.size ? ` · ${fmtSize(a.size)}` : ''}`}
+                    onDelete={() => upd('attachments', f.attachments.filter((_, x) => x !== i))} />
+                ))}
+              </Stack>
+            )}
+            <Typography variant="caption" color="text.secondary">
+              PDF, Word, Excel or images — up to 25 MB per file. Only signed-in users can open them.
+            </Typography>
+          </Stack>
+
           <Divider><Typography variant="caption" color="text.secondary">Audience & Display</Typography></Divider>
           <Stack direction="row" spacing={1} alignItems="center">
             <ToggleButtonGroup size="small" exclusive value={f.audienceType} onChange={(_, v) => v && upd('audienceType', v)}>
@@ -385,10 +497,16 @@ function CreatePromoDialog({ open, onClose, onSaved }: { open: boolean; onClose:
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose} disabled={busy}>Cancel</Button>
-        <Button onClick={() => submit(false)} disabled={!valid || busy}>Save Draft</Button>
-        <Button variant="contained" onClick={() => submit(true)} disabled={!valid || busy}>
-          {f.publishAt ? 'Save & Schedule' : 'Publish Now'}
-        </Button>
+        {editing ? (
+          <Button variant="contained" onClick={() => submit(false)} disabled={!valid || busy}>Save Changes</Button>
+        ) : (
+          <>
+            <Button onClick={() => submit(false)} disabled={!valid || busy}>Save Draft</Button>
+            <Button variant="contained" onClick={() => submit(true)} disabled={!valid || busy}>
+              {f.publishAt ? 'Save & Schedule' : 'Publish Now'}
+            </Button>
+          </>
+        )}
       </DialogActions>
     </Dialog>
   );
