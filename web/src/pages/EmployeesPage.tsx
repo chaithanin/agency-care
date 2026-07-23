@@ -411,9 +411,11 @@ export default function EmployeesPage() {
 
   return (
     <Box>
-      <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2}>
+      {/* ปุ่ม 4 ตัวเรียงแถวเดียวกว้าง 395px ล้นจอ 375px — ให้ตัดบรรทัดได้ */}
+      <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2}
+        flexWrap="wrap" useFlexGap gap={1}>
         <Typography variant="h5" fontWeight={700}>{t('page.employees')}</Typography>
-        <Stack direction="row" spacing={1}>
+        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
           <ExportPdfButton tableId="employees-table" filename="employees" title="Employees" size="small" variant="outlined" />
           <Button variant="outlined" startIcon={<GroupsIcon />} onClick={() => setTeamDlgOpen(true)}>Manage Teams</Button>
           <Button variant="outlined" onClick={runNotify} disabled={notifying}>
