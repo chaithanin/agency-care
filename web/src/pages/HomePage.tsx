@@ -135,7 +135,8 @@ export default function HomePage() {
           (มือถือเห็น 319px แต่เนื้อหากว้าง 704px) ย้ายมาไว้บนสุดเป็นกริดแทน */}
       <Paper variant="outlined" sx={{ p: { xs: 1.5, md: 2 }, mb: 2, borderRadius: 2 }}>
         <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: summaryCards.length ? 2 : 0 }}>
-          <Avatar sx={{ width: 44, height: 44, fontSize: 16, fontWeight: 700 }}>
+          <Avatar src={(user as { photoUrl?: string } | null)?.photoUrl || undefined}
+            sx={{ width: 44, height: 44, fontSize: 16, fontWeight: 700 }}>
             {user?.name?.slice(0, 2).toUpperCase()}
           </Avatar>
           <Box sx={{ minWidth: 0, flex: 1 }}>

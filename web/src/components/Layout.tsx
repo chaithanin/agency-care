@@ -387,7 +387,8 @@ export default function Layout({ children }: { children: ReactNode }) {
       <Stack direction="row" alignItems="center" spacing={1.5} sx={{
         p: 1.2, borderRadius: 3, bgcolor: 'action.hover',
       }}>
-        <Avatar sx={{ width: 38, height: 38, bgcolor: 'primary.dark', fontSize: 14, fontWeight: 700 }}>
+        <Avatar src={(user as { photoUrl?: string } | null)?.photoUrl || undefined}
+          sx={{ width: 38, height: 38, bgcolor: 'primary.dark', fontSize: 14, fontWeight: 700 }}>
           {initials(user?.name)}
         </Avatar>
         <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -591,6 +592,7 @@ export default function Layout({ children }: { children: ReactNode }) {
 
               <Tooltip title="Profile">
                 <Avatar
+                  src={(user as { photoUrl?: string } | null)?.photoUrl || undefined}
                   sx={{ width: 38, height: 38, bgcolor: 'primary.main', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}
                   onClick={(e) => setProfileMenuAnchor(e.currentTarget)}
                 >

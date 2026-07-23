@@ -336,7 +336,7 @@ export class PeopleService {
     const rows = await this.prisma.employee.findMany({
       orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
       include: {
-        user: { select: { id: true, email: true, role: true, isActive: true } },
+        user: { select: { id: true, email: true, role: true, isActive: true, photoUrl: true } },
         department: { select: { id: true, name: true } },
         jobPosition: { select: { id: true, name: true } },
         workZone: { select: { id: true, name: true } },
@@ -346,7 +346,8 @@ export class PeopleService {
     });
     return rows.map((e) => ({
       id: e.id, code: e.code, name: e.name, nickname: e.nickname, phone: e.phone,
-      photoUrl: e.photoUrl, isActive: e.isActive,
+      // รูปเก็บอยู่ที่ User เป็นหลัก — Employee.photoUrl เพิ่งเพิ่มและยังว่าง
+      photoUrl: e.photoUrl || e.user?.photoUrl || null, isActive: e.isActive,
       email: e.user?.email ?? null, systemRole: e.user?.role ?? null,
       department: e.department?.name ?? null, departmentId: e.departmentId,
       position: e.jobPosition?.name ?? null, positionId: e.positionId,

@@ -86,7 +86,8 @@ export class ManagementService {
     const today = this.today();
     const emps = await this.prisma.employee.findMany({
       where: { isActive: true, position: { in: ['sales', 'closer', 'agency_support', 'agency_support_manager', 'businessman'] as never } },
-      select: { id: true, name: true, position: true, userId: true },
+      select: { id: true, name: true, position: true, userId: true, photoUrl: true,
+        user: { select: { photoUrl: true } } },
       orderBy: { name: 'asc' },
     });
     if (!emps.length) return [];
@@ -111,6 +112,8 @@ export class ManagementService {
       const workload = onLeave.has(e.id) ? 'on_leave'
         : active === 0 ? 'available' : active <= 3 ? 'normal' : active <= 6 ? 'busy' : 'overloaded';
       return { employeeId: e.id, name: e.name, position: e.position ?? '', userId: e.userId,
+        // รูปเก็บอยู่ที่ User เป็นหลัก Employee.photoUrl ยังว่าง
+        photoUrl: e.photoUrl || e.user?.photoUrl || null,
         active, today: todayCount, overdue, waiting, workload };
     });
   }

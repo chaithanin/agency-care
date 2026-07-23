@@ -36,7 +36,7 @@ export default function TeamPage() {
               <Grid item xs={12} md={6} key={m.employeeId}>
                 <Paper sx={{ p: 3, borderRadius: 2, borderLeft: `10px solid ${w.color}` }}>
                   <Stack direction="row" spacing={2} alignItems="center" mb={2}>
-                    <Avatar sx={{ width: 64, height: 64, fontSize: 24 }}>{m.name.slice(0, 2).toUpperCase()}</Avatar>
+                    <Avatar src={(m as { photoUrl?: string }).photoUrl || undefined} sx={{ width: 64, height: 64, fontSize: 24 }}>{m.name.slice(0, 2).toUpperCase()}</Avatar>
                     <Box>
                       <Typography sx={{ fontSize: 22, fontWeight: 800 }}>{m.name}</Typography>
                       <Typography sx={{ fontSize: 17 }} color="text.secondary">{m.position || '—'}</Typography>

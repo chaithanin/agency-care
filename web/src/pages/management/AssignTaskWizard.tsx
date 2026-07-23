@@ -138,7 +138,7 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
                         bgcolor: picked ? 'action.selected' : 'background.paper',
                       }}
                     >
-                      <Avatar sx={{ width: 56, height: 56, fontSize: 20 }}>{m.name.slice(0, 2).toUpperCase()}</Avatar>
+                      <Avatar src={(m as { photoUrl?: string }).photoUrl || undefined} sx={{ width: 56, height: 56, fontSize: 20 }}>{m.name.slice(0, 2).toUpperCase()}</Avatar>
                       <Box sx={{ minWidth: 0 }}>
                         <Typography sx={{ fontSize: BIG.body, fontWeight: 800 }}>{m.name}</Typography>
                         <Typography sx={{ fontSize: 15 }} color="text.secondary">{m.position || '—'}</Typography>
