@@ -451,10 +451,15 @@ export default function EmployeesPage() {
           {rows.map((e) => (
             <Paper key={e.id} variant="outlined" sx={{ p: 1.5, opacity: e.isActive ? 1 : 0.5, cursor: 'pointer' }} onClick={() => openDetail(e)}>
               <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography variant="body2" fontWeight={700}><span className="notranslate" translate="no">{e.code}</span></Typography>
-                  <Typography variant="caption" color="text.secondary"><span className="notranslate" translate="no">{e.name}</span>{e.inTraining ? ' 🎓' : ''}</Typography>
-                </Box>
+                <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0 }}>
+                  <Avatar src={(e as any).user?.photoUrl || undefined} sx={{ width: 38, height: 38, fontSize: 14 }}>
+                    {e.name?.slice(0, 2).toUpperCase()}
+                  </Avatar>
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography variant="body2" fontWeight={700}><span className="notranslate" translate="no">{e.name}</span>{e.inTraining ? ' 🎓' : ''}</Typography>
+                    <Typography variant="caption" color="text.secondary"><span className="notranslate" translate="no">{e.code}</span></Typography>
+                  </Box>
+                </Stack>
                 <Chip size="small" label={posLabel(e.position)} color={posColor(e.position)} variant="outlined" />
               </Stack>
               <Stack spacing={0.5} mt={1}>
@@ -525,7 +530,14 @@ export default function EmployeesPage() {
             {rows.map((e) => (
               <TableRow key={e.id} sx={{ opacity: e.isActive ? 1 : 0.5, cursor: 'pointer', '&:hover': { bgcolor: 'action.hover' } }} onClick={() => openDetail(e)}>
                 <TableCell><span className="notranslate" translate="no">{e.code}</span></TableCell>
-                <TableCell><span className="notranslate" translate="no">{e.name}</span>{e.inTraining ? ' 🎓' : ''}</TableCell>
+                <TableCell>
+                  <Stack direction="row" spacing={1} alignItems="center">
+                    <Avatar src={(e as any).user?.photoUrl || undefined} sx={{ width: 28, height: 28, fontSize: 12 }}>
+                      {e.name?.slice(0, 2).toUpperCase()}
+                    </Avatar>
+                    <span className="notranslate" translate="no">{e.name}</span>{e.inTraining ? ' 🎓' : ''}
+                  </Stack>
+                </TableCell>
                 <TableCell>
                   <Chip size="small" label={posLabel(e.position)} color={posColor(e.position)} variant="outlined" />
                 </TableCell>
