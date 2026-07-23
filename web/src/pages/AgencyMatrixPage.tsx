@@ -12,6 +12,7 @@ import { api, errMsg } from '../api/client';
 import { useRealtime } from '../realtime/realtime';
 import { useAuth } from '../auth/AuthContext';
 import CameraCapture from '../components/CameraCapture';
+import AgencyInfoDialog from '../components/AgencyInfoDialog';
 
 type ActType = 'plan' | 'call' | 'visit' | 'visit_us' | 'bring_customer' | 'other';
 const TYPES: ActType[] = ['plan', 'call', 'visit', 'visit_us', 'bring_customer', 'other'];
@@ -131,6 +132,7 @@ export default function AgencyMatrixPage() {
 
   // ─── cell dialog ───
   const [cell, setCell] = useState<{ agency: Agency; day: Day; type: ActType } | null>(null);
+  const [infoAgencyId, setInfoAgencyId] = useState<string | null>(null);
 
   return (
     <Box sx={{ p: { xs: 1, md: 2.5 } }}>
@@ -199,7 +201,8 @@ export default function AgencyMatrixPage() {
             {data.agencies.map((ag, ri) => (
               <Paper key={ag.id} variant="outlined" sx={{ p: 1.2, borderRadius: 2 }}>
                 <Box minWidth={0} mb={0.9}>
-                  <Typography variant="body2" fontWeight={700} noWrap>{ri + 1}. {ag.name}{ag.isFocus ? ' ⭐' : ''}</Typography>
+                  <Typography variant="body2" fontWeight={700} noWrap sx={{ cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
+                    onClick={() => setInfoAgencyId(ag.id)}>{ri + 1}. {ag.name}{ag.isFocus ? ' ⭐' : ''}</Typography>
                   {ag.phone && <Typography component="a" href={`tel:${ag.phone}`} variant="caption" color="primary" sx={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 0.3 }}><Phone sx={{ fontSize: 12 }} />{ag.phone}</Typography>}
                 </Box>
                 <Stack direction="row" spacing={0.6}>
@@ -255,7 +258,9 @@ export default function AgencyMatrixPage() {
               {data.agencies.map((ag, ri) => (
                 <Box component="tr" key={ag.id} sx={{ '&:hover td': { bgcolor: 'action.hover' } }}>
                   <Box component="td" sx={{ ...stickyCell, left: 0 }}>
-                    <Typography variant="body2" fontWeight={600} noWrap sx={{ maxWidth: 200 }}>
+                    {/* คลิกชื่อ = เปิดข้อมูล agency (ดู/แก้ไข) — ไม่ไปชนกับการคลิกช่องในตาราง */}
+                    <Typography variant="body2" fontWeight={600} noWrap sx={{ maxWidth: 200, cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
+                      onClick={() => setInfoAgencyId(ag.id)}>
                       {ri + 1}. {ag.name}{ag.isFocus ? ' ⭐' : ''}
                     </Typography>
                     {ag.phone && (
@@ -298,6 +303,8 @@ export default function AgencyMatrixPage() {
           onSaved={() => { setCell(null); load(); }}
         />
       )}
+
+      <AgencyInfoDialog agencyId={infoAgencyId} onClose={() => setInfoAgencyId(null)} onSaved={load} />
     </Box>
   );
 }

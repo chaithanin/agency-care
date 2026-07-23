@@ -11,6 +11,7 @@ const RECIPIENT_ROLES = [
   { key: 'closer', label: 'Closer' },
   { key: 'agency_support', label: 'Agency Support' },
   { key: 'agency_support_manager', label: 'Agency Support Manager' },
+  { key: 'businessman', label: 'Businessman' },
   { key: 'manager', label: 'Sales Manager' },
   { key: 'super_admin', label: 'IT Support' },
   { key: 'hr', label: 'HR' },

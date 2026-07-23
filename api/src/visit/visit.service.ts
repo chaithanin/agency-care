@@ -8,6 +8,7 @@ import { ConfigService } from '@nestjs/config';
 import { PhotoPhase, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService, UploadFile } from '../storage/storage.service';
+import { isPlanExemptPosition, isSupportManagerPosition } from '../common/positions';
 import { RequestUser } from '../common/current-user.decorator';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CheckinDto, CreatePlanDto, ReportDto, UpdatePlanStatusDto } from './dto/visit.dto';
@@ -69,7 +70,7 @@ export class VisitService {
     let allowed = ['manager', 'super_admin', 'admin'].includes(role);
     if (!allowed) {
       const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { position: true } });
-      allowed = emp?.position === 'agency_support_manager';
+      allowed = isSupportManagerPosition(emp?.position);
     }
     if (!allowed) throw new ForbiddenException('Only Agency Manager and above can delete plans');
     const plan = await this.prisma.visitPlan.findUnique({
@@ -434,6 +435,9 @@ export class VisitService {
   private async checkPendingReports(employeeId: string) {
     const mode = VisitService.PLAN_GATE_MODE;
     if (mode === 'off') return null;
+    // Businessman ไม่อยู่ใต้กฎเรื่องแผนงาน — ไม่ตรวจ ไม่เตือน
+    const emp = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { position: true } });
+    if (isPlanExemptPosition(emp?.position)) return null;
     const pending = await this.pendingReports(employeeId);
     if (!pending.length) return null;
     const payload = {

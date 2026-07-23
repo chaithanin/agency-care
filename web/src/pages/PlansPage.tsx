@@ -66,7 +66,7 @@ export default function PlansPage() {
   const isManager = user?.activeRole !== 'sales';
   // ลบแผนได้เฉพาะ manager/super_admin/admin หรือ Agency Support Manager (position)
   const canDeletePlan = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '')
-    || user?.employee?.position === 'agency_support_manager';
+    || ['agency_support_manager', 'businessman'].includes(user?.employee?.position ?? '');
   const tableRef = useRef<HTMLDivElement>(null);
   const isMobile = useMediaQuery('(max-width:600px)');
 

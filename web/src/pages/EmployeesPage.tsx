@@ -169,6 +169,8 @@ const thisYM = () => new Date().toISOString().slice(0, 7);
 // Job positions (highest → lowest): Agency Support Manager > Agency Support > Closer > Sales
 const POSITIONS: { value: string; label: string; color: 'warning' | 'info' | 'secondary' | 'primary' }[] = [
   { value: 'agency_support_manager', label: 'Agency Support Manager', color: 'warning' },
+  // Businessman = สิทธิ์เท่า Agency Support Manager แต่ไม่ต้องมีแผนงาน
+  { value: 'businessman', label: 'Businessman', color: 'warning' },
   { value: 'agency_support', label: 'Agency Support', color: 'info' },
   { value: 'closer', label: 'Closer', color: 'secondary' },
   { value: 'sales', label: 'Sales', color: 'primary' },
@@ -1020,7 +1022,7 @@ export default function EmployeesPage() {
                 <Select size="small" variant="standard" displayEmpty value={tm.leaderId ?? ''} sx={{ flex: 1, fontSize: 12 }}
                   onChange={(e) => setLeader(tm.id, e.target.value)}>
                   <MenuItem value=""><em>— No leader —</em></MenuItem>
-                  {rows.filter((r) => ['closer', 'manager', 'agency_support_manager'].includes(r.position ?? '') || r.teamId === tm.id).map((r) => (
+                  {rows.filter((r) => ['closer', 'manager', 'agency_support_manager', 'businessman'].includes(r.position ?? '') || r.teamId === tm.id).map((r) => (
                     <MenuItem key={r.id} value={r.id}>{r.name}{r.position === 'closer' ? ' (closer)' : ''}</MenuItem>
                   ))}
                 </Select>

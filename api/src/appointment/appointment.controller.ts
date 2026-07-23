@@ -3,6 +3,7 @@ import {
   UseGuards, NotFoundException, ForbiddenException,
 } from '@nestjs/common';
 import { JwtAuthGuard, CurrentUser, Roles } from '../auth/guards';
+import { isSupportManagerPosition } from '../common/positions';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { AuditService } from '../audit/audit.service';
@@ -659,7 +660,7 @@ export class AppointmentController {
     let allowed = ['manager', 'super_admin', 'admin'].includes(user.role ?? '');
     if (!allowed) {
       const emp = await this.db.employee.findFirst({ where: { userId: user.id }, select: { position: true } });
-      allowed = emp?.position === 'agency_support_manager';
+      allowed = isSupportManagerPosition(emp?.position);
     }
     if (!allowed) throw new ForbiddenException('Only Agency Support Manager and above can delete appointments');
 

@@ -40,7 +40,7 @@ const CAT_LABEL: Record<string, string> = {
 const PRIORITY_COLOR: Record<string, 'info' | 'warning' | 'error' | 'default'> = {
   normal: 'default', important: 'warning', urgent: 'error', critical: 'error',
 };
-const AUDIENCE_ROLES = ['sales', 'closer', 'agency_support', 'agency_support_manager', 'manager', 'admin', 'hr', 'marketing', 'super_admin'];
+const AUDIENCE_ROLES = ['sales', 'closer', 'agency_support', 'agency_support_manager', 'businessman', 'manager', 'admin', 'hr', 'marketing', 'super_admin'];
 
 export default function NewsFeedPage() {
   const { user } = useAuth();

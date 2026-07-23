@@ -508,7 +508,7 @@ function PromoFormDialog({ open, onClose, onSaved, editing }:
           </Stack>
           {f.audienceType === 'role' && (
             <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap>
-              {['sales', 'closer', 'agency_support', 'agency_support_manager', 'marketing', 'manager'].map((r) => (
+              {['sales', 'closer', 'agency_support', 'agency_support_manager', 'businessman', 'marketing', 'manager'].map((r) => (
                 <Chip key={r} size="small" label={r.replace(/_/g, ' ')}
                   variant={f.audienceRoles.includes(r) ? 'filled' : 'outlined'}
                   color={f.audienceRoles.includes(r) ? 'primary' : 'default'}

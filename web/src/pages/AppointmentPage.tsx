@@ -185,7 +185,7 @@ export default function AppointmentPage() {
   const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? '');
   // ลบงานได้เฉพาะ Agency Support Manager ขึ้นไป — เช็คจาก role ถาวร (ไม่ใช่ activeRole) เหมือนฝั่ง API
   const canDeleteAppt = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '')
-    || user?.employee?.position === 'agency_support_manager';
+    || ['agency_support_manager', 'businessman'].includes(user?.employee?.position ?? '');
   const isCloser = ['manager', 'super_admin', 'admin', 'closer'].includes(user?.activeRole ?? '');
 
   const [searchParams, setSearchParams] = useSearchParams();

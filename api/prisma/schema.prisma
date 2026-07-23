@@ -115,6 +115,7 @@ enum EmployeePosition {
   closer // Closer — ปิดการขาย, ตามผลงาน, ดูแลคุณภาพงาน
   agency_support // Agency Support — สนับสนุนงาน agency
   agency_support_manager // Agency Support Manager — หัวหน้าฝ่ายสนับสนุน (management)
+  businessman // Businessman — สิทธิ์เท่า Agency Support Manager แต่ยกเว้นกฎเรื่องแผนงาน
 }
 
 // Phase 5: ชนิดงานในตารางรายวัน
