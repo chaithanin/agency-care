@@ -115,6 +115,7 @@ export class AuthService {
       role: user.role,
       activeRole,
       additionalRoles: user.additionalRoles,
+      deptCode: await this.deptCodeOf(user.id),
     });
   }
 

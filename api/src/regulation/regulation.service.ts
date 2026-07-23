@@ -8,6 +8,7 @@ import { MessagingService } from '../notification/messaging.service';
 import { LineService } from '../notification/line.service';
 import { StorageService, UploadFile } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
+import { userGrants } from '../auth/guards';
 
 const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
@@ -43,8 +44,9 @@ export class RegulationService {
 
   /** สร้าง/แก้ไข/เผยแพร่: Admin · IT · Management(manager) · HR */
   private canAuthor(user: RequestUser) {
-    const role = user.role ?? user.activeRole ?? '';
-    return ['admin', 'super_admin', 'manager', 'hr'].includes(role);
+    // ใช้ตัวเดียวกับ RolesGuard — HR ที่ย้ายไปเป็น Staff แล้วยังเขียนเอกสารได้ผ่านแผนก
+    return userGrants({ role: user.role ?? user.activeRole, deptCode: (user as { deptCode?: string }).deptCode })
+      .some((g) => ['admin', 'super_admin', 'manager', 'hr'].includes(g));
   }
   private assertAuthor(user: RequestUser) {
     if (!this.canAuthor(user)) throw new ForbiddenException('You do not have permission to create/edit documents');
