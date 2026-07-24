@@ -31,7 +31,18 @@ interface CustomerForm {
   classification: string; group: string; tags: string[];
   telephone: string; mobile: string; email: string; nationalId: string;
   languageTag: string; ownerIds: string[]; note: string; reportStatus: string;
+  qualBudget: string; qualProject: string; qualUnitType: string; qualTimeline: string; qualPurpose: string;
 }
+
+const UNIT_TYPES = ['', 'Studio', '1 Bedroom', '2 Bedroom', '3 Bedroom', 'Penthouse', 'Villa', 'Townhome', 'Other'];
+const TIMELINE_OPTS = [
+  { k: '', l: '—' }, { k: 'within_1_month', l: 'Within 1 month' }, { k: '1_3_months', l: '1–3 months' },
+  { k: '3_6_months', l: '3–6 months' }, { k: '6_12_months', l: '6–12 months' }, { k: 'over_1_year', l: 'Over 1 year' }, { k: 'not_sure', l: 'Not sure' },
+];
+const PURPOSE_OPTS = [
+  { k: '', l: '—' }, { k: 'own_stay', l: 'Own stay' }, { k: 'investment', l: 'Investment' },
+  { k: 'rental_income', l: 'Rental income' }, { k: 'resale', l: 'Resale' }, { k: 'holiday_home', l: 'Holiday home' }, { k: 'other', l: 'Other' },
+];
 
 // Follow-up / Report Status — ตรงกับ Deal Activity Report (เก็บที่ lead ด้วย)
 const REPORT_STATUS_OPTS = [
@@ -48,6 +59,7 @@ const empty: CustomerForm = {
   firstName: '', lastName: '', companyName: '', primaryType: 'lead', customerType: 'Individual', sourceOfCustomer: '', interestedIn: '',
   leadType: '', agencyId: '', agencyName: '',
   classification: '', group: '', tags: [], telephone: '', mobile: '', email: '', nationalId: '', languageTag: '', ownerIds: [], note: '', reportStatus: '',
+  qualBudget: '', qualProject: '', qualUnitType: '', qualTimeline: '', qualPurpose: '',
 };
 
 const LANGS = ['', 'Eng', 'Tha', 'Rus', 'Ind', 'Chi'];
@@ -77,6 +89,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
           classification: d.classification ?? '', group: d.group ?? '', tags: d.tags ?? [],
           telephone: d.phone ?? '', mobile: d.mobile ?? '', email: d.email ?? '', nationalId: d.nationalId ?? '',
           languageTag: d.languageTag ?? '', ownerIds: d.ownerIds ?? [], note: d.note ?? '', reportStatus: d.reportStatus ?? '',
+          qualBudget: d.qualBudget ?? '', qualProject: d.qualProject ?? '', qualUnitType: d.qualUnitType ?? '', qualTimeline: d.qualTimeline ?? '', qualPurpose: d.qualPurpose ?? '',
         });
       }).catch((e) => setError(errMsg(e)));
     }
@@ -142,6 +155,8 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
       phone: form.telephone || undefined, mobile: form.mobile || undefined, email: form.email || undefined,
       nationalId: form.nationalId.trim() || undefined,
       reportStatus: form.reportStatus || null,
+      qualBudget: form.qualBudget.trim() || null, qualProject: form.qualProject.trim() || null,
+      qualUnitType: form.qualUnitType || null, qualTimeline: form.qualTimeline || null, qualPurpose: form.qualPurpose || null,
       languageTag: form.languageTag || undefined, ownerIds: form.ownerIds,
       note: form.note.trim() || undefined,
     };
@@ -297,6 +312,33 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
               {REPORT_STATUS_OPTS.map((o) => <MenuItem key={o.key} value={o.key}>{o.label}</MenuItem>)}
             </Select>
           </FormControl>
+
+          <Divider textAlign="left"><Typography variant="caption">Lead Qualification</Typography></Divider>
+          <Stack direction="row" spacing={1}>
+            <TextField label="Budget" value={form.qualBudget} onChange={(e) => upd('qualBudget', e.target.value)} size="small" fullWidth placeholder="e.g. 3–5M THB" />
+            <TextField label="Project" value={form.qualProject} onChange={(e) => upd('qualProject', e.target.value)} size="small" fullWidth />
+          </Stack>
+          <Stack direction="row" spacing={1}>
+            <FormControl size="small" fullWidth>
+              <InputLabel>Unit Type</InputLabel>
+              <Select label="Unit Type" value={form.qualUnitType} onChange={(e) => upd('qualUnitType', e.target.value)}>
+                {UNIT_TYPES.map((u) => <MenuItem key={u} value={u}>{u || '—'}</MenuItem>)}
+              </Select>
+            </FormControl>
+            <FormControl size="small" fullWidth>
+              <InputLabel>Timeline</InputLabel>
+              <Select label="Timeline" value={form.qualTimeline} onChange={(e) => upd('qualTimeline', e.target.value)}>
+                {TIMELINE_OPTS.map((o) => <MenuItem key={o.k} value={o.k}>{o.l}</MenuItem>)}
+              </Select>
+            </FormControl>
+            <FormControl size="small" fullWidth>
+              <InputLabel>Purchase Purpose</InputLabel>
+              <Select label="Purchase Purpose" value={form.qualPurpose} onChange={(e) => upd('qualPurpose', e.target.value)}>
+                {PURPOSE_OPTS.map((o) => <MenuItem key={o.k} value={o.k}>{o.l}</MenuItem>)}
+              </Select>
+            </FormControl>
+          </Stack>
+
           <Divider textAlign="left"><Typography variant="caption">Lead Source</Typography></Divider>
           <Stack direction="row" spacing={1}>
             <FormControl size="small" fullWidth>

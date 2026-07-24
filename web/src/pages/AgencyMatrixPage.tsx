@@ -15,23 +15,27 @@ import CameraCapture from '../components/CameraCapture';
 import AgencyInfoDialog from '../components/AgencyInfoDialog';
 import AddAgencyDialog from '../components/AddAgencyDialog';
 
-type ActType = 'plan' | 'call' | 'visit' | 'visit_us' | 'bring_customer' | 'other';
-const TYPES: ActType[] = ['plan', 'call', 'visit', 'visit_us', 'bring_customer', 'other'];
+type ActType = 'plan' | 'call' | 'line' | 'visit' | 'visit_us' | 'bring_customer' | 'event' | 'other';
+const TYPES: ActType[] = ['plan', 'call', 'line', 'visit', 'visit_us', 'bring_customer', 'event', 'other'];
 const META: Record<ActType, { code: string; label: string; color: string }> = {
   plan:           { code: 'P', label: 'Plan',           color: '#4472C4' },
-  call:           { code: 'C', label: 'Call / LINE',    color: '#7030A0' },
+  call:           { code: 'C', label: 'Call',           color: '#7030A0' },
+  line:           { code: 'L', label: 'LINE',           color: '#06C755' },
   visit:          { code: 'V', label: 'Visit Agency',   color: '#70AD47' },
   visit_us:       { code: 'U', label: 'Visit Us',       color: '#FFC000' },
   bring_customer: { code: 'B', label: 'Bring Customer', color: '#E91E63' },
+  event:          { code: 'E', label: 'Event',          color: '#FF7043' },
   other:          { code: 'O', label: 'Other',          color: '#8892A0' },
 };
 // อธิบายความหมายของแต่ละช่องตอน hover (ลำดับงาน: Plan → Call → Visit)
 const TIP: Record<ActType, string> = {
   plan: 'P = Plan Created — วางแผนเข้าพบ',
-  call: 'C = Call / LINE Completed — โทร/LINE นัดหมายแล้ว (ต้องทำก่อนจึงจะ Visit ได้)',
+  call: 'C = Call Completed — โทรนัดหมายแล้ว (ต้องทำก่อนจึงจะ Visit ได้)',
+  line: 'L = LINE Completed — คุย/นัดผ่าน LINE แล้ว',
   visit: 'V = Visit Agency Completed — Sales เข้าเยี่ยม Agency',
   visit_us: 'U = Visit Us Completed — Agency เข้ามาเยี่ยมโครงการ',
   bring_customer: 'B = Bring Customer — Agency พาลูกค้ามา',
+  event: 'E = Event — กิจกรรม/อีเวนต์ร่วมกับ Agency',
   other: 'O = Other — กิจกรรมอื่น',
 };
 const DOW_TH = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];

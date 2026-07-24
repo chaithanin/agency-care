@@ -123,6 +123,19 @@ export default function CustomerDetailPage() {
                   <Grid item xs={6}><InfoRow label="Next Follow-up" value={c.nextFollowUpAt ? new Date(c.nextFollowUpAt).toLocaleDateString('th-TH') : '—'} /></Grid>
                   <Grid item xs={6}><InfoRow label="Last Contacted" value={c.lastContactedAt ? new Date(c.lastContactedAt).toLocaleDateString('th-TH') : '—'} /></Grid>
                 </Grid>
+                {(c.qualBudget || c.qualProject || c.qualUnitType || c.qualTimeline || c.qualPurpose) && (
+                  <>
+                    <Divider sx={{ my: 1.5 }} />
+                    <Typography variant="subtitle2" fontWeight={700} gutterBottom>Lead Qualification</Typography>
+                    <Grid container spacing={2}>
+                      <Grid item xs={6}><InfoRow label="Budget" value={c.qualBudget} /></Grid>
+                      <Grid item xs={6}><InfoRow label="Project" value={c.qualProject} /></Grid>
+                      <Grid item xs={6}><InfoRow label="Unit Type" value={c.qualUnitType} /></Grid>
+                      <Grid item xs={6}><InfoRow label="Timeline" value={c.qualTimeline?.replace(/_/g, ' ')} /></Grid>
+                      <Grid item xs={6}><InfoRow label="Purchase Purpose" value={c.qualPurpose?.replace(/_/g, ' ')} /></Grid>
+                    </Grid>
+                  </>
+                )}
               </Box>
             )}
             {tab === 'Business Information' && (

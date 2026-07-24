@@ -5,16 +5,18 @@ import { RequestUser } from '../common/current-user.decorator';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
 
-export const ACTIVITY_TYPES = ['plan', 'call', 'visit', 'visit_us', 'bring_customer', 'other'] as const;
+export const ACTIVITY_TYPES = ['plan', 'call', 'line', 'visit', 'visit_us', 'bring_customer', 'event', 'other'] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
 
-// P/C/V/U/B/O — ตรงกับ template Excel + saleMark() ใน scheduling
+// P/C/L/V/U/B/E/O — ตรงกับ template Excel + saleMark() ใน scheduling
 export const ACTIVITY_META: Record<ActivityType, { code: string; label: string; color: string }> = {
   plan:           { code: 'P', label: 'Plan',           color: '#4472C4' }, // ฟ้า
-  call:           { code: 'C', label: 'Call / LINE',    color: '#7030A0' }, // ม่วง
+  call:           { code: 'C', label: 'Call',           color: '#7030A0' }, // ม่วง
+  line:           { code: 'L', label: 'LINE',           color: '#06C755' }, // เขียว LINE
   visit:          { code: 'V', label: 'Visit Agency',   color: '#70AD47' }, // เขียว
   visit_us:       { code: 'U', label: 'Visit Us',       color: '#FFC000' }, // เหลือง
   bring_customer: { code: 'B', label: 'Bring Customer', color: '#E91E63' }, // ชมพู
+  event:          { code: 'E', label: 'Event',          color: '#FF7043' }, // ส้ม
   other:          { code: 'O', label: 'Other',          color: '#8892A0' }, // เทา
 };
 

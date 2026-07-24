@@ -1227,7 +1227,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       ['not_meet_closer', 'Not Meet Closer', '#8D6E63', 40, false, false],
       ['meet_closer', 'Meet Closer', '#7E57C2', 50, false, false],
       ['first_follow_up', '1st Follow Up', '#EC407A', 60, false, false],
+      ['negotiation', 'Negotiation', '#AB47BC', 65, false, false],
       ['reserve', 'Reservation', '#FFA726', 70, false, false],
+      ['booking_request', 'Booking Request', '#FF7043', 75, false, false],
       ['booking', 'Booking', '#FB8C00', 80, false, false],
       ['deposit', 'Deposit', '#F4511E', 90, false, false],
       ['contract', 'Contract', '#26A69A', 100, false, false],
@@ -1662,6 +1664,10 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "report_status" TEXT`).catch(() => {});
     // Report status ฝั่ง Lead ด้วย (Sales ตั้งได้จากหน้า Lead / Visit report)
     await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "report_status" TEXT`).catch(() => {});
+    // Lead Qualification 5 หัวข้อ
+    for (const col of ['qual_budget', 'qual_project', 'qual_unit_type', 'qual_timeline', 'qual_purpose']) {
+      await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "${col}" TEXT`).catch(() => {});
+    }
     this.logger.log('Agency profile fields ready');
 
     // ── People structure: Department / Position / Zone + ฟิลด์ใหม่ของ Employee ──
