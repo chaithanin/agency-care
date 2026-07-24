@@ -37,6 +37,7 @@ export default function CustomerDetailPage() {
   const [tab, setTab] = useState('Home');
   const [editOpen, setEditOpen] = useState(false);
   const [counts, setCounts] = useState<Record<string, number>>({});
+  const [convertingDeal, setConvertingDeal] = useState(false);
 
   const load = () => {
     setLoading(true);
@@ -48,7 +49,6 @@ export default function CustomerDetailPage() {
   if (loading) return <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box>;
   if (error || !c) return <Box sx={{ p: 4 }}><Typography color="error">{error || 'Customer not found'}</Typography></Box>;
 
-  const [convertingDeal, setConvertingDeal] = useState(false);
   const convertToDeal = async () => {
     setConvertingDeal(true);
     try {
