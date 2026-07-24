@@ -274,6 +274,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/route', label: 'Route', icon: <RouteRoundedIcon /> },
     { to: '/tasks', label: 'Task', icon: <AssignmentRoundedIcon /> },
     { to: '/workflows', label: 'Workflow', icon: <AccountTreeRoundedIcon /> },
+    { to: '/venio', label: 'Venio (previous data)', icon: <HandshakeRoundedIcon /> },
     { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
   ];
   // HR / Marketing — office roles: announcements + help desk, not the field tools
@@ -285,6 +286,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/help-requests', label: 'Help Requests', icon: <HelpOutlineRoundedIcon /> },
     { to: '/tasks', label: 'Task', icon: <AssignmentRoundedIcon /> },
     { to: '/docs', label: 'Documents', icon: <FolderSpecialRoundedIcon /> },
+    { to: '/venio', label: 'Venio (previous data)', icon: <HandshakeRoundedIcon /> },
     { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
     { to: '/notification-center', label: 'Notification Center', icon: <CampaignRoundedIcon /> },
   ];
