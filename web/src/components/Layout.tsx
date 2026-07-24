@@ -176,6 +176,7 @@ export default function Layout({ children }: { children: ReactNode }) {
 
   // Manager menu — organized into collapsible groups (duplicate pages merged into hubs)
   const managerGroups = [
+    // ── สันหลัง CRM: Leads → Sales → Agencies → Properties → Team → Reports ──
     { key: 'overview', label: 'Overview', items: [
       { to: '/home', label: 'Home', icon: <HomeRoundedIcon /> },
       { to: '/dashboard', label: 'Dashboard', icon: <DashboardRoundedIcon /> },
@@ -187,26 +188,33 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
       { to: '/regulations', label: 'Rules & Regulations', icon: <MenuBookRoundedIcon /> },
     ] },
-    { key: 'crm', label: 'CRM', items: [
+    { key: 'leads', label: 'Leads & Customers', items: [
       { to: '/customers', label: 'Customers / Leads', icon: <PeopleAltRoundedIcon /> },
+      { to: '/contacts', label: 'Contacts', icon: <ContactsRoundedIcon /> },
+    ] },
+    { key: 'sales', label: 'Sales', items: [
       { to: '/deals', label: 'Deals', icon: <ViewKanbanRoundedIcon /> },
       { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
-      { to: '/contacts', label: 'Contact', icon: <ContactsRoundedIcon /> },
-      { to: '/agencies', label: 'Agency', icon: <StorefrontRoundedIcon /> },
+      { to: '/deposits', label: 'Deposit Tracking', icon: <AccountBalanceWalletRoundedIcon /> },
+    ] },
+    { key: 'agencies', label: 'Agencies', items: [
+      { to: '/agencies', label: 'Agency List', icon: <StorefrontRoundedIcon /> },
+      { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },
       { to: '/agency-location-verification', label: 'Location Verification', icon: <MyLocationRoundedIcon /> },
       { to: '/onboarding', label: 'Onboarding', icon: <RocketLaunchRoundedIcon /> },
-      { to: '/projects', label: 'Projects & Assets', icon: <ApartmentRoundedIcon /> },
-      { to: '/price-list', label: 'Price List', icon: <SellRoundedIcon /> },
-      { to: '/team', label: 'Team', icon: <GroupsRoundedIcon /> },
     ] },
-    { key: 'field', label: 'Field', items: [
+    { key: 'properties', label: 'Properties', items: [
+      { to: '/projects', label: 'Projects', icon: <ApartmentRoundedIcon /> },
+      { to: '/price-list', label: 'Price List', icon: <SellRoundedIcon /> },
+    ] },
+    { key: 'field', label: 'Field Work', items: [
       { to: '/plans', label: 'Activity Plan', icon: <DirectionsWalkRoundedIcon /> },
       { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
       { to: '/assignments', label: 'Assignments', icon: <EventNoteRoundedIcon /> },
       { to: '/site-visit-report', label: 'Site Visit Report', icon: <SummarizeRoundedIcon /> },
       { to: '/visit-summary-report', label: 'Visit Summary Report', icon: <AssessmentRoundedIcon /> },
     ] },
-    { key: 'work', label: 'Work & Documents', items: [
+    { key: 'work', label: 'Tasks & Documents', items: [
       { to: '/tasks', label: 'Task', icon: <AssignmentRoundedIcon /> },
       { to: '/help-requests', label: 'Help Requests', icon: <HelpOutlineRoundedIcon /> },
       { to: '/workflows', label: 'Workflow', icon: <AccountTreeRoundedIcon /> },
@@ -216,29 +224,28 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/pr', label: 'PR Tracking', icon: <ReceiptLongRoundedIcon /> },
       { to: '/docs', label: 'Documents', icon: <FolderSpecialRoundedIcon /> },
       { to: '/expenses', label: 'Expenses', icon: <ReceiptLongRoundedIcon /> },
-      { to: '/deposits', label: 'Deposit Tracking', icon: <AccountBalanceWalletRoundedIcon /> },
     ] },
-    { key: 'venio', label: 'Venio', items: [
-      { to: '/venio', label: 'Venio (Deals · Expense · Insights)', icon: <HandshakeRoundedIcon /> },
-    ] },
-    { key: 'ai', label: 'AI & Analytics', visible: isSupportManagerUp, items: [
-      { to: '/ai-center', label: 'AI Center', icon: <PsychologyRoundedIcon /> },
+    { key: 'reports', label: 'Reports & AI', visible: isSupportManagerUp, items: [
       { to: '/reports', label: 'Reports & KPI', icon: <AssessmentRoundedIcon /> },
       { to: '/seller-performance', label: 'Seller Insights', icon: <InsightsRoundedIcon /> },
       { to: '/evaluations', label: 'Evaluation', icon: <HowToVoteRoundedIcon /> },
+      { to: '/ai-center', label: 'AI Center', icon: <PsychologyRoundedIcon /> },
+    ] },
+    { key: 'team', label: 'Team', visible: isSupportManagerUp, items: [
+      { to: '/employees', label: 'Employees', icon: <GroupsRoundedIcon /> },
+      { to: '/team', label: 'Teams', icon: <GroupsRoundedIcon /> },
+      { to: '/people/master?tab=departments', label: 'Departments', icon: <HubRoundedIcon /> },
+      { to: '/people/master?tab=positions', label: 'Positions', icon: <AssignmentRoundedIcon /> },
+      { to: '/people/master?tab=zones', label: 'Zones', icon: <MyLocationRoundedIcon /> },
+      { to: '/users', label: 'User Permissions', icon: <AccountCircleRoundedIcon />, adminOnly: true },
+      { to: '/people/roles', label: 'Roles', icon: <HowToVoteRoundedIcon />, adminOnly: true },
+    ] },
+    { key: 'venio', label: 'Venio (previous data)', items: [
+      { to: '/venio', label: 'Venio (Deals · Expense · Insights)', icon: <HandshakeRoundedIcon /> },
     ] },
     { key: 'comms', label: 'Communication', visible: isSupportManagerUp, items: [
       { to: '/notification-center', label: 'Notification Center', icon: <CampaignRoundedIcon /> },
       { to: '/broadcast', label: 'LINE Broadcast', icon: <CampaignRoundedIcon sx={{ color: '#06C755' }} /> },
-    ] },
-    { key: 'people', label: 'People', visible: isSupportManagerUp, items: [
-      { to: '/employees', label: 'All Employees', icon: <GroupsRoundedIcon /> },
-      { to: '/people/master?tab=departments', label: 'Departments', icon: <HubRoundedIcon /> },
-      { to: '/people/master?tab=positions', label: 'Positions', icon: <AssignmentRoundedIcon /> },
-      { to: '/people/master?tab=teams', label: 'Teams', icon: <GroupsRoundedIcon /> },
-      { to: '/people/master?tab=zones', label: 'Zones', icon: <MyLocationRoundedIcon /> },
-      { to: '/users', label: 'User Permissions', icon: <AccountCircleRoundedIcon />, adminOnly: true },
-      { to: '/people/roles', label: 'Roles', icon: <HowToVoteRoundedIcon />, adminOnly: true },
     ] },
     { key: 'system', label: 'System', visible: isSupportManagerUp, items: [
       { to: '/blueprint', label: 'Company Blueprint', icon: <HubRoundedIcon /> },
