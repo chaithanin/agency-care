@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -6,6 +6,9 @@ import { VenioService } from '../venio/venio.service';
 import { AuditService } from '../audit/audit.service';
 
 const DAY = 86400000;
+
+// ผู้ใช้ที่ส่งมาจาก controller เพื่อเช็คสิทธิ์แก้ไข
+export interface EditUser { id: string; role?: string; activeRole?: string }
 
 // ── Customer duplicate protection ────────────────────────────────────────────
 // เกณฑ์ชนสิทธิ์ (ตกลงกับธุรกิจ): ชื่อ + นามสกุล + เบอร์ 4 ตัวท้าย ต้องตรง "ครบทั้งสาม"
@@ -534,7 +537,38 @@ export class CustomerLeadService {
     return created;
   }
 
-  async update(id: string, dto: any, userId?: string) {
+  /**
+   * สิทธิ์แก้ไข lead: เจ้าของ + คนในทีมเดียวกัน + manager ขึ้นไป
+   * (ทุกคนเห็น lead ได้ แต่แก้ได้เฉพาะทีมตัวเอง)
+   */
+  private async assertCanEditLead(id: string, user?: EditUser) {
+    if (!user) return; // internal callers (import ฯลฯ) ไม่ผูก user
+    const role = user.role ?? user.activeRole ?? '';
+    if (['manager', 'super_admin', 'admin'].includes(role)) return;
+    const lead = await this.prisma.customerLead.findUnique({
+      where: { id }, select: { ownerIds: true, teamId: true },
+    });
+    if (!lead) throw new NotFoundException('Lead not found');
+    const emp = await this.prisma.employee.findFirst({
+      where: { userId: user.id }, select: { id: true, teamId: true },
+    }).catch(() => null);
+    const ownerIds = (lead.ownerIds ?? []) as string[];
+    // เจ้าของโดยตรง
+    if (emp?.id && ownerIds.includes(emp.id)) return;
+    // ทีมเดียวกัน — เทียบทั้ง team ของ lead และ team ของเจ้าของ
+    if (emp?.teamId) {
+      if (lead.teamId && lead.teamId === emp.teamId) return;
+      const ownerTeams = ownerIds.length
+        ? await this.prisma.employee.findMany({ where: { id: { in: ownerIds } }, select: { teamId: true } })
+        : [];
+      if (ownerTeams.some((o) => o.teamId && o.teamId === emp.teamId)) return;
+    }
+    throw new ForbiddenException('You can only edit leads owned by you or your team');
+  }
+
+  async update(id: string, dto: any, user?: EditUser) {
+    await this.assertCanEditLead(id, user);
+    const userId = user?.id;
     // #5 ปิด Lead → ต้องมีเหตุผล (Closed Reason) + บันทึกเวลา
     const isClosing = dto.status && ['closed', 'ended', 'lost'].includes(dto.status);
     if (isClosing) {
@@ -558,7 +592,9 @@ export class CustomerLeadService {
     return updated;
   }
 
-  async delete(id: string, userId?: string) {
+  async delete(id: string, user?: EditUser) {
+    await this.assertCanEditLead(id, user);
+    const userId = user?.id;
     const before = await this.prisma.customerLead.findUnique({ where: { id }, select: { name: true } });
     const deleted = await this.prisma.customerLead.delete({ where: { id } });
     void this.audit.log(userId, 'delete', 'customer_lead', id, {

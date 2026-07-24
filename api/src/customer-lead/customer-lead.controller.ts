@@ -12,36 +12,15 @@ export class CustomerLeadController {
 
   @Get()
   async list(@Req() req: ReqUser, @Query() q: any) {
-    // RBAC enforcement (server-side, ignores client-supplied scope for non-managers):
-    //   manager/super_admin → เห็นทั้งหมด (honor requested scope me/team/company)
-    //   closer              → เห็นเฉพาะทีมตัวเอง
-    //   sales/other         → เห็นเฉพาะของตัวเอง (ownerIds)
-    const role = req.user.role ?? req.user.activeRole ?? 'sales';
-    const isManager = role === 'manager' || role === 'super_admin' || role === 'admin';
+    // Visibility: ทุกคนเห็น lead ทั้งหมด (company-wide). ผู้ใช้ยังเลือกกรอง
+    // เฉพาะ me/team ได้เองผ่าน scope filter เพื่อความสะดวก (ไม่ใช่กำแพงสิทธิ์)
     let scope: string | undefined = q.scope;
     let employeeId: string | undefined; let teamId: string | undefined;
-
-    if (isManager) {
-      // resolve emp only when the manager explicitly narrows to me/team
-      if (q.scope === 'me' || q.scope === 'team') {
-        const emp = await this.prisma.employee.findFirst({ where: { userId: req.user.id }, select: { id: true, teamId: true } });
-        employeeId = emp?.id; teamId = emp?.teamId ?? undefined;
-      }
-    } else {
+    if (q.scope === 'me' || q.scope === 'team') {
       const emp = await this.prisma.employee.findFirst({ where: { userId: req.user.id }, select: { id: true, teamId: true } });
-      if (role === 'closer' && emp?.teamId) {
-        scope = 'team'; teamId = emp.teamId;
-      } else {
-        // sales, หรือ closer ที่ไม่มีทีม → own only; '__none__' กันกรณีไม่มี employee (เห็นว่าง ปลอดภัยกว่าเห็นทั้งหมด)
-        scope = 'me'; employeeId = emp?.id ?? '__none__';
-      }
+      employeeId = emp?.id; teamId = emp?.teamId ?? undefined;
     }
-
-    // non-managers ห้ามใช้ client owner filter (จะ overwrite ownerIds ของ me-scope = bypass)
-    const passed = { ...q };
-    if (!isManager) delete passed.owner;
-
-    return this.svc.list({ ...passed, scope, employeeId, teamId, segment: q.segment as Segment });
+    return this.svc.list({ ...q, scope, employeeId, teamId, segment: q.segment as Segment });
   }
 
   // distinct filter option values (Type/Source/Group/Classification/Owner/Tags)
@@ -104,7 +83,7 @@ export class CustomerLeadController {
 
   @Patch(':id')
   update(@Req() req: ReqUser, @Param('id') id: string, @Body() dto: any) {
-    return this.svc.update(id, dto, req.user.id);
+    return this.svc.update(id, dto, req.user);
   }
 
   @Post(':id/log-contact')
@@ -140,7 +119,7 @@ export class CustomerLeadController {
 
   @Delete(':id')
   remove(@Req() req: ReqUser, @Param('id') id: string) {
-    return this.svc.delete(id, req.user.id);
+    return this.svc.delete(id, req.user);
   }
 
   @Post('import-venio')
