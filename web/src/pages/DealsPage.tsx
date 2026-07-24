@@ -25,6 +25,7 @@ import LinearProgress from '@mui/material/LinearProgress';
 import { ToggleButton, ToggleButtonGroup, Autocomplete, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Paper } from '@mui/material';
 import { useSearchParams } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
+import { exportTableToPdf } from '../utils/exportPdf';
 import { useAuth } from '../auth/AuthContext';
 import { useRealtime } from '../realtime/realtime';
 
@@ -1151,6 +1152,7 @@ function DealReport({ owners, onClose }: { owners: { id: string; name: string }[
         <Stack direction="row" alignItems="center" spacing={1}>
           <AssessmentIcon color="primary" />
           <Typography variant="h6" fontWeight={700} sx={{ flex: 1 }}>Deal Activity Report</Typography>
+          <Button size="small" variant="outlined" onClick={() => exportTableToPdf('deal-activity-print', 'deal-activity-report', 'Deal Activity Report')} disabled={!data}>Export PDF</Button>
           <Button size="small" variant="outlined" onClick={exportCsv} disabled={!data}>Export CSV</Button>
           <TextField
             size="small" select label="Owner" value={owner} onChange={(e) => setOwner(e.target.value)} sx={{ minWidth: 160 }}
@@ -1164,7 +1166,7 @@ function DealReport({ owners, onClose }: { owners: { id: string; name: string }[
         {err && <Alert severity="error" sx={{ mb: 2 }}>{err}</Alert>}
         {!data && <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress /></Box>}
         {data && (
-          <>
+          <Box id="deal-activity-print" sx={{ bgcolor: 'background.paper' }}>
             <Typography fontWeight={800} fontSize={15} sx={{ mb: 1 }}>Sale Assist</Typography>
             <TableContainer component={Paper} variant="outlined" sx={{ overflowX: 'auto' }}>
               <Table size="small" sx={{ '& th, & td': { whiteSpace: 'nowrap' } }}>
@@ -1205,7 +1207,7 @@ function DealReport({ owners, onClose }: { owners: { id: string; name: string }[
             <Typography fontSize={10.5} color="text.secondary" sx={{ mt: 1 }}>
               Holding = Reservation + Booking · Missed = Not Meet Closer + Cancelled · 1st/2nd/3rd Follow Up = number of follow-up / conversation logs on the deal ({data.dealCount} deals)
             </Typography>
-          </>
+          </Box>
         )}
       </DialogContent>
       <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
