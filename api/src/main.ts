@@ -44,6 +44,10 @@ async function bootstrap() {
     next();
   });
 
+  // ปิด DB connection ให้เรียบร้อยตอน Cloud Run ส่ง SIGTERM (ตอน deploy)
+  // ไม่งั้น connection ค้างสะสมทุกครั้งที่ deploy จน Postgres เต็ม (f1-micro มี slot น้อย)
+  app.enableShutdownHooks();
+
   const port = Number(process.env.PORT) || config.get<number>('API_PORT', 3000);
   await app.listen(port, '0.0.0.0');
   // eslint-disable-next-line no-console
