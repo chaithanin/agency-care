@@ -336,6 +336,31 @@ export class DealsService {
     });
   }
 
+  /** record ของ lead แยกกลุ่มให้ deal เอาไปโชว์เป็น panel (Tasks/Notes/Documents/Appointments) */
+  private async leadRecordsGrouped(leadId: string) {
+    const recs = await this.prisma.customerRecord.findMany({
+      where: { customerLeadId: leadId }, orderBy: { createdAt: 'desc' }, take: 300,
+    }).catch(() => [] as any[]);
+    const pick = (kinds: string[]) => recs.filter((r) => kinds.includes(r.kind)).map((r) => {
+      const d: any = r.data ?? {};
+      return {
+        id: r.id, kind: r.kind, status: r.status ?? null,
+        dueDate: r.dueDate ?? null, createdAt: r.createdAt,
+        title: d.title || d.subject || d.name || null,
+        text: d.note || d.detail || d.message || d.text || null,
+        url: d.url || d.fileUrl || d.link || null,
+        channel: d.channel || d.type || null,
+      };
+    });
+    return {
+      tasks: pick(['task']),
+      notes: pick(['note', 'contact']),
+      documents: pick(['file', 'quotation', 'contract']),
+      appointments: pick(['event']),
+      conversations: pick(['conversation']),
+    };
+  }
+
   async convertLeadToDeal(user: RequestUser, leadId: string, dto: Record<string, unknown> = {}) {
     const lead = await this.prisma.customerLead.findUnique({ where: { id: leadId } });
     if (!lead) throw new NotFoundException('Lead not found');
@@ -918,6 +943,7 @@ export class DealsService {
     ]);
     // เฟส 2 — Timeline เดียว: กิจกรรมของ Lead มารวมกับของ Deal
     const leadActs = d.leadId ? await this.leadActivity(d.leadId) : [];
+    const leadRecords = d.leadId ? await this.leadRecordsGrouped(d.leadId) : null;
     const uName = new Map(users.map((u) => [u.id, u.name]));
 
     const allStages = await this.prisma.dealStage.findMany({ select: { key: true, sortOrder: true, isWon: true, isLost: true } });
@@ -952,6 +978,7 @@ export class DealsService {
       leadActivityCount: leadActs.reduce((m: Record<string, number>, a) => {
         m[a.kind] = (m[a.kind] ?? 0) + 1; return m;
       }, {}),
+      leadRecords, // Tasks/Notes/Documents/Appointments ที่แชร์จาก lead
     };
   }
 

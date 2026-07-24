@@ -12,6 +12,7 @@ import AddIcon from '@mui/icons-material/Add';
 import EventBusyIcon from '@mui/icons-material/EventBusy';
 import CloseIcon from '@mui/icons-material/Close';
 import HistoryIcon from '@mui/icons-material/History';
+import AttachFileIcon from '@mui/icons-material/AttachFile';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import ViewKanbanIcon from '@mui/icons-material/ViewKanban';
 import TableRowsIcon from '@mui/icons-material/TableRows';
@@ -642,7 +643,11 @@ type DetailResp = {
   tasks: { id: string; title: string; status: string; dueDate: string | null }[];
   timeline: { id: string; source: 'deal' | 'lead'; kind: string; label: string; at: string; by: string | null; detail: any; summary: string | null; status: string | null }[];
   leadActivityCount?: Record<string, number>;
+  leadRecords?: {
+    tasks: LeadRec[]; notes: LeadRec[]; documents: LeadRec[]; appointments: LeadRec[]; conversations: LeadRec[];
+  } | null;
 };
+type LeadRec = { id: string; kind: string; status: string | null; dueDate: string | null; createdAt: string; title: string | null; text: string | null; url: string | null; channel: string | null };
 type LeadOpt = { id: string; name: string; firstName: string | null; lastName: string | null; phone: string | null; primaryType: string };
 
 const ACTION_LABEL: Record<string, string> = {
@@ -716,6 +721,24 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
     setLinking(true);
     try { await api.patch(`/deals/${id}`, { leadId }); await load(); }
     catch (e) { setErr(errMsg(e)); } finally { setLinking(false); }
+  };
+
+  // ── เฟส 2 (ทำให้ครบ) — Tasks/Notes/Documents ที่แชร์จาก Lead ทำงานได้จริง ──
+  const [noteText, setNoteText] = useState('');
+  const [busyRec, setBusyRec] = useState(false);
+  const leadId = data?.lead?.id;
+  const completeLeadTask = async (recId: string) => {
+    setBusyRec(true);
+    try { await api.patch(`/customer-leads/records/${recId}`, { status: 'done' }); await load(); }
+    catch (e) { setErr(errMsg(e)); } finally { setBusyRec(false); }
+  };
+  const addLeadNote = async () => {
+    if (!leadId || !noteText.trim()) return;
+    setBusyRec(true);
+    try {
+      await api.post(`/customer-leads/${leadId}/records`, { kind: 'note', data: { note: noteText.trim() } });
+      setNoteText(''); await load();
+    } catch (e) { setErr(errMsg(e)); } finally { setBusyRec(false); }
   };
 
   // โหลดAgent (staff) ของ agency บนDeals
@@ -965,6 +988,76 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
                 </Stack>
               ))}
             </Stack>
+
+            {data.lead && data.leadRecords && (
+              <>
+                <Divider sx={{ my: 2 }} />
+                <Typography fontWeight={700} fontSize={13} color="info.main" sx={{ mb: 1 }}>
+                  Shared with {data.lead.name}
+                </Typography>
+
+                {/* Tasks จาก lead — กดปิดได้ */}
+                {data.leadRecords.tasks.length > 0 && (
+                  <Box sx={{ mb: 1.5 }}>
+                    <Typography fontSize={12} fontWeight={600} sx={{ mb: 0.5 }}>Tasks ({data.leadRecords.tasks.length})</Typography>
+                    <Stack spacing={0.5}>
+                      {data.leadRecords.tasks.map((t) => (
+                        <Stack key={t.id} direction="row" alignItems="center" spacing={1}>
+                          <Chip size="small" label={t.status ?? 'pending'} sx={{ height: 18, fontSize: 10 }}
+                            color={t.status === 'done' ? 'success' : 'warning'} />
+                          <Typography fontSize={12} sx={{ flex: 1 }} noWrap>{t.title || t.text || 'Task'}</Typography>
+                          {t.dueDate && <Typography fontSize={11} color="text.secondary">{fmtDate(t.dueDate)}</Typography>}
+                          {t.status !== 'done' && (
+                            <Button size="small" disabled={busyRec} onClick={() => completeLeadTask(t.id)}>Done</Button>
+                          )}
+                        </Stack>
+                      ))}
+                    </Stack>
+                  </Box>
+                )}
+
+                {/* Documents / Quotation / Contract */}
+                {data.leadRecords.documents.length > 0 && (
+                  <Box sx={{ mb: 1.5 }}>
+                    <Typography fontSize={12} fontWeight={600} sx={{ mb: 0.5 }}>Documents ({data.leadRecords.documents.length})</Typography>
+                    <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                      {data.leadRecords.documents.map((f) => (
+                        <Chip key={f.id} size="small" icon={<AttachFileIcon />} label={f.title || f.kind}
+                          clickable={!!f.url} component={f.url ? 'a' : 'div'} href={f.url ?? undefined} target="_blank" />
+                      ))}
+                    </Stack>
+                  </Box>
+                )}
+
+                {/* Appointments */}
+                {data.leadRecords.appointments.length > 0 && (
+                  <Box sx={{ mb: 1.5 }}>
+                    <Typography fontSize={12} fontWeight={600} sx={{ mb: 0.5 }}>Appointments ({data.leadRecords.appointments.length})</Typography>
+                    <Stack spacing={0.3}>
+                      {data.leadRecords.appointments.map((a) => (
+                        <Typography key={a.id} fontSize={12}>📅 {a.title || a.text || 'Appointment'} {a.dueDate ? `· ${fmtDate(a.dueDate)}` : ''}</Typography>
+                      ))}
+                    </Stack>
+                  </Box>
+                )}
+
+                {/* Notes — อ่าน + เพิ่มได้ (เขียนกลับไปที่ lead) */}
+                <Typography fontSize={12} fontWeight={600} sx={{ mb: 0.5 }}>Notes ({data.leadRecords.notes.length})</Typography>
+                <Stack spacing={0.5} sx={{ mb: 1 }}>
+                  {data.leadRecords.notes.slice(0, 6).map((n) => (
+                    <Box key={n.id} sx={{ p: 0.75, borderRadius: 1, bgcolor: 'action.hover' }}>
+                      <Typography fontSize={12}>{n.text || n.title}</Typography>
+                      <Typography fontSize={10} color="text.secondary">{fmtDate(n.createdAt)}</Typography>
+                    </Box>
+                  ))}
+                </Stack>
+                <Stack direction="row" spacing={1}>
+                  <TextField size="small" fullWidth placeholder="Add a note (saved on the customer)"
+                    value={noteText} onChange={(e) => setNoteText(e.target.value)} />
+                  <Button variant="outlined" disabled={busyRec || !noteText.trim()} onClick={addLeadNote}>Add</Button>
+                </Stack>
+              </>
+            )}
 
             <Divider sx={{ my: 2 }} />
             <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 1 }}>
