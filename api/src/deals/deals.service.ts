@@ -123,6 +123,11 @@ export class DealsService {
   }
 
   // ── รายงานกิจกรรมดีล (funnel + win rate + pipeline ถ่วงน้ำหนัก + per-owner) ──
+  /**
+   * Deal Activity Report — ตารางต่อ "คนขาย × closer" ตามฟอร์มที่ตกลงกัน
+   * คอลัมน์: No. of Customer / Holding(reserve+booking) / Reservation / Open /
+   *          1st-2nd-3rd Follow Up (นับจำนวนครั้งที่ติดตาม/คุยในดีล) / Missed(not_meet_closer+cancelled)
+   */
   async report(user: RequestUser, f: { period?: string; owner?: string }) {
     const where: any = { deletedAt: null };
     const and: any[] = [];
@@ -134,98 +139,70 @@ export class DealsService {
     (where as any).dataScope = { not: 'legacy' };
     const reportFloor = await this.startDateFilter();
     if (reportFloor) (where.AND = where.AND ?? []).push({ createdAt: reportFloor });
-    const [stages, deals] = await Promise.all([
-      this.prisma.dealStage.findMany({ orderBy: { sortOrder: 'asc' } }),
-      this.prisma.booking.findMany({ where, take: 3000 }),
-    ]);
-    const now = new Date();
-    const stageMeta = new Map(stages.map((s) => [s.key, s]));
-    const val = (d: (typeof deals)[number]) => (d.sellingPrice ?? 0) - (d.discount ?? 0);
+    const deals = await this.prisma.booking.findMany({ where, take: 5000 });
 
-    // funnel ตาม stage
-    const funnel = stages.map((s) => {
-      const list = deals.filter((d) => d.status === s.key);
-      return { key: s.key, label: s.label, color: s.color, isWon: s.isWon, isLost: s.isLost,
-        count: list.length, units: list.reduce((n, d) => n + (d.unitCount || 0), 0), value: list.reduce((n, d) => n + val(d), 0) };
-    });
-
-    const won = deals.filter((d) => stageMeta.get(d.status)?.isWon);
-    const lost = deals.filter((d) => stageMeta.get(d.status)?.isLost);
-    const openDeals = deals.filter((d) => { const s = stageMeta.get(d.status); return s && !s.isWon && !s.isLost; });
-    const closed = won.length + lost.length;
-
-    // pipeline ถ่วงน้ำหนักด้วยโอกาสปิด (ใช้ค่าที่ตั้งไว้ ไม่มีก็คำนวณ AI)
-    const stageArr = stages.map((s) => ({ key: s.key, sortOrder: s.sortOrder, isWon: s.isWon, isLost: s.isLost }));
-    const weighted = openDeals.reduce((n, d) => {
-      const p = d.probability ?? this.computeAiProbability(d, stageArr, now).score;
-      return n + (val(d) * p) / 100;
-    }, 0);
-
-    // per-owner (sale)
-    const ownerIds = [...new Set(deals.map((d) => d.saleId).filter(Boolean))] as string[];
-    const users = ownerIds.length ? await this.prisma.user.findMany({ where: { id: { in: ownerIds } }, select: { id: true, name: true } }) : [];
-    const uName = new Map(users.map((u) => [u.id, u.name]));
-    const byOwner = ownerIds.map((oid) => {
-      const list = deals.filter((d) => d.saleId === oid);
-      const w = list.filter((d) => stageMeta.get(d.status)?.isWon).length;
-      const l = list.filter((d) => stageMeta.get(d.status)?.isLost).length;
-      return { ownerId: oid, name: uName.get(oid) ?? '—', total: list.length, won: w, lost: l,
-        openValue: list.filter((d) => { const s = stageMeta.get(d.status); return s && !s.isWon && !s.isLost; }).reduce((n, d) => n + val(d), 0) };
-    }).sort((a, b) => b.total - a.total);
-
-    // per-agent (เอเจนต์ผู้แนะนำ) — ดูค่าคอมต่อเอเจนต์; รวมค่าคอมจากดีลที่ปิดสำเร็จ
-    const agentMap = new Map<string, { name: string; total: number; won: number; wonValue: number; commission: number }>();
-    for (const d of deals) {
-      const name = (d.agentName ?? '').trim();
-      if (!name) continue;
-      const a = agentMap.get(name) ?? { name, total: 0, won: 0, wonValue: 0, commission: 0 };
-      a.total++;
-      if (stageMeta.get(d.status)?.isWon) {
-        a.won++;
-        const v = val(d);
-        a.wonValue += v;
-        // ค่าคอมโดยประมาณ = มูลค่า × commission% + cashback + cash bonus
-        a.commission += (v * (d.commissionPct ?? 0)) / 100 + (d.cashback ?? 0) + (d.cashBonus ?? 0);
-      }
-      agentMap.set(name, a);
+    // จำนวนครั้งที่ติดตาม/คุยต่อดีล = CustomerRecord (contact|conversation) ของ lead ที่ผูกกับดีล
+    const leadIds = [...new Set(deals.map((d) => d.leadId).filter(Boolean))] as string[];
+    const followByLead = new Map<string, number>();
+    if (leadIds.length) {
+      const grouped = await this.prisma.customerRecord.groupBy({
+        by: ['customerLeadId'],
+        where: { customerLeadId: { in: leadIds }, kind: { in: ['contact', 'conversation'] } },
+        _count: { _all: true },
+      }).catch(() => [] as { customerLeadId: string | null; _count: { _all: number } }[]);
+      for (const g of grouped) if (g.customerLeadId) followByLead.set(g.customerLeadId, g._count._all);
     }
-    const byAgent = [...agentMap.values()]
-      .map((a) => ({ ...a, wonValue: Math.round(a.wonValue), commission: Math.round(a.commission) }))
-      .sort((a, b) => b.commission - a.commission || b.total - a.total);
 
-    // ── Funnel เต็ม: Lead → Deal → Booking (กฎข้อ 18) ──
-    const leadScopeFloor = reportFloor ? { createdAt: reportFloor } : {};
-    const [leadTotal, leadQualified, leadConverted] = await Promise.all([
-      this.prisma.customerLead.count({ where: { dataScope: { not: 'legacy' }, ...leadScopeFloor } }),
-      this.prisma.customerLead.count({ where: { dataScope: { not: 'legacy' }, primaryType: { in: ['prospect', 'customer'] }, ...leadScopeFloor } }),
-      this.prisma.booking.count({ where: { deletedAt: null, dataScope: { not: 'legacy' }, leadId: { not: null }, ...(reportFloor ? { createdAt: reportFloor } : {}) } }),
-    ]);
-    // deal-stage layers (จับกลุ่ม stage สำคัญ)
-    const stageCount = (keys: string[]) => deals.filter((d) => keys.includes(d.status)).length;
-    const wonKeys = stages.filter((s) => s.isWon).map((s) => s.key);
-    const leadFunnel = [
-      { key: 'lead', label: 'Leads', count: leadTotal },
-      { key: 'qualified', label: 'Qualified', count: leadQualified },
-      { key: 'deal', label: 'Deals', count: deals.length },
-      { key: 'booking', label: 'Booking', count: stageCount(['booking', 'deposit', 'contract', 'transfer', ...wonKeys]) },
-      { key: 'contract', label: 'Contract', count: stageCount(['contract', 'transfer', ...wonKeys]) },
-      { key: 'transfer', label: 'Transfer', count: stageCount(['transfer', ...wonKeys]) },
-    ];
+    // ชื่อ sales / closer
+    const userIds = [...new Set(deals.flatMap((d) => [d.saleId, d.closerId]).filter(Boolean))] as string[];
+    const users = userIds.length ? await this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [];
+    const uName = new Map(users.map((u) => [u.id, u.name]));
 
-    return {
-      totals: {
-        deals: deals.length, open: openDeals.length, won: won.length, lost: lost.length,
-        winRate: closed ? Math.round((won.length / closed) * 100) : 0,
-        pipelineValue: openDeals.reduce((n, d) => n + val(d), 0),
-        weightedValue: Math.round(weighted),
-        wonValue: won.reduce((n, d) => n + val(d), 0),
-        overdue: openDeals.filter((d) => d.nextFollowUpAt && d.nextFollowUpAt < now).length,
-      },
-      leadFunnel, // Lead → Deal → Booking (ต้นน้ำถึงปลายน้ำ)
-      funnel,
-      byOwner,
-      byAgent, // ค่าคอมต่อเอเจนต์ผู้แนะนำ
-    };
+    const HOLDING = ['reserve', 'booking'];      // Holding = Reservation + Booking
+    const MISSED = ['not_meet_closer', 'cancelled']; // Missed = Not Meet Closer + Cancelled
+
+    // จัดกลุ่มตามคู่ (Sales, Closer) — หนึ่งแถวต่อคู่
+    interface Row {
+      saleId: string | null; salesName: string; closerId: string | null; closerName: string;
+      customerKeys: Set<string>; holding: number; reservation: number; open: number;
+      followUp1: number; followUp2: number; followUp3: number; missed: number;
+    }
+    const rows = new Map<string, Row>();
+    for (const d of deals) {
+      const key = `${d.saleId ?? ''}|${d.closerId ?? ''}`;
+      let r = rows.get(key);
+      if (!r) {
+        r = {
+          saleId: d.saleId ?? null, salesName: d.saleId ? uName.get(d.saleId) ?? '—' : 'Unassigned',
+          closerId: d.closerId ?? null, closerName: d.closerId ? uName.get(d.closerId) ?? '—' : '—',
+          customerKeys: new Set(), holding: 0, reservation: 0, open: 0,
+          followUp1: 0, followUp2: 0, followUp3: 0, missed: 0,
+        };
+        rows.set(key, r);
+      }
+      r.customerKeys.add(d.leadId || d.customerName || d.id);
+      if (HOLDING.includes(d.status)) r.holding++;
+      if (d.status === 'reserve') r.reservation++;
+      if (d.status === 'open') r.open++;
+      if (MISSED.includes(d.status)) r.missed++;
+      const fc = d.leadId ? followByLead.get(d.leadId) ?? 0 : 0;
+      if (fc >= 3) r.followUp3++; else if (fc === 2) r.followUp2++; else if (fc === 1) r.followUp1++;
+    }
+
+    const salesRows = [...rows.values()]
+      .map((r) => ({
+        saleId: r.saleId, salesName: r.salesName, closerId: r.closerId, closerName: r.closerName,
+        customers: r.customerKeys.size, holding: r.holding, reservation: r.reservation, open: r.open,
+        followUp1: r.followUp1, followUp2: r.followUp2, followUp3: r.followUp3, missed: r.missed,
+      }))
+      .sort((a, b) => b.customers - a.customers || a.salesName.localeCompare(b.salesName));
+
+    const COLS = ['customers', 'holding', 'reservation', 'open', 'followUp1', 'followUp2', 'followUp3', 'missed'] as const;
+    const totals = Object.fromEntries(
+      COLS.map((c) => [c, salesRows.reduce((n, r) => n + (r[c] as number), 0)]),
+    ) as Record<(typeof COLS)[number], number>;
+
+    return { salesRows, totals, dealCount: deals.length };
   }
 
   // ── ตัวเลือกฟิลเตอร์ (เฉพาะที่มีจริงบนบอร์ด) ──────────────────────────────

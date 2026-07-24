@@ -1092,17 +1092,28 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
   );
 }
 
-// ── Deal Activity Report (funnel + win rate + weighted pipeline + per-owner) ──
-type ReportResp = {
-  totals: {
-    deals: number; open: number; won: number; lost: number; winRate: number;
-    pipelineValue: number; weightedValue: number; wonValue: number; overdue: number;
-  };
-  leadFunnel: { key: string; label: string; count: number }[];
-  funnel: { key: string; label: string; color: string; isWon: boolean; isLost: boolean; count: number; units: number; value: number }[];
-  byOwner: { ownerId: string; name: string; total: number; won: number; lost: number; openValue: number }[];
-  byAgent: { name: string; total: number; won: number; wonValue: number; commission: number }[];
+// ── Deal Activity Report — Sale Assist table (per Sales × Closer × stage) ──
+type SalesRow = {
+  saleId: string | null; salesName: string; closerId: string | null; closerName: string;
+  customers: number; holding: number; reservation: number; open: number;
+  followUp1: number; followUp2: number; followUp3: number; missed: number;
 };
+type ReportResp = {
+  salesRows: SalesRow[];
+  totals: { customers: number; holding: number; reservation: number; open: number; followUp1: number; followUp2: number; followUp3: number; missed: number };
+  dealCount: number;
+};
+
+const REPORT_COLS: { key: keyof ReportResp['totals']; label: string }[] = [
+  { key: 'customers', label: 'No. of Customer' },
+  { key: 'holding', label: 'Holding' },
+  { key: 'reservation', label: 'Reservation' },
+  { key: 'open', label: 'Open' },
+  { key: 'followUp1', label: '1st Follow up' },
+  { key: 'followUp2', label: '2nd Follow Up' },
+  { key: 'followUp3', label: '3rd Follow Up' },
+  { key: 'missed', label: 'Missed' },
+];
 
 function DealReport({ owners, onClose }: { owners: { id: string; name: string }[]; onClose: () => void }) {
   const [data, setData] = useState<ReportResp | null>(null);
@@ -1118,15 +1129,29 @@ function DealReport({ owners, onClose }: { owners: { id: string; name: string }[
   }, [owner]);
   useEffect(() => { load(); }, [load]);
 
-  const t = data?.totals;
-  const maxFunnel = data ? Math.max(1, ...data.funnel.map((s) => s.count)) : 1;
+  const exportCsv = () => {
+    if (!data) return;
+    const head = ['Sales', 'Closer', ...REPORT_COLS.map((c) => c.label)];
+    const lines = data.salesRows.map((r) => [r.salesName, r.closerName, ...REPORT_COLS.map((c) => r[c.key])].join(','));
+    const totalLine = ['Total', '', ...REPORT_COLS.map((c) => data.totals[c.key])].join(',');
+    const csv = 'Sale Assist\n' + [head.join(','), ...lines, totalLine].join('\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = 'deal-activity-report.csv'; a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const numCell = (v: number) => (
+    <TableCell align="center" sx={{ fontVariantNumeric: 'tabular-nums' }}>{v || 0}</TableCell>
+  );
 
   return (
-    <Dialog open onClose={onClose} maxWidth="md" fullWidth>
+    <Dialog open onClose={onClose} maxWidth="lg" fullWidth>
       <DialogTitle>
         <Stack direction="row" alignItems="center" spacing={1}>
           <AssessmentIcon color="primary" />
           <Typography variant="h6" fontWeight={700} sx={{ flex: 1 }}>Deal Activity Report</Typography>
+          <Button size="small" variant="outlined" onClick={exportCsv} disabled={!data}>Export CSV</Button>
           <TextField
             size="small" select label="Owner" value={owner} onChange={(e) => setOwner(e.target.value)} sx={{ minWidth: 160 }}
           >
@@ -1138,128 +1163,48 @@ function DealReport({ owners, onClose }: { owners: { id: string; name: string }[
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 2 }}>{err}</Alert>}
         {!data && <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress /></Box>}
-        {t && (
+        {data && (
           <>
-            {/* KPI cards */}
-            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2,1fr)', sm: 'repeat(4,1fr)' }, gap: 1, mb: 2 }}>
-              <KpiBox label="Total deals" value={`${t.deals}`} sub={`Open ${t.open}`} />
-              <KpiBox label="Win rate" value={`${t.winRate}%`} sub={`Won ${t.won} · Lost ${t.lost}`} color="success.main" />
-              <KpiBox label="Pipeline" value={money(t.pipelineValue)} sub={`Weighted ${money(t.weightedValue)}`} />
-              <KpiBox label="Overdue follow-up" value={`${t.overdue}`} sub={`Won ${money(t.wonValue)}`} color={t.overdue ? 'error.main' : 'text.primary'} />
-            </Box>
-
-            {/* Full funnel: Lead → Deal → Booking */}
-            {data.leadFunnel && data.leadFunnel.length > 0 && (() => {
-              const maxLF = Math.max(1, ...data.leadFunnel.map((x) => x.count));
-              return (
-                <>
-                  <Typography fontWeight={600} fontSize={14} sx={{ mb: 1 }}>Lead → Deal → Booking</Typography>
-                  <Stack spacing={0.75} sx={{ mb: 2 }}>
-                    {data.leadFunnel.map((x, i) => {
-                      const prev = i > 0 ? data.leadFunnel[i - 1].count : x.count;
-                      const conv = prev > 0 ? Math.round((x.count / prev) * 100) : 0;
-                      return (
-                        <Box key={x.key}>
-                          <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.25 }}>
-                            <Typography fontSize={12} fontWeight={700} sx={{ flex: 1 }}>{x.label}</Typography>
-                            <Typography fontSize={12} color="text.secondary">
-                              {x.count.toLocaleString()}{i > 0 ? ` · ${conv}% of ${data.leadFunnel[i - 1].label}` : ''}
-                            </Typography>
-                          </Stack>
-                          <LinearProgress variant="determinate" value={(x.count / maxLF) * 100}
-                            sx={{ height: 14, borderRadius: 1, bgcolor: 'action.hover',
-                              '& .MuiLinearProgress-bar': { borderRadius: 1, bgcolor: ['#6366F1','#8B5CF6','#3B82F6','#0EA5E9','#14B8A6','#22C55E'][i % 6] } }} />
-                        </Box>
-                      );
-                    })}
-                  </Stack>
-                  <Divider sx={{ mb: 2 }} />
-                </>
-              );
-            })()}
-
-            {/* Funnel */}
-            <Typography fontWeight={600} fontSize={14} sx={{ mb: 1 }}>Funnel by Stage</Typography>
-            <Stack spacing={0.75} sx={{ mb: 2 }}>
-              {data.funnel.map((s) => (
-                <Box key={s.key}>
-                  <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.25 }}>
-                    <Box sx={{ width: 10, height: 10, borderRadius: '2px', bgcolor: s.color }} />
-                    <Typography fontSize={12} sx={{ flex: 1 }}>{s.label}</Typography>
-                    <Typography fontSize={12} color="text.secondary">{s.count} deals · {s.units} u · {money(s.value)}</Typography>
-                  </Stack>
-                  <LinearProgress
-                    variant="determinate" value={(s.count / maxFunnel) * 100}
-                    sx={{ height: 8, borderRadius: 1, '& .MuiLinearProgress-bar': { bgcolor: s.color } }}
-                  />
-                </Box>
-              ))}
-            </Stack>
-
-            {/* per-owner */}
-            {data.byOwner.length > 0 && (
-              <>
-                <Typography fontWeight={600} fontSize={14} sx={{ mb: 1 }}>By Owner</Typography>
-                <TableContainer component={Paper} variant="outlined">
-                  <Table size="small">
-                    <TableHead>
-                      <TableRow>
-                        <TableCell>Owner</TableCell>
-                        <TableCell align="right">Deals</TableCell>
-                        <TableCell align="right">Won</TableCell>
-                        <TableCell align="right">Lost</TableCell>
-                        <TableCell align="right">Open Pipeline</TableCell>
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {data.byOwner.map((o) => (
-                        <TableRow key={o.ownerId}>
-                          <TableCell>{o.name}</TableCell>
-                          <TableCell align="right">{o.total}</TableCell>
-                          <TableCell align="right">{o.won}</TableCell>
-                          <TableCell align="right">{o.lost}</TableCell>
-                          <TableCell align="right">{money(o.openValue)}</TableCell>
-                        </TableRow>
+            <Typography fontWeight={800} fontSize={15} sx={{ mb: 1 }}>Sale Assist</Typography>
+            <TableContainer component={Paper} variant="outlined" sx={{ overflowX: 'auto' }}>
+              <Table size="small" sx={{ '& th, & td': { whiteSpace: 'nowrap' } }}>
+                <TableHead>
+                  <TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'action.hover' } }}>
+                    <TableCell>Sales</TableCell>
+                    <TableCell>Closer</TableCell>
+                    {REPORT_COLS.map((c) => <TableCell key={c.key} align="center">{c.label}</TableCell>)}
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {data.salesRows.map((r, i) => (
+                    <TableRow key={`${r.saleId ?? 'x'}-${r.closerId ?? 'x'}-${i}`} hover>
+                      <TableCell sx={{ fontWeight: 600 }}>{r.salesName}</TableCell>
+                      <TableCell>{r.closerName}</TableCell>
+                      {REPORT_COLS.map((c) => numCell(r[c.key] as number))}
+                    </TableRow>
+                  ))}
+                  {data.salesRows.length === 0 && (
+                    <TableRow><TableCell colSpan={2 + REPORT_COLS.length}>
+                      <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>No deals in range.</Typography>
+                    </TableCell></TableRow>
+                  )}
+                </TableBody>
+                {data.salesRows.length > 0 && (
+                  <TableBody>
+                    <TableRow sx={{ '& td': { fontWeight: 800, borderTop: '2px solid', borderColor: 'divider' } }}>
+                      <TableCell>Total</TableCell>
+                      <TableCell />
+                      {REPORT_COLS.map((c) => (
+                        <TableCell key={c.key} align="center" sx={{ fontVariantNumeric: 'tabular-nums' }}>{data.totals[c.key] || 0}</TableCell>
                       ))}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-              </>
-            )}
-
-            {/* per-agent — ค่าคอมต่อAgentผู้แนะนำ */}
-            {data.byAgent && data.byAgent.length > 0 && (
-              <>
-                <Typography fontWeight={600} fontSize={14} sx={{ mt: 2, mb: 1 }}>👤 Commission by Referring Agent</Typography>
-                <TableContainer component={Paper} variant="outlined">
-                  <Table size="small">
-                    <TableHead>
-                      <TableRow>
-                        <TableCell>Agent</TableCell>
-                        <TableCell align="right">Deals</TableCell>
-                        <TableCell align="right">Won</TableCell>
-                        <TableCell align="right">Won value</TableCell>
-                        <TableCell align="right">Commission (est.)</TableCell>
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {data.byAgent.map((a) => (
-                        <TableRow key={a.name}>
-                          <TableCell>{a.name}</TableCell>
-                          <TableCell align="right">{a.total}</TableCell>
-                          <TableCell align="right">{a.won}</TableCell>
-                          <TableCell align="right">{money(a.wonValue)}</TableCell>
-                          <TableCell align="right" sx={{ fontWeight: 700 }}>{a.commission > 0 ? money(a.commission) : '—'}</TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-                <Typography fontSize={10.5} color="text.secondary" sx={{ mt: 0.5 }}>
-                  * Est. commission = won value × Commission% + Cashback + Cash Bonus (from won deals)
-                </Typography>
-              </>
-            )}
+                    </TableRow>
+                  </TableBody>
+                )}
+              </Table>
+            </TableContainer>
+            <Typography fontSize={10.5} color="text.secondary" sx={{ mt: 1 }}>
+              Holding = Reservation + Booking · Missed = Not Meet Closer + Cancelled · 1st/2nd/3rd Follow Up = number of follow-up / conversation logs on the deal ({data.dealCount} deals)
+            </Typography>
           </>
         )}
       </DialogContent>
@@ -1268,15 +1213,6 @@ function DealReport({ owners, onClose }: { owners: { id: string; name: string }[
   );
 }
 
-function KpiBox({ label, value, sub, color }: { label: string; value: string; sub?: string; color?: string }) {
-  return (
-    <Paper variant="outlined" sx={{ p: 1.25 }}>
-      <Typography fontSize={11} color="text.secondary">{label}</Typography>
-      <Typography fontSize={20} fontWeight={700} sx={{ color: color ?? 'text.primary', lineHeight: 1.2 }}>{value}</Typography>
-      {sub && <Typography fontSize={10.5} color="text.secondary">{sub}</Typography>}
-    </Paper>
-  );
-}
 
 // ── Create Dealใหม่จากบอร์ด ────────────────────────────────────────────────
 function NewDealDialog({ users, agencies, stages, onClose, onCreated }: {
