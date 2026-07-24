@@ -45,6 +45,7 @@ import NotificationsPage from './pages/NotificationsPage';
 import SiteVisitReportPage from './pages/SiteVisitReportPage';
 import VisitSummaryReportPage from './pages/VisitSummaryReportPage';
 import AgencyInfoFormPage from './pages/AgencyInfoFormPage';
+import AgencyDetailPage from './pages/AgencyDetailPage';
 import SettingsPage from './pages/SettingsPage';
 import DailyComplianceSettingsPage from './pages/DailyComplianceSettingsPage';
 import ManagementDashboard from './pages/management/ManagementDashboard';
@@ -135,6 +136,7 @@ export default function App() {
             <Route path="/agencies" element={<AgencyHub />} />
             <Route path="/agency-transfers" element={<AgencyTransfersPage />} />
             <Route path="/agencies/:id/form" element={<AgencyInfoFormPage />} />
+            <Route path="/agencies/:id" element={<AgencyDetailPage />} />
             <Route path="/agency-location-verification" element={<AgencyLocationVerificationPage />} />
             <Route path="/office-visits" element={<Navigate to="/plans?tab=office" replace />} />
             <Route path="/help-requests" element={<HelpRequestsPage />} />

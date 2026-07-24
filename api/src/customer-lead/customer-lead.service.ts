@@ -87,9 +87,11 @@ export class CustomerLeadService {
     followup?: string; recent?: string; ageMin?: string; ageMax?: string;
     from?: string; to?: string; // ช่วงวันที่เพิ่มเข้าระบบ
     sort?: string; dir?: string; page?: string; limit?: string;
+    agencyId?: string;
   }) {
     const where: Prisma.CustomerLeadWhereInput = {};
     if (params.primaryType && params.primaryType !== 'all') where.primaryType = params.primaryType;
+    if (params.agencyId) where.agencyId = params.agencyId;
 
     // scope: me / team / company
     if (params.scope === 'me' && params.employeeId) where.ownerIds = { has: params.employeeId };

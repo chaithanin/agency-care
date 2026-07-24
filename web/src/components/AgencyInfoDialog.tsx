@@ -110,8 +110,8 @@ export default function AgencyInfoDialog({
                     component="a" href={`tel:${data.phone}`}>Call</Button>
                 )}
                 <Button size="small" variant="outlined" startIcon={<OpenInNewIcon />}
-                  component="a" href={`/agencies?search=${encodeURIComponent(data.name ?? '')}`} target="_blank">
-                  Open in Agencies
+                  component="a" href={`/agencies/${agencyId}`} target="_blank">
+                  Open full page
                 </Button>
               </Stack>
             </>

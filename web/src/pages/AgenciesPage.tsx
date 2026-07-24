@@ -946,7 +946,7 @@ export default function AgenciesPage() {
                       <Checkbox size="small" sx={{ p: 0.25 }} checked={isSelected} onChange={() => toggleSelect(a.id)} />
                       <Box sx={{ minWidth: 0 }}>
                         <Typography variant="body2" sx={{ cursor: 'pointer', color: 'primary.main', fontWeight: 600, '&:hover': { textDecoration: 'underline' } }}
-                          onClick={() => setTimelineFor(a)}>
+                          onClick={() => navigate(`/agencies/${a.id}`)}>
                           {a.name}
                         </Typography>
                         <Typography variant="caption" color="text.secondary" sx={{ cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
