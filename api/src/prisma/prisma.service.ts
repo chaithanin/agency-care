@@ -1658,6 +1658,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     ).catch((e) => this.logger.warn(`national_id unique index skipped: ${e?.message ?? e}`));
     // Help Request แนบไฟล์/สกรีนช็อต
     await this.$executeRawUnsafe(`ALTER TABLE "help_requests" ADD COLUMN IF NOT EXISTS "attachments" JSONB NOT NULL DEFAULT '[]'`).catch(() => {});
+    // Deal report status (Follow-up/Report Status ที่ Sales เลือกเอง)
+    await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "report_status" TEXT`).catch(() => {});
     this.logger.log('Agency profile fields ready');
 
     // ── People structure: Department / Position / Zone + ฟิลด์ใหม่ของ Employee ──

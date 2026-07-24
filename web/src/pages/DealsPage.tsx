@@ -29,6 +29,17 @@ import { exportTableToPdf } from '../utils/exportPdf';
 import { useAuth } from '../auth/AuthContext';
 import { useRealtime } from '../realtime/realtime';
 
+// Follow-up / Report Status ที่ Sales เลือกเอง (แยกจาก pipeline stage) — feed Deal Activity Report
+const REPORT_STATUS_OPTS: { key: string; label: string }[] = [
+  { key: 'holding', label: 'Holding' },
+  { key: 'reservation', label: 'Reservation' },
+  { key: 'open', label: 'Open' },
+  { key: 'first_follow_up', label: '1st Follow up' },
+  { key: 'second_follow_up', label: '2nd Follow Up' },
+  { key: 'third_follow_up', label: '3rd Follow Up' },
+  { key: 'missed', label: 'Missed' },
+];
+
 type Deal = {
   id: string; bookingNo: string | null; dealName: string | null; stage: string;
   customerName: string | null; customerPhone: string | null;
@@ -636,6 +647,7 @@ type DealFull = {
   objection: string | null; probability: number | null; probabilityNote: string | null;
   nextFollowUpAt: string | null; commissionPct: number | null; cashback: number | null; cashBonus: number | null;
   unitCount: number; labels: string[]; interestedProjects: string[];
+  reportStatus: string | null;
 };
 type DetailResp = {
   deal: DealFull & { saleId: string | null; closerId: string | null; agencyId: string | null; leadId: string | null; lostReason?: string | null };
@@ -700,6 +712,7 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
         dealName: d.dealName ?? '', customerPhone: d.customerPhone ?? '',
         objection: d.objection ?? '', probability: d.probability ?? '',
         probabilityNote: d.probabilityNote ?? '',
+        reportStatus: d.reportStatus ?? '',
         nextFollowUp: toLocalInput(d.nextFollowUpAt),
         commissionPct: d.commissionPct ?? '', cashback: d.cashback ?? '', cashBonus: d.cashBonus ?? '',
         unitCount: d.unitCount ?? 1,
@@ -762,6 +775,7 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
       await api.patch(`/deals/${id}`, {
         dealName: form.dealName, customerPhone: form.customerPhone,
         objection: form.objection, probability: form.probability, probabilityNote: form.probabilityNote,
+        reportStatus: form.reportStatus || null,
         nextFollowUpAt: fromLocalInput(form.nextFollowUp),
         commissionPct: form.commissionPct, cashback: form.cashback, cashBonus: form.cashBonus,
         unitCount: form.unitCount,
@@ -835,6 +849,14 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
 
             <Stack spacing={1.5}>
               <TextField size="small" label="Deal name" value={form.dealName} onChange={f('dealName')} fullWidth />
+              <TextField
+                size="small" select label="Follow-up / Report Status"
+                value={form.reportStatus ?? ''} onChange={f('reportStatus')} fullWidth
+                helperText="Sales report status — feeds the Deal Activity Report (separate from pipeline stage)"
+              >
+                <MenuItem value=""><em>— Not set —</em></MenuItem>
+                {REPORT_STATUS_OPTS.map((o) => <MenuItem key={o.key} value={o.key}>{o.label}</MenuItem>)}
+              </TextField>
               <TextField size="small" label="Customer phone" value={form.customerPhone} onChange={f('customerPhone')} fullWidth />
               <TextField
                 size="small" label="Objection / reason not booked" value={form.objection}
@@ -1222,7 +1244,7 @@ function NewDealDialog({ users, agencies, stages, onClose, onCreated }: {
   onClose: () => void; onCreated: (id: string) => void;
 }) {
   const [f, setF] = useState<Record<string, any>>({
-    customerName: '', customerPhone: '', dealName: '', projectName: '',
+    customerName: '', customerPhone: '', dealName: '', projectName: '', reportStatus: '',
     agencyId: '', saleId: '', closerId: '', stage: stages[0]?.key ?? 'open',
     sellingPrice: '', discount: '', unitCount: 1,
   });
@@ -1316,6 +1338,10 @@ function NewDealDialog({ users, agencies, stages, onClose, onCreated }: {
             </TextField>
             <TextField size="small" label="Project" value={f.projectName} onChange={set('projectName')} sx={{ flex: 1 }} />
           </Stack>
+          <TextField size="small" select label="Follow-up / Report Status" value={f.reportStatus} onChange={set('reportStatus')} fullWidth>
+            <MenuItem value=""><em>— Not set —</em></MenuItem>
+            {REPORT_STATUS_OPTS.map((o) => <MenuItem key={o.key} value={o.key}>{o.label}</MenuItem>)}
+          </TextField>
           <Stack direction="row" spacing={1}>
             <TextField size="small" type="number" label="Selling price" value={f.sellingPrice} onChange={set('sellingPrice')} sx={{ flex: 1 }} />
             <TextField size="small" type="number" label="Discount" value={f.discount} onChange={set('discount')} sx={{ flex: 1 }} />

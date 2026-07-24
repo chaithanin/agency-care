@@ -160,6 +160,11 @@ export class DealsService {
 
     const HOLDING = ['reserve', 'booking'];      // Holding = Reservation + Booking
     const MISSED = ['not_meet_closer', 'cancelled']; // Missed = Not Meet Closer + Cancelled
+    // Sales เลือก Report Status เอง → นับตรง ๆ (mapping ค่า → คอลัมน์)
+    const RS_COL: Record<string, 'holding' | 'reservation' | 'open' | 'followUp1' | 'followUp2' | 'followUp3' | 'missed'> = {
+      holding: 'holding', reservation: 'reservation', open: 'open',
+      first_follow_up: 'followUp1', second_follow_up: 'followUp2', third_follow_up: 'followUp3', missed: 'missed',
+    };
 
     // จัดกลุ่มตามคู่ (Sales, Closer) — หนึ่งแถวต่อคู่
     interface Row {
@@ -181,12 +186,19 @@ export class DealsService {
         rows.set(key, r);
       }
       r.customerKeys.add(d.leadId || d.customerName || d.id);
-      if (HOLDING.includes(d.status)) r.holding++;
-      if (d.status === 'reserve') r.reservation++;
-      if (d.status === 'open') r.open++;
-      if (MISSED.includes(d.status)) r.missed++;
-      const fc = d.leadId ? followByLead.get(d.leadId) ?? 0 : 0;
-      if (fc >= 3) r.followUp3++; else if (fc === 2) r.followUp2++; else if (fc === 1) r.followUp1++;
+      // ถ้า Sales เลือก Report Status ไว้ → นับตามนั้นตรง ๆ
+      const col = d.reportStatus ? RS_COL[d.reportStatus] : undefined;
+      if (col) {
+        r[col]++;
+      } else {
+        // ไม่ได้เลือก → คำนวณจาก stage/จำนวนครั้งที่ติดตาม (fallback)
+        if (HOLDING.includes(d.status)) r.holding++;
+        if (d.status === 'reserve') r.reservation++;
+        if (d.status === 'open') r.open++;
+        if (MISSED.includes(d.status)) r.missed++;
+        const fc = d.leadId ? followByLead.get(d.leadId) ?? 0 : 0;
+        if (fc >= 3) r.followUp3++; else if (fc === 2) r.followUp2++; else if (fc === 1) r.followUp1++;
+      }
     }
 
     const salesRows = [...rows.values()]
@@ -423,6 +435,7 @@ export class DealsService {
         bookingNo,
         status: stageKey,
         stageChangedAt: new Date(),
+        reportStatus: str(dto.reportStatus),
         dealName: str(dto.dealName),
         customerName: str(dto.customerName),
         customerPhone: str(dto.customerPhone),
@@ -997,6 +1010,7 @@ export class DealsService {
       if ((before as any)[k] !== v) changes.push(k);
     };
     set('dealName', str(dto.dealName));
+    set('reportStatus', str(dto.reportStatus)); // Follow-up / Report Status ที่ Sales เลือก
     set('objection', str(dto.objection));
     set('probabilityNote', str(dto.probabilityNote));
     set('customerPhone', str(dto.customerPhone));
