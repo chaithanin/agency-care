@@ -20,6 +20,17 @@ export default function AgencyInfoDialog({
   const [data, setData] = useState<any | null>(null);
   const [err, setErr] = useState('');
   const [editOpen, setEditOpen] = useState(false);
+  const [requesting, setRequesting] = useState(false);
+  const requestAgency = async () => {
+    if (!agencyId) return;
+    const reason = window.prompt('Why do you want to take over this agency? (optional)') ?? undefined;
+    setRequesting(true);
+    try {
+      await api.post('/agency-transfers', { agencyId, reason, kind: 'transfer' });
+      setErr('');
+      window.alert('Request sent — a manager will review it.');
+    } catch (e) { setErr(errMsg(e)); } finally { setRequesting(false); }
+  };
 
   const load = () => {
     if (!agencyId) return;
@@ -112,6 +123,8 @@ export default function AgencyInfoDialog({
             onClick={() => setEditOpen(true)} sx={{ mr: 'auto' }}>
             Edit / add details
           </Button>
+          {/* ขอโอน/ดึง agency นี้มาดูแล (Pull Agency) */}
+          <Button disabled={!data || requesting} onClick={requestAgency}>Request agency</Button>
           <Button onClick={onClose}>Close</Button>
         </DialogActions>
       </Dialog>

@@ -57,6 +57,7 @@ import { OnboardingModule } from './onboarding/onboarding.module';
 import { ProjectModule } from './project/project.module';
 import { AgencyMatrixModule } from './agency-matrix/agency-matrix.module';
 import { PeopleModule } from './people/people.module';
+import { AgencyTransferModule } from './agency-transfer/agency-transfer.module';
 import { LocationModule } from './location/location.module';
 import { BookingModule } from './booking/booking.module';
 import { DealsModule } from './deals/deals.module';
@@ -147,6 +148,7 @@ import { LegacyModule } from './legacy/legacy.module';
     ProjectModule,
     AgencyMatrixModule,
     PeopleModule,
+    AgencyTransferModule,
     LocationModule,
     BookingModule,
     DealsModule,

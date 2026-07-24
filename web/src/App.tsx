@@ -28,6 +28,7 @@ import PipelinePage from './pages/PipelinePage';
 import UsersPage from './pages/UsersPage';
 import PeopleMasterPage from './pages/PeopleMasterPage';
 import RolesPage from './pages/RolesPage';
+import AgencyTransfersPage from './pages/AgencyTransfersPage';
 import CalendarPage from './pages/CalendarPage';
 import PremiumActivityCalendar from './pages/PremiumActivityCalendar';
 import ModernDashboard from './pages/ModernDashboard';
@@ -132,6 +133,7 @@ export default function App() {
             <Route path="/" element={<Navigate to="/home" replace />} />
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/agencies" element={<AgencyHub />} />
+            <Route path="/agency-transfers" element={<AgencyTransfersPage />} />
             <Route path="/agencies/:id/form" element={<AgencyInfoFormPage />} />
             <Route path="/agency-location-verification" element={<AgencyLocationVerificationPage />} />
             <Route path="/office-visits" element={<Navigate to="/plans?tab=office" replace />} />

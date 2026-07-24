@@ -402,6 +402,7 @@ model Agency {
   updatedAt         DateTime  @updatedAt @map("updated_at")
 
   assignments      AgencyAssignment[]
+  transferRequests AgencyTransferRequest[]
   staff            AgencyStaff[]
   visitPlans       VisitPlan[]
   models           Model[] // อุปกรณ์ที่อยู่ที่ร้านนี้ตอนนี้
@@ -463,6 +464,28 @@ model VisitWorkPhoto {
 // ============================================================
 // 4) agency_assignments — มอบหมาย Agency ให้เซลส์
 // ============================================================
+// ขอโอน/ดึง agency จากคนอื่น (Pull Agency) — ต้องผ่าน manager อนุมัติ
+model AgencyTransferRequest {
+  id             String    @id @default(cuid())
+  agencyId       String    @map("agency_id")
+  fromEmployeeId String?   @map("from_employee_id") // เจ้าของเดิม (ว่างได้ถ้ายังไม่มีใครดูแล)
+  toEmployeeId   String    @map("to_employee_id")   // คนที่จะรับไปดูแล
+  requestedById  String    @map("requested_by_id")  // user ที่กดขอ
+  reason         String?
+  kind           String    @default("transfer")     // transfer = ย้ายขาด, share = ขอใช้ร่วม
+  status         String    @default("pending")       // pending | approved | rejected | cancelled
+  decidedById    String?   @map("decided_by_id")
+  decidedAt      DateTime? @map("decided_at")
+  decisionNote   String?   @map("decision_note")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  agency Agency @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@index([agencyId])
+  @@map("agency_transfer_requests")
+}
+
 model AgencyAssignment {
   id         String   @id @default(cuid())
   agencyId   String   @map("agency_id")

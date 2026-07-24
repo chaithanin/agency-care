@@ -1695,6 +1695,23 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       ).catch(() => {});
     }
     await this.seedPeopleMasterData();
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "agency_transfer_requests" (
+        "id" TEXT PRIMARY KEY,
+        "agency_id" TEXT NOT NULL,
+        "from_employee_id" TEXT,
+        "to_employee_id" TEXT NOT NULL,
+        "requested_by_id" TEXT NOT NULL,
+        "reason" TEXT,
+        "kind" TEXT NOT NULL DEFAULT 'transfer',
+        "status" TEXT NOT NULL DEFAULT 'pending',
+        "decided_by_id" TEXT,
+        "decided_at" TIMESTAMP(3),
+        "decision_note" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "atr_status_idx" ON "agency_transfer_requests" ("status")`).catch(() => {});
+    this.logger.log('Agency transfer requests ready');
     this.logger.log('People structure (department/position/zone) ready');
   }
 
