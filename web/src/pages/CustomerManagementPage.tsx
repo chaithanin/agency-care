@@ -116,7 +116,9 @@ export default function CustomerManagementPage() {
     try { return JSON.parse(localStorage.getItem('cust_cols') || '{}'); } catch { return {}; }
   });
   const setCols = (c: Record<string, boolean>) => { setColsState(c); localStorage.setItem('cust_cols', JSON.stringify(c)); };
-  const show = (k: string) => cols[k] !== false;
+  // ซ่อนคอลัมน์รองที่ทำให้ตารางกว้างเกินจอโดยดีฟอลต์ — เปิดเพิ่มได้ที่เมนู Columns
+  const DEFAULT_HIDDEN = new Set(['interestedIn', 'ongoing', 'thisYear', 'satisfaction', 'age', 'dealStage']);
+  const show = (k: string) => (k in cols ? cols[k] !== false : !DEFAULT_HIDDEN.has(k));
   const [employees, setEmployees] = useState<{ id: string; name: string; code: string }[]>([]);
 
   // URL-synced state
