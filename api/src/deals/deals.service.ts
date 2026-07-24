@@ -245,18 +245,21 @@ export class DealsService {
       d.saleId ? this.prisma.user.findUnique({ where: { id: d.saleId }, select: { name: true } }).catch(() => null) : null,
       d.agencyId ? this.prisma.agency.findUnique({ where: { id: d.agencyId }, select: { name: true } }).catch(() => null) : null,
     ]);
-    // คีย์ตรงกับหัวคอลัมน์ที่ CTN Booking อ่าน (fetchBookings) — ส่งทั้งแบบหัวตารางและ snake_case กันพลาด
+    // คีย์ตรงกับหัวคอลัมน์จริงของ Google Sheet (ดูจาก doGet): BookingID/Project/Room/Type/Customer/...
     const row: Record<string, unknown> = {
-      'Booking ID': d.bookingNo, booking_id: d.bookingNo,
-      Room: d.unit ?? '', Type: d.roomType ?? '',
-      Price: d.sellingPrice ?? '', price: d.sellingPrice ?? '',
-      Note: d.dealName ?? d.note ?? '',
-      Customer: d.customerName ?? '', customer: d.customerName ?? '',
-      Mobile: d.customerPhone ?? '', mobile: d.customerPhone ?? '',
-      Sale: sale?.name ?? '', sale: sale?.name ?? '',
-      Agency: agency?.name ?? d.agentName ?? '', agency: agency?.name ?? d.agentName ?? '',
-      Payment: d.paymentMethod ?? '', payment: d.paymentMethod ?? '',
+      BookingID: d.bookingNo,
       Project: d.projectName ?? '',
+      Room: d.unit ?? '',
+      Type: d.roomType ?? '',
+      Status: 'Booked',
+      Note: d.dealName ?? d.note ?? '',
+      Customer: d.customerName ?? '',
+      Mobile: d.customerPhone ?? '',
+      Sale: sale?.name ?? '',
+      Agency: agency?.name ?? d.agentName ?? '',
+      Payment: d.paymentMethod ?? '',
+      // เผื่อ doPost อ่านคีย์แบบอื่น
+      'Booking ID': d.bookingNo, booking_id: d.bookingNo, customer: d.customerName ?? '', mobile: d.customerPhone ?? '',
     };
     const url = process.env.CTN_BOOKING_SCRIPT_URL || CTN_BOOKING_URL_DEFAULT;
     let ok = false; let status = 0; let responseText = '';
