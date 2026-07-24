@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useRealtime } from '../realtime/realtime';
 import {
   Box, Typography, Paper, Stack, Button, Chip, Table, TableHead, TableRow, TableCell, TableBody,
   Dialog, DialogTitle, DialogContent, DialogActions, TextField, MenuItem, Grid, IconButton,
@@ -75,6 +76,8 @@ export default function BookingPage() {
       .catch((e) => setError(errMsg(e))).finally(() => setLoading(false));
   }, [filter]);
   useEffect(() => { load(); }, [load]);
+  // Booking = Deal ตารางเดียวกัน — ฟัง channel เดียวกับ Deals ให้ sync กัน
+  useRealtime('deals', load);
   useEffect(() => {
     api.get('/projects').then((r) => setProjects(r.data)).catch(() => {});
     api.get('/users').then((r) => setUsers(Array.isArray(r.data) ? r.data : (r.data?.users ?? []))).catch(() => {});

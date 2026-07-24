@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { AuditService } from '../audit/audit.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 
 // ลำดับ workflow: reserve → booking → deposit → contract → transfer → completed
 export const BOOKING_STAGES = ['reserve', 'booking', 'deposit', 'contract', 'transfer', 'completed'] as const;
@@ -11,7 +12,11 @@ export class BookingService {
   constructor(
     private prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly realtime: RealtimeGateway,
   ) {}
+
+  /** Booking = Deal ตารางเดียวกัน — แจ้ง channel 'deals' ให้ทั้งสองหน้า refresh */
+  private syncDeals(id?: string) { this.realtime.emitChange('deals', id ? { id } : {}); }
 
   private isManager(user: RequestUser) {
     const roles = ['manager', 'super_admin', 'admin', 'closer'];
@@ -27,10 +32,21 @@ export class BookingService {
   }
 
   async list(user: RequestUser, params: { status?: string }) {
-    const where: Record<string, unknown> = {};
+    // Booking กับ Deal คือตารางเดียวกัน — ต้อง sync ตัวกรองให้ตรงกับหน้า Deals
+    // ไม่งั้น /bookings โชว์ legacy/ที่ถูกลบ/ก่อนวันเริ่ม ในขณะที่ /deals ไม่โชว์
+    const where: Record<string, unknown> = {
+      deletedAt: null,                    // ดีลที่ลบแล้วไม่โชว์ (เหมือน /deals)
+      dataScope: { not: 'legacy' },       // ข้อมูล import อยู่ที่ /venio
+    };
     if (params.status) where.status = params.status;
     // RBAC: sales เห็นเฉพาะของตัวเอง
     if (!this.isManager(user)) where.OR = [{ saleId: user.id }, { createdById: user.id }];
+    // วันเริ่มต้นเดียวกับ Deals (ตั้งใน Deals → Stage Settings)
+    const setting = await this.prisma.dealsSetting.findUnique({ where: { id: 'singleton' } }).catch(() => null);
+    if (setting?.startDate) {
+      const d = new Date(`${setting.startDate}T00:00:00.000Z`);
+      if (!isNaN(d.getTime())) where.createdAt = { gte: d };
+    }
     const rows = await this.prisma.booking.findMany({ where, orderBy: { createdAt: 'desc' }, take: 500 });
 
     // resolve ชื่อ agency / project / sale (ไม่มี relation ตรง — join เอง)
@@ -89,6 +105,7 @@ export class BookingService {
     await this.audit.log(user.id, 'create', 'booking', b.id, {
       after: { agency: b.agencyId, project: b.projectId ?? b.projectName, stage: b.status },
     });
+    this.syncDeals(b.id);
     return b;
   }
 
@@ -105,6 +122,7 @@ export class BookingService {
       }
     }
     const b = await this.prisma.booking.update({ where: { id }, data: data as never });
+    this.syncDeals(id);
     await this.audit.log(userId, 'update', 'booking', id, { changes: Object.keys(data) });
     return b;
   }
@@ -117,6 +135,7 @@ export class BookingService {
     if (idx < 0 || idx >= BOOKING_STAGES.length - 1) throw new BadRequestException('Already at the final status');
     const nextStage = BOOKING_STAGES[idx + 1];
     const updated = await this.prisma.booking.update({ where: { id }, data: { status: nextStage } });
+    this.syncDeals(id);
     await this.audit.log(userId, 'update', 'booking', id, { changes: ['stage'], stage: nextStage });
     return updated;
   }
@@ -130,6 +149,7 @@ export class BookingService {
     if (idx <= 0) throw new BadRequestException('Already at the first status');
     const prevStage = BOOKING_STAGES[idx - 1];
     const updated = await this.prisma.booking.update({ where: { id }, data: { status: prevStage } });
+    this.syncDeals(id);
     await this.audit.log(userId, 'update', 'booking', id, { changes: ['stage'], stage: prevStage, direction: 'back' });
     return updated;
   }
@@ -138,6 +158,7 @@ export class BookingService {
     // คืนห้องเป็น available
     await this.prisma.unit.updateMany({ where: { bookingId: id }, data: { status: 'available', bookingId: null } }).catch(() => {});
     const b = await this.prisma.booking.update({ where: { id }, data: { status: 'cancelled', lostReason: lostReason || null } });
+    this.syncDeals(id);
     // soft-cancel → action 'update'
     await this.audit.log(userId, 'update', 'booking', id, { status: 'cancelled', lostReason: lostReason || null });
     return b;
