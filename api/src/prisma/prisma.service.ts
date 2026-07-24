@@ -1651,6 +1651,11 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
        WHERE "office_type" IS NULL AND "physical_office" = true`,
     ).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "lead_type" TEXT`).catch(() => {});
+    // National ID / Tax ID ของ lead — ต้องไม่ซ้ำ (partial unique index: อนุญาต NULL ได้หลายแถว)
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "national_id" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(
+      `CREATE UNIQUE INDEX IF NOT EXISTS "customer_leads_national_id_key" ON "customer_leads" ("national_id") WHERE "national_id" IS NOT NULL`,
+    ).catch((e) => this.logger.warn(`national_id unique index skipped: ${e?.message ?? e}`));
     this.logger.log('Agency profile fields ready');
 
     // ── People structure: Department / Position / Zone + ฟิลด์ใหม่ของ Employee ──

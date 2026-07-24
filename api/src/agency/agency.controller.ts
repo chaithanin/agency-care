@@ -128,9 +128,10 @@ export class AgencyController {
     @Query('name') name: string,
     @Query('phone') phone?: string,
     @Query('email') email?: string,
+    @Query('taxId') taxId?: string,
     @Query('excludeId') excludeId?: string,
   ) {
-    return this.service.checkDuplicate(name, phone, email, excludeId);
+    return this.service.checkDuplicate(name, phone, email, taxId, excludeId);
   }
 
   @Roles('admin', 'closer')

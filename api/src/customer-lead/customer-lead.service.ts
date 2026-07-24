@@ -19,6 +19,10 @@ const last4 = (p?: string | null) => {
   const digits = (p ?? '').replace(/\D/g, '');
   return digits.length >= 4 ? digits.slice(-4) : '';
 };
+// National ID / Tax ID → เก็บ/เทียบแบบไม่มีขีดหรือเว้นวรรค (รองรับ passport = ตัวอักษรด้วย)
+export const normId = (v?: string | null) => (v ?? '').replace(/[\s-]/g, '').toUpperCase() || '';
+// เบอร์โทร → digits only เพื่อเทียบซ้ำ
+const normPhone = (p?: string | null) => (p ?? '').replace(/\D/g, '');
 export function buildMatchKey(firstName?: string | null, lastName?: string | null, phone?: string | null) {
   return `${norm(firstName)}|${norm(lastName)}|${last4(phone)}`;
 }
@@ -276,14 +280,48 @@ export class CustomerLeadService {
    * อ่อน (เตือนเฉยๆ): Booking, UnitRequest — เก็บแต่ชื่อ ไม่มีเบอร์ เทียบครบเกณฑ์ไม่ได้
    */
   async checkDuplicate(params: {
-    firstName?: string; lastName?: string; phone?: string; mobile?: string; excludeId?: string;
+    firstName?: string; lastName?: string; phone?: string; mobile?: string; nationalId?: string; excludeId?: string;
   }) {
     const fn = norm(params.firstName);
     const ln = norm(params.lastName);
     const full = [fn, ln].filter(Boolean).join(' ');
     const keys = [last4(params.phone), last4(params.mobile)].filter(Boolean);
+
+    // ── National ID / Tax ID: ต้องไม่ซ้ำ (บล็อก) — เทียบอิสระจากชื่อ ──
+    const nid = normId(params.nationalId);
+    let nationalIdTaken: { name: string; owner: string } | null = null;
+    if (nid) {
+      const hit = await this.prisma.customerLead.findFirst({
+        where: { nationalId: nid, ...(params.excludeId ? { id: { not: params.excludeId } } : {}) },
+        select: { name: true, ownerName: true, ownerIds: true, agencyName: true },
+      }).catch(() => null);
+      if (hit) {
+        const owners = [...(hit.ownerIds ?? []), hit.ownerName].filter(Boolean);
+        const empNames = hit.ownerIds?.length
+          ? await this.prisma.employee.findMany({ where: { id: { in: hit.ownerIds } }, select: { name: true } }).then((e) => e.map((x) => x.name)).catch(() => [])
+          : [];
+        nationalIdTaken = { name: hit.name, owner: [...empNames, hit.agencyName, hit.ownerName].filter(Boolean).join(', ') || '—' };
+      }
+    }
+
+    // ── เบอร์โทรซ้ำ: เตือนเท่านั้น ไม่บล็อก — เทียบทั้งเบอร์เต็ม (digits) ──
+    const phones = [normPhone(params.phone), normPhone(params.mobile)].filter((p) => p.length >= 6);
+    let phoneDuplicates: { id: string; name: string; phone: string }[] = [];
+    if (phones.length) {
+      const rows = await this.prisma.customerLead.findMany({
+        where: {
+          ...(params.excludeId ? { id: { not: params.excludeId } } : {}),
+          OR: [{ phone: { in: phones } }, { mobile: { in: phones } }],
+        },
+        select: { id: true, name: true, phone: true, mobile: true }, take: 10,
+      }).catch(() => [] as any[]);
+      phoneDuplicates = rows.map((r) => ({ id: r.id, name: r.name, phone: r.phone || r.mobile || '' }));
+    }
+
+    const extra = { nationalIdTaken, phoneDuplicates };
+
     // ต้องมีชื่อ + อย่างน้อย 1 เบอร์ จึงจะเทียบตามเกณฑ์ได้
-    if (!full) return { checked: false, blocked: false, matches: [], weakMatches: [], reason: 'ต้องมีชื่อ' };
+    if (!full) return { checked: false, blocked: false, matchKey: null as string | null, matches: [], expiredMatches: [], weakMatches: [], reason: 'ต้องมีชื่อ', ...extra };
 
     const nameWhere: Prisma.CustomerLeadWhereInput = {
       OR: [
@@ -405,6 +443,7 @@ export class CustomerLeadService {
       expiredMatches: matches.filter((m) => !m.active),   // เคยเป็นของใคร แต่พ้น 6 เดือนแล้ว → เคลมได้
       weakMatches,
       reason: keys.length ? undefined : 'ไม่มีเบอร์โทร — เทียบเกณฑ์ 4 ตัวท้ายไม่ได้ (เตือนจากชื่อเท่านั้น)',
+      ...extra,
     };
   }
 
@@ -498,6 +537,18 @@ export class CustomerLeadService {
     if (!d.name) throw new BadRequestException('First name or company name is required');
     if (!d.phone && !d.mobile && !d.email) throw new BadRequestException('At least one of phone or email is required');
 
+    // ── National ID / Tax ID: ต้องไม่ซ้ำ (บล็อกเสมอ) ──
+    d.nationalId = normId(d.nationalId) || null;
+    if (d.nationalId) {
+      const taken = await this.prisma.customerLead.findFirst({ where: { nationalId: d.nationalId }, select: { id: true, name: true } });
+      if (taken) {
+        throw new ConflictException({
+          message: `This National ID / Tax ID is already registered (${taken.name})`,
+          code: 'DUPLICATE_NATIONAL_ID',
+        });
+      }
+    }
+
     // ── กันลูกค้าซ้ำ: ถ้าชนสิทธิ์ agency อื่น/walk-in ที่ยังไม่หมด 6 เดือน → บล็อก
     //    เว้นแต่ manager อนุมัติ override ให้แล้ว (ใช้ได้ครั้งเดียว)
     const dup = await this.checkDuplicate({
@@ -569,6 +620,16 @@ export class CustomerLeadService {
   async update(id: string, dto: any, user?: EditUser) {
     await this.assertCanEditLead(id, user);
     const userId = user?.id;
+    // National ID / Tax ID: ถ้ามีการแก้ ต้องไม่ซ้ำกับ lead อื่น
+    if (dto.nationalId !== undefined) {
+      dto.nationalId = normId(dto.nationalId) || null;
+      if (dto.nationalId) {
+        const taken = await this.prisma.customerLead.findFirst({
+          where: { nationalId: dto.nationalId, id: { not: id } }, select: { id: true, name: true },
+        });
+        if (taken) throw new ConflictException({ message: `This National ID / Tax ID is already registered (${taken.name})`, code: 'DUPLICATE_NATIONAL_ID' });
+      }
+    }
     // #5 ปิด Lead → ต้องมีเหตุผล (Closed Reason) + บันทึกเวลา
     const isClosing = dto.status && ['closed', 'ended', 'lost'].includes(dto.status);
     if (isClosing) {

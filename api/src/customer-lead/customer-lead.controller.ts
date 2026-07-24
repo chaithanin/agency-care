@@ -58,7 +58,7 @@ export class CustomerLeadController {
 
   // เช็คว่าลูกค้าซ้ำกับ agency อื่น / walk-in ของเราไหม (เกณฑ์: ชื่อ+นามสกุล+เบอร์ 4 ตัวท้าย, สิทธิ์ 6 เดือน)
   @Post('check-duplicate')
-  checkDuplicate(@Body() body: { firstName?: string; lastName?: string; phone?: string; mobile?: string; excludeId?: string }) {
+  checkDuplicate(@Body() body: { firstName?: string; lastName?: string; phone?: string; mobile?: string; nationalId?: string; excludeId?: string }) {
     return this.svc.checkDuplicate(body ?? {});
   }
 

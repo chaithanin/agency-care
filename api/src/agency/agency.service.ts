@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -7,6 +7,11 @@ import { NotificationService } from '../notification/notification.service';
 import { LineService } from '../notification/line.service';
 import { CreateAgencyDto, UpdateAgencyDto } from './dto/agency.dto';
 import { RequestUser } from '../common/current-user.decorator';
+
+// เลขผู้เสียภาษี/บัตรประชาชน → เก็บ/เทียบแบบไม่มีขีดหรือเว้นวรรค
+function normAgencyTaxId(v?: string | null): string {
+  return (v ?? '').replace(/[\s-]/g, '').toUpperCase() || '';
+}
 
 function calcAgencyScore(totalUnits: number): string {
   if (totalUnits >= 50) return 'A';
@@ -227,24 +232,47 @@ export class AgencyService {
   }
 
   // ตรวจ duplicate ก่อนสร้าง — คืน array ของรายการที่น่าสงสัย
-  async checkDuplicate(name: string, phone?: string, email?: string, excludeId?: string) {
-    const where: Prisma.AgencyWhereInput = {
-      AND: [
-        excludeId ? { id: { not: excludeId } } : {},
-        {
-          OR: [
-            { name: { contains: name.trim(), mode: 'insensitive' } },
-            ...(phone ? [{ phone: { equals: phone.trim() } }] : []),
-            ...(email ? [{ email: { equals: email.trim(), mode: 'insensitive' as Prisma.QueryMode } }] : []),
-          ],
-        },
-      ],
-    };
-    return this.prisma.agency.findMany({
-      where,
-      select: { id: true, code: true, name: true, phone: true, email: true, status: true, addedById: true },
-      take: 5,
-    });
+  async checkDuplicate(name: string, phone?: string, email?: string, taxId?: string, excludeId?: string) {
+    const notSelf = excludeId ? { id: { not: excludeId } } : {};
+    const duplicates = (name?.trim() || phone || email)
+      ? await this.prisma.agency.findMany({
+          where: {
+            AND: [
+              notSelf,
+              {
+                OR: [
+                  ...(name?.trim() ? [{ name: { contains: name.trim(), mode: 'insensitive' as Prisma.QueryMode } }] : []),
+                  ...(phone ? [{ phone: { equals: phone.trim() } }] : []),
+                  ...(email ? [{ email: { equals: email.trim(), mode: 'insensitive' as Prisma.QueryMode } }] : []),
+                ],
+              },
+            ],
+          },
+          select: { id: true, code: true, name: true, phone: true, email: true, status: true, addedById: true },
+          take: 5,
+        })
+      : [];
+
+    // เลขผู้เสียภาษี/บัตรประชาชนซ้ำ → บล็อก
+    const tid = normAgencyTaxId(taxId);
+    let taxIdTaken: { id: string; code: string; name: string } | null = null;
+    if (tid) {
+      const hit = await this.prisma.agency.findFirst({
+        where: { taxId: tid, ...notSelf }, select: { id: true, code: true, name: true },
+      }).catch(() => null);
+      if (hit) taxIdTaken = hit;
+    }
+
+    // เบอร์โทรซ้ำ → เตือน (ไม่บล็อก)
+    const ph = (phone ?? '').replace(/\D/g, '');
+    const phoneDuplicates = ph.length >= 6
+      ? await this.prisma.agency.findMany({
+          where: { phone: { equals: phone!.trim() }, ...notSelf },
+          select: { id: true, code: true, name: true, phone: true }, take: 5,
+        }).catch(() => [] as any[])
+      : [];
+
+    return { duplicates, taxIdTaken, phoneDuplicates };
   }
 
   /**
@@ -280,6 +308,16 @@ export class AgencyService {
     if (dup) throw new BadRequestException(`Agency code ${code} is already in use`);
     const { profileData: pd, code: _c, ...rest } = dto;
     this.coerceDates(rest);
+
+    // เลขผู้เสียภาษี/บัตรประชาชน: ต้องไม่ซ้ำ (บล็อกเสมอ)
+    const tid = normAgencyTaxId(rest.taxId);
+    if (tid) {
+      rest.taxId = tid;
+      const taken = await this.prisma.agency.findFirst({ where: { taxId: tid }, select: { name: true } });
+      if (taken) throw new ConflictException({ message: `This Tax ID / National ID is already registered (${taken.name})`, code: 'DUPLICATE_TAX_ID' });
+    } else {
+      rest.taxId = undefined;
+    }
 
     // หัวข้อ 3-6 ต้องครบตอนสร้างใหม่ (แก้ไขภายหลังไม่บังคับ เพื่อไม่ล็อกข้อมูลเก่าที่ import มา)
     // ปิดได้ด้วย AGENCY_PROFILE_REQUIRED=off
@@ -423,6 +461,15 @@ export class AgencyService {
     const before = await this.get(id);
     if (dto.totalUnitsSold !== undefined) {
       dto.agencyScore = calcAgencyScore(dto.totalUnitsSold);
+    }
+    // เลขผู้เสียภาษี/บัตรประชาชน: แก้แล้วต้องไม่ซ้ำ agency อื่น
+    if (dto.taxId !== undefined) {
+      const tid = normAgencyTaxId(dto.taxId);
+      dto.taxId = tid || undefined;
+      if (tid) {
+        const taken = await this.prisma.agency.findFirst({ where: { taxId: tid, id: { not: id } }, select: { name: true } });
+        if (taken) throw new ConflictException({ message: `This Tax ID / National ID is already registered (${taken.name})`, code: 'DUPLICATE_TAX_ID' });
+      }
     }
     const { profileData: pd, ...rest } = dto;
     this.coerceDates(rest);

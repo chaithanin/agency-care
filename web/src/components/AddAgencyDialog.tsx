@@ -36,6 +36,7 @@ import {
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
+import Block from '@mui/icons-material/Block';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { api, errMsg } from '../api/client';
 import { useT } from '../i18n';
@@ -49,6 +50,7 @@ interface AgencyFull {
   ownerName?: string;
   phone?: string;
   email?: string;
+  taxId?: string;
   website?: string;
   status: string;
   level?: string;
@@ -120,6 +122,7 @@ const emptyForm = {
   ownerName: '',
   phone: '',
   email: '',
+  taxId: '',
   website: '',
   locationLink: '',
   status: 'active',
@@ -284,6 +287,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
 
   // duplicate check
   const [dupHits, setDupHits] = useState<DupHit[]>([]);
+  const [taxIdTaken, setTaxIdTaken] = useState<{ id: string; code: string; name: string } | null>(null);
+  const [phoneDup, setPhoneDup] = useState<DupHit[]>([]);
   const dupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // closers list
@@ -327,6 +332,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
         ownerName: editFor.ownerName ?? '',
         phone: editFor.phone ?? '',
         email: editFor.email ?? '',
+        taxId: editFor.taxId ?? '',
         website: editFor.website ?? '',
         locationLink: editFor.locationLink ?? '',
         status: editFor.status ?? 'active',
@@ -379,27 +385,33 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
     }
     setError('');
     setDupHits([]);
+    setTaxIdTaken(null);
+    setPhoneDup([]);
   }, [open, editFor]);
 
   // ── Duplicate check (debounced) ──────────────────────────────────────────
   const checkDup = useCallback(
-    (name: string, phone: string, email: string) => {
+    (name: string, phone: string, email: string, taxId = '') => {
       if (dupTimer.current) clearTimeout(dupTimer.current);
-      if (!name && !phone && !email) { setDupHits([]); return; }
+      if (!name && !phone && !email && !taxId) { setDupHits([]); setTaxIdTaken(null); setPhoneDup([]); return; }
       dupTimer.current = setTimeout(async () => {
         try {
           const params: Record<string, string> = {};
           if (name.length >= 3) params.name = name;
           if (phone) params.phone = phone;
           if (email) params.email = email;
+          if (taxId.trim()) params.taxId = taxId.trim();
+          if (editFor) params.excludeId = editFor.id;
           if (!Object.keys(params).length) return;
           const { data } = await api.get('/agencies/check-duplicate', { params });
-          // backend returns an array directly; support both array and {duplicates:[]} + guard undefined
+          // backend returns { duplicates, taxIdTaken, phoneDuplicates }; also tolerate a bare array (old shape)
           const list: DupHit[] = Array.isArray(data)
             ? data
             : (Array.isArray(data?.duplicates) ? data.duplicates : []);
           const hits: DupHit[] = editFor ? list.filter((d) => d.id !== editFor.id) : list;
           setDupHits(hits);
+          setTaxIdTaken(data?.taxIdTaken ?? null);
+          setPhoneDup(Array.isArray(data?.phoneDuplicates) ? data.phoneDuplicates : []);
         } catch { /* silent */ }
       }, 600);
     },
@@ -410,8 +422,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
   const setStr = (key: keyof FormState, val: string) => {
     setForm((prev) => {
       const next = { ...prev, [key]: val };
-      if (key === 'name' || key === 'phone' || key === 'email') {
-        checkDup(next.name, next.phone, next.email);
+      if (key === 'name' || key === 'phone' || key === 'email' || key === 'taxId') {
+        checkDup(next.name, next.phone, next.email, next.taxId);
       }
       return next;
     });
@@ -554,6 +566,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       ownerName: form.ownerName || undefined,
       phone: form.phone || undefined,
       email: form.email || undefined,
+      taxId: form.taxId.trim() || undefined,
       website: form.website || undefined,
       locationLink: form.locationLink || undefined,
       status: form.status,
@@ -666,6 +679,26 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
           <Stack spacing={1} mt={0.5}>
             {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
 
+            {/* Tax ID / National ID ซ้ำ — บล็อก */}
+            {taxIdTaken && (
+              <Alert severity="error" icon={<Block fontSize="small" />}>
+                <Typography variant="body2" fontWeight={700}>This Tax ID / National ID is already registered</Typography>
+                <Typography variant="caption" display="block">
+                  Used by {taxIdTaken.code} — {taxIdTaken.name}. An ID number must be unique; change it to continue.
+                </Typography>
+              </Alert>
+            )}
+
+            {/* เบอร์โทรซ้ำ — เตือน (ยังบันทึกได้) */}
+            {!taxIdTaken && phoneDup.length > 0 && (
+              <Alert severity="warning" icon={<WarningAmberIcon />}>
+                <Typography variant="body2" fontWeight={600}>This phone number is already used — you can still save:</Typography>
+                {phoneDup.slice(0, 4).map((h) => (
+                  <Typography key={h.id} variant="caption" display="block">• {h.code} — {h.name} {h.phone ? `(${h.phone})` : ''}</Typography>
+                ))}
+              </Alert>
+            )}
+
             {/* Duplicate warning */}
             {dupHits.length > 0 && (
               <Alert severity="warning" icon={<WarningAmberIcon />}>
@@ -742,6 +775,16 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   sx={{ flex: 1 }}
                 />
               </Stack>
+
+              <TextField
+                label="Tax ID / National ID"
+                value={form.taxId}
+                onChange={(e) => setStr('taxId', e.target.value)}
+                onBlur={() => checkDup(form.name, form.phone, form.email, form.taxId)}
+                size="small"
+                error={!!taxIdTaken}
+                helperText={taxIdTaken ? `Already used by ${taxIdTaken.name} (${taxIdTaken.code}) — must be unique` : 'Tax ID / ID card — must not duplicate an existing agency'}
+              />
 
               <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
                 <TextField
@@ -1335,7 +1378,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
           <Button
             variant="contained"
             onClick={save}
-            disabled={saving || !form.name.trim()}
+            disabled={saving || !form.name.trim() || !!taxIdTaken}
             startIcon={saving ? <CircularProgress size={16} /> : undefined}
             className="notranslate"
             translate="no"

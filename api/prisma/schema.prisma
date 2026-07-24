@@ -2405,6 +2405,7 @@ model CustomerLead {
   phone                 String?
   mobile                String?
   email                 String?
+  nationalId            String?   @map("national_id") // บัตรประชาชน/เลขผู้เสียภาษี — ต้องไม่ซ้ำ (digits only)
   latitude              Float?
   longitude             Float?
   satisfactionScore     Int?      @map("satisfaction_score")

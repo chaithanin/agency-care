@@ -60,6 +60,10 @@ export class CreateAgencyDto {
 
   @IsOptional()
   @IsString()
+  taxId?: string; // เลขผู้เสียภาษี/บัตรประชาชน — ต้องไม่ซ้ำ
+
+  @IsOptional()
+  @IsString()
   lineId?: string;
 
   @IsOptional()

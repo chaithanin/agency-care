@@ -15,6 +15,8 @@ interface DupMatch {
 interface DupResult {
   checked: boolean; blocked: boolean; matchKey: string | null;
   matches: DupMatch[]; expiredMatches: DupMatch[]; weakMatches: DupMatch[]; reason?: string;
+  nationalIdTaken?: { name: string; owner: string } | null;
+  phoneDuplicates?: { id: string; name: string; phone: string }[];
 }
 const SRC_LABEL: Record<string, string> = {
   customer_lead: 'Customer / Lead', walk_in: 'Walk-in (Office Visit)',
@@ -27,14 +29,14 @@ interface CustomerForm {
   primaryType: string; customerType: string; sourceOfCustomer: string; interestedIn: string;
   leadType: string; agencyId: string; agencyName: string;
   classification: string; group: string; tags: string[];
-  telephone: string; mobile: string; email: string;
+  telephone: string; mobile: string; email: string; nationalId: string;
   languageTag: string; ownerIds: string[]; note: string;
 }
 
 const empty: CustomerForm = {
   firstName: '', lastName: '', companyName: '', primaryType: 'lead', customerType: 'Individual', sourceOfCustomer: '', interestedIn: '',
   leadType: '', agencyId: '', agencyName: '',
-  classification: '', group: '', tags: [], telephone: '', mobile: '', email: '', languageTag: '', ownerIds: [], note: '',
+  classification: '', group: '', tags: [], telephone: '', mobile: '', email: '', nationalId: '', languageTag: '', ownerIds: [], note: '',
 };
 
 const LANGS = ['', 'Eng', 'Tha', 'Rus', 'Ind', 'Chi'];
@@ -62,7 +64,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
           primaryType: d.primaryType ?? 'lead', customerType: d.companyType ?? 'Individual', sourceOfCustomer: d.source ?? '', interestedIn: d.interestedIn ?? '',
           leadType: d.leadType ?? '', agencyId: d.agencyId ?? '', agencyName: d.agencyName ?? '',
           classification: d.classification ?? '', group: d.group ?? '', tags: d.tags ?? [],
-          telephone: d.phone ?? '', mobile: d.mobile ?? '', email: d.email ?? '',
+          telephone: d.phone ?? '', mobile: d.mobile ?? '', email: d.email ?? '', nationalId: d.nationalId ?? '',
           languageTag: d.languageTag ?? '', ownerIds: d.ownerIds ?? [], note: d.note ?? '',
         });
       }).catch((e) => setError(errMsg(e)));
@@ -78,16 +80,18 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
   const [ovOpen, setOvOpen] = useState(false);
   const [ovReason, setOvReason] = useState('');
   const [ovSent, setOvSent] = useState(false);
-  const dupKey = `${form.firstName}|${form.lastName}|${form.telephone}|${form.mobile}`;
+  const dupKey = `${form.firstName}|${form.lastName}|${form.telephone}|${form.mobile}|${form.nationalId}`;
 
   useEffect(() => {
     if (editing) return;                                   // แก้ของเดิมไม่ต้องเช็คซ้ำกับตัวเอง
-    if (!form.firstName.trim() || (!form.telephone.trim() && !form.mobile.trim())) { setDup(null); return; }
+    const hasNamePhone = form.firstName.trim() && (form.telephone.trim() || form.mobile.trim());
+    const hasNid = form.nationalId.trim().length >= 6;
+    if (!hasNamePhone && !hasNid) { setDup(null); return; }
     let alive = true;
     setDupBusy(true);
     const t = setTimeout(() => {
       api.post<DupResult>('/customer-leads/check-duplicate', {
-        firstName: form.firstName, lastName: form.lastName, phone: form.telephone, mobile: form.mobile,
+        firstName: form.firstName, lastName: form.lastName, phone: form.telephone, mobile: form.mobile, nationalId: form.nationalId,
       }).then((r) => { if (alive) { setDup(r.data); setOvSent(false); } })
         .catch(() => { if (alive) setDup(null); })
         .finally(() => { if (alive) setDupBusy(false); });
@@ -125,6 +129,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
       interestedIn: form.interestedIn || undefined, classification: form.classification || undefined,
       group: form.group || undefined, tags: form.tags,
       phone: form.telephone || undefined, mobile: form.mobile || undefined, email: form.email || undefined,
+      nationalId: form.nationalId.trim() || undefined,
       languageTag: form.languageTag || undefined, ownerIds: form.ownerIds,
       note: form.note.trim() || undefined,
     };
@@ -150,6 +155,28 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
       <DialogTitle>{editing ? 'Edit Contact' : 'Register Contact'}</DialogTitle>
       <DialogContent>
         {error && <Typography color="error" variant="body2" sx={{ mb: 1 }}>{error}</Typography>}
+
+        {/* National ID / Tax ID ซ้ำ — บล็อก ห้ามลงทะเบียน */}
+        {dup?.nationalIdTaken && (
+          <Alert severity="error" sx={{ mb: 1.5 }} icon={<Block fontSize="small" />}>
+            <AlertTitle sx={{ fontWeight: 700 }}>This National ID / Tax ID is already registered</AlertTitle>
+            <Typography variant="body2">
+              Used by <b>{dup.nationalIdTaken.name}</b>
+              {dup.nationalIdTaken.owner && dup.nationalIdTaken.owner !== '—' && <> · owner: {dup.nationalIdTaken.owner}</>}
+            </Typography>
+            <Typography variant="caption" color="text.secondary">An ID number must be unique — change it to continue.</Typography>
+          </Alert>
+        )}
+
+        {/* เบอร์โทรซ้ำ — เตือนเท่านั้น ยังลงทะเบียนได้ */}
+        {!dup?.nationalIdTaken && (dup?.phoneDuplicates?.length ?? 0) > 0 && (
+          <Alert severity="warning" sx={{ mb: 1.5 }}>
+            <AlertTitle sx={{ fontWeight: 700 }}>This phone number is already used — you can still register</AlertTitle>
+            {dup!.phoneDuplicates!.slice(0, 4).map((m) => (
+              <Typography key={m.id} variant="caption" display="block">• {m.name}{m.phone ? ` (${m.phone})` : ''}</Typography>
+            ))}
+          </Alert>
+        )}
 
         {/* ลูกค้าซ้ำ — ติดสิทธิ์ agency อื่น / walk-in ของเราที่ยังไม่ครบ 6 เดือน */}
         {dup?.blocked && (
@@ -248,6 +275,9 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
             <TextField label="Mobile" value={form.mobile} onChange={(e) => upd('mobile', e.target.value)} size="small" fullWidth />
           </Stack>
           <TextField label="Email" value={form.email} onChange={(e) => upd('email', e.target.value)} size="small" fullWidth />
+          <TextField label="National ID / Tax ID" value={form.nationalId} onChange={(e) => upd('nationalId', e.target.value)}
+            size="small" fullWidth error={!!dup?.nationalIdTaken}
+            helperText={dup?.nationalIdTaken ? 'Already registered — must be unique' : 'ID card / Tax ID — must not duplicate an existing record'} />
           <Divider textAlign="left"><Typography variant="caption">Lead Source</Typography></Divider>
           <Stack direction="row" spacing={1}>
             <FormControl size="small" fullWidth>
@@ -310,7 +340,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
         <Button onClick={onClose}>Cancel</Button>
         <Button variant="contained" onClick={save}
           disabled={busy || (!form.firstName.trim() && !form.companyName.trim()) || (!form.telephone.trim() && !form.mobile.trim() && !form.email.trim())
-            || (!!dup?.blocked && !ovSent)}>
+            || (!!dup?.blocked && !ovSent) || !!dup?.nationalIdTaken}>
           {editing ? 'Save' : 'Create'}
         </Button>
       </DialogActions>
