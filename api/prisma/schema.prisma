@@ -2690,6 +2690,7 @@ model Booking {
   // Follow-up / Report Status — Sales เลือกเองตอนลงรายงาน (แยกจาก pipeline stage 13 ขั้น)
   // holding|reservation|open|first_follow_up|second_follow_up|third_follow_up|missed
   reportStatus       String?   @map("report_status")
+  bookingSyncedAt    DateTime? @map("booking_synced_at") // ส่งเข้า CTN Booking system แล้วเมื่อไร
   // ── Deal fields ──
   dealName           String?   @map("deal_name") // ชื่อดีล เช่น "Rolf TWN2422"
   closerId           String?   @map("closer_id") // User — 1 ดีลมีทั้ง sale + closer

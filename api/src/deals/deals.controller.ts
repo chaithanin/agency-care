@@ -87,6 +87,12 @@ export class DealsController {
     return this.service.applyAiProbability(user, id);
   }
 
+  // ส่ง deal เข้า CTN Booking system (Google Sheet)
+  @Post(':id/send-to-booking')
+  sendToBooking(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.sendToBookingSystem(user, id);
+  }
+
   @Post('stages')
   @Roles('manager', 'super_admin', 'admin')
   createStage(@CurrentUser() user: RequestUser, @Body() body: any) {

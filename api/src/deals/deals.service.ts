@@ -5,6 +5,9 @@ import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { NotificationService } from '../notification/notification.service';
 
+// Google Apps Script Web App ของ CTN Booking (อ่าน/เขียน Google Sheet) — public URL, ตั้ง env override ได้
+const CTN_BOOKING_URL_DEFAULT = 'https://script.google.com/macros/s/AKfycbwkAp7rFodvPxKoQrmU6FREcxfMKU2x2hg0a_65Cr1_4IlVir86j5D1w7tpL7rQ0q6vww/exec';
+
 /**
  * Deals = Booking ที่ขยายให้ครอบคลุมต้นน้ำ (Open → … → Completed)
  * ใช้ `Booking.status` เป็น stage ตัวเดียว ไม่มีฟิลด์ stage ซ้ำ → ไม่ต้อง sync
@@ -226,6 +229,50 @@ export class DealsService {
     ) as Record<(typeof COLS)[number], number>;
 
     return { salesRows, totals, dealCount: deals.length };
+  }
+
+  /**
+   * ส่ง deal นี้เข้า CTN Booking system (Google Sheet ผ่าน Apps Script Web App)
+   * map ฟิลด์ให้ตรงคอลัมน์ที่ CTN Booking อ่าน
+   */
+  async sendToBookingSystem(user: RequestUser, id: string) {
+    const d = await this.prisma.booking.findUnique({ where: { id } });
+    if (!d || d.deletedAt) throw new NotFoundException('Deal not found');
+    if (!this.isManager(user) && d.saleId !== user.id && d.closerId !== user.id && d.createdById !== user.id) {
+      throw new BadRequestException('This is not your deal');
+    }
+    const [sale, agency] = await Promise.all([
+      d.saleId ? this.prisma.user.findUnique({ where: { id: d.saleId }, select: { name: true } }).catch(() => null) : null,
+      d.agencyId ? this.prisma.agency.findUnique({ where: { id: d.agencyId }, select: { name: true } }).catch(() => null) : null,
+    ]);
+    // คีย์ตรงกับหัวคอลัมน์ที่ CTN Booking อ่าน (fetchBookings) — ส่งทั้งแบบหัวตารางและ snake_case กันพลาด
+    const row: Record<string, unknown> = {
+      'Booking ID': d.bookingNo, booking_id: d.bookingNo,
+      Room: d.unit ?? '', Type: d.roomType ?? '',
+      Price: d.sellingPrice ?? '', price: d.sellingPrice ?? '',
+      Note: d.dealName ?? d.note ?? '',
+      Customer: d.customerName ?? '', customer: d.customerName ?? '',
+      Mobile: d.customerPhone ?? '', mobile: d.customerPhone ?? '',
+      Sale: sale?.name ?? '', sale: sale?.name ?? '',
+      Agency: agency?.name ?? d.agentName ?? '', agency: agency?.name ?? d.agentName ?? '',
+      Payment: d.paymentMethod ?? '', payment: d.paymentMethod ?? '',
+      Project: d.projectName ?? '',
+    };
+    const url = process.env.CTN_BOOKING_SCRIPT_URL || CTN_BOOKING_URL_DEFAULT;
+    let ok = false; let status = 0; let responseText = '';
+    try {
+      const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(row) });
+      ok = res.ok; status = res.status;
+      responseText = (await res.text().catch(() => '')).slice(0, 300);
+    } catch (e: any) {
+      throw new BadRequestException(`Could not reach CTN Booking system: ${String(e?.message ?? e).slice(0, 150)}`);
+    }
+    if (ok) {
+      await this.prisma.booking.update({ where: { id }, data: { bookingSyncedAt: new Date() } }).catch(() => {});
+      this.realtime.emitChange('deals', { id });
+    }
+    void this.audit.log(user.id, 'update', 'deal', id, { action: 'send_to_booking', bookingNo: d.bookingNo, ok, status });
+    return { ok, status, response: responseText, bookingNo: d.bookingNo };
   }
 
   // ── ตัวเลือกฟิลเตอร์ (เฉพาะที่มีจริงบนบอร์ด) ──────────────────────────────

@@ -6,6 +6,7 @@ import {
 } from '@mui/material';
 import { DragDropContext, Droppable, Draggable, DropResult } from 'react-beautiful-dnd';
 import SettingsIcon from '@mui/icons-material/Settings';
+import SendIcon from '@mui/icons-material/Send';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import DeleteIcon from '@mui/icons-material/Delete';
 import AddIcon from '@mui/icons-material/Add';
@@ -648,6 +649,7 @@ type DealFull = {
   nextFollowUpAt: string | null; commissionPct: number | null; cashback: number | null; cashBonus: number | null;
   unitCount: number; labels: string[]; interestedProjects: string[];
   reportStatus: string | null;
+  bookingSyncedAt?: string | null;
 };
 type DetailResp = {
   deal: DealFull & { saleId: string | null; closerId: string | null; agencyId: string | null; leadId: string | null; lostReason?: string | null };
@@ -740,6 +742,16 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
   // ── เฟส 2 (ทำให้ครบ) — Tasks/Notes/Documents ที่แชร์จาก Lead ทำงานได้จริง ──
   const [noteText, setNoteText] = useState('');
   const [busyRec, setBusyRec] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [sendMsg, setSendMsg] = useState('');
+  const sendToBooking = async () => {
+    setSending(true); setSendMsg('');
+    try {
+      const { data: res } = await api.post<{ ok: boolean; status: number }>(`/deals/${id}/send-to-booking`, {});
+      setSendMsg(res.ok ? '✓ Sent to CTN Booking system' : `Booking system replied ${res.status} — check the sheet`);
+      await load();
+    } catch (e) { setSendMsg(errMsg(e)); } finally { setSending(false); }
+  };
   const leadId = data?.lead?.id;
   const completeLeadTask = async (recId: string) => {
     setBusyRec(true);
@@ -993,6 +1005,14 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
               <Button variant="contained" onClick={save} disabled={saving}>
                 {saving ? 'Saving…' : 'Save'}
               </Button>
+              {/* ส่ง deal เข้า CTN Booking system (Google Sheet) */}
+              <Button variant="outlined" color="secondary" onClick={sendToBooking} disabled={sending}
+                startIcon={sending ? <CircularProgress size={14} /> : <SendIcon fontSize="small" />}>
+                {data.deal.bookingSyncedAt
+                  ? `Re-send to Booking System (sent ${new Date(data.deal.bookingSyncedAt).toLocaleDateString('en-GB')})`
+                  : 'Send to Booking System'}
+              </Button>
+              {sendMsg && <Typography variant="caption" color={sendMsg.startsWith('✓') ? 'success.main' : 'text.secondary'}>{sendMsg}</Typography>}
             </Stack>
 
             <Divider sx={{ my: 2 }} />
