@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Alert, Box, Button, Checkbox, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
-  Grid, Paper, Stack, TextField, Typography,
+  Grid, MenuItem, Paper, Stack, TextField, Typography,
 } from '@mui/material';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api, errMsg } from '../../api/client';
@@ -35,11 +35,24 @@ export default function TaskDetailPage() {
   const [ok, setOk] = useState('');
   const [rejectOpen, setRejectOpen] = useState(false);
   const [reason, setReason] = useState('');
+  const [team, setTeam] = useState<{ employeeId: string; name: string; position?: string }[]>([]);
+  const [reassignTo, setReassignTo] = useState('');
 
   const load = useCallback(() => {
     api.get<Detail>(`/management/tasks/${id}`).then((r) => setT(r.data)).catch((e) => setErr(errMsg(e)));
   }, [id]);
   useEffect(() => { load(); }, [load]);
+  // รายชื่อสำหรับมอบหมายต่อ — Management เท่านั้น (backend /management/team กรองให้แล้ว)
+  useEffect(() => { if (isManager) api.get<typeof team>('/management/team').then((r) => setTeam(r.data)).catch(() => {}); }, [isManager]);
+
+  const reassign = async () => {
+    if (!reassignTo) return;
+    setBusy(true); setErr(''); setOk('');
+    try {
+      await api.patch(`/management/tasks/${id}/reassign`, { assignedToId: reassignTo });
+      setOk('Task reassigned.'); setReassignTo(''); load();
+    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
 
   const act = async (path: string, body?: unknown, msg?: string) => {
     setBusy(true); setErr(''); setOk('');
@@ -153,6 +166,28 @@ export default function TaskDetailPage() {
           )}
         </Stack>
       </Paper>
+
+      {/* มอบหมายต่อ (Reassign) — Management เปลี่ยนผู้รับผิดชอบได้ตอนแก้ไข */}
+      {isManager && t.status !== 'done' && t.status !== 'cancelled' && (
+        <Paper sx={{ p: 3, borderRadius: 2, mt: 2 }}>
+          <Typography sx={{ fontSize: BIG.sub, fontWeight: 800, mb: 0.5 }}>Reassign this task</Typography>
+          <Typography sx={{ fontSize: 15, mb: 2 }} color="text.secondary">Currently responsible: {t.assignee ?? '—'}</Typography>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+            <TextField select fullWidth label="Assign to (Management)" value={reassignTo}
+              onChange={(e) => setReassignTo(e.target.value)}>
+              {team.length === 0 && <MenuItem value="" disabled>No management members found</MenuItem>}
+              {team.map((m) => (
+                <MenuItem key={m.employeeId} value={m.employeeId}>
+                  {m.name}{m.position ? ` — ${m.position.replace(/_/g, ' ')}` : ''}
+                </MenuItem>
+              ))}
+            </TextField>
+            <Button variant="contained" sx={{ ...bigBtn, minWidth: 170 }} disabled={busy || !reassignTo} onClick={reassign}>
+              Reassign
+            </Button>
+          </Stack>
+        </Paper>
+      )}
 
       {/* ส่งกลับให้แก้ไข — ต้องมีเหตุผล */}
       <Dialog open={rejectOpen} onClose={() => setRejectOpen(false)} maxWidth="sm" fullWidth>

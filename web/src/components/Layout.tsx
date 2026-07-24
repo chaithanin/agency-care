@@ -120,11 +120,14 @@ export default function Layout({ children }: { children: ReactNode }) {
   const mdUp = useMediaQuery(theme.breakpoints.up('md'));
   const { mode, toggleTheme } = useThemeMode();
 
-  const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? '');
+  // ผู้บริหาร: เช็คทั้ง role ถาวรและ activeRole (role switcher เป็น UI-only —
+  // admin หลายคน default activeRole=sales จึงต้อง fallback ไป role ไม่งั้นเมนูหาย)
+  const ADMIN_ROLES = ['manager', 'super_admin', 'admin'];
+  const isAdmin = ADMIN_ROLES.includes(user?.activeRole ?? '') || ADMIN_ROLES.includes(user?.role ?? '');
   const isCloser = user?.activeRole === 'closer';
   const isManager = isAdmin || isCloser;
-  // Management = เฉพาะ Businessman
-  const isBusinessman = user?.employee?.position === 'businessman';
+  // Management = Businessman หรือผู้บริหาร (admin/manager) — sales ทั่วไปไม่เห็น
+  const isBusinessman = user?.employee?.position === 'businessman' || isAdmin;
   // System / Communication / AI & Analytics = Agency Support Manager ขึ้นไป
   const isSupportManagerUp = isAdmin
     || ['agency_support_manager', 'businessman'].includes(user?.employee?.position ?? '');

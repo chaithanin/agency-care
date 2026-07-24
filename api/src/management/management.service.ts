@@ -84,8 +84,19 @@ export class ManagementService {
   // ── 2. Team workload ─────────────────────────────────────────────────────
   async team() {
     const today = this.today();
+    // Management board = คนจากแผนก Management เท่านั้น (ไม่รวมทีม Sales)
+    // departmentId ยังไม่ถูกตั้งในข้อมูลเดิม → รองรับทั้ง department=Management และตำแหน่งระดับบริหาร
+    const mgmtDept = await this.prisma.department
+      .findFirst({ where: { code: 'MANAGEMENT' }, select: { id: true } })
+      .catch(() => null);
     const emps = await this.prisma.employee.findMany({
-      where: { isActive: true, position: { in: ['sales', 'closer', 'agency_support', 'agency_support_manager', 'businessman'] as never } },
+      where: {
+        isActive: true,
+        OR: [
+          ...(mgmtDept ? [{ departmentId: mgmtDept.id }] : []),
+          { position: { in: ['businessman', 'agency_support_manager'] as never } },
+        ],
+      },
       select: { id: true, name: true, position: true, userId: true, photoUrl: true,
         user: { select: { photoUrl: true } } },
       orderBy: { name: 'asc' },
