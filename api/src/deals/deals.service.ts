@@ -193,6 +193,25 @@ export class DealsService {
       .map((a) => ({ ...a, wonValue: Math.round(a.wonValue), commission: Math.round(a.commission) }))
       .sort((a, b) => b.commission - a.commission || b.total - a.total);
 
+    // ── Funnel เต็ม: Lead → Deal → Booking (กฎข้อ 18) ──
+    const leadScopeFloor = reportFloor ? { createdAt: reportFloor } : {};
+    const [leadTotal, leadQualified, leadConverted] = await Promise.all([
+      this.prisma.customerLead.count({ where: { dataScope: { not: 'legacy' }, ...leadScopeFloor } }),
+      this.prisma.customerLead.count({ where: { dataScope: { not: 'legacy' }, primaryType: { in: ['prospect', 'customer'] }, ...leadScopeFloor } }),
+      this.prisma.booking.count({ where: { deletedAt: null, dataScope: { not: 'legacy' }, leadId: { not: null }, ...(reportFloor ? { createdAt: reportFloor } : {}) } }),
+    ]);
+    // deal-stage layers (จับกลุ่ม stage สำคัญ)
+    const stageCount = (keys: string[]) => deals.filter((d) => keys.includes(d.status)).length;
+    const wonKeys = stages.filter((s) => s.isWon).map((s) => s.key);
+    const leadFunnel = [
+      { key: 'lead', label: 'Leads', count: leadTotal },
+      { key: 'qualified', label: 'Qualified', count: leadQualified },
+      { key: 'deal', label: 'Deals', count: deals.length },
+      { key: 'booking', label: 'Booking', count: stageCount(['booking', 'deposit', 'contract', 'transfer', ...wonKeys]) },
+      { key: 'contract', label: 'Contract', count: stageCount(['contract', 'transfer', ...wonKeys]) },
+      { key: 'transfer', label: 'Transfer', count: stageCount(['transfer', ...wonKeys]) },
+    ];
+
     return {
       totals: {
         deals: deals.length, open: openDeals.length, won: won.length, lost: lost.length,
@@ -202,6 +221,7 @@ export class DealsService {
         wonValue: won.reduce((n, d) => n + val(d), 0),
         overdue: openDeals.filter((d) => d.nextFollowUpAt && d.nextFollowUpAt < now).length,
       },
+      leadFunnel, // Lead → Deal → Booking (ต้นน้ำถึงปลายน้ำ)
       funnel,
       byOwner,
       byAgent, // ค่าคอมต่อเอเจนต์ผู้แนะนำ

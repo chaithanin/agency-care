@@ -1098,6 +1098,7 @@ type ReportResp = {
     deals: number; open: number; won: number; lost: number; winRate: number;
     pipelineValue: number; weightedValue: number; wonValue: number; overdue: number;
   };
+  leadFunnel: { key: string; label: string; count: number }[];
   funnel: { key: string; label: string; color: string; isWon: boolean; isLost: boolean; count: number; units: number; value: number }[];
   byOwner: { ownerId: string; name: string; total: number; won: number; lost: number; openValue: number }[];
   byAgent: { name: string; total: number; won: number; wonValue: number; commission: number }[];
@@ -1146,6 +1147,36 @@ function DealReport({ owners, onClose }: { owners: { id: string; name: string }[
               <KpiBox label="Pipeline" value={money(t.pipelineValue)} sub={`Weighted ${money(t.weightedValue)}`} />
               <KpiBox label="Overdue follow-up" value={`${t.overdue}`} sub={`Won ${money(t.wonValue)}`} color={t.overdue ? 'error.main' : 'text.primary'} />
             </Box>
+
+            {/* Full funnel: Lead → Deal → Booking */}
+            {data.leadFunnel && data.leadFunnel.length > 0 && (() => {
+              const maxLF = Math.max(1, ...data.leadFunnel.map((x) => x.count));
+              return (
+                <>
+                  <Typography fontWeight={600} fontSize={14} sx={{ mb: 1 }}>Lead → Deal → Booking</Typography>
+                  <Stack spacing={0.75} sx={{ mb: 2 }}>
+                    {data.leadFunnel.map((x, i) => {
+                      const prev = i > 0 ? data.leadFunnel[i - 1].count : x.count;
+                      const conv = prev > 0 ? Math.round((x.count / prev) * 100) : 0;
+                      return (
+                        <Box key={x.key}>
+                          <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.25 }}>
+                            <Typography fontSize={12} fontWeight={700} sx={{ flex: 1 }}>{x.label}</Typography>
+                            <Typography fontSize={12} color="text.secondary">
+                              {x.count.toLocaleString()}{i > 0 ? ` · ${conv}% of ${data.leadFunnel[i - 1].label}` : ''}
+                            </Typography>
+                          </Stack>
+                          <LinearProgress variant="determinate" value={(x.count / maxLF) * 100}
+                            sx={{ height: 14, borderRadius: 1, bgcolor: 'action.hover',
+                              '& .MuiLinearProgress-bar': { borderRadius: 1, bgcolor: ['#6366F1','#8B5CF6','#3B82F6','#0EA5E9','#14B8A6','#22C55E'][i % 6] } }} />
+                        </Box>
+                      );
+                    })}
+                  </Stack>
+                  <Divider sx={{ mb: 2 }} />
+                </>
+              );
+            })()}
 
             {/* Funnel */}
             <Typography fontWeight={600} fontSize={14} sx={{ mb: 1 }}>Funnel by Stage</Typography>
