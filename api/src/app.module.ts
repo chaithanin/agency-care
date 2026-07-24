@@ -27,6 +27,7 @@ import { ConversationLogModule } from './conversation-log/conversation-log.modul
 import { ActivityConversationModule } from './activity-conversation/activity-conversation.module';
 import { HelpRequestModule } from './help-request/help-request.module';
 import { AnnouncementModule } from './announcement/announcement.module';
+import { IntegrationModule } from './integration/integration.module';
 import { PromotionModule } from './promotion/promotion.module';
 import { RegulationModule } from './regulation/regulation.module';
 import { AnalyticsModule } from './analytics/analytics.module';
@@ -101,6 +102,7 @@ import { LegacyModule } from './legacy/legacy.module';
     AuthModule,
     EmployeeModule,
     AgencyModule,
+    IntegrationModule,
     AssignmentModule,
     VisitModule,
     PosmModule,

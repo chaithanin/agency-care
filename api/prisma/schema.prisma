@@ -3233,3 +3233,35 @@ model AnnouncementInteraction {
   @@index([userId, kind])
   @@map("announcement_interactions")
 }
+
+// ── CTN Booking integration ──────────────────────────────────────────────────
+// The outbound queue to CTN and the inbound dedup log. Tables are created
+// idempotently in PrismaService.applyPendingMigrations (the project's convention
+// in place of migration files), so these models exist only to type the client.
+
+model CtnOutbox {
+  id            String    @id @default(cuid())
+  eventType     String    @map("event_type")
+  // The CTN webhook envelope's `data`.
+  payload       Json
+  status        String    @default("pending") // pending|processed|failed|dead_letter
+  attempts      Int       @default(0)
+  lastError     String?   @map("last_error")
+  nextAttemptAt DateTime  @default(now()) @map("next_attempt_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  processedAt   DateTime? @map("processed_at")
+
+  @@index([status, nextAttemptAt])
+  @@map("ctn_outbox")
+}
+
+model CtnInbox {
+  id              String   @id @default(cuid())
+  // CTN's event id — unique, so a redelivery is applied once.
+  externalEventId String   @unique @map("external_event_id")
+  eventType       String   @map("event_type")
+  payload         Json
+  receivedAt      DateTime @default(now()) @map("received_at")
+
+  @@map("ctn_inbox")
+}

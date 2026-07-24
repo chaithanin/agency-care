@@ -7,6 +7,8 @@ import { NotificationService } from '../notification/notification.service';
 import { LineService } from '../notification/line.service';
 import { CreateAgencyDto, UpdateAgencyDto } from './dto/agency.dto';
 import { RequestUser } from '../common/current-user.decorator';
+import { CtnOutboxService } from '../integration/ctn-outbox.service';
+import { toCtnAgencyData, isSuspendedStatus } from '../integration/ctn-mapping';
 
 // เลขผู้เสียภาษี/บัตรประชาชน → เก็บ/เทียบแบบไม่มีขีดหรือเว้นวรรค
 function normAgencyTaxId(v?: string | null): string {
@@ -27,7 +29,31 @@ export class AgencyService {
     private config: ConfigService,
     private notif: NotificationService,
     private line: LineService,
+    private ctnOutbox: CtnOutboxService,
   ) {}
+
+  /**
+   * Tells CTN Booking an agency changed.
+   *
+   * A suspended (or otherwise non-active) agency maps to `agency.suspended` so a
+   * booking cannot be raised against it there. Best-effort: enqueuing is durable
+   * and the agency write has already committed, so this never throws back into
+   * the caller.
+   */
+  private notifyCtn(
+    kind: 'agency.created' | 'agency.updated',
+    agency: {
+      code: string;
+      name: string;
+      status: string;
+      level?: string | null;
+      tier?: string | null;
+      agreementExpiry?: Date | null;
+    },
+  ): void {
+    const type = isSuspendedStatus(agency.status) ? 'agency.suspended' : kind;
+    void this.ctnOutbox.enqueueAgencyEvent(type, toCtnAgencyData(agency));
+  }
 
   async list(user: RequestUser, params: { zone?: string; status?: string; q?: string; limit?: number }) {
     const where: Prisma.AgencyWhereInput = {};
@@ -343,6 +369,7 @@ export class AgencyService {
     if (score !== 'D') {
       await this.prisma.agency.update({ where: { id: agency.id }, data: { agencyScore: score } });
     }
+    this.notifyCtn('agency.created', agency);
     return agency;
   }
 
@@ -491,6 +518,7 @@ export class AgencyService {
           metadata: { before: beforeSnap, after: afterSnap, changes } },
       });
     }
+    this.notifyCtn('agency.updated', after);
     return after;
   }
 

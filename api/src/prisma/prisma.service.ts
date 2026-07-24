@@ -1731,6 +1731,37 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "atr_status_idx" ON "agency_transfer_requests" ("status")`).catch(() => {});
     this.logger.log('Agency transfer requests ready');
     this.logger.log('People structure (department/position/zone) ready');
+
+    // CTN Booking integration: the outbound queue and the inbound dedup log.
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "ctn_outbox" (
+        "id" TEXT NOT NULL,
+        "event_type" TEXT NOT NULL,
+        "payload" JSONB NOT NULL,
+        "status" TEXT NOT NULL DEFAULT 'pending',
+        "attempts" INTEGER NOT NULL DEFAULT 0,
+        "last_error" TEXT,
+        "next_attempt_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "processed_at" TIMESTAMP(3),
+        CONSTRAINT "ctn_outbox_pkey" PRIMARY KEY ("id")
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(
+      `CREATE INDEX IF NOT EXISTS "ctn_outbox_status_idx" ON "ctn_outbox" ("status", "next_attempt_at")`,
+    ).catch(() => {});
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "ctn_inbox" (
+        "id" TEXT NOT NULL,
+        "external_event_id" TEXT NOT NULL,
+        "event_type" TEXT NOT NULL,
+        "payload" JSONB NOT NULL,
+        "received_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "ctn_inbox_pkey" PRIMARY KEY ("id")
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(
+      `CREATE UNIQUE INDEX IF NOT EXISTS "ctn_inbox_external_event_id_key" ON "ctn_inbox" ("external_event_id")`,
+    ).catch(() => {});
+    this.logger.log('CTN Booking integration tables ready');
   }
 
   /** seed Department / Position / Zone — เพิ่มเฉพาะที่ยังไม่มี ไม่ทับของที่แก้เอง */
