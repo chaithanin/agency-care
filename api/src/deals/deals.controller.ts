@@ -27,6 +27,12 @@ export class DealsController {
     return this.service.board(user, { owner, saleId, closerId, agencyId, project, label, nextAction, q, probability, stages, dateField, dateFrom, dateTo });
   }
 
+  // แปลง Lead → Deal (กฎข้อ 1)
+  @Post('from-lead/:leadId')
+  fromLead(@CurrentUser() user: RequestUser, @Param('leadId') leadId: string, @Body() body: Record<string, unknown>) {
+    return this.service.convertLeadToDeal(user, leadId, body ?? {});
+  }
+
   @Post()
   create(@CurrentUser() user: RequestUser, @Body() body: Record<string, unknown>) {
     return this.service.create(user, body);

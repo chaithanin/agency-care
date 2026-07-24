@@ -257,6 +257,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/my-visits', label: 'Activity Plan', icon: <DirectionsWalkRoundedIcon /> },
     { to: '/management/my-tasks', label: 'My Tasks', icon: <AssignmentRoundedIcon /> },
     { to: '/customers', label: 'My Leads', icon: <PeopleAltRoundedIcon /> },
+    { to: '/agencies', label: 'Agency', icon: <StorefrontRoundedIcon /> },
     { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },
     { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
     { to: '/deals', label: 'Deals', icon: <ViewKanbanRoundedIcon /> },

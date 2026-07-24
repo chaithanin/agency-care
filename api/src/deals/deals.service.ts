@@ -248,6 +248,64 @@ export class DealsService {
     return `${prefix}-${p(count + 1)}`;
   }
 
+
+  /**
+   * แปลง Lead → Deal (กฎข้อ 1 — mandatory)
+   * ไม่คัดลอกข้อมูลทั้งหมด: อ้างอิงด้วย leadId + snapshot เฉพาะที่ต้องเก็บประวัติ
+   * (ลูกค้า/ชื่อ/เบอร์/agency/เจ้าของ) ที่เหลือดึงจาก Lead แบบ real-time ตอนเปิดดีล
+   */
+  async convertLeadToDeal(user: RequestUser, leadId: string, dto: Record<string, unknown> = {}) {
+    const lead = await this.prisma.customerLead.findUnique({ where: { id: leadId } });
+    if (!lead) throw new NotFoundException('Lead not found');
+
+    // 1 Lead = 1 Active Deal — มีดีลที่ยังเปิดอยู่แล้วไม่สร้างซ้ำ (เว้นแต่สั่ง force)
+    if (!dto.force) {
+      const openStages = await this.prisma.dealStage.findMany({
+        where: { isWon: false, isLost: false }, select: { key: true },
+      });
+      const existing = await this.prisma.booking.findFirst({
+        where: { leadId, deletedAt: null, status: { in: openStages.map((s) => s.key) } },
+        select: { id: true, bookingNo: true },
+      });
+      if (existing) {
+        throw new BadRequestException({
+          message: `This lead already has an open deal (${existing.bookingNo ?? existing.id}).`,
+          code: 'LEAD_HAS_OPEN_DEAL',
+          dealId: existing.id,
+        });
+      }
+    }
+
+    // owner: Lead Owner → Deal Owner (เปลี่ยนได้ภายหลัง)
+    const ownerId = (lead.ownerIds && lead.ownerIds[0]) || null;
+    const ownerUser = ownerId
+      ? await this.prisma.employee.findUnique({ where: { id: ownerId }, select: { userId: true } }).catch(() => null)
+      : null;
+
+    const created = await this.create(user, {
+      dealName: (dto.dealName as string) || lead.name,
+      customerName: lead.name,
+      customerPhone: lead.phone ?? undefined,
+      agencyId: lead.agencyId ?? undefined,
+      projectName: (dto.projectName as string) ?? (Array.isArray((lead as any).interestedProjects) ? (lead as any).interestedProjects[0] : undefined),
+      leadId: lead.id, // ── การอ้างอิง (reference) ──
+      saleId: (dto.saleId as string) || ownerUser?.userId || undefined,
+      sellingPrice: dto.sellingPrice ?? (lead as any).dealValue ?? undefined,
+      stage: (dto.stage as string) || 'open',
+    });
+
+    // Lead ขยับสถานะเป็น prospect/มีดีลแล้ว
+    await this.prisma.customerLead.update({
+      where: { id: lead.id }, data: { primaryType: 'prospect' },
+    }).catch(() => {});
+
+    void this.audit.log(user.id, 'create', 'deal', created.id, {
+      after: { fromLead: lead.id, leadName: lead.name },
+      remark: 'Converted from lead',
+    });
+    return { dealId: created.id, bookingNo: created.bookingNo };
+  }
+
   async create(user: RequestUser, dto: Record<string, unknown>) {
     const num = (v: unknown) => (v === '' || v == null ? null : Number(v));
     const str = (v: unknown) => (v == null ? null : String(v).trim() || null);

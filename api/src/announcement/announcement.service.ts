@@ -211,7 +211,9 @@ export class AnnouncementService {
     if (q.search) where.OR = [{ title: { contains: q.search, mode: 'insensitive' } }, { summary: { contains: q.search, mode: 'insensitive' } }];
 
     const rows = await this.prisma.announcement.findMany({
-      where, orderBy: [{ isPinned: 'desc' }, { publishedAt: 'desc' }], take: Math.min(Number(q.limit ?? 50), 100),
+      // publishedAt เป็น null ได้ — Postgres วาง NULL ไว้บนสุดเมื่อ DESC ทำให้ข่าวไม่มีวันเผยแพร่เด้งขึ้นบน
+      // ต้อง NULLS LAST แล้วค่อย fallback เป็น createdAt (ล่าสุดอยู่บนเสมอ)
+      where, orderBy: [{ isPinned: 'desc' }, { publishedAt: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }], take: Math.min(Number(q.limit ?? 50), 100),
     });
     // hide expired + audience filter
     const now = Date.now();
