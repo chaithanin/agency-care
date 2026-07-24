@@ -35,6 +35,7 @@ export default function OfficeVisitsPage() {
   const [rows, setRows] = useState<OfficeVisit[] | null>(null);
   const [walkInOpen, setWalkInOpen] = useState(false);
   const [detail, setDetail] = useState<OfficeVisit | null>(null);
+  const [editFor, setEditFor] = useState<OfficeVisit | null>(null);
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -166,6 +167,7 @@ export default function OfficeVisitsPage() {
       ))}
 
       <OfficeVisitDialog open={walkInOpen} onClose={() => setWalkInOpen(false)} onSaved={load} />
+      <OfficeVisitDialog open={!!editFor} editFor={editFor} onClose={() => setEditFor(null)} onSaved={() => { setEditFor(null); load(); }} />
 
       {/* Detail */}
       <Dialog open={!!detail} onClose={() => setDetail(null)} maxWidth="sm" fullWidth>
@@ -205,7 +207,10 @@ export default function OfficeVisitsPage() {
                 )}
               </Stack>
             </DialogContent>
-            <DialogActions><Button onClick={() => setDetail(null)}>Close</Button></DialogActions>
+            <DialogActions>
+              <Button variant="contained" onClick={() => { setEditFor(detail); setDetail(null); }}>Edit</Button>
+              <Button onClick={() => setDetail(null)}>Close</Button>
+            </DialogActions>
           </>
         )}
       </Dialog>

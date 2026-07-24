@@ -20,7 +20,7 @@ import PhotoLibraryRoundedIcon from '@mui/icons-material/PhotoLibraryRounded';
 import CloseRoundedIcon from '@mui/icons-material/Close';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import { api } from '../api/client';
-import { officeVisitsApi, OfficeVisitPhoto, PURPOSES, LOCATIONS } from '../api/officeVisits';
+import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, PURPOSES, LOCATIONS } from '../api/officeVisits';
 import { useAuth } from '../auth/AuthContext';
 
 interface AgencyOpt { id: string; name: string; code?: string }
@@ -29,12 +29,13 @@ interface UserOpt { id: string; name: string }
 const MAX_PHOTOS = 10;
 
 export default function OfficeVisitDialog({
-  open, onClose, onSaved, presetAgencyId,
+  open, onClose, onSaved, presetAgencyId, editFor,
 }: {
   open: boolean;
   onClose: () => void;
   onSaved?: () => void;
   presetAgencyId?: string;
+  editFor?: OfficeVisit | null;
 }) {
   const { user } = useAuth();
   const [agencyOpts, setAgencyOpts] = useState<AgencyOpt[]>([]);
@@ -74,14 +75,24 @@ export default function OfficeVisitDialog({
       .catch(() => {});
   }, [open, searchAgencies]);
 
-  // reset + preset on open
+  // reset + preset on open (แก้ไข → เติมค่าจาก editFor)
   useEffect(() => {
     if (!open) return;
-    setCustomerName(''); setCustomerPhone(''); setPurpose('walk_in'); setLocation('office');
-    setNote(''); setResult(''); setNextAction(''); setPhotos([]); setError('');
-    setAgency(null);
-    setSale(user ? { id: user.id, name: user.name } : null);
-  }, [open, user]);
+    setError('');
+    if (editFor) {
+      setCustomerName(editFor.customerName ?? ''); setCustomerPhone(editFor.customerPhone ?? '');
+      setPurpose(editFor.purpose ?? 'walk_in'); setLocation(editFor.location ?? 'office');
+      setNote(editFor.note ?? ''); setResult(editFor.result ?? ''); setNextAction(editFor.nextAction ?? '');
+      setReportStatus(''); setPhotos(Array.isArray(editFor.photos) ? editFor.photos : []);
+      setAgency(editFor.agencyId ? { id: editFor.agencyId, name: editFor.agencyName ?? '', code: editFor.agencyCode ?? undefined } : null);
+      setSale(editFor.saleId ? { id: editFor.saleId, name: editFor.saleName ?? '' } : (user ? { id: user.id, name: user.name } : null));
+    } else {
+      setCustomerName(''); setCustomerPhone(''); setPurpose('walk_in'); setLocation('office');
+      setNote(''); setResult(''); setNextAction(''); setReportStatus(''); setPhotos([]);
+      setAgency(null);
+      setSale(user ? { id: user.id, name: user.name } : null);
+    }
+  }, [open, user, editFor]);
 
   useEffect(() => {
     if (open && presetAgencyId && agencyOpts.length) {
@@ -114,7 +125,7 @@ export default function OfficeVisitDialog({
     if (!customerName.trim()) { setError('Please enter the customer name'); return; }
     setSaving(true); setError('');
     try {
-      await officeVisitsApi.create({
+      const payload = {
         customerName: customerName.trim(),
         customerPhone: customerPhone.trim() || undefined,
         agencyId: agency?.id,
@@ -125,8 +136,11 @@ export default function OfficeVisitDialog({
         nextAction: nextAction.trim() || undefined,
         reportStatus: reportStatus || undefined,
         photos,
-        status,
-      });
+        // แก้ไข → คงสถานะเดิมไว้ ไม่บังคับเปลี่ยน
+        status: editFor ? editFor.status : status,
+      };
+      if (editFor) await officeVisitsApi.update(editFor.id, payload);
+      else await officeVisitsApi.create(payload);
       onSaved?.();
       onClose();
     } catch (e: any) {
@@ -139,7 +153,7 @@ export default function OfficeVisitDialog({
   return (
     <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="sm" fullWidth>
       <DialogTitle sx={{ pr: 6 }}>
-        🏢 Record Customer Office Visit (Check-in)
+        {editFor ? '🏢 Edit Customer Office Visit' : '🏢 Record Customer Office Visit (Check-in)'}
         <IconButton onClick={onClose} sx={{ position: 'absolute', right: 8, top: 8 }} disabled={saving}>
           <CloseRoundedIcon />
         </IconButton>
@@ -243,13 +257,22 @@ export default function OfficeVisitDialog({
       </DialogContent>
       <DialogActions sx={{ px: 3, py: 2 }}>
         <Button onClick={onClose} disabled={saving}>Cancel</Button>
-        <Button variant="outlined" onClick={() => save('checked_in')} disabled={saving || uploading}>
-          Check-in
-        </Button>
-        <Button variant="contained" onClick={() => save('completed')} disabled={saving || uploading}
-          startIcon={saving ? <CircularProgress size={16} color="inherit" /> : undefined}>
-          Save (Complete)
-        </Button>
+        {editFor ? (
+          <Button variant="contained" onClick={() => save('completed')} disabled={saving || uploading}
+            startIcon={saving ? <CircularProgress size={16} color="inherit" /> : undefined}>
+            Save changes
+          </Button>
+        ) : (
+          <>
+            <Button variant="outlined" onClick={() => save('checked_in')} disabled={saving || uploading}>
+              Check-in
+            </Button>
+            <Button variant="contained" onClick={() => save('completed')} disabled={saving || uploading}
+              startIcon={saving ? <CircularProgress size={16} color="inherit" /> : undefined}>
+              Save (Complete)
+            </Button>
+          </>
+        )}
       </DialogActions>
     </Dialog>
   );

@@ -144,6 +144,7 @@ export class OfficeVisitService {
     const {
       id: _id, visitNo: _vn, createdById: _cb, createdAt: _ca, updatedAt: _ua,
       agencyName: _an, saleName: _sn, createdByName: _cbn, photoCount: _pc,
+      reportStatus, // ไม่ใช่คอลัมน์ของ visit — เขียนลงที่ lead แทน
       ...data
     } = dto;
     const updated = await this.db.officeVisit.update({
@@ -155,6 +156,21 @@ export class OfficeVisitService {
         photos: data.photos !== undefined ? (Array.isArray(data.photos) ? data.photos : []) : undefined,
       },
     });
+    // Report Status → เขียนลงที่ lead ที่ผูก (หรือจับคู่ด้วยเบอร์) เหมือนตอนสร้าง
+    if (reportStatus) {
+      let leadId: string | null = updated.leadId;
+      if (!leadId) {
+        const digits = String(updated.customerPhone ?? '').replace(/\D/g, '');
+        if (digits.length >= 6) {
+          const lead = await this.db.customerLead.findFirst({
+            where: { OR: [{ phone: { contains: digits.slice(-8) } }, { mobile: { contains: digits.slice(-8) } }] },
+            select: { id: true }, orderBy: { createdAt: 'desc' },
+          }).catch(() => null);
+          leadId = lead?.id ?? null;
+        }
+      }
+      if (leadId) await this.db.customerLead.update({ where: { id: leadId }, data: { reportStatus: String(reportStatus) } }).catch(() => {});
+    }
     this.realtime.emitChange('appointments', { agencyId: updated.agencyId ?? undefined });
     void this.audit.log(userId, 'update', 'office_visit', id, { changes: Object.keys(data) });
     return (await this.decorate([updated]))[0];
