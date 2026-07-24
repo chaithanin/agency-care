@@ -195,6 +195,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     ] },
     { key: 'leads', label: 'Leads & Customers', items: [
       { to: '/customers', label: 'Customers / Leads', icon: <PeopleAltRoundedIcon /> },
+      { to: '/leads-registration', label: 'Leads Registration', icon: <AssessmentRoundedIcon /> },
       { to: '/contacts', label: 'Contacts', icon: <ContactsRoundedIcon /> },
     ] },
     { key: 'sales', label: 'Sales', items: [

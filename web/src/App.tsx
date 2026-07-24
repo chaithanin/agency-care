@@ -46,6 +46,7 @@ import SiteVisitReportPage from './pages/SiteVisitReportPage';
 import VisitSummaryReportPage from './pages/VisitSummaryReportPage';
 import AgencyInfoFormPage from './pages/AgencyInfoFormPage';
 import AgencyDetailPage from './pages/AgencyDetailPage';
+import LeadsRegistrationReportPage from './pages/LeadsRegistrationReportPage';
 import SettingsPage from './pages/SettingsPage';
 import DailyComplianceSettingsPage from './pages/DailyComplianceSettingsPage';
 import ManagementDashboard from './pages/management/ManagementDashboard';
@@ -225,6 +226,7 @@ export default function App() {
         <Route path="/team" element={<TeamPage />} />
         <Route path="/contacts" element={<ContactPage />} />
         <Route path="/customers" element={<CustomerManagementPage />} />
+        <Route path="/leads-registration" element={<LeadsRegistrationReportPage />} />
         <Route path="/customers/:id" element={<CustomerDetailPage />} />
         <Route path="/leave" element={<LeavePage />} />
         <Route path="/pr" element={<PrPage />} />

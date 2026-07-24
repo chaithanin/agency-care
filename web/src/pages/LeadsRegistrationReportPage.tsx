@@ -1,0 +1,161 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  Box, Typography, Paper, Stack, Chip, Button, Table, TableHead, TableRow, TableCell, TableBody,
+  TableContainer, CircularProgress, Alert, ToggleButtonGroup, ToggleButton, Tooltip,
+} from '@mui/material';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import AssessmentIcon from '@mui/icons-material/Assessment';
+import { api, errMsg } from '../api/client';
+import { leadRegistration, REGISTRATION_FIELDS } from '../utils/leadRegistration';
+import { exportTableToPdf } from '../utils/exportPdf';
+
+interface Lead {
+  id: string; name: string; phone?: string; mobile?: string; email?: string;
+  nationalId?: string; leadType?: string; source?: string; ownerIds?: string[]; ownerName?: string;
+  primaryType?: string; createdAt?: string;
+}
+
+export default function LeadsRegistrationReportPage() {
+  const navigate = useNavigate();
+  const [leads, setLeads] = useState<Lead[] | null>(null);
+  const [err, setErr] = useState('');
+  const [filter, setFilter] = useState<'all' | 'incomplete' | 'complete'>('all');
+
+  useEffect(() => {
+    api.get('/customer-leads', { params: { scope: 'company', primary: 'all', limit: 5000 } })
+      .then((r) => {
+        const items = Array.isArray(r.data) ? r.data : (r.data?.items ?? []);
+        // ตัด virtual agency rows ออก (id ขึ้นต้น 'ag:') — รายงานนี้นับเฉพาะ lead จริง
+        setLeads(items.filter((l: Lead) => !String(l.id).startsWith('ag:')));
+      })
+      .catch((e) => { setErr(errMsg(e)); setLeads([]); });
+  }, []);
+
+  const enriched = useMemo(
+    () => (leads ?? []).map((l) => ({ ...l, reg: leadRegistration(l) })),
+    [leads],
+  );
+  const summary = useMemo(() => {
+    const total = enriched.length;
+    const complete = enriched.filter((l) => l.reg.complete).length;
+    const byMissing: Record<string, number> = {};
+    for (const f of REGISTRATION_FIELDS) byMissing[f] = enriched.filter((l) => l.reg.missing.includes(f)).length;
+    return { total, complete, incomplete: total - complete, byMissing };
+  }, [enriched]);
+
+  const shown = enriched.filter((l) =>
+    filter === 'all' ? true : filter === 'complete' ? l.reg.complete : !l.reg.complete);
+
+  const contact = (l: Lead) => l.phone || l.mobile || l.email || '';
+
+  const exportCsv = () => {
+    const head = ['Name', 'Contact', 'Lead Type', 'Source', 'Owner', 'Status', 'Missing'];
+    const lines = shown.map((l) => [
+      l.name, contact(l), l.leadType ?? '', l.source ?? '', l.ownerName ?? '',
+      l.reg.complete ? 'Registered' : 'Incomplete', l.reg.missing.join(' / '),
+    ].map((x) => `"${String(x).replace(/"/g, '""')}"`).join(','));
+    const csv = 'Leads Registration Report\n' + [head.join(','), ...lines].join('\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+    const a = document.createElement('a'); a.href = url; a.download = 'leads-registration-report.csv'; a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const pct = summary.total ? Math.round((summary.complete / summary.total) * 100) : 0;
+
+  return (
+    <Box>
+      <Stack direction="row" alignItems="center" spacing={1} mb={2} flexWrap="wrap" useFlexGap>
+        <AssessmentIcon color="primary" />
+        <Typography variant="h5" fontWeight={800}>Leads Registration Report</Typography>
+        <Box sx={{ flexGrow: 1 }} />
+        <Button variant="outlined" startIcon={<ArrowBackIcon />} onClick={() => navigate('/customers')}>Back to Customers</Button>
+        <Button variant="outlined" disabled={!leads} onClick={() => exportTableToPdf('leads-reg-print', 'leads-registration-report', 'Leads Registration Report')}>Export PDF</Button>
+        <Button variant="outlined" disabled={!leads} onClick={exportCsv}>Export CSV</Button>
+      </Stack>
+
+      {err && <Alert severity="error" sx={{ mb: 2 }}>{err}</Alert>}
+      {!leads ? <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box> : (
+        <Box id="leads-reg-print" sx={{ bgcolor: 'background.paper' }}>
+          {/* Summary cards */}
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2,1fr)', sm: 'repeat(4,1fr)' }, gap: 1.5, mb: 2 }}>
+            <Kpi label="Total leads" value={String(summary.total)} />
+            <Kpi label="Fully registered" value={String(summary.complete)} sub={`${pct}%`} color="success.main" />
+            <Kpi label="Incomplete" value={String(summary.incomplete)} color={summary.incomplete ? 'warning.main' : 'text.primary'} />
+            <Kpi label="Registration rate" value={`${pct}%`} />
+          </Box>
+
+          {/* Missing-field breakdown */}
+          <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
+            <Typography variant="caption" color="text.secondary" fontWeight={700}>Leads missing each field</Typography>
+            <Stack direction="row" flexWrap="wrap" useFlexGap spacing={1} sx={{ mt: 0.5 }}>
+              {REGISTRATION_FIELDS.map((f) => (
+                <Chip key={f} size="small" variant="outlined"
+                  color={summary.byMissing[f] ? 'warning' : 'default'}
+                  label={`${f}: ${summary.byMissing[f]}`} />
+              ))}
+            </Stack>
+          </Paper>
+
+          <ToggleButtonGroup size="small" exclusive value={filter} onChange={(_, v) => v && setFilter(v)} sx={{ mb: 1.5 }}>
+            <ToggleButton value="all">All ({summary.total})</ToggleButton>
+            <ToggleButton value="incomplete">Incomplete ({summary.incomplete})</ToggleButton>
+            <ToggleButton value="complete">Registered ({summary.complete})</ToggleButton>
+          </ToggleButtonGroup>
+
+          <TableContainer component={Paper} variant="outlined" sx={{ overflowX: 'auto' }}>
+            <Table size="small" sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
+              <TableHead>
+                <TableRow>
+                  <TableCell>Name</TableCell>
+                  <TableCell>Contact</TableCell>
+                  <TableCell>Lead Type</TableCell>
+                  <TableCell>Source</TableCell>
+                  <TableCell>Owner</TableCell>
+                  <TableCell>Status</TableCell>
+                  <TableCell>Missing</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {shown.map((l) => (
+                  <TableRow key={l.id} hover sx={{ cursor: 'pointer' }} onClick={() => navigate(`/customers/${l.id}`)}>
+                    <TableCell><Typography variant="body2" fontWeight={600}>{l.name}</Typography></TableCell>
+                    <TableCell>{contact(l) || <Typography variant="caption" color="error">—</Typography>}</TableCell>
+                    <TableCell>{l.leadType || <Typography variant="caption" color="error">—</Typography>}</TableCell>
+                    <TableCell>{l.source || <Typography variant="caption" color="error">—</Typography>}</TableCell>
+                    <TableCell>{l.ownerName || <Typography variant="caption" color="error">—</Typography>}</TableCell>
+                    <TableCell>
+                      {l.reg.complete
+                        ? <Chip size="small" color="success" label="Registered" />
+                        : <Chip size="small" color="warning" variant="outlined" label={`Incomplete (${l.reg.missing.length})`} />}
+                    </TableCell>
+                    <TableCell>
+                      {l.reg.missing.length
+                        ? <Tooltip title={l.reg.missing.join(', ')}><Typography variant="caption">{l.reg.missing.join(', ')}</Typography></Tooltip>
+                        : '—'}
+                    </TableCell>
+                  </TableRow>
+                ))}
+                {shown.length === 0 && (
+                  <TableRow><TableCell colSpan={7}>
+                    <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>No leads.</Typography>
+                  </TableCell></TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        </Box>
+      )}
+    </Box>
+  );
+}
+
+function Kpi({ label, value, sub, color }: { label: string; value: string; sub?: string; color?: string }) {
+  return (
+    <Paper variant="outlined" sx={{ p: 1.5 }}>
+      <Typography fontSize={11} color="text.secondary">{label}</Typography>
+      <Typography fontSize={24} fontWeight={800} sx={{ color: color ?? 'text.primary', lineHeight: 1.2 }}>{value}</Typography>
+      {sub && <Typography fontSize={11} color="text.secondary">{sub}</Typography>}
+    </Paper>
+  );
+}

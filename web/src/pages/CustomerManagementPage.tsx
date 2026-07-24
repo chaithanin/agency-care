@@ -22,11 +22,13 @@ import EmailIcon from '@mui/icons-material/Email';
 import CloudSyncIcon from '@mui/icons-material/CloudSync';
 import PeopleAltIcon from '@mui/icons-material/PeopleAlt';
 import { api, errMsg } from '../api/client';
+import { leadRegistration } from '../utils/leadRegistration';
 
 interface Row {
   id: string; name: string; companyType?: string; languageTag?: string; primaryType: string; status: string;
   ownerIds: string[]; ownerName?: string; dealStages: string[]; interestedIn?: string; tags: string[];
   phone?: string; mobile?: string; email?: string; satisfactionScore?: number;
+  nationalId?: string; leadType?: string; source?: string;
   nextFollowUpAt?: string; lastContactedAt?: string; createdAt: string; updatedAt: string;
   ongoingAppointments: number; ongoingDealsClosed: number; conversationsThisYear: number; appointmentsThisYear: number;
   quotationStatus: string; salesOrderStatus: string; dealValue?: number; agencyName?: string; agencyId?: string;
@@ -185,7 +187,10 @@ export default function CustomerManagementPage() {
   };
 
   const counts = data?.counts ?? {};
-  const rows = data?.items ?? [];
+  const [regFilter, setRegFilter] = useState<'all' | 'incomplete'>('all');
+  const rows = (data?.items ?? []).filter(
+    (r) => regFilter === 'all' || (!isAgencyRow(r) && !leadRegistration(r).complete),
+  );
 
   return (
     <Box>
@@ -210,6 +215,12 @@ export default function CustomerManagementPage() {
             <ToggleButton value="team">My team</ToggleButton>
             <ToggleButton value="company">In Company</ToggleButton>
           </ToggleButtonGroup>
+          {/* กรองเฉพาะ lead ที่ข้อมูลยังไม่ครบ (registration) */}
+          <ToggleButtonGroup size="small" exclusive value={regFilter} onChange={(_, v) => v && setRegFilter(v)}>
+            <ToggleButton value="all">All</ToggleButton>
+            <ToggleButton value="incomplete">Incomplete only</ToggleButton>
+          </ToggleButtonGroup>
+          <Button size="small" variant="outlined" onClick={() => navigate('/leads-registration')}>Registration report</Button>
         </Stack>
       </Paper>
 
@@ -389,6 +400,7 @@ export default function CustomerManagementPage() {
                 {show('age') && <TableCell><TableSortLabel active={sort === 'createdAt'} direction={dir as any} onClick={() => toggleSort('createdAt')}>Age</TableSortLabel></TableCell>}
                 {show('lastUpdated') && <TableCell><TableSortLabel active={sort === 'updatedAt'} direction={dir as any} onClick={() => toggleSort('updatedAt')}>Last Updated</TableSortLabel></TableCell>}
                 {show('status') && <TableCell>Status</TableCell>}
+                {show('registration') && <TableCell>Registration</TableCell>}
               </TableRow>
             </TableHead>
             <TableBody>
@@ -455,6 +467,16 @@ export default function CustomerManagementPage() {
                           </Tooltip>
                         )}
                       </Stack>
+                    </TableCell>}
+                    {show('registration') && <TableCell>
+                      {isAgencyRow(r) ? <Typography variant="caption" color="text.disabled">—</Typography> : (() => {
+                        const reg = leadRegistration(r);
+                        return reg.complete
+                          ? <Chip size="small" color="success" label="Registered" sx={{ height: 18, fontSize: 10 }} />
+                          : <Tooltip title={`Missing: ${reg.missing.join(', ')}`}>
+                              <Chip size="small" color="warning" variant="outlined" label={`Incomplete (${reg.missing.length})`} sx={{ height: 18, fontSize: 10 }} />
+                            </Tooltip>;
+                      })()}
                     </TableCell>}
                   </TableRow>
                   {!isAgencyRow(r) && (
@@ -624,6 +646,7 @@ const COLUMNS: { k: string; l: string }[] = [
   { k: 'owner', l: 'Owner' }, { k: 'ongoing', l: 'Ongoing' }, { k: 'thisYear', l: 'This Year' },
   { k: 'nextFollowUp', l: 'Next Follow-up' }, { k: 'satisfaction', l: 'Satisfaction' }, { k: 'age', l: 'Age' },
   { k: 'lastUpdated', l: 'Last Updated' }, { k: 'status', l: 'Status' },
+  { k: 'registration', l: 'Registration' },
 ];
 
 function ColumnChooser({ cols, setCols }: { cols: Record<string, boolean>; setCols: (c: Record<string, boolean>) => void }) {
