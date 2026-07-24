@@ -39,8 +39,9 @@ const empty: CustomerForm = {
 
 const LANGS = ['', 'Eng', 'Tha', 'Rus', 'Ind', 'Chi'];
 
-export default function CustomerFormDialog({ id, onClose, onSaved }: { id?: string; onClose: () => void; onSaved: () => void }) {
+export default function CustomerFormDialog({ id, presetLeadType, onClose, onSaved }: { id?: string; presetLeadType?: string; onClose: () => void; onSaved: () => void }) {
   const [form, setForm] = useState<CustomerForm>(empty);
+  useEffect(() => { if (!id && presetLeadType) setForm((f) => ({ ...f, leadType: presetLeadType })); }, [id, presetLeadType]);
   const [employees, setEmployees] = useState<Emp[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);

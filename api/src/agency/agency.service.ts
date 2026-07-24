@@ -103,6 +103,26 @@ export class AgencyService {
     });
   }
 
+  /** ลบ agency — เฉพาะที่ไม่มีข้อมูลผูกอยู่ (กันลบของจริงพลาด) */
+  async remove(id: string) {
+    const ag = await this.prisma.agency.findUnique({ where: { id }, select: { id: true, name: true } });
+    if (!ag) throw new NotFoundException('Agency not found');
+    const [assigns, bookings, leads] = await Promise.all([
+      this.prisma.agencyAssignment.count({ where: { agencyId: id } }),
+      this.prisma.booking.count({ where: { agencyId: id } }),
+      this.prisma.customerLead.count({ where: { agencyId: id } }),
+    ]);
+    const blockers: string[] = [];
+    if (assigns) blockers.push(`${assigns} assignment(s)`);
+    if (bookings) blockers.push(`${bookings} deal/booking(s)`);
+    if (leads) blockers.push(`${leads} lead(s)`);
+    if (blockers.length) {
+      throw new BadRequestException(`Cannot delete "${ag.name}" — it still has ${blockers.join(', ')}. Reassign or remove those first.`);
+    }
+    await this.prisma.agency.delete({ where: { id } });
+    return { ok: true, deleted: ag.name };
+  }
+
   async get(id: string) {
     const agency = await this.prisma.agency.findUnique({
       where: { id },

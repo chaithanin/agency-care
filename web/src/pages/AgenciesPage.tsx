@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams} from 'react-router-dom';
 import {
   Alert,
   Box,
@@ -517,6 +517,11 @@ export default function AgenciesPage() {
   const [employees, setEmployees] = useState<EmpOpt[]>([]);
   const [open, setOpen] = useState(false);
   const [editFor, setEditFor] = useState<Agency | null>(null); // null = create new
+  // เปิดฟอร์มสร้างจากเมนู + Create (?new=1)
+  const [spNew, setSpNew] = useSearchParams();
+  useEffect(() => {
+    if (spNew.get('new') === '1') { setEditFor(null); setOpen(true); const n = new URLSearchParams(spNew); n.delete('new'); setSpNew(n, { replace: true }); }
+  }, [spNew, setSpNew]);
   // assign dialog
   const [assignFor, setAssignFor] = useState<Agency | null>(null);
   const [assignEmp, setAssignEmp] = useState('');

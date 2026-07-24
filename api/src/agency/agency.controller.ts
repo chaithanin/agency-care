@@ -217,6 +217,12 @@ export class AgencyController {
     return this.service.create(dto, user.id);
   }
 
+  @Roles('manager', 'super_admin', 'admin')
+  @Delete(':id')
+  removeAgency(@Param('id') id: string) {
+    return this.service.remove(id);
+  }
+
   // Sales แก้ได้เฉพาะ agency ที่ตัวเองดูแล — ตรวจระดับ record ใน service
   @Roles('admin', 'super_admin', 'manager', 'closer', 'sales', 'staff')
   @Patch(':id')

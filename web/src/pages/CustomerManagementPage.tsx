@@ -91,6 +91,11 @@ export default function CustomerManagementPage() {
   const [error, setError] = useState('');
   const [importing, setImporting] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
+  const [newLeadType, setNewLeadType] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    const n = sp.get('new');
+    if (n) { setNewLeadType(n === 'lead' ? 'online' : undefined); setFormOpen(true); const q = new URLSearchParams(sp); q.delete('new'); setSp(q, { replace: true }); }
+  }, [sp, setSp]);
   // #5 Close Lead with a reason
   const [closeFor, setCloseFor] = useState<{ id: string; name: string } | null>(null);
   const [closeReason, setCloseReason] = useState('');
@@ -478,7 +483,7 @@ export default function CustomerManagementPage() {
       <Fab color="primary" onClick={() => setFormOpen(true)} sx={{ position: 'fixed', bottom: 24, right: 24 }}>
         <AddIcon />
       </Fab>
-      {formOpen && <CustomerFormDialog onClose={() => setFormOpen(false)} onSaved={load} />}
+      {formOpen && <CustomerFormDialog presetLeadType={newLeadType} onClose={() => { setFormOpen(false); setNewLeadType(undefined); }} onSaved={load} />}
 
       {/* #5 Close Lead with a required reason */}
       <Dialog open={!!closeFor} onClose={() => setCloseFor(null)} fullWidth maxWidth="xs">
