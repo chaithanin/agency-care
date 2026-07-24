@@ -254,6 +254,88 @@ export class DealsService {
    * ไม่คัดลอกข้อมูลทั้งหมด: อ้างอิงด้วย leadId + snapshot เฉพาะที่ต้องเก็บประวัติ
    * (ลูกค้า/ชื่อ/เบอร์/agency/เจ้าของ) ที่เหลือดึงจาก Lead แบบ real-time ตอนเปิดดีล
    */
+
+  // ── เฟส 2: จับคู่ Lead ↔ Deal อัตโนมัติ (ให้คนกดยืนยัน) ──────────────────
+  private digits(v?: string | null) { return (v ?? '').replace(/\D/g, ''); }
+
+  /**
+   * หา Lead ที่น่าจะเป็นลูกค้าของดีลนี้ — จับจากเบอร์ (ตรงเป๊ะ) หรือชื่อ (คล้าย)
+   * ไม่ผูกให้เอง คืนรายการให้คนเลือกยืนยัน
+   */
+  async leadSuggestions(user: RequestUser, dealId: string) {
+    const d = await this.prisma.booking.findUnique({ where: { id: dealId } });
+    if (!d || d.deletedAt) throw new NotFoundException('Deal not found');
+    if (!this.isManager(user) && d.saleId !== user.id && d.closerId !== user.id && d.createdById !== user.id) {
+      throw new NotFoundException('Deal not found');
+    }
+    if (d.leadId) return { alreadyLinked: true, suggestions: [] };
+
+    const phone = this.digits(d.customerPhone);
+    const name = (d.customerName ?? '').trim();
+    if (!phone && name.length < 2) return { alreadyLinked: false, suggestions: [] };
+
+    // ดึงผู้สมัครแบบกว้าง ๆ แล้วให้คะแนนในโค้ด (เบอร์เก็บหลายรูปแบบ เทียบ digit-only ใน DB ตรง ๆ ไม่ได้)
+    const cands = await this.prisma.customerLead.findMany({
+      where: {
+        dataScope: { not: 'legacy' },
+        OR: [
+          name.length >= 2 ? { name: { contains: name.split(/\s+/)[0], mode: 'insensitive' } } : {},
+          d.agencyId ? { agencyId: d.agencyId } : {},
+        ].filter((x) => Object.keys(x).length) as never,
+      },
+      select: { id: true, name: true, phone: true, primaryType: true, status: true, agencyId: true, agencyName: true },
+      take: 200,
+    });
+
+    const scored = cands.map((c) => {
+      const reasons: string[] = [];
+      let score = 0;
+      const cPhone = this.digits(c.phone);
+      if (phone && cPhone && (cPhone === phone || cPhone.endsWith(phone.slice(-9)) || phone.endsWith(cPhone.slice(-9)))) {
+        score += 60; reasons.push('Phone matches');
+      }
+      const cn = (c.name ?? '').trim().toLowerCase();
+      const dn = name.toLowerCase();
+      if (cn && dn) {
+        if (cn === dn) { score += 40; reasons.push('Same name'); }
+        else if (cn.includes(dn) || dn.includes(cn)) { score += 25; reasons.push('Similar name'); }
+      }
+      if (d.agencyId && c.agencyId === d.agencyId) { score += 10; reasons.push('Same agency'); }
+      return { ...c, score, reasons };
+    }).filter((c) => c.score >= 25)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 5);
+
+    return { alreadyLinked: false, suggestions: scored };
+  }
+
+  /** กิจกรรมของ Lead (CustomerRecord) → รูปแบบ timeline เดียวกับดีล */
+  private async leadActivity(leadId: string) {
+    const recs = await this.prisma.customerRecord.findMany({
+      where: { customerLeadId: leadId },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    }).catch(() => [] as any[]);
+    const KIND_LABEL: Record<string, string> = {
+      contact: 'Contact', task: 'Task', conversation: 'Conversation', event: 'Appointment',
+      quotation: 'Quotation', file: 'Document', note: 'Note', case: 'Case',
+    };
+    return recs.map((r) => {
+      const data: any = r.data ?? {};
+      const summary = data.note || data.title || data.subject || data.detail || data.message
+        || data.name || r.status || '';
+      return {
+        id: 'lr-' + r.id,
+        source: 'lead' as const,
+        kind: r.kind,
+        label: KIND_LABEL[r.kind] ?? r.kind,
+        at: r.createdAt,
+        status: r.status ?? null,
+        summary: String(summary).slice(0, 200),
+      };
+    });
+  }
+
   async convertLeadToDeal(user: RequestUser, leadId: string, dto: Record<string, unknown> = {}) {
     const lead = await this.prisma.customerLead.findUnique({ where: { id: leadId } });
     if (!lead) throw new NotFoundException('Lead not found');
@@ -828,10 +910,14 @@ export class DealsService {
       d.leadId
         ? this.prisma.customerLead.findUnique({
             where: { id: d.leadId },
-            select: { id: true, name: true, firstName: true, lastName: true, phone: true, primaryType: true, status: true, lastContactedAt: true, nextFollowUpAt: true },
+            select: { id: true, name: true, firstName: true, lastName: true, phone: true, email: true,
+              primaryType: true, status: true, source: true, tags: true,
+              lastContactedAt: true, nextFollowUpAt: true, createdAt: true },
           })
         : null,
     ]);
+    // เฟส 2 — Timeline เดียว: กิจกรรมของ Lead มารวมกับของ Deal
+    const leadActs = d.leadId ? await this.leadActivity(d.leadId) : [];
     const uName = new Map(users.map((u) => [u.id, u.name]));
 
     const allStages = await this.prisma.dealStage.findMany({ select: { key: true, sortOrder: true, isWon: true, isLost: true } });
@@ -849,11 +935,23 @@ export class DealsService {
       aiProbability: ai, // { score, factors[] } — คำแนะนำ ไม่เขียนทับค่าที่ตั้งเอง
       lead, // ลูกค้าที่ผูกไว้ (null ถ้ายังไม่ผูก)
       tasks,
-      timeline: logs.map((l) => ({
-        id: l.id, action: l.action, at: l.createdAt,
-        by: l.user?.name ?? null,
-        detail: (l.metadata ?? null) as Record<string, unknown> | null,
-      })),
+      timeline: [
+        ...logs.map((l) => ({
+          id: l.id, source: 'deal' as const, kind: l.action, label: l.action,
+          at: l.createdAt, by: l.user?.name ?? null,
+          detail: (l.metadata ?? null) as Record<string, unknown> | null,
+          summary: null as string | null, status: null as string | null,
+        })),
+        ...leadActs.map((a) => ({
+          id: a.id, source: a.source, kind: a.kind, label: a.label,
+          at: a.at, by: null as string | null, detail: null as Record<string, unknown> | null,
+          summary: a.summary, status: a.status,
+        })),
+      ].sort((x, y) => new Date(y.at).getTime() - new Date(x.at).getTime()),
+      // นับกิจกรรมของ lead แยกตามชนิด (ให้ deal เห็นว่ามี task/doc/quotation ค้างมาจาก lead)
+      leadActivityCount: leadActs.reduce((m: Record<string, number>, a) => {
+        m[a.kind] = (m[a.kind] ?? 0) + 1; return m;
+      }, {}),
     };
   }
 

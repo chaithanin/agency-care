@@ -105,6 +105,12 @@ export class DealsController {
     return this.service.removeStage(user.id, id);
   }
 
+  // เฟส 2 — เสนอ Lead ที่น่าจะเป็นลูกค้าของดีลนี้ (จับจากชื่อ/เบอร์)
+  @Get(':id/lead-suggestions')
+  leadSuggestions(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.leadSuggestions(user, id);
+  }
+
   @Get(':id')
   detail(@CurrentUser() user: RequestUser, @Param('id') id: string) {
     return this.service.detail(user, id);

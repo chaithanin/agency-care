@@ -638,9 +638,10 @@ type DealFull = {
 type DetailResp = {
   deal: DealFull & { saleId: string | null; closerId: string | null; agencyId: string | null; leadId: string | null; lostReason?: string | null };
   aiProbability: { score: number; factors: string[] };
-  lead: { id: string; name: string; firstName: string | null; lastName: string | null; phone: string | null; primaryType: string; status: string; lastContactedAt: string | null; nextFollowUpAt: string | null } | null;
+  lead: { id: string; name: string; firstName: string | null; lastName: string | null; phone: string | null; email?: string | null; primaryType: string; status: string; source?: string | null; tags?: string[]; lastContactedAt: string | null; nextFollowUpAt: string | null; createdAt?: string | null } | null;
   tasks: { id: string; title: string; status: string; dueDate: string | null }[];
-  timeline: { id: string; action: string; at: string; by: string | null; detail: any }[];
+  timeline: { id: string; source: 'deal' | 'lead'; kind: string; label: string; at: string; by: string | null; detail: any; summary: string | null; status: string | null }[];
+  leadActivityCount?: Record<string, number>;
 };
 type LeadOpt = { id: string; name: string; firstName: string | null; lastName: string | null; phone: string | null; primaryType: string };
 
@@ -679,6 +680,8 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<Record<string, any>>({});
   const [leadOpts, setLeadOpts] = useState<LeadOpt[]>([]);
+  const [leadSug, setLeadSug] = useState<{ id: string; name: string; phone: string | null; primaryType: string; agencyName: string | null; score: number; reasons: string[] }[]>([]);
+  const [linking, setLinking] = useState(false);
   const [staffOpts, setStaffOpts] = useState<StaffOpt[]>([]);
 
   const load = useCallback(async () => {
@@ -701,6 +704,19 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
     } catch (e) { setErr(errMsg(e)); }
   }, [id]);
   useEffect(() => { load(); }, [load]);
+
+  // ยังไม่ผูกลูกค้า → ให้ระบบเสนอ Lead ที่จับคู่ได้ (คนกดยืนยันเอง)
+  useEffect(() => {
+    if (!data || data.lead) { setLeadSug([]); return; }
+    api.get<{ suggestions: any[] }>(`/deals/${id}/lead-suggestions`)
+      .then((r) => setLeadSug(r.data.suggestions ?? [])).catch(() => setLeadSug([]));
+  }, [data, id]);
+
+  const linkLead = async (leadId: string) => {
+    setLinking(true);
+    try { await api.patch(`/deals/${id}`, { leadId }); await load(); }
+    catch (e) { setErr(errMsg(e)); } finally { setLinking(false); }
+  };
 
   // โหลดAgent (staff) ของ agency บนDeals
   useEffect(() => {
@@ -802,6 +818,30 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
               />
 
               {/* ลูกค้าที่ผูก (leadId) */}
+              {/* เฟส 2 — ระบบเสนอ Lead ที่น่าจะใช่ ให้กดยืนยันผูก */}
+              {!data.lead && leadSug.length > 0 && (
+                <Box sx={{ p: 1, borderRadius: 1, border: '1px dashed', borderColor: 'info.main', bgcolor: 'info.light', mb: 0.5 }}>
+                  <Typography fontSize={11} fontWeight={700} color="info.dark" sx={{ mb: 0.5 }}>
+                    Suggested customer{leadSug.length > 1 ? 's' : ''} for this deal
+                  </Typography>
+                  <Stack spacing={0.5}>
+                    {leadSug.map((sg) => (
+                      <Stack key={sg.id} direction="row" alignItems="center" spacing={1}
+                        sx={{ p: 0.5, borderRadius: 1, bgcolor: 'background.paper' }}>
+                        <Box sx={{ flex: 1, minWidth: 0 }}>
+                          <Typography fontSize={12} fontWeight={600} noWrap>{sg.name}</Typography>
+                          <Typography fontSize={10} color="text.secondary" noWrap>
+                            {sg.phone ? `☎ ${sg.phone} · ` : ''}{sg.reasons.join(' · ')} ({sg.score}%)
+                          </Typography>
+                        </Box>
+                        <Button size="small" variant="contained" disabled={linking}
+                          onClick={() => linkLead(sg.id)}>Link</Button>
+                      </Stack>
+                    ))}
+                  </Stack>
+                </Box>
+              )}
+
               <Autocomplete
                 size="small" options={leadOpts}
                 getOptionLabel={(o) => `${o.name}${o.phone ? ` · ${o.phone}` : ''}`}
@@ -819,6 +859,21 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
                     {data.lead.lastContactedAt ? `Last contacted ${fmtDate(data.lead.lastContactedAt)}` : 'No contact log yet'}
                     {data.lead.nextFollowUpAt ? ` · Next ${fmtDate(data.lead.nextFollowUpAt)}` : ''}
                   </Typography>
+                  <Typography fontSize={11} color="text.secondary">
+                    {data.lead.source ? `Source: ${data.lead.source}` : ''}
+                    {data.lead.createdAt ? `${data.lead.source ? ' · ' : ''}Lead since ${fmtDate(data.lead.createdAt)}` : ''}
+                  </Typography>
+                  {data.leadActivityCount && Object.keys(data.leadActivityCount).length > 0 && (
+                    <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
+                      {Object.entries(data.leadActivityCount).map(([k, n]) => (
+                        <Chip key={k} size="small" variant="outlined" label={`${k}: ${n}`} sx={{ height: 16, fontSize: 9 }} />
+                      ))}
+                    </Stack>
+                  )}
+                  <Button size="small" sx={{ mt: 0.5, p: 0, minWidth: 0 }}
+                    onClick={() => window.open(`/customers/${data.lead!.id}`, '_blank')}>
+                    Open customer →
+                  </Button>
                 </Box>
               )}
 
@@ -918,13 +973,20 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
             </Stack>
             <Stack spacing={1}>
               {data.timeline.map((e) => (
-                <Box key={e.id} sx={{ borderLeft: '2px solid', borderColor: 'divider', pl: 1.5, py: 0.25 }}>
-                  <Typography fontSize={12} fontWeight={600}>
-                    {ACTION_LABEL[e.action] ?? e.action}
-                    {e.detail?.remark ? `: ${e.detail.remark}` : ''}
+                <Box key={e.id} sx={{
+                  borderLeft: '2px solid', pl: 1.5, py: 0.25,
+                  borderColor: e.source === 'lead' ? 'info.main' : 'divider',
+                }}>
+                  <Typography fontSize={12} fontWeight={600} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                    {e.source === 'lead' && (
+                      <Chip label={e.label} size="small" color="info" variant="outlined" sx={{ height: 15, fontSize: 8 }} />
+                    )}
+                    {e.source === 'deal'
+                      ? `${ACTION_LABEL[e.kind] ?? e.label}${e.detail?.remark ? `: ${e.detail.remark}` : ''}`
+                      : (e.summary || e.label)}
                   </Typography>
                   <Typography fontSize={11} color="text.secondary">
-                    {dtLocal(e.at)}{e.by ? ` · ${e.by}` : ''}
+                    {dtLocal(e.at)}{e.by ? ` · ${e.by}` : ''}{e.source === 'lead' ? ' · from Lead' : ''}
                   </Typography>
                 </Box>
               ))}
