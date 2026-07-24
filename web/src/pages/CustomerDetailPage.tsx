@@ -11,6 +11,7 @@ import PhoneIcon from '@mui/icons-material/Phone';
 import SmartphoneIcon from '@mui/icons-material/Smartphone';
 import EmailIcon from '@mui/icons-material/Email';
 import StorefrontIcon from '@mui/icons-material/Storefront';
+import HandshakeIcon from '@mui/icons-material/Handshake';
 import { api, errMsg } from '../api/client';
 import CustomerFormDialog from '../components/CustomerFormDialog';
 import CreateWorkflowDialog from '../components/CreateWorkflowDialog';
@@ -47,6 +48,20 @@ export default function CustomerDetailPage() {
   if (loading) return <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box>;
   if (error || !c) return <Box sx={{ p: 4 }}><Typography color="error">{error || 'Customer not found'}</Typography></Box>;
 
+  const [convertingDeal, setConvertingDeal] = useState(false);
+  const convertToDeal = async () => {
+    setConvertingDeal(true);
+    try {
+      const { data } = await api.post<{ dealId: string }>(`/deals/from-lead/${id}`, {});
+      navigate(`/deals?open=${data.dealId}`);
+    } catch (e: any) {
+      const d = e?.response?.data;
+      // มีดีลเปิดอยู่แล้ว → พาไปที่ดีลนั้นเลย
+      if (d?.code === 'LEAD_HAS_OPEN_DEAL' && d?.dealId) navigate(`/deals?open=${d.dealId}`);
+      else setError(errMsg(e));
+    } finally { setConvertingDeal(false); }
+  };
+
   const stageIdx = PIPELINE.indexOf(c.primaryType);
 
   const InfoRow = ({ label, value }: { label: string; value?: any }) => (
@@ -68,6 +83,9 @@ export default function CustomerDetailPage() {
         <Button variant="outlined" startIcon={<AddTaskIcon />} onClick={() => setTaskOpen(true)}>
           Create Task / Workflow
         </Button>
+        {/* แปลง Lead → Deal (กฎข้อ 1) — ดีลอ้างอิงลูกค้าคนนี้ ไม่คัดลอกข้อมูล */}
+        <Button variant="contained" startIcon={<HandshakeIcon />} disabled={convertingDeal}
+          onClick={convertToDeal}>Create Deal</Button>
         <Button variant="outlined" startIcon={<EditIcon />} onClick={() => setEditOpen(true)}>Edit</Button>
       </Stack>
 

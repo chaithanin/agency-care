@@ -22,6 +22,7 @@ import CloudSyncIcon from '@mui/icons-material/CloudSync';
 import CheckIcon from '@mui/icons-material/Check';
 import LinearProgress from '@mui/material/LinearProgress';
 import { ToggleButton, ToggleButtonGroup, Autocomplete, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Paper } from '@mui/material';
+import { useSearchParams } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useRealtime } from '../realtime/realtime';
@@ -91,6 +92,12 @@ export default function DealsPage() {
   const [venioOpen, setVenioOpen] = useState(false);
   const [newDealOpen, setNewDealOpen] = useState(false);
   const [openDealId, setOpenDealId] = useState<string | null>(null);
+  // เปิดดีลจากลิงก์ (?open=<id>) — เช่น หลังกด Create Deal จากหน้าลูกค้า
+  const [sp, setSp] = useSearchParams();
+  useEffect(() => {
+    const o = sp.get('open');
+    if (o) { setOpenDealId(o); const n = new URLSearchParams(sp); n.delete('open'); setSp(n, { replace: true }); }
+  }, [sp, setSp]);
   const [users, setUsers] = useState<UserOpt[]>([]);
   const [agencies, setAgencies] = useState<AgencyOpt[]>([]);
   const [lostDrag, setLostDrag] = useState<{ dealId: string; stageKey: string; stageLabel: string } | null>(null);
