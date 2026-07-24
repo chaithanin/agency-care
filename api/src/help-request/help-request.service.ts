@@ -26,7 +26,17 @@ interface CreateDto {
   recipientType: 'role' | 'team' | 'user';
   recipientRole?: string; recipientTeamId?: string; recipientUserId?: string;
   subject: string; description?: string;
+  attachments?: { path: string; name: string; type?: string; size?: number }[];
   agencyId?: string; customerLeadId?: string; appointmentId?: string; visitPlanId?: string; bookingId?: string;
+}
+
+// เก็บเฉพาะ field ที่คาดไว้ + จำกัดจำนวน กัน payload ปลอม
+function sanitizeAttachments(list?: { path: string; name: string; type?: string; size?: number }[]) {
+  if (!Array.isArray(list)) return [] as any;
+  return list
+    .filter((a) => a && typeof a.path === 'string' && a.path.length < 500)
+    .slice(0, 20)
+    .map((a) => ({ path: a.path, name: String(a.name ?? 'file').slice(0, 200), type: a.type ?? null, size: typeof a.size === 'number' ? a.size : null }));
 }
 
 @Injectable()
@@ -121,6 +131,7 @@ export class HelpRequestService {
         recipientUserId: dto.recipientUserId ?? null,
         subject: dto.subject.trim(),
         description: dto.description ?? null,
+        attachments: sanitizeAttachments(dto.attachments),
         agencyId: dto.agencyId ?? null,
         customerLeadId: dto.customerLeadId ?? null,
         appointmentId: dto.appointmentId ?? null,
@@ -219,6 +230,15 @@ export class HelpRequestService {
     const actors = actorIds.length ? await this.prisma.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, name: true } }) : [];
     const am = new Map(actors.map((x) => [x.id, x.name]));
     return { ...decorated, events: events.map((e) => ({ ...e, actorName: e.actorId ? am.get(e.actorId) ?? '' : '' })) };
+  }
+
+  /** ยืนยันว่า path เป็นไฟล์แนบของ request นี้จริง + ผู้ใช้มีสิทธิ์เห็น request (กันเดา path) */
+  async assertAttachmentBelongs(user: RequestUser, id: string, path: string) {
+    const req = await this.prisma.helpRequest.findUnique({ where: { id }, select: { requesterId: true, attachments: true } });
+    if (!req) throw new NotFoundException('Request not found');
+    if (!this.isHandler(user) && req.requesterId !== user.id) throw new ForbiddenException('You can only view your own requests');
+    const files = Array.isArray(req.attachments) ? (req.attachments as any[]) : [];
+    if (!files.some((f) => f?.path === path)) throw new NotFoundException('Attachment not found');
   }
 
   /** แจ้ง Sales เจ้าของคำขอเมื่อสถานะเปลี่ยน */

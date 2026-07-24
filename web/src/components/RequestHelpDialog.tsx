@@ -1,10 +1,25 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Dialog, DialogTitle, DialogContent, DialogActions, Button, Stack, TextField,
   MenuItem, ToggleButtonGroup, ToggleButton, Alert, Chip, Typography, CircularProgress,
+  Box, IconButton, Paper,
 } from '@mui/material';
 import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
+import CloudUploadIcon from '@mui/icons-material/CloudUpload';
+import InsertDriveFileIcon from '@mui/icons-material/InsertDriveFile';
+import CloseIcon from '@mui/icons-material/Close';
 import { api, errMsg } from '../api/client';
+
+// ไฟล์แนบใน state ระหว่างกรอกฟอร์ม
+interface Attachment {
+  id: string; name: string; type: string; size: number;
+  path?: string;          // ได้จาก server หลังอัปโหลดสำเร็จ
+  previewUrl?: string;    // object URL สำหรับรูป
+  uploading: boolean; error?: string;
+}
+const ACCEPT = '.pdf,.doc,.docx,.xls,.xlsx,.zip,.txt,image/*';
+const isImg = (t: string) => /^image\//.test(t);
+const fmtSize = (n: number) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 // Roles a Sales can ask for help (value = User.role or Employee.position on the server)
 const RECIPIENT_ROLES = [
@@ -50,6 +65,42 @@ export default function RequestHelpDialog({
   const [categories, setCategories] = useState<string[]>(Object.keys(CATEGORY_LABEL));
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [dragOver, setDragOver] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const idSeq = useRef(0);
+
+  // อัปโหลดแต่ละไฟล์ทันทีที่เพิ่ม → เก็บ path ไว้ส่งตอน submit
+  const addFiles = (files: File[]) => {
+    const fresh: Attachment[] = files.map((f) => ({
+      id: `a${idSeq.current++}`, name: f.name || 'screenshot.png', type: f.type || 'application/octet-stream',
+      size: f.size, previewUrl: isImg(f.type) ? URL.createObjectURL(f) : undefined, uploading: true,
+    }));
+    setAttachments((prev) => [...prev, ...fresh]);
+    fresh.forEach((att, i) => {
+      const fd = new FormData();
+      fd.append('file', files[i], att.name);
+      api.post('/help-requests/upload', fd)
+        .then((r) => setAttachments((prev) => prev.map((a) => a.id === att.id ? { ...a, uploading: false, path: r.data.path } : a)))
+        .catch((e) => setAttachments((prev) => prev.map((a) => a.id === att.id ? { ...a, uploading: false, error: errMsg(e) } : a)));
+    });
+  };
+  const removeAtt = (id: string) => setAttachments((prev) => {
+    const a = prev.find((x) => x.id === id);
+    if (a?.previewUrl) URL.revokeObjectURL(a.previewUrl);
+    return prev.filter((x) => x.id !== id);
+  });
+  const onPaste = (e: React.ClipboardEvent) => {
+    const imgs = Array.from(e.clipboardData?.items ?? [])
+      .filter((it) => it.kind === 'file' && it.type.startsWith('image/'))
+      .map((it) => it.getAsFile()).filter(Boolean) as File[];
+    if (imgs.length) { e.preventDefault(); addFiles(imgs); }
+  };
+  const onDrop = (e: React.DragEvent) => {
+    e.preventDefault(); setDragOver(false);
+    const files = Array.from(e.dataTransfer?.files ?? []);
+    if (files.length) addFiles(files);
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -62,9 +113,12 @@ export default function RequestHelpDialog({
     setCategory('closing_assistance'); setPriority('normal'); setRecipientType('role');
     setRecipientRole('closer'); setRecipientTeamId(''); setRecipientUserId('');
     setSubject(''); setDescription(''); setErr('');
+    attachments.forEach((a) => a.previewUrl && URL.revokeObjectURL(a.previewUrl));
+    setAttachments([]);
   };
 
-  const valid = subject.trim()
+  const uploading = attachments.some((a) => a.uploading);
+  const valid = subject.trim() && !uploading
     && (recipientType === 'role' ? !!recipientRole : recipientType === 'team' ? !!recipientTeamId : !!recipientUserId);
 
   const submit = async () => {
@@ -76,6 +130,7 @@ export default function RequestHelpDialog({
         recipientTeamId: recipientType === 'team' ? recipientTeamId : undefined,
         recipientUserId: recipientType === 'user' ? recipientUserId : undefined,
         subject, description: description || undefined,
+        attachments: attachments.filter((a) => a.path).map((a) => ({ path: a.path, name: a.name, type: a.type, size: a.size })),
         ...context,
         agencyName: undefined, // not a server field
       });
@@ -92,7 +147,7 @@ export default function RequestHelpDialog({
           {context.agencyName && <Chip size="small" label={context.agencyName} variant="outlined" />}
         </Stack>
       </DialogTitle>
-      <DialogContent dividers>
+      <DialogContent dividers onPaste={onPaste}>
         {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
         <Stack spacing={2} sx={{ mt: 0.5 }}>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
@@ -139,6 +194,51 @@ export default function RequestHelpDialog({
           <TextField fullWidth size="small" multiline minRows={3} label="Description" value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="Customer requests a special discount. Please join the meeting at 2:00 PM." />
+
+          {/* ── Attachments: drag-drop / paste screenshot / browse ── */}
+          <Box>
+            <Typography variant="caption" color="text.secondary">Attachments (evidence)</Typography>
+            <Paper
+              variant="outlined"
+              onClick={() => fileInput.current?.click()}
+              onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={onDrop}
+              sx={{
+                mt: 0.5, p: 2, textAlign: 'center', cursor: 'pointer', borderStyle: 'dashed',
+                borderColor: dragOver ? 'primary.main' : 'divider',
+                bgcolor: dragOver ? 'action.hover' : 'transparent', transition: 'all .15s',
+              }}
+            >
+              <CloudUploadIcon color={dragOver ? 'primary' : 'action'} />
+              <Typography variant="body2" fontWeight={600}>Drop files here, paste a screenshot (Ctrl/⌘ + V), or click to browse</Typography>
+              <Typography variant="caption" color="text.secondary">PDF · Word · Excel · ZIP · images — up to 20 MB each</Typography>
+              <input ref={fileInput} type="file" hidden multiple accept={ACCEPT}
+                onChange={(e) => { addFiles(Array.from(e.target.files ?? [])); e.target.value = ''; }} />
+            </Paper>
+
+            {attachments.length > 0 && (
+              <Stack direction="row" flexWrap="wrap" useFlexGap spacing={1} sx={{ mt: 1 }}>
+                {attachments.map((a) => (
+                  <Paper key={a.id} variant="outlined" sx={{ position: 'relative', width: 96, p: 0.5, textAlign: 'center' }}>
+                    <IconButton size="small" onClick={(e) => { e.stopPropagation(); removeAtt(a.id); }}
+                      sx={{ position: 'absolute', top: -8, right: -8, bgcolor: 'background.paper', boxShadow: 1, '&:hover': { bgcolor: 'background.paper' } }}>
+                      <CloseIcon sx={{ fontSize: 14 }} />
+                    </IconButton>
+                    <Box sx={{ height: 56, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderRadius: 1, mb: 0.3 }}>
+                      {a.previewUrl
+                        ? <Box component="img" src={a.previewUrl} alt={a.name} sx={{ maxWidth: '100%', maxHeight: 56, objectFit: 'cover' }} />
+                        : <InsertDriveFileIcon color="action" />}
+                    </Box>
+                    <Typography variant="caption" noWrap display="block" title={a.name}>{a.name}</Typography>
+                    <Typography variant="caption" color={a.error ? 'error' : 'text.secondary'} sx={{ fontSize: 10 }}>
+                      {a.uploading ? <CircularProgress size={10} /> : a.error ? 'failed' : fmtSize(a.size)}
+                    </Typography>
+                  </Paper>
+                ))}
+              </Stack>
+            )}
+          </Box>
         </Stack>
       </DialogContent>
       <DialogActions>

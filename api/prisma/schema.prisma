@@ -2924,6 +2924,7 @@ model HelpRequest {
   recipientUserId String?   @map("recipient_user_id")
   subject         String
   description     String?
+  attachments     Json      @default("[]") // [{ path, name, type, size }] — ไฟล์แนบ/สกรีนช็อต
   // ข้อมูลที่เกี่ยวข้อง (ผูกได้หลายแบบ)
   agencyId        String?   @map("agency_id")
   customerLeadId  String?   @map("customer_lead_id")

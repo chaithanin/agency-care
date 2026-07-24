@@ -11,19 +11,23 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import CheckIcon from '@mui/icons-material/Check';
 import CloseIcon from '@mui/icons-material/Close';
 import SendIcon from '@mui/icons-material/Send';
+import InsertDriveFileIcon from '@mui/icons-material/InsertDriveFile';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useRealtime } from '../realtime/realtime';
 import RequestHelpDialog from '../components/RequestHelpDialog';
 
 interface HelpEvent { id: string; type: string; message?: string; actorName?: string; createdAt: string }
+interface HelpAttachment { path: string; name: string; type?: string | null; size?: number | null }
 interface HelpRequest {
   id: string; requestNo: string; category: string; priority: string; status: string;
   subject: string; description?: string;
   requesterName?: string; acceptedByName?: string | null; agencyName?: string | null;
   slaDueAt?: string | null; createdAt: string; overdue?: boolean;
+  attachments?: HelpAttachment[];
   events?: HelpEvent[];
 }
+const isImg = (t?: string | null) => /^image\//.test(t ?? '');
 
 const PRIORITY_COLOR: Record<string, 'default' | 'info' | 'warning' | 'error'> = {
   low: 'default', normal: 'info', high: 'warning', urgent: 'error',
@@ -213,6 +217,28 @@ export default function HelpRequestsPage() {
             </DialogTitle>
             <DialogContent dividers>
               {detail.description && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', mb: 2 }}>{detail.description}</Typography>}
+
+              {(detail.attachments?.length ?? 0) > 0 && (
+                <Box sx={{ mb: 2 }}>
+                  <Typography variant="caption" color="text.secondary" fontWeight={700}>Attachments</Typography>
+                  <Stack direction="row" flexWrap="wrap" useFlexGap spacing={1} sx={{ mt: 0.5 }}>
+                    {detail.attachments!.map((f) => {
+                      const url = `/api/help-requests/${detail.id}/attachment?path=${encodeURIComponent(f.path)}`;
+                      return (
+                        <Paper key={f.path} variant="outlined" component="a" href={url} target="_blank" rel="noreferrer"
+                          sx={{ width: 96, p: 0.5, textAlign: 'center', textDecoration: 'none', color: 'inherit' }}>
+                          <Box sx={{ height: 56, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderRadius: 1, mb: 0.3 }}>
+                            {isImg(f.type)
+                              ? <Box component="img" src={url} alt={f.name} sx={{ maxWidth: '100%', maxHeight: 56, objectFit: 'cover' }} />
+                              : <InsertDriveFileIcon color="action" />}
+                          </Box>
+                          <Typography variant="caption" noWrap display="block" title={f.name}>{f.name}</Typography>
+                        </Paper>
+                      );
+                    })}
+                  </Stack>
+                </Box>
+              )}
 
               {isHandler && (
                 <Stack direction="row" spacing={1} mb={2} flexWrap="wrap" useFlexGap>
