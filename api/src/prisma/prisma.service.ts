@@ -1650,6 +1650,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       `UPDATE "agencies" SET "office_type" = 'physical_office'
        WHERE "office_type" IS NULL AND "physical_office" = true`,
     ).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "lead_type" TEXT`).catch(() => {});
     this.logger.log('Agency profile fields ready');
 
     // ── People structure: Department / Position / Zone + ฟิลด์ใหม่ของ Employee ──

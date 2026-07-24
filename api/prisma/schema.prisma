@@ -2396,6 +2396,8 @@ model CustomerLead {
   quotationStatus       String    @default("none") @map("quotation_status") // complete/incomplete/none
   salesOrderStatus      String    @default("none") @map("sales_order_status")
   dealValue             Float?    @map("deal_value")
+  // แหล่งที่มาของ lead — agency | online | walk_in (ใช้ dropdown ตอน register)
+  leadType              String?   @map("lead_type")
   agencyId              String?   @map("agency_id")
   agencyName            String?   @map("agency_name")
   venioDealNo           String?   @unique @map("venio_deal_no")

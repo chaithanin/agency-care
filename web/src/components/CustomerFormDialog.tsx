@@ -25,6 +25,7 @@ interface CustomerForm {
   id?: string;
   firstName: string; lastName: string; companyName: string;
   primaryType: string; customerType: string; sourceOfCustomer: string; interestedIn: string;
+  leadType: string; agencyId: string; agencyName: string;
   classification: string; group: string; tags: string[];
   telephone: string; mobile: string; email: string;
   languageTag: string; ownerIds: string[]; note: string;
@@ -32,6 +33,7 @@ interface CustomerForm {
 
 const empty: CustomerForm = {
   firstName: '', lastName: '', companyName: '', primaryType: 'lead', customerType: 'Individual', sourceOfCustomer: '', interestedIn: '',
+  leadType: '', agencyId: '', agencyName: '',
   classification: '', group: '', tags: [], telephone: '', mobile: '', email: '', languageTag: '', ownerIds: [], note: '',
 };
 
@@ -57,6 +59,7 @@ export default function CustomerFormDialog({ id, onClose, onSaved }: { id?: stri
           lastName: d.lastName ?? '',
           companyName: d.companyName ?? d.agencyName ?? (!isIndiv ? legacyName : ''),
           primaryType: d.primaryType ?? 'lead', customerType: d.companyType ?? 'Individual', sourceOfCustomer: d.source ?? '', interestedIn: d.interestedIn ?? '',
+          leadType: d.leadType ?? '', agencyId: d.agencyId ?? '', agencyName: d.agencyName ?? '',
           classification: d.classification ?? '', group: d.group ?? '', tags: d.tags ?? [],
           telephone: d.phone ?? '', mobile: d.mobile ?? '', email: d.email ?? '',
           languageTag: d.languageTag ?? '', ownerIds: d.ownerIds ?? [], note: d.note ?? '',
@@ -114,6 +117,10 @@ export default function CustomerFormDialog({ id, onClose, onSaved }: { id?: stri
       firstName: form.firstName.trim() || undefined, lastName: form.lastName.trim() || undefined,
       companyName: form.companyName.trim() || undefined,
       primaryType: form.primaryType, companyType: form.customerType || undefined, source: form.sourceOfCustomer || undefined,
+      leadType: form.leadType || undefined,
+      // ผูก agency เฉพาะเมื่อ lead มาจาก agency
+      agencyId: form.leadType === 'agency' ? (form.agencyId || undefined) : undefined,
+      agencyName: form.leadType === 'agency' ? (form.agencyName || undefined) : undefined,
       interestedIn: form.interestedIn || undefined, classification: form.classification || undefined,
       group: form.group || undefined, tags: form.tags,
       phone: form.telephone || undefined, mobile: form.mobile || undefined, email: form.email || undefined,
@@ -125,6 +132,14 @@ export default function CustomerFormDialog({ id, onClose, onSaved }: { id?: stri
       else await api.post('/customer-leads', payload);
       onSaved(); onClose();
     } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
+  };
+
+  // ค้น agency สำหรับ lead ที่มาจาก agency
+  const [agencyOpts, setAgencyOpts] = useState<{ id: string; name: string; code: string | null }[]>([]);
+  const searchAgencies = (q: string) => {
+    if (!q || q.trim().length < 2) return;
+    api.get(`/agencies?search=${encodeURIComponent(q.trim())}&limit=20`)
+      .then((r) => setAgencyOpts((r.data ?? []).map((a: any) => ({ id: a.id, name: a.name, code: a.code })))).catch(() => {});
   };
 
   const upd = (k: keyof CustomerForm, v: any) => setForm((f) => ({ ...f, [k]: v }));
@@ -232,6 +247,36 @@ export default function CustomerFormDialog({ id, onClose, onSaved }: { id?: stri
             <TextField label="Mobile" value={form.mobile} onChange={(e) => upd('mobile', e.target.value)} size="small" fullWidth />
           </Stack>
           <TextField label="Email" value={form.email} onChange={(e) => upd('email', e.target.value)} size="small" fullWidth />
+          <Divider textAlign="left"><Typography variant="caption">Lead Source</Typography></Divider>
+          <Stack direction="row" spacing={1}>
+            <FormControl size="small" fullWidth>
+              <InputLabel>Lead Type</InputLabel>
+              <Select label="Lead Type" value={form.leadType}
+                onChange={(e) => { const v = e.target.value; upd('leadType', v); if (v !== 'agency') { upd('agencyId', ''); upd('agencyName', ''); } }}>
+                <MenuItem value=""><em>— Not set —</em></MenuItem>
+                <MenuItem value="agency">Agency</MenuItem>
+                <MenuItem value="online">Online</MenuItem>
+                <MenuItem value="walk_in">Walk-in</MenuItem>
+              </Select>
+            </FormControl>
+            {/* มาจาก agency → ค้นชื่อ agency แล้ว tag ผูกเข้ากับ lead */}
+            {form.leadType === 'agency' && (
+              <Autocomplete
+                size="small" sx={{ flex: 1 }}
+                options={agencyOpts}
+                getOptionLabel={(o) => `${o.name}${o.code ? ` · ${o.code}` : ''}`}
+                isOptionEqualToValue={(a, b) => a.id === b.id}
+                value={form.agencyId ? (agencyOpts.find((a) => a.id === form.agencyId) ?? { id: form.agencyId, name: form.agencyName, code: null }) : null}
+                onInputChange={(_, v) => searchAgencies(v)}
+                onChange={(_, v) => { upd('agencyId', v?.id ?? ''); upd('agencyName', v?.name ?? ''); }}
+                renderInput={(p) => <TextField {...p} label="Search agency name" placeholder="Type ≥2 chars" />}
+              />
+            )}
+          </Stack>
+          {form.leadType === 'agency' && form.agencyName && (
+            <Chip size="small" color="primary" label={`🏢 ${form.agencyName}`} onDelete={() => { upd('agencyId', ''); upd('agencyName', ''); }} sx={{ alignSelf: 'flex-start' }} />
+          )}
+
           <Divider textAlign="left"><Typography variant="caption">Grouping</Typography></Divider>
           <Stack direction="row" spacing={1}>
             <TextField label="Source Of Customer" value={form.sourceOfCustomer} onChange={(e) => upd('sourceOfCustomer', e.target.value)} size="small" fullWidth />

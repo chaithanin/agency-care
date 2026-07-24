@@ -604,7 +604,7 @@ export class AgencyService {
         orderBy: { createdAt: 'desc' }, take: 50,
       }).catch(() => [] as any[]),
       this.prisma.customerLead.findMany({
-        where: { agencyId }, select: { id: true, name: true, primaryType: true, createdAt: true, dealStages: true }, orderBy: { createdAt: 'desc' }, take: 50,
+        where: { agencyId }, select: { id: true, name: true, primaryType: true, leadType: true, phone: true, createdAt: true, dealStages: true }, orderBy: { createdAt: 'desc' }, take: 50,
       }).catch(() => [] as any[]),
     ]);
 
@@ -647,8 +647,8 @@ export class AgencyService {
     for (const l of leads as any[]) {
       events.push({
         type: 'lead', date: l.createdAt.toISOString(), icon: 'lead',
-        description: `🎯 Lead · ${l.name} [${l.primaryType}]${l.dealStages?.length ? ' · ' + l.dealStages.join(', ') : ''}`,
-        metadata: { leadId: l.id, name: l.name, primaryType: l.primaryType, dealStages: l.dealStages },
+        description: `🎯 Lead · ${l.name}${l.leadType ? ` (${l.leadType})` : ''} [${l.primaryType}]${l.dealStages?.length ? ' · ' + l.dealStages.join(', ') : ''}`,
+        metadata: { leadId: l.id, name: l.name, primaryType: l.primaryType, leadType: l.leadType, phone: l.phone, dealStages: l.dealStages },
       });
     }
 
