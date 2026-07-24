@@ -127,13 +127,27 @@ export class BookingService {
     return b;
   }
 
+  /** ลำดับ stage เดียวกับหน้า Deals — ดึงจาก DealStage (ไม่รวม lost/cancelled) */
+  private async pipelineStages(): Promise<string[]> {
+    const stages = await this.prisma.dealStage.findMany({
+      where: { isActive: true, isLost: false },
+      orderBy: { sortOrder: 'asc' },
+      select: { key: true },
+    }).catch(() => [] as { key: string }[]);
+    // เผื่อ DealStage ว่าง (ยังไม่ seed) — fallback เป็นชุดเดิม
+    return stages.length ? stages.map((s) => s.key)
+      : ['reserve', 'booking', 'deposit', 'contract', 'transfer', 'completed'];
+  }
+
   // เลื่อนไปสถานะถัดไปใน workflow
   async advance(id: string, userId?: string) {
     const b = await this.prisma.booking.findUnique({ where: { id }, select: { status: true } });
     if (!b) throw new NotFoundException('Booking not found');
-    const idx = BOOKING_STAGES.indexOf(b.status as never);
-    if (idx < 0 || idx >= BOOKING_STAGES.length - 1) throw new BadRequestException('Already at the final status');
-    const nextStage = BOOKING_STAGES[idx + 1];
+    const STAGES = await this.pipelineStages();
+    let idx = STAGES.indexOf(b.status);
+    if (idx < 0) idx = 0; // อยู่ stage นอกลำดับ (เช่น cancelled) → เริ่มจากต้น
+    if (idx >= STAGES.length - 1) throw new BadRequestException('Already at the final stage');
+    const nextStage = STAGES[idx + 1];
     const updated = await this.prisma.booking.update({ where: { id }, data: { status: nextStage } });
     this.syncDeals(id);
     await this.audit.log(userId, 'update', 'booking', id, { changes: ['stage'], stage: nextStage });
@@ -145,9 +159,10 @@ export class BookingService {
     const b = await this.prisma.booking.findUnique({ where: { id }, select: { status: true } });
     if (!b) throw new NotFoundException('Booking not found');
     if (b.status === 'cancelled') throw new BadRequestException('This booking is cancelled — reopen it first');
-    const idx = BOOKING_STAGES.indexOf(b.status as never);
-    if (idx <= 0) throw new BadRequestException('Already at the first status');
-    const prevStage = BOOKING_STAGES[idx - 1];
+    const STAGES = await this.pipelineStages();
+    const idx = STAGES.indexOf(b.status);
+    if (idx <= 0) throw new BadRequestException('Already at the first stage');
+    const prevStage = STAGES[idx - 1];
     const updated = await this.prisma.booking.update({ where: { id }, data: { status: prevStage } });
     this.syncDeals(id);
     await this.audit.log(userId, 'update', 'booking', id, { changes: ['stage'], stage: prevStage, direction: 'back' });

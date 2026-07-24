@@ -9,15 +9,16 @@ import { Add, ArrowForward, ArrowBack, Cancel, Refresh, Edit } from '@mui/icons-
 import { api, errMsg } from '../api/client';
 import AgencyCard from '../components/AgencyCard';
 
-const STAGES = ['reserve', 'booking', 'deposit', 'contract', 'transfer', 'completed'] as const;
-const STAGE_LABEL: Record<string, string> = {
+// fallback เมื่อยังโหลด DealStage ไม่เสร็จ (stage จริงมาจาก /deals/stages — ชุดเดียวกับหน้า Deals)
+const FALLBACK_LABEL: Record<string, string> = {
   reserve: 'Reserve', booking: 'Booking', deposit: 'Deposit', contract: 'Contract',
   transfer: 'Transfer', completed: 'Completed', cancelled: 'Cancelled',
 };
-const STAGE_COLOR: Record<string, string> = {
+const FALLBACK_COLOR: Record<string, string> = {
   reserve: '#94A3B8', booking: '#3B82F6', deposit: '#8B5CF6', contract: '#6366F1',
   transfer: '#F59E0B', completed: '#22C55E', cancelled: '#EF4444',
 };
+interface DealStage { key: string; label: string; color: string; isActive: boolean; isLost: boolean }
 
 interface Booking {
   id: string; bookingNo: string; status: string; agencyName?: string | null; projectDisplay?: string | null;
@@ -43,6 +44,17 @@ export default function BookingPage() {
   const [editId, setEditId] = useState<string | null>(null);
   const [summary, setSummary] = useState<Record<string, number>>({});
   const [filter, setFilter] = useState('');
+  // stage เดียวกับหน้า Deals
+  const [dealStages, setDealStages] = useState<DealStage[]>([]);
+  useEffect(() => { api.get<DealStage[]>('/deals/stages').then((r) => setDealStages(r.data ?? [])).catch(() => {}); }, []);
+  // ลำดับ + label + สี ที่ใช้ทั้งหน้า (fallback ถ้ายังไม่มา)
+  const activeStages = dealStages.filter((s) => s.isActive && !s.isLost);
+  const STAGES = activeStages.length ? activeStages.map((s) => s.key) : ['reserve', 'booking', 'deposit', 'contract', 'transfer', 'completed'];
+  const STAGE_LABEL: Record<string, string> = dealStages.length
+    ? Object.fromEntries(dealStages.map((s) => [s.key, s.label])) : FALLBACK_LABEL;
+  const STAGE_COLOR: Record<string, string> = dealStages.length
+    ? Object.fromEntries(dealStages.map((s) => [s.key, s.color])) : FALLBACK_COLOR;
+  const cancelledColor = STAGE_COLOR.cancelled ?? '#EF4444';
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
@@ -153,7 +165,7 @@ export default function BookingPage() {
         ))}
         <Chip onClick={() => setFilter('cancelled')} variant={filter === 'cancelled' ? 'filled' : 'outlined'}
           label={`Cancelled · ${summary.cancelled ?? 0}`}
-          sx={{ color: filter === 'cancelled' ? '#fff' : STAGE_COLOR.cancelled, bgcolor: filter === 'cancelled' ? STAGE_COLOR.cancelled : undefined, borderColor: STAGE_COLOR.cancelled }} />
+          sx={{ color: filter === 'cancelled' ? '#fff' : cancelledColor, bgcolor: filter === 'cancelled' ? cancelledColor : undefined, borderColor: cancelledColor }} />
       </Stack>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
