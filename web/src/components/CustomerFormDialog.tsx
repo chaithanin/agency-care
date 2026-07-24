@@ -30,13 +30,24 @@ interface CustomerForm {
   leadType: string; agencyId: string; agencyName: string;
   classification: string; group: string; tags: string[];
   telephone: string; mobile: string; email: string; nationalId: string;
-  languageTag: string; ownerIds: string[]; note: string;
+  languageTag: string; ownerIds: string[]; note: string; reportStatus: string;
 }
+
+// Follow-up / Report Status — ตรงกับ Deal Activity Report (เก็บที่ lead ด้วย)
+const REPORT_STATUS_OPTS = [
+  { key: 'holding', label: 'Holding' },
+  { key: 'reservation', label: 'Reservation' },
+  { key: 'open', label: 'Open' },
+  { key: 'first_follow_up', label: '1st Follow up' },
+  { key: 'second_follow_up', label: '2nd Follow Up' },
+  { key: 'third_follow_up', label: '3rd Follow Up' },
+  { key: 'missed', label: 'Missed' },
+];
 
 const empty: CustomerForm = {
   firstName: '', lastName: '', companyName: '', primaryType: 'lead', customerType: 'Individual', sourceOfCustomer: '', interestedIn: '',
   leadType: '', agencyId: '', agencyName: '',
-  classification: '', group: '', tags: [], telephone: '', mobile: '', email: '', nationalId: '', languageTag: '', ownerIds: [], note: '',
+  classification: '', group: '', tags: [], telephone: '', mobile: '', email: '', nationalId: '', languageTag: '', ownerIds: [], note: '', reportStatus: '',
 };
 
 const LANGS = ['', 'Eng', 'Tha', 'Rus', 'Ind', 'Chi'];
@@ -65,7 +76,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
           leadType: d.leadType ?? '', agencyId: d.agencyId ?? '', agencyName: d.agencyName ?? '',
           classification: d.classification ?? '', group: d.group ?? '', tags: d.tags ?? [],
           telephone: d.phone ?? '', mobile: d.mobile ?? '', email: d.email ?? '', nationalId: d.nationalId ?? '',
-          languageTag: d.languageTag ?? '', ownerIds: d.ownerIds ?? [], note: d.note ?? '',
+          languageTag: d.languageTag ?? '', ownerIds: d.ownerIds ?? [], note: d.note ?? '', reportStatus: d.reportStatus ?? '',
         });
       }).catch((e) => setError(errMsg(e)));
     }
@@ -130,6 +141,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
       group: form.group || undefined, tags: form.tags,
       phone: form.telephone || undefined, mobile: form.mobile || undefined, email: form.email || undefined,
       nationalId: form.nationalId.trim() || undefined,
+      reportStatus: form.reportStatus || null,
       languageTag: form.languageTag || undefined, ownerIds: form.ownerIds,
       note: form.note.trim() || undefined,
     };
@@ -278,6 +290,13 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
           <TextField label="National ID / Tax ID" value={form.nationalId} onChange={(e) => upd('nationalId', e.target.value)}
             size="small" fullWidth error={!!dup?.nationalIdTaken}
             helperText={dup?.nationalIdTaken ? 'Already registered — must be unique' : 'ID card / Tax ID — must not duplicate an existing record'} />
+          <FormControl size="small" fullWidth>
+            <InputLabel>Follow-up / Report Status</InputLabel>
+            <Select label="Follow-up / Report Status" value={form.reportStatus} onChange={(e) => upd('reportStatus', e.target.value)}>
+              <MenuItem value=""><em>— Not set —</em></MenuItem>
+              {REPORT_STATUS_OPTS.map((o) => <MenuItem key={o.key} value={o.key}>{o.label}</MenuItem>)}
+            </Select>
+          </FormControl>
           <Divider textAlign="left"><Typography variant="caption">Lead Source</Typography></Divider>
           <Stack direction="row" spacing={1}>
             <FormControl size="small" fullWidth>

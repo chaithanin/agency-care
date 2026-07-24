@@ -1660,6 +1660,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "help_requests" ADD COLUMN IF NOT EXISTS "attachments" JSONB NOT NULL DEFAULT '[]'`).catch(() => {});
     // Deal report status (Follow-up/Report Status ที่ Sales เลือกเอง)
     await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "report_status" TEXT`).catch(() => {});
+    // Report status ฝั่ง Lead ด้วย (Sales ตั้งได้จากหน้า Lead / Visit report)
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "report_status" TEXT`).catch(() => {});
     this.logger.log('Agency profile fields ready');
 
     // ── People structure: Department / Position / Zone + ฟิลด์ใหม่ของ Employee ──

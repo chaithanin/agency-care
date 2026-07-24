@@ -71,6 +71,26 @@ export class OfficeVisitService {
         photos: (Array.isArray(dto.photos) ? dto.photos : []) as never,
       },
     });
+    // Sales รายงานสถานะลูกค้า (Follow-up/Report Status) ตอนบันทึก visit → เขียนลงที่ lead
+    // ใช้ leadId ที่ผูกไว้ ถ้าไม่มีก็จับคู่จากเบอร์ (8 ตัวท้าย) — feed Deal Activity Report
+    if (dto.reportStatus) {
+      let leadId: string | null = created.leadId;
+      if (!leadId) {
+        const digits = String(dto.customerPhone ?? '').replace(/\D/g, '');
+        if (digits.length >= 6) {
+          const tail = digits.slice(-8);
+          const lead = await this.db.customerLead.findFirst({
+            where: { OR: [{ phone: { contains: tail } }, { mobile: { contains: tail } }] },
+            select: { id: true }, orderBy: { createdAt: 'desc' },
+          }).catch(() => null);
+          leadId = lead?.id ?? null;
+        }
+      }
+      if (leadId) {
+        await this.db.customerLead.update({ where: { id: leadId }, data: { reportStatus: String(dto.reportStatus) } }).catch(() => {});
+      }
+    }
+
     this.realtime.emitChange('appointments', { agencyId: created.agencyId ?? undefined });
     void this.audit.log(userId, 'create', 'office_visit', created.id, {
       visitNo: created.visitNo,

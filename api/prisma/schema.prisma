@@ -2406,6 +2406,7 @@ model CustomerLead {
   mobile                String?
   email                 String?
   nationalId            String?   @map("national_id") // บัตรประชาชน/เลขผู้เสียภาษี — ต้องไม่ซ้ำ (digits only)
+  reportStatus          String?   @map("report_status") // Follow-up/Report Status ที่ Sales เลือก (holding|reservation|open|first_follow_up|second_follow_up|third_follow_up|missed)
   latitude              Float?
   longitude             Float?
   satisfactionScore     Int?      @map("satisfaction_score")

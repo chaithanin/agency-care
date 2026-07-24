@@ -42,6 +42,7 @@ export interface OfficeVisitInput {
   result?: string;
   nextAction?: string;
   nextVisitDate?: string;
+  reportStatus?: string;
   status?: string;
   photos?: OfficeVisitPhoto[];
   visitAt?: string;

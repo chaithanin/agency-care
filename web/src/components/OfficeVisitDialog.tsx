@@ -2,8 +2,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Dialog, DialogTitle, DialogContent, DialogActions, Button, TextField, Stack,
   Autocomplete, ToggleButton, ToggleButtonGroup, Box, Typography, IconButton,
-  CircularProgress, Alert, Chip, Grid,
+  CircularProgress, Alert, Chip, Grid, MenuItem,
 } from '@mui/material';
+
+// Follow-up / Report Status — เขียนลงที่ lead ของลูกค้า (feed Deal Activity Report)
+const REPORT_STATUS_OPTS = [
+  { key: 'holding', label: 'Holding' },
+  { key: 'reservation', label: 'Reservation' },
+  { key: 'open', label: 'Open' },
+  { key: 'first_follow_up', label: '1st Follow up' },
+  { key: 'second_follow_up', label: '2nd Follow Up' },
+  { key: 'third_follow_up', label: '3rd Follow Up' },
+  { key: 'missed', label: 'Missed' },
+];
 import PhotoCameraRoundedIcon from '@mui/icons-material/PhotoCameraRounded';
 import PhotoLibraryRoundedIcon from '@mui/icons-material/PhotoLibraryRounded';
 import CloseRoundedIcon from '@mui/icons-material/Close';
@@ -38,6 +49,7 @@ export default function OfficeVisitDialog({
   const [note, setNote] = useState('');
   const [result, setResult] = useState('');
   const [nextAction, setNextAction] = useState('');
+  const [reportStatus, setReportStatus] = useState('');
   const [photos, setPhotos] = useState<OfficeVisitPhoto[]>([]);
 
   const [uploading, setUploading] = useState(false);
@@ -111,6 +123,7 @@ export default function OfficeVisitDialog({
         note: note.trim() || undefined,
         result: result.trim() || undefined,
         nextAction: nextAction.trim() || undefined,
+        reportStatus: reportStatus || undefined,
         photos,
         status,
       });
@@ -221,6 +234,11 @@ export default function OfficeVisitDialog({
           <TextField label="Purpose of visit (Note)" value={note} onChange={(e) => setNote(e.target.value)} fullWidth size="small" multiline minRows={2} />
           <TextField label="Result" value={result} onChange={(e) => setResult(e.target.value)} fullWidth size="small" />
           <TextField label="Next appointment" value={nextAction} onChange={(e) => setNextAction(e.target.value)} fullWidth size="small" />
+          <TextField select label="Follow-up / Report Status" value={reportStatus} onChange={(e) => setReportStatus(e.target.value)}
+            fullWidth size="small" helperText="Updates this customer's status in the Deal Activity Report">
+            <MenuItem value=""><em>— Not set —</em></MenuItem>
+            {REPORT_STATUS_OPTS.map((o) => <MenuItem key={o.key} value={o.key}>{o.label}</MenuItem>)}
+          </TextField>
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, py: 2 }}>

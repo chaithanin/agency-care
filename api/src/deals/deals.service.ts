@@ -153,6 +153,16 @@ export class DealsService {
       for (const g of grouped) if (g.customerLeadId) followByLead.set(g.customerLeadId, g._count._all);
     }
 
+    // Report Status ที่ Sales ตั้งไว้ฝั่ง Lead (ใช้เมื่อดีลไม่ได้ตั้งเอง)
+    const rsByLead = new Map<string, string>();
+    if (leadIds.length) {
+      const leadRs = await this.prisma.customerLead.findMany({
+        where: { id: { in: leadIds }, reportStatus: { not: null } },
+        select: { id: true, reportStatus: true },
+      }).catch(() => [] as { id: string; reportStatus: string | null }[]);
+      for (const l of leadRs) if (l.reportStatus) rsByLead.set(l.id, l.reportStatus);
+    }
+
     // ชื่อ sales / closer
     const userIds = [...new Set(deals.flatMap((d) => [d.saleId, d.closerId]).filter(Boolean))] as string[];
     const users = userIds.length ? await this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [];
@@ -186,8 +196,9 @@ export class DealsService {
         rows.set(key, r);
       }
       r.customerKeys.add(d.leadId || d.customerName || d.id);
-      // ถ้า Sales เลือก Report Status ไว้ → นับตามนั้นตรง ๆ
-      const col = d.reportStatus ? RS_COL[d.reportStatus] : undefined;
+      // ลำดับความสำคัญ: Report Status ที่ตั้งบนดีล > บน lead > คำนวณจาก stage
+      const rs = d.reportStatus || (d.leadId ? rsByLead.get(d.leadId) : undefined);
+      const col = rs ? RS_COL[rs] : undefined;
       if (col) {
         r[col]++;
       } else {
