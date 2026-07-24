@@ -140,7 +140,12 @@ export class OfficeVisitService {
     const row = await this.db.officeVisit.findUnique({ where: { id } });
     if (!row) throw new NotFoundException();
     const isAdmin = ADMIN_ROLES.includes(role);
-    if (!isAdmin && row.createdById !== userId && row.saleId !== userId) throw new ForbiddenException();
+    if (!isAdmin && row.createdById !== userId && row.saleId !== userId) {
+      // Agency Support Manager ขึ้นไป (ตาม position) แก้ visit ของใครก็ได้
+      const emp = await this.db.employee.findFirst({ where: { userId }, select: { position: true } }).catch(() => null);
+      const isManagerUp = emp && ['agency_support_manager', 'businessman'].includes(emp.position as string);
+      if (!isManagerUp) throw new ForbiddenException();
+    }
     const {
       id: _id, visitNo: _vn, createdById: _cb, createdAt: _ca, updatedAt: _ua,
       agencyName: _an, saleName: _sn, createdByName: _cbn, photoCount: _pc,

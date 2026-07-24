@@ -23,6 +23,8 @@ export default function OfficeVisitsPage() {
   const [cardFor, setCardFor] = useState<string | null>(null);
   const { user } = useAuth();
   const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '');
+  // แก้ Office Visit ได้: Agency Support Manager ขึ้นไป (หรือเจ้าของ/ผู้บันทึก visit นั้น)
+  const canEditVisits = isAdmin || ['agency_support_manager', 'businessman'].includes(user?.employee?.position ?? '');
   const isMobile = useMediaQuery('(max-width:600px)');
 
   const [from, setFrom] = useState(monthStart());
@@ -208,7 +210,9 @@ export default function OfficeVisitsPage() {
               </Stack>
             </DialogContent>
             <DialogActions>
-              <Button variant="contained" onClick={() => { setEditFor(detail); setDetail(null); }}>Edit</Button>
+              {(canEditVisits || detail.createdById === user?.id || detail.saleId === user?.id) && (
+                <Button variant="contained" onClick={() => { setEditFor(detail); setDetail(null); }}>Edit</Button>
+              )}
               <Button onClick={() => setDetail(null)}>Close</Button>
             </DialogActions>
           </>
