@@ -144,15 +144,42 @@ export default function PriceListPage() {
 
   const types = useMemo(() => [...new Set(units.map((u) => u.roomType).filter(Boolean))] as string[], [units]);
 
+  // ── ฟิลเตอร์เพิ่มเติม (ทำฝั่ง client บนยูนิตของโครงการที่โหลดมาแล้ว) ──
+  const [floorF, setFloorF] = useState('');
+  const [viewF, setViewF] = useState('');
+  const [sizeF, setSizeF] = useState('');
+  const [roomF, setRoomF] = useState('');
+  const [priceTier, setPriceTier] = useState<'FQ' | 'TQ' | 'TC' | ''>('');
+  const [minPrice, setMinPrice] = useState('');
+  const [maxPrice, setMaxPrice] = useState('');
+  const numSort = (a: string, b: string) => (Number(a) - Number(b)) || a.localeCompare(b);
+  const floors = useMemo(() => ([...new Set(units.map((u) => u.floor).filter(Boolean))] as string[]).sort(numSort), [units]);
+  const views = useMemo(() => ([...new Set(units.map((u) => u.view).filter(Boolean))] as string[]).sort(), [units]);
+  const sizes = useMemo(() => ([...new Set(units.map((u) => u.size).filter(Boolean))] as string[]).sort(numSort), [units]);
+  const tierPrice = (u: Unit) => (priceTier === 'FQ' ? u.priceFQ : priceTier === 'TQ' ? u.priceTQ : u.priceTC);
+  const filteredUnits = useMemo(() => units.filter((u) => {
+    if (floorF && (u.floor || '') !== floorF) return false;
+    if (viewF && (u.view || '') !== viewF) return false;
+    if (sizeF && (u.size || '') !== sizeF) return false;
+    if (roomF && !(u.room || '').toLowerCase().includes(roomF.toLowerCase())) return false;
+    if (priceTier) {
+      const p = tierPrice(u);
+      if (minPrice && (p == null || p < Number(minPrice))) return false;
+      if (maxPrice && (p == null || p > Number(maxPrice))) return false;
+    }
+    return true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [units, floorF, viewF, sizeF, roomF, priceTier, minPrice, maxPrice]);
+
   // group units by building → floor
   const grouped = useMemo(() => {
     const g: Record<string, Record<string, Unit[]>> = {};
-    for (const u of units) {
+    for (const u of filteredUnits) {
       const b = u.building || '—'; const f = u.floor || '—';
       ((g[b] ??= {})[f] ??= []).push(u);
     }
     return g;
-  }, [units]);
+  }, [filteredUnits]);
 
   const togglePromo = async (u: Unit) => {
     try {
@@ -211,23 +238,49 @@ export default function PriceListPage() {
       {/* filters */}
       {project && (
         <Paper sx={{ p: 1.5, mb: 2 }}>
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems="center">
-            <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 130 }}>
+          <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
+            <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 120 }}>
               <MenuItem value="">All</MenuItem>
               <MenuItem value="available">Available</MenuItem>
               <MenuItem value="booked">Booked</MenuItem>
               <MenuItem value="reserved">Reserved</MenuItem>
               <MenuItem value="sold">Sold</MenuItem>
             </TextField>
-            <TextField select size="small" label="Type" value={type} onChange={(e) => setType(e.target.value)} sx={{ minWidth: 130 }}>
+            <TextField select size="small" label="Type" value={type} onChange={(e) => setType(e.target.value)} sx={{ minWidth: 120 }}>
               <MenuItem value="">All</MenuItem>
               {types.map((t) => <MenuItem key={t} value={t}>{t}</MenuItem>)}
             </TextField>
-            <TextField size="small" placeholder="Search room / view / type" value={q} onChange={(e) => setQ(e.target.value)} sx={{ flex: 1, minWidth: 180 }} />
+            <TextField select size="small" label="Floor" value={floorF} onChange={(e) => setFloorF(e.target.value)} sx={{ minWidth: 100 }}>
+              <MenuItem value="">All</MenuItem>
+              {floors.map((f) => <MenuItem key={f} value={f}>{f}</MenuItem>)}
+            </TextField>
+            <TextField select size="small" label="Size" value={sizeF} onChange={(e) => setSizeF(e.target.value)} sx={{ minWidth: 100 }}>
+              <MenuItem value="">All</MenuItem>
+              {sizes.map((s) => <MenuItem key={s} value={s}>{s}</MenuItem>)}
+            </TextField>
+            <TextField select size="small" label="View" value={viewF} onChange={(e) => setViewF(e.target.value)} sx={{ minWidth: 140 }}>
+              <MenuItem value="">All</MenuItem>
+              {views.map((v) => <MenuItem key={v} value={v}>{v}</MenuItem>)}
+            </TextField>
+            <TextField size="small" label="Room" value={roomF} onChange={(e) => setRoomF(e.target.value)} sx={{ width: 110 }} />
+            <TextField select size="small" label="Price by" value={priceTier} onChange={(e) => setPriceTier(e.target.value as any)} sx={{ minWidth: 110 }}>
+              <MenuItem value="">— none —</MenuItem>
+              <MenuItem value="FQ">Price FQ</MenuItem>
+              <MenuItem value="TQ">Price TQ</MenuItem>
+              <MenuItem value="TC">Price TC</MenuItem>
+            </TextField>
+            <TextField size="small" type="number" label="Min" value={minPrice} onChange={(e) => setMinPrice(e.target.value)} disabled={!priceTier} sx={{ width: 110 }} />
+            <TextField size="small" type="number" label="Max" value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)} disabled={!priceTier} sx={{ width: 110 }} />
+            {(floorF || sizeF || viewF || roomF || priceTier) && (
+              <Button size="small" onClick={() => { setFloorF(''); setSizeF(''); setViewF(''); setRoomF(''); setPriceTier(''); setMinPrice(''); setMaxPrice(''); }}>Clear</Button>
+            )}
+            <TextField size="small" placeholder="Search room / view / type" value={q} onChange={(e) => setQ(e.target.value)} sx={{ flex: 1, minWidth: 160 }} />
             <Button size="small" variant={promoOnly ? 'contained' : 'outlined'} color="warning" startIcon={<StarRoundedIcon />} onClick={() => setPromoOnly((v) => !v)}>
               Hot deals
             </Button>
-            <Typography variant="caption" color="text.secondary">{units.length} units</Typography>
+            <Typography variant="caption" color="text.secondary">
+              {filteredUnits.length}{filteredUnits.length !== units.length ? ` of ${units.length}` : ''} units
+            </Typography>
           </Stack>
         </Paper>
       )}
@@ -301,7 +354,7 @@ export default function PriceListPage() {
           </Paper>
         );
       })}
-      {project && !loading && units.length === 0 && <Typography color="text.secondary" sx={{ p: 2 }}>No units match the filters.</Typography>}
+      {project && !loading && filteredUnits.length === 0 && <Typography color="text.secondary" sx={{ p: 2 }}>No units match the filters.</Typography>}
       </>}
 
       {importOpen && <ImportDialog onClose={() => setImportOpen(false)} onDone={() => { setImportOpen(false); loadStats(); loadUnits(); }} />}
