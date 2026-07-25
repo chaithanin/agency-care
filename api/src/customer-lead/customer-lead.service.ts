@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { VenioService } from '../venio/venio.service';
 import { AuditService } from '../audit/audit.service';
+import { DealsService } from '../deals/deals.service';
 
 const DAY = 86400000;
 
@@ -67,6 +68,7 @@ export class CustomerLeadService {
     private prisma: PrismaService,
     private venio: VenioService,
     private readonly audit: AuditService,
+    private readonly deals: DealsService,
   ) {}
 
   // Auto-sync from Venio daily at 03:00 Bangkok (deals → CustomerLead, idempotent upsert)
@@ -587,7 +589,40 @@ export class CustomerLeadService {
     void this.audit.log(userId, 'create', 'customer_lead', created.id, {
       after: { name: created.name, primaryType: created.primaryType },
     });
+    // สร้าง Lead ใน Lead Registration → สร้าง Deal ใน Lead Status ให้อัตโนมัติ (ติดตามสถานะต่อได้เลย)
+    // best-effort: ถ้าพลาดต้องไม่ทำให้การสร้าง lead ล้ม
+    await this.autoCreateDeal(created, userId).catch((e) =>
+      this.logger.warn(`auto-create deal for lead ${created.id} failed: ${String(e).slice(0, 200)}`),
+    );
     return created;
+  }
+
+  /**
+   * สร้าง Deal (Lead Status) จาก lead ที่เพิ่งสร้างใน Lead Registration
+   * lead ใหม่ยังไม่มี deal จึงกันซ้ำแบบเบา ๆ; saleId = เจ้าของ lead ถ้ามี ไม่งั้นผู้สร้าง
+   */
+  private async autoCreateDeal(
+    lead: { id: string; name: string; phone: string | null; mobile: string | null; agencyId: string | null; ownerIds: string[] },
+    userId?: string,
+  ): Promise<void> {
+    if (!userId) return; // import/internal ไม่ผูก user → ข้าม
+    const existing = await this.prisma.booking.findFirst({ where: { leadId: lead.id, deletedAt: null }, select: { id: true } });
+    if (existing) return;
+    let saleId = userId;
+    const ownerEmpId = lead.ownerIds?.[0];
+    if (ownerEmpId) {
+      const emp = await this.prisma.employee.findUnique({ where: { id: ownerEmpId }, select: { userId: true } }).catch(() => null);
+      if (emp?.userId) saleId = emp.userId;
+    }
+    await this.deals.create({ id: userId } as never, {
+      dealName: lead.name,
+      customerName: lead.name,
+      customerPhone: lead.phone ?? lead.mobile ?? undefined,
+      agencyId: lead.agencyId ?? undefined,
+      leadId: lead.id,
+      saleId,
+      stage: 'open',
+    });
   }
 
   /**

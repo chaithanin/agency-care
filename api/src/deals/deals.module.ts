@@ -11,5 +11,6 @@ import { NotificationModule } from '../notification/notification.module';
   imports: [PrismaModule, NotificationModule],
   controllers: [DealsController],
   providers: [DealsService, DealsScheduler],
+  exports: [DealsService], // ให้ customer-lead สร้าง deal อัตโนมัติตอนสร้าง lead
 })
 export class DealsModule {}
