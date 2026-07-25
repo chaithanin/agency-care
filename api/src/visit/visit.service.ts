@@ -464,7 +464,9 @@ export class VisitService {
   // ── Visit Summary Report (เฟส 4) ──
   async summaryReport(user: RequestUser, f: { from?: string; to?: string; employeeId?: string; agencyId?: string; result?: string; q?: string }) {
     const roleFilter = await this.buildRoleFilter(user);
-    const where: any = { ...roleFilter, checkin: { isNot: null }, status: { notIn: ['cancelled'] } };
+    // แสดงงานที่วางแผนไว้ทั้งหมด (ไม่บังคับว่าต้อง check-in แล้ว) เพื่อให้เห็นงานประจำวัน
+    // ฟิลด์ที่มาจากการเยี่ยม/รายงานจะเติมให้เมื่อมีข้อมูล
+    const where: any = { ...roleFilter, status: { notIn: ['cancelled'] } };
     if (f.from || f.to) {
       where.planDate = {};
       if (f.from) where.planDate.gte = new Date(f.from);

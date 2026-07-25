@@ -11,9 +11,17 @@ export interface SiteVisitReportRow {
     checkinAt?: string; durationMinutes?: number | null; distanceMeters?: number | null;
     photos?: { id: string }[];
   } | null;
-  report?: { newLeads?: number; interestLevel?: string } | null;
+  report?: { newLeads?: number; interestLevel?: string; summary?: string } | null;
   workPhotos?: { id: string }[];
+  // เนื้อหางานจริง — report ละเอียดสุด ถ้าไม่มีก็ note ที่ sale พิมพ์ไว้
+  note?: string | null;
+  callNote?: string | null;
+  requestDetails?: string | null;
 }
+
+/** เนื้อหางานจริงสำหรับคอลัมน์ Note / Summary — เรียงตามความละเอียด */
+const rowSummary = (r: SiteVisitReportRow) =>
+  r.report?.summary || r.note || r.callNote || r.requestDetails || '';
 
 const statusTH: Record<string, string> = {
   pending: 'Pending', waiting_confirmation: 'Awaiting confirmation', confirmed: 'Confirmed',
@@ -59,6 +67,7 @@ export function openSiteVisitReport(rows: SiteVisitReportRow[], subtitle: string
       <td style="${col}text-align:center">${photos || '—'}</td>
       <td style="${col}text-align:center">${r.report?.newLeads ?? '—'}</td>
       <td style="${col}text-align:center">${r.report?.interestLevel ? (interestTH[r.report.interestLevel] ?? r.report.interestLevel) : '—'}</td>
+      <td style="${col}min-width:220px;white-space:pre-wrap;word-break:break-word">${esc(rowSummary(r)) || '—'}</td>
     </tr>`;
   }).join('');
 
@@ -94,8 +103,9 @@ export function openSiteVisitReport(rows: SiteVisitReportRow[], subtitle: string
         <th style="${hStyle}">Photos</th>
         <th style="${hStyle}">Lead</th>
         <th style="${hStyle}">Interest</th>
+        <th style="${hStyle}">Note / Summary</th>
       </tr>
-      ${body || `<tr><td colspan="12" style="${col}text-align:center;color:#94a3b8">No data</td></tr>`}
+      ${body || `<tr><td colspan="13" style="${col}text-align:center;color:#94a3b8">No data</td></tr>`}
     </table>
     <div class="no-print" style="margin-top:20px;text-align:center">
       <button onclick="window.print()" style="padding:10px 32px;background:#1d4ed8;color:#fff;border:none;border-radius:6px;font-size:14px;cursor:pointer">🖨️ Save as PDF / Print</button>
