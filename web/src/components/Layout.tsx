@@ -241,6 +241,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     ] },
     { key: 'team', label: 'Team', visible: isSupportManagerUp, items: [
       { to: '/employees', label: 'Employees', icon: <GroupsRoundedIcon /> },
+      { to: '/staff-calendar', label: 'Staff Calendar', icon: <CalendarMonthRoundedIcon /> },
       { to: '/team', label: 'Teams', icon: <GroupsRoundedIcon /> },
       { to: '/people/master?tab=departments', label: 'Departments', icon: <HubRoundedIcon /> },
       { to: '/people/master?tab=positions', label: 'Positions', icon: <AssignmentRoundedIcon /> },

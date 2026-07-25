@@ -1663,6 +1663,22 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // Deal report status (Follow-up/Report Status ที่ Sales เลือกเอง)
     await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "report_status" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "booking_synced_at" TIMESTAMP(3)`).catch(() => {});
+    // Staff Calendar — ตารางงาน/วันหยุดพนักงาน
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "staff_schedules" (
+        "id" TEXT PRIMARY KEY,
+        "employee_id" TEXT NOT NULL,
+        "date" DATE NOT NULL,
+        "type" TEXT NOT NULL DEFAULT 'working',
+        "start_time" TEXT,
+        "end_time" TEXT,
+        "note" TEXT,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "staff_schedules_date_idx" ON "staff_schedules" ("date")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "staff_schedules_employee_idx" ON "staff_schedules" ("employee_id")`).catch(() => {});
     // Report status ฝั่ง Lead ด้วย (Sales ตั้งได้จากหน้า Lead / Visit report)
     await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "report_status" TEXT`).catch(() => {});
     // Lead Qualification 5 หัวข้อ

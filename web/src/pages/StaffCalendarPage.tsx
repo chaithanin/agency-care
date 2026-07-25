@@ -1,0 +1,223 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Box, Typography, Paper, Stack, Chip, Button, IconButton, ToggleButtonGroup, ToggleButton,
+  Dialog, DialogTitle, DialogContent, DialogActions, TextField, MenuItem, Tooltip, Alert, Divider,
+} from '@mui/material';
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import AddIcon from '@mui/icons-material/Add';
+import EditIcon from '@mui/icons-material/Edit';
+import DeleteIcon from '@mui/icons-material/DeleteOutline';
+import EventNoteIcon from '@mui/icons-material/EventNote';
+import { api, errMsg } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
+
+interface Sched {
+  id: string; employeeId: string; employeeName: string; date: string;
+  type: 'working' | 'day_off' | string; startTime?: string | null; endTime?: string | null; note?: string | null;
+}
+interface Emp { id: string; name: string; code?: string }
+
+const TYPE_META: Record<string, { label: string; color: string; bg: string }> = {
+  working: { label: 'Working', color: '#0B7A3B', bg: '#DCFCE7' },
+  day_off: { label: 'Day Off', color: '#B91C1C', bg: '#FEE2E2' },
+};
+const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const addDays = (d: Date, n: number) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const startOfWeek = (d: Date) => addDays(d, -d.getDay());        // Sunday
+const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+const emptyForm = { id: '', employeeId: '', type: 'working' as string, startTime: '', endTime: '', note: '' };
+
+export default function StaffCalendarPage() {
+  const { user } = useAuth();
+  const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? user?.role ?? '');
+  const [mode, setMode] = useState<'month' | 'week'>('month');
+  const [cursor, setCursor] = useState(new Date());
+  const [items, setItems] = useState<Sched[]>([]);
+  const [emps, setEmps] = useState<Emp[]>([]);
+  const [err, setErr] = useState('');
+  const [dayOpen, setDayOpen] = useState<string | null>(null);   // yyyy-mm-dd
+  const [form, setForm] = useState(emptyForm);
+  const [busy, setBusy] = useState(false);
+
+  // ── visible day range ──
+  const days = useMemo(() => {
+    if (mode === 'week') {
+      const s = startOfWeek(cursor);
+      return Array.from({ length: 7 }, (_, i) => addDays(s, i));
+    }
+    const first = new Date(cursor.getFullYear(), cursor.getMonth(), 1);
+    const gridStart = startOfWeek(first);
+    const last = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 0);
+    const gridEnd = addDays(startOfWeek(last), 6);
+    const out: Date[] = [];
+    for (let d = new Date(gridStart); d <= gridEnd; d = addDays(d, 1)) out.push(new Date(d));
+    return out;
+  }, [mode, cursor]);
+
+  const load = useCallback(() => {
+    if (!days.length) return;
+    const from = ymd(days[0]); const to = ymd(days[days.length - 1]);
+    api.get<Sched[]>('/staff-schedules', { params: { from, to } })
+      .then((r) => setItems(r.data ?? [])).catch((e) => setErr(errMsg(e)));
+  }, [days]);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => { api.get<Emp[]>('/employees').then((r) => setEmps(r.data ?? [])).catch(() => {}); }, []);
+
+  const byDay = useMemo(() => {
+    const m: Record<string, Sched[]> = {};
+    for (const s of items) (m[s.date] ??= []).push(s);
+    return m;
+  }, [items]);
+
+  const title = mode === 'week'
+    ? `${days[0]?.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} – ${days[6]?.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`
+    : cursor.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+  const shift = (n: number) => setCursor((c) => (mode === 'week' ? addDays(c, 7 * n) : new Date(c.getFullYear(), c.getMonth() + n, 1)));
+
+  const openDay = (d: Date) => { setForm({ ...emptyForm }); setDayOpen(ymd(d)); setErr(''); };
+  const editEntry = (s: Sched) => setForm({ id: s.id, employeeId: s.employeeId, type: s.type, startTime: s.startTime ?? '', endTime: s.endTime ?? '', note: s.note ?? '' });
+
+  const save = async () => {
+    if (!form.employeeId) { setErr('Please choose an employee'); return; }
+    setBusy(true); setErr('');
+    try {
+      const payload = { employeeId: form.employeeId, date: dayOpen, type: form.type, startTime: form.startTime || null, endTime: form.endTime || null, note: form.note || null };
+      if (form.id) await api.patch(`/staff-schedules/${form.id}`, payload);
+      else await api.post('/staff-schedules', payload);
+      setForm({ ...emptyForm }); load();
+    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+  const del = async (id: string) => {
+    if (!window.confirm('Delete this schedule entry?')) return;
+    setBusy(true);
+    try { await api.delete(`/staff-schedules/${id}`); load(); if (form.id === id) setForm({ ...emptyForm }); }
+    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+
+  const dayEntries = dayOpen ? (byDay[dayOpen] ?? []) : [];
+  const todayStr = ymd(new Date());
+
+  return (
+    <Box>
+      <Stack direction="row" alignItems="center" spacing={1} mb={2} flexWrap="wrap" useFlexGap>
+        <EventNoteIcon color="primary" />
+        <Typography variant="h5" fontWeight={800}>Staff Calendar</Typography>
+        <Chip size="small" icon={<Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: TYPE_META.working.color, ml: 1 }} />} label="Working" variant="outlined" />
+        <Chip size="small" icon={<Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: TYPE_META.day_off.color, ml: 1 }} />} label="Day Off" variant="outlined" />
+        <Box sx={{ flexGrow: 1 }} />
+        <ToggleButtonGroup size="small" exclusive value={mode} onChange={(_, v) => v && setMode(v)}>
+          <ToggleButton value="month">Month</ToggleButton>
+          <ToggleButton value="week">Week</ToggleButton>
+        </ToggleButtonGroup>
+      </Stack>
+
+      {err && !dayOpen && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
+
+      <Paper variant="outlined" sx={{ p: 1.5 }}>
+        <Stack direction="row" alignItems="center" spacing={1} mb={1}>
+          <IconButton size="small" onClick={() => shift(-1)}><ChevronLeftIcon /></IconButton>
+          <Typography fontWeight={700} sx={{ minWidth: 180, textAlign: 'center' }}>{title}</Typography>
+          <IconButton size="small" onClick={() => shift(1)}><ChevronRightIcon /></IconButton>
+          <Button size="small" onClick={() => setCursor(new Date())}>Today</Button>
+          <Box sx={{ flexGrow: 1 }} />
+          {!isAdmin && <Typography variant="caption" color="text.secondary">Read-only</Typography>}
+        </Stack>
+
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 0.5 }}>
+          {DOW.map((d) => <Typography key={d} variant="caption" fontWeight={700} color="text.secondary" sx={{ textAlign: 'center', py: 0.5 }}>{d}</Typography>)}
+          {days.map((d) => {
+            const key = ymd(d);
+            const inMonth = mode === 'week' || d.getMonth() === cursor.getMonth();
+            const entries = byDay[key] ?? [];
+            const isToday = key === todayStr;
+            return (
+              <Box key={key} onClick={() => openDay(d)}
+                sx={{
+                  minHeight: mode === 'week' ? 220 : 104, border: '1px solid', borderColor: isToday ? 'primary.main' : 'divider',
+                  borderRadius: 1, p: 0.5, cursor: 'pointer', bgcolor: inMonth ? 'background.paper' : 'action.hover',
+                  opacity: inMonth ? 1 : 0.6, overflow: 'hidden', '&:hover': { borderColor: 'primary.main' },
+                }}>
+                <Typography variant="caption" fontWeight={isToday ? 800 : 600} color={isToday ? 'primary.main' : 'text.secondary'}>{d.getDate()}</Typography>
+                <Stack spacing={0.3} mt={0.3}>
+                  {entries.slice(0, mode === 'week' ? 10 : 3).map((s) => {
+                    const m = TYPE_META[s.type] ?? TYPE_META.working;
+                    return (
+                      <Box key={s.id} sx={{ bgcolor: m.bg, color: m.color, borderRadius: 0.5, px: 0.5, py: 0.1, fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                        title={`${s.employeeName} — ${m.label}${s.startTime ? ` ${s.startTime}-${s.endTime ?? ''}` : ''}${s.note ? ` · ${s.note}` : ''}`}>
+                        {s.employeeName}
+                      </Box>
+                    );
+                  })}
+                  {entries.length > (mode === 'week' ? 10 : 3) && (
+                    <Typography variant="caption" color="text.secondary">+{entries.length - (mode === 'week' ? 10 : 3)} more</Typography>
+                  )}
+                </Stack>
+              </Box>
+            );
+          })}
+        </Box>
+      </Paper>
+
+      {/* Day dialog — list + add/edit (admin) */}
+      <Dialog open={!!dayOpen} onClose={() => { setDayOpen(null); setForm({ ...emptyForm }); }} maxWidth="sm" fullWidth>
+        <DialogTitle>{dayOpen && new Date(`${dayOpen}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</DialogTitle>
+        <DialogContent dividers>
+          {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
+          {dayEntries.length === 0 && <Typography variant="body2" color="text.secondary">No schedule entries yet.</Typography>}
+          <Stack spacing={0.75}>
+            {dayEntries.map((s) => {
+              const m = TYPE_META[s.type] ?? TYPE_META.working;
+              return (
+                <Paper key={s.id} variant="outlined" sx={{ p: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
+                  <Chip size="small" label={m.label} sx={{ bgcolor: m.bg, color: m.color, fontWeight: 700 }} />
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
+                    <Typography variant="body2" fontWeight={600} noWrap>{s.employeeName}</Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {s.startTime ? `${s.startTime}–${s.endTime ?? ''}` : ''}{s.note ? `${s.startTime ? ' · ' : ''}${s.note}` : ''}
+                    </Typography>
+                  </Box>
+                  {isAdmin && (
+                    <>
+                      <Tooltip title="Edit"><IconButton size="small" onClick={() => editEntry(s)}><EditIcon fontSize="small" /></IconButton></Tooltip>
+                      <Tooltip title="Delete"><IconButton size="small" color="error" disabled={busy} onClick={() => del(s.id)}><DeleteIcon fontSize="small" /></IconButton></Tooltip>
+                    </>
+                  )}
+                </Paper>
+              );
+            })}
+          </Stack>
+
+          {isAdmin && (
+            <>
+              <Divider sx={{ my: 1.5 }} />
+              <Typography variant="subtitle2" fontWeight={700} gutterBottom>{form.id ? 'Edit entry' : 'Add entry'}</Typography>
+              <Stack spacing={1.5}>
+                <TextField select size="small" label="Employee" value={form.employeeId} onChange={(e) => setForm((f) => ({ ...f, employeeId: e.target.value }))} fullWidth>
+                  {emps.map((e) => <MenuItem key={e.id} value={e.id}>{e.name}{e.code ? ` (${e.code})` : ''}</MenuItem>)}
+                </TextField>
+                <ToggleButtonGroup size="small" exclusive value={form.type} onChange={(_, v) => v && setForm((f) => ({ ...f, type: v }))} fullWidth>
+                  <ToggleButton value="working" sx={{ color: TYPE_META.working.color, fontWeight: 700 }}>🟢 Working</ToggleButton>
+                  <ToggleButton value="day_off" sx={{ color: TYPE_META.day_off.color, fontWeight: 700 }}>🔴 Day Off</ToggleButton>
+                </ToggleButtonGroup>
+                {form.type === 'working' && (
+                  <Stack direction="row" spacing={1}>
+                    <TextField size="small" type="time" label="Start" InputLabelProps={{ shrink: true }} value={form.startTime} onChange={(e) => setForm((f) => ({ ...f, startTime: e.target.value }))} fullWidth />
+                    <TextField size="small" type="time" label="End" InputLabelProps={{ shrink: true }} value={form.endTime} onChange={(e) => setForm((f) => ({ ...f, endTime: e.target.value }))} fullWidth />
+                  </Stack>
+                )}
+                <TextField size="small" label="Note" value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} fullWidth />
+                <Stack direction="row" spacing={1}>
+                  <Button variant="contained" startIcon={<AddIcon />} disabled={busy || !form.employeeId} onClick={save}>{form.id ? 'Save' : 'Add'}</Button>
+                  {form.id && <Button onClick={() => setForm({ ...emptyForm })}>Cancel edit</Button>}
+                </Stack>
+              </Stack>
+            </>
+          )}
+        </DialogContent>
+        <DialogActions><Button onClick={() => { setDayOpen(null); setForm({ ...emptyForm }); }}>Close</Button></DialogActions>
+      </Dialog>
+    </Box>
+  );
+}

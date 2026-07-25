@@ -1152,6 +1152,24 @@ model LeaveRequest {
   @@map("leave_requests")
 }
 
+// ตารางการทำงาน/วันหยุดของพนักงาน — Admin จัดการรวมในหน้า Staff Calendar
+model StaffSchedule {
+  id          String   @id @default(cuid())
+  employeeId  String   @map("employee_id")
+  date        DateTime @db.Date
+  type        String   @default("working") // working | day_off
+  startTime   String?  @map("start_time")  // "09:00"
+  endTime     String?  @map("end_time")    // "18:00"
+  note        String?
+  createdById String?  @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([date])
+  @@index([employeeId])
+  @@map("staff_schedules")
+}
+
 // ============================================================
 // Smart Notification Center
 // ============================================================

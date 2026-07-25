@@ -47,6 +47,7 @@ import VisitSummaryReportPage from './pages/VisitSummaryReportPage';
 import AgencyInfoFormPage from './pages/AgencyInfoFormPage';
 import AgencyDetailPage from './pages/AgencyDetailPage';
 import LeadsRegistrationReportPage from './pages/LeadsRegistrationReportPage';
+import StaffCalendarPage from './pages/StaffCalendarPage';
 import SettingsPage from './pages/SettingsPage';
 import DailyComplianceSettingsPage from './pages/DailyComplianceSettingsPage';
 import ManagementDashboard from './pages/management/ManagementDashboard';
@@ -145,6 +146,7 @@ export default function App() {
             <Route path="/promotions" element={<PromotionsPage />} />
             <Route path="/regulations" element={<RegulationsPage />} />
             <Route path="/employees" element={<EmployeesPage />} />
+            <Route path="/staff-calendar" element={<StaffCalendarPage />} />
             <Route path="/people/master" element={<PeopleMasterPage />} />
             <Route path="/people/roles" element={<RolesPage />} />
             <Route path="/plans" element={<ActivityPlanPage />} />

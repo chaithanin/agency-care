@@ -21,6 +21,7 @@ import SalePlanView from './SalePlanView';
 import AgencyMatrixPage from './AgencyMatrixPage';
 import MeetingLogView from './MeetingLogView';
 import GridViewIcon from '@mui/icons-material/GridViewRounded';
+import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { Download, DeleteOutline } from '@mui/icons-material';
 import { officeVisitsApi, OfficeVisit, purposeEmoji, purposeLabel } from '../api/officeVisits';
@@ -463,19 +464,26 @@ export default function AppointmentPage() {
       <DialogContent dividers>
         <Grid container spacing={2} mt={0}>
           <Grid item xs={12} sm={8}>
-            <Autocomplete
-              freeSolo options={agencyOpts}
-              getOptionLabel={o => typeof o === 'string' ? o : `${o.name} (${o.code})${agencySeller(o)}`}
-              inputValue={form.agencyName}
-              onInputChange={(_, v) => { setForm(f => ({ ...f, agencyName: v })); searchAgencies(v); }}
-              onChange={(_, v) => {
-                if (v && typeof v !== 'string') {
-                  setForm(f => ({ ...f, agencyId: v.id, agencyName: v.name, contactPerson: v.managerName ?? f.contactPerson, contactPhone: v.phone ?? f.contactPhone }));
-                }
-              }}
-              renderInput={p => <TextField {...p} label="Agency *" size="small" fullWidth />}
-
-            />
+            <Stack direction="row" spacing={0.5} alignItems="center">
+              <Autocomplete
+                sx={{ flex: 1 }}
+                freeSolo options={agencyOpts}
+                getOptionLabel={o => typeof o === 'string' ? o : `${o.name} (${o.code})${agencySeller(o)}`}
+                inputValue={form.agencyName}
+                onInputChange={(_, v) => { setForm(f => ({ ...f, agencyName: v })); searchAgencies(v); }}
+                onChange={(_, v) => {
+                  if (v && typeof v !== 'string') {
+                    setForm(f => ({ ...f, agencyId: v.id, agencyName: v.name, contactPerson: v.managerName ?? f.contactPerson, contactPhone: v.phone ?? f.contactPhone }));
+                  }
+                }}
+                renderInput={p => <TextField {...p} label="Agency *" size="small" fullWidth />}
+              />
+              {/* แว่นขยาย — ดูข้อมูล agency ที่เลือก */}
+              <IconButton size="small" color="primary" disabled={!form.agencyId} title="View agency details"
+                onClick={() => { if (form.agencyId) { setSelectedAgencyId(form.agencyId); setAgencyDetailOpen(true); } }}>
+                <SearchRoundedIcon />
+              </IconButton>
+            </Stack>
           </Grid>
           <Grid item xs={12} sm={4}>
             <FormControl size="small" fullWidth>
