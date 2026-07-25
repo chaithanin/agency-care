@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Box, Typography, Paper, Stack, Chip, Button, Tabs, Tab, Divider, IconButton, Grid,
   CircularProgress, LinearProgress, Tooltip,
@@ -34,7 +34,9 @@ export default function CustomerDetailPage() {
   const [c, setC] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [tab, setTab] = useState('Home');
+  const [searchParams] = useSearchParams();
+  const initialTab = TABS.includes(searchParams.get('tab') || '') ? (searchParams.get('tab') as string) : 'Home';
+  const [tab, setTab] = useState(initialTab);
   const [editOpen, setEditOpen] = useState(false);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [convertingDeal, setConvertingDeal] = useState(false);

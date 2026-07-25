@@ -86,7 +86,10 @@ export default function CustomerManagementPage() {
   const navigate = useNavigate();
   // Virtual rows sourced from Agencies use an "ag:" id — route them to the agency profile
   const isAgencyRow = (r: Row) => r.id.startsWith('ag:');
-  const openRow = (r: Row) => navigate(isAgencyRow(r) ? `/agencies/${r.agencyId ?? r.id.slice(3)}/form` : `/customers/${r.id}`);
+  const tabHint = sp.get('tab');
+  const openRow = (r: Row) => navigate(isAgencyRow(r)
+    ? `/agencies/${r.agencyId ?? r.id.slice(3)}/form`
+    : `/customers/${r.id}${tabHint ? `?tab=${encodeURIComponent(tabHint)}` : ''}`);
   const isMobile = useMediaQuery('(max-width:600px)');
   const [data, setData] = useState<ListResp | null>(null);
   const [loading, setLoading] = useState(false);
@@ -205,6 +208,12 @@ export default function CustomerManagementPage() {
           Import from Venio
         </Button>
       </Stack>
+
+      {tabHint && (
+        <Alert severity="info" sx={{ mb: 2 }} onClose={() => { sp.delete('tab'); setSp(sp, { replace: true }); }}>
+          Select a customer to open their <strong>{tabHint}</strong>.
+        </Alert>
+      )}
 
       {/* Search + scope */}
       <Paper sx={{ p: 1.5, mb: 2 }}>

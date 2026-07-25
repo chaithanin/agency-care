@@ -52,14 +52,16 @@ const RANGE_PRESETS: { label: string; get: () => { from: string; to: string } }[
 ];
 const FEED_FILTERS = ['All', 'Announcement', 'Activity', 'Task', 'Conversation', 'Expense', 'Case', 'Deal'];
 
-// Manager quick actions — access to every module
+// Manager quick actions — access to every module.
+// Conversation/Quotation/Sales Order/Case/Contract are per-customer record tabs
+// (see CustomerDetailPage TABS) → they open the Customer module with that tab preselected.
 const QUICK_MANAGER = [
-  { icon: ChatIcon, label: 'Conversation', to: '/customers' }, { icon: EventIcon, label: 'Plan', to: '/plans' },
-  { icon: HandshakeIcon, label: 'Deal', to: '/deals-venio' }, { icon: DescriptionIcon, label: 'Quotation', to: '/customers' },
-  { icon: ReceiptIcon, label: 'Sales Order', to: '/customers' }, { icon: ReportProblemIcon, label: 'Case', to: '/customers' },
-  { icon: PaymentsIcon, label: 'Expense', to: '/expenses' }, { icon: GavelIcon, label: 'Contract', to: '/customers' },
+  { icon: ChatIcon, label: 'Conversation', to: '/customers?tab=Conversation' }, { icon: EventIcon, label: 'Plan', to: '/plans' },
+  { icon: HandshakeIcon, label: 'Deal', to: '/deals' }, { icon: DescriptionIcon, label: 'Quotation', to: '/customers?tab=Quotation' },
+  { icon: ReceiptIcon, label: 'Sales Order', to: '/customers?tab=Sales Order' }, { icon: ReportProblemIcon, label: 'Case', to: '/customers?tab=Case' },
+  { icon: PaymentsIcon, label: 'Expense', to: '/expenses' }, { icon: GavelIcon, label: 'Contract', to: '/customers?tab=Contract' },
   { icon: PersonIcon, label: 'Customer', to: '/customers' }, { icon: TaskAltIcon, label: 'Task', to: '/tasks' },
-  { icon: EmailIcon, label: 'Email', to: '/notifications' }, { icon: TodayIcon, label: 'Appointment', to: '/appointments' },
+  { icon: EmailIcon, label: 'Notifications', to: '/notification-center' }, { icon: TodayIcon, label: 'Appointment', to: '/appointments' },
 ];
 // Sales quick actions — only the menus sales can access (RBAC)
 const QUICK_SALES = [
