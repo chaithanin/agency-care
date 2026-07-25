@@ -207,7 +207,7 @@ export default function DealsPage() {
   return (
     <Box sx={{ p: 2 }}>
       <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: 2, flexWrap: 'wrap', gap: 1 }}>
-        <Typography variant="h5" fontWeight={700}>Deals</Typography>
+        <Typography variant="h5" fontWeight={700}>Lead Status</Typography>
         {totals && (
           <Chip size="small" label={`${totals.count} deals · ${totals.units} units · ${money(totals.value)}`} />
         )}

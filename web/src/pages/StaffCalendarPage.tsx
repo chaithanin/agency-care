@@ -14,13 +14,38 @@ import { useAuth } from '../auth/AuthContext';
 
 interface Sched {
   id: string; employeeId: string; employeeName: string; date: string;
-  type: 'working' | 'day_off' | string; startTime?: string | null; endTime?: string | null; note?: string | null;
+  type: 'working' | 'day_off' | 'holiday' | string; startTime?: string | null; endTime?: string | null; note?: string | null;
+  source?: 'schedule' | 'leave' | 'manage_day_off' | 'company_holiday' | 'thai_holiday' | string;
 }
 interface Emp { id: string; name: string; code?: string }
 
 const TYPE_META: Record<string, { label: string; color: string; bg: string }> = {
   working: { label: 'Working', color: '#0B7A3B', bg: '#DCFCE7' },
   day_off: { label: 'Day Off', color: '#B91C1C', bg: '#FEE2E2' },
+  holiday: { label: 'Holiday', color: '#6D28D9', bg: '#EDE9FE' },
+};
+// วันหยุดราชการไทย (Thai public holidays) — company-wide, display-only
+const THAI_HOLIDAYS: Record<string, string> = {
+  '2026-01-01': "New Year's Day",
+  '2026-03-03': 'Makha Bucha Day',
+  '2026-04-06': 'Chakri Memorial Day',
+  '2026-04-13': 'Songkran Festival',
+  '2026-04-14': 'Songkran Festival',
+  '2026-04-15': 'Songkran Festival',
+  '2026-05-01': 'National Labour Day',
+  '2026-05-04': 'Coronation Day',
+  '2026-06-01': 'Visakha Bucha Day',
+  '2026-06-03': "Queen Suthida's Birthday",
+  '2026-07-28': "King Vajiralongkorn's Birthday",
+  '2026-07-29': 'Asalha Bucha Day',
+  '2026-07-30': 'Buddhist Lent Day',
+  '2026-08-12': "Queen Sirikit's Birthday / Mother's Day",
+  '2026-10-13': 'King Bhumibol Memorial Day',
+  '2026-10-23': 'Chulalongkorn Day',
+  '2026-12-05': "King Bhumibol's Birthday / Father's Day",
+  '2026-12-10': 'Constitution Day',
+  '2026-12-31': "New Year's Eve",
+  '2027-01-01': "New Year's Day",
 };
 const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const addDays = (d: Date, n: number) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
@@ -67,9 +92,16 @@ export default function StaffCalendarPage() {
 
   const byDay = useMemo(() => {
     const m: Record<string, Sched[]> = {};
+    // วันหยุดราชการไทย — ใส่ก่อน แล้วเรียงบนสุดของวัน
+    for (const d of days) {
+      const key = ymd(d);
+      const name = THAI_HOLIDAYS[key];
+      if (name) (m[key] ??= []).push({ id: `thai:${key}`, employeeId: '', employeeName: name, date: key, type: 'holiday', note: name, source: 'thai_holiday' });
+    }
     for (const s of items) (m[s.date] ??= []).push(s);
     return m;
-  }, [items]);
+  }, [items, days]);
+  const isReadOnly = (s: Sched) => s.source && s.source !== 'schedule';
 
   const title = mode === 'week'
     ? `${days[0]?.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} – ${days[6]?.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`
@@ -106,6 +138,7 @@ export default function StaffCalendarPage() {
         <Typography variant="h5" fontWeight={800}>Staff Calendar</Typography>
         <Chip size="small" icon={<Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: TYPE_META.working.color, ml: 1 }} />} label="Working" variant="outlined" />
         <Chip size="small" icon={<Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: TYPE_META.day_off.color, ml: 1 }} />} label="Day Off" variant="outlined" />
+        <Chip size="small" icon={<Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: TYPE_META.holiday.color, ml: 1 }} />} label="Holiday" variant="outlined" />
         <Box sx={{ flexGrow: 1 }} />
         <ToggleButtonGroup size="small" exclusive value={mode} onChange={(_, v) => v && setMode(v)}>
           <ToggleButton value="month">Month</ToggleButton>
@@ -172,13 +205,18 @@ export default function StaffCalendarPage() {
               return (
                 <Paper key={s.id} variant="outlined" sx={{ p: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
                   <Chip size="small" label={m.label} sx={{ bgcolor: m.bg, color: m.color, fontWeight: 700 }} />
+                  {s.source === 'leave' && <Chip size="small" variant="outlined" label="Leave" />}
+                  {s.source === 'manage_day_off' && <Chip size="small" variant="outlined" label="Manage Day Off" />}
+                  {s.source === 'company_holiday' && <Chip size="small" variant="outlined" color="secondary" label="Company" />}
+                  {s.source === 'thai_holiday' && <Chip size="small" variant="outlined" color="secondary" label="Thai Holiday" />}
                   <Box sx={{ flex: 1, minWidth: 0 }}>
                     <Typography variant="body2" fontWeight={600} noWrap>{s.employeeName}</Typography>
                     <Typography variant="caption" color="text.secondary">
                       {s.startTime ? `${s.startTime}–${s.endTime ?? ''}` : ''}{s.note ? `${s.startTime ? ' · ' : ''}${s.note}` : ''}
                     </Typography>
                   </Box>
-                  {isAdmin && (
+                  {/* วันลา/วันหยุด/Manage Day Off มาจากระบบอื่น — แก้ที่ต้นทาง ไม่ให้แก้/ลบตรงนี้ */}
+                  {isAdmin && !isReadOnly(s) && (
                     <>
                       <Tooltip title="Edit"><IconButton size="small" onClick={() => editEntry(s)}><EditIcon fontSize="small" /></IconButton></Tooltip>
                       <Tooltip title="Delete"><IconButton size="small" color="error" disabled={busy} onClick={() => del(s.id)}><DeleteIcon fontSize="small" /></IconButton></Tooltip>

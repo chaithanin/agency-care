@@ -199,7 +199,7 @@ export default function CustomerManagementPage() {
       <Stack direction="row" alignItems="center" justifyContent="space-between" mb={2} flexWrap="wrap" useFlexGap>
         <Stack direction="row" alignItems="center" spacing={1}>
           <PeopleAltIcon color="primary" />
-          <Typography variant="h5" fontWeight={800} sx={{ fontSize: { xs: '1.05rem', md: '1.5rem' } }}>Customer / Lead Management</Typography>
+          <Typography variant="h5" fontWeight={800} sx={{ fontSize: { xs: '1.05rem', md: '1.5rem' } }}>Lead Registration</Typography>
         </Stack>
         <Button variant="outlined" startIcon={importing ? <CircularProgress size={16} /> : <CloudSyncIcon />} onClick={importVenio} disabled={importing}>
           Import from Venio
