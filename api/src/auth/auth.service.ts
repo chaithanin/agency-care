@@ -21,7 +21,10 @@ export class AuthService {
   ) {}
 
   async login(email: string, password: string, ip?: string) {
-    const user = await this.prisma.user.findUnique({ where: { email } });
+    // อีเมลต้องไม่แคร์ตัวพิมพ์เล็ก/ใหญ่ — เก็บไว้แบบมีตัวใหญ่ (เช่น Joy@) แต่ผู้ใช้พิมพ์ตัวเล็กได้
+    const user = await this.prisma.user.findFirst({
+      where: { email: { equals: (email ?? '').trim(), mode: 'insensitive' } },
+    });
     if (!user || !user.isActive) {
       throw new UnauthorizedException('Invalid email or password');
     }
