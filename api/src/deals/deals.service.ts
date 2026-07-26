@@ -140,7 +140,6 @@ export class DealsService {
 
     // แสดงเฉพาะดีลที่ใช้งานจริง — ดีลที่ import (legacy) อยู่ที่หน้า /venio
     (where as any).dataScope = { not: 'legacy' };
-    (where as any).reportEligible = { not: false }; // ตัด activated-legacy ออกจากรายงาน (null = นับ)
     const reportFloor = await this.startDateFilter();
     if (reportFloor) (where.AND = where.AND ?? []).push({ createdAt: reportFloor });
     const deals = await this.prisma.booking.findMany({ where, take: 5000 });
@@ -349,7 +348,6 @@ export class DealsService {
     const cands = await this.prisma.customerLead.findMany({
       where: {
         dataScope: { not: 'legacy' },
-        reportEligible: { not: false },
         OR: [
           name.length >= 2 ? { name: { contains: name.split(/\s+/)[0], mode: 'insensitive' } } : {},
           d.agencyId ? { agencyId: d.agencyId } : {},
@@ -877,7 +875,6 @@ export class DealsService {
     }
 
     (where as any).dataScope = { not: 'legacy' };
-    (where as any).reportEligible = { not: false }; // ตัด activated-legacy ออกจากรายงาน (null = นับ)
     // ตัดข้อมูลเก่าออกตามวันเริ่มต้นที่ตั้งไว้ (ใช้ AND กันชนกับตัวกรองวันที่ของผู้ใช้)
     const startFloor = await this.startDateFilter();
     if (startFloor) (where.AND = where.AND ?? []).push({ createdAt: startFloor });

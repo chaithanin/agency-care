@@ -37,7 +37,6 @@ export class BookingService {
     const where: Record<string, unknown> = {
       deletedAt: null,                    // ดีลที่ลบแล้วไม่โชว์ (เหมือน /deals)
       dataScope: { not: 'legacy' },       // ข้อมูล import อยู่ที่ /venio
-      reportEligible: { not: false },     // ตัด legacy/activated ที่ไม่นับใน report (null = นับ)
     };
     if (params.status) where.status = params.status;
     // RBAC: sales เห็นเฉพาะของตัวเอง

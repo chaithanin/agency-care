@@ -154,7 +154,6 @@ export class CustomerLeadService {
 
     // แสดงเฉพาะข้อมูลใช้งานจริง — ข้อมูล import (legacy) อยู่ที่หน้า /venio
     (where as any).dataScope = { not: 'legacy' };
-    (where as any).reportEligible = { not: false }; // ตัด activated-legacy ออกจากรายงาน (null = นับ)
     let rows: any[] = await this.prisma.customerLead.findMany({ where, take: 3000 });
 
     // resolve owner name จาก ownerIds → ชื่อพนักงาน (lead ที่ assign ผ่าน ownerIds จะได้โชว์ owner)
@@ -181,7 +180,6 @@ export class CustomerLeadService {
         where: {
           status: 'active',
           dataScope: { not: 'legacy' },
-          reportEligible: { not: false },
           ...(fromDate || toDate
             ? { createdAt: { ...(fromDate ? { gte: fromDate } : {}), ...(toDate ? { lte: toDate } : {}) } }
             : {}),
