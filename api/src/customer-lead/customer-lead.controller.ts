@@ -138,12 +138,12 @@ export class CustomerLeadController {
   }
 
   @Post('import-venio')
-  importVenio() {
-    return this.svc.importFromVenio();
+  importVenio(@Req() req: ReqUser) {
+    return this.svc.importFromVenio(req.user.id);
   }
 
   @Post('import-master')
-  importMaster(@Body() body: { rows: any[] }) {
-    return this.svc.importMaster(body.rows ?? []);
+  importMaster(@Req() req: ReqUser, @Body() body: { rows: any[] }) {
+    return this.svc.importMaster(body.rows ?? [], req.user.id);
   }
 }

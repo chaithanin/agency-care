@@ -1607,6 +1607,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     const legacyCols: [string, string][] = [
       ['data_source', "TEXT DEFAULT 'system'"], ['data_scope', "TEXT DEFAULT 'operational'"],
       ['report_eligible', 'BOOLEAN DEFAULT true'], ['import_batch_id', 'TEXT'],
+      ['imported_by_user_id', 'TEXT'],
       ['imported_at', 'TIMESTAMP(3)'], ['original_created_at', 'TIMESTAMP(3)'],
       ['external_record_id', 'TEXT'], ['activated_at', 'TIMESTAMP(3)'], ['activated_by_user_id', 'TEXT'],
     ];
@@ -1615,7 +1616,27 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     for (const table of ['customer_leads', 'bookings', 'agencies']) {
       await this.$executeRawUnsafe(`ALTER TABLE "${table}" ${addCols}`).catch(() => {});
       await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "${table}_data_scope_idx" ON "${table}" ("data_scope")`).catch(() => {});
+      // เห็นเฉพาะผู้ import — index รองรับ query legacy ตามผู้นำเข้า
+      await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "${table}_scope_importer_idx" ON "${table}" ("data_scope", "imported_by_user_id")`).catch(() => {});
     }
+    // ── Import Batch: บันทึกทุกครั้งที่ import (ใคร/ไฟล์อะไร/ผล) ──
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "import_batches" (
+        "id" TEXT PRIMARY KEY,
+        "entity" TEXT NOT NULL,
+        "source" TEXT NOT NULL,
+        "file_name" TEXT,
+        "imported_by_user_id" TEXT,
+        "total_count" INTEGER NOT NULL DEFAULT 0,
+        "created_count" INTEGER NOT NULL DEFAULT 0,
+        "updated_count" INTEGER NOT NULL DEFAULT 0,
+        "skipped_count" INTEGER NOT NULL DEFAULT 0,
+        "error_count" INTEGER NOT NULL DEFAULT 0,
+        "errors" JSONB,
+        "status" TEXT NOT NULL DEFAULT 'completed',
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "import_batches_entity_importer_idx" ON "import_batches" ("entity", "imported_by_user_id")`).catch(() => {});
     this.logger.log('Legacy separation fields ready');
 
     // ── ตรวจก่อนวางแผน (P): ADS / Promotion / Open-Close ──

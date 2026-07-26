@@ -89,10 +89,14 @@ export class LegacyService {
   }
 
   /** ข้อมูลเก่า (Legacy Data Center) — หน้า /venio */
-  async legacyList(params: { type?: string; source?: string; search?: string; assigned?: string; limit?: number }) {
+  async legacyList(params: { type?: string; source?: string; search?: string; assigned?: string; limit?: number; viewerUserId?: string; isManager?: boolean }) {
     const type = params.type === 'deals' ? 'bookings' : 'customer_leads';
     const lim = Math.min(500, Number(params.limit) || 200);
     const where: string[] = [`data_scope = 'legacy'`];
+    // เห็นเฉพาะข้อมูลที่ตัวเอง import — Manager/Admin เห็นทั้งหมด
+    if (!params.isManager && params.viewerUserId) {
+      where.push(`imported_by_user_id = '${params.viewerUserId.replace(/'/g, "''")}'`);
+    }
     if (params.source === 'venio') where.push(`data_source = 'venio_import'`);
     if (params.source === 'excel') where.push(`data_source = 'excel_import'`);
     if (params.assigned === 'unassigned') {

@@ -140,6 +140,7 @@ export class DealsService {
 
     // แสดงเฉพาะดีลที่ใช้งานจริง — ดีลที่ import (legacy) อยู่ที่หน้า /venio
     (where as any).dataScope = { not: 'legacy' };
+    (where as any).reportEligible = { not: false }; // ตัด activated-legacy ออกจากรายงาน (null = นับ)
     const reportFloor = await this.startDateFilter();
     if (reportFloor) (where.AND = where.AND ?? []).push({ createdAt: reportFloor });
     const deals = await this.prisma.booking.findMany({ where, take: 5000 });
@@ -348,6 +349,7 @@ export class DealsService {
     const cands = await this.prisma.customerLead.findMany({
       where: {
         dataScope: { not: 'legacy' },
+        reportEligible: { not: false },
         OR: [
           name.length >= 2 ? { name: { contains: name.split(/\s+/)[0], mode: 'insensitive' } } : {},
           d.agencyId ? { agencyId: d.agencyId } : {},
@@ -577,6 +579,14 @@ export class DealsService {
     const toCreate: any[] = [];
     let updated = 0, skipped = 0, unlinked = 0;
     const now = new Date();
+    const batch = await this.prisma.importBatch.create({
+      data: { entity: 'booking', source: 'venio_import', importedByUserId: user.id, totalCount: venioDeals.length },
+    }).catch(() => null);
+    // ข้อมูล import = legacy, ไม่นับใน report, เห็นเฉพาะผู้ import
+    const legacyTag = {
+      dataSource: 'venio_import', dataScope: 'legacy', reportEligible: false,
+      importedByUserId: user.id, importBatchId: batch?.id ?? null, importedAt: now,
+    };
 
     for (const v of venioDeals) {
       const status = this.mapVenioStage(v.stage, keys);
@@ -608,6 +618,7 @@ export class DealsService {
           agencyId: v.agencyId, saleId: this.resolveUserId(userMap, v.seller ?? undefined),
           note: `Imported from Venio — stage: ${v.stage ?? '-'}, seller: ${v.seller ?? '-'}`,
           createdById: user.id,
+          ...legacyTag,
         });
       }
     }
@@ -615,6 +626,7 @@ export class DealsService {
     if (toCreate.length) {
       await this.prisma.booking.createMany({ data: toCreate, skipDuplicates: true });
     }
+    if (batch) await this.prisma.importBatch.update({ where: { id: batch.id }, data: { createdCount: toCreate.length, updatedCount: updated, skippedCount: skipped } }).catch(() => {});
     void this.audit.log(user.id, 'create', 'deal', undefined, {
       remark: `Imported deals from Venio (${opts.scope ?? 'all'})`,
       after: { created: toCreate.length, updated, skipped, unlinked },
@@ -662,6 +674,14 @@ export class DealsService {
     let updated = 0, skipped = 0;
     const unresolvedAgencies = new Set<string>();
     const unresolvedEmployees = new Set<string>();
+    const batch = await this.prisma.importBatch.create({
+      data: { entity: 'booking', source: 'excel_import', importedByUserId: user.id, totalCount: rows.length },
+    }).catch(() => null);
+    // legacy tag เฉพาะแถวที่สร้างใหม่ (ไม่แตะ update — กันทับ activate)
+    const legacyTag = {
+      dataSource: 'excel_import', dataScope: 'legacy', reportEligible: false,
+      importedByUserId: user.id, importBatchId: batch?.id ?? null, importedAt: now,
+    };
 
     for (const r of rows) {
       const dealNo = (r.dealNo ?? '').trim();
@@ -720,11 +740,13 @@ export class DealsService {
           status, createdById: user.id,
           ...common,
           agencyId, // createMany ต้องเป็นค่า ไม่ใช่ undefined
+          ...legacyTag,
         });
       }
     }
 
     if (toCreate.length) await this.prisma.booking.createMany({ data: toCreate, skipDuplicates: true });
+    if (batch) await this.prisma.importBatch.update({ where: { id: batch.id }, data: { createdCount: toCreate.length, updatedCount: updated, skippedCount: skipped } }).catch(() => {});
     void this.audit.log(user.id, 'create', 'deal', undefined, {
       remark: 'Imported deals from Venio DealSummary file',
       after: { created: toCreate.length, updated, skipped },
@@ -855,6 +877,7 @@ export class DealsService {
     }
 
     (where as any).dataScope = { not: 'legacy' };
+    (where as any).reportEligible = { not: false }; // ตัด activated-legacy ออกจากรายงาน (null = นับ)
     // ตัดข้อมูลเก่าออกตามวันเริ่มต้นที่ตั้งไว้ (ใช้ AND กันชนกับตัวกรองวันที่ของผู้ใช้)
     const startFloor = await this.startDateFilter();
     if (startFloor) (where.AND = where.AND ?? []).push({ createdAt: startFloor });

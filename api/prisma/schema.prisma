@@ -393,6 +393,7 @@ model Agency {
   dataScope         String?   @default("operational") @map("data_scope") // operational | legacy
   reportEligible    Boolean?  @default(true) @map("report_eligible")
   importBatchId     String?   @map("import_batch_id")
+  importedByUserId  String?   @map("imported_by_user_id")
   importedAt        DateTime? @map("imported_at")
   originalCreatedAt DateTime? @map("original_created_at")
   externalRecordId  String?   @map("external_record_id")
@@ -2457,6 +2458,7 @@ model CustomerLead {
   dataScope         String?   @default("operational") @map("data_scope") // operational | legacy
   reportEligible    Boolean?  @default(true) @map("report_eligible")
   importBatchId     String?   @map("import_batch_id")
+  importedByUserId  String?   @map("imported_by_user_id")
   importedAt        DateTime? @map("imported_at")
   originalCreatedAt DateTime? @map("original_created_at")
   externalRecordId  String?   @map("external_record_id")
@@ -2740,6 +2742,7 @@ model Booking {
   dataScope         String?   @default("operational") @map("data_scope") // operational | legacy
   reportEligible    Boolean?  @default(true) @map("report_eligible")
   importBatchId     String?   @map("import_batch_id")
+  importedByUserId  String?   @map("imported_by_user_id")
   importedAt        DateTime? @map("imported_at")
   originalCreatedAt DateTime? @map("original_created_at")
   externalRecordId  String?   @map("external_record_id")
@@ -3282,4 +3285,24 @@ model CtnInbox {
   receivedAt      DateTime @default(now()) @map("received_at")
 
   @@map("ctn_inbox")
+}
+
+/// บันทึกทุกครั้งที่ import (Excel/Venio) — ใครนำเข้า ไฟล์อะไร สำเร็จ/ผิด/ข้ามกี่รายการ
+model ImportBatch {
+  id               String   @id @default(cuid())
+  entity           String   // customer_lead | booking | agency
+  source           String   // venio_import | excel_import
+  fileName         String?  @map("file_name")
+  importedByUserId String?  @map("imported_by_user_id")
+  totalCount       Int      @default(0) @map("total_count")
+  createdCount     Int      @default(0) @map("created_count")
+  updatedCount     Int      @default(0) @map("updated_count")
+  skippedCount     Int      @default(0) @map("skipped_count")
+  errorCount       Int      @default(0) @map("error_count")
+  errors           Json?
+  status           String   @default("completed") // completed | rolled_back
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  @@index([entity, importedByUserId])
+  @@map("import_batches")
 }

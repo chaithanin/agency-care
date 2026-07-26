@@ -154,6 +154,7 @@ export class CustomerLeadService {
 
     // แสดงเฉพาะข้อมูลใช้งานจริง — ข้อมูล import (legacy) อยู่ที่หน้า /venio
     (where as any).dataScope = { not: 'legacy' };
+    (where as any).reportEligible = { not: false }; // ตัด activated-legacy ออกจากรายงาน (null = นับ)
     let rows: any[] = await this.prisma.customerLead.findMany({ where, take: 3000 });
 
     // resolve owner name จาก ownerIds → ชื่อพนักงาน (lead ที่ assign ผ่าน ownerIds จะได้โชว์ owner)
@@ -180,6 +181,7 @@ export class CustomerLeadService {
         where: {
           status: 'active',
           dataScope: { not: 'legacy' },
+          reportEligible: { not: false },
           ...(fromDate || toDate
             ? { createdAt: { ...(fromDate ? { gte: fromDate } : {}), ...(toDate ? { lte: toDate } : {}) } }
             : {}),
@@ -508,8 +510,15 @@ export class CustomerLeadService {
   }
 
   // Venio master import (non-agency customers) → CustomerLead, จับคู่ด้วยชื่อ, เติมช่องว่าง
-  async importMaster(rows: any[]): Promise<{ created: number; updated: number; skipped: number }> {
+  async importMaster(rows: any[], userId?: string): Promise<{ created: number; updated: number; skipped: number }> {
     let created = 0, updated = 0, skipped = 0;
+    const batch = await this.prisma.importBatch.create({
+      data: { entity: 'customer_lead', source: 'excel_import', importedByUserId: userId ?? null, totalCount: rows.length },
+    }).catch(() => null);
+    const legacyTag = {
+      dataSource: 'excel_import', dataScope: 'legacy', reportEligible: false,
+      importedByUserId: userId ?? null, importBatchId: batch?.id ?? null, importedAt: new Date(),
+    };
     const FILL = ['phone', 'mobile', 'email', 'classification', 'source', 'group', 'note', 'interestedIn', 'primaryType', 'languageTag'];
     for (const row of rows) {
       const name = String(row.name || '').trim();
@@ -523,7 +532,7 @@ export class CustomerLeadService {
           if (row.tags?.length && !(cur.tags?.length)) data.tags = row.tags;
           if (Object.keys(data).length) { await this.prisma.customerLead.update({ where: { id: existing.id }, data }); updated++; } else skipped++;
         } else {
-          const data: any = { name, primaryType: row.primaryType || 'lead' };
+          const data: any = { name, primaryType: row.primaryType || 'lead', ...legacyTag };
           for (const f of FILL) if (row[f] != null && String(row[f]).trim() !== '' && f !== 'primaryType') data[f] = String(row[f]).trim();
           if (Array.isArray(row.tags)) data.tags = row.tags;
           await this.prisma.customerLead.create({ data });
@@ -531,6 +540,7 @@ export class CustomerLeadService {
         }
       } catch { skipped++; }
     }
+    if (batch) await this.prisma.importBatch.update({ where: { id: batch.id }, data: { createdCount: created, updatedCount: updated, skippedCount: skipped } }).catch(() => {});
     return { created, updated, skipped };
   }
 
@@ -817,12 +827,21 @@ export class CustomerLeadService {
   }
 
   // Seed / refresh CustomerLeads from Venio deals (each deal = a buyer under an agency)
-  async importFromVenio() {
+  async importFromVenio(userId?: string) {
     let deals: any[] = [];
     try { const r = await this.venio.fetchDeals(); deals = r.deals ?? []; } catch { return { imported: 0, error: 'venio unavailable' }; }
     // map agency code → agency id/name
     const agencies = await this.prisma.agency.findMany({ select: { id: true, code: true, name: true } });
     const byCode = new Map(agencies.map((a) => [a.code, a]));
+    // บันทึก batch เพื่อรู้ว่าใคร import + คุมการมองเห็น/rollback
+    const batch = await this.prisma.importBatch.create({
+      data: { entity: 'customer_lead', source: 'venio_import', importedByUserId: userId ?? null, totalCount: deals.length },
+    }).catch(() => null);
+    // ข้อมูล import = legacy, ไม่นับใน report, เห็นเฉพาะผู้ import
+    const legacyTag = {
+      dataSource: 'venio_import', dataScope: 'legacy', reportEligible: false,
+      importedByUserId: userId ?? null, importBatchId: batch?.id ?? null, importedAt: new Date(),
+    };
     let imported = 0;
     for (const d of deals) {
       if (!d.no) continue;
@@ -842,7 +861,9 @@ export class CustomerLeadService {
           agencyId: ag?.id, agencyName: ag?.name ?? d.customerName,
           nextFollowUpAt: d.expectedCloseDate ? new Date(d.expectedCloseDate) : undefined,
           source: 'venio',
+          ...legacyTag,
         },
+        // re-import: อัปเดตข้อมูลดีล แต่ไม่แตะ dataScope/reportEligible (กันทับค่าที่ activate แล้ว)
         update: {
           dealStages: stage,
           dealValue: d.value || undefined,
@@ -852,6 +873,7 @@ export class CustomerLeadService {
         },
       }).then(() => { imported++; }).catch(() => {});
     }
+    if (batch) await this.prisma.importBatch.update({ where: { id: batch.id }, data: { createdCount: imported } }).catch(() => {});
     return { imported };
   }
 }

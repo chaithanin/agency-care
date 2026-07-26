@@ -18,7 +18,10 @@ export class LegacyController {
 
   @Get('records')
   @Roles('admin', 'manager', 'super_admin', 'closer', 'sales', 'staff', 'read_only')
-  records(@Query() q: any) { return this.svc.legacyList(q); }
+  records(@CurrentUser() user: RequestUser, @Query() q: any) {
+    const isManager = ['manager', 'super_admin', 'admin'].includes(user.role ?? user.activeRole ?? '');
+    return this.svc.legacyList({ ...q, viewerUserId: user.id, isManager });
+  }
 
   /** Phase 4 — ติดป้ายข้อมูลเก่า (ไม่ลบ ไม่ย้าย) */
   @Post('backfill')
