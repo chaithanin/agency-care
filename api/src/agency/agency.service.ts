@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -154,7 +154,8 @@ export class AgencyService {
     return { ok: true, deleted: ag.name };
   }
 
-  async get(id: string) {
+  async get(id: string, user?: RequestUser) {
+    await this.assertAgencyAccess(id, user);
     const agency = await this.prisma.agency.findUnique({
       where: { id },
       include: {
@@ -170,7 +171,8 @@ export class AgencyService {
 
   // ── พนักงานในออฟฟิศของ agency ────────────────────────────────────────────
   /** คนที่ยังทำงานอยู่ก่อน แล้วต่อด้วย ex-staff — ทั้งคู่ยังหาเจอใต้ agency นี้ */
-  async listStaff(agencyId: string) {
+  async listStaff(agencyId: string, user?: RequestUser) {
+    await this.assertAgencyAccess(agencyId, user);
     return this.prisma.agencyStaff.findMany({
       where: { agencyId },
       orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
@@ -443,7 +445,8 @@ export class AgencyService {
     return { originalMessageFile: file.path, originalMessageFileName: file.name };
   }
 
-  async getOriginalMessageFilePath(id: string): Promise<string | null> {
+  async getOriginalMessageFilePath(id: string, user?: RequestUser): Promise<string | null> {
+    await this.assertAgencyAccess(id, user);
     const ag = await this.prisma.agency.findUnique({ where: { id }, select: { originalMessageFile: true } });
     return ag?.originalMessageFile ?? null;
   }
@@ -463,7 +466,8 @@ export class AgencyService {
     return { agreementFiles: files };
   }
 
-  async agencyHasFile(id: string, path: string): Promise<boolean> {
+  async agencyHasFile(id: string, path: string, user?: RequestUser): Promise<boolean> {
+    await this.assertAgencyAccess(id, user);
     const ag = await this.prisma.agency.findUnique({ where: { id }, select: { agreementFiles: true } });
     const files = Array.isArray(ag?.agreementFiles) ? (ag!.agreementFiles as any[]) : [];
     return files.some((f) => f.path === path);
@@ -481,6 +485,23 @@ export class AgencyService {
     if (!mine) {
       throw new BadRequestException('You can only edit agencies assigned to you');
     }
+  }
+
+  /**
+   * สิทธิ์เข้าถึง agency ระดับ record (ดูรายละเอียด/timeline/staff/commission/ไฟล์):
+   *   manager/super_admin/admin/closer → เข้าถึงได้ทั้งหมด
+   *   sales/staff → เฉพาะ agency ที่ถูก assign ให้ตัวเอง (active assignment)
+   * no-op เมื่อไม่ผูก user (internal callers) — controller ต้องส่ง user เข้ามาเสมอ
+   */
+  private async assertAgencyAccess(agencyId: string, user?: RequestUser) {
+    if (!user) return;
+    const role = (user.role ?? '') as string;
+    if (['manager', 'super_admin', 'admin', 'closer'].includes(role)) return;
+    const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
+    const mine = emp && await this.prisma.agencyAssignment.findFirst({
+      where: { agencyId, employeeId: emp.id, isActive: true }, select: { id: true },
+    });
+    if (!mine) throw new ForbiddenException('You can only access agencies assigned to you');
   }
 
   async update(id: string, dto: UpdateAgencyDto, userId?: string, user?: RequestUser) {
@@ -544,7 +565,8 @@ export class AgencyService {
   }
 
   // ── Agency Timeline ────────────────────────────────────────────────────────
-  async getTimeline(agencyId: string, filters?: { from?: string; to?: string; type?: string; employeeId?: string }) {
+  async getTimeline(agencyId: string, filters?: { from?: string; to?: string; type?: string; employeeId?: string }, user?: RequestUser) {
+    await this.assertAgencyAccess(agencyId, user);
     const [agency, visits, auditEntries, assignments, bookings, officeVisits] = await Promise.all([
       this.prisma.agency.findUnique({ where: { id: agencyId }, select: { name: true, createdAt: true } }),
       this.prisma.visitPlan.findMany({
@@ -1041,7 +1063,8 @@ export class AgencyService {
 
   // ─── Commission / Bonus ─────────────────────────────────────────────────────
 
-  async listCommissions(agencyId: string) {
+  async listCommissions(agencyId: string, user?: RequestUser) {
+    await this.assertAgencyAccess(agencyId, user);
     return this.prisma.agencyCommission.findMany({
       where: { agencyId },
       orderBy: { periodDate: 'desc' },

@@ -181,12 +181,13 @@ export class ManagementService {
       .map((t) => this.shape(t, today));
   }
 
-  async get(id: string) {
+  async get(user: RequestUser, id: string) {
     const t = await this.prisma.task.findUnique({
       where: { id },
       include: { assignedTo: { select: { id: true, name: true, position: true } }, agency: { select: { name: true } } },
     });
     if (!t) throw new NotFoundException('Task not found');
+    await this.assertTaskAccess(user, t, 'view');
     const today = this.today();
     return {
       ...this.shape(t, today),
@@ -241,18 +242,44 @@ export class ManagementService {
     return t;
   }
 
-  async start(id: string) {
-    await this.load(id);
+  /**
+   * สิทธิ์เข้าถึง Task ระดับ record:
+   *   - Management (manager/super_admin/admin) → ทำได้ทุกอย่าง
+   *   - ผู้รับผิดชอบงาน (assignee) → เริ่ม/พัก/ส่ง/ติ๊ก checklist/ดู ได้
+   *   - ผู้สร้างงาน → ดูได้ (view เท่านั้น)
+   *   - อื่น ๆ → Forbidden
+   */
+  private async assertTaskAccess(
+    user: RequestUser,
+    task: { assignedToId?: string | null; assigneeIds?: string[] | null; createdById?: string | null },
+    action: 'view' | 'act',
+  ) {
+    if (this.isManager(user)) return;
+    const empId = await this.myEmployeeId(user);
+    const assignees = ((task.assigneeIds && task.assigneeIds.length ? task.assigneeIds : [task.assignedToId]) ?? [])
+      .filter(Boolean) as string[];
+    if (empId && assignees.includes(empId)) return;
+    if (action === 'view' && task.createdById && task.createdById === user.id) return;
+    throw new ForbiddenException(
+      action === 'view' ? 'You do not have access to this task' : 'You can only act on tasks assigned to you',
+    );
+  }
+
+  async start(user: RequestUser, id: string) {
+    const t = await this.load(id);
+    await this.assertTaskAccess(user, t, 'act');
     return this.prisma.task.update({ where: { id }, data: { status: 'in_progress', startedAt: new Date(), rejectReason: null } });
   }
 
-  async setWaiting(id: string, reason?: string) {
-    await this.load(id);
+  async setWaiting(user: RequestUser, id: string, reason?: string) {
+    const t = await this.load(id);
+    await this.assertTaskAccess(user, t, 'act');
     return this.prisma.task.update({ where: { id }, data: { status: 'waiting', reason: reason ?? null } });
   }
 
-  async submit(id: string) {
+  async submit(user: RequestUser, id: string) {
     const t = await this.load(id);
+    await this.assertTaskAccess(user, t, 'act');
     const updated = await this.prisma.task.update({ where: { id }, data: { status: 'submitted', submittedAt: new Date() } });
     // แจ้ง Management ว่ามีงานรออนุมัติ
     const mgrs = await this.prisma.user.findMany({ where: { role: { in: ['manager', 'super_admin', 'admin'] as never }, isActive: true }, select: { id: true } });
@@ -291,8 +318,9 @@ export class ManagementService {
     return updated;
   }
 
-  async toggleChecklist(id: string, index: number) {
+  async toggleChecklist(user: RequestUser, id: string, index: number) {
     const t = await this.load(id);
+    await this.assertTaskAccess(user, t, 'act');
     const list = Array.isArray(t.checklist) ? [...(t.checklist as any[])] : [];
     if (!list[index]) throw new BadRequestException('Checklist item not found');
     list[index] = { ...list[index], done: !list[index].done };

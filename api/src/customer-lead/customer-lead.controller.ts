@@ -62,8 +62,8 @@ export class CustomerLeadController {
   }
 
   @Get(':id')
-  get(@Param('id') id: string) {
-    return this.svc.get(id);
+  get(@Req() req: ReqUser, @Param('id') id: string) {
+    return this.svc.get(id, req.user);
   }
 
   @Post()
@@ -102,34 +102,34 @@ export class CustomerLeadController {
   }
 
   @Post(':id/log-contact')
-  logContact(@Param('id') id: string, @Body() body: { nextFollowUpAt?: string }) {
-    return this.svc.logContact(id, body.nextFollowUpAt);
+  logContact(@Req() req: ReqUser, @Param('id') id: string, @Body() body: { nextFollowUpAt?: string }) {
+    return this.svc.logContact(id, body.nextFollowUpAt, req.user);
   }
 
   // ── per-customer sub-records ──
   @Get(':id/records')
-  records(@Param('id') id: string, @Query('kind') kind?: string) {
-    return this.svc.listRecords(id, kind);
+  records(@Req() req: ReqUser, @Param('id') id: string, @Query('kind') kind?: string) {
+    return this.svc.listRecords(id, kind, req.user);
   }
 
   @Get(':id/record-counts')
-  recordCounts(@Param('id') id: string) {
-    return this.svc.recordCounts(id);
+  recordCounts(@Req() req: ReqUser, @Param('id') id: string) {
+    return this.svc.recordCounts(id, req.user);
   }
 
   @Post(':id/records')
   createRecord(@Req() req: ReqUser, @Param('id') id: string, @Body() dto: { kind: string; data?: any; status?: string; dueDate?: string }) {
-    return this.svc.createRecord(id, req.user.id, dto);
+    return this.svc.createRecord(id, req.user.id, dto, req.user);
   }
 
   @Patch('records/:recordId')
-  updateRecord(@Param('recordId') recordId: string, @Body() dto: any) {
-    return this.svc.updateRecord(recordId, dto);
+  updateRecord(@Req() req: ReqUser, @Param('recordId') recordId: string, @Body() dto: any) {
+    return this.svc.updateRecord(recordId, dto, req.user);
   }
 
   @Delete('records/:recordId')
-  deleteRecord(@Param('recordId') recordId: string) {
-    return this.svc.deleteRecord(recordId);
+  deleteRecord(@Req() req: ReqUser, @Param('recordId') recordId: string) {
+    return this.svc.deleteRecord(recordId, req.user);
   }
 
   @Delete(':id')

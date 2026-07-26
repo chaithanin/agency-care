@@ -270,7 +270,8 @@ export class CustomerLeadService {
     return { total, page, limit, counts, items };
   }
 
-  get(id: string) {
+  async get(id: string, user?: EditUser) {
+    await this.assertLeadAccess(id, user);
     return this.prisma.customerLead.findUnique({ where: { id } });
   }
 
@@ -626,10 +627,10 @@ export class CustomerLeadService {
   }
 
   /**
-   * สิทธิ์แก้ไข lead: เจ้าของ + คนในทีมเดียวกัน + manager ขึ้นไป
-   * (ทุกคนเห็น lead ได้ แต่แก้ได้เฉพาะทีมตัวเอง)
+   * สิทธิ์เข้าถึง lead (อ่าน/แก้/ลบ + sub-records): เจ้าของ + คนในทีมเดียวกัน + manager ขึ้นไป
+   * ใช้ทั้งตอนดูรายละเอียดและแก้ไข เพื่อกันการเข้าถึงข้ามทีมด้วยการเดา ID
    */
-  private async assertCanEditLead(id: string, user?: EditUser) {
+  private async assertLeadAccess(id: string, user?: EditUser) {
     if (!user) return; // internal callers (import ฯลฯ) ไม่ผูก user
     const role = user.role ?? user.activeRole ?? '';
     if (['manager', 'super_admin', 'admin'].includes(role)) return;
@@ -655,7 +656,7 @@ export class CustomerLeadService {
   }
 
   async update(id: string, dto: any, user?: EditUser) {
-    await this.assertCanEditLead(id, user);
+    await this.assertLeadAccess(id, user);
     const userId = user?.id;
     // National ID / Tax ID: ถ้ามีการแก้ ต้องไม่ซ้ำกับ lead อื่น
     if (dto.nationalId !== undefined) {
@@ -691,7 +692,7 @@ export class CustomerLeadService {
   }
 
   async delete(id: string, user?: EditUser) {
-    await this.assertCanEditLead(id, user);
+    await this.assertLeadAccess(id, user);
     const userId = user?.id;
     const before = await this.prisma.customerLead.findUnique({ where: { id }, select: { name: true } });
     const deleted = await this.prisma.customerLead.delete({ where: { id } });
@@ -702,14 +703,23 @@ export class CustomerLeadService {
   }
 
   // ── per-customer sub-records (contact/address/task/conversation/deal/...) ──
-  listRecords(customerLeadId: string, kind?: string) {
+  async listRecords(customerLeadId: string, kind?: string, user?: EditUser) {
+    await this.assertLeadAccess(customerLeadId, user);
     return this.prisma.customerRecord.findMany({
       where: { customerLeadId, ...(kind ? { kind } : {}) },
       orderBy: { createdAt: 'desc' },
     });
   }
 
-  createRecord(customerLeadId: string, userId: string, dto: { kind: string; data?: any; status?: string; dueDate?: string }) {
+  // หา lead แม่ของ record เพื่อเช็คสิทธิ์ (record มีแต่ recordId)
+  private async assertRecordAccess(recordId: string, user?: EditUser) {
+    const rec = await this.prisma.customerRecord.findUnique({ where: { id: recordId }, select: { customerLeadId: true } });
+    if (!rec) throw new NotFoundException('Record not found');
+    await this.assertLeadAccess(rec.customerLeadId, user);
+  }
+
+  async createRecord(customerLeadId: string, userId: string, dto: { kind: string; data?: any; status?: string; dueDate?: string }, user?: EditUser) {
+    await this.assertLeadAccess(customerLeadId, user);
     return this.prisma.customerRecord.create({
       data: {
         customerLeadId, kind: dto.kind, data: dto.data ?? {}, status: dto.status,
@@ -718,7 +728,8 @@ export class CustomerLeadService {
     });
   }
 
-  updateRecord(recordId: string, dto: { data?: any; status?: string; dueDate?: string }) {
+  async updateRecord(recordId: string, dto: { data?: any; status?: string; dueDate?: string }, user?: EditUser) {
+    await this.assertRecordAccess(recordId, user);
     return this.prisma.customerRecord.update({
       where: { id: recordId },
       data: {
@@ -729,7 +740,8 @@ export class CustomerLeadService {
     });
   }
 
-  deleteRecord(recordId: string) {
+  async deleteRecord(recordId: string, user?: EditUser) {
+    await this.assertRecordAccess(recordId, user);
     return this.prisma.customerRecord.delete({ where: { id: recordId } });
   }
 
@@ -780,7 +792,8 @@ export class CustomerLeadService {
   }
 
   // counts per kind (for tab badges on the detail page)
-  async recordCounts(customerLeadId: string) {
+  async recordCounts(customerLeadId: string, user?: EditUser) {
+    await this.assertLeadAccess(customerLeadId, user);
     const grouped = await this.prisma.customerRecord.groupBy({
       by: ['kind'], where: { customerLeadId }, _count: { _all: true },
     });
@@ -788,7 +801,8 @@ export class CustomerLeadService {
   }
 
   // quick "log contact" — bumps lastContactedAt and optionally sets next follow-up
-  async logContact(id: string, nextFollowUpAt?: string) {
+  async logContact(id: string, nextFollowUpAt?: string, user?: EditUser) {
+    await this.assertLeadAccess(id, user);
     return this.prisma.customerLead.update({
       where: { id },
       data: { lastContactedAt: new Date(), ...(nextFollowUpAt ? { nextFollowUpAt: new Date(nextFollowUpAt) } : {}) },

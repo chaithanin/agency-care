@@ -27,19 +27,19 @@ export class ManagementController {
   myTasks(@CurrentUser() user: RequestUser) { return this.svc.myTasks(user); }
 
   @Get('tasks/:id')
-  get(@Param('id') id: string) { return this.svc.get(id); }
+  get(@CurrentUser() user: RequestUser, @Param('id') id: string) { return this.svc.get(user, id); }
 
   @Post('tasks')
   assign(@CurrentUser() user: RequestUser, @Body() body: any) { return this.svc.assign(user, body); }
 
   @Post('tasks/:id/start')
-  start(@Param('id') id: string) { return this.svc.start(id); }
+  start(@CurrentUser() user: RequestUser, @Param('id') id: string) { return this.svc.start(user, id); }
 
   @Post('tasks/:id/waiting')
-  waiting(@Param('id') id: string, @Body() body: { reason?: string }) { return this.svc.setWaiting(id, body?.reason); }
+  waiting(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { reason?: string }) { return this.svc.setWaiting(user, id, body?.reason); }
 
   @Post('tasks/:id/submit')
-  submit(@Param('id') id: string) { return this.svc.submit(id); }
+  submit(@CurrentUser() user: RequestUser, @Param('id') id: string) { return this.svc.submit(user, id); }
 
   @Post('tasks/:id/approve')
   @Roles('admin', 'manager', 'super_admin')
@@ -52,8 +52,8 @@ export class ManagementController {
   }
 
   @Patch('tasks/:id/checklist')
-  checklist(@Param('id') id: string, @Body() body: { index: number }) {
-    return this.svc.toggleChecklist(id, Number(body?.index));
+  checklist(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { index: number }) {
+    return this.svc.toggleChecklist(user, id, Number(body?.index));
   }
 
   @Patch('tasks/:id/reassign')

@@ -130,22 +130,31 @@ export class OfficeVisitService {
     return this.decorate(rows);
   }
 
-  async findOne(id: string) {
+  /**
+   * สิทธิ์เข้าถึง office visit ระดับ record:
+   *   manager/super_admin/admin → ทั้งหมด
+   *   เจ้าของ (saleId / createdById) → ของตัวเอง
+   *   Agency Support Manager / Businessman (ตาม position) → ของใครก็ได้
+   */
+  private async assertOfficeVisitAccess(row: { createdById?: string | null; saleId?: string | null }, userId: string, role: string) {
+    if (ADMIN_ROLES.includes(role)) return;
+    if (row.createdById === userId || row.saleId === userId) return;
+    const emp = await this.db.employee.findFirst({ where: { userId }, select: { position: true } }).catch(() => null);
+    const isManagerUp = emp && ['agency_support_manager', 'businessman'].includes(emp.position as string);
+    if (!isManagerUp) throw new ForbiddenException('You can only access your own office visits');
+  }
+
+  async findOne(id: string, userId?: string, role?: string) {
     const row = await this.db.officeVisit.findUnique({ where: { id } });
     if (!row) throw new NotFoundException('Office visit not found');
+    if (userId) await this.assertOfficeVisitAccess(row, userId, role ?? '');
     return (await this.decorate([row]))[0];
   }
 
   async update(id: string, userId: string, role: string, dto: any) {
     const row = await this.db.officeVisit.findUnique({ where: { id } });
     if (!row) throw new NotFoundException();
-    const isAdmin = ADMIN_ROLES.includes(role);
-    if (!isAdmin && row.createdById !== userId && row.saleId !== userId) {
-      // Agency Support Manager ขึ้นไป (ตาม position) แก้ visit ของใครก็ได้
-      const emp = await this.db.employee.findFirst({ where: { userId }, select: { position: true } }).catch(() => null);
-      const isManagerUp = emp && ['agency_support_manager', 'businessman'].includes(emp.position as string);
-      if (!isManagerUp) throw new ForbiddenException();
-    }
+    await this.assertOfficeVisitAccess(row, userId, role);
     const {
       id: _id, visitNo: _vn, createdById: _cb, createdAt: _ca, updatedAt: _ua,
       agencyName: _an, saleName: _sn, createdByName: _cbn, photoCount: _pc,
@@ -181,7 +190,10 @@ export class OfficeVisitService {
     return (await this.decorate([updated]))[0];
   }
 
-  async complete(id: string, userId: string) {
+  async complete(id: string, userId: string, role?: string) {
+    const row = await this.db.officeVisit.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException('Office visit not found');
+    await this.assertOfficeVisitAccess(row, userId, role ?? '');
     const updated = await this.db.officeVisit.update({ where: { id }, data: { status: 'completed' } });
     this.realtime.emitChange('appointments', { agencyId: updated.agencyId ?? undefined });
     void this.audit.log(userId, 'update', 'office_visit', id, { changes: ['status'], status: 'completed' });

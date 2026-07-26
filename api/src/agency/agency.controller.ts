@@ -28,10 +28,10 @@ export class AgencyController {
 
   // ดาวน์โหลดเอกสารสัญญา — proxy ผ่าน backend (auth-gated, ไม่เปิด public)
   @Get(':id/agreement-file/download')
-  async downloadAgreementFile(@Param('id') id: string, @Query('path') path: string, @Res() res: Response) {
+  async downloadAgreementFile(@CurrentUser() user: RequestUser, @Param('id') id: string, @Query('path') path: string, @Res() res: Response) {
     if (!path) throw new BadRequestException('missing path');
-    // ยืนยันว่า path เป็นของ agency นี้จริง (กันเดา path)
-    const ok = await this.service.agencyHasFile(id, path);
+    // ยืนยันว่า path เป็นของ agency นี้จริง (กันเดา path) + สิทธิ์เข้าถึง agency
+    const ok = await this.service.agencyHasFile(id, path, user);
     if (!ok) throw new BadRequestException('File not found');
     const { buffer, contentType } = await this.storage.getPrivate(path);
     res.setHeader('Content-Type', contentType);
@@ -79,8 +79,8 @@ export class AgencyController {
   }
 
   @Get(':id/original-message-file/download')
-  async downloadOriginalMessageFile(@Param('id') id: string, @Res() res: Response) {
-    const path = await this.service.getOriginalMessageFilePath(id);
+  async downloadOriginalMessageFile(@CurrentUser() user: RequestUser, @Param('id') id: string, @Res() res: Response) {
+    const path = await this.service.getOriginalMessageFilePath(id, user);
     if (!path) throw new BadRequestException('File not found');
     const { buffer, contentType } = await this.storage.getPrivate(path);
     res.setHeader('Content-Type', contentType);
@@ -147,25 +147,26 @@ export class AgencyController {
   }
 
   @Get(':id')
-  get(@Param('id') id: string) {
-    return this.service.get(id);
+  get(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.get(id, user);
   }
 
   @Get(':id/timeline')
   getTimeline(
+    @CurrentUser() user: RequestUser,
     @Param('id') id: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('type') type?: string,
     @Query('employeeId') employeeId?: string,
   ) {
-    return this.service.getTimeline(id, { from, to, type, employeeId });
+    return this.service.getTimeline(id, { from, to, type, employeeId }, user);
   }
 
   // ── พนักงานในออฟฟิศของ agency ────────────────────────────────────────────
   @Get(':id/staff')
-  listStaff(@Param('id') id: string) {
-    return this.service.listStaff(id);
+  listStaff(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.listStaff(id, user);
   }
 
   @Roles('admin', 'closer')
@@ -234,8 +235,8 @@ export class AgencyController {
   // ─── Commission / Bonus ────────────────────────────────────────────────────
 
   @Get(':id/commissions')
-  listCommissions(@Param('id') id: string) {
-    return this.service.listCommissions(id);
+  listCommissions(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.listCommissions(id, user);
   }
 
   @Roles('admin', 'closer', 'super_admin')

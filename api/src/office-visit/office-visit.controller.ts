@@ -47,8 +47,8 @@ export class OfficeVisitController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.svc.findOne(id);
+  findOne(@Param('id') id: string, @CurrentUser('id') userId: string, @CurrentUser('role') role: string) {
+    return this.svc.findOne(id, userId, role);
   }
 
   @Patch(':id')
@@ -62,8 +62,8 @@ export class OfficeVisitController {
   }
 
   @Post(':id/complete')
-  complete(@Param('id') id: string, @CurrentUser('id') userId: string) {
-    return this.svc.complete(id, userId);
+  complete(@Param('id') id: string, @CurrentUser('id') userId: string, @CurrentUser('role') role: string) {
+    return this.svc.complete(id, userId, role);
   }
 
   @Delete(':id')
