@@ -349,13 +349,16 @@ export class AuthService {
   }
 
   private async issueTokens(payload: JwtPayload) {
+    // jsonwebtoken types expiresIn as number|StringValue; config returns a string like '15m'/'7d'.
+    // Cast keeps the build green whether or not @types/jsonwebtoken is installed (stricter CI/Docker).
+    const ttl = (key: string, def: string) => this.config.get<string>(key, def) as unknown as number;
     const accessToken = await this.jwt.signAsync(payload, {
       secret: this.config.get<string>('JWT_ACCESS_SECRET'),
-      expiresIn: this.config.get<string>('JWT_ACCESS_TTL', '15m'),
+      expiresIn: ttl('JWT_ACCESS_TTL', '15m'),
     });
     const refreshToken = await this.jwt.signAsync(payload, {
       secret: this.config.get<string>('JWT_REFRESH_SECRET'),
-      expiresIn: this.config.get<string>('JWT_REFRESH_TTL', '7d'),
+      expiresIn: ttl('JWT_REFRESH_TTL', '7d'),
     });
     return { accessToken, refreshToken };
   }

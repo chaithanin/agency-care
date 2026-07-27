@@ -831,9 +831,15 @@ export class CustomerLeadService {
     });
   }
 
+  // ฟิลด์ภายในที่ client ห้ามเซ็ตเอง (mass-assignment) — id/timestamps + legacy/import/activation
+  private static readonly PROTECTED_FIELDS = [
+    'id', 'createdAt', 'updatedAt',
+    'dataSource', 'dataScope', 'reportEligible', 'importBatchId', 'importedByUserId', 'importedAt',
+    'originalCreatedAt', 'externalRecordId', 'activatedAt', 'activatedByUserId', 'venioDealNo',
+  ];
   private clean(dto: any) {
     const d: any = { ...dto };
-    delete d.id; delete d.createdAt; delete d.updatedAt;
+    for (const k of CustomerLeadService.PROTECTED_FIELDS) delete d[k];
     for (const k of ['nextFollowUpAt', 'lastContactedAt']) if (d[k]) d[k] = new Date(d[k]);
     return d;
   }
