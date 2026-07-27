@@ -272,7 +272,21 @@ export class CustomerLeadService {
 
   async get(id: string, user?: EditUser) {
     await this.assertLeadAccess(id, user);
-    return this.prisma.customerLead.findUnique({ where: { id } });
+    const lead = await this.prisma.customerLead.findUnique({ where: { id } });
+    if (!lead) throw new NotFoundException('Lead not found');
+    // resolve ชื่อ Sales (ownerIds) / Closer (closerIds) + agency เพื่อให้หน้า detail โชว์ชื่อ + ลิงก์ได้
+    const empIds = [...new Set([...(lead.ownerIds ?? []), ...((lead as any).closerIds ?? [])])] as string[];
+    const emps = empIds.length
+      ? await this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, name: true } })
+      : [];
+    const nameOf = new Map(emps.map((e) => [e.id, e.name]));
+    const ownerName = (lead.ownerIds ?? []).map((i) => nameOf.get(i)).filter(Boolean).join(', ') || lead.ownerName || null;
+    const closerName = ((lead as any).closerIds ?? []).map((i: string) => nameOf.get(i)).filter(Boolean).join(', ') || null;
+    let agency: { id: string; name: string; code: string | null } | null = null;
+    if (lead.agencyId) {
+      agency = await this.prisma.agency.findUnique({ where: { id: lead.agencyId }, select: { id: true, name: true, code: true } }).catch(() => null);
+    }
+    return { ...lead, ownerName, closerName, agency, agencyName: agency?.name ?? lead.agencyName ?? null };
   }
 
   /**

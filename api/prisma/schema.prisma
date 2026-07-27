@@ -2412,7 +2412,8 @@ model CustomerLead {
   languageTag           String?   @map("language_tag") // Eng/Tha/Rus/Ind/Chi/N/A
   primaryType           String    @default("lead") @map("primary_type") // lead / prospect / customer
   status                String    @default("active") // active / ended / closed
-  ownerIds              String[]  @default([]) @map("owner_ids") // Employee ids (multi-owner)
+  ownerIds              String[]  @default([]) @map("owner_ids") // Employee ids (multi-owner = assigned Sales)
+  closerIds             String[]  @default([]) @map("closer_ids") // Employee ids (assigned Closer)
   ownerName             String?   @map("owner_name") // free-text owner (e.g. imported Venio seller)
   note                  String? // บันทึกเพิ่มเติมตอน register contact
   dealStages            String[]  @default([]) @map("deal_stages") // Open, 1st Follow Up, Holding, ...

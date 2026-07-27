@@ -525,6 +525,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // #5 Closed Lead Reason
     await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "lost_reason" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "closed_at" TIMESTAMP(3)`).catch(() => {});
+    // Assigned Closer (แยกจาก Sales/owner_ids)
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "closer_ids" TEXT[] DEFAULT '{}'`).catch(() => {});
     // Phase 2: #8 Location master + #7 Appointment link project/customer
     await this.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "locations" (

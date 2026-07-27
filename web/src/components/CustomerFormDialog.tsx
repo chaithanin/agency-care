@@ -30,7 +30,7 @@ interface CustomerForm {
   leadType: string; agencyId: string; agencyName: string;
   classification: string; group: string; tags: string[];
   telephone: string; mobile: string; email: string; nationalId: string;
-  languageTag: string; ownerIds: string[]; note: string; reportStatus: string;
+  languageTag: string; ownerIds: string[]; closerIds: string[]; note: string; reportStatus: string;
   qualBudget: string; qualProject: string; qualUnitType: string; qualTimeline: string; qualPurpose: string;
 }
 
@@ -58,7 +58,7 @@ const REPORT_STATUS_OPTS = [
 const empty: CustomerForm = {
   firstName: '', lastName: '', companyName: '', primaryType: 'lead', customerType: 'Individual', sourceOfCustomer: '', interestedIn: '',
   leadType: '', agencyId: '', agencyName: '',
-  classification: '', group: '', tags: [], telephone: '', mobile: '', email: '', nationalId: '', languageTag: '', ownerIds: [], note: '', reportStatus: '',
+  classification: '', group: '', tags: [], telephone: '', mobile: '', email: '', nationalId: '', languageTag: '', ownerIds: [], closerIds: [], note: '', reportStatus: '',
   qualBudget: '', qualProject: '', qualUnitType: '', qualTimeline: '', qualPurpose: '',
 };
 
@@ -88,7 +88,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
           leadType: d.leadType ?? '', agencyId: d.agencyId ?? '', agencyName: d.agencyName ?? '',
           classification: d.classification ?? '', group: d.group ?? '', tags: d.tags ?? [],
           telephone: d.phone ?? '', mobile: d.mobile ?? '', email: d.email ?? '', nationalId: d.nationalId ?? '',
-          languageTag: d.languageTag ?? '', ownerIds: d.ownerIds ?? [], note: d.note ?? '', reportStatus: d.reportStatus ?? '',
+          languageTag: d.languageTag ?? '', ownerIds: d.ownerIds ?? [], closerIds: d.closerIds ?? [], note: d.note ?? '', reportStatus: d.reportStatus ?? '',
           qualBudget: d.qualBudget ?? '', qualProject: d.qualProject ?? '', qualUnitType: d.qualUnitType ?? '', qualTimeline: d.qualTimeline ?? '', qualPurpose: d.qualPurpose ?? '',
         });
       }).catch((e) => setError(errMsg(e)));
@@ -157,7 +157,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
       reportStatus: form.reportStatus || null,
       qualBudget: form.qualBudget.trim() || null, qualProject: form.qualProject.trim() || null,
       qualUnitType: form.qualUnitType || null, qualTimeline: form.qualTimeline || null, qualPurpose: form.qualPurpose || null,
-      languageTag: form.languageTag || undefined, ownerIds: form.ownerIds,
+      languageTag: form.languageTag || undefined, ownerIds: form.ownerIds, closerIds: form.closerIds,
       note: form.note.trim() || undefined,
     };
     try {
@@ -265,6 +265,41 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
         )}
 
         <Stack spacing={2} sx={{ mt: 1 }}>
+          {/* Lead Source อยู่บนสุด — เลือก Source ก่อน แล้วค้น Agency ได้ทันที */}
+          <Divider textAlign="left"><Typography variant="caption">Lead Source</Typography></Divider>
+          <Stack direction="row" spacing={1}>
+            <FormControl size="small" fullWidth>
+              <InputLabel>Lead Source</InputLabel>
+              <Select label="Lead Source" value={form.leadType}
+                onChange={(e) => { const v = e.target.value; upd('leadType', v); if (v !== 'agency') { upd('agencyId', ''); upd('agencyName', ''); } }}>
+                <MenuItem value=""><em>— Not set —</em></MenuItem>
+                <MenuItem value="agency">Agency</MenuItem>
+                <MenuItem value="online">Online</MenuItem>
+                <MenuItem value="walk_in">Walk-in</MenuItem>
+                <MenuItem value="old_customer">Old Customer</MenuItem>
+                <MenuItem value="referral">Referral</MenuItem>
+                <MenuItem value="other">Other</MenuItem>
+              </Select>
+            </FormControl>
+            {/* มาจาก agency → ค้นชื่อ agency แล้ว tag ผูกเข้ากับ lead */}
+            {form.leadType === 'agency' && (
+              <Autocomplete
+                size="small" sx={{ flex: 1 }}
+                options={agencyOpts}
+                getOptionLabel={(o) => `${o.name}${o.code ? ` · ${o.code}` : ''}`}
+                isOptionEqualToValue={(a, b) => a.id === b.id}
+                value={form.agencyId ? (agencyOpts.find((a) => a.id === form.agencyId) ?? { id: form.agencyId, name: form.agencyName, code: null }) : null}
+                onInputChange={(_, v) => searchAgencies(v)}
+                onChange={(_, v) => { upd('agencyId', v?.id ?? ''); upd('agencyName', v?.name ?? ''); }}
+                renderInput={(p) => <TextField {...p} label="Search agency name" placeholder="Type ≥2 chars" />}
+              />
+            )}
+          </Stack>
+          {form.leadType === 'agency' && form.agencyName && (
+            <Chip size="small" color="primary" label={`🏢 ${form.agencyName}`} onDelete={() => { upd('agencyId', ''); upd('agencyName', ''); }} sx={{ alignSelf: 'flex-start' }} />
+          )}
+
+          <Divider textAlign="left"><Typography variant="caption">Contact</Typography></Divider>
           <Stack direction="row" spacing={1}>
             <TextField label="First Name *" value={form.firstName} onChange={(e) => upd('firstName', e.target.value)} fullWidth size="small" autoFocus
               error={!!error && !form.firstName.trim() && !form.companyName.trim()} />
@@ -339,36 +374,6 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
             </FormControl>
           </Stack>
 
-          <Divider textAlign="left"><Typography variant="caption">Lead Source</Typography></Divider>
-          <Stack direction="row" spacing={1}>
-            <FormControl size="small" fullWidth>
-              <InputLabel>Lead Type</InputLabel>
-              <Select label="Lead Type" value={form.leadType}
-                onChange={(e) => { const v = e.target.value; upd('leadType', v); if (v !== 'agency') { upd('agencyId', ''); upd('agencyName', ''); } }}>
-                <MenuItem value=""><em>— Not set —</em></MenuItem>
-                <MenuItem value="agency">Agency</MenuItem>
-                <MenuItem value="online">Online</MenuItem>
-                <MenuItem value="walk_in">Walk-in</MenuItem>
-              </Select>
-            </FormControl>
-            {/* มาจาก agency → ค้นชื่อ agency แล้ว tag ผูกเข้ากับ lead */}
-            {form.leadType === 'agency' && (
-              <Autocomplete
-                size="small" sx={{ flex: 1 }}
-                options={agencyOpts}
-                getOptionLabel={(o) => `${o.name}${o.code ? ` · ${o.code}` : ''}`}
-                isOptionEqualToValue={(a, b) => a.id === b.id}
-                value={form.agencyId ? (agencyOpts.find((a) => a.id === form.agencyId) ?? { id: form.agencyId, name: form.agencyName, code: null }) : null}
-                onInputChange={(_, v) => searchAgencies(v)}
-                onChange={(_, v) => { upd('agencyId', v?.id ?? ''); upd('agencyName', v?.name ?? ''); }}
-                renderInput={(p) => <TextField {...p} label="Search agency name" placeholder="Type ≥2 chars" />}
-              />
-            )}
-          </Stack>
-          {form.leadType === 'agency' && form.agencyName && (
-            <Chip size="small" color="primary" label={`🏢 ${form.agencyName}`} onDelete={() => { upd('agencyId', ''); upd('agencyName', ''); }} sx={{ alignSelf: 'flex-start' }} />
-          )}
-
           <Divider textAlign="left"><Typography variant="caption">Grouping</Typography></Divider>
           <Stack direction="row" spacing={1}>
             <TextField label="Source Of Customer" value={form.sourceOfCustomer} onChange={(e) => upd('sourceOfCustomer', e.target.value)} size="small" fullWidth />
@@ -381,12 +386,24 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
           <Autocomplete multiple freeSolo options={[]} value={form.tags} onChange={(_, v) => upd('tags', v)}
             renderTags={(val, getTagProps) => val.map((o, i) => <Chip {...getTagProps({ index: i })} key={o} label={o} size="small" />)}
             renderInput={(p) => <TextField {...p} label="Tags" size="small" placeholder="Type and press Enter" />} />
+          <Divider textAlign="left"><Typography variant="caption">Assignment</Typography></Divider>
           <FormControl size="small" fullWidth>
-            <InputLabel>Owner (assigned sales)</InputLabel>
-            <Select multiple label="Owner (assigned sales)" value={form.ownerIds} onChange={(e) => upd('ownerIds', e.target.value)}
+            <InputLabel>Sales</InputLabel>
+            <Select multiple label="Sales" value={form.ownerIds} onChange={(e) => upd('ownerIds', e.target.value)}
               renderValue={(sel) => (
                 <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
                   {(sel as string[]).map((v) => <Chip key={v} size="small" label={employees.find((e) => e.id === v)?.name ?? v} />)}
+                </Box>
+              )}>
+              {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
+            </Select>
+          </FormControl>
+          <FormControl size="small" fullWidth>
+            <InputLabel>Closer</InputLabel>
+            <Select multiple label="Closer" value={form.closerIds} onChange={(e) => upd('closerIds', e.target.value)}
+              renderValue={(sel) => (
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+                  {(sel as string[]).map((v) => <Chip key={v} size="small" color="secondary" label={employees.find((e) => e.id === v)?.name ?? v} />)}
                 </Box>
               )}>
               {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}

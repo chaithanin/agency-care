@@ -120,8 +120,12 @@ export default function CustomerDetailPage() {
                   <Grid item xs={6}><InfoRow label="Status" value={c.status} /></Grid>
                   <Grid item xs={6}><InfoRow label="Source" value={c.source} /></Grid>
                   <Grid item xs={6}><InfoRow label="Interested In" value={c.interestedIn} /></Grid>
-                  <Grid item xs={6}><InfoRow label="Owner" value={c.ownerName} /></Grid>
-                  <Grid item xs={6}><InfoRow label="Agency" value={c.agencyName} /></Grid>
+                  <Grid item xs={6}><InfoRow label="Sales" value={c.ownerName} /></Grid>
+                  <Grid item xs={6}><InfoRow label="Closer" value={c.closerName} /></Grid>
+                  <Grid item xs={6}><InfoRow label="Agency" value={c.agency?.id
+                    ? <Box component="span" onClick={() => navigate(`/agencies/${c.agency.id}`)}
+                        sx={{ color: 'primary.main', cursor: 'pointer', textDecoration: 'underline' }}>{c.agency.name}</Box>
+                    : c.agencyName} /></Grid>
                   <Grid item xs={6}><InfoRow label="Next Follow-up" value={c.nextFollowUpAt ? new Date(c.nextFollowUpAt).toLocaleDateString('th-TH') : '—'} /></Grid>
                   <Grid item xs={6}><InfoRow label="Last Contacted" value={c.lastContactedAt ? new Date(c.lastContactedAt).toLocaleDateString('th-TH') : '—'} /></Grid>
                 </Grid>
