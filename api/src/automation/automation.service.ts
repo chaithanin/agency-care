@@ -113,6 +113,29 @@ export class WorkflowService {
     }).catch(() => {});
   }
 
+  // ── Dashboard (WF14) — today's visits + follow-up, role-scoped ──
+  async dashboard(user: { id: string; role?: string; activeRole?: string }) {
+    const role = user.role ?? user.activeRole ?? '';
+    const isMgr = ['manager', 'super_admin', 'admin'].includes(role);
+    let empId: string | undefined;
+    if (!isMgr) {
+      const e = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } }).catch(() => null);
+      empId = e?.id ?? '__none__';
+    }
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const tmr = new Date(today); tmr.setDate(tmr.getDate() + 1);
+    const planWhere = (extra: Record<string, unknown> = {}) => ({ ...extra, ...(empId ? { employeeId: empId } : {}) });
+    const leadWhere = (extra: Record<string, unknown> = {}) => ({ status: 'active', ...extra, ...(empId ? { ownerIds: { has: empId } } : {}) });
+    const [todayVisits, completedToday, todayFollowUp, overdueFollowUp, tomorrowFollowUp] = await Promise.all([
+      this.prisma.visitPlan.count({ where: planWhere({ planDate: { gte: today, lt: tmr } }) as never }),
+      this.prisma.visitPlan.count({ where: planWhere({ planDate: { gte: today, lt: tmr }, status: 'done' }) as never }),
+      this.prisma.customerLead.count({ where: leadWhere({ nextFollowUpAt: { gte: today, lt: tmr } }) as never }),
+      this.prisma.customerLead.count({ where: leadWhere({ nextFollowUpAt: { lt: today } }) as never }),
+      this.prisma.customerLead.count({ where: leadWhere({ nextFollowUpAt: { gte: tmr, lt: new Date(tmr.getTime() + 86400000) } }) as never }),
+    ]);
+    return { todayVisits, completedToday, todayFollowUp, overdueFollowUp, tomorrowFollowUp };
+  }
+
   // ── read APIs ──
   listTimeline(entity: string, entityId: string) {
     return this.prisma.dealTimeline.findMany({ where: { entity, entityId }, orderBy: { createdAt: 'asc' }, take: 500 });

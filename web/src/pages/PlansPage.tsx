@@ -146,6 +146,8 @@ export default function PlansPage() {
   // ─── Create form ─────────────────────────────────────────────────────────────
   const [openAdd, setOpenAdd] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [dash, setDash] = useState<{ todayVisits: number; completedToday: number; todayFollowUp: number; overdueFollowUp: number; tomorrowFollowUp: number } | null>(null);
+  useEffect(() => { api.get('/automation/dashboard').then((r) => setDash(r.data)).catch(() => {}); }, []);
   const [form, setForm] = useState({
     agencyId: '', employeeId: '', date: todayStr(), note: '',
     actionType: '', customerType: '', requestDetails: '', priority: 'medium',
@@ -440,6 +442,24 @@ export default function PlansPage() {
           </Button>
         </Stack>
       </Stack>
+
+      {/* ─── Activity Dashboard (WF14) ─── */}
+      {dash && (
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2,1fr)', sm: 'repeat(5,1fr)' }, gap: 1, mb: 2 }}>
+          {([
+            ['Today\'s Visits', dash.todayVisits, 'primary.main'],
+            ['Completed', dash.completedToday, 'success.main'],
+            ['Follow-up Today', dash.todayFollowUp, 'info.main'],
+            ['Overdue Follow-up', dash.overdueFollowUp, dash.overdueFollowUp ? 'error.main' : 'text.primary'],
+            ['Tomorrow', dash.tomorrowFollowUp, 'warning.main'],
+          ] as [string, number, string][]).map(([label, val, color]) => (
+            <Paper key={label} variant="outlined" sx={{ p: 1.2 }}>
+              <Typography sx={{ fontSize: 22, fontWeight: 800, lineHeight: 1.1, color }}>{val}</Typography>
+              <Typography variant="caption" color="text.secondary" noWrap>{label}</Typography>
+            </Paper>
+          ))}
+        </Box>
+      )}
 
       {/* ─── Filters ─── */}
       <Paper sx={{ p: 2, mb: 2 }}>
