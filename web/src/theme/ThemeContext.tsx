@@ -1,7 +1,38 @@
 import { createContext, useContext, useState, useEffect } from 'react';
-import { ThemeProvider, createTheme, responsiveFontSizes, CssBaseline } from '@mui/material';
+import { ThemeProvider, createTheme, responsiveFontSizes, CssBaseline, Box } from '@mui/material';
 
 type ThemeMode = 'light' | 'dark';
+
+// ── Custom checkbox (Uiverse style: กล่องดำมน + เรืองแสงรุ้งตอนติ๊ก) ใช้ทั้งเว็บผ่าน MuiCheckbox ──
+const CB = 20; // px
+const cbBox = {
+  boxSizing: 'border-box' as const,
+  width: CB, height: CB, background: '#000', borderRadius: '6px',
+  display: 'inline-block', position: 'relative' as const,
+  border: '1px solid rgba(120,120,120,0.45)',
+  transition: 'box-shadow 0.5s ease, background 0.3s ease',
+};
+function CheckboxIcon() {
+  return <Box sx={cbBox} />;
+}
+function CheckboxCheckedIcon() {
+  return (
+    <Box sx={{
+      ...cbBox,
+      borderColor: 'transparent',
+      boxShadow: [
+        '-8px -8px 15px 0px #5B51D8', '0 -8px 15px 0px #833AB4', '8px -8px 15px 0px #E1306C',
+        '8px 0 15px 0px #FD1D1D', '8px 8px 15px 0px #F77737', '0 8px 15px 0px #FCAF45',
+        '-8px 8px 15px 0px #FFDC80',
+      ].join(', '),
+      '&::after': {
+        content: '""', position: 'absolute', left: '35%', top: '16%',
+        width: '25%', height: '50%', border: 'solid #f0f0f0',
+        borderWidth: '0 2px 2px 0', transform: 'rotate(45deg)',
+      },
+    }} />
+  );
+}
 
 interface ThemeContextType {
   mode: ThemeMode;
@@ -229,6 +260,17 @@ export function AppThemeProvider({ children }: ThemeProviderProps) {
       MuiDivider: {
         styleOverrides: {
           root: { ...(mode === 'light' ? { borderColor: '#E8EDF3' } : {}) },
+        },
+      },
+      // Custom checkbox ทั้งเว็บ (Uiverse) — กล่องดำมน + เรืองแสงรุ้งตอนติ๊ก
+      MuiCheckbox: {
+        defaultProps: {
+          disableRipple: true,
+          icon: <CheckboxIcon />,
+          checkedIcon: <CheckboxCheckedIcon />,
+        },
+        styleOverrides: {
+          root: { padding: 6, '&:hover': { backgroundColor: 'transparent' } },
         },
       },
     },
