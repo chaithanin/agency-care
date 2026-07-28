@@ -101,6 +101,7 @@ export class VisitService {
       employeeId: dto.employeeId,
       note: dto.note,
       actionType: dto.actionType,
+      customerType: dto.customerType,
       requestDetails: dto.requestDetails,
       priority: dto.priority ?? 'medium',
       isRecurring: dto.isRecurring ?? false,

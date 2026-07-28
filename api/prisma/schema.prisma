@@ -513,7 +513,8 @@ model VisitPlan {
   planDate             DateTime           @map("plan_date") @db.Date // วันที่นัดเยี่ยม
   status               VisitStatus        @default(pending)
   note                 String?
-  actionType           String?            @map("action_type") // visit/call/invite/orientation/customer/followup_hold/followup_customer/delivery/event/launch/rental
+  actionType           String?            @map("action_type") // Purpose of Visit (เลือกจากลิสต์)
+  customerType         String?            @map("customer_type") // Type of Customer (online/walk-in/old/agency+customer/agency-online/agency-only)
   requestDetails       String?            @map("request_details") // what the assignee should do
   priority             String             @default("medium") // high/medium/low
   isRecurring          Boolean            @default(false) @map("is_recurring")

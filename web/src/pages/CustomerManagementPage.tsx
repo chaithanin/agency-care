@@ -88,7 +88,7 @@ export default function CustomerManagementPage() {
   const isAgencyRow = (r: Row) => r.id.startsWith('ag:');
   const tabHint = sp.get('tab');
   const openRow = (r: Row) => navigate(isAgencyRow(r)
-    ? `/agencies/${r.agencyId ?? r.id.slice(3)}/form`
+    ? `/agencies/${r.agencyId ?? r.id.slice(3)}`
     : `/customers/${r.id}${tabHint ? `?tab=${encodeURIComponent(tabHint)}` : ''}`);
   const isMobile = useMediaQuery('(max-width:600px)');
   const [data, setData] = useState<ListResp | null>(null);

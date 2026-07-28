@@ -45,6 +45,10 @@ export class CreatePlanDto {
 
   @IsOptional()
   @IsString()
+  customerType?: string;
+
+  @IsOptional()
+  @IsString()
   requestDetails?: string;
 
   @IsOptional()

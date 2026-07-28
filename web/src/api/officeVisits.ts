@@ -48,13 +48,23 @@ export interface OfficeVisitInput {
   visitAt?: string;
 }
 
+// Purpose of Visit in the Office
 export const PURPOSES = [
-  { key: 'walk_in', label: 'Walk-in', emoji: '🚶' },
-  { key: 'appointment', label: 'Appointment', emoji: '📅' },
-  { key: 'payment', label: 'Payment', emoji: '💰' },
-  { key: 'document', label: 'Document', emoji: '📄' },
-  { key: 'inspection', label: 'Follow-up', emoji: '🔍' },
-  { key: 'other', label: 'Other', emoji: '📌' },
+  { key: 'buy_condo', label: 'Buy condo', emoji: '🏢' },
+  { key: 'payment_condo', label: 'Payment for condo', emoji: '💰' },
+  { key: 'buy_villa', label: 'Buy villa', emoji: '🏡' },
+  { key: 'payment_villa', label: 'Payment for villa', emoji: '💰' },
+  { key: 'video_call', label: 'Video call with Customer', emoji: '📹' },
+  { key: 'orientation', label: 'Project Orientation', emoji: '📚' },
+  { key: 'request_materials', label: 'Request for Marketing Materials', emoji: '📦' },
+  { key: 'request_advertising', label: 'Request for Advertising Support', emoji: '📣' },
+  { key: 'sign_agreement', label: 'Sign agency agreement', emoji: '✍️' },
+  { key: 'sign_vip', label: 'Sign VIP Offer', emoji: '⭐' },
+  { key: 'sign_reservation', label: 'Sign Reservation', emoji: '📝' },
+  { key: 'sign_contract', label: 'Sign Contract', emoji: '📃' },
+  { key: 'sign_transfer', label: 'Sign documents for Transfer Ownership', emoji: '🔑' },
+  { key: 'sign_other', label: 'Sign other Documents', emoji: '🖊️' },
+  { key: 'collect_docs', label: 'Collect Signed Documents', emoji: '📥' },
 ] as const;
 
 export const LOCATIONS = [

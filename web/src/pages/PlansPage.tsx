@@ -75,42 +75,36 @@ export default function PlansPage() {
   const tableRef = useRef<HTMLDivElement>(null);
   const isMobile = useMediaQuery('(max-width:600px)');
 
+  // Purpose of Visit — Sales เลือกจุดประสงค์การเข้าพบจากลิสต์นี้
   const ACTION_TYPES = [
-    { value: 'AG Bring Customer', label: 'AG Bring Customer' },
-    { value: 'Agency Sign VIP', label: 'Agency Sign VIP' },
-    { value: 'Call Agency', label: 'Call Agency' },
-    { value: 'Call for NEW PROJECT', label: 'Call for NEW PROJECT' },
-    { value: 'Come Open house', label: 'Come Open house' },
-    { value: 'Come to Party', label: 'Come to Party' },
-    { value: 'Customer Registration by Agency Record', label: 'Customer Registration by Agency Record' },
-    { value: 'Follow-up Deposit', label: 'Follow-up Deposit' },
-    { value: 'Follow-up Holding Unit', label: 'Follow-up Holding Unit' },
-    { value: 'Follow-up Reservation', label: 'Follow-up Reservation' },
-    { value: 'Found New Agency', label: 'Found New Agency' },
-    { value: 'Impress Villa', label: 'Impress Villa' },
-    { value: 'Internal Training', label: 'Internal Training' },
-    { value: 'Invitation to opening house', label: 'Invitation to opening house' },
-    { value: 'Invitation to Party', label: 'Invitation to Party' },
-    { value: 'Make Photo&VDO', label: 'Make Photo&VDO' },
-    { value: 'Managment Internal Meeting', label: 'Managment Internal Meeting' },
-    { value: 'Meet Management', label: 'Meet Management' },
-    { value: 'Meeting for new Projects', label: 'Meeting for new Projects' },
-    { value: 'Old Customer', label: 'Old Customer' },
-    { value: 'Online Customer', label: 'Online Customer' },
-    { value: 'Orientation', label: 'Orientation' },
-    { value: 'Orientation New Agency Only', label: 'Orientation New Agency Only' },
-    { value: 'Pick up-Drop Customer', label: 'Pick up-Drop Customer' },
-    { value: 'Repeat Customer', label: 'Repeat Customer' },
-    { value: 'Sale Support - Admin', label: 'Sale Support - Admin' },
-    { value: 'Sales Team Morning Meetings Points', label: 'Sales Team Morning Meetings Points' },
-    { value: 'Show units', label: 'Show units' },
-    { value: 'Sign Agency Agreement', label: 'Sign Agency Agreement' },
-    { value: 'VDO Call / Meeting', label: 'VDO Call / Meeting' },
-    { value: 'Visit Agency Office', label: 'Visit Agency Office' },
-    { value: 'Visit Booth', label: 'Visit Booth' },
-    { value: 'Walk In Agency', label: 'Walk In Agency' },
-    { value: 'Walk In Customer', label: 'Walk In Customer' },
-  ];
+    'Talk about how easy to close deal with us',
+    'Offer cash bonus to the agent',
+    'Offer cash back to the agency',
+    'See agency marketing materials in the office',
+    'Offer marketing materials (signs or stickers)',
+    'Bring marketing materials (Sales Kit, Brochure, Flyers)',
+    'Inform about new project',
+    'Update project construction progress',
+    'Invite for project orientation',
+    'Invite for new project pre-sale event',
+    'Invitation for VIP promotion',
+    'Invitation for EIA approval party',
+    'Invitation for Construction Completion Party',
+    'Invitation for Project Grand Opening / Project Launching',
+    'Make new agency agreement',
+    'Renew agency agreement',
+    'Meet the management for special offer',
+  ].map((v) => ({ value: v, label: v }));
+
+  // Type of Customer
+  const CUSTOMER_TYPES = [
+    'Online Customer',
+    'Walk-in Customer',
+    'Old Customer',
+    'Agency with Customer',
+    'Agency with Online Customer',
+    'Agency Only',
+  ].map((v) => ({ value: v, label: v }));
 
   const CALL_RESULTS = [
     { value: 'confirmed', label: t('pl2.callConfirmed') },
@@ -151,7 +145,7 @@ export default function PlansPage() {
   const [openAdd, setOpenAdd] = useState(false);
   const [form, setForm] = useState({
     agencyId: '', employeeId: '', date: todayStr(), note: '',
-    actionType: 'AG Bring Customer', requestDetails: '', priority: 'medium',
+    actionType: '', customerType: '', requestDetails: '', priority: 'medium',
     isRecurring: false, recurringFreq: 'monthly', recurringUntil: '',
   });
   const [agencySearch, setAgencySearch] = useState('');
@@ -173,7 +167,7 @@ export default function PlansPage() {
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkAgencySearch, setBulkAgencySearch] = useState('');
   const [bulkSelected, setBulkSelected] = useState<string[]>([]);
-  const [bulkForm, setBulkForm] = useState({ employeeId: '', date: todayStr(), actionType: 'AG Bring Customer', priority: 'medium', note: '' });
+  const [bulkForm, setBulkForm] = useState({ employeeId: '', date: todayStr(), actionType: '', priority: 'medium', note: '' });
   const [bulkLoading, setBulkLoading] = useState(false);
   const [bulkMsg, setBulkMsg] = useState('');
 
@@ -252,7 +246,8 @@ export default function PlansPage() {
         employeeId: form.employeeId,
         planDate: form.date,
         note: form.note || undefined,
-        actionType: form.actionType,
+        actionType: form.actionType || undefined,
+        customerType: form.customerType || undefined,
         requestDetails: form.requestDetails || undefined,
         priority: form.priority,
         isRecurring: form.isRecurring,
@@ -260,7 +255,7 @@ export default function PlansPage() {
         recurringUntil: form.isRecurring ? form.recurringUntil : undefined,
       });
       setOpenAdd(false);
-      setForm({ agencyId: '', employeeId: '', date: todayStr(), note: '', actionType: 'AG Bring Customer', requestDetails: '', priority: 'medium', isRecurring: false, recurringFreq: 'monthly', recurringUntil: '' });
+      setForm({ agencyId: '', employeeId: '', date: todayStr(), note: '', actionType: '', customerType: '', requestDetails: '', priority: 'medium', isRecurring: false, recurringFreq: 'monthly', recurringUntil: '' });
       setAgencySearch('');
       setError('');
       // สร้างแผนสำเร็จแล้ว — ถ้ามี report ค้าง แค่เตือน (ไม่บล็อก)
@@ -692,8 +687,9 @@ export default function PlansPage() {
               <TextField size="small" type="date" label="Date" value={bulkForm.date}
                 onChange={(e) => setBulkForm({ ...bulkForm, date: e.target.value })} InputLabelProps={{ shrink: true }} sx={{ flex: 1, minWidth: 150 }} />
               <FormControl size="small" sx={{ flex: 1, minWidth: 160 }}>
-                <InputLabel>{t('pl.actionType')}</InputLabel>
-                <Select label={t('pl.actionType')} value={bulkForm.actionType} onChange={(e) => setBulkForm({ ...bulkForm, actionType: e.target.value })}>
+                <InputLabel>Purpose of Visit</InputLabel>
+                <Select label="Purpose of Visit" value={bulkForm.actionType} onChange={(e) => setBulkForm({ ...bulkForm, actionType: e.target.value })}>
+                  <MenuItem value=""><em>— Select purpose —</em></MenuItem>
                   {ACTION_TYPES.map((a) => <MenuItem key={a.value} value={a.value}>{a.label}</MenuItem>)}
                 </Select>
               </FormControl>
@@ -790,9 +786,15 @@ export default function PlansPage() {
                 {PRIORITIES.map((p) => <MenuItem key={p.value} value={p.value}>{p.label}</MenuItem>)}
               </TextField>
             </Stack>
-            <TextField select label={t('pl.actionType')} value={form.actionType}
+            <TextField select label="Purpose of Visit" value={form.actionType}
               onChange={(e) => setForm({ ...form, actionType: e.target.value })} size="small" fullWidth>
+              <MenuItem value=""><em>— Select purpose —</em></MenuItem>
               {ACTION_TYPES.map((a) => <MenuItem key={a.value} value={a.value}>{a.label}</MenuItem>)}
+            </TextField>
+            <TextField select label="Type of Customer" value={form.customerType}
+              onChange={(e) => setForm({ ...form, customerType: e.target.value })} size="small" fullWidth>
+              <MenuItem value=""><em>— Not set —</em></MenuItem>
+              {CUSTOMER_TYPES.map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
             </TextField>
             <TextField label={t('pl.requestDetails')} value={form.requestDetails}
               onChange={(e) => setForm({ ...form, requestDetails: e.target.value })}
