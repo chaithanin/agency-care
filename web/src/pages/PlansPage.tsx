@@ -11,6 +11,7 @@ import PrintIcon from '@mui/icons-material/Print';
 import { Link } from 'react-router-dom';
 import SearchIcon from '@mui/icons-material/Search';
 import AgencyInfoDialog from '../components/AgencyInfoDialog';
+import VisitWizard from '../components/VisitWizard';
 import { api, errMsg } from '../api/client';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import AgencyCard from '../components/AgencyCard';
@@ -144,6 +145,7 @@ export default function PlansPage() {
 
   // ─── Create form ─────────────────────────────────────────────────────────────
   const [openAdd, setOpenAdd] = useState(false);
+  const [wizardOpen, setWizardOpen] = useState(false);
   const [form, setForm] = useState({
     agencyId: '', employeeId: '', date: todayStr(), note: '',
     actionType: '', customerType: '', requestDetails: '', priority: 'medium',
@@ -430,6 +432,9 @@ export default function PlansPage() {
               Add Multiple Agencies
             </Button>
           )}
+          <Button variant="outlined" startIcon={<AddIcon />} onClick={() => setWizardOpen(true)}>
+            Log Visit
+          </Button>
           <Button variant="contained" startIcon={<AddIcon />} onClick={() => { setOpenAdd(true); setError(''); }}>
             {t('pl2.add')}
           </Button>
@@ -991,7 +996,7 @@ export default function PlansPage() {
         <DialogActions><Button onClick={() => setPendingBlock(null)}>Got it</Button></DialogActions>
       </Dialog>
       <AgencyInfoDialog agencyId={infoAgencyId} onClose={() => setInfoAgencyId(null)} />
-
+      {wizardOpen && <VisitWizard onClose={() => setWizardOpen(false)} onSaved={loadPlans} />}
     </Box>
   );
 }
