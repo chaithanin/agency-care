@@ -6,6 +6,7 @@ import {
 } from '@mui/material';
 import Block from '@mui/icons-material/Block';
 import { api, errMsg } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
 
 interface Emp { id: string; name: string; code: string }
 interface DupMatch {
@@ -71,6 +72,11 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const editing = !!id;
+  // Agency Support กรอกแค่ Lead Source / Contact / Assignment — ที่เหลือให้ Sales/Closer ที่ถูก assign ทำต่อ
+  const { user } = useAuth();
+  const _role = user?.activeRole ?? user?.role ?? '';
+  const isAgencySupport = ['agency_support', 'agency_support_manager'].includes(_role)
+    || user?.employee?.position === 'agency_support_manager';
 
   useEffect(() => {
     api.get<Emp[]>('/employees').then((r) => setEmployees(r.data ?? [])).catch(() => {});
@@ -276,8 +282,6 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
                 <MenuItem value="agency">Agency</MenuItem>
                 <MenuItem value="online">Online</MenuItem>
                 <MenuItem value="walk_in">Walk-in</MenuItem>
-                <MenuItem value="old_customer">Old Customer</MenuItem>
-                <MenuItem value="referral">Referral</MenuItem>
                 <MenuItem value="other">Other</MenuItem>
               </Select>
             </FormControl>
@@ -297,6 +301,11 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
           </Stack>
           {form.leadType === 'agency' && form.agencyName && (
             <Chip size="small" color="primary" label={`🏢 ${form.agencyName}`} onDelete={() => { upd('agencyId', ''); upd('agencyName', ''); }} sx={{ alignSelf: 'flex-start' }} />
+          )}
+          {/* Other → กรอกแหล่งที่มาเอง (เก็บใน Source Of Customer) */}
+          {form.leadType === 'other' && (
+            <TextField label="Please specify source *" value={form.sourceOfCustomer} onChange={(e) => upd('sourceOfCustomer', e.target.value)}
+              size="small" fullWidth placeholder="Where did this lead come from?" autoFocus />
           )}
 
           <Divider textAlign="left"><Typography variant="caption">Contact</Typography></Divider>
@@ -340,6 +349,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
           <TextField label="National ID / Tax ID" value={form.nationalId} onChange={(e) => upd('nationalId', e.target.value)}
             size="small" fullWidth error={!!dup?.nationalIdTaken}
             helperText={dup?.nationalIdTaken ? 'Already registered — must be unique' : 'ID card / Tax ID — must not duplicate an existing record'} />
+          {!isAgencySupport && (
           <FormControl size="small" fullWidth>
             <InputLabel>Follow-up / Report Status</InputLabel>
             <Select label="Follow-up / Report Status" value={form.reportStatus} onChange={(e) => upd('reportStatus', e.target.value)}>
@@ -347,7 +357,9 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
               {REPORT_STATUS_OPTS.map((o) => <MenuItem key={o.key} value={o.key}>{o.label}</MenuItem>)}
             </Select>
           </FormControl>
+          )}
 
+          {!isAgencySupport && (<>
           <Divider textAlign="left"><Typography variant="caption">Lead Qualification</Typography></Divider>
           <Stack direction="row" spacing={1}>
             <TextField label="Budget" value={form.qualBudget} onChange={(e) => upd('qualBudget', e.target.value)} size="small" fullWidth placeholder="e.g. 3–5M THB" />
@@ -373,7 +385,9 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
               </Select>
             </FormControl>
           </Stack>
+          </>)}
 
+          {!isAgencySupport && (<>
           <Divider textAlign="left"><Typography variant="caption">Grouping</Typography></Divider>
           <Stack direction="row" spacing={1}>
             <TextField label="Source Of Customer" value={form.sourceOfCustomer} onChange={(e) => upd('sourceOfCustomer', e.target.value)} size="small" fullWidth />
@@ -386,6 +400,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
           <Autocomplete multiple freeSolo options={[]} value={form.tags} onChange={(_, v) => upd('tags', v)}
             renderTags={(val, getTagProps) => val.map((o, i) => <Chip {...getTagProps({ index: i })} key={o} label={o} size="small" />)}
             renderInput={(p) => <TextField {...p} label="Tags" size="small" placeholder="Type and press Enter" />} />
+          </>)}
           <Divider textAlign="left"><Typography variant="caption">Assignment</Typography></Divider>
           <FormControl size="small" fullWidth>
             <InputLabel>Sales</InputLabel>
@@ -409,9 +424,11 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
               {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
             </Select>
           </FormControl>
+          {!isAgencySupport && (
           <TextField label="Note" size="small" fullWidth multiline minRows={3}
             value={form.note} onChange={(e) => upd('note', e.target.value)}
             placeholder="Additional notes about this contact…" />
+          )}
         </Stack>
       </DialogContent>
       <DialogActions>
