@@ -69,16 +69,41 @@ export class ManagementService {
     return { date: today.toISOString().slice(0, 10), kpi: { today: todayCount, dueSoon, overdue, awaiting }, urgent, team: await this.team() };
   }
 
-  private shape(t: any, today: Date) {
+  private shape(t: any, today: Date, creators?: { name: Map<string, string>; pos: Map<string, string> }) {
     const overdueDays = t.dueDate && t.status !== 'done' && t.status !== 'cancelled'
       ? Math.floor((today.getTime() - new Date(t.dueDate).getTime()) / 86400000) : 0;
     return {
       id: t.id, title: t.title, status: t.status, priority: t.priority,
-      assignee: t.assignedTo?.name ?? null, dueDate: t.dueDate,
+      assignee: t.assignedTo?.name ?? null,
+      assigneePosition: t.assignedTo?.jobPosition?.name ?? this.posLabel(t.assignedTo?.position) ?? null,
+      // ใครเป็นคน assign งานนี้ (createdById → user + ตำแหน่ง)
+      assignedBy: t.createdById ? (creators?.name.get(t.createdById) ?? null) : null,
+      assignedByPosition: t.createdById ? (creators?.pos.get(t.createdById) ?? null) : null,
+      dueDate: t.dueDate,
       projectName: t.projectName, unitNo: t.unitNo, customerName: t.customerName,
       overdueDays: overdueDays > 0 ? overdueDays : 0,
       submittedAt: t.submittedAt,
     };
+  }
+
+  private posLabel(p?: string | null): string | null {
+    if (!p) return null;
+    return String(p).replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+
+  // ดึงชื่อ + ตำแหน่ง ของผู้ assign (createdById = user id) แบบ batch
+  private async loadCreators(createdByIds: (string | null | undefined)[]) {
+    const ids = [...new Set(createdByIds.filter(Boolean))] as string[];
+    const name = new Map<string, string>();
+    const pos = new Map<string, string>();
+    if (!ids.length) return { name, pos };
+    const [users, emps] = await Promise.all([
+      this.prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
+      this.prisma.employee.findMany({ where: { userId: { in: ids } }, select: { userId: true, position: true, jobPosition: { select: { name: true } } } }),
+    ]);
+    for (const u of users) name.set(u.id, u.name);
+    for (const e of emps) if (e.userId) pos.set(e.userId, e.jobPosition?.name ?? this.posLabel(e.position) ?? '');
+    return { name, pos };
   }
 
   // ── 2. Team workload ─────────────────────────────────────────────────────
@@ -154,10 +179,11 @@ export class ManagementService {
       ];
     }
     const rows = await this.prisma.task.findMany({
-      where, include: { assignedTo: { select: { name: true } } },
+      where, include: { assignedTo: { select: { name: true, position: true, jobPosition: { select: { name: true } } } } },
       orderBy: [{ dueDate: 'asc' }, { createdAt: 'desc' }], take: 300,
     });
-    return rows.map((t) => this.shape(t, today));
+    const creators = await this.loadCreators(rows.map((r) => r.createdById));
+    return rows.map((t) => this.shape(t, today, creators));
   }
 
   /** งานของฉัน — เรียงตามสเปก: เกินกำหนด → เร่งด่วน → วันนี้ → พรุ่งนี้ → อื่น ๆ */
@@ -167,9 +193,10 @@ export class ManagementService {
     const today = this.today();
     const rows = await this.prisma.task.findMany({
       where: { assignedToId: empId, status: { in: OPEN } },
-      include: { assignedTo: { select: { name: true } } },
+      include: { assignedTo: { select: { name: true, position: true, jobPosition: { select: { name: true } } } } },
       take: 300,
     });
+    const creators = await this.loadCreators(rows.map((r) => r.createdById));
     const rank = (t: any) => {
       if (t.dueDate && new Date(t.dueDate) < today) return 0;              // เกินกำหนด
       if (t.priority === 'urgent') return 1;                               // เร่งด่วน
@@ -178,21 +205,26 @@ export class ManagementService {
       return 4;
     };
     return rows.sort((a, b) => rank(a) - rank(b) || (new Date(a.dueDate ?? 0).getTime() - new Date(b.dueDate ?? 0).getTime()))
-      .map((t) => this.shape(t, today));
+      .map((t) => this.shape(t, today, creators));
   }
 
   async get(user: RequestUser, id: string) {
     const t = await this.prisma.task.findUnique({
       where: { id },
-      include: { assignedTo: { select: { id: true, name: true, position: true } }, agency: { select: { name: true } } },
+      include: {
+        assignedTo: { select: { id: true, name: true, position: true, jobPosition: { select: { name: true } } } },
+        agency: { select: { name: true } },
+      },
     });
     if (!t) throw new NotFoundException('Task not found');
     await this.assertTaskAccess(user, t, 'view');
     const today = this.today();
+    const creators = await this.loadCreators([t.createdById]);
     return {
-      ...this.shape(t, today),
+      ...this.shape(t, today, creators),
       description: t.description, checklist: (t.checklist as any) ?? [], agencyName: t.agency?.name ?? null,
-      assigneeId: t.assignedTo?.id, assigneePosition: t.assignedTo?.position,
+      assigneeId: t.assignedTo?.id,
+      assigneePosition: t.assignedTo?.jobPosition?.name ?? this.posLabel(t.assignedTo?.position),
       rejectReason: t.rejectReason, startedAt: t.startedAt, approvedAt: t.approvedAt,
       createdAt: t.createdAt, tag: t.tag,
     };

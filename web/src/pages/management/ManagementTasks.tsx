@@ -11,6 +11,7 @@ import { BIG, dueText, shownStatus } from './mgmt';
 
 interface Task {
   id: string; title: string; status: string; assignee?: string | null;
+  assigneePosition?: string | null; assignedBy?: string | null; assignedByPosition?: string | null;
   dueDate?: string | null; overdueDays: number; unitNo?: string | null;
   projectName?: string | null; customerName?: string | null;
 }
@@ -86,6 +87,12 @@ export default function ManagementTasks() {
                   <Grid item xs={6} md={2}>
                     <Typography sx={{ fontSize: 15 }} color="text.secondary">Responsible</Typography>
                     <Typography sx={{ fontSize: 17, fontWeight: 700 }}>{t.assignee ?? '—'}</Typography>
+                    {t.assigneePosition && <Typography sx={{ fontSize: 13 }} color="text.secondary">{t.assigneePosition}</Typography>}
+                    {t.assignedBy && (
+                      <Typography sx={{ fontSize: 13, mt: 0.3 }} color="text.secondary">
+                        Assigned by {t.assignedBy}{t.assignedByPosition ? ` · ${t.assignedByPosition}` : ''}
+                      </Typography>
+                    )}
                   </Grid>
                   <Grid item xs={6} md={2}>
                     <Typography sx={{ fontSize: 15 }} color="text.secondary">Due</Typography>

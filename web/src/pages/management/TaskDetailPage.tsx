@@ -15,6 +15,7 @@ interface Detail {
   customerName?: string | null; description?: string | null; rejectReason?: string | null;
   checklist: { text: string; done: boolean }[]; startedAt?: string | null; approvedAt?: string | null;
   createdAt?: string | null; submittedAt?: string | null; assigneePosition?: string | null;
+  assignedBy?: string | null; assignedByPosition?: string | null;
 }
 
 const REJECT_REASONS = [
@@ -94,7 +95,8 @@ export default function TaskDetailPage() {
         </Box>
         <Grid container spacing={1.5}>
           {[
-            ['Responsible', t.assignee ?? '—'],
+            ['Responsible', t.assignee ? `${t.assignee}${t.assigneePosition ? ` (${t.assigneePosition})` : ''}` : '—'],
+            ['Assigned by', t.assignedBy ? `${t.assignedBy}${t.assignedByPosition ? ` (${t.assignedByPosition})` : ''}` : '—'],
             ['Due', dueText(t.dueDate, t.overdueDays)],
             ['Priority', PRIORITY[t.priority]?.label ?? 'Normal'],
             ['Project', t.projectName ?? '—'],
