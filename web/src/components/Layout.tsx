@@ -29,6 +29,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import MenuRoundedIcon from '@mui/icons-material/MenuRounded';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import LogoutRoundedIcon from '@mui/icons-material/LogoutRounded';
+import LearnMoreButton from './LearnMoreButton';
 import DarkModeRoundedIcon from '@mui/icons-material/DarkModeRounded';
 import LightModeRoundedIcon from '@mui/icons-material/LightModeRounded';
 import { useTheme as useThemeMode } from '../theme/ThemeContext';
@@ -416,12 +417,11 @@ export default function Layout({ children }: { children: ReactNode }) {
             {user?.activeRole ? roleLabel[user.activeRole] : user?.role}
           </Typography>
         </Box>
-        <Tooltip title={t('common.logout')}>
-          <IconButton size="small" onClick={logout} sx={{ color: 'text.secondary' }}>
-            <LogoutRoundedIcon fontSize="small" />
-          </IconButton>
-        </Tooltip>
       </Stack>
+      {/* Uiverse animated logout button — จุดเดียวใน sidebar */}
+      <Box sx={{ px: 0.5, pt: 1.2 }}>
+        <LearnMoreButton text={t('common.logout')} title={t('common.logout')} onClick={logout} />
+      </Box>
     </Box>
   );
 
