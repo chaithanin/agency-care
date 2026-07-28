@@ -33,6 +33,7 @@ export class WorkflowService {
     switch (type) {
       case 'lead.created': return this.onLeadCreated(entityId, payload, actorId);
       case 'deal.created': return this.onDealCreated(entityId, payload, actorId);
+      case 'activity.logged': return this.onActivityLogged(entityId, payload, actorId);
       default: return;
     }
   }
@@ -65,11 +66,51 @@ export class WorkflowService {
     for (const m of mgrs) await this.notify.createInApp(m.id, '🆕 New lead created', lead.name, 'lead_created', `/customers/${leadId}`).catch(() => {});
   }
 
-  // ── WF2: Deal auto-created → timeline ──
+  // ── WF2: Deal auto-created → timeline ── + WF3: Day-0 auto task ──
   private async onDealCreated(dealId: string, payload: Record<string, unknown>, actorId?: string) {
     const name = (payload.dealName as string) || (payload.customerName as string) || dealId;
     await this.addTimeline('deal', dealId, 'deal_created', `Deal created automatically: ${name}`, { actorId, meta: payload });
-    if (payload.leadId) await this.addTimeline('lead', payload.leadId as string, 'deal_created', `Deal created (Open · New Lead)`, { actorId });
+    const leadId = payload.leadId as string | undefined;
+    if (leadId) await this.addTimeline('lead', leadId, 'deal_created', 'Deal created (Open · New Lead)', { actorId });
+
+    // WF3 — Day 0: "Call customer" task, High priority, due today, for the assigned sales
+    if (!leadId) return;
+    const lead = await this.prisma.customerLead.findUnique({ where: { id: leadId }, select: { name: true, ownerIds: true } });
+    const ownerEmpId = lead?.ownerIds?.[0];
+    if (!ownerEmpId) return;
+    // idempotent — อย่าสร้าง auto call-task ซ้ำถ้ายังเปิดค้างอยู่
+    const dup = await this.prisma.task.findFirst({
+      where: { tag: 'auto_call', assignedToId: ownerEmpId, customerName: lead!.name, status: { in: ['pending', 'in_progress'] as never } },
+      select: { id: true },
+    });
+    if (dup) return;
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const task = await this.prisma.task.create({
+      data: {
+        title: `Call customer: ${lead!.name}`,
+        assignedToId: ownerEmpId, assigneeIds: [ownerEmpId],
+        priority: 'high' as never, status: 'pending' as never, tag: 'auto_call',
+        dueDate: today, customerName: lead!.name, createdById: actorId ?? null,
+      },
+    }).catch(() => null);
+    if (task) {
+      await this.addTimeline('lead', leadId, 'assigned', 'Auto task created: Call customer (High · due today)', { actorId });
+      const emp = await this.prisma.employee.findUnique({ where: { id: ownerEmpId }, select: { userId: true } });
+      if (emp?.userId) await this.notify.createInApp(emp.userId, '📞 Call customer today', lead!.name, 'task_assigned', `/management/tasks/${task.id}`).catch(() => {});
+    }
+  }
+
+  // ── WF4: activity logged → timeline + update lead follow-up ──
+  private async onActivityLogged(leadId: string, payload: Record<string, unknown>, actorId?: string) {
+    const channel = String(payload.channel ?? 'Other');
+    const tlType = ({ Call: 'call', Email: 'email', Social: 'line', SMS: 'line', LINE: 'line' } as Record<string, string>)[channel] ?? 'meeting';
+    const outcome = payload.outcome ? ` — ${payload.outcome}` : '';
+    await this.addTimeline('lead', leadId, tlType, `${channel}${outcome}`, { actorId, actorName: payload.actorName as string | undefined });
+    const followUp = payload.followUpDate ? new Date(payload.followUpDate as string) : null;
+    await this.prisma.customerLead.update({
+      where: { id: leadId },
+      data: { lastContactedAt: new Date(), ...(followUp && !isNaN(followUp.getTime()) ? { nextFollowUpAt: followUp } : {}) },
+    }).catch(() => {});
   }
 
   // ── read APIs ──

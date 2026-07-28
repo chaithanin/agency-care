@@ -750,12 +750,26 @@ export class CustomerLeadService {
 
   async createRecord(customerLeadId: string, userId: string, dto: { kind: string; data?: any; status?: string; dueDate?: string }, user?: EditUser) {
     await this.assertLeadAccess(customerLeadId, user);
-    return this.prisma.customerRecord.create({
+    // WF4 — activity (conversation) ต้องมี Next Follow-up Date เสมอ ไม่งั้นบันทึกไม่ได้
+    const followUp = dto.data?.followUpDate || dto.dueDate;
+    if (dto.kind === 'conversation' && !followUp) {
+      throw new BadRequestException('Next follow-up date is required for every activity');
+    }
+    const rec = await this.prisma.customerRecord.create({
       data: {
         customerLeadId, kind: dto.kind, data: dto.data ?? {}, status: dto.status,
-        dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined, createdById: userId,
+        dueDate: dto.dueDate ? new Date(dto.dueDate) : (followUp ? new Date(followUp) : undefined), createdById: userId,
       },
     });
+    // WF4 — activity → timeline + update lead follow-up (append-only via engine)
+    if (dto.kind === 'conversation') {
+      void this.wf.emit('activity.logged', 'lead', customerLeadId, {
+        channel: dto.data?.conversationType ?? 'Other',
+        outcome: dto.data?.callOutcome ?? dto.data?.nextStep,
+        followUpDate: followUp,
+      }, userId);
+    }
+    return rec;
   }
 
   async updateRecord(recordId: string, dto: { data?: any; status?: string; dueDate?: string }, user?: EditUser) {

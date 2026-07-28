@@ -2,12 +2,12 @@ import { useEffect, useState } from 'react';
 import {
   Box, Button, Stack, Typography, Dialog, DialogTitle, DialogContent, DialogActions,
   TextField, Select, MenuItem, FormControl, InputLabel, IconButton, Chip, Paper,
-  Checkbox, FormControlLabel, CircularProgress,
+  Checkbox, FormControlLabel, CircularProgress, Alert,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
 import EditIcon from '@mui/icons-material/Edit';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
 
 export type Field =
   | { key: string; label: string; type: 'text' | 'number' | 'date' | 'datetime' | 'textarea' | 'bool' }
@@ -58,7 +58,7 @@ export const SCHEMAS: Record<string, { title: string; fields: Field[]; primary: 
       { key: 'qualification', label: 'Interested?', type: 'select', options: ['Still Interest', 'Not Interested'] },
       { key: 'description', label: 'Details', type: 'textarea' },
       { key: 'nextStep', label: 'Next Step', type: 'select', options: ['Follow-up', 'Create Plan', 'None'] },
-      { key: 'followUpDate', label: 'Follow-up Date', type: 'date' },
+      { key: 'followUpDate', label: 'Next Follow-up Date *', type: 'date' },
     ],
   },
   deal: {
@@ -157,14 +157,20 @@ export default function CustomerRecords({ customerId, kind }: { customerId: stri
   };
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [customerId, kind]);
 
-  const openNew = () => { setEditId(null); setForm({}); setOpen(true); };
-  const openEdit = (r: Rec) => { setEditId(r.id); setForm(r.data ?? {}); setOpen(true); };
+  const [err, setErr] = useState('');
+  const openNew = () => { setEditId(null); setForm({}); setErr(''); setOpen(true); };
+  const openEdit = (r: Rec) => { setEditId(r.id); setForm(r.data ?? {}); setErr(''); setOpen(true); };
 
   const save = async () => {
+    // WF4 — activity ต้องมี Next Follow-up Date เสมอ
+    if (kind === 'conversation' && !form.followUpDate) { setErr('Next follow-up date is required'); return; }
+    setErr('');
     const payload = { kind, data: form, status: form[schema.secondary ?? ''] ?? undefined, dueDate: form.dueDate || form.followUpDate || undefined };
-    if (editId) await api.patch(`/customer-leads/records/${editId}`, { data: form, status: payload.status, dueDate: payload.dueDate });
-    else await api.post(`/customer-leads/${customerId}/records`, payload);
-    setOpen(false); load();
+    try {
+      if (editId) await api.patch(`/customer-leads/records/${editId}`, { data: form, status: payload.status, dueDate: payload.dueDate });
+      else await api.post(`/customer-leads/${customerId}/records`, payload);
+      setOpen(false); load();
+    } catch (e) { setErr(errMsg(e)); }
   };
   const del = async (id: string) => { await api.delete(`/customer-leads/records/${id}`); load(); };
 
@@ -203,6 +209,7 @@ export default function CustomerRecords({ customerId, kind }: { customerId: stri
       <Dialog open={open} onClose={() => setOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>{editId ? `Edit ${schema.title}` : `Add ${schema.title}`}</DialogTitle>
         <DialogContent>
+          {err && <Alert severity="error" sx={{ mb: 1.5, mt: 1 }} onClose={() => setErr('')}>{err}</Alert>}
           <Stack spacing={2} sx={{ mt: 1 }}>
             {schema.fields.map((f) => {
               if (f.type === 'bool') return <FormControlLabel key={f.key} control={<Checkbox checked={!!form[f.key]} onChange={(e) => setForm({ ...form, [f.key]: e.target.checked })} />} label={f.label} />;
