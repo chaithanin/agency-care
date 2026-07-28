@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { VenioService } from '../venio/venio.service';
 import { AuditService } from '../audit/audit.service';
 import { DealsService } from '../deals/deals.service';
+import { WorkflowService } from '../automation/automation.service';
 
 const DAY = 86400000;
 
@@ -69,6 +70,7 @@ export class CustomerLeadService {
     private venio: VenioService,
     private readonly audit: AuditService,
     private readonly deals: DealsService,
+    private readonly wf: WorkflowService,
   ) {}
 
   // Auto-sync from Venio daily at 03:00 Bangkok (deals → CustomerLead, idempotent upsert)
@@ -617,6 +619,8 @@ export class CustomerLeadService {
     await this.autoCreateDeal(created, userId).catch((e) =>
       this.logger.warn(`auto-create deal for lead ${created.id} failed: ${String(e).slice(0, 200)}`),
     );
+    // Workflow Engine — WF1: New Lead (timeline + notify sales/manager)
+    void this.wf.emit('lead.created', 'lead', created.id, { name: created.name }, userId);
     return created;
   }
 
@@ -637,7 +641,7 @@ export class CustomerLeadService {
       const emp = await this.prisma.employee.findUnique({ where: { id: ownerEmpId }, select: { userId: true } }).catch(() => null);
       if (emp?.userId) saleId = emp.userId;
     }
-    await this.deals.create({ id: userId } as never, {
+    const deal = await this.deals.create({ id: userId } as never, {
       dealName: lead.name,
       customerName: lead.name,
       customerPhone: lead.phone ?? lead.mobile ?? undefined,
@@ -646,6 +650,10 @@ export class CustomerLeadService {
       saleId,
       stage: 'open',
     });
+    // Workflow Engine — WF2: Deal auto-created → timeline
+    if (deal && (deal as { id?: string }).id) {
+      void this.wf.emit('deal.created', 'deal', (deal as { id: string }).id, { dealName: lead.name, customerName: lead.name, leadId: lead.id }, userId);
+    }
   }
 
   /**

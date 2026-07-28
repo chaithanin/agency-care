@@ -1641,6 +1641,24 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "import_batches_entity_importer_idx" ON "import_batches" ("entity", "imported_by_user_id")`).catch(() => {});
     this.logger.log('Legacy separation fields ready');
 
+    // ── Workflow Automation Engine (WF13 events + WF10 timeline) ──
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "workflow_events" (
+        "id" TEXT PRIMARY KEY, "type" TEXT NOT NULL, "entity" TEXT NOT NULL, "entity_id" TEXT NOT NULL,
+        "payload" JSONB, "actor_id" TEXT, "status" TEXT NOT NULL DEFAULT 'pending', "error" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "workflow_events_entity_idx" ON "workflow_events" ("entity", "entity_id")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "workflow_events_type_idx" ON "workflow_events" ("type", "created_at")`).catch(() => {});
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "deal_timeline" (
+        "id" TEXT PRIMARY KEY, "entity" TEXT NOT NULL, "entity_id" TEXT NOT NULL, "type" TEXT NOT NULL,
+        "message" TEXT NOT NULL, "meta" JSONB, "actor_id" TEXT, "actor_name" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "deal_timeline_entity_idx" ON "deal_timeline" ("entity", "entity_id", "created_at")`).catch(() => {});
+    this.logger.log('Workflow engine tables ready');
+
     // ── ตรวจก่อนวางแผน (P): ADS / Promotion / Open-Close ──
     await this.$executeRawUnsafe(
       `ALTER TABLE "agency_activity_marks" ADD COLUMN IF NOT EXISTS "pre_check" JSONB`,

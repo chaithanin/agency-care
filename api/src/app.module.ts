@@ -60,6 +60,7 @@ import { AgencyMatrixModule } from './agency-matrix/agency-matrix.module';
 import { PeopleModule } from './people/people.module';
 import { AgencyTransferModule } from './agency-transfer/agency-transfer.module';
 import { StaffScheduleModule } from './staff-schedule/staff-schedule.module';
+import { AutomationModule } from './automation/automation.module';
 import { LocationModule } from './location/location.module';
 import { BookingModule } from './booking/booking.module';
 import { DealsModule } from './deals/deals.module';
@@ -153,6 +154,7 @@ import { LegacyModule } from './legacy/legacy.module';
     PeopleModule,
     AgencyTransferModule,
     StaffScheduleModule,
+    AutomationModule,
     LocationModule,
     BookingModule,
     DealsModule,

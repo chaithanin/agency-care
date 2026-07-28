@@ -3307,3 +3307,36 @@ model ImportBatch {
   @@index([entity, importedByUserId])
   @@map("import_batches")
 }
+
+/// Workflow Automation Engine — outbox/log ของ domain events (WF13 audit foundation)
+model WorkflowEvent {
+  id        String   @id @default(cuid())
+  type      String   // lead.created | lead.assigned | deal.created | activity.logged | deal.stage_changed ...
+  entity    String   // lead | deal | booking
+  entityId  String   @map("entity_id")
+  payload   Json?
+  actorId   String?  @map("actor_id")
+  status    String   @default("pending") // pending | done | error
+  error     String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([entity, entityId])
+  @@index([type, createdAt])
+  @@map("workflow_events")
+}
+
+/// Append-only timeline ต่อ lead/deal (WF10) — ห้ามแก้/ลบ
+model DealTimeline {
+  id        String   @id @default(cuid())
+  entity    String   // lead | deal
+  entityId  String   @map("entity_id")
+  type      String   // lead_created | deal_created | assigned | call | line | email | visit | meeting | status_changed | closed_lost | reopened
+  message   String
+  meta      Json?
+  actorId   String?  @map("actor_id")
+  actorName String?  @map("actor_name")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([entity, entityId, createdAt])
+  @@map("deal_timeline")
+}
