@@ -27,6 +27,7 @@ interface Plan {
   planDate: string;
   status: string;
   actionType?: string | null;
+  customerType?: string | null;
   requestDetails?: string | null;
   priority?: string;
   callConfirmResult?: string | null;
@@ -504,6 +505,7 @@ export default function PlansPage() {
                   )}
                   <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
                     {p.actionType && <Chip size="small" label={actionLabel(p.actionType)} variant="outlined" />}
+                    {p.customerType && <Chip size="small" color="info" variant="outlined" label={p.customerType} />}
                     {p.priority && (
                       <Chip size="small" label={PRIORITIES.find((x) => x.value === p.priority)?.label ?? p.priority}
                         color={priorityColor[p.priority] ?? 'default'} />
@@ -552,7 +554,8 @@ export default function PlansPage() {
               <TableCell>Agency</TableCell>
               <TableCell>{t('pl.phone')}</TableCell>
               {isManager && <TableCell>{t('c.seller')}</TableCell>}
-              <TableCell>{t('pl.actionType')}</TableCell>
+              <TableCell>Purpose</TableCell>
+              <TableCell>Customer Type</TableCell>
               <TableCell>{t('pl.priority')}</TableCell>
               <TableCell>{t('pl.requestDetails')}</TableCell>
               <TableCell>{t('c.status')}</TableCell>
@@ -565,7 +568,7 @@ export default function PlansPage() {
           <TableBody>
             {filteredPlans.length === 0 && !loading && (
               <TableRow>
-                <TableCell colSpan={isManager ? 12 : 11} align="center" sx={{ color: 'text.secondary', py: 3 }}>
+                <TableCell colSpan={isManager ? 13 : 12} align="center" sx={{ color: 'text.secondary', py: 3 }}>
                   {t('pl2.noPlanToday')}
                 </TableCell>
               </TableRow>
@@ -590,10 +593,15 @@ export default function PlansPage() {
                   ) : <Typography variant="caption" color="text.disabled">—</Typography>}
                 </TableCell>
                 {isManager && <TableCell>{p.employee.name}</TableCell>}
-                <TableCell>
+                <TableCell sx={{ maxWidth: 220 }}>
                   {p.actionType ? (
-                    <Chip size="small" label={actionLabel(p.actionType)} variant="outlined" />
+                    <Chip size="small" label={actionLabel(p.actionType)} variant="outlined" sx={{ height: 'auto', '& .MuiChip-label': { whiteSpace: 'normal', py: 0.3 } }} />
                   ) : <Typography variant="caption" color="text.disabled">—</Typography>}
+                </TableCell>
+                <TableCell>
+                  {p.customerType
+                    ? <Chip size="small" color="info" variant="outlined" label={p.customerType} />
+                    : <Typography variant="caption" color="text.disabled">—</Typography>}
                 </TableCell>
                 <TableCell>
                   {p.priority && (
