@@ -17,6 +17,7 @@ import CustomerFormDialog from '../components/CustomerFormDialog';
 import CreateWorkflowDialog from '../components/CreateWorkflowDialog';
 import CustomerRecords from '../components/CustomerRecords';
 import QuotationTab from '../components/QuotationTab';
+import DealTimeline from '../components/DealTimeline';
 
 const PIPELINE = ['lead', 'prospect', 'customer'];
 const PIPELINE_LABEL: Record<string, string> = { lead: 'Lead', prospect: 'Prospect', customer: 'Customer' };
@@ -185,6 +186,8 @@ export default function CustomerDetailPage() {
                     ))}
                   </Grid>
                 )}
+                {/* Workflow Engine timeline (append-only) */}
+                <DealTimeline entity="lead" entityId={c.id} />
               </Box>
             )}
             {!IMPLEMENTED.has(tab) && tab !== 'Activity' && (
