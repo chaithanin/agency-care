@@ -45,7 +45,7 @@ export default function OfficeVisitDialog({
 
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
-  const [purpose, setPurpose] = useState('walk_in');
+  const [purposes, setPurposes] = useState<string[]>([]);
   const [location, setLocation] = useState('office');
   const [note, setNote] = useState('');
   const [result, setResult] = useState('');
@@ -81,7 +81,7 @@ export default function OfficeVisitDialog({
     setError('');
     if (editFor) {
       setCustomerName(editFor.customerName ?? ''); setCustomerPhone(editFor.customerPhone ?? '');
-      setPurpose(editFor.purpose ?? 'walk_in'); setLocation(editFor.location ?? 'office');
+      setPurposes((editFor.purpose ?? '').split(',').map((x: string) => x.trim()).filter(Boolean)); setLocation(editFor.location ?? 'office');
       setNote(editFor.note ?? ''); setResult(editFor.result ?? ''); setNextAction(editFor.nextAction ?? '');
       setReportStatus(''); setPhotos(Array.isArray(editFor.photos) ? editFor.photos : []);
       setAgency(editFor.agencyId ? { id: editFor.agencyId, name: editFor.agencyName ?? '', code: editFor.agencyCode ?? undefined } : null);
@@ -130,7 +130,7 @@ export default function OfficeVisitDialog({
         customerPhone: customerPhone.trim() || undefined,
         agencyId: agency?.id,
         saleId: sale?.id,
-        purpose, location,
+        purpose: purposes.join(','), location,
         note: note.trim() || undefined,
         result: result.trim() || undefined,
         nextAction: nextAction.trim() || undefined,
@@ -164,18 +164,21 @@ export default function OfficeVisitDialog({
 
           {/* Visit type */}
           <Box>
-            <Typography variant="subtitle2" gutterBottom>Visit Type</Typography>
+            <Typography variant="subtitle2" gutterBottom>Visit Type <Typography component="span" variant="caption" color="text.secondary">(เลือกได้มากกว่า 1)</Typography></Typography>
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-              {PURPOSES.map((p) => (
-                <Chip
-                  key={p.key}
-                  label={`${p.emoji} ${p.label}`}
-                  color={purpose === p.key ? 'primary' : 'default'}
-                  variant={purpose === p.key ? 'filled' : 'outlined'}
-                  onClick={() => setPurpose(p.key)}
-                  sx={{ fontWeight: purpose === p.key ? 700 : 400 }}
-                />
-              ))}
+              {PURPOSES.map((p) => {
+                const on = purposes.includes(p.key);
+                return (
+                  <Chip
+                    key={p.key}
+                    label={`${p.emoji} ${p.label}`}
+                    color={on ? 'primary' : 'default'}
+                    variant={on ? 'filled' : 'outlined'}
+                    onClick={() => setPurposes((cur) => on ? cur.filter((x) => x !== p.key) : [...cur, p.key])}
+                    sx={{ fontWeight: on ? 700 : 400 }}
+                  />
+                );
+              })}
             </Box>
           </Box>
 

@@ -73,11 +73,15 @@ export const LOCATIONS = [
   { key: 'branch', label: 'Branch' },
 ] as const;
 
+// purpose อาจเก็บหลายหัวข้อคั่นด้วย comma → แสดงรวมกัน
 export function purposeLabel(k: string) {
-  return PURPOSES.find((p) => p.key === k)?.label ?? k;
+  const parts = (k ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  if (!parts.length) return k ?? '';
+  return parts.map((x) => PURPOSES.find((p) => p.key === x)?.label ?? x).join(' · ');
 }
 export function purposeEmoji(k: string) {
-  return PURPOSES.find((p) => p.key === k)?.emoji ?? '📌';
+  const first = (k ?? '').split(',')[0]?.trim();
+  return PURPOSES.find((p) => p.key === first)?.emoji ?? '📌';
 }
 
 export const officeVisitsApi = {
