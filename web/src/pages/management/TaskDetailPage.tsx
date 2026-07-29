@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, Checkbox, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
+  Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   Grid, MenuItem, Paper, Stack, TextField, Typography,
 } from '@mui/material';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -16,7 +16,11 @@ interface Detail {
   checklist: { text: string; done: boolean }[]; startedAt?: string | null; approvedAt?: string | null;
   createdAt?: string | null; submittedAt?: string | null; assigneePosition?: string | null;
   assignedBy?: string | null; assignedByPosition?: string | null;
+  report?: Rpt | null;
 }
+interface Rpt { discussionSummary?: string; customerFeedback?: string; visitResult?: string; nextFollowUpDate?: string; tags?: string[]; managerComment?: string }
+const REPORT_TAGS = ['Interested', 'Not Interested', 'Follow Up', 'Booking Soon', 'Negotiation', 'No Response', 'VIP', 'Call Back'];
+const STATUS_TEXT: Record<string, string> = { pending: 'Assigned', in_progress: 'In Progress', waiting: 'Waiting', submitted: 'Pending Approval', done: 'Completed', cancelled: 'Cancelled' };
 
 const REJECT_REASONS = [
   'Documents are incomplete',
@@ -38,6 +42,14 @@ export default function TaskDetailPage() {
   const [reason, setReason] = useState('');
   const [team, setTeam] = useState<{ employeeId: string; name: string; position?: string }[]>([]);
   const [reassignTo, setReassignTo] = useState('');
+  const [rpt, setRpt] = useState<Rpt>({});
+  useEffect(() => { if (t?.report) setRpt(t.report); }, [t?.report]);
+  const rptDone = !!(rpt.discussionSummary?.trim() && rpt.customerFeedback?.trim() && rpt.visitResult?.trim() && rpt.nextFollowUpDate && (rpt.tags?.length ?? 0) > 0);
+  const submitReport = async () => {
+    setBusy(true); setErr('');
+    try { await api.patch(`/management/tasks/${id}/report`, rpt); await api.post(`/management/tasks/${id}/submit`, {}); setOk('Sent for review.'); load(); }
+    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
 
   const load = useCallback(() => {
     api.get<Detail>(`/management/tasks/${id}`).then((r) => setT(r.data)).catch((e) => setErr(errMsg(e)));
@@ -90,7 +102,7 @@ export default function TaskDetailPage() {
         <Typography sx={{ fontSize: BIG.title, fontWeight: 900, mb: 1.5 }}>{t.title}</Typography>
         <Box sx={{ display: 'inline-block', px: 2, py: 0.7, borderRadius: 2, bgcolor: st.bg, color: st.color, mb: 2 }}>
           <Typography sx={{ fontSize: 18, fontWeight: 800 }}>
-            {st.label}{t.overdueDays > 0 ? ` — ${t.overdueDays} day${t.overdueDays > 1 ? 's' : ''}` : ''}
+            {STATUS_TEXT[t.status] ?? st.label}{t.overdueDays > 0 ? ` — ${t.overdueDays} day${t.overdueDays > 1 ? 's' : ''}` : ''}
           </Typography>
         </Box>
         <Grid container spacing={1.5}>
@@ -144,13 +156,46 @@ export default function TaskDetailPage() {
           )}
           {(t.status === 'in_progress' || t.status === 'waiting') && (
             <>
-              <Button fullWidth variant="contained" sx={bigBtn} disabled={busy}
-                onClick={() => act('submit', {}, 'Sent to Management for review.')}>Send for review</Button>
+              {/* Step 3 — Sales รายงานผล (บังคับก่อน submit) */}
+              <Paper variant="outlined" sx={{ p: 2 }}>
+                <Typography fontWeight={800} sx={{ mb: 1.5 }}>Report (required before submit)</Typography>
+                <Stack spacing={1.5}>
+                  <TextField label="Discussion Summary *" value={rpt.discussionSummary ?? ''} onChange={(e) => setRpt((r) => ({ ...r, discussionSummary: e.target.value }))} multiline minRows={2} fullWidth />
+                  <TextField label="Customer Feedback *" value={rpt.customerFeedback ?? ''} onChange={(e) => setRpt((r) => ({ ...r, customerFeedback: e.target.value }))} multiline minRows={2} fullWidth />
+                  <TextField label="Visit Result *" value={rpt.visitResult ?? ''} onChange={(e) => setRpt((r) => ({ ...r, visitResult: e.target.value }))} fullWidth />
+                  <TextField label="Next Follow-up Date *" type="date" InputLabelProps={{ shrink: true }} value={rpt.nextFollowUpDate ?? ''} onChange={(e) => setRpt((r) => ({ ...r, nextFollowUpDate: e.target.value }))} fullWidth />
+                  <Box>
+                    <Typography variant="caption" color="text.secondary">Tags * (≥1)</Typography>
+                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 0.5 }}>
+                      {REPORT_TAGS.map((tag) => {
+                        const on = (rpt.tags ?? []).includes(tag);
+                        return <Chip key={tag} label={tag} size="small" color={on ? 'secondary' : 'default'} variant={on ? 'filled' : 'outlined'}
+                          onClick={() => setRpt((r) => ({ ...r, tags: on ? (r.tags ?? []).filter((x) => x !== tag) : [...(r.tags ?? []), tag] }))} />;
+                      })}
+                    </Box>
+                  </Box>
+                </Stack>
+              </Paper>
+              <Button fullWidth variant="contained" sx={bigBtn} disabled={busy || !rptDone} onClick={submitReport}>Send for review</Button>
+              {!rptDone && <Typography variant="caption" color="text.secondary" sx={{ textAlign: 'center' }}>กรอกให้ครบ (Discussion / Feedback / Result / Next Follow-up + ≥1 Tag) ก่อนส่ง</Typography>}
               {t.status !== 'waiting' && (
                 <Button fullWidth variant="outlined" sx={{ ...bigBtn, borderWidth: 2, '&:hover': { borderWidth: 2 } }} disabled={busy}
                   onClick={() => act('waiting', {}, 'Marked as waiting for information.')}>I am waiting for information</Button>
               )}
             </>
+          )}
+          {/* Manager/others — read-only report เมื่อส่งตรวจแล้ว */}
+          {(t.status === 'submitted' || t.status === 'done') && t.report && (
+            <Paper variant="outlined" sx={{ p: 2 }}>
+              <Typography fontWeight={800} sx={{ mb: 1 }}>Submitted Report</Typography>
+              <Stack spacing={0.5} sx={{ fontSize: 14 }}>
+                <div><b>Discussion:</b> {t.report.discussionSummary ?? '—'}</div>
+                <div><b>Feedback:</b> {t.report.customerFeedback ?? '—'}</div>
+                <div><b>Result:</b> {t.report.visitResult ?? '—'}</div>
+                <div><b>Next Follow-up:</b> {t.report.nextFollowUpDate ?? '—'}</div>
+                <div><b>Tags:</b> {(t.report.tags ?? []).join(', ') || '—'}</div>
+              </Stack>
+            </Paper>
           )}
           {t.status === 'submitted' && isManager && (
             <>

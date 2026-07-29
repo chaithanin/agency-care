@@ -56,6 +56,11 @@ export class ManagementController {
     return this.svc.toggleChecklist(user, id, Number(body?.index));
   }
 
+  @Patch('tasks/:id/report')
+  report(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+    return this.svc.saveReport(user, id, body ?? {});
+  }
+
   @Patch('tasks/:id/reassign')
   @Roles('admin', 'manager', 'super_admin')
   reassign(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: any) {

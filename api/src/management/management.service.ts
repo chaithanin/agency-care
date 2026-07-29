@@ -222,7 +222,7 @@ export class ManagementService {
     const creators = await this.loadCreators([t.createdById]);
     return {
       ...this.shape(t, today, creators),
-      description: t.description, checklist: (t.checklist as any) ?? [], agencyName: t.agency?.name ?? null,
+      description: t.description, checklist: (t.checklist as any) ?? [], report: (t.report as any) ?? null, agencyName: t.agency?.name ?? null,
       assigneeId: t.assignedTo?.id,
       assigneePosition: t.assignedTo?.jobPosition?.name ?? this.posLabel(t.assignedTo?.position),
       rejectReason: t.rejectReason, startedAt: t.startedAt, approvedAt: t.approvedAt,
@@ -237,7 +237,11 @@ export class ManagementService {
     description?: string; agencyId?: string; checklist?: string[];
   }) {
     if (!this.isManager(user) && (user.role ?? user.activeRole) !== 'closer') {
-      throw new ForbiddenException('Only Management or a Team Leader can assign tasks');
+      // Agency Support / Agency Support Manager (ตาม position) สร้าง & มอบหมายงานได้
+      const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { position: true } }).catch(() => null);
+      if (!['agency_support', 'agency_support_manager'].includes(emp?.position ?? '')) {
+        throw new ForbiddenException('Only Management, Team Leader, or Agency Support can assign tasks');
+      }
     }
     if (!dto.assignedToId) throw new BadRequestException('Please choose who is responsible');
     const cat = TASK_CATEGORIES.find((c) => c.key === dto.category) ?? TASK_CATEGORIES[TASK_CATEGORIES.length - 1];
@@ -309,9 +313,26 @@ export class ManagementService {
     return this.prisma.task.update({ where: { id }, data: { status: 'waiting', reason: reason ?? null } });
   }
 
+  /** Sales บันทึกรายงานการทำงาน (ก่อน submit) */
+  async saveReport(user: RequestUser, id: string, report: Record<string, unknown>) {
+    const t = await this.load(id);
+    await this.assertTaskAccess(user, t, 'act');
+    const cur = (t.report as Record<string, unknown>) ?? {};
+    return this.prisma.task.update({ where: { id }, data: { report: { ...cur, ...report } as never } });
+  }
+
   async submit(user: RequestUser, id: string) {
     const t = await this.load(id);
     await this.assertTaskAccess(user, t, 'act');
+    // Step 3 — บังคับข้อมูลก่อนส่งตรวจ (คุณภาพงาน)
+    const r = (t.report as Record<string, any>) ?? {};
+    const missing: string[] = [];
+    if (!String(r.discussionSummary ?? '').trim()) missing.push('Discussion Summary');
+    if (!String(r.customerFeedback ?? '').trim()) missing.push('Customer Feedback');
+    if (!String(r.visitResult ?? '').trim()) missing.push('Visit Result');
+    if (!r.nextFollowUpDate) missing.push('Next Follow-up Date');
+    if (!(Array.isArray(r.tags) && r.tags.length)) missing.push('at least 1 Tag');
+    if (missing.length) throw new BadRequestException(`Please complete before submitting: ${missing.join(', ')}`);
     const updated = await this.prisma.task.update({ where: { id }, data: { status: 'submitted', submittedAt: new Date() } });
     // แจ้ง Management ว่ามีงานรออนุมัติ
     const mgrs = await this.prisma.user.findMany({ where: { role: { in: ['manager', 'super_admin', 'admin'] as never }, isActive: true }, select: { id: true } });
