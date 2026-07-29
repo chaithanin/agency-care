@@ -28,14 +28,20 @@ interface UserOpt { id: string; name: string }
 
 const MAX_PHOTOS = 10;
 
+export interface OfficeVisitPrefill {
+  leadId?: string; customerName?: string; customerPhone?: string;
+  agencyId?: string; agencyName?: string; agencyCode?: string;
+  saleId?: string; saleName?: string;
+}
 export default function OfficeVisitDialog({
-  open, onClose, onSaved, presetAgencyId, editFor,
+  open, onClose, onSaved, presetAgencyId, editFor, prefill,
 }: {
   open: boolean;
   onClose: () => void;
   onSaved?: () => void;
   presetAgencyId?: string;
   editFor?: OfficeVisit | null;
+  prefill?: OfficeVisitPrefill | null;
 }) {
   const { user } = useAuth();
   const [agencyOpts, setAgencyOpts] = useState<AgencyOpt[]>([]);
@@ -52,6 +58,7 @@ export default function OfficeVisitDialog({
   const [nextAction, setNextAction] = useState('');
   const [reportStatus, setReportStatus] = useState('');
   const [photos, setPhotos] = useState<OfficeVisitPhoto[]>([]);
+  const [leadId, setLeadId] = useState<string | undefined>(undefined);
 
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -86,11 +93,15 @@ export default function OfficeVisitDialog({
       setReportStatus(''); setPhotos(Array.isArray(editFor.photos) ? editFor.photos : []);
       setAgency(editFor.agencyId ? { id: editFor.agencyId, name: editFor.agencyName ?? '', code: editFor.agencyCode ?? undefined } : null);
       setSale(editFor.saleId ? { id: editFor.saleId, name: editFor.saleName ?? '' } : (user ? { id: user.id, name: user.name } : null));
+      setLeadId(editFor.leadId ?? undefined);
     } else {
-      setCustomerName(''); setCustomerPhone(''); setPurposes([]); setLocation('office');
+      // Convert from Lead → เติมข้อมูลอัตโนมัติ (prefill) ไม่งั้นเป็นฟอร์มเปล่า
+      setCustomerName(prefill?.customerName ?? ''); setCustomerPhone(prefill?.customerPhone ?? '');
+      setPurposes([]); setLocation('office');
       setNote(''); setResult(''); setNextAction(''); setReportStatus(''); setPhotos([]);
-      setAgency(null);
-      setSale(user ? { id: user.id, name: user.name } : null);
+      setAgency(prefill?.agencyId ? { id: prefill.agencyId, name: prefill.agencyName ?? '', code: prefill.agencyCode } : null);
+      setSale(prefill?.saleId ? { id: prefill.saleId, name: prefill.saleName ?? '' } : (user ? { id: user.id, name: user.name } : null));
+      setLeadId(prefill?.leadId ?? undefined);
     }
   }, [open, user, editFor]);
 
@@ -131,6 +142,7 @@ export default function OfficeVisitDialog({
         agencyId: agency?.id,
         saleId: sale?.id,
         purpose: purposes.join(','), location,
+        leadId: leadId || undefined,
         note: note.trim() || undefined,
         result: result.trim() || undefined,
         nextAction: nextAction.trim() || undefined,

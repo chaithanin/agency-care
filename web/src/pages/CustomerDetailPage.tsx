@@ -6,6 +6,8 @@ import {
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import EditIcon from '@mui/icons-material/Edit';
+import EventAvailableIcon from '@mui/icons-material/EventAvailableRounded';
+import OfficeVisitDialog from '../components/OfficeVisitDialog';
 import AddTaskIcon from '@mui/icons-material/AddTask';
 import PhoneIcon from '@mui/icons-material/Phone';
 import SmartphoneIcon from '@mui/icons-material/Smartphone';
@@ -39,6 +41,7 @@ export default function CustomerDetailPage() {
   const initialTab = TABS.includes(searchParams.get('tab') || '') ? (searchParams.get('tab') as string) : 'Home';
   const [tab, setTab] = useState(initialTab);
   const [editOpen, setEditOpen] = useState(false);
+  const [convertOpen, setConvertOpen] = useState(false);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [convertingDeal, setConvertingDeal] = useState(false);
 
@@ -89,6 +92,10 @@ export default function CustomerDetailPage() {
         {/* แปลง Lead → Deal (กฎข้อ 1) — ดีลอ้างอิงลูกค้าคนนี้ ไม่คัดลอกข้อมูล */}
         <Button variant="contained" startIcon={<HandshakeIcon />} disabled={convertingDeal}
           onClick={convertToDeal}>Create Deal</Button>
+        {/* แปลง Lead → Customer Visit (เปิดฟอร์ม Office Visit พร้อมเติมข้อมูลอัตโนมัติ) */}
+        <Button variant="contained" color="primary" startIcon={<EventAvailableIcon />} onClick={() => setConvertOpen(true)}>
+          Convert to Customer Visit
+        </Button>
         <Button variant="outlined" startIcon={<EditIcon />} onClick={() => setEditOpen(true)}>Edit</Button>
       </Stack>
 
@@ -233,6 +240,11 @@ export default function CustomerDetailPage() {
       </Grid>
 
       {editOpen && <CustomerFormDialog id={c.id} onClose={() => setEditOpen(false)} onSaved={load} />}
+      <OfficeVisitDialog open={convertOpen} onClose={() => setConvertOpen(false)} onSaved={() => { setConvertOpen(false); load(); }}
+        prefill={{
+          leadId: c.id, customerName: c.name, customerPhone: c.phone || c.mobile,
+          agencyId: c.agency?.id ?? c.agencyId, agencyName: c.agency?.name ?? c.agencyName, agencyCode: c.agency?.code,
+        }} />
     </Box>
   );
 }

@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/commo
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { AuditService } from '../audit/audit.service';
+import { WorkflowService } from '../automation/automation.service';
 
 const ADMIN_ROLES = ['manager', 'super_admin', 'admin'];
 
@@ -14,6 +15,7 @@ export class OfficeVisitService {
     private readonly db: PrismaService,
     private readonly realtime: RealtimeGateway,
     private readonly audit: AuditService,
+    private readonly wf: WorkflowService,
   ) {}
 
   private async genVisitNo(): Promise<string> {
@@ -60,7 +62,7 @@ export class OfficeVisitService {
         agencyId: dto.agencyId || null,
         saleId: dto.saleId || userId,
         createdById: userId,
-        purpose: VISIT_PURPOSES.includes(dto.purpose) ? dto.purpose : 'walk_in',
+        purpose: dto.purpose || 'walk_in', // free string — เก็บได้หลายหัวข้อ (comma) จากลิสต์ Office
         location: VISIT_LOCATIONS.includes(dto.location) ? dto.location : 'office',
         locationDetail: dto.locationDetail || null,
         note: dto.note || null,
@@ -89,6 +91,12 @@ export class OfficeVisitService {
       if (leadId) {
         await this.db.customerLead.update({ where: { id: leadId }, data: { reportStatus: String(dto.reportStatus) } }).catch(() => {});
       }
+    }
+
+    // Convert from Lead → Customer Visit: timeline + อัปเดต last contacted (WF10)
+    if (created.leadId) {
+      await this.wf.addTimeline('lead', created.leadId, 'visit', `Customer Visit: ${created.customerName}`, { actorId: userId }).catch(() => {});
+      await this.db.customerLead.update({ where: { id: created.leadId }, data: { lastContactedAt: new Date() } }).catch(() => {});
     }
 
     this.realtime.emitChange('appointments', { agencyId: created.agencyId ?? undefined });
