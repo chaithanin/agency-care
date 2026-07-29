@@ -529,6 +529,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "closer_ids" TEXT[] DEFAULT '{}'`).catch(() => {});
     // Visit Plan: Type of Customer (Purpose of Visit ใช้ action_type เดิม)
     await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "customer_type" TEXT`).catch(() => {});
+    // Agency Matrix mark: Purpose of Visit in the Office
+    await this.$executeRawUnsafe(`ALTER TABLE "agency_activity_marks" ADD COLUMN IF NOT EXISTS "purpose" TEXT`).catch(() => {});
     // Phase 2: #8 Location master + #7 Appointment link project/customer
     await this.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "locations" (

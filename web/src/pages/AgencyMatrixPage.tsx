@@ -58,11 +58,19 @@ interface PreCheckItemSaved {
 interface PreCheckSaved { [k: string]: PreCheckItemSaved | string | null }
 interface Mark {
   id: string; agencyId: string; date: string; activityType: ActType; status: string;
-  note?: string | null; reason?: string | null; customerName?: string | null;
+  note?: string | null; reason?: string | null; purpose?: string | null; customerName?: string | null;
   tags?: string[]; recordedAt?: string | null;
   hasPhoto?: boolean; photoUrl?: string | null; latitude?: number | null; longitude?: number | null; substituteForId?: string | null;
   preCheck?: PreCheckSaved | null;
 }
+
+// Purpose of Visit in the Office
+const OFFICE_PURPOSES = [
+  'Buy condo', 'Payments for condo', 'Buy villa', 'Payment for villa', 'Video call with Customer',
+  'Project Orientation', 'Request for Marketing Materials', 'Request for Advertising Support',
+  'Sign agency agreement', 'Sign VIP Offer', 'Sign Reservation', 'Sign Contract',
+  'Sign documents for Transfer Ownership', 'Sign other Documents', 'Collect Signed Documents',
+];
 
 // ตรวจ 3 ข้อก่อนวางแผน (P) — แต่ละข้อมีเงื่อนไขไม่เหมือนกัน
 const PRE_CHECK_LABELS: Record<string, string> = { ads: 'Ads', promotion: 'Promotion', openClose: 'Open / Close' };
@@ -576,6 +584,7 @@ function CellDialog({
   const [status, setStatus] = useState(existing?.status ?? (cell.type === 'plan' ? 'planned' : 'done'));
   const [note, setNote] = useState(existing?.note ?? '');
   const [reason, setReason] = useState(existing?.reason ?? '');
+  const [purpose, setPurpose] = useState(existing?.purpose ?? '');
   const [customerName, setCustomerName] = useState(existing?.customerName ?? '');
   const [gps, setGps] = useState<{ latitude: number; longitude: number } | null>(
     existing?.latitude != null && existing?.longitude != null ? { latitude: existing.latitude, longitude: existing.longitude } : null,
@@ -663,6 +672,7 @@ function CellDialog({
       fd.append('status', status);
       if (note) fd.append('note', note);
       if (reason) fd.append('reason', reason);
+      if (purpose) fd.append('purpose', purpose);
       if (customerName) fd.append('customerName', customerName);
       fd.append('tags', tags.join(','));
       if (gps) { fd.append('latitude', String(gps.latitude)); fd.append('longitude', String(gps.longitude)); }
@@ -831,6 +841,12 @@ function CellDialog({
             <TextField size="small" fullWidth label="Customer brought" value={customerName} disabled={locked}
               onChange={(e) => setCustomerName(e.target.value)} sx={{ mb: 1.5 }} />
           )}
+
+          <TextField select size="small" fullWidth label="Purpose of Visit (Office)" value={purpose} disabled={locked}
+            onChange={(e) => setPurpose(e.target.value)} sx={{ mb: 0.75 }}>
+            <MenuItem value=""><em>— Not set —</em></MenuItem>
+            {OFFICE_PURPOSES.map((p) => <MenuItem key={p} value={p}>{p}</MenuItem>)}
+          </TextField>
 
           <TextField size="small" fullWidth multiline minRows={2} label="Report / Notes" value={note} disabled={locked}
             onChange={(e) => setNote(e.target.value)} sx={{ mb: 0.75 }} />

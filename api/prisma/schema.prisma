@@ -2855,6 +2855,7 @@ model AgencyActivityMark {
   status          String   @default("done") // planned | done | cancelled
   note            String?
   reason          String? // เหตุผลเมื่อ cancelled / นัดสำรอง
+  purpose         String? // Purpose of Visit in the Office
   customerName    String?  @map("customer_name") // สำหรับ bring_customer
   tags            String[] @default([]) // flags: need_answer | need_contract | report
   latitude        Float?

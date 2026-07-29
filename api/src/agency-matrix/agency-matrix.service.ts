@@ -210,6 +210,7 @@ export class AgencyMatrixService {
       status: m.status,
       note: m.note,
       reason: m.reason,
+      purpose: m.purpose,
       customerName: m.customerName,
       tags: m.tags ?? [],
       hasPhoto: !!m.photoUrl,
@@ -236,7 +237,7 @@ export class AgencyMatrixService {
       out.push({
         id: `vp:${vp.id}`, agencyId: vp.agencyId, date: dstr, activityType: type,
         status: vp.status === 'done' ? 'done' : 'planned',
-        note: vp.note, reason: null, customerName: null, tags: [],
+        note: vp.note, reason: null, purpose: null, customerName: null, tags: [],
         hasPhoto: false, photoUrl: null, latitude: null, longitude: null, substituteForId: null, preCheck: null, recordedAt: vp.createdAt as Date | null,
       });
     }
@@ -261,7 +262,7 @@ export class AgencyMatrixService {
         out.push({
           id: `ap:${ap.id}`, agencyId: ap.agencyId, date: dstr, activityType: type,
           status: ['completed', 'done', 'checked_in'].includes(ap.status) ? 'done' : 'planned',
-          note: `Appointment${ap.meetingRoom ? ' @' + ap.meetingRoom : ''}`, reason: null, customerName: ap.customerName ?? null, tags: [],
+          note: `Appointment${ap.meetingRoom ? ' @' + ap.meetingRoom : ''}`, reason: null, purpose: null, customerName: ap.customerName ?? null, tags: [],
           hasPhoto: false, photoUrl: null, latitude: null, longitude: null, substituteForId: null, preCheck: null, recordedAt: ap.createdAt as Date | null,
         });
       }
@@ -357,6 +358,7 @@ export class AgencyMatrixService {
       status?: string;
       note?: string;
       reason?: string;
+      purpose?: string;
       customerName?: string;
       tags?: string | string[];
       latitude?: string | number;
@@ -448,6 +450,7 @@ export class AgencyMatrixService {
       status: body.status || 'done',
       note: body.note ?? undefined,
       reason: body.reason ?? undefined,
+      purpose: body.purpose ?? undefined,
       customerName: body.customerName ?? undefined,
       latitude: lat,
       longitude: lng,
