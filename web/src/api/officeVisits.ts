@@ -65,6 +65,7 @@ export const PURPOSES = [
   { key: 'sign_transfer', label: 'Sign documents for Transfer Ownership', emoji: '🔑' },
   { key: 'sign_other', label: 'Sign other Documents', emoji: '🖊️' },
   { key: 'collect_docs', label: 'Collect Signed Documents', emoji: '📥' },
+  { key: 'meet_management', label: 'Meet Management', emoji: '🤝' },
 ] as const;
 
 export const LOCATIONS = [

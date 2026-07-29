@@ -65,7 +65,7 @@ export default function OfficeVisitsPage() {
         <Typography variant="h5" fontWeight={700}>🏢 Customer Visits</Typography>
         <Stack direction="row" spacing={1}>
           <Button variant="contained" color="secondary" startIcon={<AddBusinessRoundedIcon />} onClick={() => setWalkInOpen(true)}>
-            Walk-in
+            Create
           </Button>
           <ExportPdfButton tableId="office-visits-table" filename="office-visits" title="Customer Visits Report" variant="outlined" />
         </Stack>
