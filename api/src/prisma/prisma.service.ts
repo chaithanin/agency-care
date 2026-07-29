@@ -1663,6 +1663,21 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "deal_timeline_entity_idx" ON "deal_timeline" ("entity", "entity_id", "created_at")`).catch(() => {});
     this.logger.log('Workflow engine tables ready');
 
+    // ── Advertising Support Request (Campaign Module 1) ──
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "advertising_requests" (
+        "id" TEXT PRIMARY KEY, "request_no" TEXT UNIQUE NOT NULL, "agency_id" TEXT NOT NULL,
+        "campaign_name" TEXT, "campaign_type" TEXT, "objective" TEXT, "projects" TEXT[] DEFAULT '{}',
+        "budget_requested" DOUBLE PRECISION, "budget_approved" DOUBLE PRECISION, "budget_category" TEXT, "payment_method" TEXT,
+        "period_from" DATE, "period_to" DATE, "channels" JSONB, "target_audience" TEXT, "sales_expectation" TEXT,
+        "conversion_rate" TEXT, "ad_design" TEXT, "fee_amount" DOUBLE PRECISION, "fee_inclusive" BOOLEAN,
+        "stage" TEXT NOT NULL DEFAULT 'draft', "approvals" JSONB, "reject_reason" TEXT, "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "advertising_requests_stage_idx" ON "advertising_requests" ("stage")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "advertising_requests_agency_idx" ON "advertising_requests" ("agency_id")`).catch(() => {});
+    this.logger.log('Advertising request table ready');
+
     // ── ตรวจก่อนวางแผน (P): ADS / Promotion / Open-Close ──
     await this.$executeRawUnsafe(
       `ALTER TABLE "agency_activity_marks" ADD COLUMN IF NOT EXISTS "pre_check" JSONB`,

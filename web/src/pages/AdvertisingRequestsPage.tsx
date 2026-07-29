@@ -1,0 +1,237 @@
+import { useEffect, useState } from 'react';
+import {
+  Box, Typography, Stack, Button, Paper, Table, TableHead, TableBody, TableRow, TableCell, Chip,
+  Dialog, DialogTitle, DialogContent, DialogActions, TextField, MenuItem, Autocomplete, Divider,
+  FormControlLabel, Checkbox, Alert, Grid,
+} from '@mui/material';
+import AddIcon from '@mui/icons-material/Add';
+import CampaignIcon from '@mui/icons-material/CampaignRounded';
+import { useParams } from 'react-router-dom';
+import { api, errMsg } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
+
+const CAMPAIGN_TYPES = ['Facebook Ads', 'Google Ads', 'TikTok', 'YouTube', 'Instagram', 'Booth Event', 'Roadshow', 'Offline Event', 'Billboard', 'Flyer', 'Other'];
+const OBJECTIVES = ['Lead Generation', 'Awareness', 'Traffic', 'Conversion', 'Branding', 'Retention', 'Grand Opening', 'Promotion', 'Inventory Clearance'];
+const BUDGET_CATEGORIES = ['Facebook', 'Google', 'TikTok', 'YouTube', 'Graphic Design', 'Video Production', 'Photographer', 'Booth', 'Printing', 'Gift', 'Other'];
+const PAYMENT_METHODS = ['Agency Pay First', 'GTG Reimburse', 'GTG Direct Payment', 'Split Payment'];
+const CHANNELS = [['facebook', 'Facebook'], ['tiktok', 'TikTok'], ['youtube', 'YouTube'], ['portal', 'Property Portal'], ['other', 'Other']];
+const CHAIN = ['marketing', 'agency_support', 'cmo', 'ceo'];
+const STAGE_COLOR: Record<string, 'default' | 'warning' | 'info' | 'success' | 'error' | 'primary' | 'secondary'> = {
+  draft: 'default', marketing: 'warning', agency_support: 'warning', cmo: 'info', ceo: 'info',
+  approved: 'success', rejected: 'error', running: 'primary', completed: 'success',
+};
+const fmt = (v?: number | null) => (v != null ? `฿${Number(v).toLocaleString()}` : '—');
+const fmtD = (s?: string | null) => (s ? new Date(s).toLocaleDateString('en-GB') : '—');
+
+interface Req { id: string; requestNo: string; agencyId: string; campaignName?: string; stage: string; stageLabel?: string; budgetRequested?: number | null; agency?: { name: string; code?: string } | null; createdAt: string; }
+
+export default function AdvertisingRequestsPage() {
+  const { user } = useAuth();
+  const isMgr = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? user?.role ?? '');
+  const [rows, setRows] = useState<Req[]>([]);
+  const [err, setErr] = useState('');
+  const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState<any>(null);
+  const [detail, setDetail] = useState<any>(null);
+
+  const { id: routeId } = useParams();
+  const load = () => api.get<Req[]>('/advertising-requests').then((r) => setRows(r.data ?? [])).catch((e) => setErr(errMsg(e)));
+  const openDetail = (id: string) => api.get(`/advertising-requests/${id}`).then((r) => setDetail(r.data)).catch((e) => setErr(errMsg(e)));
+  useEffect(() => { load(); }, []);
+  useEffect(() => { if (routeId) openDetail(routeId); }, [routeId]);
+
+  return (
+    <Box>
+      <Stack direction="row" alignItems="center" spacing={1} mb={2}>
+        <CampaignIcon color="primary" />
+        <Typography variant="h5" fontWeight={800}>Advertising Support Requests</Typography>
+        <Box flexGrow={1} />
+        <Button variant="contained" startIcon={<AddIcon />} onClick={() => { setEditing(null); setFormOpen(true); }}>New Request</Button>
+      </Stack>
+      {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
+
+      <Paper variant="outlined">
+        <Table size="small">
+          <TableHead>
+            <TableRow>
+              {['Request No.', 'Agency', 'Campaign', 'Budget', 'Stage', 'Date'].map((h) => <TableCell key={h}>{h}</TableCell>)}
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {rows.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4, color: 'text.secondary' }}>No requests yet</TableCell></TableRow>}
+            {rows.map((r) => (
+              <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => openDetail(r.id)}>
+                <TableCell><b>{r.requestNo}</b></TableCell>
+                <TableCell>{r.agency?.name ?? '—'}{r.agency?.code ? ` (${r.agency.code})` : ''}</TableCell>
+                <TableCell>{r.campaignName ?? '—'}</TableCell>
+                <TableCell>{fmt(r.budgetRequested)}</TableCell>
+                <TableCell><Chip size="small" color={STAGE_COLOR[r.stage] ?? 'default'} label={r.stageLabel ?? r.stage} /></TableCell>
+                <TableCell>{fmtD(r.createdAt)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </Paper>
+
+      {formOpen && <RequestForm initial={editing} onClose={() => setFormOpen(false)} onSaved={() => { setFormOpen(false); load(); }} />}
+      {detail && <DetailDialog req={detail} isMgr={isMgr} meId={user?.id} onClose={() => setDetail(null)}
+        onEdit={() => { setEditing(detail); setDetail(null); setFormOpen(true); }}
+        onChanged={() => { openDetail(detail.id); load(); }} />}
+    </Box>
+  );
+}
+
+// ── Create / Edit form ──
+function RequestForm({ initial, onClose, onSaved }: { initial: any; onClose: () => void; onSaved: () => void }) {
+  const [f, setF] = useState<any>(initial ?? { projects: [], channels: {}, feeInclusive: true });
+  const [agencyOpts, setAgencyOpts] = useState<{ id: string; name: string; code: string | null }[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const upd = (k: string, v: any) => setF((p: any) => ({ ...p, [k]: v }));
+  const searchAg = (q: string) => { if (q.trim().length < 2) return; api.get(`/agencies?search=${encodeURIComponent(q.trim())}&limit=20`).then((r) => setAgencyOpts((r.data ?? []).map((a: any) => ({ id: a.id, name: a.name, code: a.code })))).catch(() => {}); };
+  const ch = (f.channels ?? {}) as Record<string, boolean>;
+
+  const save = async () => {
+    if (!f.agencyId) { setErr('Please choose an agency'); return; }
+    setBusy(true); setErr('');
+    try {
+      if (initial?.id) await api.patch(`/advertising-requests/${initial.id}`, f);
+      else await api.post('/advertising-requests', f);
+      onSaved();
+    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle>{initial?.id ? 'Edit Advertising Request' : 'New Advertising Request'}</DialogTitle>
+      <DialogContent dividers>
+        {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
+        <Stack spacing={1.5}>
+          <Autocomplete size="small" options={agencyOpts} getOptionLabel={(o) => `${o.name}${o.code ? ` · ${o.code}` : ''}`}
+            isOptionEqualToValue={(a, b) => a.id === b.id}
+            value={f.agencyId ? (agencyOpts.find((a) => a.id === f.agencyId) ?? { id: f.agencyId, name: f.agency?.name ?? 'Selected', code: null }) : null}
+            onInputChange={(_, v) => searchAg(v)} onChange={(_, v) => upd('agencyId', v?.id ?? '')}
+            renderInput={(p) => <TextField {...p} label="Agency *" placeholder="Type ≥2 chars" />} />
+          <TextField size="small" label="Campaign Name" value={f.campaignName ?? ''} onChange={(e) => upd('campaignName', e.target.value)} fullWidth />
+          <Stack direction="row" spacing={1}>
+            <TextField select size="small" label="Campaign Type" value={f.campaignType ?? ''} onChange={(e) => upd('campaignType', e.target.value)} fullWidth>
+              <MenuItem value=""><em>—</em></MenuItem>{CAMPAIGN_TYPES.map((t) => <MenuItem key={t} value={t}>{t}</MenuItem>)}
+            </TextField>
+            <TextField select size="small" label="Objective" value={f.objective ?? ''} onChange={(e) => upd('objective', e.target.value)} fullWidth>
+              <MenuItem value=""><em>—</em></MenuItem>{OBJECTIVES.map((o) => <MenuItem key={o} value={o}>{o}</MenuItem>)}
+            </TextField>
+          </Stack>
+          <Autocomplete multiple freeSolo size="small" options={[]} value={f.projects ?? []} onChange={(_, v) => upd('projects', v)}
+            renderTags={(val, gp) => val.map((o, i) => <Chip {...gp({ index: i })} key={o} label={o} size="small" />)}
+            renderInput={(p) => <TextField {...p} label="Projects" placeholder="Add project" />} />
+
+          <Divider textAlign="left"><Typography variant="caption">Budget</Typography></Divider>
+          <Stack direction="row" spacing={1}>
+            <TextField size="small" type="number" label="Budget Requested (฿)" value={f.budgetRequested ?? ''} onChange={(e) => upd('budgetRequested', e.target.value)} fullWidth />
+            <TextField select size="small" label="Category" value={f.budgetCategory ?? ''} onChange={(e) => upd('budgetCategory', e.target.value)} fullWidth>
+              <MenuItem value=""><em>—</em></MenuItem>{BUDGET_CATEGORIES.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
+            </TextField>
+          </Stack>
+          <TextField select size="small" label="Payment Method" value={f.paymentMethod ?? ''} onChange={(e) => upd('paymentMethod', e.target.value)} fullWidth>
+            <MenuItem value=""><em>—</em></MenuItem>{PAYMENT_METHODS.map((p) => <MenuItem key={p} value={p}>{p}</MenuItem>)}
+          </TextField>
+
+          <Divider textAlign="left"><Typography variant="caption">Period & Channels</Typography></Divider>
+          <Stack direction="row" spacing={1}>
+            <TextField size="small" type="date" label="From" InputLabelProps={{ shrink: true }} value={f.periodFrom?.slice?.(0, 10) ?? f.periodFrom ?? ''} onChange={(e) => upd('periodFrom', e.target.value)} fullWidth />
+            <TextField size="small" type="date" label="To" InputLabelProps={{ shrink: true }} value={f.periodTo?.slice?.(0, 10) ?? f.periodTo ?? ''} onChange={(e) => upd('periodTo', e.target.value)} fullWidth />
+          </Stack>
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+            {CHANNELS.map(([k, label]) => (
+              <FormControlLabel key={k} control={<Checkbox size="small" checked={!!ch[k]} onChange={(e) => upd('channels', { ...ch, [k]: e.target.checked })} />} label={label} />
+            ))}
+          </Box>
+
+          <Divider textAlign="left"><Typography variant="caption">Details</Typography></Divider>
+          <TextField size="small" label="Target Audience" value={f.targetAudience ?? ''} onChange={(e) => upd('targetAudience', e.target.value)} fullWidth />
+          <Stack direction="row" spacing={1}>
+            <TextField size="small" label="Sales Expectation" value={f.salesExpectation ?? ''} onChange={(e) => upd('salesExpectation', e.target.value)} fullWidth />
+            <TextField size="small" label="Conversion Rate" value={f.conversionRate ?? ''} onChange={(e) => upd('conversionRate', e.target.value)} fullWidth />
+          </Stack>
+          <Stack direction="row" spacing={1} alignItems="center">
+            <TextField size="small" type="number" label="Advertising Fee (฿)" value={f.feeAmount ?? ''} onChange={(e) => upd('feeAmount', e.target.value)} fullWidth />
+            <FormControlLabel control={<Checkbox size="small" checked={f.feeInclusive !== false} onChange={(e) => upd('feeInclusive', e.target.checked)} />} label="Incl. media cost" />
+          </Stack>
+          <TextField size="small" label="Ad Design & Content" value={f.adDesign ?? ''} onChange={(e) => upd('adDesign', e.target.value)} fullWidth multiline minRows={2} />
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="contained" disabled={busy} onClick={save}>{initial?.id ? 'Save' : 'Create'}</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+// ── Detail + approval chain ──
+function DetailDialog({ req, isMgr, meId, onClose, onEdit, onChanged }: { req: any; isMgr: boolean; meId?: string; onClose: () => void; onEdit: () => void; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [reason, setReason] = useState('');
+  const [showReject, setShowReject] = useState(false);
+  const act = async (fn: () => Promise<unknown>) => { setBusy(true); try { await fn(); onChanged(); } finally { setBusy(false); } };
+  const inChain = CHAIN.includes(req.stage);
+  const isOwner = req.createdById === meId;
+
+  const Row = ({ label, value }: { label: string; value: any }) => (
+    <Grid item xs={6}><Typography variant="caption" color="text.secondary">{label}</Typography><Typography variant="body2" fontWeight={600}>{value ?? '—'}</Typography></Grid>
+  );
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+        {req.requestNo}
+        <Chip size="small" color={STAGE_COLOR[req.stage] ?? 'default'} label={req.stageLabel ?? req.stage} />
+      </DialogTitle>
+      <DialogContent dividers>
+        <Grid container spacing={1.5}>
+          <Row label="Agency" value={req.agency?.name} />
+          <Row label="Campaign" value={req.campaignName} />
+          <Row label="Type" value={req.campaignType} />
+          <Row label="Objective" value={req.objective} />
+          <Row label="Projects" value={(req.projects ?? []).join(', ')} />
+          <Row label="Budget Requested" value={fmt(req.budgetRequested)} />
+          <Row label="Budget Approved" value={fmt(req.budgetApproved)} />
+          <Row label="Payment" value={req.paymentMethod} />
+          <Row label="Period" value={`${fmtD(req.periodFrom)} – ${fmtD(req.periodTo)}`} />
+          <Row label="Channels" value={Object.entries(req.channels ?? {}).filter(([, v]) => v).map(([k]) => k).join(', ') || '—'} />
+          <Row label="Fee" value={`${fmt(req.feeAmount)}${req.feeInclusive ? ' (incl. media)' : ''}`} />
+          <Grid item xs={12}><Typography variant="caption" color="text.secondary">Ad Design</Typography><Typography variant="body2">{req.adDesign ?? '—'}</Typography></Grid>
+        </Grid>
+
+        {req.rejectReason && <Alert severity="error" sx={{ mt: 2 }}>Rejected: {req.rejectReason}</Alert>}
+
+        <Divider sx={{ my: 2 }}><Typography variant="caption">Approval Chain</Typography></Divider>
+        <Stack spacing={0.5}>
+          {(req.approvals ?? []).length === 0 && <Typography variant="caption" color="text.secondary">Not submitted yet.</Typography>}
+          {(req.approvals ?? []).map((a: any, i: number) => (
+            <Typography key={i} variant="caption">
+              <b>{a.action}</b> @ {a.stage} — {a.byName}{a.note ? ` · ${a.note}` : ''}
+            </Typography>
+          ))}
+        </Stack>
+
+        {showReject && (
+          <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>
+            <TextField size="small" fullWidth autoFocus placeholder="Reject reason" value={reason} onChange={(e) => setReason(e.target.value)} />
+            <Button size="small" color="error" variant="contained" disabled={busy || !reason.trim()} onClick={() => act(() => api.post(`/advertising-requests/${req.id}/reject`, { reason }))}>Send</Button>
+          </Stack>
+        )}
+      </DialogContent>
+      <DialogActions sx={{ flexWrap: 'wrap', gap: 0.5 }}>
+        <Button onClick={onClose}>Close</Button>
+        <Box flexGrow={1} />
+        {req.stage === 'draft' && isOwner && <Button onClick={onEdit}>Edit</Button>}
+        {req.stage === 'draft' && isOwner && <Button variant="contained" disabled={busy} onClick={() => act(() => api.post(`/advertising-requests/${req.id}/submit`, {}))}>Submit</Button>}
+        {isMgr && inChain && <Button color="error" disabled={busy} onClick={() => setShowReject((v) => !v)}>Reject</Button>}
+        {isMgr && inChain && <Button variant="contained" color="success" disabled={busy} onClick={() => act(() => api.post(`/advertising-requests/${req.id}/approve`, {}))}>Approve</Button>}
+        {isMgr && req.stage === 'approved' && <Button variant="contained" disabled={busy} onClick={() => act(() => api.post(`/advertising-requests/${req.id}/status`, { stage: 'running' }))}>Mark Running</Button>}
+        {isMgr && req.stage === 'running' && <Button variant="contained" color="success" disabled={busy} onClick={() => act(() => api.post(`/advertising-requests/${req.id}/status`, { stage: 'completed' }))}>Mark Completed</Button>}
+      </DialogActions>
+    </Dialog>
+  );
+}

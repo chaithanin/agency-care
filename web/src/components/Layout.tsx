@@ -226,6 +226,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { key: 'work', label: 'Tasks & Documents', items: [
       { to: '/tasks', label: 'Task', icon: <AssignmentRoundedIcon /> },
       { to: '/help-requests', label: 'Help Requests', icon: <HelpOutlineRoundedIcon /> },
+      { to: '/advertising', label: 'Advertising Requests', icon: <CampaignRoundedIcon /> },
       { to: '/workflows', label: 'Workflow', icon: <AccountTreeRoundedIcon /> },
       { to: '/workflow-board', label: 'Follow-up Board', icon: <ViewKanbanRoundedIcon /> },
       { to: '/approvals', label: 'Approvals', icon: <HowToVoteRoundedIcon /> },

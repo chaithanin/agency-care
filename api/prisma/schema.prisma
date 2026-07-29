@@ -3327,6 +3327,40 @@ model WorkflowEvent {
   @@map("workflow_events")
 }
 
+/// Advertising Support Request (MKTG-MEMO) — Campaign Module 1
+model AdvertisingRequest {
+  id               String    @id @default(cuid())
+  requestNo        String    @unique @map("request_no")
+  agencyId         String    @map("agency_id")
+  campaignName     String?   @map("campaign_name")
+  campaignType     String?   @map("campaign_type")   // Facebook Ads | Google Ads | TikTok | ...
+  objective        String?                            // Lead Generation | Awareness | ...
+  projects         String[]  @default([])
+  budgetRequested  Float?    @map("budget_requested")
+  budgetApproved   Float?    @map("budget_approved")
+  budgetCategory   String?   @map("budget_category")
+  paymentMethod    String?   @map("payment_method")
+  periodFrom       DateTime? @map("period_from") @db.Date
+  periodTo         DateTime? @map("period_to") @db.Date
+  channels         Json?     // { facebook, tiktok, youtube, portal, other }
+  targetAudience   String?   @map("target_audience")
+  salesExpectation String?   @map("sales_expectation")
+  conversionRate   String?   @map("conversion_rate")
+  adDesign         String?   @map("ad_design")
+  feeAmount        Float?    @map("fee_amount")
+  feeInclusive     Boolean?  @map("fee_inclusive")
+  stage            String    @default("draft") // draft|marketing|agency_support|cmo|ceo|approved|rejected|running|completed
+  approvals        Json?     // [{ stage, byId, byName, at, action, note }]
+  rejectReason     String?   @map("reject_reason")
+  createdById      String?   @map("created_by_id")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  @@index([agencyId])
+  @@index([stage])
+  @@map("advertising_requests")
+}
+
 /// Append-only timeline ต่อ lead/deal (WF10) — ห้ามแก้/ลบ
 model DealTimeline {
   id        String   @id @default(cuid())

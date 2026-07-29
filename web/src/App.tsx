@@ -8,6 +8,7 @@ import LoginPage from './pages/LoginPage';
 import DashboardPage from './pages/DashboardPage';
 import EmployeesPage from './pages/EmployeesPage';
 import ActivityPlanPage from './pages/ActivityPlanPage';
+import AdvertisingRequestsPage from './pages/AdvertisingRequestsPage';
 import PosmPage from './pages/PosmPage';
 import ProductsPage from './pages/ProductsPage';
 import ModelsPage from './pages/ModelsPage';
@@ -150,6 +151,8 @@ export default function App() {
             <Route path="/people/master" element={<PeopleMasterPage />} />
             <Route path="/people/roles" element={<RolesPage />} />
             <Route path="/plans" element={<ActivityPlanPage />} />
+            <Route path="/advertising" element={<AdvertisingRequestsPage />} />
+            <Route path="/advertising/:id" element={<AdvertisingRequestsPage />} />
             <Route path="/posm" element={<PosmPage />} />
             <Route path="/products" element={<ProductsPage />} />
             <Route path="/models" element={<ModelsPage />} />
