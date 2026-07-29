@@ -16,6 +16,7 @@ import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useRealtime } from '../realtime/realtime';
 import RequestHelpDialog from '../components/RequestHelpDialog';
+import AuthImg from '../components/AuthImg';
 
 interface HelpEvent { id: string; type: string; message?: string; actorName?: string; createdAt: string }
 interface HelpAttachment { path: string; name: string; type?: string | null; size?: number | null }
@@ -223,13 +224,22 @@ export default function HelpRequestsPage() {
                   <Typography variant="caption" color="text.secondary" fontWeight={700}>Attachments</Typography>
                   <Stack direction="row" flexWrap="wrap" useFlexGap spacing={1} sx={{ mt: 0.5 }}>
                     {detail.attachments!.map((f) => {
-                      const url = `/api/help-requests/${detail.id}/attachment?path=${encodeURIComponent(f.path)}`;
+                      // path relative to api baseURL — โหลดผ่าน axios (แนบ token) ไม่ใช่ <img> ตรงๆ
+                      const apiPath = `/help-requests/${detail.id}/attachment?path=${encodeURIComponent(f.path)}`;
+                      const download = async () => {
+                        try {
+                          const r = await api.get(apiPath, { responseType: 'blob' });
+                          const u = URL.createObjectURL(r.data as Blob);
+                          const a = document.createElement('a'); a.href = u; a.download = f.name; a.click();
+                          URL.revokeObjectURL(u);
+                        } catch { /* ignore */ }
+                      };
                       return (
-                        <Paper key={f.path} variant="outlined" component="a" href={url} target="_blank" rel="noreferrer"
-                          sx={{ width: 96, p: 0.5, textAlign: 'center', textDecoration: 'none', color: 'inherit' }}>
+                        <Paper key={f.path} variant="outlined" onClick={download}
+                          sx={{ width: 96, p: 0.5, textAlign: 'center', cursor: 'pointer', color: 'inherit' }}>
                           <Box sx={{ height: 56, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderRadius: 1, mb: 0.3 }}>
                             {isImg(f.type)
-                              ? <Box component="img" src={url} alt={f.name} sx={{ maxWidth: '100%', maxHeight: 56, objectFit: 'cover' }} />
+                              ? <AuthImg path={apiPath} alt={f.name} sx={{ maxWidth: '100%', maxHeight: 56, objectFit: 'cover' }} />
                               : <InsertDriveFileIcon color="action" />}
                           </Box>
                           <Typography variant="caption" noWrap display="block" title={f.name}>{f.name}</Typography>
