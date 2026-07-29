@@ -87,7 +87,7 @@ export default function OfficeVisitDialog({
       setAgency(editFor.agencyId ? { id: editFor.agencyId, name: editFor.agencyName ?? '', code: editFor.agencyCode ?? undefined } : null);
       setSale(editFor.saleId ? { id: editFor.saleId, name: editFor.saleName ?? '' } : (user ? { id: user.id, name: user.name } : null));
     } else {
-      setCustomerName(''); setCustomerPhone(''); setPurpose('walk_in'); setLocation('office');
+      setCustomerName(''); setCustomerPhone(''); setPurposes([]); setLocation('office');
       setNote(''); setResult(''); setNextAction(''); setReportStatus(''); setPhotos([]);
       setAgency(null);
       setSale(user ? { id: user.id, name: user.name } : null);
