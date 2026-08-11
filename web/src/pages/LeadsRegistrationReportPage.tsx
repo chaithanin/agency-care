@@ -23,13 +23,26 @@ export default function LeadsRegistrationReportPage() {
   const [filter, setFilter] = useState<'all' | 'incomplete' | 'complete'>('all');
 
   useEffect(() => {
-    api.get('/customer-leads', { params: { scope: 'company', primary: 'all', limit: 5000 } })
-      .then((r) => {
-        const items = Array.isArray(r.data) ? r.data : (r.data?.items ?? []);
+    // Backend caps `limit` at 200 per page → must page through ALL rows so the report's
+    // totals match the Lead Registration list (which shows the true `total`).
+    (async () => {
+      try {
+        const PAGE = 200;
+        let page = 1;
+        let total = Infinity;
+        const all: Lead[] = [];
+        while (all.length < total && page <= 200 /* safety cap */) {
+          const r = await api.get('/customer-leads', { params: { scope: 'company', primary: 'all', limit: PAGE, page } });
+          const items: Lead[] = Array.isArray(r.data) ? r.data : (r.data?.items ?? []);
+          total = typeof r.data?.total === 'number' ? r.data.total : all.length + items.length;
+          all.push(...items);
+          if (items.length < PAGE) break;
+          page++;
+        }
         // ตัด virtual agency rows ออก (id ขึ้นต้น 'ag:') — รายงานนี้นับเฉพาะ lead จริง
-        setLeads(items.filter((l: Lead) => !String(l.id).startsWith('ag:')));
-      })
-      .catch((e) => { setErr(errMsg(e)); setLeads([]); });
+        setLeads(all.filter((l) => !String(l.id).startsWith('ag:')));
+      } catch (e) { setErr(errMsg(e)); setLeads([]); }
+    })();
   }, []);
 
   const enriched = useMemo(

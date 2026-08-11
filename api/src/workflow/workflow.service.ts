@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { PushService } from '../push/push.service';
+import { stripSystemFields } from '../common/sanitize';
 
 export interface WorkflowStep {
   title: string;
@@ -39,7 +40,7 @@ export class WorkflowService {
   updateTemplate(id: string, dto: Partial<{ name: string; description: string; category: string; steps: WorkflowStep[]; isActive: boolean }>) {
     return this.prisma.workflowTemplate.update({
       where: { id },
-      data: { ...dto, steps: dto.steps ? (dto.steps as any) : undefined },
+      data: { ...stripSystemFields(dto, ['createdById']), steps: dto.steps ? (dto.steps as any) : undefined },
     });
   }
 

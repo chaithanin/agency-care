@@ -89,6 +89,11 @@ export default function NewsFeedPage() {
     try { await api.post(`/announcements/${a.id}/acknowledge`); load(); if (detail) await openDetail(detail.id); }
     catch (e) { setErr(errMsg(e)); }
   };
+  // เผยแพร่ข่าว draft ของตัวเองทันทีจากหน้า feed (ทุกอันในนี้ที่ยังไม่ published = ข่าวของ user เอง)
+  const publishNow = async (a: Ann) => {
+    try { const { data } = await api.post<{ notified?: { web: number; line: number } }>(`/announcements/${a.id}/publish`); const n = data?.notified; setToast(n ? `Published — ${n.web} in-app · ${n.line} LINE` : 'Published'); load(); }
+    catch (e) { setErr(errMsg(e)); }
+  };
   const openStats = async (a: Ann) => {
     try { const { data } = await api.get(`/announcements/${a.id}/stats`); setStatsFor({ ...data, title: a.title }); }
     catch (e) { setErr(errMsg(e)); }
@@ -140,16 +145,26 @@ export default function NewsFeedPage() {
               <Box sx={{ p: 2 }}>
                 <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap alignItems="center" mb={0.5}>
                   {a.isPinned && <PushPinIcon fontSize="small" color="warning" />}
+                  {/* ข่าวของตัวเองที่ยังไม่เผยแพร่ — เตือนให้กด Publish */}
+                  {a.status === 'draft' && <Chip size="small" color="warning" label="⚠️ Draft — ยังไม่เผยแพร่" />}
+                  {a.status === 'scheduled' && <Chip size="small" color="info" variant="outlined" label="⏰ ตั้งเวลาเผยแพร่" />}
                   <Chip size="small" label={CAT_LABEL[a.category] ?? a.category} />
                   {a.priority !== 'normal' && <Chip size="small" color={PRIORITY_COLOR[a.priority]} label={a.priority} />}
                   {a.requireAck && !a.isAcknowledged && <Chip size="small" color="error" variant="outlined" label="Acknowledge required" />}
-                  {!a.isRead && <Chip size="small" color="primary" variant="outlined" label="New" />}
+                  {a.status === 'published' && !a.isRead && <Chip size="small" color="primary" variant="outlined" label="New" />}
                 </Stack>
                 <Typography variant="h6" fontWeight={800} sx={{ cursor: 'pointer' }} onClick={() => openDetail(a.id)}>{a.title}</Typography>
                 {a.summary && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{a.summary}</Typography>}
                 <Typography variant="caption" color="text.disabled" display="block" mt={0.5}>
                   {a.authorName} · {fmt(a.publishedAt)} · 👁 {a.readCount}
                 </Typography>
+
+                {a.status !== 'published' && (
+                  <Alert severity="warning" sx={{ mt: 1, py: 0.2 }}
+                    action={<Button size="small" variant="contained" color="warning" onClick={() => publishNow(a)}>🚀 Publish now</Button>}>
+                    ข่าวนี้ยังไม่เผยแพร่ — คนอื่นและ LINE ยังไม่ได้รับ
+                  </Alert>
+                )}
 
                 <Divider sx={{ my: 1.5 }} />
                 <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap>
@@ -280,6 +295,8 @@ function CreateAnnouncementDialog({ open, onClose, onSaved }: { open: boolean; o
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [preview, setPreview] = useState(false); // ต้องดูตัวอย่างก่อนถึงจะ publish ได้
+  useEffect(() => { if (open) setPreview(false); }, [open]);
   const coverRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -332,6 +349,7 @@ function CreateAnnouncementDialog({ open, onClose, onSaved }: { open: boolean; o
       <DialogTitle>New Announcement</DialogTitle>
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
+        {!preview ? (
         <Stack spacing={2} sx={{ mt: 0.5 }}>
           <TextField size="small" fullWidth label="Title *" value={title} onChange={(e) => setTitle(e.target.value)} />
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
@@ -383,13 +401,53 @@ function CreateAnnouncementDialog({ open, onClose, onSaved }: { open: boolean; o
             <FormControlLabel control={<Switch size="small" checked={isPinned} onChange={(e) => setIsPinned(e.target.checked)} />} label="Pin" />
           </Stack>
         </Stack>
+        ) : (
+          <Box sx={{ mt: 0.5 }}>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
+              👀 ตัวอย่างก่อนส่ง — ตรวจสอบให้เรียบร้อยแล้วกด Publish
+            </Typography>
+            <Paper variant="outlined" sx={{ overflow: 'hidden', borderRadius: 2 }}>
+              {coverImage && <Box component="img" src={coverImage} sx={{ width: '100%', maxHeight: 200, objectFit: 'cover', display: 'block' }} />}
+              <Box sx={{ p: 2 }}>
+                <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap alignItems="center" mb={0.5}>
+                  {isPinned && <PushPinIcon fontSize="small" color="warning" />}
+                  <Chip size="small" label={CAT_LABEL[category] ?? category} />
+                  {priority !== 'normal' && <Chip size="small" color={PRIORITY_COLOR[priority]} label={priority} />}
+                  {requireAck && <Chip size="small" color="error" variant="outlined" label="Acknowledge required" />}
+                </Stack>
+                <Typography variant="h6" fontWeight={800}>{title || '(no title)'}</Typography>
+                {summary && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{summary}</Typography>}
+                {content && <Box sx={{ mt: 1, fontSize: 14, '& img': { maxWidth: '100%' } }} dangerouslySetInnerHTML={{ __html: content }} />}
+                {attachments.length > 0 && (
+                  <Stack direction="row" spacing={0.5} mt={1} flexWrap="wrap" useFlexGap>
+                    {attachments.map((f, i) => <Chip key={i} size="small" icon={<AttachFileIcon />} label={f.name} />)}
+                  </Stack>
+                )}
+              </Box>
+            </Paper>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+              📨 ส่งถึง: {audienceType === 'all' ? 'ทุกคน (All Users)' : audienceType === 'role' ? `Roles: ${audienceRoles.map((r) => r.replace(/_/g, ' ')).join(', ') || '(ยังไม่เลือก role)'}` : audienceType}
+              {publishAt ? ` · ⏰ ตั้งเวลา ${publishAt.replace('T', ' ')}` : ' · ส่งทันทีเมื่อกด Publish'}
+            </Typography>
+          </Box>
+        )}
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose} disabled={busy}>Cancel</Button>
-        <Button onClick={() => submit(false)} disabled={!title.trim() || busy}>Save Draft</Button>
-        <Button variant="contained" onClick={() => submit(true)} disabled={!title.trim() || busy}>
-          {publishAt ? 'Save & Schedule' : 'Publish Now'}
-        </Button>
+        {!preview ? (
+          <>
+            <Button onClick={onClose} disabled={busy}>Cancel</Button>
+            <Button onClick={() => submit(false)} disabled={!title.trim() || busy}>Save Draft</Button>
+            <Button variant="contained" onClick={() => setPreview(true)} disabled={!title.trim() || busy}>Preview →</Button>
+          </>
+        ) : (
+          <>
+            <Button onClick={() => setPreview(false)} disabled={busy}>← Back to edit</Button>
+            <Button onClick={() => submit(false)} disabled={busy}>Save Draft</Button>
+            <Button variant="contained" onClick={() => submit(true)} disabled={busy}>
+              {publishAt ? '⏰ Save & Schedule' : '🚀 Publish Now'}
+            </Button>
+          </>
+        )}
       </DialogActions>
     </Dialog>
   );

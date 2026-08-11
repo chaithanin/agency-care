@@ -183,6 +183,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // ── Sales Module Phase 1 (#1 Meeting Log, #2 Task, #3 Capacity) ──
     await this.$executeRawUnsafe(`ALTER TYPE "TaskStatus" ADD VALUE IF NOT EXISTS 'cancelled'`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "agency_activity_marks" ADD COLUMN IF NOT EXISTS "tags" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "title" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "first_name" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "last_name" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "company_name" TEXT`).catch(() => {});
@@ -291,6 +292,19 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     )`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "promotions_status_dates_idx" ON "promotions"("status", "start_date", "end_date")`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "promotions_category_idx" ON "promotions"("category")`).catch(() => {});
+    // end_date optional = "until further notice"; + extra free-text content fields
+    await this.$executeRawUnsafe(`ALTER TABLE "promotions" ALTER COLUMN "end_date" DROP NOT NULL`).catch(() => {});
+    for (const col of ['promo_period_conditions', 'promo_details', 'payment_terms', 'price_inclusions', 'selling_points', 'key_message', 'sales_script', 'artwork_copy', 'disclaimer']) {
+      await this.$executeRawUnsafe(`ALTER TABLE "promotions" ADD COLUMN IF NOT EXISTS "${col}" TEXT`).catch(() => {});
+    }
+    // Cash Bonus (component of the promotion)
+    await this.$executeRawUnsafe(`ALTER TABLE "promotions" ADD COLUMN IF NOT EXISTS "cash_bonus_enabled" BOOLEAN NOT NULL DEFAULT false`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "promotions" ADD COLUMN IF NOT EXISTS "cash_bonus_amount" DOUBLE PRECISION`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "promotions" ADD COLUMN IF NOT EXISTS "cash_bonus_valid_from" DATE`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "promotions" ADD COLUMN IF NOT EXISTS "cash_bonus_valid_until" DATE`).catch(() => {});
+    for (const col of ['cash_bonus_currency', 'cash_bonus_condition', 'cash_bonus_description', 'cash_bonus_units', 'cash_bonus_customer_type', 'cash_bonus_notes']) {
+      await this.$executeRawUnsafe(`ALTER TABLE "promotions" ADD COLUMN IF NOT EXISTS "${col}" TEXT`).catch(() => {});
+    }
     await this.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "promotion_reads" (
       "id" TEXT NOT NULL,
       "promotion_id" TEXT NOT NULL,
@@ -638,7 +652,48 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       )
     `).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "unit_price_history_unit_id_created_at_idx" ON "unit_price_history"("unit_id","created_at")`).catch(() => {});
-    this.logger.log('units promo/price-history ready');
+    // Mango ERP integration keys (prepared; not connected until MANGO_SYNC_TOKEN is set)
+    await this.$executeRawUnsafe(`ALTER TABLE "units" ADD COLUMN IF NOT EXISTS "external_id" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "units" ADD COLUMN IF NOT EXISTS "source" TEXT DEFAULT 'system'`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "units_external_id_idx" ON "units"("external_id")`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "projects" ADD COLUMN IF NOT EXISTS "external_id" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "projects" ADD COLUMN IF NOT EXISTS "source" TEXT DEFAULT 'system'`).catch(() => {});
+    this.logger.log('units promo/price-history + Mango ERP keys ready');
+
+    // #4 P2 — CRM Calling + AI-ready call history
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "call_history" (
+        "id" TEXT PRIMARY KEY,
+        "lead_id" TEXT, "agency_id" TEXT, "employee_id" TEXT,
+        "direction" TEXT NOT NULL DEFAULT 'outbound',
+        "from_number" TEXT, "to_number" TEXT,
+        "status" TEXT NOT NULL DEFAULT 'completed',
+        "started_at" TIMESTAMP(3), "ended_at" TIMESTAMP(3), "duration_sec" INTEGER,
+        "recording_url" TEXT, "transcript" TEXT, "summary" TEXT,
+        "key_points" JSONB, "follow_up" TEXT, "action_items" JSONB,
+        "provider" TEXT, "external_call_id" TEXT, "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "call_history" ADD COLUMN IF NOT EXISTS "contact_name" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "call_history" ADD COLUMN IF NOT EXISTS "device_name" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "call_history_lead_id_idx" ON "call_history"("lead_id")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "call_history_employee_created_idx" ON "call_history"("employee_id","created_at")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "call_history_external_call_id_key" ON "call_history"("external_call_id") WHERE "external_call_id" IS NOT NULL`).catch(() => {});
+    this.logger.log('call_history (#4 Calling) ready');
+
+    // HR-00047 — Price List PDF files (versioned, effective/expiry dates)
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "price_list_files" (
+        "id" TEXT PRIMARY KEY,
+        "project" TEXT, "file_url" TEXT NOT NULL, "file_name" TEXT NOT NULL,
+        "effective_date" DATE, "expiry_date" DATE,
+        "version" INTEGER NOT NULL DEFAULT 1, "note" TEXT,
+        "is_active" BOOLEAN NOT NULL DEFAULT true, "uploaded_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "price_list_files_project_created_idx" ON "price_list_files"("project","created_at")`).catch(() => {});
+    this.logger.log('price_list_files (HR-00047) ready');
 
     // Unit requests (hold/booking/quotation/inquiry จาก Price List — GTG sales flow)
     await this.$executeRawUnsafe(`
@@ -1257,6 +1312,39 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "tasks_deal_id_idx" ON "tasks"("deal_id")`).catch(() => {});
     this.logger.log('deal_stages + booking deal columns ready');
 
+    // #17 — Simplified 7-stage Kanban (+ Closed/Cancelled). Reuse existing keys where possible to
+    // minimise remaps. ON CONFLICT DO UPDATE enforces the new label/order/flags (redesign = source of truth).
+    const KANBAN17: [string, string, string, number, boolean, boolean][] = [
+      ['holding', 'Holding', '#78909C', 10, false, false],
+      ['reserve', 'Reservation', '#FFA726', 20, false, false],
+      ['open', 'Open', '#64748B', 30, false, false],
+      ['first_follow_up', '1st Follow Up', '#EC407A', 40, false, false],
+      ['second_follow_up', '2nd Follow Up', '#AB47BC', 50, false, false],
+      ['third_follow_up', '3rd Follow Up', '#7E57C2', 60, false, false],
+      ['missed', 'Missed', '#8D6E63', 70, false, false],
+      ['completed', 'Closed Deals', '#2E7D32', 100, true, false],
+      ['cancelled', 'Cancelled', '#B0593E', 110, false, true],
+    ];
+    for (const [key, label, color, order, isWon, isLost] of KANBAN17) {
+      await this.$executeRawUnsafe(
+        `INSERT INTO "deal_stages" ("id","key","label","color","sort_order","is_won","is_lost","is_active","updated_at")
+         VALUES (gen_random_uuid()::text,$1,$2,$3,$4,$5,$6,true,CURRENT_TIMESTAMP)
+         ON CONFLICT ("key") DO UPDATE SET "label"=$2,"color"=$3,"sort_order"=$4,"is_won"=$5,"is_lost"=$6,"is_active"=true,"updated_at"=CURRENT_TIMESTAMP`,
+        key, label, color, order, isWon, isLost,
+      ).catch(() => {});
+    }
+    // remap deals จาก stage เก่า → 7 stage ใหม่ (idempotent: หลังรันครั้งแรก key เก่าไม่มีแล้ว)
+    await this.$executeRawUnsafe(`UPDATE "bookings" SET "status"='holding' WHERE "status"='register_only'`).catch(() => {});
+    await this.$executeRawUnsafe(`UPDATE "bookings" SET "status"='open' WHERE "status" IN ('sent_quotation','meet_closer')`).catch(() => {});
+    await this.$executeRawUnsafe(`UPDATE "bookings" SET "status"='first_follow_up' WHERE "status"='not_meet_closer'`).catch(() => {});
+    await this.$executeRawUnsafe(`UPDATE "bookings" SET "status"='second_follow_up' WHERE "status"='negotiation'`).catch(() => {});
+    await this.$executeRawUnsafe(`UPDATE "bookings" SET "status"='reserve' WHERE "status" IN ('booking_request','booking','deposit','contract','transfer')`).catch(() => {});
+    // ปิดใช้งาน stage เก่าที่ยุบไปแล้ว — board จะไม่โชว์เป็นคอลัมน์อีก
+    await this.$executeRawUnsafe(
+      `UPDATE "deal_stages" SET "is_active"=false WHERE "key" IN ('register_only','sent_quotation','not_meet_closer','meet_closer','negotiation','booking_request','booking','deposit','contract','transfer')`,
+    ).catch(() => {});
+    this.logger.log('Kanban 7-stage redesign (#17) ready');
+
     // VisitReport: ฟิลด์ conversation (mandatory report gate — เฟส 1)
     await this.$executeRawUnsafe(`ALTER TABLE "visit_reports" ADD COLUMN IF NOT EXISTS "conversation" TEXT`).catch(() => {});
     // ปลดบังคับ GPS: check-in lat/lng/distance เป็น nullable (รองรับคอมพิวเตอร์ที่ไม่มี GPS)
@@ -1312,7 +1400,12 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // ── Agency LINE onboarding (push broadcasts to agencies) ──
     await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "line_user_id" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "line_bind_code" TEXT`).catch(() => {});
-    this.logger.log('Agency LINE columns ready');
+    // #4 P1 — WhatsApp + communication preference
+    await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "whatsapp" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "communication_preference" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "line_oa" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TYPE "AuditAction" ADD VALUE IF NOT EXISTS 'communication'`).catch(() => {});
+    this.logger.log('Agency LINE/WhatsApp columns ready');
 
     // ── Workflow / Task automation engine ──
     await this.$executeRawUnsafe(`
@@ -1423,6 +1516,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
         "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
       )`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "customer_records_lead_kind_idx" ON "customer_records" ("customer_lead_id","kind")`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_records" ADD COLUMN IF NOT EXISTS "edited_by_id" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_records" ADD COLUMN IF NOT EXISTS "edited_at" TIMESTAMP(3)`).catch(() => {});
     this.logger.log('CustomerLead + records tables ready');
 
     // Office Visit (Walk-in / Customer Visit Check-in with Photo)
@@ -1680,6 +1775,21 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "advertising_requests_agency_idx" ON "advertising_requests" ("agency_id")`).catch(() => {});
     this.logger.log('Advertising request table ready');
 
+    // ── Advertising Modules 2–6: lifecycle sub-records + post-campaign evaluation ──
+    await this.$executeRawUnsafe(`ALTER TABLE "advertising_requests" ADD COLUMN IF NOT EXISTS "evaluation" JSONB`).catch(() => {});
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "advertising_entries" (
+        "id" TEXT PRIMARY KEY,
+        "request_id" TEXT NOT NULL,
+        "kind" TEXT NOT NULL,
+        "data" JSONB NOT NULL DEFAULT '{}',
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "advertising_entries_request_kind_idx" ON "advertising_entries" ("request_id", "kind")`).catch(() => {});
+    this.logger.log('Advertising entries table ready');
+
     // ── ตรวจก่อนวางแผน (P): ADS / Promotion / Open-Close ──
     await this.$executeRawUnsafe(
       `ALTER TABLE "agency_activity_marks" ADD COLUMN IF NOT EXISTS "pre_check" JSONB`,
@@ -1871,5 +1981,115 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
         cuid('pos', i), pos.code, pos.name, pos.dept, (i + 1) * 10,
       ).catch(() => {});
     }
+
+    // ── Social Media Management / Social Publisher (docs/social-media/*) ──
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "social_accounts" (
+        "id" TEXT NOT NULL,
+        "platform" TEXT NOT NULL,
+        "account_ref" TEXT NOT NULL,
+        "account_name" TEXT NOT NULL,
+        "username" TEXT,
+        "profile_image_url" TEXT,
+        "status" TEXT NOT NULL DEFAULT 'connected',
+        "connected_by_id" TEXT,
+        "token_cipher" TEXT,
+        "refresh_cipher" TEXT,
+        "token_expires_at" TIMESTAMP(3),
+        "scopes" JSONB NOT NULL DEFAULT '[]',
+        "meta" JSONB NOT NULL DEFAULT '{}',
+        "last_sync_at" TIMESTAMP(3),
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "social_accounts_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "social_accounts_platform_status" ON "social_accounts"("platform","status")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "social_accounts_connected_by" ON "social_accounts"("connected_by_id")`).catch(() => {});
+    // Centralized-connection change request: org (forward-compat), no-duplicate constraint, status vocabulary.
+    await this.$executeRawUnsafe(`ALTER TABLE "social_accounts" ADD COLUMN IF NOT EXISTS "organization_id" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`UPDATE "social_accounts" SET "status" = 'active' WHERE "status" = 'connected'`).catch(() => {});
+    await this.$executeRawUnsafe(`UPDATE "social_accounts" SET "status" = 'token_expired' WHERE "status" = 'expired'`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "social_accounts_platform_ref" ON "social_accounts"("platform","account_ref")`).catch(() => {});
+
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "social_posts" (
+        "id" TEXT NOT NULL,
+        "status" TEXT NOT NULL DEFAULT 'draft',
+        "body" TEXT NOT NULL DEFAULT '',
+        "media" JSONB NOT NULL DEFAULT '[]',
+        "context" JSONB NOT NULL DEFAULT '{}',
+        "created_by_id" TEXT,
+        "scheduled_at" TIMESTAMP(3),
+        "timezone" TEXT NOT NULL DEFAULT 'Asia/Bangkok',
+        "idempotency_key" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "social_posts_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "social_posts_idempotency_key" ON "social_posts"("idempotency_key")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "social_posts_status_scheduled" ON "social_posts"("status","scheduled_at")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "social_posts_created_by" ON "social_posts"("created_by_id")`).catch(() => {});
+
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "social_post_targets" (
+        "id" TEXT NOT NULL,
+        "post_id" TEXT NOT NULL,
+        "account_id" TEXT NOT NULL,
+        "platform" TEXT NOT NULL,
+        "status" TEXT NOT NULL DEFAULT 'pending',
+        "adapted_body" TEXT,
+        "remote_post_id" TEXT,
+        "remote_url" TEXT,
+        "error_code" TEXT,
+        "error_message" TEXT,
+        "attempts" INTEGER NOT NULL DEFAULT 0,
+        "next_attempt_at" TIMESTAMP(3),
+        "published_at" TIMESTAMP(3),
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "social_post_targets_pkey" PRIMARY KEY ("id"),
+        CONSTRAINT "social_post_targets_post_fk" FOREIGN KEY ("post_id") REFERENCES "social_posts"("id") ON DELETE CASCADE,
+        CONSTRAINT "social_post_targets_account_fk" FOREIGN KEY ("account_id") REFERENCES "social_accounts"("id") ON DELETE CASCADE
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "social_post_targets_status_next" ON "social_post_targets"("status","next_attempt_at")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "social_post_targets_post" ON "social_post_targets"("post_id")`).catch(() => {});
+
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "social_post_analytics" (
+        "id" TEXT NOT NULL,
+        "target_id" TEXT NOT NULL,
+        "impressions" INTEGER NOT NULL DEFAULT 0,
+        "reach" INTEGER NOT NULL DEFAULT 0,
+        "likes" INTEGER NOT NULL DEFAULT 0,
+        "comments" INTEGER NOT NULL DEFAULT 0,
+        "shares" INTEGER NOT NULL DEFAULT 0,
+        "views" INTEGER NOT NULL DEFAULT 0,
+        "clicks" INTEGER NOT NULL DEFAULT 0,
+        "raw" JSONB NOT NULL DEFAULT '{}',
+        "fetched_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "social_post_analytics_pkey" PRIMARY KEY ("id"),
+        CONSTRAINT "social_post_analytics_target_fk" FOREIGN KEY ("target_id") REFERENCES "social_post_targets"("id") ON DELETE CASCADE
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "social_post_analytics_target" ON "social_post_analytics"("target_id")`).catch(() => {});
+
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "social_oauth_states" (
+        "id" TEXT NOT NULL,
+        "state" TEXT NOT NULL,
+        "platform" TEXT NOT NULL,
+        "user_id" TEXT,
+        "code_verifier" TEXT,
+        "redirect_uri" TEXT,
+        "expires_at" TIMESTAMP(3) NOT NULL,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "social_oauth_states_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "social_oauth_states_state" ON "social_oauth_states"("state")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "social_oauth_states_expires" ON "social_oauth_states"("expires_at")`).catch(() => {});
   }
 }

@@ -1,4 +1,5 @@
 import { useState, type RefObject } from 'react';
+import { toast } from '../components/toast';
 import { Button, CircularProgress } from '@mui/material';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
 import { useT } from '../i18n';
@@ -49,7 +50,7 @@ export function PdfExportButton({
       await exportElementToPdf(targetRef.current, filename);
     } catch (e) {
       // eslint-disable-next-line no-alert
-      alert(t('pdf.exportError') + (e as Error).message);
+      toast.error(t('pdf.exportError') + (e as Error).message);
     } finally {
       setBusy(false);
     }

@@ -22,18 +22,27 @@ export class BroadcastService {
 
     // recipients: agency vs employee. agency มี lineUserId ต่างหาก (ผูกผ่าน bot); ไม่มี BroadcastRecipient FK จึงไม่บันทึกรายตัว
     const isAgency = broadcast.recipientType === 'agency';
+    const empWhere = this.buildEmployeeWhere(broadcast.recipientType, broadcast.recipientIds, broadcast.recipientFilter as any);
+    const agencyWhere = broadcast.recipientIds?.length ? { id: { in: broadcast.recipientIds } } : {};
     const recipients: { id: string; lineUserId: string }[] = isAgency
       ? (await this.db.agency.findMany({
-          where: {
-            lineUserId: { not: null },
-            ...(broadcast.recipientIds?.length ? { id: { in: broadcast.recipientIds } } : {}),
-          },
+          where: { lineUserId: { not: null }, ...agencyWhere },
           select: { id: true, lineUserId: true },
         })).map((a) => ({ id: a.id, lineUserId: a.lineUserId! }))
       : (await this.db.employee.findMany({
-          where: { ...this.buildEmployeeWhere(broadcast.recipientType, broadcast.recipientIds, broadcast.recipientFilter as any), lineUserId: { not: null } },
+          where: { ...empWhere, lineUserId: { not: null } },
           select: { id: true, lineUserId: true },
         })).map((e) => ({ id: e.id, lineUserId: e.lineUserId! }));
+
+    // Diagnostics so "0 sent" tells the user WHY (wrong audience vs. nobody linked):
+    //   matchedTotal = people in this audience regardless of LINE
+    //   totalLinked  = everyone in the system who has linked LINE (proves links persisted)
+    const matchedTotal = isAgency
+      ? await this.db.agency.count({ where: agencyWhere })
+      : await this.db.employee.count({ where: empWhere });
+    const totalLinked = isAgency
+      ? await this.db.agency.count({ where: { lineUserId: { not: null } } })
+      : await this.db.employee.count({ where: { lineUserId: { not: null } } });
 
     const token = this.config.get<string>('LINE_CHANNEL_ACCESS_TOKEN', '');
     const message = this.buildLineMessage(broadcast);
@@ -103,7 +112,7 @@ export class BroadcastService {
       },
     });
 
-    return { ok: true, sentCount, failedCount, status: updated.status };
+    return { ok: true, sentCount, failedCount, status: updated.status, matchedTotal, withLine: recipients.length, totalLinked };
   }
 
   buildEmployeeWhere(

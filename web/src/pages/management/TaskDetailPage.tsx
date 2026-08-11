@@ -18,7 +18,8 @@ interface Detail {
   assignedBy?: string | null; assignedByPosition?: string | null;
   report?: Rpt | null;
 }
-interface Rpt { discussionSummary?: string; customerFeedback?: string; visitResult?: string; nextFollowUpDate?: string; tags?: string[]; managerComment?: string }
+interface Photo { url: string; name?: string }
+interface Rpt { discussionSummary?: string; customerFeedback?: string; visitResult?: string; nextFollowUpDate?: string; tags?: string[]; managerComment?: string; photos?: Photo[] }
 const REPORT_TAGS = ['Interested', 'Not Interested', 'Follow Up', 'Booking Soon', 'Negotiation', 'No Response', 'VIP', 'Call Back'];
 const STATUS_TEXT: Record<string, string> = { pending: 'Assigned', in_progress: 'In Progress', waiting: 'Waiting', submitted: 'Pending Approval', done: 'Completed', cancelled: 'Cancelled' };
 
@@ -43,7 +44,21 @@ export default function TaskDetailPage() {
   const [team, setTeam] = useState<{ employeeId: string; name: string; position?: string }[]>([]);
   const [reassignTo, setReassignTo] = useState('');
   const [rpt, setRpt] = useState<Rpt>({});
+  const [uploading, setUploading] = useState(false);
   useEffect(() => { if (t?.report) setRpt(t.report); }, [t?.report]);
+  const uploadPhotos = async (files: FileList | null) => {
+    if (!files?.length) return;
+    setUploading(true); setErr('');
+    try {
+      const added: Photo[] = [];
+      for (const file of Array.from(files)) {
+        const fd = new FormData(); fd.append('file', file);
+        const { data } = await api.post<Photo>('/management/tasks/upload', fd);
+        added.push(data);
+      }
+      setRpt((r) => ({ ...r, photos: [...(r.photos ?? []), ...added] }));
+    } catch (e) { setErr(errMsg(e)); } finally { setUploading(false); }
+  };
   const rptDone = !!(rpt.discussionSummary?.trim() && rpt.customerFeedback?.trim() && rpt.visitResult?.trim() && rpt.nextFollowUpDate && (rpt.tags?.length ?? 0) > 0);
   const submitReport = async () => {
     setBusy(true); setErr('');
@@ -174,6 +189,22 @@ export default function TaskDetailPage() {
                       })}
                     </Box>
                   </Box>
+                  <Box>
+                    <Typography variant="caption" color="text.secondary">Photos (optional)</Typography>
+                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mt: 0.5, alignItems: 'center' }}>
+                      {(rpt.photos ?? []).map((ph, i) => (
+                        <Box key={i} sx={{ position: 'relative' }}>
+                          <Box component="img" src={ph.url} alt={ph.name} sx={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 1, border: '1px solid', borderColor: 'divider' }} />
+                          <Chip label="✕" size="small" onClick={() => setRpt((r) => ({ ...r, photos: (r.photos ?? []).filter((_, j) => j !== i) }))}
+                            sx={{ position: 'absolute', top: -8, right: -8, height: 22, minWidth: 22, cursor: 'pointer', bgcolor: 'error.main', color: '#fff', '& .MuiChip-label': { px: 0.6 } }} />
+                        </Box>
+                      ))}
+                      <Button component="label" variant="outlined" size="small" disabled={uploading} sx={{ width: 72, height: 72, minWidth: 72, borderStyle: 'dashed' }}>
+                        {uploading ? <CircularProgress size={20} /> : '＋'}
+                        <input hidden type="file" accept="image/*" multiple onChange={(e) => { void uploadPhotos(e.target.files); e.currentTarget.value = ''; }} />
+                      </Button>
+                    </Box>
+                  </Box>
                 </Stack>
               </Paper>
               <Button fullWidth variant="contained" sx={bigBtn} disabled={busy || !rptDone} onClick={submitReport}>Send for review</Button>
@@ -195,6 +226,18 @@ export default function TaskDetailPage() {
                 <div><b>Next Follow-up:</b> {t.report.nextFollowUpDate ?? '—'}</div>
                 <div><b>Tags:</b> {(t.report.tags ?? []).join(', ') || '—'}</div>
               </Stack>
+              {(t.report.photos?.length ?? 0) > 0 && (
+                <Box sx={{ mt: 1.5 }}>
+                  <Typography variant="caption" color="text.secondary">Photos ({t.report.photos!.length})</Typography>
+                  <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mt: 0.5 }}>
+                    {t.report.photos!.map((ph, i) => (
+                      <a key={i} href={ph.url} target="_blank" rel="noreferrer">
+                        <Box component="img" src={ph.url} alt={ph.name} sx={{ width: 96, height: 96, objectFit: 'cover', borderRadius: 1, border: '1px solid', borderColor: 'divider' }} />
+                      </a>
+                    ))}
+                  </Box>
+                </Box>
+              )}
             </Paper>
           )}
           {t.status === 'submitted' && isManager && (
@@ -213,6 +256,41 @@ export default function TaskDetailPage() {
           )}
         </Stack>
       </Paper>
+
+      {/* Audit trail — lifecycle of this task from the timestamps we record */}
+      {(() => {
+        const steps = [
+          { label: 'Created / Assigned', at: t.createdAt, who: t.assignedBy, done: true },
+          { label: 'Started', at: t.startedAt, done: !!t.startedAt },
+          { label: 'Sent for review', at: t.submittedAt, done: !!t.submittedAt },
+          t.rejectReason
+            ? { label: 'Sent back for revision', at: null as string | null | undefined, who: t.rejectReason, done: true, warn: true }
+            : { label: 'Approved & closed', at: t.approvedAt, done: !!t.approvedAt },
+        ];
+        const fmt = (d?: string | null) => (d ? new Date(d).toLocaleString() : '');
+        return (
+          <Paper sx={{ p: 3, borderRadius: 2, mt: 2 }}>
+            <Typography sx={{ fontSize: BIG.sub, fontWeight: 800, mb: 2 }}>Activity history</Typography>
+            <Stack spacing={0}>
+              {steps.map((s, i) => (
+                <Stack key={i} direction="row" spacing={1.5} alignItems="flex-start">
+                  <Stack alignItems="center" sx={{ minWidth: 24 }}>
+                    <Box sx={{ width: 14, height: 14, borderRadius: '50%', mt: 0.6,
+                      bgcolor: s.done ? ((s as { warn?: boolean }).warn ? 'warning.main' : 'success.main') : 'action.disabledBackground',
+                      border: '2px solid', borderColor: s.done ? 'transparent' : 'divider' }} />
+                    {i < steps.length - 1 && <Box sx={{ width: 2, flex: 1, minHeight: 26, bgcolor: 'divider' }} />}
+                  </Stack>
+                  <Box sx={{ pb: 2 }}>
+                    <Typography sx={{ fontSize: BIG.body, fontWeight: 700, color: s.done ? 'text.primary' : 'text.disabled' }}>{s.label}</Typography>
+                    {s.who && <Typography sx={{ fontSize: 14 }} color="text.secondary">{s.who}</Typography>}
+                    {s.at && <Typography sx={{ fontSize: 13 }} color="text.secondary">{fmt(s.at)}</Typography>}
+                  </Box>
+                </Stack>
+              ))}
+            </Stack>
+          </Paper>
+        );
+      })()}
 
       {/* มอบหมายต่อ (Reassign) — Management เปลี่ยนผู้รับผิดชอบได้ตอนแก้ไข */}
       {isManager && t.status !== 'done' && t.status !== 'cancelled' && (

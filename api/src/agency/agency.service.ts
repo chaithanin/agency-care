@@ -487,6 +487,16 @@ export class AgencyService {
     }
   }
 
+  // HR-00046 — log a communication action (WhatsApp / LINE opened) → shows in the agency timeline
+  async logCommunication(user: RequestUser, id: string, channel: string) {
+    const ch = ['whatsapp', 'line', 'line_oa', 'phone', 'email'].includes(channel) ? channel : 'other';
+    const label: Record<string, string> = { whatsapp: 'WhatsApp', line: 'LINE', line_oa: 'LINE OA', phone: 'Phone', email: 'Email' };
+    await this.prisma.auditLog.create({
+      data: { userId: user?.id ?? null, action: 'communication', entity: 'agency', entityId: id, metadata: { channel: ch, note: `Opened ${label[ch] ?? ch} chat` } },
+    }).catch(() => {});
+    return { ok: true, channel: ch };
+  }
+
   /**
    * สิทธิ์เข้าถึง agency ระดับ record (ดูรายละเอียด/timeline/staff/commission/ไฟล์):
    *   manager/super_admin/admin/closer → เข้าถึงได้ทั้งหมด

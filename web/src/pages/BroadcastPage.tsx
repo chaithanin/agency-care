@@ -232,11 +232,18 @@ export default function BroadcastPage() {
   const sendNow = async (id: string) => {
     try {
       setLoading(true);
-      const r = await api.post<{ ok: boolean; sentCount: number; failedCount: number }>(`/broadcasts/${id}/send`);
-      if (r.data.sentCount > 0) {
-        flash(`Sent successfully to ${r.data.sentCount} recipient(s)${r.data.failedCount > 0 ? ` (${r.data.failedCount} failed)` : ''}`);
+      const r = await api.post<{ ok: boolean; sentCount: number; failedCount: number; matchedTotal?: number; withLine?: number; totalLinked?: number }>(`/broadcasts/${id}/send`);
+      const d = r.data;
+      if (d.sentCount > 0) {
+        flash(`Sent successfully to ${d.sentCount} recipient(s)${d.failedCount > 0 ? ` (${d.failedCount} failed)` : ''}`);
+      } else if ((d.totalLinked ?? 0) === 0) {
+        flash('0 sent — no one has linked their LINE yet. Ask staff to link LINE (LIFF app), or add their LINE User ID under Employees.', true);
+      } else if ((d.matchedTotal ?? 0) === 0) {
+        flash('0 sent — no staff match this audience. Change the recipient group (Sales / Closer / Individual…).', true);
+      } else if ((d.withLine ?? 0) === 0) {
+        flash(`0 sent — ${d.matchedTotal} staff match this audience but none of them have linked LINE (${d.totalLinked} linked in other groups). Pick the right group or have these staff link LINE.`, true);
       } else {
-        flash(`No recipients with a LINE ID — 0 sent (please check employee LINE User IDs)`, true);
+        flash(`0 sent — ${d.failedCount} failed. Check the LINE token / logs.`, true);
       }
       loadAll();
     } catch (e) { flash(errMsg(e), true); } finally { setLoading(false); }

@@ -57,6 +57,7 @@ import TimerIcon from '@mui/icons-material/Timer';
 import AssignmentLateIcon from '@mui/icons-material/AssignmentLate';
 import ThumbUpIcon from '@mui/icons-material/ThumbUp';
 import { api, errMsg } from '../api/client';
+import { toast } from '../components/toast';
 import { useT } from '../i18n';
 import AddEmployeeDialog from '../components/AddEmployeeDialog';
 import { ExportPdfButton } from '../components/ExportPdfButton';
@@ -270,7 +271,7 @@ export default function EmployeesPage() {
   };
   // ──────────────────────────────────────────────────────────────────────────
 
-  const load = () => api.get('/employees').then((r) => setRows(Array.isArray(r.data) ? r.data : [])).catch(() => {});
+  const load = () => api.get('/employees').then((r) => setRows(Array.isArray(r.data) ? r.data : [])).catch((e) => toast.error(errMsg(e) || 'Failed to load employees — please refresh.'));
   const loadUsers = () => api.get('/users').then((r) => setUsers(r.data)).catch(() => {});
   useEffect(() => {
     load();

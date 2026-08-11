@@ -3,9 +3,10 @@ import { OfficeVisitController } from './office-visit.controller';
 import { OfficeVisitService } from './office-visit.service';
 import { PrismaModule } from '../prisma/prisma.module';
 import { AutomationModule } from '../automation/automation.module';
+import { NotificationModule } from '../notification/notification.module';
 
 @Module({
-  imports: [PrismaModule, AutomationModule],
+  imports: [PrismaModule, AutomationModule, NotificationModule],
   controllers: [OfficeVisitController],
   providers: [OfficeVisitService],
   exports: [OfficeVisitService],

@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { randomUUID } from 'crypto';
+import { stripSystemFields } from '../common/sanitize';
 
 const MONTH_TH = ['','มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน',
   'กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'];
@@ -180,7 +181,7 @@ export class DocsService {
 
     const updated = await this.prisma.documentRecord.update({
       where: { id },
-      data: dto as never,
+      data: stripSystemFields(dto, ['createdById', 'status', 'docNo']) as never,
       include: this.include(),
     });
     await this.audit(id, userId, 'edit');
@@ -280,12 +281,12 @@ export class DocsService {
   async addRow(id: string, dto: Record<string, unknown>) {
     const count = await this.prisma.docRow.count({ where: { documentId: id } });
     return this.prisma.docRow.create({
-      data: { ...dto, documentId: id, sortOrder: count } as never,
+      data: { ...stripSystemFields(dto, ['documentId', 'sortOrder']), documentId: id, sortOrder: count } as never,
     });
   }
 
   async updateRow(documentId: string, rowId: string, dto: Record<string, unknown>) {
-    return this.prisma.docRow.update({ where: { id: rowId }, data: dto as never });
+    return this.prisma.docRow.update({ where: { id: rowId }, data: stripSystemFields(dto, ['documentId']) as never });
   }
 
   async deleteRow(documentId: string, rowId: string) {

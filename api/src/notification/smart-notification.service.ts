@@ -71,6 +71,103 @@ export class SmartNotificationService {
     return s?.isEnabled ?? true;
   }
 
+  /**
+   * One-shot LINE health check for the Communication → LINE Checker page.
+   * Reports every condition a report/message must pass to reach LINE.
+   */
+  async lineHealth() {
+    const [bot, quota] = await Promise.all([this.line.getBotInfo(), this.line.quota()]);
+
+    const emps = await this.prisma.employee.findMany({
+      where: { isActive: true },
+      select: { id: true, name: true, position: true, lineUserId: true },
+    }).catch(() => []);
+    const linked = emps.filter((e) => e.lineUserId);
+    const linkedList = linked.map((e) => ({ id: e.id, name: e.name, position: e.position ?? null }));
+    const notLinked = emps.filter((e) => !e.lineUserId).map((e) => ({ id: e.id, name: e.name, position: e.position ?? null }));
+    const byPositionLinked: Record<string, number> = {};
+    for (const e of linked) { const p = e.position || 'none'; byPositionLinked[p] = (byPositionLinked[p] || 0) + 1; }
+
+    const [agencyTotal, agencyLinked] = await Promise.all([
+      this.prisma.agency.count().catch(() => 0),
+      this.prisma.agency.count({ where: { lineUserId: { not: null } } }).catch(() => 0),
+    ]);
+
+    // Friend-of-OA check: getProfile succeeds only if the user has added the OA (and the id is valid).
+    const friends: { checked: number; reachable: number; unreachable: { id: string; name: string }[] } = { checked: 0, reachable: 0, unreachable: [] };
+    if (this.line.enabled && linked.length) {
+      const results = await Promise.all(linked.map(async (e) => ({ e, prof: await this.line.getProfile(e.lineUserId!) })));
+      friends.checked = results.length;
+      for (const { e, prof } of results) {
+        if (prof) friends.reachable++;
+        else friends.unreachable.push({ id: e.id, name: e.name });
+      }
+    }
+
+    return {
+      token: { set: this.line.enabled, bot },
+      quota,
+      employees: { totalActive: emps.length, linked: linked.length, notLinkedCount: notLinked.length, linkedList, notLinked, byPositionLinked },
+      agencies: { total: agencyTotal, linked: agencyLinked },
+      friends,
+      minInstances: process.env.K_SERVICE ? 'cloud-run' : 'local', // schedulers need min-instances=1 on Cloud Run
+    };
+  }
+
+  /** LINE message-sending report — every LINE send attempt (sent / failed) with recipient + reason. */
+  async lineReport(params: { from?: string; to?: string; limit?: number }) {
+    const where: Record<string, unknown> = { channel: 'line' };
+    if (params.from || params.to) {
+      const range: { gte?: Date; lte?: Date } = {};
+      if (params.from) range.gte = new Date(params.from);
+      if (params.to) range.lte = new Date(`${params.to}T23:59:59.999Z`);
+      where.createdAt = range;
+    }
+    const rows = await this.prisma.notificationLog.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      take: Math.min(params.limit ?? 1000, 5000),
+      include: { recipient: { select: { name: true, code: true } } },
+    }).catch(() => [] as any[]);
+
+    const sent = rows.filter((r) => r.status === 'sent').length;
+    const failed = rows.filter((r) => r.status === 'failed').length;
+    return {
+      summary: { total: rows.length, sent, failed, skipped: rows.length - sent - failed },
+      rows: rows.map((r) => ({
+        id: r.id,
+        at: (r.sentAt ?? r.createdAt),
+        notifType: r.notifType,
+        recipient: r.recipient?.name ?? r.recipientId,
+        code: r.recipient?.code ?? '',
+        role: r.role ?? '',
+        status: r.status,
+        message: r.messageBody ?? '',
+        error: r.errorMsg ?? '',
+      })),
+    };
+  }
+
+  /** Send a test LINE message to a specific linked staff member (for admins with no employee record). */
+  async lineTest(employeeId: string) {
+    if (!this.line.enabled) return { ok: false, reason: 'no_token', message: 'LINE_CHANNEL_ACCESS_TOKEN is not set.' };
+    const emp = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { lineUserId: true, name: true } }).catch(() => null);
+    if (!emp) return { ok: false, reason: 'not_found', message: 'Staff not found.' };
+    if (!emp.lineUserId) return { ok: false, reason: 'not_linked', message: `${emp.name} has not linked LINE.` };
+    const ok = await this.line.pushText(emp.lineUserId, `✅ LINE test — ${emp.name}, Agency Care can reach you. If you see this, LINE delivery works.`);
+    return { ok, reason: ok ? 'sent' : 'push_failed', message: ok ? `Test sent to ${emp.name} — check their LINE.` : `Push to ${emp.name} failed — they may not have added the OA as a friend, or the monthly quota is exhausted.` };
+  }
+
+  /** Send a test message to the current user's own linked LINE — end-to-end proof. */
+  async lineTestSelf(employeeId?: string) {
+    if (!employeeId) return { ok: false, reason: 'no_employee', message: 'Your account has no employee record.' };
+    const emp = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { lineUserId: true, name: true } }).catch(() => null);
+    if (!emp?.lineUserId) return { ok: false, reason: 'not_linked', message: 'You have not linked your LINE account yet.' };
+    if (!this.line.enabled) return { ok: false, reason: 'no_token', message: 'LINE_CHANNEL_ACCESS_TOKEN is not set.' };
+    const ok = await this.line.pushText(emp.lineUserId, `✅ LINE test — Agency Care can reach you, ${emp.name}. If you see this, your LINE is fully connected.`);
+    return { ok, reason: ok ? 'sent' : 'push_failed', message: ok ? 'Test message sent — check your LINE.' : 'Push failed — you may not have added the OA as a friend, or the monthly quota is exhausted.' };
+  }
+
   // ============================================================
   // Log helper
   // ============================================================
@@ -689,16 +786,44 @@ export class SmartNotificationService {
   @Cron('35 8 * * 1-6', { timeZone: 'Asia/Bangkok' })
   async runFiveDayAlert() {
     const fiveDaysAgo = new Date(Date.now() - 5 * 86400000);
-    const overduePlans = await this.prisma.visitPlan.findMany({
+    // Only genuinely UN-executed plans: no site check-in, no report, still open, older than 5 days.
+    // (A check-in/report already flips the plan to 'done' — this also guards partially-updated rows.)
+    const overduePlansRaw = await this.prisma.visitPlan.findMany({
       where: {
         status: { in: ['pending', 'waiting_confirmation', 'confirmed'] },
         planDate: { lte: fiveDaysAgo },
+        checkin: { is: null },
+        report: { is: null },
       },
       include: {
         employee: { select: { id: true, name: true, lineUserId: true } },
         agency: { select: { name: true, code: true } },
       },
     });
+
+    // Drop plans that were actually handled another way after the plan date — a completed Office Visit
+    // for that agency, or a logged Agency-Matrix activity (Call/LINE/Visit…) by that sales for that agency.
+    // Prevents false "pending over 5 days" alerts once a report has been submitted (the Lennie case).
+    let overduePlans = overduePlansRaw;
+    const agencyIds = [...new Set(overduePlansRaw.map((p) => p.agencyId))];
+    if (agencyIds.length) {
+      const [ovs, marks] = await Promise.all([
+        this.prisma.officeVisit.findMany({ where: { agencyId: { in: agencyIds }, status: 'completed' }, select: { agencyId: true, visitAt: true } }).catch(() => [] as { agencyId: string | null; visitAt: Date }[]),
+        this.prisma.agencyActivityMark.findMany({ where: { agencyId: { in: agencyIds }, status: 'done', activityType: { not: 'plan' } }, select: { agencyId: true, employeeId: true, date: true } }).catch(() => [] as { agencyId: string; employeeId: string; date: Date }[]),
+      ]);
+      const ovByAgency = new Map<string, Date>();
+      for (const o of ovs) { if (!o.agencyId) continue; const c = ovByAgency.get(o.agencyId); if (!c || o.visitAt > c) ovByAgency.set(o.agencyId, o.visitAt); }
+      const key = (a: string, e: string) => `${a}|${e}`;
+      const markByAgencyEmp = new Map<string, Date>();
+      for (const m of marks) { const k = key(m.agencyId, m.employeeId); const c = markByAgencyEmp.get(k); if (!c || m.date > c) markByAgencyEmp.set(k, m.date); }
+      overduePlans = overduePlansRaw.filter((p) => {
+        const ov = ovByAgency.get(p.agencyId);
+        if (ov && ov >= p.planDate) return false;
+        const mk = markByAgencyEmp.get(key(p.agencyId, p.employeeId));
+        if (mk && mk >= p.planDate) return false;
+        return true;
+      });
+    }
 
     if (overduePlans.length === 0) return { alerted: 0 };
 

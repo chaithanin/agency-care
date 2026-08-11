@@ -64,12 +64,26 @@ interface Mark {
   preCheck?: PreCheckSaved | null;
 }
 
-// Purpose of Visit in the Office
+// #12 — ONE shared master Purpose list (17 items) used across Plan / Call / LINE / Visit Agency.
+// Customer-transaction purposes (Buy condo, Sign contract, ...) live in the Office Visit flow (officeVisits.PURPOSES).
 const OFFICE_PURPOSES = [
-  'Buy condo', 'Payments for condo', 'Buy villa', 'Payment for villa', 'Video call with Customer',
-  'Project Orientation', 'Request for Marketing Materials', 'Request for Advertising Support',
-  'Sign agency agreement', 'Sign VIP Offer', 'Sign Reservation', 'Sign Contract',
-  'Sign documents for Transfer Ownership', 'Sign other Documents', 'Collect Signed Documents',
+  'Talk about how easy to close deal with us',
+  'Offer cash bonus to the agent',
+  'Offer cashback to the agency',
+  'Review agency marketing materials',
+  'Offer marketing materials (signs/stickers)',
+  'Deliver Sales Kit / Brochure / Flyers',
+  'Introduce new project',
+  'Construction progress update',
+  'Invite project orientation',
+  'Invite Pre-sale Event',
+  'Invite VIP Promotion',
+  'Invite EIA Approval Event',
+  'Invite Construction Completion Party',
+  'Invite Project Grand Opening / Launch',
+  'Create New Agency Agreement',
+  'Renew Agency Agreement',
+  'Meet Management for Special Offer',
 ];
 
 // ตรวจ 3 ข้อก่อนวางแผน (P) — แต่ละข้อมีเงื่อนไขไม่เหมือนกัน
@@ -494,7 +508,7 @@ function ConversationVersions({ activityId, agencyId, markStatus }: { activityId
           <TextField multiline minRows={3} fullWidth size="small" value={text} onChange={(e) => setText(e.target.value)} autoFocus />
           <Stack direction="row" spacing={1} justifyContent="flex-end">
             <Button size="small" onClick={() => setEditing(false)} disabled={saving}>Cancel</Button>
-            <Button size="small" variant="contained" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
+            <Button size="small" variant="contained" onClick={save} disabled={saving || !text.trim()}>{saving ? 'Saving…' : 'Save'}</Button>
           </Stack>
         </Stack>
       ) : versions.length === 0 ? (
@@ -607,6 +621,8 @@ function CellDialog({
 
   // วางแผนใหม่ (P) ต้องตรวจ 3 ข้อก่อน — แผนที่ตรวจไปแล้วไม่ต้องตรวจซ้ำ
   const needsPreCheck = cell.type === 'plan' && !existing && !locked;
+  // #5 — ทุกกิจกรรม (Plan/Call/LINE/Visit) ต้องมีข้อมูล agency ครบก่อน ไม่ใช่แค่ plan
+  const needsProfile = !existing && !locked;
   const [step, setStep] = useState<'precheck' | 'form'>(needsPreCheck ? 'precheck' : 'form');
   const [pre, setPre] = useState<PreState>(EMPTY_PRE);
 
@@ -615,13 +631,13 @@ function CellDialog({
   const [fixAgency, setFixAgency] = useState<any | null>(null);
   const [agencyInfo, setAgencyInfo] = useState<string | null>(null);
   const loadProfile = useCallback(() => {
-    if (!needsPreCheck) return;
+    if (!needsProfile) return;
     api.get<{ complete: boolean; missing: string[] }>(`/agencies/${cell.agency.id}/profile-status`)
       .then((r) => setProfile(r.data))
       .catch(() => setProfile({ complete: true, missing: [] })); // อ่านไม่ได้ = ไม่บล็อกหน้างาน
-  }, [needsPreCheck, cell.agency.id]);
+  }, [needsProfile, cell.agency.id]);
   useEffect(() => { loadProfile(); }, [loadProfile]);
-  const profileBlocked = needsPreCheck && !!profile && !profile.complete;
+  const profileBlocked = needsProfile && !!profile && !profile.complete;
 
   const openFixAgency = async () => {
     try {
@@ -642,6 +658,14 @@ function CellDialog({
     && (!pre.promotion.answer || !!pre.promotion.note.trim() || !!pre.promotion.file);
   const openOk = pre.openClose.answer !== null && !!pre.openClose.placeType && !!pre.openClose.file;
   const preComplete = adsOk && promoOk && openOk;
+
+  // Lock Save until the staff documents the activity (applies to all types P/C/L/V/U/B/E/O):
+  //   Done      → must write Report / Notes
+  //   Cancelled → must write the Reason
+  //   Planned   → scheduling ahead, no report required yet
+  const reportOk = status === 'done' ? !!note.trim()
+    : status === 'cancelled' ? !!reason.trim()
+      : true;
 
   const toggleTag = (k: string) => setTags((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
 
@@ -735,8 +759,8 @@ function CellDialog({
             /* ข้อมูล agency ยังไม่ครบ — เติมให้ครบก่อนถึงจะวางแผนได้ */
             <Box>
               <Alert severity="warning" sx={{ mb: 1.5 }}>
-                This agency's information is not complete yet. Add the missing details
-                before you can create a plan.
+                Please complete Agency Information before creating activities.
+                Add the missing details below to continue.
               </Alert>
               <Typography variant="caption" color="text.secondary" fontWeight={700} display="block" sx={{ mb: 0.5 }}>
                 Still missing ({profile?.missing.length})
@@ -842,14 +866,41 @@ function CellDialog({
               onChange={(e) => setCustomerName(e.target.value)} sx={{ mb: 1.5 }} />
           )}
 
-          <TextField select size="small" fullWidth label="Purpose of Visit (Office)" value={purpose} disabled={locked}
-            onChange={(e) => setPurpose(e.target.value)} sx={{ mb: 0.75 }}>
-            <MenuItem value=""><em>— Not set —</em></MenuItem>
-            {OFFICE_PURPOSES.map((p) => <MenuItem key={p} value={p}>{p}</MenuItem>)}
-          </TextField>
+          {/* #13 — Purpose label ตามชนิดกิจกรรม (Call → Purpose of Call, LINE → Purpose of Texting) */}
+          <Box sx={{ mb: 0.75 }}>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
+              {cell.type === 'call' ? 'Purpose of Call' : cell.type === 'line' ? 'Purpose of Texting'
+                : cell.type === 'visit' || cell.type === 'visit_us' || cell.type === 'bring_customer' ? 'Purpose of Visit'
+                : 'Purpose'} <span style={{ opacity: 0.7 }}>— เลือกได้มากกว่า 1</span>
+            </Typography>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.6 }}>
+              {OFFICE_PURPOSES.map((p) => {
+                const list = purpose ? purpose.split(',').map((x) => x.trim()).filter(Boolean) : [];
+                const on = list.includes(p);
+                return (
+                  <Chip
+                    key={p}
+                    label={p}
+                    size="small"
+                    color={on ? 'primary' : 'default'}
+                    variant={on ? 'filled' : 'outlined'}
+                    disabled={locked}
+                    onClick={() => {
+                      const next = on ? list.filter((x) => x !== p) : [...list, p];
+                      setPurpose(next.join(', '));
+                    }}
+                    sx={{ fontWeight: on ? 700 : 400 }}
+                  />
+                );
+              })}
+            </Box>
+          </Box>
 
-          <TextField size="small" fullWidth multiline minRows={2} label="Report / Notes" value={note} disabled={locked}
-            onChange={(e) => setNote(e.target.value)} sx={{ mb: 0.75 }} />
+          <TextField size="small" fullWidth multiline minRows={2}
+            label={status === 'done' ? 'Report / Notes *' : 'Report / Notes'} value={note} disabled={locked}
+            onChange={(e) => setNote(e.target.value)} sx={{ mb: 0.75 }}
+            error={status === 'done' && !note.trim()}
+            helperText={status === 'done' && !note.trim() ? 'Required — write the report / notes before saving' : undefined} />
 
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
             Type: <b>{m.code} · {m.label}</b>
@@ -857,8 +908,10 @@ function CellDialog({
           </Typography>
 
           {status === 'cancelled' && (
-            <TextField size="small" fullWidth label="Reason not done (office closed / unavailable...)" value={reason} disabled={locked}
-              onChange={(e) => setReason(e.target.value)} sx={{ mb: 1.5 }} />
+            <TextField size="small" fullWidth label="Reason not done (office closed / unavailable...) *" value={reason} disabled={locked}
+              onChange={(e) => setReason(e.target.value)} sx={{ mb: 1.5 }}
+              error={!reason.trim()}
+              helperText={!reason.trim() ? 'Required — write the reason before saving' : undefined} />
           )}
 
           {existing?.preCheck && (
@@ -972,7 +1025,7 @@ function CellDialog({
             {profileBlocked ? null : step === 'precheck' ? (
               <Button variant="contained" onClick={() => setStep('form')} disabled={!preComplete}>Next</Button>
             ) : (
-              !locked && <Button variant="contained" onClick={save} disabled={saving} startIcon={saving ? <CircularProgress size={16} /> : undefined}>Save</Button>
+              !locked && <Button variant="contained" onClick={save} disabled={saving || !reportOk} startIcon={saving ? <CircularProgress size={16} /> : undefined}>Save</Button>
             )}
           </Box>
         </DialogActions>

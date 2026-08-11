@@ -75,6 +75,10 @@ import { PushModule } from './push/push.module';
 import { CustomerLeadModule } from './customer-lead/customer-lead.module';
 import { HomeModule } from './home/home.module';
 import { OfficeVisitModule } from './office-visit/office-visit.module';
+import { MangoModule } from './integrations/mango/mango.module';
+import { CallingModule } from './calling/calling.module';
+import { SearchModule } from './search/search.module';
+import { SocialModule } from './social/social.module';
 import { AgencyLocationModule } from './agency-location/agency-location.module';
 import { InsightsModule } from './insights/insights.module';
 import { UnitRequestModule } from './unit-request/unit-request.module';
@@ -170,6 +174,10 @@ import { LegacyModule } from './legacy/legacy.module';
     CustomerLeadModule,
     HomeModule,
     OfficeVisitModule,
+    MangoModule,
+    CallingModule,
+    SearchModule,
+    SocialModule,
     AgencyLocationModule,
     InsightsModule,
     UnitRequestModule,

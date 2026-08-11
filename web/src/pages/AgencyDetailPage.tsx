@@ -8,6 +8,8 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import EditIcon from '@mui/icons-material/Edit';
 import PhoneIcon from '@mui/icons-material/Phone';
 import EmailIcon from '@mui/icons-material/Email';
+import WhatsAppIcon from '@mui/icons-material/WhatsApp';
+import ChatBubbleIcon from '@mui/icons-material/ChatBubbleOutline';
 import StorefrontIcon from '@mui/icons-material/Storefront';
 import GridViewIcon from '@mui/icons-material/GridView';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
@@ -53,7 +55,7 @@ export default function AgencyDetailPage() {
   return (
     <Box>
       <Stack direction="row" alignItems="center" spacing={1} mb={2} flexWrap="wrap" useFlexGap>
-        <IconButton size="small" onClick={() => navigate('/agencies')}><ArrowBackIcon /></IconButton>
+        <Tooltip title="Back to agencies"><IconButton size="small" aria-label="Back to agencies" onClick={() => navigate('/agencies')}><ArrowBackIcon /></IconButton></Tooltip>
         <StorefrontIcon color="primary" />
         <Typography variant="h5" fontWeight={800}>{a.name}</Typography>
         {a.code && <Chip size="small" variant="outlined" label={a.code} />}
@@ -122,6 +124,13 @@ export default function AgencyDetailPage() {
             <Stack direction="row" spacing={1} sx={{ my: 1 }}>
               <Tooltip title={a.phone || 'no phone'}><span><IconButton size="small" disabled={!a.phone} component="a" href={a.phone ? `tel:${a.phone}` : undefined}><PhoneIcon fontSize="small" color={a.phone ? 'primary' : 'disabled'} /></IconButton></span></Tooltip>
               <Tooltip title={a.email || 'no email'}><span><IconButton size="small" disabled={!a.email} component="a" href={a.email ? `mailto:${a.email}` : undefined}><EmailIcon fontSize="small" color={a.email ? 'primary' : 'disabled'} /></IconButton></span></Tooltip>
+              {/* #4 P1 / HR-00046 — Open WhatsApp / LINE chat in one click + log the activity */}
+              <Tooltip title={(a as any).whatsapp ? 'Open WhatsApp' : 'no WhatsApp'}><span><IconButton size="small" disabled={!(a as any).whatsapp} component="a" target="_blank" rel="noreferrer"
+                onClick={() => api.post(`/agencies/${a.id}/log-communication`, { channel: 'whatsapp' }).catch(() => {})}
+                href={(a as any).whatsapp ? `https://wa.me/${String((a as any).whatsapp).replace(/\D/g, '')}` : undefined}><WhatsAppIcon fontSize="small" sx={{ color: (a as any).whatsapp ? '#25D366' : undefined }} color={(a as any).whatsapp ? undefined : 'disabled'} /></IconButton></span></Tooltip>
+              <Tooltip title={(a as any).lineId ? 'Open LINE' : 'no LINE'}><span><IconButton size="small" disabled={!(a as any).lineId} component="a" target="_blank" rel="noreferrer"
+                onClick={() => api.post(`/agencies/${a.id}/log-communication`, { channel: 'line' }).catch(() => {})}
+                href={(a as any).lineId ? `https://line.me/R/ti/p/~${String((a as any).lineId).replace(/^[@~]/, '')}` : undefined}><ChatBubbleIcon fontSize="small" sx={{ color: (a as any).lineId ? '#06C755' : undefined }} color={(a as any).lineId ? undefined : 'disabled'} /></IconButton></span></Tooltip>
             </Stack>
             <Row label="Contact person" value={a.ownerName ?? a.managerName} />
             <Row label="Responsible (sales)" value={owners} />

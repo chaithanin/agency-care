@@ -38,6 +38,14 @@ export default function LineLinkPage() {
     try {
       await window.liff.init({ liffId: LIFF_ID });
 
+      // Read the token from the URL FIRST and persist it — liff.login() below triggers a redirect
+      // that drops liff.state, so we must capture the token before that happens.
+      const params = new URLSearchParams(window.location.search);
+      const rawState = params.get('liff.state') ?? '';
+      const stateParams = new URLSearchParams(rawState.startsWith('?') ? rawState.slice(1) : rawState);
+      const urlToken = params.get('token') ?? stateParams.get('token') ?? (rawState && !rawState.includes('=') ? rawState : '');
+      if (urlToken) { try { sessionStorage.setItem('line_link_token', urlToken); } catch { /* ignore */ } }
+
       if (!window.liff.isLoggedIn()) {
         window.liff.login();
         return;
@@ -46,13 +54,7 @@ export default function LineLinkPage() {
       const profile = await window.liff.getProfile();
       setDisplayName(profile.displayName);
 
-      // LIFF appends liff.state value (?token=JWT) onto the endpoint URL
-      // Result: /line-link?token=JWT  → read 'token' directly
-      // Fallback: liff.state=JWT (old format) or raw state value
-      const params = new URLSearchParams(window.location.search);
-      const rawState = params.get('liff.state') ?? '';
-      const stateParams = new URLSearchParams(rawState.startsWith('?') ? rawState.slice(1) : rawState);
-      const token = params.get('token') ?? stateParams.get('token') ?? rawState;
+      const token = urlToken || (() => { try { return sessionStorage.getItem('line_link_token') ?? ''; } catch { return ''; } })();
 
       if (!token) {
         setPhase('notoken');
@@ -67,6 +69,7 @@ export default function LineLinkPage() {
       });
 
       if (res.ok) {
+        try { sessionStorage.removeItem('line_link_token'); } catch { /* ignore */ }
         setPhase('success');
         setMessage('LINE account linked successfully! You may close this window.');
         setTimeout(() => { try { window.liff.closeWindow(); } catch {} }, 2500);

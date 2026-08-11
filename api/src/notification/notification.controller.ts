@@ -85,6 +85,33 @@ export class NotificationController {
     return this.line.quota();
   }
 
+  /** LINE Checker — one-shot health of every condition a LINE report must pass. */
+  @Roles('admin', 'manager', 'super_admin', 'closer')
+  @Get('line-health')
+  lineHealth() {
+    return this.smart.lineHealth();
+  }
+
+  /** LINE message-sending report (for the LINE Checker export to PDF/Excel). */
+  @Roles('admin', 'manager', 'super_admin', 'closer')
+  @Get('line-report')
+  lineReport(@Query('from') from?: string, @Query('to') to?: string, @Query('limit') limit?: string) {
+    return this.smart.lineReport({ from, to, limit: limit ? Number(limit) : undefined });
+  }
+
+  /** Send a test LINE message to the current user's own linked account (end-to-end proof). */
+  @Post('line-test-self')
+  lineTestSelf(@CurrentUser() user: RequestUser) {
+    return this.smart.lineTestSelf(user.employeeId);
+  }
+
+  /** Send a test LINE message to a chosen linked staff member (for admins without an employee record). */
+  @Roles('admin', 'manager', 'super_admin', 'closer')
+  @Post('line-test')
+  lineTest(@Body('employeeId') employeeId: string) {
+    return this.smart.lineTest(employeeId ?? '');
+  }
+
   // ---- Plan adherence: manager report (off-plan activities + notification history) ----
   @Roles('admin', 'closer', 'manager', 'super_admin')
   @Get('plan-adherence')

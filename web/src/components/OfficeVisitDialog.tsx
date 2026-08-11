@@ -14,13 +14,15 @@ const REPORT_STATUS_OPTS = [
   { key: 'second_follow_up', label: '2nd Follow Up' },
   { key: 'third_follow_up', label: '3rd Follow Up' },
   { key: 'missed', label: 'Missed' },
+  { key: 'completed', label: 'Closed Deals' },
+  { key: 'cancelled', label: 'Cancelled' },
 ];
 import PhotoCameraRoundedIcon from '@mui/icons-material/PhotoCameraRounded';
 import PhotoLibraryRoundedIcon from '@mui/icons-material/PhotoLibraryRounded';
 import CloseRoundedIcon from '@mui/icons-material/Close';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import { api } from '../api/client';
-import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, PURPOSES, LOCATIONS } from '../api/officeVisits';
+import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, LOCATIONS } from '../api/officeVisits';
 import { useAuth } from '../auth/AuthContext';
 
 interface AgencyOpt { id: string; name: string; code?: string }
@@ -51,6 +53,7 @@ export default function OfficeVisitDialog({
 
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
+  const [entryType, setEntryType] = useState(''); // walk_in | agency_brings | repeat_customer | agency — ต้องเลือกก่อน
   const [purposes, setPurposes] = useState<string[]>([]);
   const [location, setLocation] = useState('office');
   const [note, setNote] = useState('');
@@ -88,7 +91,9 @@ export default function OfficeVisitDialog({
     setError('');
     if (editFor) {
       setCustomerName(editFor.customerName ?? ''); setCustomerPhone(editFor.customerPhone ?? '');
-      setPurposes((editFor.purpose ?? '').split(',').map((x: string) => x.trim()).filter(Boolean)); setLocation(editFor.location ?? 'office');
+      const parts = (editFor.purpose ?? '').split(',').map((x: string) => x.trim()).filter(Boolean);
+      setEntryType(parts.find((p) => ENTRY_KEYS.includes(p)) ?? '');
+      setPurposes(parts.filter((p) => !ENTRY_KEYS.includes(p))); setLocation(editFor.location ?? 'office');
       setNote(editFor.note ?? ''); setResult(editFor.result ?? ''); setNextAction(editFor.nextAction ?? '');
       setReportStatus(''); setPhotos(Array.isArray(editFor.photos) ? editFor.photos : []);
       setAgency(editFor.agencyId ? { id: editFor.agencyId, name: editFor.agencyName ?? '', code: editFor.agencyCode ?? undefined } : null);
@@ -97,7 +102,7 @@ export default function OfficeVisitDialog({
     } else {
       // Convert from Lead → เติมข้อมูลอัตโนมัติ (prefill) ไม่งั้นเป็นฟอร์มเปล่า
       setCustomerName(prefill?.customerName ?? ''); setCustomerPhone(prefill?.customerPhone ?? '');
-      setPurposes([]); setLocation('office');
+      setEntryType(''); setPurposes([]); setLocation('office');
       setNote(''); setResult(''); setNextAction(''); setReportStatus(''); setPhotos([]);
       setAgency(prefill?.agencyId ? { id: prefill.agencyId, name: prefill.agencyName ?? '', code: prefill.agencyCode } : null);
       setSale(prefill?.saleId ? { id: prefill.saleId, name: prefill.saleName ?? '' } : (user ? { id: user.id, name: user.name } : null));
@@ -133,6 +138,7 @@ export default function OfficeVisitDialog({
   const removePhoto = (i: number) => setPhotos((prev) => prev.filter((_, idx) => idx !== i));
 
   const save = async (status: 'checked_in' | 'completed') => {
+    if (!entryType) { setError('Please choose the Visit Type first (Old Customer / Agency with Appointment / Agency without Appointment / Online)'); return; }
     if (!customerName.trim()) { setError('Please enter the customer name'); return; }
     setSaving(true); setError('');
     try {
@@ -141,7 +147,7 @@ export default function OfficeVisitDialog({
         customerPhone: customerPhone.trim() || undefined,
         agencyId: agency?.id,
         saleId: sale?.id,
-        purpose: purposes.join(','), location,
+        purpose: [entryType, ...purposes].join(','), location,
         leadId: leadId || undefined,
         note: note.trim() || undefined,
         result: result.trim() || undefined,
@@ -165,7 +171,7 @@ export default function OfficeVisitDialog({
   return (
     <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="sm" fullWidth>
       <DialogTitle sx={{ pr: 6 }}>
-        {editFor ? '🏢 Edit Customer Office Visit' : '🏢 Record Customer Office Visit (Check-in)'}
+        {editFor ? '🏢 Edit Office Visit' : '🏢 Office Visit'}
         <IconButton onClick={onClose} sx={{ position: 'absolute', right: 8, top: 8 }} disabled={saving}>
           <CloseRoundedIcon />
         </IconButton>
@@ -174,10 +180,29 @@ export default function OfficeVisitDialog({
         <Stack spacing={2.2} mt={0.5}>
           {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
 
-          {/* Visit type */}
+          {/* Visit type — step 1: how the customer arrived (exactly one, required) */}
           <Box>
-            <Typography variant="subtitle2" gutterBottom>Visit Type <Typography component="span" variant="caption" color="text.secondary">(เลือกได้มากกว่า 1)</Typography></Typography>
+            <Typography variant="subtitle2" gutterBottom>Visit Type <Typography component="span" variant="caption" color="text.secondary">(เลือกวิธีเข้าพบ 1 อย่างก่อน)</Typography></Typography>
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+              {ENTRY_TYPES.map((p) => {
+                const on = entryType === p.key;
+                return (
+                  <Chip
+                    key={p.key}
+                    label={`${p.emoji} ${p.label}`}
+                    color={on ? 'primary' : 'default'}
+                    variant={on ? 'filled' : 'outlined'}
+                    onClick={() => setEntryType(on ? '' : p.key)}
+                    sx={{ fontWeight: on ? 700 : 400 }}
+                  />
+                );
+              })}
+            </Box>
+            {/* step 2: purposes unlock after an entry type is picked */}
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5, mb: 0.5 }}>
+              {entryType ? 'รายละเอียดการเข้าพบ (เลือกได้มากกว่า 1)' : 'เลือกด้านบน 1 อย่างก่อน จึงจะเลือกหัวข้ออื่นได้'}
+            </Typography>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, opacity: entryType ? 1 : 0.45 }}>
               {PURPOSES.map((p) => {
                 const on = purposes.includes(p.key);
                 return (
@@ -186,6 +211,7 @@ export default function OfficeVisitDialog({
                     label={`${p.emoji} ${p.label}`}
                     color={on ? 'primary' : 'default'}
                     variant={on ? 'filled' : 'outlined'}
+                    disabled={!entryType}
                     onClick={() => setPurposes((cur) => on ? cur.filter((x) => x !== p.key) : [...cur, p.key])}
                     sx={{ fontWeight: on ? 700 : 400 }}
                   />
@@ -194,7 +220,7 @@ export default function OfficeVisitDialog({
             </Box>
           </Box>
 
-          <TextField label="Customer Name *" value={customerName} onChange={(e) => setCustomerName(e.target.value)} fullWidth size="small" />
+          <TextField label="Old Customer Name *" helperText="สำหรับลูกค้าเดิมเท่านั้น — ไม่ใช้ลงทะเบียนลูกค้าใหม่" value={customerName} onChange={(e) => setCustomerName(e.target.value)} fullWidth size="small" />
           <TextField label="Phone" value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} fullWidth size="small" />
 
           <Autocomplete

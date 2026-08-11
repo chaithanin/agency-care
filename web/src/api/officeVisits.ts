@@ -48,6 +48,20 @@ export interface OfficeVisitInput {
   visitAt?: string;
 }
 
+// How the customer arrived / relationship — pick exactly ONE first, then the purposes below unlock.
+export const ENTRY_TYPES = [
+  { key: 'old_customer', label: 'Old Customer', emoji: '🔁' },              // old/repeat customer visiting the office
+  { key: 'agency_appointment', label: 'Agency with Appointment', emoji: '🤝' },
+  { key: 'agency_no_appointment', label: 'Agency without Appointment', emoji: '🏢' },
+  { key: 'online', label: 'Online', emoji: '💻' },
+] as const;
+// legacy keys from older records — resolve to a label but not shown as options
+const LEGACY_ENTRY: Record<string, string> = {
+  walk_in: 'Old Customer', repeat_customer: 'Old Customer',
+  agency_brings: 'Agency with Appointment', agency: 'Agency without Appointment',
+};
+export const ENTRY_KEYS: readonly string[] = [...ENTRY_TYPES.map((e) => e.key), ...Object.keys(LEGACY_ENTRY)];
+
 // Purpose of Visit in the Office
 export const PURPOSES = [
   { key: 'buy_condo', label: 'Buy condo', emoji: '🏢' },
@@ -74,15 +88,16 @@ export const LOCATIONS = [
   { key: 'branch', label: 'Branch' },
 ] as const;
 
-// purpose อาจเก็บหลายหัวข้อคั่นด้วย comma → แสดงรวมกัน
+// purpose อาจเก็บหลายหัวข้อคั่นด้วย comma (entry type + purposes) → แสดงรวมกัน
+const ALL_PURPOSES: readonly { key: string; label: string; emoji: string }[] = [...ENTRY_TYPES, ...PURPOSES];
 export function purposeLabel(k: string) {
   const parts = (k ?? '').split(',').map((x) => x.trim()).filter(Boolean);
   if (!parts.length) return k ?? '';
-  return parts.map((x) => PURPOSES.find((p) => p.key === x)?.label ?? x).join(' · ');
+  return parts.map((x) => ALL_PURPOSES.find((p) => p.key === x)?.label ?? LEGACY_ENTRY[x] ?? x).join(' · ');
 }
 export function purposeEmoji(k: string) {
   const first = (k ?? '').split(',')[0]?.trim();
-  return PURPOSES.find((p) => p.key === first)?.emoji ?? '📌';
+  return ALL_PURPOSES.find((p) => p.key === first)?.emoji ?? '📌';
 }
 
 export const officeVisitsApi = {

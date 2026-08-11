@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { toast } from './toast';
 import {
   Dialog,
   DialogTitle,
@@ -106,10 +107,10 @@ export function ActivityExportDialog({
         }
         ok = openActivityReport(rows, { subtitle: `Period: <strong>${label}</strong> &nbsp;|&nbsp; Sale: <strong>${who}</strong>` });
       }
-      if (!ok) { alert('Please allow pop-ups to open the PDF report'); return; }
+      if (!ok) { toast.warning('Please allow pop-ups to open the PDF report'); return; }
       onClose();
     } catch (error) {
-      alert('Error exporting PDF: ' + error);
+      toast.error('Error exporting PDF: ' + error);
     } finally {
       setLoading(false);
     }

@@ -6,8 +6,39 @@ const A4L_W = 297; // A4 landscape width (mm)
 const A4L_H = 210; // A4 landscape height (mm)
 const MARGIN = 10;
 
+// The PDF page is always white. Force readable dark text + light surfaces on the CLONE so a
+// dark-mode export doesn't produce light text on a white page (words "disappearing"). Applies to
+// both themes (in light mode it's a no-op visually).
 const shot = (el: HTMLElement) =>
-  html2canvas(el, { scale: 2, useCORS: true, logging: false, allowTaint: true, backgroundColor: '#ffffff' });
+  html2canvas(el, {
+    scale: 2, useCORS: true, logging: false, allowTaint: true, backgroundColor: '#ffffff',
+    onclone: (doc) => {
+      const style = doc.createElement('style');
+      // Chips (e.g. the Status column) are filled with a theme colour + white text — on a white PDF
+      // page that becomes white-on-white. Render each Chip as a readable coloured OUTLINE pill so the
+      // semantic colour is kept AND the label stays legible. The per-colour rules are more specific
+      // than the blanket `*` dark-text rule, so they win.
+      const chip = (cls: string, c: string) =>
+        `[class*="MuiChip-${cls}"] { background-color: #ffffff !important; border: 1px solid ${c} !important; }
+         [class*="MuiChip-${cls}"] * { color: ${c} !important; -webkit-text-fill-color: ${c} !important; }`;
+      style.textContent = `
+        * { color: #1a1a1a !important; -webkit-text-fill-color: #1a1a1a !important; border-color: #d0d5dd !important; }
+        [class*="MuiPaper-root"], [class*="MuiCard-root"], [class*="MuiTableCell"], [class*="MuiTable-root"],
+        table, td, th, tr, [data-report-page] { background-color: #ffffff !important; box-shadow: none !important; }
+        [class*="MuiChip-root"] { background-color: #ffffff !important; box-shadow: none !important; }
+        [class*="MuiChip-root"]:not([class*="MuiChip-color"]) { border: 1px solid #cbd5e1 !important; }
+        ${chip('colorSuccess', '#15803d')}
+        ${chip('colorWarning', '#b45309')}
+        ${chip('colorError', '#b91c1c')}
+        ${chip('colorInfo', '#0369a1')}
+        ${chip('colorPrimary', '#1d4ed8')}
+        ${chip('colorSecondary', '#6d28d9')}
+        svg { color: #1a1a1a !important; }
+        a { color: #1a4fa0 !important; -webkit-text-fill-color: #1a4fa0 !important; }
+      `;
+      doc.head.appendChild(style);
+    },
+  });
 
 // Place one canvas onto the current PDF page, scaled to fit within the printable area (never overflows)
 function fitCanvas(pdf: jsPDF, canvas: HTMLCanvasElement, topMm: number) {

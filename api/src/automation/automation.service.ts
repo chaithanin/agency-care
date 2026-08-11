@@ -34,6 +34,8 @@ export class WorkflowService {
       case 'lead.created': return this.onLeadCreated(entityId, payload, actorId);
       case 'deal.created': return this.onDealCreated(entityId, payload, actorId);
       case 'activity.logged': return this.onActivityLogged(entityId, payload, actorId);
+      case 'lead.closed': return this.onLeadClosed(entityId, payload, actorId);
+      case 'lead.reopened': return this.onLeadReopened(entityId, payload, actorId);
       default: return;
     }
   }
@@ -113,6 +115,48 @@ export class WorkflowService {
     }).catch(() => {});
   }
 
+  // ── WF7: Lead Closed / Lost → timeline + notify owners & managers, cancel open auto-tasks ──
+  private async onLeadClosed(leadId: string, payload: Record<string, unknown>, actorId?: string) {
+    const name = String(payload.name ?? leadId);
+    const reason = payload.reason ? ` — ${String(payload.reason)}` : '';
+    const status = String(payload.status ?? 'closed');
+    await this.addTimeline('lead', leadId, 'closed', `Lead ${status}${reason}`, { actorId });
+    // Cancel any still-open auto-generated tasks for this customer (no point chasing a lost lead).
+    await this.prisma.task.updateMany({
+      where: { customerName: name, tag: { in: ['auto_call', 'followup'] }, status: { in: ['pending', 'in_progress', 'waiting'] as never } },
+      data: { status: 'cancelled' as never, reason: `Lead ${status}` },
+    }).catch(() => {});
+    // Notify owners + managers
+    const lead = await this.prisma.customerLead.findUnique({ where: { id: leadId }, select: { ownerIds: true, closerIds: true } });
+    const ids = [...new Set([...((lead?.ownerIds ?? []) as string[]), ...(((lead as { closerIds?: string[] })?.closerIds ?? []) as string[])])];
+    if (ids.length) {
+      const emps = await this.prisma.employee.findMany({ where: { id: { in: ids }, userId: { not: null } }, select: { userId: true } });
+      for (const e of emps) if (e.userId) await this.notify.createInApp(e.userId, '🔒 Lead closed', `${name}${reason}`, 'lead_closed', `/customers/${leadId}`).catch(() => {});
+    }
+    const mgrs = await this.prisma.user.findMany({ where: { role: { in: ['manager', 'super_admin', 'admin'] as never }, isActive: true }, select: { id: true } });
+    for (const m of mgrs) await this.notify.createInApp(m.id, '🔒 Lead closed', `${name} (${status})${reason}`, 'lead_closed', `/customers/${leadId}`).catch(() => {});
+  }
+
+  // ── WF8: Lead Reopened → timeline + notify; flag if reopened within 90 days of close ──
+  private async onLeadReopened(leadId: string, payload: Record<string, unknown>, actorId?: string) {
+    const name = String(payload.name ?? leadId);
+    const within90 = payload.within90 === true;
+    const days = payload.daysSinceClose;
+    const note = days !== null && days !== undefined ? ` (closed ${days} day${days === 1 ? '' : 's'} ago)` : '';
+    await this.addTimeline('lead', leadId, 'reopened', `Lead reopened${note}${within90 ? ' — within 90 days' : ''}`, { actorId });
+    const lead = await this.prisma.customerLead.findUnique({ where: { id: leadId }, select: { ownerIds: true } });
+    const ids = (lead?.ownerIds ?? []) as string[];
+    if (ids.length) {
+      const emps = await this.prisma.employee.findMany({ where: { id: { in: ids }, userId: { not: null } }, select: { userId: true } });
+      for (const e of emps) if (e.userId) await this.notify.createInApp(e.userId, '🔓 Lead reopened', `${name}${note}`, 'lead_reopened', `/customers/${leadId}`).catch(() => {});
+    }
+    // Reopened-within-90-days is a signal worth a manager's eye.
+    if (within90) {
+      const mgrs = await this.prisma.user.findMany({ where: { role: { in: ['manager', 'super_admin', 'admin'] as never }, isActive: true }, select: { id: true } });
+      for (const m of mgrs) await this.notify.createInApp(m.id, '🔓 Lead reopened within 90 days', `${name}${note}`, 'lead_reopened', `/customers/${leadId}`).catch(() => {});
+    }
+  }
+
   // ── Dashboard (WF14) — today's visits + follow-up, role-scoped ──
   async dashboard(user: { id: string; role?: string; activeRole?: string }) {
     const role = user.role ?? user.activeRole ?? '';
@@ -126,14 +170,25 @@ export class WorkflowService {
     const tmr = new Date(today); tmr.setDate(tmr.getDate() + 1);
     const planWhere = (extra: Record<string, unknown> = {}) => ({ ...extra, ...(empId ? { employeeId: empId } : {}) });
     const leadWhere = (extra: Record<string, unknown> = {}) => ({ status: 'active', ...extra, ...(empId ? { ownerIds: { has: empId } } : {}) });
-    const [todayVisits, completedToday, todayFollowUp, overdueFollowUp, tomorrowFollowUp] = await Promise.all([
+    // WF14 pipeline funnel — lead lifecycle, role-scoped (managers see all)
+    const leadScope: Record<string, unknown> = empId ? { ownerIds: { has: empId } } : {};
+    const bookingScope: Record<string, unknown> = empId ? { OR: [{ saleId: user.id }, { closerId: user.id }, { createdById: user.id }] } : {};
+    const [todayVisits, completedToday, todayFollowUp, overdueFollowUp, tomorrowFollowUp,
+      fLeads, fActive, fContacted, fDeals, fWon, fLost] = await Promise.all([
       this.prisma.visitPlan.count({ where: planWhere({ planDate: { gte: today, lt: tmr } }) as never }),
       this.prisma.visitPlan.count({ where: planWhere({ planDate: { gte: today, lt: tmr }, status: 'done' }) as never }),
       this.prisma.customerLead.count({ where: leadWhere({ nextFollowUpAt: { gte: today, lt: tmr } }) as never }),
       this.prisma.customerLead.count({ where: leadWhere({ nextFollowUpAt: { lt: today } }) as never }),
       this.prisma.customerLead.count({ where: leadWhere({ nextFollowUpAt: { gte: tmr, lt: new Date(tmr.getTime() + 86400000) } }) as never }),
+      this.prisma.customerLead.count({ where: leadScope as never }),
+      this.prisma.customerLead.count({ where: { ...leadScope, status: 'active' } as never }),
+      this.prisma.customerLead.count({ where: { ...leadScope, status: 'active', lastContactedAt: { not: null } } as never }),
+      this.prisma.booking.count({ where: bookingScope as never }),
+      this.prisma.customerLead.count({ where: { ...leadScope, status: { in: ['closed', 'ended'] } } as never }),
+      this.prisma.customerLead.count({ where: { ...leadScope, status: 'lost' } as never }),
     ]);
-    return { todayVisits, completedToday, todayFollowUp, overdueFollowUp, tomorrowFollowUp };
+    const funnel = { leads: fLeads, active: fActive, contacted: fContacted, deals: fDeals, won: fWon, lost: fLost };
+    return { todayVisits, completedToday, todayFollowUp, overdueFollowUp, tomorrowFollowUp, funnel };
   }
 
   // ── read APIs ──

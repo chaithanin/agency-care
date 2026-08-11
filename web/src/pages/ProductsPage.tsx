@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { toast } from '../components/toast';
 import {
   Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
   FormControlLabel, IconButton, InputAdornment, Link, Paper, Stack,
@@ -326,7 +327,7 @@ function ProductDetailDialog({ open, onClose, product }: { open: boolean; onClos
 
   const handleCheckAvailability = () => {
     // TODO: Fetch and display availability from booking system
-    alert(`Checking availability for "${product.name}"...`);
+    toast.info(`Checking availability for "${product.name}"...`);
   };
 
   return (
@@ -510,7 +511,7 @@ export default function ProductsPage() {
 
   const remove = async (p: Product) => {
     if (!window.confirm(`${t('pr.deleteConfirm')} "${p.name}"?`)) return;
-    try { await api.delete(`/products/${p.id}`); load(); } catch (e) { alert(errMsg(e)); }
+    try { await api.delete(`/products/${p.id}`); load(); } catch (e) { toast.error(errMsg(e)); }
   };
 
   const openDetail = (p: Product) => {

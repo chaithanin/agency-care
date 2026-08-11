@@ -68,6 +68,18 @@ export class CreateAgencyDto {
 
   @IsOptional()
   @IsString()
+  whatsapp?: string;
+
+  @IsOptional()
+  @IsString()
+  lineOa?: string;
+
+  @IsOptional()
+  @IsString()
+  communicationPreference?: string;
+
+  @IsOptional()
+  @IsString()
   tier?: string; // platinum/gold/silver/bronze/new
 
   @IsOptional()

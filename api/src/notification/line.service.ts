@@ -27,6 +27,18 @@ export class LineService {
     return !!this.token;
   }
 
+  /** LINE OA identity — validates the token without sending a message. */
+  async getBotInfo(): Promise<{ userId?: string; basicId?: string; displayName?: string; pictureUrl?: string; error?: string } | null> {
+    if (!this.enabled) return null;
+    try {
+      const res = await fetch('https://api.line.me/v2/bot/info', { headers: { Authorization: `Bearer ${this.token}` } });
+      if (!res.ok) return { error: `HTTP ${res.status} ${(await res.text().catch(() => '')).slice(0, 120)}` };
+      return (await res.json()) as { userId: string; basicId?: string; displayName?: string; pictureUrl?: string };
+    } catch (err: unknown) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
   // ดึงโปรไฟล์ LINE ของผู้ใช้ที่เป็นเพื่อนกับ bot (Messaging API)
   async getProfile(lineUserId: string): Promise<{ userId: string; displayName?: string; pictureUrl?: string } | null> {
     if (!this.enabled) return null;

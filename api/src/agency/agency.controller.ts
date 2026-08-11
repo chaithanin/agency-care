@@ -163,6 +163,12 @@ export class AgencyController {
     return this.service.getTimeline(id, { from, to, type, employeeId }, user);
   }
 
+  // HR-00046 — log WhatsApp / LINE chat opened
+  @Post(':id/log-communication')
+  logComm(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { channel: string }) {
+    return this.service.logCommunication(user, id, body?.channel ?? 'other');
+  }
+
   // ── พนักงานในออฟฟิศของ agency ────────────────────────────────────────────
   @Get(':id/staff')
   listStaff(@CurrentUser() user: RequestUser, @Param('id') id: string) {

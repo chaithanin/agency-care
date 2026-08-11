@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import {
   Box,
   Typography,
@@ -14,7 +14,6 @@ import {
   Avatar,
   Tooltip,
   Divider,
-  Badge,
   useMediaQuery,
   Menu,
   MenuItem,
@@ -41,12 +40,12 @@ import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
 import RouteRoundedIcon from '@mui/icons-material/RouteRounded';
 import PsychologyRoundedIcon from '@mui/icons-material/PsychologyRounded';
 import TodayRoundedIcon from '@mui/icons-material/TodayRounded';
-import NotificationsRoundedIcon from '@mui/icons-material/NotificationsRounded';
 import AssignmentRoundedIcon from '@mui/icons-material/AssignmentRounded';
 import AccountTreeRoundedIcon from '@mui/icons-material/AccountTreeRounded';
 import ViewKanbanRoundedIcon from '@mui/icons-material/ViewKanbanRounded';
 import PushBanner from './PushBanner';
 import NotificationToaster from './NotificationToaster';
+import NotificationCenter from './NotificationCenter';
 import ErrorBoundary from './ErrorBoundary';
 import GoogleTranslate from './GoogleTranslate';
 import PeopleAltRoundedIcon from '@mui/icons-material/PeopleAltRounded';
@@ -64,6 +63,11 @@ import BeachAccessRoundedIcon from '@mui/icons-material/BeachAccessRounded';
 import MenuBookRoundedIcon from '@mui/icons-material/MenuBookRounded';
 import LocalOfferRoundedIcon from '@mui/icons-material/LocalOfferRounded';
 import CampaignRoundedIcon from '@mui/icons-material/CampaignRounded';
+import CallRoundedIcon from '@mui/icons-material/CallRounded';
+import FactCheckRoundedIcon from '@mui/icons-material/FactCheckRounded';
+import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
+import CommandPalette from './CommandPalette';
+import { ToastHost, toast } from './toast';
 import HelpOutlineRoundedIcon from '@mui/icons-material/HelpOutlineRounded';
 import ReceiptLongRoundedIcon from '@mui/icons-material/ReceiptLongRounded';
 import FolderSpecialRoundedIcon from '@mui/icons-material/FolderSpecialRounded';
@@ -113,6 +117,19 @@ export default function Layout({ children }: { children: ReactNode }) {
   const { user, logout, switchRole, stopImpersonation } = useAuth();
   const navigate = useNavigate();
   const [profileMenuAnchor, setProfileMenuAnchor] = useState<null | HTMLElement>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+
+  // Global keyboard shortcuts: Ctrl/⌘+K = search · Ctrl/⌘+N = new customer
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const meta = e.ctrlKey || e.metaKey;
+      if (meta && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); setPaletteOpen((v) => !v); }
+      else if (meta && (e.key === 'n' || e.key === 'N')) { e.preventDefault(); navigate('/customers?new=1'); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [navigate]);
+
   const [createAnchor, setCreateAnchor] = useState<null | HTMLElement>(null);
   const { t, lang } = useT();
   const loc = useLocation();
@@ -136,16 +153,11 @@ export default function Layout({ children }: { children: ReactNode }) {
   const isStaff = ['hr', 'marketing'].includes(user?.activeRole ?? '');
 
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [unreadCount, setUnreadCount] = useState(0);
   const [roleMenuAnchor, setRoleMenuAnchor] = useState<null | HTMLElement>(null);
   const [switchingRole, setSwitchingRole] = useState(false);
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
   const toggleGroup = (key: string) => setOpenGroups((p) => { const n = new Set(p); if (n.has(key)) n.delete(key); else n.add(key); return n; });
 
-  const loadUnread = useCallback(() => {
-    api.get('/notifications/my/unread-count').then(r => setUnreadCount(r.data?.count ?? 0)).catch(() => {});
-  }, []);
-  useEffect(() => { if (user) { loadUnread(); const id = setInterval(loadUnread, 60000); return () => clearInterval(id); } }, [user, loadUnread]);
 
   // Role switching
   const availableRoles: Role[] = user ? [user.role, ...((user.additionalRoles ?? []) as Role[])] : [];
@@ -201,6 +213,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     ] },
     { key: 'sales', label: 'Sales', items: [
       { to: '/deals', label: 'Lead Status', icon: <ViewKanbanRoundedIcon /> },
+      { to: '/closed-deals', label: 'Closed Deals', icon: <SellRoundedIcon /> },
       { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
       { to: '/deposits', label: 'Deposit Tracking', icon: <AccountBalanceWalletRoundedIcon /> },
     ] },
@@ -210,7 +223,6 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/agency-transfers', label: 'Agency Transfers', icon: <SwapHorizRoundedIcon /> },
       { to: '/agency-location-verification', label: 'Location Verification', icon: <MyLocationRoundedIcon /> },
       { to: '/onboarding', label: 'Onboarding', icon: <RocketLaunchRoundedIcon /> },
-      { to: '/agency-transfers', label: 'Transfers', icon: <SwapHorizRoundedIcon /> },
     ] },
     { key: 'properties', label: 'Properties', items: [
       { to: '/projects', label: 'Projects', icon: <ApartmentRoundedIcon /> },
@@ -255,8 +267,11 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/venio', label: 'Venio (Deals · Expense · Insights)', icon: <HandshakeRoundedIcon /> },
     ] },
     { key: 'comms', label: 'Communication', visible: isSupportManagerUp, items: [
+      { to: '/social', label: 'Social Media', icon: <CampaignRoundedIcon sx={{ color: '#1877F2' }} /> },
       { to: '/notification-center', label: 'Notification Center', icon: <CampaignRoundedIcon /> },
       { to: '/broadcast', label: 'LINE Broadcast', icon: <CampaignRoundedIcon sx={{ color: '#06C755' }} /> },
+      { to: '/calls', label: 'Call Log', icon: <CallRoundedIcon /> },
+      { to: '/line-checker', label: 'LINE Checker', icon: <FactCheckRoundedIcon sx={{ color: '#06C755' }} /> },
     ] },
     { key: 'system', label: 'System', visible: isSupportManagerUp, items: [
       { to: '/blueprint', label: 'Company Blueprint', icon: <HubRoundedIcon /> },
@@ -279,6 +294,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },
     { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
     { to: '/deals', label: 'Lead Status', icon: <ViewKanbanRoundedIcon /> },
+    { to: '/closed-deals', label: 'Closed Deals', icon: <SellRoundedIcon /> },
     { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
     { to: '/price-list', label: 'Price List', icon: <ApartmentRoundedIcon /> },
     { to: '/my-day', label: 'My Day', icon: <TodayRoundedIcon /> },
@@ -299,6 +315,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/docs', label: 'Documents', icon: <FolderSpecialRoundedIcon /> },
     { to: '/venio', label: 'Venio (previous data)', icon: <HandshakeRoundedIcon /> },
     { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
+    { to: '/social', label: 'Social Media', icon: <CampaignRoundedIcon sx={{ color: '#1877F2' }} /> },
     { to: '/notification-center', label: 'Notification Center', icon: <CampaignRoundedIcon /> },
   ];
   // flat list — used to look up the current page label (export) + render the sales/staff menu
@@ -317,8 +334,8 @@ export default function Layout({ children }: { children: ReactNode }) {
       ? openDataReport(exportData.title || `${label} — export`, exportData.columns, exportData.rows)
       : exportPageTableToReport(`${label} — export`);
     if (!r.ok) {
-      if (r.reason === 'popup') alert('Please allow popups to open the PDF report');
-      else alert('This page has no data table to export (only works on pages with a table)');
+      if (r.reason === 'popup') toast.warning('Please allow popups to open the PDF report');
+      else toast.warning('This page has no data table to export (only works on pages with a table)');
     }
   };
 
@@ -327,7 +344,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     const r = exportData
       ? exportDataCsv(exportData.title || label, exportData.columns, exportData.rows)
       : exportPageTableToCsv(label);
-    if (!r.ok) alert('This page has no data table to export as CSV');
+    if (!r.ok) toast.warning('This page has no data table to export as CSV');
   };
 
   const hour = new Date().getHours();
@@ -338,7 +355,12 @@ export default function Layout({ children }: { children: ReactNode }) {
   });
 
   const renderNavItem = (n: { to: string; label: string; icon: ReactNode }) => {
-    const active = loc.pathname === n.to;
+    // UX-008: match by path (ignoring query) + detail-route prefix, and by full path+query for ?tab= items,
+    // so query-string routes and detail pages highlight their nav entry.
+    const path = n.to.split('?')[0];
+    const active = n.to.includes('?')
+      ? (loc.pathname + loc.search) === n.to
+      : (loc.pathname === path || loc.pathname.startsWith(path + '/'));
     return (
       <ListItemButton
         key={n.to}
@@ -607,6 +629,15 @@ export default function Layout({ children }: { children: ReactNode }) {
               {/* Google Translate — translates the whole page into another language (default: English) */}
               <Box sx={{ display: { xs: 'none', sm: 'flex' }, alignItems: 'center' }}><GoogleTranslate /></Box>
 
+              <Tooltip title="Search (Ctrl+K)">
+                <IconButton
+                  onClick={() => setPaletteOpen(true)}
+                  sx={{ color: 'text.secondary', border: '1px solid', borderColor: 'divider', borderRadius: 2.5, px: 1 }}
+                >
+                  <SearchRoundedIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+
               <Tooltip title={mode === 'light' ? 'Dark Mode' : 'Light Mode'}>
                 <IconButton
                   onClick={toggleTheme}
@@ -619,16 +650,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                 </IconButton>
               </Tooltip>
 
-              <Tooltip title="Notifications">
-                <IconButton
-                  onClick={() => navigate('/notifications')}
-                  sx={{ color: 'text.secondary', border: '1px solid', borderColor: 'divider', borderRadius: 2.5, px: 1 }}
-                >
-                  <Badge badgeContent={unreadCount > 0 ? unreadCount : undefined} color="error" max={99}>
-                    <NotificationsRoundedIcon fontSize="small" />
-                  </Badge>
-                </IconButton>
-              </Tooltip>
+              <NotificationCenter />
 
               <Tooltip title="Profile">
                 <Avatar
@@ -642,6 +664,10 @@ export default function Layout({ children }: { children: ReactNode }) {
               <Menu anchorEl={profileMenuAnchor} open={Boolean(profileMenuAnchor)} onClose={() => setProfileMenuAnchor(null)}>
                 <MenuItem onClick={() => { setProfileMenuAnchor(null); navigate('/profile'); }} sx={{ gap: 1 }}>
                   <AccountCircleRoundedIcon fontSize="small" /> Profile
+                </MenuItem>
+                {/* Help lives here now (was a floating balloon) — same action: Help Requests page */}
+                <MenuItem onClick={() => { setProfileMenuAnchor(null); navigate('/help-requests'); }} sx={{ gap: 1 }}>
+                  <HelpOutlineRoundedIcon fontSize="small" /> Help
                 </MenuItem>
                 <MenuItem onClick={() => { setProfileMenuAnchor(null); navigate('/line-connection'); }} sx={{ gap: 1 }}>
                   <Box sx={{ width: 16, height: 16, borderRadius: '3px', bgcolor: '#229ED9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '10px', color: 'white', fontWeight: 'bold' }}>🔔</Box>
@@ -659,6 +685,9 @@ export default function Layout({ children }: { children: ReactNode }) {
           <Box sx={{ flex: 1, px: { xs: 2, md: 3.5 }, pb: 5, pt: 1 }}><PushBanner /><ErrorBoundary key={loc.pathname}>{children}</ErrorBoundary></Box>
         </Box>
       </Box>
+
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      <ToastHost />
       <NotificationToaster />
 
       <Snackbar

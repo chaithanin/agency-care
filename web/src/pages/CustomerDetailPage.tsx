@@ -80,7 +80,7 @@ export default function CustomerDetailPage() {
   return (
     <Box>
       <Stack direction="row" alignItems="center" spacing={1} mb={2}>
-        <IconButton size="small" onClick={() => navigate('/customers')}><ArrowBackIcon /></IconButton>
+        <Tooltip title="Back to customers"><IconButton size="small" aria-label="Back to customers" onClick={() => navigate('/customers')}><ArrowBackIcon /></IconButton></Tooltip>
         <StorefrontIcon color="primary" />
         <Typography variant="h5" fontWeight={800}>{c.name}</Typography>
         <Chip size="small" label={c.languageTag || 'N/A'} />

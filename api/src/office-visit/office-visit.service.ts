@@ -1,8 +1,11 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { RS_TO_STAGE } from '../common/report-status-stage';
 import { AuditService } from '../audit/audit.service';
 import { WorkflowService } from '../automation/automation.service';
+import { NotificationService } from '../notification/notification.service';
+import { missingAgencyProfile } from '../agency/agency-profile.util';
 
 const ADMIN_ROLES = ['manager', 'super_admin', 'admin'];
 
@@ -16,7 +19,20 @@ export class OfficeVisitService {
     private readonly realtime: RealtimeGateway,
     private readonly audit: AuditService,
     private readonly wf: WorkflowService,
+    private readonly notify: NotificationService,
   ) {}
+
+  /** When a visit sets the lead's Follow-up/Report Status, move its Kanban card to the matching bucket. */
+  private async moveLinkedDealByReportStatus(leadId: string | null, reportStatus: unknown) {
+    if (!leadId || !reportStatus) return;
+    const stage = RS_TO_STAGE[String(reportStatus)];
+    if (!stage) return;
+    const res = await this.db.booking.updateMany({
+      where: { leadId, deletedAt: null },
+      data: { status: stage, stageChangedAt: new Date() },
+    }).catch(() => null);
+    if (res && res.count > 0) this.realtime.emitChange('deals');
+  }
 
   private async genVisitNo(): Promise<string> {
     const d = new Date();
@@ -51,6 +67,17 @@ export class OfficeVisitService {
   }
 
   async create(userId: string, dto: any) {
+    // #5 — ถ้าผูกกับ agency ต้องมีข้อมูล agency ครบก่อน (กติกาเดียวกับ Plan/Call/LINE/Visit)
+    if (dto.agencyId && process.env.AGENCY_PROFILE_REQUIRED !== 'off') {
+      const ag = await this.db.agency.findUnique({ where: { id: String(dto.agencyId) } });
+      const missing = ag ? missingAgencyProfile(ag as never) : [];
+      if (missing.length) {
+        throw new BadRequestException({
+          message: `Please complete Agency Information before creating activities — missing: ${missing.join(', ')}`,
+          code: 'AGENCY_PROFILE_INCOMPLETE', agencyId: dto.agencyId, missing,
+        });
+      }
+    }
     const visitNo = await this.genVisitNo();
     const created = await this.db.officeVisit.create({
       data: {
@@ -73,6 +100,45 @@ export class OfficeVisitService {
         photos: (Array.isArray(dto.photos) ? dto.photos : []) as never,
       },
     });
+
+    // Office Visit Type "Old Customer" → auto create/update a Lead in Lead Status, assigned to the Sales owner.
+    const entryType = String(created.purpose ?? '').split(',')[0]?.trim();
+    if (entryType === 'old_customer') {
+      const saleEmp = created.saleId
+        ? await this.db.employee.findFirst({ where: { userId: created.saleId }, select: { id: true } }).catch(() => null)
+        : null;
+      let leadId = created.leadId ?? null;
+      if (!leadId) {
+        const digits = String(created.customerPhone ?? '').replace(/\D/g, '');
+        if (digits.length >= 6) {
+          const tail = digits.slice(-8);
+          const lead = await this.db.customerLead.findFirst({
+            where: { OR: [{ phone: { contains: tail } }, { mobile: { contains: tail } }] },
+            select: { id: true }, orderBy: { createdAt: 'desc' },
+          }).catch(() => null);
+          leadId = lead?.id ?? null;
+        }
+      }
+      if (leadId) {
+        // existing lead → (re)assign to this sales owner for follow-up
+        if (saleEmp) await this.db.customerLead.update({ where: { id: leadId }, data: { ownerIds: [saleEmp.id], lastContactedAt: new Date() } }).catch(() => {});
+      } else {
+        // no match → create a new Lead owned by the sales rep
+        const lead = await this.db.customerLead.create({
+          data: {
+            name: created.customerName || 'Old Customer', phone: created.customerPhone || null,
+            primaryType: 'lead', status: 'active', source: 'office_visit',
+            ownerIds: saleEmp ? [saleEmp.id] : [], lastContactedAt: new Date(),
+          } as never,
+        }).catch(() => null);
+        leadId = lead?.id ?? null;
+      }
+      if (leadId && leadId !== created.leadId) {
+        await this.db.officeVisit.update({ where: { id: created.id }, data: { leadId } }).catch(() => {});
+        created.leadId = leadId;
+        await this.wf.addTimeline('lead', leadId, 'visit', `Old customer office visit: ${created.customerName}`, { actorId: userId }).catch(() => {});
+      }
+    }
     // Sales รายงานสถานะลูกค้า (Follow-up/Report Status) ตอนบันทึก visit → เขียนลงที่ lead
     // ใช้ leadId ที่ผูกไว้ ถ้าไม่มีก็จับคู่จากเบอร์ (8 ตัวท้าย) — feed Deal Activity Report
     if (dto.reportStatus) {
@@ -90,6 +156,7 @@ export class OfficeVisitService {
       }
       if (leadId) {
         await this.db.customerLead.update({ where: { id: leadId }, data: { reportStatus: String(dto.reportStatus) } }).catch(() => {});
+        await this.moveLinkedDealByReportStatus(leadId, dto.reportStatus);
       }
     }
 
@@ -97,6 +164,30 @@ export class OfficeVisitService {
     if (created.leadId) {
       await this.wf.addTimeline('lead', created.leadId, 'visit', `Customer Visit: ${created.customerName}`, { actorId: userId }).catch(() => {});
       await this.db.customerLead.update({ where: { id: created.leadId }, data: { lastContactedAt: new Date() } }).catch(() => {});
+    }
+
+    // #6 — เมื่อมีการ assign Sales Owner คนอื่น (เช่น Agency Support สร้างให้ Sales) → สร้าง Task ให้ Sales อัตโนมัติ
+    // Task ค้างสถานะ pending → WorkflowScheduler (WF5) จะเตือนซ้ำจนกว่าจะเสร็จ ("Reminder until completed")
+    if (created.saleId && created.saleId !== userId) {
+      const saleEmp = await this.db.employee.findFirst({ where: { userId: created.saleId }, select: { id: true } }).catch(() => null);
+      if (saleEmp) {
+        const dueToday = new Date(); dueToday.setHours(0, 0, 0, 0);
+        const task = await this.db.task.create({
+          data: {
+            title: 'Complete Agency Information',
+            description: `Office visit for ${created.customerName} was assigned to you. Please complete the agency information and follow up. Purpose: ${created.purpose ?? '-'}`,
+            dueDate: dueToday, priority: 'high' as never, status: 'pending' as never,
+            type: 'manual' as never, tag: 'office_visit',
+            assignedToId: saleEmp.id, assigneeIds: [saleEmp.id],
+            agencyId: created.agencyId ?? null, customerName: created.customerName,
+            createdById: userId,
+          },
+        }).catch(() => null);
+        if (task) {
+          await this.notify.createInApp(created.saleId, '🏢 Office visit assigned to you',
+            `${created.customerName} — please follow up`, 'task_assigned', `/management/tasks/${task.id}`).catch(() => {});
+        }
+      }
     }
 
     this.realtime.emitChange('appointments', { agencyId: created.agencyId ?? undefined });
@@ -191,7 +282,10 @@ export class OfficeVisitService {
           leadId = lead?.id ?? null;
         }
       }
-      if (leadId) await this.db.customerLead.update({ where: { id: leadId }, data: { reportStatus: String(reportStatus) } }).catch(() => {});
+      if (leadId) {
+        await this.db.customerLead.update({ where: { id: leadId }, data: { reportStatus: String(reportStatus) } }).catch(() => {});
+        await this.moveLinkedDealByReportStatus(leadId, reportStatus);
+      }
     }
     this.realtime.emitChange('appointments', { agencyId: updated.agencyId ?? undefined });
     void this.audit.log(userId, 'update', 'office_visit', id, { changes: Object.keys(data) });

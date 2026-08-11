@@ -176,6 +176,42 @@ export default function CustomerManagementPage() {
     api.get<ListResp>('/customer-leads', { params: q })
       .then((r) => setData(r.data)).catch((e) => setError(errMsg(e))).finally(() => setLoading(false));
   };
+  const [exporting, setExporting] = useState(false);
+  // #8 — Export CSV: ดึงทุกหน้าตามตัวกรองปัจจุบัน (backend cap 200/หน้า) แล้วรวมเป็นไฟล์เดียว
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      const q: Record<string, string> = { primary, segment, scope, sort, dir, limit: '200' };
+      if (primary !== 'all') q.primaryType = primary;
+      if (search) q.search = search;
+      if (fType) q.type = fType; if (fSource) q.source = fSource; if (fStatus) q.status = fStatus;
+      if (fOwnerTags) q.tags = fOwnerTags; if (fClassification) q.classification = fClassification;
+      if (fGroup) q.group = fGroup; if (fOwner) q.owner = fOwner; if (fInterested) q.interestedIn = fInterested;
+      if (fFollowup) q.followup = fFollowup; if (fRecent) q.recent = fRecent;
+      if (fFrom) q.from = fFrom; if (fTo) q.to = fTo; if (fAgeMin) q.ageMin = fAgeMin; if (fAgeMax) q.ageMax = fAgeMax;
+      const all: Row[] = []; let page = 1; let total = Infinity;
+      while (all.length < total && page <= 200) {
+        q.page = String(page);
+        const r = await api.get<ListResp>('/customer-leads', { params: q });
+        const items = r.data.items ?? [];
+        total = typeof r.data.total === 'number' ? r.data.total : all.length + items.length;
+        all.push(...items);
+        if (items.length < 200) break;
+        page++;
+      }
+      const rowsOut = all.filter((l) => !String(l.id).startsWith('ag:'));
+      const esc = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+      const d = (s?: string) => (s ? new Date(s).toLocaleDateString('en-GB') : '');
+      const head = ['Name', 'Phone', 'Mobile', 'Email', 'Lead Type', 'Source', 'Owner', 'National ID', 'Type', 'Status', 'Agency', 'Created Date', 'Last Updated'];
+      const lines = rowsOut.map((l) => [
+        l.name, l.phone, l.mobile, l.email, l.leadType, l.source, l.ownerName, l.nationalId,
+        l.primaryType, l.status, l.agencyName, d(l.createdAt), d(l.updatedAt),
+      ].map(esc).join(','));
+      const csv = '﻿' + [head.join(','), ...lines].join('\n');
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+      const a = document.createElement('a'); a.href = url; a.download = 'lead-registration.csv'; a.click(); URL.revokeObjectURL(url);
+    } catch (e) { setError(errMsg(e)); } finally { setExporting(false); }
+  };
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [sp]);
   useEffect(() => { api.get('/customer-leads/filter-options').then((r) => setOpts(r.data)).catch(() => {}); }, []);
   useEffect(() => { api.get('/employees').then((r) => setEmployees(r.data ?? [])).catch(() => {}); }, []);
@@ -204,9 +240,14 @@ export default function CustomerManagementPage() {
           <PeopleAltIcon color="primary" />
           <Typography variant="h5" fontWeight={800} sx={{ fontSize: { xs: '1.05rem', md: '1.5rem' } }}>Lead Registration</Typography>
         </Stack>
-        <Button variant="outlined" startIcon={importing ? <CircularProgress size={16} /> : <CloudSyncIcon />} onClick={importVenio} disabled={importing}>
-          Import from Venio
-        </Button>
+        <Stack direction="row" spacing={1}>
+          <Button variant="outlined" onClick={exportCsv} disabled={exporting || !data?.total}>
+            {exporting ? <CircularProgress size={16} /> : 'Export CSV'}
+          </Button>
+          <Button variant="outlined" startIcon={importing ? <CircularProgress size={16} /> : <CloudSyncIcon />} onClick={importVenio} disabled={importing}>
+            Import from Venio
+          </Button>
+        </Stack>
       </Stack>
 
       {tabHint && (
@@ -332,8 +373,8 @@ export default function CustomerManagementPage() {
         ) : rows.length === 0 ? (
           <Box sx={{ p: 8, textAlign: 'center', color: 'text.secondary' }}>
             <PeopleAltIcon sx={{ fontSize: 56, opacity: 0.3, mb: 1 }} />
-            <Typography variant="h6">No customers :(</Typography>
-            <Typography variant="body2">Try adjusting the filters, or click "Import from Venio" to pull in customer data</Typography>
+            <Typography variant="h6">No customers yet</Typography>
+            <Typography variant="body2">Try adjusting the filters, or click “Import from Venio” to pull in customer data.</Typography>
           </Box>
         ) : isMobile ? (
           /* ── Mobile: card view ── */
@@ -399,7 +440,7 @@ export default function CustomerManagementPage() {
           <Table size="small" stickyHeader>
             <TableHead>
               <TableRow sx={{ '& th': { fontWeight: 700, fontSize: 12, whiteSpace: 'nowrap' } }}>
-                <TableCell>Name</TableCell>
+                <TableCell><TableSortLabel active={sort === 'name'} direction={sort === 'name' ? (dir as any) : 'asc'} onClick={() => toggleSort('name')}>Name</TableSortLabel></TableCell>
                 {show('contact') && <TableCell>Contact</TableCell>}
                 {show('dealStage') && <TableCell>Deal Stage</TableCell>}
                 {show('interestedIn') && <TableCell>Interested In</TableCell>}
@@ -409,6 +450,7 @@ export default function CustomerManagementPage() {
                 {show('nextFollowUp') && <TableCell><TableSortLabel active={sort === 'nextFollowUpAt'} direction={dir as any} onClick={() => toggleSort('nextFollowUpAt')}>Next Follow-up</TableSortLabel></TableCell>}
                 {show('satisfaction') && <TableCell align="center">Satisfaction</TableCell>}
                 {show('age') && <TableCell><TableSortLabel active={sort === 'createdAt'} direction={dir as any} onClick={() => toggleSort('createdAt')}>Age</TableSortLabel></TableCell>}
+                {show('created') && <TableCell><TableSortLabel active={sort === 'createdAt'} direction={sort === 'createdAt' ? (dir as any) : 'asc'} onClick={() => toggleSort('createdAt')}>Created Date</TableSortLabel></TableCell>}
                 {show('lastUpdated') && <TableCell><TableSortLabel active={sort === 'updatedAt'} direction={dir as any} onClick={() => toggleSort('updatedAt')}>Last Updated</TableSortLabel></TableCell>}
                 {show('status') && <TableCell>Status</TableCell>}
                 {show('registration') && <TableCell>Registration</TableCell>}
@@ -466,6 +508,7 @@ export default function CustomerManagementPage() {
                     </TableCell>}
                     {show('satisfaction') && <TableCell align="center"><Typography variant="caption">{r.satisfactionScore != null ? `⭐${r.satisfactionScore}` : '-'}</Typography></TableCell>}
                     {show('age') && <TableCell><Typography variant="caption" noWrap>{ageStr(r.createdAt)}</Typography></TableCell>}
+                    {show('created') && <TableCell><Typography variant="caption" noWrap>{new Date(r.createdAt).toLocaleDateString('en-GB')}</Typography></TableCell>}
                     {show('lastUpdated') && <TableCell><Typography variant="caption" noWrap>{relTime(r.updatedAt).text}</Typography></TableCell>}
                     {show('status') && <TableCell onClick={(e) => e.stopPropagation()}>
                       <Stack direction="row" spacing={0.5} alignItems="center">
@@ -656,6 +699,7 @@ const COLUMNS: { k: string; l: string }[] = [
   { k: 'contact', l: 'Contact' }, { k: 'dealStage', l: 'Deal Stage' }, { k: 'interestedIn', l: 'Interested In' },
   { k: 'owner', l: 'Owner' }, { k: 'ongoing', l: 'Ongoing' }, { k: 'thisYear', l: 'This Year' },
   { k: 'nextFollowUp', l: 'Next Follow-up' }, { k: 'satisfaction', l: 'Satisfaction' }, { k: 'age', l: 'Age' },
+  { k: 'created', l: 'Created Date' },
   { k: 'lastUpdated', l: 'Last Updated' }, { k: 'status', l: 'Status' },
   { k: 'registration', l: 'Registration' },
 ];

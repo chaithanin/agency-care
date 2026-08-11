@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { StorageService, UploadFile } from '../storage/storage.service';
 
 // ลำดับ workflow: reserve → booking → deposit → contract → transfer → completed
 export const BOOKING_STAGES = ['reserve', 'booking', 'deposit', 'contract', 'transfer', 'completed'] as const;
@@ -13,7 +14,45 @@ export class BookingService {
     private prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly realtime: RealtimeGateway,
+    private readonly storage: StorageService,
   ) {}
+
+  // ── HR-00047: Price List PDF files (versioned) ──
+  async listPriceListFiles(project?: string) {
+    return this.prisma.priceListFile.findMany({
+      where: project ? { project } : {},
+      orderBy: [{ project: 'asc' }, { version: 'desc' }, { createdAt: 'desc' }], take: 500,
+    });
+  }
+
+  async addPriceListFile(file: UploadFile, dto: Record<string, unknown>, userId?: string) {
+    const fileUrl = await this.storage.save(file, 'price-lists');
+    const project = dto.project ? String(dto.project).trim() : null;
+    const last = await this.prisma.priceListFile.findFirst({ where: { project }, orderBy: { version: 'desc' }, select: { version: true } });
+    // ตั้ง version ก่อนหน้าเป็น inactive (ล่าสุดเป็นตัวใช้งาน)
+    if (project !== undefined) await this.prisma.priceListFile.updateMany({ where: { project }, data: { isActive: false } }).catch(() => {});
+    const created = await this.prisma.priceListFile.create({
+      data: {
+        project, fileUrl, fileName: file.originalname,
+        effectiveDate: dto.effectiveDate ? new Date(String(dto.effectiveDate)) : null,
+        expiryDate: dto.expiryDate ? new Date(String(dto.expiryDate)) : null,
+        version: (last?.version ?? 0) + 1, note: dto.note ? String(dto.note) : null,
+        isActive: true, uploadedById: userId ?? null,
+      },
+    });
+    await this.audit.log(userId, 'create', 'price_list_file', created.id, { after: { project, fileName: file.originalname, version: created.version } }).catch(() => {});
+    return created;
+  }
+
+  async setPriceListFileActive(id: string, isActive: boolean) {
+    return this.prisma.priceListFile.update({ where: { id }, data: { isActive } });
+  }
+
+  async deletePriceListFile(id: string, userId?: string) {
+    const f = await this.prisma.priceListFile.delete({ where: { id } });
+    await this.audit.log(userId, 'delete', 'price_list_file', id, { before: { fileName: f.fileName } }).catch(() => {});
+    return f;
+  }
 
   /** Booking = Deal ตารางเดียวกัน — แจ้ง channel 'deals' ให้ทั้งสองหน้า refresh */
   private syncDeals(id?: string) { this.realtime.emitChange('deals', id ? { id } : {}); }
@@ -229,6 +268,29 @@ export class BookingService {
   // ตั้ง/ยกเลิก promo (hot deal) ให้ยูนิต
   async setUnitPromo(id: string, isPromo: boolean, promoNote?: string) {
     return this.prisma.unit.update({ where: { id }, data: { isPromo, promoNote: promoNote ?? null } });
+  }
+
+  // #3 — แก้ไขข้อมูลยูนิต (Price List management). ราคาที่เปลี่ยนบันทึกลง version history
+  async updateUnit(id: string, dto: Record<string, unknown>, changedBy?: string) {
+    const cur = await this.prisma.unit.findUnique({ where: { id } });
+    if (!cur) throw new NotFoundException('Unit not found');
+    const num = (v: unknown) => (v === '' || v == null ? null : Number(String(v).replace(/[,\s]/g, '')) || null);
+    const allow = ['building', 'floor', 'roomType', 'status', 'size', 'view', 'furniture', 'note', 'promoNote'] as const;
+    const data: Record<string, unknown> = {};
+    for (const k of allow) if (dto[k] !== undefined) data[k] = dto[k] === '' ? null : dto[k];
+    for (const k of ['priceTC', 'priceFQ', 'priceTQ'] as const) if (dto[k] !== undefined) data[k] = num(dto[k]);
+    if (typeof dto.isPromo === 'boolean') data.isPromo = dto.isPromo;
+    const priceChanged = ('priceTC' in data && data.priceTC !== cur.priceTC) || ('priceFQ' in data && data.priceFQ !== cur.priceFQ) || ('priceTQ' in data && data.priceTQ !== cur.priceTQ);
+    const updated = await this.prisma.unit.update({ where: { id }, data });
+    if (priceChanged) {
+      await this.prisma.unitPriceHistory.create({ data: { unitId: id, priceTC: updated.priceTC, priceFQ: updated.priceFQ, priceTQ: updated.priceTQ, changedBy: changedBy ?? null, source: 'edit' } }).catch(() => {});
+    }
+    return updated;
+  }
+
+  async deleteUnit(id: string) {
+    await this.prisma.unitPriceHistory.deleteMany({ where: { unitId: id } }).catch(() => {});
+    return this.prisma.unit.delete({ where: { id } });
   }
 
   async unitPriceHistory(id: string) {

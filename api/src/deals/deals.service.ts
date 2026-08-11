@@ -1,9 +1,11 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { RS_TO_STAGE } from '../common/report-status-stage';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { NotificationService } from '../notification/notification.service';
+import { missingAgencyProfile } from '../agency/agency-profile.util';
 
 // Google Apps Script Web App ของ CTN Booking (อ่าน/เขียน Google Sheet) — public URL, ตั้ง env override ได้
 const CTN_BOOKING_URL_DEFAULT = 'https://script.google.com/macros/s/AKfycbwkAp7rFodvPxKoQrmU6FREcxfMKU2x2hg0a_65Cr1_4IlVir86j5D1w7tpL7rQ0q6vww/exec';
@@ -26,6 +28,61 @@ export class DealsService {
   private isManager(user: RequestUser) {
     const roles = ['manager', 'super_admin', 'admin', 'closer'];
     return roles.includes(user.role) || roles.includes(user.activeRole);
+  }
+
+  // ── Multiple-assignee support ──────────────────────────────────────────
+  // A lead can be assigned to several Sales/Closers (CustomerLead.ownerIds/closerIds,
+  // which hold Employee ids). A deal is linked to a lead (leadId), so it must be
+  // visible to EVERY assignee, not just the deal's single saleId/closerId.
+  private async myAssignedLeadIds(userId: string): Promise<string[]> {
+    const emp = await this.prisma.employee.findFirst({ where: { userId }, select: { id: true } }).catch(() => null);
+    // Match on BOTH the employee id and the user id — ownerIds/closerIds store Employee ids,
+    // but this stays correct even if any assignment stored a User id by mistake.
+    const ids = emp ? [emp.id, userId] : [userId];
+    const leads = await this.prisma.customerLead.findMany({
+      where: { OR: [{ ownerIds: { hasSome: ids } }, { closerIds: { hasSome: ids } }] },
+      select: { id: true },
+    }).catch(() => []);
+    this.logger.warn(`[HR59] myAssignedLeadIds user=${userId} emp=${emp?.id ?? 'NO-EMP-LINK'} matchedLeads=${leads.length}`);
+    return leads.map((l) => l.id);
+  }
+
+  /** OR-clause for "deals I can see": my sale/closer/creator, OR any lead I'm assigned to. */
+  private async visibleOr(userId: string): Promise<any[]> {
+    const or: any[] = [{ saleId: userId }, { closerId: userId }, { createdById: userId }];
+    const leadIds = await this.myAssignedLeadIds(userId);
+    if (leadIds.length) or.push({ leadId: { in: leadIds } });
+    return or;
+  }
+
+  /**
+   * OR-clause for the "Owner" filter (managers filtering the board by a person).
+   * ownerId is a User id. Matches deals where they are the sale/closer, OR any lead where
+   * they are an assigned owner/closer (so a lead assigned to several people shows under each).
+   */
+  private async ownerOr(ownerId: string): Promise<any[]> {
+    const or: any[] = [{ saleId: ownerId }, { closerId: ownerId }];
+    const leadIds = await this.myAssignedLeadIds(ownerId);
+    if (leadIds.length) or.push({ leadId: { in: leadIds } });
+    this.logger.warn(`[HR59] ownerOr owner=${ownerId} extraLeadDeals=${leadIds.length}`);
+    return or;
+  }
+
+  private async isLeadAssignee(userId: string, leadId: string | null): Promise<boolean> {
+    if (!leadId) return false;
+    const emp = await this.prisma.employee.findFirst({ where: { userId }, select: { id: true } }).catch(() => null);
+    if (!emp) return false;
+    const lead = await this.prisma.customerLead.findUnique({ where: { id: leadId }, select: { ownerIds: true, closerIds: true } }).catch(() => null);
+    if (!lead) return false;
+    return (lead.ownerIds ?? []).includes(emp.id) || (lead.closerIds ?? []).includes(emp.id);
+  }
+
+  /** Deny unless manager, the deal's sale/closer/creator, or an assignee of the linked lead. */
+  private async assertDealAccess(user: RequestUser, d: { saleId: string | null; closerId: string | null; createdById: string | null; leadId: string | null }) {
+    if (this.isManager(user)) return;
+    if (d.saleId === user.id || d.closerId === user.id || d.createdById === user.id) return;
+    if (await this.isLeadAssignee(user.id, d.leadId)) return;
+    throw new BadRequestException('This is not your deal');
   }
 
   // ── Stages (ปรับเองได้) ────────────────────────────────────────────────
@@ -115,9 +172,7 @@ export class DealsService {
   async applyAiProbability(user: RequestUser, id: string) {
     const d = await this.prisma.booking.findUnique({ where: { id } });
     if (!d || d.deletedAt) throw new NotFoundException('Deal not found');
-    if (!this.isManager(user) && d.saleId !== user.id && d.closerId !== user.id && d.createdById !== user.id) {
-      throw new BadRequestException('This is not your deal');
-    }
+    await this.assertDealAccess(user, d);
     const stages = await this.prisma.dealStage.findMany({ select: { key: true, sortOrder: true, isWon: true, isLost: true } });
     const ai = this.computeAiProbability(d, stages);
     await this.prisma.booking.update({ where: { id }, data: { probability: ai.score, probabilityNote: `AI: ${ai.factors.join(' · ')}` } });
@@ -134,8 +189,8 @@ export class DealsService {
   async report(user: RequestUser, f: { period?: string; owner?: string }) {
     const where: any = { deletedAt: null };
     const and: any[] = [];
-    if (!this.isManager(user)) and.push({ OR: [{ saleId: user.id }, { closerId: user.id }, { createdById: user.id }] });
-    if (f.owner) and.push({ OR: [{ saleId: f.owner }, { closerId: f.owner }] });
+    if (!this.isManager(user)) and.push({ OR: await this.visibleOr(user.id) });
+    if (f.owner) and.push({ OR: await this.ownerOr(f.owner) });
     if (and.length) where.AND = and;
 
     // แสดงเฉพาะดีลที่ใช้งานจริง — ดีลที่ import (legacy) อยู่ที่หน้า /venio
@@ -238,9 +293,7 @@ export class DealsService {
   async sendToBookingSystem(user: RequestUser, id: string) {
     const d = await this.prisma.booking.findUnique({ where: { id } });
     if (!d || d.deletedAt) throw new NotFoundException('Deal not found');
-    if (!this.isManager(user) && d.saleId !== user.id && d.closerId !== user.id && d.createdById !== user.id) {
-      throw new BadRequestException('This is not your deal');
-    }
+    await this.assertDealAccess(user, d);
     const [sale, agency] = await Promise.all([
       d.saleId ? this.prisma.user.findUnique({ where: { id: d.saleId }, select: { name: true } }).catch(() => null) : null,
       d.agencyId ? this.prisma.agency.findUnique({ where: { id: d.agencyId }, select: { name: true } }).catch(() => null) : null,
@@ -281,7 +334,7 @@ export class DealsService {
   // ── ตัวเลือกฟิลเตอร์ (เฉพาะที่มีจริงบนบอร์ด) ──────────────────────────────
   async meta(user: RequestUser) {
     const where: any = { deletedAt: null };
-    if (!this.isManager(user)) where.OR = [{ saleId: user.id }, { closerId: user.id }, { createdById: user.id }];
+    if (!this.isManager(user)) where.OR = await this.visibleOr(user.id);
     const deals = await this.prisma.booking.findMany({
       where,
       select: { saleId: true, closerId: true, agencyId: true, projectName: true, interestedProjects: true, labels: true },
@@ -335,9 +388,7 @@ export class DealsService {
   async leadSuggestions(user: RequestUser, dealId: string) {
     const d = await this.prisma.booking.findUnique({ where: { id: dealId } });
     if (!d || d.deletedAt) throw new NotFoundException('Deal not found');
-    if (!this.isManager(user) && d.saleId !== user.id && d.closerId !== user.id && d.createdById !== user.id) {
-      throw new NotFoundException('Deal not found');
-    }
+    await this.assertDealAccess(user, d);
     if (d.leadId) return { alreadyLinked: true, suggestions: [] };
 
     const phone = this.digits(d.customerPhone);
@@ -411,6 +462,9 @@ export class DealsService {
     const recs = await this.prisma.customerRecord.findMany({
       where: { customerLeadId: leadId }, orderBy: { createdAt: 'desc' }, take: 300,
     }).catch(() => [] as any[]);
+    const uids = [...new Set(recs.flatMap((r) => [r.createdById, r.editedById]).filter(Boolean))] as string[];
+    const users = uids.length ? await this.prisma.user.findMany({ where: { id: { in: uids } }, select: { id: true, name: true } }) : [];
+    const uName = new Map(users.map((u) => [u.id, u.name]));
     const pick = (kinds: string[]) => recs.filter((r) => kinds.includes(r.kind)).map((r) => {
       const d: any = r.data ?? {};
       return {
@@ -420,6 +474,11 @@ export class DealsService {
         text: d.note || d.detail || d.message || d.text || null,
         url: d.url || d.fileUrl || d.link || null,
         channel: d.channel || d.type || null,
+        createdById: r.createdById ?? null,
+        createdByName: r.createdById ? uName.get(r.createdById) ?? null : null,
+        editedById: r.editedById ?? null,
+        editedByName: r.editedById ? uName.get(r.editedById) ?? null : null,
+        editedAt: r.editedAt ?? null,
       };
     });
     return {
@@ -484,6 +543,18 @@ export class DealsService {
   }
 
   async create(user: RequestUser, dto: Record<string, unknown>) {
+    // #5 — ต้องมีข้อมูล agency ครบก่อนสร้าง Booking (กติกาเดียวกับ Plan/Call/LINE/Visit)
+    // _system: auto lead→deal linkage from Lead Registration must NOT be blocked by the agency gate
+    if (dto.agencyId && !dto._system && process.env.AGENCY_PROFILE_REQUIRED !== 'off') {
+      const ag = await this.prisma.agency.findUnique({ where: { id: String(dto.agencyId) } });
+      const missing = ag ? missingAgencyProfile(ag as never) : [];
+      if (missing.length) {
+        throw new BadRequestException({
+          message: `Please complete Agency Information before creating activities — missing: ${missing.join(', ')}`,
+          code: 'AGENCY_PROFILE_INCOMPLETE', agencyId: dto.agencyId, missing,
+        });
+      }
+    }
     const num = (v: unknown) => (v === '' || v == null ? null : Number(v));
     const str = (v: unknown) => (v == null ? null : String(v).trim() || null);
     const stageKey = str(dto.stage) || 'open';
@@ -818,8 +889,9 @@ export class DealsService {
 
     const where: any = { deletedAt: null }; // ดีลที่ถูกลบไม่ขึ้นบอร์ดและไม่ถูกนับในยอด
     const and: any[] = [];
-    if (!this.isManager(user)) and.push({ OR: [{ saleId: user.id }, { closerId: user.id }, { createdById: user.id }] });
-    if (f.owner) and.push({ OR: [{ saleId: f.owner }, { closerId: f.owner }] }); // owner = sale หรือ closer
+    // multi-assignee: a deal shows on every assigned Sales/Closer's board (via the linked lead's owner/closer lists)
+    if (!this.isManager(user)) and.push({ OR: await this.visibleOr(user.id) });
+    if (f.owner) and.push({ OR: await this.ownerOr(f.owner) }); // owner = sale หรือ closer
     if (f.saleId) where.saleId = f.saleId;
     if (f.closerId) where.closerId = f.closerId;
     if (f.agencyId) where.agencyId = f.agencyId;
@@ -867,11 +939,25 @@ export class DealsService {
 
     // date range ตามชนิดวันที่ที่เลือก
     if (f.dateFrom || f.dateTo) {
-      const field = ({ created: 'createdAt', deal: 'bookingDate', expected: 'expireDate', stage: 'stageChangedAt' } as Record<string, string>)[f.dateField ?? 'created'] ?? 'createdAt';
       const range: any = {};
       if (f.dateFrom) range.gte = new Date(f.dateFrom);
       if (f.dateTo) range.lte = new Date(`${f.dateTo}T23:59:59`);
-      where[field] = range;
+      const dateField = f.dateField ?? 'created';
+      if (dateField === 'created') {
+        // #9 — "Created" ต้องนับจากวันสร้าง Lead จริง (lead.created_at) ไม่ใช่ createdAt ของ deal
+        // Booking ไม่มี relation ไป CustomerLead (มีแค่ leadId) → หา leadId ในช่วงก่อน แล้ว fallback
+        // สำหรับ deal ที่ไม่มี lead ให้ใช้ createdAt ของ deal เอง (deal import เก็บวันสร้างจากชีต)
+        const leadIds = (await this.prisma.customerLead.findMany({ where: { createdAt: range }, select: { id: true } })).map((l) => l.id);
+        (where.AND = where.AND ?? []).push({
+          OR: [
+            ...(leadIds.length ? [{ leadId: { in: leadIds } }] : []),
+            { AND: [{ leadId: null }, { createdAt: range }] },
+          ],
+        });
+      } else {
+        const field = ({ deal: 'bookingDate', expected: 'expireDate', stage: 'stageChangedAt' } as Record<string, string>)[dateField] ?? 'createdAt';
+        where[field] = range;
+      }
     }
 
     (where as any).dataScope = { not: 'legacy' };
@@ -890,12 +976,16 @@ export class DealsService {
       agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
       leadIds.length ? this.prisma.customerLead.findMany({
         where: { id: { in: leadIds } },
-        select: { id: true, name: true, status: true, dealStages: true, quotationStatus: true },
+        select: { id: true, name: true, status: true, dealStages: true, quotationStatus: true, ownerIds: true, closerIds: true },
       }) : [],
     ]);
     const leadMap = new Map(leads.map((l) => [l.id, l]));
     const uName = new Map(users.map((u) => [u.id, u.name]));
     const aName = new Map(agencies.map((a) => [a.id, a.name]));
+    // All assigned Sales/Closers come from the LEAD's owner/closer lists (Employee ids) → resolve names
+    const empIds = [...new Set(leads.flatMap((l) => [...(l.ownerIds ?? []), ...(l.closerIds ?? [])]))] as string[];
+    const emps = empIds.length ? await this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, name: true } }) : [];
+    const empName = new Map(emps.map((e) => [e.id, e.name]));
 
     const card = (d: (typeof deals)[number]) => ({
       id: d.id, bookingNo: d.bookingNo, dealName: d.dealName, stage: d.status,
@@ -905,6 +995,17 @@ export class DealsService {
       projects: [...new Set([...(d.interestedProjects ?? []), ...(d.projectName ? [d.projectName] : [])])],
       saleId: d.saleId, saleName: d.saleId ? uName.get(d.saleId) ?? null : null,
       closerId: d.closerId, closerName: d.closerId ? uName.get(d.closerId) ?? null : null,
+      // ── ALL assigned Sales/Closers (multi-assignee) — from the lead's owner/closer lists ──
+      assignedSales: (() => {
+        const l = d.leadId ? leadMap.get(d.leadId) : null;
+        if (l?.ownerIds?.length) return l.ownerIds.map((id) => ({ id, name: empName.get(id) ?? '—' }));
+        return d.saleId ? [{ id: d.saleId, name: uName.get(d.saleId) ?? '—' }] : [];
+      })(),
+      assignedClosers: (() => {
+        const l = d.leadId ? leadMap.get(d.leadId) : null;
+        if (l?.closerIds?.length) return l.closerIds.map((id) => ({ id, name: empName.get(id) ?? '—' }));
+        return d.closerId ? [{ id: d.closerId, name: uName.get(d.closerId) ?? '—' }] : [];
+      })(),
       unitCount: d.unitCount ?? 1,
       value: (d.sellingPrice ?? 0) - (d.discount ?? 0),
       labels: d.labels ?? [],
@@ -956,6 +1057,73 @@ export class DealsService {
     };
   }
 
+  // #10 — Closed Deals module: ดีลที่ปิดแล้ว (won) แยกออกจาก Kanban + search/filter/stats
+  async closedDeals(user: RequestUser, f: { q?: string; owner?: string; agencyId?: string; from?: string; to?: string; status?: string }) {
+    const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })).map((s) => s.key);
+    const lostKeys = (await this.prisma.dealStage.findMany({ where: { isLost: true }, select: { key: true } })).map((s) => s.key);
+    const statusKeys = f.status === 'lost' ? lostKeys : f.status === 'all' ? [...wonKeys, ...lostKeys] : wonKeys;
+    const where: any = { deletedAt: null, status: { in: statusKeys.length ? statusKeys : ['completed'] } };
+    const and: any[] = [];
+    if (!this.isManager(user)) and.push({ OR: await this.visibleOr(user.id) });
+    if (f.owner) and.push({ OR: await this.ownerOr(f.owner) });
+    if (f.agencyId) where.agencyId = f.agencyId;
+    if (f.q) {
+      const terms = f.q.toLowerCase().split(/\s+/).filter(Boolean);
+      and.push({ AND: terms.map((t) => ({ OR: [{ dealName: { contains: t, mode: 'insensitive' } }, { customerName: { contains: t, mode: 'insensitive' } }, { bookingNo: { contains: t, mode: 'insensitive' } }] })) });
+    }
+    if (f.from || f.to) {
+      const range: any = {};
+      if (f.from) range.gte = new Date(f.from);
+      if (f.to) range.lte = new Date(`${f.to}T23:59:59`);
+      where.stageChangedAt = range; // วันที่ปิดดีล
+    }
+    if (and.length) where.AND = and;
+
+    const deals = await this.prisma.booking.findMany({ where, orderBy: { stageChangedAt: 'desc' }, take: 3000 });
+    const userIds = [...new Set(deals.flatMap((d) => [d.saleId, d.closerId]).filter(Boolean))] as string[];
+    const agencyIds = [...new Set(deals.map((d) => d.agencyId).filter(Boolean))] as string[];
+    const [users, agencies] = await Promise.all([
+      userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [],
+      agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
+    ]);
+    const uName = new Map(users.map((u) => [u.id, u.name]));
+    const aName = new Map(agencies.map((a) => [a.id, a.name]));
+    const wonSet = new Set(wonKeys);
+    const items = deals.map((d) => ({
+      id: d.id, bookingNo: d.bookingNo, dealName: d.dealName, stage: d.status,
+      outcome: wonSet.has(d.status) ? 'won' : 'lost',
+      customerName: d.customerName, customerPhone: d.customerPhone,
+      agencyName: d.agencyId ? aName.get(d.agencyId) ?? null : null,
+      saleName: d.saleId ? uName.get(d.saleId) ?? null : null,
+      closerName: d.closerId ? uName.get(d.closerId) ?? null : null,
+      projectName: d.projectName ?? null,
+      units: d.unitCount ?? 1,
+      value: (d.sellingPrice ?? 0) - (d.discount ?? 0),
+      reason: d.lostReason ?? null,
+      closedAt: d.stageChangedAt, createdAt: d.createdAt,
+    }));
+    const won = items.filter((i) => i.outcome === 'won');
+    const stats = {
+      total: items.length,
+      won: won.length,
+      lost: items.length - won.length,
+      value: won.reduce((n, i) => n + (i.value || 0), 0),
+      units: won.reduce((n, i) => n + (i.units || 0), 0),
+    };
+    return { items, stats };
+  }
+
+  // #10 / HR-00040 — restore a closed deal back into the pipeline (managers only)
+  async restoreDeal(user: RequestUser, id: string) {
+    if (!this.isManager(user)) throw new NotFoundException('Only Management can restore deals');
+    const deal = await this.prisma.booking.findUnique({ where: { id }, select: { id: true } });
+    if (!deal) throw new NotFoundException('Deal not found');
+    return this.prisma.booking.update({
+      where: { id },
+      data: { status: 'open', stageChangedAt: new Date(), lostReason: null },
+    });
+  }
+
   // ── ลากเปลี่ยน stage ────────────────────────────────────────────────────
   async moveStage(user: RequestUser, id: string, stage: string, reason?: string) {
     const target = await this.prisma.dealStage.findUnique({ where: { key: stage } });
@@ -1004,9 +1172,7 @@ export class DealsService {
   async detail(user: RequestUser, id: string) {
     const d = await this.prisma.booking.findUnique({ where: { id } });
     if (!d || d.deletedAt) throw new NotFoundException('Deal not found');
-    if (!this.isManager(user) && d.saleId !== user.id && d.closerId !== user.id && d.createdById !== user.id) {
-      throw new NotFoundException('Deal not found'); // ไม่บอกว่ามีอยู่ ถ้าไม่ใช่ของเขา
-    }
+    await this.assertDealAccess(user, d);
 
     const userIds = [d.saleId, d.closerId, d.createdById, d.deletedById].filter(Boolean) as string[];
     const [stage, users, agency, tasks, logs, lead] = await Promise.all([
@@ -1092,6 +1258,15 @@ export class DealsService {
     };
     set('dealName', str(dto.dealName));
     set('reportStatus', str(dto.reportStatus)); // Follow-up / Report Status ที่ Sales เลือก
+    // Auto-move the card to the matching Kanban bucket when Follow-up/Report Status changes
+    if (dto.reportStatus !== undefined) {
+      const stage = RS_TO_STAGE[str(dto.reportStatus) ?? ''];
+      if (stage && stage !== before.status) {
+        data.status = stage;
+        data.stageChangedAt = new Date();
+        if (!changes.includes('status')) changes.push('status');
+      }
+    }
     set('objection', str(dto.objection));
     set('probabilityNote', str(dto.probabilityNote));
     set('customerPhone', str(dto.customerPhone));

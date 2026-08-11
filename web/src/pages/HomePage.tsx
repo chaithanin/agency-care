@@ -22,6 +22,7 @@ import TodayIcon from '@mui/icons-material/Today';
 import CampaignIcon from '@mui/icons-material/Campaign';
 import { api } from '../api/client';
 import FeedDetailDialog from '../components/FeedDetailDialog';
+import QuickAccess from '../components/QuickAccess';
 import { useAuth } from '../auth/AuthContext';
 
 function relTime(d?: string) {
@@ -169,6 +170,8 @@ export default function HomePage() {
           </Grid>
         )}
       </Paper>
+
+      <QuickAccess />
 
       <Grid container spacing={2}>
         {/* LEFT column — บนมือถือให้อยู่หลัง Quick actions */}

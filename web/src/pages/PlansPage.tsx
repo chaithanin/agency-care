@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { toast } from '../components/toast';
 import {
   Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent,
   DialogTitle, Divider, FormControl, FormControlLabel, InputLabel, LinearProgress,
@@ -226,7 +227,7 @@ export default function PlansPage() {
   const deletePlanRow = async (p: Plan) => {
     if (!window.confirm(`Delete plan "${p.agency?.name ?? ''}" by ${p.employee?.name ?? ''}?\nPermanent delete (incl. this plan's check-in/report)`)) return;
     try { await api.delete(`/visits/plans/${p.id}`); loadPlans(); }
-    catch (e) { alert(errMsg(e)); }
+    catch (e) { toast.error(errMsg(e)); }
   };
 
   useEffect(() => {
@@ -314,7 +315,7 @@ export default function PlansPage() {
       subtitle,
       groupByEmployee: !filterEmployee,
     });
-    if (!ok) alert('Please allow popups to open the PDF report');
+    if (!ok) toast.warning('Please allow popups to open the PDF report');
   };
 
   // ─── Print Dialog ────────────────────────────────────────────────────────
@@ -347,7 +348,7 @@ export default function PlansPage() {
         subtitle: `Month: <strong>${monthLabel}</strong> &nbsp;|&nbsp; Sales: <strong>${empName}</strong>`,
         groupByEmployee: !printEmployee,
       });
-      if (!ok) alert('Please allow popups to open the PDF report');
+      if (!ok) toast.warning('Please allow popups to open the PDF report');
     } finally {
       setPrintLoading(false);
       setPrintOpen(false);

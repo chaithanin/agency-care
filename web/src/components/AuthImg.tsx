@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Box } from '@mui/material';
-import BrokenImageIcon from '@mui/icons-material/BrokenImageOutlined';
+import { Box, CircularProgress, Typography } from '@mui/material';
+import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
 import { api } from '../api/client';
 
 /**
@@ -18,6 +18,13 @@ export default function AuthImg({ path, alt, sx }: { path: string; alt?: string;
       .catch(() => { if (alive) setFailed(true); });
     return () => { alive = false; if (obj) URL.revokeObjectURL(obj); };
   }, [path]);
-  if (failed) return <BrokenImageIcon color="disabled" />;
-  return <Box component="img" src={url || undefined} alt={alt} sx={sx} />;
+  // preview ล้มเหลว (GCS/network) — parent tile กดดาวน์โหลดได้อยู่แล้ว จึงแสดงคำใบ้ให้ชัด
+  if (failed) return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: 'text.secondary', gap: 0.2 }}>
+      <FileDownloadOutlinedIcon fontSize="small" />
+      <Typography variant="caption" sx={{ fontSize: 9, lineHeight: 1 }}>Open file</Typography>
+    </Box>
+  );
+  if (!url) return <CircularProgress size={16} />;
+  return <Box component="img" src={url} alt={alt} sx={sx} />;
 }

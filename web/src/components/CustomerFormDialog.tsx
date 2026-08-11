@@ -7,6 +7,7 @@ import {
 import Block from '@mui/icons-material/Block';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { useDraft } from '../hooks/useDraft';
 
 interface Emp { id: string; name: string; code: string }
 interface DupMatch {
@@ -26,9 +27,9 @@ const SRC_LABEL: Record<string, string> = {
 const fmtD = (s: string) => new Date(s).toLocaleDateString('en-GB');
 interface CustomerForm {
   id?: string;
-  firstName: string; lastName: string; companyName: string;
+  title: string; firstName: string; lastName: string; companyName: string;
   primaryType: string; customerType: string; sourceOfCustomer: string; interestedIn: string;
-  leadType: string; agencyId: string; agencyName: string;
+  leadType: string; agencyId: string; agencyName: string; agencyCode: string;
   classification: string; group: string; tags: string[];
   telephone: string; mobile: string; email: string; nationalId: string;
   languageTag: string; ownerIds: string[]; closerIds: string[]; note: string; reportStatus: string;
@@ -54,11 +55,15 @@ const REPORT_STATUS_OPTS = [
   { key: 'second_follow_up', label: '2nd Follow Up' },
   { key: 'third_follow_up', label: '3rd Follow Up' },
   { key: 'missed', label: 'Missed' },
+  { key: 'completed', label: 'Closed Deals' },
+  { key: 'cancelled', label: 'Cancelled' },
 ];
 
+const TITLE_OPTS = ['', 'Mr.', 'Mrs.', 'Miss', 'Mx.'];
+
 const empty: CustomerForm = {
-  firstName: '', lastName: '', companyName: '', primaryType: 'lead', customerType: 'Individual', sourceOfCustomer: '', interestedIn: '',
-  leadType: '', agencyId: '', agencyName: '',
+  title: '', firstName: '', lastName: '', companyName: '', primaryType: 'lead', customerType: 'Individual', sourceOfCustomer: '', interestedIn: '',
+  leadType: '', agencyId: '', agencyName: '', agencyCode: '',
   classification: '', group: '', tags: [], telephone: '', mobile: '', email: '', nationalId: '', languageTag: '', ownerIds: [], closerIds: [], note: '', reportStatus: '',
   qualBudget: '', qualProject: '', qualUnitType: '', qualTimeline: '', qualPurpose: '',
 };
@@ -68,6 +73,10 @@ const LANGS = ['', 'Eng', 'Tha', 'Rus', 'Ind', 'Chi'];
 export default function CustomerFormDialog({ id, presetLeadType, onClose, onSaved }: { id?: string; presetLeadType?: string; onClose: () => void; onSaved: () => void }) {
   const [form, setForm] = useState<CustomerForm>(empty);
   useEffect(() => { if (!id && presetLeadType) setForm((f) => ({ ...f, leadType: presetLeadType })); }, [id, presetLeadType]);
+  // Auto-save draft (#11) — only for new contacts (not while editing an existing one)
+  const draft = useDraft<CustomerForm>(id ? null : 'new-lead', form, !id);
+  const [draftHandled, setDraftHandled] = useState(false);
+  const showRestore = !id && !draftHandled && !!draft.saved;
   const [employees, setEmployees] = useState<Emp[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -87,11 +96,12 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
         const isIndiv = (d.companyType ?? '') === 'Individual';
         setForm({
           id: d.id,
+          title: d.title ?? '',
           firstName: d.firstName ?? (isIndiv ? legacyName : ''),
           lastName: d.lastName ?? '',
           companyName: d.companyName ?? d.agencyName ?? (!isIndiv ? legacyName : ''),
           primaryType: d.primaryType ?? 'lead', customerType: d.companyType ?? 'Individual', sourceOfCustomer: d.source ?? '', interestedIn: d.interestedIn ?? '',
-          leadType: d.leadType ?? '', agencyId: d.agencyId ?? '', agencyName: d.agencyName ?? '',
+          leadType: d.leadType ?? '', agencyId: d.agencyId ?? '', agencyName: d.agencyName ?? '', agencyCode: d.agencyCode ?? '',
           classification: d.classification ?? '', group: d.group ?? '', tags: d.tags ?? [],
           telephone: d.phone ?? '', mobile: d.mobile ?? '', email: d.email ?? '', nationalId: d.nationalId ?? '',
           languageTag: d.languageTag ?? '', ownerIds: d.ownerIds ?? [], closerIds: d.closerIds ?? [], note: d.note ?? '', reportStatus: d.reportStatus ?? '',
@@ -143,12 +153,14 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
   };
 
   const save = async () => {
-    // Company is optional; require a first name (or company) + at least one contact channel
+    // Only a name (or company) is required. Phone/email are optional (not mandatory).
     if (!form.firstName.trim() && !form.companyName.trim()) { setError('Please enter a first name (or a company)'); return; }
-    if (!form.telephone.trim() && !form.mobile.trim() && !form.email.trim()) { setError('Please enter at least a phone or an email'); return; }
     setBusy(true); setError('');
     const payload = {
-      name: displayName,
+      // Title (Mr./Mrs./Miss/Mx.) is baked into the display name so it shows everywhere the name
+      // is shown, and also stored structured in `title` for clean round-trip on edit.
+      name: [form.title.trim(), displayName].filter(Boolean).join(' '),
+      title: form.title.trim() || undefined,
       firstName: form.firstName.trim() || undefined, lastName: form.lastName.trim() || undefined,
       companyName: form.companyName.trim() || undefined,
       primaryType: form.primaryType, companyType: form.customerType || undefined, source: form.sourceOfCustomer || undefined,
@@ -168,7 +180,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
     };
     try {
       if (editing) await api.patch(`/customer-leads/${id}`, payload);
-      else await api.post('/customer-leads', payload);
+      else { await api.post('/customer-leads', payload); draft.clear(); }
       onSaved(); onClose();
     } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
   };
@@ -187,6 +199,15 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
       <DialogTitle>{editing ? 'Edit Contact' : 'Register Contact'}</DialogTitle>
       <DialogContent>
+        {showRestore && (
+          <Alert severity="info" sx={{ mb: 1.5 }}
+            action={<>
+              <Button color="inherit" size="small" onClick={() => { if (draft.saved) setForm(draft.saved); setDraftHandled(true); }}>Restore</Button>
+              <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
+            </>}>
+            You have an unsaved draft from before.
+          </Alert>
+        )}
         {error && <Typography color="error" variant="body2" sx={{ mb: 1 }}>{error}</Typography>}
 
         {/* National ID / Tax ID ซ้ำ — บล็อก ห้ามลงทะเบียน */}
@@ -273,34 +294,43 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
         <Stack spacing={2} sx={{ mt: 1 }}>
           {/* Lead Source อยู่บนสุด — เลือก Source ก่อน แล้วค้น Agency ได้ทันที */}
           <Divider textAlign="left"><Typography variant="caption">Lead Source</Typography></Divider>
-          <Stack direction="row" spacing={1}>
-            <FormControl size="small" fullWidth>
-              <InputLabel>Lead Source</InputLabel>
-              <Select label="Lead Source" value={form.leadType}
-                onChange={(e) => { const v = e.target.value; upd('leadType', v); if (v !== 'agency') { upd('agencyId', ''); upd('agencyName', ''); } }}>
-                <MenuItem value=""><em>— Not set —</em></MenuItem>
-                <MenuItem value="agency">Agency</MenuItem>
-                <MenuItem value="online">Online</MenuItem>
-                <MenuItem value="walk_in">Walk-in</MenuItem>
-                <MenuItem value="other">Other</MenuItem>
-              </Select>
-            </FormControl>
-            {/* มาจาก agency → ค้นชื่อ agency แล้ว tag ผูกเข้ากับ lead */}
-            {form.leadType === 'agency' && (
-              <Autocomplete
-                size="small" sx={{ flex: 1 }}
-                options={agencyOpts}
-                getOptionLabel={(o) => `${o.name}${o.code ? ` · ${o.code}` : ''}`}
-                isOptionEqualToValue={(a, b) => a.id === b.id}
-                value={form.agencyId ? (agencyOpts.find((a) => a.id === form.agencyId) ?? { id: form.agencyId, name: form.agencyName, code: null }) : null}
-                onInputChange={(_, v) => searchAgencies(v)}
-                onChange={(_, v) => { upd('agencyId', v?.id ?? ''); upd('agencyName', v?.name ?? ''); }}
-                renderInput={(p) => <TextField {...p} label="Search agency name" placeholder="Type ≥2 chars" />}
-              />
-            )}
-          </Stack>
+          <FormControl size="small" fullWidth>
+            <InputLabel>Lead Source</InputLabel>
+            <Select label="Lead Source" value={form.leadType}
+              onChange={(e) => { const v = e.target.value; upd('leadType', v); if (v !== 'agency') { upd('agencyId', ''); upd('agencyName', ''); } }}>
+              <MenuItem value=""><em>— Not set —</em></MenuItem>
+              <MenuItem value="agency">Agency</MenuItem>
+              <MenuItem value="online">Online</MenuItem>
+              <MenuItem value="walk_in">Walk-in</MenuItem>
+              <MenuItem value="other">Other</MenuItem>
+            </Select>
+          </FormControl>
+          {/* มาจาก agency → ค้นชื่อ agency แล้ว tag ผูกเข้ากับ lead (แถวเต็มความกว้าง อ่านชื่อได้ครบ) */}
+          {form.leadType === 'agency' && (
+            <Autocomplete
+              size="small" fullWidth
+              blurOnSelect clearOnBlur={false}
+              options={agencyOpts}
+              getOptionLabel={(o) => o.name}
+              isOptionEqualToValue={(a, b) => a.id === b.id}
+              value={form.agencyId ? (agencyOpts.find((a) => a.id === form.agencyId) ?? { id: form.agencyId, name: form.agencyName, code: null }) : null}
+              onInputChange={(_, v) => searchAgencies(v)}
+              onChange={(_, v) => { upd('agencyId', v?.id ?? ''); upd('agencyName', v?.name ?? ''); upd('agencyCode', v?.code ?? ''); }}
+              renderOption={(props, o) => (
+                <li {...props} key={o.id} style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
+                  <span style={{ fontWeight: 600 }}>{o.name}</span>
+                  {o.code && <span style={{ fontSize: 12, opacity: 0.7 }}>{o.code}</span>}
+                </li>
+              )}
+              slotProps={{ paper: { sx: { minWidth: 360 } } }}
+              renderInput={(p) => <TextField {...p} label="Search agency name" placeholder="Type ≥2 chars" />}
+            />
+          )}
           {form.leadType === 'agency' && form.agencyName && (
-            <Chip size="small" color="primary" label={`🏢 ${form.agencyName}`} onDelete={() => { upd('agencyId', ''); upd('agencyName', ''); }} sx={{ alignSelf: 'flex-start' }} />
+            <Stack direction="row" spacing={1} sx={{ alignSelf: 'flex-start' }}>
+              <Chip size="small" color="primary" label={`🏢 ${form.agencyName}`} onDelete={() => { upd('agencyId', ''); upd('agencyName', ''); upd('agencyCode', ''); }} />
+              {(form as any).agencyCode && <Chip size="small" variant="outlined" label={`Code: ${(form as any).agencyCode}`} />}
+            </Stack>
           )}
           {/* Other → กรอกแหล่งที่มาเอง (เก็บใน Source Of Customer) */}
           {form.leadType === 'other' && (
@@ -310,13 +340,16 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
 
           <Divider textAlign="left"><Typography variant="caption">Contact</Typography></Divider>
           <Stack direction="row" spacing={1}>
+            <TextField select label="Title" value={form.title} onChange={(e) => upd('title', e.target.value)} size="small" sx={{ minWidth: 96 }}>
+              {TITLE_OPTS.map((t) => <MenuItem key={t} value={t}>{t || '—'}</MenuItem>)}
+            </TextField>
             <TextField label="First Name *" value={form.firstName} onChange={(e) => upd('firstName', e.target.value)} fullWidth size="small" autoFocus
               error={!!error && !form.firstName.trim() && !form.companyName.trim()} />
             <TextField label="Last Name" value={form.lastName} onChange={(e) => upd('lastName', e.target.value)} fullWidth size="small" />
           </Stack>
           <TextField label="Company (optional)" value={form.companyName} onChange={(e) => upd('companyName', e.target.value)} fullWidth size="small"
             helperText="Leave empty for an individual lead — you can link a company later" />
-          <Typography variant="caption" color="text.secondary">Provide at least a phone or an email below.</Typography>
+          <Typography variant="caption" color="text.secondary">Phone and email are optional.</Typography>
           <Stack direction="row" spacing={1}>
             <FormControl size="small" fullWidth>
               <InputLabel>Customer State</InputLabel>
@@ -434,7 +467,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
         <Button variant="contained" onClick={save}
-          disabled={busy || (!form.firstName.trim() && !form.companyName.trim()) || (!form.telephone.trim() && !form.mobile.trim() && !form.email.trim())
+          disabled={busy || (!form.firstName.trim() && !form.companyName.trim())
             || (!!dup?.blocked && !ovSent) || !!dup?.nationalIdTaken}>
           {editing ? 'Save' : 'Create'}
         </Button>

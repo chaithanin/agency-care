@@ -17,6 +17,8 @@ import {
   Dialog,
   DialogTitle,
   DialogContent,
+  DialogActions,
+  MenuItem,
   IconButton,
   Grid,
   Divider,
@@ -32,6 +34,8 @@ import { useT } from '../i18n';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import OfficeVisitDialog from '../components/OfficeVisitDialog';
 import { officeVisitsApi, OfficeVisit, purposeEmoji, purposeLabel } from '../api/officeVisits';
+import { useAuth } from '../auth/AuthContext';
+import { toast } from '../components/toast';
 
 interface Plan {
   id: string;
@@ -55,9 +59,41 @@ export default function MyVisitsPage() {
   const nav = useNavigate();
 
   // Office Visit (Walk-in / Customer Visit Check-in)
+  const { user } = useAuth();
   const [walkInOpen, setWalkInOpen] = useState(false);
   const [officeVisits, setOfficeVisits] = useState<OfficeVisit[] | null>(null);
   const [detail, setDetail] = useState<OfficeVisit | null>(null);
+
+  // Sales input the Result / follow-up of an assigned office visit
+  const REPORT_STATUS_OPTS = ['', 'holding', 'reservation', 'open', 'first_follow_up', 'second_follow_up', 'third_follow_up', 'missed', 'completed', 'cancelled'];
+  const [rf, setRf] = useState({ result: '', nextAction: '', nextVisitDate: '', reportStatus: '' });
+  const [savingRes, setSavingRes] = useState(false);
+  useEffect(() => {
+    if (!detail) return;
+    setRf({
+      result: detail.result ?? '',
+      nextAction: detail.nextAction ?? '',
+      nextVisitDate: detail.nextVisitDate ? new Date(detail.nextVisitDate).toISOString().slice(0, 16) : '',
+      reportStatus: (detail as { reportStatus?: string }).reportStatus ?? '',
+    });
+  }, [detail]);
+  const saveResult = async () => {
+    if (!detail) return;
+    setSavingRes(true);
+    try {
+      await officeVisitsApi.update(detail.id, {
+        result: rf.result.trim() || undefined,
+        nextAction: rf.nextAction.trim() || undefined,
+        nextVisitDate: rf.nextVisitDate || undefined,
+        reportStatus: rf.reportStatus || undefined,
+        status: 'completed',
+      } as never);
+      toast.success('Result saved — visit completed');
+      setDetail(null);
+      fetchOfficeVisits();
+    } catch { toast.error('Failed to save the result'); } finally { setSavingRes(false); }
+  };
+  const canEditResult = !!detail && (detail.saleId === user?.id || detail.createdById === user?.id || user?.activeRole !== 'sales');
 
   const fetchOfficeVisits = useCallback(() => {
     const params: Record<string, string> = period === 'day'
@@ -298,10 +334,32 @@ export default function MyVisitsPage() {
                 {detail.saleName && <Row label="Sales" value={detail.saleName} />}
                 <Row label="Location" value={detail.location} />
                 {detail.note && <Row label="Purpose of visit" value={detail.note} />}
-                {detail.result && <Row label="Result" value={detail.result} />}
-                {detail.nextAction && <Row label="Next appointment" value={detail.nextAction} />}
                 <Row label="Recorded by" value={detail.createdByName ?? '-'} />
                 <Row label="Status" value={detail.status === 'completed' ? 'Completed' : 'Checked In'} />
+
+                <Divider textAlign="left"><Typography variant="caption" color="text.secondary">📝 Result / Follow-up</Typography></Divider>
+                {canEditResult ? (
+                  <Stack spacing={1.5}>
+                    <TextField size="small" fullWidth multiline minRows={2} label="Result" value={rf.result}
+                      onChange={(e) => setRf((f) => ({ ...f, result: e.target.value }))} placeholder="What was the outcome of this visit?" />
+                    <TextField size="small" fullWidth label="Next action" value={rf.nextAction}
+                      onChange={(e) => setRf((f) => ({ ...f, nextAction: e.target.value }))} placeholder="e.g. Send quotation, follow up by phone" />
+                    <TextField size="small" fullWidth type="datetime-local" label="Next appointment (date & time)"
+                      InputLabelProps={{ shrink: true }} value={rf.nextVisitDate}
+                      onChange={(e) => setRf((f) => ({ ...f, nextVisitDate: e.target.value }))} />
+                    <TextField size="small" select fullWidth label="Follow-up status" value={rf.reportStatus}
+                      onChange={(e) => setRf((f) => ({ ...f, reportStatus: e.target.value }))}>
+                      {REPORT_STATUS_OPTS.map((s) => <MenuItem key={s} value={s}>{s ? s.replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase()) : '—'}</MenuItem>)}
+                    </TextField>
+                  </Stack>
+                ) : (
+                  <>
+                    {detail.result && <Row label="Result" value={detail.result} />}
+                    {detail.nextAction && <Row label="Next action" value={detail.nextAction} />}
+                    {detail.nextVisitDate && <Row label="Next appointment" value={new Date(detail.nextVisitDate).toLocaleString('th-TH')} />}
+                    {!detail.result && !detail.nextAction && <Typography variant="body2" color="text.secondary">No result recorded yet.</Typography>}
+                  </>
+                )}
                 {detail.photos?.length > 0 && (
                   <>
                     <Divider />
@@ -323,6 +381,14 @@ export default function MyVisitsPage() {
                 )}
               </Stack>
             </DialogContent>
+            <DialogActions>
+              <Button onClick={() => setDetail(null)}>Close</Button>
+              {canEditResult && (
+                <Button variant="contained" onClick={saveResult} disabled={savingRes}>
+                  {savingRes ? 'Saving…' : 'Save Result'}
+                </Button>
+              )}
+            </DialogActions>
           </>
         )}
       </Dialog>

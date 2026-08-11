@@ -32,11 +32,32 @@ api.interceptors.request.use((config) => {
 
 let refreshing: Promise<string> | null = null;
 
+// Session-expiry safety net: when a 401 cannot be recovered (no refresh token, or refresh failed),
+// end the session instead of leaving a zombie "logged-in" UI that silently 401s forever.
+// - Redirects AT MOST ONCE (module flag; resets naturally on the full page load it causes).
+// - Never fires on public pages (login / LIFF) so a failed login attempt still shows its error.
+// - Clears ONLY the auth tokens (localStorage) — impersonation backups in sessionStorage are untouched.
+const PUBLIC_PATHS = ['/login', '/line-link', '/line'];
+let sessionExpiredRedirected = false;
+function exitToLogin() {
+  if (sessionExpiredRedirected) return;
+  if (PUBLIC_PATHS.includes(window.location.pathname)) return;
+  sessionExpiredRedirected = true;
+  tokenStore.clear();
+  window.location.href = '/login';
+}
+
 api.interceptors.response.use(
   (res) => res,
   async (error) => {
     const original = error.config;
-    if (error.response?.status === 401 && !original._retry && tokenStore.refresh) {
+    const status = error.response?.status;
+    const url = String(original?.url ?? '');
+    // /auth/login and /auth/refresh legitimately 401 on bad credentials — never treat as session expiry.
+    const isAuthEndpoint = url.includes('/auth/login') || url.includes('/auth/refresh');
+
+    if (status === 401 && !original._retry && tokenStore.refresh) {
+      // Existing silent-refresh path — unchanged: refresh once, retry the original request once.
       original._retry = true;
       try {
         if (!refreshing) {
@@ -54,9 +75,13 @@ api.interceptors.response.use(
         original.headers.Authorization = `Bearer ${newToken}`;
         return api(original);
       } catch {
-        tokenStore.clear();
-        window.location.href = '/login';
+        // Refresh failed → session is over. (Same behavior as before, now once-guarded.)
+        exitToLogin();
       }
+    } else if (status === 401 && !isAuthEndpoint && tokenStore.access && !tokenStore.refresh) {
+      // No usable refresh token (e.g. an expired impersonation token, which stores refresh = '').
+      // Previously this fell through silently → zombie authenticated state with endless 401 polling.
+      exitToLogin();
     }
     return Promise.reject(error);
   },

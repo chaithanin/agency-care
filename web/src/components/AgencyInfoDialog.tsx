@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { toast } from './toast';
 import {
   Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent,
   DialogTitle, Divider, IconButton, Stack, Typography,
@@ -28,7 +29,7 @@ export default function AgencyInfoDialog({
     try {
       await api.post('/agency-transfers', { agencyId, reason, kind: 'transfer' });
       setErr('');
-      window.alert('Request sent — a manager will review it.');
+      toast.success('Request sent — a manager will review it.');
     } catch (e) { setErr(errMsg(e)); } finally { setRequesting(false); }
   };
 

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Box, Typography, Stack, Button, Paper, Table, TableHead, TableBody, TableRow, TableCell, Chip,
   Dialog, DialogTitle, DialogContent, DialogActions, TextField, MenuItem, Autocomplete, Divider,
-  FormControlLabel, Checkbox, Alert, Grid,
+  FormControlLabel, Checkbox, Alert, Grid, Tabs, Tab, IconButton, Rating,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import CampaignIcon from '@mui/icons-material/CampaignRounded';
@@ -169,6 +169,100 @@ function RequestForm({ initial, onClose, onSaved }: { initial: any; onClose: () 
 }
 
 // ── Detail + approval chain ──
+// ── Modules 2–5 field config (kind → columns) ──
+type EField = { k: string; label: string; num?: boolean; type?: string };
+const ENTRY_KINDS: { kind: string; label: string; fields: EField[] }[] = [
+  { kind: 'budget', label: 'Budget', fields: [{ k: 'category', label: 'Category' }, { k: 'planned', label: 'Planned', num: true }, { k: 'actual', label: 'Actual', num: true }, { k: 'note', label: 'Note' }] },
+  { kind: 'asset', label: 'Assets', fields: [{ k: 'name', label: 'Name' }, { k: 'assetType', label: 'Type' }, { k: 'url', label: 'Link' }, { k: 'status', label: 'Status' }] },
+  { kind: 'execution', label: 'Execution', fields: [{ k: 'channel', label: 'Channel' }, { k: 'from', label: 'From', type: 'date' }, { k: 'to', label: 'To', type: 'date' }, { k: 'spend', label: 'Spend', num: true }, { k: 'status', label: 'Status' }] },
+  { kind: 'performance', label: 'Performance', fields: [{ k: 'date', label: 'Date', type: 'date' }, { k: 'impressions', label: 'Impr.', num: true }, { k: 'clicks', label: 'Clicks', num: true }, { k: 'leads', label: 'Leads', num: true }, { k: 'spend', label: 'Spend', num: true }] },
+];
+
+function LifecyclePanel({ req, onChanged }: { req: any; onChanged: () => void }) {
+  const [tab, setTab] = useState(0);
+  const [draft, setDraft] = useState<Record<string, any>>({});
+  const [evalF, setEvalF] = useState<any>(req.evaluation ?? {});
+  const [busy, setBusy] = useState(false);
+  const summary = req.summary ?? {};
+  const entries: any[] = req.entries ?? [];
+  const isEvalTab = tab === ENTRY_KINDS.length;
+  const cfg = ENTRY_KINDS[tab];
+
+  const addRow = async () => {
+    if (!cfg) return;
+    setBusy(true);
+    try { await api.post(`/advertising-requests/${req.id}/entries`, { kind: cfg.kind, data: draft }); setDraft({}); onChanged(); }
+    finally { setBusy(false); }
+  };
+  const delRow = async (entryId: string) => { if (!window.confirm('Delete this entry? This cannot be undone.')) return; setBusy(true); try { await api.delete(`/advertising-requests/entries/${entryId}`); onChanged(); } finally { setBusy(false); } };
+  const saveEval = async () => { setBusy(true); try { await api.put(`/advertising-requests/${req.id}/evaluation`, evalF); onChanged(); } finally { setBusy(false); } };
+
+  return (
+    <Box sx={{ mt: 1 }}>
+      <Divider sx={{ my: 2 }}><Typography variant="caption">Campaign Lifecycle</Typography></Divider>
+      {/* summary strip */}
+      <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap', mb: 1.5 }}>
+        <Chip size="small" variant="outlined" label={`Planned ${fmt(summary.budgetPlanned)}`} />
+        <Chip size="small" variant="outlined" color={summary.budgetVariance < 0 ? 'error' : 'default'} label={`Actual ${fmt(summary.budgetActual)}`} />
+        <Chip size="small" variant="outlined" label={`Leads ${summary.leads ?? 0}`} />
+        <Chip size="small" variant="outlined" label={`CPL ${summary.costPerLead != null ? fmt(summary.costPerLead) : '—'}`} />
+      </Stack>
+      <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" scrollButtons="auto" sx={{ minHeight: 36, mb: 1 }}>
+        {ENTRY_KINDS.map((k) => <Tab key={k.kind} label={k.label} sx={{ minHeight: 36, py: 0 }} />)}
+        <Tab label="Evaluation" sx={{ minHeight: 36, py: 0 }} />
+      </Tabs>
+
+      {!isEvalTab && cfg && (
+        <Table size="small">
+          <TableHead>
+            <TableRow>{cfg.fields.map((f) => <TableCell key={f.k} sx={{ fontWeight: 700, fontSize: 12 }}>{f.label}</TableCell>)}<TableCell /></TableRow>
+          </TableHead>
+          <TableBody>
+            {entries.filter((e) => e.kind === cfg.kind).length === 0 && (
+              <TableRow><TableCell colSpan={cfg.fields.length + 1} align="center" sx={{ color: 'text.secondary', py: 1.5 }}>No records</TableCell></TableRow>
+            )}
+            {entries.filter((e) => e.kind === cfg.kind).map((e) => (
+              <TableRow key={e.id}>
+                {cfg.fields.map((f) => (
+                  <TableCell key={f.k} sx={{ fontSize: 13 }}>
+                    {f.type === 'date' ? fmtD(e.data?.[f.k]) : f.num ? (e.data?.[f.k] != null ? Number(e.data[f.k]).toLocaleString() : '—')
+                      : f.k === 'url' && e.data?.url ? <a href={e.data.url} target="_blank" rel="noreferrer">open</a> : (e.data?.[f.k] ?? '—')}
+                  </TableCell>
+                ))}
+                <TableCell align="right"><IconButton size="small" disabled={busy} onClick={() => delRow(e.id)}>✕</IconButton></TableCell>
+              </TableRow>
+            ))}
+            {/* add row */}
+            <TableRow>
+              {cfg.fields.map((f) => (
+                <TableCell key={f.k} sx={{ p: 0.5 }}>
+                  <TextField size="small" variant="standard" type={f.type ?? (f.num ? 'number' : 'text')}
+                    InputLabelProps={f.type === 'date' ? { shrink: true } : undefined}
+                    value={draft[f.k] ?? ''} onChange={(ev) => setDraft((d) => ({ ...d, [f.k]: ev.target.value }))} />
+                </TableCell>
+              ))}
+              <TableCell align="right"><IconButton size="small" color="primary" disabled={busy} onClick={addRow}><AddIcon fontSize="small" /></IconButton></TableCell>
+            </TableRow>
+          </TableBody>
+        </Table>
+      )}
+
+      {isEvalTab && (
+        <Stack spacing={1.5} sx={{ mt: 1 }}>
+          <Stack direction="row" spacing={2} alignItems="center">
+            <Box><Typography variant="caption" color="text.secondary">Rating</Typography><Rating value={Number(evalF.rating) || 0} onChange={(_, v) => setEvalF((f: any) => ({ ...f, rating: v }))} /></Box>
+            <TextField size="small" label="ROI %" type="number" value={evalF.roi ?? ''} onChange={(e) => setEvalF((f: any) => ({ ...f, roi: e.target.value }))} sx={{ width: 120 }} />
+          </Stack>
+          <TextField size="small" label="Result / Outcome" fullWidth value={evalF.result ?? ''} onChange={(e) => setEvalF((f: any) => ({ ...f, result: e.target.value }))} />
+          <TextField size="small" label="Lessons Learned" fullWidth multiline minRows={2} value={evalF.lessons ?? ''} onChange={(e) => setEvalF((f: any) => ({ ...f, lessons: e.target.value }))} />
+          {evalF.evaluatedByName && <Typography variant="caption" color="text.secondary">Last evaluated by {evalF.evaluatedByName}{evalF.evaluatedAt ? ` · ${fmtD(evalF.evaluatedAt)}` : ''}</Typography>}
+          <Box><Button variant="contained" size="small" disabled={busy} onClick={saveEval}>Save Evaluation</Button></Box>
+        </Stack>
+      )}
+    </Box>
+  );
+}
+
 function DetailDialog({ req, isMgr, meId, onClose, onEdit, onChanged }: { req: any; isMgr: boolean; meId?: string; onClose: () => void; onEdit: () => void; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState('');
@@ -181,8 +275,9 @@ function DetailDialog({ req, isMgr, meId, onClose, onEdit, onChanged }: { req: a
     <Grid item xs={6}><Typography variant="caption" color="text.secondary">{label}</Typography><Typography variant="body2" fontWeight={600}>{value ?? '—'}</Typography></Grid>
   );
 
+  const wide = ['approved', 'running', 'completed'].includes(req.stage);
   return (
-    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+    <Dialog open onClose={onClose} maxWidth={wide ? 'md' : 'sm'} fullWidth>
       <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
         {req.requestNo}
         <Chip size="small" color={STAGE_COLOR[req.stage] ?? 'default'} label={req.stageLabel ?? req.stage} />
@@ -221,6 +316,9 @@ function DetailDialog({ req, isMgr, meId, onClose, onEdit, onChanged }: { req: a
             <Button size="small" color="error" variant="contained" disabled={busy || !reason.trim()} onClick={() => act(() => api.post(`/advertising-requests/${req.id}/reject`, { reason }))}>Send</Button>
           </Stack>
         )}
+
+        {/* Modules 2–6 — visible once approved (budget/asset/execution/performance/evaluation) */}
+        {['approved', 'running', 'completed'].includes(req.stage) && <LifecyclePanel req={req} onChanged={onChanged} />}
       </DialogContent>
       <DialogActions sx={{ flexWrap: 'wrap', gap: 0.5 }}>
         <Button onClick={onClose}>Close</Button>

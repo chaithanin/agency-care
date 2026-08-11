@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { toast } from '../components/toast';
 import {
   Box, Typography, Paper, Grid, Card, CardContent, Tabs, Tab, Button, IconButton,
   Dialog, DialogTitle, DialogContent, DialogActions, TextField, Select, MenuItem,
@@ -230,7 +231,7 @@ export default function AppointmentPage() {
     try {
       await api.delete(`/appointments/${a.id}`, { params: reason ? { reason } : undefined });
       fetchDashboard(); fetchEvents(); if (view === 'list') fetchList();
-    } catch (e) { window.alert(errMsg(e)); }
+    } catch (e) { toast.error(errMsg(e)); }
   };
   const [checkinOpen, setCheckinOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
@@ -1059,7 +1060,8 @@ export default function AppointmentPage() {
             {locations.map((l) => (
               <Stack key={l.id} direction="row" alignItems="center" spacing={1} sx={{ p: 0.5, borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } }}>
                 <Typography variant="body2" flex={1}>{l.name}</Typography>
-                <IconButton size="small" color="error" onClick={() => api.delete(`/locations/${l.id}`).then(reloadLocations)}><DeleteOutline fontSize="small" /></IconButton>
+                <Tooltip title="Delete location"><IconButton size="small" color="error" aria-label={`Delete location ${l.name}`}
+                  onClick={() => { if (window.confirm(`Delete location "${l.name}"? This cannot be undone.`)) api.delete(`/locations/${l.id}`).then(reloadLocations); }}><DeleteOutline fontSize="small" /></IconButton></Tooltip>
               </Stack>
             ))}
           </Stack>

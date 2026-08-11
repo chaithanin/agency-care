@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { toast } from '../components/toast';
 import {
   Box, Paper, Stack, Typography, Button, IconButton, CircularProgress, Menu, MenuItem,
   Checkbox, ListItemText, Tooltip, FormControlLabel, Switch, ToggleButton, ToggleButtonGroup,
@@ -147,7 +148,7 @@ export default function SalePlanView() {
       link.href = url; link.download = `sale-plan-${ddmmyy()}.xlsx`; link.click();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
     } catch {
-      alert('Export failed, please try again');
+      toast.error('Export failed, please try again');
     } finally {
       setExporting(false);
     }

@@ -12,6 +12,9 @@ import CheckIcon from '@mui/icons-material/Check';
 import CloseIcon from '@mui/icons-material/Close';
 import SendIcon from '@mui/icons-material/Send';
 import InsertDriveFileIcon from '@mui/icons-material/InsertDriveFile';
+import ZoomInIcon from '@mui/icons-material/ZoomIn';
+import ZoomOutIcon from '@mui/icons-material/ZoomOut';
+import FileDownloadIcon from '@mui/icons-material/FileDownload';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useRealtime } from '../realtime/realtime';
@@ -29,6 +32,7 @@ interface HelpRequest {
   events?: HelpEvent[];
 }
 const isImg = (t?: string | null) => /^image\//.test(t ?? '');
+const isPdf = (t?: string | null, name?: string) => (t ?? '') === 'application/pdf' || /\.pdf$/i.test(name ?? '');
 
 const PRIORITY_COLOR: Record<string, 'default' | 'info' | 'warning' | 'error'> = {
   low: 'default', normal: 'info', high: 'warning', urgent: 'error',
@@ -53,6 +57,17 @@ export default function HelpRequestsPage() {
   const [detail, setDetail] = useState<HelpRequest | null>(null);
   const [comment, setComment] = useState('');
   const [rejectFor, setRejectFor] = useState<HelpRequest | null>(null);
+  // attachment lightbox — images (zoomable) + PDFs (inline), loaded as an authed blob
+  const [lightbox, setLightbox] = useState<{ url: string; name: string; kind: 'image' | 'pdf' } | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const openImage = async (apiPath: string, name: string, kind: 'image' | 'pdf' = 'image') => {
+    try {
+      const r = await api.get(apiPath, { responseType: 'blob' });
+      setZoom(1);
+      setLightbox({ url: URL.createObjectURL(r.data as Blob), name, kind });
+    } catch { /* ignore */ }
+  };
+  const closeLightbox = () => { if (lightbox) URL.revokeObjectURL(lightbox.url); setLightbox(null); };
   const [rejectReason, setRejectReason] = useState('');
   const statusFilter = sp.get('status') ?? '';
 
@@ -98,6 +113,20 @@ export default function HelpRequestsPage() {
     act(() => api.post(`/help-requests/${detail.id}/comments`, { message: comment })).then(() => setComment(''));
   };
 
+  // #15 — CSV export incl. Description / Category / Priority / Status / Assigned To
+  const exportCsv = () => {
+    const esc = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const head = ['Request No', 'Subject', 'Description', 'Category', 'Priority', 'Status', 'Requester', 'Assigned To', 'Agency', 'Created'];
+    const lines = rows.map((r) => [
+      r.requestNo, r.subject, r.description ?? '', r.category, r.priority, STATUS_LABEL[r.status] ?? r.status,
+      r.requesterName ?? '', r.acceptedByName ?? '', r.agencyName ?? '',
+      r.createdAt ? new Date(r.createdAt).toLocaleString() : '',
+    ].map(esc).join(','));
+    const csv = '﻿' + [head.join(','), ...lines].join('\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+    const a = document.createElement('a'); a.href = url; a.download = 'help-requests.csv'; a.click(); URL.revokeObjectURL(url);
+  };
+
   const Widget = ({ label: l, value, color }: { label: string; value: number; color: string }) => (
     <Grid item xs={6} sm={3}>
       <Paper variant="outlined" sx={{ p: 1.5, borderLeft: `4px solid ${color}` }}>
@@ -137,6 +166,8 @@ export default function HelpRequestsPage() {
             color={statusFilter === s ? 'primary' : 'default'} variant={statusFilter === s ? 'filled' : 'outlined'}
             onClick={() => { const n = new URLSearchParams(sp); if (s) n.set('status', s); else n.delete('status'); setSp(n, { replace: true }); }} />
         ))}
+        <Box flexGrow={1} />
+        <Button size="small" variant="outlined" onClick={exportCsv} disabled={!rows.length}>Export CSV</Button>
       </Stack>
 
       <Paper>
@@ -235,7 +266,7 @@ export default function HelpRequestsPage() {
                         } catch { /* ignore */ }
                       };
                       return (
-                        <Paper key={f.path} variant="outlined" onClick={download}
+                        <Paper key={f.path} variant="outlined" onClick={() => (isImg(f.type) ? openImage(apiPath, f.name, 'image') : isPdf(f.type, f.name) ? openImage(apiPath, f.name, 'pdf') : download())}
                           sx={{ width: 96, p: 0.5, textAlign: 'center', cursor: 'pointer', color: 'inherit' }}>
                           <Box sx={{ height: 56, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderRadius: 1, mb: 0.3 }}>
                             {isImg(f.type)
@@ -317,6 +348,33 @@ export default function HelpRequestsPage() {
       </Dialog>
 
       <RequestHelpDialog open={createOpen} onClose={() => setCreateOpen(false)} onCreated={load} />
+
+      {/* Image lightbox — zoomable popup for image attachments */}
+      <Dialog open={!!lightbox} onClose={closeLightbox} maxWidth="lg" fullWidth
+        PaperProps={{ sx: { bgcolor: 'rgba(15,18,25,0.96)' } }}>
+        <Stack direction="row" alignItems="center" sx={{ p: 1, color: '#fff' }}>
+          <Typography variant="body2" noWrap sx={{ flexGrow: 1, pl: 1 }}>{lightbox?.name}</Typography>
+          {lightbox?.kind === 'image' && <>
+            <IconButton size="small" sx={{ color: '#fff' }} onClick={() => setZoom((z) => Math.max(1, +(z - 0.5).toFixed(1)))} disabled={zoom <= 1}><ZoomOutIcon /></IconButton>
+            <Typography variant="caption" sx={{ width: 44, textAlign: 'center' }}>{Math.round(zoom * 100)}%</Typography>
+            <IconButton size="small" sx={{ color: '#fff' }} onClick={() => setZoom((z) => Math.min(5, +(z + 0.5).toFixed(1)))} disabled={zoom >= 5}><ZoomInIcon /></IconButton>
+          </>}
+          {lightbox && (
+            <IconButton size="small" sx={{ color: '#fff' }} component="a" href={lightbox.url} download={lightbox.name}><FileDownloadIcon /></IconButton>
+          )}
+          <IconButton size="small" sx={{ color: '#fff' }} onClick={closeLightbox}><CloseIcon /></IconButton>
+        </Stack>
+        <Box sx={{ overflow: 'auto', maxHeight: '82vh', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', p: 1 }}>
+          {lightbox?.kind === 'image' && (
+            <Box component="img" src={lightbox.url} alt={lightbox.name}
+              onClick={() => setZoom((z) => (z >= 5 ? 1 : +(z + 1).toFixed(1)))}
+              sx={{ transform: `scale(${zoom})`, transformOrigin: 'top center', transition: 'transform 0.15s', cursor: zoom >= 5 ? 'zoom-out' : 'zoom-in', maxWidth: '100%' }} />
+          )}
+          {lightbox?.kind === 'pdf' && (
+            <Box component="iframe" src={lightbox.url} title={lightbox.name} sx={{ width: '100%', height: '82vh', border: 0, bgcolor: '#fff', borderRadius: 1 }} />
+          )}
+        </Box>
+      </Dialog>
     </Box>
   );
 }

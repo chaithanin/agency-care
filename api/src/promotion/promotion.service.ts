@@ -25,7 +25,13 @@ interface PromoDto {
   // ไฟล์ใหม่เก็บเป็น path ใน private bucket, ของเก่าอาจเป็น url ตรง
   attachments?: { path?: string; url?: string; name?: string; size?: number; mime?: string }[];
   projectIds?: string[]; discount?: string; freeGifts?: string; eligibleCustomers?: string; terms?: string;
-  startDate: string; endDate: string;
+  promoPeriodConditions?: string; promoDetails?: string; paymentTerms?: string; priceInclusions?: string;
+  sellingPoints?: string; keyMessage?: string; salesScript?: string; artworkCopy?: string; disclaimer?: string;
+  // Cash Bonus
+  cashBonusEnabled?: boolean; cashBonusAmount?: number | null; cashBonusCurrency?: string;
+  cashBonusCondition?: string; cashBonusDescription?: string; cashBonusUnits?: string;
+  cashBonusCustomerType?: string; cashBonusValidFrom?: string | null; cashBonusValidUntil?: string | null; cashBonusNotes?: string;
+  startDate: string; endDate?: string | null;
   publishAt?: string; expiredAt?: string;
   audienceType?: 'all' | 'role' | 'team' | 'user';
   audienceRoles?: string[]; audienceTeamIds?: string[]; audienceUserIds?: string[];
@@ -101,21 +107,33 @@ export class PromotionService {
    * สถานะจริงของโปรฯ — คิดจาก "ช่วงโปรฯ" ไม่ใช่วันประกาศ
    * scheduled = ประกาศแล้วแต่ยังไม่ถึงวันเริ่มใช้ / active = ใช้ได้อยู่ / expired = เลยวันสิ้นสุด
    */
-  private statusFor(p: { startDate: Date; endDate: Date; status: string }, today = bkkToday()) {
+  private statusFor(p: { startDate: Date; endDate: Date | null; status: string }, today = bkkToday()) {
     if (p.status === 'draft' || p.status === 'cancelled') return p.status;
     const start = p.startDate.toISOString().slice(0, 10);
-    const end = p.endDate.toISOString().slice(0, 10);
     if (today < start) return 'scheduled';
-    if (today > end) return 'expired';
+    // no end date = "until further notice" → never auto-expires
+    if (p.endDate && today > p.endDate.toISOString().slice(0, 10)) return 'expired';
     return 'active';
+  }
+
+  /** Cash Bonus validation — only enforced when Cash Bonus is enabled. */
+  private assertCashBonus(dto: Partial<PromoDto>) {
+    if (!dto.cashBonusEnabled) return;
+    if (dto.cashBonusAmount == null || isNaN(Number(dto.cashBonusAmount)) || Number(dto.cashBonusAmount) < 0)
+      throw new BadRequestException('Cash Bonus amount must be a valid number');
+    if (!String(dto.cashBonusCurrency ?? '').trim())
+      throw new BadRequestException('Currency is required when Cash Bonus is enabled');
+    if (dto.cashBonusValidFrom && dto.cashBonusValidUntil && dayUtc(dto.cashBonusValidUntil) < dayUtc(dto.cashBonusValidFrom))
+      throw new BadRequestException('Cash Bonus "Valid From" must not be later than "Valid Until"');
   }
 
   async create(user: RequestUser, dto: PromoDto) {
     this.assertAuthor(user);
     if (!dto.title?.trim()) throw new BadRequestException('A promotion name is required');
     if (!PROMO_CATEGORIES.includes(dto.category as never)) throw new BadRequestException('Invalid category');
-    if (!dto.startDate || !dto.endDate) throw new BadRequestException('A promotion date range is required');
-    if (dayUtc(dto.endDate) < dayUtc(dto.startDate)) throw new BadRequestException('End date cannot be before the start date');
+    if (!dto.startDate) throw new BadRequestException('A promotion start date is required');
+    if (dto.endDate && dayUtc(dto.endDate) < dayUtc(dto.startDate)) throw new BadRequestException('End date cannot be before the start date');
+    this.assertCashBonus(dto);
 
     const priority = PROMO_PRIORITIES.includes((dto.priority ?? '') as never) ? dto.priority! : 'normal';
     const p = await this.prisma.promotion.create({
@@ -125,7 +143,21 @@ export class PromotionService {
         attachments: (dto.attachments ?? []) as never, linkUrl: dto.linkUrl ?? null,
         projectIds: dto.projectIds ?? [], discount: dto.discount ?? null,
         freeGifts: dto.freeGifts ?? null, eligibleCustomers: dto.eligibleCustomers ?? null, terms: dto.terms ?? null,
-        startDate: dayUtc(dto.startDate), endDate: dayUtc(dto.endDate),
+        promoPeriodConditions: dto.promoPeriodConditions ?? null, promoDetails: dto.promoDetails ?? null,
+        paymentTerms: dto.paymentTerms ?? null, priceInclusions: dto.priceInclusions ?? null,
+        sellingPoints: dto.sellingPoints ?? null, keyMessage: dto.keyMessage ?? null,
+        salesScript: dto.salesScript ?? null, artworkCopy: dto.artworkCopy ?? null, disclaimer: dto.disclaimer ?? null,
+        cashBonusEnabled: !!dto.cashBonusEnabled,
+        cashBonusAmount: dto.cashBonusEnabled && dto.cashBonusAmount != null ? Number(dto.cashBonusAmount) : null,
+        cashBonusCurrency: dto.cashBonusEnabled ? (dto.cashBonusCurrency || 'THB') : null,
+        cashBonusCondition: dto.cashBonusEnabled ? (dto.cashBonusCondition ?? null) : null,
+        cashBonusDescription: dto.cashBonusEnabled ? (dto.cashBonusDescription ?? null) : null,
+        cashBonusUnits: dto.cashBonusEnabled ? (dto.cashBonusUnits ?? null) : null,
+        cashBonusCustomerType: dto.cashBonusEnabled ? (dto.cashBonusCustomerType ?? null) : null,
+        cashBonusValidFrom: dto.cashBonusEnabled && dto.cashBonusValidFrom ? dayUtc(dto.cashBonusValidFrom) : null,
+        cashBonusValidUntil: dto.cashBonusEnabled && dto.cashBonusValidUntil ? dayUtc(dto.cashBonusValidUntil) : null,
+        cashBonusNotes: dto.cashBonusEnabled ? (dto.cashBonusNotes ?? null) : null,
+        startDate: dayUtc(dto.startDate), endDate: dto.endDate ? dayUtc(dto.endDate) : null,
         publishAt: dto.publishAt ? new Date(dto.publishAt) : null,
         expiredAt: dto.expiredAt ? new Date(dto.expiredAt) : null,
         audienceType: dto.audienceType ?? 'all',
@@ -145,14 +177,29 @@ export class PromotionService {
     if (!cur) throw new NotFoundException('Promotion not found');
     const data: any = {};
     for (const k of ['title', 'promoCode', 'category', 'description', 'coverImage', 'linkUrl',
-      'discount', 'freeGifts', 'eligibleCustomers', 'terms', 'audienceType', 'priority', 'isPinned'] as const) {
+      'discount', 'freeGifts', 'eligibleCustomers', 'terms', 'audienceType', 'priority', 'isPinned',
+      'promoPeriodConditions', 'promoDetails', 'paymentTerms', 'priceInclusions',
+      'sellingPoints', 'keyMessage', 'salesScript', 'artworkCopy', 'disclaimer',
+      'cashBonusEnabled', 'cashBonusCurrency', 'cashBonusCondition', 'cashBonusDescription',
+      'cashBonusUnits', 'cashBonusCustomerType', 'cashBonusNotes'] as const) {
       if (dto[k] !== undefined) data[k] = dto[k];
+    }
+    this.assertCashBonus(dto);
+    if (dto.cashBonusAmount !== undefined) data.cashBonusAmount = dto.cashBonusAmount != null ? Number(dto.cashBonusAmount) : null;
+    if (dto.cashBonusValidFrom !== undefined) data.cashBonusValidFrom = dto.cashBonusValidFrom ? dayUtc(dto.cashBonusValidFrom) : null;
+    if (dto.cashBonusValidUntil !== undefined) data.cashBonusValidUntil = dto.cashBonusValidUntil ? dayUtc(dto.cashBonusValidUntil) : null;
+    // disabling clears the values so nothing stale is shown
+    if (dto.cashBonusEnabled === false) {
+      Object.assign(data, {
+        cashBonusAmount: null, cashBonusCurrency: null, cashBonusCondition: null, cashBonusDescription: null,
+        cashBonusUnits: null, cashBonusCustomerType: null, cashBonusValidFrom: null, cashBonusValidUntil: null, cashBonusNotes: null,
+      });
     }
     for (const k of ['attachments', 'projectIds', 'audienceRoles', 'audienceTeamIds', 'audienceUserIds'] as const) {
       if (dto[k] !== undefined) data[k] = dto[k];
     }
     if (dto.startDate) data.startDate = dayUtc(dto.startDate);
-    if (dto.endDate) data.endDate = dayUtc(dto.endDate);
+    if (dto.endDate !== undefined) data.endDate = dto.endDate ? dayUtc(dto.endDate) : null;
     if (dto.publishAt !== undefined) data.publishAt = dto.publishAt ? new Date(dto.publishAt) : null;
     if (dto.expiredAt !== undefined) data.expiredAt = dto.expiredAt ? new Date(dto.expiredAt) : null;
     // แก้ช่วงเวลาแล้วต้องยอมให้เตือนใหม่ ไม่งั้นโปรฯ ที่เลื่อนวันจะไม่เตือนอีกเลย
@@ -205,7 +252,7 @@ export class PromotionService {
   private async notifyAudience(p: any, kind: 'new' | 'start' | 'd7' | 'd3' | 'd1' | 'expired') {
     const userIds = (await this.audienceUserIds(p)).filter((u) => u !== p.authorId);
     const link = `/promotions?id=${p.id}`;
-    const period = `${this.fmt(p.startDate)} – ${this.fmt(p.endDate)}`;
+    const period = `${this.fmt(p.startDate)} – ${p.endDate ? this.fmt(p.endDate) : 'Until further notice'}`;
     const HEAD: Record<string, string> = {
       new: '📢 New Promotion', start: '🎉 Promotion Starts Today',
       d7: '⏳ Promotion Ending in 7 Days', d3: '⏳ Promotion Ending in 3 Days',
@@ -257,7 +304,7 @@ export class PromotionService {
     let visible = rows.filter((p) => this.matches(p, ctx));
     if (q.projectId) visible = visible.filter((p) => !p.projectIds.length || p.projectIds.includes(q.projectId!));
     // สถานะคำนวณสด — ไม่รอ cron ไม่งั้นผู้ใช้เห็นสถานะเก่าค้างได้สูงสุด 10 นาที
-    let out = visible.map((p) => ({ ...p, status: this.statusFor(p, today), daysLeft: daysBetween(today, p.endDate.toISOString().slice(0, 10)) }));
+    let out = visible.map((p) => ({ ...p, status: this.statusFor(p, today), daysLeft: p.endDate ? daysBetween(today, p.endDate.toISOString().slice(0, 10)) : null }));
     if (q.status) { const want = q.status.split(','); out = out.filter((p) => want.includes(p.status)); }
 
     const ids = out.map((p) => p.id);
@@ -288,7 +335,7 @@ export class PromotionService {
     return {
       ...p,
       status: this.statusFor(p, today),
-      daysLeft: daysBetween(today, p.endDate.toISOString().slice(0, 10)),
+      daysLeft: p.endDate ? daysBetween(today, p.endDate.toISOString().slice(0, 10)) : null,
       projects,
       authorName: author?.name ?? '',
     };
@@ -297,7 +344,7 @@ export class PromotionService {
   /** Dashboard widget — Active / Ending soon / Upcoming / Expired */
   async dashboard(user: RequestUser) {
     const rows = await this.feed(user, { limit: '200' });
-    const endingSoon = rows.filter((p) => p.status === 'active' && p.daysLeft <= 7);
+    const endingSoon = rows.filter((p) => p.status === 'active' && p.daysLeft != null && p.daysLeft <= 7);
     return {
       active: rows.filter((p) => p.status === 'active').length,
       endingSoon: endingSoon.length,
@@ -378,7 +425,8 @@ export class PromotionService {
         await this.prisma.promotion.update({ where: { id: p.id }, data: { status: real } });
         changed++;
       }
-      const left = daysBetween(today, p.endDate.toISOString().slice(0, 10));
+      // no end date = "until further notice" → only the start reminder fires, never d7/d3/d1/expired
+      const left = p.endDate ? daysBetween(today, p.endDate.toISOString().slice(0, 10)) : null;
       const sent = new Set(p.remindersSent);
       const fire = async (key: string, kind: 'start' | 'd7' | 'd3' | 'd1' | 'expired') => {
         if (sent.has(key)) return;

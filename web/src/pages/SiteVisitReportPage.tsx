@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { toast } from '../components/toast';
 import { useT } from '../i18n';
 import {
   Alert,
@@ -179,7 +180,8 @@ function exportCsv(rows: ReportRow[]) {
     return s.includes(',') || s.includes('"') || s.includes('\n') ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const header = [
-    'Date', 'Agency Code', 'Agency Name', 'Zone', 'Province', 'Level', 'Sale', 'Closer',
+    'Date', 'Agency Code', 'Agency Name', 'Zone', 'Province', 'Level', 'Sale (Owner)', 'Closer',
+    'Activity', 'Purpose', 'Visit Type',
     'Status', 'Check-in Time', 'Check-out Time', 'Duration (min)', 'Within Radius',
     'Photos Count', 'Leads', 'Interest Level', 'Summary',
   ].join(',');
@@ -194,6 +196,9 @@ function exportCsv(rows: ReportRow[]) {
       escape(r.agency.level),
       escape(r.employee.name),
       escape(r.closer?.name),
+      escape(r.actionType),
+      escape((r.report?.purposes ?? []).join(' / ')),
+      escape(r.report?.visitType),
       escape(r.status),
       escape(fmtTime(r.checkin?.checkinAt)),
       escape(fmtTime(r.checkin?.checkOutAt)),
@@ -202,7 +207,7 @@ function exportCsv(rows: ReportRow[]) {
       escape(photoCount > 0 ? photoCount : 0),
       escape(r.report?.newLeads),
       escape(r.report?.interestLevel),
-      escape(r.report?.summary),
+      escape(rowSummary(r)),
     ].join(',');
   });
   const csv = [header, ...dataRows].join('\n');
@@ -665,7 +670,7 @@ export default function SiteVisitReportPage() {
                   disabled={rows.length === 0}
                   onClick={() => {
                     const ok = openSiteVisitReport(rows, `Period: <strong>${fmtDate(filters.from)} – ${fmtDate(filters.to)}</strong> &nbsp;|&nbsp; ${rows.length} items`);
-                    if (!ok) alert('Please allow pop-ups to open the PDF report');
+                    if (!ok) toast.warning('Please allow pop-ups to open the PDF report');
                   }}
                 >
                   Export PDF
@@ -691,7 +696,13 @@ export default function SiteVisitReportPage() {
         <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2}>
           <Typography variant="subtitle1" fontWeight={700}>{t('svr.dashboardDate')}</Typography>
           <TextField type="date" size="small" value={dashDate}
-            onChange={(e) => setDashDate(e.target.value)}
+            onChange={(e) => {
+              const d = e.target.value;
+              setDashDate(d);
+              // also refilter the report list below to that day (so changing the date updates the list)
+              setFilters((f) => ({ ...f, from: d, to: d }));
+              setAppliedFilters((f) => ({ ...f, from: d, to: d }));
+            }}
             InputLabelProps={{ shrink: true }} sx={{ width: 160 }} />
         </Stack>
         <Stack direction="row" flexWrap="wrap" gap={2}>

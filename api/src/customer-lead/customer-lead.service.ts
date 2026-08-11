@@ -259,6 +259,9 @@ export class CustomerLeadService {
       let av: any = a[sort]; let bv: any = b[sort];
       if (sort === 'nextFollowUpAt' || sort === 'updatedAt' || sort === 'createdAt' || sort === 'lastContactedAt') {
         av = av ? new Date(av).getTime() : 0; bv = bv ? new Date(bv).getTime() : 0;
+      } else if (sort === 'name') {
+        // case-insensitive, locale-aware A–Z / Z–A on the display name
+        return String(av ?? '').localeCompare(String(bv ?? ''), undefined, { sensitivity: 'base', numeric: true }) * dir;
       }
       if (av == null) av = ''; if (bv == null) bv = '';
       return av < bv ? -dir : av > bv ? dir : 0;
@@ -564,7 +567,7 @@ export class CustomerLeadService {
     const fullName = [d.firstName, d.lastName].map((x) => (x ?? '').trim()).filter(Boolean).join(' ');
     if (!d.name || !String(d.name).trim()) d.name = fullName || d.companyName || '';
     if (!d.name) throw new BadRequestException('First name or company name is required');
-    if (!d.phone && !d.mobile && !d.email) throw new BadRequestException('At least one of phone or email is required');
+    // Phone/email are optional (not mandatory) — only a name is required.
 
     // ── National ID / Tax ID: ต้องไม่ซ้ำ (บล็อกเสมอ) ──
     d.nationalId = normId(d.nationalId) || null;
@@ -649,6 +652,7 @@ export class CustomerLeadService {
       leadId: lead.id,
       saleId,
       stage: 'open',
+      _system: true, // bypass agency-completeness gate — a registered lead must always reach Lead Status
     });
     // Workflow Engine — WF2: Deal auto-created → timeline
     if (deal && (deal as { id?: string }).id) {
@@ -699,15 +703,33 @@ export class CustomerLeadService {
       }
     }
     // #5 ปิด Lead → ต้องมีเหตุผล (Closed Reason) + บันทึกเวลา
-    const isClosing = dto.status && ['closed', 'ended', 'lost'].includes(dto.status);
+    const CLOSED_STATES = ['closed', 'ended', 'lost'];
+    const isClosing = dto.status && CLOSED_STATES.includes(dto.status);
+    // capture the previous state once — needed for WF7 (close) / WF8 (reopen) transition detection
+    const prev = (dto.status !== undefined || isClosing)
+      ? await this.prisma.customerLead.findUnique({ where: { id }, select: { status: true, closedAt: true, lostReason: true, name: true } })
+      : null;
     if (isClosing) {
-      if (!dto.lostReason) {
-        const cur = await this.prisma.customerLead.findUnique({ where: { id }, select: { lostReason: true } });
-        if (!cur?.lostReason) throw new BadRequestException('Please provide a Closed Reason');
-      }
+      if (!dto.lostReason && !prev?.lostReason) throw new BadRequestException('Please provide a Closed Reason');
       if (!dto.closedAt) dto.closedAt = new Date();
     }
     const updated = await this.prisma.customerLead.update({ where: { id }, data: this.clean(dto) });
+
+    // WF7 — Close/Lost: fire once on the transition into a closed state
+    if (isClosing && prev && !CLOSED_STATES.includes(prev.status ?? '')) {
+      void this.wf.emit('lead.closed', 'lead', id, {
+        name: prev.name, status: updated.status,
+        reason: dto.lostReason ?? prev.lostReason ?? null,
+      }, userId);
+    }
+    // WF8 — Reopen: transition from a closed state back to active
+    if (dto.status === 'active' && prev && CLOSED_STATES.includes(prev.status ?? '')) {
+      const days = prev.closedAt ? Math.floor((Date.now() - new Date(prev.closedAt).getTime()) / 86400000) : null;
+      void this.wf.emit('lead.reopened', 'lead', id, {
+        name: prev.name, closedAt: prev.closedAt?.toISOString() ?? null,
+        daysSinceClose: days, within90: days !== null && days <= 90,
+      }, userId);
+    }
     const changes: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(dto)) {
       changes[k] = v instanceof Date ? v.toISOString() : v;
@@ -750,11 +772,9 @@ export class CustomerLeadService {
 
   async createRecord(customerLeadId: string, userId: string, dto: { kind: string; data?: any; status?: string; dueDate?: string }, user?: EditUser) {
     await this.assertLeadAccess(customerLeadId, user);
-    // WF4 — activity (conversation) ต้องมี Next Follow-up Date เสมอ ไม่งั้นบันทึกไม่ได้
+    if (dto.kind === 'conversation') await this.assertCanModifyRecord(user);
+    // Follow-up date is optional for conversation minutes (free-text). If present, it feeds the lead.
     const followUp = dto.data?.followUpDate || dto.dueDate;
-    if (dto.kind === 'conversation' && !followUp) {
-      throw new BadRequestException('Next follow-up date is required for every activity');
-    }
     const rec = await this.prisma.customerRecord.create({
       data: {
         customerLeadId, kind: dto.kind, data: dto.data ?? {}, status: dto.status,
@@ -772,21 +792,41 @@ export class CustomerLeadService {
     return rec;
   }
 
+  /** Management + Sales/Closer can edit/delete conversation notes; Agency Support is view-only. */
+  private async assertCanModifyRecord(user?: EditUser) {
+    if (!user) return; // internal callers (workflow/import)
+    const role = user.role ?? user.activeRole ?? '';
+    if (['manager', 'super_admin', 'admin'].includes(role)) return; // Management
+    const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { position: true } }).catch(() => null);
+    if (emp?.position === 'agency_support') {
+      throw new ForbiddenException('Agency Support has view-only access to conversation notes');
+    }
+  }
+
   async updateRecord(recordId: string, dto: { data?: any; status?: string; dueDate?: string }, user?: EditUser) {
     await this.assertRecordAccess(recordId, user);
-    return this.prisma.customerRecord.update({
+    await this.assertCanModifyRecord(user);
+    const updated = await this.prisma.customerRecord.update({
       where: { id: recordId },
       data: {
         ...(dto.data !== undefined ? { data: dto.data } : {}),
         ...(dto.status !== undefined ? { status: dto.status } : {}),
         ...(dto.dueDate !== undefined ? { dueDate: dto.dueDate ? new Date(dto.dueDate) : null } : {}),
+        editedById: user?.id ?? null,
+        editedAt: new Date(),
       },
     });
+    void this.audit.log(user?.id ?? undefined, 'update', 'customer_record', recordId, { after: { kind: updated.kind } });
+    return updated;
   }
 
   async deleteRecord(recordId: string, user?: EditUser) {
     await this.assertRecordAccess(recordId, user);
-    return this.prisma.customerRecord.delete({ where: { id: recordId } });
+    await this.assertCanModifyRecord(user);
+    const rec = await this.prisma.customerRecord.findUnique({ where: { id: recordId }, select: { kind: true, customerLeadId: true } });
+    const res = await this.prisma.customerRecord.delete({ where: { id: recordId } });
+    void this.audit.log(user?.id ?? undefined, 'delete', 'customer_record', recordId, { before: { kind: rec?.kind, leadId: rec?.customerLeadId } });
+    return res;
   }
 
   // Global contacts list (all customer_records of kind 'contact', joined with company name)

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  Alert, Avatar, Box, Button, Checkbox, CircularProgress, Dialog, DialogActions, DialogContent,
+  Alert, Autocomplete, Avatar, Box, Button, Checkbox, CircularProgress, Dialog, DialogActions, DialogContent,
   DialogTitle, Divider, FormControlLabel, Grid, MenuItem, Radio, RadioGroup, Stack,
   TextField, Typography,
 } from '@mui/material';
@@ -37,6 +37,7 @@ const PERM_LABEL: Record<string, string> = {
 };
 
 const EMPTY = {
+  existingUserId: '',
   email: '', password: '', systemRole: 'staff',
   photoUrl: '', code: '', name: '', nickname: '', phone: '', lineUserId: '',
   departmentId: '', positionId: '', zoneId: '', teamId: '', reportsToId: '',
@@ -55,6 +56,7 @@ export default function AddEmployeeDialog({ open, onClose, onSaved }:
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [missing, setMissing] = useState<string[]>([]);
+  const [users, setUsers] = useState<{ id: string; name: string; email: string; role?: string }[]>([]);
   const upd = (k: string, v: any) => setF((p) => ({ ...p, [k]: v }));
 
   useEffect(() => {
@@ -64,7 +66,14 @@ export default function AddEmployeeDialog({ open, onClose, onSaved }:
       setOpts(r.data);
       setPerms({ ...r.data.defaultPermissions });
     }).catch((e) => setErr(errMsg(e)));
+    api.get<any>('/users').then((r) => setUsers(Array.isArray(r.data) ? r.data : (r.data?.users ?? []))).catch(() => {});
   }, [open]);
+
+  const linked = !!f.existingUserId;
+  const pickUser = (u: { id: string; name: string; email: string } | null) => {
+    if (!u) { setF((p) => ({ ...p, existingUserId: '', email: '', name: '' })); return; }
+    setF((p) => ({ ...p, existingUserId: u.id, email: u.email ?? '', name: u.name ?? '' }));
+  };
 
   // เลือกแผนกแล้วให้เหลือเฉพาะตำแหน่งของแผนกนั้น
   const positions = (opts?.positions ?? []).filter(
@@ -121,12 +130,24 @@ export default function AddEmployeeDialog({ open, onClose, onSaved }:
 
           {/* บัญชีเข้าระบบ */}
           <Divider><Typography variant="caption" color="text.secondary">User Account (for login)</Typography></Divider>
-          <TextField size="small" fullWidth label="Email *" type="email" value={f.email}
+          {/* ดึงข้อมูลจาก user ที่มีอยู่แล้ว — ไม่ต้องสร้าง user ใหม่ */}
+          <Autocomplete
+            size="small" options={users}
+            getOptionLabel={(u) => `${u.name} · ${u.email}`}
+            isOptionEqualToValue={(a, b) => a.id === b.id}
+            value={users.find((u) => u.id === f.existingUserId) ?? null}
+            onChange={(_, v) => pickUser(v)}
+            renderInput={(p) => <TextField {...p} label="Link existing user (optional)" placeholder="ดึงข้อมูลจาก user ที่มีอยู่" />}
+          />
+          <TextField size="small" fullWidth label="Email *" type="email" value={f.email} disabled={linked}
             error={!!f.email === false && missing.includes('Email')}
             onChange={(e) => upd('email', e.target.value)} />
-          <TextField size="small" fullWidth label="Password *" type="password" value={f.password}
-            helperText="At least 6 characters"
-            onChange={(e) => upd('password', e.target.value)} />
+          {!linked && (
+            <TextField size="small" fullWidth label="Password *" type="password" value={f.password}
+              helperText="At least 6 characters"
+              onChange={(e) => upd('password', e.target.value)} />
+          )}
+          {linked && <Typography variant="caption" color="success.main">✓ ใช้บัญชี user เดิม — ไม่ต้องตั้งรหัสผ่านใหม่</Typography>}
 
           {/* โปรไฟล์พนักงาน */}
           <Divider><Typography variant="caption" color="text.secondary">Staff Profile</Typography></Divider>

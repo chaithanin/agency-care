@@ -1,94 +1,104 @@
+import { lazy, Suspense } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { CircularProgress, Box } from '@mui/material';
 import { useAuth } from './auth/AuthContext';
 import { AppThemeProvider } from './theme/ThemeContext';
 import { ExportProvider } from './context/ExportContext';
 import Layout from './components/Layout';
-import LoginPage from './pages/LoginPage';
-import DashboardPage from './pages/DashboardPage';
-import EmployeesPage from './pages/EmployeesPage';
-import ActivityPlanPage from './pages/ActivityPlanPage';
-import AdvertisingRequestsPage from './pages/AdvertisingRequestsPage';
-import PosmPage from './pages/PosmPage';
-import ProductsPage from './pages/ProductsPage';
-import ModelsPage from './pages/ModelsPage';
-import RoutePage from './pages/RoutePage';
-import AssignmentManagementPage from './pages/AssignmentManagementPage';
-import MyVisitsPage from './pages/MyVisitsPage';
-import OfficeVisitsPage from './pages/OfficeVisitsPage';
-import HelpRequestsPage from './pages/HelpRequestsPage';
-import NewsFeedPage from './pages/NewsFeedPage';
-import PromotionsPage from './pages/PromotionsPage';
-import RegulationsPage from './pages/RegulationsPage';
-import AgencyLocationVerificationPage from './pages/AgencyLocationVerificationPage';
-import VisitDetailPage from './pages/VisitDetailPage';
-import SchedulingPage from './pages/SchedulingPage';
-import MyDayPage from './pages/MyDayPage';
-import SellerPerformancePage from './pages/SellerPerformancePage';
-import PipelinePage from './pages/PipelinePage';
-import UsersPage from './pages/UsersPage';
-import PeopleMasterPage from './pages/PeopleMasterPage';
-import RolesPage from './pages/RolesPage';
-import AgencyTransfersPage from './pages/AgencyTransfersPage';
-import CalendarPage from './pages/CalendarPage';
-import PremiumActivityCalendar from './pages/PremiumActivityCalendar';
-import ModernDashboard from './pages/ModernDashboard';
-import TasksPage from './pages/TasksPage';
-import WorkflowsPage from './pages/WorkflowsPage';
-import WorkflowBoardPage from './pages/WorkflowBoardPage';
 import PermissionGate from './components/PermissionGate';
-import CustomerManagementPage from './pages/CustomerManagementPage';
-import CustomerDetailPage from './pages/CustomerDetailPage';
-import HomePage from './pages/HomePage';
-import TeamPage from './pages/TeamPage';
-import ContactPage from './pages/ContactPage';
-import NotificationsPage from './pages/NotificationsPage';
-import SiteVisitReportPage from './pages/SiteVisitReportPage';
-import VisitSummaryReportPage from './pages/VisitSummaryReportPage';
-import AgencyInfoFormPage from './pages/AgencyInfoFormPage';
-import AgencyDetailPage from './pages/AgencyDetailPage';
-import LeadsRegistrationReportPage from './pages/LeadsRegistrationReportPage';
-import StaffCalendarPage from './pages/StaffCalendarPage';
-import SettingsPage from './pages/SettingsPage';
-import DailyComplianceSettingsPage from './pages/DailyComplianceSettingsPage';
-import ManagementDashboard from './pages/management/ManagementDashboard';
-import ManagementTasks from './pages/management/ManagementTasks';
-import TaskDetailPage from './pages/management/TaskDetailPage';
-import MyTasksPage from './pages/management/MyTasksPage';
-import MgmtTeamPage from './pages/management/TeamPage';
-import LeavePage from './pages/LeavePage';
-import NotificationCenterPage from './pages/NotificationCenterPage';
-import PrPage from './pages/PrPage';
-import PrFormPage from './pages/PrFormPage';
-import PrDetailPage from './pages/PrDetailPage';
-import DocsPage from './pages/DocsPage';
-import DocCreatePage from './pages/DocCreatePage';
-import DocDetailPage from './pages/DocDetailPage';
-import DocPrintPage from './pages/DocPrintPage';
-import EmployeeFilePage from './pages/EmployeeFilePage';
-import ApprovalCenterPage from './pages/ApprovalCenterPage';
-import AuditPage from './pages/AuditPage';
-import MasterDataPage from './pages/MasterDataPage';
-import ExpensePage from './pages/ExpensePage';
-import TrainingPage from './pages/TrainingPage';
-import EvaluationPage from './pages/EvaluationPage';
-import ProfilePage from './pages/ProfilePage';
+// Eager: pre-auth / public entry points — load instantly, no code-split.
+import LoginPage from './pages/LoginPage';
 import LineLinkPage from './pages/LineLinkPage';
-import LineConnectionPage from './pages/LineConnectionPage';
-import BroadcastPage from './pages/BroadcastPage';
-import AppointmentPage from './pages/AppointmentPage';
-import DepositTrackingPage from './pages/DepositTrackingPage';
-import AiHub from './pages/AiHub';
-import OnboardingPage from './pages/OnboardingPage';
-import ProjectsPage from './pages/ProjectsPage';
-import BlueprintPage from './pages/BlueprintPage';
-import AgencyMatrixPage from './pages/AgencyMatrixPage';
-import BookingPage from './pages/BookingPage';
-import DealsPage from './pages/DealsPage';
-import PriceListPage from './pages/PriceListPage';
-import VenioHub from './pages/VenioHub';
-import AgencyHub from './pages/AgencyHub';
-import ReportsHub from './pages/ReportsHub';
+
+// Route-level code-splitting (#20): every page below loads on demand, so the initial
+// bundle no longer ships all ~85 pages. Each becomes its own async chunk.
+const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+const EmployeesPage = lazy(() => import('./pages/EmployeesPage'));
+const ActivityPlanPage = lazy(() => import('./pages/ActivityPlanPage'));
+const AdvertisingRequestsPage = lazy(() => import('./pages/AdvertisingRequestsPage'));
+const PosmPage = lazy(() => import('./pages/PosmPage'));
+const ProductsPage = lazy(() => import('./pages/ProductsPage'));
+const ModelsPage = lazy(() => import('./pages/ModelsPage'));
+const RoutePage = lazy(() => import('./pages/RoutePage'));
+const AssignmentManagementPage = lazy(() => import('./pages/AssignmentManagementPage'));
+const MyVisitsPage = lazy(() => import('./pages/MyVisitsPage'));
+const OfficeVisitsPage = lazy(() => import('./pages/OfficeVisitsPage'));
+const HelpRequestsPage = lazy(() => import('./pages/HelpRequestsPage'));
+const NewsFeedPage = lazy(() => import('./pages/NewsFeedPage'));
+const PromotionsPage = lazy(() => import('./pages/PromotionsPage'));
+const RegulationsPage = lazy(() => import('./pages/RegulationsPage'));
+const AgencyLocationVerificationPage = lazy(() => import('./pages/AgencyLocationVerificationPage'));
+const VisitDetailPage = lazy(() => import('./pages/VisitDetailPage'));
+const SchedulingPage = lazy(() => import('./pages/SchedulingPage'));
+const MyDayPage = lazy(() => import('./pages/MyDayPage'));
+const SellerPerformancePage = lazy(() => import('./pages/SellerPerformancePage'));
+const PipelinePage = lazy(() => import('./pages/PipelinePage'));
+const UsersPage = lazy(() => import('./pages/UsersPage'));
+const PeopleMasterPage = lazy(() => import('./pages/PeopleMasterPage'));
+const RolesPage = lazy(() => import('./pages/RolesPage'));
+const AgencyTransfersPage = lazy(() => import('./pages/AgencyTransfersPage'));
+const CalendarPage = lazy(() => import('./pages/CalendarPage'));
+const PremiumActivityCalendar = lazy(() => import('./pages/PremiumActivityCalendar'));
+const ModernDashboard = lazy(() => import('./pages/ModernDashboard'));
+const TasksPage = lazy(() => import('./pages/TasksPage'));
+const WorkflowsPage = lazy(() => import('./pages/WorkflowsPage'));
+const WorkflowBoardPage = lazy(() => import('./pages/WorkflowBoardPage'));
+const CustomerManagementPage = lazy(() => import('./pages/CustomerManagementPage'));
+const CustomerDetailPage = lazy(() => import('./pages/CustomerDetailPage'));
+const HomePage = lazy(() => import('./pages/HomePage'));
+const TeamPage = lazy(() => import('./pages/TeamPage'));
+const ContactPage = lazy(() => import('./pages/ContactPage'));
+const NotificationsPage = lazy(() => import('./pages/NotificationsPage'));
+const SiteVisitReportPage = lazy(() => import('./pages/SiteVisitReportPage'));
+const VisitSummaryReportPage = lazy(() => import('./pages/VisitSummaryReportPage'));
+const AgencyInfoFormPage = lazy(() => import('./pages/AgencyInfoFormPage'));
+const AgencyDetailPage = lazy(() => import('./pages/AgencyDetailPage'));
+const LeadsRegistrationReportPage = lazy(() => import('./pages/LeadsRegistrationReportPage'));
+const StaffCalendarPage = lazy(() => import('./pages/StaffCalendarPage'));
+const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+const DailyComplianceSettingsPage = lazy(() => import('./pages/DailyComplianceSettingsPage'));
+const ManagementDashboard = lazy(() => import('./pages/management/ManagementDashboard'));
+const ManagementTasks = lazy(() => import('./pages/management/ManagementTasks'));
+const TaskDetailPage = lazy(() => import('./pages/management/TaskDetailPage'));
+const MyTasksPage = lazy(() => import('./pages/management/MyTasksPage'));
+const MgmtTeamPage = lazy(() => import('./pages/management/TeamPage'));
+const LeavePage = lazy(() => import('./pages/LeavePage'));
+const NotificationCenterPage = lazy(() => import('./pages/NotificationCenterPage'));
+const PrPage = lazy(() => import('./pages/PrPage'));
+const PrFormPage = lazy(() => import('./pages/PrFormPage'));
+const PrDetailPage = lazy(() => import('./pages/PrDetailPage'));
+const DocsPage = lazy(() => import('./pages/DocsPage'));
+const DocCreatePage = lazy(() => import('./pages/DocCreatePage'));
+const DocDetailPage = lazy(() => import('./pages/DocDetailPage'));
+const DocPrintPage = lazy(() => import('./pages/DocPrintPage'));
+const EmployeeFilePage = lazy(() => import('./pages/EmployeeFilePage'));
+const ApprovalCenterPage = lazy(() => import('./pages/ApprovalCenterPage'));
+const AuditPage = lazy(() => import('./pages/AuditPage'));
+const MasterDataPage = lazy(() => import('./pages/MasterDataPage'));
+const ExpensePage = lazy(() => import('./pages/ExpensePage'));
+const TrainingPage = lazy(() => import('./pages/TrainingPage'));
+const EvaluationPage = lazy(() => import('./pages/EvaluationPage'));
+const ProfilePage = lazy(() => import('./pages/ProfilePage'));
+const LineConnectionPage = lazy(() => import('./pages/LineConnectionPage'));
+const BroadcastPage = lazy(() => import('./pages/BroadcastPage'));
+const AppointmentPage = lazy(() => import('./pages/AppointmentPage'));
+const DepositTrackingPage = lazy(() => import('./pages/DepositTrackingPage'));
+const AiHub = lazy(() => import('./pages/AiHub'));
+const OnboardingPage = lazy(() => import('./pages/OnboardingPage'));
+const ProjectsPage = lazy(() => import('./pages/ProjectsPage'));
+const BlueprintPage = lazy(() => import('./pages/BlueprintPage'));
+const AgencyMatrixPage = lazy(() => import('./pages/AgencyMatrixPage'));
+const BookingPage = lazy(() => import('./pages/BookingPage'));
+const DealsPage = lazy(() => import('./pages/DealsPage'));
+const ClosedDealsPage = lazy(() => import('./pages/ClosedDealsPage'));
+const CallsPage = lazy(() => import('./pages/CallsPage'));
+const LineHealthPage = lazy(() => import('./pages/LineHealthPage'));
+const PriceListPage = lazy(() => import('./pages/PriceListPage'));
+const VenioHub = lazy(() => import('./pages/VenioHub'));
+const AgencyHub = lazy(() => import('./pages/AgencyHub'));
+const ReportsHub = lazy(() => import('./pages/ReportsHub'));
+const SocialHub = lazy(() => import('./pages/social/SocialHub'));
+const SocialSettingsPage = lazy(() => import('./pages/social/SocialSettingsPage'));
 
 function Splash() {
   return (
@@ -131,6 +141,7 @@ export default function App() {
       <PermissionGate>
       <ExportProvider>
       <Layout>
+      <Suspense fallback={<Splash />}>
       <Routes>
         {isManager ? (
           <>
@@ -247,12 +258,18 @@ export default function App() {
         <Route path="/agency-matrix" element={<AgencyMatrixPage />} />
         <Route path="/bookings" element={<BookingPage />} />
         <Route path="/deals" element={<DealsPage />} />
+        <Route path="/closed-deals" element={<ClosedDealsPage />} />
+        <Route path="/calls" element={<CallsPage />} />
+        <Route path="/line-checker" element={<LineHealthPage />} />
+        <Route path="/social" element={<SocialHub />} />
+        <Route path="/settings/integrations/social" element={<SocialSettingsPage />} />
         <Route path="/notifications" element={<NotificationsPage />} />
         <Route path="/visits/:id" element={<VisitDetailPage />} />
         <Route path="/profile" element={<ProfilePage />} />
         <Route path="/line-connection" element={<LineConnectionPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      </Suspense>
     </Layout>
       </ExportProvider>
       </PermissionGate>

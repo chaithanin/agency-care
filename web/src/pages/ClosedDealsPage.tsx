@@ -1,0 +1,140 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Box, Typography, Paper, Grid, Stack, TextField, MenuItem, Button, Chip, CircularProgress,
+  Table, TableHead, TableRow, TableCell, TableBody, InputAdornment,
+} from '@mui/material';
+import SearchIcon from '@mui/icons-material/Search';
+import { api, errMsg } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
+
+interface ClosedDeal {
+  id: string; bookingNo: string; dealName?: string | null; stage: string; outcome: 'won' | 'lost';
+  customerName?: string | null; customerPhone?: string | null; agencyName?: string | null;
+  saleName?: string | null; closerName?: string | null; projectName?: string | null;
+  units: number; value: number; reason?: string | null; closedAt?: string | null; createdAt?: string | null;
+}
+interface Stats { total: number; won: number; lost: number; value: number; units: number }
+
+const fmtMoney = (v?: number) => (v != null ? `฿${Number(v).toLocaleString()}` : '฿0');
+const fmtDate = (s?: string | null) => (s ? new Date(s).toLocaleDateString('en-GB') : '—');
+
+export default function ClosedDealsPage() {
+  const { user } = useAuth();
+  const canManage = ['admin', 'super_admin', 'manager'].includes(user?.role ?? '');
+  const [items, setItems] = useState<ClosedDeal[]>([]);
+  const [stats, setStats] = useState<Stats>({ total: 0, won: 0, lost: 0, value: 0, units: 0 });
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState('');
+  const [q, setQ] = useState('');
+  const [status, setStatus] = useState<'won' | 'lost' | 'all'>('won');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+
+  const load = () => {
+    setLoading(true); setErr('');
+    const params: Record<string, string> = { status };
+    if (q.trim()) params.q = q.trim();
+    if (from) params.from = from;
+    if (to) params.to = to;
+    api.get<{ items: ClosedDeal[]; stats: Stats }>('/deals/closed', { params })
+      .then((r) => { setItems(r.data.items ?? []); setStats(r.data.stats); })
+      .catch((e) => setErr(errMsg(e)))
+      .finally(() => setLoading(false));
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [status, from, to]);
+
+  const restore = async (d: ClosedDeal) => {
+    if (!window.confirm(`Restore "${d.dealName ?? d.bookingNo}" back into the pipeline (Open)?`)) return;
+    try { await api.post(`/deals/closed/${d.id}/restore`); load(); }
+    catch (e) { setErr(errMsg(e)); }
+  };
+
+  const shown = useMemo(() => {
+    const w = q.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!w.length) return items;
+    return items.filter((d) => w.every((t) => `${d.dealName ?? ''} ${d.customerName ?? ''} ${d.bookingNo} ${d.agencyName ?? ''} ${d.saleName ?? ''}`.toLowerCase().includes(t)));
+  }, [items, q]);
+
+  const exportCsv = () => {
+    const esc = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const head = ['Booking No', 'Deal', 'Outcome', 'Customer', 'Phone', 'Agency', 'Sale', 'Closer', 'Project', 'Units', 'Value', 'Closed Date'];
+    const lines = shown.map((d) => [d.bookingNo, d.dealName, d.outcome, d.customerName, d.customerPhone, d.agencyName, d.saleName, d.closerName, d.projectName, d.units, d.value, fmtDate(d.closedAt)].map(esc).join(','));
+    const csv = '﻿' + [head.join(','), ...lines].join('\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+    const a = document.createElement('a'); a.href = url; a.download = 'closed-deals.csv'; a.click(); URL.revokeObjectURL(url);
+  };
+
+  const Stat = ({ label, value, color }: { label: string; value: string; color: string }) => (
+    <Grid item xs={6} md={3}>
+      <Paper variant="outlined" sx={{ p: 1.5, borderLeft: `4px solid ${color}` }}>
+        <Typography variant="h5" fontWeight={800}>{value}</Typography>
+        <Typography variant="caption" color="text.secondary">{label}</Typography>
+      </Paper>
+    </Grid>
+  );
+
+  return (
+    <Box sx={{ p: { xs: 1.5, md: 3 } }}>
+      <Typography variant="h5" fontWeight={800} sx={{ mb: 2 }}>🏆 Closed Deals</Typography>
+
+      <Grid container spacing={1.5} sx={{ mb: 2 }}>
+        <Stat label="Won deals" value={String(stats.won)} color="#22C55E" />
+        <Stat label="Total value (won)" value={fmtMoney(stats.value)} color="#0369A1" />
+        <Stat label="Units (won)" value={String(stats.units)} color="#7E57C2" />
+        <Stat label="Lost / Cancelled" value={String(stats.lost)} color="#EF4444" />
+      </Grid>
+
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mb: 2 }} alignItems={{ sm: 'center' }}>
+        <TextField size="small" placeholder="Search deal / customer / agency…" value={q} onChange={(e) => setQ(e.target.value)}
+          InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} sx={{ minWidth: 240 }} />
+        <TextField size="small" select label="Outcome" value={status} onChange={(e) => setStatus(e.target.value as any)} sx={{ minWidth: 140 }}>
+          <MenuItem value="won">Won</MenuItem>
+          <MenuItem value="lost">Lost / Cancelled</MenuItem>
+          <MenuItem value="all">All closed</MenuItem>
+        </TextField>
+        <TextField size="small" type="date" label="Closed from" value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
+        <TextField size="small" type="date" label="to" value={to} onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
+        <Box flexGrow={1} />
+        <Button variant="outlined" onClick={exportCsv} disabled={!shown.length}>Export CSV</Button>
+      </Stack>
+
+      {err && <Typography color="error" sx={{ mb: 1 }}>{err}</Typography>}
+
+      <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
+        {loading ? (
+          <Box sx={{ p: 5, textAlign: 'center' }}><CircularProgress /></Box>
+        ) : shown.length === 0 ? (
+          <Box sx={{ p: 5, textAlign: 'center', color: 'text.secondary' }}>No closed deals in this range.</Box>
+        ) : (
+          <Table size="small">
+            <TableHead>
+              <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
+                {['Booking No', 'Deal', 'Outcome', 'Customer', 'Agency', 'Sale', 'Closer', 'Units', 'Value', 'Reason', 'Closed'].map((h) => <TableCell key={h}>{h}</TableCell>)}
+                {canManage && <TableCell />}
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {shown.map((d) => (
+                <TableRow key={d.id} hover>
+                  <TableCell>{d.bookingNo}</TableCell>
+                  <TableCell>{d.dealName ?? '—'}</TableCell>
+                  <TableCell><Chip size="small" label={d.outcome === 'won' ? 'Won' : 'Lost'} color={d.outcome === 'won' ? 'success' : 'error'} variant="outlined" /></TableCell>
+                  <TableCell>{d.customerName ?? '—'}</TableCell>
+                  <TableCell>{d.agencyName ?? '—'}</TableCell>
+                  <TableCell>{d.saleName ?? '—'}</TableCell>
+                  <TableCell>{d.closerName ?? '—'}</TableCell>
+                  <TableCell align="right">{d.units}</TableCell>
+                  <TableCell align="right">{fmtMoney(d.value)}</TableCell>
+                  <TableCell><Typography variant="caption" color="text.secondary">{d.reason ?? '—'}</Typography></TableCell>
+                  <TableCell>{fmtDate(d.closedAt)}</TableCell>
+                  {canManage && <TableCell><Button size="small" onClick={() => restore(d)}>Restore</Button></TableCell>}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </Paper>
+    </Box>
+  );
+}

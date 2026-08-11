@@ -124,6 +124,26 @@ export default function SettingsPage() {
         </Box>
       )}
 
+      {/* GROUP: Integrations */}
+      {isAdmin && (
+        <Box mb={4}>
+          <Typography variant="overline" color="text.secondary" mb={1.5} display="block">
+            Integrations
+          </Typography>
+          <Grid container spacing={2}>
+            <Grid item xs={12} sm={6} md={4}>
+              <SettingCard
+                icon={<CampaignRoundedIcon />}
+                iconBg="#1877F2"
+                title="Social Media Connections"
+                desc="Connect Facebook, Instagram, TikTok & X accounts for publishing"
+                href="/settings/integrations/social"
+              />
+            </Grid>
+          </Grid>
+        </Box>
+      )}
+
       {/* GROUP 2: Master Data */}
       {(isAdmin || isCloser) && (
         <Box mb={4}>

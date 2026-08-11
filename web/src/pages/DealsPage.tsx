@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
-  Box, Typography, Card, CardContent, Chip, Stack, Avatar, TextField, MenuItem,
+  Box, Typography, Card, CardContent, Chip, Stack, Avatar, AvatarGroup, TextField, MenuItem,
   CircularProgress, Alert, Snackbar, IconButton, Tooltip, Button, Dialog, DialogTitle,
-  DialogContent, DialogActions, FormControlLabel, Checkbox, Divider, Drawer, InputAdornment,
+  DialogContent, DialogActions, FormControlLabel, Checkbox, Divider, Drawer, InputAdornment, Menu,
 } from '@mui/material';
 import { DragDropContext, Droppable, Draggable, DropResult } from 'react-beautiful-dnd';
 import SettingsIcon from '@mui/icons-material/Settings';
@@ -12,6 +12,7 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import AddIcon from '@mui/icons-material/Add';
 import EventBusyIcon from '@mui/icons-material/EventBusy';
 import CloseIcon from '@mui/icons-material/Close';
+import EditIcon from '@mui/icons-material/Edit';
 import HistoryIcon from '@mui/icons-material/History';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
@@ -24,11 +25,18 @@ import CloudSyncIcon from '@mui/icons-material/CloudSync';
 import CheckIcon from '@mui/icons-material/Check';
 import LinearProgress from '@mui/material/LinearProgress';
 import { ToggleButton, ToggleButtonGroup, Autocomplete, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Paper } from '@mui/material';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
+import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { api, errMsg } from '../api/client';
 import { exportTableToPdf } from '../utils/exportPdf';
 import { useAuth } from '../auth/AuthContext';
+import { toast } from '../components/toast';
 import { useRealtime } from '../realtime/realtime';
+import { useTablePrefs, type ColumnDef } from '../hooks/useTablePrefs';
+import { useRowSelection } from '../hooks/useRowSelection';
+import ColumnsMenu from '../components/ColumnsMenu';
+import BulkBar from '../components/BulkBar';
+import InlineEdit from '../components/InlineEdit';
 
 // Follow-up / Report Status ที่ Sales เลือกเอง (แยกจาก pipeline stage) — feed Deal Activity Report
 const REPORT_STATUS_OPTS: { key: string; label: string }[] = [
@@ -48,6 +56,8 @@ type Deal = {
   projects: string[];
   saleId: string | null; saleName: string | null;
   closerId: string | null; closerName: string | null;
+  assignedSales?: { id: string; name: string }[];
+  assignedClosers?: { id: string; name: string }[];
   unitCount: number; value: number; labels: string[];
   probability: number | null; nextFollowUpAt: string | null; overdue: boolean;
   updatedAt: string;
@@ -80,6 +90,39 @@ const initials = (name?: string | null) =>
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', timeZone: 'Asia/Bangkok' });
 
+// Stacked avatars of ALL assigned Sales (blue) + Closers (green), with +N overflow and a
+// hover tooltip listing everyone. Falls back to the deal's single sale/closer if the API
+// didn't send the full lists.
+function AssigneeStack({ sales, closers }: { sales?: { id: string; name: string }[]; closers?: { id: string; name: string }[] }) {
+  const s = sales ?? [];
+  const c = closers ?? [];
+  if (!s.length && !c.length) return null;
+  const tip = (
+    <Box sx={{ py: 0.25 }}>
+      {s.length > 0 && (
+        <>
+          <Typography variant="caption" fontWeight={800} display="block">Assigned Sales</Typography>
+          {s.map((x) => <Typography key={x.id} variant="caption" display="block">• {x.name}</Typography>)}
+        </>
+      )}
+      {c.length > 0 && (
+        <>
+          <Typography variant="caption" fontWeight={800} display="block" sx={{ mt: s.length ? 0.5 : 0 }}>Assigned Closers</Typography>
+          {c.map((x) => <Typography key={x.id} variant="caption" display="block">• {x.name}</Typography>)}
+        </>
+      )}
+    </Box>
+  );
+  return (
+    <Tooltip title={tip} arrow>
+      <AvatarGroup max={4} sx={{ '& .MuiAvatar-root': { width: 22, height: 22, fontSize: 10, fontWeight: 700, border: '1.5px solid', borderColor: 'background.paper' } }}>
+        {s.map((x) => <Avatar key={`s-${x.id}`} sx={{ bgcolor: 'primary.main' }}>{initials(x.name)}</Avatar>)}
+        {c.map((x) => <Avatar key={`c-${x.id}`} sx={{ bgcolor: 'success.main' }}>{initials(x.name)}</Avatar>)}
+      </AvatarGroup>
+    </Tooltip>
+  );
+}
+
 export default function DealsPage() {
   const { user } = useAuth();
   const isManager = ['manager', 'super_admin', 'admin', 'closer'].includes(user?.role ?? '');
@@ -104,7 +147,6 @@ export default function DealsPage() {
   const [stagesOpen, setStagesOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [venioOpen, setVenioOpen] = useState(false);
-  const [newDealOpen, setNewDealOpen] = useState(false);
   const [openDealId, setOpenDealId] = useState<string | null>(null);
   // เปิดดีลจากลิงก์ (?open=<id>) — เช่น หลังกด Create Deal จากหน้าลูกค้า
   const [sp, setSp] = useSearchParams();
@@ -204,6 +246,22 @@ export default function DealsPage() {
   };
   const stageOpts = board?.columns ?? [];
 
+  // Smart filter chips (#4)
+  const myOwnerId = (user as { employee?: { id?: string } } | null)?.employee?.id ?? '';
+  const NA_LABEL: Record<string, string> = { upcoming: 'Upcoming', overdue: 'Overdue', none: 'No follow-up' };
+  const PROB_LABEL: Record<string, string> = { vlow: 'Very Low', low: 'Low', med: 'Medium', high: 'High', vhigh: 'Very High' };
+  const activeChips: { key: string; label: string; onClear: () => void }[] = [];
+  if (ownerId) activeChips.push({ key: 'owner', label: `Owner: ${meta.owners.find((o) => o.id === ownerId)?.name ?? ownerId}`, onClear: () => setOwnerId('') });
+  if (nextAction) activeChips.push({ key: 'na', label: `Follow-up: ${NA_LABEL[nextAction] ?? nextAction}`, onClear: () => setNextAction('') });
+  if (project) activeChips.push({ key: 'proj', label: `Project: ${project}`, onClear: () => setProject('') });
+  if (label) activeChips.push({ key: 'label', label: `Label: ${label}`, onClear: () => setLabel('') });
+  if (probability) activeChips.push({ key: 'prob', label: `Probability: ${PROB_LABEL[probability] ?? probability}`, onClear: () => setProbability('') });
+  if (agencyId) activeChips.push({ key: 'agency', label: 'Agency filter', onClear: () => setAgencyId('') });
+  if (q) activeChips.push({ key: 'q', label: `Search: "${q}"`, onClear: () => setQ('') });
+  stageSel.forEach((sk) => activeChips.push({ key: `stage-${sk}`, label: `Stage: ${stageOpts.find((c) => c.key === sk)?.label ?? sk}`, onClear: () => setStageSel(stageSel.filter((x) => x !== sk)) }));
+  if (dateFrom) activeChips.push({ key: 'df', label: `From ${dateFrom}`, onClear: () => setDateFrom('') });
+  if (dateTo) activeChips.push({ key: 'dt', label: `To ${dateTo}`, onClear: () => setDateTo('') });
+
   return (
     <Box sx={{ p: 2 }}>
       <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: 2, flexWrap: 'wrap', gap: 1 }}>
@@ -227,7 +285,24 @@ export default function DealsPage() {
         <Tooltip title="Refresh"><IconButton onClick={load}><RefreshIcon /></IconButton></Tooltip>
         {isManager && <Tooltip title="Stage settings"><IconButton onClick={() => setStagesOpen(true)}><SettingsIcon /></IconButton></Tooltip>}
         {isManager && <Tooltip title="Import Deals from Venio"><IconButton onClick={() => setVenioOpen(true)}><CloudSyncIcon /></IconButton></Tooltip>}
-        <Button variant="contained" startIcon={<AddIcon />} onClick={() => setNewDealOpen(true)}>New Deal</Button>
+      </Stack>
+
+      {/* Smart filter chips (#4): one-tap presets + removable active filters. Works on mobile,
+          where the filter sidebar below is hidden. */}
+      <Stack direction="row" sx={{ mb: 2, flexWrap: 'wrap', gap: 0.75, alignItems: 'center' }}>
+        {myOwnerId && meta.owners.some((o) => o.id === myOwnerId) && (
+          <Chip size="small" label="My deals" color={ownerId === myOwnerId ? 'primary' : 'default'}
+            variant={ownerId === myOwnerId ? 'filled' : 'outlined'} onClick={() => setOwnerId(ownerId === myOwnerId ? '' : myOwnerId)} />
+        )}
+        <Chip size="small" label="Overdue" color={nextAction === 'overdue' ? 'error' : 'default'}
+          variant={nextAction === 'overdue' ? 'filled' : 'outlined'} onClick={() => setNextAction(nextAction === 'overdue' ? '' : 'overdue')} />
+        <Chip size="small" label="Upcoming" color={nextAction === 'upcoming' ? 'primary' : 'default'}
+          variant={nextAction === 'upcoming' ? 'filled' : 'outlined'} onClick={() => setNextAction(nextAction === 'upcoming' ? '' : 'upcoming')} />
+        {activeChips.length > 0 && <Box sx={{ width: '1px', height: 20, bgcolor: 'divider', mx: 0.5 }} />}
+        {activeChips.map((ch) => (
+          <Chip key={ch.key} size="small" variant="outlined" label={ch.label} onDelete={ch.onClear} />
+        ))}
+        {activeFilters > 0 && <Button size="small" onClick={clearFilters} sx={{ minWidth: 0 }}>Clear all</Button>}
       </Stack>
 
       <Box sx={{ display: 'flex', gap: 2, alignItems: 'flex-start' }}>
@@ -330,7 +405,7 @@ export default function DealsPage() {
             </Alert>
           )}
           {view === 'list' ? (
-            <DealsList board={board} onOpen={setOpenDealId} />
+            <DealsList board={board} onOpen={setOpenDealId} onChanged={load} />
           ) : (
           <DragDropContext onDragEnd={onDragEnd}>
             <Box sx={{ display: 'flex', gap: 1.5, overflowX: 'auto', pb: 1, alignItems: 'flex-start' }}>
@@ -384,7 +459,7 @@ export default function DealsPage() {
                                       label={d.lead ? `🔗 ${d.lead.status}` : 'No lead'}
                                       color={d.lead ? 'info' : 'default'}
                                       variant={d.lead ? 'filled' : 'outlined'}
-                                      sx={{ height: 17, fontSize: 9.5, mt: 0.4 }}
+                                      sx={{ height: 20, fontSize: 10, mt: 0.5, '& .MuiChip-label': { px: 0.75, lineHeight: 1.4, display: 'inline-flex', alignItems: 'center' } }}
                                     />
                                   </Tooltip>
                                   <Stack direction="row" spacing={0.5} sx={{ mt: 0.5, flexWrap: 'wrap', gap: 0.5 }}>
@@ -396,16 +471,7 @@ export default function DealsPage() {
                                     ))}
                                   </Stack>
                                   <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mt: 0.75 }}>
-                                    {d.saleName && (
-                                      <Tooltip title={`Sales: ${d.saleName}`}>
-                                        <Avatar sx={{ width: 22, height: 22, fontSize: 10, bgcolor: 'primary.main' }}>{initials(d.saleName)}</Avatar>
-                                      </Tooltip>
-                                    )}
-                                    {d.closerName && (
-                                      <Tooltip title={`Closer: ${d.closerName}`}>
-                                        <Avatar sx={{ width: 22, height: 22, fontSize: 10, bgcolor: 'success.main' }}>{initials(d.closerName)}</Avatar>
-                                      </Tooltip>
-                                    )}
+                                    <AssigneeStack sales={d.assignedSales} closers={d.assignedClosers} />
                                     <Box sx={{ flex: 1 }} />
                                     <Chip size="small" label={`${d.unitCount} u`} sx={{ height: 18, fontSize: 10 }} />
                                     {d.value > 0 && (
@@ -445,13 +511,6 @@ export default function DealsPage() {
       {stagesOpen && <StageManager onClose={() => { setStagesOpen(false); load(); }} onSettingsSaved={load} />}
       {venioOpen && <VenioImportDialog onClose={() => setVenioOpen(false)} onDone={() => { load(); }} />}
       {reportOpen && <DealReport owners={meta.owners} onClose={() => setReportOpen(false)} />}
-      {newDealOpen && (
-        <NewDealDialog
-          users={users} agencies={agencies} stages={board?.columns ?? []}
-          onClose={() => setNewDealOpen(false)}
-          onCreated={(id) => { setNewDealOpen(false); load(); setOpenDealId(id); }}
-        />
-      )}
       {lostDrag && (
         <LostReasonDialog
           stageLabel={lostDrag.stageLabel}
@@ -584,58 +643,162 @@ function StageManager({ onClose, onSettingsSaved }: { onClose: () => void; onSet
 }
 
 // ── List / table view ──────────────────────────────────────────────────
-function DealsList({ board, onOpen }: { board: Board; onOpen: (id: string) => void }) {
+const DEAL_COLS: ColumnDef[] = [
+  { key: 'customer', label: 'Customer / Deal', alwaysVisible: true },
+  { key: 'stage', label: 'Stage' },
+  { key: 'agency', label: 'Agency' },
+  { key: 'owner', label: 'Owner' },
+  { key: 'units', label: 'Units' },
+  { key: 'value', label: 'Value' },
+  { key: 'nextFollowUp', label: 'Next follow-up' },
+];
+
+function DealsList({ board, onOpen, onChanged }: { board: Board; onOpen: (id: string) => void; onChanged: () => void }) {
   // แผ่ทุก deal จากทุกคอลัมน์เป็นแถวเดียว เรียงตามอัปเดตล่าสุด
   const rows = board.columns.flatMap((c) => c.deals.map((d) => ({ ...d, stageLabel: c.label, stageColor: c.color })));
   rows.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+
+  const navigate = useNavigate();
+  const { visibleColumns, orderedColumns, isVisible, toggle, move, reset } = useTablePrefs('deals-list', DEAL_COLS);
+  const sel = useRowSelection(rows.map((r) => r.id));
+  const [moveAnchor, setMoveAnchor] = useState<null | HTMLElement>(null);
+  const [rowMenu, setRowMenu] = useState<{ anchor: HTMLElement; deal: typeof rows[number] } | null>(null);
+  const closeRow = () => setRowMenu(null);
+  const copyPhone = (p: string) => { navigator.clipboard?.writeText(p).then(() => toast.success('Phone copied')).catch(() => {}); };
+
+  // stage lookups: exclude Lost stages from quick moves — those need a reason (use the board to mark Lost)
+  const stageByKey = new Map(board.columns.map((c) => [c.key, c]));
+  const moveTargets = board.columns.filter((c) => !c.isLost);
+  const stageOptions = moveTargets.map((c) => ({ value: c.key, label: c.label }));
+
+  const changeStage = async (id: string, stage: string) => {
+    await api.patch(`/deals/${id}/stage`, { stage });
+  };
+
+  const bulkMove = async (stageKey: string) => {
+    setMoveAnchor(null);
+    const label = stageByKey.get(stageKey)?.label ?? stageKey;
+    const ids = sel.ids;
+    try {
+      await Promise.all(ids.map((id) => changeStage(id, stageKey)));
+      toast.success(`Moved ${ids.length} deal${ids.length > 1 ? 's' : ''} → ${label}`);
+      sel.clear();
+      onChanged();
+    } catch { toast.error('Some deals could not be moved'); onChanged(); }
+  };
+
+  const renderCell = (key: string, d: typeof rows[number]) => {
+    switch (key) {
+      case 'customer':
+        return (
+          <TableCell key={key}>
+            <Typography fontSize={13} fontWeight={600} noWrap>{d.customerName || d.dealName || d.bookingNo || '(no name)'}</Typography>
+            {d.labels.length > 0 && (
+              <Stack direction="row" spacing={0.5} sx={{ mt: 0.25 }}>
+                {d.labels.slice(0, 3).map((l) => <Chip key={l} size="small" label={l} sx={{ height: 16, fontSize: 9 }} />)}
+              </Stack>
+            )}
+          </TableCell>
+        );
+      case 'stage':
+        return (
+          <TableCell key={key} onClick={(e) => e.stopPropagation()}>
+            <InlineEdit type="select" value={d.stage} options={stageOptions}
+              display={(v) => { const c = stageByKey.get(v); return <Chip size="small" label={c?.label ?? d.stageLabel} sx={{ bgcolor: c?.color ?? d.stageColor, color: '#fff', height: 20, fontSize: 11 }} />; }}
+              onSave={async (v) => { await changeStage(d.id, v); toast.success('Stage updated'); onChanged(); }} />
+          </TableCell>
+        );
+      case 'agency':
+        return <TableCell key={key}><Typography fontSize={12} noWrap>{d.agencyName ?? '—'}</Typography></TableCell>;
+      case 'owner':
+        return <TableCell key={key}><AssigneeStack sales={d.assignedSales} closers={d.assignedClosers} /></TableCell>;
+      case 'units':
+        return <TableCell key={key} align="right">{d.unitCount}</TableCell>;
+      case 'value':
+        return <TableCell key={key} align="right"><Typography fontSize={12}>{d.value > 0 ? money(d.value) : '—'}</Typography></TableCell>;
+      case 'nextFollowUp':
+        return (
+          <TableCell key={key}>
+            {d.nextFollowUpAt
+              ? <Typography fontSize={12} color={d.overdue ? 'error.main' : 'text.secondary'}>{fmtDate(d.nextFollowUpAt)}</Typography>
+              : <Typography fontSize={12} color="text.disabled">—</Typography>}
+          </TableCell>
+        );
+      default: return null;
+    }
+  };
+
   return (
-    <TableContainer component={Paper} variant="outlined">
-      <Table size="small" stickyHeader>
-        <TableHead>
-          <TableRow>
-            <TableCell>Customer / Deal</TableCell>
-            <TableCell>Stage</TableCell>
-            <TableCell>Agency</TableCell>
-            <TableCell>Owner</TableCell>
-            <TableCell align="right">Units</TableCell>
-            <TableCell align="right">Value</TableCell>
-            <TableCell>Next follow-up</TableCell>
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {rows.map((d) => (
-            <TableRow key={d.id} hover sx={{ cursor: 'pointer' }} onClick={() => onOpen(d.id)}>
-              <TableCell>
-                <Typography fontSize={13} fontWeight={600} noWrap>{d.customerName || d.dealName || d.bookingNo || '(no name)'}</Typography>
-                {d.labels.length > 0 && (
-                  <Stack direction="row" spacing={0.5} sx={{ mt: 0.25 }}>
-                    {d.labels.slice(0, 3).map((l) => <Chip key={l} size="small" label={l} sx={{ height: 16, fontSize: 9 }} />)}
-                  </Stack>
-                )}
+    <>
+      <Stack direction="row" justifyContent="flex-end" sx={{ mb: 1 }}>
+        <ColumnsMenu columns={orderedColumns} isVisible={isVisible} toggle={toggle} move={move} reset={reset} />
+      </Stack>
+      <TableContainer component={Paper} variant="outlined">
+        <Table size="small" stickyHeader>
+          <TableHead>
+            <TableRow>
+              <TableCell padding="checkbox" sx={{ position: 'sticky', left: 0, bgcolor: 'background.paper', zIndex: 3 }}>
+                <Checkbox size="small" checked={sel.allSelected} indeterminate={sel.someSelected} onChange={sel.toggleAll} />
               </TableCell>
-              <TableCell><Chip size="small" label={d.stageLabel} sx={{ bgcolor: d.stageColor, color: '#fff', height: 20, fontSize: 11 }} /></TableCell>
-              <TableCell><Typography fontSize={12} noWrap>{d.agencyName ?? '—'}</Typography></TableCell>
-              <TableCell>
-                <Stack direction="row" spacing={0.5}>
-                  {d.saleName && <Tooltip title={`Sales: ${d.saleName}`}><Avatar sx={{ width: 22, height: 22, fontSize: 10, bgcolor: 'primary.main' }}>{initials(d.saleName)}</Avatar></Tooltip>}
-                  {d.closerName && <Tooltip title={`Closer: ${d.closerName}`}><Avatar sx={{ width: 22, height: 22, fontSize: 10, bgcolor: 'success.main' }}>{initials(d.closerName)}</Avatar></Tooltip>}
-                </Stack>
-              </TableCell>
-              <TableCell align="right">{d.unitCount}</TableCell>
-              <TableCell align="right"><Typography fontSize={12}>{d.value > 0 ? money(d.value) : '—'}</Typography></TableCell>
-              <TableCell>
-                {d.nextFollowUpAt
-                  ? <Typography fontSize={12} color={d.overdue ? 'error.main' : 'text.secondary'}>{fmtDate(d.nextFollowUpAt)}</Typography>
-                  : <Typography fontSize={12} color="text.disabled">—</Typography>}
-              </TableCell>
+              {visibleColumns.map((c) => (
+                <TableCell key={c.key} align={c.key === 'units' || c.key === 'value' ? 'right' : 'left'}>{c.label}</TableCell>
+              ))}
+              <TableCell padding="checkbox" />
             </TableRow>
-          ))}
-          {rows.length === 0 && (
-            <TableRow><TableCell colSpan={7}><Typography fontSize={13} color="text.disabled" sx={{ textAlign: 'center', py: 3 }}>No deals match the filters</Typography></TableCell></TableRow>
-          )}
-        </TableBody>
-      </Table>
-    </TableContainer>
+          </TableHead>
+          <TableBody>
+            {rows.map((d) => (
+              <TableRow key={d.id} hover selected={sel.has(d.id)} sx={{ cursor: 'pointer' }} onClick={() => onOpen(d.id)}>
+                <TableCell padding="checkbox" onClick={(e) => e.stopPropagation()} sx={{ position: 'sticky', left: 0, bgcolor: 'background.paper', zIndex: 1 }}>
+                  <Checkbox size="small" checked={sel.has(d.id)} onChange={() => sel.toggle(d.id)} />
+                </TableCell>
+                {visibleColumns.map((c) => renderCell(c.key, d))}
+                <TableCell padding="checkbox" onClick={(e) => e.stopPropagation()}>
+                  <Tooltip title="Quick actions">
+                    <IconButton size="small" onClick={(e) => setRowMenu({ anchor: e.currentTarget, deal: d })}><MoreVertIcon fontSize="small" /></IconButton>
+                  </Tooltip>
+                </TableCell>
+              </TableRow>
+            ))}
+            {rows.length === 0 && (
+              <TableRow><TableCell colSpan={visibleColumns.length + 2}><Typography fontSize={13} color="text.disabled" sx={{ textAlign: 'center', py: 3 }}>No deals match the filters</Typography></TableCell></TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </TableContainer>
+
+      <BulkBar count={sel.count} onClear={sel.clear} actions={[
+        { label: 'Move to stage', icon: <TableRowsIcon fontSize="small" />, onClick: () => setMoveAnchor(document.getElementById('deals-bulk-anchor')) },
+      ]} />
+      {/* anchor + menu for the bulk stage picker */}
+      <Box id="deals-bulk-anchor" sx={{ position: 'fixed', left: '50%', bottom: 60, width: 0, height: 0 }} />
+      <Menu anchorEl={moveAnchor} open={Boolean(moveAnchor)} onClose={() => setMoveAnchor(null)}
+        anchorOrigin={{ vertical: 'top', horizontal: 'center' }} transformOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
+        {moveTargets.map((c) => (
+          <MenuItem key={c.key} onClick={() => bulkMove(c.key)}>
+            <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: c.color, mr: 1 }} />{c.label}
+          </MenuItem>
+        ))}
+      </Menu>
+
+      {/* Per-row quick actions (#3) */}
+      <Menu anchorEl={rowMenu?.anchor} open={Boolean(rowMenu)} onClose={closeRow}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
+        {rowMenu && [
+          <MenuItem key="open" onClick={() => { onOpen(rowMenu.deal.id); closeRow(); }}>Open deal</MenuItem>,
+          rowMenu.deal.leadId ? <MenuItem key="cust" onClick={() => { navigate(`/customers/${rowMenu.deal.leadId}`); closeRow(); }}>Open customer</MenuItem> : null,
+          rowMenu.deal.customerPhone ? <MenuItem key="call" component="a" href={`tel:${rowMenu.deal.customerPhone}`} onClick={closeRow}>Call {rowMenu.deal.customerPhone}</MenuItem> : null,
+          rowMenu.deal.customerPhone ? <MenuItem key="copy" onClick={() => { copyPhone(rowMenu.deal.customerPhone!); closeRow(); }}>Copy phone</MenuItem> : null,
+          <Divider key="d1" />,
+          <Typography key="hdr" variant="caption" color="text.secondary" sx={{ px: 2, py: 0.5, display: 'block' }}>Move to stage</Typography>,
+          ...moveTargets.map((c) => (
+            <MenuItem key={c.key} onClick={async () => { closeRow(); try { await changeStage(rowMenu.deal.id, c.key); toast.success(`Moved → ${c.label}`); onChanged(); } catch { toast.error('Could not move deal'); } }}>
+              <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: c.color, mr: 1 }} />{c.label}
+            </MenuItem>
+          )),
+        ]}
+      </Menu>
+    </>
   );
 }
 
@@ -662,7 +825,7 @@ type DetailResp = {
     tasks: LeadRec[]; notes: LeadRec[]; documents: LeadRec[]; appointments: LeadRec[]; conversations: LeadRec[];
   } | null;
 };
-type LeadRec = { id: string; kind: string; status: string | null; dueDate: string | null; createdAt: string; title: string | null; text: string | null; url: string | null; channel: string | null };
+type LeadRec = { id: string; kind: string; status: string | null; dueDate: string | null; createdAt: string; title: string | null; text: string | null; url: string | null; channel: string | null; createdById?: string | null; createdByName?: string | null; editedById?: string | null; editedByName?: string | null; editedAt?: string | null };
 type LeadOpt = { id: string; name: string; firstName: string | null; lastName: string | null; phone: string | null; primaryType: string };
 
 const ACTION_LABEL: Record<string, string> = {
@@ -739,8 +902,13 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
     catch (e) { setErr(errMsg(e)); } finally { setLinking(false); }
   };
 
-  // ── เฟส 2 (ทำให้ครบ) — Tasks/Notes/Documents ที่แชร์จาก Lead ทำงานได้จริง ──
+  // ── Conversation minutes (shared with the Customer's Conversation tab) ──
+  const { user } = useAuth();
+  const isAgencySupport = user?.employee?.position === 'agency_support';
+  const canEditConv = isManager || !isAgencySupport; // Management + Sales edit/delete; Agency Support view-only
   const [noteText, setNoteText] = useState('');
+  const [editConvId, setEditConvId] = useState<string | null>(null);
+  const [editConvText, setEditConvText] = useState('');
   const [busyRec, setBusyRec] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendMsg, setSendMsg] = useState('');
@@ -758,13 +926,28 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
     try { await api.patch(`/customer-leads/records/${recId}`, { status: 'done' }); await load(); }
     catch (e) { setErr(errMsg(e)); } finally { setBusyRec(false); }
   };
-  const addLeadNote = async () => {
+  // Conversation minutes → stored as kind 'conversation' so they also appear in Customer detail → Conversation tab
+  const addConversation = async () => {
     if (!leadId || !noteText.trim()) return;
     setBusyRec(true);
     try {
-      await api.post(`/customer-leads/${leadId}/records`, { kind: 'note', data: { note: noteText.trim() } });
-      setNoteText(''); await load();
-    } catch (e) { setErr(errMsg(e)); } finally { setBusyRec(false); }
+      await api.post(`/customer-leads/${leadId}/records`, { kind: 'conversation', data: { note: noteText.trim() } });
+      setNoteText(''); await load(); toast.success('Conversation added');
+    } catch (e) { toast.error(errMsg(e)); } finally { setBusyRec(false); }
+  };
+  const saveEditConversation = async () => {
+    if (!editConvId || !editConvText.trim()) return;
+    setBusyRec(true);
+    try {
+      await api.patch(`/customer-leads/records/${editConvId}`, { data: { note: editConvText.trim() } });
+      setEditConvId(null); setEditConvText(''); await load(); toast.success('Conversation updated');
+    } catch (e) { toast.error(errMsg(e)); } finally { setBusyRec(false); }
+  };
+  const deleteConversation = async (recId: string) => {
+    if (!window.confirm('Delete this conversation note?')) return;
+    setBusyRec(true);
+    try { await api.delete(`/customer-leads/records/${recId}`); await load(); toast.success('Conversation deleted'); }
+    catch (e) { toast.error(errMsg(e)); } finally { setBusyRec(false); }
   };
 
   // โหลดAgent (staff) ของ agency บนDeals
@@ -1036,7 +1219,7 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
               <>
                 <Divider sx={{ my: 2 }} />
                 <Typography fontWeight={700} fontSize={13} color="info.main" sx={{ mb: 1 }}>
-                  Shared with {data.lead.name}
+                  Customer record · {data.lead.name}
                 </Typography>
 
                 {/* Tasks จาก lead — กดปิดได้ */}
@@ -1084,21 +1267,47 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
                   </Box>
                 )}
 
-                {/* Notes — อ่าน + เพิ่มได้ (เขียนกลับไปที่ lead) */}
-                <Typography fontSize={12} fontWeight={600} sx={{ mb: 0.5 }}>Notes ({data.leadRecords.notes.length})</Typography>
+                {/* Conversation — minutes; also recorded in the customer's Conversation tab. Management/Sales edit·delete; Agency Support view-only */}
+                <Typography fontSize={12} fontWeight={600} sx={{ mb: 0.5 }}>Conversation ({data.leadRecords.conversations.length})</Typography>
                 <Stack spacing={0.5} sx={{ mb: 1 }}>
-                  {data.leadRecords.notes.slice(0, 6).map((n) => (
-                    <Box key={n.id} sx={{ p: 0.75, borderRadius: 1, bgcolor: 'action.hover' }}>
-                      <Typography fontSize={12}>{n.text || n.title}</Typography>
-                      <Typography fontSize={10} color="text.secondary">{fmtDate(n.createdAt)}</Typography>
+                  {data.leadRecords.conversations.slice(0, 8).map((c) => (
+                    <Box key={c.id} sx={{ p: 0.75, borderRadius: 1, bgcolor: 'action.hover' }}>
+                      {editConvId === c.id ? (
+                        <Stack direction="row" spacing={0.5} alignItems="flex-start">
+                          <TextField size="small" fullWidth multiline value={editConvText} onChange={(e) => setEditConvText(e.target.value)} autoFocus />
+                          <IconButton size="small" color="primary" disabled={busyRec || !editConvText.trim()} onClick={saveEditConversation}><CheckIcon sx={{ fontSize: 16 }} /></IconButton>
+                          <IconButton size="small" onClick={() => { setEditConvId(null); setEditConvText(''); }}><CloseIcon sx={{ fontSize: 16 }} /></IconButton>
+                        </Stack>
+                      ) : (
+                        <>
+                          <Stack direction="row" alignItems="flex-start" spacing={0.5}>
+                            <Typography fontSize={12} sx={{ flex: 1, whiteSpace: 'pre-wrap' }}>{c.text || c.title}</Typography>
+                            {canEditConv && (
+                              <>
+                                <IconButton size="small" onClick={() => { setEditConvId(c.id); setEditConvText(c.text || ''); }}><EditIcon sx={{ fontSize: 14 }} /></IconButton>
+                                <IconButton size="small" color="error" onClick={() => deleteConversation(c.id)}><DeleteIcon sx={{ fontSize: 14 }} /></IconButton>
+                              </>
+                            )}
+                          </Stack>
+                          <Typography fontSize={10} color="text.secondary">
+                            {c.createdByName ? `${c.createdByName} · ` : ''}{fmtDate(c.createdAt)}
+                            {c.editedByName && c.editedAt ? ` · ✎ edited by ${c.editedByName} ${fmtDate(c.editedAt)}` : ''}
+                          </Typography>
+                        </>
+                      )}
                     </Box>
                   ))}
+                  {data.leadRecords.conversations.length === 0 && <Typography fontSize={11} color="text.secondary">No conversation yet.</Typography>}
                 </Stack>
-                <Stack direction="row" spacing={1}>
-                  <TextField size="small" fullWidth placeholder="Add a note (saved on the customer)"
-                    value={noteText} onChange={(e) => setNoteText(e.target.value)} />
-                  <Button variant="outlined" disabled={busyRec || !noteText.trim()} onClick={addLeadNote}>Add</Button>
-                </Stack>
+                {canEditConv ? (
+                  <Stack direction="row" spacing={1}>
+                    <TextField size="small" fullWidth multiline maxRows={4} placeholder="Add conversation minutes (also shows in the customer's Conversation tab)"
+                      value={noteText} onChange={(e) => setNoteText(e.target.value)} />
+                    <Button variant="outlined" disabled={busyRec || !noteText.trim()} onClick={addConversation}>Add</Button>
+                  </Stack>
+                ) : (
+                  <Typography fontSize={11} color="text.secondary">Agency Support has view-only access to conversation notes.</Typography>
+                )}
               </>
             )}
 
@@ -1257,125 +1466,6 @@ function DealReport({ owners, onClose }: { owners: { id: string; name: string }[
   );
 }
 
-
-// ── Create Dealใหม่จากบอร์ด ────────────────────────────────────────────────
-function NewDealDialog({ users, agencies, stages, onClose, onCreated }: {
-  users: UserOpt[]; agencies: AgencyOpt[]; stages: Column[];
-  onClose: () => void; onCreated: (id: string) => void;
-}) {
-  const [f, setF] = useState<Record<string, any>>({
-    customerName: '', customerPhone: '', dealName: '', projectName: '', reportStatus: '',
-    agencyId: '', saleId: '', closerId: '', stage: stages[0]?.key ?? 'open',
-    sellingPrice: '', discount: '', unitCount: 1,
-  });
-  const [leadOpts, setLeadOpts] = useState<LeadOpt[]>([]);
-  const [leadId, setLeadId] = useState('');
-  const [staffOpts, setStaffOpts] = useState<StaffOpt[]>([]);
-  const [err, setErr] = useState('');
-  const [saving, setSaving] = useState(false);
-  const set = (k: string) => (e: any) => setF((s) => ({ ...s, [k]: e.target.value }));
-
-  const searchLeads = async (q: string) => {
-    if (q.trim().length < 2) return;
-    try { const { data } = await api.get<LeadOpt[]>(`/deals/lead-search?q=${encodeURIComponent(q)}`); setLeadOpts(data); }
-    catch { /* ignore */ }
-  };
-
-  // โหลดAgent (staff) ของ agency ที่เลือก
-  useEffect(() => {
-    if (!f.agencyId) { setStaffOpts([]); return; }
-    api.get<StaffOpt[]>(`/agencies/${f.agencyId}/staff`).then((r) => setStaffOpts(Array.isArray(r.data) ? r.data : [])).catch(() => setStaffOpts([]));
-  }, [f.agencyId]);
-
-  const submit = async () => {
-    if (!f.customerName.trim() && !f.dealName.trim()) { setErr('Enter at least a customer name or a deal name'); return; }
-    setSaving(true);
-    try {
-      setErr('');
-      const { data } = await api.post<{ id: string }>('/deals', { ...f, leadId: leadId || null });
-      onCreated(data.id);
-    } catch (e) { setErr(errMsg(e)); }
-    finally { setSaving(false); }
-  };
-
-  return (
-    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>New Deal</DialogTitle>
-      <DialogContent dividers>
-        {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
-        <Stack spacing={1.5} sx={{ mt: 0.5 }}>
-          <Stack direction="row" spacing={1}>
-            <TextField size="small" label="Customer name" value={f.customerName} onChange={set('customerName')} sx={{ flex: 1 }} autoFocus />
-            <TextField size="small" label="Phone" value={f.customerPhone} onChange={set('customerPhone')} sx={{ width: 150 }} />
-          </Stack>
-          <Autocomplete
-            size="small" options={leadOpts}
-            getOptionLabel={(o) => `${o.name}${o.phone ? ` · ${o.phone}` : ''}`}
-            onInputChange={(_, v) => searchLeads(v)}
-            onChange={(_, v) => { setLeadId(v?.id ?? ''); if (v) setF((s) => ({ ...s, customerName: s.customerName || v.name, customerPhone: s.customerPhone || (v.phone ?? '') })); }}
-            renderInput={(p) => <TextField {...p} label="Link existing customer (type ≥2 chars, optional)" />}
-          />
-          <TextField size="small" label="Deal name (optional)" value={f.dealName} onChange={set('dealName')} fullWidth />
-          <Autocomplete
-            size="small" options={agencies} getOptionLabel={(o) => o.name}
-            isOptionEqualToValue={(a, b) => a.id === b.id}
-            value={agencies.find((a) => a.id === f.agencyId) ?? null}
-            onChange={(_, v) => setF((s) => ({ ...s, agencyId: v?.id ?? '', agencyStaffId: '', agentName: '' }))}
-            renderInput={(p) => <TextField {...p} label="Agency" />}
-          />
-          {/* Agentผู้แนะนำ (จ่ายค่าคอม) — เลือกจาก staff ของ agency หรือพิมพ์เอง */}
-          <Autocomplete
-            size="small" freeSolo options={staffOpts}
-            getOptionLabel={(o) => (typeof o === 'string' ? o : o.name)}
-            value={f.agentName || null}
-            onChange={(_, v) => {
-              if (v && typeof v !== 'string') setF((s) => ({ ...s, agencyStaffId: v.id, agentName: v.name }));
-              else setF((s) => ({ ...s, agencyStaffId: '', agentName: (v as string) || '' }));
-            }}
-            onInputChange={(_, v, reason) => { if (reason === 'input') setF((s) => ({ ...s, agentName: v, agencyStaffId: '' })); }}
-            renderOption={(props, o) => <li {...props}>{o.name}{o.position ? ` · ${o.position}` : ''}</li>}
-            renderInput={(p) => <TextField {...p} label="Referring agent (for commission)" placeholder={f.agencyId ? 'Select or type a name' : 'Select an Agency first'} />}
-          />
-          <Stack direction="row" spacing={1}>
-            <Autocomplete
-              size="small" sx={{ flex: 1 }} options={users} getOptionLabel={(o) => o.name}
-              isOptionEqualToValue={(a, b) => a.id === b.id}
-              value={users.find((u) => u.id === f.saleId) ?? null}
-              onChange={(_, v) => setF((s) => ({ ...s, saleId: v?.id ?? '' }))}
-              renderInput={(p) => <TextField {...p} label="Sales (blank = yourself)" />}
-            />
-            <Autocomplete
-              size="small" sx={{ flex: 1 }} options={users} getOptionLabel={(o) => o.name}
-              isOptionEqualToValue={(a, b) => a.id === b.id}
-              value={users.find((u) => u.id === f.closerId) ?? null}
-              onChange={(_, v) => setF((s) => ({ ...s, closerId: v?.id ?? '' }))}
-              renderInput={(p) => <TextField {...p} label="Closer" />}
-            />
-          </Stack>
-          <Stack direction="row" spacing={1}>
-            <TextField size="small" select label="Stage" value={f.stage} onChange={set('stage')} sx={{ flex: 1 }}>
-              {stages.map((s) => <MenuItem key={s.key} value={s.key}>{s.label}</MenuItem>)}
-            </TextField>
-            <TextField size="small" label="Project" value={f.projectName} onChange={set('projectName')} sx={{ flex: 1 }} />
-          </Stack>
-          <TextField size="small" select label="Follow-up / Report Status" value={f.reportStatus} onChange={set('reportStatus')} fullWidth>
-            <MenuItem value=""><em>— Not set —</em></MenuItem>
-            {REPORT_STATUS_OPTS.map((o) => <MenuItem key={o.key} value={o.key}>{o.label}</MenuItem>)}
-          </TextField>
-          <Stack direction="row" spacing={1}>
-            <TextField size="small" type="number" label="Selling price" value={f.sellingPrice} onChange={set('sellingPrice')} sx={{ flex: 1 }} />
-            <TextField size="small" type="number" label="Discount" value={f.discount} onChange={set('discount')} sx={{ flex: 1 }} />
-            <TextField size="small" type="number" label="Units" value={f.unitCount} onChange={set('unitCount')} sx={{ width: 90 }} />
-          </Stack>
-        </Stack>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button variant="contained" onClick={submit} disabled={saving}>{saving ? 'Creating…' : 'Create Deal'}</Button>
-      </DialogActions>
-    </Dialog>
-  );
-}
 
 // ── ถามReasonตอนDealsLost (ลากเข้า stage lost) ─────────────────────────────
 const LOST_REASONS = ['Price higher than competitor', 'Chose a competitor', 'Insufficient budget', 'No longer interested', 'Duplicate', 'Unreachable'];

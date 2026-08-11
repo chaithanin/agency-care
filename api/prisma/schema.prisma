@@ -105,6 +105,7 @@ enum AuditAction {
   create
   update
   delete
+  communication
   login
   impersonate
   assign
@@ -279,13 +280,16 @@ model Agency {
   zone     String? // โซน/ภาค
 
   // ผู้ติดต่อ
-  ownerName    String? @map("owner_name") // เจ้าของ
-  managerName  String? @map("manager_name") // ผู้จัดการ
-  phone        String?
-  email        String?
-  lineId       String? @map("line_id")
-  lineUserId   String? @map("line_user_id") // LINE userId ที่ push ได้ (หลัง agency ผูกผ่าน bot)
-  lineBindCode String? @map("line_bind_code") // โค้ดชั่วคราวสำหรับผูก LINE (agency ส่งโค้ดให้ bot)
+  ownerName               String? @map("owner_name") // เจ้าของ
+  managerName             String? @map("manager_name") // ผู้จัดการ
+  phone                   String?
+  email                   String?
+  whatsapp                String? // #4 P1 — WhatsApp contact (เบอร์)
+  lineOa                  String? @map("line_oa") // HR-00046 — LINE Official Account id/link
+  communicationPreference String? @map("communication_preference") // #4 P1 — ช่องทางที่ agency สะดวก (phone/line/whatsapp/email)
+  lineId                  String? @map("line_id")
+  lineUserId              String? @map("line_user_id") // LINE userId ที่ push ได้ (หลัง agency ผูกผ่าน bot)
+  lineBindCode            String? @map("line_bind_code") // โค้ดชั่วคราวสำหรับผูก LINE (agency ส่งโค้ดให้ bot)
 
   // ข้อมูลจัดกลุ่ม/อ้างอิง (จากไฟล์ Agency List)
   classification    String? // เช่น Rus / Eng / Freelance / Office in Pattaya
@@ -379,14 +383,14 @@ model Agency {
   profileData Json? @map("profile_data") // Agency Information Form (structured JSON)
 
   // รูป (เก็บ url/path)
-  photoFront  String? @map("photo_front")
-  photoInside String? @map("photo_inside")
+  photoFront           String? @map("photo_front")
+  photoInside          String? @map("photo_inside")
   // ── ข้อมูลบังคับตอนสร้าง agency ใหม่ (หัวข้อ 3-6) ──
   isNewAgency          Boolean @default(false) @map("is_new_agency") // agency ใหม่ → ไม่ต้องมีประวัติการขาย
   officeType           String? @map("office_type") // physical_office | booth | non_physical
   photos               Json    @default("[]") // [{url,name}] รูป agency อย่างน้อย 1 รูป
   existingRelationship String? @map("existing_relationship") // have | no_have
-  logo        String?
+  logo                 String?
 
   // ── Legacy separation (ข้อมูลเก่าที่ import ไม่ปะปนกับข้อมูลใช้งานจริง) ──
   dataSource        String?   @default("system") @map("data_source") // system | excel_import | venio_import
@@ -408,7 +412,7 @@ model Agency {
   visitPlans       VisitPlan[]
   models           Model[] // อุปกรณ์ที่อยู่ที่ร้านนี้ตอนนี้
   modelTxns        ModelTransaction[]
-  addedBy          Employee?            @relation("AgencyAddedBy", fields: [addedById], references: [id], onDelete: SetNull)
+  addedBy          Employee?               @relation("AgencyAddedBy", fields: [addedById], references: [id], onDelete: SetNull)
   scheduleItems    DailyScheduleItem[]
   tasks            Task[]
   planVersionItems PlanVersionItem[]
@@ -470,11 +474,11 @@ model AgencyTransferRequest {
   id             String    @id @default(cuid())
   agencyId       String    @map("agency_id")
   fromEmployeeId String?   @map("from_employee_id") // เจ้าของเดิม (ว่างได้ถ้ายังไม่มีใครดูแล)
-  toEmployeeId   String    @map("to_employee_id")   // คนที่จะรับไปดูแล
-  requestedById  String    @map("requested_by_id")  // user ที่กดขอ
+  toEmployeeId   String    @map("to_employee_id") // คนที่จะรับไปดูแล
+  requestedById  String    @map("requested_by_id") // user ที่กดขอ
   reason         String?
-  kind           String    @default("transfer")     // transfer = ย้ายขาด, share = ขอใช้ร่วม
-  status         String    @default("pending")       // pending | approved | rejected | cancelled
+  kind           String    @default("transfer") // transfer = ย้ายขาด, share = ขอใช้ร่วม
+  status         String    @default("pending") // pending | approved | rejected | cancelled
   decidedById    String?   @map("decided_by_id")
   decidedAt      DateTime? @map("decided_at")
   decisionNote   String?   @map("decision_note")
@@ -836,7 +840,7 @@ model Task {
   dealId             String?      @map("deal_id") // งานที่เกิดจาก Next Follow-up ของดีล
   // ── Management flow (มอบหมาย → ทำ → ส่งตรวจ → อนุมัติ) ──
   checklist          Json?        @default("[]") // [{text, done}]
-  report             Json?        // Sales execution report {discussionSummary, customerFeedback, visitResult, nextFollowUpDate, tags, photos, managerComment}
+  report             Json? // Sales execution report {discussionSummary, customerFeedback, visitResult, nextFollowUpDate, tags, photos, managerComment}
   startedAt          DateTime?    @map("started_at")
   submittedAt        DateTime?    @map("submitted_at")
   approvedAt         DateTime?    @map("approved_at")
@@ -1161,8 +1165,8 @@ model StaffSchedule {
   employeeId  String   @map("employee_id")
   date        DateTime @db.Date
   type        String   @default("working") // working | day_off
-  startTime   String?  @map("start_time")  // "09:00"
-  endTime     String?  @map("end_time")    // "18:00"
+  startTime   String?  @map("start_time") // "09:00"
+  endTime     String?  @map("end_time") // "18:00"
   note        String?
   createdById String?  @map("created_by_id")
   createdAt   DateTime @default(now()) @map("created_at")
@@ -2407,6 +2411,7 @@ model CustomerLead {
   name                  String
   businessNameEn        String?   @map("business_name_en")
   // Individual-contact fields — a Lead can be a person with no company (marketing leads)
+  title                 String? // salutation: Mr. / Mrs. / Miss / Mx.
   firstName             String?   @map("first_name")
   lastName              String?   @map("last_name")
   companyName           String?   @map("company_name") // optional; can be linked later
@@ -2430,11 +2435,11 @@ model CustomerLead {
   nationalId            String?   @map("national_id") // บัตรประชาชน/เลขผู้เสียภาษี — ต้องไม่ซ้ำ (digits only)
   reportStatus          String?   @map("report_status") // Follow-up/Report Status ที่ Sales เลือก (holding|reservation|open|first_follow_up|second_follow_up|third_follow_up|missed)
   // ── Lead Qualification (5 หัวข้อ) ──
-  qualBudget            String?   @map("qual_budget")     // งบประมาณ
-  qualProject           String?   @map("qual_project")    // โครงการที่สนใจ
-  qualUnitType          String?   @map("qual_unit_type")  // ประเภทยูนิต
-  qualTimeline          String?   @map("qual_timeline")   // กรอบเวลาตัดสินใจ/เข้าอยู่
-  qualPurpose           String?   @map("qual_purpose")    // วัตถุประสงค์การซื้อ
+  qualBudget            String?   @map("qual_budget") // งบประมาณ
+  qualProject           String?   @map("qual_project") // โครงการที่สนใจ
+  qualUnitType          String?   @map("qual_unit_type") // ประเภทยูนิต
+  qualTimeline          String?   @map("qual_timeline") // กรอบเวลาตัดสินใจ/เข้าอยู่
+  qualPurpose           String?   @map("qual_purpose") // วัตถุประสงค์การซื้อ
   latitude              Float?
   longitude             Float?
   satisfactionScore     Int?      @map("satisfaction_score")
@@ -2510,6 +2515,8 @@ model CustomerRecord {
   status         String? // free per-kind (e.g. deal stage, task done, quotation draft/created)
   dueDate        DateTime? @map("due_date")
   createdById    String?   @map("created_by_id")
+  editedById     String?   @map("edited_by_id") // last person who edited (audit)
+  editedAt       DateTime? @map("edited_at")
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
 
@@ -2622,6 +2629,8 @@ model AgencyOnboarding {
 model Project {
   id                String   @id @default(cuid())
   name              String
+  externalId        String?  @map("external_id") // ERP project id (Mango) — upsert key
+  source            String?  @default("system") // system | mango
   nameTh            String?  @map("name_th")
   location          String?
   developer         String?  @default("GTG")
@@ -2782,6 +2791,8 @@ model Unit {
   promoNote    String?            @map("promo_note") // เงื่อนไขโปร/ส่วนลดของยูนิตนี้
   note         String?
   bookingId    String?            @map("booking_id")
+  externalId   String?            @map("external_id") // ERP unit id (Mango) — upsert key
+  source       String?            @default("system") // system | mango | import
   createdAt    DateTime           @default(now()) @map("created_at")
   updatedAt    DateTime           @updatedAt @map("updated_at")
   priceHistory UnitPriceHistory[]
@@ -2789,7 +2800,43 @@ model Unit {
   @@unique([project, room])
   @@index([project, status])
   @@index([isPromo])
+  @@index([externalId])
   @@map("units")
+}
+
+// #4 P2 — CRM Calling + future AI. Prepared architecture: logs calls now, AI fields populated later.
+model CallHistory {
+  id             String    @id @default(cuid())
+  leadId         String?   @map("lead_id")
+  agencyId       String?   @map("agency_id")
+  employeeId     String?   @map("employee_id") // who handled the call
+  direction      String    @default("outbound") // inbound | outbound
+  fromNumber     String?   @map("from_number")
+  toNumber       String?   @map("to_number")
+  contactName    String?   @map("contact_name") // caller/callee name from device address book (SureMDM `Name`)
+  deviceName     String?   @map("device_name") // SureMDM device the call was logged on (e.g. "Wit-Account(AR)")
+  status         String    @default("completed") // ringing | in_progress | completed | missed | failed
+  startedAt      DateTime? @map("started_at")
+  endedAt        DateTime? @map("ended_at")
+  durationSec    Int?      @map("duration_sec")
+  // ── AI-ready fields (populated by future AI pipeline) ──
+  recordingUrl   String?   @map("recording_url") // audio
+  transcript     String?
+  summary        String?
+  keyPoints      Json?     @map("key_points") // string[]
+  followUp       String?   @map("follow_up")
+  actionItems    Json?     @map("action_items") // [{ text, done }]
+  // ── telephony provider (twilio / browser WebRTC / manual …) ──
+  provider       String? // twilio | browser | manual
+  externalCallId String?   @map("external_call_id")
+  createdById    String?   @map("created_by_id")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@index([leadId])
+  @@index([agencyId])
+  @@index([employeeId, createdAt])
+  @@map("call_history")
 }
 
 // ประวัติราคา — บันทึกทุกครั้งที่ราคายูนิตเปลี่ยน (docx: keep price history)
@@ -2806,6 +2853,24 @@ model UnitPriceHistory {
 
   @@index([unitId, createdAt])
   @@map("unit_price_history")
+}
+
+// HR-00047 — Price List PDF files with versioning + effective/expiry dates
+model PriceListFile {
+  id            String    @id @default(cuid())
+  project       String? // ชื่อโครงการ (ว่าง = price list รวม)
+  fileUrl       String    @map("file_url")
+  fileName      String    @map("file_name")
+  effectiveDate DateTime? @map("effective_date") @db.Date
+  expiryDate    DateTime? @map("expiry_date") @db.Date
+  version       Int       @default(1)
+  note          String?
+  isActive      Boolean   @default(true) @map("is_active")
+  uploadedById  String?   @map("uploaded_by_id")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  @@index([project, createdAt])
+  @@map("price_list_files")
 }
 
 // Unit inquiry / hold / booking / quotation request — จาก Price List
@@ -3153,8 +3218,31 @@ model Promotion {
   terms             String?  @db.Text // เงื่อนไข
 
   // ช่วงเวลาที่โปรฯ ใช้ได้จริง
-  startDate DateTime @map("start_date") @db.Date
-  endDate   DateTime @map("end_date") @db.Date
+  // Extra free-text fields (sales/marketing content)
+  promoPeriodConditions String? @map("promo_period_conditions") @db.Text // Promotion Period and Eligibility Conditions
+  promoDetails          String? @map("promo_details") @db.Text // Promotion Details
+  paymentTerms          String? @map("payment_terms") @db.Text // Payment Terms
+  priceInclusions       String? @map("price_inclusions") @db.Text // What is included in the price
+  sellingPoints         String? @map("selling_points") @db.Text // Project Selling Points
+  keyMessage            String? @map("key_message") @db.Text // Key Message
+  salesScript           String? @map("sales_script") @db.Text // Sales Presentation Script
+  artworkCopy           String? @map("artwork_copy") @db.Text // Artwork Copy
+  disclaimer            String? @db.Text // Disclaimer (legal)
+
+  // Cash Bonus — a component of the promotion (not a separate record)
+  cashBonusEnabled      Boolean   @default(false) @map("cash_bonus_enabled")
+  cashBonusAmount       Float?    @map("cash_bonus_amount")
+  cashBonusCurrency     String?   @map("cash_bonus_currency")
+  cashBonusCondition    String?   @map("cash_bonus_condition") @db.Text
+  cashBonusDescription  String?   @map("cash_bonus_description") @db.Text
+  cashBonusUnits        String?   @map("cash_bonus_units") @db.Text
+  cashBonusCustomerType String?   @map("cash_bonus_customer_type")
+  cashBonusValidFrom    DateTime? @map("cash_bonus_valid_from") @db.Date
+  cashBonusValidUntil   DateTime? @map("cash_bonus_valid_until") @db.Date
+  cashBonusNotes        String?   @map("cash_bonus_notes") @db.Text
+
+  startDate DateTime  @map("start_date") @db.Date
+  endDate   DateTime? @map("end_date") @db.Date
 
   // ช่วงเวลาที่ "ประกาศ" ขึ้นหน้าจอ — คนละเรื่องกับช่วงโปรฯ
   publishAt   DateTime? @map("publish_at")
@@ -3294,8 +3382,8 @@ model CtnInbox {
 /// บันทึกทุกครั้งที่ import (Excel/Venio) — ใครนำเข้า ไฟล์อะไร สำเร็จ/ผิด/ข้ามกี่รายการ
 model ImportBatch {
   id               String   @id @default(cuid())
-  entity           String   // customer_lead | booking | agency
-  source           String   // venio_import | excel_import
+  entity           String // customer_lead | booking | agency
+  source           String // venio_import | excel_import
   fileName         String?  @map("file_name")
   importedByUserId String?  @map("imported_by_user_id")
   totalCount       Int      @default(0) @map("total_count")
@@ -3314,8 +3402,8 @@ model ImportBatch {
 /// Workflow Automation Engine — outbox/log ของ domain events (WF13 audit foundation)
 model WorkflowEvent {
   id        String   @id @default(cuid())
-  type      String   // lead.created | lead.assigned | deal.created | activity.logged | deal.stage_changed ...
-  entity    String   // lead | deal | booking
+  type      String // lead.created | lead.assigned | deal.created | activity.logged | deal.stage_changed ...
+  entity    String // lead | deal | booking
   entityId  String   @map("entity_id")
   payload   Json?
   actorId   String?  @map("actor_id")
@@ -3334,8 +3422,8 @@ model AdvertisingRequest {
   requestNo        String    @unique @map("request_no")
   agencyId         String    @map("agency_id")
   campaignName     String?   @map("campaign_name")
-  campaignType     String?   @map("campaign_type")   // Facebook Ads | Google Ads | TikTok | ...
-  objective        String?                            // Lead Generation | Awareness | ...
+  campaignType     String?   @map("campaign_type") // Facebook Ads | Google Ads | TikTok | ...
+  objective        String? // Lead Generation | Awareness | ...
   projects         String[]  @default([])
   budgetRequested  Float?    @map("budget_requested")
   budgetApproved   Float?    @map("budget_approved")
@@ -3343,7 +3431,7 @@ model AdvertisingRequest {
   paymentMethod    String?   @map("payment_method")
   periodFrom       DateTime? @map("period_from") @db.Date
   periodTo         DateTime? @map("period_to") @db.Date
-  channels         Json?     // { facebook, tiktok, youtube, portal, other }
+  channels         Json? // { facebook, tiktok, youtube, portal, other }
   targetAudience   String?   @map("target_audience")
   salesExpectation String?   @map("sales_expectation")
   conversionRate   String?   @map("conversion_rate")
@@ -3351,23 +3439,47 @@ model AdvertisingRequest {
   feeAmount        Float?    @map("fee_amount")
   feeInclusive     Boolean?  @map("fee_inclusive")
   stage            String    @default("draft") // draft|marketing|agency_support|cmo|ceo|approved|rejected|running|completed
-  approvals        Json?     // [{ stage, byId, byName, at, action, note }]
+  approvals        Json? // [{ stage, byId, byName, at, action, note }]
   rejectReason     String?   @map("reject_reason")
+  evaluation       Json? // Module 6 — post-campaign: { roi, rating, result, lessons, evaluatedById, evaluatedByName, evaluatedAt }
   createdById      String?   @map("created_by_id")
   createdAt        DateTime  @default(now()) @map("created_at")
   updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  entries AdvertisingEntry[]
 
   @@index([agencyId])
   @@index([stage])
   @@map("advertising_requests")
 }
 
+// Advertising lifecycle sub-records (Modules 2–5). `kind` discriminates the row;
+// `data` holds the kind-specific shape so all four modules share one table.
+//   budget      → { category, planned, actual, note }
+//   asset       → { name, assetType, url, status, note }
+//   execution   → { channel, from, to, spend, status, note }
+//   performance → { date, impressions, clicks, leads, spend, note }
+model AdvertisingEntry {
+  id          String   @id @default(cuid())
+  requestId   String   @map("request_id")
+  kind        String // budget | asset | execution | performance
+  data        Json     @default("{}")
+  createdById String?  @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  request AdvertisingRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@index([requestId, kind])
+  @@map("advertising_entries")
+}
+
 /// Append-only timeline ต่อ lead/deal (WF10) — ห้ามแก้/ลบ
 model DealTimeline {
   id        String   @id @default(cuid())
-  entity    String   // lead | deal
+  entity    String // lead | deal
   entityId  String   @map("entity_id")
-  type      String   // lead_created | deal_created | assigned | call | line | email | visit | meeting | status_changed | closed_lost | reopened
+  type      String // lead_created | deal_created | assigned | call | line | email | visit | meeting | status_changed | closed_lost | reopened
   message   String
   meta      Json?
   actorId   String?  @map("actor_id")
@@ -3376,4 +3488,121 @@ model DealTimeline {
 
   @@index([entity, entityId, createdAt])
   @@map("deal_timeline")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Social Media Management / Social Publisher (see docs/social-media/*)
+// organizationId is forward-compat: Agency Care is single-tenant today (no org model), so it is
+// null/'default' for everyone and isolation is a no-op — it becomes meaningful only when a real
+// organization model is added to the core User/Employee tables. Connect/Disconnect happens in
+// Settings → Integrations → Social Media; /social only reads ACTIVE accounts.
+// status: active | token_expired | disconnected | error | reauth_required
+// Tokens are NEVER stored in plaintext — tokenCipher holds AES-GCM ciphertext, never sent to FE.
+// ─────────────────────────────────────────────────────────────────────────────
+model SocialAccount {
+  id              String    @id @default(cuid())
+  organizationId  String?   @map("organization_id") // forward-compat; single-tenant today
+  platform        String // facebook | instagram | tiktok | x
+  accountRef      String    @map("account_ref") // provider account id (page id, ig user id, open id, x user id)
+  accountName     String    @map("account_name")
+  username        String?
+  profileImageUrl String?   @map("profile_image_url")
+  status          String    @default("active") // active | token_expired | disconnected | error | reauth_required
+  connectedById   String?   @map("connected_by_id")
+  tokenCipher     String?   @map("token_cipher") // AES-256-GCM ciphertext (never plaintext, never to FE)
+  refreshCipher   String?   @map("refresh_cipher")
+  tokenExpiresAt  DateTime? @map("token_expires_at")
+  scopes          Json      @default("[]")
+  meta            Json      @default("{}")
+  lastSyncAt      DateTime? @map("last_sync_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  targets SocialPostTarget[]
+
+  @@unique([platform, accountRef]) // no duplicate connection of the same provider account
+  @@index([platform, status])
+  @@index([connectedById])
+  @@map("social_accounts")
+}
+
+model SocialPost {
+  id             String    @id @default(cuid())
+  status         String    @default("draft") // draft | scheduled | processing | partially_published | published | failed | cancelled
+  body           String    @default("")
+  media          Json      @default("[]") // [{ url, mime, kind:'image'|'video', width, height, duration, bucket, path }]
+  context        Json      @default("{}") // { projectId, promotionId, unitIds } for AI grounding
+  createdById    String?   @map("created_by_id")
+  scheduledAt    DateTime? @map("scheduled_at")
+  timezone       String    @default("Asia/Bangkok")
+  idempotencyKey String?   @unique @map("idempotency_key")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  targets SocialPostTarget[]
+
+  @@index([status, scheduledAt])
+  @@index([createdById])
+  @@map("social_posts")
+}
+
+// One publishing job per (post, account). This table IS the outbox/queue swept by @Cron.
+model SocialPostTarget {
+  id            String    @id @default(cuid())
+  postId        String    @map("post_id")
+  accountId     String    @map("account_id")
+  platform      String
+  status        String    @default("pending") // pending | processing | success | failed | retrying | cancelled
+  adaptedBody   String?   @map("adapted_body") // per-platform content (may differ from post.body)
+  remotePostId  String?   @map("remote_post_id")
+  remoteUrl     String?   @map("remote_url")
+  errorCode     String?   @map("error_code")
+  errorMessage  String?   @map("error_message")
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime? @map("next_attempt_at")
+  publishedAt   DateTime? @map("published_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  post      SocialPost            @relation(fields: [postId], references: [id], onDelete: Cascade)
+  account   SocialAccount         @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  analytics SocialPostAnalytics[]
+
+  @@index([status, nextAttemptAt])
+  @@index([postId])
+  @@map("social_post_targets")
+}
+
+model SocialPostAnalytics {
+  id          String   @id @default(cuid())
+  targetId    String   @map("target_id")
+  impressions Int      @default(0)
+  reach       Int      @default(0)
+  likes       Int      @default(0)
+  comments    Int      @default(0)
+  shares      Int      @default(0)
+  views       Int      @default(0)
+  clicks      Int      @default(0)
+  raw         Json     @default("{}")
+  fetchedAt   DateTime @default(now()) @map("fetched_at")
+
+  target SocialPostTarget @relation(fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@index([targetId])
+  @@map("social_post_analytics")
+}
+
+// OAuth CSRF state + PKCE verifier, short-lived.
+model SocialOauthState {
+  id           String   @id @default(cuid())
+  state        String   @unique
+  platform     String
+  userId       String?  @map("user_id")
+  codeVerifier String?  @map("code_verifier")
+  redirectUri  String?  @map("redirect_uri")
+  expiresAt    DateTime @map("expires_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([expiresAt])
+  @@map("social_oauth_states")
 }

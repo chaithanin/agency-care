@@ -1,10 +1,41 @@
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
 import { BookingService } from './booking.service';
+import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
+
+// HR-00047 manage roles: Admin / Marketing (+ manager/super_admin). Agency Support Manager (a position)
+// gets access via their manager/admin role; the RolesGuard keys off UserRole, not job position.
+const PRICE_LIST_ROLES = ['admin', 'super_admin', 'manager', 'marketing'] as const;
 
 @Controller('bookings')
 export class BookingController {
   constructor(private service: BookingService) {}
+
+  // ── HR-00047: Price List PDF files ──
+  @Get('price-list-files')
+  priceListFiles(@Query('project') project?: string) { return this.service.listPriceListFiles(project); }
+
+  @Post('price-list-files')
+  @Roles(...PRICE_LIST_ROLES)
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 30 * 1024 * 1024 } }))
+  uploadPriceListFile(@UploadedFile() file: Express.Multer.File, @Body() body: Record<string, unknown>, @CurrentUser('id') userId?: string) {
+    if (!file) throw new BadRequestException('A PDF file is required');
+    return this.service.addPriceListFile({ buffer: file.buffer, originalname: file.originalname, mimetype: file.mimetype }, body ?? {}, userId);
+  }
+
+  @Patch('price-list-files/:id/active')
+  @Roles(...PRICE_LIST_ROLES)
+  setPriceListFileActive(@Param('id') id: string, @Body() body: { isActive: boolean }) {
+    return this.service.setPriceListFileActive(id, !!body.isActive);
+  }
+
+  @Delete('price-list-files/:id')
+  @Roles(...PRICE_LIST_ROLES)
+  deletePriceListFile(@Param('id') id: string, @CurrentUser('id') userId?: string) {
+    return this.service.deletePriceListFile(id, userId);
+  }
 
   @Get()
   list(@CurrentUser() user: RequestUser, @Query('status') status?: string) {
@@ -45,6 +76,19 @@ export class BookingController {
   @Patch('units/:id/promo')
   setUnitPromo(@Param('id') id: string, @Body() body: { isPromo: boolean; promoNote?: string }) {
     return this.service.setUnitPromo(id, !!body.isPromo, body.promoNote);
+  }
+
+  // #3 — edit / delete unit (Price List management). Manage = admin / super_admin / manager / marketing
+  @Patch('units/:id')
+  @Roles('admin', 'super_admin', 'manager', 'marketing')
+  updateUnit(@Param('id') id: string, @Body() body: Record<string, unknown>, @CurrentUser('id') userId?: string) {
+    return this.service.updateUnit(id, body ?? {}, userId);
+  }
+
+  @Delete('units/:id')
+  @Roles('admin', 'super_admin', 'manager', 'marketing')
+  deleteUnit(@Param('id') id: string) {
+    return this.service.deleteUnit(id);
   }
 
   @Post('units/import')

@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
+import { StorageService, UploadFile } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { TaskStatus } from '@prisma/client';
 
@@ -29,7 +30,13 @@ const OPEN: TaskStatus[] = ['pending', 'in_progress', 'waiting', 'submitted'] as
 
 @Injectable()
 export class ManagementService {
-  constructor(private prisma: PrismaService, private notify: NotificationService) {}
+  constructor(private prisma: PrismaService, private notify: NotificationService, private storage: StorageService) {}
+
+  /** Upload a report photo/attachment → { url, name } (Sales attaches evidence to a task report). */
+  async uploadAttachment(file: UploadFile) {
+    const url = await this.storage.save(file, 'tasks');
+    return { url, name: file.originalname };
+  }
 
   private today(): Date {
     return new Date(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }));
@@ -354,7 +361,53 @@ export class ManagementService {
     if (emp?.userId) {
       await this.notify.createInApp(emp.userId, '✅ Task approved', `${t.title} — approved and closed`, 'task_approved', `/management/tasks/${id}`).catch(() => {});
     }
+    // Auto-create the next follow-up activity from the approved report (if a date was set).
+    await this.spawnNextFollowUp(t, user).catch(() => {});
     return updated;
+  }
+
+  /**
+   * On approval, if the report carried a Next Follow-up Date, open a follow-up Task
+   * for the same assignee carrying the customer/deal/agency context. Idempotent per
+   * (assignee + dueDate + source task) so re-approval never duplicates.
+   */
+  private async spawnNextFollowUp(t: any, approver: RequestUser) {
+    const r = (t.report as Record<string, any>) ?? {};
+    const raw = r.nextFollowUpDate;
+    if (!raw) return;
+    const due = new Date(raw);
+    if (isNaN(due.getTime())) return;
+    const title = `Follow-up: ${t.customerName || t.title}`;
+    const existing = await this.prisma.task.findFirst({
+      where: { assignedToId: t.assignedToId, tag: 'followup', dueDate: due, title, status: { in: ['pending', 'in_progress', 'waiting'] } },
+      select: { id: true },
+    });
+    if (existing) return;
+    const created = await this.prisma.task.create({
+      data: {
+        title,
+        description: r.visitResult ? `Continue from: ${String(r.visitResult).slice(0, 300)}` : null,
+        dueDate: due,
+        priority: 'medium',
+        status: 'pending',
+        type: 'manual',
+        tag: 'followup',
+        assignedToId: t.assignedToId,
+        assigneeIds: [t.assignedToId],
+        agencyId: t.agencyId ?? null,
+        dealId: t.dealId ?? null,
+        customerName: t.customerName ?? null,
+        projectName: t.projectName ?? null,
+        unitNo: t.unitNo ?? null,
+        createdById: approver.id,
+      },
+    });
+    const emp = await this.prisma.employee.findUnique({ where: { id: t.assignedToId }, select: { userId: true } });
+    if (emp?.userId) {
+      await this.notify.createInApp(emp.userId, '🔁 Next follow-up scheduled',
+        `${title} — due ${due.toISOString().slice(0, 10)}`, 'task_followup', `/management/tasks/${created.id}`).catch(() => {});
+    }
+    return created;
   }
 
   async reject(user: RequestUser, id: string, reason: string) {

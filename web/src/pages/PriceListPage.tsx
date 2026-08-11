@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { toast } from '../components/toast';
 import {
   Box, Typography, Paper, Stack, Chip, Table, TableHead, TableRow, TableCell, TableBody,
   TextField, MenuItem, Button, LinearProgress, Dialog, DialogTitle, DialogContent, DialogActions,
@@ -10,6 +11,8 @@ import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
 import UploadFileRoundedIcon from '@mui/icons-material/UploadFileRounded';
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
 import RequestQuoteRoundedIcon from '@mui/icons-material/RequestQuoteRounded';
+import EditRoundedIcon from '@mui/icons-material/EditRounded';
+import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 
@@ -89,7 +92,8 @@ function parseCsv(text: string): Record<string, unknown>[] {
 
 export default function PriceListPage() {
   const { user } = useAuth();
-  const canManage = ['admin', 'super_admin', 'manager', 'closer'].includes(user?.role ?? '');
+  // #3 — manage = Admin / Project Admin / Marketing (+ manager); Agency = read-only
+  const canManage = ['admin', 'super_admin', 'manager', 'marketing'].includes(user?.role ?? '');
 
   const [stats, setStats] = useState<ProjectStat[]>([]);
   const [project, setProject] = useState('');
@@ -105,9 +109,16 @@ export default function PriceListPage() {
 
   const [importOpen, setImportOpen] = useState(false);
   const [histUnit, setHistUnit] = useState<Unit | null>(null);
+  const [editUnit, setEditUnit] = useState<Unit | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
-  const [view, setView] = useState<'units' | 'requests'>('units');
+  const deleteUnit = async (u: Unit) => {
+    if (!window.confirm(`Delete unit ${u.room}? This removes it and its price history.`)) return;
+    try { await api.delete(`/bookings/units/${u.id}`); loadUnits(); loadStats(); }
+    catch (e) { toast.error(errMsg(e)); }
+  };
+
+  const [view, setView] = useState<'units' | 'requests' | 'files'>('units');
   const [reqUnit, setReqUnit] = useState<Unit | null>(null);   // unit being requested (dialog open)
   const [closers, setClosers] = useState<UserRef[]>([]);
   const [reqStats, setReqStats] = useState<Record<string, number>>({});
@@ -200,7 +211,8 @@ export default function PriceListPage() {
           <Button size="small" variant={view === 'requests' ? 'contained' : 'outlined'} onClick={() => setView('requests')}>
             Requests{reqPendingCount ? ` (${reqPendingCount})` : ''}
           </Button>
-          {canManage && (
+          <Button size="small" variant={view === 'files' ? 'contained' : 'outlined'} onClick={() => setView('files')}>Price List Files</Button>
+          {canManage && view === 'units' && (
             <Button variant="outlined" startIcon={<UploadFileRoundedIcon />} onClick={() => setImportOpen(true)}>
               Import
             </Button>
@@ -213,6 +225,8 @@ export default function PriceListPage() {
         <RequestsPanel closers={closers} canManage={canManage} currentUserId={user?.id ?? ''}
           onChange={() => api.get<Record<string, number>>('/unit-requests/stats').then((r) => setReqStats(r.data ?? {})).catch(() => {})} />
       )}
+
+      {view === 'files' && <PriceListFilesPanel canManage={canManage} />}
 
       {view === 'units' && <>
       {/* project cards */}
@@ -344,6 +358,12 @@ export default function PriceListPage() {
                           <Tooltip title="Price history">
                             <IconButton size="small" onClick={() => setHistUnit(u)}><HistoryRoundedIcon fontSize="small" /></IconButton>
                           </Tooltip>
+                          {canManage && (
+                            <>
+                              <Tooltip title="Edit unit"><IconButton size="small" onClick={() => setEditUnit(u)}><EditRoundedIcon fontSize="small" /></IconButton></Tooltip>
+                              <Tooltip title="Delete unit"><IconButton size="small" color="error" onClick={() => deleteUnit(u)}><DeleteOutlineRoundedIcon fontSize="small" /></IconButton></Tooltip>
+                            </>
+                          )}
                         </Stack>
                       </TableCell>
                     </TableRow>
@@ -359,6 +379,7 @@ export default function PriceListPage() {
 
       {importOpen && <ImportDialog onClose={() => setImportOpen(false)} onDone={() => { setImportOpen(false); loadStats(); loadUnits(); }} />}
       {histUnit && <HistoryDialog unit={histUnit} onClose={() => setHistUnit(null)} />}
+      {editUnit && <EditUnitDialog unit={editUnit} onClose={() => setEditUnit(null)} onSaved={() => { setEditUnit(null); loadUnits(); loadStats(); }} />}
       {reqUnit && <RequestDialog unit={reqUnit} closers={closers} onClose={() => setReqUnit(null)}
         onDone={() => { setReqUnit(null); setView('requests'); api.get<Record<string, number>>('/unit-requests/stats').then((r) => setReqStats(r.data ?? {})).catch(() => {}); }} />}
     </Box>
@@ -666,6 +687,152 @@ function ManageRequestDialog({ req, closers, canManage, currentUserId, onClose, 
         {isCloser && <Button color="info" disabled={busy} onClick={() => patch({ status: 'followed_up', followUpAt: followUpAt || null })}>Followed up</Button>}
         {isCloser && <Button color="success" variant="contained" disabled={busy} onClick={() => patch({ status: 'won' })}>Won</Button>}
         {isCloser && <Button color="error" disabled={busy} onClick={() => patch({ status: 'lost' })}>Lost</Button>}
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+// #3 — Edit unit info (Price List management). Price change → recorded in version history by the backend.
+const UNIT_STATUS = ['available', 'reserved', 'booked', 'sold'];
+function EditUnitDialog({ unit, onClose, onSaved }: { unit: Unit; onClose: () => void; onSaved: () => void }) {
+  const [f, setF] = useState({
+    floor: unit.floor ?? '', roomType: unit.roomType ?? '', size: unit.size ?? '', view: unit.view ?? '',
+    status: unit.status ?? 'available',
+    priceFQ: unit.priceFQ != null ? String(unit.priceFQ) : '', priceTQ: unit.priceTQ != null ? String(unit.priceTQ) : '',
+    priceTC: unit.priceTC != null ? String(unit.priceTC) : '', furniture: unit.furniture ?? '', note: unit.note ?? '',
+  });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const upd = (k: string, v: string) => setF((p) => ({ ...p, [k]: v }));
+  const save = async () => {
+    setBusy(true); setErr('');
+    try { await api.patch(`/bookings/units/${unit.id}`, f); onSaved(); }
+    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+  return (
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle>Edit unit · {unit.building ? `${unit.building}-` : ''}{unit.room}</DialogTitle>
+      <DialogContent dividers>
+        {err && <Typography color="error" sx={{ mb: 1 }}>{err}</Typography>}
+        <Stack spacing={2} sx={{ mt: 0.5 }}>
+          <Stack direction="row" spacing={2}>
+            <TextField size="small" fullWidth label="Floor" value={f.floor} onChange={(e) => upd('floor', e.target.value)} />
+            <TextField size="small" fullWidth label="Room Type" value={f.roomType} onChange={(e) => upd('roomType', e.target.value)} />
+          </Stack>
+          <Stack direction="row" spacing={2}>
+            <TextField size="small" fullWidth label="Size" value={f.size} onChange={(e) => upd('size', e.target.value)} />
+            <TextField size="small" fullWidth label="View" value={f.view} onChange={(e) => upd('view', e.target.value)} />
+            <TextField size="small" select fullWidth label="Status" value={f.status} onChange={(e) => upd('status', e.target.value)}>
+              {UNIT_STATUS.map((s) => <MenuItem key={s} value={s} sx={{ textTransform: 'capitalize' }}>{s}</MenuItem>)}
+            </TextField>
+          </Stack>
+          <Stack direction="row" spacing={2}>
+            <TextField size="small" fullWidth label="Price FQ" value={f.priceFQ} onChange={(e) => upd('priceFQ', e.target.value)} />
+            <TextField size="small" fullWidth label="Price TQ" value={f.priceTQ} onChange={(e) => upd('priceTQ', e.target.value)} />
+            <TextField size="small" fullWidth label="Price TC" value={f.priceTC} onChange={(e) => upd('priceTC', e.target.value)} />
+          </Stack>
+          <TextField size="small" fullWidth label="Furniture" value={f.furniture} onChange={(e) => upd('furniture', e.target.value)} />
+          <TextField size="small" fullWidth label="Note" value={f.note} onChange={(e) => upd('note', e.target.value)} />
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button variant="contained" onClick={save} disabled={busy}>Save</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+// HR-00047 — Price List PDF files: upload / version history / effective-expiry / preview / download / delete
+interface PLFile {
+  id: string; project?: string | null; fileUrl: string; fileName: string;
+  effectiveDate?: string | null; expiryDate?: string | null; version: number; note?: string | null;
+  isActive: boolean; createdAt: string;
+}
+function PriceListFilesPanel({ canManage }: { canManage: boolean }) {
+  const [files, setFiles] = useState<PLFile[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [upOpen, setUpOpen] = useState(false);
+  const load = () => { setLoading(true); api.get<PLFile[]>('/bookings/price-list-files').then((r) => setFiles(r.data ?? [])).finally(() => setLoading(false)); };
+  useEffect(() => { load(); }, []);
+  const del = async (f: PLFile) => { if (!window.confirm(`Delete "${f.fileName}" (v${f.version})?`)) return; try { await api.delete(`/bookings/price-list-files/${f.id}`); load(); } catch (e) { toast.error(errMsg(e)); } };
+  const fileHref = (u: string) => (u.startsWith('http') ? u : u);
+  const d = (s?: string | null) => (s ? new Date(s).toLocaleDateString('en-GB') : '—');
+  return (
+    <Box>
+      <Stack direction="row" alignItems="center" sx={{ mb: 1.5 }}>
+        <Typography variant="subtitle1" fontWeight={700}>Price List PDF files</Typography>
+        <Box flexGrow={1} />
+        {canManage && <Button variant="contained" size="small" startIcon={<UploadFileRoundedIcon />} onClick={() => setUpOpen(true)}>Upload price list</Button>}
+      </Stack>
+      {loading ? <LinearProgress /> : files.length === 0 ? (
+        <Typography color="text.secondary" sx={{ p: 2 }}>No price list files uploaded yet.</Typography>
+      ) : (
+        <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
+          <Table size="small">
+            <TableHead><TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
+              {['Project', 'File', 'Version', 'Effective', 'Expiry', 'Status', ''].map((h) => <TableCell key={h}>{h}</TableCell>)}
+            </TableRow></TableHead>
+            <TableBody>
+              {files.map((f) => (
+                <TableRow key={f.id} hover>
+                  <TableCell>{f.project || <em>General</em>}</TableCell>
+                  <TableCell>{f.fileName}{f.note ? <Typography variant="caption" color="text.secondary" display="block">{f.note}</Typography> : null}</TableCell>
+                  <TableCell>v{f.version}</TableCell>
+                  <TableCell>{d(f.effectiveDate)}</TableCell>
+                  <TableCell>{d(f.expiryDate)}</TableCell>
+                  <TableCell>{f.isActive ? <Chip size="small" color="success" label="Current" /> : <Chip size="small" variant="outlined" label="Old" />}</TableCell>
+                  <TableCell align="right">
+                    <Button size="small" component="a" href={fileHref(f.fileUrl)} target="_blank" rel="noreferrer">Preview</Button>
+                    <Button size="small" component="a" href={fileHref(f.fileUrl)} download={f.fileName}>Download</Button>
+                    {canManage && <Button size="small" color="error" onClick={() => del(f)}>Delete</Button>}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Paper>
+      )}
+      {upOpen && <UploadPLDialog onClose={() => setUpOpen(false)} onDone={() => { setUpOpen(false); load(); }} />}
+    </Box>
+  );
+}
+function UploadPLDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const [f, setF] = useState({ project: '', effectiveDate: '', expiryDate: '', note: '' });
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const upd = (k: string, v: string) => setF((p) => ({ ...p, [k]: v }));
+  const save = async () => {
+    if (!file) { setErr('Please choose a PDF file'); return; }
+    setBusy(true); setErr('');
+    try {
+      const fd = new FormData(); fd.append('file', file);
+      Object.entries(f).forEach(([k, v]) => { if (v) fd.append(k, v); });
+      await api.post('/bookings/price-list-files', fd); onDone();
+    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+  return (
+    <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
+      <DialogTitle>Upload price list</DialogTitle>
+      <DialogContent dividers>
+        {err && <Typography color="error" sx={{ mb: 1 }}>{err}</Typography>}
+        <Stack spacing={2} sx={{ mt: 0.5 }}>
+          <Button variant="outlined" component="label" startIcon={<UploadFileRoundedIcon />}>
+            {file ? file.name : 'Choose PDF / file'}
+            <input hidden type="file" accept="application/pdf,image/*" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          </Button>
+          <TextField size="small" label="Project (optional)" value={f.project} onChange={(e) => upd('project', e.target.value)} helperText="Leave empty for a general price list" />
+          <Stack direction="row" spacing={2}>
+            <TextField size="small" fullWidth type="date" label="Effective date" InputLabelProps={{ shrink: true }} value={f.effectiveDate} onChange={(e) => upd('effectiveDate', e.target.value)} />
+            <TextField size="small" fullWidth type="date" label="Expiry date" InputLabelProps={{ shrink: true }} value={f.expiryDate} onChange={(e) => upd('expiryDate', e.target.value)} />
+          </Stack>
+          <TextField size="small" label="Note" value={f.note} onChange={(e) => upd('note', e.target.value)} />
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button variant="contained" onClick={save} disabled={busy || !file}>Upload</Button>
       </DialogActions>
     </Dialog>
   );

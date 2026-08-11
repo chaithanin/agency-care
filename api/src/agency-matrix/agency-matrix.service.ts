@@ -403,14 +403,14 @@ export class AgencyMatrixService {
       }
     }
 
-    // ── วางแผนได้ต่อเมื่อข้อมูล agency หัวข้อ 3-6 ครบแล้ว ──
-    // ปิดได้ด้วย AGENCY_PROFILE_REQUIRED=off (ตัวเดียวกับตอนสร้าง agency)
-    if (body.activityType === 'plan' && process.env.AGENCY_PROFILE_REQUIRED !== 'off') {
+    // ── #5 ทุกกิจกรรม (Plan/Call/LINE/Visit/ฯลฯ) ทำได้ต่อเมื่อข้อมูล agency ครบ ──
+    // ใช้กติกาเดียวกับตอนสร้าง agency + ตอนวางแผน. ปิดได้ด้วย AGENCY_PROFILE_REQUIRED=off
+    if (process.env.AGENCY_PROFILE_REQUIRED !== 'off') {
       const ag = await this.prisma.agency.findUnique({ where: { id: body.agencyId } });
       const missing = ag ? missingAgencyProfile(ag as never) : [];
       if (missing.length) {
         throw new BadRequestException({
-          message: `Complete this agency's information before planning — missing: ${missing.join(', ')}`,
+          message: `Please complete Agency Information before creating activities — missing: ${missing.join(', ')}`,
           code: 'AGENCY_PROFILE_INCOMPLETE',
           agencyId: body.agencyId,
           missing,

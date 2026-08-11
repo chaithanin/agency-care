@@ -1,4 +1,6 @@
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, Patch, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
 import { ManagementService } from './management.service';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
@@ -59,6 +61,14 @@ export class ManagementController {
   @Patch('tasks/:id/report')
   report(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: Record<string, unknown>) {
     return this.svc.saveReport(user, id, body ?? {});
+  }
+
+  // Report photo/attachment upload → { url, name }
+  @Post('tasks/upload')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } }))
+  upload(@UploadedFile() file?: Express.Multer.File) {
+    if (!file) throw new BadRequestException('A file is required');
+    return this.svc.uploadAttachment({ buffer: file.buffer, originalname: file.originalname, mimetype: file.mimetype });
   }
 
   @Patch('tasks/:id/reassign')

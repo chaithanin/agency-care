@@ -27,6 +27,25 @@ export class DealsController {
     return this.service.board(user, { owner, saleId, closerId, agencyId, project, label, nextAction, q, probability, stages, dateField, dateFrom, dateTo });
   }
 
+  // #10 — Closed Deals module
+  @Get('closed')
+  closed(
+    @CurrentUser() user: RequestUser,
+    @Query('q') q?: string,
+    @Query('owner') owner?: string,
+    @Query('agencyId') agencyId?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('status') status?: string,
+  ) {
+    return this.service.closedDeals(user, { q, owner, agencyId, from, to, status });
+  }
+
+  @Post('closed/:id/restore')
+  restore(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.restoreDeal(user, id);
+  }
+
   // แปลง Lead → Deal (กฎข้อ 1)
   @Post('from-lead/:leadId')
   fromLead(@CurrentUser() user: RequestUser, @Param('leadId') leadId: string, @Body() body: Record<string, unknown>) {

@@ -199,7 +199,13 @@ export class AnnouncementService {
   // ── feed ──────────────────────────────────────────────────────────────────
   async feed(user: RequestUser, q: { category?: string; priority?: string; search?: string; author?: string; from?: string; to?: string; bookmarked?: string; limit?: string }) {
     const ctx = await this.userCtx(user);
-    const where: any = { status: 'published' };
+    // published สำหรับทุกคน + draft/scheduled ของ "ผู้เขียนเอง" (จะได้เห็นว่ายังไม่เผยแพร่)
+    const where: any = {
+      OR: [
+        { status: 'published' },
+        { authorId: user.id, status: { in: ['draft', 'scheduled'] } },
+      ],
+    };
     if (q.category) where.category = { in: q.category.split(',') };
     if (q.priority) where.priority = { in: q.priority.split(',') };
     if (q.author) where.authorId = q.author;
@@ -208,7 +214,8 @@ export class AnnouncementService {
       if (q.from) where.publishedAt.gte = new Date(q.from);
       if (q.to) where.publishedAt.lte = new Date(`${q.to}T23:59:59.999Z`);
     }
-    if (q.search) where.OR = [{ title: { contains: q.search, mode: 'insensitive' } }, { summary: { contains: q.search, mode: 'insensitive' } }];
+    // ใช้ AND กับ search เพื่อไม่ให้ทับ OR ของ status ด้านบน
+    if (q.search) where.AND = [{ OR: [{ title: { contains: q.search, mode: 'insensitive' } }, { summary: { contains: q.search, mode: 'insensitive' } }] }];
 
     const rows = await this.prisma.announcement.findMany({
       // publishedAt เป็น null ได้ — Postgres วาง NULL ไว้บนสุดเมื่อ DESC ทำให้ข่าวไม่มีวันเผยแพร่เด้งขึ้นบน
@@ -216,9 +223,17 @@ export class AnnouncementService {
       // เรียงตามวันที่ล่าสุดเสมอ (ไม่ให้ pinned เก่าลอยข้ามข่าวใหม่) — publishedAt ว่างใช้ createdAt แทน
       where, orderBy: [{ publishedAt: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }], take: Math.min(Number(q.limit ?? 50), 100),
     });
-    // hide expired + audience filter
+    // hide expired + audience filter — แต่ "ข่าวของตัวเอง" เห็นเสมอ (รวม draft/scheduled ที่ยังไม่ถึงคนอื่น)
     const now = Date.now();
-    let visible = rows.filter((a) => (!a.expiredAt || new Date(a.expiredAt).getTime() > now) && this.matches(a, ctx));
+    let visible = rows.filter((a) =>
+      a.authorId === user.id
+      || ((!a.expiredAt || new Date(a.expiredAt).getTime() > now) && this.matches(a, ctx)));
+    // ดัน draft/scheduled ของผู้เขียนเองขึ้นบนสุด จะได้หาเจอ (sort เสถียร คงลำดับเดิมที่เหลือ)
+    visible.sort((a, b) => {
+      const au = a.authorId === user.id && a.status !== 'published' ? 0 : 1;
+      const bu = b.authorId === user.id && b.status !== 'published' ? 0 : 1;
+      return au - bu;
+    });
 
     const ids = visible.map((a) => a.id);
     const [reads, inter, authors] = await Promise.all([

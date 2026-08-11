@@ -7,6 +7,7 @@ import { DEFAULT_PERMISSIONS, PERMISSION_KEYS, legacyPositionFor } from '../pris
 
 export interface CreateEmployeeDto {
   // User account
+  existingUserId?: string; // link an existing user instead of creating a new one (pull email/name)
   email: string;
   password: string;
   systemRole?: string; // สิทธิ์เข้าระบบ — คนละเรื่องกับ position
@@ -127,12 +128,22 @@ export class PeopleService {
 
   // ── สร้างพนักงาน = User + Employee ในทีเดียว ───────────────────────────
   async createEmployee(user: RequestUser, dto: CreateEmployeeDto) {
-    const email = String(dto.email ?? '').trim().toLowerCase();
+    // Link an existing user (pull their account) instead of creating a new one.
+    const linkUser = dto.existingUserId
+      ? await this.prisma.user.findUnique({ where: { id: String(dto.existingUserId) } })
+      : null;
+    if (dto.existingUserId && !linkUser) throw new BadRequestException('Selected user was not found');
+    if (linkUser) {
+      const already = await this.prisma.employee.findFirst({ where: { userId: linkUser.id }, select: { id: true } });
+      if (already) throw new BadRequestException('This user already has a staff profile');
+    }
+
+    const email = String(dto.email ?? linkUser?.email ?? '').trim().toLowerCase();
     const code = String(dto.code ?? '').trim();
-    const name = String(dto.name ?? '').trim();
+    const name = String(dto.name ?? linkUser?.name ?? '').trim();
     const missing: string[] = [];
     if (!email) missing.push('Email');
-    if (!dto.password || String(dto.password).length < 6) missing.push('Password (at least 6 characters)');
+    if (!linkUser && (!dto.password || String(dto.password).length < 6)) missing.push('Password (at least 6 characters)');
     if (!name) missing.push('Full Name');
     if (!code) missing.push('Staff Code');
     if (!dto.departmentId) missing.push('Department');
@@ -144,7 +155,7 @@ export class PeopleService {
     }
 
     const [dupUser, dupEmp] = await Promise.all([
-      this.prisma.user.findUnique({ where: { email } }),
+      linkUser ? Promise.resolve(null) : this.prisma.user.findUnique({ where: { email } }),
       this.prisma.employee.findUnique({ where: { code } }),
     ]);
     if (dupUser) throw new BadRequestException(`Email ${email} is already in use`);
@@ -158,20 +169,23 @@ export class PeopleService {
 
     // สร้าง User + Employee ในทรานแซกชันเดียว — ไม่ให้เหลือ user ลอยถ้า employee พัง
     const result = await this.prisma.$transaction(async (tx) => {
-      const created = await tx.user.create({
-        data: {
-          email, name, passwordHash: await argon2.hash(String(dto.password)),
-          role, activeRole: role, isActive, photoUrl: dto.photoUrl ?? null,
-        },
-      });
+      const created = linkUser
+        ? linkUser // reuse the existing user account
+        : await tx.user.create({
+            data: {
+              email, name, passwordHash: await argon2.hash(String(dto.password)),
+              role, activeRole: role, isActive, photoUrl: dto.photoUrl ?? null,
+            },
+          });
       const emp = await tx.employee.create({
         data: {
           userId: created.id, code, name,
           nickname: dto.nickname ?? null, phone: dto.phone ?? null,
           photoUrl: dto.photoUrl ?? null, lineUserId: dto.lineUserId ?? null,
-          departmentId: dto.departmentId ?? null, positionId: dto.positionId ?? null,
-          teamId: dto.teamId ?? null, zoneId: dto.zoneId ?? null,
-          reportsToId: dto.reportsToId ?? null,
+          // '' → null: empty optional FKs must be null, otherwise Postgres FK violation
+          departmentId: dto.departmentId || null, positionId: dto.positionId || null,
+          teamId: dto.teamId || null, zoneId: dto.zoneId || null,
+          reportsToId: dto.reportsToId || null,
           ...(legacyPosition ? { position: legacyPosition as never } : {}),
           permissions: permissions as never,
           isActive,

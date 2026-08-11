@@ -62,12 +62,12 @@ export default function OfficeVisitsPage() {
   return (
     <Box>
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
-        <Typography variant="h5" fontWeight={700}>🏢 Customer Visits</Typography>
+        <Typography variant="h5" fontWeight={700}>🏢 Office Visits</Typography>
         <Stack direction="row" spacing={1}>
           <Button variant="contained" color="secondary" startIcon={<AddBusinessRoundedIcon />} onClick={() => setWalkInOpen(true)}>
             Create
           </Button>
-          <ExportPdfButton tableId="office-visits-table" filename="office-visits" title="Customer Visits Report" variant="outlined" />
+          <ExportPdfButton tableId="office-visits-table" filename="office-visits" title="Office Visits Report" variant="outlined" />
         </Stack>
       </Stack>
 
@@ -116,7 +116,8 @@ export default function OfficeVisitsPage() {
             <Paper key={r.id} variant="outlined" sx={{ p: 1.5, cursor: 'pointer' }} onClick={() => setDetail(r)}>
               <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                 <Typography variant="body2" fontWeight={700}>{r.customerName}</Typography>
-                <Chip size="small" color={r.status === 'completed' ? 'success' : 'warning'} label={r.status === 'completed' ? 'Completed' : 'Checked In'} />
+                <Chip size="small" variant="filled" color={r.status === 'completed' ? 'success' : 'warning'}
+                  label={r.status === 'completed' ? '✓ Completed' : '● Pending'} sx={{ fontWeight: 700 }} />
               </Stack>
               <Stack spacing={0.5} mt={1}>
                 <Typography variant="caption" color="text.secondary">Date/Time: {new Date(r.visitAt).toLocaleString('th-TH', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</Typography>
@@ -159,7 +160,8 @@ export default function OfficeVisitsPage() {
                   <TableCell>{r.saleName ?? '-'}</TableCell>
                   <TableCell align="center">{(r.photoCount ?? r.photos?.length ?? 0) > 0 ? `📷 ${r.photoCount ?? r.photos.length}` : '-'}</TableCell>
                   <TableCell>
-                    <Chip size="small" color={r.status === 'completed' ? 'success' : 'warning'} label={r.status === 'completed' ? 'Completed' : 'Checked In'} />
+                    <Chip size="small" variant="filled" color={r.status === 'completed' ? 'success' : 'warning'}
+                  label={r.status === 'completed' ? '✓ Completed' : '● Pending'} sx={{ fontWeight: 700 }} />
                   </TableCell>
                 </TableRow>
               ))}

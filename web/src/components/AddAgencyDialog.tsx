@@ -122,6 +122,10 @@ const emptyForm = {
   ownerName: '',
   phone: '',
   email: '',
+  whatsapp: '',
+  lineId: '',
+  lineOa: '',
+  communicationPreference: '',
   taxId: '',
   website: '',
   locationLink: '',
@@ -185,6 +189,9 @@ export const OFFICE_TYPES: { value: string; label: string }[] = [
  */
 function missingProfile(f: FormState): string[] {
   const miss: string[] = [];
+  // 1-2. Contact — ต้องติดต่อ agency ได้
+  if (!f.email.trim()) miss.push('Email (Section 1)');
+  if (!f.ownerName.trim()) miss.push('Owner / Contact Person (Section 1)');
   // 3. Sales — agency ใหม่ยังไม่มีประวัติการขาย
   if (!f.isNewAgency) {
     if (!f.lastSaleDate) miss.push('Last Sale Date (Section 3)');
@@ -332,6 +339,10 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
         ownerName: editFor.ownerName ?? '',
         phone: editFor.phone ?? '',
         email: editFor.email ?? '',
+        whatsapp: (editFor as any).whatsapp ?? '',
+        lineId: (editFor as any).lineId ?? '',
+        lineOa: (editFor as any).lineOa ?? '',
+        communicationPreference: (editFor as any).communicationPreference ?? '',
         taxId: editFor.taxId ?? '',
         website: editFor.website ?? '',
         locationLink: editFor.locationLink ?? '',
@@ -341,10 +352,11 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
         photos: Array.isArray((editFor as any).photos) ? (editFor as any).photos : [],
         existingRelationship: (editFor as any).existingRelationship ?? '',
         agreementActive: editFor.agreementActive ?? false,
-        agreementStartDate: editFor.agreementStartDate ?? '',
-        agreementExpiry: editFor.agreementExpiry ?? '',
+        // #2 — date columns come back as ISO timestamps; <input type="date"> ต้องการ YYYY-MM-DD ไม่งั้นแสดง mm/dd/yyyy ว่าง
+        agreementStartDate: (editFor.agreementStartDate ?? '').slice(0, 10),
+        agreementExpiry: (editFor.agreementExpiry ?? '').slice(0, 10),
         sellsOurProjects: editFor.sellsOurProjects ?? false,
-        lastSaleDate: editFor.lastSaleDate ?? '',
+        lastSaleDate: (editFor.lastSaleDate ?? '').slice(0, 10),
         lastUnitsSold: editFor.lastUnitsSold != null ? String(editFor.lastUnitsSold) : '',
         totalUnitsSold: editFor.totalUnitsSold != null ? String(editFor.totalUnitsSold) : '',
         physicalOffice: editFor.physicalOffice ?? false,
@@ -549,7 +561,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
     // Imported agencies often lack a contact/phone — required only when creating new, optional when editing
     if (!editFor) {
       if (!form.ownerName.trim()) missing.push('Contact Person (Section 2)');
-      if (!form.phone.trim()) missing.push('Phone (Section 2)');
+      // #18 — Telephone is NOT mandatory. Allow blank; validate format only when a value exists.
       // Sections 3-6 are required for a NEW agency. Editing stays open so the
       // 1,800+ imported agencies can still be corrected a field at a time.
       missing.push(...missingProfile(form));
@@ -566,6 +578,10 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       ownerName: form.ownerName || undefined,
       phone: form.phone || undefined,
       email: form.email || undefined,
+      whatsapp: form.whatsapp || undefined,
+      lineId: form.lineId || undefined,
+      lineOa: form.lineOa || undefined,
+      communicationPreference: form.communicationPreference || undefined,
       taxId: form.taxId.trim() || undefined,
       website: form.website || undefined,
       locationLink: form.locationLink || undefined,
@@ -746,11 +762,10 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   sx={{ flex: 1 }}
                 />
                 <TextField
-                  label="Phone *"
+                  label="Phone"
                   value={form.phone}
                   onChange={(e) => setStr('phone', e.target.value)}
                   onBlur={() => checkDup(form.name, form.phone, form.email)}
-                  required
                   size="small"
                   sx={{ flex: 1 }}
                 />
@@ -774,6 +789,21 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   placeholder="https://"
                   sx={{ flex: 1 }}
                 />
+              </Stack>
+
+              {/* #4 P1 — WhatsApp / LINE contact + preferred channel */}
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+                <TextField label="WhatsApp" value={form.whatsapp} onChange={(e) => setStr('whatsapp', e.target.value)}
+                  size="small" placeholder="เบอร์ WhatsApp" sx={{ flex: 1 }} />
+                <TextField label="LINE ID" value={form.lineId} onChange={(e) => setStr('lineId', e.target.value)}
+                  size="small" placeholder="@lineid หรือ ID" sx={{ flex: 1 }} />
+                <TextField label="LINE OA" value={form.lineOa} onChange={(e) => setStr('lineOa', e.target.value)}
+                  size="small" placeholder="Official Account id" sx={{ flex: 1 }} />
+                <TextField select label="Preferred channel" value={form.communicationPreference}
+                  onChange={(e) => setStr('communicationPreference', e.target.value)} size="small" sx={{ flex: 1 }}>
+                  <MenuItem value=""><em>—</em></MenuItem>
+                  {['Phone', 'LINE', 'WhatsApp', 'Email'].map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
+                </TextField>
               </Stack>
 
               <TextField

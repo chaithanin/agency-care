@@ -49,6 +49,7 @@ import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { api, errMsg } from '../api/client';
+import { toast } from '../components/toast';
 import { useT } from '../i18n';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 
@@ -758,7 +759,7 @@ export default function AgenciesPage() {
   };
   // ──────────────────────────────────────────────────────────────────────────
 
-  const load = () => api.get('/agencies').then((r) => setRows(r.data));
+  const load = () => api.get('/agencies').then((r) => setRows(r.data)).catch((e) => toast.error(errMsg(e) || 'Failed to load agencies — please refresh.'));
   useEffect(() => {
     load();
     api.get('/employees').then((r) => setEmployees(r.data));

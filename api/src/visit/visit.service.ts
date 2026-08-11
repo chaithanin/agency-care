@@ -741,7 +741,12 @@ export class VisitService {
     const checkin = await this.prisma.visitCheckin.findUnique({ where: { id: checkinId } });
     if (!checkin) throw new NotFoundException('Check-in not found');
     if (checkin.employeeId !== emp.id) throw new ForbiddenException('This is not your task');
-    return this.prisma.visitCheckin.update({ where: { id: checkinId }, data: dto });
+    // Explicit field pick — inline body type is not stripped by the global whitelist.
+    const data: { contactName?: string; contactPosition?: string; contactPhone?: string } = {};
+    if (dto.contactName !== undefined) data.contactName = dto.contactName;
+    if (dto.contactPosition !== undefined) data.contactPosition = dto.contactPosition;
+    if (dto.contactPhone !== undefined) data.contactPhone = dto.contactPhone;
+    return this.prisma.visitCheckin.update({ where: { id: checkinId }, data });
   }
 
   // ---- Follow-up tasks ----

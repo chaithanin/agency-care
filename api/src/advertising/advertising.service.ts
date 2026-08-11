@@ -51,7 +51,8 @@ export class AdvertisingService {
     const r = await this.prisma.advertisingRequest.findUnique({ where: { id } });
     if (!r) throw new NotFoundException('Request not found');
     const agency = await this.prisma.agency.findUnique({ where: { id: r.agencyId }, select: { id: true, name: true, code: true, level: true, phone: true, email: true } }).catch(() => null);
-    return { ...r, agency, stageLabel: STAGE_LABEL[r.stage] ?? r.stage };
+    const entries = await this.prisma.advertisingEntry.findMany({ where: { requestId: id }, orderBy: { createdAt: 'asc' }, take: 500 }).catch(() => []);
+    return { ...r, agency, stageLabel: STAGE_LABEL[r.stage] ?? r.stage, entries, summary: this.rollup(entries) };
   }
 
   async update(user: RequestUser, id: string, dto: any) {
@@ -105,6 +106,100 @@ export class AdvertisingService {
     const r = await this.prisma.advertisingRequest.findUnique({ where: { id } });
     if (!r) throw new NotFoundException('Request not found');
     return this.prisma.advertisingRequest.update({ where: { id }, data: { stage, approvals: this.push(r.approvals, user, r.stage, stage) as never } });
+  }
+
+  // ══ Modules 2–5: lifecycle sub-records (budget / asset / execution / performance) ══
+  private static readonly ENTRY_FIELDS: Record<string, string[]> = {
+    budget: ['category', 'planned', 'actual', 'note'],
+    asset: ['name', 'assetType', 'url', 'status', 'note'],
+    execution: ['channel', 'from', 'to', 'spend', 'status', 'note'],
+    performance: ['date', 'impressions', 'clicks', 'leads', 'spend', 'note'],
+  };
+  private static readonly ENTRY_NUM: Record<string, string[]> = {
+    budget: ['planned', 'actual'],
+    execution: ['spend'],
+    performance: ['impressions', 'clicks', 'leads', 'spend'],
+    asset: [],
+  };
+
+  private sanitizeEntry(kind: string, data: any) {
+    const allow = AdvertisingService.ENTRY_FIELDS[kind];
+    if (!allow) throw new BadRequestException(`Unknown entry type "${kind}"`);
+    const nums = new Set(AdvertisingService.ENTRY_NUM[kind] ?? []);
+    const out: Record<string, unknown> = {};
+    for (const k of allow) {
+      if (data?.[k] === undefined) continue;
+      out[k] = nums.has(k) ? (data[k] === '' || data[k] == null ? null : Number(data[k])) : data[k];
+    }
+    return out;
+  }
+
+  private async assertRequestAccess(id: string, user: RequestUser) {
+    const r = await this.prisma.advertisingRequest.findUnique({ where: { id }, select: { createdById: true } });
+    if (!r) throw new NotFoundException('Request not found');
+    if (r.createdById !== user.id && !this.isMgr(user)) throw new ForbiddenException('You can only manage your own request');
+  }
+
+  async listEntries(user: RequestUser, id: string, kind?: string) {
+    await this.assertRequestAccess(id, user);
+    const entries = await this.prisma.advertisingEntry.findMany({
+      where: { requestId: id, ...(kind ? { kind } : {}) }, orderBy: { createdAt: 'asc' }, take: 500,
+    });
+    return { entries, summary: this.rollup(entries) };
+  }
+
+  async addEntry(user: RequestUser, id: string, kind: string, data: any) {
+    await this.assertRequestAccess(id, user);
+    return this.prisma.advertisingEntry.create({
+      data: { requestId: id, kind, data: this.sanitizeEntry(kind, data) as never, createdById: user.id },
+    });
+  }
+
+  async updateEntry(user: RequestUser, entryId: string, data: any) {
+    const e = await this.prisma.advertisingEntry.findUnique({ where: { id: entryId }, select: { requestId: true, kind: true } });
+    if (!e) throw new NotFoundException('Entry not found');
+    await this.assertRequestAccess(e.requestId, user);
+    return this.prisma.advertisingEntry.update({ where: { id: entryId }, data: { data: this.sanitizeEntry(e.kind, data) as never } });
+  }
+
+  async deleteEntry(user: RequestUser, entryId: string) {
+    const e = await this.prisma.advertisingEntry.findUnique({ where: { id: entryId }, select: { requestId: true } });
+    if (!e) throw new NotFoundException('Entry not found');
+    await this.assertRequestAccess(e.requestId, user);
+    return this.prisma.advertisingEntry.delete({ where: { id: entryId } });
+  }
+
+  // Module 6 — post-campaign evaluation (one per request)
+  async saveEvaluation(user: RequestUser, id: string, dto: any) {
+    await this.assertRequestAccess(id, user);
+    const evaluation = {
+      roi: dto?.roi === '' || dto?.roi == null ? null : Number(dto.roi),
+      rating: dto?.rating === '' || dto?.rating == null ? null : Number(dto.rating),
+      result: dto?.result ?? null,
+      lessons: dto?.lessons ?? null,
+      evaluatedById: user.id,
+      evaluatedByName: user.name ?? null,
+      evaluatedAt: new Date().toISOString(),
+    };
+    return this.prisma.advertisingRequest.update({ where: { id }, data: { evaluation: evaluation as never } });
+  }
+
+  /** Aggregate budget & performance numbers for the summary strip. */
+  private rollup(entries: { kind: string; data: any }[]) {
+    const sum = (k: string, f: string) => entries.filter((e) => e.kind === k).reduce((s, e) => s + (Number(e.data?.[f]) || 0), 0);
+    const budgetPlanned = sum('budget', 'planned');
+    const budgetActual = sum('budget', 'actual');
+    const leads = sum('performance', 'leads');
+    const perfSpend = sum('performance', 'spend') || sum('execution', 'spend');
+    return {
+      budgetPlanned, budgetActual,
+      budgetVariance: budgetPlanned - budgetActual,
+      impressions: sum('performance', 'impressions'),
+      clicks: sum('performance', 'clicks'),
+      leads,
+      spend: perfSpend,
+      costPerLead: leads > 0 ? Math.round((perfSpend / leads) * 100) / 100 : null,
+    };
   }
 
   // ── helpers ──

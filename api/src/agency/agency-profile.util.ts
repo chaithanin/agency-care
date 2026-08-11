@@ -6,6 +6,8 @@
  */
 
 export interface AgencyProfileFields {
+  email?: string | null;
+  ownerName?: string | null;
   isNewAgency?: boolean | null;
   lastSaleDate?: Date | string | null;
   lastUnitsSold?: number | null;
@@ -37,6 +39,10 @@ const filled = (v: unknown) => v !== null && v !== undefined && String(v).trim()
 /** คืนรายการที่ยังขาด — ว่าง = ครบ */
 export function missingAgencyProfile(a: AgencyProfileFields): string[] {
   const missing: string[] = [];
+
+  // 1-2. Contact — ต้องติดต่อ agency ได้ก่อนวางแผน
+  if (!filled(a.email)) missing.push('Email');
+  if (!filled(a.ownerName)) missing.push('Owner / Contact Person');
 
   // 3. Sales Performance — agency ใหม่ยังไม่มีประวัติการขาย จึงข้ามให้
   if (!a.isNewAgency) {

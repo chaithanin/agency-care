@@ -7,6 +7,8 @@ import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useRealtime } from '../realtime/realtime';
+import { statusColor, statusLabel } from '../utils/status';
+import { formatDateTime } from '../utils/format';
 
 interface Req {
   id: string; status: string; kind: string; reason: string | null; createdAt: string;
@@ -15,8 +17,7 @@ interface Req {
   fromName: string; toName: string; requestedByName: string; decidedByName: string | null;
 }
 
-const STATUS_COLOR: Record<string, any> = { pending: 'warning', approved: 'success', rejected: 'error', cancelled: 'default' };
-const fmt = (d?: string | null) => (d ? new Date(d).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
+const fmt = (d?: string | null) => formatDateTime(d);
 
 /**
  * ขอโอน/ดึง Agency (Pull Agency) — Sales ขอ, Manager อนุมัติ
@@ -99,7 +100,7 @@ export default function AgencyTransfersPage() {
                     <Typography variant="caption" sx={{ whiteSpace: 'normal' }}>{r.reason || '—'}</Typography>
                   </TableCell>
                   <TableCell>
-                    <Chip size="small" color={STATUS_COLOR[r.status] ?? 'default'} label={r.status} />
+                    <Chip size="small" color={statusColor(r.status)} label={statusLabel(r.status)} />
                     {r.decidedByName && (
                       <Typography variant="caption" color="text.secondary" display="block">
                         by {r.decidedByName} · {fmt(r.decidedAt)}

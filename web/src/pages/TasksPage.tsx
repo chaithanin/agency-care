@@ -79,6 +79,7 @@ export default function TasksPage() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [employees, setEmployees] = useState<Opt[]>([]);
   const [msg, setMsg] = useState('');
+  const [loading, setLoading] = useState(true);
 
   // ─── Filters ─────────────────────────────────────────────────────────────
   const [filterStatus, setFilterStatus] = useState('');
@@ -116,12 +117,17 @@ export default function TasksPage() {
     if (filterCustomer) params.customerName = filterCustomer;
     if (filterFrom) params.from = filterFrom;
     if (filterTo) params.to = filterTo;
-    const [tk, s] = await Promise.all([
-      api.get('/tasks', { params }),
-      api.get('/tasks/summary'),
-    ]);
-    setTasks(tk.data);
-    setSummary(s.data);
+    // UX-001: surface load failures + track loading so the list doesn't flash a false "No tasks".
+    setLoading(true); setMsg('');
+    try {
+      const [tk, s] = await Promise.all([
+        api.get('/tasks', { params }),
+        api.get('/tasks/summary'),
+      ]);
+      setTasks(tk.data);
+      setSummary(s.data);
+    } catch (e) { setMsg(errMsg(e)); }
+    finally { setLoading(false); }
   }, [filterStatus, filterEmployee, filterTag, filterCustomer, filterFrom, filterTo]);
 
   const loadFollowups = async () => {
@@ -131,7 +137,7 @@ export default function TasksPage() {
 
   useEffect(() => {
     load();
-    if (isManager) api.get('/employees').then((r) => setEmployees(r.data));
+    if (isManager) api.get('/employees').then((r) => setEmployees(r.data)).catch(() => {});
   }, [load, isManager]);
 
   useEffect(() => { if (tab === 1) loadFollowups(); }, [tab]);
@@ -214,6 +220,7 @@ export default function TasksPage() {
   };
 
   const remove = async (id: string) => {
+    if (!window.confirm('Delete this task? This cannot be undone.')) return;
     try { await api.delete(`/tasks/${id}`); load(); }
     catch (e) { setMsg(errMsg(e)); }
   };
@@ -320,7 +327,10 @@ export default function TasksPage() {
 
           {/* Task list */}
           <Stack spacing={1.5}>
-            {filtered.length === 0 && (
+            {loading && filtered.length === 0 && (
+              <Paper sx={{ p: 4, textAlign: 'center' }}><CircularProgress size={26} /></Paper>
+            )}
+            {!loading && filtered.length === 0 && !msg && (
               <Paper sx={{ p: 4, textAlign: 'center' }}>
                 <Typography color="text.secondary">{t('tk.noTask')}</Typography>
               </Paper>

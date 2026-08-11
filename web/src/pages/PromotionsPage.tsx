@@ -13,6 +13,7 @@ import AttachFileIcon from '@mui/icons-material/AttachFile';
 import EditIcon from '@mui/icons-material/Edit';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { api, errMsg } from '../api/client';
+import { toast } from '../components/toast';
 import { useAuth } from '../auth/AuthContext';
 
 /** ไฟล์แนบ: ของใหม่เก็บเป็น path (private bucket), ของเก่าอาจเป็น url ตรง */
@@ -23,10 +24,16 @@ interface Promo {
   description?: string | null; coverImage?: string | null; linkUrl?: string | null;
   attachments?: Attach[];
   projectIds: string[]; discount?: string | null; freeGifts?: string | null;
-  eligibleCustomers?: string | null; terms?: string | null;
-  startDate: string; endDate: string; publishAt?: string | null;
+  eligibleCustomers?: string | null; terms?: string | null; disclaimer?: string | null;
+  promoPeriodConditions?: string | null; promoDetails?: string | null; paymentTerms?: string | null;
+  priceInclusions?: string | null; sellingPoints?: string | null; keyMessage?: string | null;
+  salesScript?: string | null; artworkCopy?: string | null;
+  cashBonusEnabled?: boolean; cashBonusAmount?: number | null; cashBonusCurrency?: string | null;
+  cashBonusCondition?: string | null; cashBonusDescription?: string | null; cashBonusUnits?: string | null;
+  cashBonusCustomerType?: string | null; cashBonusValidFrom?: string | null; cashBonusValidUntil?: string | null; cashBonusNotes?: string | null;
+  startDate: string; endDate?: string | null; publishAt?: string | null;
   status: string; priority: string;
-  isPinned: boolean; daysLeft: number; isRead?: boolean;
+  isPinned: boolean; daysLeft: number | null; isRead?: boolean;
   audienceType?: string; audienceRoles?: string[];
   projects?: { id: string; name: string }[]; authorName?: string;
 }
@@ -226,7 +233,7 @@ export default function PromotionsPage() {
         <Grid container spacing={2}>
           {rows.map((p) => {
             const st = STATUS_META[p.status] ?? STATUS_META.draft;
-            const endingSoon = p.status === 'active' && p.daysLeft <= 7;
+            const endingSoon = p.status === 'active' && p.daysLeft != null && p.daysLeft <= 7;
             const catColor = CAT_COLOR[p.category] ?? CAT_COLOR.other;
             const benefits = benefitsOf(p.discount);
             return (
@@ -301,27 +308,32 @@ export default function PromotionsPage() {
                       </Stack>
                     )}
 
-                    {p.promoCode && (
-                      <Chip size="small" variant="outlined" label={`🎫 ${p.promoCode}`}
-                        sx={{ alignSelf: 'flex-start', mb: 1 }} />
-                    )}
+                    <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mb: 1 }}>
+                      {p.promoCode && (
+                        <Chip size="small" variant="outlined" label={`🎫 ${p.promoCode}`} />
+                      )}
+                      {p.cashBonusEnabled && (
+                        <Chip size="small" color="success" variant="outlined"
+                          label={`💵 Cash Bonus ${p.cashBonusCurrency ?? 'THB'} ${Number(p.cashBonusAmount ?? 0).toLocaleString()}`} />
+                      )}
+                    </Stack>
 
                     <Box sx={{ mt: 'auto' }}>
                       {/* ช่วงเวลาโปรฯ — เห็นทันทีว่าเดินมาถึงไหนและเหลืออีกกี่วัน */}
                       <Stack direction="row" justifyContent="space-between" alignItems="baseline" sx={{ mb: 0.4 }}>
                         <Typography variant="caption" color="text.secondary">
-                          {fmt(p.startDate)} – {fmt(p.endDate)}
+                          {fmt(p.startDate)} – {p.endDate ? fmt(p.endDate) : 'Until further notice'}
                         </Typography>
                         {p.status === 'active' && (
                           <Typography variant="caption" fontWeight={800}
                             sx={{ color: endingSoon ? 'warning.main' : 'success.main' }}>
-                            {p.daysLeft <= 0 ? 'Last day' : `${p.daysLeft}d left`}
+                            {p.daysLeft == null ? 'Ongoing' : p.daysLeft <= 0 ? 'Last day' : `${p.daysLeft}d left`}
                           </Typography>
                         )}
                       </Stack>
                       <LinearProgress
                         variant="determinate"
-                        value={p.status === 'expired' ? 100 : periodProgress(p.startDate, p.endDate)}
+                        value={p.status === 'expired' ? 100 : !p.endDate ? 8 : periodProgress(p.startDate, p.endDate)}
                         sx={{
                           height: 4, borderRadius: 2, bgcolor: 'action.hover',
                           '& .MuiLinearProgress-bar': {
@@ -360,8 +372,30 @@ export default function PromotionsPage() {
 }
 
 function PromoDetail({ promo, onClose, onEdit }: { promo: Promo | null; onClose: () => void; onEdit?: (p: Promo) => void }) {
+  const [templateOpen, setTemplateOpen] = useState(false);
   if (!promo) return null;
   const st = STATUS_META[promo.status] ?? STATUS_META.draft;
+
+  const projectNames = (promo.projects ?? []).map((p) => p.name).join(', ') || 'All projects';
+  const period = `${fmt(promo.startDate)} – ${promo.endDate ? fmt(promo.endDate) : 'Until further notice'}`;
+  // Cash Bonus template (no signature area) — auto-filled from the saved promotion
+  const printCashBonus = () => {
+    const rows: [string, string][] = [
+      ['Project', projectNames],
+      ['Promotion', promo.title],
+      ['Promotion Period', period],
+      ['Applicable Unit(s)', promo.cashBonusUnits || '—'],
+      ['Cash Bonus Amount', `${Number(promo.cashBonusAmount ?? 0).toLocaleString()} ${promo.cashBonusCurrency ?? 'THB'}`],
+      ['Payment Condition', promo.cashBonusCondition || '—'],
+      ['Eligibility / Terms', [promo.cashBonusCustomerType, promo.terms].filter(Boolean).join('\n') || '—'],
+      ['Additional Details', [promo.cashBonusDescription, promo.cashBonusNotes].filter(Boolean).join('\n') || '—'],
+    ];
+    const w = window.open('', '_blank', 'width=820,height=920');
+    if (!w) { toast.warning('Please allow pop-ups to print the template'); return; }
+    w.document.write(`<html><head><title>Cash Bonus — ${promo.title}</title><style>body{font-family:Georgia,serif;padding:48px;color:#111}h1{text-align:center;letter-spacing:5px;font-size:22px;margin-bottom:28px}table{width:100%;border-collapse:collapse}td{padding:10px 6px;vertical-align:top;border-bottom:1px solid #e5e7eb;white-space:pre-wrap;font-size:14px}td.l{width:210px;font-weight:bold;color:#374151}</style></head><body><h1>CASH BONUS</h1><table>${rows.map(([l, v]) => `<tr><td class="l">${l}</td><td>${String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;')}</td></tr>`).join('')}</table></body></html>`);
+    w.document.close(); w.focus();
+    setTimeout(() => w.print(), 350);
+  };
 
   // ไฟล์แนบอยู่ใน private bucket → ต้องดึงผ่าน API ที่แนบ token แล้วเปิดเป็น blob
   const openAttachment = async (a: Attach, i: number) => {
@@ -382,6 +416,7 @@ function PromoDetail({ promo, onClose, onEdit }: { promo: Promo | null; onClose:
     ) : null;
 
   return (
+    <>
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
       <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <Box>
@@ -398,7 +433,7 @@ function PromoDetail({ promo, onClose, onEdit }: { promo: Promo | null; onClose:
           <Box component="img" src={promo.coverImage} alt=""
             sx={{ width: '100%', borderRadius: 1, mb: 2, display: 'block' }} />
         )}
-        <Block label="Promotion Period" value={`${fmt(promo.startDate)} – ${fmt(promo.endDate)}`} />
+        <Block label="Promotion Period" value={`${fmt(promo.startDate)} – ${promo.endDate ? fmt(promo.endDate) : 'Until further notice'}`} />
         <Block label="Description" value={promo.description} />
         {(() => {
           const bs = benefitsOf(promo.discount);
@@ -419,6 +454,27 @@ function PromoDetail({ promo, onClose, onEdit }: { promo: Promo | null; onClose:
           );
         })()}
         <Block label="Free Gifts" value={promo.freeGifts} />
+        {promo.cashBonusEnabled && (
+          <Box sx={{ mb: 1.5, p: 1.5, borderRadius: 2, border: '1px solid', borderColor: 'success.main', bgcolor: 'action.hover' }}>
+            <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 0.5 }}>
+              <Typography variant="subtitle2" fontWeight={800} color="success.main">💵 Cash Bonus</Typography>
+              <Button size="small" variant="outlined" color="success" onClick={() => setTemplateOpen(true)}>Generate Template</Button>
+            </Stack>
+            <Typography variant="h5" fontWeight={800}>
+              {promo.cashBonusCurrency ?? 'THB'} {Number(promo.cashBonusAmount ?? 0).toLocaleString()}
+            </Typography>
+            <Stack spacing={0.25} sx={{ mt: 0.5 }}>
+              {promo.cashBonusUnits && <Typography variant="body2"><b>Applicable Units:</b> {promo.cashBonusUnits}</Typography>}
+              {promo.cashBonusCustomerType && <Typography variant="body2"><b>Customer Type:</b> {promo.cashBonusCustomerType}</Typography>}
+              {promo.cashBonusCondition && <Typography variant="body2"><b>Condition:</b> {promo.cashBonusCondition}</Typography>}
+              {(promo.cashBonusValidFrom || promo.cashBonusValidUntil) && (
+                <Typography variant="body2"><b>Valid:</b> {promo.cashBonusValidFrom ? fmt(promo.cashBonusValidFrom) : '—'} – {promo.cashBonusValidUntil ? fmt(promo.cashBonusValidUntil) : '—'}</Typography>
+              )}
+              {promo.cashBonusDescription && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{promo.cashBonusDescription}</Typography>}
+              {promo.cashBonusNotes && <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'pre-wrap' }}>{promo.cashBonusNotes}</Typography>}
+            </Stack>
+          </Box>
+        )}
         <Block label="Eligible Customers" value={promo.eligibleCustomers} />
         <Block label="Promotion Code" value={promo.promoCode} />
         {(promo.projects ?? []).length > 0 && (
@@ -434,7 +490,9 @@ function PromoDetail({ promo, onClose, onEdit }: { promo: Promo | null; onClose:
             Applies to all projects
           </Typography>
         )}
+        {EXTRA_FIELDS.map((fld) => <Block key={fld.key} label={fld.label} value={(promo as any)[fld.key]} />)}
         <Block label="Terms & Conditions" value={promo.terms} />
+        <Block label="Disclaimer" value={promo.disclaimer} />
         {(promo.attachments ?? []).length > 0 && (
           <>
             <Divider sx={{ my: 1.5 }}><Typography variant="caption" color="text.secondary">Attachments</Typography></Divider>
@@ -459,13 +517,58 @@ function PromoDetail({ promo, onClose, onEdit }: { promo: Promo | null; onClose:
         <Button onClick={onClose}>Close</Button>
       </DialogActions>
     </Dialog>
+
+    <Dialog open={templateOpen} onClose={() => setTemplateOpen(false)} maxWidth="sm" fullWidth>
+      <DialogTitle>Cash Bonus Template</DialogTitle>
+      <DialogContent dividers>
+        <Box sx={{ fontFamily: 'Georgia, serif' }}>
+          <Typography align="center" fontWeight={800} sx={{ letterSpacing: 5, fontSize: 20, mb: 2 }}>CASH BONUS</Typography>
+          {([
+            ['Project', projectNames],
+            ['Promotion', promo.title],
+            ['Promotion Period', period],
+            ['Applicable Unit(s)', promo.cashBonusUnits || '—'],
+            ['Cash Bonus Amount', `${Number(promo.cashBonusAmount ?? 0).toLocaleString()} ${promo.cashBonusCurrency ?? 'THB'}`],
+            ['Payment Condition', promo.cashBonusCondition || '—'],
+            ['Eligibility / Terms', [promo.cashBonusCustomerType, promo.terms].filter(Boolean).join('\n') || '—'],
+            ['Additional Details', [promo.cashBonusDescription, promo.cashBonusNotes].filter(Boolean).join('\n') || '—'],
+          ] as [string, string][]).map(([l, v]) => (
+            <Box key={l} sx={{ display: 'flex', py: 0.75, borderBottom: '1px solid', borderColor: 'divider' }}>
+              <Typography sx={{ width: 180, flexShrink: 0, fontWeight: 700, color: 'text.secondary' }}>{l}</Typography>
+              <Typography sx={{ whiteSpace: 'pre-wrap' }}>{v}</Typography>
+            </Box>
+          ))}
+        </Box>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={() => setTemplateOpen(false)}>Close</Button>
+        <Button variant="contained" onClick={printCashBonus}>Print</Button>
+      </DialogActions>
+    </Dialog>
+    </>
   );
 }
 
+const EXTRA_FIELDS: { key: string; label: string }[] = [
+  { key: 'promoPeriodConditions', label: 'Promotion Period and Eligibility Conditions' },
+  { key: 'promoDetails', label: 'Promotion Details' },
+  { key: 'paymentTerms', label: 'Payment Terms' },
+  { key: 'priceInclusions', label: 'What is included in the price' },
+  { key: 'sellingPoints', label: 'Project Selling Points' },
+  { key: 'keyMessage', label: 'Key Message' },
+  { key: 'salesScript', label: 'Sales Presentation Script' },
+  { key: 'artworkCopy', label: 'Artwork Copy' },
+];
+
 const EMPTY_FORM = {
   title: '', promoCode: '', category: 'campaign', description: '',
-  discount: '', freeGifts: '', eligibleCustomers: '', terms: '',
-  startDate: '', endDate: '', publishAt: '',
+  discount: '', freeGifts: '', eligibleCustomers: '', terms: '', disclaimer: '',
+  promoPeriodConditions: '', promoDetails: '', paymentTerms: '', priceInclusions: '',
+  sellingPoints: '', keyMessage: '', salesScript: '', artworkCopy: '',
+  cashBonusEnabled: false, cashBonusAmount: '', cashBonusCurrency: 'THB', cashBonusCondition: '',
+  cashBonusDescription: '', cashBonusUnits: '', cashBonusCustomerType: '', cashBonusValidFrom: '',
+  cashBonusValidUntil: '', cashBonusNotes: '',
+  startDate: '', endDate: '', noEndDate: false, publishAt: '',
   priority: 'normal', isPinned: false, coverImage: '',
   audienceType: 'all' as 'all' | 'role', audienceRoles: [] as string[],
   projectIds: [] as string[], attachments: [] as Attach[],
@@ -494,8 +597,19 @@ function PromoFormDialog({ open, onClose, onSaved, editing }:
       title: editing.title ?? '', promoCode: editing.promoCode ?? '',
       category: editing.category ?? 'campaign', description: editing.description ?? '',
       discount: editing.discount ?? '', freeGifts: editing.freeGifts ?? '',
-      eligibleCustomers: editing.eligibleCustomers ?? '', terms: editing.terms ?? '',
-      startDate: dateInput(editing.startDate), endDate: dateInput(editing.endDate),
+      eligibleCustomers: editing.eligibleCustomers ?? '', terms: editing.terms ?? '', disclaimer: editing.disclaimer ?? '',
+      promoPeriodConditions: (editing as any).promoPeriodConditions ?? '', promoDetails: (editing as any).promoDetails ?? '',
+      paymentTerms: (editing as any).paymentTerms ?? '', priceInclusions: (editing as any).priceInclusions ?? '',
+      sellingPoints: (editing as any).sellingPoints ?? '', keyMessage: (editing as any).keyMessage ?? '',
+      salesScript: (editing as any).salesScript ?? '', artworkCopy: (editing as any).artworkCopy ?? '',
+      cashBonusEnabled: !!editing.cashBonusEnabled,
+      cashBonusAmount: editing.cashBonusAmount != null ? String(editing.cashBonusAmount) : '',
+      cashBonusCurrency: editing.cashBonusCurrency ?? 'THB', cashBonusCondition: editing.cashBonusCondition ?? '',
+      cashBonusDescription: editing.cashBonusDescription ?? '', cashBonusUnits: editing.cashBonusUnits ?? '',
+      cashBonusCustomerType: editing.cashBonusCustomerType ?? '',
+      cashBonusValidFrom: dateInput(editing.cashBonusValidFrom), cashBonusValidUntil: dateInput(editing.cashBonusValidUntil),
+      cashBonusNotes: editing.cashBonusNotes ?? '',
+      startDate: dateInput(editing.startDate), endDate: dateInput(editing.endDate), noEndDate: !editing.endDate,
       publishAt: dtLocalInput(editing.publishAt),
       priority: editing.priority ?? 'normal', isPinned: !!editing.isPinned,
       coverImage: editing.coverImage ?? '',
@@ -508,11 +622,16 @@ function PromoFormDialog({ open, onClose, onSaved, editing }:
   const submit = async (publishNow: boolean) => {
     setBusy(true); setErr('');
     try {
+      const { noEndDate, ...rest } = f;
       const payload = {
-        ...f,
+        ...rest,
         promoCode: f.promoCode || undefined,
+        endDate: noEndDate ? null : (f.endDate || undefined),
         publishAt: f.publishAt || undefined,
         audienceRoles: f.audienceType === 'role' ? f.audienceRoles : [],
+        cashBonusAmount: f.cashBonusEnabled && f.cashBonusAmount !== '' ? Number(f.cashBonusAmount) : null,
+        cashBonusValidFrom: f.cashBonusValidFrom || null,
+        cashBonusValidUntil: f.cashBonusValidUntil || null,
       };
       if (editing) {
         await api.patch(`/promotions/${editing.id}`, payload);
@@ -552,7 +671,12 @@ function PromoFormDialog({ open, onClose, onSaved, editing }:
     } catch (x) { setErr(errMsg(x)); } finally { setBusy(false); }
   };
 
-  const valid = f.title.trim() && f.startDate && f.endDate;
+  const cashOk = !f.cashBonusEnabled || (
+    f.cashBonusAmount !== '' && !isNaN(Number(f.cashBonusAmount)) && Number(f.cashBonusAmount) >= 0 &&
+    f.cashBonusCurrency.trim() !== '' &&
+    (!f.cashBonusValidFrom || !f.cashBonusValidUntil || f.cashBonusValidUntil >= f.cashBonusValidFrom)
+  );
+  const valid = f.title.trim() && f.startDate && (f.noEndDate || f.endDate) && cashOk;
 
   return (
     <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
@@ -573,9 +697,14 @@ function PromoFormDialog({ open, onClose, onSaved, editing }:
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
             <TextField size="small" fullWidth type="date" label="Start Date *" value={f.startDate}
               onChange={(e) => upd('startDate', e.target.value)} InputLabelProps={{ shrink: true }} />
-            <TextField size="small" fullWidth type="date" label="End Date *" value={f.endDate}
-              onChange={(e) => upd('endDate', e.target.value)} InputLabelProps={{ shrink: true }} />
+            <TextField size="small" fullWidth type="date" label={f.noEndDate ? 'End Date' : 'End Date *'} value={f.endDate}
+              disabled={f.noEndDate}
+              onChange={(e) => upd('endDate', e.target.value)} InputLabelProps={{ shrink: true }}
+              helperText={f.noEndDate ? 'Until further notice' : undefined} />
           </Stack>
+          <FormControlLabel
+            control={<Checkbox size="small" checked={f.noEndDate} onChange={(e) => { upd('noEndDate', e.target.checked); if (e.target.checked) upd('endDate', ''); }} />}
+            label="No end date (until further notice)" />
           <TextField size="small" fullWidth type="datetime-local" label="Publish at (optional — announce it early)"
             value={f.publishAt} onChange={(e) => upd('publishAt', e.target.value)} InputLabelProps={{ shrink: true }} />
 
@@ -588,6 +717,7 @@ function PromoFormDialog({ open, onClose, onSaved, editing }:
           {/* เลือกได้หลายโครงการ — ต้องมี checkbox ให้เห็นชัดว่าคลิกติดแล้ว
               (ของเดิมคลิกแล้วเมนูไม่ปิดและไม่มีอะไรเปลี่ยน คนใช้เลยนึกว่าเลือกไม่ได้) */}
           <TextField select size="small" fullWidth label="Applicable Projects"
+            InputLabelProps={{ shrink: true }}
             helperText={f.projectIds.length
               ? 'Only these projects can use this promotion.'
               : 'Nothing selected = the promotion applies to every project.'}
@@ -620,7 +750,50 @@ function PromoFormDialog({ open, onClose, onSaved, editing }:
               ))}
             </Stack>
           )}
+          <Divider><Typography variant="caption" color="text.secondary">💵 Cash Bonus</Typography></Divider>
+          <FormControlLabel
+            control={<Switch size="small" checked={f.cashBonusEnabled} onChange={(e) => upd('cashBonusEnabled', e.target.checked)} />}
+            label="Enable Cash Bonus" />
+          {f.cashBonusEnabled && (
+            <Stack spacing={2} sx={{ pl: 1, borderLeft: '3px solid', borderColor: 'success.light' }}>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                <TextField size="small" fullWidth type="number" label="Cash Bonus Amount *" value={f.cashBonusAmount}
+                  onChange={(e) => upd('cashBonusAmount', e.target.value)}
+                  error={f.cashBonusAmount === '' || isNaN(Number(f.cashBonusAmount))}
+                  helperText={f.cashBonusAmount === '' ? 'Required — numeric' : undefined} />
+                <TextField size="small" sx={{ width: { sm: 130 } }} label="Currency *" value={f.cashBonusCurrency}
+                  onChange={(e) => upd('cashBonusCurrency', e.target.value)} error={!f.cashBonusCurrency.trim()} />
+              </Stack>
+              <TextField size="small" fullWidth multiline minRows={2} label="Payment Condition"
+                value={f.cashBonusCondition} onChange={(e) => upd('cashBonusCondition', e.target.value)}
+                placeholder="e.g. Paid after contract signing" />
+              <TextField size="small" fullWidth multiline minRows={2} label="Cash Bonus Description"
+                value={f.cashBonusDescription} onChange={(e) => upd('cashBonusDescription', e.target.value)} />
+              <TextField size="small" fullWidth label="Applicable Unit(s)" value={f.cashBonusUnits}
+                onChange={(e) => upd('cashBonusUnits', e.target.value)} placeholder="e.g. A-1201, A-1202 or unit type" />
+              <TextField size="small" fullWidth label="Applicable Customer Type" value={f.cashBonusCustomerType}
+                onChange={(e) => upd('cashBonusCustomerType', e.target.value)} placeholder="e.g. Thai Ownership" />
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                <TextField size="small" fullWidth type="date" label="Valid From" InputLabelProps={{ shrink: true }}
+                  value={f.cashBonusValidFrom} onChange={(e) => upd('cashBonusValidFrom', e.target.value)} />
+                <TextField size="small" fullWidth type="date" label="Valid Until" InputLabelProps={{ shrink: true }}
+                  value={f.cashBonusValidUntil} onChange={(e) => upd('cashBonusValidUntil', e.target.value)}
+                  error={!!f.cashBonusValidFrom && !!f.cashBonusValidUntil && f.cashBonusValidUntil < f.cashBonusValidFrom}
+                  helperText={!!f.cashBonusValidFrom && !!f.cashBonusValidUntil && f.cashBonusValidUntil < f.cashBonusValidFrom ? 'Valid Until must be after Valid From' : undefined} />
+              </Stack>
+              <TextField size="small" fullWidth multiline minRows={2} label="Notes"
+                value={f.cashBonusNotes} onChange={(e) => upd('cashBonusNotes', e.target.value)} />
+            </Stack>
+          )}
+
+          <Divider><Typography variant="caption" color="text.secondary">Sales & Marketing Details</Typography></Divider>
+          {EXTRA_FIELDS.map((fld) => (
+            <TextField key={fld.key} size="small" fullWidth multiline minRows={2} label={fld.label}
+              value={(f as any)[fld.key] ?? ''} onChange={(e) => upd(fld.key, e.target.value)} />
+          ))}
           <TextField size="small" fullWidth multiline minRows={2} label="Terms & Conditions" value={f.terms} onChange={(e) => upd('terms', e.target.value)} />
+          <TextField size="small" fullWidth multiline minRows={2} label="Disclaimer" value={f.disclaimer} onChange={(e) => upd('disclaimer', e.target.value)}
+            placeholder="Legal disclaimer shown with this promotion" />
 
           <Divider><Typography variant="caption" color="text.secondary">Documents — e.g. the signed copy of the promotion</Typography></Divider>
           <Stack spacing={1}>
