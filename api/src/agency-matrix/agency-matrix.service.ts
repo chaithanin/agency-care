@@ -445,8 +445,14 @@ export class AgencyMatrixService {
 
     // ── ตรวจก่อนวางแผน (P): ADS / Promotion / Open-Close ──
     // ต้องตอบครบ 3 ข้อ ข้อไหนตอบว่า "ทำ" ต้องแนบรูป — ปิดกติกาได้ด้วย MATRIX_PLAN_PRECHECK=off
+    // #visit-agency-redesign — the legacy 3-point pre-plan gate predates the template-driven flow.
+    // A new plan created from the Matrix template selector always carries a workflowTemplate and
+    // intentionally sends no preCheck (its details are owned by the Plan stage now). Skip this
+    // obsolete gate whenever a workflowTemplate is present; a legacy plan WITHOUT a template still
+    // requires the pre-check. This only decides whether the gate runs — the chosen template is still
+    // validated downstream by syncVisitPlan()/the workflow, so an arbitrary template is not trusted.
     let preCheck: Record<string, unknown> | undefined;
-    if (body.activityType === 'plan') {
+    if (body.activityType === 'plan' && !body.workflowTemplate) {
       preCheck = await this.buildPreCheck(body.preCheck, preCheckFiles);
       if (!preCheck && process.env.MATRIX_PLAN_PRECHECK !== 'off') {
         // แก้แผนเดิมที่ตรวจไปแล้ว ไม่ต้องตรวจซ้ำ
