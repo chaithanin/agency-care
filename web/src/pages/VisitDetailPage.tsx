@@ -51,6 +51,7 @@ import CameraCapture from '../components/CameraCapture';
 import ConversationLogPanel from '../components/ConversationLogPanel';
 import RequestHelpDialog from '../components/RequestHelpDialog';
 import VisitWorkflowPanel, { WorkflowProgress } from '../components/VisitWorkflowPanel';
+import WorkflowTemplateSelector from '../components/WorkflowTemplateSelector';
 import { OFFICE_PURPOSES } from '../constants/purposes';
 
 interface Photo { id: string; url: string; phase: string }
@@ -307,7 +308,17 @@ export default function VisitDetailPage() {
       )}
 
       {isCallText ? (
-        <CallTextFlow plan={plan} wf={wf} isSales={isSales} reload={load} bumpWf={bumpWf} />
+        <>
+          {/* #template-availability — Call / Text hides the generic VisitWorkflowPanel, so surface the
+              shared template selector here too, keeping it visible on the workflow page (Req 1A). */}
+          <Paper sx={{ p: 2, mb: 2 }}>
+            <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1}>
+              <Typography variant="h6" fontWeight={700}>Workflow</Typography>
+              <WorkflowTemplateSelector wf={wf} isSales={isSales} onChanged={setWf} />
+            </Stack>
+          </Paper>
+          <CallTextFlow plan={plan} wf={wf} isSales={isSales} reload={load} bumpWf={bumpWf} />
+        </>
       ) : isRoutineVisit ? (
         <RoutineVisitFlow plan={plan} wf={wf} isSales={isSales} reload={load} bumpWf={bumpWf} salesName={plan.employee.name} agencyName={plan.agency.name} />
       ) : !plan.checkin ? (

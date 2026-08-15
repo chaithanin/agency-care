@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box, Typography, Paper, Stack, TextField, MenuItem, Button, IconButton, Chip,
   Dialog, DialogTitle, DialogContent, DialogActions, CircularProgress, Alert,
@@ -12,6 +12,7 @@ import { useNavigate } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
 import { useRealtime } from '../realtime/realtime';
 import { useAuth } from '../auth/AuthContext';
+import { orderTemplates, isTemplateActive, COMING_SOON_LABEL } from '../constants/templates';
 import CameraCapture from '../components/CameraCapture';
 import AgencyInfoDialog from '../components/AgencyInfoDialog';
 import AddAgencyDialog from '../components/AddAgencyDialog';
@@ -737,6 +738,8 @@ function CellDialog({
   // workflow's Plan stage. No Purpose/Notes/pre-check here — those are owned by the Plan stage now.
   const createPlanWithTemplate = async () => {
     if (!selectedTemplate) { setErr('Please select a template'); return; }
+    // #template-availability — only the currently-active templates can be launched from the Matrix.
+    if (!isTemplateActive(selectedTemplate)) { setErr('This template is not available yet'); return; }
     setSaving(true); setErr('');
     try {
       const fd = new FormData();
@@ -826,13 +829,34 @@ function CellDialog({
               </Typography>
               <Stack spacing={1}>
                 {templates.length === 0 && <CircularProgress size={22} sx={{ alignSelf: 'center' }} />}
-                {templates.map((tpl) => (
-                  <Paper key={tpl.key} variant="outlined"
-                    sx={{ p: 1.5, cursor: 'pointer', borderColor: selectedTemplate === tpl.key ? 'primary.main' : undefined, borderWidth: selectedTemplate === tpl.key ? 2 : 1, bgcolor: selectedTemplate === tpl.key ? 'action.selected' : undefined }}
-                    onClick={() => setSelectedTemplate(tpl.key)}>
-                    <Typography variant="subtitle2" fontWeight={700}>{tpl.label}</Typography>
-                  </Paper>
-                ))}
+                {/* #template-availability — active templates (Visit Agency, Call / Text) first and
+                    selectable; the other four render below a "Coming Soon" divider, greyed out and
+                    non-selectable. The backend still defines/returns all six — this is UI-only. */}
+                {orderTemplates(templates).map((tpl, idx, arr) => {
+                  const firstDisabled = !tpl.active && (idx === 0 || arr[idx - 1].active);
+                  return (
+                    <Fragment key={tpl.key}>
+                      {firstDisabled && (
+                        <Divider textAlign="left" sx={{ my: 0.5 }}>
+                          <Typography variant="caption" color="text.secondary">{COMING_SOON_LABEL}</Typography>
+                        </Divider>
+                      )}
+                      <Paper variant="outlined" aria-disabled={!tpl.active}
+                        sx={{ p: 1.5,
+                          cursor: tpl.active ? 'pointer' : 'not-allowed',
+                          opacity: tpl.active ? 1 : 0.55,
+                          borderColor: selectedTemplate === tpl.key ? 'primary.main' : undefined,
+                          borderWidth: selectedTemplate === tpl.key && tpl.active ? 2 : 1,
+                          bgcolor: selectedTemplate === tpl.key && tpl.active ? 'action.selected' : undefined }}
+                        onClick={tpl.active ? () => setSelectedTemplate(tpl.key) : undefined}>
+                        <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                          <Typography variant="subtitle2" fontWeight={700}>{tpl.label}</Typography>
+                          {!tpl.active && <Chip size="small" variant="outlined" label={COMING_SOON_LABEL} />}
+                        </Stack>
+                      </Paper>
+                    </Fragment>
+                  );
+                })}
               </Stack>
             </Box>
           ) : step === 'precheck' ? (

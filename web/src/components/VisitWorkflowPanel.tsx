@@ -6,6 +6,7 @@ import {
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
 import { api, errMsg } from '../api/client';
+import WorkflowTemplateSelector from './WorkflowTemplateSelector';
 
 interface Step { key: string; label: string; done: boolean; manual?: boolean }
 interface ChecklistItem { key: string; label: string; done: boolean }
@@ -68,10 +69,6 @@ export default function VisitWorkflowPanel({
     try { const { data } = await api.patch<WorkflowProgress>(`/visits/plans/${planId}/workflow/checklist`, next); apply(data); }
     catch (e) { setErr(errMsg(e)); }
   };
-  const setTemplate = async (template: string) => {
-    try { const { data } = await api.patch<WorkflowProgress>(`/visits/plans/${planId}/workflow/template`, { template }); apply(data); }
-    catch (e) { setErr(errMsg(e)); }
-  };
   const toggleStep = async (step: string, done: boolean) => {
     try { const { data } = await api.patch<WorkflowProgress>(`/visits/plans/${planId}/workflow/step`, { step, done }); apply(data); }
     catch (e) { setErr(errMsg(e)); }
@@ -104,10 +101,9 @@ export default function VisitWorkflowPanel({
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1} flexWrap="wrap" gap={1}>
         <Typography variant="h6" fontWeight={700}>Workflow</Typography>
         <Stack direction="row" spacing={1} alignItems="center">
-          <TextField select size="small" label="Template" value={wf.template} disabled={!isSales}
-            onChange={(e) => setTemplate(e.target.value)} sx={{ minWidth: 190 }}>
-            {wf.templates.map((t) => <MenuItem key={t.key} value={t.key}>{t.label}</MenuItem>)}
-          </TextField>
+          {/* #template-availability — shared selector: stays visible, active-templates-only, locks
+              after meaningful progress. Replaces the old unrestricted inline dropdown. */}
+          <WorkflowTemplateSelector wf={wf} isSales={isSales} onChanged={apply} />
           <Chip size="small" color={wf.percent === 100 ? 'success' : 'primary'}
             label={wf.percent === 100 ? 'Completed' : `${wf.percent}% · ${wf.currentLabel}`} />
         </Stack>
@@ -155,7 +151,10 @@ export default function VisitWorkflowPanel({
       </Stack>
       </>)}
 
-      {/* Step 7 — Outcome */}
+      {/* Outcome — template-aware: only rendered for templates whose step list includes 'outcome'.
+          #visit-agency-redesign — Visit Agency (routine_visit) and Call / Text (call_appointment) have
+          no 'outcome' step, so these generic controls no longer appear for them. */}
+      {wf.steps.some((s) => s.key === 'outcome') && (<>
       <Divider sx={{ my: 1.5 }}><Typography variant="caption" color="text.secondary">Outcome</Typography></Divider>
       <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap>
         {OUTCOMES.map((o) => (
@@ -165,8 +164,14 @@ export default function VisitWorkflowPanel({
             onClick={isSales ? () => setOutcome(o.key) : undefined} />
         ))}
       </Stack>
+      </>)}
 
-      {/* Step 8 — Next action (auto-creates a task) */}
+      {/* Next Action (auto-creates a task) — template + stage aware: only for templates whose step
+          list includes 'next_action', and never while still at the Plan stage (the screenshot
+          complaint). It stays available from Check-in onward — including the Unable-to-Check-in
+          branch, which routes here while currentStep is still 'checkin' (see RoutineVisitCheckinPrompt
+          → "Complete Next Action above"). */}
+      {wf.steps.some((s) => s.key === 'next_action') && (wf.currentStep !== 'plan' || !!wf.nextActionType) && (<>
       <Divider sx={{ my: 1.5 }}><Typography variant="caption" color="text.secondary">Next Action</Typography></Divider>
       {wf.nextActionType ? (
         <Chip size="small" color="success"
@@ -181,6 +186,7 @@ export default function VisitWorkflowPanel({
           <Button size="small" variant="contained" onClick={saveNext} disabled={!nextType || (wf.template === 'routine_visit' && !nextAt)}>Save</Button>
         </Stack>
       ) : <Typography variant="body2" color="text.secondary">—</Typography>}
+      </>)}
 
       {wf.steps.some((s) => s.manual) && isSales && (
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
