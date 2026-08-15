@@ -1,6 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
+import {
+  physicalVisitWhere, isPhysicalVisitDone, isCallTextDone, isVisitAgencyDone, CALL_TEXT_TEMPLATE,
+} from '../common/reporting-metrics';
 
 const ACT_LABEL: Record<string, string> = {
   visit_agency: 'Visit Agency Office',
@@ -47,6 +50,9 @@ export class ReportService {
       // Planned vs Actual — 2 มิติ: ทำตามแผนหรือไม่ (plan status) และผลการเข้าพบ (outcome)
       planned: number; missed: number; rescheduled: number; cancelled: number;
       agencyClosed: number; visitedSuccessfully: number;
+      // #reporting-R2 — additive template lenses derived from raw workflowTemplate. These do NOT change
+      // the 9 legacy canonPlanKey columns, `completed`, `planned`, or any completion %.
+      visitAgency: number; callText: number; completedActivities: number;
     };
 
     // "พลาด" = เลยวันนัดแล้วแต่ยังไม่ปิดงาน และไม่ได้ยกเลิก/เลื่อน
@@ -88,6 +94,7 @@ export class ReportService {
           total: 0, completed: 0, withReport: 0, leads: 0,
           planned: 0, missed: 0, rescheduled: 0, cancelled: 0,
           agencyClosed: 0, visitedSuccessfully: 0,
+          visitAgency: 0, callText: 0, completedActivities: 0, // #reporting-R2 (additive)
         });
       }
       const row = empMap.get(e.id)!;
@@ -95,10 +102,18 @@ export class ReportService {
       row.planned++;   // ทุกแผนในช่วง = สิ่งที่วางแผนไว้
 
       if (p.status === 'done') {
-        row.completed++;   // ทำตามแผนแล้ว (ไม่ว่าผลจะเป็นอย่างไร)
-        // ไปถึงตามแผนแต่ Agency ปิด → นับว่าทำตามแผน แต่ไม่ใช่ visit สำเร็จ
-        if (p.outcome === 'agency_closed') row.agencyClosed++;
-        else row.visitedSuccessfully++;
+        row.completed++;   // ทำตามแผนแล้ว (ไม่ว่าผลจะเป็นอย่างไร) — generic completed (UNCHANGED, feeds Completion %)
+        row.completedActivities++; // #reporting-R2 — additive umbrella (== completed; explicit for the new card)
+        // #reporting-R2 — physical "Visited Successfully" excludes Call/Text (call_appointment); legacy
+        // workflowTemplate=NULL is preserved. Call/Text is tallied separately and NEVER enters the
+        // physical visitedSuccessfully / agencyClosed split. `completed`/Completion % are untouched.
+        if (p.workflowTemplate === CALL_TEXT_TEMPLATE) {
+          row.callText++;
+        } else {
+          if (isVisitAgencyDone(p)) row.visitAgency++;
+          if (p.outcome === 'agency_closed') row.agencyClosed++;
+          else row.visitedSuccessfully++;
+        }
       }
       if (p.status === 'rescheduled' || p.status === 'postponed') row.rescheduled++;
       if (p.status === 'cancelled') row.cancelled++;
@@ -133,6 +148,7 @@ export class ReportService {
           total: 0, completed: 0, withReport: 0, leads: 0,
           planned: 0, missed: 0, rescheduled: 0, cancelled: 0,
           agencyClosed: 0, visitedSuccessfully: 0,
+          visitAgency: 0, callText: 0, completedActivities: 0, // #reporting-R2 (additive)
         });
       }
     }
@@ -161,6 +177,7 @@ export class ReportService {
             total: 0, completed: 0, withReport: 0, leads: 0,
             planned: 0, missed: 0, rescheduled: 0, cancelled: 0,
             agencyClosed: 0, visitedSuccessfully: 0,
+            visitAgency: 0, callText: 0, completedActivities: 0, // #reporting-R2 (additive)
           });
         }
         empMap.get(emp.id)!.walkIn++;
@@ -268,6 +285,10 @@ export class ReportService {
       rescheduled: rowsWithPct.reduce((s, r) => s + r.rescheduled, 0),
       cancelled: rowsWithPct.reduce((s, r) => s + r.cancelled, 0),
       completionPct: pct(grand.completed, grand.total),
+      // #reporting-R2 — additive template lenses (do NOT feed completionPct or the 9 legacy columns).
+      visitAgency: rowsWithPct.reduce((s, r) => s + r.visitAgency, 0),
+      callText: rowsWithPct.reduce((s, r) => s + r.callText, 0),
+      completedActivities: rowsWithPct.reduce((s, r) => s + r.completedActivities, 0),
     };
 
     return { from, to, rows: rowsWithPct, grand, actLabels: ACT_LABEL, breakdown, kpi };
@@ -692,9 +713,12 @@ export class ReportService {
     const workingDays = dates.length;
     const periodTarget = workingDays * DAILY_TARGET;
 
-    // Completed visits in period
+    // Completed PHYSICAL visits in period.
+    // #reporting-R2 — Daily Visit Tracker counts physical visits toward the visit target; Call/Text
+    // (call_appointment) is carved out at the query level so a completed remote contact can never
+    // satisfy a physical Visit target. Legacy workflowTemplate=NULL rows are preserved (still counted).
     const plans = await this.prisma.visitPlan.findMany({
-      where: { planDate: { gte: start, lte: end }, status: 'done' },
+      where: { planDate: { gte: start, lte: end }, ...physicalVisitWhere() },
       include: {
         employee: {
           select: { id: true, name: true, code: true, position: true, team: { select: { name: true } } },
@@ -756,8 +780,10 @@ export class ReportService {
     const start = new Date(day); start.setHours(0, 0, 0, 0);
     const end = new Date(day); end.setHours(23, 59, 59, 999);
 
+    // #reporting-R2 — Daily Visit Tracker detail lists physical visits only, matching the carved
+    // tracker count (Call/Text carved out; legacy null preserved).
     const plans = await this.prisma.visitPlan.findMany({
-      where: { employeeId, planDate: { gte: start, lte: end }, status: 'done' },
+      where: { employeeId, planDate: { gte: start, lte: end }, ...physicalVisitWhere() },
       include: {
         agency: { select: { id: true, name: true, code: true, zone: true } },
         report: { select: { visitType: true, purposes: true, summary: true, interestLevel: true, newLeads: true } },
@@ -969,13 +995,13 @@ export class ReportService {
     // Build per-seller maps
     const sellerMap = new Map<string, {
       id: string; code: string; name: string;
-      visits: number; ohCount: number; calls: number; orientation: number; customer: number; holding: number;
+      visits: number; callText: number; ohCount: number; calls: number; orientation: number; customer: number; holding: number;
       deals: number; dealValue: number; leads: number;
       agenciesBrought: string[];
     }>(
       salesEmployees.map((e) => [e.id, {
         id: e.id, code: e.code, name: e.name,
-        visits: 0, ohCount: 0, calls: 0, orientation: 0, customer: 0, holding: 0,
+        visits: 0, callText: 0, ohCount: 0, calls: 0, orientation: 0, customer: 0, holding: 0,
         deals: 0, dealValue: 0, leads: 0, agenciesBrought: [],
       }])
     );
@@ -983,7 +1009,11 @@ export class ReportService {
     for (const p of plans) {
       const s = sellerMap.get(p.employeeId);
       if (!s) continue;
-      if (p.status === 'done') s.visits++;
+      // #reporting-R2 — "Total Visits" / visit achievement / perf score count PHYSICAL visits only
+      // (Call/Text carved out, legacy null preserved). Call/Text gets its own separate count and does
+      // NOT touch the visit target/score. The Task.tag-based `calls` stream below is left untouched.
+      if (isPhysicalVisitDone(p)) s.visits++;
+      if (isCallTextDone(p)) s.callText++;
       if (p.report?.visitType === 'agency_brings_client') {
         s.ohCount++;
         if (!s.agenciesBrought.includes(p.agency.name)) s.agenciesBrought.push(p.agency.name);
@@ -1026,11 +1056,12 @@ export class ReportService {
     const grandVisits = sellers.reduce((s, r) => s + r.visits, 0);
     const grandOh = sellers.reduce((s, r) => s + r.ohCount, 0);
     const grandCalls = sellers.reduce((s, r) => s + r.calls, 0);
+    const grandCallText = sellers.reduce((s, r) => s + r.callText, 0); // #reporting-R2
 
     return {
       from, to,
       sellers: sellers.sort((a, b) => b.perfScore - a.perfScore),
-      totals: { totalAgencies, totalDeals, totalDealValue, grandVisits, grandOh, grandCalls },
+      totals: { totalAgencies, totalDeals, totalDealValue, grandVisits, grandOh, grandCalls, grandCallText },
     };
   }
 }

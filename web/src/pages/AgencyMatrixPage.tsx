@@ -8,18 +8,20 @@ import {
 import {
   Refresh, MyLocation, CameraAlt, UploadFile, Delete, SwapHoriz, Phone, Check, Close, EventRepeat as EventRepeatIcon, Lock, Search,
 } from '@mui/icons-material';
+import { useNavigate } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
 import { useRealtime } from '../realtime/realtime';
 import { useAuth } from '../auth/AuthContext';
 import CameraCapture from '../components/CameraCapture';
 import AgencyInfoDialog from '../components/AgencyInfoDialog';
 import AddAgencyDialog from '../components/AddAgencyDialog';
+import { OFFICE_PURPOSES } from '../constants/purposes';
 
 type ActType = 'plan' | 'call' | 'line' | 'visit' | 'visit_us' | 'bring_customer' | 'event' | 'other';
 const TYPES: ActType[] = ['plan', 'call', 'line', 'visit', 'visit_us', 'bring_customer', 'event', 'other'];
 const META: Record<ActType, { code: string; label: string; color: string }> = {
   plan:           { code: 'P', label: 'Plan',           color: '#4472C4' },
-  call:           { code: 'C', label: 'Call',           color: '#7030A0' },
+  call:           { code: 'C', label: 'Call / Text',    color: '#7030A0' }, // #call-text-redesign — display only; symbol stays 'C'
   line:           { code: 'L', label: 'LINE',           color: '#06C755' },
   visit:          { code: 'V', label: 'Visit Agency',   color: '#70AD47' },
   visit_us:       { code: 'U', label: 'Visit Us',       color: '#FFC000' },
@@ -30,7 +32,7 @@ const META: Record<ActType, { code: string; label: string; color: string }> = {
 // อธิบายความหมายของแต่ละช่องตอน hover (ลำดับงาน: Plan → Call → Visit)
 const TIP: Record<ActType, string> = {
   plan: 'P = Plan Created — วางแผนเข้าพบ',
-  call: 'C = Call Completed — โทรนัดหมายแล้ว (ต้องทำก่อนจึงจะ Visit ได้)',
+  call: 'C = Call / Text — record a call or text with the agency',
   line: 'L = LINE Completed — คุย/นัดผ่าน LINE แล้ว',
   visit: 'V = Visit Agency Completed — Sales เข้าเยี่ยม Agency',
   visit_us: 'U = Visit Us Completed — Agency เข้ามาเยี่ยมโครงการ',
@@ -62,29 +64,12 @@ interface Mark {
   tags?: string[]; recordedAt?: string | null;
   hasPhoto?: boolean; photoUrl?: string | null; latitude?: number | null; longitude?: number | null; substituteForId?: string | null;
   preCheck?: PreCheckSaved | null;
+  visitPlanId?: string | null; // #visit-agency-redesign — set for Plan/Visit cells → open the workflow
 }
 
-// #12 — ONE shared master Purpose list (17 items) used across Plan / Call / LINE / Visit Agency.
+// #12 — ONE shared master Purpose list (17 items) used across Plan / Call / LINE / Visit Agency,
+// AND (routine-visit-redesign) the Routine Visit workflow's Plan stage — see constants/purposes.ts.
 // Customer-transaction purposes (Buy condo, Sign contract, ...) live in the Office Visit flow (officeVisits.PURPOSES).
-const OFFICE_PURPOSES = [
-  'Talk about how easy to close deal with us',
-  'Offer cash bonus to the agent',
-  'Offer cashback to the agency',
-  'Review agency marketing materials',
-  'Offer marketing materials (signs/stickers)',
-  'Deliver Sales Kit / Brochure / Flyers',
-  'Introduce new project',
-  'Construction progress update',
-  'Invite project orientation',
-  'Invite Pre-sale Event',
-  'Invite VIP Promotion',
-  'Invite EIA Approval Event',
-  'Invite Construction Completion Party',
-  'Invite Project Grand Opening / Launch',
-  'Create New Agency Agreement',
-  'Renew Agency Agreement',
-  'Meet Management for Special Offer',
-];
 
 // ตรวจ 3 ข้อก่อนวางแผน (P) — แต่ละข้อมีเงื่อนไขไม่เหมือนกัน
 const PRE_CHECK_LABELS: Record<string, string> = { ads: 'Ads', promotion: 'Promotion', openClose: 'Open / Close' };
@@ -225,6 +210,20 @@ export default function AgencyMatrixPage() {
   // ─── cell dialog ───
   const [cell, setCell] = useState<{ agency: Agency; day: Day; type: ActType } | null>(null);
   const [infoAgencyId, setInfoAgencyId] = useState<string | null>(null);
+  const nav = useNavigate();
+
+  // #visit-agency-redesign — click routing: an existing, non-cancelled Plan/Visit cell OPENS the
+  // existing VisitPlan workflow (never a duplicate); everything else opens the cell dialog (empty
+  // Plan → template selection; cancelled cell → reason view; other activity types → record dialog).
+  const openCell = (agency: Agency, day: Day, type: ActType, mk?: Mark) => {
+    // #call-text-redesign — a 'call' cell is navigable only when it's backed by a Call/Text workflow
+    // plan (the backend attaches visitPlanId only in that case; direct call_followup cells stay null).
+    if (mk?.visitPlanId && mk.status !== 'cancelled' && (type === 'plan' || type === 'visit' || type === 'call')) {
+      nav(`/visits/${mk.visitPlanId}`);
+      return;
+    }
+    setCell({ agency, day, type });
+  };
 
   return (
     <Box sx={{ p: { xs: 1, md: 2.5 } }}>
@@ -325,7 +324,7 @@ export default function AgencyMatrixPage() {
                   {TYPES.map((t) => {
                     const mk = markMap.get(`${ag.id}|${selDay.date}|${t}`);
                     return (
-                      <Box key={t} onClick={() => setCell({ agency: ag, day: selDay, type: t })}
+                      <Box key={t} onClick={() => openCell(ag, selDay, t, mk)}
                         sx={{ flex: 1, textAlign: 'center', py: 1, borderRadius: 1.5, cursor: 'pointer', fontWeight: 800, fontSize: 14,
                           border: '1px solid', borderColor: 'divider',
                           ...(mk ? cellStyle(mk, t) : { color: META[t].color }) }}>
@@ -416,7 +415,7 @@ export default function AgencyMatrixPage() {
                     const mk = markMap.get(`${ag.id}|${d.date}|${t}`);
                     return (
                       <Box component="td" key={d.date + t}
-                        onClick={() => setCell({ agency: ag, day: d, type: t })}
+                        onClick={() => openCell(ag, d, t, mk)}
                         sx={{ ...cellBase, position: 'relative', borderLeft: i === 0 ? '2px solid' : '1px solid', borderLeftColor: 'divider', ...cellStyle(mk, t) }}>
                         {mk && (mk.status === 'cancelled' ? <Close sx={{ fontSize: 13 }} /> : mk.hasPhoto ? '📷' : mk.status === 'done' ? <Check sx={{ fontSize: 13 }} /> : META[t].code)}
                         {mk?.tags && mk.tags.length > 0 && (
@@ -619,8 +618,23 @@ function CellDialog({
   const [tags, setTags] = useState<string[]>(existing?.tags ?? []);
   const [savingTags, setSavingTags] = useState(false);
 
-  // วางแผนใหม่ (P) ต้องตรวจ 3 ข้อก่อน — แผนที่ตรวจไปแล้วไม่ต้องตรวจซ้ำ
-  const needsPreCheck = cell.type === 'plan' && !existing && !locked;
+  // #visit-agency-redesign — the old 3-item pre-check has been removed from the Matrix Plan flow.
+  // A new Plan cell now opens template selection (see the `isNewPlan` branch below); the pre-check
+  // wizard is no longer reachable. `needsPreCheck` is kept as `false` so the (now-dead) pre-check
+  // JSX/vars still compile without churning the whole shared dialog used by the other 7 types.
+  const needsPreCheck = false;
+  const nav = useNavigate();
+  // A brand-new Plan or Call/Text (C) cell (agency profile valid) → choose a workflow template, then
+  // enter its Plan stage. #call-text-redesign — the empty C cell now opens template selection too
+  // (the old direct/quick Call recording dialog is no longer the Call/Text entry). The category does
+  // NOT filter the template list — Sales explicitly picks the template.
+  const isNewPlan = (cell.type === 'plan' || cell.type === 'call') && !existing && !locked;
+  const [templates, setTemplates] = useState<{ key: string; label: string }[]>([]);
+  const [selectedTemplate, setSelectedTemplate] = useState('');
+  useEffect(() => {
+    if (!isNewPlan) return;
+    api.get<{ key: string; label: string }[]>('/visits/workflow-templates').then((r) => setTemplates(r.data)).catch(() => {});
+  }, [isNewPlan]);
   // #5 — ทุกกิจกรรม (Plan/Call/LINE/Visit) ต้องมีข้อมูล agency ครบก่อน ไม่ใช่แค่ plan
   const needsProfile = !existing && !locked;
   const [step, setStep] = useState<'precheck' | 'form'>(needsPreCheck ? 'precheck' : 'form');
@@ -663,9 +677,12 @@ function CellDialog({
   //   Done      → must write Report / Notes
   //   Cancelled → must write the Reason
   //   Planned   → scheduling ahead, no report required yet
-  const reportOk = status === 'done' ? !!note.trim()
-    : status === 'cancelled' ? !!reason.trim()
-      : true;
+  // #visit-agency-redesign — plan cells no longer collect Report/Notes in the Matrix, so a plan
+  // never gates Save on a note. Other activity types keep the original note/reason requirement.
+  const reportOk = cell.type === 'plan' ? true
+    : status === 'done' ? !!note.trim()
+      : status === 'cancelled' ? !!reason.trim()
+        : true;
 
   const toggleTag = (k: string) => setTags((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
 
@@ -716,6 +733,25 @@ function CellDialog({
     } catch (e) { setErr(errMsg(e)); setSaving(false); }
   };
 
+  // #visit-agency-redesign — create the plan with the chosen template and jump straight into the
+  // workflow's Plan stage. No Purpose/Notes/pre-check here — those are owned by the Plan stage now.
+  const createPlanWithTemplate = async () => {
+    if (!selectedTemplate) { setErr('Please select a template'); return; }
+    setSaving(true); setErr('');
+    try {
+      const fd = new FormData();
+      fd.append('agencyId', cell.agency.id);
+      if (employeeId) fd.append('employeeId', employeeId);
+      fd.append('date', cell.day.date);
+      fd.append('activityType', 'plan');
+      fd.append('status', 'planned');
+      fd.append('workflowTemplate', selectedTemplate);
+      const { data } = await api.post<{ visitPlanId?: string | null }>('/agency-matrix/mark', fd);
+      onSaved();
+      if (data?.visitPlanId) nav(`/visits/${data.visitPlanId}`);
+    } catch (e) { setErr(errMsg(e)); setSaving(false); }
+  };
+
   const del = async () => {
     if (!existing) return;
     setSaving(true);
@@ -729,7 +765,10 @@ function CellDialog({
         <DialogTitle sx={{ pb: 0.5 }}>
           <Stack direction="row" alignItems="center" spacing={1}>
             <Box sx={{ width: 26, height: 26, borderRadius: 1, bgcolor: m.color, color: cell.type === 'visit_us' ? '#000' : '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 14 }}>{m.code}</Box>
-            <span>{m.label}</span>
+            {/* #call-text-redesign — for a new Plan/Call-Text (C) entry the dialog is template selection,
+                which is NOT filtered by the clicked category; use a generic title so the category can't
+                be read as choosing the template. Existing/recorded cells keep the category label. */}
+            <span>{isNewPlan ? 'Select Visit Template' : m.label}</span>
           </Stack>
           {/* ชื่อ agency ในกล่อง Plan — กดแว่นขยายดู/แก้ข้อมูล agency ได้ทันที */}
           <Stack direction="row" alignItems="center" spacing={0.5} mt={0.5}>
@@ -776,6 +815,25 @@ function CellDialog({
               <Button fullWidth variant="contained" onClick={openFixAgency}>
                 Add the missing information
               </Button>
+            </Box>
+          ) : isNewPlan ? (
+            /* #visit-agency-redesign — Template selection. The Matrix category does NOT filter the
+               list; Sales explicitly picks the workflow. Picking one creates the plan and enters
+               that template's Plan stage (/visits/:id). */
+            <Box>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                Select a workflow template for this visit.
+              </Typography>
+              <Stack spacing={1}>
+                {templates.length === 0 && <CircularProgress size={22} sx={{ alignSelf: 'center' }} />}
+                {templates.map((tpl) => (
+                  <Paper key={tpl.key} variant="outlined"
+                    sx={{ p: 1.5, cursor: 'pointer', borderColor: selectedTemplate === tpl.key ? 'primary.main' : undefined, borderWidth: selectedTemplate === tpl.key ? 2 : 1, bgcolor: selectedTemplate === tpl.key ? 'action.selected' : undefined }}
+                    onClick={() => setSelectedTemplate(tpl.key)}>
+                    <Typography variant="subtitle2" fontWeight={700}>{tpl.label}</Typography>
+                  </Paper>
+                ))}
+              </Stack>
             </Box>
           ) : step === 'precheck' ? (
             <Box>
@@ -867,6 +925,9 @@ function CellDialog({
           )}
 
           {/* #13 — Purpose label ตามชนิดกิจกรรม (Call → Purpose of Call, LINE → Purpose of Texting) */}
+          {/* #visit-agency-redesign — Purpose & Notes are no longer collected on the Plan cell; the
+              Visit Agency Plan stage owns them. Every other activity type keeps them here. */}
+          {cell.type !== 'plan' && (<>
           <Box sx={{ mb: 0.75 }}>
             <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
               {cell.type === 'call' ? 'Purpose of Call' : cell.type === 'line' ? 'Purpose of Texting'
@@ -901,6 +962,7 @@ function CellDialog({
             onChange={(e) => setNote(e.target.value)} sx={{ mb: 0.75 }}
             error={status === 'done' && !note.trim()}
             helperText={status === 'done' && !note.trim() ? 'Required — write the report / notes before saving' : undefined} />
+          </>)}
 
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
             Type: <b>{m.code} · {m.label}</b>
@@ -1014,15 +1076,20 @@ function CellDialog({
           )}
         </DialogContent>
         <DialogActions sx={{ justifyContent: 'space-between', px: 3, pb: 2 }}>
-          {!profileBlocked && step === 'form' && existing && (!locked || isManager)
+          {/* #visit-agency-redesign — no silent Delete for Plan/Visit cells: a planned Visit Agency
+              must be cancelled (with a reason, preserving the record) via the workflow's Cancel Plan,
+              not erased here. Other activity types keep the existing Delete. */}
+          {!profileBlocked && !isNewPlan && step === 'form' && existing && cell.type !== 'plan' && cell.type !== 'visit' && (!locked || isManager)
             ? <Button color="error" startIcon={<Delete />} onClick={del} disabled={saving}>Delete</Button>
             : <span />}
           <Box>
-            {!profileBlocked && step === 'form' && needsPreCheck && (
+            {!profileBlocked && !isNewPlan && step === 'form' && needsPreCheck && (
               <Button onClick={() => setStep('precheck')} disabled={saving}>Back</Button>
             )}
             <Button onClick={onClose} disabled={saving}>{locked ? 'Close' : 'Cancel'}</Button>
-            {profileBlocked ? null : step === 'precheck' ? (
+            {profileBlocked ? null : isNewPlan ? (
+              <Button variant="contained" onClick={createPlanWithTemplate} disabled={saving || !selectedTemplate} startIcon={saving ? <CircularProgress size={16} /> : undefined}>Proceed</Button>
+            ) : step === 'precheck' ? (
               <Button variant="contained" onClick={() => setStep('form')} disabled={!preComplete}>Next</Button>
             ) : (
               !locked && <Button variant="contained" onClick={save} disabled={saving || !reportOk} startIcon={saving ? <CircularProgress size={16} /> : undefined}>Save</Button>

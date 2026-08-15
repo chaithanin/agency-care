@@ -65,6 +65,10 @@ interface EmployeeKpi {
   customerCount?: number;
   holdingCount?: number;
   followupCustomerCount?: number;
+  // #reporting-R2 — additive metrics. `visitActual` ("Visited") is now physical-visit-only
+  // (Call/Text carved out, legacy null preserved); these two are separate, additive figures.
+  callTextActual?: number;        // done AND workflowTemplate='call_appointment'
+  completedActivityActual?: number; // any done VisitPlan (umbrella)
   employee?: { name: string; code: string; position: string };
   // closer-specific fields
   completionRate?: number;
@@ -161,7 +165,16 @@ function SalesKpiView({ kpi }: { kpi: EmployeeKpi }) {
     <Stack spacing={2}>
       <Grid container spacing={2}>
         <Grid item xs={12} sm={6} md={3}>
+          {/* #reporting-R2 — "Visited" is physical-visit-only (Call/Text excluded, legacy preserved). */}
           <MetricCard label={t('kpi.visited')} actual={kpi.visitActual} target={kpi.visitTarget} pct={kpi.visitRate} />
+        </Grid>
+        <Grid item xs={12} sm={6} md={3}>
+          {/* #reporting-R2 — separate Call/Text metric (not merged into the Task-based Calls KPI). */}
+          <MetricCard label="Call / Text" actual={kpi.callTextActual ?? 0} />
+        </Grid>
+        <Grid item xs={12} sm={6} md={3}>
+          {/* #reporting-R2 — generic Completed Activities umbrella (any done VisitPlan). */}
+          <MetricCard label="Completed Activities" actual={kpi.completedActivityActual ?? 0} />
         </Grid>
         <Grid item xs={12} sm={6} md={3}>
           <MetricCard label={t('c.agency')} actual={kpi.newAgencyActual} target={kpi.newAgencyTarget} pct={kpi.newAgencyRate} />

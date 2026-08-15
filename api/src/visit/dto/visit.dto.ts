@@ -6,11 +6,13 @@ import {
   IsIn,
   IsLatitude,
   IsLongitude,
+  IsNotEmpty,
   IsNumber,
   IsOptional,
   IsString,
 } from 'class-validator';
 import { CallConfirmResult, VisitStatus } from '@prisma/client';
+import { WORKFLOW_TEMPLATES } from '../visit-workflow.service';
 
 export class CallConfirmDto {
   @IsEnum(CallConfirmResult)
@@ -43,6 +45,12 @@ export class CreatePlanDto {
   @IsString()
   actionType?: string;
 
+  // #routine-visit-redesign — proper multi-select Purpose, independent of actionType.
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  purpose?: string[];
+
   @IsOptional()
   @IsString()
   customerType?: string;
@@ -66,6 +74,11 @@ export class CreatePlanDto {
   @IsOptional()
   @IsDateString()
   recurringUntil?: string;
+
+  // #PHASE3A — optional at creation; omitted/null preserves templateFor()'s existing inference.
+  @IsOptional()
+  @IsIn(Object.keys(WORKFLOW_TEMPLATES))
+  workflowTemplate?: string;
 }
 
 export class UpdatePlanStatusDto {
@@ -105,6 +118,68 @@ export class CheckinDto {
   @IsOptional()
   @IsString()
   contactPhone?: string;
+}
+
+// #routine-visit-redesign
+export class UnableToCheckinDto {
+  @IsString()
+  @IsNotEmpty()
+  reason!: string;
+}
+
+// #visit-agency-redesign — Cancel Plan: cancel a planned visit (with a mandatory reason) BEFORE
+// check-in. Distinct from Unable-to-Check-in (which routes through Next Action).
+export class CancelPlanDto {
+  @IsString()
+  @IsNotEmpty()
+  reason!: string;
+}
+
+// #call-text-redesign — record the Call / Text activity (method + platform). "Others" requires the
+// free-text specifier (enforced in the service against the plan's chosen type/platform list).
+export class SetCommunicationDto {
+  @IsIn(['call', 'text'])
+  communicationType!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  communicationPlatform!: string;
+
+  @IsOptional()
+  @IsString()
+  communicationPlatformOther?: string;
+}
+
+// #call-text-redesign — Unable to Call / Text (distinct from Cancel Plan): mandatory reason, then
+// routes to Next Action → Cancelled (marks the Matrix C cell ✕).
+export class CallTextUnableDto {
+  @IsString()
+  @IsNotEmpty()
+  reason!: string;
+}
+
+// #call-text-redesign — the single Call / Text Next Action mechanism: task + mandatory due date.
+export class CallTextNextActionDto {
+  @IsString()
+  @IsNotEmpty()
+  type!: string;
+
+  @IsDateString()
+  at!: string;
+}
+
+// #routine-visit-redesign — edit Purpose/Planning Notes on an already-created plan from within
+// the workflow's Plan stage (Matrix already sets these at creation; this covers completing/fixing
+// them afterward, since nothing existing supports updating them post-creation).
+export class UpdatePlanInfoDto {
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  purpose?: string[];
+
+  @IsOptional()
+  @IsString()
+  note?: string;
 }
 
 export class RescheduleDto {
@@ -169,4 +244,9 @@ export class ReportDto {
   @IsOptional()
   @IsDateString()
   nextVisitDate?: string;
+
+  // #call-text-redesign — Recipient Name (mandatory for the Call / Text report; validated in service).
+  @IsOptional()
+  @IsString()
+  recipientName?: string;
 }

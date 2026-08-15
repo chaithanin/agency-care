@@ -21,11 +21,17 @@ import { VisitWorkflowService } from './visit-workflow.service';
 import { ComplianceReminderService } from './compliance-reminder.service';
 import {
   CallConfirmDto,
+  CallTextNextActionDto,
+  CallTextUnableDto,
+  CancelPlanDto,
   CheckinDto,
   CreatePlanDto,
   FollowUpDto,
   ReportDto,
   RescheduleDto,
+  SetCommunicationDto,
+  UnableToCheckinDto,
+  UpdatePlanInfoDto,
   UpdatePlanStatusDto,
 } from './dto/visit.dto';
 import { Roles } from '../auth/guards';
@@ -46,10 +52,12 @@ export class VisitController {
   ) {}
 
   // ---- Plans ----
-  @Roles('admin', 'closer')
+  // Sales added (#PHASE1-my-day): self-scope to their own employeeId is enforced inside
+  // VisitService.createPlan() — never trust dto.employeeId for this role. Bulk stays admin/closer only.
+  @Roles('admin', 'closer', 'sales')
   @Post('plans')
-  createPlan(@CurrentUser('id') userId: string, @Body() dto: CreatePlanDto) {
-    return this.service.createPlan(dto, userId);
+  createPlan(@CurrentUser() user: RequestUser, @Body() dto: CreatePlanDto) {
+    return this.service.createPlan(dto, user);
   }
 
   // ลบแผน — เฉพาะ Agency Support Manager ขึ้นไป (manager/super_admin/admin หรือ position=agency_support_manager)
@@ -108,6 +116,12 @@ export class VisitController {
     return this.service.getPlan(user, id);
   }
 
+  // #routine-visit-redesign — Plan stage: edit Purpose/Planning Notes on an existing plan.
+  @Patch('plans/:id/plan-info')
+  updatePlanInfo(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: UpdatePlanInfoDto) {
+    return this.service.updatePlanInfo(user, id, dto);
+  }
+
   @Patch('plans/:id/status')
   updateStatus(
     @CurrentUser() user: RequestUser,
@@ -115,6 +129,35 @@ export class VisitController {
     @Body() dto: UpdatePlanStatusDto,
   ) {
     return this.service.updateStatus(user, id, dto);
+  }
+
+  // #routine-visit-redesign — Unable to Check-in: mandatory-reason branch, routes to Next Action.
+  @Post('plans/:id/unable-to-checkin')
+  unableToCheckin(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: UnableToCheckinDto) {
+    return this.workflowSvc.unableToCheckin(user, id, dto.reason);
+  }
+
+  // #visit-agency-redesign — Cancel Plan: mandatory-reason cancellation before check-in (preserves
+  // the record, marks the Matrix Plan cell ✕). Replaces silent deletion of a planned Visit Agency.
+  @Post('plans/:id/cancel-plan')
+  cancelPlan(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: CancelPlanDto) {
+    return this.service.cancelPlan(user, id, dto.reason);
+  }
+
+  // #call-text-redesign — Call / Text workflow actions (all ownership-checked inside the service).
+  @Post('plans/:id/communication')
+  setCommunication(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: SetCommunicationDto) {
+    return this.service.setCommunication(user, id, dto);
+  }
+
+  @Post('plans/:id/call-text-unable')
+  callTextUnable(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: CallTextUnableDto) {
+    return this.service.callTextUnable(user, id, dto.reason);
+  }
+
+  @Post('plans/:id/call-text-next-action')
+  callTextNextAction(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: CallTextNextActionDto) {
+    return this.service.callTextNextAction(user, id, dto.type, dto.at);
   }
 
   // ---- Check-in ----
@@ -164,6 +207,13 @@ export class VisitController {
   }
 
   // ---- Guided workflow (stepper / checklist / outcome / next action) ----
+  // #PHASE3A — top-level path (not nested under plans/) so it can never collide with plans/:id or
+  // plans/:id/workflow route matching; same top-level convention as workflow-board/workflow-kpi below.
+  @Get('workflow-templates')
+  listWorkflowTemplates() {
+    return this.workflowSvc.listTemplates();
+  }
+
   @Get('plans/:id/workflow')
   workflow(@Param('id') id: string) {
     return this.workflowSvc.progress(id);
@@ -251,8 +301,9 @@ export class VisitController {
     @Query('agencyLevel') agencyLevel?: string,
     @Query('agencyType') agencyType?: string,
     @Query('closerId') closerId?: string,
+    @Query('workflowTemplate') workflowTemplate?: string,
   ) {
-    return this.service.getReportList(user, { from, to, date, employeeId, agencyId, status, province, agencyLevel, agencyType, closerId });
+    return this.service.getReportList(user, { from, to, date, employeeId, agencyId, status, province, agencyLevel, agencyType, closerId, workflowTemplate });
   }
 
   // ---- AI Insight ----

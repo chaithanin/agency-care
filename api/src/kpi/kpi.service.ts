@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common'
 import { PrismaService } from '../prisma/prisma.service'
+import { physicalVisitWhere, callTextWhere, completedActivityWhere } from '../common/reporting-metrics'
 
 @Injectable()
 export class KpiService {
@@ -19,10 +20,20 @@ export class KpiService {
 
     // Calculate actuals from real data
     const taskWhere = { assignedToId: employeeId, status: 'done' as const, doneAt: { gte: startDate, lte: endDate } };
-    const [visitActual, followupActual, salesActual, callCount, orientationCount, customerCount, holdingCount, followupCustomerCount] = await Promise.all([
-      // Completed visits this period
+    const [visitActual, callTextActual, completedActivityActual, followupActual, salesActual, callCount, orientationCount, customerCount, holdingCount, followupCustomerCount] = await Promise.all([
+      // #reporting-R2 — "Visited" = physical visit, history-preserving: done AND NOT Call/Text, with
+      // legacy workflowTemplate=NULL STILL counted. Call/Text (call_appointment) is carved out so a
+      // completed remote contact never inflates the physical Visited number.
       this.prisma.visitPlan.count({
-        where: { employeeId, status: 'done', planDate: { gte: startDate, lte: endDate } },
+        where: { employeeId, planDate: { gte: startDate, lte: endDate }, ...physicalVisitWhere() },
+      }),
+      // #reporting-R2 — separate Call/Text metric: done AND workflowTemplate='call_appointment'.
+      this.prisma.visitPlan.count({
+        where: { employeeId, planDate: { gte: startDate, lte: endDate }, ...callTextWhere() },
+      }),
+      // #reporting-R2 — generic "Completed Activities" umbrella: any done VisitPlan (incl. legacy null).
+      this.prisma.visitPlan.count({
+        where: { employeeId, planDate: { gte: startDate, lte: endDate }, ...completedActivityWhere() },
       }),
       // Completed tasks this period
       this.prisma.task.count({ where: taskWhere }),
@@ -79,6 +90,8 @@ export class KpiService {
     return {
       ...kpi,
       visitActual, newAgencyActual, salesActual, followupActual,
+      // #reporting-R2 — additive metrics; do NOT replace visitActual ("Visited").
+      callTextActual, completedActivityActual,
       callCount, orientationCount, customerCount, holdingCount, followupCustomerCount,
       visitRate, newAgencyRate: newAgRate,
       overallRate: Math.round((visitRate + newAgRate) / 2),
@@ -138,11 +151,14 @@ export class KpiService {
     const endDate = new Date(year, month, 0)
 
     const [totalAssigned, completed, newAgencies] = await Promise.all([
+      // Denominator unchanged (R2 §F — no completion-rate/denominator change).
       this.prisma.visitPlan.count({
         where: { employeeId: { in: teamIds }, planDate: { gte: startDate, lte: endDate } },
       }),
+      // #reporting-R2 — visit-oriented "completed" carves out Call/Text (history-preserving; legacy
+      // null still counts). Denominator (totalAssigned) intentionally left unchanged.
       this.prisma.visitPlan.count({
-        where: { employeeId: { in: teamIds }, status: 'done', planDate: { gte: startDate, lte: endDate } },
+        where: { employeeId: { in: teamIds }, planDate: { gte: startDate, lte: endDate }, ...physicalVisitWhere() },
       }),
       this.prisma.agency.count({
         where: { addedById: { in: teamIds }, createdAt: { gte: startDate, lte: endDate } },
@@ -195,8 +211,10 @@ export class KpiService {
     const endDate = new Date(year, month, 0)
 
     const [totalVisits, completedVisits, totalAgencies, activeAgencies, totalSales] = await Promise.all([
+      // Denominator unchanged (R2 §F).
       this.prisma.visitPlan.count({ where: { planDate: { gte: startDate, lte: endDate } } }),
-      this.prisma.visitPlan.count({ where: { status: 'done', planDate: { gte: startDate, lte: endDate } } }),
+      // #reporting-R2 — visit-oriented "completed" carves out Call/Text (legacy null still counts).
+      this.prisma.visitPlan.count({ where: { planDate: { gte: startDate, lte: endDate }, ...physicalVisitWhere() } }),
       this.prisma.agency.count(),
       this.prisma.agency.count({ where: { status: 'active' } }),
       this.prisma.salesActivity.aggregate({
@@ -223,8 +241,10 @@ export class KpiService {
     endDate.setHours(23, 59, 59, 999)
 
     if (type === 'visit') {
+      // #reporting-R2 — the "Visited" drill lists physical visits only (Call/Text carved out; legacy
+      // null preserved), matching the carved Visited count above.
       const rows = await this.prisma.visitPlan.findMany({
-        where: { employeeId, status: 'done', planDate: { gte: startDate, lte: endDate } },
+        where: { employeeId, planDate: { gte: startDate, lte: endDate }, ...physicalVisitWhere() },
         include: { agency: { select: { code: true, name: true } }, report: { select: { summary: true } } },
         orderBy: { planDate: 'desc' }, take: 500,
       })

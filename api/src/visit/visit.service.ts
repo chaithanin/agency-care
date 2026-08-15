@@ -12,6 +12,7 @@ import { isPlanExemptPosition, isSupportManagerPosition } from '../common/positi
 import { RequestUser } from '../common/current-user.decorator';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CheckinDto, CreatePlanDto, ReportDto, UpdatePlanStatusDto } from './dto/visit.dto';
+import { templateFor, NEXT_ACTIONS, platformsFor } from './visit-workflow.service';
 
 // ระยะทาง 2 พิกัด (เมตร) — Haversine
 function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -87,7 +88,14 @@ export class VisitService {
   }
 
   // ---- Visit Plans ----
-  async createPlan(dto: CreatePlanDto, userId?: string) {
+  async createPlan(dto: CreatePlanDto, user: RequestUser) {
+    // Sales can only create a plan for themselves — the submitted employeeId is never trusted for
+    // this role (same self-scope pattern as listPlans()/getPlan()/buildRoleFilter() below).
+    if (user.activeRole === 'sales') {
+      const emp = await this.requireEmployee(user.id);
+      dto.employeeId = emp.id;
+    }
+    const userId = user.id;
     const [agency, employee] = await Promise.all([
       this.prisma.agency.findUnique({ where: { id: dto.agencyId } }),
       this.prisma.employee.findUnique({ where: { id: dto.employeeId } }),
@@ -101,12 +109,16 @@ export class VisitService {
       employeeId: dto.employeeId,
       note: dto.note,
       actionType: dto.actionType,
+      purpose: dto.purpose ?? [],
       customerType: dto.customerType,
       requestDetails: dto.requestDetails,
       priority: dto.priority ?? 'medium',
       isRecurring: dto.isRecurring ?? false,
       recurringFreq: dto.recurringFreq,
       recurringUntil: dto.recurringUntil ? new Date(dto.recurringUntil) : undefined,
+      // #PHASE3A — undefined when omitted → Prisma leaves the column untouched (null), same as
+      // note/actionType/customerType above; templateFor() keeps inferring exactly as it does today.
+      workflowTemplate: dto.workflowTemplate,
     };
 
     if (!dto.isRecurring || !dto.recurringFreq || !dto.recurringUntil) {
@@ -229,8 +241,160 @@ export class VisitService {
     return plan;
   }
 
+  // #visit-agency-redesign — write the Agency Matrix mark that drives a Matrix cell, from the
+  // workflow side. Kept as a direct, best-effort Prisma write (no cross-module DI, no throw) so a
+  // Matrix hiccup can never block the visit workflow. `date` is normalized to midnight-UTC to match
+  // how AgencyMatrixService keys marks (agencyId_employeeId_date_activityType).
+  private async setMatrixMark(
+    user: RequestUser,
+    plan: { agencyId: string; employeeId: string; planDate: Date },
+    activityType: 'plan' | 'visit' | 'call',
+    status: 'planned' | 'done' | 'cancelled',
+    reason?: string,
+  ) {
+    const date = new Date(plan.planDate.toISOString().slice(0, 10) + 'T00:00:00.000Z');
+    await this.prisma.agencyActivityMark.upsert({
+      where: { agencyId_employeeId_date_activityType: { agencyId: plan.agencyId, employeeId: plan.employeeId, date, activityType } },
+      create: { agencyId: plan.agencyId, employeeId: plan.employeeId, date, activityType, status, reason: reason ?? undefined, createdById: user.id },
+      update: { status, ...(reason ? { reason } : {}) },
+    }).catch(() => {});
+    this.realtime.emitChange('matrix', { agencyId: plan.agencyId, employeeId: plan.employeeId, date: date.toISOString().slice(0, 10) });
+  }
+
+  // #routine-visit-redesign — edit Purpose/Planning Notes from the workflow's Plan stage.
+  // #visit-agency-redesign — when this completes the Visit Agency Plan stage (Purpose≥1 +
+  // non-whitespace Notes + ≥1 checklist item), mark the Matrix Plan (P) cell as Completed (✓).
+  // The P cell is NOT marked done merely because a VisitPlan exists — only on genuine completion.
+  async updatePlanInfo(user: RequestUser, id: string, dto: { purpose?: string[]; note?: string }) {
+    const plan = await this.getPlan(user, id);
+    const updated = await this.prisma.visitPlan.update({
+      where: { id: plan.id },
+      data: {
+        ...(dto.purpose !== undefined ? { purpose: dto.purpose } : {}),
+        ...(dto.note !== undefined ? { note: dto.note } : {}),
+      },
+    });
+    this.realtime.emitChange('visits', { planId: plan.id });
+
+    // #routine-visit-redesign / #call-text-redesign — both guided-Plan-stage templates mark the
+    // Matrix Plan (P) cell done only on genuine Plan-stage completion.
+    if (['routine_visit', 'call_appointment'].includes(templateFor(updated))) {
+      const checklist = (updated.checklist ?? {}) as Record<string, boolean>;
+      const checkedCount = Object.values(checklist).filter(Boolean).length;
+      const planStageComplete = (updated.purpose?.length ?? 0) >= 1 && !!updated.note?.trim() && checkedCount >= 1;
+      if (planStageComplete) {
+        await this.setMatrixMark(user, updated, 'plan', 'done');
+      }
+    }
+    return updated;
+  }
+
+  // #visit-agency-redesign — Cancel Plan: cancel a planned visit with a mandatory reason, allowed
+  // only BEFORE a successful check-in (once checked in, the workflow's Unable-to-Check-in path or
+  // normal completion applies instead). The VisitPlan is preserved (status=cancelled, reason kept)
+  // — never physically deleted — and the Matrix Plan (P) cell is marked ✕ with the reason. A future
+  // plan for the same agency on another date stays possible (a cancelled plan is a different date's
+  // record and Matrix's lookup excludes cancelled rows).
+  async cancelPlan(user: RequestUser, id: string, reason: string) {
+    if (!reason?.trim()) throw new BadRequestException('A cancellation reason is required');
+    const plan = await this.getPlan(user, id);
+    if (plan.checkin) throw new BadRequestException('Already checked in — the plan can no longer be cancelled');
+    // #call-text-redesign — for Call / Text, "before the activity" means before a call/text was recorded.
+    if ((plan as { communicationType?: string | null }).communicationType) throw new BadRequestException('The Call / Text activity has already been recorded — the plan can no longer be cancelled');
+    if (plan.status === 'cancelled') throw new BadRequestException('This plan is already cancelled');
+    const updated = await this.prisma.visitPlan.update({
+      where: { id: plan.id },
+      data: { status: 'cancelled', checkinSkippedReason: reason.trim() },
+    });
+    await this.auditPlan(user.id, 'update', plan.id, { changes: ['status'], before: { status: plan.status }, after: { status: 'cancelled' }, reason: reason.trim(), via: 'cancel_plan' });
+    await this.setMatrixMark(user, plan, 'plan', 'cancelled', reason.trim());
+    this.realtime.emitChange('visits', { planId: plan.id, status: 'cancelled' });
+    return updated;
+  }
+
+  // ── #call-text-redesign — Call / Text workflow actions (all ownership-checked via getPlan) ──
+
+  /** Record the Call / Text activity: method (call|text) + platform. "Others" requires a specifier.
+   *  Completes the Call/Text stage; no GPS/check-in/photo. */
+  async setCommunication(user: RequestUser, id: string, dto: { communicationType: string; communicationPlatform: string; communicationPlatformOther?: string }) {
+    const plan = await this.getPlan(user, id);
+    if (templateFor(plan) !== 'call_appointment') throw new BadRequestException('Communication can only be recorded on a Call / Text plan');
+    if (plan.status === 'cancelled' || plan.status === 'done') throw new BadRequestException('This plan is already finalized');
+    const type = dto.communicationType;
+    const platform = dto.communicationPlatform?.trim();
+    const allowed = platformsFor(type);
+    if (!allowed.includes(platform)) throw new BadRequestException('Invalid platform for the selected communication type');
+    let platformOther: string | null = null;
+    if (platform === 'Others') {
+      if (!dto.communicationPlatformOther?.trim()) throw new BadRequestException('Please specify the platform for "Others"');
+      platformOther = dto.communicationPlatformOther.trim();
+    }
+    const updated = await this.prisma.visitPlan.update({
+      where: { id: plan.id },
+      data: { communicationType: type, communicationPlatform: platform, communicationPlatformOther: platformOther },
+    });
+    this.realtime.emitChange('visits', { planId: plan.id });
+    return updated;
+  }
+
+  /** Unable to Call / Text — records a mandatory reason and routes to Next Action (distinct from
+   *  Cancel Plan). Cancellation is finalized when the Next Action is saved. */
+  async callTextUnable(user: RequestUser, id: string, reason: string) {
+    if (!reason?.trim()) throw new BadRequestException('A reason is required');
+    const plan = await this.getPlan(user, id);
+    if (templateFor(plan) !== 'call_appointment') throw new BadRequestException('Not a Call / Text plan');
+    if (plan.status === 'cancelled' || plan.status === 'done') throw new BadRequestException('This plan is already finalized');
+    const updated = await this.prisma.visitPlan.update({
+      where: { id: plan.id },
+      data: { checkinSkippedReason: reason.trim() },
+    });
+    await this.auditPlan(user.id, 'update', plan.id, { changes: ['checkinSkippedReason'], reason: reason.trim(), via: 'call_text_unable' });
+    this.realtime.emitChange('visits', { planId: plan.id });
+    return updated;
+  }
+
+  /** The single Call / Text Next Action mechanism (task + mandatory due date). Saving it finalizes
+   *  the workflow: normal path → status=done (Matrix C ✓ via the synthetic cell); unable path
+   *  (a reason was recorded) → status=cancelled + Matrix C ✕ with the reason. */
+  async callTextNextAction(user: RequestUser, id: string, type: string, at: string) {
+    if (!NEXT_ACTIONS.includes(type as never)) throw new BadRequestException('Invalid next action');
+    const when = at ? new Date(at) : null;
+    if (!when || isNaN(when.getTime())) throw new BadRequestException('A due date is required for Next Action');
+    const plan = await this.getPlan(user, id);
+    if (templateFor(plan) !== 'call_appointment') throw new BadRequestException('Not a Call / Text plan');
+    if (plan.status === 'cancelled' || plan.status === 'done') throw new BadRequestException('This plan is already finalized');
+    const unable = !!plan.checkinSkippedReason;
+    if (!unable && !plan.communicationType) throw new BadRequestException('Record the Call / Text activity first');
+
+    const updated = await this.prisma.visitPlan.update({
+      where: { id: plan.id },
+      data: { nextActionType: type, nextActionAt: when, status: (unable ? 'cancelled' : 'done') as never },
+    });
+    // one canonical follow-up task (same mechanism as the shared workflow — no second task system)
+    await this.prisma.followUpTask.create({
+      data: { agencyId: plan.agencyId, visitPlanId: plan.id, assigneeId: plan.employeeId, createdById: user.id, title: `${type.replace(/_/g, ' ')} — ${plan.agency?.name ?? ''}`.trim(), dueDate: when, status: 'open' },
+    }).catch(() => null);
+
+    // Matrix: unable → explicit C ✕ mark with the reason (the cancelled plan is excluded from the
+    // synthetic cells). Normal completion → C ✓ is driven by the synthetic cell (actionType='call',
+    // status='done'); no explicit mark needed.
+    if (unable) await this.setMatrixMark(user, plan, 'call', 'cancelled', plan.checkinSkippedReason ?? undefined);
+    this.realtime.emitChange('visits', { planId: plan.id, status: updated.status });
+    return updated;
+  }
+
   async updateStatus(user: RequestUser, id: string, dto: UpdatePlanStatusDto) {
     const plan = await this.getPlan(user, id);
+    // #routine-visit-redesign — the generic status endpoint is a known bypass of the staged
+    // workflow (skips Plan/Check-in/Activity/Check-out/Report/Next Action entirely). Blocked for
+    // this template only; every other template keeps the original unrestricted behavior.
+    if (templateFor(plan) === 'routine_visit') {
+      throw new BadRequestException('Visit Agency can only progress through the guided workflow (check-in, activity photo, check-out, report, next action, or Unable to Check-in) — use those actions instead.');
+    }
+    // #call-text-redesign — same protection for Call / Text: no generic status bypass.
+    if (templateFor(plan) === 'call_appointment') {
+      throw new BadRequestException('Call / Text can only progress through the guided workflow (record the Call / Text, report, next action, Cancel Plan, or Unable to Call / Text) — use those actions instead.');
+    }
     // (ยกเลิกเงื่อนไข check-in + photo — ปิดงานได้เลย)
     const updated = await this.prisma.visitPlan.update({
       where: { id: plan.id },
@@ -335,7 +499,14 @@ export class VisitService {
         ipAddress: meta?.ip,
       },
     });
-    await this.prisma.visitPlan.update({ where: { id: plan.id }, data: { status: 'done' } });
+    // #visit-agency-redesign — for Visit Agency, check-in no longer finalizes the plan as `done`
+    // (per approved §7B: the Visit Agency cell becomes Done only when the ENTIRE 6-stage workflow
+    // completes — see setNextAction()). Its status stays `pending` through the workflow; the
+    // check-in row's existence is what marks "checked in / on site". Every other template keeps
+    // the original behavior (check-in = done).
+    if (templateFor(plan) !== 'routine_visit') {
+      await this.prisma.visitPlan.update({ where: { id: plan.id }, data: { status: 'done' } });
+    }
     await this.auditPlan(user.id, 'update', plan.id, { changes: ['checkin'], gpsStatus, distanceMeters: dist, agencyId: plan.agencyId });
     this.realtime.emitChange('visits', { planId: plan.id, agencyId: plan.agencyId });
     const warn = gpsStatus === 'near' ? ' (⚠️ nearby, outside the accurate radius)'
@@ -361,11 +532,17 @@ export class VisitService {
     if (!plan) throw new NotFoundException('Plan not found');
     // Conversation ผ่านได้ทั้งช่องใน report หรือมี ConversationLog อย่างน้อย 1 รายการ
     const convCount = await this.prisma.conversationLog.count({ where: { visitPlanId: planId } }).catch(() => 0);
+    // #routine-visit-redesign — Outcome is invisible/background for this template (never shown,
+    // never required); the "Conversation" concept is relabeled to match the Report stage's new
+    // "Result / Next Action" field. Every other template keeps the original 4-item gate unchanged.
+    // #routine-visit-redesign / #call-text-redesign — Outcome is invisible/background for both guided
+    // templates; "Conversation" is relabeled "Result / Next Action". Every other template unchanged.
+    const guided = ['routine_visit', 'call_appointment'].includes(templateFor(plan));
     // Photo (กล้อง) + GPS (โลเคชั่น) ไม่บังคับแล้ว — เหลือเฉพาะฟิลด์เนื้อหา
     const items = [
       { key: 'summary', label: 'Meeting Summary', ok: !!plan.report?.summary?.trim() },
-      { key: 'conversation', label: 'Conversation', ok: !!plan.report?.conversation?.trim() || convCount > 0 },
-      { key: 'result', label: 'Result (Outcome)', ok: !!plan.outcome },
+      { key: 'conversation', label: guided ? 'Result / Next Action' : 'Conversation', ok: !!plan.report?.conversation?.trim() || convCount > 0 },
+      ...(guided ? [] : [{ key: 'result', label: 'Result (Outcome)', ok: !!plan.outcome }]),
       { key: 'nextAction', label: 'Next Action', ok: !!plan.nextActionType },
     ];
     const missing = items.filter((i) => !i.ok).map((i) => i.label);
@@ -417,9 +594,11 @@ export class VisitService {
     const pending: { planId: string; agency: string; planDate: Date; missing: string[] }[] = [];
     for (const p of plans) {
       const missing: string[] = [];
+      const guided = ['routine_visit', 'call_appointment'].includes(templateFor(p));
       if (!p.report?.summary?.trim()) missing.push('Meeting Summary');
-      if (!p.report?.conversation?.trim() && !(convMap.get(p.id) ?? 0)) missing.push('Conversation');
-      if (!p.outcome) missing.push('Result');
+      if (!p.report?.conversation?.trim() && !(convMap.get(p.id) ?? 0)) missing.push(guided ? 'Result / Next Action' : 'Conversation');
+      // #routine-visit-redesign / #call-text-redesign — Outcome is invisible/background for the guided templates; never flagged.
+      if (!guided && !p.outcome) missing.push('Result');
       if (!p.nextActionType) missing.push('Next Action');
       // Photo/GPS ไม่บังคับแล้ว
       if (missing.length) pending.push({ planId: p.id, agency: p.agency.name, planDate: p.planDate, missing });
@@ -529,7 +708,8 @@ export class VisitService {
     const visited = todayPlans.filter((p) => p.checkin);
     const isComplete = (p: (typeof todayPlans)[number]) =>
       // Photo/GPS ไม่บังคับแล้ว — นับครบเมื่อมีเนื้อหา report
-      !!p.report?.summary?.trim() && !!p.outcome && !!p.nextActionType;
+      // #routine-visit-redesign / #call-text-redesign — Outcome is invisible/background for the guided templates; not required here.
+      !!p.report?.summary?.trim() && !!p.nextActionType && (['routine_visit', 'call_appointment'].includes(templateFor(p)) || !!p.outcome);
     const completed = visited.filter(isComplete).length;
     const plansWithoutReport = visited.length - completed;
 
@@ -578,14 +758,26 @@ export class VisitService {
 
   // ---- Check-out (= Complete Activity; ต้องมี report ครบ) ----
   async checkout(user: RequestUser, checkinId: string) {
-    const checkin = await this.prisma.visitCheckin.findUnique({ where: { id: checkinId } });
+    const checkin = await this.prisma.visitCheckin.findUnique({
+      where: { id: checkinId },
+      include: { visitPlan: true, photos: { select: { phase: true } } },
+    });
     if (!checkin) throw new NotFoundException('Check-in not found');
     if (!this.isElevated(user)) {
       const emp = await this.requireEmployee(user.id);
       if (checkin.employeeId !== emp.id) throw new ForbiddenException('This is not your task');
     }
     if (checkin.checkOutAt) throw new BadRequestException('Already checked out');
-    await this.assertReportComplete(checkin.visitPlanId); // ⭐ gate
+    // #routine-visit-redesign — Check-out no longer requires the report to be complete for this
+    // template (Report happens AFTER checkout); it requires the Activity photo instead. Every
+    // other template keeps the original report-before-checkout gate, unchanged.
+    if (templateFor(checkin.visitPlan) === 'routine_visit') {
+      if (!checkin.photos.some((ph) => ph.phase === 'activity')) {
+        throw new BadRequestException('Please add at least one Activity photo before checking out');
+      }
+    } else {
+      await this.assertReportComplete(checkin.visitPlanId); // ⭐ gate — unchanged for other templates
+    }
     const now = new Date();
     const minutes = Math.max(1, Math.round((now.getTime() - checkin.checkinAt.getTime()) / 60000));
     return this.prisma.visitCheckin.update({
@@ -814,6 +1006,29 @@ export class VisitService {
   // ---- Report ----
   async submitReport(user: RequestUser, planId: string, dto: ReportDto) {
     const plan = await this.getPlan(user, planId);
+    // #routine-visit-redesign — Report completeness is evaluated here, at save time, instead of
+    // at checkout. Discussion/Summary and "Result / Next Action" (stored in the existing
+    // `conversation` column, relabeled on the frontend) are the two mandatory fields. Other
+    // templates are unaffected — they keep the checkout-time gate (see checkout() above).
+    if (templateFor(plan) === 'routine_visit') {
+      const missing: string[] = [];
+      if (!dto.summary?.trim()) missing.push('Discussion / Summary');
+      if (!dto.conversation?.trim()) missing.push('Result / Next Action');
+      if (missing.length) {
+        throw new BadRequestException({ code: 'REPORT_INCOMPLETE', message: `Please complete the report first — missing: ${missing.join(', ')}`, missing });
+      }
+    }
+    // #call-text-redesign — Call / Text report requires Recipient Name + Discussion/Summary +
+    // Result/Next Action (the last stored in the existing `conversation` column). Issue Found optional.
+    if (templateFor(plan) === 'call_appointment') {
+      const missing: string[] = [];
+      if (!dto.recipientName?.trim()) missing.push('Recipient Name');
+      if (!dto.summary?.trim()) missing.push('Discussion / Summary');
+      if (!dto.conversation?.trim()) missing.push('Result / Next Action');
+      if (missing.length) {
+        throw new BadRequestException({ code: 'REPORT_INCOMPLETE', message: `Please complete the report first — missing: ${missing.join(', ')}`, missing });
+      }
+    }
     const data = {
       purposes: dto.purposes,
       visitType: dto.visitType,
@@ -824,6 +1039,7 @@ export class VisitService {
       interestLevel: dto.interestLevel,
       newLeads: dto.newLeads,
       nextVisitDate: dto.nextVisitDate ? new Date(dto.nextVisitDate) : undefined,
+      recipientName: dto.recipientName, // #call-text-redesign
     };
     return this.prisma.visitReport.upsert({
       where: { visitPlanId: plan.id },
@@ -865,11 +1081,23 @@ export class VisitService {
       from?: string; to?: string; date?: string;
       employeeId?: string; agencyId?: string; status?: string;
       province?: string; agencyLevel?: string; agencyType?: string;
-      closerId?: string;
+      closerId?: string; workflowTemplate?: string;
     },
   ) {
     const roleFilter = await this.buildRoleFilter(user);
     const where: Prisma.VisitPlanWhereInput = { ...roleFilter };
+
+    // #reporting-R1 — template discriminator for the two currently redesigned guided workflows.
+    // Filtering keys on the ACTUAL VisitPlan.workflowTemplate column ONLY — never actionType /
+    // visitType / purposes / text labels / regex inference. Only the two R1-supported templates are
+    // honored; any other value (incl. legacy/other templates not yet in scope) is ignored and behaves
+    // as "All", so a stray query param can never silently drop or reinterpret historical records.
+    const REPORT_TEMPLATE_FILTERS = new Set(['routine_visit', 'call_appointment']);
+    const templateFilter =
+      params.workflowTemplate && REPORT_TEMPLATE_FILTERS.has(params.workflowTemplate)
+        ? params.workflowTemplate
+        : undefined;
+    if (templateFilter) where.workflowTemplate = templateFilter;
 
     if (params.date) {
       where.planDate = new Date(params.date);
@@ -983,7 +1211,11 @@ export class VisitService {
       return { ...rest, sourceType: 'plan', closer, posmItems, conversationLogs: convsByPlan.get(plan.id) ?? [] };
     });
 
-    const apptRows = await this.appointmentCheckinRows(params);
+    // #reporting-R1 — appointment-sourced rows are NOT VisitPlan rows and carry no workflowTemplate,
+    // so they can never belong to a specific template. When a template filter is active, suppress them
+    // (a "Visit Agency" / "Call / Text" view must show only matching VisitPlan rows). With no template
+    // filter ("All"), preserve the existing behavior and include appointment check-in rows unchanged.
+    const apptRows = templateFilter ? [] : await this.appointmentCheckinRows(params);
     return [...planRows, ...apptRows].sort(
       (a, b) => new Date(b.planDate).getTime() - new Date(a.planDate).getTime(),
     );

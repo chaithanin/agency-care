@@ -518,6 +518,9 @@ model VisitPlan {
   status               VisitStatus        @default(pending)
   note                 String?
   actionType           String?            @map("action_type") // Purpose of Visit (เลือกจากลิสต์)
+  // #routine-visit-redesign — proper multi-select Purpose, replacing the comma-joined-into-actionType
+  // pattern; independent of actionType, which stays a single free-text/legacy value.
+  purpose              String[]           @default([])
   customerType         String?            @map("customer_type") // Type of Customer (online/walk-in/old/agency+customer/agency-online/agency-only)
   requestDetails       String?            @map("request_details") // what the assignee should do
   priority             String             @default("medium") // high/medium/low
@@ -529,6 +532,17 @@ model VisitPlan {
   callConfirmResult    CallConfirmResult? @map("call_confirm_result")
   callNote             String?            @map("call_note")
   rescheduledTo        DateTime?          @map("rescheduled_to") @db.Date
+  // #routine-visit-redesign — dedicated Unable-to-Check-in / cancellation reason, kept separate
+  // from `note` (used for Matrix notes + reschedule stamps) and `outcomeNote` (a different concept
+  // tied to outcome=agency_closed).
+  checkinSkippedReason String?            @map("checkin_skipped_reason")
+  // #call-text-redesign — Call / Text (call_appointment) communication record. `communicationType`
+  // = call|text; `communicationPlatform` = the chosen standard platform (or the literal "Others");
+  // `communicationPlatformOther` holds the free-text specification only when platform = "Others".
+  // Deliberately separate from callConfirm*/callNote (the unrelated pre-visit confirm-call feature).
+  communicationType          String?     @map("communication_type")
+  communicationPlatform      String?     @map("communication_platform")
+  communicationPlatformOther String?     @map("communication_platform_other")
   // Plan-adherence escalation (L1 reminder → L2 manager escalation → L3 notify sales)
   reminderSentAt       DateTime?          @map("reminder_sent_at")
   escalatedAt          DateTime?          @map("escalated_at")
@@ -643,6 +657,9 @@ model VisitReport {
   conversation String? // บทสนทนา/สิ่งที่คุยกับ agency (Conversation *)
   problems     String? // ปัญหาที่พบ
   actionPlan   String?  @map("action_plan") // แผนต่อไป
+
+  // #call-text-redesign — the person the Sales rep called/texted (mandatory in the Call/Text report).
+  recipientName String? @map("recipient_name")
 
   // ผลการเข้าเยี่ยม
   interestLevel String?   @map("interest_level") // high | medium | low

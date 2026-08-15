@@ -109,6 +109,8 @@ interface BreakdownRow { key: string; label: string; planned: number; completed:
 interface WeeklyKpi {
   planned: number; completed: number; visitedSuccessfully: number;
   agencyClosed: number; missed: number; rescheduled: number; cancelled: number; completionPct: number;
+  // #reporting-R2 — additive template lenses (visitedSuccessfully already excludes Call/Text).
+  visitAgency?: number; callText?: number; completedActivities?: number;
 }
 interface WeeklyData {
   from: string; to: string;
@@ -230,6 +232,9 @@ function WeeklyTab() {
         <Stack direction="row" flexWrap="wrap" gap={2} mb={3}>
           <SummaryCard icon={<Assessment />} label="Planned" value={data?.kpi?.planned ?? grand.total} />
           <SummaryCard icon={<CheckCircle />} label="Visited Successfully" value={data?.kpi?.visitedSuccessfully ?? grand.completed} />
+          {/* #reporting-R2 — additive template lenses (raw workflowTemplate). Do not show internal keys. */}
+          <SummaryCard icon={<CheckCircle />} label="Visit Agency" value={data?.kpi?.visitAgency ?? 0} sub="Completed physical visits" />
+          <SummaryCard icon={<BarChart />} label="Call / Text" value={data?.kpi?.callText ?? 0} sub="Completed remote contacts" />
           <SummaryCard icon={<LockOutlined />} label="Agency Closed" value={data?.kpi?.agencyClosed ?? 0} sub="ไปตามแผน แต่ agency ปิด" />
           <SummaryCard icon={<ErrorOutline />} label="Missed" value={data?.kpi?.missed ?? 0} />
           <SummaryCard icon={<TrendingUp />} label="Plan Completion" value={`${data?.kpi?.completionPct ?? 0}%`} sub={`${data?.kpi?.completed ?? grand.completed} ÷ ${data?.kpi?.planned ?? grand.total}`} />

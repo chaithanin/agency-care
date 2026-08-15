@@ -18,7 +18,7 @@ import DateRangeFilter from '../components/DateRangeFilter';
 
 interface SellerRow {
   id: string; code: string; name: string;
-  visits: number; ohCount: number; calls: number;
+  visits: number; callText?: number; ohCount: number; calls: number;
   orientation: number; customer: number; holding: number;
   deals: number; dealValue: number; leads: number;
   agenciesBrought: string[];
@@ -52,6 +52,7 @@ interface DashData {
   totals: {
     totalAgencies: number; totalDeals: number; totalDealValue: number;
     grandVisits: number; grandOh: number; grandCalls: number;
+    grandCallText?: number; // #reporting-R2
     totalAgencyCustomers?: number;
   };
   agenciesWithCustomers?: AgencyWithCustomer[];
@@ -238,7 +239,12 @@ export default function SalesDashboardTab() {
             <KpiCard label="Total Deals" value={fmt(totals.totalDeals)} sub={`Value: ${fmtBaht(totals.totalDealValue)}`} />
           </Grid>
           <Grid item xs={6} sm={4} lg={2}>
-            <KpiCard label="Total Visits" value={fmt(totals.grandVisits)} sub="Completed visits" />
+            {/* #reporting-R2 — physical visits only (Call/Text excluded, legacy preserved). */}
+            <KpiCard label="Total Visits" value={fmt(totals.grandVisits)} sub="Physical visits (excl. Call / Text)" />
+          </Grid>
+          <Grid item xs={6} sm={4} lg={2}>
+            {/* #reporting-R2 — separate Call/Text total; never counts toward the visit target/score. */}
+            <KpiCard label="Call / Text" value={fmt(totals.grandCallText ?? 0)} sub="Completed remote contacts" />
           </Grid>
           <Grid item xs={6} sm={4} lg={2}>
             <KpiCard label="Open House" value={fmt(totals.grandOh)} sub="Agencies brought" />

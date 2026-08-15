@@ -70,6 +70,13 @@ interface ReportRow {
   callNote?: string | null;
   outcome?: string | null;
   requestDetails?: string | null;
+  // #note-summary-redesign — already present in the /visits/report payload (VisitPlan scalars are
+  // spread; VisitReport is included whole). Declared here so the detail view can surface them.
+  workflowTemplate?: string | null;
+  checkinSkippedReason?: string | null;
+  communicationType?: string | null;
+  communicationPlatform?: string | null;
+  communicationPlatformOther?: string | null;
   conversationLogs?: { id: string; topic?: string; details?: string; result?: string; nextAction?: string; authorName?: string; createdAt: string }[];
   agency: { id: string; code: string; name: string; zone?: string; province?: string; level?: string; type?: string };
   employee: { id: string; code: string; name: string };
@@ -85,8 +92,8 @@ interface ReportRow {
     photos: { id: string; url: string; phase: string; takenAt: string }[];
   } | null;
   report?: {
-    purposes: string[]; visitType?: string; summary?: string; problems?: string; actionPlan?: string;
-    interestLevel?: string; newLeads?: number; nextVisitDate?: string;
+    purposes: string[]; visitType?: string; summary?: string; conversation?: string; problems?: string; actionPlan?: string;
+    interestLevel?: string; newLeads?: number; nextVisitDate?: string; recipientName?: string;
   } | null;
   workPhotos: { id: string; url: string; caption?: string; takenAt: string }[];
   tasks: { id: string; title: string; dueDate?: string }[];
@@ -136,11 +143,27 @@ const ACTIVITY_LABEL: Record<string, string> = {
   'appointment': 'Appointment',
 };
 const activityLabel = (a?: string | null) => ACTIVITY_LABEL[normAction(a)] ?? (a || '—');
+// #reporting-R1 — Manager-facing names for the two currently redesigned guided workflows. Maps the
+// ACTUAL VisitPlan.workflowTemplate value → label; internal keys are never shown to Managers. Records
+// with no workflowTemplate (legacy My Day / Matrix rows, appointment-sourced rows, or any other
+// template not yet in R1 scope) intentionally return '' — the template is NEVER inferred from
+// actionType/visitType/purposes. The existing Activity column continues to carry the legacy vocabulary.
+const TEMPLATE_LABEL: Record<string, string> = {
+  routine_visit: 'Visit Agency',
+  call_appointment: 'Call / Text',
+};
+const templateLabel = (tpl?: string | null) => (tpl ? (TEMPLATE_LABEL[tpl] ?? '') : '');
 /** เฉพาะงานที่ต้องไปหน้างานเท่านั้นที่ต้องเช็คอิน — call / visit_us / bring_customer ไม่เกี่ยว */
 const expectsCheckin = (a?: string | null) => ['visit', 'site visit', 'visit agency office'].includes(normAction(a));
+// #note-summary-redesign — the legacy `[matrix]` placeholder historically meant "blank Matrix note".
+// Treat the EXACT value `[matrix]` as empty for DISPLAY/EXPORT only; the stored DB value is never
+// touched, migrated, or normalized. Any other note text (incl. text that merely contains the word)
+// is preserved verbatim.
+const cleanNote = (v?: string | null) => (v === '[matrix]' ? '' : (v ?? ''));
+
 /** เนื้อหางานจริง — report ละเอียดกว่า ถ้าไม่มีก็ใช้ note ที่ sale พิมพ์ไว้ */
 const rowSummary = (r: ReportRow) =>
-  r.report?.summary || r.note || r.callNote || r.requestDetails || '';
+  r.report?.summary || cleanNote(r.note) || r.callNote || r.requestDetails || '';
 
 /**
  * แยก "ยังไม่ได้ทำ" (—) ออกจาก "ไม่เกี่ยวกับงานประเภทนี้" (n/a)
@@ -181,7 +204,7 @@ function exportCsv(rows: ReportRow[]) {
   };
   const header = [
     'Date', 'Agency Code', 'Agency Name', 'Zone', 'Province', 'Level', 'Sale (Owner)', 'Closer',
-    'Activity', 'Purpose', 'Visit Type',
+    'Activity', 'Template', 'Purpose', 'Visit Type',
     'Status', 'Check-in Time', 'Check-out Time', 'Duration (min)', 'Within Radius',
     'Photos Count', 'Leads', 'Interest Level', 'Summary',
   ].join(',');
@@ -197,6 +220,7 @@ function exportCsv(rows: ReportRow[]) {
       escape(r.employee.name),
       escape(r.closer?.name),
       escape(r.actionType),
+      escape(templateLabel(r.workflowTemplate)),
       escape((r.report?.purposes ?? []).join(' / ')),
       escape(r.report?.visitType),
       escape(r.status),
@@ -541,6 +565,7 @@ export default function SiteVisitReportPage() {
   const [filters, setFilters] = useState({
     from: todayStr(), to: todayStr(),
     employeeId: '', agencyId: '', status: '', province: '', agencyLevel: '', agencyType: '', closerId: '',
+    workflowTemplate: '',
   });
   const [appliedFilters, setAppliedFilters] = useState({ ...filters });
 
@@ -586,6 +611,7 @@ export default function SiteVisitReportPage() {
     if (f.agencyLevel) params.agencyLevel = f.agencyLevel;
     if (f.agencyType) params.agencyType = f.agencyType;
     if (f.closerId) params.closerId = f.closerId;
+    if (f.workflowTemplate) params.workflowTemplate = f.workflowTemplate;
     api.get('/visits/report', { params })
       .then((r) => {
         setRows(r.data);
@@ -629,6 +655,7 @@ export default function SiteVisitReportPage() {
       from: todayStr(), to: todayStr(),
       employeeId: '', agencyId: '', status: '', province: '', agencyLevel: '', agencyType: '',
       closerId: isCloser && myEmployeeId ? myEmployeeId : '',
+      workflowTemplate: '',
     };
     setFilters(def); setAppliedFilters(def);
   };
@@ -788,6 +815,21 @@ export default function SiteVisitReportPage() {
                   </Select>
                 </FormControl>
               </Grid>
+              {/* #reporting-R1 — Template filter. Keys on the ACTUAL VisitPlan.workflowTemplate value
+                  (routine_visit / call_appointment); backend ignores any other value and behaves as
+                  "All". Selecting a specific template also excludes appointment-sourced rows, which
+                  carry no template. */}
+              <Grid item xs={12} sm={6} md={3}>
+                <FormControl fullWidth size="small">
+                  <InputLabel>Template</InputLabel>
+                  <Select value={filters.workflowTemplate} label="Template"
+                    onChange={(e) => setFilters((f) => ({ ...f, workflowTemplate: e.target.value }))}>
+                    <MenuItem value="">{t('svr.all')}</MenuItem>
+                    <MenuItem value="routine_visit">Visit Agency</MenuItem>
+                    <MenuItem value="call_appointment">Call / Text</MenuItem>
+                  </Select>
+                </FormControl>
+              </Grid>
               <Grid item xs={12} sm={6} md={3}>
                 <FormControl fullWidth size="small">
                   <InputLabel>{t('ag.province')}</InputLabel>
@@ -860,6 +902,9 @@ export default function SiteVisitReportPage() {
                     {isManager && (
                       <Typography variant="caption" color="text.secondary">Closer: {r.closer?.name ?? '-'}</Typography>
                     )}
+                    {templateLabel(r.workflowTemplate) && (
+                      <Chip size="small" color="primary" variant="outlined" label={templateLabel(r.workflowTemplate)} sx={{ alignSelf: 'flex-start' }} />
+                    )}
                     {r.checkin && (
                       <Typography variant="caption" color="text.secondary">
                         {t('svr.time')}: {fmtTime(r.checkin.checkinAt)}{r.checkin.checkOutAt && ` – ${fmtTime(r.checkin.checkOutAt)}`}
@@ -907,6 +952,7 @@ export default function SiteVisitReportPage() {
                 <TableCell>Sales</TableCell>
                 {isManager && <TableCell>Closer</TableCell>}
                 <TableCell>Activity</TableCell>
+                <TableCell>Template</TableCell>
                 <TableCell>{t('c.status')}</TableCell>
                 <TableCell align="center">{t('svr.time')}</TableCell>
                 <TableCell align="center">{t('svr.duration')}</TableCell>
@@ -920,7 +966,7 @@ export default function SiteVisitReportPage() {
             <TableBody>
               {!loading && rows.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={isManager ? 13 : 12} align="center" sx={{ py: 4, color: 'text.secondary' }}>
+                  <TableCell colSpan={isManager ? 14 : 13} align="center" sx={{ py: 4, color: 'text.secondary' }}>
                     {t('svr.noData')}
                   </TableCell>
                 </TableRow>
@@ -955,6 +1001,11 @@ export default function SiteVisitReportPage() {
                     )}
                     <TableCell>
                       <Chip size="small" variant="outlined" label={activityLabel(r.actionType)} />
+                    </TableCell>
+                    <TableCell>
+                      {templateLabel(r.workflowTemplate)
+                        ? <Chip size="small" color="primary" variant="outlined" label={templateLabel(r.workflowTemplate)} />
+                        : <Typography variant="caption" color="text.disabled">—</Typography>}
                     </TableCell>
                     <TableCell>
                       <Chip size="small" label={t(STATUS_LABEL_KEY[r.status] ?? r.status)} color={STATUS_COLOR[r.status] ?? 'default'} />
@@ -1135,8 +1186,26 @@ function NoteDialog({ row, onClose }: { row: ReportRow | null; onClose: () => vo
       </DialogTitle>
       <DialogContent dividers>
         <Stack spacing={2}>
-          <Block label="Visit report summary" value={row.report?.summary} />
-          <Block label="Note" value={row.note} />
+          {/* #note-summary-redesign — additive detail. All fields below already ship in the
+              /visits/report payload; nothing here writes or reinterprets stored data. `note` keeps
+              the NEUTRAL "Note" label for every record (its historical provenance can't be reliably
+              inferred), with the exact `[matrix]` placeholder rendered as empty (Block hides empties). */}
+          <Block label="Discussion / Summary" value={row.report?.summary} />
+          {/* #note-summary-redesign — `VisitReport.conversation` is a shared field: legacy My Day
+              records used it as "Conversation"; new Visit Agency / Call-Text records use it as
+              "Result / Next Action". Its historical provenance can't be reliably inferred (same
+              reasoning as the neutral "Note" label), so it is labeled neutrally for ALL records. */}
+          <Block label="Conversation / Result / Next Action" value={row.report?.conversation} />
+          <Block label="Note" value={cleanNote(row.note)} />
+          {/* #note-summary-redesign — Call / Text communication metadata (shown only when recorded). */}
+          {row.communicationType && (
+            <Block
+              label="Communication"
+              value={`${row.communicationType.charAt(0).toUpperCase()}${row.communicationType.slice(1)}${row.communicationPlatform ? ` · ${row.communicationPlatform}` : ''}${row.communicationPlatform === 'Others' && row.communicationPlatformOther ? ` (${row.communicationPlatformOther})` : ''}`}
+            />
+          )}
+          <Block label="Recipient" value={row.report?.recipientName} />
+          <Block label="Cancellation / Unable reason" value={row.checkinSkippedReason} />
           <Block label="Call note" value={row.callNote} />
           <Block label="Request details" value={row.requestDetails} />
           <Block label="Problems" value={row.report?.problems} />

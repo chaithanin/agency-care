@@ -41,8 +41,8 @@ const NEXT_ACTIONS = [
 ];
 
 export default function VisitWorkflowPanel({
-  planId, isSales, onChanged,
-}: { planId: string; isSales: boolean; onChanged?: (p: WorkflowProgress) => void }) {
+  planId, isSales, onChanged, refreshKey,
+}: { planId: string; isSales: boolean; onChanged?: (p: WorkflowProgress) => void; refreshKey?: number }) {
   const [wf, setWf] = useState<WorkflowProgress | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
@@ -51,11 +51,14 @@ export default function VisitWorkflowPanel({
 
   const apply = useCallback((p: WorkflowProgress) => { setWf(p); onChanged?.(p); }, [onChanged]);
 
+  // #routine-visit-redesign — refreshKey lets a sibling/parent component (e.g. the new Routine
+  // Visit Plan-stage UI, which saves Purpose/Notes/Checklist through its own API calls) force a
+  // re-fetch here so the stepper reflects those changes.
   const load = useCallback(() => {
     setLoading(true);
     api.get<WorkflowProgress>(`/visits/plans/${planId}/workflow`)
       .then((r) => apply(r.data)).catch((e) => setErr(errMsg(e))).finally(() => setLoading(false));
-  }, [planId, apply]);
+  }, [planId, apply, refreshKey]);
   useEffect(() => { load(); }, [load]);
 
   const toggle = async (key: string, val: boolean) => {
@@ -173,8 +176,9 @@ export default function VisitWorkflowPanel({
           <TextField select size="small" label="Next action" value={nextType} onChange={(e) => setNextType(e.target.value)} sx={{ minWidth: 180 }}>
             {NEXT_ACTIONS.map((n) => <MenuItem key={n.key} value={n.key}>{n.label}</MenuItem>)}
           </TextField>
-          <TextField size="small" type="date" label="When" value={nextAt} onChange={(e) => setNextAt(e.target.value)} InputLabelProps={{ shrink: true }} />
-          <Button size="small" variant="contained" onClick={saveNext} disabled={!nextType}>Save</Button>
+          <TextField size="small" type="date" label={wf.template === 'routine_visit' ? 'Due date *' : 'When'} value={nextAt} onChange={(e) => setNextAt(e.target.value)} InputLabelProps={{ shrink: true }} />
+          {/* #routine-visit-redesign — Task + Due Date are both required for this template; other templates keep the date optional. */}
+          <Button size="small" variant="contained" onClick={saveNext} disabled={!nextType || (wf.template === 'routine_visit' && !nextAt)}>Save</Button>
         </Stack>
       ) : <Typography variant="body2" color="text.secondary">—</Typography>}
 

@@ -425,6 +425,17 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "reminder_sent_at" TIMESTAMP(3)`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "escalated_at" TIMESTAMP(3)`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "escalation_notified_at" TIMESTAMP(3)`).catch(() => {});
+    // #visit-agency-redesign / #call-text-redesign — production schema-sync for the six columns added
+    // by the Visit Agency (routine_visit) + Call / Text (call_appointment) work. Matches schema.prisma:
+    // visit_plans.purpose is `String[] @default([])` → TEXT[] NOT NULL DEFAULT '{}' (this project's
+    // array convention, e.g. agency_activity_marks.tags); the other four are nullable String? → TEXT.
+    // Mirrors prisma/migrations/20260813150000 & 20260813170000. Idempotent (ADD COLUMN IF NOT EXISTS)
+    // so an already-correct DB and repeated startups are no-ops; existing data/columns are untouched.
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "purpose" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "checkin_skipped_reason" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "communication_type" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "communication_platform" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "communication_platform_other" TEXT`).catch(() => {});
     // Request Help module
     await this.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "help_requests" (
@@ -1347,6 +1358,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // VisitReport: ฟิลด์ conversation (mandatory report gate — เฟส 1)
     await this.$executeRawUnsafe(`ALTER TABLE "visit_reports" ADD COLUMN IF NOT EXISTS "conversation" TEXT`).catch(() => {});
+    // #call-text-redesign — Call / Text recipient. schema.prisma: recipientName String? @map("recipient_name")
+    // → nullable TEXT. Mirrors prisma/migrations/20260813170000. Idempotent.
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_reports" ADD COLUMN IF NOT EXISTS "recipient_name" TEXT`).catch(() => {});
     // ปลดบังคับ GPS: check-in lat/lng/distance เป็น nullable (รองรับคอมพิวเตอร์ที่ไม่มี GPS)
     await this.$executeRawUnsafe(`ALTER TABLE "visit_checkins" ALTER COLUMN "latitude" DROP NOT NULL`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "visit_checkins" ALTER COLUMN "longitude" DROP NOT NULL`).catch(() => {});

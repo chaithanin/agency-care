@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
@@ -220,18 +221,33 @@ export class AgencyMatrixService {
       substituteForId: m.substituteForId,
       preCheck: m.preCheck ?? null,
       recordedAt: m.createdAt as Date | null,
+      // #visit-agency-redesign — the underlying VisitPlan id, so the frontend can OPEN the existing
+      // workflow (/visits/:id) when a Plan/Visit cell is clicked instead of creating a duplicate.
+      // Filled in below for plan/visit cells; null for other activity types.
+      visitPlanId: null as string | null,
     }));
 
     // เชื่อมข้อมูล (อ่าน): แสดง VisitPlan (จาก Sale Plan/Calendar/scheduler) เป็นมาร์คใน matrix ด้วย
     const seen = new Set(out.map((m) => `${m.agencyId}|${m.date}|${m.activityType}`));
     const vps = await this.prisma.visitPlan.findMany({
       where: { employeeId, planDate: { gte: from, lte: to }, status: { not: 'cancelled' } },
-      select: { id: true, agencyId: true, planDate: true, actionType: true, status: true, note: true, createdAt: true },
+      select: { id: true, agencyId: true, planDate: true, actionType: true, status: true, note: true, createdAt: true, workflowTemplate: true },
     });
+    // #visit-agency-redesign / #call-text-redesign — map (agency|date|matrixType) → VisitPlan id so a
+    // cell can OPEN the existing workflow. Plan/Visit cells are always navigable; a Call (C) cell is
+    // navigable ONLY when it's backed by the Call/Text workflow (workflowTemplate=call_appointment) —
+    // a plain direct-recorded call (call_followup) keeps its existing dialog behavior, untouched.
+    const navPlanIdByKey = new Map<string, string>();
     for (const vp of vps) {
       const type = this.visitActionToMatrix(vp.actionType, vp.status);
       const dstr = ymd(vp.planDate);
       const key = `${vp.agencyId}|${dstr}|${type}`;
+      const isCallText = vp.workflowTemplate === 'call_appointment';
+      const navigable = type === 'plan' || type === 'visit' || (type === 'call' && isCallText);
+      if (navigable && !navPlanIdByKey.has(key)) navPlanIdByKey.set(key, vp.id);
+      // #call-text-redesign — suppress the PREMATURE C cell for a pending Call/Text plan (its P cell
+      // represents it until the whole workflow completes; the C ✓ appears only once status=done).
+      if (isCallText && vp.status !== 'done') continue;
       if (seen.has(key)) continue; // มีมาร์คชัดเจนอยู่แล้ว ใช้ของ matrix
       seen.add(key);
       out.push({
@@ -239,7 +255,14 @@ export class AgencyMatrixService {
         status: vp.status === 'done' ? 'done' : 'planned',
         note: vp.note, reason: null, purpose: null, customerName: null, tags: [],
         hasPhoto: false, photoUrl: null, latitude: null, longitude: null, substituteForId: null, preCheck: null, recordedAt: vp.createdAt as Date | null,
+        visitPlanId: navigable ? vp.id : null,
       });
+    }
+    // Link explicit plan/visit/call marks back to their VisitPlan (synthetic cells already carry it).
+    for (const c of out) {
+      if (!c.visitPlanId && (c.activityType === 'plan' || c.activityType === 'visit' || c.activityType === 'call')) {
+        c.visitPlanId = navPlanIdByKey.get(`${c.agencyId}|${c.date}|${c.activityType}`) ?? null;
+      }
     }
 
     // เชื่อมข้อมูล: Appointment (นัด showroom/site visit) → โผล่ใน Matrix (U=visit us, V=site visit)
@@ -264,6 +287,7 @@ export class AgencyMatrixService {
           status: ['completed', 'done', 'checked_in'].includes(ap.status) ? 'done' : 'planned',
           note: `Appointment${ap.meetingRoom ? ' @' + ap.meetingRoom : ''}`, reason: null, purpose: null, customerName: ap.customerName ?? null, tags: [],
           hasPhoto: false, photoUrl: null, latitude: null, longitude: null, substituteForId: null, preCheck: null, recordedAt: ap.createdAt as Date | null,
+          visitPlanId: null,
         });
       }
     }
@@ -365,6 +389,7 @@ export class AgencyMatrixService {
       longitude?: string | number;
       substituteForId?: string;
       preCheck?: string;
+      workflowTemplate?: string; // #visit-agency-redesign — chosen at the Matrix template selector
     },
     file?: { buffer: Buffer; originalname: string; mimetype: string },
     preCheckFiles?: Record<string, { buffer: Buffer; originalname: string; mimetype: string } | undefined>,
@@ -480,9 +505,16 @@ export class AgencyMatrixService {
       update: data,
     });
     // เชื่อมข้อมูล: มาร์ค plan/visit/call → sync เป็น VisitPlan (source เดียวกับ Sale Plan/Calendar/Overview)
-    await this.syncVisitPlan(body.agencyId, employeeId, date, body.activityType, (data.status as string) || 'done', {
-      note: body.note, customerName: body.customerName, reason: body.reason,
-    }).catch(() => {});
+    // #routine-visit-redesign — body.purpose arrives comma-joined (Matrix's own multi-select
+    // chips join into one string, see AgencyMatrixPage.tsx); split it back into VisitPlan.purpose
+    // (String[]) instead of dropping it, which is the data-loss bug the gap analysis identified.
+    const purposeList = body.purpose ? body.purpose.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+    // #visit-agency-redesign — capture the synced VisitPlan id so the Matrix template-selection
+    // flow can navigate the user straight into the workflow's Plan stage (/visits/:id).
+    const visitPlanId = await this.syncVisitPlan(body.agencyId, employeeId, date, body.activityType, (data.status as string) || 'done', {
+      note: body.note, customerName: body.customerName, reason: body.reason, purpose: purposeList,
+      workflowTemplate: body.workflowTemplate,
+    }).catch(() => null);
 
     // Rule 4 — 1 วัน/1 agency เป็นได้อย่างเดียว: Visit Agency หรือ Visit Us → ล้างอีกฝั่งอัตโนมัติ
     if (finalStatus === 'done' && (body.activityType === 'visit' || body.activityType === 'visit_us')) {
@@ -502,7 +534,7 @@ export class AgencyMatrixService {
     }
 
     this.realtime.emitChange('matrix', { agencyId: body.agencyId, employeeId, date: body.date });
-    return saved;
+    return { ...saved, visitPlanId };
   }
 
   /**
@@ -516,14 +548,16 @@ export class AgencyMatrixService {
     if (type === 'visit') {
       // actionType 'visit' ใช้ร่วมกับ plan — ถอยเป็น pending (synth กลับเป็น P) แทนการยกเลิกทิ้ง
       // ไม่งั้นจะลบแผนของวันนั้นหายไปด้วย
+      // Broadened match (see matchByCanonicalActionType) so a free-text/blank-purpose visit
+      // plan reverts too, not just one whose actionType is the literal string 'visit'.
       await this.prisma.visitPlan.updateMany({
-        where: { agencyId, employeeId, planDate: date, actionType: 'visit', status: 'done' as never },
+        where: { agencyId, employeeId, planDate: date, ...this.matchByCanonicalActionType('visit'), status: 'done' as never },
         data: { status: 'pending' as never },
       });
     } else {
       // call / visit_us มี actionType ของตัวเอง → cancel ได้เลย (matrix ไม่แสดง cancelled)
       await this.prisma.visitPlan.updateMany({
-        where: { agencyId, employeeId, planDate: date, actionType: type },
+        where: { agencyId, employeeId, planDate: date, ...this.matchByCanonicalActionType(type) },
         data: { status: 'cancelled' as never },
       });
     }
@@ -617,9 +651,11 @@ export class AgencyMatrixService {
     if (via === 'call') {
       const planned = await this.prisma.visitPlan.findFirst({
         where: {
-          agencyId, employeeId, planDate: date, actionType: 'visit',
+          agencyId, employeeId, planDate: date,
+          ...this.matchByCanonicalActionType('visit'),
           status: { in: ['pending', 'waiting_confirmation', 'confirmed', 'on_route'] as never },
         },
+        orderBy: { createdAt: 'asc' },
         select: { id: true },
       });
       if (planned) {
@@ -644,42 +680,92 @@ export class AgencyMatrixService {
     return status === 'done' ? 'visit' : 'plan';
   }
 
+  // ── Fix (#PHASE2x-matrix-sync-dedup) ──────────────────────────────────────────
+  // Bug: syncVisitPlan/closePlanForDay/clearMatrixCell used to look up an existing VisitPlan
+  // by an EXACT actionType match. Matrix only ever writes the 4 canonical short values
+  // (call/visit_us/bring_customer/other) or 'visit' — but My Day / PlansPage write one of 17
+  // free-text "Purpose of Visit" strings (or null, since Purpose is optional in My Day). An
+  // exact match on 'visit' therefore never found those rows, so Matrix silently CREATED A
+  // SECOND VisitPlan instead of updating the original (duplicate rows, a permanently-stuck
+  // synthetic "Plan" cell next to a real "Visit" cell — see Phase 2.5 investigation).
+  //
+  // Fix: for the 'visit' bucket only, broaden the match to "actionType is null OR anything
+  // that isn't one of the other 3 canonical short keywords" — this mirrors visitActionToMatrix()'s
+  // OWN read-side fallback exactly, so write and read use the same definition of "a visit-type
+  // plan" and a free-text/blank-purpose plan is found and updated in place, never duplicated.
+  // 'call'/'visit_us'/'bring_customer'/'other' keep an EXACT match unchanged — those literal
+  // strings are only ever written by Matrix's own sync, never by My Day/PlansPage, so there is
+  // no free-text mismatch to correct for them, and broadening them would risk matching the
+  // wrong plan (e.g. a same-day 'call' plan getting confused with a same-day free-text visit).
+  private matchByCanonicalActionType(actionType: string): Prisma.VisitPlanWhereInput {
+    if (actionType !== 'visit') return { actionType };
+    return { OR: [{ actionType: null }, { actionType: { notIn: ['call', 'visit_us', 'bring_customer', 'other'] } }] };
+  }
+
   /** sync มาร์ค → VisitPlan (find-or-create) เพื่อให้ทุกหน้าเห็นข้อมูลเดียวกัน */
   private async syncVisitPlan(
     agencyId: string, employeeId: string, date: Date, type: string, markStatus: string,
-    extra?: { note?: string | null; customerName?: string | null; reason?: string | null },
-  ) {
-    const actionType = this.matrixToVisitAction(type);
-    if (!actionType) return;
+    extra?: { note?: string | null; customerName?: string | null; reason?: string | null; purpose?: string[]; workflowTemplate?: string | null },
+  ): Promise<string | null> {
+    let actionType = this.matrixToVisitAction(type);
+    if (!actionType) return null;
+    // #call-text-redesign — a Call / Text plan is created from a 'plan' mark (like every guided
+    // template) but must live in the Matrix Call (C) column, not Visit (V). Map its VisitPlan
+    // actionType to 'call' so visitActionToMatrix()/getMatrix() surface it as a C cell. Only applies
+    // when the explicit workflowTemplate is call_appointment — never affects other templates.
+    if (type === 'plan' && extra?.workflowTemplate?.trim() === 'call_appointment') actionType = 'call';
     const vstatus = markStatus === 'done' ? 'done' : markStatus === 'cancelled' ? 'cancelled' : 'pending';
     // Carry the sale's note into the VisitPlan so it surfaces in reports (Sale Activity Report reads plan.note)
-    const markNote = extra?.note;
-    const note = markNote?.trim() ? markNote.trim() : '[matrix]';
+    // #visit-agency-redesign — the old `[matrix]` placeholder is removed: a blank note stays blank/null,
+    // never an artificial string (a Matrix-created plan now gets its notes from the Plan stage instead).
+    const markNote = extra?.note?.trim() || undefined;
     // Map the remaining matrix fields onto the plan (customer brought / cancel reason)
     const requestDetails = extra?.customerName?.trim() || undefined;
     const callNote = extra?.reason?.trim() || undefined;
+    // #routine-visit-redesign — the selected Purpose values, previously dropped entirely.
+    const purpose = extra?.purpose?.length ? extra.purpose : undefined;
+    // #visit-agency-redesign — the template chosen at the Matrix selector (only set on create).
+    const workflowTemplate = extra?.workflowTemplate?.trim() || undefined;
 
     const existing = await this.prisma.visitPlan.findFirst({
-      where: { agencyId, employeeId, planDate: date, actionType },
+      where: {
+        agencyId, employeeId, planDate: date,
+        ...this.matchByCanonicalActionType(actionType),
+        // #call-text-redesign — a Call / Text creation must ONLY ever match/reuse an existing
+        // Call / Text plan, never touch or convert a direct-recorded call_followup plan (which also
+        // has actionType='call'). This keeps call_followup's behavior fully isolated (§15).
+        ...(workflowTemplate === 'call_appointment' ? { workflowTemplate: 'call_appointment' } : {}),
+        // don't resurrect a cancelled plan — create a fresh one instead, consistent with
+        // getMatrix()'s own convention that cancelled plans are excluded (line ~228 above)
+        status: { not: 'cancelled' as never },
+      },
+      // deterministic pick if more than one legitimate plan matches (e.g. two same-day
+      // free-text-purpose plans for the same agency) — oldest wins. No existing field
+      // disambiguates this case; documented as a residual limitation, not silently resolved.
+      orderBy: { createdAt: 'asc' },
     });
     if (existing) {
       // อย่าเปลี่ยนสถานะที่เยี่ยมจริงไปแล้ว (มี checkin) กลับเป็น pending
       const checkedIn = await this.prisma.visitCheckin.findFirst({ where: { visitPlanId: existing.id }, select: { id: true } });
-      if (checkedIn && vstatus === 'pending') return;
+      if (checkedIn && vstatus === 'pending') return existing.id;
       await this.prisma.visitPlan.update({
         where: { id: existing.id },
         data: {
           status: vstatus as never,
-          ...(markNote?.trim() ? { note } : {}),
+          ...(markNote ? { note: markNote } : {}),
           ...(requestDetails ? { requestDetails } : {}),
           ...(callNote ? { callNote } : {}),
+          ...(purpose ? { purpose } : {}),
+          // only set the template on a plan that doesn't already have one (never overwrite)
+          ...(workflowTemplate && !(existing as { workflowTemplate?: string | null }).workflowTemplate ? { workflowTemplate } : {}),
         },
       });
-    } else {
-      await this.prisma.visitPlan.create({
-        data: { agencyId, employeeId, planDate: date, actionType, status: vstatus as never, note, requestDetails, callNote },
-      });
+      return existing.id;
     }
+    const created = await this.prisma.visitPlan.create({
+      data: { agencyId, employeeId, planDate: date, actionType, status: vstatus as never, note: markNote ?? null, requestDetails, callNote, purpose: purpose ?? [], workflowTemplate: workflowTemplate ?? null },
+    });
+    return created.id;
   }
 
   async removeMark(user: RequestUser, id: string) {
@@ -704,6 +790,17 @@ export class AgencyMatrixService {
     }
     const mark = await this.prisma.agencyActivityMark.findUnique({ where: { id } });
     if (!mark) throw new NotFoundException('Item not found');
+    // #call-text-redesign — a CANCELLED Call / Text (call_appointment) C mark must be preserved for
+    // history: Sales cannot silently delete it (the cancellation reason stays viewable). Scoped
+    // strictly to a cancelled 'call' mark backed by a call_appointment plan — a direct-recorded
+    // call_followup cancelled mark is NOT affected and keeps its existing delete behavior.
+    if (!this.isManager(user) && mark.activityType === 'call' && mark.status === 'cancelled') {
+      const ct = await this.prisma.visitPlan.findFirst({
+        where: { agencyId: mark.agencyId, employeeId: mark.employeeId, planDate: mark.date, workflowTemplate: 'call_appointment' },
+        select: { id: true },
+      });
+      if (ct) throw new BadRequestException('A cancelled Call / Text cannot be deleted — the cancellation is kept for history.');
+    }
     // ใช้ employee ของผู้ใช้ที่ resolve จาก userId (RequestUser.employeeId ว่างเสมอ)
     if (!this.isManager(user)) {
       const myEmp = await this.myEmployeeId(user);

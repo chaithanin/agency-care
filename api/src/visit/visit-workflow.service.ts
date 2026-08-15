@@ -32,10 +32,21 @@ export const NEXT_ACTIONS = [
   'call_again', 'visit_again', 'send_promotion', 'send_price', 'prepare_contract', 'bring_customer', 'training', 'other',
 ] as const;
 
+// #call-text-redesign — communication method + platform options for the Call / Text stage. Recording
+// is a declaration only (no technical integration/verification). "Others" requires a free-text spec.
+export const CALL_PLATFORMS = ['Mobile', 'LINE', 'WhatsApp', 'WeChat', 'Viber', 'Messenger', 'Others'] as const;
+export const TEXT_PLATFORMS = ['SMS', 'LINE', 'WhatsApp', 'WeChat', 'Viber', 'Messenger', 'Others'] as const;
+export const COMMUNICATION_TYPES = ['call', 'text'] as const;
+export function platformsFor(type: string): readonly string[] {
+  return type === 'call' ? CALL_PLATFORMS : type === 'text' ? TEXT_PLATFORMS : [];
+}
+
 /** All known steps. "auto" steps are derived from data; the rest are manual ticks. */
 const STEP_LABELS: Record<string, string> = {
   plan: 'Plan', checklist: 'Checklist', checkin: 'Check-in', activity: 'Activity',
   conversation: 'Conversation', outcome: 'Outcome', next_action: 'Next Action', checkout: 'Check-out',
+  report: 'Report', // #routine-visit-redesign
+  call_text: 'Call / Text', // #call-text-redesign
   // template-specific (manual)
   call: 'Call', company_profile: 'Company Profile', agreement: 'Agreement',
   customer_arrival: 'Customer Arrival', unit_viewing: 'Unit Viewing', feedback: 'Feedback',
@@ -43,13 +54,20 @@ const STEP_LABELS: Record<string, string> = {
   follow_up: 'Follow-up',
   appointment_set: 'Appointment Set', confirm_appointment: 'Confirm Appointment',
 };
-const AUTO_STEPS = new Set(['plan', 'checklist', 'checkin', 'activity', 'conversation', 'outcome', 'next_action', 'checkout']);
+// #routine-visit-redesign — 'report' added as an auto (data-derived) step. Only routine_visit
+// references it today, so this is additive for every other template (no-op for their step lists).
+const AUTO_STEPS = new Set(['plan', 'checklist', 'checkin', 'activity', 'conversation', 'outcome', 'next_action', 'checkout', 'report', 'call_text']);
 
-/** 5 workflow templates — different work needs different steps */
+/** 6 workflow templates — different work needs different steps */
 export const WORKFLOW_TEMPLATES: Record<string, { label: string; steps: string[] }> = {
+  // #routine-visit-redesign — approved 6-stage flow: Plan → Check-in → Activity → Check-out →
+  // Report → Next Action. Checklist now lives inside Plan; Conversation lives inside Report
+  // (renamed "Result / Next Action"); Outcome is no longer an active stage for this template.
   routine_visit: {
-    label: 'Routine Visit',
-    steps: ['plan', 'checklist', 'checkin', 'activity', 'conversation', 'outcome', 'next_action', 'checkout'],
+    // #visit-agency-redesign — user-facing label renamed to "Visit Agency"; internal key stays
+    // `routine_visit` for backward compatibility (no migration of the persisted identifier).
+    label: 'Visit Agency',
+    steps: ['plan', 'checkin', 'activity', 'checkout', 'report', 'next_action'],
   },
   onboarding: {
     label: 'New Agency Onboarding',
@@ -59,10 +77,12 @@ export const WORKFLOW_TEMPLATES: Record<string, { label: string; steps: string[]
     label: 'Call Follow-up',
     steps: ['plan', 'call', 'conversation', 'outcome', 'next_action'],
   },
-  // โทรเพื่อ "นัดหมาย" — ต่างจาก Call Follow-up ตรงที่จบด้วยการยืนยันนัดและลงวันในปฏิทิน
+  // #call-text-redesign — "Call / Text": Plan → Call / Text → Report → Next Action. No physical-visit
+  // mechanics, no appointment-set/confirm-appointment stages, no visible Outcome. Internal key stays
+  // `call_appointment` (no rename). call_followup is intentionally left untouched.
   call_appointment: {
-    label: 'Call Appointment',
-    steps: ['plan', 'call', 'conversation', 'appointment_set', 'confirm_appointment', 'outcome', 'next_action'],
+    label: 'Call / Text',
+    steps: ['plan', 'call_text', 'report', 'next_action'],
   },
   bring_customer: {
     label: 'Bring Customer',
@@ -75,13 +95,15 @@ export const WORKFLOW_TEMPLATES: Record<string, { label: string; steps: string[]
 };
 
 /** pick a template from the plan's action type when not set explicitly */
-function templateFor(p: { workflowTemplate?: string | null; actionType?: string | null; report?: { visitType?: string | null } | null }) {
+export function templateFor(p: { workflowTemplate?: string | null; actionType?: string | null; report?: ({ visitType?: string | null } & Record<string, unknown>) | null }) {
   if (p.workflowTemplate && WORKFLOW_TEMPLATES[p.workflowTemplate]) return p.workflowTemplate;
   const a = String(p.actionType ?? '').toLowerCase();
   if (p.report?.visitType === 'agency_brings_client' || /bring.*customer/.test(a)) return 'bring_customer';
   if (/\bcall\b|line/.test(a)) return 'call_followup';
   if (/training|internal_training/.test(a)) return 'training';
-  if (/onboard|new.*agency|invite|orientation/.test(a)) return 'onboarding';
+  // #PHASE3B — \bnew\b (not bare "new") so "renew" no longer false-matches; "invit" (stem, not
+  // "invite") so "Invitation for ..." matches the same onboarding intent "Invite for ..." already does.
+  if (/onboard|\bnew\b.*agency|invit|orientation/.test(a)) return 'onboarding';
   return 'routine_visit';
 }
 
@@ -104,10 +126,18 @@ export class VisitWorkflowService {
       include: {
         agency: { select: { id: true, name: true } },
         employee: { select: { id: true, name: true } },
-        checkin: { select: { id: true, checkinAt: true, checkOutAt: true } },
-        report: { select: { visitType: true, purposes: true } },
+        // #routine-visit-redesign — checkin.photos (for the Activity step) and report
+        // summary/conversation (for the new Report step) added to the existing selections.
+        // #call-text-redesign — report.recipientName added for the Call/Text report step.
+        checkin: { select: { id: true, checkinAt: true, checkOutAt: true, photos: { select: { phase: true } } } },
+        report: { select: { visitType: true, purposes: true, summary: true, conversation: true, recipientName: true } },
       },
     });
+  }
+
+  /** #PHASE3A — key/label list for the template picker at plan-creation time (My Day). */
+  listTemplates() {
+    return Object.entries(WORKFLOW_TEMPLATES).map(([key, v]) => ({ key, label: v.label }));
   }
 
   /** Which steps are done → currentStep + % (used by the stepper and the manager board) */
@@ -122,20 +152,42 @@ export class VisitWorkflowService {
     const cl = (p.checklist ?? {}) as Record<string, boolean>;
     const manual = (p.workflowSteps ?? {}) as Record<string, boolean>;
     const checkedCount = CHECKLIST_ITEMS.filter((i) => cl[i.key]).length;
+    const tplKey = templateFor(p);
+    const isRoutineVisit = tplKey === 'routine_visit';
+    const isCallText = tplKey === 'call_appointment'; // #call-text-redesign — user-facing "Call / Text"
 
     // data-derived steps
     const auto: Record<string, boolean> = {
-      plan: true, // the plan exists
+      // #routine-visit-redesign / #call-text-redesign — for the guided Plan-stage templates, Plan is
+      // complete only once Purpose (>=1), Planning Notes (non-empty), and the checklist (>=1 item)
+      // are all satisfied; every other template keeps the original "the plan exists" behavior.
+      plan: (isRoutineVisit || isCallText)
+        ? (p.purpose?.length ?? 0) >= 1 && !!p.note?.trim() && checkedCount >= 1
+        : true,
       checklist: checkedCount === CHECKLIST_ITEMS.length,
       checkin: !!p.checkin,
-      activity: !!(p.report?.visitType || p.actionType),
+      // #routine-visit-redesign — for routine_visit, Activity means "at least one watermarked
+      // confirmation photo" (VisitPhoto, phase='activity'). Unchanged for every other template
+      // ('activity' is not referenced by any other template's step list today).
+      activity: isRoutineVisit
+        ? !!p.checkin?.photos?.some((ph: { phase: string }) => ph.phase === 'activity')
+        : !!(p.report?.visitType || p.actionType),
       conversation: hasConversation,
       outcome: !!p.outcome,
       next_action: !!p.nextActionType,
       checkout: !!p.checkin?.checkOutAt,
+      // #call-text-redesign — the Call / Text activity is done once a communication method (call|text)
+      // has been recorded (platform is validated at persistence time). Only routine_visit's step list
+      // uses 'activity'; only call_appointment's uses 'call_text' — so these are mutually isolated.
+      call_text: !!p.communicationType,
+      // #routine-visit-redesign — Report done = Summary + "Result / Next Action" (stored in the
+      // existing `conversation` column). #call-text-redesign — Call/Text additionally requires the
+      // mandatory Recipient Name. Only these two templates reference the 'report' step.
+      report: isCallText
+        ? !!p.report?.summary?.trim() && !!p.report?.conversation?.trim() && !!p.report?.recipientName?.trim()
+        : !!p.report?.summary?.trim() && !!p.report?.conversation?.trim(),
     };
 
-    const tplKey = templateFor(p);
     const tpl = WORKFLOW_TEMPLATES[tplKey];
     const steps = tpl.steps.map((key) => ({
       key,
@@ -164,6 +216,26 @@ export class VisitWorkflowService {
       // gate: Conversation required before check-out (only if this template has both)
       canCheckout: !tpl.steps.includes('conversation') || hasConversation,
     };
+  }
+
+  /**
+   * #routine-visit-redesign — "Unable to Check-in" branch: Sales planned the visit but genuinely
+   * cannot perform it (agency closed, unreachable, etc). Records a mandatory reason and routes
+   * the workflow to Next Action; cancellation itself happens once Next Action is saved (see
+   * setNextAction() below) — not here — since the business flow requires Task + Due Date first.
+   */
+  async unableToCheckin(user: RequestUser, id: string, reason: string) {
+    if (!reason?.trim()) throw new BadRequestException('A reason is required');
+    const p = await this.prisma.visitPlan.findUnique({ where: { id }, include: { checkin: true } });
+    if (!p) throw new NotFoundException('Visit plan not found');
+    if (p.checkin) throw new BadRequestException('Already checked in — Unable to Check-in no longer applies');
+    await this.prisma.visitPlan.update({
+      where: { id },
+      data: { checkinSkippedReason: reason.trim(), stepUpdatedAt: new Date(), stuckRemindedAt: null },
+    });
+    void this.audit.log(user.id, 'update', 'visit_plan', id, { changes: ['checkinSkippedReason'], reason: reason.trim() });
+    this.realtime.emitChange('visits', { id });
+    return this.progress(id);
   }
 
   /** เลือก template ของงานนี้ */
@@ -228,9 +300,37 @@ export class VisitWorkflowService {
     const p = await this.planWithWorkflow(id);
     if (!p) throw new NotFoundException('Visit plan not found');
     const when = at ? new Date(at) : null;
+    // #routine-visit-redesign — Task + Due Date are both required for this template (other
+    // templates keep the original optional-date behavior, unchanged).
+    if (templateFor(p) === 'routine_visit' && !when) {
+      throw new BadRequestException('A due date is required for Next Action');
+    }
+    const isRoutine = templateFor(p) === 'routine_visit';
+    const skipReason = (p as { checkinSkippedReason?: string | null }).checkinSkippedReason;
+    // #routine-visit-redesign — completing Next Action on an Unable-to-Check-in plan (a reason
+    // was recorded and no check-in ever happened) is what actually finalizes the cancellation.
+    const cancelling = isRoutine && !!skipReason && !p.checkin;
+    // #visit-agency-redesign — for Visit Agency, Next Action is the LAST stage; completing it on a
+    // checked-out plan finalizes the whole workflow → status `done` (per §7B). Guard on checkOutAt
+    // so an out-of-order call can't finalize a plan that hasn't actually been executed.
+    const completing = isRoutine && !cancelling && !!p.checkin?.checkOutAt;
     await this.prisma.visitPlan.update({
-      where: { id }, data: { nextActionType: type, nextActionAt: when, stepUpdatedAt: new Date(), stuckRemindedAt: null },
+      where: { id },
+      data: {
+        nextActionType: type, nextActionAt: when, stepUpdatedAt: new Date(), stuckRemindedAt: null,
+        ...(cancelling ? { status: 'cancelled' as never } : completing ? { status: 'done' as never } : {}),
+      },
     });
+
+    // #visit-agency-redesign — propagate the terminal state to the Agency Matrix "Visit Agency" (V)
+    // cell so it no longer shows the old planned state (this was a confirmed verification-report bug).
+    //   cancelled → explicit AgencyActivityMark(visit, cancelled, reason) → V shows ✕ + viewable reason
+    //              (the cancelled VisitPlan is excluded from getMatrix()'s synthetic cells, so an
+    //               explicit mark is required to represent it).
+    //   done      → VisitPlan.status='done' already drives the synthetic V ✓ cell; no mark needed.
+    if (cancelling) {
+      await this.setMatrixMark(user, p, 'visit', 'cancelled', skipReason ?? undefined);
+    }
 
     // สร้าง Task ให้อัตโนมัติตามที่เลือก
     const title = `${type.replace(/_/g, ' ')} — ${p.agency?.name ?? ''}`.trim();
@@ -244,6 +344,24 @@ export class VisitWorkflowService {
     void this.audit.log(user.id, 'update', 'visit_plan', id, { changes: ['nextActionType'], nextActionType: type, nextActionAt: when });
     this.realtime.emitChange('visits', { id });
     return this.progress(id);
+  }
+
+  // #visit-agency-redesign — best-effort write of an Agency Matrix mark from the workflow side
+  // (mirrors VisitService.setMatrixMark). No throw: a Matrix hiccup must never block the workflow.
+  private async setMatrixMark(
+    user: RequestUser,
+    p: { agencyId: string; employeeId: string; planDate: Date },
+    activityType: 'plan' | 'visit',
+    status: 'planned' | 'done' | 'cancelled',
+    reason?: string,
+  ) {
+    const date = new Date(p.planDate.toISOString().slice(0, 10) + 'T00:00:00.000Z');
+    await this.prisma.agencyActivityMark.upsert({
+      where: { agencyId_employeeId_date_activityType: { agencyId: p.agencyId, employeeId: p.employeeId, date, activityType } },
+      create: { agencyId: p.agencyId, employeeId: p.employeeId, date, activityType, status, reason: reason ?? undefined, createdById: user.id },
+      update: { status, ...(reason ? { reason } : {}) },
+    }).catch(() => {});
+    this.realtime.emitChange('matrix', { agencyId: p.agencyId, employeeId: p.employeeId, date: date.toISOString().slice(0, 10) });
   }
 
   /** Gate used before check-out — Conversation is required (for templates that have that step) */

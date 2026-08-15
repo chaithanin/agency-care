@@ -13,15 +13,30 @@ export interface SiteVisitReportRow {
   } | null;
   report?: { newLeads?: number; interestLevel?: string; summary?: string } | null;
   workPhotos?: { id: string }[];
+  // #reporting-R1 — the ACTUAL VisitPlan.workflowTemplate value (already in the /visits/report payload).
+  workflowTemplate?: string | null;
   // เนื้อหางานจริง — report ละเอียดสุด ถ้าไม่มีก็ note ที่ sale พิมพ์ไว้
   note?: string | null;
   callNote?: string | null;
   requestDetails?: string | null;
 }
 
+// #note-summary-redesign — treat the exact legacy `[matrix]` placeholder as empty for display only
+// (the PDF mirrors the on-screen Note/Summary column). Stored data is never modified.
+const cleanNote = (v?: string | null) => (v === '[matrix]' ? '' : (v ?? ''));
+
 /** เนื้อหางานจริงสำหรับคอลัมน์ Note / Summary — เรียงตามความละเอียด */
 const rowSummary = (r: SiteVisitReportRow) =>
-  r.report?.summary || r.note || r.callNote || r.requestDetails || '';
+  r.report?.summary || cleanNote(r.note) || r.callNote || r.requestDetails || '';
+
+// #reporting-R1 — Manager-facing names for the two currently redesigned guided workflows (mirrors
+// SiteVisitReportPage). Keys on the ACTUAL workflowTemplate value; legacy/other/appointment rows
+// (no workflowTemplate) render blank — never inferred from actionType.
+const TEMPLATE_LABEL: Record<string, string> = {
+  routine_visit: 'Visit Agency',
+  call_appointment: 'Call / Text',
+};
+const templateLabel = (tpl?: string | null) => (tpl ? (TEMPLATE_LABEL[tpl] ?? '') : '');
 
 const statusTH: Record<string, string> = {
   pending: 'Pending', waiting_confirmation: 'Awaiting confirmation', confirmed: 'Confirmed',
@@ -60,6 +75,7 @@ export function openSiteVisitReport(rows: SiteVisitReportRow[], subtitle: string
       <td style="${col}">${esc(r.agency.name)}</td>
       <td style="${col}">${esc(r.employee.name)}</td>
       <td style="${col}">${esc(r.closer?.name ?? '—')}</td>
+      <td style="${col}">${esc(templateLabel(r.workflowTemplate) || '—')}</td>
       <td style="${col}text-align:center">${esc(statusTH[r.status] ?? r.status)}</td>
       <td style="${col}text-align:center">${fmtTime(r.checkin?.checkinAt)}</td>
       <td style="${col}text-align:center">${r.checkin?.durationMinutes != null ? r.checkin.durationMinutes + ' min' : '—'}</td>
@@ -96,6 +112,7 @@ export function openSiteVisitReport(rows: SiteVisitReportRow[], subtitle: string
         <th style="${hStyle}">Agency</th>
         <th style="${hStyle}">Sales</th>
         <th style="${hStyle}">Closer</th>
+        <th style="${hStyle}">Template</th>
         <th style="${hStyle}">Status</th>
         <th style="${hStyle}">Check-in</th>
         <th style="${hStyle}">Duration</th>
@@ -105,7 +122,7 @@ export function openSiteVisitReport(rows: SiteVisitReportRow[], subtitle: string
         <th style="${hStyle}">Interest</th>
         <th style="${hStyle}">Note / Summary</th>
       </tr>
-      ${body || `<tr><td colspan="13" style="${col}text-align:center;color:#94a3b8">No data</td></tr>`}
+      ${body || `<tr><td colspan="14" style="${col}text-align:center;color:#94a3b8">No data</td></tr>`}
     </table>
     <div class="no-print" style="margin-top:20px;text-align:center">
       <button onclick="window.print()" style="padding:10px 32px;background:#1d4ed8;color:#fff;border:none;border-radius:6px;font-size:14px;cursor:pointer">🖨️ Save as PDF / Print</button>
