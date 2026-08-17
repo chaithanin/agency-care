@@ -52,6 +52,7 @@ import ConversationLogPanel from '../components/ConversationLogPanel';
 import RequestHelpDialog from '../components/RequestHelpDialog';
 import VisitWorkflowPanel, { WorkflowProgress } from '../components/VisitWorkflowPanel';
 import WorkflowTemplateSelector from '../components/WorkflowTemplateSelector';
+import NextActionSection, { nextActionVisible } from '../components/NextActionSection';
 import { OFFICE_PURPOSES } from '../constants/purposes';
 
 interface Photo { id: string; url: string; phase: string }
@@ -707,12 +708,25 @@ function RoutineVisitFlow({
   reload: () => Promise<void>; bumpWf: () => void; salesName: string; agencyName: string;
 }) {
   const planDone = !!wf?.steps.find((s) => s.key === 'plan')?.done;
-  if (!plan.checkin) {
-    return planDone
-      ? <RoutineVisitCheckinPrompt plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />
-      : <RoutineVisitPlanSection plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />;
-  }
-  return <RoutineVisitCheckedInSection plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} salesName={salesName} agencyName={agencyName} />;
+  const stage = !plan.checkin
+    ? (planDone
+        ? <RoutineVisitCheckinPrompt plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />
+        : <RoutineVisitPlanSection plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />)
+    : <RoutineVisitCheckedInSection plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} salesName={salesName} agencyName={agencyName} />;
+  return (
+    <>
+      {stage}
+      {/* #visit-agency-redesign (Option A) — Next Action is rendered at the END of the Visit Agency
+          content, AFTER the current stage, not in the header VisitWorkflowPanel above it. Availability
+          rule is unchanged (hidden at Plan; available from Check-in onward, incl. Unable-to-Check-in).
+          bumpWf() refreshes the shared workflow state so the panel stepper + this section stay in sync. */}
+      {nextActionVisible(wf) && (
+        <Paper sx={{ p: 2, mb: 2 }}>
+          <NextActionSection wf={wf} isSales={isSales} onChanged={() => bumpWf()} />
+        </Paper>
+      )}
+    </>
+  );
 }
 
 // ---- Stage 1: Plan — Purpose + Planning Notes + Checklist (>=1 of 6) ----
@@ -873,7 +887,7 @@ function RoutineVisitCheckinPrompt({
   if (plan.checkinSkippedReason) {
     return (
       <Alert severity="warning" sx={{ mb: 2 }}>
-        Unable to visit — reason: &quot;{plan.checkinSkippedReason}&quot;. Complete Next Action above to finish (the visit will be marked Cancelled).
+        Unable to visit — reason: &quot;{plan.checkinSkippedReason}&quot;. Complete Next Action to finish (the visit will be marked Cancelled).
       </Alert>
     );
   }

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Box, Paper, Stack, Typography, Chip, Button, LinearProgress, Checkbox, FormControlLabel,
-  MenuItem, TextField, Alert, CircularProgress, Divider,
+  Box, Paper, Stack, Typography, Chip, LinearProgress, Checkbox, FormControlLabel,
+  Alert, CircularProgress, Divider,
 } from '@mui/material';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
 import { api, errMsg } from '../api/client';
 import WorkflowTemplateSelector from './WorkflowTemplateSelector';
+import NextActionSection from './NextActionSection';
 
 interface Step { key: string; label: string; done: boolean; manual?: boolean }
 interface ChecklistItem { key: string; label: string; done: boolean }
@@ -34,21 +35,12 @@ const OUTCOMES = [
   { key: 'no_interest', label: '🔴 No Interest' },
   { key: 'need_manager', label: '🟣 Need Manager' },
 ];
-const NEXT_ACTIONS = [
-  { key: 'call_again', label: 'Call Again' }, { key: 'visit_again', label: 'Visit Again' },
-  { key: 'send_promotion', label: 'Send Promotion' }, { key: 'send_price', label: 'Send Price' },
-  { key: 'prepare_contract', label: 'Prepare Contract' }, { key: 'bring_customer', label: 'Bring Customer' },
-  { key: 'training', label: 'Training' }, { key: 'other', label: 'Other' },
-];
-
 export default function VisitWorkflowPanel({
   planId, isSales, onChanged, refreshKey,
 }: { planId: string; isSales: boolean; onChanged?: (p: WorkflowProgress) => void; refreshKey?: number }) {
   const [wf, setWf] = useState<WorkflowProgress | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
-  const [nextType, setNextType] = useState('');
-  const [nextAt, setNextAt] = useState('');
 
   const apply = useCallback((p: WorkflowProgress) => { setWf(p); onChanged?.(p); }, [onChanged]);
 
@@ -84,13 +76,6 @@ export default function VisitWorkflowPanel({
     }
     try { const { data } = await api.patch<WorkflowProgress>(`/visits/plans/${planId}/workflow/outcome`, { outcome, note }); apply(data); }
     catch (e) { setErr(errMsg(e)); }
-  };
-  const saveNext = async () => {
-    if (!nextType) return;
-    try {
-      const { data } = await api.patch<WorkflowProgress>(`/visits/plans/${planId}/workflow/next-action`, { type: nextType, at: nextAt || undefined });
-      apply(data); setNextType(''); setNextAt('');
-    } catch (e) { setErr(errMsg(e)); }
   };
 
   if (loading && !wf) return <Paper sx={{ p: 2, mb: 2, textAlign: 'center' }}><CircularProgress size={22} /></Paper>;
@@ -166,27 +151,13 @@ export default function VisitWorkflowPanel({
       </Stack>
       </>)}
 
-      {/* Next Action (auto-creates a task) — template + stage aware: only for templates whose step
-          list includes 'next_action', and never while still at the Plan stage (the screenshot
-          complaint). It stays available from Check-in onward — including the Unable-to-Check-in
-          branch, which routes here while currentStep is still 'checkin' (see RoutineVisitCheckinPrompt
-          → "Complete Next Action above"). */}
-      {wf.steps.some((s) => s.key === 'next_action') && (wf.currentStep !== 'plan' || !!wf.nextActionType) && (<>
-      <Divider sx={{ my: 1.5 }}><Typography variant="caption" color="text.secondary">Next Action</Typography></Divider>
-      {wf.nextActionType ? (
-        <Chip size="small" color="success"
-          label={`${NEXT_ACTIONS.find((n) => n.key === wf.nextActionType)?.label ?? wf.nextActionType}${wf.nextActionAt ? ` · ${new Date(wf.nextActionAt).toLocaleDateString()}` : ''} — task created`} />
-      ) : isSales ? (
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-          <TextField select size="small" label="Next action" value={nextType} onChange={(e) => setNextType(e.target.value)} sx={{ minWidth: 180 }}>
-            {NEXT_ACTIONS.map((n) => <MenuItem key={n.key} value={n.key}>{n.label}</MenuItem>)}
-          </TextField>
-          <TextField size="small" type="date" label={wf.template === 'routine_visit' ? 'Due date *' : 'When'} value={nextAt} onChange={(e) => setNextAt(e.target.value)} InputLabelProps={{ shrink: true }} />
-          {/* #routine-visit-redesign — Task + Due Date are both required for this template; other templates keep the date optional. */}
-          <Button size="small" variant="contained" onClick={saveNext} disabled={!nextType || (wf.template === 'routine_visit' && !nextAt)}>Save</Button>
-        </Stack>
-      ) : <Typography variant="body2" color="text.secondary">—</Typography>}
-      </>)}
+      {/* Next Action — extracted to <NextActionSection>. #visit-agency-redesign (Option A): for
+          Visit Agency (routine_visit) it is rendered at the END of the stage content (see
+          RoutineVisitFlow in VisitDetailPage), NOT here in the header panel above the content. Every
+          other template that uses this shared panel keeps Next Action here, unchanged. */}
+      {wf.template !== 'routine_visit' && (
+        <NextActionSection wf={wf} isSales={isSales} onChanged={apply} />
+      )}
 
       {wf.steps.some((s) => s.manual) && isSales && (
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
