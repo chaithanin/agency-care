@@ -258,10 +258,37 @@ export class AgencyMatrixService {
         visitPlanId: navigable ? vp.id : null,
       });
     }
+    // #visit-agency-fix — a completed Visit Agency VisitPlan re-keys from 'plan' → 'visit' because
+    // visitActionToMatrix() is status-driven, which orphans the RETAINED 'plan' mark (its exact-key
+    // lookup below misses, so its visitPlanId went null and the P cell fell back to the legacy dialog).
+    // Build a status-INDEPENDENT fallback: the canonical visit-family VisitPlan for each agency/date.
+    // Visit-family mirrors matchByCanonicalActionType('visit') — actionType NOT in
+    // call/visit_us/bring_customer/other — so call_appointment/call_followup (actionType 'call'),
+    // visit_us, bring_customer and 'other' are NEVER eligible (Call/Text and other families untouched).
+    // `vps` is already scoped to this employeeId + date window + status != cancelled. Deterministic:
+    // the OLDEST (createdAt ASC) qualifying plan wins, matching syncVisitPlan()'s own convention.
+    const isVisitFamilyAction = (a: string | null | undefined) =>
+      !['call', 'visit_us', 'bring_customer', 'other'].includes(a ?? '');
+    const visitFamilyByAgencyDate = new Map<string, { id: string; createdAt: number }>();
+    for (const vp of vps) {
+      if (!isVisitFamilyAction(vp.actionType)) continue;
+      const k = `${vp.agencyId}|${ymd(vp.planDate)}`;
+      const createdAt = (vp.createdAt as Date | null)?.getTime() ?? 0;
+      const prev = visitFamilyByAgencyDate.get(k);
+      if (!prev || createdAt < prev.createdAt) visitFamilyByAgencyDate.set(k, { id: vp.id, createdAt });
+    }
+
     // Link explicit plan/visit/call marks back to their VisitPlan (synthetic cells already carry it).
     for (const c of out) {
       if (!c.visitPlanId && (c.activityType === 'plan' || c.activityType === 'visit' || c.activityType === 'call')) {
         c.visitPlanId = navPlanIdByKey.get(`${c.agencyId}|${c.date}|${c.activityType}`) ?? null;
+      }
+      // #visit-agency-fix — status-independent visit-family fallback for a retained plan/visit mark
+      // whose backing Visit Agency plan re-keyed on completion. Scoped to plan/visit ONLY (never 'call'
+      // → Call/Text stays out of scope); attaches only a genuine visit-family plan, else stays null
+      // (genuinely legacy marks keep opening the legacy dialog — never /visits/undefined).
+      if (!c.visitPlanId && (c.activityType === 'plan' || c.activityType === 'visit')) {
+        c.visitPlanId = visitFamilyByAgencyDate.get(`${c.agencyId}|${c.date}`)?.id ?? null;
       }
     }
 
