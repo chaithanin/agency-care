@@ -1082,6 +1082,19 @@ function RoutineVisitCheckedInSection({
   );
 }
 
+// #report-saved-dialog — shared confirmation shown after a SUCCESSFUL report save (Visit Agency and
+// Call / Text). Stays on the current page; OK dismisses; the report remains editable/reviewable.
+function ReportSavedDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  return (
+    <Dialog open={open} onClose={onClose} maxWidth="xs">
+      <DialogTitle>Report Saved</DialogTitle>
+      <DialogActions>
+        <Button variant="contained" onClick={onClose}>OK</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
 // ---- Stage 5 (continued): Report — simplified per spec §12/§13, with POSM/Sales integrated (§14/§15) ----
 function RoutineVisitReportSection({
   plan, isSales, reload, bumpWf,
@@ -1093,9 +1106,9 @@ function RoutineVisitReportSection({
   const [problems, setProblems] = useState(plan.report?.problems ?? '');
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
+  const [reportSavedOpen, setReportSavedOpen] = useState(false);
 
   const togglePurpose = (k: string) => setPurposes((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
-  const alreadySaved = !!plan.report?.summary && !!plan.report?.conversation;
 
   const saveReport = async () => {
     setSaving(true); setErr('');
@@ -1104,6 +1117,8 @@ function RoutineVisitReportSection({
         purposes, summary: summary || undefined, conversation: result || undefined, problems: problems || undefined,
       });
       await reload(); bumpWf();
+      // #report-saved-dialog — confirm only after successful persistence + refresh (never on failure).
+      setReportSavedOpen(true);
     } catch (e: unknown) {
       const data = (e as { response?: { data?: { code?: string; message?: string } } })?.response?.data;
       if (data?.code === 'REPORT_INCOMPLETE' && data.message) setErr(data.message);
@@ -1113,8 +1128,8 @@ function RoutineVisitReportSection({
 
   return (
     <Paper sx={{ p: 2, mb: 2 }}>
+      <ReportSavedDialog open={reportSavedOpen} onClose={() => setReportSavedOpen(false)} />
       <Typography variant="h6" fontWeight={700} mb={1}>{t('vd.report')}</Typography>
-      {alreadySaved && <Alert severity="success" sx={{ mb: 2 }}>Report saved — you can still edit and re-save.</Alert>}
       {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
 
       {/* Report Purpose — independent of the Plan stage's Purpose of Visit, never auto-copied */}
@@ -1175,7 +1190,16 @@ function CallTextFlow({
   if (unable) return <CallTextNextAction plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} unable />;
   if (!commDone) return <CallTextStage plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />;
   if (!reportDone) return <CallTextReport plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />;
-  return <CallTextNextAction plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />;
+  // #callext-completed-report — once the report is done (workflow complete), keep the existing
+  // CallTextReport mounted in review/edit mode ALONGSIDE the final Next Action, mirroring how
+  // RoutineVisitReportSection stays available after checkout for Visit Agency. Same report component,
+  // same POST /report endpoint — no second report form, no backend change.
+  return (
+    <>
+      <CallTextReport plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />
+      <CallTextNextAction plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />
+    </>
+  );
 }
 
 // ---- Stage 2: Call / Text — record method + platform; or Cancel Plan / Unable to Call/Text ----
@@ -1293,6 +1317,7 @@ function CallTextReport({
   const [problems, setProblems] = useState(plan.report?.problems ?? '');
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
+  const [reportSavedOpen, setReportSavedOpen] = useState(false);
 
   const ready = !!recipientName.trim() && !!summary.trim() && !!result.trim();
   const saveReport = async () => {
@@ -1304,6 +1329,8 @@ function CallTextReport({
         conversation: result || undefined, problems: problems || undefined,
       });
       await reload(); bumpWf();
+      // #report-saved-dialog — confirm only after successful persistence + refresh (never on failure).
+      setReportSavedOpen(true);
     } catch (e: unknown) {
       const data = (e as { response?: { data?: { code?: string; message?: string } } })?.response?.data;
       setErr(data?.code === 'REPORT_INCOMPLETE' && data.message ? data.message : errMsg(e));
@@ -1312,6 +1339,7 @@ function CallTextReport({
 
   return (
     <Paper sx={{ p: 2, mb: 2 }}>
+      <ReportSavedDialog open={reportSavedOpen} onClose={() => setReportSavedOpen(false)} />
       <Typography variant="h6" fontWeight={700} mb={1}>Call / Text Report</Typography>
       {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
       <Stack spacing={2}>

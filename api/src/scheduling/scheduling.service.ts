@@ -236,6 +236,10 @@ export class SchedulingService {
       status: p.status,
       checkedIn: !!p.checkin,
       checkedOut: !!p.checkin?.checkOutAt,
+      // #my-day-labels — expose the raw workflow template so the UI can label a completed visit by
+      // its workflow (routine_visit → "Visited", call_appointment → "Called"). Additive/nullable;
+      // no new query, no change to filtering/sorting/status/date logic.
+      workflowTemplate: p.workflowTemplate ?? null,
     }));
     return {
       employee: { id: emp.id, name: emp.name, code: emp.code, position: emp.position },

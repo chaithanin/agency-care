@@ -27,6 +27,7 @@ interface Visit {
   status: string;
   checkedIn: boolean;
   checkedOut: boolean;
+  workflowTemplate?: string | null;
 }
 interface MyDay {
   employee: { name: string; position: string };
@@ -65,8 +66,16 @@ export default function MyDayPage() {
   if (!data) return <LinearProgress />;
   if (data.error) return <Typography color="error">{data.error}</Typography>;
 
+  // #my-day-labels — a COMPLETED visit is labelled by its workflow: Call / Text (call_appointment)
+  // → "Called"; every other completed workflow (Visit Agency / routine_visit + the rest) → "Visited".
+  // Non-completed states are unchanged: checked-out-not-done → "Done", checked-in → "On site",
+  // otherwise → "Pending".
   const visitStatus = (v: Visit) =>
-    v.checkedOut ? { c: 'success' as const, l: t('my.checkedOut') } : v.checkedIn ? { c: 'info' as const, l: t('my.atSite') } : v.status === 'done' ? { c: 'success' as const, l: t('my.visitedSt') } : { c: 'default' as const, l: t('my.waiting') };
+    v.status === 'done'
+      ? { c: 'success' as const, l: v.workflowTemplate === 'call_appointment' ? t('my.calledSt') : t('my.visitedSt') }
+      : v.checkedOut ? { c: 'success' as const, l: t('my.checkedOut') }
+        : v.checkedIn ? { c: 'info' as const, l: t('my.atSite') }
+          : { c: 'default' as const, l: t('my.waiting') };
 
   return (
     <Box>
