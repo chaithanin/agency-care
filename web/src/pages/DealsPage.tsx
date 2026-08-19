@@ -443,7 +443,7 @@ export default function DealsPage() {
                               >
                                 <CardContent sx={{ p: 1.25, '&:last-child': { pb: 1.25 } }}>
                                   <Typography fontWeight={600} fontSize={13} noWrap>
-                                    {d.customerName || d.dealName || d.bookingNo || '(no name)'}
+                                    {d.lead?.name || d.customerName || d.dealName || d.bookingNo || '(no name)'}
                                   </Typography>
                                   {d.agencyName && (
                                     <Typography fontSize={11} color="text.secondary" noWrap>
@@ -692,7 +692,7 @@ function DealsList({ board, onOpen, onChanged }: { board: Board; onOpen: (id: st
       case 'customer':
         return (
           <TableCell key={key}>
-            <Typography fontSize={13} fontWeight={600} noWrap>{d.customerName || d.dealName || d.bookingNo || '(no name)'}</Typography>
+            <Typography fontSize={13} fontWeight={600} noWrap>{d.lead?.name || d.customerName || d.dealName || d.bookingNo || '(no name)'}</Typography>
             {d.labels.length > 0 && (
               <Stack direction="row" spacing={0.5} sx={{ mt: 0.25 }}>
                 {d.labels.slice(0, 3).map((l) => <Chip key={l} size="small" label={l} sx={{ height: 16, fontSize: 9 }} />)}
