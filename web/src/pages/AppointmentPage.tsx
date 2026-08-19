@@ -986,7 +986,8 @@ export default function AppointmentPage() {
                   <InputLabel>Status</InputLabel>
                   <Select value={filterStatus} label="Status" onChange={e => setFilterStatus(e.target.value)}>
                     <MenuItem value="">All</MenuItem>
-                    {Object.entries(STATUS).map(([k, v]) => <MenuItem key={k} value={k}>{v.label}</MenuItem>)}
+                    {/* Management dropdown: only these business statuses (Checked In / No Show intentionally omitted). STATUS map left intact for row chips. */}
+                    {['pending', 'confirmed', 'completed', 'cancelled'].map(k => <MenuItem key={k} value={k}>{STATUS[k].label}</MenuItem>)}
                   </Select>
                 </FormControl>
                 <TextField size="small" label="From" type="date" value={filterFrom}
