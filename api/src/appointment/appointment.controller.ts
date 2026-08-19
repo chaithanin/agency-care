@@ -1,6 +1,6 @@
 import {
   Controller, Get, Post, Patch, Delete, Body, Param, Query,
-  UseGuards, NotFoundException, ForbiddenException,
+  UseGuards, NotFoundException, ForbiddenException, BadRequestException,
 } from '@nestjs/common';
 import { JwtAuthGuard, CurrentUser, Roles } from '../auth/guards';
 import { isSupportManagerPosition } from '../common/positions';
@@ -351,17 +351,12 @@ export class AppointmentController {
     if (apptAnd.length) apptWhere.AND = apptAnd;
 
     // ── VisitPlan rows (site-visit + call/text) ──────────────────────────────────
-    const planStatusValid = !status || VISIT_STATUS_VALUES.has(status);
-    const planWhere: any = {};
-    const planAnd: any[] = [];
-    if (!isAdmin) planAnd.push({ employee: { userId } });
-    if (saleId) planAnd.push({ employee: { userId: saleId } });
-    if (search) planAnd.push({ agency: { name: { contains: search, mode: 'insensitive' } } });
-    if (status && planStatusValid) planWhere.status = status;
-    if (agencyId) planWhere.agencyId = agencyId;
-    if (guidedCategory) planWhere.workflowTemplate = category;
-    if (fromBound || toBound) planWhere.planDate = { ...(fromBound ? { gte: fromBound } : {}), ...(toBound ? { lte: toBound } : {}) };
-    if (planAnd.length) planWhere.AND = planAnd;
+    // #all-appointments — shared secure filter builder (also used by the Phase 2 report export). A
+    // guided Category restricts to that workflowTemplate; "All" imposes no template restriction here.
+    const { where: planWhere, planStatusValid } = this.buildGuidedPlanWhere(userId, isAdmin, {
+      saleId, search, status, agencyId, fromBound, toBound,
+      workflowTemplate: guidedCategory ? category : undefined,
+    });
 
     const includeAppts = !guidedCategory;         // guided Category → workflow rows only
     const includePlans = planStatusValid;         // Appointment-only status → no plan can match it
@@ -421,6 +416,97 @@ export class AppointmentController {
     });
 
     return { total: apptTotal + planTotal, items: merged.slice(skip, skip + take) };
+  }
+
+  // #all-appointments — the ONE secure VisitPlan filter builder shared by the All Appointments list
+  // (Phase 1) and the management report export (Phase 2), so screen and PDF apply identical semantics:
+  // ownership AND seller AND search (each an AND clause — search/seller can never replace ownership),
+  // status only when it is a valid VisitStatus, agency, scheduled-date bounds, and an optional
+  // workflowTemplate restriction (a single template, or { in: [...] } for guided-only exports).
+  private buildGuidedPlanWhere(
+    userId: string,
+    isAdmin: boolean,
+    o: {
+      saleId?: string; search?: string; status?: string; agencyId?: string;
+      fromBound?: Date; toBound?: Date; workflowTemplate?: string | { in: string[] };
+    },
+  ): { where: any; planStatusValid: boolean } {
+    const planStatusValid = !o.status || VISIT_STATUS_VALUES.has(o.status);
+    const where: any = {};
+    const and: any[] = [];
+    if (!isAdmin) and.push({ employee: { userId } });          // ownership (never replaced)
+    if (o.saleId) and.push({ employee: { userId: o.saleId } }); // seller — intersects ownership
+    if (o.search) and.push({ agency: { name: { contains: o.search, mode: 'insensitive' } } });
+    if (o.status && planStatusValid) where.status = o.status;
+    if (o.agencyId) where.agencyId = o.agencyId;
+    if (o.workflowTemplate) where.workflowTemplate = o.workflowTemplate;
+    if (o.fromBound || o.toBound) where.planDate = { ...(o.fromBound ? { gte: o.fromBound } : {}), ...(o.toBound ? { lte: o.toBound } : {}) };
+    if (and.length) where.AND = and;
+    return { where, planStatusValid };
+  }
+
+  // #all-appointments-report (Phase 2) — management PDF dataset. Uses the SAME secure filter semantics
+  // as the All Appointments list, restricted to the two GUIDED workflow families only (routine_visit /
+  // call_appointment) — plain Appointment rows are never included. Bounded to a required date range of
+  // at most 3 months (validated, never silently truncated). Returns structured report-template fields.
+  @Get('report-export')
+  async reportExport(
+    @CurrentUser('id') userId: string,
+    @CurrentUser('role') role: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('search') search?: string,
+    @Query('status') status?: string,
+    @Query('saleId') saleId?: string,
+    @Query('agencyId') agencyId?: string,
+    @Query('category') category?: string,
+  ) {
+    if (!from || !to) throw new BadRequestException('Select a From and To date (max 3 months) to export.');
+    const fromBound = new Date(`${from}T00:00:00.000Z`);
+    const toBound = new Date(`${to}T23:59:59.999Z`);
+    if (isNaN(fromBound.getTime()) || isNaN(toBound.getTime())) throw new BadRequestException('Invalid date range.');
+    if (toBound < fromBound) throw new BadRequestException('The To date is before the From date.');
+    const maxTo = new Date(fromBound);
+    maxTo.setUTCMonth(maxTo.getUTCMonth() + 3);
+    if (toBound > maxTo) throw new BadRequestException('The export date range cannot exceed 3 months.');
+
+    const isAdmin = ['manager', 'super_admin', 'admin'].includes(role);
+    // Guided-only: a specific guided Category → that template; "All" → both guided templates. Plain
+    // Appointment rows are excluded by construction (this endpoint never queries the Appointment table).
+    const workflowTemplate: string | { in: string[] } =
+      category === 'routine_visit' || category === 'call_appointment'
+        ? category
+        : { in: ['routine_visit', 'call_appointment'] };
+    const { where, planStatusValid } = this.buildGuidedPlanWhere(userId, isAdmin, {
+      saleId, search, status, agencyId, fromBound, toBound, workflowTemplate,
+    });
+    // An Appointment-only status (e.g. completed/no_show) can never match a guided VisitPlan → no rows.
+    if (!planStatusValid) return { from, to, rows: [] as any[] };
+
+    const plans = await this.db.visitPlan.findMany({
+      where,
+      orderBy: [{ planDate: 'desc' }, { id: 'desc' }],
+      include: {
+        agency: { select: { id: true, name: true, code: true } },
+        employee: { select: { id: true, name: true, user: { select: { id: true, name: true } } } },
+        report: { select: { summary: true, conversation: true, problems: true } },
+      },
+    });
+
+    const rows = (plans as any[]).map((p) => ({
+      date: p.planDate,                                   // Date — scheduled/activity date (planDate)
+      salesperson: p.employee?.user?.name ?? p.employee?.name ?? null, // Salesperson
+      agency: p.agency ? { name: p.agency.name, code: p.agency.code } : null, // Agency
+      workflowTemplate: p.workflowTemplate ?? null,       // Category discriminator (labelled on the client)
+      planNote: p.note ?? null,                           // Plan Note — VisitPlan.note (Planning Notes)
+      discussion: p.report?.summary ?? null,              // Discussion — VisitReport.summary
+      resultNextAction: p.report?.conversation ?? null,   // Result / Next Action — VisitReport.conversation (free text)
+      issue: p.report?.problems ?? null,                  // Issue — VisitReport.problems
+      nextAction: p.nextActionType ?? null,               // Next Action — structured VisitPlan.nextActionType
+      due: p.nextActionAt ?? null,                        // Due — VisitPlan.nextActionAt
+      status: p.status,                                   // Status — VisitPlan.status (latest lifecycle status)
+    }));
+    return { from, to, rows };
   }
 
   @Post()
