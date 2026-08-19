@@ -111,6 +111,17 @@ function fmtTime(isoStr?: string) {
 function toBKKDate(d: Date) {
   return d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
 }
+// #all-appointments — management Category = workflow family (canonical: VisitPlan.workflowTemplate).
+const CATEGORY_OPTIONS = [
+  { key: 'routine_visit', label: 'Visit Agency' },
+  { key: 'call_appointment', label: 'Call / Text' },
+];
+const APPT_LIST_PAGE_SIZE = 50;
+function categoryLabel(a: { workflowTemplate?: string | null; meetingType?: string }) {
+  if (a.workflowTemplate === 'routine_visit') return 'Visit Agency';
+  if (a.workflowTemplate === 'call_appointment') return 'Call / Text';
+  return MEETING_TYPES.find(m => m.key === a.meetingType)?.label ?? a.meetingType ?? '—';
+}
 function makeBKK(date: string, time: string) {
   return `${date}T${time}:00+07:00`;
 }
@@ -148,6 +159,7 @@ interface CalendarEvent {
 }
 interface Appointment {
   id: string; sourceType?: string; apptNo: string; status: string; apptType: string; meetingType: string;
+  workflowTemplate?: string | null; // #all-appointments — Category discriminator (routine_visit / call_appointment)
   apptDate: string; startTime: string; endTime: string;
   agency: { id: string; name: string; code: string; phone?: string };
   sale?: { id: string; name: string };
@@ -254,6 +266,7 @@ export default function AppointmentPage() {
   const [filterSeller, setFilterSeller] = useState('');
   const [filterAgency, setFilterAgency] = useState('');
   const [filterCategory, setFilterCategory] = useState('');
+  const [listPage, setListPage] = useState(0); // #all-appointments — 0-based page for server pagination
 
   const [agencyOpts, setAgencyOpts] = useState<AgencyOpt[]>([]);
   const [userOpts, setUserOpts] = useState<UserOpt[]>([]);
@@ -286,30 +299,31 @@ export default function AppointmentPage() {
       const p = new URLSearchParams({ from: toBKKDate(from), to: toBKKDate(to) });
       if (filterSearch) p.set('search', filterSearch);
       if (filterSeller) p.set('saleId', filterSeller);
-      if (filterCategory) p.set('meetingType', filterCategory);
+      // #all-appointments — Category now means workflow family (list-only); the calendar does not filter by it.
       const r = await api.get<CalendarEvent[]>(`/appointments/calendar?${p}`);
       setEvents(r.data);
     } catch { /* ignore */ }
-  }, [calMode, curDate, filterSearch, filterSeller, filterCategory]);
+  }, [calMode, curDate, filterSearch, filterSeller]);
 
   const fetchList = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const p = new URLSearchParams({ limit: '50', offset: '0' });
+      const p = new URLSearchParams({ limit: String(APPT_LIST_PAGE_SIZE), offset: String(listPage * APPT_LIST_PAGE_SIZE) });
       if (filterStatus) p.set('status', filterStatus);
       if (filterSearch) p.set('search', filterSearch);
       if (filterFrom) p.set('from', filterFrom);
       if (filterTo) p.set('to', filterTo);
       if (filterSeller) p.set('saleId', filterSeller);
       if (filterAgency) p.set('agencyId', filterAgency);
-      if (filterCategory) p.set('meetingType', filterCategory);
+      // #all-appointments — Category → workflow family (backend keys on VisitPlan.workflowTemplate).
+      if (filterCategory) p.set('category', filterCategory);
       const r = await api.get<{ total: number; items: Appointment[] }>(`/appointments?${p}`);
       setAppts(r.data.items);
       setApptTotal(r.data.total);
     } catch { setError('Failed to load data'); }
     finally { setLoading(false); }
-  }, [filterStatus, filterSearch, filterFrom, filterTo, filterSeller, filterAgency, filterCategory]);
+  }, [filterStatus, filterSearch, filterFrom, filterTo, filterSeller, filterAgency, filterCategory, listPage]);
 
   const fetchDetail = useCallback(async (id: string) => {
     try { const r = await api.get<Appointment>(`/appointments/${id}`); setDetail(r.data); } catch { /* ignore */ }
@@ -318,6 +332,8 @@ export default function AppointmentPage() {
   useEffect(() => { fetchDashboard(); }, [fetchDashboard]);
   useEffect(() => { if (view === 'calendar' || exportDialogOpen) fetchEvents(); }, [view, exportDialogOpen, fetchEvents]);
   useEffect(() => { if (view === 'list') fetchList(); }, [view, fetchList]);
+  // #all-appointments — any filter change returns to the first page (avoids landing on an out-of-range offset).
+  useEffect(() => { setListPage(0); }, [filterStatus, filterSearch, filterFrom, filterTo, filterSeller, filterAgency, filterCategory]);
   useEffect(() => { if (detailId) fetchDetail(detailId); }, [detailId, fetchDetail]);
   // real-time: refetch the current view + dashboard when data changes from another device
   useRealtime(['appointments', 'plans', 'visits', 'matrix'], () => {
@@ -741,7 +757,7 @@ export default function AppointmentPage() {
                   <InputLabel>Category</InputLabel>
                   <Select value={filterCategory} label="Category" onChange={e => setFilterCategory(e.target.value)}>
                     <MenuItem value="">All</MenuItem>
-                    {MEETING_TYPES.map(m => <MenuItem key={m.key} value={m.key}>{m.label}</MenuItem>)}
+                    {CATEGORY_OPTIONS.map(m => <MenuItem key={m.key} value={m.key}>{m.label}</MenuItem>)}
                   </Select>
                 </FormControl>
                 <Button size="small" variant="contained" onClick={fetchEvents}>Search</Button>
@@ -946,7 +962,7 @@ export default function AppointmentPage() {
                   <InputLabel>Category</InputLabel>
                   <Select value={filterCategory} label="Category" onChange={e => setFilterCategory(e.target.value)}>
                     <MenuItem value="">All</MenuItem>
-                    {MEETING_TYPES.map(m => <MenuItem key={m.key} value={m.key}>{m.label}</MenuItem>)}
+                    {CATEGORY_OPTIONS.map(m => <MenuItem key={m.key} value={m.key}>{m.label}</MenuItem>)}
                   </Select>
                 </FormControl>
 
@@ -975,7 +991,16 @@ export default function AppointmentPage() {
           <Paper sx={{ overflowX: 'auto' }}>
             {loading ? <Box p={6} textAlign="center"><CircularProgress /></Box> : (
               <>
-                <Box px={2} py={1}><Typography variant="caption" color="text.secondary">Total {apptTotal} records</Typography></Box>
+                <Stack direction="row" alignItems="center" justifyContent="space-between" px={2} py={1} flexWrap="wrap" gap={1}>
+                  <Typography variant="caption" color="text.secondary">
+                    Total {apptTotal} records{apptTotal > 0 ? ` · showing ${listPage * APPT_LIST_PAGE_SIZE + 1}–${Math.min((listPage + 1) * APPT_LIST_PAGE_SIZE, apptTotal)}` : ''}
+                  </Typography>
+                  <Stack direction="row" spacing={0.5} alignItems="center">
+                    <Button size="small" disabled={listPage === 0} onClick={() => setListPage(p => Math.max(0, p - 1))}>Prev</Button>
+                    <Typography variant="caption" color="text.secondary">Page {listPage + 1} / {Math.max(1, Math.ceil(apptTotal / APPT_LIST_PAGE_SIZE))}</Typography>
+                    <Button size="small" disabled={(listPage + 1) * APPT_LIST_PAGE_SIZE >= apptTotal} onClick={() => setListPage(p => p + 1)}>Next</Button>
+                  </Stack>
+                </Stack>
                 {isMobile ? (
                   /* ── Mobile: card view ── */
                   <Stack spacing={1} sx={{ p: 1.5 }}>
@@ -993,7 +1018,7 @@ export default function AppointmentPage() {
                           {new Date(a.apptDate).toLocaleDateString('en-GB')} · {fmtTime(a.startTime)}–{fmtTime(a.endTime)}
                         </Typography>
                         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap mt={0.75}>
-                          <Chip label={MEETING_TYPES.find(m => m.key === a.meetingType)?.label ?? a.meetingType}
+                          <Chip label={categoryLabel(a)}
                             size="small" sx={{ bgcolor: getColor(a.apptType, a.meetingType), color: '#fff', fontWeight: 600 }} />
                           {a.meetingRoom && <Typography variant="caption" color="text.secondary">🚪 {a.meetingRoom}</Typography>}
                           {a.sale?.name && <Typography variant="caption" color="text.secondary">👤 {a.sale.name}</Typography>}
@@ -1002,34 +1027,32 @@ export default function AppointmentPage() {
                     ))}
                   </Stack>
                 ) : (
-                <Table id="appointments-table" size="small" sx={{ minWidth: 720 }}>
+                <Table id="appointments-table" size="small" sx={{ minWidth: 680 }}>
                   <TableHead>
                     <TableRow sx={{ bgcolor: 'action.hover' }}>
-                      {['No.','Date','Time','Agency','Type','Room','Sales','Status',''].map(h => (
+                      {['Date','Time','Salesperson','Agency','Category','Status','Report'].map(h => (
                         <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>
                       ))}
                     </TableRow>
                   </TableHead>
                   <TableBody>
                     {appts.length === 0 ? (
-                      <TableRow><TableCell colSpan={9} align="center" sx={{ py: 6, color: 'text.secondary' }}>No appointments</TableCell></TableRow>
+                      <TableRow><TableCell colSpan={7} align="center" sx={{ py: 6, color: 'text.secondary' }}>No appointments</TableCell></TableRow>
                     ) : appts.map(a => (
                       <TableRow key={a.id} hover sx={{ cursor: 'pointer' }} onClick={() => openRow(a)}>
-                        <TableCell><Typography variant="body2" fontWeight={700} color="primary">{a.apptNo}</Typography></TableCell>
                         <TableCell><Typography variant="body2">{new Date(a.apptDate).toLocaleDateString('en-GB')}</Typography></TableCell>
-                        <TableCell><Typography variant="body2">{fmtTime(a.startTime)}–{fmtTime(a.endTime)}</Typography></TableCell>
+                        <TableCell><Typography variant="body2">{a.startTime ? `${fmtTime(a.startTime)}–${fmtTime(a.endTime)}` : '—'}</Typography></TableCell>
+                        <TableCell><Typography variant="body2">{a.sale?.name ?? '—'}</Typography></TableCell>
                         <TableCell>
                           <Typography variant="body2" fontWeight={600}>{a.agency?.name}</Typography>
                           <Typography variant="caption" color="text.secondary">{a.agency?.code}</Typography>
                         </TableCell>
                         <TableCell>
-                          <Chip label={MEETING_TYPES.find(m => m.key === a.meetingType)?.label ?? a.meetingType}
+                          <Chip label={categoryLabel(a)}
                             size="small" sx={{ bgcolor: getColor(a.apptType, a.meetingType), color: '#fff', fontWeight: 600 }} />
                         </TableCell>
-                        <TableCell><Typography variant="body2">{a.meetingRoom ?? '—'}</Typography></TableCell>
-                        <TableCell><Typography variant="body2">{a.sale?.name ?? '—'}</Typography></TableCell>
                         <TableCell><StatusChip s={a.status} /></TableCell>
-                        <TableCell><Tooltip title="Details"><IconButton size="small"><Assignment /></IconButton></Tooltip></TableCell>
+                        <TableCell><Tooltip title="Report"><IconButton size="small"><Assignment /></IconButton></Tooltip></TableCell>
                       </TableRow>
                     ))}
                   </TableBody>

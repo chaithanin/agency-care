@@ -30,6 +30,13 @@ function apptColor(apptType: string, meetingType?: string): string {
   return map[meetingType ?? ''] ?? '#2563EB';
 }
 
+// #all-appointments — valid VisitPlan.status (VisitStatus enum) members. A status filter that is NOT
+// one of these (e.g. the Appointment-only checked_in/completed/no_show) can never match a VisitPlan,
+// so applying it to the plan query would throw (Prisma invalid-enum) and silently drop ALL plan rows.
+const VISIT_STATUS_VALUES = new Set([
+  'pending', 'waiting_confirmation', 'confirmed', 'rescheduled', 'on_route', 'done', 'postponed', 'cancelled',
+]);
+
 @UseGuards(JwtAuthGuard)
 @Controller('appointments')
 export class AppointmentController {
@@ -304,89 +311,116 @@ export class AppointmentController {
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('agencyId') agencyId?: string,
+    @Query('saleId') saleId?: string,
+    @Query('category') category?: string,
   ) {
     const isAdmin = ['manager', 'super_admin', 'admin'].includes(role);
     const take = Math.min(parseInt(limit) || 50, 200);
     const skip = parseInt(offset) || 0;
+    // #all-appointments — fetch a page-bounded slice from EACH source. The merged page [skip, skip+take)
+    // is always contained in the union of the top (skip+take) of each source (both are ordered by the
+    // same key), so this is exact (no missing/duplicate rows) and removes the old silent 500-row cap.
+    const fetchTo = skip + take;
 
-    const where: any = { deletedAt: null };
-    if (!isAdmin) {
-      where.OR = [{ saleId: userId }, { closerId: userId }, { createdById: userId }];
-    }
-    if (status) where.status = status;
-    if (agencyId) where.agencyId = agencyId;
-    if (from) where.apptDate = { ...where.apptDate, gte: new Date(from) };
-    if (to) where.apptDate = { ...where.apptDate, lte: new Date(to) };
-    if (search) {
-      where.OR = [
-        { agency: { name: { contains: search, mode: 'insensitive' } } },
-        { apptNo: { contains: search, mode: 'insensitive' } },
-        { contactPerson: { contains: search, mode: 'insensitive' } },
-      ];
-    }
+    // #all-appointments — Bangkok-safe inclusive date bounds (apptDate/planDate are @db.Date), following
+    // the dashboard() convention: a whole BKK day = [YYYY-MM-DDT00:00:00.000Z, YYYY-MM-DDT23:59:59.999Z].
+    const fromBound = from ? new Date(`${from}T00:00:00.000Z`) : undefined;
+    const toBound = to ? new Date(`${to}T23:59:59.999Z`) : undefined;
 
-    // Site-visit plans (created from /plans "+ Add Plan") must appear here too
+    // #all-appointments — management "Category" = workflow family, keyed on VisitPlan.workflowTemplate
+    // (routine_visit → Visit Agency, call_appointment → Call/Text). Never actionType / meetingType.
+    // A guided Category shows workflow rows only → plain Appointment rows are suppressed for it.
+    const guidedCategory = category === 'routine_visit' || category === 'call_appointment';
+
+    // ── Appointment rows ─────────────────────────────────────────────────────────
+    // #all-appointments-security — ownership, seller and search are SEPARATE AND clauses (each may hold
+    // its own OR). Search/seller can NEVER replace the non-admin ownership scope (the old bug); a
+    // non-admin's saleId filter can only ever intersect their own records.
+    const apptWhere: any = { deletedAt: null };
+    const apptAnd: any[] = [];
+    if (!isAdmin) apptAnd.push({ OR: [{ saleId: userId }, { closerId: userId }, { createdById: userId }] });
+    if (saleId) apptAnd.push({ saleId });
+    if (search) apptAnd.push({ OR: [
+      { agency: { name: { contains: search, mode: 'insensitive' } } },
+      { apptNo: { contains: search, mode: 'insensitive' } },
+      { contactPerson: { contains: search, mode: 'insensitive' } },
+    ] });
+    if (status) apptWhere.status = status; // Appointment.status is a free String — its own vocabulary
+    if (agencyId) apptWhere.agencyId = agencyId;
+    if (fromBound || toBound) apptWhere.apptDate = { ...(fromBound ? { gte: fromBound } : {}), ...(toBound ? { lte: toBound } : {}) };
+    if (apptAnd.length) apptWhere.AND = apptAnd;
+
+    // ── VisitPlan rows (site-visit + call/text) ──────────────────────────────────
+    const planStatusValid = !status || VISIT_STATUS_VALUES.has(status);
     const planWhere: any = {};
-    if (from) planWhere.planDate = { ...planWhere.planDate, gte: new Date(from) };
-    if (to) planWhere.planDate = { ...planWhere.planDate, lte: new Date(to) };
+    const planAnd: any[] = [];
+    if (!isAdmin) planAnd.push({ employee: { userId } });
+    if (saleId) planAnd.push({ employee: { userId: saleId } });
+    if (search) planAnd.push({ agency: { name: { contains: search, mode: 'insensitive' } } });
+    if (status && planStatusValid) planWhere.status = status;
     if (agencyId) planWhere.agencyId = agencyId;
-    if (status) planWhere.status = status;
-    if (!isAdmin) planWhere.employee = { userId };
+    if (guidedCategory) planWhere.workflowTemplate = category;
+    if (fromBound || toBound) planWhere.planDate = { ...(fromBound ? { gte: fromBound } : {}), ...(toBound ? { lte: toBound } : {}) };
+    if (planAnd.length) planWhere.AND = planAnd;
 
-    const [appts, plans] = await Promise.all([
-      this.db.appointment.findMany({
-        where,
-        orderBy: [{ apptDate: 'desc' }, { startTime: 'desc' }],
-        take: 500,
+    const includeAppts = !guidedCategory;         // guided Category → workflow rows only
+    const includePlans = planStatusValid;         // Appointment-only status → no plan can match it
+
+    const [apptTotal, planTotal, appts, plans] = await Promise.all([
+      includeAppts ? this.db.appointment.count({ where: apptWhere }) : Promise.resolve(0),
+      includePlans ? this.db.visitPlan.count({ where: planWhere }) : Promise.resolve(0),
+      includeAppts ? this.db.appointment.findMany({
+        where: apptWhere,
+        orderBy: [{ apptDate: 'desc' }, { id: 'desc' }],
+        take: fetchTo,
         include: {
           agency: { select: { id: true, name: true, code: true } },
           sale: { select: { id: true, name: true } },
           closer: { select: { id: true, name: true } },
           report: { select: { id: true, interestScore: true } },
         },
-      }),
-      this.db.visitPlan.findMany({
+      }) : Promise.resolve([] as any[]),
+      includePlans ? this.db.visitPlan.findMany({
         where: planWhere,
-        orderBy: [{ planDate: 'desc' }],
-        take: 500,
+        orderBy: [{ planDate: 'desc' }, { id: 'desc' }],
+        take: fetchTo,
         include: {
           agency: { select: { id: true, name: true, code: true } },
           employee: { select: { id: true, name: true, user: { select: { id: true, name: true } } } },
         },
-      }).catch(() => [] as any[]),
+      }).catch(() => [] as any[]) : Promise.resolve([] as any[]),
     ]);
 
     // Map site-visit plans into the appointment row shape (sourceType tells them apart)
-    const planItems = (plans as any[])
-      .filter((p) => {
-        if (!search) return true;
-        return (p.agency?.name ?? '').toLowerCase().includes(search.toLowerCase());
-      })
-      .map((p) => ({
-        id: p.id,
-        sourceType: 'site_visit' as const,
-        apptNo: `PLAN-${String(p.id).slice(-6).toUpperCase()}`,
-        status: p.status,
-        apptType: 'site_visit',
-        meetingType: p.actionType ?? 'visit',
-        apptDate: p.planDate,
-        startTime: null,
-        endTime: null,
-        agency: p.agency,
-        sale: p.employee?.user ? { id: p.employee.user.id, name: p.employee.user.name } : (p.employee ? { id: p.employee.id, name: p.employee.name } : undefined),
-        closer: undefined,
-        notes: p.note ?? undefined,
-        purpose: p.requestDetails ?? undefined,
-        report: undefined,
-      }));
+    const planItems = (plans as any[]).map((p) => ({
+      id: p.id,
+      sourceType: 'site_visit' as const,
+      apptNo: `PLAN-${String(p.id).slice(-6).toUpperCase()}`,
+      status: p.status,
+      apptType: 'site_visit',
+      meetingType: p.actionType ?? 'visit',
+      workflowTemplate: p.workflowTemplate ?? null, // #all-appointments — canonical Category discriminator
+      apptDate: p.planDate,
+      startTime: null,
+      endTime: null,
+      agency: p.agency,
+      sale: p.employee?.user ? { id: p.employee.user.id, name: p.employee.user.name } : (p.employee ? { id: p.employee.id, name: p.employee.name } : undefined),
+      closer: undefined,
+      notes: p.note ?? undefined,
+      purpose: p.requestDetails ?? undefined,
+      report: undefined,
+    }));
 
-    const apptItems = appts.map((a) => ({ ...a, sourceType: 'appointment' as const }));
+    const apptItems = (appts as any[]).map((a) => ({ ...a, sourceType: 'appointment' as const, workflowTemplate: null }));
 
-    const merged = [...apptItems, ...planItems].sort(
-      (x: any, y: any) => new Date(y.apptDate).getTime() - new Date(x.apptDate).getTime(),
-    );
+    // #all-appointments — deterministic newest-first union order (apptDate desc, then id desc) matching
+    // each source's orderBy, so a page slice never drops or duplicates a boundary row.
+    const merged = [...apptItems, ...planItems].sort((x: any, y: any) => {
+      const d = new Date(y.apptDate).getTime() - new Date(x.apptDate).getTime();
+      return d !== 0 ? d : String(y.id).localeCompare(String(x.id));
+    });
 
-    return { total: merged.length, items: merged.slice(skip, skip + take) };
+    return { total: apptTotal + planTotal, items: merged.slice(skip, skip + take) };
   }
 
   @Post()
