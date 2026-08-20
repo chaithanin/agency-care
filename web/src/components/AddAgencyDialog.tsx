@@ -34,7 +34,6 @@ import {
   useTheme,
 } from '@mui/material';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
-import MyLocationIcon from '@mui/icons-material/MyLocation';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import Block from '@mui/icons-material/Block';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
@@ -468,35 +467,6 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
   // ── Sales score ──────────────────────────────────────────────────────────
   const salesScore = SCORE_LABEL(Number(form.totalUnitsSold) || 0);
 
-  const [resolvingLink, setResolvingLink] = useState(false);
-
-  // ── Extract coordinates from a Google Maps link ──────────────────────────────────────────
-  const mapFromLink = async () => {
-    const url = (form.locationLink || '').trim();
-    if (!url) { setError('Paste a Google Maps link in the Location Link field first'); return; }
-    const pats = [
-      /@(-?\d{1,2}\.\d+),(-?\d{2,3}\.\d+)/,
-      /!3d(-?\d{1,2}\.\d+)!4d(-?\d{2,3}\.\d+)/,
-      /[?&](?:q|ll|sll|daddr|destination)=(-?\d{1,2}\.\d+),\s*(-?\d{2,3}\.\d+)/,
-      /(-?\d{1,2}\.\d{4,}),\s*(-?\d{2,3}\.\d{4,})/,
-    ];
-    for (const p of pats) {
-      const m = url.match(p);
-      if (m) { setStr('latitude', m[1]); setStr('longitude', m[2]); setError(''); return; }
-    }
-    // Cannot read directly from the link (e.g. shortened maps.app.goo.gl) → let the backend follow the redirect
-    setResolvingLink(true);
-    try {
-      const { data } = await api.post<{ latitude: number; longitude: number }>('/agencies/resolve-link', { url });
-      setStr('latitude', String(data.latitude));
-      setStr('longitude', String(data.longitude));
-      setError('');
-    } catch (e: any) {
-      setError(e?.response?.data?.message ?? 'No coordinates found in the link — try a full Google Maps link containing @lat,long');
-    } finally {
-      setResolvingLink(false);
-    }
-  };
 
   // ── Property types ────────────────────────────────────────────────────────
   const togglePropertyType = (pt: string) => {
@@ -1016,28 +986,16 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                 />
               </Stack>
 
-              {/* Google Map Link — the coordinates are captured from here (no manual lat/long entry). */}
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems="center">
-                <TextField
-                  label={form.officeType === 'non_physical' ? "Google Map Link" : "Google Map Link *"}
-                  error={!editFor && !!form.officeType && form.officeType !== 'non_physical' && !form.locationLink.trim()}
-                  value={form.locationLink}
-                  onChange={(e) => setStr('locationLink', e.target.value)}
-                  size="small"
-                  placeholder="Paste a Google Maps link containing @lat,long"
-                  sx={{ flex: 1 }}
-                />
-                <Button
-                  variant="contained"
-                  size="small"
-                  startIcon={resolvingLink ? <CircularProgress size={16} color="inherit" /> : <MyLocationIcon />}
-                  onClick={mapFromLink}
-                  disabled={resolvingLink}
-                  sx={{ whiteSpace: 'nowrap', flexShrink: 0 }}
-                >
-                  {resolvingLink ? 'Fetching...' : 'Get Coordinates from Link'}
-                </Button>
-              </Stack>
+              {/* Google Map Link — stored as the agency's map URL. */}
+              <TextField
+                label={form.officeType === 'non_physical' ? "Google Map Link" : "Google Map Link *"}
+                error={!editFor && !!form.officeType && form.officeType !== 'non_physical' && !form.locationLink.trim()}
+                value={form.locationLink}
+                onChange={(e) => setStr('locationLink', e.target.value)}
+                size="small"
+                placeholder="Paste a Google Maps link"
+                fullWidth
+              />
 
               {/* Agency Photo — persisted via the existing photos[] array (at least 1 required). */}
               <Box>
