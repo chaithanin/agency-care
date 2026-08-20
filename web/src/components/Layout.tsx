@@ -37,7 +37,6 @@ import StorefrontRoundedIcon from '@mui/icons-material/StorefrontRounded';
 import MyLocationRoundedIcon from '@mui/icons-material/MyLocationRounded';
 import EventNoteRoundedIcon from '@mui/icons-material/EventNoteRounded';
 import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
-import RouteRoundedIcon from '@mui/icons-material/RouteRounded';
 import PsychologyRoundedIcon from '@mui/icons-material/PsychologyRounded';
 import TodayRoundedIcon from '@mui/icons-material/TodayRounded';
 import AssignmentRoundedIcon from '@mui/icons-material/AssignmentRounded';
@@ -286,11 +285,10 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
       { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
       { to: '/regulations', label: 'Rules & Regulations', icon: <MenuBookRoundedIcon /> },
-    { to: '/help-requests', label: 'Request Help', icon: <HelpOutlineRoundedIcon /> },
     { to: '/my-visits', label: 'Activity Plan', icon: <DirectionsWalkRoundedIcon /> },
     { to: '/management/my-tasks', label: 'My Tasks', icon: <AssignmentRoundedIcon /> },
     { to: '/customers', label: 'Lead Registration', icon: <PeopleAltRoundedIcon /> },
-    { to: '/agencies', label: 'Agency', icon: <StorefrontRoundedIcon /> },
+    { to: '/agencies', label: 'Agency List', icon: <StorefrontRoundedIcon /> },
     { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },
     { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
     { to: '/deals', label: 'Lead Status', icon: <ViewKanbanRoundedIcon /> },
@@ -298,11 +296,8 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
     { to: '/price-list', label: 'Price List', icon: <ApartmentRoundedIcon /> },
     { to: '/my-day', label: 'My Day', icon: <TodayRoundedIcon /> },
-    { to: '/route', label: 'Route', icon: <RouteRoundedIcon /> },
     { to: '/tasks', label: 'Task', icon: <AssignmentRoundedIcon /> },
-    { to: '/workflows', label: 'Workflow', icon: <AccountTreeRoundedIcon /> },
-    { to: '/venio', label: 'Venio (previous data)', icon: <HandshakeRoundedIcon /> },
-    { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
+    { to: '/help-requests', label: 'Request Help', icon: <HelpOutlineRoundedIcon /> },
   ];
   // HR / Marketing — office roles: announcements + help desk, not the field tools
   const staffNav = [
