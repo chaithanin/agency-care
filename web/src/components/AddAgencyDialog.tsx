@@ -189,28 +189,28 @@ export const OFFICE_TYPES: { value: string; label: string }[] = [
  */
 function missingProfile(f: FormState): string[] {
   const miss: string[] = [];
-  // 1-2. Contact — ต้องติดต่อ agency ได้
+  // 1. Contact — ต้องติดต่อ agency ได้
   if (!f.email.trim()) miss.push('Email (Section 1)');
   if (!f.ownerName.trim()) miss.push('Owner / Contact Person (Section 1)');
+  if (!f.phone.trim()) miss.push('Phone (Section 1)');
   // 3. Sales — agency ใหม่ยังไม่มีประวัติการขาย
   if (!f.isNewAgency) {
     if (!f.lastSaleDate) miss.push('Last Sale Date (Section 3)');
     if (f.lastUnitsSold === '') miss.push('Last Units Sold (Section 3)');
     if (f.totalUnitsSold === '') miss.push('Total Units Sold (Section 3)');
   }
-  // 4. Office
+  // 4. Office — Latitude/Longitude are captured from the Google Map Link, not entered by hand.
   if (!f.officeType) miss.push('Office Type (Section 4)');
   if (!f.province.trim()) miss.push('Province (Section 4)');
   if (!f.zone.trim()) miss.push('Zone (Section 4)');
-  if (f.officeType && f.officeType !== 'non_physical') {
-    if (!f.address.trim()) miss.push('Address (Section 4)');
-    if (f.latitude === '') miss.push('Latitude (Section 4)');
-    if (f.longitude === '') miss.push('Longitude (Section 4)');
+  if (f.officeType) {
+    if (!f.address.trim()) miss.push(f.officeType === 'non_physical' ? 'Personal Address (Section 4)' : 'Address (Section 4)');
+    if (f.officeType !== 'non_physical' && !f.locationLink.trim()) miss.push('Google Map Link (Section 4)');
   }
-  // 5. Photos + marketing
-  if (!f.photos.length) miss.push('Agency Photos — at least 1 (Section 5)');
-  if (f.numSalesAgents === '') miss.push('Number of Sales Agents (Section 5)');
-  // 6. Existing project / relationship
+  // Agency photo + sales agents (part of Office Information)
+  if (!f.photos.length) miss.push('Agency Photo — at least 1 (Section 4)');
+  if (f.numSalesAgents === '') miss.push('Number of Sales Agents (Section 4)');
+  // 5. Existing project / relationship (Social Media)
   if (!f.existingRelationship) miss.push('Existing Project / Relationship (Section 6)');
   else if (f.existingRelationship === 'have'
     && ![f.facebook, f.instagram, f.tiktok, f.linkedin, f.otherSocial].some((v) => v.trim())) {
@@ -223,16 +223,19 @@ function missingProfile(f: FormState): string[] {
 
 function Section({
   title,
-  defaultExpanded = false,
+  expanded,
+  onToggle,
   children,
 }: {
   title: string;
-  defaultExpanded?: boolean;
+  expanded: boolean;
+  onToggle: () => void;
   children: React.ReactNode;
 }) {
   return (
     <Accordion
-      defaultExpanded={defaultExpanded}
+      expanded={expanded}
+      onChange={onToggle}
       disableGutters
       elevation={0}
       sx={{
@@ -301,12 +304,9 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
   // closers list
   const [closers, setClosers] = useState<EmpOpt[]>([]);
 
-  // GPS status
-  const [gpsLoading, setGpsLoading] = useState(false);
-
-  // photo
-  const photoInputRef = useRef<HTMLInputElement>(null);
-  const [photoPreview, setPhotoPreview] = useState<string>('');
+  // Controlled accordion sections — validation can auto-open the section of the first error.
+  const [openMap, setOpenMap] = useState<Record<number, boolean>>({ 1: true });
+  const toggleSection = (n: number) => setOpenMap((p) => ({ ...p, [n]: !p[n] }));
 
   // ── Load closers on mount ────────────────────────────────────────────────
   useEffect(() => {
@@ -385,16 +385,16 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
         mainProjects: editFor.mainProjects ?? [],
         _projectInput: '',
       });
-      setPhotoPreview(editFor.photoFront ?? '');
       const sid = (editFor as { assignments?: { employee?: { id?: string } | null }[] }).assignments?.[0]?.employee?.id ?? '';
       setSellerId(sid); origSellerRef.current = sid;
     } else {
       setForm({ ...emptyForm });
       setAgreementFile(null);
       setMessageFile(null);
-      setPhotoPreview('');
       setSellerId(''); origSellerRef.current = '';
     }
+    // Section defaults: 1 always open; 2 & 6 collapsed; 3-5 open on Create / collapsed on Edit.
+    setOpenMap({ 1: true, 2: false, 3: !editFor, 4: !editFor, 5: !editFor, 6: !editFor, 7: false });
     setError('');
     setDupHits([]);
     setTaxIdTaken(null);
@@ -468,33 +468,6 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
   // ── Sales score ──────────────────────────────────────────────────────────
   const salesScore = SCORE_LABEL(Number(form.totalUnitsSold) || 0);
 
-  // ── GPS pinning (current device location) ──────────────────────────────────
-  const pinLocation = async () => {
-    if (!window.isSecureContext) { setError('GPS requires a secure (HTTPS) connection.'); return; }
-    if (!navigator.geolocation) { setError('Your browser does not support GPS'); return; }
-    setGpsLoading(true); setError('');
-    const get = (opts: PositionOptions) => new Promise<GeolocationPosition>((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, opts));
-    try {
-      let pos: GeolocationPosition;
-      try { pos = await get({ enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }); }
-      catch (e1) {
-        const err = e1 as GeolocationPositionError;
-        if (err.code === err.PERMISSION_DENIED) throw err;
-        pos = await get({ enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 });
-      }
-      setStr('latitude', pos.coords.latitude.toFixed(6));
-      setStr('longitude', pos.coords.longitude.toFixed(6));
-    } catch (e) {
-      const err = e as GeolocationPositionError;
-      const msg = err.code === err.PERMISSION_DENIED
-        ? 'Location permission denied — allow Location access for this site, or paste a Google Maps link instead.'
-        : `Could not get location: ${err.message} — enable GPS/Location, or use a Google Maps link instead.`;
-      setError(msg);
-    } finally {
-      setGpsLoading(false);
-    }
-  };
-
   const [resolvingLink, setResolvingLink] = useState(false);
 
   // ── Extract coordinates from a Google Maps link ──────────────────────────────────────────
@@ -525,14 +498,6 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
     }
   };
 
-  // ── Photo capture ─────────────────────────────────────────────────────────
-  const handlePhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const url = URL.createObjectURL(file);
-    setPhotoPreview(url);
-  };
-
   // ── Property types ────────────────────────────────────────────────────────
   const togglePropertyType = (pt: string) => {
     setForm((prev) => {
@@ -560,13 +525,15 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
     if (!form.name.trim()) missing.push('Agency Name (Section 1)');
     // Imported agencies often lack a contact/phone — required only when creating new, optional when editing
     if (!editFor) {
-      if (!form.ownerName.trim()) missing.push('Contact Person (Section 2)');
-      // #18 — Telephone is NOT mandatory. Allow blank; validate format only when a value exists.
-      // Sections 3-6 are required for a NEW agency. Editing stays open so the
+      if (!form.ownerName.trim()) missing.push('Contact Person (Section 1)');
+      // Sections 3-5 are required for a NEW agency. Editing stays open so the
       // 1,800+ imported agencies can still be corrected a field at a time.
       missing.push(...missingProfile(form));
     }
     if (missing.length) {
+      // Auto-open the accordion section that contains the first missing field.
+      const sec = missing[0].match(/\(Section (\d)\)/);
+      if (sec) setOpenMap((p) => ({ ...p, [Number(sec[1])]: true }));
       setError(`Some required fields are missing — please fill in: ${missing.join(' · ')}`);
       return;
     }
@@ -733,7 +700,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
             )}
 
             {/* ── SECTION 1: General Information ── */}
-            <Section title="1. General Information" defaultExpanded>
+            <Section title="1. General Information" expanded={!!openMap[1]} onToggle={() => toggleSection(1)}>
               {/* Agency code (read-only display) */}
               <TextField
                 label="Agency Code"
@@ -762,10 +729,12 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   sx={{ flex: 1 }}
                 />
                 <TextField
-                  label="Phone"
+                  label="Phone *"
                   value={form.phone}
                   onChange={(e) => setStr('phone', e.target.value)}
                   onBlur={() => checkDup(form.name, form.phone, form.email)}
+                  required
+                  error={!editFor && !form.phone.trim()}
                   size="small"
                   sx={{ flex: 1 }}
                 />
@@ -842,17 +811,17 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                 </TextField>
               </Stack>
 
-              {/* Attach Original Message — บันทึกข้อความ/inquiry แรกตอน register contact */}
+              {/* Notes — free-text notes / original first-contact message (persisted as originalMessage) */}
               <TextField
-                label="Attach Original Message"
+                label="Notes"
                 value={form.originalMessage}
                 onChange={(e) => setStr('originalMessage', e.target.value)}
                 size="small"
                 multiline
                 minRows={3}
                 fullWidth
-                placeholder="Paste the original inquiry / first message from the agency (LINE / Facebook / WhatsApp …)"
-                helperText="Optional — record the first-contact message, or attach a screenshot below"
+                placeholder="Notes about this agency — e.g. the original inquiry / first message (LINE / Facebook / WhatsApp …)"
+                helperText="Optional — record notes or the first-contact message, or attach a screenshot below"
               />
               <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
                 <Button component="label" variant="outlined" size="small" startIcon={<UploadFileIcon />} sx={{ textTransform: 'none' }}>
@@ -868,7 +837,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
             </Section>
 
             {/* ── SECTION 2: Agreement Information ── */}
-            <Section title="2. Agreement Information">
+            <Section title="2. Agreement Information" expanded={!!openMap[2]} onToggle={() => toggleSection(2)}>
               <FormControlLabel
                 control={
                   <Switch
@@ -927,7 +896,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
             </Section>
 
             {/* ── SECTION 3: Sales Performance ── */}
-            <Section title="3. Sales Performance" defaultExpanded={!editFor}>
+            <Section title="3. Sales Performance" expanded={!!openMap[3]} onToggle={() => toggleSection(3)}>
               {/* Agency ใหม่ = ยังไม่มีประวัติการขาย จึงไม่บังคับ 3 ช่องล่าง */}
               <FormControlLabel
                 control={
@@ -999,8 +968,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
             </Section>
 
             {/* ── SECTION 4: Office Information ── */}
-            <Section title="4. Office Information" defaultExpanded={!editFor}>
-              {/* ต้องเลือกประเภทก่อน — Non-Physical Office ไม่บังคับที่อยู่/พิกัด */}
+            <Section title="4. Office Information" expanded={!!openMap[4]} onToggle={() => toggleSection(4)}>
+              {/* ต้องเลือกประเภทก่อน — Non-Physical Office ใช้ที่อยู่ส่วนตัว ไม่ต้องมี Google Map Link */}
               <FormControl error={!editFor && !form.officeType}>
                 <FormLabel sx={{ fontSize: 13, fontWeight: 700 }}>Office Type *</FormLabel>
                 <RadioGroup row value={form.officeType}
@@ -1019,8 +988,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
               </FormControl>
 
               <TextField
-                label={form.officeType === 'non_physical' ? "Address" : "Address *"}
-                  error={!editFor && form.officeType !== 'non_physical' && form.address === ''}
+                label={form.officeType === 'non_physical' ? "Personal Address *" : "Address *"}
+                error={!editFor && !!form.officeType && form.address.trim() === ''}
                 value={form.address}
                 onChange={(e) => setStr('address', e.target.value)}
                 multiline
@@ -1047,9 +1016,11 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                 />
               </Stack>
 
+              {/* Google Map Link — the coordinates are captured from here (no manual lat/long entry). */}
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems="center">
                 <TextField
-                  label="Location Link (Google Maps / Drive)"
+                  label={form.officeType === 'non_physical' ? "Google Map Link" : "Google Map Link *"}
+                  error={!editFor && !!form.officeType && form.officeType !== 'non_physical' && !form.locationLink.trim()}
                   value={form.locationLink}
                   onChange={(e) => setStr('locationLink', e.target.value)}
                   size="small"
@@ -1068,75 +1039,10 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                 </Button>
               </Stack>
 
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems="center">
-                <TextField
-                  label={form.officeType === 'non_physical' ? "Latitude" : "Latitude *"}
-                  error={!editFor && form.officeType !== 'non_physical' && form.latitude === ''}
-                  type="number"
-                  value={form.latitude}
-                  onChange={(e) => setStr('latitude', e.target.value)}
-                  size="small"
-                  placeholder="13.7563"
-                  sx={{ flex: 1 }}
-                />
-                <TextField
-                  label={form.officeType === 'non_physical' ? "Longitude" : "Longitude *"}
-                  error={!editFor && form.officeType !== 'non_physical' && form.longitude === ''}
-                  type="number"
-                  value={form.longitude}
-                  onChange={(e) => setStr('longitude', e.target.value)}
-                  size="small"
-                  placeholder="100.5018"
-                  sx={{ flex: 1 }}
-                />
-                <Button
-                  variant="outlined"
-                  size="small"
-                  startIcon={gpsLoading ? <CircularProgress size={14} /> : <MyLocationIcon />}
-                  onClick={pinLocation}
-                  disabled={gpsLoading}
-                  sx={{ whiteSpace: 'nowrap', flexShrink: 0 }}
-                >
-                  📍 Pin Location
-                </Button>
-              </Stack>
-
-              {/* Photo front */}
-              <Box>
-                <Typography variant="caption" color="text.secondary" display="block" mb={0.5}>
-                  Storefront Photo
-                </Typography>
-                {photoPreview && (
-                  <Box
-                    component="img"
-                    src={photoPreview}
-                    sx={{ maxHeight: 120, objectFit: 'contain', borderRadius: 1, mb: 1, display: 'block' }}
-                  />
-                )}
-                <input
-                  ref={photoInputRef}
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  style={{ display: 'none' }}
-                  onChange={handlePhotoChange}
-                />
-                <Button
-                  variant="outlined"
-                  size="small"
-                  onClick={() => photoInputRef.current?.click()}
-                >
-                  📷 Take Photo
-                </Button>
-              </Box>
-            </Section>
-
-            {/* ── SECTION 5: Marketing Information ── */}
-            <Section title="5. Marketing Information" defaultExpanded={!editFor}>
-              {/* รูป agency — หลายรูปได้ ต้องมีอย่างน้อย 1 รูป */}
+              {/* Agency Photo — persisted via the existing photos[] array (at least 1 required). */}
               <Box>
                 <FormLabel sx={{ fontSize: 13, fontWeight: 700, display: 'block', mb: 0.5 }}>
-                  Agency Photos *
+                  Agency Photo *
                 </FormLabel>
                 <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
                   <Button size="small" variant={form.photos.length ? 'outlined' : 'contained'}
@@ -1174,6 +1080,10 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                 sx={{ maxWidth: 220 }}
                 inputProps={{ min: 0 }}
               />
+            </Section>
+
+            {/* ── SECTION 5: Marketing Information ── */}
+            <Section title="5. Marketing Information" expanded={!!openMap[5]} onToggle={() => toggleSection(5)}>
               <FormControlLabel
                 control={
                   <Switch
@@ -1195,7 +1105,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
             </Section>
 
             {/* ── SECTION 6: Social Media ── */}
-            <Section title="6. Social Media" defaultExpanded={!editFor}>
+            <Section title="6. Social Media" expanded={!!openMap[6]} onToggle={() => toggleSection(6)}>
               {/* เลือก Have แล้วต้องกรอกรายละเอียดด้านล่างอย่างน้อย 1 ช่อง */}
               <FormControl error={!editFor && !form.existingRelationship}>
                 <FormLabel sx={{ fontSize: 13, fontWeight: 700 }}>Existing Project / Relationship *</FormLabel>
@@ -1257,8 +1167,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
               />
             </Section>
 
-            {/* ── SECTION 7: Agency Management ── */}
-            <Section title="7. Agency Management">
+            {/* ── SECTION 6: Agency Management ── */}
+            <Section title="7. Agency Management" expanded={!!openMap[7]} onToggle={() => toggleSection(7)}>
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
                 <TextField
                   select
