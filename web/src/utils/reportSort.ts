@@ -22,6 +22,29 @@ export type ReportSortKey =
 export type ReportSortDir = 'asc' | 'desc';
 export type ReportSort = { key: ReportSortKey; dir: ReportSortDir } | null;
 
+/** Report column keys (the sortable value columns, i.e. every ReportSortKey except Sales/Closer). */
+export type ReportColumnKey = Exclude<ReportSortKey, 'sales' | 'closer'>;
+
+/**
+ * Canonical Lead Status quantitative-report column order, after the Sales/Closer identity columns.
+ * Single source of truth for the on-screen table, CSV, and PDF column order — matches the Kanban
+ * board sequence (Open → 1st → 2nd → 3rd → Holding → 4th → Reservation → Missed → Closed → Cancelled),
+ * with "No. of Customer" first.
+ */
+export const REPORT_COLUMN_ORDER: ReportColumnKey[] = [
+  'customers',
+  'open',
+  'followUp1',
+  'followUp2',
+  'followUp3',
+  'holding',
+  'followUp4',
+  'reservation',
+  'missed',
+  'closedDeals',
+  'cancelled',
+];
+
 // Minimal structural shape the sorter needs — the report's SalesRow satisfies it, so this
 // helper stays free of any React/MUI import and can be unit-tested in isolation.
 export interface SortableReportRow {

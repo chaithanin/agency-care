@@ -1,6 +1,7 @@
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import * as argon2 from 'argon2';
+import { KANBAN_STAGES, kanbanSortOrder } from '../common/kanban-stages';
 
 function buildUrl() {
   const url = process.env.DATABASE_URL ?? '';
@@ -1323,28 +1324,15 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "tasks_deal_id_idx" ON "tasks"("deal_id")`).catch(() => {});
     this.logger.log('deal_stages + booking deal columns ready');
 
-    // #17 — Simplified 7-stage Kanban (+ Closed/Cancelled). Reuse existing keys where possible to
-    // minimise remaps. ON CONFLICT DO UPDATE enforces the new label/order/flags (redesign = source of truth).
-    const KANBAN17: [string, string, string, number, boolean, boolean][] = [
-      ['holding', 'Holding', '#78909C', 10, false, false],
-      ['reserve', 'Reservation', '#FFA726', 20, false, false],
-      ['open', 'Open', '#64748B', 30, false, false],
-      ['first_follow_up', '1st Follow Up', '#EC407A', 40, false, false],
-      ['second_follow_up', '2nd Follow Up', '#AB47BC', 50, false, false],
-      ['third_follow_up', '3rd Follow Up', '#7E57C2', 60, false, false],
-      // #4th-follow-up (capability) — sort_order 65 keeps it after 3rd without renumbering existing rows.
-      // Final Lead Status ordering is applied in a separate ordering change, not here.
-      ['fourth_follow_up', '4th Follow Up', '#5C6BC0', 65, false, false],
-      ['missed', 'Missed', '#8D6E63', 70, false, false],
-      ['completed', 'Closed Deals', '#2E7D32', 100, true, false],
-      ['cancelled', 'Cancelled', '#B0593E', 110, false, true],
-    ];
-    for (const [key, label, color, order, isWon, isLost] of KANBAN17) {
+    // #17 — Simplified Kanban (+ 4th Follow Up / Closed / Cancelled). Active stages and their board
+    // order are the single source of truth in KANBAN_STAGES; sort_order is derived from board position
+    // (kanbanSortOrder). ON CONFLICT DO UPDATE enforces the label/order/flags (redesign = source of truth).
+    for (const s of KANBAN_STAGES) {
       await this.$executeRawUnsafe(
         `INSERT INTO "deal_stages" ("id","key","label","color","sort_order","is_won","is_lost","is_active","updated_at")
          VALUES (gen_random_uuid()::text,$1,$2,$3,$4,$5,$6,true,CURRENT_TIMESTAMP)
          ON CONFLICT ("key") DO UPDATE SET "label"=$2,"color"=$3,"sort_order"=$4,"is_won"=$5,"is_lost"=$6,"is_active"=true,"updated_at"=CURRENT_TIMESTAMP`,
-        key, label, color, order, isWon, isLost,
+        s.key, s.label, s.color, kanbanSortOrder(s.key), s.isWon, s.isLost,
       ).catch(() => {});
     }
     // remap deals จาก stage เก่า → 7 stage ใหม่ (idempotent: หลังรันครั้งแรก key เก่าไม่มีแล้ว)

@@ -347,7 +347,8 @@ export class DealsService {
       }))
       .sort((a, b) => b.customers - a.customers || a.salesName.localeCompare(b.salesName));
 
-    const COLS = ['customers', 'holding', 'reservation', 'open', 'followUp1', 'followUp2', 'followUp3', 'followUp4', 'missed', 'closedDeals', 'cancelled'] as const;
+    // Totals are keyed access (order-independent); kept in the final report column order for consistency.
+    const COLS = ['customers', 'open', 'followUp1', 'followUp2', 'followUp3', 'holding', 'followUp4', 'reservation', 'missed', 'closedDeals', 'cancelled'] as const;
     const totals = Object.fromEntries(
       COLS.map((c) => [c, salesRows.reduce((n, r) => n + (r[c] as number), 0)]),
     ) as Record<(typeof COLS)[number], number>;

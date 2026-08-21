@@ -25,7 +25,7 @@ import CloudSyncIcon from '@mui/icons-material/CloudSync';
 import CheckIcon from '@mui/icons-material/Check';
 import LinearProgress from '@mui/material/LinearProgress';
 import { ToggleButton, ToggleButtonGroup, Autocomplete, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TableSortLabel, Paper } from '@mui/material';
-import { sortReportRows, nextSort, type ReportSort, type ReportSortKey } from '../utils/reportSort';
+import { sortReportRows, nextSort, REPORT_COLUMN_ORDER, type ReportSort, type ReportSortKey, type ReportColumnKey } from '../utils/reportSort';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { api, errMsg } from '../api/client';
@@ -1360,19 +1360,23 @@ type ReportResp = {
   dealCount: number;
 };
 
-const REPORT_COLS: { key: keyof ReportResp['totals']; label: string }[] = [
-  { key: 'customers', label: 'No. of Customer' },
-  { key: 'holding', label: 'Holding' },
-  { key: 'reservation', label: 'Reservation' },
-  { key: 'open', label: 'Open' },
-  { key: 'followUp1', label: '1st Follow up' },
-  { key: 'followUp2', label: '2nd Follow Up' },
-  { key: 'followUp3', label: '3rd Follow Up' },
-  { key: 'followUp4', label: '4th Follow Up' },
-  { key: 'missed', label: 'Missed' },
-  { key: 'closedDeals', label: 'Closed Deals' },
-  { key: 'cancelled', label: 'Cancelled' },
-];
+const REPORT_COL_LABELS: Record<ReportColumnKey, string> = {
+  customers: 'No. of Customer',
+  open: 'Open',
+  followUp1: '1st Follow up',
+  followUp2: '2nd Follow Up',
+  followUp3: '3rd Follow Up',
+  holding: 'Holding',
+  followUp4: '4th Follow Up',
+  reservation: 'Reservation',
+  missed: 'Missed',
+  closedDeals: 'Closed Deals',
+  cancelled: 'Cancelled',
+};
+// Column order is driven by the single-source REPORT_COLUMN_ORDER (matches the Kanban sequence);
+// this same list feeds the on-screen table, CSV, and PDF so the three never diverge.
+const REPORT_COLS: { key: keyof ReportResp['totals']; label: string }[] =
+  REPORT_COLUMN_ORDER.map((key) => ({ key, label: REPORT_COL_LABELS[key] }));
 
 function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose }: {
   owners: { id: string; name: string }[]; initialOwner?: string;

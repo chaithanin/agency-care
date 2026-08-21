@@ -1,6 +1,7 @@
 import {
   sortReportRows,
   nextSort,
+  REPORT_COLUMN_ORDER,
   type ReportSort,
   type SortableReportRow,
 } from '../../../web/src/utils/reportSort';
@@ -22,6 +23,31 @@ const row = (salesName: string, closerName: string, nums: Partial<SortableReport
 
 const names = (rows: SortableReportRow[]) => rows.map((r) => r.salesName);
 const closers = (rows: SortableReportRow[]) => rows.map((r) => r.closerName);
+
+describe('report column order — single source (drives table, CSV, PDF)', () => {
+  it('columns are exactly: customers, open, 1st, 2nd, 3rd, holding, 4th, reservation, missed, closed, cancelled', () => {
+    expect(REPORT_COLUMN_ORDER).toEqual([
+      'customers',
+      'open',
+      'followUp1',
+      'followUp2',
+      'followUp3',
+      'holding',
+      'followUp4',
+      'reservation',
+      'missed',
+      'closedDeals',
+      'cancelled',
+    ]);
+  });
+
+  it('followUp4 sits after holding and before reservation; no duplicates', () => {
+    const i = (k: string) => REPORT_COLUMN_ORDER.indexOf(k as never);
+    expect(i('holding')).toBeLessThan(i('followUp4'));
+    expect(i('followUp4')).toBeLessThan(i('reservation'));
+    expect(new Set(REPORT_COLUMN_ORDER).size).toBe(REPORT_COLUMN_ORDER.length);
+  });
+});
 
 describe('report column sorting — pure helper', () => {
   // A — default (no sort) preserves the incoming order exactly
