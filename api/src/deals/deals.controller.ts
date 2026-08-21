@@ -97,8 +97,15 @@ export class DealsController {
   }
 
   @Get('report')
-  report(@CurrentUser() user: RequestUser, @Query('period') period?: string, @Query('owner') owner?: string) {
-    return this.service.report(user, { period, owner });
+  report(
+    @CurrentUser() user: RequestUser,
+    @Query('period') period?: string,
+    @Query('owner') owner?: string,
+    @Query('dateField') dateField?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+  ) {
+    return this.service.report(user, { period, owner, dateField, dateFrom, dateTo });
   }
 
   @Post(':id/ai-probability')

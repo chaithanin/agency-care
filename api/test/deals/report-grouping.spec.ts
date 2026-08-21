@@ -99,4 +99,73 @@ describe('report grouping — multi-assignee, one row per team, no double count'
     expect(r.salesRows).toHaveLength(2);
     expect(r.totals.open).toBe(2);
   });
+
+  // Defect fix (post-acceptance): the same person referenced by Employee id (lead.ownerIds) in one
+  // deal and by User id (deal.saleId) in another must collapse into ONE row — not split into two
+  // identical-looking "Harry | Lennie" rows.
+  it('same person via Employee id (ownerIds) and User id (saleId) → ONE row (no split)', async () => {
+    const r = await svc(makeDb({
+      deals: [
+        { id: 'd1', leadId: 'L1', saleId: 'user-harry', closerId: 'user-lennie', status: 'open', customerName: 'C1' },
+        { id: 'd2', leadId: null, saleId: 'user-harry', closerId: 'user-lennie', status: 'reserve', customerName: 'C2' },
+      ],
+      leads: [{ id: 'L1', ownerIds: ['emp-harry'], closerIds: ['emp-lennie'] }],
+      emps: [{ id: 'emp-harry', name: 'Harry', userId: 'user-harry' }, { id: 'emp-lennie', name: 'Lennie', userId: 'user-lennie' }],
+      users: [{ id: 'user-harry', name: 'Harry' }, { id: 'user-lennie', name: 'Lennie' }],
+    })).report(MGR, {});
+    expect(r.salesRows).toHaveLength(1);            // was 2 before the canonical-id fix
+    expect(r.salesRows[0].salesName).toBe('Harry');
+    expect(r.salesRows[0].closerName).toBe('Lennie');
+    expect(r.salesRows[0].open).toBe(1);
+    expect(r.salesRows[0].reservation).toBe(1);
+    expect(r.salesRows[0].customers).toBe(2);
+  });
+});
+
+describe('report date filter — inherits the board date-range semantics', () => {
+  it("dateField='deal' → where.bookingDate range applied", async () => {
+    const db = makeDb({ deals: [] });
+    await svc(db).report(MGR, { dateFrom: '2026-08-19', dateTo: '2026-08-21', dateField: 'deal' });
+    const where = db.booking.findMany.mock.calls[0][0].where;
+    expect(where.bookingDate).toBeDefined();
+    expect(where.bookingDate.gte).toEqual(new Date('2026-08-19'));
+    expect(where.bookingDate.lte).toEqual(new Date('2026-08-21T23:59:59'));
+  });
+
+  it("dateField='created' → filters via linked lead createdAt (OR leadId clause)", async () => {
+    const db = makeDb({ deals: [] });
+    db.customerLead.findMany = jest.fn().mockResolvedValue([{ id: 'L1' }, { id: 'L2' }]);
+    await svc(db).report(MGR, { dateFrom: '2026-08-19', dateTo: '2026-08-21', dateField: 'created' });
+    const where = JSON.stringify(db.booking.findMany.mock.calls[0][0].where);
+    expect(where).toContain('"leadId":{"in":["L1","L2"]}');
+    expect(db.customerLead.findMany).toHaveBeenCalled();
+  });
+
+  it('no date range → no date clause added', async () => {
+    const db = makeDb({ deals: [] });
+    await svc(db).report(MGR, {});
+    const where = db.booking.findMany.mock.calls[0][0].where;
+    expect(where.bookingDate).toBeUndefined();
+  });
+
+  // Manual-acceptance case: Salesperson + date range must intersect (AND), never OR / date-only.
+  it('applies BOTH the Salesperson filter AND the date range (intersection)', async () => {
+    const db = {
+      dealsSetting: { findUnique: jest.fn().mockResolvedValue(null) },
+      booking: { findMany: jest.fn().mockResolvedValue([]) },
+      customerLead: { findMany: jest.fn().mockResolvedValue([]) },
+      employee: { findFirst: jest.fn().mockResolvedValue({ id: 'emp-thomas' }), findMany: jest.fn().mockResolvedValue([]) },
+      user: { findMany: jest.fn().mockResolvedValue([]) },
+    } as any;
+    await svc(db).report(MGR, { owner: 'user-thomas', dateField: 'deal', dateFrom: '2026-08-19', dateTo: '2026-08-21' });
+    const where = db.booking.findMany.mock.calls[0][0].where;
+    // Salesperson constraint present in the AND set (saleId), and closer-only NOT matched
+    expect(Array.isArray(where.AND)).toBe(true);
+    expect(JSON.stringify(where.AND)).toContain('"saleId":"user-thomas"');
+    expect(JSON.stringify(where.AND)).not.toContain('"closerId":"user-thomas"');
+    // Date constraint present alongside (all top-level where props are AND-composed by Prisma)
+    expect(where.bookingDate).toBeDefined();
+    expect(where.bookingDate.gte).toEqual(new Date('2026-08-19'));
+    expect(where.bookingDate.lte).toEqual(new Date('2026-08-21T23:59:59'));
+  });
 });

@@ -213,13 +213,34 @@ export class DealsService {
    * คอลัมน์: No. of Customer / Holding(reserve+booking) / Reservation / Open /
    *          1st-2nd-3rd Follow Up (นับจำนวนครั้งที่ติดตาม/คุยในดีล) / Missed(not_meet_closer+cancelled)
    */
-  async report(user: RequestUser, f: { period?: string; owner?: string }) {
+  async report(user: RequestUser, f: { period?: string; owner?: string; dateField?: string; dateFrom?: string; dateTo?: string }) {
     const where: any = { deletedAt: null };
     const and: any[] = [];
     if (!this.isManager(user)) and.push({ OR: await this.visibleOr(user.id) });
     // Salesperson filter (Item 3): primary Sales OR co-sales (lead.ownerIds) — closer-only never matches.
     if (f.owner) and.push({ OR: await this.salespersonOr(f.owner) });
     if (and.length) where.AND = and;
+
+    // Date range — SAME semantics as the Kanban board, so the report matches the filtered Lead Status view.
+    if (f.dateFrom || f.dateTo) {
+      const range: any = {};
+      if (f.dateFrom) range.gte = new Date(f.dateFrom);
+      if (f.dateTo) range.lte = new Date(`${f.dateTo}T23:59:59`);
+      const dateField = f.dateField ?? 'created';
+      if (dateField === 'created') {
+        // "Created" = the linked Lead's created_at (deal without a lead falls back to its own createdAt).
+        const dLeadIds = (await this.prisma.customerLead.findMany({ where: { createdAt: range }, select: { id: true } })).map((l) => l.id);
+        (where.AND = where.AND ?? []).push({
+          OR: [
+            ...(dLeadIds.length ? [{ leadId: { in: dLeadIds } }] : []),
+            { AND: [{ leadId: null }, { createdAt: range }] },
+          ],
+        });
+      } else {
+        const field = ({ deal: 'bookingDate', expected: 'expireDate', stage: 'stageChangedAt' } as Record<string, string>)[dateField] ?? 'createdAt';
+        where[field] = range;
+      }
+    }
 
     // แสดงเฉพาะดีลที่ใช้งานจริง — ดีลที่ import (legacy) อยู่ที่หน้า /venio
     (where as any).dataScope = { not: 'legacy' };
@@ -240,16 +261,22 @@ export class DealsService {
       for (const l of leadRows) teamByLead.set(l.id, { ownerIds: l.ownerIds ?? [], closerIds: l.closerIds ?? [] });
     }
 
-    // Resolve names: team ids are Employee ids; the primary saleId/closerId fallback are User ids.
+    // team ids are Employee ids (lead.ownerIds/closerIds); the primary saleId/closerId fallback are User ids.
     const empIds = [...new Set([...teamByLead.values()].flatMap((t) => [...t.ownerIds, ...t.closerIds]))];
     const userIds = [...new Set(deals.flatMap((d) => [d.saleId, d.closerId]).filter(Boolean))] as string[];
     const [emps, users] = await Promise.all([
-      empIds.length ? this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, name: true } }) : [],
+      empIds.length ? this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, name: true, userId: true } }) : [],
       userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [],
     ]);
-    const empName = new Map(emps.map((e) => [e.id, e.name]));
-    const uName = new Map(users.map((u) => [u.id, u.name]));
-    const nameOf = (id: string) => empName.get(id) ?? uName.get(id) ?? '—';
+    // Canonical identity so the SAME person groups into ONE row whether a deal references them by
+    // Employee id (lead.ownerIds/closerIds) or by User id (deal.saleId/closerId). Canonical = the
+    // linked User id when the employee has an account, else the Employee id.
+    const empToCanon = new Map(emps.map((e) => [e.id, e.userId ?? e.id]));
+    const nameByCanon = new Map<string, string>();
+    for (const e of emps) nameByCanon.set(e.userId ?? e.id, e.name);
+    for (const u of users) if (!nameByCanon.has(u.id)) nameByCanon.set(u.id, u.name);
+    const canon = (id: string) => empToCanon.get(id) ?? id; // Employee id -> User id; a User id stays as-is
+    const nameOf = (id: string) => nameByCanon.get(id) ?? '—';
 
     // หนึ่งแถวต่อทีม (Sales team × Closer team) — ดีลหนึ่งเข้าได้แค่แถวเดียว (ไม่นับซ้ำ)
     interface Row {
@@ -261,8 +288,10 @@ export class DealsService {
     const rows = new Map<string, Row>();
     for (const d of deals) {
       const team = d.leadId ? teamByLead.get(d.leadId) : undefined;
-      const salesTeam = team?.ownerIds?.length ? team.ownerIds : (d.saleId ? [d.saleId] : []);
-      const closerTeam = team?.closerIds?.length ? team.closerIds : (d.closerId ? [d.closerId] : []);
+      // Canonicalize every member so ownerIds (Employee ids) and the saleId fallback (User id) collapse
+      // to one identity — a person referenced both ways no longer splits into two rows. De-dup within a team.
+      const salesTeam = [...new Set((team?.ownerIds?.length ? team.ownerIds : (d.saleId ? [d.saleId] : [])).map(canon))];
+      const closerTeam = [...new Set((team?.closerIds?.length ? team.closerIds : (d.closerId ? [d.closerId] : [])).map(canon))];
       const key = `${[...salesTeam].sort().join(',')}|${[...closerTeam].sort().join(',')}`;
       let r = rows.get(key);
       if (!r) {

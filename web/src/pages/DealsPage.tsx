@@ -511,7 +511,7 @@ export default function DealsPage() {
 
       {stagesOpen && <StageManager onClose={() => { setStagesOpen(false); load(); }} onSettingsSaved={load} />}
       {venioOpen && <VenioImportDialog onClose={() => setVenioOpen(false)} onDone={() => { load(); }} />}
-      {reportOpen && <DealReport owners={meta.owners} onClose={() => setReportOpen(false)} />}
+      {reportOpen && <DealReport owners={meta.owners} initialOwner={ownerId} dateField={dateField} dateFrom={dateFrom} dateTo={dateTo} onClose={() => setReportOpen(false)} />}
       {lostDrag && (
         <LostReasonDialog
           stageLabel={lostDrag.stageLabel}
@@ -1371,18 +1371,25 @@ const REPORT_COLS: { key: keyof ReportResp['totals']; label: string }[] = [
   { key: 'cancelled', label: 'Cancelled' },
 ];
 
-function DealReport({ owners, onClose }: { owners: { id: string; name: string }[]; onClose: () => void }) {
+function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose }: {
+  owners: { id: string; name: string }[]; initialOwner?: string;
+  dateField?: string; dateFrom?: string; dateTo?: string; onClose: () => void;
+}) {
   const [data, setData] = useState<ReportResp | null>(null);
-  const [owner, setOwner] = useState('');
+  const [owner, setOwner] = useState(initialOwner ?? ''); // inherits the Lead Status Salesperson selection
   const [err, setErr] = useState('');
 
   const load = useCallback(async () => {
     try {
       setErr('');
-      const { data } = await api.get<ReportResp>('/deals/report', { params: owner ? { owner } : {} });
+      // Inherit the Lead Status filters (Salesperson + date range) so the report matches the filtered board.
+      const params: Record<string, string> = {};
+      if (owner) params.owner = owner;
+      if (dateFrom || dateTo) { params.dateField = dateField || 'created'; if (dateFrom) params.dateFrom = dateFrom; if (dateTo) params.dateTo = dateTo; }
+      const { data } = await api.get<ReportResp>('/deals/report', { params });
       setData(data);
     } catch (e) { setErr(errMsg(e)); }
-  }, [owner]);
+  }, [owner, dateField, dateFrom, dateTo]);
   useEffect(() => { load(); }, [load]);
 
   const exportCsv = () => {
@@ -1401,7 +1408,7 @@ function DealReport({ owners, onClose }: { owners: { id: string; name: string }[
   );
 
   return (
-    <Dialog open onClose={onClose} maxWidth="lg" fullWidth>
+    <Dialog open onClose={onClose} maxWidth="xl" fullWidth>
       <DialogTitle>
         <Stack direction="row" alignItems="center" spacing={1}>
           <AssessmentIcon color="primary" />
