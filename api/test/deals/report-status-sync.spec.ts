@@ -56,6 +56,49 @@ describe('Direction 2 — moveStage syncs the linked lead reportStatus', () => {
     const f = await move(null, 'holding', 'fourth_follow_up');
     expect(f).not.toHaveBeenCalled();
   });
+
+  // The deal drawer reads Booking.reportStatus, so moveStage must also keep the DEAL's OWN
+  // reportStatus in sync with the new stage (the production defect: drawer showed the stale value).
+  const moveDeal = async (leadId: string | null, from: string, to: string) => {
+    const bookingUpdate = jest.fn().mockResolvedValue({ id: 'D1', status: to });
+    const db = {
+      dealStage: { findUnique: jest.fn().mockResolvedValue({ key: to, isWon: false, isLost: false }) },
+      booking: {
+        findUnique: jest.fn().mockResolvedValue({ id: 'D1', status: from, leadId, deletedAt: null, saleId: 'u1', closerId: null, createdById: 'u1' }),
+        update: bookingUpdate,
+      },
+      customerLead: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    } as any;
+    await new DealsService(db, { log: jest.fn() } as any, { emitChange: jest.fn() } as any, { createInApp: jest.fn() } as any).moveStage(MGR, 'D1', to);
+    return bookingUpdate;
+  };
+
+  it('holding → fourth_follow_up sets Booking.status AND Booking.reportStatus (deal-drawer source)', async () => {
+    const data = (await moveDeal('L1', 'holding', 'fourth_follow_up')).mock.calls[0][0].data;
+    expect(data.status).toBe('fourth_follow_up');
+    expect(data.reportStatus).toBe('fourth_follow_up');
+  });
+
+  it('fourth_follow_up → holding sets Booking.reportStatus = holding', async () => {
+    const data = (await moveDeal('L1', 'fourth_follow_up', 'holding')).mock.calls[0][0].data;
+    expect(data.reportStatus).toBe('holding');
+  });
+
+  it('reserve stage sets Booking.reportStatus = "reservation"', async () => {
+    const data = (await moveDeal('L1', 'open', 'reserve')).mock.calls[0][0].data;
+    expect(data.reportStatus).toBe('reservation');
+  });
+
+  it('deal without a lead still updates its own Booking.reportStatus', async () => {
+    const data = (await moveDeal(null, 'holding', 'fourth_follow_up')).mock.calls[0][0].data;
+    expect(data.reportStatus).toBe('fourth_follow_up');
+  });
+
+  it('unmapped stage does not write an arbitrary Booking.reportStatus', async () => {
+    const data = (await moveDeal('L1', 'open', 'booking')).mock.calls[0][0].data; // legacy stage, not in STAGE_TO_REPORT_STATUS
+    expect(data.status).toBe('booking');
+    expect(data.reportStatus).toBeUndefined();
+  });
 });
 
 // ── Direction 1: lead reportStatus change → linked deal stage ────────────────

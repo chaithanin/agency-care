@@ -1206,25 +1206,26 @@ export class DealsService {
     if (before.status === stage) return before;
 
     const lostReason = reason?.trim() || null;
+    // Kanban → Follow-up/Report Status (reverse of the lead → deal sync), via the canonical mapping.
+    const rs = reportStatusForStage(stage);
     const updated = await this.prisma.booking.update({
       where: { id },
       data: {
         status: stage,
         stageChangedAt: new Date(),
+        // Keep the deal's own reportStatus consistent with the new stage so the deal drawer shows it
+        // (and a later save can't map a stale status back). Only when the stage maps to a report status.
+        ...(rs ? { reportStatus: rs } : {}),
         // เก็บเหตุผลตอนแพ้; ออกจาก lost แล้วล้างทิ้ง
         lostReason: target.isLost ? lostReason : null,
       },
     });
-    // Kanban → Follow-up/Report Status: reflect the new stage on the linked customer/lead so the
-    // side panel matches the board (reverse of the lead → deal sync). Reuses the canonical mapping.
-    if (before.leadId) {
-      const rs = reportStatusForStage(stage);
-      if (rs) {
-        await this.prisma.customerLead.updateMany({
-          where: { id: before.leadId, reportStatus: { not: rs } },
-          data: { reportStatus: rs },
-        }).catch(() => null);
-      }
+    // Also reflect the new stage on the linked customer/lead so its side panel matches the board.
+    if (before.leadId && rs) {
+      await this.prisma.customerLead.updateMany({
+        where: { id: before.leadId, reportStatus: { not: rs } },
+        data: { reportStatus: rs },
+      }).catch(() => null);
     }
 
     // สเปกข้อ 28 — ทุกการเปลี่ยน stage ต้องบันทึกไว้ตรวจย้อนหลัง
