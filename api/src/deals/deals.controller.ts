@@ -101,11 +101,12 @@ export class DealsController {
     @CurrentUser() user: RequestUser,
     @Query('period') period?: string,
     @Query('owner') owner?: string,
+    @Query('closer') closer?: string,
     @Query('dateField') dateField?: string,
     @Query('dateFrom') dateFrom?: string,
     @Query('dateTo') dateTo?: string,
   ) {
-    return this.service.report(user, { period, owner, dateField, dateFrom, dateTo });
+    return this.service.report(user, { period, owner, closer, dateField, dateFrom, dateTo });
   }
 
   @Post(':id/ai-probability')

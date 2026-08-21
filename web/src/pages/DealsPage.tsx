@@ -252,7 +252,7 @@ export default function DealsPage() {
   const NA_LABEL: Record<string, string> = { upcoming: 'Upcoming', overdue: 'Overdue', none: 'No follow-up' };
   const PROB_LABEL: Record<string, string> = { vlow: 'Very Low', low: 'Low', med: 'Medium', high: 'High', vhigh: 'Very High' };
   const activeChips: { key: string; label: string; onClear: () => void }[] = [];
-  if (ownerId) activeChips.push({ key: 'owner', label: `Owner: ${meta.owners.find((o) => o.id === ownerId)?.name ?? ownerId}`, onClear: () => setOwnerId('') });
+  if (ownerId) activeChips.push({ key: 'owner', label: `Salesperson: ${meta.owners.find((o) => o.id === ownerId)?.name ?? ownerId}`, onClear: () => setOwnerId('') });
   if (nextAction) activeChips.push({ key: 'na', label: `Follow-up: ${NA_LABEL[nextAction] ?? nextAction}`, onClear: () => setNextAction('') });
   if (project) activeChips.push({ key: 'proj', label: `Project: ${project}`, onClear: () => setProject('') });
   if (label) activeChips.push({ key: 'label', label: `Label: ${label}`, onClear: () => setLabel('') });
@@ -314,7 +314,7 @@ export default function DealsPage() {
             {activeFilters > 0 && <Button size="small" sx={{ minWidth: 0 }} onClick={clearFilters}>Clear all</Button>}
           </Stack>
 
-          <FilterSection title="Owner">
+          <FilterSection title="Salesperson">
             <Autocomplete
               size="small" options={meta.owners} getOptionLabel={(o) => o.name}
               value={meta.owners.find((o) => o.id === ownerId) ?? null}
@@ -1377,6 +1377,7 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose
 }) {
   const [data, setData] = useState<ReportResp | null>(null);
   const [owner, setOwner] = useState(initialOwner ?? ''); // inherits the Lead Status Salesperson selection
+  const [closer, setCloser] = useState(''); // independent Closer filter (AND with Salesperson)
   const [err, setErr] = useState('');
 
   const load = useCallback(async () => {
@@ -1385,11 +1386,12 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose
       // Inherit the Lead Status filters (Salesperson + date range) so the report matches the filtered board.
       const params: Record<string, string> = {};
       if (owner) params.owner = owner;
+      if (closer) params.closer = closer;
       if (dateFrom || dateTo) { params.dateField = dateField || 'created'; if (dateFrom) params.dateFrom = dateFrom; if (dateTo) params.dateTo = dateTo; }
       const { data } = await api.get<ReportResp>('/deals/report', { params });
       setData(data);
     } catch (e) { setErr(errMsg(e)); }
-  }, [owner, dateField, dateFrom, dateTo]);
+  }, [owner, closer, dateField, dateFrom, dateTo]);
   useEffect(() => { load(); }, [load]);
 
   const exportCsv = () => {
@@ -1417,6 +1419,12 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose
           <Button size="small" variant="outlined" onClick={exportCsv} disabled={!data}>Export CSV</Button>
           <TextField
             size="small" select label="Salesperson" value={owner} onChange={(e) => setOwner(e.target.value)} sx={{ minWidth: 160 }}
+          >
+            <MenuItem value="">All</MenuItem>
+            {owners.map((o) => <MenuItem key={o.id} value={o.id}>{o.name}</MenuItem>)}
+          </TextField>
+          <TextField
+            size="small" select label="Closer" value={closer} onChange={(e) => setCloser(e.target.value)} sx={{ minWidth: 160 }}
           >
             <MenuItem value="">All</MenuItem>
             {owners.map((o) => <MenuItem key={o.id} value={o.id}>{o.name}</MenuItem>)}

@@ -169,3 +169,71 @@ describe('report date filter — inherits the board date-range semantics', () =>
     expect(where.bookingDate.lte).toEqual(new Date('2026-08-21T23:59:59'));
   });
 });
+
+describe('report Closer filter — primary closer OR co-closer, AND with Salesperson/date', () => {
+  const dbC = (opts: { closerLeads?: any[]; emp?: any } = {}) => ({
+    dealsSetting: { findUnique: jest.fn().mockResolvedValue(null) },
+    booking: { findMany: jest.fn().mockResolvedValue([]) },
+    customerLead: { findMany: jest.fn().mockResolvedValue(opts.closerLeads ?? []) },
+    employee: { findFirst: jest.fn().mockResolvedValue(opts.emp ?? null), findMany: jest.fn().mockResolvedValue([]) },
+    user: { findMany: jest.fn().mockResolvedValue([]) },
+  } as any);
+
+  it('A: primary closer → OR includes { closerId }', async () => {
+    const or = await (svc(dbC({ emp: { id: 'e1' } })) as any).closerOr('user-H');
+    expect(or).toContainEqual({ closerId: 'user-H' });
+  });
+
+  it('B: co-closer via closerIds → OR includes { leadId: { in } } and queries closerIds (not ownerIds)', async () => {
+    const db = dbC({ emp: { id: 'e1' }, closerLeads: [{ id: 'L1' }] });
+    const or = await (svc(db) as any).closerOr('user-H');
+    expect(or).toContainEqual({ leadId: { in: ['L1'] } });
+    const where = db.customerLead.findMany.mock.calls[0][0].where;
+    expect(where).toHaveProperty('closerIds');
+    expect(where).not.toHaveProperty('ownerIds');
+  });
+
+  it('C: non-closer → OR is just { closerId } (no leadId, no saleId/ownerIds)', async () => {
+    const or = await (svc(dbC({ emp: { id: 'e1' }, closerLeads: [] })) as any).closerOr('user-X');
+    expect(or).toEqual([{ closerId: 'user-X' }]);
+    expect(JSON.stringify(or)).not.toContain('saleId');
+    expect(JSON.stringify(or)).not.toContain('ownerIds');
+  });
+
+  it('F: closerLeadIds matches by Employee id AND User id (closerIds hasSome)', async () => {
+    const db = dbC({ emp: { id: 'emp-H' }, closerLeads: [] });
+    await (svc(db) as any).closerLeadIds('user-H');
+    const where = db.customerLead.findMany.mock.calls[0][0].where;
+    expect(where.closerIds.hasSome).toEqual(['emp-H', 'user-H']);
+  });
+
+  it('D: Salesperson + Closer → where.AND holds BOTH constraints (AND, not OR)', async () => {
+    const db = dbC({ emp: { id: 'e1' } });
+    await svc(db).report(MGR, { owner: 'user-S', closer: 'user-C' });
+    const where = db.booking.findMany.mock.calls[0][0].where;
+    expect(Array.isArray(where.AND)).toBe(true);
+    const flat = JSON.stringify(where.AND);
+    expect(flat).toContain('"saleId":"user-S"');   // salesperson constraint present
+    expect(flat).toContain('"closerId":"user-C"'); // closer constraint present
+    expect(where.AND.length).toBeGreaterThanOrEqual(2); // two separate AND clauses
+  });
+
+  it('E: Closer + date → where.AND closerId AND where.bookingDate', async () => {
+    const db = dbC({ emp: { id: 'e1' } });
+    await svc(db).report(MGR, { closer: 'user-C', dateField: 'deal', dateFrom: '2026-08-19', dateTo: '2026-08-21' });
+    const where = db.booking.findMany.mock.calls[0][0].where;
+    expect(JSON.stringify(where.AND)).toContain('"closerId":"user-C"');
+    expect(where.bookingDate).toBeDefined();
+  });
+
+  it('G: salespersonOr still has NO closerId clause (regression)', async () => {
+    const or = await (svc(dbC({ emp: { id: 'e1' } })) as any).salespersonOr('user-S');
+    expect(JSON.stringify(or)).not.toContain('closerId');
+  });
+
+  it('closer empty → no closer constraint', async () => {
+    const db = dbC({ emp: { id: 'e1' } });
+    await svc(db).report(MGR, {});
+    expect(JSON.stringify(db.booking.findMany.mock.calls[0][0].where)).not.toContain('closerId');
+  });
+});

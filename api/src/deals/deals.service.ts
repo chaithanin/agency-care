@@ -95,6 +95,29 @@ export class DealsService {
     return or;
   }
 
+  /** Lead ids where the user is a CLOSER assignee — CustomerLead.closerIds only (Employee ids + User id). */
+  private async closerLeadIds(userId: string): Promise<string[]> {
+    const emp = await this.prisma.employee.findFirst({ where: { userId }, select: { id: true } }).catch(() => null);
+    const ids = emp ? [emp.id, userId] : [userId];
+    const leads = await this.prisma.customerLead.findMany({
+      where: { closerIds: { hasSome: ids } },
+      select: { id: true },
+    }).catch(() => [] as { id: string }[]);
+    return leads.map((l) => l.id);
+  }
+
+  /**
+   * OR-clause for the Lead Status Quantitative Report "Closer" filter: the deal's primary Closer
+   * (Booking.closerId) OR a co-closer via the linked lead's closerIds. Independent of the Salesperson
+   * filter (salespersonOr), so the two compose as AND when both are selected.
+   */
+  private async closerOr(userId: string): Promise<any[]> {
+    const or: any[] = [{ closerId: userId }];
+    const leadIds = await this.closerLeadIds(userId);
+    if (leadIds.length) or.push({ leadId: { in: leadIds } });
+    return or;
+  }
+
   private async isLeadAssignee(userId: string, leadId: string | null): Promise<boolean> {
     if (!leadId) return false;
     const emp = await this.prisma.employee.findFirst({ where: { userId }, select: { id: true } }).catch(() => null);
@@ -213,12 +236,15 @@ export class DealsService {
    * คอลัมน์: No. of Customer / Holding(reserve+booking) / Reservation / Open /
    *          1st-2nd-3rd Follow Up (นับจำนวนครั้งที่ติดตาม/คุยในดีล) / Missed(not_meet_closer+cancelled)
    */
-  async report(user: RequestUser, f: { period?: string; owner?: string; dateField?: string; dateFrom?: string; dateTo?: string }) {
+  async report(user: RequestUser, f: { period?: string; owner?: string; closer?: string; dateField?: string; dateFrom?: string; dateTo?: string }) {
     const where: any = { deletedAt: null };
     const and: any[] = [];
     if (!this.isManager(user)) and.push({ OR: await this.visibleOr(user.id) });
     // Salesperson filter (Item 3): primary Sales OR co-sales (lead.ownerIds) — closer-only never matches.
     if (f.owner) and.push({ OR: await this.salespersonOr(f.owner) });
+    // Closer filter (independent): primary closer OR co-closer (lead.closerIds). Both filters push
+    // separate OR-clauses into `and`, so Salesperson + Closer (+ date) compose as AND.
+    if (f.closer) and.push({ OR: await this.closerOr(f.closer) });
     if (and.length) where.AND = and;
 
     // Date range — SAME semantics as the Kanban board, so the report matches the filtered Lead Status view.
