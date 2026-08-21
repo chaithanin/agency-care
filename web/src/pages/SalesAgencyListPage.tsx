@@ -1,0 +1,245 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Box, Paper, Typography, Stack, Chip, TextField, MenuItem, InputAdornment,
+  Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TableSortLabel,
+  CircularProgress, Button, useMediaQuery, useTheme,
+} from '@mui/material';
+import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
+import StorefrontRoundedIcon from '@mui/icons-material/StorefrontRounded';
+import { api, errMsg } from '../api/client';
+import { statusColor, statusLabel } from '../utils/status';
+import AddAgencyDialog from '../components/AddAgencyDialog';
+
+/**
+ * Salesperson Agency List (Items 1g–1h).
+ * A trimmed, read-oriented list of the agencies assigned to the logged-in salesperson.
+ * Data comes from GET /agencies, which the backend already RBAC-scopes to the caller's
+ * own active assignments — this page only presents that already-scoped set (it never
+ * filters by salesperson on the client for security). No management controls (no Add /
+ * import / geocode / commission / seller tools) — those stay on the manager AgencyHub.
+ */
+interface Agency {
+  id: string;
+  code: string;
+  name: string;
+  status: string;
+  zone?: string;
+  classification?: string;
+  gradeRelationship?: string;
+  gradeQuality?: string;
+  province?: string;
+  address?: string;
+  phone?: string;
+  email?: string;
+  ownerName?: string;
+  managerName?: string;
+  tags?: string;
+}
+
+type SortKey = 'code' | 'name';
+
+export default function SalesAgencyListPage() {
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
+
+  const [rows, setRows] = useState<Agency[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState('');
+
+  const [q, setQ] = useState('');
+  const [status, setStatus] = useState('');
+  const [zone, setZone] = useState('');
+  const [grade, setGrade] = useState('');
+  const [classification, setClassification] = useState('');
+
+  const [sortKey, setSortKey] = useState<SortKey>('name');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+
+  const [editFor, setEditFor] = useState<Agency | null>(null);
+
+  const load = () => {
+    setLoading(true); setErr('');
+    api.get<Agency[]>('/agencies')
+      .then((r) => setRows(Array.isArray(r.data) ? r.data : []))
+      .catch((e) => setErr(errMsg(e)))
+      .finally(() => setLoading(false));
+  };
+  useEffect(() => { load(); }, []);
+
+  // Filter dropdown options — derived from the salesperson's own (already-scoped) agencies.
+  const statusOpts = useMemo(() => [...new Set(rows.map((r) => r.status).filter(Boolean))].sort() as string[], [rows]);
+  const zoneOpts = useMemo(() => [...new Set(rows.map((r) => r.zone).filter(Boolean))].sort() as string[], [rows]);
+  const gradeOpts = useMemo(() => [...new Set(rows.map((r) => r.gradeRelationship).filter(Boolean))].sort() as string[], [rows]);
+  const classOpts = useMemo(() => [...new Set(rows.map((r) => r.classification).filter(Boolean))].sort() as string[], [rows]);
+
+  const hasFilter = !!(q || status || zone || grade || classification);
+  const clearFilters = () => { setQ(''); setStatus(''); setZone(''); setGrade(''); setClassification(''); };
+
+  const filtered = useMemo(() => {
+    const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+    return rows.filter((a) => {
+      if (status && a.status !== status) return false;
+      if (zone && a.zone !== zone) return false;
+      if (grade && a.gradeRelationship !== grade) return false;
+      if (classification && a.classification !== classification) return false;
+      if (terms.length) {
+        const hay = [
+          a.name, a.code, a.zone, a.province, a.address, a.phone, a.email,
+          a.ownerName, a.managerName, a.gradeRelationship, a.gradeQuality, a.classification, a.tags,
+        ].filter(Boolean).join(' ').toLowerCase();
+        if (!terms.every((t) => hay.includes(t))) return false;
+      }
+      return true;
+    });
+  }, [rows, q, status, zone, grade, classification]);
+
+  const sorted = useMemo(() => {
+    const dir = sortDir === 'asc' ? 1 : -1;
+    return [...filtered].sort((x, y) =>
+      (x[sortKey] ?? '').localeCompare(y[sortKey] ?? '', undefined, { numeric: true, sensitivity: 'base' }) * dir);
+  }, [filtered, sortKey, sortDir]);
+
+  const toggleSort = (key: SortKey) => {
+    if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    else { setSortKey(key); setSortDir('asc'); }
+  };
+
+  const StatusChip = ({ s }: { s: string }) => <Chip size="small" color={statusColor(s)} label={statusLabel(s)} />;
+
+  return (
+    <Box sx={{ pb: 4 }}>
+      {/* header */}
+      <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1} mb={2}>
+        <Stack direction="row" alignItems="center" gap={1}>
+          <StorefrontRoundedIcon color="primary" />
+          <Typography variant="h5" fontWeight={800}>Agency List</Typography>
+        </Stack>
+        <Typography variant="body2" color="text.secondary">{filtered.length} of {rows.length}</Typography>
+      </Stack>
+
+      {/* search + filters */}
+      <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2, mb: 2 }}>
+        <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
+          <TextField
+            size="small" value={q} onChange={(e) => setQ(e.target.value)}
+            placeholder="Search — name / code / zone / province / phone / email / owner / manager"
+            sx={{ flex: 1, minWidth: 240 }}
+            InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small" /></InputAdornment> }}
+          />
+          {statusOpts.length > 0 && (
+            <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 130 }}>
+              <MenuItem value="">All</MenuItem>
+              {statusOpts.map((s) => <MenuItem key={s} value={s}>{statusLabel(s)}</MenuItem>)}
+            </TextField>
+          )}
+          {zoneOpts.length > 0 && (
+            <TextField select size="small" label="Zone" value={zone} onChange={(e) => setZone(e.target.value)} sx={{ minWidth: 130 }}>
+              <MenuItem value="">All</MenuItem>
+              {zoneOpts.map((z) => <MenuItem key={z} value={z}>{z}</MenuItem>)}
+            </TextField>
+          )}
+          {gradeOpts.length > 0 && (
+            <TextField select size="small" label="Grade" value={grade} onChange={(e) => setGrade(e.target.value)} sx={{ minWidth: 130 }}>
+              <MenuItem value="">All</MenuItem>
+              {gradeOpts.map((g) => <MenuItem key={g} value={g}>{g}</MenuItem>)}
+            </TextField>
+          )}
+          {classOpts.length > 0 && (
+            <TextField select size="small" label="Classification" value={classification} onChange={(e) => setClassification(e.target.value)} sx={{ minWidth: 150 }}>
+              <MenuItem value="">All</MenuItem>
+              {classOpts.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
+            </TextField>
+          )}
+          {hasFilter && <Button size="small" onClick={clearFilters}>Clear</Button>}
+        </Stack>
+      </Paper>
+
+      {err && <Typography color="error" variant="body2" sx={{ mb: 2 }}>{err}</Typography>}
+
+      {loading ? (
+        <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress /></Box>
+      ) : rows.length === 0 ? (
+        <Paper variant="outlined" sx={{ p: 6, borderRadius: 2, textAlign: 'center' }}>
+          <Typography variant="body1" color="text.secondary">No agencies assigned to you yet.</Typography>
+        </Paper>
+      ) : isMobile ? (
+        /* mobile: cards */
+        <Stack gap={1.25}>
+          {sorted.map((a) => (
+            <Paper key={a.id} variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
+              <Stack direction="row" justifyContent="space-between" alignItems="flex-start" gap={1}>
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography fontWeight={700} noWrap sx={{ cursor: 'pointer', color: 'primary.main' }} onClick={() => setEditFor(a)}>{a.name}</Typography>
+                  <Typography variant="caption" color="text.secondary">{a.code}{a.zone ? ` · ${a.zone}` : ''}{a.province ? ` · ${a.province}` : ''}</Typography>
+                </Box>
+                <StatusChip s={a.status} />
+              </Stack>
+              <Stack direction="row" gap={1} flexWrap="wrap" mt={0.75}>
+                {a.gradeRelationship && <Chip size="small" variant="outlined" label={`Grade ${a.gradeRelationship}`} />}
+                {a.classification && <Chip size="small" variant="outlined" label={a.classification} />}
+                {a.phone && <Chip size="small" variant="outlined" label={`📞 ${a.phone}`} />}
+              </Stack>
+            </Paper>
+          ))}
+          {filtered.length === 0 && (
+            <Paper variant="outlined" sx={{ p: 4, borderRadius: 2, textAlign: 'center' }}>
+              <Typography variant="body2" color="text.secondary">No agencies match the filters.</Typography>
+            </Paper>
+          )}
+        </Stack>
+      ) : (
+        /* desktop: table */
+        <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 2, overflowX: 'auto' }}>
+          <Table size="small" stickyHeader>
+            <TableHead>
+              <TableRow>
+                <TableCell sortDirection={sortKey === 'code' ? sortDir : false}>
+                  <TableSortLabel active={sortKey === 'code'} direction={sortKey === 'code' ? sortDir : 'asc'} onClick={() => toggleSort('code')}>Code</TableSortLabel>
+                </TableCell>
+                <TableCell sortDirection={sortKey === 'name' ? sortDir : false}>
+                  <TableSortLabel active={sortKey === 'name'} direction={sortKey === 'name' ? sortDir : 'asc'} onClick={() => toggleSort('name')}>Name</TableSortLabel>
+                </TableCell>
+                <TableCell>Status</TableCell>
+                <TableCell>Zone</TableCell>
+                <TableCell>Classification</TableCell>
+                <TableCell>Grade</TableCell>
+                <TableCell>Province</TableCell>
+                <TableCell>Phone</TableCell>
+                <TableCell>Email</TableCell>
+                <TableCell>Owner</TableCell>
+                <TableCell>Manager</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {sorted.map((a) => (
+                <TableRow key={a.id} hover>
+                  <TableCell>{a.code}</TableCell>
+                  <TableCell>
+                    <Typography variant="body2" fontWeight={700} noWrap sx={{ cursor: 'pointer', color: 'primary.main' }} onClick={() => setEditFor(a)}>{a.name}</Typography>
+                  </TableCell>
+                  <TableCell><StatusChip s={a.status} /></TableCell>
+                  <TableCell>{a.zone ?? '—'}</TableCell>
+                  <TableCell>{a.classification ?? '—'}</TableCell>
+                  <TableCell>{a.gradeRelationship ?? '—'}</TableCell>
+                  <TableCell>{a.province ?? '—'}</TableCell>
+                  <TableCell>{a.phone ?? '—'}</TableCell>
+                  <TableCell>{a.email ?? '—'}</TableCell>
+                  <TableCell>{a.ownerName ?? '—'}</TableCell>
+                  <TableCell>{a.managerName ?? '—'}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          {filtered.length === 0 && (
+            <Box sx={{ p: 4, textAlign: 'center' }}>
+              <Typography variant="body2" color="text.secondary">No agencies match the filters.</Typography>
+            </Box>
+          )}
+        </TableContainer>
+      )}
+
+      {/* edit — reuse the existing AddAgencyDialog (no new edit form, no new backend detail API) */}
+      <AddAgencyDialog open={!!editFor} editFor={editFor} onClose={() => setEditFor(null)} onSaved={() => { setEditFor(null); load(); }} />
+    </Box>
+  );
+}

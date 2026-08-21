@@ -96,6 +96,7 @@ const LineHealthPage = lazy(() => import('./pages/LineHealthPage'));
 const PriceListPage = lazy(() => import('./pages/PriceListPage'));
 const VenioHub = lazy(() => import('./pages/VenioHub'));
 const AgencyHub = lazy(() => import('./pages/AgencyHub'));
+const SalesAgencyListPage = lazy(() => import('./pages/SalesAgencyListPage'));
 const ReportsHub = lazy(() => import('./pages/ReportsHub'));
 const SocialHub = lazy(() => import('./pages/social/SocialHub'));
 const SocialSettingsPage = lazy(() => import('./pages/social/SocialSettingsPage'));
@@ -218,6 +219,9 @@ export default function App() {
         ) : (
           <>
             <Route path="/" element={<Navigate to="/agency-matrix" replace />} />
+            {/* Salesperson Agency List — trimmed, scoped to the caller's assigned agencies (backend-enforced).
+                Manager/admin /agencies (AgencyHub) is served in the isManager branch above and is untouched. */}
+            <Route path="/agencies" element={<SalesAgencyListPage />} />
             <Route path="/my-visits" element={<MyVisitsPage />} />
             <Route path="/management/my-tasks" element={<MyTasksPage />} />
             <Route path="/management/tasks/:id" element={<TaskDetailPage />} />
