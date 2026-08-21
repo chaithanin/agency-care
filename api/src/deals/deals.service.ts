@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { RS_TO_STAGE } from '../common/report-status-stage';
+import { RS_TO_STAGE, bucketForStage } from '../common/report-status-stage';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { AuditService } from '../audit/audit.service';
@@ -65,6 +65,33 @@ export class DealsService {
     const leadIds = await this.myAssignedLeadIds(ownerId);
     if (leadIds.length) or.push({ leadId: { in: leadIds } });
     this.logger.warn(`[HR59] ownerOr owner=${ownerId} extraLeadDeals=${leadIds.length}`);
+    return or;
+  }
+
+  /**
+   * Lead ids where the user is a SALES assignee — CustomerLead.ownerIds only (NOT closerIds).
+   * ownerIds hold Employee ids; also match the User id defensively (mirrors myAssignedLeadIds).
+   */
+  private async salesLeadIds(userId: string): Promise<string[]> {
+    const emp = await this.prisma.employee.findFirst({ where: { userId }, select: { id: true } }).catch(() => null);
+    const ids = emp ? [emp.id, userId] : [userId];
+    const leads = await this.prisma.customerLead.findMany({
+      where: { ownerIds: { hasSome: ids } },
+      select: { id: true },
+    }).catch(() => [] as { id: string }[]);
+    return leads.map((l) => l.id);
+  }
+
+  /**
+   * OR-clause for the Lead Status Quantitative Report "Salesperson" filter (Item 3):
+   * the deal's primary Sales (Booking.saleId) OR a co-salesperson via the linked lead's ownerIds.
+   * Being a Closer only (Booking.closerId / lead.closerIds) MUST NOT match. Kept separate from
+   * ownerOr() (sale-OR-closer), which the board/other views still use.
+   */
+  private async salespersonOr(userId: string): Promise<any[]> {
+    const or: any[] = [{ saleId: userId }];
+    const leadIds = await this.salesLeadIds(userId);
+    if (leadIds.length) or.push({ leadId: { in: leadIds } });
     return or;
   }
 
@@ -190,7 +217,8 @@ export class DealsService {
     const where: any = { deletedAt: null };
     const and: any[] = [];
     if (!this.isManager(user)) and.push({ OR: await this.visibleOr(user.id) });
-    if (f.owner) and.push({ OR: await this.ownerOr(f.owner) });
+    // Salesperson filter (Item 3): primary Sales OR co-sales (lead.ownerIds) — closer-only never matches.
+    if (f.owner) and.push({ OR: await this.salespersonOr(f.owner) });
     if (and.length) where.AND = and;
 
     // แสดงเฉพาะดีลที่ใช้งานจริง — ดีลที่ import (legacy) อยู่ที่หน้า /venio
@@ -199,75 +227,60 @@ export class DealsService {
     if (reportFloor) (where.AND = where.AND ?? []).push({ createdAt: reportFloor });
     const deals = await this.prisma.booking.findMany({ where, take: 5000 });
 
-    // จำนวนครั้งที่ติดตาม/คุยต่อดีล = CustomerRecord (contact|conversation) ของ lead ที่ผูกกับดีล
     const leadIds = [...new Set(deals.map((d) => d.leadId).filter(Boolean))] as string[];
-    const followByLead = new Map<string, number>();
+
+    // Full Sales/Closer team per lead — ownerIds/closerIds (Employee ids) are the source of truth
+    // for multi-assignee, so a co-salesperson is represented (Issue #3).
+    const teamByLead = new Map<string, { ownerIds: string[]; closerIds: string[] }>();
     if (leadIds.length) {
-      const grouped = await this.prisma.customerRecord.groupBy({
-        by: ['customerLeadId'],
-        where: { customerLeadId: { in: leadIds }, kind: { in: ['contact', 'conversation'] } },
-        _count: { _all: true },
-      }).catch(() => [] as { customerLeadId: string | null; _count: { _all: number } }[]);
-      for (const g of grouped) if (g.customerLeadId) followByLead.set(g.customerLeadId, g._count._all);
+      const leadRows = await this.prisma.customerLead.findMany({
+        where: { id: { in: leadIds } },
+        select: { id: true, ownerIds: true, closerIds: true },
+      }).catch(() => [] as { id: string; ownerIds: string[]; closerIds: string[] }[]);
+      for (const l of leadRows) teamByLead.set(l.id, { ownerIds: l.ownerIds ?? [], closerIds: l.closerIds ?? [] });
     }
 
-    // Report Status ที่ Sales ตั้งไว้ฝั่ง Lead (ใช้เมื่อดีลไม่ได้ตั้งเอง)
-    const rsByLead = new Map<string, string>();
-    if (leadIds.length) {
-      const leadRs = await this.prisma.customerLead.findMany({
-        where: { id: { in: leadIds }, reportStatus: { not: null } },
-        select: { id: true, reportStatus: true },
-      }).catch(() => [] as { id: string; reportStatus: string | null }[]);
-      for (const l of leadRs) if (l.reportStatus) rsByLead.set(l.id, l.reportStatus);
-    }
-
-    // ชื่อ sales / closer
+    // Resolve names: team ids are Employee ids; the primary saleId/closerId fallback are User ids.
+    const empIds = [...new Set([...teamByLead.values()].flatMap((t) => [...t.ownerIds, ...t.closerIds]))];
     const userIds = [...new Set(deals.flatMap((d) => [d.saleId, d.closerId]).filter(Boolean))] as string[];
-    const users = userIds.length ? await this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [];
+    const [emps, users] = await Promise.all([
+      empIds.length ? this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, name: true } }) : [],
+      userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [],
+    ]);
+    const empName = new Map(emps.map((e) => [e.id, e.name]));
     const uName = new Map(users.map((u) => [u.id, u.name]));
+    const nameOf = (id: string) => empName.get(id) ?? uName.get(id) ?? '—';
 
-    const HOLDING = ['reserve', 'booking'];      // Holding = Reservation + Booking
-    const MISSED = ['not_meet_closer', 'cancelled']; // Missed = Not Meet Closer + Cancelled
-    // Sales เลือก Report Status เอง → นับตรง ๆ (mapping ค่า → คอลัมน์)
-    const RS_COL: Record<string, 'holding' | 'reservation' | 'open' | 'followUp1' | 'followUp2' | 'followUp3' | 'missed'> = {
-      holding: 'holding', reservation: 'reservation', open: 'open',
-      first_follow_up: 'followUp1', second_follow_up: 'followUp2', third_follow_up: 'followUp3', missed: 'missed',
-    };
-
-    // จัดกลุ่มตามคู่ (Sales, Closer) — หนึ่งแถวต่อคู่
+    // หนึ่งแถวต่อทีม (Sales team × Closer team) — ดีลหนึ่งเข้าได้แค่แถวเดียว (ไม่นับซ้ำ)
     interface Row {
       saleId: string | null; salesName: string; closerId: string | null; closerName: string;
       customerKeys: Set<string>; holding: number; reservation: number; open: number;
       followUp1: number; followUp2: number; followUp3: number; missed: number;
+      closedDeals: number; cancelled: number;
     }
     const rows = new Map<string, Row>();
     for (const d of deals) {
-      const key = `${d.saleId ?? ''}|${d.closerId ?? ''}`;
+      const team = d.leadId ? teamByLead.get(d.leadId) : undefined;
+      const salesTeam = team?.ownerIds?.length ? team.ownerIds : (d.saleId ? [d.saleId] : []);
+      const closerTeam = team?.closerIds?.length ? team.closerIds : (d.closerId ? [d.closerId] : []);
+      const key = `${[...salesTeam].sort().join(',')}|${[...closerTeam].sort().join(',')}`;
       let r = rows.get(key);
       if (!r) {
         r = {
-          saleId: d.saleId ?? null, salesName: d.saleId ? uName.get(d.saleId) ?? '—' : 'Unassigned',
-          closerId: d.closerId ?? null, closerName: d.closerId ? uName.get(d.closerId) ?? '—' : '—',
+          saleId: salesTeam[0] ?? null,
+          salesName: salesTeam.length ? salesTeam.map(nameOf).join(' · ') : 'Unassigned',
+          closerId: closerTeam[0] ?? null,
+          closerName: closerTeam.length ? closerTeam.map(nameOf).join(' · ') : '—',
           customerKeys: new Set(), holding: 0, reservation: 0, open: 0,
-          followUp1: 0, followUp2: 0, followUp3: 0, missed: 0,
+          followUp1: 0, followUp2: 0, followUp3: 0, missed: 0, closedDeals: 0, cancelled: 0,
         };
         rows.set(key, r);
       }
       r.customerKeys.add(d.leadId || d.customerName || d.id);
-      // ลำดับความสำคัญ: Report Status ที่ตั้งบนดีล > บน lead > คำนวณจาก stage
-      const rs = d.reportStatus || (d.leadId ? rsByLead.get(d.leadId) : undefined);
-      const col = rs ? RS_COL[rs] : undefined;
-      if (col) {
-        r[col]++;
-      } else {
-        // ไม่ได้เลือก → คำนวณจาก stage/จำนวนครั้งที่ติดตาม (fallback)
-        if (HOLDING.includes(d.status)) r.holding++;
-        if (d.status === 'reserve') r.reservation++;
-        if (d.status === 'open') r.open++;
-        if (MISSED.includes(d.status)) r.missed++;
-        const fc = d.leadId ? followByLead.get(d.leadId) ?? 0 : 0;
-        if (fc >= 3) r.followUp3++; else if (fc === 2) r.followUp2++; else if (fc === 1) r.followUp1++;
-      }
+      // Classify by the deal's CURRENT stage (same source as the Kanban) — one deal = one bucket.
+      // Never uses stale reportStatus. Unmapped/inactive stages fall in no bucket (still counted as a customer).
+      const col = bucketForStage(d.status);
+      if (col) r[col]++;
     }
 
     const salesRows = [...rows.values()]
@@ -275,10 +288,11 @@ export class DealsService {
         saleId: r.saleId, salesName: r.salesName, closerId: r.closerId, closerName: r.closerName,
         customers: r.customerKeys.size, holding: r.holding, reservation: r.reservation, open: r.open,
         followUp1: r.followUp1, followUp2: r.followUp2, followUp3: r.followUp3, missed: r.missed,
+        closedDeals: r.closedDeals, cancelled: r.cancelled,
       }))
       .sort((a, b) => b.customers - a.customers || a.salesName.localeCompare(b.salesName));
 
-    const COLS = ['customers', 'holding', 'reservation', 'open', 'followUp1', 'followUp2', 'followUp3', 'missed'] as const;
+    const COLS = ['customers', 'holding', 'reservation', 'open', 'followUp1', 'followUp2', 'followUp3', 'missed', 'closedDeals', 'cancelled'] as const;
     const totals = Object.fromEntries(
       COLS.map((c) => [c, salesRows.reduce((n, r) => n + (r[c] as number), 0)]),
     ) as Record<(typeof COLS)[number], number>;

@@ -29,6 +29,7 @@ import { useSearchParams, useNavigate } from 'react-router-dom';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { api, errMsg } from '../api/client';
 import { exportTableToPdf } from '../utils/exportPdf';
+import { exportCsv as downloadCsv } from '../utils/csvExport';
 import { useAuth } from '../auth/AuthContext';
 import { toast } from '../components/toast';
 import { useRealtime } from '../realtime/realtime';
@@ -1047,7 +1048,7 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
               <TextField
                 size="small" select label="Follow-up / Report Status"
                 value={form.reportStatus ?? ''} onChange={f('reportStatus')} fullWidth
-                helperText="Sales report status — feeds the Deal Activity Report (separate from pipeline stage)"
+                helperText="Sales follow-up status — moves the deal to the matching Kanban stage"
               >
                 <MenuItem value=""><em>— Not set —</em></MenuItem>
                 {REPORT_STATUS_OPTS.map((o) => <MenuItem key={o.key} value={o.key}>{o.label}</MenuItem>)}
@@ -1344,15 +1345,16 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
   );
 }
 
-// ── Deal Activity Report — Sale Assist table (per Sales × Closer × stage) ──
+// ── Lead Status Quantitative Report — Sale Assist table (per Sales team × Closer team × stage) ──
 type SalesRow = {
   saleId: string | null; salesName: string; closerId: string | null; closerName: string;
   customers: number; holding: number; reservation: number; open: number;
   followUp1: number; followUp2: number; followUp3: number; missed: number;
+  closedDeals: number; cancelled: number;
 };
 type ReportResp = {
   salesRows: SalesRow[];
-  totals: { customers: number; holding: number; reservation: number; open: number; followUp1: number; followUp2: number; followUp3: number; missed: number };
+  totals: { customers: number; holding: number; reservation: number; open: number; followUp1: number; followUp2: number; followUp3: number; missed: number; closedDeals: number; cancelled: number };
   dealCount: number;
 };
 
@@ -1365,6 +1367,8 @@ const REPORT_COLS: { key: keyof ReportResp['totals']; label: string }[] = [
   { key: 'followUp2', label: '2nd Follow Up' },
   { key: 'followUp3', label: '3rd Follow Up' },
   { key: 'missed', label: 'Missed' },
+  { key: 'closedDeals', label: 'Closed Deals' },
+  { key: 'cancelled', label: 'Cancelled' },
 ];
 
 function DealReport({ owners, onClose }: { owners: { id: string; name: string }[]; onClose: () => void }) {
@@ -1383,14 +1387,13 @@ function DealReport({ owners, onClose }: { owners: { id: string; name: string }[
 
   const exportCsv = () => {
     if (!data) return;
-    const head = ['Sales', 'Closer', ...REPORT_COLS.map((c) => c.label)];
-    const lines = data.salesRows.map((r) => [r.salesName, r.closerName, ...REPORT_COLS.map((c) => r[c.key])].join(','));
-    const totalLine = ['Total', '', ...REPORT_COLS.map((c) => data.totals[c.key])].join(',');
-    const csv = 'Sale Assist\n' + [head.join(','), ...lines, totalLine].join('\n');
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
-    const a = document.createElement('a');
-    a.href = url; a.download = 'deal-activity-report.csv'; a.click();
-    URL.revokeObjectURL(url);
+    // Shared util handles cell escaping (commas/quotes) + UTF-8 BOM (Thai names render in Excel).
+    const headers = ['Sales', 'Closer', ...REPORT_COLS.map((c) => c.label)];
+    const rows: (string | number)[][] = [
+      ...data.salesRows.map((r) => [r.salesName, r.closerName, ...REPORT_COLS.map((c) => r[c.key] as number)]),
+      ['Total', '', ...REPORT_COLS.map((c) => data.totals[c.key])],
+    ];
+    downloadCsv(headers, rows, 'lead-status-quantitative-report.csv');
   };
 
   const numCell = (v: number) => (
@@ -1402,11 +1405,11 @@ function DealReport({ owners, onClose }: { owners: { id: string; name: string }[
       <DialogTitle>
         <Stack direction="row" alignItems="center" spacing={1}>
           <AssessmentIcon color="primary" />
-          <Typography variant="h6" fontWeight={700} sx={{ flex: 1 }}>Deal Activity Report</Typography>
-          <Button size="small" variant="outlined" onClick={() => exportTableToPdf('deal-activity-print', 'deal-activity-report', 'Deal Activity Report')} disabled={!data}>Export PDF</Button>
+          <Typography variant="h6" fontWeight={700} sx={{ flex: 1 }}>Lead Status Quantitative Report</Typography>
+          <Button size="small" variant="outlined" onClick={() => exportTableToPdf('deal-activity-print', 'lead-status-quantitative-report', 'Lead Status Quantitative Report')} disabled={!data}>Export PDF</Button>
           <Button size="small" variant="outlined" onClick={exportCsv} disabled={!data}>Export CSV</Button>
           <TextField
-            size="small" select label="Owner" value={owner} onChange={(e) => setOwner(e.target.value)} sx={{ minWidth: 160 }}
+            size="small" select label="Salesperson" value={owner} onChange={(e) => setOwner(e.target.value)} sx={{ minWidth: 160 }}
           >
             <MenuItem value="">All</MenuItem>
             {owners.map((o) => <MenuItem key={o.id} value={o.id}>{o.name}</MenuItem>)}
@@ -1456,7 +1459,7 @@ function DealReport({ owners, onClose }: { owners: { id: string; name: string }[
               </Table>
             </TableContainer>
             <Typography fontSize={10.5} color="text.secondary" sx={{ mt: 1 }}>
-              Holding = Reservation + Booking · Missed = Not Meet Closer + Cancelled · 1st/2nd/3rd Follow Up = number of follow-up / conversation logs on the deal ({data.dealCount} deals)
+              Each deal is counted once, in the column matching its current Kanban stage — so this report always agrees with the board ({data.dealCount} deals).
             </Typography>
           </Box>
         )}

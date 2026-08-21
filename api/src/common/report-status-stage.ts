@@ -20,3 +20,32 @@ export function stageForReportStatus(rs?: string | null): string | null {
   if (!rs) return null;
   return RS_TO_STAGE[rs] ?? null;
 }
+
+/** Column keys of the Lead Status Quantitative Report, aligned to the active Kanban stages. */
+export type ReportBucket =
+  | 'holding' | 'reservation' | 'open'
+  | 'followUp1' | 'followUp2' | 'followUp3'
+  | 'missed' | 'closedDeals' | 'cancelled';
+
+/**
+ * Map a current DealStage key (Booking.status) to its Lead Status report bucket. The report
+ * classifies each deal by its CURRENT stage — the same source of truth as the Kanban board —
+ * instead of a possibly-stale reportStatus, so one deal = one current stage = one report bucket.
+ * Keys are the active KANBAN17 stages seeded in PrismaService.
+ */
+export const STAGE_TO_BUCKET: Record<string, ReportBucket> = {
+  holding: 'holding',
+  reserve: 'reservation',
+  open: 'open',
+  first_follow_up: 'followUp1',
+  second_follow_up: 'followUp2',
+  third_follow_up: 'followUp3',
+  missed: 'missed',
+  completed: 'closedDeals',
+  cancelled: 'cancelled',
+};
+
+export function bucketForStage(stage?: string | null): ReportBucket | null {
+  if (!stage) return null;
+  return STAGE_TO_BUCKET[stage] ?? null;
+}
