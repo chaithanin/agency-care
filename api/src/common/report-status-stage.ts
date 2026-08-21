@@ -10,6 +10,7 @@ export const RS_TO_STAGE: Record<string, string> = {
   first_follow_up: 'first_follow_up',
   second_follow_up: 'second_follow_up',
   third_follow_up: 'third_follow_up',
+  fourth_follow_up: 'fourth_follow_up',
   missed: 'missed',
   closed_deal: 'completed',
   completed: 'completed',
@@ -24,7 +25,7 @@ export function stageForReportStatus(rs?: string | null): string | null {
 /** Column keys of the Lead Status Quantitative Report, aligned to the active Kanban stages. */
 export type ReportBucket =
   | 'holding' | 'reservation' | 'open'
-  | 'followUp1' | 'followUp2' | 'followUp3'
+  | 'followUp1' | 'followUp2' | 'followUp3' | 'followUp4'
   | 'missed' | 'closedDeals' | 'cancelled';
 
 /**
@@ -40,6 +41,7 @@ export const STAGE_TO_BUCKET: Record<string, ReportBucket> = {
   first_follow_up: 'followUp1',
   second_follow_up: 'followUp2',
   third_follow_up: 'followUp3',
+  fourth_follow_up: 'followUp4',
   missed: 'missed',
   completed: 'closedDeals',
   cancelled: 'cancelled',

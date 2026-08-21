@@ -308,7 +308,7 @@ export class DealsService {
     interface Row {
       saleId: string | null; salesName: string; closerId: string | null; closerName: string;
       customerKeys: Set<string>; holding: number; reservation: number; open: number;
-      followUp1: number; followUp2: number; followUp3: number; missed: number;
+      followUp1: number; followUp2: number; followUp3: number; followUp4: number; missed: number;
       closedDeals: number; cancelled: number;
     }
     const rows = new Map<string, Row>();
@@ -327,7 +327,7 @@ export class DealsService {
           closerId: closerTeam[0] ?? null,
           closerName: closerTeam.length ? closerTeam.map(nameOf).join(' · ') : '—',
           customerKeys: new Set(), holding: 0, reservation: 0, open: 0,
-          followUp1: 0, followUp2: 0, followUp3: 0, missed: 0, closedDeals: 0, cancelled: 0,
+          followUp1: 0, followUp2: 0, followUp3: 0, followUp4: 0, missed: 0, closedDeals: 0, cancelled: 0,
         };
         rows.set(key, r);
       }
@@ -342,12 +342,12 @@ export class DealsService {
       .map((r) => ({
         saleId: r.saleId, salesName: r.salesName, closerId: r.closerId, closerName: r.closerName,
         customers: r.customerKeys.size, holding: r.holding, reservation: r.reservation, open: r.open,
-        followUp1: r.followUp1, followUp2: r.followUp2, followUp3: r.followUp3, missed: r.missed,
+        followUp1: r.followUp1, followUp2: r.followUp2, followUp3: r.followUp3, followUp4: r.followUp4, missed: r.missed,
         closedDeals: r.closedDeals, cancelled: r.cancelled,
       }))
       .sort((a, b) => b.customers - a.customers || a.salesName.localeCompare(b.salesName));
 
-    const COLS = ['customers', 'holding', 'reservation', 'open', 'followUp1', 'followUp2', 'followUp3', 'missed', 'closedDeals', 'cancelled'] as const;
+    const COLS = ['customers', 'holding', 'reservation', 'open', 'followUp1', 'followUp2', 'followUp3', 'followUp4', 'missed', 'closedDeals', 'cancelled'] as const;
     const totals = Object.fromEntries(
       COLS.map((c) => [c, salesRows.reduce((n, r) => n + (r[c] as number), 0)]),
     ) as Record<(typeof COLS)[number], number>;

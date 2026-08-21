@@ -13,6 +13,7 @@ const REPORT_STATUS_OPTS = [
   { key: 'first_follow_up', label: '1st Follow up' },
   { key: 'second_follow_up', label: '2nd Follow Up' },
   { key: 'third_follow_up', label: '3rd Follow Up' },
+  { key: 'fourth_follow_up', label: '4th Follow Up' },
   { key: 'missed', label: 'Missed' },
   { key: 'completed', label: 'Closed Deals' },
   { key: 'cancelled', label: 'Cancelled' },

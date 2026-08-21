@@ -1332,6 +1332,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       ['first_follow_up', '1st Follow Up', '#EC407A', 40, false, false],
       ['second_follow_up', '2nd Follow Up', '#AB47BC', 50, false, false],
       ['third_follow_up', '3rd Follow Up', '#7E57C2', 60, false, false],
+      // #4th-follow-up (capability) — sort_order 65 keeps it after 3rd without renumbering existing rows.
+      // Final Lead Status ordering is applied in a separate ordering change, not here.
+      ['fourth_follow_up', '4th Follow Up', '#5C6BC0', 65, false, false],
       ['missed', 'Missed', '#8D6E63', 70, false, false],
       ['completed', 'Closed Deals', '#2E7D32', 100, true, false],
       ['cancelled', 'Cancelled', '#B0593E', 110, false, true],

@@ -48,6 +48,7 @@ const REPORT_STATUS_OPTS: { key: string; label: string }[] = [
   { key: 'first_follow_up', label: '1st Follow up' },
   { key: 'second_follow_up', label: '2nd Follow Up' },
   { key: 'third_follow_up', label: '3rd Follow Up' },
+  { key: 'fourth_follow_up', label: '4th Follow Up' },
   { key: 'missed', label: 'Missed' },
 ];
 
@@ -1350,12 +1351,12 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
 type SalesRow = {
   saleId: string | null; salesName: string; closerId: string | null; closerName: string;
   customers: number; holding: number; reservation: number; open: number;
-  followUp1: number; followUp2: number; followUp3: number; missed: number;
+  followUp1: number; followUp2: number; followUp3: number; followUp4: number; missed: number;
   closedDeals: number; cancelled: number;
 };
 type ReportResp = {
   salesRows: SalesRow[];
-  totals: { customers: number; holding: number; reservation: number; open: number; followUp1: number; followUp2: number; followUp3: number; missed: number; closedDeals: number; cancelled: number };
+  totals: { customers: number; holding: number; reservation: number; open: number; followUp1: number; followUp2: number; followUp3: number; followUp4: number; missed: number; closedDeals: number; cancelled: number };
   dealCount: number;
 };
 
@@ -1367,6 +1368,7 @@ const REPORT_COLS: { key: keyof ReportResp['totals']; label: string }[] = [
   { key: 'followUp1', label: '1st Follow up' },
   { key: 'followUp2', label: '2nd Follow Up' },
   { key: 'followUp3', label: '3rd Follow Up' },
+  { key: 'followUp4', label: '4th Follow Up' },
   { key: 'missed', label: 'Missed' },
   { key: 'closedDeals', label: 'Closed Deals' },
   { key: 'cancelled', label: 'Cancelled' },

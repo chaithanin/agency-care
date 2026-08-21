@@ -14,6 +14,7 @@ export type ReportSortKey =
   | 'followUp1'
   | 'followUp2'
   | 'followUp3'
+  | 'followUp4'
   | 'missed'
   | 'closedDeals'
   | 'cancelled';
@@ -33,6 +34,7 @@ export interface SortableReportRow {
   followUp1: number;
   followUp2: number;
   followUp3: number;
+  followUp4: number;
   missed: number;
   closedDeals: number;
   cancelled: number;

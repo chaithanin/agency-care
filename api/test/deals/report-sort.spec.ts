@@ -16,7 +16,7 @@ const row = (salesName: string, closerName: string, nums: Partial<SortableReport
   salesName,
   closerName,
   customers: 0, holding: 0, reservation: 0, open: 0,
-  followUp1: 0, followUp2: 0, followUp3: 0, missed: 0, closedDeals: 0, cancelled: 0,
+  followUp1: 0, followUp2: 0, followUp3: 0, followUp4: 0, missed: 0, closedDeals: 0, cancelled: 0,
   ...nums,
 });
 
@@ -72,6 +72,13 @@ describe('report column sorting — pure helper', () => {
     const rows = [row('a', '-', { holding: 100 }), row('b', '-', { holding: 2 }), row('c', '-', { holding: 10 })];
     const out = sortReportRows(rows, { key: 'holding', dir: 'desc' });
     expect(out.map((r) => r.holding)).toEqual([100, 10, 2]);
+  });
+
+  // G2 — new followUp4 column sorts numerically via the same generic path (no sorter change)
+  it('G2: followUp4 sorts numerically ascending and descending', () => {
+    const rows = [row('a', '-', { followUp4: 100 }), row('b', '-', { followUp4: 2 }), row('c', '-', { followUp4: 10 })];
+    expect(sortReportRows(rows, { key: 'followUp4', dir: 'asc' }).map((r) => r.followUp4)).toEqual([2, 10, 100]);
+    expect(sortReportRows(rows, { key: 'followUp4', dir: 'desc' }).map((r) => r.followUp4)).toEqual([100, 10, 2]);
   });
 
   // H — switching to a different column resets to that column ascending

@@ -65,7 +65,7 @@ export default function MyVisitsPage() {
   const [detail, setDetail] = useState<OfficeVisit | null>(null);
 
   // Sales input the Result / follow-up of an assigned office visit
-  const REPORT_STATUS_OPTS = ['', 'holding', 'reservation', 'open', 'first_follow_up', 'second_follow_up', 'third_follow_up', 'missed', 'completed', 'cancelled'];
+  const REPORT_STATUS_OPTS = ['', 'holding', 'reservation', 'open', 'first_follow_up', 'second_follow_up', 'third_follow_up', 'fourth_follow_up', 'missed', 'completed', 'cancelled'];
   const [rf, setRf] = useState({ result: '', nextAction: '', nextVisitDate: '', reportStatus: '' });
   const [savingRes, setSavingRes] = useState(false);
   useEffect(() => {
