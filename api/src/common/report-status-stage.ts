@@ -51,3 +51,28 @@ export function bucketForStage(stage?: string | null): ReportBucket | null {
   if (!stage) return null;
   return STAGE_TO_BUCKET[stage] ?? null;
 }
+
+/**
+ * Reverse of RS_TO_STAGE: a current DealStage key (Booking.status) → its canonical Follow-up /
+ * Report Status value (the value offered in the Report Status dropdowns). Used to keep a linked
+ * lead's reportStatus in sync when the deal's Kanban stage changes (e.g. via drag/drop), so the
+ * customer/lead side panel reflects the board. Keys are the active Kanban stages; reserve maps back
+ * to 'reservation' to mirror RS_TO_STAGE.reservation = 'reserve'.
+ */
+export const STAGE_TO_REPORT_STATUS: Record<string, string> = {
+  holding: 'holding',
+  reserve: 'reservation',
+  open: 'open',
+  first_follow_up: 'first_follow_up',
+  second_follow_up: 'second_follow_up',
+  third_follow_up: 'third_follow_up',
+  fourth_follow_up: 'fourth_follow_up',
+  missed: 'missed',
+  completed: 'completed',
+  cancelled: 'cancelled',
+};
+
+export function reportStatusForStage(stage?: string | null): string | null {
+  if (!stage) return null;
+  return STAGE_TO_REPORT_STATUS[stage] ?? null;
+}

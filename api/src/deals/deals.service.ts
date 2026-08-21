@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { RS_TO_STAGE, bucketForStage } from '../common/report-status-stage';
+import { RS_TO_STAGE, bucketForStage, reportStatusForStage } from '../common/report-status-stage';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { AuditService } from '../audit/audit.service';
@@ -1215,6 +1215,18 @@ export class DealsService {
         lostReason: target.isLost ? lostReason : null,
       },
     });
+    // Kanban → Follow-up/Report Status: reflect the new stage on the linked customer/lead so the
+    // side panel matches the board (reverse of the lead → deal sync). Reuses the canonical mapping.
+    if (before.leadId) {
+      const rs = reportStatusForStage(stage);
+      if (rs) {
+        await this.prisma.customerLead.updateMany({
+          where: { id: before.leadId, reportStatus: { not: rs } },
+          data: { reportStatus: rs },
+        }).catch(() => null);
+      }
+    }
+
     // สเปกข้อ 28 — ทุกการเปลี่ยน stage ต้องบันทึกไว้ตรวจย้อนหลัง
     void this.audit.log(user.id, 'update', 'deal', id, {
       changes: ['stage'],

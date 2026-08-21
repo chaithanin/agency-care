@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { VenioService } from '../venio/venio.service';
 import { AuditService } from '../audit/audit.service';
 import { DealsService } from '../deals/deals.service';
+import { RS_TO_STAGE } from '../common/report-status-stage';
 import { WorkflowService } from '../automation/automation.service';
 
 const DAY = 86400000;
@@ -714,6 +715,19 @@ export class CustomerLeadService {
       if (!dto.closedAt) dto.closedAt = new Date();
     }
     const updated = await this.prisma.customerLead.update({ where: { id }, data: this.clean(dto) });
+
+    // Follow-up / Report Status → Kanban: when the lead's reportStatus changes, move its linked
+    // deal(s) to the matching stage (Holding ↔ 4th Follow Up, etc.) via the existing RS_TO_STAGE
+    // mapping. Mirrors the office-visit sync; scoped to this lead's deals (already access-checked).
+    if (dto.reportStatus !== undefined) {
+      const stage = RS_TO_STAGE[String(dto.reportStatus ?? '')];
+      if (stage) {
+        await this.prisma.booking.updateMany({
+          where: { leadId: id, deletedAt: null, status: { not: stage } },
+          data: { status: stage, stageChangedAt: new Date() },
+        }).catch(() => null);
+      }
+    }
 
     // WF7 — Close/Lost: fire once on the transition into a closed state
     if (isClosing && prev && !CLOSED_STATES.includes(prev.status ?? '')) {

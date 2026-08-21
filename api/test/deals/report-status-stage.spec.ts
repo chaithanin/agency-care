@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { RS_TO_STAGE, STAGE_TO_BUCKET, bucketForStage, stageForReportStatus } from '../../src/common/report-status-stage';
+import { RS_TO_STAGE, STAGE_TO_BUCKET, STAGE_TO_REPORT_STATUS, bucketForStage, stageForReportStatus, reportStatusForStage } from '../../src/common/report-status-stage';
 
 /**
  * 4th Follow-up capability — mapping unit tests.
@@ -51,5 +51,21 @@ describe('report-status-stage — fourth_follow_up mapping', () => {
     expect(bucketForStage(null)).toBeNull();
     expect(stageForReportStatus('nope')).toBeNull();
     expect(stageForReportStatus(undefined)).toBeNull();
+  });
+
+  it('reportStatusForStage is the reverse of RS_TO_STAGE (stage → report status)', () => {
+    expect(reportStatusForStage('fourth_follow_up')).toBe('fourth_follow_up');
+    expect(reportStatusForStage('holding')).toBe('holding');
+    expect(reportStatusForStage('reserve')).toBe('reservation'); // mirrors RS_TO_STAGE.reservation = 'reserve'
+    expect(reportStatusForStage('completed')).toBe('completed');
+    expect(reportStatusForStage('cancelled')).toBe('cancelled');
+    expect(reportStatusForStage('nope')).toBeNull();
+    expect(reportStatusForStage(null)).toBeNull();
+  });
+
+  it('STAGE_TO_REPORT_STATUS round-trips through RS_TO_STAGE for every active stage', () => {
+    for (const [stage, rs] of Object.entries(STAGE_TO_REPORT_STATUS)) {
+      expect(RS_TO_STAGE[rs]).toBe(stage); // stage → reportStatus → stage is stable
+    }
   });
 });
