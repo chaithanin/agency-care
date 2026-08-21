@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Box, Typography, Card, CardContent, Chip, Stack, Avatar, AvatarGroup, TextField, MenuItem,
   CircularProgress, Alert, Snackbar, IconButton, Tooltip, Button, Dialog, DialogTitle,
@@ -24,7 +24,8 @@ import AssessmentIcon from '@mui/icons-material/Assessment';
 import CloudSyncIcon from '@mui/icons-material/CloudSync';
 import CheckIcon from '@mui/icons-material/Check';
 import LinearProgress from '@mui/material/LinearProgress';
-import { ToggleButton, ToggleButtonGroup, Autocomplete, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Paper } from '@mui/material';
+import { ToggleButton, ToggleButtonGroup, Autocomplete, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TableSortLabel, Paper } from '@mui/material';
+import { sortReportRows, nextSort, type ReportSort, type ReportSortKey } from '../utils/reportSort';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { api, errMsg } from '../api/client';
@@ -1378,7 +1379,13 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose
   const [data, setData] = useState<ReportResp | null>(null);
   const [owner, setOwner] = useState(initialOwner ?? ''); // inherits the Lead Status Salesperson selection
   const [closer, setCloser] = useState(''); // independent Closer filter (AND with Salesperson)
+  const [sort, setSort] = useState<ReportSort>(null); // presentation-only column sort; null = server/default order
   const [err, setErr] = useState('');
+
+  // Single source of truth for the displayed row order — used by the table AND both exports.
+  // Sorting runs purely on the already-filtered/grouped rows; the totals row stays separate.
+  const displayRows = useMemo(() => (data ? sortReportRows(data.salesRows, sort) : []), [data, sort]);
+  const toggleSort = (key: ReportSortKey) => setSort((cur) => nextSort(cur, key));
 
   const load = useCallback(async () => {
     try {
@@ -1399,7 +1406,8 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose
     // Shared util handles cell escaping (commas/quotes) + UTF-8 BOM (Thai names render in Excel).
     const headers = ['Sales', 'Closer', ...REPORT_COLS.map((c) => c.label)];
     const rows: (string | number)[][] = [
-      ...data.salesRows.map((r) => [r.salesName, r.closerName, ...REPORT_COLS.map((c) => r[c.key] as number)]),
+      // Export follows the current on-screen sort order (displayRows), totals last.
+      ...displayRows.map((r) => [r.salesName, r.closerName, ...REPORT_COLS.map((c) => r[c.key] as number)]),
       ['Total', '', ...REPORT_COLS.map((c) => data.totals[c.key])],
     ];
     downloadCsv(headers, rows, 'lead-status-quantitative-report.csv');
@@ -1441,13 +1449,21 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose
               <Table size="small" sx={{ '& th, & td': { whiteSpace: 'nowrap' } }}>
                 <TableHead>
                   <TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'action.hover' } }}>
-                    <TableCell>Sales</TableCell>
-                    <TableCell>Closer</TableCell>
-                    {REPORT_COLS.map((c) => <TableCell key={c.key} align="center">{c.label}</TableCell>)}
+                    <TableCell sortDirection={sort?.key === 'sales' ? sort.dir : false}>
+                      <TableSortLabel active={sort?.key === 'sales'} direction={sort?.key === 'sales' ? sort.dir : 'asc'} onClick={() => toggleSort('sales')}>Sales</TableSortLabel>
+                    </TableCell>
+                    <TableCell sortDirection={sort?.key === 'closer' ? sort.dir : false}>
+                      <TableSortLabel active={sort?.key === 'closer'} direction={sort?.key === 'closer' ? sort.dir : 'asc'} onClick={() => toggleSort('closer')}>Closer</TableSortLabel>
+                    </TableCell>
+                    {REPORT_COLS.map((c) => (
+                      <TableCell key={c.key} align="center" sortDirection={sort?.key === c.key ? sort.dir : false}>
+                        <TableSortLabel active={sort?.key === c.key} direction={sort?.key === c.key ? sort.dir : 'asc'} onClick={() => toggleSort(c.key)}>{c.label}</TableSortLabel>
+                      </TableCell>
+                    ))}
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {data.salesRows.map((r, i) => (
+                  {displayRows.map((r, i) => (
                     <TableRow key={`${r.saleId ?? 'x'}-${r.closerId ?? 'x'}-${i}`} hover>
                       <TableCell sx={{ fontWeight: 600 }}>{r.salesName}</TableCell>
                       <TableCell>{r.closerName}</TableCell>
