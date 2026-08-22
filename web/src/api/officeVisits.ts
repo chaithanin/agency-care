@@ -21,6 +21,8 @@ export interface OfficeVisit {
   nextVisitDate?: string | null;
   status: string;
   discussionTopics?: string[];
+  customerKind?: string | null;
+  appointmentStatus?: string | null;
   photos: OfficeVisitPhoto[];
   photoCount?: number;
   agencyName?: string | null;
@@ -46,12 +48,26 @@ export interface OfficeVisitInput {
   reportStatus?: string;
   status?: string;
   discussionTopics?: string[];
+  customerKind?: string;
+  appointmentStatus?: string;
   photos?: OfficeVisitPhoto[];
   visitAt?: string;
 }
 
 // CRM 360° Discussion insight — topics customers actually talked about (multi-select)
 export const DISCUSSION_TOPICS = ['Price', 'Promotion', 'Payment plan', 'Unit selection', 'Investment', 'Site visit', 'Booking', 'Competitor'];
+
+// CRM 360° visitor flow — new vs existing customer
+export const CUSTOMER_KINDS = [
+  { key: 'new', label: 'New Customer' },
+  { key: 'existing', label: 'Existing / Old Customer' },
+] as const;
+// CRM 360° appointment status — outcome when an appointment was scheduled (default: showed)
+export const APPOINTMENT_STATUSES = [
+  { key: 'showed', label: 'Showed up' },
+  { key: 'cancelled', label: 'Cancelled' },
+  { key: 'no_show', label: 'No-show' },
+] as const;
 
 // How the customer arrived / relationship — pick exactly ONE first, then the purposes below unlock.
 export const ENTRY_TYPES = [

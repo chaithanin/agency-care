@@ -254,6 +254,12 @@ type Crm360Data = {
   roomStatus: { holdingTotal: number; holdingAgency: number; holdingDirect: number; reservationCount: number; reservationValue: number; pipelineValue: number; holdingRows: Row5[]; reservationRows: Row5[] };
   demand: { categories: string[]; projects: { name: string; total: number; bars: number[] }[] } | null;
   discussion: [string, number][] | null;
+  visitorFlow: {
+    appt: { withAppt: number; walkin: number; cancel: number; noShow: number };
+    agencyKind: { new: number; existing: number };
+    customers: { walkin: number; online: number };
+    walkinKind: { old: number; new: number };
+  } | null;
 };
 
 export default function Crm360FlowPage() {
@@ -304,12 +310,26 @@ export default function Crm360FlowPage() {
   const discussionSample: [string, number][] = [['Price', 28], ['Promotion', 22], ['Payment plan', 18], ['Unit selection', 15], ['Investment', 12], ['Site visit', 10], ['Booking', 8], ['Competitor', 5]];
   const discussion: [string, number][] = data?.discussion?.length ? data.discussion : discussionSample;
   const moneyB = (b: number | undefined) => money((b ?? 0) / 1e6);
+  // visitor-flow donuts + KPIs — real when loaded, else sample matching the design
+  const vf = data?.visitorFlow ?? {
+    appt: { withAppt: 25, walkin: 25, cancel: 3, noShow: 2 },
+    agencyKind: { new: 12, existing: 6 },
+    customers: { walkin: 30, online: 20 },
+    walkinKind: { old: 18, new: 12 },
+  };
+  const vfa = vf.agencyKind;
+  const vfc = vf.customers;
+  const pct = (n: number, tot: number) => (tot > 0 ? `${Math.round((n / tot) * 100)}%` : '0%');
+  const vfAgencyKindTotal = vf.agencyKind.new + vf.agencyKind.existing;
+  const vfCustTotal = vf.customers.walkin + vf.customers.online;
+  const vfWalkTotal = vf.walkinKind.old + vf.walkinKind.new;
+  const vfApptShown = vf.appt.withAppt + vf.appt.walkin;
   const K = data?.kpis;
   const kpis = [
     { k: 'Total visitor', v: String(K?.totalVisitors ?? 100), m: `visitors · ${data?.range.from ?? 'today'}`, tone: 'dark' as const },
     { k: 'Agency', v: String(K?.agencyVisitors ?? 50), m: `${data?.visitorSplit.customer ?? 50} non-agency` },
-    { k: 'Cust. by agency', v: '18', m: '12 new · 6 existing' },
-    { k: 'Walk-in / Online', v: '20 / 30', m: 'customers' },
+    { k: 'Cust. by agency', v: String(vfa.new + vfa.existing), m: `${vfa.new} new · ${vfa.existing} existing` },
+    { k: 'Walk-in / Online', v: `${vfc.walkin} / ${vfc.online}`, m: 'customers' },
     { k: 'Top project', v: data?.demand?.projects?.[0]?.name ?? 'FRE Wongamat', m: `${data?.demand?.projects?.[0]?.total ?? 38} interested`, tone: 'gold' as const },
     { k: 'Top purpose', v: K?.topPurpose ?? 'Price', m: `${K?.topPurposePct ?? 28}% of talk` },
     { k: 'Top agency', v: K?.topAgency ?? 'Agency A', m: `${K?.topAgencyCount ?? 10} activities` },
@@ -463,14 +483,14 @@ export default function Crm360FlowPage() {
                 <Typography sx={{ fontFamily: 'ui-monospace,Menlo,monospace', fontSize: 11, letterSpacing: '.12em', color: 'primary.main', textAlign: 'center', fontWeight: 700, mb: 1.25 }}>AGENCY BRANCH</Typography>
                 <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2.5 }}>
                   <Card gno="06" title="Appointment status">
-                    <Donut center="50" label="AGENCY" segments={[
-                      { name: 'With appt.', value: 25, pct: '50%', color: h.green }, { name: 'Walk-in', value: 25, pct: '50%', color: h.blue },
-                      { name: 'Cancel', value: 3, color: alpha(h.slate, 0.4) }, { name: 'No-show', value: 2, color: h.red },
+                    <Donut center={String(vfApptShown)} label="AGENCY" segments={[
+                      { name: 'With appt.', value: vf.appt.withAppt, pct: pct(vf.appt.withAppt, vfApptShown), color: h.green }, { name: 'Walk-in', value: vf.appt.walkin, pct: pct(vf.appt.walkin, vfApptShown), color: h.blue },
+                      { name: 'Cancel', value: vf.appt.cancel, color: alpha(h.slate, 0.4) }, { name: 'No-show', value: vf.appt.noShow, color: h.red },
                     ]} />
                   </Card>
                   <Card gno="08" title="Agency customer type">
-                    <Donut center="18" label="BROUGHT" segments={[
-                      { name: 'New', value: 12, pct: '65%', color: h.blue }, { name: 'Existing', value: 6, pct: '35%', color: h.gold },
+                    <Donut center={String(vfAgencyKindTotal)} label="BROUGHT" segments={[
+                      { name: 'New', value: vf.agencyKind.new, pct: pct(vf.agencyKind.new, vfAgencyKindTotal), color: h.blue }, { name: 'Existing', value: vf.agencyKind.existing, pct: pct(vf.agencyKind.existing, vfAgencyKindTotal), color: h.gold },
                     ]} />
                   </Card>
                 </Box>
@@ -488,14 +508,14 @@ export default function Crm360FlowPage() {
                 <Typography sx={{ fontFamily: 'ui-monospace,Menlo,monospace', fontSize: 11, letterSpacing: '.12em', color: 'warning.main', textAlign: 'center', fontWeight: 700, mb: 1.25 }}>CUSTOMER BRANCH · CAME WITHOUT AGENCY</Typography>
                 <Card>
                   <Typography sx={{ fontSize: 13, fontWeight: 700, textAlign: 'center' }}>Customers</Typography>
-                  <Typography sx={{ fontSize: 11, color: 'text.secondary', textAlign: 'center', mt: 0.4 }}>Walk-in vs online · 50 total</Typography>
-                  <Donut center="50" label="TOTAL" segments={[{ name: 'Walk-in', value: 30, pct: '60%', color: h.blue }, { name: 'Online', value: 20, pct: '40%', color: h.gold }]} />
+                  <Typography sx={{ fontSize: 11, color: 'text.secondary', textAlign: 'center', mt: 0.4 }}>Walk-in vs online · {vfCustTotal} total</Typography>
+                  <Donut center={String(vfCustTotal)} label="TOTAL" segments={[{ name: 'Walk-in', value: vf.customers.walkin, pct: pct(vf.customers.walkin, vfCustTotal), color: h.blue }, { name: 'Online', value: vf.customers.online, pct: pct(vf.customers.online, vfCustTotal), color: h.gold }]} />
                 </Card>
                 <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2.5, mt: 2.5, alignItems: 'stretch' }}>
                   <Card>
                     <Typography sx={{ fontSize: 12.5, fontWeight: 700, textAlign: 'center' }}>Walk-in</Typography>
-                    <Typography sx={{ fontSize: 11, color: 'text.secondary', textAlign: 'center', mt: 0.4 }}>Old vs new · 30</Typography>
-                    <Donut size={96} center="30" label="WALK-IN" segments={[{ name: 'Old Customer', value: 18, color: h.blue }, { name: 'New Customer', value: 12, color: h.gold }]} />
+                    <Typography sx={{ fontSize: 11, color: 'text.secondary', textAlign: 'center', mt: 0.4 }}>Old vs new · {vfWalkTotal}</Typography>
+                    <Donut size={96} center={String(vfWalkTotal)} label="WALK-IN" segments={[{ name: 'Old Customer', value: vf.walkinKind.old, color: h.blue }, { name: 'New Customer', value: vf.walkinKind.new, color: h.gold }]} />
                   </Card>
                   <Card>
                     <Typography sx={{ fontSize: 12.5, fontWeight: 700, textAlign: 'center' }}>Online Lead Stage</Typography>

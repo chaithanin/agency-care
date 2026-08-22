@@ -23,7 +23,7 @@ import PhotoLibraryRoundedIcon from '@mui/icons-material/PhotoLibraryRounded';
 import CloseRoundedIcon from '@mui/icons-material/Close';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import { api } from '../api/client';
-import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, LOCATIONS, DISCUSSION_TOPICS } from '../api/officeVisits';
+import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, LOCATIONS, DISCUSSION_TOPICS, CUSTOMER_KINDS, APPOINTMENT_STATUSES } from '../api/officeVisits';
 import { useAuth } from '../auth/AuthContext';
 
 interface AgencyOpt { id: string; name: string; code?: string }
@@ -62,6 +62,8 @@ export default function OfficeVisitDialog({
   const [nextAction, setNextAction] = useState('');
   const [reportStatus, setReportStatus] = useState('');
   const [discussionTopics, setDiscussionTopics] = useState<string[]>([]);
+  const [customerKind, setCustomerKind] = useState('');
+  const [appointmentStatus, setAppointmentStatus] = useState('');
   const [photos, setPhotos] = useState<OfficeVisitPhoto[]>([]);
   const [leadId, setLeadId] = useState<string | undefined>(undefined);
 
@@ -98,6 +100,7 @@ export default function OfficeVisitDialog({
       setPurposes(parts.filter((p) => !ENTRY_KEYS.includes(p))); setLocation(editFor.location ?? 'office');
       setNote(editFor.note ?? ''); setResult(editFor.result ?? ''); setNextAction(editFor.nextAction ?? '');
       setReportStatus(''); setDiscussionTopics(Array.isArray(editFor.discussionTopics) ? editFor.discussionTopics : []);
+      setCustomerKind(editFor.customerKind ?? ''); setAppointmentStatus(editFor.appointmentStatus ?? '');
       setPhotos(Array.isArray(editFor.photos) ? editFor.photos : []);
       setAgency(editFor.agencyId ? { id: editFor.agencyId, name: editFor.agencyName ?? '', code: editFor.agencyCode ?? undefined } : null);
       setSale(editFor.saleId ? { id: editFor.saleId, name: editFor.saleName ?? '' } : (user ? { id: user.id, name: user.name } : null));
@@ -106,7 +109,8 @@ export default function OfficeVisitDialog({
       // Convert from Lead → เติมข้อมูลอัตโนมัติ (prefill) ไม่งั้นเป็นฟอร์มเปล่า
       setCustomerName(prefill?.customerName ?? ''); setCustomerPhone(prefill?.customerPhone ?? '');
       setEntryType(''); setPurposes([]); setLocation('office');
-      setNote(''); setResult(''); setNextAction(''); setReportStatus(''); setDiscussionTopics([]); setPhotos([]);
+      setNote(''); setResult(''); setNextAction(''); setReportStatus(''); setDiscussionTopics([]);
+      setCustomerKind(''); setAppointmentStatus(''); setPhotos([]);
       setAgency(prefill?.agencyId ? { id: prefill.agencyId, name: prefill.agencyName ?? '', code: prefill.agencyCode } : null);
       setSale(prefill?.saleId ? { id: prefill.saleId, name: prefill.saleName ?? '' } : (user ? { id: user.id, name: user.name } : null));
       setLeadId(prefill?.leadId ?? undefined);
@@ -157,6 +161,8 @@ export default function OfficeVisitDialog({
         nextAction: nextAction.trim() || undefined,
         reportStatus: reportStatus || undefined,
         discussionTopics,
+        customerKind: customerKind || undefined,
+        appointmentStatus: appointmentStatus || undefined,
         photos,
         // แก้ไข → คงสถานะเดิมไว้ ไม่บังคับเปลี่ยน
         status: editFor ? editFor.status : status,
@@ -315,6 +321,23 @@ export default function OfficeVisitDialog({
               })}
             </Box>
           </Box>
+          {/* Customer type + appointment result — feed CRM 360° visitor flow donuts */}
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>
+            <Box sx={{ flex: '1 1 200px' }}>
+              <Typography variant="subtitle2" gutterBottom>Customer type</Typography>
+              <ToggleButtonGroup size="small" exclusive value={customerKind} onChange={(_, v) => setCustomerKind(v ?? '')}>
+                {CUSTOMER_KINDS.map((c) => <ToggleButton key={c.key} value={c.key}>{c.label}</ToggleButton>)}
+              </ToggleButtonGroup>
+            </Box>
+            {entryType === 'agency_appointment' && (
+              <TextField select label="Appointment result" value={appointmentStatus} onChange={(e) => setAppointmentStatus(e.target.value)}
+                size="small" sx={{ flex: '1 1 180px' }} helperText="For scheduled appointments">
+                <MenuItem value=""><em>— Not set —</em></MenuItem>
+                {APPOINTMENT_STATUSES.map((o) => <MenuItem key={o.key} value={o.key}>{o.label}</MenuItem>)}
+              </TextField>
+            )}
+          </Box>
+
           <TextField select label="Follow-up / Report Status" value={reportStatus} onChange={(e) => setReportStatus(e.target.value)}
             fullWidth size="small" helperText="Updates this customer's status in the Deal Activity Report">
             <MenuItem value=""><em>— Not set —</em></MenuItem>

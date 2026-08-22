@@ -48,9 +48,9 @@ export class Crm360Service {
     if (f.ownerId) ovWhere.saleId = f.ownerId;
     let visits = await this.prisma.officeVisit.findMany({
       where: ovWhere,
-      select: { id: true, agencyId: true, saleId: true, purpose: true, customerName: true, discussionTopics: true },
+      select: { id: true, agencyId: true, saleId: true, purpose: true, customerName: true, discussionTopics: true, customerKind: true, appointmentStatus: true },
       take: 5000,
-    }).catch(() => [] as { id: string; agencyId: string | null; saleId: string | null; purpose: string | null; customerName: string | null; discussionTopics: string[] }[]);
+    }).catch(() => [] as { id: string; agencyId: string | null; saleId: string | null; purpose: string | null; customerName: string | null; discussionTopics: string[]; customerKind: string | null; appointmentStatus: string | null }[]);
 
     const saleIds = [...new Set(visits.map((v) => v.saleId).filter(Boolean))] as string[];
     const agencyIds = [...new Set(visits.map((v) => v.agencyId).filter(Boolean))] as string[];
@@ -186,6 +186,41 @@ export class Crm360Service {
     for (const v of visits) for (const t of v.discussionTopics ?? []) { const k = String(t).trim(); if (k) topicCount.set(k, (topicCount.get(k) ?? 0) + 1); }
     const discussion: [string, number][] | null = topicCount.size ? this.topN([...topicCount.entries()], 10) : null;
 
+    // visitor flow — appointment status / customer type / walk-in vs online (Phase 3b-3)
+    // entry type (how the customer arrived) is the first token of purpose; online-vs-walk-in and
+    // with-vs-without appointment derive from it, while new/existing and cancel/no-show use the new fields.
+    const entryOf = (v: (typeof visits)[number]) => String(v.purpose ?? '').split(',')[0]?.trim() ?? '';
+    const isOnline = (e: string) => e === 'online';
+    const isAgencyAppt = (e: string) => e === 'agency_appointment' || e === 'agency_brings';
+    const vf = {
+      appt: { withAppt: 0, walkin: 0, cancel: 0, noShow: 0 },
+      agencyKind: { new: 0, existing: 0 },
+      customers: { walkin: 0, online: 0 },
+      walkinKind: { old: 0, new: 0 },
+    };
+    for (const v of visits) {
+      const e = entryOf(v);
+      const kind = v.customerKind;
+      const st = v.appointmentStatus;
+      if (v.agencyId) {
+        if (st === 'cancelled') vf.appt.cancel++;
+        else if (st === 'no_show') vf.appt.noShow++;
+        else if (isAgencyAppt(e)) vf.appt.withAppt++;
+        else vf.appt.walkin++;
+        if (kind === 'new') vf.agencyKind.new++;
+        else if (kind === 'existing') vf.agencyKind.existing++;
+      } else {
+        if (isOnline(e)) vf.customers.online++;
+        else {
+          vf.customers.walkin++;
+          if (kind === 'new') vf.walkinKind.new++;
+          else if (kind === 'existing' || e === 'old_customer') vf.walkinKind.old++;
+        }
+      }
+    }
+    const vfHasData = [vf.appt.withAppt, vf.appt.walkin, vf.appt.cancel, vf.appt.noShow, vf.agencyKind.new, vf.agencyKind.existing, vf.customers.walkin, vf.customers.online].some((n) => n > 0);
+    const visitorFlow = vfHasData ? vf : null;
+
     return {
       range: { from: fromStr, to: toStr },
       kpis: {
@@ -217,6 +252,7 @@ export class Crm360Service {
       },
       demand,
       discussion,
+      visitorFlow,
     };
   }
 }
