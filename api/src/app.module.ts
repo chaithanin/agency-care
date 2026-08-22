@@ -65,6 +65,7 @@ import { AdvertisingModule } from './advertising/advertising.module';
 import { LocationModule } from './location/location.module';
 import { BookingModule } from './booking/booking.module';
 import { DealsModule } from './deals/deals.module';
+import { Crm360Module } from './crm360/crm360.module';
 import { AcquisitionModule } from './acquisition/acquisition.module';
 import { DepositsModule } from './deposits/deposits.module';
 import { VenioModule } from './venio/venio.module';
@@ -164,6 +165,7 @@ import { LegacyModule } from './legacy/legacy.module';
     LocationModule,
     BookingModule,
     DealsModule,
+    Crm360Module,
     AcquisitionModule,
     DepositsModule,
     VenioModule,

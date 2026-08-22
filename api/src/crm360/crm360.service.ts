@@ -1,0 +1,203 @@
+import { Injectable } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { RequestUser } from '../common/current-user.decorator';
+import { bucketForStage } from '../common/report-status-stage';
+
+export type Crm360Filters = {
+  dateFrom?: string;
+  dateTo?: string;
+  project?: string;
+  teamId?: string;
+  ownerId?: string;
+  agencyId?: string;
+  source?: string;
+};
+
+/**
+ * CRM 360° daily dashboard aggregation (Phase 3a — read-only, existing data only).
+ * Sources: OfficeVisit (visitor flow / KPIs) + Booking (room status / lead stages / pipeline).
+ * Panels with no backing field yet (discussion topics, quota category, online-vs-walkin,
+ * new-vs-existing, appointment cancel/no-show) are returned as null and the UI keeps its sample
+ * placeholder for those — they are wired in Phase 3b once the fields exist.
+ */
+@Injectable()
+export class Crm360Service {
+  constructor(private prisma: PrismaService) {}
+
+  private topN<T>(entries: [string, number][], n: number): [string, number][] {
+    return [...entries].sort((a, b) => b[1] - a[1]).slice(0, n);
+  }
+
+  async daily(user: RequestUser, f: Crm360Filters) {
+    void user; // manager-level dashboard; RBAC scoping can be added with the report endpoints later
+    const iso = (d: Date) => d.toISOString().slice(0, 10);
+    const fromStr = f.dateFrom || iso(new Date());
+    const toStr = f.dateTo || fromStr;
+    const range = { gte: new Date(`${fromStr}T00:00:00`), lte: new Date(`${toStr}T23:59:59`) };
+
+    // team filter → resolve the set of User ids in that team (bookings/visits store User ids in saleId)
+    let teamUserIds: Set<string> | null = null;
+    if (f.teamId) {
+      const emps = await this.prisma.employee.findMany({ where: { teamId: f.teamId }, select: { userId: true } }).catch(() => [] as { userId: string | null }[]);
+      teamUserIds = new Set(emps.map((e) => e.userId).filter(Boolean) as string[]);
+    }
+
+    // ── office visits in range ──────────────────────────────────────────────
+    const ovWhere: Record<string, unknown> = { visitAt: range };
+    if (f.agencyId) ovWhere.agencyId = f.agencyId;
+    if (f.ownerId) ovWhere.saleId = f.ownerId;
+    let visits = await this.prisma.officeVisit.findMany({
+      where: ovWhere,
+      select: { id: true, agencyId: true, saleId: true, purpose: true, customerName: true },
+      take: 5000,
+    }).catch(() => [] as { id: string; agencyId: string | null; saleId: string | null; purpose: string | null; customerName: string | null }[]);
+
+    const saleIds = [...new Set(visits.map((v) => v.saleId).filter(Boolean))] as string[];
+    const agencyIds = [...new Set(visits.map((v) => v.agencyId).filter(Boolean))] as string[];
+    const [users, agencies, emps] = await Promise.all([
+      saleIds.length ? this.prisma.user.findMany({ where: { id: { in: saleIds } }, select: { id: true, name: true } }) : [],
+      agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
+      saleIds.length ? this.prisma.employee.findMany({ where: { userId: { in: saleIds } }, select: { userId: true, teamId: true } }) : [],
+    ]);
+    const uName = new Map(users.map((u) => [u.id, u.name]));
+    const aName = new Map(agencies.map((a) => [a.id, a.name]));
+    const userTeam = new Map(emps.map((e) => [e.userId as string, e.teamId]));
+    const teamIds = [...new Set([...userTeam.values()].filter(Boolean))] as string[];
+    const teamRows = teamIds.length ? await this.prisma.team.findMany({ where: { id: { in: teamIds } }, select: { id: true, name: true } }) : [];
+    const tName = new Map(teamRows.map((t) => [t.id, t.name]));
+    if (teamUserIds) visits = visits.filter((v) => v.saleId && teamUserIds!.has(v.saleId));
+
+    const totalVisitors = visits.length;
+    const agencyVisitors = visits.filter((v) => v.agencyId).length;
+
+    const tally = (getKey: (v: (typeof visits)[number]) => string | null | undefined): [string, number][] => {
+      const m = new Map<string, number>();
+      for (const v of visits) { const k = getKey(v); if (k) m.set(k, (m.get(k) ?? 0) + 1); }
+      return [...m.entries()];
+    };
+    const topAgency = this.topN(tally((v) => (v.agencyId ? aName.get(v.agencyId) : null)), 1)[0];
+    const topOwner = this.topN(tally((v) => (v.saleId ? uName.get(v.saleId) : null)), 1)[0];
+    const topTeam = this.topN(tally((v) => { const t = v.saleId ? userTeam.get(v.saleId) : null; return t ? tName.get(t) : null; }), 1)[0];
+
+    // purpose (free comma string) → counts + top + purpose×PIC matrix
+    const purposeCount = new Map<string, number>();
+    const picCount = new Map<string, number>();
+    const purposePicMap = new Map<string, Map<string, number>>();
+    for (const v of visits) {
+      const pic = v.saleId ? uName.get(v.saleId) ?? '—' : '—';
+      if (v.saleId) picCount.set(pic, (picCount.get(pic) ?? 0) + 1);
+      for (const raw of String(v.purpose ?? '').split(',').map((s) => s.trim()).filter(Boolean)) {
+        purposeCount.set(raw, (purposeCount.get(raw) ?? 0) + 1);
+        if (!purposePicMap.has(raw)) purposePicMap.set(raw, new Map());
+        const inner = purposePicMap.get(raw)!;
+        inner.set(pic, (inner.get(pic) ?? 0) + 1);
+      }
+    }
+    const topPurpose = this.topN([...purposeCount.entries()], 1)[0];
+    const totalPurposeHits = [...purposeCount.values()].reduce((s, n) => s + n, 0) || 1;
+    const topPics = this.topN([...picCount.entries()], 3).map(([name]) => name);
+    const topPurposes = this.topN([...purposeCount.entries()], 4).map(([name]) => name);
+    const purposePic = topPics.length
+      ? {
+          pics: topPics,
+          rows: topPurposes.map((p) => ({ name: p, values: topPics.map((pic) => purposePicMap.get(p)?.get(pic) ?? 0) })),
+        }
+      : null;
+
+    // agency visits by name (with-customer vs without — customerName presence as proxy)
+    const avMap = new Map<string, { withCustomer: number; withoutCustomer: number }>();
+    for (const v of visits) {
+      if (!v.agencyId) continue;
+      const name = aName.get(v.agencyId) ?? '—';
+      const row = avMap.get(name) ?? { withCustomer: 0, withoutCustomer: 0 };
+      if (v.customerName && v.customerName.trim()) row.withCustomer++; else row.withoutCustomer++;
+      avMap.set(name, row);
+    }
+    const agencyVisits = [...avMap.entries()]
+      .map(([name, r]) => ({ name, ...r }))
+      .sort((a, b) => (b.withCustomer + b.withoutCustomer) - (a.withCustomer + a.withoutCustomer))
+      .slice(0, 8);
+
+    // ── bookings (deals) in range ───────────────────────────────────────────
+    const and: Record<string, unknown>[] = [{ OR: [{ bookingDate: range }, { stageChangedAt: range }] }];
+    if (f.project) and.push({ OR: [{ projectName: f.project }, { interestedProjects: { has: f.project } }] });
+    const bWhere: Record<string, unknown> = { deletedAt: null, dataScope: { not: 'legacy' }, AND: and };
+    if (f.agencyId) bWhere.agencyId = f.agencyId;
+    if (f.ownerId) bWhere.saleId = f.ownerId;
+    if (teamUserIds) bWhere.saleId = { in: [...teamUserIds] };
+    let bookings = await this.prisma.booking.findMany({
+      where: bWhere,
+      select: {
+        id: true, status: true, agencyId: true, agentName: true, customerName: true,
+        projectName: true, interestedProjects: true, unit: true, sellingPrice: true, discount: true,
+        saleId: true, unitCount: true,
+      },
+      take: 5000,
+    }).catch(() => [] as {
+      id: string; status: string; agencyId: string | null; agentName: string | null; customerName: string | null;
+      projectName: string | null; interestedProjects: string[]; unit: string | null; sellingPrice: number | null; discount: number | null;
+      saleId: string | null; unitCount: number | null;
+    }[]);
+    void bookings; // (typed above; reassigned only if further narrowing is added)
+
+    const bAgencyIds = [...new Set(bookings.map((b) => b.agencyId).filter(Boolean))] as string[];
+    const bAgencies = bAgencyIds.length ? await this.prisma.agency.findMany({ where: { id: { in: bAgencyIds } }, select: { id: true, name: true } }) : [];
+    const bAName = new Map(bAgencies.map((a) => [a.id, a.name]));
+    const stages = await this.prisma.dealStage.findMany({ select: { key: true, isWon: true, isLost: true } }).catch(() => [] as { key: string; isWon: boolean; isLost: boolean }[]);
+    const openKeys = new Set(stages.filter((s) => !s.isWon && !s.isLost).map((s) => s.key));
+
+    const value = (b: (typeof bookings)[number]) => (b.sellingPrice ?? 0) - (b.discount ?? 0);
+    const rowOf = (b: (typeof bookings)[number]) => ({
+      agency: b.agencyId ? (bAName.get(b.agencyId) ?? '—') : (b.agentName || '—'),
+      customer: b.customerName || '—',
+      project: b.projectName || b.interestedProjects?.[0] || '—',
+      room: b.unit || '—',
+      value: value(b),
+    });
+
+    const holding = bookings.filter((b) => b.status === 'holding');
+    const reserve = bookings.filter((b) => b.status === 'reserve');
+    const pipelineValue = bookings.filter((b) => openKeys.has(b.status)).reduce((n, b) => n + value(b), 0);
+    const reservationValue = reserve.reduce((n, b) => n + value(b), 0);
+
+    const buckets: Record<string, number> = {};
+    for (const b of bookings) { const bk = bucketForStage(b.status); if (bk) buckets[bk] = (buckets[bk] ?? 0) + 1; }
+
+    // demand — interested-project counts (quota category is Phase 3b; single total per project here)
+    const projCount = new Map<string, number>();
+    for (const b of bookings) for (const p of [...(b.interestedProjects ?? []), ...(b.projectName ? [b.projectName] : [])]) projCount.set(p, (projCount.get(p) ?? 0) + 1);
+    const demand = this.topN([...projCount.entries()], 6).map(([name, total]) => ({ name, total }));
+
+    return {
+      range: { from: fromStr, to: toStr },
+      kpis: {
+        totalVisitors,
+        agencyVisitors,
+        topAgency: topAgency?.[0] ?? null,
+        topAgencyCount: topAgency?.[1] ?? 0,
+        topSalesOwner: topOwner?.[0] ?? null,
+        topTeam: topTeam?.[0] ?? null,
+        topTeamCount: topTeam?.[1] ?? 0,
+        topPurpose: topPurpose?.[0] ?? null,
+        topPurposePct: topPurpose ? Math.round((topPurpose[1] / totalPurposeHits) * 100) : 0,
+        reservations: reserve.length,
+        pipelineValue,
+      },
+      visitorSplit: { agency: agencyVisitors, customer: Math.max(0, totalVisitors - agencyVisitors), total: totalVisitors },
+      agencyVisits,
+      purposePic,
+      onlineLeadStage: buckets,
+      roomStatus: {
+        holdingTotal: holding.length,
+        holdingAgency: holding.filter((b) => b.agencyId).length,
+        holdingDirect: holding.filter((b) => !b.agencyId).length,
+        reservationCount: reserve.length,
+        reservationValue,
+        pipelineValue,
+        holdingRows: holding.slice(0, 12).map(rowOf),
+        reservationRows: reserve.slice(0, 12).map(rowOf),
+      },
+      demand,
+    };
+  }
+}
