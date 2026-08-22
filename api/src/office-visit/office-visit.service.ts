@@ -97,6 +97,7 @@ export class OfficeVisitService {
         nextAction: dto.nextAction || null,
         nextVisitDate: dto.nextVisitDate ? new Date(dto.nextVisitDate) : null,
         status: dto.status === 'completed' ? 'completed' : 'checked_in',
+        discussionTopics: Array.isArray(dto.discussionTopics) ? dto.discussionTopics.map(String) : [],
         photos: (Array.isArray(dto.photos) ? dto.photos : []) as never,
       },
     });

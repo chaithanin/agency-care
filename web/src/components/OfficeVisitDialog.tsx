@@ -23,7 +23,7 @@ import PhotoLibraryRoundedIcon from '@mui/icons-material/PhotoLibraryRounded';
 import CloseRoundedIcon from '@mui/icons-material/Close';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import { api } from '../api/client';
-import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, LOCATIONS } from '../api/officeVisits';
+import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, LOCATIONS, DISCUSSION_TOPICS } from '../api/officeVisits';
 import { useAuth } from '../auth/AuthContext';
 
 interface AgencyOpt { id: string; name: string; code?: string }
@@ -61,6 +61,7 @@ export default function OfficeVisitDialog({
   const [result, setResult] = useState('');
   const [nextAction, setNextAction] = useState('');
   const [reportStatus, setReportStatus] = useState('');
+  const [discussionTopics, setDiscussionTopics] = useState<string[]>([]);
   const [photos, setPhotos] = useState<OfficeVisitPhoto[]>([]);
   const [leadId, setLeadId] = useState<string | undefined>(undefined);
 
@@ -96,7 +97,8 @@ export default function OfficeVisitDialog({
       setEntryType(parts.find((p) => ENTRY_KEYS.includes(p)) ?? '');
       setPurposes(parts.filter((p) => !ENTRY_KEYS.includes(p))); setLocation(editFor.location ?? 'office');
       setNote(editFor.note ?? ''); setResult(editFor.result ?? ''); setNextAction(editFor.nextAction ?? '');
-      setReportStatus(''); setPhotos(Array.isArray(editFor.photos) ? editFor.photos : []);
+      setReportStatus(''); setDiscussionTopics(Array.isArray(editFor.discussionTopics) ? editFor.discussionTopics : []);
+      setPhotos(Array.isArray(editFor.photos) ? editFor.photos : []);
       setAgency(editFor.agencyId ? { id: editFor.agencyId, name: editFor.agencyName ?? '', code: editFor.agencyCode ?? undefined } : null);
       setSale(editFor.saleId ? { id: editFor.saleId, name: editFor.saleName ?? '' } : (user ? { id: user.id, name: user.name } : null));
       setLeadId(editFor.leadId ?? undefined);
@@ -104,7 +106,7 @@ export default function OfficeVisitDialog({
       // Convert from Lead → เติมข้อมูลอัตโนมัติ (prefill) ไม่งั้นเป็นฟอร์มเปล่า
       setCustomerName(prefill?.customerName ?? ''); setCustomerPhone(prefill?.customerPhone ?? '');
       setEntryType(''); setPurposes([]); setLocation('office');
-      setNote(''); setResult(''); setNextAction(''); setReportStatus(''); setPhotos([]);
+      setNote(''); setResult(''); setNextAction(''); setReportStatus(''); setDiscussionTopics([]); setPhotos([]);
       setAgency(prefill?.agencyId ? { id: prefill.agencyId, name: prefill.agencyName ?? '', code: prefill.agencyCode } : null);
       setSale(prefill?.saleId ? { id: prefill.saleId, name: prefill.saleName ?? '' } : (user ? { id: user.id, name: user.name } : null));
       setLeadId(prefill?.leadId ?? undefined);
@@ -154,6 +156,7 @@ export default function OfficeVisitDialog({
         result: result.trim() || undefined,
         nextAction: nextAction.trim() || undefined,
         reportStatus: reportStatus || undefined,
+        discussionTopics,
         photos,
         // แก้ไข → คงสถานะเดิมไว้ ไม่บังคับเปลี่ยน
         status: editFor ? editFor.status : status,
@@ -290,6 +293,28 @@ export default function OfficeVisitDialog({
           <TextField label="Purpose of visit (Note)" value={note} onChange={(e) => setNote(e.target.value)} fullWidth size="small" multiline minRows={2} />
           <TextField label="Result" value={result} onChange={(e) => setResult(e.target.value)} fullWidth size="small" />
           <TextField label="Next appointment" value={nextAction} onChange={(e) => setNextAction(e.target.value)} fullWidth size="small" />
+
+          {/* Discussion topics — feeds CRM 360° Discussion insight (multi-select) */}
+          <Box>
+            <Typography variant="subtitle2" gutterBottom>
+              Discussion topics <Typography component="span" variant="caption" color="text.secondary">(หัวข้อที่คุยกับลูกค้า — เลือกได้หลายข้อ)</Typography>
+            </Typography>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+              {DISCUSSION_TOPICS.map((t) => {
+                const on = discussionTopics.includes(t);
+                return (
+                  <Chip
+                    key={t}
+                    label={t}
+                    color={on ? 'primary' : 'default'}
+                    variant={on ? 'filled' : 'outlined'}
+                    onClick={() => setDiscussionTopics((cur) => on ? cur.filter((x) => x !== t) : [...cur, t])}
+                    sx={{ fontWeight: on ? 700 : 400 }}
+                  />
+                );
+              })}
+            </Box>
+          </Box>
           <TextField select label="Follow-up / Report Status" value={reportStatus} onChange={(e) => setReportStatus(e.target.value)}
             fullWidth size="small" helperText="Updates this customer's status in the Deal Activity Report">
             <MenuItem value=""><em>— Not set —</em></MenuItem>

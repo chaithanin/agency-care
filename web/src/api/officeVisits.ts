@@ -20,6 +20,7 @@ export interface OfficeVisit {
   nextAction?: string | null;
   nextVisitDate?: string | null;
   status: string;
+  discussionTopics?: string[];
   photos: OfficeVisitPhoto[];
   photoCount?: number;
   agencyName?: string | null;
@@ -44,9 +45,13 @@ export interface OfficeVisitInput {
   nextVisitDate?: string;
   reportStatus?: string;
   status?: string;
+  discussionTopics?: string[];
   photos?: OfficeVisitPhoto[];
   visitAt?: string;
 }
+
+// CRM 360° Discussion insight — topics customers actually talked about (multi-select)
+export const DISCUSSION_TOPICS = ['Price', 'Promotion', 'Payment plan', 'Unit selection', 'Investment', 'Site visit', 'Booking', 'Competitor'];
 
 // How the customer arrived / relationship — pick exactly ONE first, then the purposes below unlock.
 export const ENTRY_TYPES = [

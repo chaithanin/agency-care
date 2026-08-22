@@ -48,9 +48,9 @@ export class Crm360Service {
     if (f.ownerId) ovWhere.saleId = f.ownerId;
     let visits = await this.prisma.officeVisit.findMany({
       where: ovWhere,
-      select: { id: true, agencyId: true, saleId: true, purpose: true, customerName: true },
+      select: { id: true, agencyId: true, saleId: true, purpose: true, customerName: true, discussionTopics: true },
       take: 5000,
-    }).catch(() => [] as { id: string; agencyId: string | null; saleId: string | null; purpose: string | null; customerName: string | null }[]);
+    }).catch(() => [] as { id: string; agencyId: string | null; saleId: string | null; purpose: string | null; customerName: string | null; discussionTopics: string[] }[]);
 
     const saleIds = [...new Set(visits.map((v) => v.saleId).filter(Boolean))] as string[];
     const agencyIds = [...new Set(visits.map((v) => v.agencyId).filter(Boolean))] as string[];
@@ -181,6 +181,11 @@ export class Crm360Service {
       projects: this.topN([...projTotal.entries()], 6).map(([name]) => ({ name, total: projTotal.get(name) ?? 0, bars: projQuota.get(name) ?? [0, 0, 0, 0, 0] })),
     };
 
+    // discussion insight — OfficeVisit.discussionTopics (multi-select, Phase 3b-2)
+    const topicCount = new Map<string, number>();
+    for (const v of visits) for (const t of v.discussionTopics ?? []) { const k = String(t).trim(); if (k) topicCount.set(k, (topicCount.get(k) ?? 0) + 1); }
+    const discussion: [string, number][] | null = topicCount.size ? this.topN([...topicCount.entries()], 10) : null;
+
     return {
       range: { from: fromStr, to: toStr },
       kpis: {
@@ -211,6 +216,7 @@ export class Crm360Service {
         reservationRows: reserve.slice(0, 12).map(rowOf),
       },
       demand,
+      discussion,
     };
   }
 }

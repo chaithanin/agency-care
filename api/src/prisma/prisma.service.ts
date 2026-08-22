@@ -1840,6 +1840,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // Deal report status (Follow-up/Report Status ที่ Sales เลือกเอง)
     await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "report_status" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "quota_category" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "discussion_topics" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "booking_synced_at" TIMESTAMP(3)`).catch(() => {});
     // Staff Calendar — ตารางงาน/วันหยุดพนักงาน
     await this.$executeRawUnsafe(`

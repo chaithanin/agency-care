@@ -253,6 +253,7 @@ type Crm360Data = {
   onlineLeadStage: Record<string, number>;
   roomStatus: { holdingTotal: number; holdingAgency: number; holdingDirect: number; reservationCount: number; reservationValue: number; pipelineValue: number; holdingRows: Row5[]; reservationRows: Row5[] };
   demand: { categories: string[]; projects: { name: string; total: number; bars: number[] }[] } | null;
+  discussion: [string, number][] | null;
 };
 
 export default function Crm360FlowPage() {
@@ -300,7 +301,8 @@ export default function Crm360FlowPage() {
     { name: 'Meet Management', values: [2, 3, 3] },
     { name: 'Collect Commission', values: [1, 1, 2] },
   ];
-  const discussion = [['Price', 28], ['Promotion', 22], ['Payment plan', 18], ['Unit selection', 15], ['Investment', 12], ['Site visit', 10], ['Booking', 8], ['Competitor', 5]] as const;
+  const discussionSample: [string, number][] = [['Price', 28], ['Promotion', 22], ['Payment plan', 18], ['Unit selection', 15], ['Investment', 12], ['Site visit', 10], ['Booking', 8], ['Competitor', 5]];
+  const discussion: [string, number][] = data?.discussion?.length ? data.discussion : discussionSample;
   const moneyB = (b: number | undefined) => money((b ?? 0) / 1e6);
   const K = data?.kpis;
   const kpis = [
