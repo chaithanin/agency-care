@@ -5,6 +5,8 @@ import { alpha } from '@mui/material/styles';
 import FileDownloadRoundedIcon from '@mui/icons-material/FileDownloadRounded';
 import KeyboardArrowDownRoundedIcon from '@mui/icons-material/KeyboardArrowDownRounded';
 import { api } from '../api/client';
+import { exportCsv } from '../utils/csvExport';
+import { exportTableToPdf } from '../utils/exportPdf';
 
 /**
  * CRM 360° — "CRM Daily Report" executive dashboard, laid out as a business flow
@@ -393,8 +395,33 @@ export default function Crm360FlowPage() {
   const demandMax = Math.max(4, ...demand.flatMap((d) => d.bars));
   const yTicks = [1, 0.75, 0.5, 0.25, 0].map((r) => Math.round(demandMax * r));
 
+  // ── export (PDF snapshot of the whole report / CSV of the metrics) ──────────
+  const rangeLabel = data ? (data.range.to && data.range.to !== data.range.from ? `${data.range.from}..${data.range.to}` : data.range.from) : 'today';
+  const [exportAnchor, setExportAnchor] = useState<HTMLElement | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const doExportPdf = async () => {
+    setExportAnchor(null); setExporting(true);
+    try { await exportTableToPdf('crm360-report', `crm360-report-${rangeLabel}`, `CRM 360 Daily Report · ${rangeLabel}`); }
+    finally { setExporting(false); }
+  };
+  const doExportCsv = () => {
+    setExportAnchor(null);
+    const rows: (string | number)[][] = [];
+    kpis.forEach((c) => rows.push(['KPI', c.k, `${c.v}${c.m ? ` (${c.m})` : ''}`]));
+    rows.push(['Visitor flow', 'Agency — with appt / walk-in / cancel / no-show', `${vf.appt.withAppt} / ${vf.appt.walkin} / ${vf.appt.cancel} / ${vf.appt.noShow}`]);
+    rows.push(['Visitor flow', 'Agency customer — new / existing', `${vfa.new} / ${vfa.existing}`]);
+    rows.push(['Visitor flow', 'Customers — walk-in / online', `${vfc.walkin} / ${vfc.online}`]);
+    rows.push(['Visitor flow', 'Walk-in — old / new', `${vf.walkinKind.old} / ${vf.walkinKind.new}`]);
+    discussion.forEach(([n, c]) => rows.push(['Discussion', String(n), c]));
+    (data?.agencyVisits ?? []).forEach((a) => rows.push(['Agency visit', a.name, `with ${a.withCustomer} / without ${a.withoutCustomer}`]));
+    (data?.roomStatus.holdingRows ?? []).forEach((r) => rows.push(['Holding room', `${r.agency} · ${r.customer}`, `${r.project} ${r.room} · ${moneyB(r.value)}`]));
+    (data?.roomStatus.reservationRows ?? []).forEach((r) => rows.push(['Reservation', `${r.agency} · ${r.customer}`, `${r.project} ${r.room} · ${moneyB(r.value)}`]));
+    (data?.demand?.projects ?? []).forEach((p) => rows.push(['Demand (project × quota)', p.name, `${p.total} interested · [${p.bars.join(', ')}]`]));
+    exportCsv(['Section', 'Item', 'Value'], rows, `crm360-report-${rangeLabel}`);
+  };
+
   return (
-    <Box sx={{ pb: 6 }}>
+    <Box id="crm360-report" sx={{ pb: 6 }}>
       {/* ── header band (dark navy) with filters + export ── */}
       <Box sx={{ background: 'linear-gradient(120deg,#0f172a,#111c33)', color: '#fff', borderRadius: 2, px: 3, py: 2, mb: 3 }}>
         <Stack direction="row" alignItems="center" gap={2} flexWrap="wrap">
@@ -414,9 +441,18 @@ export default function Crm360FlowPage() {
           <FilterMenu label="AGENCY" value={fAgency} options={agencyOpts} onChange={setFAgency} />
           <FilterMenu label="SOURCE" value={fSource} options={sourceOpts} onChange={setFSource} />
           <Box sx={{ flex: 1 }} />
-          <Stack direction="row" alignItems="center" gap={0.75} sx={{ bgcolor: '#fff', color: '#0f172a', borderRadius: 1, px: 2, py: 0.9, fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
-            <FileDownloadRoundedIcon sx={{ fontSize: 16 }} /> Export report
+          <Stack
+            direction="row" alignItems="center" gap={0.75}
+            onClick={(e) => !exporting && setExportAnchor(e.currentTarget)}
+            sx={{ bgcolor: '#fff', color: '#0f172a', borderRadius: 1, px: 2, py: 0.9, fontSize: 12, fontWeight: 700, cursor: exporting ? 'default' : 'pointer', opacity: exporting ? 0.6 : 1 }}
+          >
+            <FileDownloadRoundedIcon sx={{ fontSize: 16 }} /> {exporting ? 'Exporting…' : 'Export report'}
+            <KeyboardArrowDownRoundedIcon sx={{ fontSize: 16 }} />
           </Stack>
+          <Menu anchorEl={exportAnchor} open={!!exportAnchor} onClose={() => setExportAnchor(null)} sx={{ '& .MuiPaper-root': { minWidth: 200, mt: 0.5 } }}>
+            <MenuItem dense onClick={doExportPdf} sx={{ fontSize: 13 }}>Export as PDF (full report)</MenuItem>
+            <MenuItem dense onClick={doExportCsv} sx={{ fontSize: 13 }}>Export as CSV (metrics)</MenuItem>
+          </Menu>
         </Stack>
       </Box>
 
