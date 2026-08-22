@@ -1,8 +1,10 @@
+import { useEffect, useState } from 'react';
 import { useTheme } from '@mui/material';
-import { Box, Paper, Stack, Typography } from '@mui/material';
+import { Box, Menu, MenuItem, Paper, Stack, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import FileDownloadRoundedIcon from '@mui/icons-material/FileDownloadRounded';
 import KeyboardArrowDownRoundedIcon from '@mui/icons-material/KeyboardArrowDownRounded';
+import { api } from '../api/client';
 
 /**
  * CRM 360° — "CRM Daily Report" executive dashboard, laid out as a business flow
@@ -183,6 +185,64 @@ function SplitBar({ label, value, segs }: { label: string; value: number; segs: 
 }
 
 // ── page ────────────────────────────────────────────────────────────────────────────
+// ── header filter controls (Phase 2) ───────────────────────────────────────────────
+function FilterPill({ label, value, active, onClick }: { label: string; value: string; active?: boolean; onClick: (e: React.MouseEvent<HTMLElement>) => void }) {
+  return (
+    <Stack onClick={onClick} direction="row" alignItems="center" gap={1} sx={{ bgcolor: active ? '#25406b' : '#172033', border: '1px solid', borderColor: active ? '#3b5b8f' : '#2b3a55', borderRadius: 1, px: 1.5, py: 0.85, cursor: 'pointer', userSelect: 'none', '&:hover': { borderColor: '#3b5b8f' } }}>
+      <Typography sx={{ fontSize: 10, fontWeight: 700, letterSpacing: '.09em', color: '#94a3b8' }}>{label}</Typography>
+      <Typography sx={{ fontSize: 12, fontWeight: 600, maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{value}</Typography>
+      <KeyboardArrowDownRoundedIcon sx={{ fontSize: 15, color: '#64748b' }} />
+    </Stack>
+  );
+}
+
+function FilterMenu({ label, value, options, onChange }: { label: string; value: string; options: { value: string; label: string }[]; onChange: (v: string) => void }) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const display = options.find((o) => o.value === value)?.label ?? 'All';
+  return (
+    <>
+      <FilterPill label={label} value={display} active={!!value} onClick={(e) => setAnchor(e.currentTarget)} />
+      <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)} sx={{ '& .MuiPaper-root': { maxHeight: 360, minWidth: 180, mt: 0.5 } }}>
+        {options.map((o) => (
+          <MenuItem key={o.value || '_all'} dense selected={o.value === value} onClick={() => { onChange(o.value); setAnchor(null); }} sx={{ fontSize: 13 }}>{o.label}</MenuItem>
+        ))}
+      </Menu>
+    </>
+  );
+}
+
+function DateFilter({ preset, from, to, onChange }: { preset: string; from: string; to: string; onChange: (p: string, f: string, t: string) => void }) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const presets = [{ k: 'today', label: 'Today' }, { k: 'yesterday', label: 'Yesterday' }, { k: '7d', label: 'Last 7 days' }, { k: '30d', label: 'Last 30 days' }, { k: 'month', label: 'This month' }, { k: 'all', label: 'All time' }];
+  const iso = (d: Date) => d.toISOString().slice(0, 10);
+  const apply = (k: string) => {
+    const n = new Date(); let f = ''; let t = '';
+    if (k === 'today') { f = iso(n); t = iso(n); }
+    else if (k === 'yesterday') { const y = new Date(n); y.setDate(y.getDate() - 1); f = iso(y); t = iso(y); }
+    else if (k === '7d') { const s = new Date(n); s.setDate(s.getDate() - 6); f = iso(s); t = iso(n); }
+    else if (k === '30d') { const s = new Date(n); s.setDate(s.getDate() - 29); f = iso(s); t = iso(n); }
+    else if (k === 'month') { f = iso(new Date(n.getFullYear(), n.getMonth(), 1)); t = iso(n); }
+    onChange(k, f, t); setAnchor(null);
+  };
+  const display = preset === 'custom' ? `${from || '…'} → ${to || '…'}` : (presets.find((p) => p.k === preset)?.label ?? 'Today');
+  return (
+    <>
+      <FilterPill label="DATE" value={display} active={preset !== 'today'} onClick={(e) => setAnchor(e.currentTarget)} />
+      <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)} sx={{ '& .MuiPaper-root': { minWidth: 220, mt: 0.5 } }}>
+        {presets.map((p) => <MenuItem key={p.k} dense selected={preset === p.k} onClick={() => apply(p.k)} sx={{ fontSize: 13 }}>{p.label}</MenuItem>)}
+        <Box sx={{ px: 2, py: 1.25, borderTop: '1px solid', borderColor: 'divider' }}>
+          <Typography sx={{ fontSize: 10.5, fontWeight: 700, color: 'text.secondary', mb: 0.75 }}>CUSTOM RANGE</Typography>
+          <Stack direction="row" gap={1} alignItems="center">
+            <Box component="input" type="date" value={from} onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange('custom', e.target.value, to)} sx={{ fontSize: 12, p: 0.5, border: '1px solid', borderColor: 'divider', borderRadius: 1, fontFamily: 'inherit', color: 'text.primary', bgcolor: 'background.paper' }} />
+            <Typography sx={{ fontSize: 12, color: 'text.disabled' }}>→</Typography>
+            <Box component="input" type="date" value={to} onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange('custom', from, e.target.value)} sx={{ fontSize: 12, p: 0.5, border: '1px solid', borderColor: 'divider', borderRadius: 1, fontFamily: 'inherit', color: 'text.primary', bgcolor: 'background.paper' }} />
+          </Stack>
+        </Box>
+      </Menu>
+    </>
+  );
+}
+
 export default function Crm360FlowPage() {
   const h = useHues();
   const pics = [{ name: 'Harry', color: h.blue }, { name: 'Anna', color: h.gold }, { name: 'Thomas', color: h.green }];
@@ -236,9 +296,29 @@ export default function Crm360FlowPage() {
     { name: 'Marina', bars: [6, 2, 4, 3, 5] },
   ];
   const demandMax = 8;
-  const filters = [
-    ['DATE', 'Today'], ['PROJECT', 'All'], ['TEAM', 'All'], ['SALES OWNER', 'All'], ['AGENCY', 'All'], ['SOURCE', 'All'],
-  ];
+  // ── Phase 2: real filter controls. Options come from live meta; the dashboard body is still
+  // sample data (Phase 3 wires body to a filtered endpoint), so selecting a filter holds state
+  // and shows in the pill but does not yet change the numbers below.
+  const [datePreset, setDatePreset] = useState('today');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [fProject, setFProject] = useState('');
+  const [fTeam, setFTeam] = useState('');
+  const [fOwner, setFOwner] = useState('');
+  const [fAgency, setFAgency] = useState('');
+  const [fSource, setFSource] = useState('');
+  const [meta, setMeta] = useState<{ owners: { id: string; name: string }[]; agencies: { id: string; name: string }[]; projects: string[] }>({ owners: [], agencies: [], projects: [] });
+  const [teams, setTeams] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => {
+    api.get('/deals/meta').then((r) => setMeta({ owners: r.data?.owners ?? [], agencies: r.data?.agencies ?? [], projects: r.data?.projects ?? [] })).catch(() => {});
+    api.get('/people/teams').then((r) => setTeams((r.data ?? []).map((t: { id: string; name: string }) => ({ id: t.id, name: t.name })))).catch(() => {});
+  }, []);
+  const opt = (items: { value: string; label: string }[]) => [{ value: '', label: 'All' }, ...items];
+  const projectOpts = opt(meta.projects.map((p) => ({ value: p, label: p })));
+  const teamOpts = opt(teams.map((t) => ({ value: t.id, label: t.name })));
+  const ownerOpts = opt(meta.owners.map((o) => ({ value: o.id, label: o.name })));
+  const agencyOpts = opt(meta.agencies.map((a) => ({ value: a.id, label: a.name })));
+  const sourceOpts = [{ value: '', label: 'All' }, { value: 'agency', label: 'Agency' }, { value: 'walk_in', label: 'Walk-in' }, { value: 'online', label: 'Online' }];
 
   return (
     <Box sx={{ pb: 6 }}>
@@ -254,13 +334,12 @@ export default function Crm360FlowPage() {
           <Typography sx={{ fontFamily: 'ui-monospace,Menlo,monospace', fontWeight: 700, fontSize: 18 }}>14:53</Typography>
         </Stack>
         <Stack direction="row" alignItems="center" gap={1.25} flexWrap="wrap" sx={{ mt: 1.75 }}>
-          {filters.map(([k, v]) => (
-            <Stack key={k} direction="row" alignItems="center" gap={1} sx={{ bgcolor: '#172033', border: '1px solid #2b3a55', borderRadius: 1, px: 1.5, py: 0.85 }}>
-              <Typography sx={{ fontSize: 10, fontWeight: 700, letterSpacing: '.09em', color: '#94a3b8' }}>{k}</Typography>
-              <Typography sx={{ fontSize: 12, fontWeight: 600 }}>{v}</Typography>
-              <KeyboardArrowDownRoundedIcon sx={{ fontSize: 15, color: '#64748b' }} />
-            </Stack>
-          ))}
+          <DateFilter preset={datePreset} from={dateFrom} to={dateTo} onChange={(p, f, t) => { setDatePreset(p); setDateFrom(f); setDateTo(t); }} />
+          <FilterMenu label="PROJECT" value={fProject} options={projectOpts} onChange={setFProject} />
+          <FilterMenu label="TEAM" value={fTeam} options={teamOpts} onChange={setFTeam} />
+          <FilterMenu label="SALES OWNER" value={fOwner} options={ownerOpts} onChange={setFOwner} />
+          <FilterMenu label="AGENCY" value={fAgency} options={agencyOpts} onChange={setFAgency} />
+          <FilterMenu label="SOURCE" value={fSource} options={sourceOpts} onChange={setFSource} />
           <Box sx={{ flex: 1 }} />
           <Stack direction="row" alignItems="center" gap={0.75} sx={{ bgcolor: '#fff', color: '#0f172a', borderRadius: 1, px: 2, py: 0.9, fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
             <FileDownloadRoundedIcon sx={{ fontSize: 16 }} /> Export report
