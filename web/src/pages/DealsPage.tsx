@@ -52,6 +52,8 @@ const REPORT_STATUS_OPTS: { key: string; label: string }[] = [
   { key: 'missed', label: 'Missed' },
 ];
 
+const QUOTA_CATEGORIES = ['Thai Quota', 'Thai Company', 'Sub-Ing-Sis', 'Lease-hold', 'Foreign Quota'];
+
 type Deal = {
   id: string; bookingNo: string | null; dealName: string | null; stage: string;
   customerName: string | null; customerPhone: string | null;
@@ -815,6 +817,7 @@ type DealFull = {
   nextFollowUpAt: string | null; commissionPct: number | null; cashback: number | null; cashBonus: number | null;
   unitCount: number; labels: string[]; interestedProjects: string[];
   reportStatus: string | null;
+  quotaCategory?: string | null;
   bookingSyncedAt?: string | null;
 };
 type DetailResp = {
@@ -881,6 +884,7 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
         objection: d.objection ?? '', probability: d.probability ?? '',
         probabilityNote: d.probabilityNote ?? '',
         reportStatus: d.reportStatus ?? '',
+        quotaCategory: d.quotaCategory ?? '',
         nextFollowUp: toLocalInput(d.nextFollowUpAt),
         commissionPct: d.commissionPct ?? '', cashback: d.cashback ?? '', cashBonus: d.cashBonus ?? '',
         unitCount: d.unitCount ?? 1,
@@ -974,6 +978,7 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
         dealName: form.dealName, customerPhone: form.customerPhone,
         objection: form.objection, probability: form.probability, probabilityNote: form.probabilityNote,
         reportStatus: form.reportStatus || null,
+        quotaCategory: form.quotaCategory || null,
         nextFollowUpAt: fromLocalInput(form.nextFollowUp),
         commissionPct: form.commissionPct, cashback: form.cashback, cashBonus: form.cashBonus,
         unitCount: form.unitCount,
@@ -1054,6 +1059,14 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
               >
                 <MenuItem value=""><em>— Not set —</em></MenuItem>
                 {REPORT_STATUS_OPTS.map((o) => <MenuItem key={o.key} value={o.key}>{o.label}</MenuItem>)}
+              </TextField>
+              <TextField
+                size="small" select label="Quota category"
+                value={form.quotaCategory ?? ''} onChange={f('quotaCategory')} fullWidth
+                helperText="Ownership quota interest — feeds CRM 360° Interested Project vs. Quota"
+              >
+                <MenuItem value=""><em>— Not set —</em></MenuItem>
+                {QUOTA_CATEGORIES.map((q) => <MenuItem key={q} value={q}>{q}</MenuItem>)}
               </TextField>
               <TextField size="small" label="Customer phone" value={form.customerPhone} onChange={f('customerPhone')} fullWidth />
               <TextField

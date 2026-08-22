@@ -252,7 +252,7 @@ type Crm360Data = {
   purposePic: { pics: string[]; rows: { name: string; values: number[] }[] } | null;
   onlineLeadStage: Record<string, number>;
   roomStatus: { holdingTotal: number; holdingAgency: number; holdingDirect: number; reservationCount: number; reservationValue: number; pipelineValue: number; holdingRows: Row5[]; reservationRows: Row5[] };
-  demand: { name: string; total: number }[];
+  demand: { categories: string[]; projects: { name: string; total: number; bars: number[] }[] } | null;
 };
 
 export default function Crm360FlowPage() {
@@ -308,7 +308,7 @@ export default function Crm360FlowPage() {
     { k: 'Agency', v: String(K?.agencyVisitors ?? 50), m: `${data?.visitorSplit.customer ?? 50} non-agency` },
     { k: 'Cust. by agency', v: '18', m: '12 new · 6 existing' },
     { k: 'Walk-in / Online', v: '20 / 30', m: 'customers' },
-    { k: 'Top project', v: data?.demand?.[0]?.name ?? 'FRE Wongamat', m: `${data?.demand?.[0]?.total ?? 38} interested`, tone: 'gold' as const },
+    { k: 'Top project', v: data?.demand?.projects?.[0]?.name ?? 'FRE Wongamat', m: `${data?.demand?.projects?.[0]?.total ?? 38} interested`, tone: 'gold' as const },
     { k: 'Top purpose', v: K?.topPurpose ?? 'Price', m: `${K?.topPurposePct ?? 28}% of talk` },
     { k: 'Top agency', v: K?.topAgency ?? 'Agency A', m: `${K?.topAgencyCount ?? 10} activities` },
     { k: 'Top team', v: K?.topTeam ?? 'Elite Team', m: `${K?.topTeamCount ?? 26} handled` },
@@ -359,7 +359,7 @@ export default function Crm360FlowPage() {
   const quotaCats = [
     { n: 'Thai Quota', c: h.blue }, { n: 'Thai Company', c: h.gold }, { n: 'Sub-Ing-Sis', c: h.green }, { n: 'Lease-hold', c: h.cyan }, { n: 'Foreign Quota', c: h.purple },
   ];
-  const demand = [
+  const demandSample = [
     { name: 'Hamonia', bars: [3, 2, 6, 2, 4] },
     { name: 'Love It', bars: [5, 3, 2, 3, 6] },
     { name: 'City Garden Tower', bars: [6, 4, 3, 4, 5] },
@@ -367,7 +367,9 @@ export default function Crm360FlowPage() {
     { name: 'Lumina', bars: [4, 3, 5, 2, 6] },
     { name: 'Marina', bars: [6, 2, 4, 3, 5] },
   ];
-  const demandMax = 8;
+  const demand = data?.demand?.projects?.length ? data.demand.projects.map((p) => ({ name: p.name, bars: p.bars })) : demandSample;
+  const demandMax = Math.max(4, ...demand.flatMap((d) => d.bars));
+  const yTicks = [1, 0.75, 0.5, 0.25, 0].map((r) => Math.round(demandMax * r));
 
   return (
     <Box sx={{ pb: 6 }}>
@@ -577,7 +579,7 @@ export default function Crm360FlowPage() {
         <Typography sx={{ fontSize: 11, color: 'text.secondary', textAlign: 'center', mt: 0.4 }}>Quota category interest by project</Typography>
         <Box sx={{ display: 'grid', gridTemplateColumns: '34px 1fr', mt: 2.25 }}>
           <Stack justifyContent="space-between" sx={{ height: 230, pr: 1, textAlign: 'right', fontFamily: 'ui-monospace,Menlo,monospace', fontSize: 10.5, color: 'text.disabled' }}>
-            {[8, 6, 4, 2, 0].map((n) => <Box key={n}>{n}</Box>)}
+            {yTicks.map((n, i) => <Box key={i}>{n}</Box>)}
           </Stack>
           <Box sx={{ position: 'relative', height: 230, borderBottom: '1px solid', borderColor: 'text.disabled' }}>
             {[0, 25, 50, 75].map((t) => <Box key={t} sx={{ position: 'absolute', left: 0, right: 0, top: `${t}%`, height: '1px', bgcolor: 'divider' }} />)}

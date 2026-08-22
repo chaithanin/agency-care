@@ -1340,6 +1340,7 @@ export class DealsService {
       if ((before as any)[k] !== v) changes.push(k);
     };
     set('dealName', str(dto.dealName));
+    set('quotaCategory', str(dto.quotaCategory)); // CRM 360 Demand — Thai Quota / Thai Company / Sub-Ing-Sis / Lease-hold / Foreign Quota
     set('reportStatus', str(dto.reportStatus)); // Follow-up / Report Status ที่ Sales เลือก
     // Auto-move the card to the matching Kanban bucket when Follow-up/Report Status changes
     if (dto.reportStatus !== undefined) {

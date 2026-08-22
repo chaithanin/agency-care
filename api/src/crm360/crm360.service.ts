@@ -130,13 +130,13 @@ export class Crm360Service {
       select: {
         id: true, status: true, agencyId: true, agentName: true, customerName: true,
         projectName: true, interestedProjects: true, unit: true, sellingPrice: true, discount: true,
-        saleId: true, unitCount: true,
+        saleId: true, unitCount: true, quotaCategory: true,
       },
       take: 5000,
     }).catch(() => [] as {
       id: string; status: string; agencyId: string | null; agentName: string | null; customerName: string | null;
       projectName: string | null; interestedProjects: string[]; unit: string | null; sellingPrice: number | null; discount: number | null;
-      saleId: string | null; unitCount: number | null;
+      saleId: string | null; unitCount: number | null; quotaCategory: string | null;
     }[]);
     void bookings; // (typed above; reassigned only if further narrowing is added)
 
@@ -163,10 +163,23 @@ export class Crm360Service {
     const buckets: Record<string, number> = {};
     for (const b of bookings) { const bk = bucketForStage(b.status); if (bk) buckets[bk] = (buckets[bk] ?? 0) + 1; }
 
-    // demand — interested-project counts (quota category is Phase 3b; single total per project here)
-    const projCount = new Map<string, number>();
-    for (const b of bookings) for (const p of [...(b.interestedProjects ?? []), ...(b.projectName ? [b.projectName] : [])]) projCount.set(p, (projCount.get(p) ?? 0) + 1);
-    const demand = this.topN([...projCount.entries()], 6).map(([name, total]) => ({ name, total }));
+    // demand — interested project × quota category (Booking.quotaCategory, Phase 3b)
+    const QUOTA_CATS = ['Thai Quota', 'Thai Company', 'Sub-Ing-Sis', 'Lease-hold', 'Foreign Quota'];
+    const projTotal = new Map<string, number>();
+    const projQuota = new Map<string, number[]>();
+    for (const b of bookings) {
+      const projs = [...new Set([...(b.interestedProjects ?? []), ...(b.projectName ? [b.projectName] : [])])];
+      const qi = b.quotaCategory ? QUOTA_CATS.indexOf(b.quotaCategory) : -1;
+      for (const p of projs) {
+        projTotal.set(p, (projTotal.get(p) ?? 0) + 1);
+        if (!projQuota.has(p)) projQuota.set(p, [0, 0, 0, 0, 0]);
+        if (qi >= 0) projQuota.get(p)![qi] += 1;
+      }
+    }
+    const demand = {
+      categories: QUOTA_CATS,
+      projects: this.topN([...projTotal.entries()], 6).map(([name]) => ({ name, total: projTotal.get(name) ?? 0, bars: projQuota.get(name) ?? [0, 0, 0, 0, 0] })),
+    };
 
     return {
       range: { from: fromStr, to: toStr },
