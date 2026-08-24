@@ -1458,13 +1458,17 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose
           </TextField>
         </Stack>
       </DialogTitle>
-      <DialogContent dividers>
+      <DialogContent dividers sx={{ overflowX: 'auto' }}>
         {err && <Alert severity="error" sx={{ mb: 2 }}>{err}</Alert>}
         {!data && <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress /></Box>}
         {data && (
-          <Box id="deal-activity-print" sx={{ bgcolor: 'background.paper' }}>
+          // inline-block + minWidth:100% lets the captured element grow to the FULL table width so
+          // every column (incl. Missed / Closed Deals / Cancelled) is rendered — the on-screen
+          // horizontal scroll now lives on the DialogContent, and the PDF (html2canvas of this
+          // element) captures all columns instead of clipping to the old inner-scroll width.
+          <Box id="deal-activity-print" sx={{ bgcolor: 'background.paper', display: 'inline-block', minWidth: '100%' }}>
             <Typography fontWeight={800} fontSize={15} sx={{ mb: 1 }}>Sale Assist</Typography>
-            <TableContainer component={Paper} variant="outlined" sx={{ overflowX: 'auto' }}>
+            <TableContainer component={Paper} variant="outlined" sx={{ overflow: 'visible' }}>
               <Table size="small" sx={{ '& th, & td': { whiteSpace: 'nowrap' } }}>
                 <TableHead>
                   <TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'action.hover' } }}>
