@@ -51,6 +51,8 @@ import CameraCapture from '../components/CameraCapture';
 import ConversationLogPanel from '../components/ConversationLogPanel';
 import RequestHelpDialog from '../components/RequestHelpDialog';
 import VisitWorkflowPanel, { WorkflowProgress } from '../components/VisitWorkflowPanel';
+import WorkflowProgressBar from '../components/WorkflowProgressBar';
+import VisitEntriesReview from '../components/VisitEntriesReview';
 import WorkflowTemplateSelector from '../components/WorkflowTemplateSelector';
 import NextActionSection, { nextActionVisible } from '../components/NextActionSection';
 import { OFFICE_PURPOSES } from '../constants/purposes';
@@ -308,6 +310,10 @@ export default function VisitDetailPage() {
         <VisitWorkflowPanel planId={plan.id} isSales={isSales} onChanged={setWf} refreshKey={wfRefreshKey} />
       )}
 
+      {/* Read-only recap of everything entered so far — persists across stages so a completed section's
+          notes never disappear; the rep can re-open it to recheck. (#my-day-entries-persist) */}
+      <VisitEntriesReview plan={plan} />
+
       {isCallText ? (
         <>
           {/* #template-availability — Call / Text hides the generic VisitWorkflowPanel, so surface the
@@ -318,6 +324,8 @@ export default function VisitDetailPage() {
               <WorkflowTemplateSelector wf={wf} isSales={isSales} onChanged={setWf} />
             </Stack>
           </Paper>
+          {/* #my-day-progress-persist — Call / Text keeps the progress bar visible (it hides the generic panel). */}
+          <WorkflowProgressBar wf={wf} />
           <CallTextFlow plan={plan} wf={wf} isSales={isSales} reload={load} bumpWf={bumpWf} />
         </>
       ) : isRoutineVisit ? (

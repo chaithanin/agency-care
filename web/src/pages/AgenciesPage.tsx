@@ -61,13 +61,13 @@ type SortKey =
   | 'code' | 'name' | 'grade' | 'tags' | 'seller' | 'lastVisit'
   | 'visits' | 'calls' | 'clients' | 'commission' | 'tier' | 'zone';
 
-function SortHead({ k, label, minWidth, align, sortKey, sortDir, onSort }: {
-  k: SortKey; label: string; minWidth: number; align?: 'center' | 'right';
+function SortHead({ k, label, minWidth, width, align, sortKey, sortDir, onSort }: {
+  k: SortKey; label: string; minWidth: number; width?: number | string; align?: 'center' | 'right';
   sortKey: SortKey | ''; sortDir: 'asc' | 'desc'; onSort: (k: SortKey) => void;
 }) {
   const active = sortKey === k;
   return (
-    <TableCell align={align} sx={{ minWidth }} sortDirection={active ? sortDir : false}>
+    <TableCell align={align} sx={{ minWidth, width }} sortDirection={active ? sortDir : false}>
       <TableSortLabel active={active} direction={active ? sortDir : 'asc'} onClick={() => onSort(k)}>
         {label}
       </TableSortLabel>
@@ -542,8 +542,6 @@ export default function AgenciesPage() {
   const [commissionFor, setCommissionFor] = useState<Agency | null>(null);
   const [workflowFor, setWorkflowFor] = useState<Agency | null>(null);
 
-  // bulk geocode
-  const [geocoding, setGeocoding] = useState(false);
   const [geoResult, setGeoResult] = useState('');
 
   // ── Search / Filter ───────────────────────────────────────────────────────
@@ -801,16 +799,6 @@ export default function AgenciesPage() {
     return { lat, lng };
   };
 
-  const runGeocode = async () => {
-    if (!window.confirm(t('ag.confirmGeocode'))) return;
-    setGeocoding(true); setGeoResult('');
-    try {
-      const { data } = await api.post('/agencies/geocode', null, { params: { limit: 50 } });
-      setGeoResult(`${t('ag.geocodeOk')} ${data.found}/${data.processed} · ${t('ag.geocodeRemaining')} ${data.remaining} ${t('ag.geocodeShops')}`);
-      load();
-    } catch (e) { setGeoResult(errMsg(e)); } finally { setGeocoding(false); }
-  };
-
   const saveGps = async () => {
     if (!gpsFor) return; setGpsErr('');
     const c = parseCoords(gpsText);
@@ -830,9 +818,6 @@ export default function AgenciesPage() {
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2}>
         <Typography variant="h5" fontWeight={700}>{t('page.agencies')}</Typography>
         <Stack direction="row" spacing={1}>
-          <Button variant="outlined" onClick={runGeocode} disabled={geocoding}>
-            {geocoding ? t('ag.geocoding') : t('ag.geocode')}
-          </Button>
           <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={() => { setImportMsg(''); setImportErr(''); setImportRows([]); setImportOpen(true); }}>
             Import CSV
           </Button>
@@ -874,9 +859,8 @@ export default function AgenciesPage() {
             <MenuItem value="active">🟢 Active</MenuItem>
             <MenuItem value="inactive">⚫ Inactive</MenuItem>
           </TextField>
-          <TextField size="small" label="Has tag / note" placeholder="e.g. renew, VIP" value={filterTags}
-            onChange={(e) => setFilterTags(e.target.value)} sx={{ minWidth: 170 }}
-            helperText="comma = all must match" FormHelperTextProps={{ sx: { m: 0, fontSize: 10 } }} />
+          <TextField size="small" label="Hashtag / note" placeholder="e.g. renew, VIP (comma = all must match)" value={filterTags}
+            onChange={(e) => setFilterTags(e.target.value)} sx={{ minWidth: 200 }} />
           <TextField select size="small" label="Stage" value={filterStage}
             onChange={(e) => setFilterStage(e.target.value)} sx={{ minWidth: 140 }}>
             <MenuItem value="">{t('c.all')}</MenuItem>
@@ -1036,7 +1020,7 @@ export default function AgenciesPage() {
             })}
           </Stack>
         ) : (
-        <Table size="small" sx={{ minWidth: 900 }}>
+        <Table size="small" sx={{ minWidth: 720 }}>
           <TableHead>
             <TableRow>
               <TableCell padding="checkbox">
@@ -1048,18 +1032,14 @@ export default function AgenciesPage() {
                 />
               </TableCell>
               <SortHead k="code" label={t('c.code')} minWidth={90} {...sortProps} />
-              <SortHead k="name" label={t('c.name')} minWidth={160} {...sortProps} />
+              <SortHead k="name" label={t('c.name')} minWidth={200} width="100%" {...sortProps} />
               <SortHead k="grade" label={t('ag.colGrade')} minWidth={70} {...sortProps} />
               <SortHead k="tags" label={t('ag.colTags')} minWidth={130} {...sortProps} />
               <SortHead k="seller" label={t('ag.assignedSeller')} minWidth={150} {...sortProps} />
               <SortHead k="lastVisit" label={t('ag.lastVisit')} minWidth={100} {...sortProps} />
-              <SortHead k="visits" label={t('ag.visits')} minWidth={60} align="center" {...sortProps} />
-              <SortHead k="calls" label={t('ag.calls')} minWidth={60} align="center" {...sortProps} />
-              <SortHead k="clients" label="Clients" minWidth={70} align="center" {...sortProps} />
-              <SortHead k="commission" label="Commission" minWidth={110} align="right" {...sortProps} />
               <SortHead k="tier" label={t('ag.colTierStage')} minWidth={150} {...sortProps} />
-              <SortHead k="zone" label={t('c.zone')} minWidth={100} {...sortProps} />
-              <TableCell align="right" sx={{ minWidth: 240 }}>{t('ag.actions')}</TableCell>
+              <TableCell align="right" sx={{ width: 1, whiteSpace: 'nowrap' }} />
+
             </TableRow>
           </TableHead>
           <TableBody>
@@ -1126,34 +1106,6 @@ export default function AgenciesPage() {
                       </Stack>
                     ) : <Typography variant="caption" color="text.disabled">—</Typography>}
                   </TableCell>
-                  <TableCell align="center">
-                    <Typography variant="caption" fontWeight={600}>{a.completedVisits ?? 0}</Typography>
-                  </TableCell>
-                  <TableCell align="center">
-                    <Typography variant="caption" fontWeight={600}>{a.callCount ?? 0}</Typography>
-                  </TableCell>
-                  <TableCell align="center">
-                    <Tooltip title="Number of clients brought in (showroom appointments)">
-                      <Typography variant="caption" fontWeight={600} color={(a.appointmentCount ?? 0) > 0 ? 'success.main' : 'text.secondary'}>
-                        {a.appointmentCount ?? 0}
-                      </Typography>
-                    </Tooltip>
-                  </TableCell>
-                  <TableCell align="right">
-                    <Tooltip title={`Commission: ${(a.totalCommission ?? 0).toLocaleString()} THB / Bonus: ${(a.totalBonus ?? 0).toLocaleString()} THB `}>
-                      <Stack alignItems="flex-end">
-                        {(a.totalCommission ?? 0) > 0 && (
-                          <Typography variant="caption" color="success.main">{(a.totalCommission ?? 0).toLocaleString()}</Typography>
-                        )}
-                        {(a.totalBonus ?? 0) > 0 && (
-                          <Typography variant="caption" color="warning.main">+{(a.totalBonus ?? 0).toLocaleString()}</Typography>
-                        )}
-                        {(a.totalCommission ?? 0) === 0 && (a.totalBonus ?? 0) === 0 && (
-                          <Typography variant="caption" color="text.disabled">—</Typography>
-                        )}
-                      </Stack>
-                    </Tooltip>
-                  </TableCell>
                   <TableCell>
                     <Stack direction="row" spacing={0.5}>
                       <Chip size="small" clickable color={tierColor(a.tier)} label={a.tier ?? 'gold'}
@@ -1162,51 +1114,11 @@ export default function AgenciesPage() {
                         onClick={() => setTierFor({ ...a })} />
                     </Stack>
                   </TableCell>
-                  <TableCell>{a.zone || '-'}</TableCell>
-                  <TableCell align="right">
-                    <Stack direction="row" spacing={0.5} justifyContent="flex-end">
-                      <Tooltip title={t('ag.gpsTooltip')}>
-                        <Chip size="small" clickable
-                          color={a.latitude == null ? 'warning' : a.geocodeSource === 'google' ? 'info' : 'success'}
-                          label={a.latitude == null ? 'GPS?' : '📍'}
-                          onClick={() => { setGpsFor(a); setGpsText(''); setGpsErr(''); }}
-                        />
-                      </Tooltip>
-                      <Button size="small" startIcon={<ArticleOutlinedIcon fontSize="small" />}
-                        onClick={() => navigate(`/agencies/${a.id}/form`)}>
-                        {t('ag.formBtn')}
-                      </Button>
-                      <Button size="small" startIcon={<HistoryIcon fontSize="small" />}
-                        onClick={() => setTimelineFor(a)}>
-                        {t('ag.history')}
-                      </Button>
-                      <Tooltip title="Commission / Bonus">
-                        <IconButton size="small" color="success" onClick={() => setCommissionFor(a)}>
-                          <MonetizationOnIcon fontSize="small" />
-                        </IconButton>
-                      </Tooltip>
-                      <Button size="small" onClick={() => { setAssignFor(a); setAssignEmp(''); }}>
-                        {t('ag.addSeller')}
-                      </Button>
-                      <Tooltip title="Create Task / Workflow">
-                        <IconButton size="small" color="primary" onClick={() => setWorkflowFor(a)}>
-                          <AccountTreeIcon fontSize="small" />
-                        </IconButton>
-                      </Tooltip>
-                      <Tooltip title={a.automationPaused ? 'Enable Automation' : 'Pause Automation'}>
-                        <Chip
-                          size="small"
-                          label={a.automationPaused ? '⏸ Paused' : '▶ Auto'}
-                          color={a.automationPaused ? 'default' : 'primary'}
-                          variant={a.automationPaused ? 'outlined' : 'filled'}
-                          onClick={async () => {
-                            await api.patch(`/agencies/${a.id}/toggle-automation`);
-                            load();
-                          }}
-                          sx={{ cursor: 'pointer' }}
-                        />
-                      </Tooltip>
-                    </Stack>
+                  <TableCell align="right" sx={{ width: 1, whiteSpace: 'nowrap' }}>
+                    <Button size="small" startIcon={<HistoryIcon fontSize="small" />}
+                      onClick={() => setTimelineFor(a)}>
+                      {t('ag.history')}
+                    </Button>
                   </TableCell>
                 </TableRow>
               );

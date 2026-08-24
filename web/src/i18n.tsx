@@ -650,7 +650,7 @@ const dict: Record<Lang, Record<string, string>> = {
     'an.sevHigh': 'High', 'an.sevMed': 'Medium', 'an.sevLow': 'Low', 'an.analyzedAt': 'Analyzed at',
     'va.media': 'Media', 'va.qty': 'Qty', 'va.product': 'Product', 'va.offered': 'Offered', 'va.sold': 'Sold',
     'va.amount': 'Amount (THB)', 'va.amountShort': 'Amount',
-    'va.posmTitle': 'Hand out POSM', 'va.salesTitle': 'Record Sale', 'va.noPosm': 'No POSM handed out',
+    'va.posmTitle': 'Marketing Materials Support', 'va.salesTitle': 'Record Sale', 'va.noPosm': 'No materials handed out',
     'va.noSales': 'No sales yet', 'va.left': 'left', 'va.total': 'Total',
     'vd.startVisit': 'Start Visit', 'vd.gpsHint': 'GPS check (≤100m OK · ≤300m nearby · >300m recorded and flagged for review)',
     'vd.checkinHere': 'Check-in here', 'vd.reading': 'Reading location...', 'vd.reschedule': 'Reschedule Visit',
