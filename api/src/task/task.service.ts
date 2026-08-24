@@ -347,11 +347,11 @@ export class TaskService {
     });
   }
 
-  // Cron: weekly AI task generation (every Monday 07:00)
-  @Cron('0 7 * * 1', { timeZone: 'Asia/Bangkok' })
+  // AI auto-assignment DISABLED — no business rule defined yet, and the auto-created tasks confused
+  // users about where they came from. The weekly @Cron is removed so no AI tasks are ever
+  // auto-assigned. (createAiTasksForStaleAgencies remains only for the — now unused — manual endpoint.)
   async aiTaskCron() {
-    if (this.config.get('AI_TASK_ENABLED') !== 'true') return;
-    await this.createAiTasksForStaleAgencies();
+    return; // disabled
   }
 
   /** เตือนงานค้างทุกเช้า 09:00 — ย้ำทุกวันจนกว่าจะกดเสร็จ */

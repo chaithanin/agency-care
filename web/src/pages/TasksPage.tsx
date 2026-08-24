@@ -105,7 +105,6 @@ export default function TasksPage() {
   const [editForm, setEditForm] = useState({ title: '', description: '', dueDate: '', priority: 'medium', tag: '', customerName: '', assignedToId: '' });
   const [editError, setEditError] = useState('');
 
-  const [aiLoading, setAiLoading] = useState(false);
   const [followups, setFollowups] = useState<FollowUp[]>([]);
   const [followupMsg, setFollowupMsg] = useState('');
 
@@ -225,15 +224,6 @@ export default function TasksPage() {
     catch (e) { setMsg(errMsg(e)); }
   };
 
-  const generateAiTasks = async () => {
-    setAiLoading(true); setMsg('');
-    try {
-      const res = await api.post('/tasks/ai-generate');
-      setMsg(`Generated ${res.data?.created ?? 0} AI tasks`);
-      load();
-    } catch (e) { setMsg(errMsg(e)); } finally { setAiLoading(false); }
-  };
-
   const markFollowupDone = async (id: string) => {
     try { await api.patch(`/followups/${id}/done`); loadFollowups(); }
     catch (e) { setFollowupMsg(errMsg(e)); }
@@ -244,13 +234,6 @@ export default function TasksPage() {
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2}>
         <Typography variant="h5" fontWeight={700}>{t('tk.title')}</Typography>
         <Stack direction="row" spacing={1}>
-          {isManager && (
-            <Button variant="outlined"
-              startIcon={aiLoading ? <CircularProgress size={16} /> : <SmartToyIcon />}
-              onClick={generateAiTasks} disabled={aiLoading}>
-              {t('tk.generateAi')}
-            </Button>
-          )}
           <Button variant="contained" startIcon={<AddIcon />} onClick={() => { setCreateError(''); setCreateOpen(true); }}>
             {t('tk.add')}
           </Button>
