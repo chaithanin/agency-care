@@ -26,7 +26,6 @@ import ExpandLessRoundedIcon from '@mui/icons-material/ExpandLessRounded';
 import { useTheme as useMuiTheme } from '@mui/material/styles';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import MenuRoundedIcon from '@mui/icons-material/MenuRounded';
-import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import LogoutRoundedIcon from '@mui/icons-material/LogoutRounded';
 import LearnMoreButton from './LearnMoreButton';
 import DarkModeRoundedIcon from '@mui/icons-material/DarkModeRounded';
@@ -129,7 +128,6 @@ export default function Layout({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [navigate]);
 
-  const [createAnchor, setCreateAnchor] = useState<null | HTMLElement>(null);
   const { t, lang } = useT();
   const loc = useLocation();
   const { current: exportData } = useExport();
@@ -557,26 +555,6 @@ export default function Layout({ children }: { children: ReactNode }) {
                   <GridOnRoundedIcon fontSize="small" />
                 </IconButton>
               </Tooltip>
-              {/* + Create — เมนูสร้างรวม (Agency / Customer / Online Lead) */}
-              {user?.activeRole !== 'read_only' && (
-                <>
-                  <Button size="small" variant="contained" startIcon={<AddRoundedIcon />}
-                    onClick={(e) => setCreateAnchor(e.currentTarget)}
-                    sx={{ display: { xs: 'none', sm: 'inline-flex' }, textTransform: 'none', fontWeight: 700, mr: 0.5 }}>
-                    Create
-                  </Button>
-                  <IconButton size="small" onClick={(e) => setCreateAnchor(e.currentTarget)}
-                    sx={{ display: { xs: 'inline-flex', sm: 'none' }, color: 'primary.main' }}>
-                    <AddRoundedIcon />
-                  </IconButton>
-                  <Menu anchorEl={createAnchor} open={!!createAnchor} onClose={() => setCreateAnchor(null)}>
-                    <MenuItem onClick={() => { setCreateAnchor(null); navigate('/customers?new=1'); }}>New Customer</MenuItem>
-                    <MenuItem onClick={() => { setCreateAnchor(null); navigate('/customers?new=lead'); }}>Online Lead</MenuItem>
-                    <MenuItem onClick={() => { setCreateAnchor(null); navigate('/agencies?new=1'); }}>New Agency</MenuItem>
-                  </Menu>
-                </>
-              )}
-
               {/* Switch Role dropdown */}
               {canSwitchRole && (
                 <>
