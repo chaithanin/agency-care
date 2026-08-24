@@ -270,9 +270,19 @@ export class DealsService {
 
     // แสดงเฉพาะดีลที่ใช้งานจริง — ดีลที่ import (legacy) อยู่ที่หน้า /venio
     (where as any).dataScope = { not: 'legacy' };
-    const reportFloor = await this.startDateFilter();
-    if (reportFloor) (where.AND = where.AND ?? []).push({ createdAt: reportFloor });
-    const deals = await this.prisma.booking.findMany({ where, take: 5000 });
+    const reportFloor = await this.startDateWhere();
+    if (reportFloor) (where.AND = where.AND ?? []).push(reportFloor);
+    const allDeals = await this.prisma.booking.findMany({ where, take: 5000 });
+    // Count only deals shown as CARDS on the Kanban board — i.e. deals in an ACTIVE stage. The board
+    // renders one column per active DealStage and pushes deals in a DISABLED stage into an "orphans"
+    // warning (not a card); its headline total still includes them. Counting orphans here would make
+    // the report total exceed the board's visible card count and leave stage columns that don't
+    // reconcile. Matching the board's active stages keeps: report total === sum(stage columns) ===
+    // board cards. (bucketForStage is also required so every counted deal maps to a report column.)
+    const activeStageKeys = new Set(
+      (await this.prisma.dealStage.findMany({ where: { isActive: true }, select: { key: true } })).map((s) => s.key),
+    );
+    const deals = allDeals.filter((d) => activeStageKeys.has(d.status) && bucketForStage(d.status) !== null);
 
     const leadIds = [...new Set(deals.map((d) => d.leadId).filter(Boolean))] as string[];
 
@@ -949,6 +959,25 @@ export class DealsService {
     return isNaN(d.getTime()) ? undefined : { gte: d };
   }
 
+  /**
+   * Start-floor as a booking WHERE clause with the SAME "Created" semantics as the explicit
+   * Date=Created filter: the linked LEAD's created_at decides (fallback: the deal's own createdAt
+   * when it has no lead). Flooring on booking.createdAt alone let deals of PRE-floor customers
+   * leak in (booking row created after the floor from an old lead) — they landed in Open and made
+   * the default board/report disagree with an explicit From=<floor> filter.
+   */
+  private async startDateWhere(): Promise<Record<string, unknown> | undefined> {
+    const floor = await this.startDateFilter();
+    if (!floor) return undefined;
+    const leadIds = (await this.prisma.customerLead.findMany({ where: { createdAt: floor }, select: { id: true } })).map((l) => l.id);
+    return {
+      OR: [
+        ...(leadIds.length ? [{ leadId: { in: leadIds } }] : []),
+        { AND: [{ leadId: null }, { createdAt: floor }] },
+      ],
+    };
+  }
+
   // ── Kanban board ───────────────────────────────────────────────────────
   async board(user: RequestUser, f: {
     owner?: string; saleId?: string; closerId?: string; agencyId?: string; project?: string;
@@ -1032,8 +1061,8 @@ export class DealsService {
 
     (where as any).dataScope = { not: 'legacy' };
     // ตัดข้อมูลเก่าออกตามวันเริ่มต้นที่ตั้งไว้ (ใช้ AND กันชนกับตัวกรองวันที่ของผู้ใช้)
-    const startFloor = await this.startDateFilter();
-    if (startFloor) (where.AND = where.AND ?? []).push({ createdAt: startFloor });
+    const startFloor = await this.startDateWhere();
+    if (startFloor) (where.AND = where.AND ?? []).push(startFloor);
     const deals = await this.prisma.booking.findMany({ where, orderBy: { updatedAt: 'desc' }, take: 2000 });
 
     // ชื่อ sale/closer/agency
