@@ -48,9 +48,9 @@ export class Crm360Service {
     if (f.ownerId) ovWhere.saleId = f.ownerId;
     let visits = await this.prisma.officeVisit.findMany({
       where: ovWhere,
-      select: { id: true, agencyId: true, saleId: true, purpose: true, customerName: true, discussionTopics: true, customerKind: true, appointmentStatus: true },
+      select: { id: true, agencyId: true, saleId: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true },
       take: 5000,
-    }).catch(() => [] as { id: string; agencyId: string | null; saleId: string | null; purpose: string | null; customerName: string | null; discussionTopics: string[]; customerKind: string | null; appointmentStatus: string | null }[]);
+    }).catch(() => [] as { id: string; agencyId: string | null; saleId: string | null; purpose: string | null; customerName: string | null; customerKind: string | null; broughtCustomer: string | null }[]);
 
     const saleIds = [...new Set(visits.map((v) => v.saleId).filter(Boolean))] as string[];
     const agencyIds = [...new Set(visits.map((v) => v.agencyId).filter(Boolean))] as string[];
@@ -104,13 +104,14 @@ export class Crm360Service {
         }
       : null;
 
-    // agency visits by name (with-customer vs without — customerName presence as proxy)
+    // agency visits by name (brought-customer vs not) — explicit broughtCustomer field, else customerName proxy
     const avMap = new Map<string, { withCustomer: number; withoutCustomer: number }>();
     for (const v of visits) {
       if (!v.agencyId) continue;
       const name = aName.get(v.agencyId) ?? '—';
       const row = avMap.get(name) ?? { withCustomer: 0, withoutCustomer: 0 };
-      if (v.customerName && v.customerName.trim()) row.withCustomer++; else row.withoutCustomer++;
+      const brought = v.broughtCustomer ? v.broughtCustomer === 'yes' : !!(v.customerName && v.customerName.trim());
+      if (brought) row.withCustomer++; else row.withoutCustomer++;
       avMap.set(name, row);
     }
     const agencyVisits = [...avMap.entries()]
@@ -181,44 +182,52 @@ export class Crm360Service {
       projects: this.topN([...projTotal.entries()], 6).map(([name]) => ({ name, total: projTotal.get(name) ?? 0, bars: projQuota.get(name) ?? [0, 0, 0, 0, 0] })),
     };
 
-    // discussion insight — OfficeVisit.discussionTopics (multi-select, Phase 3b-2)
-    const topicCount = new Map<string, number>();
-    for (const v of visits) for (const t of v.discussionTopics ?? []) { const k = String(t).trim(); if (k) topicCount.set(k, (topicCount.get(k) ?? 0) + 1); }
-    const discussion: [string, number][] | null = topicCount.size ? this.topN([...topicCount.entries()], 10) : null;
+    // discussion insight — the categorised Purpose-of-Visit chips actually selected (label counts)
+    const PURPOSE_LABELS: Record<string, string> = {
+      buy_condo: 'Buy condo', payment_condo: 'Payment for condo', buy_villa: 'Buy villa', payment_villa: 'Payment for villa',
+      video_call: 'Video call with Customer', orientation: 'Project Orientation', request_materials: 'Request for Marketing Materials',
+      request_advertising: 'Request for Advertising Support', sign_agreement: 'Sign agency agreement', sign_vip: 'Sign VIP Offer',
+      sign_reservation: 'Sign Reservation', sign_contract: 'Sign Contract', sign_transfer: 'Sign documents for Transfer Ownership',
+      sign_other: 'Sign other Documents', collect_docs: 'Collect Signed Documents', meet_management: 'Meet Management',
+    };
+    const purposeChipCount = new Map<string, number>();
+    for (const v of visits) {
+      for (const t of String(v.purpose ?? '').split(',').map((s) => s.trim()).filter(Boolean)) {
+        const label = PURPOSE_LABELS[t];
+        if (label) purposeChipCount.set(label, (purposeChipCount.get(label) ?? 0) + 1);
+      }
+    }
+    const discussion: [string, number][] | null = purposeChipCount.size ? this.topN([...purposeChipCount.entries()], 10) : null;
 
-    // visitor flow — appointment status / customer type / walk-in vs online (Phase 3b-3)
-    // entry type (how the customer arrived) is the first token of purpose; online-vs-walk-in and
-    // with-vs-without appointment derive from it, while new/existing and cancel/no-show use the new fields.
+    // visitor flow — driven by the restructured Visit-Type sub-choices:
+    //   entry type (first purpose token) → online vs walk-in, and agency with vs without appointment
+    //   broughtCustomer (agency) → brought vs not brought · customerKind (Customer visit) → new vs old
     const entryOf = (v: (typeof visits)[number]) => String(v.purpose ?? '').split(',')[0]?.trim() ?? '';
     const isOnline = (e: string) => e === 'online';
     const isAgencyAppt = (e: string) => e === 'agency_appointment' || e === 'agency_brings';
     const vf = {
-      appt: { withAppt: 0, walkin: 0, cancel: 0, noShow: 0 },
-      agencyKind: { new: 0, existing: 0 },
+      appt: { withAppt: 0, withoutAppt: 0 },
+      agencyBrought: { yes: 0, no: 0 },
       customers: { walkin: 0, online: 0 },
       walkinKind: { old: 0, new: 0 },
     };
     for (const v of visits) {
       const e = entryOf(v);
-      const kind = v.customerKind;
-      const st = v.appointmentStatus;
       if (v.agencyId) {
-        if (st === 'cancelled') vf.appt.cancel++;
-        else if (st === 'no_show') vf.appt.noShow++;
-        else if (isAgencyAppt(e)) vf.appt.withAppt++;
-        else vf.appt.walkin++;
-        if (kind === 'new') vf.agencyKind.new++;
-        else if (kind === 'existing') vf.agencyKind.existing++;
+        if (isAgencyAppt(e)) vf.appt.withAppt++;
+        else vf.appt.withoutAppt++;
+        if (v.broughtCustomer === 'yes') vf.agencyBrought.yes++;
+        else if (v.broughtCustomer === 'no') vf.agencyBrought.no++;
       } else {
         if (isOnline(e)) vf.customers.online++;
         else {
           vf.customers.walkin++;
-          if (kind === 'new') vf.walkinKind.new++;
-          else if (kind === 'existing' || e === 'old_customer') vf.walkinKind.old++;
+          if (v.customerKind === 'new') vf.walkinKind.new++;
+          else if (v.customerKind === 'existing' || e === 'old_customer') vf.walkinKind.old++;
         }
       }
     }
-    const vfHasData = [vf.appt.withAppt, vf.appt.walkin, vf.appt.cancel, vf.appt.noShow, vf.agencyKind.new, vf.agencyKind.existing, vf.customers.walkin, vf.customers.online].some((n) => n > 0);
+    const vfHasData = [vf.appt.withAppt, vf.appt.withoutAppt, vf.agencyBrought.yes, vf.agencyBrought.no, vf.customers.walkin, vf.customers.online].some((n) => n > 0);
     const visitorFlow = vfHasData ? vf : null;
 
     return {

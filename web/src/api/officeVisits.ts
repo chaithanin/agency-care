@@ -23,6 +23,8 @@ export interface OfficeVisit {
   discussionTopics?: string[];
   customerKind?: string | null;
   appointmentStatus?: string | null;
+  broughtCustomer?: string | null;
+  interestedProjects?: string[];
   photos: OfficeVisitPhoto[];
   photoCount?: number;
   agencyName?: string | null;
@@ -50,28 +52,27 @@ export interface OfficeVisitInput {
   discussionTopics?: string[];
   customerKind?: string;
   appointmentStatus?: string;
+  broughtCustomer?: string;
+  interestedProjects?: string[];
   photos?: OfficeVisitPhoto[];
   visitAt?: string;
 }
 
-// CRM 360° Discussion insight — topics customers actually talked about (multi-select)
-export const DISCUSSION_TOPICS = ['Price', 'Promotion', 'Payment plan', 'Unit selection', 'Investment', 'Site visit', 'Booking', 'Competitor'];
-
-// CRM 360° visitor flow — new vs existing customer
+// Visit-Type sub-choice — shown when Visit Type = Customer: is this a new or an old customer?
 export const CUSTOMER_KINDS = [
   { key: 'new', label: 'New Customer' },
-  { key: 'existing', label: 'Existing / Old Customer' },
+  { key: 'existing', label: 'Old Customer' },
 ] as const;
-// CRM 360° appointment status — outcome when an appointment was scheduled (default: showed)
-export const APPOINTMENT_STATUSES = [
-  { key: 'showed', label: 'Showed up' },
-  { key: 'cancelled', label: 'Cancelled' },
-  { key: 'no_show', label: 'No-show' },
+// Visit-Type sub-choice — shown when Visit Type = Agency (with/without appointment):
+// did the agency bring a customer along?
+export const BROUGHT_CUSTOMER = [
+  { key: 'yes', label: 'Bring Customer' },
+  { key: 'no', label: 'Not Bring Customer' },
 ] as const;
 
 // How the customer arrived / relationship — pick exactly ONE first, then the purposes below unlock.
 export const ENTRY_TYPES = [
-  { key: 'old_customer', label: 'Old Customer', emoji: '🔁' },              // old/repeat customer visiting the office
+  { key: 'old_customer', label: 'Customer', emoji: '🔁' },                  // a customer visiting the office (new or old — sub-choice below)
   { key: 'agency_appointment', label: 'Agency with Appointment', emoji: '🤝' },
   { key: 'agency_no_appointment', label: 'Agency without Appointment', emoji: '🏢' },
   { key: 'online', label: 'Online', emoji: '💻' },

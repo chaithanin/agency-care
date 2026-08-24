@@ -100,6 +100,8 @@ export class OfficeVisitService {
         discussionTopics: Array.isArray(dto.discussionTopics) ? dto.discussionTopics.map(String) : [],
         customerKind: dto.customerKind ? String(dto.customerKind) : null,
         appointmentStatus: dto.appointmentStatus ? String(dto.appointmentStatus) : null,
+        broughtCustomer: dto.broughtCustomer ? String(dto.broughtCustomer) : null,
+        interestedProjects: Array.isArray(dto.interestedProjects) ? dto.interestedProjects.map(String) : [],
         photos: (Array.isArray(dto.photos) ? dto.photos : []) as never,
       },
     });

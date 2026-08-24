@@ -2454,6 +2454,7 @@ model CustomerLead {
   // ── Lead Qualification (5 หัวข้อ) ──
   qualBudget            String?   @map("qual_budget") // งบประมาณ
   qualProject           String?   @map("qual_project") // โครงการที่สนใจ
+  interestedProjects    String[]  @default([]) @map("interested_projects") // Interested Project multi-select (canonical list, up to 3)
   qualUnitType          String?   @map("qual_unit_type") // ประเภทยูนิต
   qualTimeline          String?   @map("qual_timeline") // กรอบเวลาตัดสินใจ/เข้าอยู่
   qualPurpose           String?   @map("qual_purpose") // วัตถุประสงค์การซื้อ
@@ -2566,8 +2567,10 @@ model OfficeVisit {
   nextVisitDate  DateTime? @map("next_visit_date") @db.Date
   status         String    @default("checked_in") // checked_in|completed
   discussionTopics String[] @default([]) @map("discussion_topics") // CRM 360 Discussion insight — Price|Promotion|Payment plan|Unit selection|Investment|Site visit|Booking|Competitor|...
-  customerKind      String? @map("customer_kind")       // CRM 360 visitor flow — new|existing
-  appointmentStatus String? @map("appointment_status")  // CRM 360 appointment status — showed|cancelled|no_show
+  customerKind      String? @map("customer_kind")       // CRM 360 visitor flow — new|existing (Customer visit type)
+  appointmentStatus String? @map("appointment_status")  // CRM 360 appointment status — showed|cancelled|no_show (legacy, unused)
+  broughtCustomer   String? @map("brought_customer")    // CRM 360 visitor flow — yes|no (Agency visit brought a customer)
+  interestedProjects String[] @default([]) @map("interested_projects") // Interested Project multi-select (canonical list, up to 3)
   photos         Json      @default("[]") // [{url,name}] สูงสุด 10 รูป
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")

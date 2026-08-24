@@ -8,6 +8,7 @@ import Block from '@mui/icons-material/Block';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useDraft } from '../hooks/useDraft';
+import ProjectMultiSelect from './ProjectMultiSelect';
 
 interface Emp { id: string; name: string; code: string }
 interface DupMatch {
@@ -34,6 +35,7 @@ interface CustomerForm {
   telephone: string; mobile: string; email: string; nationalId: string;
   languageTag: string; ownerIds: string[]; closerIds: string[]; note: string; reportStatus: string;
   qualBudget: string; qualProject: string; qualUnitType: string; qualTimeline: string; qualPurpose: string;
+  interestedProjects: string[];
 }
 
 const UNIT_TYPES = ['', 'Studio', '1 Bedroom', '2 Bedroom', '3 Bedroom', 'Penthouse', 'Villa', 'Townhome', 'Other'];
@@ -67,6 +69,7 @@ const empty: CustomerForm = {
   leadType: '', agencyId: '', agencyName: '', agencyCode: '',
   classification: '', group: '', tags: [], telephone: '', mobile: '', email: '', nationalId: '', languageTag: '', ownerIds: [], closerIds: [], note: '', reportStatus: '',
   qualBudget: '', qualProject: '', qualUnitType: '', qualTimeline: '', qualPurpose: '',
+  interestedProjects: [],
 };
 
 const LANGS = ['', 'Eng', 'Tha', 'Rus', 'Ind', 'Chi'];
@@ -107,6 +110,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
           telephone: d.phone ?? '', mobile: d.mobile ?? '', email: d.email ?? '', nationalId: d.nationalId ?? '',
           languageTag: d.languageTag ?? '', ownerIds: d.ownerIds ?? [], closerIds: d.closerIds ?? [], note: d.note ?? '', reportStatus: d.reportStatus ?? '',
           qualBudget: d.qualBudget ?? '', qualProject: d.qualProject ?? '', qualUnitType: d.qualUnitType ?? '', qualTimeline: d.qualTimeline ?? '', qualPurpose: d.qualPurpose ?? '',
+          interestedProjects: Array.isArray(d.interestedProjects) ? d.interestedProjects : [],
         });
       }).catch((e) => setError(errMsg(e)));
     }
@@ -176,6 +180,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
       reportStatus: form.reportStatus || null,
       qualBudget: form.qualBudget.trim() || null, qualProject: form.qualProject.trim() || null,
       qualUnitType: form.qualUnitType || null, qualTimeline: form.qualTimeline || null, qualPurpose: form.qualPurpose || null,
+      interestedProjects: form.interestedProjects,
       languageTag: form.languageTag || undefined, ownerIds: form.ownerIds, closerIds: form.closerIds,
       note: form.note.trim() || undefined,
     };
@@ -197,8 +202,8 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
   const upd = (k: keyof CustomerForm, v: any) => setForm((f) => ({ ...f, [k]: v }));
 
   return (
-    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>{editing ? 'Edit Contact' : 'Register Contact'}</DialogTitle>
+    <Dialog open onClose={onClose} fullWidth maxWidth={false} PaperProps={{ sx: { width: '100%', maxWidth: 780 } }}>
+      <DialogTitle>{editing ? 'Edit Contact' : 'New Lead Registration'}</DialogTitle>
       <DialogContent>
         {showRestore && (
           <Alert severity="info" sx={{ mb: 1.5 }}
@@ -350,7 +355,6 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
           </Stack>
           <TextField label="Company (optional)" value={form.companyName} onChange={(e) => upd('companyName', e.target.value)} fullWidth size="small"
             helperText="Leave empty for an individual lead — you can link a company later" />
-          <Typography variant="caption" color="text.secondary">Phone and email are optional.</Typography>
           <Stack direction="row" spacing={1}>
             <FormControl size="small" fullWidth>
               <InputLabel>Customer State</InputLabel>
@@ -374,6 +378,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
               </Select>
             </FormControl>
           </Stack>
+          <ProjectMultiSelect value={form.interestedProjects} onChange={(v) => upd('interestedProjects', v)} />
           <Divider textAlign="left"><Typography variant="caption">Contact Details</Typography></Divider>
           <Stack direction="row" spacing={1}>
             <TextField label="Telephone" value={form.telephone} onChange={(e) => upd('telephone', e.target.value)} size="small" fullWidth />

@@ -1843,6 +1843,15 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "discussion_topics" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "customer_kind" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "appointment_status" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "brought_customer" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "interested_projects" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "interested_projects" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
+    // Normalize the 'Love It' project-name variants (LOVEIT / Love it / …) to the canonical 'Love It'
+    // across bookings (scalar projectName + the interestedProjects array). Idempotent: only rows still
+    // holding a variant are touched. Match = case-insensitive, spaces ignored, so only exact Love-It
+    // variants are affected (never e.g. "Love It Villa").
+    await this.$executeRawUnsafe(`UPDATE "bookings" SET "project_name"='Love It' WHERE "project_name" IS NOT NULL AND lower(replace("project_name",' ',''))='loveit' AND "project_name"<>'Love It'`).catch(() => {});
+    await this.$executeRawUnsafe(`UPDATE "bookings" SET "interested_projects" = ARRAY(SELECT CASE WHEN lower(replace(x,' ',''))='loveit' THEN 'Love It' ELSE x END FROM unnest("interested_projects") AS x) WHERE EXISTS (SELECT 1 FROM unnest("interested_projects") AS x WHERE lower(replace(x,' ',''))='loveit' AND x<>'Love It')`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "booking_synced_at" TIMESTAMP(3)`).catch(() => {});
     // Staff Calendar — ตารางงาน/วันหยุดพนักงาน
     await this.$executeRawUnsafe(`

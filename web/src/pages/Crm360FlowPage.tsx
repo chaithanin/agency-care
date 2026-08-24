@@ -257,8 +257,8 @@ type Crm360Data = {
   demand: { categories: string[]; projects: { name: string; total: number; bars: number[] }[] } | null;
   discussion: [string, number][] | null;
   visitorFlow: {
-    appt: { withAppt: number; walkin: number; cancel: number; noShow: number };
-    agencyKind: { new: number; existing: number };
+    appt: { withAppt: number; withoutAppt: number };
+    agencyBrought: { yes: number; no: number };
     customers: { walkin: number; online: number };
     walkinKind: { old: number; new: number };
   } | null;
@@ -314,23 +314,23 @@ export default function Crm360FlowPage() {
   const moneyB = (b: number | undefined) => money((b ?? 0) / 1e6);
   // visitor-flow donuts + KPIs — real when loaded, else sample matching the design
   const vf = data?.visitorFlow ?? {
-    appt: { withAppt: 25, walkin: 25, cancel: 3, noShow: 2 },
-    agencyKind: { new: 12, existing: 6 },
+    appt: { withAppt: 30, withoutAppt: 20 },
+    agencyBrought: { yes: 12, no: 6 },
     customers: { walkin: 30, online: 20 },
     walkinKind: { old: 18, new: 12 },
   };
-  const vfa = vf.agencyKind;
+  const vfb = vf.agencyBrought;
   const vfc = vf.customers;
   const pct = (n: number, tot: number) => (tot > 0 ? `${Math.round((n / tot) * 100)}%` : '0%');
-  const vfAgencyKindTotal = vf.agencyKind.new + vf.agencyKind.existing;
+  const vfAgencyBroughtTotal = vf.agencyBrought.yes + vf.agencyBrought.no;
   const vfCustTotal = vf.customers.walkin + vf.customers.online;
   const vfWalkTotal = vf.walkinKind.old + vf.walkinKind.new;
-  const vfApptShown = vf.appt.withAppt + vf.appt.walkin;
+  const vfApptShown = vf.appt.withAppt + vf.appt.withoutAppt;
   const K = data?.kpis;
   const kpis = [
     { k: 'Total visitor', v: String(K?.totalVisitors ?? 100), m: `visitors · ${data?.range.from ?? 'today'}`, tone: 'dark' as const },
     { k: 'Agency', v: String(K?.agencyVisitors ?? 50), m: `${data?.visitorSplit.customer ?? 50} non-agency` },
-    { k: 'Cust. by agency', v: String(vfa.new + vfa.existing), m: `${vfa.new} new · ${vfa.existing} existing` },
+    { k: 'Cust. by agency', v: String(vfb.yes + vfb.no), m: `${vfb.yes} brought · ${vfb.no} not` },
     { k: 'Walk-in / Online', v: `${vfc.walkin} / ${vfc.online}`, m: 'customers' },
     { k: 'Top project', v: data?.demand?.projects?.[0]?.name ?? 'FRE Wongamat', m: `${data?.demand?.projects?.[0]?.total ?? 38} interested`, tone: 'gold' as const },
     { k: 'Top purpose', v: K?.topPurpose ?? 'Price', m: `${K?.topPurposePct ?? 28}% of talk` },
@@ -408,8 +408,8 @@ export default function Crm360FlowPage() {
     setExportAnchor(null);
     const rows: (string | number)[][] = [];
     kpis.forEach((c) => rows.push(['KPI', c.k, `${c.v}${c.m ? ` (${c.m})` : ''}`]));
-    rows.push(['Visitor flow', 'Agency — with appt / walk-in / cancel / no-show', `${vf.appt.withAppt} / ${vf.appt.walkin} / ${vf.appt.cancel} / ${vf.appt.noShow}`]);
-    rows.push(['Visitor flow', 'Agency customer — new / existing', `${vfa.new} / ${vfa.existing}`]);
+    rows.push(['Visitor flow', 'Agency — with appt / without appt', `${vf.appt.withAppt} / ${vf.appt.withoutAppt}`]);
+    rows.push(['Visitor flow', 'Agency brought customer — yes / no', `${vfb.yes} / ${vfb.no}`]);
     rows.push(['Visitor flow', 'Customers — walk-in / online', `${vfc.walkin} / ${vfc.online}`]);
     rows.push(['Visitor flow', 'Walk-in — old / new', `${vf.walkinKind.old} / ${vf.walkinKind.new}`]);
     discussion.forEach(([n, c]) => rows.push(['Discussion', String(n), c]));
@@ -520,13 +520,14 @@ export default function Crm360FlowPage() {
                 <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2.5 }}>
                   <Card gno="06" title="Appointment status">
                     <Donut center={String(vfApptShown)} label="AGENCY" segments={[
-                      { name: 'With appt.', value: vf.appt.withAppt, pct: pct(vf.appt.withAppt, vfApptShown), color: h.green }, { name: 'Walk-in', value: vf.appt.walkin, pct: pct(vf.appt.walkin, vfApptShown), color: h.blue },
-                      { name: 'Cancel', value: vf.appt.cancel, color: alpha(h.slate, 0.4) }, { name: 'No-show', value: vf.appt.noShow, color: h.red },
+                      { name: 'With appt.', value: vf.appt.withAppt, pct: pct(vf.appt.withAppt, vfApptShown), color: h.green },
+                      { name: 'Without appt.', value: vf.appt.withoutAppt, pct: pct(vf.appt.withoutAppt, vfApptShown), color: h.blue },
                     ]} />
                   </Card>
-                  <Card gno="08" title="Agency customer type">
-                    <Donut center={String(vfAgencyKindTotal)} label="BROUGHT" segments={[
-                      { name: 'New', value: vf.agencyKind.new, pct: pct(vf.agencyKind.new, vfAgencyKindTotal), color: h.blue }, { name: 'Existing', value: vf.agencyKind.existing, pct: pct(vf.agencyKind.existing, vfAgencyKindTotal), color: h.gold },
+                  <Card gno="08" title="Agency brought customer">
+                    <Donut center={String(vfAgencyBroughtTotal)} label="AGENCY" segments={[
+                      { name: 'Brought', value: vf.agencyBrought.yes, pct: pct(vf.agencyBrought.yes, vfAgencyBroughtTotal), color: h.blue },
+                      { name: 'Not brought', value: vf.agencyBrought.no, pct: pct(vf.agencyBrought.no, vfAgencyBroughtTotal), color: h.gold },
                     ]} />
                   </Card>
                 </Box>

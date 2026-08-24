@@ -2,29 +2,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Dialog, DialogTitle, DialogContent, DialogActions, Button, TextField, Stack,
   Autocomplete, ToggleButton, ToggleButtonGroup, Box, Typography, IconButton,
-  CircularProgress, Alert, Chip, Grid, MenuItem,
+  CircularProgress, Alert, Chip, Grid, Divider,
 } from '@mui/material';
 
-// Follow-up / Report Status — เขียนลงที่ lead ของลูกค้า (feed Deal Activity Report)
-const REPORT_STATUS_OPTS = [
-  { key: 'holding', label: 'Holding' },
-  { key: 'reservation', label: 'Reservation' },
-  { key: 'open', label: 'Open' },
-  { key: 'first_follow_up', label: '1st Follow up' },
-  { key: 'second_follow_up', label: '2nd Follow Up' },
-  { key: 'third_follow_up', label: '3rd Follow Up' },
-  { key: 'fourth_follow_up', label: '4th Follow Up' },
-  { key: 'missed', label: 'Missed' },
-  { key: 'completed', label: 'Closed Deals' },
-  { key: 'cancelled', label: 'Cancelled' },
-];
 import PhotoCameraRoundedIcon from '@mui/icons-material/PhotoCameraRounded';
 import PhotoLibraryRoundedIcon from '@mui/icons-material/PhotoLibraryRounded';
 import CloseRoundedIcon from '@mui/icons-material/Close';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import { api } from '../api/client';
-import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, LOCATIONS, DISCUSSION_TOPICS, CUSTOMER_KINDS, APPOINTMENT_STATUSES } from '../api/officeVisits';
+import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, LOCATIONS, CUSTOMER_KINDS, BROUGHT_CUSTOMER } from '../api/officeVisits';
 import { useAuth } from '../auth/AuthContext';
+import ProjectMultiSelect from './ProjectMultiSelect';
 
 interface AgencyOpt { id: string; name: string; code?: string }
 interface UserOpt { id: string; name: string }
@@ -35,6 +23,7 @@ export interface OfficeVisitPrefill {
   leadId?: string; customerName?: string; customerPhone?: string;
   agencyId?: string; agencyName?: string; agencyCode?: string;
   saleId?: string; saleName?: string;
+  interestedProjects?: string[];
 }
 export default function OfficeVisitDialog({
   open, onClose, onSaved, presetAgencyId, editFor, prefill,
@@ -57,13 +46,12 @@ export default function OfficeVisitDialog({
   const [entryType, setEntryType] = useState(''); // walk_in | agency_brings | repeat_customer | agency — ต้องเลือกก่อน
   const [purposes, setPurposes] = useState<string[]>([]);
   const [location, setLocation] = useState('office');
-  const [note, setNote] = useState('');
+  const [note, setNote] = useState(''); // "Discussion Topics" free-text (stored in OfficeVisit.note)
   const [result, setResult] = useState('');
-  const [nextAction, setNextAction] = useState('');
-  const [reportStatus, setReportStatus] = useState('');
-  const [discussionTopics, setDiscussionTopics] = useState<string[]>([]);
-  const [customerKind, setCustomerKind] = useState('');
-  const [appointmentStatus, setAppointmentStatus] = useState('');
+  const [nextVisitDate, setNextVisitDate] = useState(''); // "Next Appointment" — date (yyyy-mm-dd)
+  const [customerKind, setCustomerKind] = useState(''); // Customer visit → new | existing
+  const [broughtCustomer, setBroughtCustomer] = useState(''); // Agency visit → yes | no
+  const [interestedProjects, setInterestedProjects] = useState<string[]>([]);
   const [photos, setPhotos] = useState<OfficeVisitPhoto[]>([]);
   const [leadId, setLeadId] = useState<string | undefined>(undefined);
 
@@ -98,9 +86,10 @@ export default function OfficeVisitDialog({
       const parts = (editFor.purpose ?? '').split(',').map((x: string) => x.trim()).filter(Boolean);
       setEntryType(parts.find((p) => ENTRY_KEYS.includes(p)) ?? '');
       setPurposes(parts.filter((p) => !ENTRY_KEYS.includes(p))); setLocation(editFor.location ?? 'office');
-      setNote(editFor.note ?? ''); setResult(editFor.result ?? ''); setNextAction(editFor.nextAction ?? '');
-      setReportStatus(''); setDiscussionTopics(Array.isArray(editFor.discussionTopics) ? editFor.discussionTopics : []);
-      setCustomerKind(editFor.customerKind ?? ''); setAppointmentStatus(editFor.appointmentStatus ?? '');
+      setNote(editFor.note ?? ''); setResult(editFor.result ?? '');
+      setNextVisitDate(editFor.nextVisitDate ? String(editFor.nextVisitDate).slice(0, 10) : '');
+      setCustomerKind(editFor.customerKind ?? ''); setBroughtCustomer(editFor.broughtCustomer ?? '');
+      setInterestedProjects(Array.isArray(editFor.interestedProjects) ? editFor.interestedProjects : []);
       setPhotos(Array.isArray(editFor.photos) ? editFor.photos : []);
       setAgency(editFor.agencyId ? { id: editFor.agencyId, name: editFor.agencyName ?? '', code: editFor.agencyCode ?? undefined } : null);
       setSale(editFor.saleId ? { id: editFor.saleId, name: editFor.saleName ?? '' } : (user ? { id: user.id, name: user.name } : null));
@@ -109,8 +98,9 @@ export default function OfficeVisitDialog({
       // Convert from Lead → เติมข้อมูลอัตโนมัติ (prefill) ไม่งั้นเป็นฟอร์มเปล่า
       setCustomerName(prefill?.customerName ?? ''); setCustomerPhone(prefill?.customerPhone ?? '');
       setEntryType(''); setPurposes([]); setLocation('office');
-      setNote(''); setResult(''); setNextAction(''); setReportStatus(''); setDiscussionTopics([]);
-      setCustomerKind(''); setAppointmentStatus(''); setPhotos([]);
+      setNote(''); setResult(''); setNextVisitDate('');
+      setCustomerKind(''); setBroughtCustomer(''); setPhotos([]);
+      setInterestedProjects(Array.isArray(prefill?.interestedProjects) ? prefill.interestedProjects : []);
       setAgency(prefill?.agencyId ? { id: prefill.agencyId, name: prefill.agencyName ?? '', code: prefill.agencyCode } : null);
       setSale(prefill?.saleId ? { id: prefill.saleId, name: prefill.saleName ?? '' } : (user ? { id: user.id, name: user.name } : null));
       setLeadId(prefill?.leadId ?? undefined);
@@ -145,8 +135,8 @@ export default function OfficeVisitDialog({
   const removePhoto = (i: number) => setPhotos((prev) => prev.filter((_, idx) => idx !== i));
 
   const save = async (status: 'checked_in' | 'completed') => {
-    if (!entryType) { setError('Please choose the Visit Type first (Old Customer / Agency with Appointment / Agency without Appointment / Online)'); return; }
-    if (!customerName.trim()) { setError('Please enter the customer name'); return; }
+    if (!entryType) { setError('Please choose the Visit Type first (Customer / Agency with Appointment / Agency without Appointment / Online)'); return; }
+    if (!customerName.trim()) { setError('Please enter the visitor name'); return; }
     setSaving(true); setError('');
     try {
       const payload = {
@@ -158,11 +148,11 @@ export default function OfficeVisitDialog({
         leadId: leadId || undefined,
         note: note.trim() || undefined,
         result: result.trim() || undefined,
-        nextAction: nextAction.trim() || undefined,
-        reportStatus: reportStatus || undefined,
-        discussionTopics,
-        customerKind: customerKind || undefined,
-        appointmentStatus: appointmentStatus || undefined,
+        nextVisitDate: nextVisitDate || undefined,
+        // sub-choice belongs to the chosen Visit Type: new/old for a Customer visit, bring/not-bring for an Agency visit
+        customerKind: entryType === 'old_customer' ? (customerKind || undefined) : undefined,
+        broughtCustomer: (entryType === 'agency_appointment' || entryType === 'agency_no_appointment') ? (broughtCustomer || undefined) : undefined,
+        interestedProjects,
         photos,
         // แก้ไข → คงสถานะเดิมไว้ ไม่บังคับเปลี่ยน
         status: editFor ? editFor.status : status,
@@ -179,7 +169,7 @@ export default function OfficeVisitDialog({
   };
 
   return (
-    <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="sm" fullWidth>
+    <Dialog open={open} onClose={saving ? undefined : onClose} fullWidth maxWidth={false} PaperProps={{ sx: { width: '100%', maxWidth: 780 } }}>
       <DialogTitle sx={{ pr: 6 }}>
         {editFor ? '🏢 Edit Office Visit' : '🏢 Office Visit'}
         <IconButton onClick={onClose} sx={{ position: 'absolute', right: 8, top: 8 }} disabled={saving}>
@@ -190,9 +180,9 @@ export default function OfficeVisitDialog({
         <Stack spacing={2.2} mt={0.5}>
           {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
 
-          {/* Visit type — step 1: how the customer arrived (exactly one, required) */}
+          {/* Visit type — how the customer arrived (exactly one, required) */}
           <Box>
-            <Typography variant="subtitle2" gutterBottom>Visit Type <Typography component="span" variant="caption" color="text.secondary">(เลือกวิธีเข้าพบ 1 อย่างก่อน)</Typography></Typography>
+            <Typography variant="subtitle2" gutterBottom>Visit Type <Typography component="span" variant="caption" color="text.secondary">(select one)</Typography></Typography>
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
               {ENTRY_TYPES.map((p) => {
                 const on = entryType === p.key;
@@ -202,35 +192,32 @@ export default function OfficeVisitDialog({
                     label={`${p.emoji} ${p.label}`}
                     color={on ? 'primary' : 'default'}
                     variant={on ? 'filled' : 'outlined'}
-                    onClick={() => setEntryType(on ? '' : p.key)}
+                    onClick={() => { setEntryType(on ? '' : p.key); setCustomerKind(''); setBroughtCustomer(''); }}
                     sx={{ fontWeight: on ? 700 : 400 }}
                   />
                 );
               })}
             </Box>
-            {/* step 2: purposes unlock after an entry type is picked */}
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5, mb: 0.5 }}>
-              {entryType ? 'รายละเอียดการเข้าพบ (เลือกได้มากกว่า 1)' : 'เลือกด้านบน 1 อย่างก่อน จึงจะเลือกหัวข้ออื่นได้'}
-            </Typography>
-            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, opacity: entryType ? 1 : 0.45 }}>
-              {PURPOSES.map((p) => {
-                const on = purposes.includes(p.key);
-                return (
-                  <Chip
-                    key={p.key}
-                    label={`${p.emoji} ${p.label}`}
-                    color={on ? 'primary' : 'default'}
-                    variant={on ? 'filled' : 'outlined'}
-                    disabled={!entryType}
-                    onClick={() => setPurposes((cur) => on ? cur.filter((x) => x !== p.key) : [...cur, p.key])}
-                    sx={{ fontWeight: on ? 700 : 400 }}
-                  />
-                );
-              })}
-            </Box>
+            {/* Visit-Type sub-choice: Customer → new/old · Agency (with/without appt) → bring/not-bring · Online → none */}
+            {entryType === 'old_customer' && (
+              <Box sx={{ mt: 1.5 }}>
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>New or old customer?</Typography>
+                <ToggleButtonGroup size="small" exclusive value={customerKind} onChange={(_, v) => setCustomerKind(v ?? '')}>
+                  {CUSTOMER_KINDS.map((c) => <ToggleButton key={c.key} value={c.key}>{c.label}</ToggleButton>)}
+                </ToggleButtonGroup>
+              </Box>
+            )}
+            {(entryType === 'agency_appointment' || entryType === 'agency_no_appointment') && (
+              <Box sx={{ mt: 1.5 }}>
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>Did the agency bring a customer?</Typography>
+                <ToggleButtonGroup size="small" exclusive value={broughtCustomer} onChange={(_, v) => setBroughtCustomer(v ?? '')}>
+                  {BROUGHT_CUSTOMER.map((b) => <ToggleButton key={b.key} value={b.key}>{b.label}</ToggleButton>)}
+                </ToggleButtonGroup>
+              </Box>
+            )}
           </Box>
 
-          <TextField label="Old Customer Name *" helperText="สำหรับลูกค้าเดิมเท่านั้น — ไม่ใช้ลงทะเบียนลูกค้าใหม่" value={customerName} onChange={(e) => setCustomerName(e.target.value)} fullWidth size="small" />
+          <TextField label="Visitor Name *" value={customerName} onChange={(e) => setCustomerName(e.target.value)} fullWidth size="small" />
           <TextField label="Phone" value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} fullWidth size="small" />
 
           <Autocomplete
@@ -251,6 +238,8 @@ export default function OfficeVisitDialog({
             isOptionEqualToValue={(o, v) => o.id === v.id}
             renderInput={(p) => <TextField {...p} label="Sales (owner)" size="small" />}
           />
+
+          <ProjectMultiSelect value={interestedProjects} onChange={setInterestedProjects} />
 
           {/* Location */}
           <Box>
@@ -296,53 +285,33 @@ export default function OfficeVisitDialog({
             )}
           </Box>
 
-          <TextField label="Purpose of visit (Note)" value={note} onChange={(e) => setNote(e.target.value)} fullWidth size="small" multiline minRows={2} />
-          <TextField label="Result" value={result} onChange={(e) => setResult(e.target.value)} fullWidth size="small" />
-          <TextField label="Next appointment" value={nextAction} onChange={(e) => setNextAction(e.target.value)} fullWidth size="small" />
+          {/* ── divider: everything below is the salesperson's post-visit report ── */}
+          <Divider sx={{ mt: 1 }} />
+          <Typography variant="subtitle2">Salesperson to input report below</Typography>
 
-          {/* Discussion topics — feeds CRM 360° Discussion insight (multi-select) */}
+          {/* Purpose of Visit — the categorised purposes (select more than one) */}
           <Box>
-            <Typography variant="subtitle2" gutterBottom>
-              Discussion topics <Typography component="span" variant="caption" color="text.secondary">(หัวข้อที่คุยกับลูกค้า — เลือกได้หลายข้อ)</Typography>
-            </Typography>
+            <Typography variant="subtitle2" gutterBottom>Purpose of Visit <Typography component="span" variant="caption" color="text.secondary">(can select more than one)</Typography></Typography>
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-              {DISCUSSION_TOPICS.map((t) => {
-                const on = discussionTopics.includes(t);
+              {PURPOSES.map((p) => {
+                const on = purposes.includes(p.key);
                 return (
                   <Chip
-                    key={t}
-                    label={t}
+                    key={p.key}
+                    label={`${p.emoji} ${p.label}`}
                     color={on ? 'primary' : 'default'}
                     variant={on ? 'filled' : 'outlined'}
-                    onClick={() => setDiscussionTopics((cur) => on ? cur.filter((x) => x !== t) : [...cur, t])}
+                    onClick={() => setPurposes((cur) => on ? cur.filter((x) => x !== p.key) : [...cur, p.key])}
                     sx={{ fontWeight: on ? 700 : 400 }}
                   />
                 );
               })}
             </Box>
           </Box>
-          {/* Customer type + appointment result — feed CRM 360° visitor flow donuts */}
-          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>
-            <Box sx={{ flex: '1 1 200px' }}>
-              <Typography variant="subtitle2" gutterBottom>Customer type</Typography>
-              <ToggleButtonGroup size="small" exclusive value={customerKind} onChange={(_, v) => setCustomerKind(v ?? '')}>
-                {CUSTOMER_KINDS.map((c) => <ToggleButton key={c.key} value={c.key}>{c.label}</ToggleButton>)}
-              </ToggleButtonGroup>
-            </Box>
-            {entryType === 'agency_appointment' && (
-              <TextField select label="Appointment result" value={appointmentStatus} onChange={(e) => setAppointmentStatus(e.target.value)}
-                size="small" sx={{ flex: '1 1 180px' }} helperText="For scheduled appointments">
-                <MenuItem value=""><em>— Not set —</em></MenuItem>
-                {APPOINTMENT_STATUSES.map((o) => <MenuItem key={o.key} value={o.key}>{o.label}</MenuItem>)}
-              </TextField>
-            )}
-          </Box>
 
-          <TextField select label="Follow-up / Report Status" value={reportStatus} onChange={(e) => setReportStatus(e.target.value)}
-            fullWidth size="small" helperText="Updates this customer's status in the Deal Activity Report">
-            <MenuItem value=""><em>— Not set —</em></MenuItem>
-            {REPORT_STATUS_OPTS.map((o) => <MenuItem key={o.key} value={o.key}>{o.label}</MenuItem>)}
-          </TextField>
+          <TextField label="Discussion Topics" value={note} onChange={(e) => setNote(e.target.value)} fullWidth size="small" multiline minRows={2} />
+          <TextField label="Result" value={result} onChange={(e) => setResult(e.target.value)} fullWidth size="small" />
+          <TextField label="Next Appointment" type="date" value={nextVisitDate} onChange={(e) => setNextVisitDate(e.target.value)} fullWidth size="small" InputLabelProps={{ shrink: true }} />
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, py: 2 }}>
