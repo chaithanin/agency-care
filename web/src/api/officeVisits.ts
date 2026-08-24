@@ -11,6 +11,8 @@ export interface OfficeVisit {
   leadId?: string | null;
   agencyId?: string | null;
   saleId?: string | null;
+  saleIds?: string[];
+  saleNames?: string[];
   createdById: string;
   purpose: string;
   location: string;
@@ -25,6 +27,7 @@ export interface OfficeVisit {
   appointmentStatus?: string | null;
   broughtCustomer?: string | null;
   interestedProjects?: string[];
+  interestedQuota?: string | null;
   photos: OfficeVisitPhoto[];
   photoCount?: number;
   agencyName?: string | null;
@@ -39,6 +42,7 @@ export interface OfficeVisitInput {
   customerPhone?: string;
   agencyId?: string;
   saleId?: string;
+  saleIds?: string[];
   leadId?: string;
   purpose: string;
   location: string;
@@ -54,9 +58,15 @@ export interface OfficeVisitInput {
   appointmentStatus?: string;
   broughtCustomer?: string;
   interestedProjects?: string[];
+  interestedQuota?: string;
   photos?: OfficeVisitPhoto[];
   visitAt?: string;
 }
+
+// Interested Quota — same 5 categories as the CRM 360 "Demand — interested project vs quota" chart
+export const INTERESTED_QUOTA = ['Thai Quota', 'Thai Company', 'Foreign Quota', 'Sub-Ing-Sis', 'Lease-hold'];
+
+export interface OfficeVisitHistory { at: string; action: string; by: string; changes: string[] }
 
 // Visit-Type sub-choice — shown when Visit Type = Customer: is this a new or an old customer?
 export const CUSTOMER_KINDS = [
@@ -72,7 +82,7 @@ export const BROUGHT_CUSTOMER = [
 
 // How the customer arrived / relationship — pick exactly ONE first, then the purposes below unlock.
 export const ENTRY_TYPES = [
-  { key: 'old_customer', label: 'Customer', emoji: '🔁' },                  // a customer visiting the office (new or old — sub-choice below)
+  { key: 'old_customer', label: 'Walk-in Customer', emoji: '🔁' },          // walk-in customer (matches CRM 360 "Walk-in"); new/old sub-choice below
   { key: 'agency_appointment', label: 'Agency with Appointment', emoji: '🤝' },
   { key: 'agency_no_appointment', label: 'Agency without Appointment', emoji: '🏢' },
   { key: 'online', label: 'Online', emoji: '💻' },
@@ -126,6 +136,7 @@ export const officeVisitsApi = {
   list: (params?: Record<string, string>) =>
     api.get<OfficeVisit[]>('/office-visits', { params }).then((r) => r.data),
   get: (id: string) => api.get<OfficeVisit>(`/office-visits/${id}`).then((r) => r.data),
+  history: (id: string) => api.get<OfficeVisitHistory[]>(`/office-visits/${id}/history`).then((r) => r.data),
   create: (dto: OfficeVisitInput) => api.post<OfficeVisit>('/office-visits', dto).then((r) => r.data),
   update: (id: string, dto: Partial<OfficeVisitInput>) =>
     api.patch<OfficeVisit>(`/office-visits/${id}`, dto).then((r) => r.data),

@@ -43,10 +43,29 @@ export class OfficeVisitService {
   }
 
   // resolve ชื่อ agency + sale ให้ชุด record (ไม่มี FK จึง query แยก)
+  // Edit-history log for one office visit (create + each update), newest first — shown in the dialog
+  async history(id: string) {
+    const logs = await this.db.auditLog.findMany({
+      where: { entity: 'office_visit', entityId: id },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    }).catch(() => [] as { userId: string | null; action: string; metadata: unknown; createdAt: Date }[]);
+    const uids = [...new Set(logs.map((l) => l.userId).filter(Boolean))] as string[];
+    const users = uids.length ? await this.db.user.findMany({ where: { id: { in: uids } }, select: { id: true, name: true } }) : [];
+    const uName = new Map(users.map((u) => [u.id, u.name]));
+    return logs.map((l) => ({
+      at: l.createdAt.toISOString(),
+      action: l.action,
+      by: l.userId ? uName.get(l.userId) ?? 'Unknown' : 'System',
+      changes: ((l.metadata as { changes?: string[] } | null)?.changes) ?? [],
+    }));
+  }
+
   private async decorate(rows: any[]) {
     const agIds = [...new Set(rows.map((r) => r.agencyId).filter(Boolean) as string[])];
     const saleIds = [...new Set([
       ...rows.map((r) => r.saleId).filter(Boolean),
+      ...rows.flatMap((r) => (Array.isArray(r.saleIds) ? r.saleIds : [])).filter(Boolean),
       ...rows.map((r) => r.createdById).filter(Boolean),
     ] as string[])];
     const [ags, users] = await Promise.all([
@@ -62,6 +81,8 @@ export class OfficeVisitService {
       agencyName: r.agencyId ? agMap.get(r.agencyId)?.name ?? null : null,
       agencyCode: r.agencyId ? agMap.get(r.agencyId)?.code ?? null : null,
       saleName: r.saleId ? uMap.get(r.saleId) ?? null : null,
+      saleNames: (Array.isArray(r.saleIds) && r.saleIds.length ? r.saleIds : (r.saleId ? [r.saleId] : []))
+        .map((id: string) => uMap.get(id)).filter(Boolean),
       createdByName: r.createdById ? uMap.get(r.createdById) ?? null : null,
     }));
   }
@@ -79,6 +100,9 @@ export class OfficeVisitService {
       }
     }
     const visitNo = await this.genVisitNo();
+    // multi-assignee: saleIds (User ids). Fall back to the single saleId, then the creator.
+    const rawSales: unknown[] = Array.isArray(dto.saleIds) && dto.saleIds.length ? dto.saleIds : [dto.saleId || userId];
+    const saleIds: string[] = [...new Set(rawSales.map((x) => String(x)).filter(Boolean))];
     const created = await this.db.officeVisit.create({
       data: {
         visitNo,
@@ -87,7 +111,8 @@ export class OfficeVisitService {
         customerPhone: dto.customerPhone || null,
         leadId: dto.leadId || null,
         agencyId: dto.agencyId || null,
-        saleId: dto.saleId || userId,
+        saleId: saleIds[0] || null,
+        saleIds,
         createdById: userId,
         purpose: dto.purpose || 'walk_in', // free string — เก็บได้หลายหัวข้อ (comma) จากลิสต์ Office
         location: VISIT_LOCATIONS.includes(dto.location) ? dto.location : 'office',
@@ -102,6 +127,7 @@ export class OfficeVisitService {
         appointmentStatus: dto.appointmentStatus ? String(dto.appointmentStatus) : null,
         broughtCustomer: dto.broughtCustomer ? String(dto.broughtCustomer) : null,
         interestedProjects: Array.isArray(dto.interestedProjects) ? dto.interestedProjects.map(String) : [],
+        interestedQuota: dto.interestedQuota ? String(dto.interestedQuota) : null,
         photos: (Array.isArray(dto.photos) ? dto.photos : []) as never,
       },
     });
@@ -171,27 +197,14 @@ export class OfficeVisitService {
       await this.db.customerLead.update({ where: { id: created.leadId }, data: { lastContactedAt: new Date() } }).catch(() => {});
     }
 
-    // #6 — เมื่อมีการ assign Sales Owner คนอื่น (เช่น Agency Support สร้างให้ Sales) → สร้าง Task ให้ Sales อัตโนมัติ
-    // Task ค้างสถานะ pending → WorkflowScheduler (WF5) จะเตือนซ้ำจนกว่าจะเสร็จ ("Reminder until completed")
-    if (created.saleId && created.saleId !== userId) {
-      const saleEmp = await this.db.employee.findFirst({ where: { userId: created.saleId }, select: { id: true } }).catch(() => null);
-      if (saleEmp) {
-        const dueToday = new Date(); dueToday.setHours(0, 0, 0, 0);
-        const task = await this.db.task.create({
-          data: {
-            title: 'Complete Agency Information',
-            description: `Office visit for ${created.customerName} was assigned to you. Please complete the agency information and follow up. Purpose: ${created.purpose ?? '-'}`,
-            dueDate: dueToday, priority: 'high' as never, status: 'pending' as never,
-            type: 'manual' as never, tag: 'office_visit',
-            assignedToId: saleEmp.id, assigneeIds: [saleEmp.id],
-            agencyId: created.agencyId ?? null, customerName: created.customerName,
-            createdById: userId,
-          },
-        }).catch(() => null);
-        if (task) {
-          await this.notify.createInApp(created.saleId, '🏢 Office visit assigned to you',
-            `${created.customerName} — please follow up`, 'task_assigned', `/management/tasks/${task.id}`).catch(() => {});
-        }
+    // Office Visit assignment → the report surfaces on each assigned salesperson's My Day
+    // ("Office Visit Reports" section) while status is not yet 'completed'. No separate Task is
+    // created (superseded by My Day). Notify every assignee except the creator, linking to My Day.
+    if (created.status !== 'completed') {
+      for (const uid of saleIds) {
+        if (uid === userId) continue;
+        await this.notify.createInApp(uid, '🏢 Office visit assigned to you',
+          `${created.customerName} — please complete your report on My Day`, 'task_assigned', '/my-day').catch(() => {});
       }
     }
 
@@ -265,10 +278,15 @@ export class OfficeVisitService {
       reportStatus, // ไม่ใช่คอลัมน์ของ visit — เขียนลงที่ lead แทน
       ...data
     } = dto;
+    // keep the primary saleId in sync with the multi-assignee saleIds when reassigned
+    const saleIds = Array.isArray(data.saleIds)
+      ? [...new Set(data.saleIds.map(String).filter(Boolean))] as string[]
+      : undefined;
     const updated = await this.db.officeVisit.update({
       where: { id },
       data: {
         ...data,
+        ...(saleIds ? { saleIds, saleId: saleIds[0] ?? null } : {}),
         visitAt: data.visitAt ? new Date(data.visitAt) : undefined,
         nextVisitDate: data.nextVisitDate ? new Date(data.nextVisitDate) : undefined,
         photos: data.photos !== undefined ? (Array.isArray(data.photos) ? data.photos : []) : undefined,

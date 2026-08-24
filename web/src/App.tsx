@@ -163,6 +163,7 @@ export default function App() {
             <Route path="/people/master" element={<PeopleMasterPage />} />
             <Route path="/people/roles" element={<RolesPage />} />
             <Route path="/plans" element={<ActivityPlanPage />} />
+            <Route path="/my-day" element={<MyDayPage />} />
             <Route path="/advertising" element={<AdvertisingRequestsPage />} />
             <Route path="/advertising/:id" element={<AdvertisingRequestsPage />} />
             <Route path="/posm" element={<PosmPage />} />

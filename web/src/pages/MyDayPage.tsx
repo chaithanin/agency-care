@@ -11,16 +11,19 @@ import {
   ListItemText,
   Grid,
   Alert,
+  TextField,
 } from '@mui/material';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { useT } from '../i18n';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import OfficeVisitDialog from '../components/OfficeVisitDialog';
+import { officeVisitsApi, OfficeVisit, purposeLabel } from '../api/officeVisits';
 
 interface Visit {
   visitPlanId: string;
-  time: string;
+  planDate: string | null;
   agencyName: string;
   zone?: string | null;
   phone?: string | null;
@@ -29,16 +32,27 @@ interface Visit {
   checkedOut: boolean;
   workflowTemplate?: string | null;
 }
+interface OfficeVisitTask {
+  id: string;
+  customerName: string;
+  purpose: string;
+  visitAt: string;
+  agencyName?: string | null;
+  status: string;
+}
 interface MyDay {
   employee: { name: string; position: string };
-  date: string;
+  from: string;
+  to: string;
   inOffice: boolean;
   visits: Visit[];
+  officeVisits: OfficeVisitTask[];
   month: { assigned: number; visitTarget: number; visitDone: number; newAgencyTarget: number };
   error?: string;
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+const iso = (d: Date) => d.toISOString().slice(0, 10);
+const dayShift = (n: number) => iso(new Date(Date.now() + n * 86400000));
 
 function Stat({ label, value, target, onClick }: { label: string; value: number; target?: number; onClick?: () => void }) {
   return (
@@ -54,14 +68,22 @@ function Stat({ label, value, target, onClick }: { label: string; value: number;
 
 export default function MyDayPage() {
   const { t } = useT();
-  const [date, setDate] = useState(today());
+  const [from, setFrom] = useState(dayShift(-1)); // default: yesterday
+  const [to, setTo] = useState(dayShift(1));      // default: tomorrow
   const [data, setData] = useState<MyDay | null>(null);
+  const [editVisit, setEditVisit] = useState<OfficeVisit | null>(null);
   const nav = useNavigate();
 
+  const load = () => api.get('/scheduling/my-day', { params: { from, to } }).then((r) => setData(r.data));
   useEffect(() => {
     setData(null);
-    api.get('/scheduling/my-day', { params: { date } }).then((r) => setData(r.data));
-  }, [date]);
+    load();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [from, to]);
+
+  const openOfficeVisit = async (id: string) => {
+    try { setEditVisit(await officeVisitsApi.get(id)); } catch { /* ignore */ }
+  };
 
   if (!data) return <LinearProgress />;
   if (data.error) return <Typography color="error">{data.error}</Typography>;
@@ -86,7 +108,10 @@ export default function MyDayPage() {
             {data.employee.name} · {data.employee.position === 'closer' ? 'Closer' : 'Sales'}
           </Typography>
         </Box>
-        <input type="date" value={date} onChange={(e) => setDate(e.target.value)} style={{ padding: 8, borderRadius: 6 }} />
+        <Stack direction="row" spacing={1} alignItems="center">
+          <TextField type="date" size="small" label="From" value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
+          <TextField type="date" size="small" label="To" value={to} onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
+        </Stack>
       </Stack>
 
       <Grid container spacing={1.5} mb={2}>
@@ -102,7 +127,7 @@ export default function MyDayPage() {
       <Paper id="my-day-table">
         <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ p: 2, pb: 1 }} gap={1}>
           <Typography variant="subtitle1" fontWeight={700}>
-            {t('my.todayAppt')} ({data.visits.length}) — {t('my.tapCheckin')}
+            Routine Visit and Call Reports ({data.visits.length}) — {t('my.tapCheckin')}
           </Typography>
           <ExportPdfButton tableId="my-day-table" filename="my-day" title="My Day" size="small" />
         </Stack>
@@ -117,7 +142,7 @@ export default function MyDayPage() {
               return (
                 <ListItemButton key={v.visitPlanId} divider onClick={() => nav(`/visits/${v.visitPlanId}`)}>
                   <ListItemText
-                    primary={<span><b>{v.time}</b> &nbsp; {v.agencyName}</span>}
+                    primary={<span><b>{v.planDate ? new Date(v.planDate).toLocaleDateString('en-GB') : ''}</b> &nbsp; {v.agencyName}</span>}
                     secondary={[v.zone, v.phone].filter(Boolean).join(' · ') || undefined}
                   />
                   <Chip size="small" color={st.c} label={st.l} sx={{ mr: 1 }} />
@@ -128,6 +153,41 @@ export default function MyDayPage() {
           </List>
         )}
       </Paper>
+
+      {/* Office Visit Reports — visits assigned to me awaiting my report; click to open the Office Visit form pre-filled */}
+      <Paper sx={{ mt: 2 }}>
+        <Typography variant="subtitle1" fontWeight={700} sx={{ p: 2, pb: 1 }}>
+          Office Visit Reports ({data.officeVisits.length}) — tap to complete or review your report
+        </Typography>
+        {data.officeVisits.length === 0 ? (
+          <Typography sx={{ p: 2, color: 'text.secondary' }}>No office visit reports.</Typography>
+        ) : (
+          <List>
+            {data.officeVisits.map((o) => {
+              const done = o.status === 'completed';
+              return (
+                <ListItemButton key={o.id} divider onClick={() => openOfficeVisit(o.id)}>
+                  <ListItemText
+                    primary={<span><b>{new Date(o.visitAt).toLocaleDateString('en-GB')}</b> &nbsp; {o.customerName}</span>}
+                    secondary={[o.agencyName, purposeLabel(o.purpose)].filter(Boolean).join(' · ') || undefined}
+                  />
+                  <Chip size="small" color={done ? 'success' : 'warning'} label={done ? '✓ Completed' : 'Report pending'} sx={{ mr: 1 }} />
+                  <ChevronRightIcon color="action" />
+                </ListItemButton>
+              );
+            })}
+          </List>
+        )}
+      </Paper>
+
+      {editVisit && (
+        <OfficeVisitDialog
+          open
+          editFor={editVisit}
+          onClose={() => setEditVisit(null)}
+          onSaved={() => { setEditVisit(null); load(); }}
+        />
+      )}
     </Box>
   );
 }

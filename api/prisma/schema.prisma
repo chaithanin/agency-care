@@ -2556,7 +2556,8 @@ model OfficeVisit {
   customerPhone  String?   @map("customer_phone")
   leadId         String?   @map("lead_id") // เชื่อม CustomerLead (Customer Timeline) ถ้ามี
   agencyId       String?   @map("agency_id")
-  saleId         String?   @map("sale_id") // User (เซลที่ดูแล/พาลูกค้าเข้ามา)
+  saleId         String?   @map("sale_id") // User (primary sales — kept for compat; = saleIds[0])
+  saleIds        String[]  @default([]) @map("sale_ids") // multi-assignee sales (User ids) — each sees the visit's report task on My Day
   createdById    String    @map("created_by_id") // ผู้บันทึก
   purpose        String    @default("walk_in") // walk_in|appointment|payment|document|inspection|other
   location       String    @default("office") // office|project|branch
@@ -2571,6 +2572,7 @@ model OfficeVisit {
   appointmentStatus String? @map("appointment_status")  // CRM 360 appointment status — showed|cancelled|no_show (legacy, unused)
   broughtCustomer   String? @map("brought_customer")    // CRM 360 visitor flow — yes|no (Agency visit brought a customer)
   interestedProjects String[] @default([]) @map("interested_projects") // Interested Project multi-select (canonical list, up to 3)
+  interestedQuota   String?  @map("interested_quota") // Thai Quota|Thai Company|Foreign Quota|Sub-Ing-Sis|Lease-hold (same list as CRM 360 Demand)
   photos         Json      @default("[]") // [{url,name}] สูงสุด 10 รูป
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")

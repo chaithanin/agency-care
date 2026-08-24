@@ -2,15 +2,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Dialog, DialogTitle, DialogContent, DialogActions, Button, TextField, Stack,
   Autocomplete, ToggleButton, ToggleButtonGroup, Box, Typography, IconButton,
-  CircularProgress, Alert, Chip, Grid, Divider,
+  CircularProgress, Alert, Chip, Grid, Divider, MenuItem,
+  Accordion, AccordionSummary, AccordionDetails,
 } from '@mui/material';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 
 import PhotoCameraRoundedIcon from '@mui/icons-material/PhotoCameraRounded';
 import PhotoLibraryRoundedIcon from '@mui/icons-material/PhotoLibraryRounded';
 import CloseRoundedIcon from '@mui/icons-material/Close';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import { api } from '../api/client';
-import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, LOCATIONS, CUSTOMER_KINDS, BROUGHT_CUSTOMER } from '../api/officeVisits';
+import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, OfficeVisitHistory, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, LOCATIONS, CUSTOMER_KINDS, BROUGHT_CUSTOMER, INTERESTED_QUOTA } from '../api/officeVisits';
 import { useAuth } from '../auth/AuthContext';
 import ProjectMultiSelect from './ProjectMultiSelect';
 
@@ -39,7 +41,7 @@ export default function OfficeVisitDialog({
   const [agencyOpts, setAgencyOpts] = useState<AgencyOpt[]>([]);
   const [userOpts, setUserOpts] = useState<UserOpt[]>([]);
   const [agency, setAgency] = useState<AgencyOpt | null>(null);
-  const [sale, setSale] = useState<UserOpt | null>(null);
+  const [sales, setSales] = useState<UserOpt[]>([]); // multi-assignee Sales owners
 
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -52,6 +54,8 @@ export default function OfficeVisitDialog({
   const [customerKind, setCustomerKind] = useState(''); // Customer visit → new | existing
   const [broughtCustomer, setBroughtCustomer] = useState(''); // Agency visit → yes | no
   const [interestedProjects, setInterestedProjects] = useState<string[]>([]);
+  const [interestedQuota, setInterestedQuota] = useState('');
+  const [history, setHistory] = useState<OfficeVisitHistory[]>([]);
   const [photos, setPhotos] = useState<OfficeVisitPhoto[]>([]);
   const [leadId, setLeadId] = useState<string | undefined>(undefined);
 
@@ -90,9 +94,15 @@ export default function OfficeVisitDialog({
       setNextVisitDate(editFor.nextVisitDate ? String(editFor.nextVisitDate).slice(0, 10) : '');
       setCustomerKind(editFor.customerKind ?? ''); setBroughtCustomer(editFor.broughtCustomer ?? '');
       setInterestedProjects(Array.isArray(editFor.interestedProjects) ? editFor.interestedProjects : []);
+      setInterestedQuota(editFor.interestedQuota ?? '');
+      officeVisitsApi.history(editFor.id).then(setHistory).catch(() => setHistory([]));
       setPhotos(Array.isArray(editFor.photos) ? editFor.photos : []);
       setAgency(editFor.agencyId ? { id: editFor.agencyId, name: editFor.agencyName ?? '', code: editFor.agencyCode ?? undefined } : null);
-      setSale(editFor.saleId ? { id: editFor.saleId, name: editFor.saleName ?? '' } : (user ? { id: user.id, name: user.name } : null));
+      setSales(
+        Array.isArray(editFor.saleIds) && editFor.saleIds.length
+          ? editFor.saleIds.map((id, i) => ({ id, name: editFor.saleNames?.[i] ?? '' }))
+          : (editFor.saleId ? [{ id: editFor.saleId, name: editFor.saleName ?? '' }] : []),
+      );
       setLeadId(editFor.leadId ?? undefined);
     } else {
       // Convert from Lead → เติมข้อมูลอัตโนมัติ (prefill) ไม่งั้นเป็นฟอร์มเปล่า
@@ -101,8 +111,9 @@ export default function OfficeVisitDialog({
       setNote(''); setResult(''); setNextVisitDate('');
       setCustomerKind(''); setBroughtCustomer(''); setPhotos([]);
       setInterestedProjects(Array.isArray(prefill?.interestedProjects) ? prefill.interestedProjects : []);
+      setInterestedQuota(''); setHistory([]);
       setAgency(prefill?.agencyId ? { id: prefill.agencyId, name: prefill.agencyName ?? '', code: prefill.agencyCode } : null);
-      setSale(prefill?.saleId ? { id: prefill.saleId, name: prefill.saleName ?? '' } : (user ? { id: user.id, name: user.name } : null));
+      setSales(prefill?.saleId ? [{ id: prefill.saleId, name: prefill.saleName ?? '' }] : (user ? [{ id: user.id, name: user.name }] : []));
       setLeadId(prefill?.leadId ?? undefined);
     }
   }, [open, user, editFor]);
@@ -135,7 +146,7 @@ export default function OfficeVisitDialog({
   const removePhoto = (i: number) => setPhotos((prev) => prev.filter((_, idx) => idx !== i));
 
   const save = async (status: 'checked_in' | 'completed') => {
-    if (!entryType) { setError('Please choose the Visit Type first (Customer / Agency with Appointment / Agency without Appointment / Online)'); return; }
+    if (!entryType) { setError('Please choose the Visit Type first (Walk-in Customer / Agency with Appointment / Agency without Appointment / Online)'); return; }
     if (!customerName.trim()) { setError('Please enter the visitor name'); return; }
     setSaving(true); setError('');
     try {
@@ -143,7 +154,7 @@ export default function OfficeVisitDialog({
         customerName: customerName.trim(),
         customerPhone: customerPhone.trim() || undefined,
         agencyId: agency?.id,
-        saleId: sale?.id,
+        saleIds: sales.map((s) => s.id),
         purpose: [entryType, ...purposes].join(','), location,
         leadId: leadId || undefined,
         note: note.trim() || undefined,
@@ -153,9 +164,11 @@ export default function OfficeVisitDialog({
         customerKind: entryType === 'old_customer' ? (customerKind || undefined) : undefined,
         broughtCustomer: (entryType === 'agency_appointment' || entryType === 'agency_no_appointment') ? (broughtCustomer || undefined) : undefined,
         interestedProjects,
+        interestedQuota: interestedQuota || undefined,
         photos,
-        // แก้ไข → คงสถานะเดิมไว้ ไม่บังคับเปลี่ยน
-        status: editFor ? editFor.status : status,
+        // status is driven by the button: "Save (Complete)" → completed (report done, drops off My Day);
+        // "Check-in" / "Save (keep pending)" → checked_in (assignment awaiting the salesperson's report).
+        status,
       };
       if (editFor) await officeVisitsApi.update(editFor.id, payload);
       else await officeVisitsApi.create(payload);
@@ -231,15 +244,14 @@ export default function OfficeVisitDialog({
           />
 
           <Autocomplete
+            multiple
             options={userOpts}
-            value={sale}
-            onChange={(_, v) => setSale(v)}
+            value={sales}
+            onChange={(_, v) => setSales(v)}
             getOptionLabel={(o) => o.name}
             isOptionEqualToValue={(o, v) => o.id === v.id}
-            renderInput={(p) => <TextField {...p} label="Sales (owner)" size="small" />}
+            renderInput={(p) => <TextField {...p} label="Sales (owner) — assign one or more" size="small" />}
           />
-
-          <ProjectMultiSelect value={interestedProjects} onChange={setInterestedProjects} />
 
           {/* Location */}
           <Box>
@@ -309,18 +321,56 @@ export default function OfficeVisitDialog({
             </Box>
           </Box>
 
+          <ProjectMultiSelect value={interestedProjects} onChange={setInterestedProjects} />
+          <TextField select label="Interested Quota" value={interestedQuota} onChange={(e) => setInterestedQuota(e.target.value)} fullWidth size="small">
+            <MenuItem value=""><em>— Not set —</em></MenuItem>
+            {INTERESTED_QUOTA.map((q) => <MenuItem key={q} value={q}>{q}</MenuItem>)}
+          </TextField>
+
           <TextField label="Discussion Topics" value={note} onChange={(e) => setNote(e.target.value)} fullWidth size="small" multiline minRows={2} />
           <TextField label="Result" value={result} onChange={(e) => setResult(e.target.value)} fullWidth size="small" />
           <TextField label="Next Appointment" type="date" value={nextVisitDate} onChange={(e) => setNextVisitDate(e.target.value)} fullWidth size="small" InputLabelProps={{ shrink: true }} />
+
+          {/* Edit history — who created/edited this report and when (from the audit trail) */}
+          {editFor && history.length > 0 && (
+            <Accordion disableGutters sx={{ mt: 1 }}>
+              <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+                <Typography variant="subtitle2">Edit history ({history.length})</Typography>
+              </AccordionSummary>
+              <AccordionDetails>
+                <Stack spacing={1}>
+                  {history.map((h, i) => (
+                    <Box key={i} sx={{ borderLeft: '2px solid', borderColor: 'divider', pl: 1.5 }}>
+                      <Typography variant="caption" color="text.secondary">
+                        {new Date(h.at).toLocaleString('en-GB')} · <b>{h.by}</b> · {h.action}
+                      </Typography>
+                      {h.changes?.length > 0 && (
+                        <Typography variant="caption" sx={{ display: 'block' }}>Changed: {h.changes.join(', ')}</Typography>
+                      )}
+                    </Box>
+                  ))}
+                </Stack>
+              </AccordionDetails>
+            </Accordion>
+          )}
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, py: 2 }}>
         <Button onClick={onClose} disabled={saving}>Cancel</Button>
         {editFor ? (
-          <Button variant="contained" onClick={() => save('completed')} disabled={saving || uploading}
-            startIcon={saving ? <CircularProgress size={16} color="inherit" /> : undefined}>
-            Save changes
-          </Button>
+          <>
+            {/* keep-pending lets Agency Support re-save an assignment (e.g. change assignees) without the
+                salesperson's report; completing requires the report (Purpose / Discussion / Result). */}
+            {editFor.status !== 'completed' && (
+              <Button variant="outlined" onClick={() => save('checked_in')} disabled={saving || uploading}>
+                Save (keep pending)
+              </Button>
+            )}
+            <Button variant="contained" onClick={() => save('completed')} disabled={saving || uploading}
+              startIcon={saving ? <CircularProgress size={16} color="inherit" /> : undefined}>
+              Save (Complete)
+            </Button>
+          </>
         ) : (
           <>
             <Button variant="outlined" onClick={() => save('checked_in')} disabled={saving || uploading}>

@@ -120,7 +120,7 @@ export default function OfficeVisitsPage() {
                   label={r.status === 'completed' ? '✓ Completed' : '● Pending'} sx={{ fontWeight: 700 }} />
               </Stack>
               <Stack spacing={0.5} mt={1}>
-                <Typography variant="caption" color="text.secondary">Date/Time: {new Date(r.visitAt).toLocaleString('th-TH', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</Typography>
+                <Typography variant="caption" color="text.secondary">Date/Time: {new Date(r.visitAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</Typography>
                 <Typography variant="caption" color="text.secondary">Type: {purposeEmoji(r.purpose)} {purposeLabel(r.purpose)}</Typography>
                 <Typography variant="caption" color="text.secondary">Agency: {r.agencyName ?? '-'}</Typography>
                 <Typography variant="caption" color="text.secondary">Sales: {r.saleName ?? '-'}</Typography>
@@ -137,6 +137,8 @@ export default function OfficeVisitsPage() {
                 <TableCell>Date/Time</TableCell>
                 <TableCell>Customer</TableCell>
                 <TableCell>Type</TableCell>
+                <TableCell>Discussion Topics</TableCell>
+                <TableCell>Result</TableCell>
                 <TableCell>Agency</TableCell>
                 <TableCell>Sales</TableCell>
                 <TableCell align="center">Photos</TableCell>
@@ -146,9 +148,11 @@ export default function OfficeVisitsPage() {
             <TableBody>
               {rows.map((r) => (
                 <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => setDetail(r)}>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{new Date(r.visitAt).toLocaleString('th-TH', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{new Date(r.visitAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</TableCell>
                   <TableCell>{r.customerName}</TableCell>
                   <TableCell>{purposeEmoji(r.purpose)} {purposeLabel(r.purpose)}</TableCell>
+                  <TableCell sx={{ maxWidth: 240, whiteSpace: 'pre-wrap' }}>{r.note || '-'}</TableCell>
+                  <TableCell sx={{ maxWidth: 240, whiteSpace: 'pre-wrap' }}>{r.result || '-'}</TableCell>
                   <TableCell>
                     {r.agencyName && (r as any).agencyId ? (
                       <Typography variant="body2" onClick={() => setCardFor((r as any).agencyId)}
@@ -157,7 +161,7 @@ export default function OfficeVisitsPage() {
                       </Typography>
                     ) : (r.agencyName ?? '-')}
                   </TableCell>
-                  <TableCell>{r.saleName ?? '-'}</TableCell>
+                  <TableCell>{r.saleNames?.length ? r.saleNames.join(', ') : (r.saleName ?? '-')}</TableCell>
                   <TableCell align="center">{(r.photoCount ?? r.photos?.length ?? 0) > 0 ? `📷 ${r.photoCount ?? r.photos.length}` : '-'}</TableCell>
                   <TableCell>
                     <Chip size="small" variant="filled" color={r.status === 'completed' ? 'success' : 'warning'}
@@ -184,7 +188,7 @@ export default function OfficeVisitsPage() {
             </DialogTitle>
             <DialogContent dividers>
               <Stack spacing={1}>
-                <Typography variant="body2" color="text.secondary">{detail.visitNo} · {new Date(detail.visitAt).toLocaleString('th-TH')}</Typography>
+                <Typography variant="body2" color="text.secondary">{detail.visitNo} · {new Date(detail.visitAt).toLocaleString('en-GB')}</Typography>
                 {detail.agencyName && <Typography variant="body2">🏢 {detail.agencyName}</Typography>}
                 {detail.saleName && <Typography variant="body2">👤 Sales: {detail.saleName}</Typography>}
                 {detail.customerPhone && <Typography variant="body2">📞 {detail.customerPhone}</Typography>}

@@ -226,6 +226,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/price-list', label: 'Price List', icon: <SellRoundedIcon /> },
     ] },
     { key: 'field', label: 'Field Work', items: [
+      { to: '/my-day', label: 'My Day', icon: <TodayRoundedIcon /> },
       { to: '/plans', label: 'Activity Plan', icon: <DirectionsWalkRoundedIcon /> },
       { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
       { to: '/assignments', label: 'Assignments', icon: <EventNoteRoundedIcon /> },

@@ -208,8 +208,13 @@ export class SchedulingController {
 
   // ----- พนักงานดูงานตัวเอง -----
   @Get('my-day')
-  myDay(@CurrentUser('id') userId: string, @Query('date') date?: string) {
-    return this.service.myDay(userId, date);
+  myDay(
+    @CurrentUser('id') userId: string,
+    @Query('date') date?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.service.myDay(userId, date, from, to);
   }
 
   // sales ดูปฏิทินตัวเอง + ตั้งวันหยุดตัวเอง

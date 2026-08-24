@@ -51,6 +51,11 @@ export class OfficeVisitController {
     return this.svc.findOne(id, userId, role);
   }
 
+  @Get(':id/history')
+  history(@Param('id') id: string) {
+    return this.svc.history(id);
+  }
+
   @Patch(':id')
   update(
     @Param('id') id: string,

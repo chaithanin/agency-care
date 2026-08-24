@@ -1845,6 +1845,10 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "appointment_status" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "brought_customer" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "interested_projects" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "sale_ids" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "interested_quota" TEXT`).catch(() => {});
+    // backfill saleIds from the legacy single saleId so existing assignments surface on My Day
+    await this.$executeRawUnsafe(`UPDATE "office_visits" SET "sale_ids" = ARRAY["sale_id"] WHERE "sale_id" IS NOT NULL AND ("sale_ids" IS NULL OR array_length("sale_ids",1) IS NULL)`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "interested_projects" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
     // Normalize the 'Love It' project-name variants (LOVEIT / Love it / …) to the canonical 'Love It'
     // across bookings (scalar projectName + the interestedProjects array). Idempotent: only rows still

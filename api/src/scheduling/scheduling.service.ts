@@ -204,48 +204,86 @@ export class SchedulingService {
   }
 
   // ตารางของฉัน (เซลส์/closer) — VisitPlan วันนี้ (เช็คอินได้) จัดลำดับ route + เป้าเดือน
-  async myDay(userId: string, dateStr?: string) {
+  async myDay(userId: string, dateStr?: string, fromStr?: string, toStr?: string) {
     const emp = await this.prisma.employee.findUnique({ where: { userId } });
     if (!emp) return { error: 'This account is not linked to an employee' };
-    const n = dateStr ? new Date(dateStr) : new Date();
-    const date = new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate()));
+    // Date RANGE (From–To). Default = yesterday → tomorrow. A legacy single `date` maps to a 1-day range.
+    const dayUTC = (s?: string) => { const d = new Date(s as string); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())); };
+    const now = new Date();
+    const todayUTC = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const DAY = 86400000;
+    const rangeFrom = fromStr ? dayUTC(fromStr) : dateStr ? dayUTC(dateStr) : new Date(todayUTC.getTime() - DAY);
+    const rangeToDay = toStr ? dayUTC(toStr) : dateStr ? dayUTC(dateStr) : new Date(todayUTC.getTime() + DAY);
+    const rangeToEnd = new Date(rangeToDay.getTime() + DAY - 1); // end of the "to" day (for datetime columns)
     const { y, m, gte, lt } = this.ym();
-    const [plansToday, standby, plan, doneCount, plannedCount, assigned] = await Promise.all([
+    const [plansInRange, standby, plan, doneCount, plannedCount, assigned, officeVisitRows] = await Promise.all([
       this.prisma.visitPlan.findMany({
-        where: { employeeId: emp.id, planDate: date },
+        where: { employeeId: emp.id, planDate: { gte: rangeFrom, lte: rangeToDay } },
         include: {
           agency: { select: { name: true, zone: true, latitude: true, longitude: true, phone: true } },
           checkin: { select: { id: true, checkOutAt: true } },
         },
       }),
-      this.prisma.dailySchedule.findUnique({ where: { employeeId_date: { employeeId: emp.id, date } } }),
+      this.prisma.dailySchedule.findUnique({ where: { employeeId_date: { employeeId: emp.id, date: todayUTC } } }),
       this.prisma.monthlyPlan.findUnique({ where: { employeeId_year_month: { employeeId: emp.id, year: y, month: m } } }),
       this.prisma.visitPlan.count({ where: { employeeId: emp.id, status: 'done', planDate: { gte, lt } } }),
       this.prisma.visitPlan.count({ where: { employeeId: emp.id, planDate: { gte, lt } } }),
       this.prisma.agencyAssignment.count({ where: { employeeId: emp.id, isActive: true } }),
+      // Office Visit Reports — visits assigned to this salesperson. PENDING ones always show (outstanding
+      // to-dos); COMPLETED ones show as a record only when their visit date falls in the From–To range.
+      emp.userId
+        ? this.prisma.officeVisit.findMany({
+            where: {
+              OR: [{ saleIds: { has: emp.userId } }, { saleId: emp.userId }],
+              AND: [{
+                OR: [
+                  { status: { not: 'completed' } },
+                  { status: 'completed', visitAt: { gte: rangeFrom, lte: rangeToEnd } },
+                ],
+              }],
+            },
+            select: { id: true, customerName: true, purpose: true, visitAt: true, agencyId: true, status: true },
+            orderBy: { visitAt: 'desc' },
+            take: 200,
+          }).catch(() => [] as { id: string; customerName: string; purpose: string | null; visitAt: Date; agencyId: string | null; status: string }[])
+        : Promise.resolve([] as { id: string; customerName: string; purpose: string | null; visitAt: Date; agencyId: string | null; status: string }[]),
     ]);
-    // จัดลำดับ route แบบ nearest-neighbor + ใส่เวลานัด
-    const ordered = this.orderByRoute(plansToday);
-    const slots = ['10:00', '11:00', '13:00', '14:00', '15:00', '16:00'];
-    const items = ordered.map((p, i) => ({
+    const ovAgencyIds = [...new Set(officeVisitRows.map((o) => o.agencyId).filter(Boolean))] as string[];
+    const ovAgencies = ovAgencyIds.length
+      ? await this.prisma.agency.findMany({ where: { id: { in: ovAgencyIds } }, select: { id: true, name: true } })
+      : [];
+    const ovAgName = new Map(ovAgencies.map((a) => [a.id, a.name]));
+    // pending first (need action), then completed records — each already newest-first from the query
+    const officeVisits = officeVisitRows
+      .map((o) => ({
+        id: o.id,
+        customerName: o.customerName,
+        purpose: o.purpose ?? '',
+        visitAt: o.visitAt.toISOString(),
+        agencyName: o.agencyId ? ovAgName.get(o.agencyId) ?? null : null,
+        status: o.status,
+      }))
+      .sort((a, b) => Number(a.status === 'completed') - Number(b.status === 'completed'));
+    // route order (nearest-neighbor); show each plan's EXECUTION date (planDate), not a synthetic time slot
+    const ordered = this.orderByRoute(plansInRange);
+    const items = ordered.map((p) => ({
       visitPlanId: p.id,
-      time: slots[i] ?? '',
+      planDate: p.planDate ? p.planDate.toISOString().slice(0, 10) : null,
       agencyName: p.agency.name,
       zone: p.agency.zone,
       phone: p.agency.phone,
       status: p.status,
       checkedIn: !!p.checkin,
       checkedOut: !!p.checkin?.checkOutAt,
-      // #my-day-labels — expose the raw workflow template so the UI can label a completed visit by
-      // its workflow (routine_visit → "Visited", call_appointment → "Called"). Additive/nullable;
-      // no new query, no change to filtering/sorting/status/date logic.
       workflowTemplate: p.workflowTemplate ?? null,
     }));
     return {
       employee: { id: emp.id, name: emp.name, code: emp.code, position: emp.position },
-      date: date.toISOString().slice(0, 10),
+      from: rangeFrom.toISOString().slice(0, 10),
+      to: rangeToDay.toISOString().slice(0, 10),
       inOffice: !!standby?.inOffice,
       visits: items,
+      officeVisits,
       month: {
         year: y, month: m, assigned,
         visitTarget: plannedCount || plan?.visitTarget || assigned * RULES.VISITS_PER_AGENCY,
