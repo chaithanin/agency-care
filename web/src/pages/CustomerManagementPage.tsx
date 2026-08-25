@@ -15,6 +15,7 @@ import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import AddIcon from '@mui/icons-material/Add';
 import CustomerFormDialog from '../components/CustomerFormDialog';
+import { useAuth } from '../auth/AuthContext';
 import SearchIcon from '@mui/icons-material/Search';
 import PhoneIcon from '@mui/icons-material/Phone';
 import SmartphoneIcon from '@mui/icons-material/Smartphone';
@@ -82,6 +83,17 @@ function ageStr(d: string): string {
 }
 
 export default function CustomerManagementPage() {
+  const { user } = useAuth();
+  // Business rule: only the Agency Support team may register new leads — Sales are not authorized.
+  // Identify Agency Support the same way CustomerFormDialog does (login role OR employee position),
+  // and keep the entry point for management/admins. Gate on the permanent `role`, not activeRole,
+  // so the regulation binds to real Sales users regardless of any UI role switching.
+  const _role = user?.role ?? '';
+  const _pos = user?.employee?.position ?? '';
+  const canRegisterLead =
+    ['agency_support', 'agency_support_manager'].includes(_role) ||
+    ['agency_support', 'agency_support_manager'].includes(_pos) ||
+    ['manager', 'super_admin', 'admin'].includes(_role);
   const [sp, setSp] = useSearchParams();
   const navigate = useNavigate();
   // Virtual rows sourced from Agencies use an "ag:" id — route them to the agency profile
@@ -99,8 +111,12 @@ export default function CustomerManagementPage() {
   const [newLeadType, setNewLeadType] = useState<string | undefined>(undefined);
   useEffect(() => {
     const n = sp.get('new');
-    if (n) { setNewLeadType(n === 'lead' ? 'online' : undefined); setFormOpen(true); const q = new URLSearchParams(sp); q.delete('new'); setSp(q, { replace: true }); }
-  }, [sp, setSp]);
+    if (!n) return;
+    const q = new URLSearchParams(sp); q.delete('new'); setSp(q, { replace: true });
+    // Honor the ?new= deep-link only for authorized registrants (Agency Support / management)
+    if (!canRegisterLead) return;
+    setNewLeadType(n === 'lead' ? 'online' : undefined); setFormOpen(true);
+  }, [sp, setSp, canRegisterLead]);
   // #5 Close Lead with a reason
   const [closeFor, setCloseFor] = useState<{ id: string; name: string } | null>(null);
   const [closeReason, setCloseReason] = useState('');
@@ -555,11 +571,13 @@ export default function CustomerManagementPage() {
         </Box>
       </Box>
 
-      {/* Floating create button */}
-      <Fab color="primary" onClick={() => setFormOpen(true)} sx={{ position: 'fixed', bottom: 24, right: 24 }}>
-        <AddIcon />
-      </Fab>
-      {formOpen && <CustomerFormDialog presetLeadType={newLeadType} onClose={() => { setFormOpen(false); setNewLeadType(undefined); }} onSaved={load} />}
+      {/* Floating create button — only Agency Support (and management) may register new leads */}
+      {canRegisterLead && (
+        <Fab color="primary" onClick={() => setFormOpen(true)} sx={{ position: 'fixed', bottom: 24, right: 24 }}>
+          <AddIcon />
+        </Fab>
+      )}
+      {canRegisterLead && formOpen && <CustomerFormDialog presetLeadType={newLeadType} onClose={() => { setFormOpen(false); setNewLeadType(undefined); }} onSaved={load} />}
 
       {/* #5 Close Lead with a required reason */}
       <Dialog open={!!closeFor} onClose={() => setCloseFor(null)} fullWidth maxWidth="xs">
