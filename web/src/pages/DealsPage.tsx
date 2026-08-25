@@ -831,7 +831,7 @@ type DetailResp = {
     tasks: LeadRec[]; notes: LeadRec[]; documents: LeadRec[]; appointments: LeadRec[]; conversations: LeadRec[];
   } | null;
 };
-type LeadRec = { id: string; kind: string; status: string | null; dueDate: string | null; createdAt: string; title: string | null; text: string | null; url: string | null; channel: string | null; createdById?: string | null; createdByName?: string | null; editedById?: string | null; editedByName?: string | null; editedAt?: string | null };
+type LeadRec = { id: string; kind: string; status: string | null; dueDate: string | null; createdAt: string; title: string | null; text: string | null; url: string | null; channel: string | null; createdById?: string | null; createdByName?: string | null; editedById?: string | null; editedByName?: string | null; editedAt?: string | null; imported?: boolean };
 type LeadOpt = { id: string; name: string; firstName: string | null; lastName: string | null; phone: string | null; primaryType: string };
 
 const ACTION_LABEL: Record<string, string> = {
@@ -939,7 +939,7 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
     setBusyRec(true);
     try {
       await api.post(`/customer-leads/${leadId}/records`, { kind: 'conversation', data: { note: noteText.trim() } });
-      setNoteText(''); await load(); toast.success('Conversation added');
+      setNoteText(''); await load(); toast.success('General note added');
     } catch (e) { toast.error(errMsg(e)); } finally { setBusyRec(false); }
   };
   const saveEditConversation = async () => {
@@ -947,13 +947,13 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
     setBusyRec(true);
     try {
       await api.patch(`/customer-leads/records/${editConvId}`, { data: { note: editConvText.trim() } });
-      setEditConvId(null); setEditConvText(''); await load(); toast.success('Conversation updated');
+      setEditConvId(null); setEditConvText(''); await load(); toast.success('General note updated');
     } catch (e) { toast.error(errMsg(e)); } finally { setBusyRec(false); }
   };
   const deleteConversation = async (recId: string) => {
-    if (!window.confirm('Delete this conversation note?')) return;
+    if (!window.confirm('Delete this general note?')) return;
     setBusyRec(true);
-    try { await api.delete(`/customer-leads/records/${recId}`); await load(); toast.success('Conversation deleted'); }
+    try { await api.delete(`/customer-leads/records/${recId}`); await load(); toast.success('General note deleted'); }
     catch (e) { toast.error(errMsg(e)); } finally { setBusyRec(false); }
   };
 
@@ -1283,8 +1283,8 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
                   </Box>
                 )}
 
-                {/* Conversation — minutes; also recorded in the customer's Conversation tab. Management/Sales edit·delete; Agency Support view-only */}
-                <Typography fontSize={12} fontWeight={600} sx={{ mb: 0.5 }}>Conversation ({data.leadRecords.conversations.length})</Typography>
+                {/* General Note — shared per-lead note thread; also recorded in the customer's General Note tab. Management/Sales edit·delete; Agency Support view-only */}
+                <Typography fontSize={12} fontWeight={600} sx={{ mb: 0.5 }}>General Note ({data.leadRecords.conversations.length})</Typography>
                 <Stack spacing={0.5} sx={{ mb: 1 }}>
                   {data.leadRecords.conversations.slice(0, 8).map((c) => (
                     <Box key={c.id} sx={{ p: 0.75, borderRadius: 1, bgcolor: 'action.hover' }}>
@@ -1306,23 +1306,23 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
                             )}
                           </Stack>
                           <Typography fontSize={10} color="text.secondary">
-                            {c.createdByName ? `${c.createdByName} · ` : ''}{fmtDate(c.createdAt)}
+                            {c.imported ? 'Imported note · ' : c.createdByName ? `${c.createdByName} · ` : ''}{fmtDate(c.createdAt)}
                             {c.editedByName && c.editedAt ? ` · ✎ edited by ${c.editedByName} ${fmtDate(c.editedAt)}` : ''}
                           </Typography>
                         </>
                       )}
                     </Box>
                   ))}
-                  {data.leadRecords.conversations.length === 0 && <Typography fontSize={11} color="text.secondary">No conversation yet.</Typography>}
+                  {data.leadRecords.conversations.length === 0 && <Typography fontSize={11} color="text.secondary">No notes yet.</Typography>}
                 </Stack>
                 {canEditConv ? (
                   <Stack direction="row" spacing={1}>
-                    <TextField size="small" fullWidth multiline maxRows={4} placeholder="Add conversation minutes (also shows in the customer's Conversation tab)"
+                    <TextField size="small" fullWidth multiline maxRows={4} placeholder="Add a general note (shared with the team; also shows in the customer's General Note tab)"
                       value={noteText} onChange={(e) => setNoteText(e.target.value)} />
                     <Button variant="outlined" disabled={busyRec || !noteText.trim()} onClick={addConversation}>Add</Button>
                   </Stack>
                 ) : (
-                  <Typography fontSize={11} color="text.secondary">Agency Support has view-only access to conversation notes.</Typography>
+                  <Typography fontSize={11} color="text.secondary">Agency Support has view-only access to general notes.</Typography>
                 )}
               </>
             )}

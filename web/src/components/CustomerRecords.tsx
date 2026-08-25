@@ -49,7 +49,7 @@ export const SCHEMAS: Record<string, { title: string; fields: Field[]; primary: 
     ],
   },
   conversation: {
-    title: 'Conversation', primary: 'conversationType', secondary: 'callDate',
+    title: 'General Note', primary: 'conversationType', secondary: 'callDate',
     fields: [
       { key: 'conversationType', label: 'Channel', type: 'select', options: ['Call', 'Email', 'Social', 'SMS', 'Other'] },
       { key: 'callDate', label: 'Date', type: 'datetime' },

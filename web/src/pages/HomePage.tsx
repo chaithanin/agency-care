@@ -51,13 +51,13 @@ const RANGE_PRESETS: { label: string; get: () => { from: string; to: string } }[
     return { from: ymd(new Date(n.getFullYear(), n.getMonth(), 1)), to: ymd(new Date(n.getFullYear(), n.getMonth() + 1, 0)) };
   } },
 ];
-const FEED_FILTERS = ['All', 'Announcement', 'Activity', 'Task', 'Conversation', 'Expense', 'Case', 'Deal'];
+const FEED_FILTERS = ['All', 'Announcement', 'Activity', 'Task', 'General Note', 'Expense', 'Case', 'Deal'];
 
 // Manager quick actions — access to every module.
 // Conversation/Quotation/Sales Order/Case/Contract are per-customer record tabs
 // (see CustomerDetailPage TABS) → they open the Customer module with that tab preselected.
 const QUICK_MANAGER = [
-  { icon: ChatIcon, label: 'Conversation', to: '/customers?tab=Conversation' }, { icon: EventIcon, label: 'Plan', to: '/plans' },
+  { icon: ChatIcon, label: 'General Note', to: '/customers?tab=General%20Note' }, { icon: EventIcon, label: 'Plan', to: '/plans' },
   { icon: HandshakeIcon, label: 'Deal', to: '/deals' }, { icon: DescriptionIcon, label: 'Quotation', to: '/customers?tab=Quotation' },
   { icon: ReceiptIcon, label: 'Sales Order', to: '/customers?tab=Sales Order' }, { icon: ReportProblemIcon, label: 'Case', to: '/customers?tab=Case' },
   { icon: PaymentsIcon, label: 'Expense', to: '/expenses' }, { icon: GavelIcon, label: 'Contract', to: '/customers?tab=Contract' },
@@ -103,7 +103,8 @@ export default function HomePage() {
   }, []);
   useEffect(() => {
     setFeedLoading(true);
-    const params: Record<string, string> = { type: feedFilter.toLowerCase() };
+    // 'General Note' is the display label for the per-lead 'conversation' record kind
+    const params: Record<string, string> = { type: feedFilter === 'General Note' ? 'conversation' : feedFilter.toLowerCase() };
     if (feedFrom) params.from = feedFrom;
     if (feedTo) params.to = feedTo;
     // มุมมองปฏิทินต้องเห็นทั้งเดือน ไม่ใช่แค่ 40 รายการล่าสุด
@@ -129,7 +130,7 @@ export default function HomePage() {
     { l: 'Total Case', v: summary.totalCase, c: '#eab308' }, { l: 'Sent Quotation', v: summary.sentQuotation, c: '#a855f7' },
   ] : [];
   const perfRows = perf ? [
-    { icon: ChatIcon, l: 'Conversation', v: perf.conversation }, { icon: EventIcon, l: 'Activity', v: perf.activity },
+    { icon: ChatIcon, l: 'General Note', v: perf.conversation }, { icon: EventIcon, l: 'Activity', v: perf.activity },
     { icon: PersonIcon, l: 'New Customer', v: perf.newCustomer }, { icon: HandshakeIcon, l: 'Deal', v: perf.deal }, { icon: TaskAltIcon, l: 'Task', v: perf.task },
   ] : [];
 
@@ -331,7 +332,7 @@ export default function HomePage() {
                           </Badge>
                           <Box sx={{ flex: 1, minWidth: 0 }}>
                             <Stack direction="row" justifyContent="space-between">
-                              <Typography variant="body2" fontWeight={700}>{p.actor ?? 'System'} · <span style={{ textTransform: 'capitalize', fontWeight: 400 }}>{String(p.type).replace('_', ' ')}</span></Typography>
+                              <Typography variant="body2" fontWeight={700}>{p.actor ?? 'System'} · <span style={{ textTransform: 'capitalize', fontWeight: 400 }}>{p.type === 'conversation' ? 'General Note' : String(p.type).replace('_', ' ')}</span></Typography>
                               <Typography variant="caption" color="text.disabled" sx={{ whiteSpace: 'nowrap' }}>{relTime(p.occurredAt)}</Typography>
                             </Stack>
                             <Paper variant="outlined" sx={{ p: 1, mt: 0.5, bgcolor: 'action.hover' }}>
@@ -380,7 +381,7 @@ export default function HomePage() {
           <Paper sx={{ p: 1.5, mb: 2 }}>
             <Typography variant="subtitle2" fontWeight={700} mb={1}>Leaderboard</Typography>
             <Tabs value={lbMetric} onChange={(_, v) => setLbMetric(v)} variant="scrollable" scrollButtons="auto" sx={{ minHeight: 32, mb: 1, '& .MuiTab-root': { minHeight: 32, p: 0.5, fontSize: 11 } }}>
-              <Tab value="conversation" label="Conversation" /><Tab value="activity" label="Activity" /><Tab value="closed" label="% Closed" /><Tab value="won" label="Won Deal" />
+              <Tab value="conversation" label="General Note" /><Tab value="activity" label="Activity" /><Tab value="closed" label="% Closed" /><Tab value="won" label="Won Deal" />
             </Tabs>
             <Stack spacing={0.5}>
               {leaderboard.slice(0, 8).map((r) => (

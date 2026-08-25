@@ -46,7 +46,7 @@ const FOLLOWUP_OPTS = [
   { k: '30', l: '> 30 days' }, { k: '90', l: '> 90 days' }, { k: 'none', l: 'No Follow-up' },
 ];
 const RECENT_OPTS = [
-  { k: '', l: 'All' }, { k: 'created', l: 'Recently Created' }, { k: 'recently_conversation', l: 'Recently Conversation' },
+  { k: '', l: 'All' }, { k: 'created', l: 'Recently Created' }, { k: 'recently_conversation', l: 'Recently Noted' },
   { k: 'recently_task', l: 'Recently Planned' }, { k: 'recently_deal', l: 'Recently Deal' },
   { k: 'recently_quotation', l: 'Recently Quotation' }, { k: 'recently_sales_order', l: 'Recently Sales Order' },
   { k: 'modified', l: 'Recently Modified' }, { k: 'never_visited', l: 'Never Visited' },

@@ -24,10 +24,10 @@ import DealTimeline from '../components/DealTimeline';
 const PIPELINE = ['lead', 'prospect', 'customer'];
 const PIPELINE_LABEL: Record<string, string> = { lead: 'Lead', prospect: 'Prospect', customer: 'Customer' };
 // tabs implemented now vs planned (kept visible so the structure matches the spec)
-const TABS = ['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'Conversation', 'Activity', 'Quotation', 'Sales Order', 'Contract', 'Case', 'Expense', 'Files', 'Warranty', 'Satisfaction', 'Event'];
-const IMPLEMENTED = new Set(['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'Conversation', 'Activity', 'Quotation', 'Sales Order', 'Contract', 'Warranty', 'Case', 'Expense', 'Event', 'Satisfaction']);
+const TABS = ['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'General Note', 'Activity', 'Quotation', 'Sales Order', 'Contract', 'Case', 'Expense', 'Files', 'Warranty', 'Satisfaction', 'Event'];
+const IMPLEMENTED = new Set(['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'General Note', 'Activity', 'Quotation', 'Sales Order', 'Contract', 'Warranty', 'Case', 'Expense', 'Event', 'Satisfaction']);
 // map tab name → generic record kind (Quotation/Sales Order use the custom QuotationTab)
-const TAB_KIND: Record<string, string> = { Contact: 'contact', Address: 'address', Deal: 'deal', Task: 'task', Conversation: 'conversation', Contract: 'contract', Warranty: 'warranty', Case: 'case', Expense: 'expense', Event: 'event', Satisfaction: 'satisfaction' };
+const TAB_KIND: Record<string, string> = { Contact: 'contact', Address: 'address', Deal: 'deal', Task: 'task', 'General Note': 'conversation', Contract: 'contract', Warranty: 'warranty', Case: 'case', Expense: 'expense', Event: 'event', Satisfaction: 'satisfaction' };
 const QUOTE_KIND: Record<string, string> = { Quotation: 'quotation', 'Sales Order': 'sales_order' };
 
 export default function CustomerDetailPage() {
@@ -180,7 +180,7 @@ export default function CustomerDetailPage() {
               <Box>
                 <Typography variant="subtitle2" fontWeight={700} gutterBottom>Activity Overview</Typography>
                 {Object.keys(counts).length === 0 ? (
-                  <Typography variant="body2" color="text.secondary">No activity yet — add from the tabs (Conversation/Task/Deal/…)</Typography>
+                  <Typography variant="body2" color="text.secondary">No activity yet — add from the tabs (General Note/Task/Deal/…)</Typography>
                 ) : (
                   <Grid container spacing={1}>
                     {Object.entries(counts).map(([k, v]) => (

@@ -1850,6 +1850,19 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "deleted_at" TIMESTAMP(3)`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "delete_reason" TEXT`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "deleted_by_id" TEXT`).catch(() => {});
+    // One-time move of the legacy single lead `note` into the per-lead conversation thread (now
+    // "General Note"). Atomic + idempotent: inserts one 'conversation' record per non-empty note
+    // (dated to the lead's creation, marked imported), then clears the source note so re-runs no-op.
+    await this.$executeRawUnsafe(`
+      WITH migrated AS (
+        INSERT INTO "customer_records" ("id", "customer_lead_id", "kind", "data", "created_at", "updated_at")
+        SELECT gen_random_uuid()::text, "id", 'conversation',
+               jsonb_build_object('note', "note", 'imported', true), "created_at", "created_at"
+        FROM "customer_leads" WHERE "note" IS NOT NULL AND btrim("note") <> ''
+        RETURNING "customer_lead_id"
+      )
+      UPDATE "customer_leads" SET "note" = NULL WHERE "id" IN (SELECT "customer_lead_id" FROM migrated)
+    `).catch(() => {});
     // Align employee active status with the linked user — a deactivated user must not leave an active
     // employee behind in staff pickers. Idempotent: only flips active employees of inactive users.
     await this.$executeRawUnsafe(`UPDATE "employees" SET "is_active"=false WHERE "is_active"=true AND "user_id" IN (SELECT "id" FROM "users" WHERE "is_active"=false)`).catch(() => {});

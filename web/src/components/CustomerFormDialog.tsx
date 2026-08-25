@@ -108,7 +108,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
           leadType: d.leadType ?? '', agencyId: d.agencyId ?? '', agencyName: d.agencyName ?? '', agencyCode: d.agencyCode ?? '',
           classification: d.classification ?? '', group: d.group ?? '', tags: d.tags ?? [],
           telephone: d.phone ?? '', mobile: d.mobile ?? '', email: d.email ?? '', nationalId: d.nationalId ?? '',
-          languageTag: d.languageTag ?? '', ownerIds: d.ownerIds ?? [], closerIds: d.closerIds ?? [], note: d.note ?? '', reportStatus: d.reportStatus ?? '',
+          languageTag: d.languageTag ?? '', ownerIds: d.ownerIds ?? [], closerIds: d.closerIds ?? [], note: '', reportStatus: d.reportStatus ?? '',
           qualBudget: d.qualBudget ?? '', qualProject: d.qualProject ?? '', qualUnitType: d.qualUnitType ?? '', qualTimeline: d.qualTimeline ?? '', qualPurpose: d.qualPurpose ?? '',
           interestedProjects: Array.isArray(d.interestedProjects) ? d.interestedProjects : [],
         });
@@ -182,11 +182,17 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
       qualUnitType: form.qualUnitType || null, qualTimeline: form.qualTimeline || null, qualPurpose: form.qualPurpose || null,
       interestedProjects: form.interestedProjects,
       languageTag: form.languageTag || undefined, ownerIds: form.ownerIds, closerIds: form.closerIds,
-      note: form.note.trim() || undefined,
+      // legacy single `note` retired — the General Note is posted to the shared conversation thread below
     };
     try {
+      let leadId = id;
       if (editing) await api.patch(`/customer-leads/${id}`, payload);
-      else { await api.post('/customer-leads', payload); draft.clear(); }
+      else { const { data } = await api.post<{ id: string }>('/customer-leads', payload); leadId = data?.id; draft.clear(); }
+      // General Note → first entry of the shared per-lead "General Note" thread (kind 'conversation')
+      const generalNote = form.note.trim();
+      if (generalNote && leadId) {
+        await api.post(`/customer-leads/${leadId}/records`, { kind: 'conversation', data: { note: generalNote } }).catch(() => {});
+      }
       onSaved(); onClose();
     } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
   };
@@ -398,6 +404,12 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
           </FormControl>
           )}
 
+          {/* General Note — first entry of the shared per-lead note thread (visible to all members) */}
+          <Divider textAlign="left"><Typography variant="caption">General Note</Typography></Divider>
+          <TextField label="General Note" size="small" fullWidth multiline minRows={3}
+            value={form.note} onChange={(e) => upd('note', e.target.value)}
+            placeholder="Add a note about this lead — shared with the team in the General Note thread…" />
+
           {!isAgencySupport && (<>
           <Divider textAlign="left"><Typography variant="caption">Lead Qualification</Typography></Divider>
           <Stack direction="row" spacing={1}>
@@ -463,11 +475,6 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
               {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
             </Select>
           </FormControl>
-          {!isAgencySupport && (
-          <TextField label="Note" size="small" fullWidth multiline minRows={3}
-            value={form.note} onChange={(e) => upd('note', e.target.value)}
-            placeholder="Additional notes about this contact…" />
-          )}
         </Stack>
       </DialogContent>
       <DialogActions>

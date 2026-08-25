@@ -554,6 +554,7 @@ export class DealsService {
         text: d.note || d.detail || d.message || d.text || null,
         url: d.url || d.fileUrl || d.link || null,
         channel: d.channel || d.type || null,
+        imported: d.imported === true,
         createdById: r.createdById ?? null,
         createdByName: r.createdById ? uName.get(r.createdById) ?? null : null,
         editedById: r.editedById ?? null,
