@@ -210,11 +210,13 @@ export class SchedulingController {
   @Get('my-day')
   myDay(
     @CurrentUser('id') userId: string,
+    @CurrentUser('role') role: string,
     @Query('date') date?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
+    @Query('saleId') saleId?: string, // manager-only: view another salesperson's My Day
   ) {
-    return this.service.myDay(userId, date, from, to);
+    return this.service.myDay(userId, date, from, to, role, saleId);
   }
 
   // sales ดูปฏิทินตัวเอง + ตั้งวันหยุดตัวเอง

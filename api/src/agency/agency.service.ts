@@ -604,7 +604,7 @@ export class AgencyService {
         where: { agencyId }, orderBy: { createdAt: 'desc' }, take: 50,
       }),
       this.prisma.officeVisit.findMany({
-        where: { agencyId }, orderBy: { visitAt: 'desc' }, take: 50,
+        where: { deletedAt: null, agencyId }, orderBy: { visitAt: 'desc' }, take: 50,
       }).catch(() => [] as any[]),
     ]);
 

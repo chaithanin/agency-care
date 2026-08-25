@@ -808,7 +808,7 @@ export class SmartNotificationService {
     const agencyIds = [...new Set(overduePlansRaw.map((p) => p.agencyId))];
     if (agencyIds.length) {
       const [ovs, marks] = await Promise.all([
-        this.prisma.officeVisit.findMany({ where: { agencyId: { in: agencyIds }, status: 'completed' }, select: { agencyId: true, visitAt: true } }).catch(() => [] as { agencyId: string | null; visitAt: Date }[]),
+        this.prisma.officeVisit.findMany({ where: { deletedAt: null, agencyId: { in: agencyIds }, status: 'completed' }, select: { agencyId: true, visitAt: true } }).catch(() => [] as { agencyId: string | null; visitAt: Date }[]),
         this.prisma.agencyActivityMark.findMany({ where: { agencyId: { in: agencyIds }, status: 'done', activityType: { not: 'plan' } }, select: { agencyId: true, employeeId: true, date: true } }).catch(() => [] as { agencyId: string; employeeId: string; date: Date }[]),
       ]);
       const ovByAgency = new Map<string, Date>();

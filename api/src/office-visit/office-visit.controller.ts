@@ -71,9 +71,10 @@ export class OfficeVisitController {
     return this.svc.complete(id, userId, role);
   }
 
+  // Soft-delete with a required reason. Permission (admin/manager, Agency Support Manager, or the
+  // creator) is enforced in the service — @Roles can't express the Agency-Support-Manager position.
   @Delete(':id')
-  @Roles('manager', 'super_admin', 'admin')
-  remove(@Param('id') id: string, @CurrentUser('id') userId: string) {
-    return this.svc.remove(id, userId);
+  remove(@Param('id') id: string, @CurrentUser('id') userId: string, @CurrentUser('role') role: string, @Body('reason') reason?: string) {
+    return this.svc.remove(id, userId, role, reason ?? '');
   }
 }

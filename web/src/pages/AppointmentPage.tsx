@@ -407,7 +407,7 @@ export default function AppointmentPage() {
 
   const loadUsers = useCallback(async () => {
     try {
-      const r = await api.get<UserOpt[] | { users: UserOpt[] }>('/users?limit=200');
+      const r = await api.get<UserOpt[] | { users: UserOpt[] }>('/users?limit=200&active=true');
       const data = r.data as any;
       setUserOpts(Array.isArray(data) ? data : (data?.users ?? []));
     } catch { /* ignore */ }

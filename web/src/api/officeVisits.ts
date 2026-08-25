@@ -28,6 +28,9 @@ export interface OfficeVisit {
   broughtCustomer?: string | null;
   interestedProjects?: string[];
   interestedQuota?: string | null;
+  deletedAt?: string | null;
+  deleteReason?: string | null;
+  deletedByName?: string | null;
   photos: OfficeVisitPhoto[];
   photoCount?: number;
   agencyName?: string | null;
@@ -141,7 +144,7 @@ export const officeVisitsApi = {
   update: (id: string, dto: Partial<OfficeVisitInput>) =>
     api.patch<OfficeVisit>(`/office-visits/${id}`, dto).then((r) => r.data),
   complete: (id: string) => api.post<OfficeVisit>(`/office-visits/${id}/complete`).then((r) => r.data),
-  remove: (id: string) => api.delete(`/office-visits/${id}`).then((r) => r.data),
+  remove: (id: string, reason: string) => api.delete(`/office-visits/${id}`, { data: { reason } }).then((r) => r.data),
   uploadPhoto: (file: File) => {
     const fd = new FormData();
     fd.append('file', file);

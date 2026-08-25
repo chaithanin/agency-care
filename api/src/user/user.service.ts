@@ -45,8 +45,9 @@ export class UserService {
     return { total: emps.length, updated, skipped, noProfile, details };
   }
 
-  list() {
+  list(activeOnly = false) {
     return this.prisma.user.findMany({
+      where: activeOnly ? { isActive: true } : undefined, // pickers pass active=true; admin page sees all
       orderBy: { createdAt: 'asc' },
       select: {
         id: true,
@@ -110,9 +111,13 @@ export class UserService {
       },
     });
 
-    // sync ชื่อไป employee ที่ผูกกัน เพื่อให้ข้อมูล 2 ฝั่งตรงกัน (updateMany = ไม่ error ถ้าไม่มี employee)
-    if (dto.name !== undefined) {
-      await this.prisma.employee.updateMany({ where: { userId: id }, data: { name: dto.name } });
+    // sync name + active status to the linked employee so the two records stay consistent — a
+    // deactivated user's employee also goes inactive and drops out of staff pickers (/employees).
+    const empSync: Record<string, unknown> = {};
+    if (dto.name !== undefined) empSync.name = dto.name;
+    if (dto.isActive !== undefined) empSync.isActive = dto.isActive;
+    if (Object.keys(empSync).length) {
+      await this.prisma.employee.updateMany({ where: { userId: id }, data: empSync });
     }
 
     // fields ที่ถูกส่งมาแก้ (dto keys ที่ไม่ใช่ undefined)

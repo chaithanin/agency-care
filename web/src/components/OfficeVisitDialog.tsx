@@ -76,7 +76,7 @@ export default function OfficeVisitDialog({
   useEffect(() => {
     if (!open) return;
     searchAgencies('');
-    api.get<UserOpt[] | { users: UserOpt[] }>('/users?limit=200')
+    api.get<UserOpt[] | { users: UserOpt[] }>('/users?limit=200&active=true')
       .then((r) => { const d = r.data as any; setUserOpts(Array.isArray(d) ? d : d?.users ?? []); })
       .catch(() => {});
   }, [open, searchAgencies]);
@@ -145,7 +145,16 @@ export default function OfficeVisitDialog({
 
   const removePhoto = (i: number) => setPhotos((prev) => prev.filter((_, idx) => idx !== i));
 
-  const save = async (status: 'checked_in' | 'completed') => {
+  // Report completion = ≥1 Purpose + Discussion Topics + Result (Interested Project/Quota + Next Appt optional).
+  // Drives the live hint; the server derives the actual Pending/Completed status from the same fields.
+  const reportMissing = ([
+    !purposes.length && 'Purpose of Visit',
+    !note.trim() && 'Discussion Topics',
+    !result.trim() && 'Result',
+  ].filter(Boolean)) as string[];
+  const reportDone = reportMissing.length === 0;
+
+  const save = async () => {
     if (!entryType) { setError('Please choose the Visit Type first (Walk-in Customer / Agency with Appointment / Agency without Appointment / Online)'); return; }
     if (!customerName.trim()) { setError('Please enter the visitor name'); return; }
     setSaving(true); setError('');
@@ -166,9 +175,8 @@ export default function OfficeVisitDialog({
         interestedProjects,
         interestedQuota: interestedQuota || undefined,
         photos,
-        // status is driven by the button: "Save (Complete)" → completed (report done, drops off My Day);
-        // "Check-in" / "Save (keep pending)" → checked_in (assignment awaiting the salesperson's report).
-        status,
+        // status is DERIVED on the server from the report fields (≥1 Purpose + Discussion Topics + Result),
+        // not sent by the client — Agency Support can save a header-only assignment without being blocked.
       };
       if (editFor) await officeVisitsApi.update(editFor.id, payload);
       else await officeVisitsApi.create(payload);
@@ -331,6 +339,13 @@ export default function OfficeVisitDialog({
           <TextField label="Result" value={result} onChange={(e) => setResult(e.target.value)} fullWidth size="small" />
           <TextField label="Next Appointment" type="date" value={nextVisitDate} onChange={(e) => setNextVisitDate(e.target.value)} fullWidth size="small" InputLabelProps={{ shrink: true }} />
 
+          {/* Live report-status hint — the report auto-completes once these are filled */}
+          <Alert severity={reportDone ? 'success' : 'info'} sx={{ py: 0.5 }}>
+            {reportDone
+              ? 'Report complete — this will save as ✓ Completed'
+              : `Report status: Pending — still needs: ${reportMissing.join(', ')}`}
+          </Alert>
+
           {/* Edit history — who created/edited this report and when (from the audit trail) */}
           {editFor && history.length > 0 && (
             <Accordion disableGutters sx={{ mt: 1 }}>
@@ -357,31 +372,11 @@ export default function OfficeVisitDialog({
       </DialogContent>
       <DialogActions sx={{ px: 3, py: 2 }}>
         <Button onClick={onClose} disabled={saving}>Cancel</Button>
-        {editFor ? (
-          <>
-            {/* keep-pending lets Agency Support re-save an assignment (e.g. change assignees) without the
-                salesperson's report; completing requires the report (Purpose / Discussion / Result). */}
-            {editFor.status !== 'completed' && (
-              <Button variant="outlined" onClick={() => save('checked_in')} disabled={saving || uploading}>
-                Save (keep pending)
-              </Button>
-            )}
-            <Button variant="contained" onClick={() => save('completed')} disabled={saving || uploading}
-              startIcon={saving ? <CircularProgress size={16} color="inherit" /> : undefined}>
-              Save (Complete)
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button variant="outlined" onClick={() => save('checked_in')} disabled={saving || uploading}>
-              Check-in
-            </Button>
-            <Button variant="contained" onClick={() => save('completed')} disabled={saving || uploading}
-              startIcon={saving ? <CircularProgress size={16} color="inherit" /> : undefined}>
-              Save (Complete)
-            </Button>
-          </>
-        )}
+        {/* single Save — status (Pending / Completed) is derived from the report fields, not the button */}
+        <Button variant="contained" onClick={save} disabled={saving || uploading}
+          startIcon={saving ? <CircularProgress size={16} color="inherit" /> : undefined}>
+          Save
+        </Button>
       </DialogActions>
     </Dialog>
   );

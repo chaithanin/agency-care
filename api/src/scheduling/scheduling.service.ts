@@ -204,8 +204,11 @@ export class SchedulingService {
   }
 
   // ตารางของฉัน (เซลส์/closer) — VisitPlan วันนี้ (เช็คอินได้) จัดลำดับ route + เป้าเดือน
-  async myDay(userId: string, dateStr?: string, fromStr?: string, toStr?: string) {
-    const emp = await this.prisma.employee.findUnique({ where: { userId } });
+  async myDay(userId: string, dateStr?: string, fromStr?: string, toStr?: string, role?: string, targetUserId?: string) {
+    // Managers may view another salesperson's My Day (?saleId=). Non-managers always see their own.
+    const isManager = ['manager', 'super_admin', 'admin'].includes(role ?? '');
+    const effectiveUserId = targetUserId && isManager ? targetUserId : userId;
+    const emp = await this.prisma.employee.findUnique({ where: { userId: effectiveUserId } });
     if (!emp) return { error: 'This account is not linked to an employee' };
     // Date RANGE (From–To). Default = yesterday → tomorrow. A legacy single `date` maps to a 1-day range.
     const dayUTC = (s?: string) => { const d = new Date(s as string); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())); };
@@ -234,6 +237,7 @@ export class SchedulingService {
       emp.userId
         ? this.prisma.officeVisit.findMany({
             where: {
+              deletedAt: null,
               OR: [{ saleIds: { has: emp.userId } }, { saleId: emp.userId }],
               AND: [{
                 OR: [

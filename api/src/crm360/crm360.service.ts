@@ -43,7 +43,7 @@ export class Crm360Service {
     }
 
     // ── office visits in range ──────────────────────────────────────────────
-    const ovWhere: Record<string, unknown> = { visitAt: range };
+    const ovWhere: Record<string, unknown> = { visitAt: range, deletedAt: null };
     if (f.agencyId) ovWhere.agencyId = f.agencyId;
     if (f.ownerId) ovWhere.saleId = f.ownerId;
     let visits = await this.prisma.officeVisit.findMany({

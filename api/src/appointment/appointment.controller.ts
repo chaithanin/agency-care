@@ -153,7 +153,7 @@ export class AppointmentController {
           orderBy: { planDate: 'asc' },
         }),
         this.db.officeVisit.findMany({
-          where: { visitAt: { gte: fromDate, lte: toDateEnd } },
+          where: { deletedAt: null, visitAt: { gte: fromDate, lte: toDateEnd } },
           orderBy: { visitAt: 'asc' },
         }).catch(() => [] as any[]),
         // Task ที่มีกำหนดส่งในช่วง (docx 114: task ต้องคลิกได้บนปฏิทิน)

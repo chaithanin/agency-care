@@ -369,12 +369,12 @@ export class CustomerLeadService {
         take: 50,
       }),
       this.prisma.officeVisit.findMany({
-        where: { customerName: { equals: full, mode: 'insensitive' } },
+        where: { deletedAt: null, customerName: { equals: full, mode: 'insensitive' } },
         select: { id: true, customerName: true, customerPhone: true, agencyId: true, saleId: true, visitAt: true },
         take: 50,
       }).catch(() => [] as any[]),
       this.prisma.booking.findMany({
-        where: { customerName: { equals: full, mode: 'insensitive' } },
+        where: { deletedAt: null, customerName: { equals: full, mode: 'insensitive' } },
         select: { id: true, customerName: true, agencyId: true, saleId: true, createdAt: true },
         take: 20,
       }).catch(() => [] as any[]),

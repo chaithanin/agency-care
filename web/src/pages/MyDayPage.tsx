@@ -12,6 +12,7 @@ import {
   Grid,
   Alert,
   TextField,
+  Autocomplete,
 } from '@mui/material';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import { useNavigate } from 'react-router-dom';
@@ -20,6 +21,9 @@ import { useT } from '../i18n';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import OfficeVisitDialog from '../components/OfficeVisitDialog';
 import { officeVisitsApi, OfficeVisit, purposeLabel } from '../api/officeVisits';
+import { useAuth } from '../auth/AuthContext';
+
+interface UserOpt { id: string; name: string }
 
 interface Visit {
   visitPlanId: string;
@@ -68,18 +72,29 @@ function Stat({ label, value, target, onClick }: { label: string; value: number;
 
 export default function MyDayPage() {
   const { t } = useT();
+  const { user } = useAuth();
+  const isManager = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '');
   const [from, setFrom] = useState(dayShift(-1)); // default: yesterday
   const [to, setTo] = useState(dayShift(1));      // default: tomorrow
+  const [saleId, setSaleId] = useState<UserOpt | null>(null); // manager-only: view a staff member's day
+  const [userOpts, setUserOpts] = useState<UserOpt[]>([]);
   const [data, setData] = useState<MyDay | null>(null);
   const [editVisit, setEditVisit] = useState<OfficeVisit | null>(null);
   const nav = useNavigate();
 
-  const load = () => api.get('/scheduling/my-day', { params: { from, to } }).then((r) => setData(r.data));
+  useEffect(() => {
+    if (!isManager) return;
+    api.get<UserOpt[] | { users: UserOpt[] }>('/users?limit=200&active=true')
+      .then((r) => { const d = r.data as any; setUserOpts(Array.isArray(d) ? d : d?.users ?? []); })
+      .catch(() => {});
+  }, [isManager]);
+
+  const load = () => api.get('/scheduling/my-day', { params: { from, to, ...(saleId ? { saleId: saleId.id } : {}) } }).then((r) => setData(r.data));
   useEffect(() => {
     setData(null);
     load();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [from, to]);
+  }, [from, to, saleId]);
 
   const openOfficeVisit = async (id: string) => {
     try { setEditVisit(await officeVisitsApi.get(id)); } catch { /* ignore */ }
@@ -108,7 +123,18 @@ export default function MyDayPage() {
             {data.employee.name} · {data.employee.position === 'closer' ? 'Closer' : 'Sales'}
           </Typography>
         </Box>
-        <Stack direction="row" spacing={1} alignItems="center">
+        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+          {isManager && (
+            <Autocomplete
+              options={userOpts}
+              value={saleId}
+              onChange={(_, v) => setSaleId(v)}
+              getOptionLabel={(o) => o.name}
+              isOptionEqualToValue={(o, v) => o.id === v.id}
+              sx={{ minWidth: 200 }}
+              renderInput={(p) => <TextField {...p} size="small" label="View salesperson" placeholder="Me" />}
+            />
+          )}
           <TextField type="date" size="small" label="From" value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
           <TextField type="date" size="small" label="To" value={to} onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
         </Stack>

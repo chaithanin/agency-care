@@ -43,6 +43,21 @@ export class OfficeVisitService {
   }
 
   // resolve ชื่อ agency + sale ให้ชุด record (ไม่มี FK จึง query แยก)
+  // Entry-type tokens live in the `purpose` string alongside the actual purposes; exclude them.
+  private static readonly ENTRY_KEYS = ['old_customer', 'agency_appointment', 'agency_no_appointment', 'online', 'walk_in', 'repeat_customer', 'agency_brings', 'agency'];
+
+  /**
+   * A visit's report is COMPLETE only when the salesperson has filled all mandatory report fields:
+   * ≥1 Purpose of Visit + Discussion Topics + Result. (Interested Project/Quota + Next Appointment
+   * are optional.) Status is derived from this — not from which button was clicked — so Agency Support
+   * can save a header-only assignment (→ pending) without being blocked, and a full report auto-completes.
+   */
+  private reportComplete(purpose?: string | null, note?: string | null, result?: string | null): boolean {
+    const purposes = String(purpose ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+      .filter((t) => !OfficeVisitService.ENTRY_KEYS.includes(t));
+    return purposes.length >= 1 && !!String(note ?? '').trim() && !!String(result ?? '').trim();
+  }
+
   // Edit-history log for one office visit (create + each update), newest first — shown in the dialog
   async history(id: string) {
     const logs = await this.db.auditLog.findMany({
@@ -67,6 +82,7 @@ export class OfficeVisitService {
       ...rows.map((r) => r.saleId).filter(Boolean),
       ...rows.flatMap((r) => (Array.isArray(r.saleIds) ? r.saleIds : [])).filter(Boolean),
       ...rows.map((r) => r.createdById).filter(Boolean),
+      ...rows.map((r) => r.deletedById).filter(Boolean),
     ] as string[])];
     const [ags, users] = await Promise.all([
       agIds.length ? this.db.agency.findMany({ where: { id: { in: agIds } }, select: { id: true, name: true, code: true } }) : [],
@@ -84,6 +100,7 @@ export class OfficeVisitService {
       saleNames: (Array.isArray(r.saleIds) && r.saleIds.length ? r.saleIds : (r.saleId ? [r.saleId] : []))
         .map((id: string) => uMap.get(id)).filter(Boolean),
       createdByName: r.createdById ? uMap.get(r.createdById) ?? null : null,
+      deletedByName: r.deletedById ? uMap.get(r.deletedById) ?? null : null,
     }));
   }
 
@@ -121,7 +138,7 @@ export class OfficeVisitService {
         result: dto.result || null,
         nextAction: dto.nextAction || null,
         nextVisitDate: dto.nextVisitDate ? new Date(dto.nextVisitDate) : null,
-        status: dto.status === 'completed' ? 'completed' : 'checked_in',
+        status: this.reportComplete(dto.purpose, dto.note, dto.result) ? 'completed' : 'checked_in',
         discussionTopics: Array.isArray(dto.discussionTopics) ? dto.discussionTopics.map(String) : [],
         customerKind: dto.customerKind ? String(dto.customerKind) : null,
         appointmentStatus: dto.appointmentStatus ? String(dto.appointmentStatus) : null,
@@ -271,6 +288,7 @@ export class OfficeVisitService {
   async update(id: string, userId: string, role: string, dto: any) {
     const row = await this.db.officeVisit.findUnique({ where: { id } });
     if (!row) throw new NotFoundException();
+    if (row.deletedAt) throw new BadRequestException('This office visit was deleted and can no longer be edited');
     await this.assertOfficeVisitAccess(row, userId, role);
     const {
       id: _id, visitNo: _vn, createdById: _cb, createdAt: _ca, updatedAt: _ua,
@@ -282,11 +300,17 @@ export class OfficeVisitService {
     const saleIds = Array.isArray(data.saleIds)
       ? [...new Set(data.saleIds.map(String).filter(Boolean))] as string[]
       : undefined;
+    // derive status from the effective report fields (grandfather: only recomputed on save)
+    const effPurpose = data.purpose !== undefined ? data.purpose : row.purpose;
+    const effNote = data.note !== undefined ? data.note : row.note;
+    const effResult = data.result !== undefined ? data.result : row.result;
+    const derivedStatus = this.reportComplete(effPurpose, effNote, effResult) ? 'completed' : 'checked_in';
     const updated = await this.db.officeVisit.update({
       where: { id },
       data: {
         ...data,
         ...(saleIds ? { saleIds, saleId: saleIds[0] ?? null } : {}),
+        status: derivedStatus,
         visitAt: data.visitAt ? new Date(data.visitAt) : undefined,
         nextVisitDate: data.nextVisitDate ? new Date(data.nextVisitDate) : undefined,
         photos: data.photos !== undefined ? (Array.isArray(data.photos) ? data.photos : []) : undefined,
@@ -318,6 +342,7 @@ export class OfficeVisitService {
   async complete(id: string, userId: string, role?: string) {
     const row = await this.db.officeVisit.findUnique({ where: { id } });
     if (!row) throw new NotFoundException('Office visit not found');
+    if (row.deletedAt) throw new BadRequestException('This office visit was deleted');
     await this.assertOfficeVisitAccess(row, userId, role ?? '');
     const updated = await this.db.officeVisit.update({ where: { id }, data: { status: 'completed' } });
     this.realtime.emitChange('appointments', { agencyId: updated.agencyId ?? undefined });
@@ -325,10 +350,21 @@ export class OfficeVisitService {
     return (await this.decorate([updated]))[0];
   }
 
-  async remove(id: string, userId: string) {
-    await this.db.officeVisit.delete({ where: { id } });
-    this.realtime.emitChange('appointments');
-    void this.audit.log(userId, 'delete', 'office_visit', id, {});
+  async remove(id: string, userId: string, role: string, reason: string) {
+    const row = await this.db.officeVisit.findUnique({ where: { id }, select: { id: true, createdById: true, agencyId: true, deletedAt: true } });
+    if (!row) throw new NotFoundException('Office visit not found');
+    if (row.deletedAt) return { ok: true }; // already deleted — idempotent
+    // Permission: admin/manager, Agency Support Manager, or the CREATOR (an assigned sale alone can't delete).
+    let allowed = ADMIN_ROLES.includes(role) || row.createdById === userId;
+    if (!allowed) {
+      const emp = await this.db.employee.findFirst({ where: { userId }, select: { position: true } }).catch(() => null);
+      allowed = !!emp && ['agency_support_manager', 'businessman'].includes(emp.position as string);
+    }
+    if (!allowed) throw new ForbiddenException('You do not have permission to delete this office visit');
+    if (!reason || !reason.trim()) throw new BadRequestException('A deletion reason is required');
+    await this.db.officeVisit.update({ where: { id }, data: { deletedAt: new Date(), deleteReason: reason.trim(), deletedById: userId } });
+    void this.audit.log(userId, 'delete', 'office_visit', id, { reason: reason.trim() });
+    this.realtime.emitChange('appointments', { agencyId: row.agencyId ?? undefined });
     return { ok: true };
   }
 }

@@ -159,7 +159,7 @@ export class HomeService {
 
     // office visits (ลูกค้าเข้าออฟฟิศ — Walk-in/นัดหมาย/ชำระเงิน/เอกสาร/ติดตามงาน)
     if (!type || ['office_visit', 'visit'].includes(type)) {
-      const ovs = await this.prisma.officeVisit.findMany({ orderBy: { visitAt: 'desc' }, take: 50 }).catch(() => [] as any[]);
+      const ovs = await this.prisma.officeVisit.findMany({ where: { deletedAt: null }, orderBy: { visitAt: 'desc' }, take: 50 }).catch(() => [] as any[]);
       const agIds = [...new Set(ovs.map((o) => o.agencyId).filter(Boolean) as string[])];
       const saleIds = [...new Set(ovs.map((o) => o.saleId).filter(Boolean) as string[])];
       const [ags, sales] = await Promise.all([

@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, UploadedFile, UseInterceptors, BadRequestException } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UploadedFile, UseInterceptors, BadRequestException } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { UserService } from './user.service';
@@ -17,8 +17,8 @@ export class UserController {
   ) {}
 
   @Get()
-  list() {
-    return this.service.list();
+  list(@Query('active') active?: string) {
+    return this.service.list(active === 'true');
   }
 
   // อัปโหลดรูปโปรไฟล์ → เก็บใน GCS (public) แล้วคืน url (ใช้ตอนสร้าง/แก้ user)

@@ -155,7 +155,7 @@ export class ReportService {
 
     // Walk-in / Office visits per employee (sale records a customer coming to the office)
     const ovis = await this.prisma.officeVisit.findMany({
-      where: { visitAt: { gte: new Date(from), lte: new Date(to) } },
+      where: { deletedAt: null, visitAt: { gte: new Date(from), lte: new Date(to) } },
       select: { saleId: true },
     }).catch(() => [] as any[]);
     const ovSaleIds = [...new Set((ovis as any[]).map((o) => o.saleId).filter(Boolean) as string[])];
@@ -441,6 +441,7 @@ export class ReportService {
     // Office / walk-in visits (customer comes to office) — recorded by sale/closer, must appear in the report
     const officeVisits = await this.prisma.officeVisit.findMany({
       where: {
+        deletedAt: null,
         visitAt: { gte: fromD, lte: toD },
         ...(rf.employeeId && user.activeRole === 'sales' ? { saleId: user.id } : {}),
       },

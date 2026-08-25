@@ -61,7 +61,7 @@ export class EmployeeService {
         orderBy: { dueDate: 'desc' }, take: 300,
       }).catch(() => [] as any[]),
       this.prisma.officeVisit.findMany({
-        where: { saleId: emp.userId ?? '__none__', visitAt: { gte: from, lte: to } },
+        where: { deletedAt: null, saleId: emp.userId ?? '__none__', visitAt: { gte: from, lte: to } },
         select: { id: true, visitAt: true, purpose: true, customerName: true, agencyId: true, note: true },
         orderBy: { visitAt: 'desc' }, take: 100,
       }).catch(() => [] as any[]),

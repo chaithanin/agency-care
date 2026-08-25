@@ -2574,6 +2574,9 @@ model OfficeVisit {
   interestedProjects String[] @default([]) @map("interested_projects") // Interested Project multi-select (canonical list, up to 3)
   interestedQuota   String?  @map("interested_quota") // Thai Quota|Thai Company|Foreign Quota|Sub-Ing-Sis|Lease-hold (same list as CRM 360 Demand)
   photos         Json      @default("[]") // [{url,name}] สูงสุด 10 รูป
+  deletedAt      DateTime? @map("deleted_at") // soft-delete: excluded from reporting; still shown (marked) in the list
+  deleteReason   String?   @map("delete_reason")
+  deletedById    String?   @map("deleted_by_id")
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
 

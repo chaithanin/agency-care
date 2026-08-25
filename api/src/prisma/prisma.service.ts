@@ -1847,6 +1847,12 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "interested_projects" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "sale_ids" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "interested_quota" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "deleted_at" TIMESTAMP(3)`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "delete_reason" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "deleted_by_id" TEXT`).catch(() => {});
+    // Align employee active status with the linked user — a deactivated user must not leave an active
+    // employee behind in staff pickers. Idempotent: only flips active employees of inactive users.
+    await this.$executeRawUnsafe(`UPDATE "employees" SET "is_active"=false WHERE "is_active"=true AND "user_id" IN (SELECT "id" FROM "users" WHERE "is_active"=false)`).catch(() => {});
     // backfill saleIds from the legacy single saleId so existing assignments surface on My Day
     await this.$executeRawUnsafe(`UPDATE "office_visits" SET "sale_ids" = ARRAY["sale_id"] WHERE "sale_id" IS NOT NULL AND ("sale_ids" IS NULL OR array_length("sale_ids",1) IS NULL)`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "interested_projects" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});

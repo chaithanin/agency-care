@@ -2,11 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Box, Typography, Stack, TextField, MenuItem, Button, Paper, Chip, LinearProgress,
   Table, TableHead, TableBody, TableRow, TableCell, Dialog, DialogTitle, DialogContent,
-  DialogActions, IconButton, Grid, Autocomplete, Divider, useMediaQuery,
+  DialogActions, IconButton, Grid, Autocomplete, Divider, Tooltip, useMediaQuery,
 } from '@mui/material';
 import AddBusinessRoundedIcon from '@mui/icons-material/AddBusinessRounded';
 import PhotoCameraRoundedIcon from '@mui/icons-material/PhotoCameraRounded';
 import CloseRoundedIcon from '@mui/icons-material/Close';
+import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import { api } from '../api/client';
 import AgencyCard from '../components/AgencyCard';
 import { useAuth } from '../auth/AuthContext';
@@ -38,10 +39,24 @@ export default function OfficeVisitsPage() {
   const [walkInOpen, setWalkInOpen] = useState(false);
   const [detail, setDetail] = useState<OfficeVisit | null>(null);
   const [editFor, setEditFor] = useState<OfficeVisit | null>(null);
+  const [deleteFor, setDeleteFor] = useState<OfficeVisit | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deleting, setDeleting] = useState(false);
+
+  // Delete = admin/manager, Agency Support Manager, or the visit's creator (mirrors the backend rule).
+  const canDelete = (r: OfficeVisit) => isAdmin
+    || ['agency_support_manager', 'businessman'].includes(user?.employee?.position ?? '')
+    || r.createdById === user?.id;
+  const doDelete = async () => {
+    if (!deleteFor || !deleteReason.trim()) return;
+    setDeleting(true);
+    try { await officeVisitsApi.remove(deleteFor.id, deleteReason.trim()); setDeleteFor(null); setDeleteReason(''); load(); }
+    catch { /* surfaced below */ } finally { setDeleting(false); }
+  };
 
   useEffect(() => {
     if (!isAdmin) return;
-    api.get<UserOpt[] | { users: UserOpt[] }>('/users?limit=200')
+    api.get<UserOpt[] | { users: UserOpt[] }>('/users?limit=200&active=true')
       .then((r) => { const d = r.data as any; setUserOpts(Array.isArray(d) ? d : d?.users ?? []); })
       .catch(() => {});
   }, [isAdmin]);
@@ -113,11 +128,15 @@ export default function OfficeVisitsPage() {
       {!!rows?.length && (isMobile ? (
         <Stack spacing={1}>
           {rows.map((r) => (
-            <Paper key={r.id} variant="outlined" sx={{ p: 1.5, cursor: 'pointer' }} onClick={() => setDetail(r)}>
+            <Paper key={r.id} variant="outlined" sx={{ p: 1.5, cursor: 'pointer', opacity: r.deletedAt ? 0.6 : 1 }} onClick={() => setDetail(r)}>
               <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
-                <Typography variant="body2" fontWeight={700}>{r.customerName}</Typography>
-                <Chip size="small" variant="filled" color={r.status === 'completed' ? 'success' : 'warning'}
-                  label={r.status === 'completed' ? '✓ Completed' : '● Pending'} sx={{ fontWeight: 700 }} />
+                <Typography variant="body2" fontWeight={700} sx={{ textDecoration: r.deletedAt ? 'line-through' : 'none' }}>{r.customerName}</Typography>
+                {r.deletedAt ? (
+                  <Chip size="small" variant="filled" color="default" label="🗑 Deleted" sx={{ fontWeight: 700 }} />
+                ) : (
+                  <Chip size="small" variant="filled" color={r.status === 'completed' ? 'success' : 'warning'}
+                    label={r.status === 'completed' ? '✓ Completed' : '● Pending'} sx={{ fontWeight: 700 }} />
+                )}
               </Stack>
               <Stack spacing={0.5} mt={1}>
                 <Typography variant="caption" color="text.secondary">Date/Time: {new Date(r.visitAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</Typography>
@@ -143,19 +162,22 @@ export default function OfficeVisitsPage() {
                 <TableCell>Sales</TableCell>
                 <TableCell align="center">Photos</TableCell>
                 <TableCell>Status</TableCell>
+                <TableCell align="right" />
               </TableRow>
             </TableHead>
             <TableBody>
-              {rows.map((r) => (
-                <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => setDetail(r)}>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{new Date(r.visitAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</TableCell>
-                  <TableCell>{r.customerName}</TableCell>
+              {rows.map((r) => {
+                const deleted = !!r.deletedAt;
+                return (
+                <TableRow key={r.id} hover sx={{ cursor: 'pointer', opacity: deleted ? 0.55 : 1 }} onClick={() => setDetail(r)}>
+                  <TableCell sx={{ whiteSpace: 'nowrap', textDecoration: deleted ? 'line-through' : 'none' }}>{new Date(r.visitAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</TableCell>
+                  <TableCell sx={{ textDecoration: deleted ? 'line-through' : 'none' }}>{r.customerName}</TableCell>
                   <TableCell>{purposeEmoji(r.purpose)} {purposeLabel(r.purpose)}</TableCell>
                   <TableCell sx={{ maxWidth: 240, whiteSpace: 'pre-wrap' }}>{r.note || '-'}</TableCell>
                   <TableCell sx={{ maxWidth: 240, whiteSpace: 'pre-wrap' }}>{r.result || '-'}</TableCell>
                   <TableCell>
                     {r.agencyName && (r as any).agencyId ? (
-                      <Typography variant="body2" onClick={() => setCardFor((r as any).agencyId)}
+                      <Typography variant="body2" onClick={(e) => { e.stopPropagation(); setCardFor((r as any).agencyId); }}
                         sx={{ cursor: 'pointer', color: 'primary.main', '&:hover': { textDecoration: 'underline' } }}>
                         {r.agencyName}
                       </Typography>
@@ -164,11 +186,27 @@ export default function OfficeVisitsPage() {
                   <TableCell>{r.saleNames?.length ? r.saleNames.join(', ') : (r.saleName ?? '-')}</TableCell>
                   <TableCell align="center">{(r.photoCount ?? r.photos?.length ?? 0) > 0 ? `📷 ${r.photoCount ?? r.photos.length}` : '-'}</TableCell>
                   <TableCell>
-                    <Chip size="small" variant="filled" color={r.status === 'completed' ? 'success' : 'warning'}
-                  label={r.status === 'completed' ? '✓ Completed' : '● Pending'} sx={{ fontWeight: 700 }} />
+                    {deleted ? (
+                      <Tooltip title={`${r.deleteReason ?? ''}${r.deletedByName ? ` — by ${r.deletedByName}` : ''}`}>
+                        <Chip size="small" variant="filled" color="default" label="🗑 Deleted" sx={{ fontWeight: 700 }} />
+                      </Tooltip>
+                    ) : (
+                      <Chip size="small" variant="filled" color={r.status === 'completed' ? 'success' : 'warning'}
+                        label={r.status === 'completed' ? '✓ Completed' : '● Pending'} sx={{ fontWeight: 700 }} />
+                    )}
+                  </TableCell>
+                  <TableCell align="right">
+                    {!deleted && canDelete(r) && (
+                      <Tooltip title="Delete office visit">
+                        <IconButton size="small" color="error" onClick={(e) => { e.stopPropagation(); setDeleteReason(''); setDeleteFor(r); }}>
+                          <DeleteOutlineRoundedIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                    )}
                   </TableCell>
                 </TableRow>
-              ))}
+                );
+              })}
             </TableBody>
           </Table>
         </Paper>
@@ -176,6 +214,22 @@ export default function OfficeVisitsPage() {
 
       <OfficeVisitDialog open={walkInOpen} onClose={() => setWalkInOpen(false)} onSaved={load} />
       <OfficeVisitDialog open={!!editFor} editFor={editFor} onClose={() => setEditFor(null)} onSaved={() => { setEditFor(null); load(); }} />
+
+      {/* Delete — soft-delete with a required reason */}
+      <Dialog open={!!deleteFor} onClose={() => !deleting && setDeleteFor(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>Delete office visit?</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+            {deleteFor?.customerName} · {new Date(deleteFor?.visitAt ?? Date.now()).toLocaleDateString('en-GB')}. It will be removed from reporting but kept (marked "Deleted") for the record. A reason is required.
+          </Typography>
+          <TextField label="Reason for deletion *" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)}
+            fullWidth multiline minRows={2} autoFocus />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDeleteFor(null)} disabled={deleting}>Cancel</Button>
+          <Button variant="contained" color="error" onClick={doDelete} disabled={deleting || !deleteReason.trim()}>Delete</Button>
+        </DialogActions>
+      </Dialog>
 
       {/* Detail */}
       <Dialog open={!!detail} onClose={() => setDetail(null)} maxWidth="sm" fullWidth>
