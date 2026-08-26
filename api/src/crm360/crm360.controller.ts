@@ -17,7 +17,8 @@ export class Crm360Controller {
     @Query('ownerId') ownerId?: string,
     @Query('agencyId') agencyId?: string,
     @Query('source') source?: string,
+    @Query('all') all?: string,
   ) {
-    return this.service.daily(user, { dateFrom, dateTo, project, teamId, ownerId, agencyId, source });
+    return this.service.daily(user, { dateFrom, dateTo, project, teamId, ownerId, agencyId, source, all });
   }
 }

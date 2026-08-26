@@ -11,6 +11,7 @@ export type Crm360Filters = {
   ownerId?: string;
   agencyId?: string;
   source?: string;
+  all?: string; // '1' when the "All time" preset is selected → no date bound
 };
 
 /**
@@ -31,9 +32,13 @@ export class Crm360Service {
   async daily(user: RequestUser, f: Crm360Filters) {
     void user; // manager-level dashboard; RBAC scoping can be added with the report endpoints later
     const iso = (d: Date) => d.toISOString().slice(0, 10);
-    const fromStr = f.dateFrom || iso(new Date());
-    const toStr = f.dateTo || fromStr;
-    const range = { gte: new Date(`${fromStr}T00:00:00`), lte: new Date(`${toStr}T23:59:59`) };
+    // "All time" (explicit preset) → unbounded window over all history. Otherwise default to today.
+    const allTime = f.all === '1' || f.all === 'true';
+    const fromStr = allTime ? '' : (f.dateFrom || iso(new Date()));
+    const toStr = allTime ? '' : (f.dateTo || fromStr);
+    const range = allTime
+      ? { gte: new Date('2000-01-01T00:00:00'), lte: new Date(`${iso(new Date())}T23:59:59`) }
+      : { gte: new Date(`${fromStr}T00:00:00`), lte: new Date(`${toStr}T23:59:59`) };
 
     // team filter → resolve the set of User ids in that team (bookings/visits store User ids in saleId)
     let teamUserIds: Set<string> | null = null;
@@ -48,11 +53,13 @@ export class Crm360Service {
     if (f.ownerId) ovWhere.saleId = f.ownerId;
     let visits = await this.prisma.officeVisit.findMany({
       where: ovWhere,
-      select: { id: true, agencyId: true, saleId: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true },
+      select: { id: true, agencyId: true, saleId: true, saleIds: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true },
       take: 5000,
-    }).catch(() => [] as { id: string; agencyId: string | null; saleId: string | null; purpose: string | null; customerName: string | null; customerKind: string | null; broughtCustomer: string | null }[]);
+    }).catch(() => [] as { id: string; agencyId: string | null; saleId: string | null; saleIds: string[]; purpose: string | null; customerName: string | null; customerKind: string | null; broughtCustomer: string | null }[]);
 
-    const saleIds = [...new Set(visits.map((v) => v.saleId).filter(Boolean))] as string[];
+    // resolve names for every assignee (primary saleId + all multi-assignee saleIds) so the Agency Branch
+    // PIC column can list co-sales, not just the primary handler.
+    const saleIds = [...new Set(visits.flatMap((v) => [v.saleId, ...(v.saleIds ?? [])]).filter(Boolean))] as string[];
     const agencyIds = [...new Set(visits.map((v) => v.agencyId).filter(Boolean))] as string[];
     const [users, agencies, emps] = await Promise.all([
       saleIds.length ? this.prisma.user.findMany({ where: { id: { in: saleIds } }, select: { id: true, name: true } }) : [],
@@ -104,14 +111,16 @@ export class Crm360Service {
         }
       : null;
 
-    // agency visits by name (brought-customer vs not) — explicit broughtCustomer field, else customerName proxy
+    // agency visits by name (brought-customer vs not) — strictly the explicit "Did the agency bring a
+    // customer?" field. Blanks are NOT inferred (the visitor name is mandatory, so it can't be a proxy);
+    // an unanswered visit is counted in neither column. Keeps this table reconciled with the branch donuts.
     const avMap = new Map<string, { withCustomer: number; withoutCustomer: number }>();
     for (const v of visits) {
       if (!v.agencyId) continue;
       const name = aName.get(v.agencyId) ?? '—';
       const row = avMap.get(name) ?? { withCustomer: 0, withoutCustomer: 0 };
-      const brought = v.broughtCustomer ? v.broughtCustomer === 'yes' : !!(v.customerName && v.customerName.trim());
-      if (brought) row.withCustomer++; else row.withoutCustomer++;
+      if (v.broughtCustomer === 'yes') row.withCustomer++;
+      else if (v.broughtCustomer === 'no') row.withoutCustomer++;
       avMap.set(name, row);
     }
     const agencyVisits = [...avMap.entries()]
@@ -230,6 +239,45 @@ export class Crm360Service {
     const vfHasData = [vf.appt.withAppt, vf.appt.withoutAppt, vf.agencyBrought.yes, vf.agencyBrought.no, vf.customers.walkin, vf.customers.online].some((n) => n > 0);
     const visitorFlow = vfHasData ? vf : null;
 
+    // ── Agency Branch detail: appointment status × brought-customer, plus PIC·purpose scoped per lane ──
+    //    Appt status from the visit-type entry token; brought/not strictly from broughtCustomer (blanks
+    //    excluded from the donuts). PIC·purpose lists every agency visit (customer = yes/no/null) so no
+    //    handler/purpose is dropped; purposes use the friendly labels (entry tokens excluded).
+    const AGENCY_APPT_ENTRIES = new Set(['agency_appointment', 'agency_brings']);
+    type ABRow = { pic: string; customer: 'yes' | 'no' | null; purpose: string; count: number };
+    const abAppt = { with: 0, without: 0 };
+    // yes/no counted in the donut; blank = "not recorded" (shown as a note, not a slice)
+    const abBrought = { with: { yes: 0, no: 0, blank: 0 }, without: { yes: 0, no: 0, blank: 0 } };
+    const abPP: { with: Map<string, ABRow>; without: Map<string, ABRow> } = { with: new Map(), without: new Map() };
+    for (const v of visits) {
+      if (!v.agencyId) continue;
+      const lane: 'with' | 'without' = AGENCY_APPT_ENTRIES.has(entryOf(v)) ? 'with' : 'without';
+      abAppt[lane]++;
+      const customer: 'yes' | 'no' | null = v.broughtCustomer === 'yes' ? 'yes' : v.broughtCustomer === 'no' ? 'no' : null;
+      if (customer === 'yes') abBrought[lane].yes++;
+      else if (customer === 'no') abBrought[lane].no++;
+      else abBrought[lane].blank++;
+      // list every assigned salesperson (multi-assignee), not just the primary
+      const assignees = (v.saleIds?.length ? v.saleIds : (v.saleId ? [v.saleId] : []));
+      const names = assignees.map((id) => uName.get(id)).filter(Boolean) as string[];
+      const pic = names.length ? names.join(', ') : '—';
+      const labels = String(v.purpose ?? '').split(',').map((s) => s.trim())
+        .map((t) => PURPOSE_LABELS[t]).filter(Boolean);
+      const purposeList = labels.length ? labels : ['—'];
+      for (const purpose of purposeList) {
+        const key = `${pic}${customer ?? ''}${purpose}`;
+        const row = abPP[lane].get(key) ?? { pic, customer, purpose, count: 0 };
+        row.count++;
+        abPP[lane].set(key, row);
+      }
+    }
+    const abRows = (m: Map<string, ABRow>) => [...m.values()].sort((a, b) => b.count - a.count);
+    const agencyBranch = {
+      appt: abAppt,
+      brought: abBrought,
+      picPurpose: { with: abRows(abPP.with), without: abRows(abPP.without) },
+    };
+
     // ── online leads by contact channel (from Lead Registration, not office visits) ──────────
     //    Separate data source from the walk-in/online pie above: this counts registered leads whose
     //    leadType = 'online', grouped by the channel captured at registration. Honors the same range
@@ -268,7 +316,7 @@ export class Crm360Service {
     const onlineChannels = chTotal > 0 ? { total: chTotal, items: chItems } : null;
 
     return {
-      range: { from: fromStr, to: toStr },
+      range: { from: fromStr, to: toStr, all: allTime },
       kpis: {
         totalVisitors,
         agencyVisitors,
@@ -299,6 +347,7 @@ export class Crm360Service {
       demand,
       discussion,
       visitorFlow,
+      agencyBranch,
       onlineChannels,
     };
   }

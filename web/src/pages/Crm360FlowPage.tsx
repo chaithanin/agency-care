@@ -56,26 +56,9 @@ function CountPill({ children, tone = 'gray' }: { children: React.ReactNode; ton
 }
 
 /** KPI card — dark (hero), gold (highlight) or plain outlined. */
-function Kpi({ k, v, m, tone }: { k: string; v: React.ReactNode; m: string; tone?: 'dark' | 'gold' }) {
-  const t = useTheme();
-  const dark = tone === 'dark';
-  return (
-    <Paper variant={tone ? 'elevation' : 'outlined'} sx={{
-      p: 1.75, borderRadius: 2, height: '100%',
-      background: dark ? 'linear-gradient(150deg,#0f172a,#1e293b)'
-        : tone === 'gold' ? `linear-gradient(150deg,${alpha(t.palette.warning.main, 0.16)},${t.palette.background.paper})` : undefined,
-      border: tone === 'gold' ? `1px solid ${alpha(t.palette.warning.main, 0.45)}` : undefined,
-    }}>
-      <Typography sx={{ fontSize: 10, letterSpacing: '.1em', textTransform: 'uppercase', fontWeight: 700, color: dark ? alpha('#fff', 0.6) : tone === 'gold' ? 'warning.dark' : 'text.disabled' }}>{k}</Typography>
-      <Typography sx={{ fontWeight: 700, mt: 1, lineHeight: 1.15, color: dark ? '#fff' : tone === 'gold' ? 'warning.dark' : 'text.primary', ...(typeof v === 'string' && v.length > 9 ? { fontSize: 19 } : { fontSize: 26 }) }}>{v}</Typography>
-      <Typography sx={{ fontSize: 10.5, mt: 0.5, color: dark ? '#22c55e' : 'text.secondary' }}>{m}</Typography>
-    </Paper>
-  );
-}
-
 /** Donut via conic-gradient + legend with value + pct. */
-function Donut({ size = 104, segments, center, label }: {
-  size?: number; segments: { color: string; value: number; name: string; pct?: string }[]; center: React.ReactNode; label: string;
+function Donut({ size = 104, segments, center, label, tight = false }: {
+  size?: number; segments: { color: string; value: number; name: string; pct?: string }[]; center: React.ReactNode; label: string; tight?: boolean;
 }) {
   const t = useTheme();
   const total = segments.reduce((s, x) => s + x.value, 0) || 1;
@@ -93,9 +76,10 @@ function Donut({ size = 104, segments, center, label }: {
         {segments.map((s) => (
           <Stack key={s.name} direction="row" alignItems="center" gap={1.1} sx={{ fontSize: 11.5 }}>
             <Box sx={{ width: 10, height: 10, borderRadius: '3px', bgcolor: s.color, flex: 'none' }} />
-            <Typography sx={{ flex: 1, fontSize: 11.5 }}>{s.name}</Typography>
+            <Typography sx={{ flex: tight ? 'none' : 1, fontSize: 11.5 }}>{s.name}</Typography>
             <Typography sx={{ fontSize: 11.5, fontWeight: 700, fontFamily: 'ui-monospace,Menlo,monospace' }}>{s.value}</Typography>
-            <Typography sx={{ fontSize: 10.5, color: 'text.disabled', width: 34, textAlign: 'right', fontFamily: 'ui-monospace,Menlo,monospace' }}>{s.pct ?? '—'}</Typography>
+            <Typography sx={{ fontSize: 10.5, color: 'text.disabled', width: tight ? 'auto' : 44, textAlign: tight ? 'left' : 'right', fontFamily: 'ui-monospace,Menlo,monospace', flex: 'none' }}>{s.pct ?? '—'}</Typography>
+            {tight && <Box sx={{ flex: 1 }} />}
           </Stack>
         ))}
       </Box>
@@ -247,7 +231,7 @@ function DateFilter({ preset, from, to, onChange }: { preset: string; from: stri
 
 type Row5 = { agency: string; customer: string; project: string; room: string; value: number };
 type Crm360Data = {
-  range: { from: string; to: string };
+  range: { from: string; to: string; all?: boolean };
   kpis: { totalVisitors: number; agencyVisitors: number; topAgency: string | null; topAgencyCount: number; topSalesOwner: string | null; topTeam: string | null; topTeamCount: number; topPurpose: string | null; topPurposePct: number; reservations: number; pipelineValue: number };
   visitorSplit: { agency: number; customer: number; total: number };
   agencyVisits: { name: string; withCustomer: number; withoutCustomer: number }[];
@@ -263,6 +247,14 @@ type Crm360Data = {
     walkinKind: { old: number; new: number };
   } | null;
   onlineChannels: { total: number; items: { key: string; label: string; count: number }[] } | null;
+  agencyBranch: {
+    appt: { with: number; without: number };
+    brought: { with: { yes: number; no: number; blank: number }; without: { yes: number; no: number; blank: number } };
+    picPurpose: {
+      with: { pic: string; customer: 'yes' | 'no' | null; purpose: string; count: number }[];
+      without: { pic: string; customer: 'yes' | 'no' | null; purpose: string; count: number }[];
+    };
+  } | null;
 };
 
 export default function Crm360FlowPage() {
@@ -295,8 +287,9 @@ export default function Crm360FlowPage() {
     if (fOwner) params.ownerId = fOwner;
     if (fAgency) params.agencyId = fAgency;
     if (fSource) params.source = fSource;
+    if (datePreset === 'all') params.all = '1'; // explicit all-time → backend removes the date bound
     api.get<Crm360Data>('/crm360', { params }).then((r) => setData(r.data)).catch(() => setData(null));
-  }, [dateFrom, dateTo, fProject, fTeam, fOwner, fAgency, fSource]);
+  }, [dateFrom, dateTo, fProject, fTeam, fOwner, fAgency, fSource, datePreset]);
   const opt = (items: { value: string; label: string }[]) => [{ value: '', label: 'All' }, ...items];
   const projectOpts = opt(meta.projects.map((p) => ({ value: p, label: p })));
   const teamOpts = opt(teams.map((t) => ({ value: t.id, label: t.name })));
@@ -338,10 +331,31 @@ export default function Crm360FlowPage() {
     : k === 'direct_call' ? h.green : k === 'whatsapp' ? h.green : k === 'line' ? h.green
     : k === 'line_official' ? h.green : k === 'tiktok' ? h.slate : k === 'telegram' ? h.sky : h.blue
   );
-  const vfAgencyBroughtTotal = vf.agencyBrought.yes + vf.agencyBrought.no;
+  // ── Period-aware labels (Option A): every title/subtitle reflects the selected filter ──
+  const niceDate = (s?: string) => {
+    if (!s) return '';
+    const d = new Date(`${s}T00:00:00`);
+    return Number.isNaN(d.getTime()) ? s : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  };
+  // long form for the header / titles
+  const periodLabel = (() => {
+    if (!data || data.range.all || datePreset === 'all') return 'All time';
+    const { from, to } = data.range;
+    if (!from) return 'All time';
+    if (from === to) return datePreset === 'today' ? `Today · ${niceDate(from)}` : niceDate(from);
+    return `${niceDate(from)} – ${niceDate(to)}`;
+  })();
+  // short phrase for inline headings ("… who came in <x>")
+  const periodShort = (() => {
+    if (!data || data.range.all || datePreset === 'all') return 'all time';
+    if (datePreset === 'today') return 'today';
+    if (datePreset === 'yesterday') return 'yesterday';
+    const { from, to } = data.range;
+    if (!from) return 'all time';
+    return from === to ? niceDate(from) : `${niceDate(from)} – ${niceDate(to)}`;
+  })();
   const vfCustTotal = vf.customers.walkin + vf.customers.online;
   const vfWalkTotal = vf.walkinKind.old + vf.walkinKind.new;
-  const vfApptShown = vf.appt.withAppt + vf.appt.withoutAppt;
   const K = data?.kpis;
   const kpis = [
     { k: 'Total visitor', v: String(K?.totalVisitors ?? 100), m: `visitors · ${data?.range.from ?? 'today'}`, tone: 'dark' as const },
@@ -379,10 +393,25 @@ export default function Crm360FlowPage() {
         ['—', 'Warunee T.', 'City Garden Tower', 'B-1207', money(3.9)],
         ['DBS Real', 'Ivan Petrov', 'Hamonia', 'E-0605', money(4.1)],
       ];
-  // derived display values (real when loaded, else sample)
-  const heroTotal = data?.visitorSplit.total ?? 100;
-  const heroAgency = data?.visitorSplit.agency ?? 50;
-  const heroCustomer = data?.visitorSplit.customer ?? 50;
+  // Hero split — sourced from the Visit-Type sub-totals so it always reconciles with the branch donuts,
+  // and shows real 0 (not sample) when the period is empty. Agency = W-appt + W/O-appt agency visits;
+  // Customer = walk-in + online.
+  const heroAgency = data?.agencyBranch ? data.agencyBranch.appt.with + data.agencyBranch.appt.without : 0;
+  const heroCustomer = data?.visitorFlow ? data.visitorFlow.customers.walkin + data.visitorFlow.customers.online : 0;
+  const heroTotal = heroAgency + heroCustomer;
+  // Agency Branch detail (real data; 0/empty when none) — appt overview + per-lane brought/not + PIC·purpose
+  const ab = data?.agencyBranch ?? null;
+  const abApptWith = ab?.appt.with ?? 0;
+  const abApptWithout = ab?.appt.without ?? 0;
+  const abApptTotal = abApptWith + abApptWithout;
+  const AGENCY_LANES = [
+    { key: 'with' as const, label: 'With Appointment' },
+    { key: 'without' as const, label: 'Without Appointment' },
+  ];
+  const custMark = (c: 'yes' | 'no' | null) =>
+    c === 'yes' ? <Box component="span" sx={{ color: h.green, fontWeight: 700 }}>✓</Box>
+    : c === 'no' ? <Box component="span" sx={{ color: h.red, fontWeight: 700 }}>✗</Box>
+    : <Box component="span" sx={{ color: 'text.disabled' }}>–</Box>;
   const holdingTotal = data?.roomStatus.holdingTotal ?? 14;
   const holdingAgency = data?.roomStatus.holdingAgency ?? 9;
   const holdingDirect = data?.roomStatus.holdingDirect ?? 5;
@@ -412,12 +441,13 @@ export default function Crm360FlowPage() {
   const yTicks = [1, 0.75, 0.5, 0.25, 0].map((r) => Math.round(demandMax * r));
 
   // ── export (PDF snapshot of the whole report / CSV of the metrics) ──────────
-  const rangeLabel = data ? (data.range.to && data.range.to !== data.range.from ? `${data.range.from}..${data.range.to}` : data.range.from) : 'today';
+  const rangeLabel = (!data || data.range.all || !data.range.from) ? 'all-time'
+    : (data.range.to && data.range.to !== data.range.from ? `${data.range.from}..${data.range.to}` : data.range.from);
   const [exportAnchor, setExportAnchor] = useState<HTMLElement | null>(null);
   const [exporting, setExporting] = useState(false);
   const doExportPdf = async () => {
     setExportAnchor(null); setExporting(true);
-    try { await exportTableToPdf('crm360-report', `crm360-report-${rangeLabel}`, `CRM 360 Daily Report · ${rangeLabel}`); }
+    try { await exportTableToPdf('crm360-report', `crm360-report-${rangeLabel}`, `CRM 360 Report · ${periodLabel}`); }
     finally { setExporting(false); }
   };
   const doExportCsv = () => {
@@ -429,7 +459,7 @@ export default function Crm360FlowPage() {
     rows.push(['Visitor flow', 'Customers — walk-in / online', `${vfc.walkin} / ${vfc.online}`]);
     rows.push(['Visitor flow', 'Walk-in — old / new', `${vf.walkinKind.old} / ${vf.walkinKind.new}`]);
     (data?.onlineChannels?.items ?? []).forEach((c) => rows.push(['Online lead channel', c.label, c.count]));
-    discussion.forEach(([n, c]) => rows.push(['Discussion', String(n), c]));
+    discussion.forEach(([n, c]) => rows.push(['Purpose of Visit', String(n), c]));
     (data?.agencyVisits ?? []).forEach((a) => rows.push(['Agency visit', a.name, `with ${a.withCustomer} / without ${a.withoutCustomer}`]));
     (data?.roomStatus.holdingRows ?? []).forEach((r) => rows.push(['Holding room', `${r.agency} · ${r.customer}`, `${r.project} ${r.room} · ${moneyB(r.value)}`]));
     (data?.roomStatus.reservationRows ?? []).forEach((r) => rows.push(['Reservation', `${r.agency} · ${r.customer}`, `${r.project} ${r.room} · ${moneyB(r.value)}`]));
@@ -444,11 +474,10 @@ export default function Crm360FlowPage() {
         <Stack direction="row" alignItems="center" gap={2} flexWrap="wrap">
           <Box sx={{ width: 34, height: 34, borderRadius: 1.25, bgcolor: '#1e293b', border: '1px solid #334155', display: 'grid', placeContent: 'center', fontWeight: 700, color: h.goldDark }}>C</Box>
           <Box>
-            <Typography sx={{ fontSize: 18, fontWeight: 700, letterSpacing: '-.01em' }}>CRM Daily Report — 20 / 08 / 2026</Typography>
+            <Typography sx={{ fontSize: 18, fontWeight: 700, letterSpacing: '-.01em' }}>CRM Report — {periodLabel}</Typography>
             <Typography sx={{ fontSize: 11.5, color: '#94a3b8' }}>Executive 360° · visitor → source → purpose → owner → result</Typography>
           </Box>
           <Box sx={{ flex: 1 }} />
-          <Typography sx={{ fontFamily: 'ui-monospace,Menlo,monospace', fontWeight: 700, fontSize: 18 }}>14:53</Typography>
         </Stack>
         <Stack direction="row" alignItems="center" gap={1.25} flexWrap="wrap" sx={{ mt: 1.75 }}>
           <DateFilter preset={datePreset} from={dateFrom} to={dateTo} onChange={(p, f, t) => { setDatePreset(p); setDateFrom(f); setDateTo(t); }} />
@@ -478,8 +507,8 @@ export default function Crm360FlowPage() {
         <Stack direction="row" alignItems="center" gap={1.5} flexWrap="wrap">
           <Stack direction="row" alignItems="baseline" gap={1}>
             <Box component="span" sx={{ fontFamily: 'ui-monospace,Menlo,monospace', fontWeight: 700, fontSize: 10, color: 'warning.main' }}>21</Box>
-            <Typography sx={{ fontSize: 13, fontWeight: 700 }}>Discussion insight</Typography>
-            <Typography sx={{ fontSize: 11, color: 'text.disabled' }}>topics discussed today</Typography>
+            <Typography sx={{ fontSize: 13, fontWeight: 700 }}>Purpose of Visit</Typography>
+            <Typography sx={{ fontSize: 11, color: 'text.disabled' }}>why they came · {periodShort}</Typography>
           </Stack>
           <Stack direction="row" gap={1.1} flexWrap="wrap">
             {discussion.map(([name, n], i) => (
@@ -492,21 +521,17 @@ export default function Crm360FlowPage() {
         </Stack>
       </Card>
 
-      {/* ── today at a glance ── */}
-      <Box sx={{ display: 'inline-block', bgcolor: 'text.primary', color: 'background.paper', borderRadius: 999, px: 2, py: 0.7, fontSize: 10, fontWeight: 700, letterSpacing: '.12em', mt: 3 }}>▾ TODAY AT A GLANCE</Box>
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2,1fr)', sm: 'repeat(3,1fr)', md: 'repeat(4,1fr)', lg: 'repeat(6,1fr)' }, gap: 2, mt: 1.75 }}>
-        {kpis.map((c) => <Kpi key={c.k} {...c} />)}
-      </Box>
+      {/* "Today at a glance" KPI grid removed from the dashboard (kept in the exported report). */}
 
       {/* ── 01 visitor flow ── */}
-      <SectionHead no="01" title="Visitor flow — who came in today" color={h.blue} />
+      <SectionHead no="01" title={`Visitor flow — who came in ${periodShort}`} color={h.blue} />
       <Box sx={{ overflowX: 'auto' }}>
         <Box sx={{ minWidth: 1120, display: 'grid', gridTemplateColumns: '300px 1fr', gap: 3.5, alignItems: 'start' }}>
 
           {/* left: agency visits by name */}
           <DetailTable
             minWidth={0}
-            head={<Box><Typography sx={{ fontSize: 13, fontWeight: 700 }}>Agency visits by name</Typography><Typography sx={{ fontSize: 11, color: 'text.secondary', mt: 0.4 }}>Independent breakdown</Typography></Box>}
+            head={<Box><Typography sx={{ fontSize: 13, fontWeight: 700 }}>Agency visits by name</Typography></Box>}
             cols={[{ label: 'Agency Name', w: '1.3fr' }, { label: 'Come with customer', align: 'center', w: '.85fr' }, { label: 'Come without customer', align: 'center', w: '.85fr' }]}
             rows={agencyVisitsRows}
           />
@@ -515,55 +540,81 @@ export default function Crm360FlowPage() {
           <Box>
             {/* total visitor hero */}
             <Box sx={{ maxWidth: 440, mx: 'auto', background: 'linear-gradient(150deg,#0f172a,#1e293b)', color: '#fff', borderRadius: 2, p: 2.25 }}>
-              <Typography sx={{ fontSize: 10, fontFamily: 'ui-monospace,Menlo,monospace', letterSpacing: '.16em', color: '#94a3b8', textAlign: 'center' }}>TOTAL VISITOR TODAY</Typography>
+              <Typography sx={{ fontSize: 10, fontFamily: 'ui-monospace,Menlo,monospace', letterSpacing: '.16em', color: '#94a3b8', textAlign: 'center' }}>TOTAL VISITORS</Typography>
               <Typography sx={{ fontSize: 44, fontWeight: 700, textAlign: 'center', lineHeight: 1.05, mt: 0.5 }}>{heroTotal}</Typography>
-              <Typography sx={{ fontSize: 11, color: '#22c55e', textAlign: 'center' }}>{data ? `visitors · ${data.range.from}` : '▲ +18% vs 85 yesterday'}</Typography>
+              <Typography sx={{ fontSize: 11, color: '#22c55e', textAlign: 'center' }}>visitors · {periodShort}</Typography>
               <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5, mt: 1.75 }}>
-                {[['● AGENCY', heroAgency, 'agents / agencies on-site', '#60a5fa'], ['● CUSTOMER', heroCustomer, 'customers on-site', '#fbbf24']].map(([lab, val, sub, col]) => (
+                {[['● AGENCY', heroAgency, '#60a5fa'], ['● CUSTOMER', heroCustomer, '#fbbf24']].map(([lab, val, col]) => (
                   <Box key={lab as string} sx={{ bgcolor: '#172033', border: '1px solid #2b3a55', borderRadius: 1.25, p: 1.5, textAlign: 'center' }}>
                     <Typography sx={{ fontSize: 10, fontFamily: 'ui-monospace,Menlo,monospace', letterSpacing: '.1em', color: col as string }}>{lab}</Typography>
                     <Typography sx={{ fontSize: 26, fontWeight: 700, mt: 0.5 }}>{val}</Typography>
-                    <Typography sx={{ fontSize: 10, color: '#94a3b8' }}>{sub}</Typography>
                   </Box>
                 ))}
               </Box>
             </Box>
 
-            {/* two branches */}
-            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 2px 1fr', gap: 3, mt: 3, alignItems: 'stretch' }}>
+            {/* two branches — sized to content (no forced equal-height stretch), divider spans the row */}
+            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 2px 1fr', gap: 3, mt: 3, alignItems: 'start' }}>
               {/* agency branch */}
-              <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+              <Box sx={{ display: 'flex', flexDirection: 'column' }}>
                 <Typography sx={{ fontFamily: 'ui-monospace,Menlo,monospace', fontSize: 11, letterSpacing: '.12em', color: 'primary.main', textAlign: 'center', fontWeight: 700, mb: 1.25 }}>AGENCY BRANCH</Typography>
-                <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2.5 }}>
-                  <Card gno="06" title="Appointment status">
-                    <Donut center={String(vfApptShown)} label="AGENCY" segments={[
-                      { name: 'With appt.', value: vf.appt.withAppt, pct: pct(vf.appt.withAppt, vfApptShown), color: h.green },
-                      { name: 'Without appt.', value: vf.appt.withoutAppt, pct: pct(vf.appt.withoutAppt, vfApptShown), color: h.blue },
-                    ]} />
-                  </Card>
-                  <Card gno="08" title="Agency brought customer">
-                    <Donut center={String(vfAgencyBroughtTotal)} label="AGENCY" segments={[
-                      { name: 'Brought', value: vf.agencyBrought.yes, pct: pct(vf.agencyBrought.yes, vfAgencyBroughtTotal), color: h.blue },
-                      { name: 'Not brought', value: vf.agencyBrought.no, pct: pct(vf.agencyBrought.no, vfAgencyBroughtTotal), color: h.gold },
-                    ]} />
-                  </Card>
-                </Box>
-                <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2.5, mt: 2.5, flex: 1, gridAutoRows: '1fr' }}>
-                  <PurposePic title="Purpose and PIC" sub="with appointment" rows={purposeUsed} pics={picsUsed} />
-                  <PurposePic title="Purpose and PIC" sub="without appointment" rows={purposeUsed} pics={picsUsed} />
-                </Box>
+                {/* overview: all agency visits split with / without appointment */}
+                <Card title="W &amp; W/O Appointment" sx={{ height: 'auto' }}>
+                  <Donut tight center={String(abApptTotal)} label="AGENCY" segments={[
+                    { name: 'W Appt.', value: abApptWith, pct: pct(abApptWith, abApptTotal || 1), color: h.green },
+                    { name: 'W/O Appt.', value: abApptWithout, pct: pct(abApptWithout, abApptTotal || 1), color: h.blue },
+                  ]} />
+                </Card>
+                {/* Two lanes stacked: With Appointment · Without Appointment — each = bring/not donut + PIC·Purpose */}
+                {AGENCY_LANES.map((lane) => {
+                  const br = ab?.brought[lane.key] ?? { yes: 0, no: 0, blank: 0 };
+                  const brTotal = br.yes + br.no;
+                  const rows = ab?.picPurpose[lane.key] ?? [];
+                  return (
+                    <Card key={lane.key} sx={{ mt: 2.5, height: 'auto' }}>
+                      <Typography sx={{ fontSize: 12.5, fontWeight: 700, textAlign: 'center' }}>{lane.label}</Typography>
+                      <Donut tight size={92} center={String(brTotal)} label="CUSTOMER" segments={[
+                        { name: 'Bring Customer', value: br.yes, pct: pct(br.yes, brTotal || 1), color: h.blue },
+                        { name: 'Not Bring Customer', value: br.no, pct: pct(br.no, brTotal || 1), color: h.gold },
+                      ]} />
+                      {br.blank > 0 && (
+                        <Typography sx={{ fontSize: 10.5, color: 'text.disabled', mt: 1 }}>Not recorded: {br.blank} <Box component="span" sx={{ opacity: 0.7 }}>(bring-customer answer not yet filled)</Box></Typography>
+                      )}
+                      <Typography sx={{ fontSize: 10, letterSpacing: '.1em', color: 'text.disabled', fontWeight: 700, mt: 2, mb: 0.5 }}>PIC · PURPOSE</Typography>
+                      {rows.length === 0 ? (
+                        <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>No agency visits {periodShort}.</Typography>
+                      ) : (
+                        <Box sx={{ overflowX: 'auto' }}>
+                          <Box sx={{ minWidth: 340 }}>
+                            <Box sx={{ display: 'grid', gridTemplateColumns: '1.5fr 78px 1.6fr 40px', gap: 0.75, fontSize: 9.5, letterSpacing: '.04em', color: 'text.disabled', fontWeight: 700, pb: 0.5, borderBottom: '1px solid', borderColor: 'divider' }}>
+                              <Box>PIC</Box><Box sx={{ textAlign: 'center', lineHeight: 1.15 }}>BRING CUSTOMER</Box><Box>PURPOSE</Box><Box sx={{ textAlign: 'right' }}>QTY</Box>
+                            </Box>
+                            {rows.map((r, i) => (
+                              <Box key={i} sx={{ display: 'grid', gridTemplateColumns: '1.5fr 78px 1.6fr 40px', gap: 0.75, fontSize: 11, py: 0.6, borderTop: i ? '1px solid' : 0, borderColor: 'divider', alignItems: 'center' }}>
+                                <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.pic}>{r.pic}</Box>
+                                <Box sx={{ textAlign: 'center' }}>{custMark(r.customer)}</Box>
+                                <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.purpose}>{r.purpose}</Box>
+                                <Box sx={{ textAlign: 'right', fontFamily: 'ui-monospace,Menlo,monospace', fontWeight: 700 }}>{r.count}</Box>
+                              </Box>
+                            ))}
+                          </Box>
+                        </Box>
+                      )}
+                    </Card>
+                  );
+                })}
               </Box>
 
-              {/* divider */}
-              <Box sx={{ bgcolor: 'warning.main', width: 2, minHeight: 620, borderRadius: 1, opacity: 0.55 }} />
+              {/* divider — spans the full row height */}
+              <Box sx={{ bgcolor: 'warning.main', width: 2, alignSelf: 'stretch', borderRadius: 1, opacity: 0.55 }} />
 
               {/* customer branch */}
-              <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+              <Box sx={{ display: 'flex', flexDirection: 'column' }}>
                 <Typography sx={{ fontFamily: 'ui-monospace,Menlo,monospace', fontSize: 11, letterSpacing: '.12em', color: 'warning.main', textAlign: 'center', fontWeight: 700, mb: 1.25 }}>CUSTOMER BRANCH · CAME WITHOUT AGENCY</Typography>
-                <Card>
+                <Card sx={{ height: 'auto' }}>
                   <Typography sx={{ fontSize: 13, fontWeight: 700, textAlign: 'center' }}>Customers</Typography>
                   <Typography sx={{ fontSize: 11, color: 'text.secondary', textAlign: 'center', mt: 0.4 }}>Walk-in vs online · {vfCustTotal} total</Typography>
-                  <Donut center={String(vfCustTotal)} label="TOTAL" segments={[{ name: 'Walk-in', value: vf.customers.walkin, pct: pct(vf.customers.walkin, vfCustTotal), color: h.blue }, { name: 'Online', value: vf.customers.online, pct: pct(vf.customers.online, vfCustTotal), color: h.gold }]} />
+                  <Donut tight center={String(vfCustTotal)} label="TOTAL" segments={[{ name: 'Walk-in', value: vf.customers.walkin, pct: pct(vf.customers.walkin, vfCustTotal), color: h.blue }, { name: 'Online', value: vf.customers.online, pct: pct(vf.customers.online, vfCustTotal), color: h.gold }]} />
                 </Card>
                 {/* Online-lead channel breakdown — a vertical (tower) bar per channel. Sourced from Lead
                     Registration (leadType = online), a different series than the walk-in/online pie above. */}

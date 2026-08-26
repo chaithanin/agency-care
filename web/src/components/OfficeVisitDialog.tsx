@@ -157,6 +157,12 @@ export default function OfficeVisitDialog({
   const save = async () => {
     if (!entryType) { setError('Please choose the Visit Type first (Walk-in Customer / Agency with Appointment / Agency without Appointment / Online)'); return; }
     if (!customerName.trim()) { setError('Please enter the visitor name'); return; }
+    // Visit-Type sub-choice is mandatory (feeds the CRM 360 breakdowns): Walk-in → New/Old,
+    // Agency with/without appointment → Bring/Not-bring customer.
+    if (entryType === 'old_customer' && !customerKind) { setError('Please select New Customer or Old Customer'); return; }
+    if ((entryType === 'agency_appointment' || entryType === 'agency_no_appointment') && !broughtCustomer) {
+      setError('Please select whether the agency brought a customer'); return;
+    }
     setSaving(true); setError('');
     try {
       const payload = {
