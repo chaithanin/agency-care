@@ -2575,6 +2575,7 @@ model OfficeVisit {
   customerKind      String? @map("customer_kind")       // CRM 360 visitor flow — new|existing (Customer visit type)
   appointmentStatus String? @map("appointment_status")  // CRM 360 appointment status — showed|cancelled|no_show (legacy, unused)
   broughtCustomer   String? @map("brought_customer")    // CRM 360 visitor flow — yes|no (Agency visit brought a customer)
+  onlineChannel     String? @map("online_channel")      // Online visit only — contact platform (prefilled from the online lead on Convert); powers CRM 360 Online Lead Channels
   interestedProjects String[] @default([]) @map("interested_projects") // Interested Project multi-select (canonical list, up to 3)
   interestedQuota   String?  @map("interested_quota") // Thai Quota|Thai Company|Foreign Quota|Sub-Ing-Sis|Lease-hold (same list as CRM 360 Demand)
   photos         Json      @default("[]") // [{url,name}] สูงสุด 10 รูป

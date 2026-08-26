@@ -53,9 +53,9 @@ export class Crm360Service {
     if (f.ownerId) ovWhere.saleId = f.ownerId;
     let visits = await this.prisma.officeVisit.findMany({
       where: ovWhere,
-      select: { id: true, agencyId: true, saleId: true, saleIds: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true },
+      select: { id: true, agencyId: true, saleId: true, saleIds: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true, onlineChannel: true },
       take: 5000,
-    }).catch(() => [] as { id: string; agencyId: string | null; saleId: string | null; saleIds: string[]; purpose: string | null; customerName: string | null; customerKind: string | null; broughtCustomer: string | null }[]);
+    }).catch(() => [] as { id: string; agencyId: string | null; saleId: string | null; saleIds: string[]; purpose: string | null; customerName: string | null; customerKind: string | null; broughtCustomer: string | null; onlineChannel: string | null }[]);
 
     // resolve names for every assignee (primary saleId + all multi-assignee saleIds) so the Agency Branch
     // PIC column can list co-sales, not just the primary handler.
@@ -278,20 +278,31 @@ export class Crm360Service {
       picPurpose: { with: abRows(abPP.with), without: abRows(abPP.without) },
     };
 
-    // ── online leads by contact channel (from Lead Registration, not office visits) ──────────
-    //    Separate data source from the walk-in/online pie above: this counts registered leads whose
-    //    leadType = 'online', grouped by the channel captured at registration. Honors the same range
-    //    and team/owner/agency filters. Unknown/legacy values fold into "Other"; missing → "Not specified".
-    const leadWhere: Record<string, unknown> = { leadType: 'online', createdAt: range };
-    if (f.teamId) leadWhere.teamId = f.teamId;
-    if (f.agencyId) leadWhere.agencyId = f.agencyId; // online leads rarely carry an agency → yields empty (correct)
-    if (f.ownerId) {
-      const ownerEmp = await this.prisma.employee.findFirst({ where: { userId: f.ownerId }, select: { id: true } }).catch(() => null);
-      leadWhere.ownerIds = { has: ownerEmp?.id ?? '__none__' };
+    // ── Customer Branch: PIC·Purpose scoped to walk-in vs online customer visits (labels, all PICs) ──
+    type CPRow = { pic: string; purpose: string; count: number };
+    const cpp: { walkin: Map<string, CPRow>; online: Map<string, CPRow> } = { walkin: new Map(), online: new Map() };
+    for (const v of visits) {
+      if (v.agencyId) continue; // customer branch = came without an agency
+      const lane: 'walkin' | 'online' = isOnline(entryOf(v)) ? 'online' : 'walkin';
+      const assignees = (v.saleIds?.length ? v.saleIds : (v.saleId ? [v.saleId] : []));
+      const names = assignees.map((id) => uName.get(id)).filter(Boolean) as string[];
+      const pic = names.length ? names.join(', ') : '—';
+      const labels = String(v.purpose ?? '').split(',').map((s) => s.trim())
+        .map((t) => PURPOSE_LABELS[t]).filter(Boolean);
+      const purposeList = labels.length ? labels : ['—'];
+      for (const purpose of purposeList) {
+        const key = `${pic}${purpose}`;
+        const row = cpp[lane].get(key) ?? { pic, purpose, count: 0 };
+        row.count++;
+        cpp[lane].set(key, row);
+      }
     }
-    const onlineLeads = await this.prisma.customerLead
-      .findMany({ where: leadWhere, select: { onlineChannel: true }, take: 20000 })
-      .catch(() => [] as { onlineChannel: string | null }[]);
+    const cpRows = (m: Map<string, CPRow>) => [...m.values()].sort((a, b) => b.count - a.count);
+    const customerBranch = { picPurpose: { walkin: cpRows(cpp.walkin), online: cpRows(cpp.online) } };
+
+    // ── Online Lead Channels — online CUSTOMER VISITS (not registrations), by the platform captured
+    //    on the visit. Same population as the "Online" slice of the Direct Customers donut: office
+    //    visits with no agency and Visit Type = Online. Unknown/legacy → "Other"; missing → "Not specified".
     const CH_KNOWN: [string, string][] = [
       ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['google_ads', 'Google Ads (Website)'],
       ['direct_call', 'Direct Call'], ['whatsapp', 'WhatsApp'], ['line', 'LINE'],
@@ -299,8 +310,9 @@ export class Crm360Service {
     ];
     const CH_KEYS = new Set(CH_KNOWN.map(([k]) => k));
     const chCount = new Map<string, number>([...CH_KNOWN.map(([k]) => [k, 0] as [string, number]), ['other', 0], ['unspecified', 0]]);
-    for (const l of onlineLeads) {
-      const raw = (l.onlineChannel ?? '').trim();
+    for (const v of visits) {
+      if (v.agencyId || !isOnline(entryOf(v))) continue; // online customer visits only
+      const raw = (v.onlineChannel ?? '').trim();
       const key = !raw ? 'unspecified' : CH_KEYS.has(raw) ? raw : 'other';
       chCount.set(key, (chCount.get(key) ?? 0) + 1);
     }
@@ -348,6 +360,7 @@ export class Crm360Service {
       discussion,
       visitorFlow,
       agencyBranch,
+      customerBranch,
       onlineChannels,
     };
   }

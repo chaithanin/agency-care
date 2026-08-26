@@ -143,6 +143,7 @@ export class OfficeVisitService {
         customerKind: dto.customerKind ? String(dto.customerKind) : null,
         appointmentStatus: dto.appointmentStatus ? String(dto.appointmentStatus) : null,
         broughtCustomer: dto.broughtCustomer ? String(dto.broughtCustomer) : null,
+        onlineChannel: dto.onlineChannel ? String(dto.onlineChannel) : null,
         interestedProjects: Array.isArray(dto.interestedProjects) ? dto.interestedProjects.map(String) : [],
         interestedQuota: dto.interestedQuota ? String(dto.interestedQuota) : null,
         photos: (Array.isArray(dto.photos) ? dto.photos : []) as never,

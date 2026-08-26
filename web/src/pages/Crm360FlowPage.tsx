@@ -87,37 +87,30 @@ function Donut({ size = 104, segments, center, label, tight = false }: {
   );
 }
 
-/** "Purpose and PIC" — per purpose, one thin bar per person-in-charge. */
-type PurposeRow = { name: string; values: number[] };
-function PurposePic({ title, sub, rows, pics }: { title: string; sub: string; rows: PurposeRow[]; pics: { name: string; color: string }[] }) {
-  const max = Math.max(1, ...rows.flatMap((r) => r.values));
+/** "Purpose and PIC" — scoped PIC · Purpose · Qty table (lists every assigned salesperson). */
+function CustomerPurposeTable({ title, sub, rows, period }: { title: string; sub: string; rows: { pic: string; purpose: string; count: number }[]; period: string }) {
   return (
-    <Card>
+    <Card sx={{ height: 'auto' }}>
       <Typography sx={{ fontSize: 12.5, fontWeight: 700, textAlign: 'center' }}>{title}</Typography>
-      <Typography sx={{ fontSize: 11, color: 'text.secondary', textAlign: 'center', mt: 0.4 }}>{sub}</Typography>
-      <Box sx={{ mt: 1.5 }}>
-        {rows.map((r) => (
-          <Box key={r.name} sx={{ display: 'grid', gridTemplateColumns: '84px 1fr', gap: 1.1, alignItems: 'center', py: 0.9, borderTop: '1px solid', borderColor: 'divider' }}>
-            <Typography sx={{ fontSize: 10.5, fontWeight: 600 }}>{r.name}</Typography>
-            <Box sx={{ display: 'grid', gap: 0.5 }}>
-              {r.values.map((v, i) => (
-                <Stack key={i} direction="row" alignItems="center" gap={0.9}>
-                  <Box sx={{ height: 9, width: `${(v / max) * 100}%`, minWidth: 2, bgcolor: pics[i].color, borderRadius: '0 2px 2px 0' }} />
-                  <Typography sx={{ fontSize: 9.5, color: 'text.secondary', fontFamily: 'ui-monospace,Menlo,monospace' }}>{v}</Typography>
-                </Stack>
-              ))}
+      <Typography sx={{ fontSize: 11, color: 'text.secondary', textAlign: 'center', mt: 0.4, mb: 1 }}>{sub}</Typography>
+      {rows.length === 0 ? (
+        <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>No {sub} {period}.</Typography>
+      ) : (
+        <Box sx={{ overflowX: 'auto' }}>
+          <Box sx={{ minWidth: 240 }}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: '1.5fr 1.6fr 40px', gap: 0.75, fontSize: 9.5, letterSpacing: '.04em', color: 'text.disabled', fontWeight: 700, pb: 0.5, borderBottom: '1px solid', borderColor: 'divider' }}>
+              <Box>PIC</Box><Box>PURPOSE</Box><Box sx={{ textAlign: 'right' }}>QTY</Box>
             </Box>
+            {rows.map((r, i) => (
+              <Box key={i} sx={{ display: 'grid', gridTemplateColumns: '1.5fr 1.6fr 40px', gap: 0.75, fontSize: 11, py: 0.6, borderTop: i ? '1px solid' : 0, borderColor: 'divider', alignItems: 'center' }}>
+                <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.pic}>{r.pic}</Box>
+                <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.purpose}>{r.purpose}</Box>
+                <Box sx={{ textAlign: 'right', fontFamily: 'ui-monospace,Menlo,monospace', fontWeight: 700 }}>{r.count}</Box>
+              </Box>
+            ))}
           </Box>
-        ))}
-      </Box>
-      <Stack direction="row" justifyContent="center" gap={2} sx={{ mt: 1.5 }}>
-        {pics.map((p) => (
-          <Stack key={p.name} direction="row" alignItems="center" gap={0.75}>
-            <Box sx={{ width: 9, height: 9, bgcolor: p.color }} />
-            <Typography sx={{ fontSize: 11 }}>{p.name}</Typography>
-          </Stack>
-        ))}
-      </Stack>
+        </Box>
+      )}
     </Card>
   );
 }
@@ -247,6 +240,12 @@ type Crm360Data = {
     walkinKind: { old: number; new: number };
   } | null;
   onlineChannels: { total: number; items: { key: string; label: string; count: number }[] } | null;
+  customerBranch: {
+    picPurpose: {
+      walkin: { pic: string; purpose: string; count: number }[];
+      online: { pic: string; purpose: string; count: number }[];
+    };
+  } | null;
   agencyBranch: {
     appt: { with: number; without: number };
     brought: { with: { yes: number; no: number; blank: number }; without: { yes: number; no: number; blank: number } };
@@ -296,13 +295,6 @@ export default function Crm360FlowPage() {
   const ownerOpts = opt(meta.owners.map((o) => ({ value: o.id, label: o.name })));
   const agencyOpts = opt(meta.agencies.map((a) => ({ value: a.id, label: a.name })));
   const sourceOpts = [{ value: '', label: 'All' }, { value: 'agency', label: 'Agency' }, { value: 'walk_in', label: 'Walk-in' }, { value: 'online', label: 'Online' }];
-  const pics = [{ name: 'Harry', color: h.blue }, { name: 'Anna', color: h.gold }, { name: 'Thomas', color: h.green }];
-  const purposeRows: PurposeRow[] = [
-    { name: 'Buy', values: [2, 1, 1] },
-    { name: 'Sign Contract', values: [3, 5, 0] },
-    { name: 'Meet Management', values: [2, 3, 3] },
-    { name: 'Collect Commission', values: [1, 1, 2] },
-  ];
   const discussionSample: [string, number][] = [['Price', 28], ['Promotion', 22], ['Payment plan', 18], ['Unit selection', 15], ['Investment', 12], ['Site visit', 10], ['Booking', 8], ['Competitor', 5]];
   const discussion: [string, number][] = data?.discussion?.length ? data.discussion : discussionSample;
   const moneyB = (b: number | undefined) => money((b ?? 0) / 1e6);
@@ -317,13 +309,9 @@ export default function Crm360FlowPage() {
   const vfc = vf.customers;
   const pct = (n: number, tot: number) => (tot > 0 ? `${Math.round((n / tot) * 100)}%` : '0%');
   // online-lead channel breakdown (from Lead Registration) — real when loaded, else sample matching the design
-  const channelSample = { total: 20, items: [
-    { key: 'facebook', label: 'Facebook', count: 6 }, { key: 'line_official', label: 'LINE Official', count: 5 },
-    { key: 'instagram', label: 'Instagram', count: 3 }, { key: 'google_ads', label: 'Google Ads (Website)', count: 3 },
-    { key: 'tiktok', label: 'Tiktok', count: 2 }, { key: 'whatsapp', label: 'WhatsApp', count: 1 },
-  ] };
-  const channels = data?.onlineChannels ?? channelSample;
-  const channelsIsSample = !data?.onlineChannels;
+  // Real data only — no sample fallback. Empty period → empty box (an online visit shows here only
+  // once it exists in range; its platform is "Not specified" until the channel is recorded).
+  const channels = data?.onlineChannels ?? { total: 0, items: [] as { key: string; label: string; count: number }[] };
   const channelMax = Math.max(1, ...channels.items.map((i) => i.count));
   const channelColor = (k: string) => (
     k === 'other' || k === 'unspecified' ? h.slate
@@ -418,8 +406,6 @@ export default function Crm360FlowPage() {
   const reservationCount = data?.roomStatus.reservationCount ?? 7;
   const reservationValueB = moneyB(data?.roomStatus.reservationValue ?? 24_600_000);
   const pipelineValueB = moneyB(data?.roomStatus.pipelineValue ?? 62_500_000);
-  const picsUsed = data?.purposePic?.pics?.length ? data.purposePic.pics.map((n, i) => ({ name: n, color: [h.blue, h.gold, h.green, h.cyan][i % 4] })) : pics;
-  const purposeUsed: PurposeRow[] = data?.purposePic?.rows?.length ? data.purposePic.rows : purposeRows;
   const agencyVisitsRows = (data?.agencyVisits?.length ? data.agencyVisits : [
     { name: 'Skyline Property', withCustomer: 1, withoutCustomer: 2 },
     { name: 'Pattaya Pro', withCustomer: 5, withoutCustomer: 3 },
@@ -544,7 +530,7 @@ export default function Crm360FlowPage() {
               <Typography sx={{ fontSize: 44, fontWeight: 700, textAlign: 'center', lineHeight: 1.05, mt: 0.5 }}>{heroTotal}</Typography>
               <Typography sx={{ fontSize: 11, color: '#22c55e', textAlign: 'center' }}>visitors · {periodShort}</Typography>
               <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5, mt: 1.75 }}>
-                {[['● AGENCY', heroAgency, '#60a5fa'], ['● CUSTOMER', heroCustomer, '#fbbf24']].map(([lab, val, col]) => (
+                {[['● AGENCY', heroAgency, '#60a5fa'], ['● DIRECT CUSTOMER', heroCustomer, '#fbbf24']].map(([lab, val, col]) => (
                   <Box key={lab as string} sx={{ bgcolor: '#172033', border: '1px solid #2b3a55', borderRadius: 1.25, p: 1.5, textAlign: 'center' }}>
                     <Typography sx={{ fontSize: 10, fontFamily: 'ui-monospace,Menlo,monospace', letterSpacing: '.1em', color: col as string }}>{lab}</Typography>
                     <Typography sx={{ fontSize: 26, fontWeight: 700, mt: 0.5 }}>{val}</Typography>
@@ -573,7 +559,7 @@ export default function Crm360FlowPage() {
                   return (
                     <Card key={lane.key} sx={{ mt: 2.5, height: 'auto' }}>
                       <Typography sx={{ fontSize: 12.5, fontWeight: 700, textAlign: 'center' }}>{lane.label}</Typography>
-                      <Donut tight size={92} center={String(brTotal)} label="CUSTOMER" segments={[
+                      <Donut tight size={92} center={String(brTotal)} label="TOTAL" segments={[
                         { name: 'Bring Customer', value: br.yes, pct: pct(br.yes, brTotal || 1), color: h.blue },
                         { name: 'Not Bring Customer', value: br.no, pct: pct(br.no, brTotal || 1), color: h.gold },
                       ]} />
@@ -610,60 +596,43 @@ export default function Crm360FlowPage() {
 
               {/* customer branch */}
               <Box sx={{ display: 'flex', flexDirection: 'column' }}>
-                <Typography sx={{ fontFamily: 'ui-monospace,Menlo,monospace', fontSize: 11, letterSpacing: '.12em', color: 'warning.main', textAlign: 'center', fontWeight: 700, mb: 1.25 }}>CUSTOMER BRANCH · CAME WITHOUT AGENCY</Typography>
+                <Typography sx={{ fontFamily: 'ui-monospace,Menlo,monospace', fontSize: 11, letterSpacing: '.12em', color: 'warning.main', textAlign: 'center', fontWeight: 700, mb: 1.25 }}>DIRECT CUSTOMER BRANCH</Typography>
+                {/* Direct Customers — walk-in vs online (colors match the Agency "W & W/O Appointment" donut) */}
                 <Card sx={{ height: 'auto' }}>
-                  <Typography sx={{ fontSize: 13, fontWeight: 700, textAlign: 'center' }}>Customers</Typography>
-                  <Typography sx={{ fontSize: 11, color: 'text.secondary', textAlign: 'center', mt: 0.4 }}>Walk-in vs online · {vfCustTotal} total</Typography>
-                  <Donut tight center={String(vfCustTotal)} label="TOTAL" segments={[{ name: 'Walk-in', value: vf.customers.walkin, pct: pct(vf.customers.walkin, vfCustTotal), color: h.blue }, { name: 'Online', value: vf.customers.online, pct: pct(vf.customers.online, vfCustTotal), color: h.gold }]} />
+                  <Typography sx={{ fontSize: 13, fontWeight: 700, textAlign: 'center' }}>Direct Customers</Typography>
+                  <Donut tight center={String(vfCustTotal)} label="CUSTOMER" segments={[{ name: 'Walk-in', value: vf.customers.walkin, pct: pct(vf.customers.walkin, vfCustTotal || 1), color: h.green }, { name: 'Online', value: vf.customers.online, pct: pct(vf.customers.online, vfCustTotal || 1), color: h.blue }]} />
                 </Card>
-                {/* Online-lead channel breakdown — a vertical (tower) bar per channel. Sourced from Lead
-                    Registration (leadType = online), a different series than the walk-in/online pie above. */}
-                <Card sx={{ mt: 2.5 }}>
-                  <Stack direction="row" alignItems="baseline" justifyContent="center" gap={0.75}>
-                    <Typography sx={{ fontSize: 13, fontWeight: 700, textAlign: 'center' }}>Online lead channels</Typography>
-                    {channelsIsSample && <Typography sx={{ fontSize: 9.5, letterSpacing: '.08em', color: 'text.disabled', fontFamily: 'ui-monospace,Menlo,monospace' }}>SAMPLE</Typography>}
-                  </Stack>
-                  <Typography sx={{ fontSize: 11, color: 'text.secondary', textAlign: 'center', mt: 0.4 }}>Registered online leads by contact channel · {channels.total} total</Typography>
-                  <Box sx={{ overflowX: 'auto', mt: 2 }}>
-                    <Stack direction="row" alignItems="flex-end" justifyContent="center" gap={1.25} sx={{ minWidth: 'min-content', px: 1 }}>
-                      {channels.items.map((c) => (
-                        <Stack key={c.key} alignItems="center" sx={{ width: 40, flex: 'none' }}>
-                          <Typography sx={{ fontSize: 11, fontWeight: 700, fontFamily: 'ui-monospace,Menlo,monospace', mb: 0.4 }}>{c.count}</Typography>
-                          <Box sx={{ width: 22, height: 120, display: 'flex', alignItems: 'flex-end' }}>
-                            <Box sx={{ width: '100%', height: `${Math.max(6, (c.count / channelMax) * 100)}%`, bgcolor: channelColor(c.key), borderRadius: '3px 3px 0 0' }} />
-                          </Box>
-                          <Typography sx={{ fontSize: 9.5, color: 'text.secondary', textAlign: 'center', mt: 0.6, lineHeight: 1.2, height: 24, overflow: 'hidden' }}>{c.label}</Typography>
-                        </Stack>
-                      ))}
-                    </Stack>
-                  </Box>
-                </Card>
-                <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2.5, mt: 2.5, alignItems: 'stretch' }}>
-                  <Card>
+                {/* Row: Walk-in · Online Lead Channels */}
+                <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2.5, mt: 2.5, alignItems: 'start' }}>
+                  <Card sx={{ height: 'auto' }}>
                     <Typography sx={{ fontSize: 12.5, fontWeight: 700, textAlign: 'center' }}>Walk-in</Typography>
-                    <Typography sx={{ fontSize: 11, color: 'text.secondary', textAlign: 'center', mt: 0.4 }}>Old vs new · {vfWalkTotal}</Typography>
-                    <Donut size={96} center={String(vfWalkTotal)} label="WALK-IN" segments={[{ name: 'Old Customer', value: vf.walkinKind.old, color: h.blue }, { name: 'New Customer', value: vf.walkinKind.new, color: h.gold }]} />
+                    <Donut tight size={96} center={String(vfWalkTotal)} label="WALK-IN" segments={[{ name: 'Old Customer', value: vf.walkinKind.old, pct: pct(vf.walkinKind.old, vfWalkTotal || 1), color: h.blue }, { name: 'New Customer', value: vf.walkinKind.new, pct: pct(vf.walkinKind.new, vfWalkTotal || 1), color: h.gold }]} />
                   </Card>
-                  <Card>
-                    <Typography sx={{ fontSize: 12.5, fontWeight: 700, textAlign: 'center' }}>Online Lead Stage</Typography>
-                    <Typography sx={{ fontSize: 11, color: 'text.secondary', textAlign: 'center', mt: 0.4 }}>20 online customers</Typography>
-                    <Stack direction="row" alignItems="flex-end" justifyContent="center" gap={0.75} sx={{ height: 96, mt: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
-                      {stages.map((s) => <Box key={s.n} sx={{ width: 18, height: `${(s.v / stageMax) * 100}%`, bgcolor: s.c }} />)}
-                    </Stack>
-                    <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: '8px 10px', mt: 1.75 }}>
-                      {stages.map((s) => (
-                        <Stack key={s.n} direction="row" alignItems="center" gap={0.75}>
-                          <Box sx={{ width: 9, height: 9, bgcolor: s.c, flex: 'none' }} />
-                          <Typography sx={{ fontSize: 11 }}>{s.n}</Typography>
-                          <Typography sx={{ fontSize: 10.5, color: 'text.secondary', fontFamily: 'ui-monospace,Menlo,monospace' }}>{s.v}</Typography>
+                  {/* Customers visiting the office from online channels — by contact platform (total = donut's Online) */}
+                  <Card title="Customer Visiting Office from Online Channels" right={<CountPill>{channels.total} total</CountPill>} sx={{ height: 'auto' }}>
+                    {channels.items.length === 0 ? (
+                      <Typography sx={{ fontSize: 11, color: 'text.secondary', mt: 1 }}>No online visits {periodShort}.</Typography>
+                    ) : (
+                      <Box sx={{ overflowX: 'auto', mt: 1 }}>
+                        <Stack direction="row" alignItems="flex-end" justifyContent="center" gap={1.25} sx={{ minWidth: 'min-content', px: 1 }}>
+                          {channels.items.map((c) => (
+                            <Stack key={c.key} alignItems="center" sx={{ width: 40, flex: 'none' }}>
+                              <Typography sx={{ fontSize: 11, fontWeight: 700, fontFamily: 'ui-monospace,Menlo,monospace', mb: 0.4 }}>{c.count}</Typography>
+                              <Box sx={{ width: 22, height: 120, display: 'flex', alignItems: 'flex-end' }}>
+                                <Box sx={{ width: '100%', height: `${Math.max(6, (c.count / channelMax) * 100)}%`, bgcolor: channelColor(c.key), borderRadius: '3px 3px 0 0' }} />
+                              </Box>
+                              <Typography sx={{ fontSize: 9.5, color: 'text.secondary', textAlign: 'center', mt: 0.6, lineHeight: 1.2, height: 24, overflow: 'hidden' }}>{c.label}</Typography>
+                            </Stack>
+                          ))}
                         </Stack>
-                      ))}
-                    </Box>
+                      </Box>
+                    )}
                   </Card>
                 </Box>
-                <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2.5, mt: 2.5, flex: 1, gridAutoRows: '1fr' }}>
-                  <PurposePic title="Purpose and PIC" sub="walk-in customers" rows={purposeUsed} pics={picsUsed} />
-                  <PurposePic title="Purpose and PIC" sub="online customers" rows={purposeUsed} pics={picsUsed} />
+                {/* Row: Purpose & PIC (walk-in) · Purpose & PIC (online) — scoped PIC·Purpose·Qty tables */}
+                <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2.5, mt: 2.5, alignItems: 'start' }}>
+                  <CustomerPurposeTable title="Purpose and PIC" sub="walk-in customers" rows={data?.customerBranch?.picPurpose.walkin ?? []} period={periodShort} />
+                  <CustomerPurposeTable title="Purpose and PIC" sub="online customers" rows={data?.customerBranch?.picPurpose.online ?? []} period={periodShort} />
                 </Box>
               </Box>
             </Box>
@@ -673,7 +642,7 @@ export default function Crm360FlowPage() {
 
       {/* ── 02 room status ── */}
       <SectionHead no="02" title="Room status — holding and reservation" color={h.gold} />
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1.2fr .9fr' }, gap: 2.75 }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '0.9fr 1fr 1.5fr 0.8fr' }, gap: 2.75, alignItems: 'start' }}>
         <Card gno="23" title="Holding activity" right={<CountPill>{holdingTotal} total</CountPill>}>
           <Box sx={{ display: 'grid', gap: 1.5, mt: 1 }}>
             <SplitBar label="Agency" value={holdingAgency} segs={[{ pct: 64, color: h.green }, { pct: 36, color: h.blue }]} />
@@ -698,6 +667,22 @@ export default function Crm360FlowPage() {
             <SplitBar label="Online" value={1} segs={[{ pct: 25, color: h.blue }]} />
           </Box>
           <Typography sx={{ fontSize: 11, color: 'primary.main', mt: 1.5 }}>New 5 · Existing 2</Typography>
+        </Card>
+
+        {/* Online Lead Stage — relocated from the Customer Branch; wider (9 categories) */}
+        <Card title="Online Lead Stage" sx={{ height: 'auto' }}>
+          <Stack direction="row" alignItems="flex-end" justifyContent="center" gap={0.75} sx={{ height: 96, mt: 1, borderBottom: '1px solid', borderColor: 'divider' }}>
+            {stages.map((s) => <Box key={s.n} sx={{ width: 18, height: `${(s.v / stageMax) * 100}%`, bgcolor: s.c }} />)}
+          </Stack>
+          <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: '8px 10px', mt: 1.75 }}>
+            {stages.map((s) => (
+              <Stack key={s.n} direction="row" alignItems="center" gap={0.75}>
+                <Box sx={{ width: 9, height: 9, bgcolor: s.c, flex: 'none' }} />
+                <Typography sx={{ fontSize: 11 }}>{s.n}</Typography>
+                <Typography sx={{ fontSize: 10.5, color: 'text.secondary', fontFamily: 'ui-monospace,Menlo,monospace' }}>{s.v}</Typography>
+              </Stack>
+            ))}
+          </Box>
         </Card>
 
         <Card gno="26" title="Potential value" right={<CountPill tone="blue">pipeline</CountPill>} sx={{ justifyContent: 'center' }}>

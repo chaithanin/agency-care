@@ -13,7 +13,7 @@ import AgencyCard from '../components/AgencyCard';
 import { useAuth } from '../auth/AuthContext';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import OfficeVisitDialog from '../components/OfficeVisitDialog';
-import { officeVisitsApi, OfficeVisit, PURPOSES, purposeEmoji, purposeLabel } from '../api/officeVisits';
+import { officeVisitsApi, OfficeVisit, PURPOSES, purposeEmoji, purposeLabel, channelLabel } from '../api/officeVisits';
 
 const monthStart = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), 1).toISOString().slice(0, 10); };
 const today = () => new Date().toISOString().slice(0, 10);
@@ -140,7 +140,7 @@ export default function OfficeVisitsPage() {
               </Stack>
               <Stack spacing={0.5} mt={1}>
                 <Typography variant="caption" color="text.secondary">Date/Time: {new Date(r.visitAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</Typography>
-                <Typography variant="caption" color="text.secondary">Type: {purposeEmoji(r.purpose)} {purposeLabel(r.purpose)}</Typography>
+                <Typography variant="caption" color="text.secondary">Type: {purposeEmoji(r.purpose)} {purposeLabel(r.purpose)}{r.onlineChannel ? ` · ${channelLabel(r.onlineChannel)}` : ''}</Typography>
                 <Typography variant="caption" color="text.secondary">Agency: {r.agencyName ?? '-'}</Typography>
                 <Typography variant="caption" color="text.secondary">Sales: {r.saleName ?? '-'}</Typography>
                 <Typography variant="caption" color="text.secondary">Photos: {(r.photoCount ?? r.photos?.length ?? 0) > 0 ? `📷 ${r.photoCount ?? r.photos.length}` : '-'}</Typography>
@@ -172,7 +172,7 @@ export default function OfficeVisitsPage() {
                 <TableRow key={r.id} hover sx={{ cursor: 'pointer', opacity: deleted ? 0.55 : 1 }} onClick={() => setDetail(r)}>
                   <TableCell sx={{ whiteSpace: 'nowrap', textDecoration: deleted ? 'line-through' : 'none' }}>{new Date(r.visitAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</TableCell>
                   <TableCell sx={{ textDecoration: deleted ? 'line-through' : 'none' }}>{r.customerName}</TableCell>
-                  <TableCell>{purposeEmoji(r.purpose)} {purposeLabel(r.purpose)}</TableCell>
+                  <TableCell>{purposeEmoji(r.purpose)} {purposeLabel(r.purpose)}{r.onlineChannel ? ` · ${channelLabel(r.onlineChannel)}` : ''}</TableCell>
                   <TableCell sx={{ maxWidth: 240, whiteSpace: 'pre-wrap' }}>{r.note || '-'}</TableCell>
                   <TableCell sx={{ maxWidth: 240, whiteSpace: 'pre-wrap' }}>{r.result || '-'}</TableCell>
                   <TableCell>
@@ -238,6 +238,7 @@ export default function OfficeVisitsPage() {
             <DialogTitle sx={{ pr: 6 }}>
               {purposeEmoji(detail.purpose)} {detail.customerName}
               <Chip size="small" label={purposeLabel(detail.purpose)} sx={{ ml: 1 }} variant="outlined" />
+              {detail.onlineChannel && <Chip size="small" color="primary" label={channelLabel(detail.onlineChannel)} sx={{ ml: 0.5 }} variant="outlined" />}
               <IconButton onClick={() => setDetail(null)} sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton>
             </DialogTitle>
             <DialogContent dividers>

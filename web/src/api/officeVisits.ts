@@ -26,6 +26,7 @@ export interface OfficeVisit {
   customerKind?: string | null;
   appointmentStatus?: string | null;
   broughtCustomer?: string | null;
+  onlineChannel?: string | null;
   interestedProjects?: string[];
   interestedQuota?: string | null;
   deletedAt?: string | null;
@@ -60,6 +61,7 @@ export interface OfficeVisitInput {
   customerKind?: string;
   appointmentStatus?: string;
   broughtCustomer?: string;
+  onlineChannel?: string | null;
   interestedProjects?: string[];
   interestedQuota?: string;
   photos?: OfficeVisitPhoto[];
@@ -84,6 +86,26 @@ export const BROUGHT_CUSTOMER = [
 ] as const;
 
 // How the customer arrived / relationship — pick exactly ONE first, then the purposes below unlock.
+// Online contact platforms — same canonical list as Lead Registration. "other" → free-text.
+export const ONLINE_CHANNELS: { value: string; label: string }[] = [
+  { value: 'facebook', label: 'Facebook' },
+  { value: 'instagram', label: 'Instagram' },
+  { value: 'google_ads', label: 'Google Ads (Website)' },
+  { value: 'direct_call', label: 'Direct Call' },
+  { value: 'whatsapp', label: 'WhatsApp' },
+  { value: 'line', label: 'LINE' },
+  { value: 'line_official', label: 'LINE Official' },
+  { value: 'tiktok', label: 'Tiktok' },
+  { value: 'telegram', label: 'Telegram' },
+  { value: 'other', label: 'Other' },
+];
+export const ONLINE_CHANNEL_KEYS = new Set(ONLINE_CHANNELS.map((c) => c.value));
+// Display a stored channel value: canonical key → label; free-text → shown as-is.
+export function channelLabel(v?: string | null): string {
+  if (!v) return '';
+  return ONLINE_CHANNELS.find((c) => c.value === v)?.label ?? v;
+}
+
 export const ENTRY_TYPES = [
   { key: 'old_customer', label: 'Walk-in Customer', emoji: '🔁' },          // walk-in customer (matches CRM 360 "Walk-in"); new/old sub-choice below
   { key: 'agency_appointment', label: 'Agency with Appointment', emoji: '🤝' },

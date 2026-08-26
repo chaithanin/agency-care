@@ -1871,6 +1871,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "interested_projects" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
     // Online-lead contact channel (registration) — powers the CRM 360 channel breakdown. Additive/nullable.
     await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "online_channel" TEXT`).catch(() => {});
+    // Office-visit online contact channel (prefilled from the online lead on Convert) — CRM 360 Online Lead Channels.
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "online_channel" TEXT`).catch(() => {});
     // Normalize the 'Love It' project-name variants (LOVEIT / Love it / …) to the canonical 'Love It'
     // across bookings (scalar projectName + the interestedProjects array). Idempotent: only rows still
     // holding a variant are touched. Match = case-insensitive, spaces ignored, so only exact Love-It

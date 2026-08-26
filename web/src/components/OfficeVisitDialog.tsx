@@ -12,7 +12,7 @@ import PhotoLibraryRoundedIcon from '@mui/icons-material/PhotoLibraryRounded';
 import CloseRoundedIcon from '@mui/icons-material/Close';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import { api } from '../api/client';
-import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, OfficeVisitHistory, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, LOCATIONS, CUSTOMER_KINDS, BROUGHT_CUSTOMER, INTERESTED_QUOTA } from '../api/officeVisits';
+import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, OfficeVisitHistory, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, LOCATIONS, CUSTOMER_KINDS, BROUGHT_CUSTOMER, INTERESTED_QUOTA, ONLINE_CHANNELS, ONLINE_CHANNEL_KEYS } from '../api/officeVisits';
 import { useAuth } from '../auth/AuthContext';
 import ProjectMultiSelect from './ProjectMultiSelect';
 
@@ -26,6 +26,8 @@ export interface OfficeVisitPrefill {
   agencyId?: string; agencyName?: string; agencyCode?: string;
   saleId?: string; saleName?: string;
   interestedProjects?: string[];
+  leadType?: string;        // when 'online' → the visit is prefilled as an Online visit
+  onlineChannel?: string;   // the lead's contact platform, carried onto the visit
 }
 export default function OfficeVisitDialog({
   open, onClose, onSaved, presetAgencyId, editFor, prefill,
@@ -53,6 +55,8 @@ export default function OfficeVisitDialog({
   const [nextVisitDate, setNextVisitDate] = useState(''); // "Next Appointment" — date (yyyy-mm-dd)
   const [customerKind, setCustomerKind] = useState(''); // Customer visit → new | existing
   const [broughtCustomer, setBroughtCustomer] = useState(''); // Agency visit → yes | no
+  const [onlineChannel, setOnlineChannel] = useState('');       // Online visit → contact platform (canonical key or 'other')
+  const [onlineChannelOther, setOnlineChannelOther] = useState(''); // free text when 'other'
   const [interestedProjects, setInterestedProjects] = useState<string[]>([]);
   const [interestedQuota, setInterestedQuota] = useState('');
   const [history, setHistory] = useState<OfficeVisitHistory[]>([]);
@@ -93,6 +97,9 @@ export default function OfficeVisitDialog({
       setNote(editFor.note ?? ''); setResult(editFor.result ?? '');
       setNextVisitDate(editFor.nextVisitDate ? String(editFor.nextVisitDate).slice(0, 10) : '');
       setCustomerKind(editFor.customerKind ?? ''); setBroughtCustomer(editFor.broughtCustomer ?? '');
+      // Online channel: known key → dropdown; any other stored value → free-text "Other"
+      setOnlineChannel(editFor.onlineChannel ? (ONLINE_CHANNEL_KEYS.has(editFor.onlineChannel) ? editFor.onlineChannel : 'other') : '');
+      setOnlineChannelOther(editFor.onlineChannel && !ONLINE_CHANNEL_KEYS.has(editFor.onlineChannel) ? editFor.onlineChannel : '');
       setInterestedProjects(Array.isArray(editFor.interestedProjects) ? editFor.interestedProjects : []);
       setInterestedQuota(editFor.interestedQuota ?? '');
       officeVisitsApi.history(editFor.id).then(setHistory).catch(() => setHistory([]));
@@ -107,9 +114,13 @@ export default function OfficeVisitDialog({
     } else {
       // Convert from Lead → เติมข้อมูลอัตโนมัติ (prefill) ไม่งั้นเป็นฟอร์มเปล่า
       setCustomerName(prefill?.customerName ?? ''); setCustomerPhone(prefill?.customerPhone ?? '');
-      setEntryType(''); setPurposes([]); setLocation('office');
+      // Convert of an ONLINE lead → prefill Visit Type = Online and carry the lead's platform (editable)
+      const fromOnlineLead = prefill?.leadType === 'online';
+      setEntryType(fromOnlineLead ? 'online' : ''); setPurposes([]); setLocation('office');
       setNote(''); setResult(''); setNextVisitDate('');
       setCustomerKind(''); setBroughtCustomer(''); setPhotos([]);
+      setOnlineChannel(fromOnlineLead && prefill?.onlineChannel ? (ONLINE_CHANNEL_KEYS.has(prefill.onlineChannel) ? prefill.onlineChannel : 'other') : '');
+      setOnlineChannelOther(fromOnlineLead && prefill?.onlineChannel && !ONLINE_CHANNEL_KEYS.has(prefill.onlineChannel) ? prefill.onlineChannel : '');
       setInterestedProjects(Array.isArray(prefill?.interestedProjects) ? prefill.interestedProjects : []);
       setInterestedQuota(''); setHistory([]);
       setAgency(prefill?.agencyId ? { id: prefill.agencyId, name: prefill.agencyName ?? '', code: prefill.agencyCode } : null);
@@ -163,6 +174,9 @@ export default function OfficeVisitDialog({
     if ((entryType === 'agency_appointment' || entryType === 'agency_no_appointment') && !broughtCustomer) {
       setError('Please select whether the agency brought a customer'); return;
     }
+    if (entryType === 'online' && !(onlineChannel === 'other' ? onlineChannelOther.trim() : onlineChannel)) {
+      setError('Please select the online channel (platform)'); return;
+    }
     setSaving(true); setError('');
     try {
       const payload = {
@@ -178,6 +192,9 @@ export default function OfficeVisitDialog({
         // sub-choice belongs to the chosen Visit Type: new/old for a Customer visit, bring/not-bring for an Agency visit
         customerKind: entryType === 'old_customer' ? (customerKind || undefined) : undefined,
         broughtCustomer: (entryType === 'agency_appointment' || entryType === 'agency_no_appointment') ? (broughtCustomer || undefined) : undefined,
+        onlineChannel: entryType === 'online'
+          ? (onlineChannel === 'other' ? (onlineChannelOther.trim() || undefined) : (onlineChannel || undefined))
+          : null,
         interestedProjects,
         interestedQuota: interestedQuota || undefined,
         photos,
@@ -219,7 +236,7 @@ export default function OfficeVisitDialog({
                     label={`${p.emoji} ${p.label}`}
                     color={on ? 'primary' : 'default'}
                     variant={on ? 'filled' : 'outlined'}
-                    onClick={() => { setEntryType(on ? '' : p.key); setCustomerKind(''); setBroughtCustomer(''); }}
+                    onClick={() => { setEntryType(on ? '' : p.key); setCustomerKind(''); setBroughtCustomer(''); setOnlineChannel(''); setOnlineChannelOther(''); }}
                     sx={{ fontWeight: on ? 700 : 400 }}
                   />
                 );
@@ -240,6 +257,21 @@ export default function OfficeVisitDialog({
                 <ToggleButtonGroup size="small" exclusive value={broughtCustomer} onChange={(_, v) => setBroughtCustomer(v ?? '')}>
                   {BROUGHT_CUSTOMER.map((b) => <ToggleButton key={b.key} value={b.key}>{b.label}</ToggleButton>)}
                 </ToggleButtonGroup>
+              </Box>
+            )}
+            {/* Online visit → which platform the customer contacted from (same list as Lead Registration; mandatory) */}
+            {entryType === 'online' && (
+              <Box sx={{ mt: 1.5 }}>
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>Online channel (platform)?</Typography>
+                <TextField select size="small" fullWidth value={onlineChannel}
+                  onChange={(e) => { const v = e.target.value; setOnlineChannel(v); if (v !== 'other') setOnlineChannelOther(''); }}>
+                  <MenuItem value=""><em>— Select platform —</em></MenuItem>
+                  {ONLINE_CHANNELS.map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
+                </TextField>
+                {onlineChannel === 'other' && (
+                  <TextField size="small" fullWidth sx={{ mt: 1 }} label="Specify platform *" value={onlineChannelOther}
+                    onChange={(e) => setOnlineChannelOther(e.target.value)} placeholder="Which platform did the customer contact from?" />
+                )}
               </Box>
             )}
           </Box>
