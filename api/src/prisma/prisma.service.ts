@@ -1869,6 +1869,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // backfill saleIds from the legacy single saleId so existing assignments surface on My Day
     await this.$executeRawUnsafe(`UPDATE "office_visits" SET "sale_ids" = ARRAY["sale_id"] WHERE "sale_id" IS NOT NULL AND ("sale_ids" IS NULL OR array_length("sale_ids",1) IS NULL)`).catch(() => {});
     await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "interested_projects" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
+    // Online-lead contact channel (registration) — powers the CRM 360 channel breakdown. Additive/nullable.
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "online_channel" TEXT`).catch(() => {});
     // Normalize the 'Love It' project-name variants (LOVEIT / Love it / …) to the canonical 'Love It'
     // across bookings (scalar projectName + the interestedProjects array). Idempotent: only rows still
     // holding a variant are touched. Match = case-insensitive, spaces ignored, so only exact Love-It

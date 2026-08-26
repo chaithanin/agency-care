@@ -262,6 +262,7 @@ type Crm360Data = {
     customers: { walkin: number; online: number };
     walkinKind: { old: number; new: number };
   } | null;
+  onlineChannels: { total: number; items: { key: string; label: string; count: number }[] } | null;
 };
 
 export default function Crm360FlowPage() {
@@ -322,6 +323,21 @@ export default function Crm360FlowPage() {
   const vfb = vf.agencyBrought;
   const vfc = vf.customers;
   const pct = (n: number, tot: number) => (tot > 0 ? `${Math.round((n / tot) * 100)}%` : '0%');
+  // online-lead channel breakdown (from Lead Registration) — real when loaded, else sample matching the design
+  const channelSample = { total: 20, items: [
+    { key: 'facebook', label: 'Facebook', count: 6 }, { key: 'line_official', label: 'LINE Official', count: 5 },
+    { key: 'instagram', label: 'Instagram', count: 3 }, { key: 'google_ads', label: 'Google Ads (Website)', count: 3 },
+    { key: 'tiktok', label: 'Tiktok', count: 2 }, { key: 'whatsapp', label: 'WhatsApp', count: 1 },
+  ] };
+  const channels = data?.onlineChannels ?? channelSample;
+  const channelsIsSample = !data?.onlineChannels;
+  const channelMax = Math.max(1, ...channels.items.map((i) => i.count));
+  const channelColor = (k: string) => (
+    k === 'other' || k === 'unspecified' ? h.slate
+    : k === 'facebook' ? h.blue : k === 'instagram' ? h.purple : k === 'google_ads' ? h.gold
+    : k === 'direct_call' ? h.green : k === 'whatsapp' ? h.green : k === 'line' ? h.green
+    : k === 'line_official' ? h.green : k === 'tiktok' ? h.slate : k === 'telegram' ? h.sky : h.blue
+  );
   const vfAgencyBroughtTotal = vf.agencyBrought.yes + vf.agencyBrought.no;
   const vfCustTotal = vf.customers.walkin + vf.customers.online;
   const vfWalkTotal = vf.walkinKind.old + vf.walkinKind.new;
@@ -412,6 +428,7 @@ export default function Crm360FlowPage() {
     rows.push(['Visitor flow', 'Agency brought customer — yes / no', `${vfb.yes} / ${vfb.no}`]);
     rows.push(['Visitor flow', 'Customers — walk-in / online', `${vfc.walkin} / ${vfc.online}`]);
     rows.push(['Visitor flow', 'Walk-in — old / new', `${vf.walkinKind.old} / ${vf.walkinKind.new}`]);
+    (data?.onlineChannels?.items ?? []).forEach((c) => rows.push(['Online lead channel', c.label, c.count]));
     discussion.forEach(([n, c]) => rows.push(['Discussion', String(n), c]));
     (data?.agencyVisits ?? []).forEach((a) => rows.push(['Agency visit', a.name, `with ${a.withCustomer} / without ${a.withoutCustomer}`]));
     (data?.roomStatus.holdingRows ?? []).forEach((r) => rows.push(['Holding room', `${r.agency} · ${r.customer}`, `${r.project} ${r.room} · ${moneyB(r.value)}`]));
@@ -547,6 +564,28 @@ export default function Crm360FlowPage() {
                   <Typography sx={{ fontSize: 13, fontWeight: 700, textAlign: 'center' }}>Customers</Typography>
                   <Typography sx={{ fontSize: 11, color: 'text.secondary', textAlign: 'center', mt: 0.4 }}>Walk-in vs online · {vfCustTotal} total</Typography>
                   <Donut center={String(vfCustTotal)} label="TOTAL" segments={[{ name: 'Walk-in', value: vf.customers.walkin, pct: pct(vf.customers.walkin, vfCustTotal), color: h.blue }, { name: 'Online', value: vf.customers.online, pct: pct(vf.customers.online, vfCustTotal), color: h.gold }]} />
+                </Card>
+                {/* Online-lead channel breakdown — a vertical (tower) bar per channel. Sourced from Lead
+                    Registration (leadType = online), a different series than the walk-in/online pie above. */}
+                <Card sx={{ mt: 2.5 }}>
+                  <Stack direction="row" alignItems="baseline" justifyContent="center" gap={0.75}>
+                    <Typography sx={{ fontSize: 13, fontWeight: 700, textAlign: 'center' }}>Online lead channels</Typography>
+                    {channelsIsSample && <Typography sx={{ fontSize: 9.5, letterSpacing: '.08em', color: 'text.disabled', fontFamily: 'ui-monospace,Menlo,monospace' }}>SAMPLE</Typography>}
+                  </Stack>
+                  <Typography sx={{ fontSize: 11, color: 'text.secondary', textAlign: 'center', mt: 0.4 }}>Registered online leads by contact channel · {channels.total} total</Typography>
+                  <Box sx={{ overflowX: 'auto', mt: 2 }}>
+                    <Stack direction="row" alignItems="flex-end" justifyContent="center" gap={1.25} sx={{ minWidth: 'min-content', px: 1 }}>
+                      {channels.items.map((c) => (
+                        <Stack key={c.key} alignItems="center" sx={{ width: 40, flex: 'none' }}>
+                          <Typography sx={{ fontSize: 11, fontWeight: 700, fontFamily: 'ui-monospace,Menlo,monospace', mb: 0.4 }}>{c.count}</Typography>
+                          <Box sx={{ width: 22, height: 120, display: 'flex', alignItems: 'flex-end' }}>
+                            <Box sx={{ width: '100%', height: `${Math.max(6, (c.count / channelMax) * 100)}%`, bgcolor: channelColor(c.key), borderRadius: '3px 3px 0 0' }} />
+                          </Box>
+                          <Typography sx={{ fontSize: 9.5, color: 'text.secondary', textAlign: 'center', mt: 0.6, lineHeight: 1.2, height: 24, overflow: 'hidden' }}>{c.label}</Typography>
+                        </Stack>
+                      ))}
+                    </Stack>
+                  </Box>
                 </Card>
                 <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2.5, mt: 2.5, alignItems: 'stretch' }}>
                   <Card>

@@ -2474,6 +2474,10 @@ model CustomerLead {
   dealValue             Float?    @map("deal_value")
   // แหล่งที่มาของ lead — agency | online | walk_in (ใช้ dropdown ตอน register)
   leadType              String?   @map("lead_type")
+  // For online leads: which channel the lead contacted through. Canonical keys
+  // (facebook|instagram|google_ads|direct_call|whatsapp|line|line_official|tiktok|telegram|other)
+  // or free text when "Other". Drives the CRM 360 online-channel breakdown.
+  onlineChannel         String?   @map("online_channel")
   agencyId              String?   @map("agency_id")
   agencyName            String?   @map("agency_name")
   venioDealNo           String?   @unique @map("venio_deal_no")

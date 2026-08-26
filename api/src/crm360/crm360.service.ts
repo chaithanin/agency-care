@@ -230,6 +230,43 @@ export class Crm360Service {
     const vfHasData = [vf.appt.withAppt, vf.appt.withoutAppt, vf.agencyBrought.yes, vf.agencyBrought.no, vf.customers.walkin, vf.customers.online].some((n) => n > 0);
     const visitorFlow = vfHasData ? vf : null;
 
+    // ── online leads by contact channel (from Lead Registration, not office visits) ──────────
+    //    Separate data source from the walk-in/online pie above: this counts registered leads whose
+    //    leadType = 'online', grouped by the channel captured at registration. Honors the same range
+    //    and team/owner/agency filters. Unknown/legacy values fold into "Other"; missing → "Not specified".
+    const leadWhere: Record<string, unknown> = { leadType: 'online', createdAt: range };
+    if (f.teamId) leadWhere.teamId = f.teamId;
+    if (f.agencyId) leadWhere.agencyId = f.agencyId; // online leads rarely carry an agency → yields empty (correct)
+    if (f.ownerId) {
+      const ownerEmp = await this.prisma.employee.findFirst({ where: { userId: f.ownerId }, select: { id: true } }).catch(() => null);
+      leadWhere.ownerIds = { has: ownerEmp?.id ?? '__none__' };
+    }
+    const onlineLeads = await this.prisma.customerLead
+      .findMany({ where: leadWhere, select: { onlineChannel: true }, take: 20000 })
+      .catch(() => [] as { onlineChannel: string | null }[]);
+    const CH_KNOWN: [string, string][] = [
+      ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['google_ads', 'Google Ads (Website)'],
+      ['direct_call', 'Direct Call'], ['whatsapp', 'WhatsApp'], ['line', 'LINE'],
+      ['line_official', 'LINE Official'], ['tiktok', 'Tiktok'], ['telegram', 'Telegram'],
+    ];
+    const CH_KEYS = new Set(CH_KNOWN.map(([k]) => k));
+    const chCount = new Map<string, number>([...CH_KNOWN.map(([k]) => [k, 0] as [string, number]), ['other', 0], ['unspecified', 0]]);
+    for (const l of onlineLeads) {
+      const raw = (l.onlineChannel ?? '').trim();
+      const key = !raw ? 'unspecified' : CH_KEYS.has(raw) ? raw : 'other';
+      chCount.set(key, (chCount.get(key) ?? 0) + 1);
+    }
+    const labelOf = (k: string) =>
+      k === 'other' ? 'Other' : k === 'unspecified' ? 'Not specified' : (CH_KNOWN.find(([kk]) => kk === k)?.[1] ?? k);
+    // Known channels first (by count desc), then Other, then Not specified — so the tail buckets read last.
+    const known = [...chCount.entries()].filter(([k]) => CH_KEYS.has(k)).sort((a, b) => b[1] - a[1]);
+    const tail = (['other', 'unspecified'] as const).map((k) => [k, chCount.get(k) ?? 0] as [string, number]);
+    const chItems = [...known, ...tail]
+      .filter(([, v]) => v > 0)
+      .map(([k, v]) => ({ key: k, label: labelOf(k), count: v }));
+    const chTotal = chItems.reduce((s, i) => s + i.count, 0);
+    const onlineChannels = chTotal > 0 ? { total: chTotal, items: chItems } : null;
+
     return {
       range: { from: fromStr, to: toStr },
       kpis: {
@@ -262,6 +299,7 @@ export class Crm360Service {
       demand,
       discussion,
       visitorFlow,
+      onlineChannels,
     };
   }
 }

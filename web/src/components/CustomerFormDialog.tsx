@@ -31,6 +31,7 @@ interface CustomerForm {
   title: string; firstName: string; lastName: string; companyName: string;
   primaryType: string; customerType: string; sourceOfCustomer: string; interestedIn: string;
   leadType: string; agencyId: string; agencyName: string; agencyCode: string;
+  onlineChannel: string; onlineChannelOther: string;
   classification: string; group: string; tags: string[];
   telephone: string; mobile: string; email: string; nationalId: string;
   languageTag: string; ownerIds: string[]; closerIds: string[]; note: string; reportStatus: string;
@@ -64,9 +65,25 @@ const REPORT_STATUS_OPTS = [
 
 const TITLE_OPTS = ['', 'Mr.', 'Mrs.', 'Miss', 'Mx.'];
 
+// Online-lead contact channels (canonical value → label). "other" reveals a free-text box.
+// Keep these keys in sync with the CRM 360 channel breakdown (crm360.service.ts).
+const ONLINE_CHANNELS: { value: string; label: string }[] = [
+  { value: 'facebook', label: 'Facebook' },
+  { value: 'instagram', label: 'Instagram' },
+  { value: 'google_ads', label: 'Google Ads (Website)' },
+  { value: 'direct_call', label: 'Direct Call' },
+  { value: 'whatsapp', label: 'WhatsApp' },
+  { value: 'line', label: 'LINE' },
+  { value: 'line_official', label: 'LINE Official' },
+  { value: 'tiktok', label: 'Tiktok' },
+  { value: 'telegram', label: 'Telegram' },
+  { value: 'other', label: 'Other' },
+];
+const ONLINE_CHANNEL_KEYS = new Set(ONLINE_CHANNELS.map((c) => c.value));
+
 const empty: CustomerForm = {
   title: '', firstName: '', lastName: '', companyName: '', primaryType: 'lead', customerType: 'Individual', sourceOfCustomer: '', interestedIn: '',
-  leadType: '', agencyId: '', agencyName: '', agencyCode: '',
+  leadType: '', agencyId: '', agencyName: '', agencyCode: '', onlineChannel: '', onlineChannelOther: '',
   classification: '', group: '', tags: [], telephone: '', mobile: '', email: '', nationalId: '', languageTag: '', ownerIds: [], closerIds: [], note: '', reportStatus: '',
   qualBudget: '', qualProject: '', qualUnitType: '', qualTimeline: '', qualPurpose: '',
   interestedProjects: [],
@@ -106,6 +123,9 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
           companyName: d.companyName ?? d.agencyName ?? (!isIndiv ? legacyName : ''),
           primaryType: d.primaryType ?? 'lead', customerType: d.companyType ?? 'Individual', sourceOfCustomer: d.source ?? '', interestedIn: d.interestedIn ?? '',
           leadType: d.leadType ?? '', agencyId: d.agencyId ?? '', agencyName: d.agencyName ?? '', agencyCode: d.agencyCode ?? '',
+          // Online channel: a known key maps to the dropdown; any other stored value = free-text "Other"
+          onlineChannel: d.onlineChannel ? (ONLINE_CHANNEL_KEYS.has(d.onlineChannel) ? d.onlineChannel : 'other') : '',
+          onlineChannelOther: d.onlineChannel && !ONLINE_CHANNEL_KEYS.has(d.onlineChannel) ? d.onlineChannel : '',
           classification: d.classification ?? '', group: d.group ?? '', tags: d.tags ?? [],
           telephone: d.phone ?? '', mobile: d.mobile ?? '', email: d.email ?? '', nationalId: d.nationalId ?? '',
           languageTag: d.languageTag ?? '', ownerIds: d.ownerIds ?? [], closerIds: d.closerIds ?? [], note: '', reportStatus: d.reportStatus ?? '',
@@ -170,6 +190,12 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
       companyName: form.companyName.trim() || undefined,
       primaryType: form.primaryType, companyType: form.customerType || undefined, source: form.sourceOfCustomer || undefined,
       leadType: form.leadType || undefined,
+      // Online channel → single canonical column. For "Other", store the typed text (folds into the
+      // dashboard "Other" bucket). Cleared (null) whenever the lead is not Online. Never send the
+      // onlineChannelOther helper — the backend spreads the payload straight into Prisma.
+      onlineChannel: form.leadType === 'online'
+        ? (form.onlineChannel === 'other' ? (form.onlineChannelOther.trim() || 'other') : (form.onlineChannel || null))
+        : null,
       // ผูก agency เฉพาะเมื่อ lead มาจาก agency
       agencyId: form.leadType === 'agency' ? (form.agencyId || undefined) : undefined,
       agencyName: form.leadType === 'agency' ? (form.agencyName || undefined) : undefined,
@@ -309,7 +335,11 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
           <FormControl size="small" fullWidth>
             <InputLabel>Lead Source</InputLabel>
             <Select label="Lead Source" value={form.leadType}
-              onChange={(e) => { const v = e.target.value; upd('leadType', v); if (v !== 'agency') { upd('agencyId', ''); upd('agencyName', ''); } }}>
+              onChange={(e) => {
+                const v = e.target.value; upd('leadType', v);
+                if (v !== 'agency') { upd('agencyId', ''); upd('agencyName', ''); }
+                if (v !== 'online') { upd('onlineChannel', ''); upd('onlineChannelOther', ''); }
+              }}>
               <MenuItem value=""><em>— Not set —</em></MenuItem>
               <MenuItem value="agency">Agency</MenuItem>
               <MenuItem value="online">Online</MenuItem>
@@ -348,6 +378,23 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
           {form.leadType === 'other' && (
             <TextField label="Please specify source *" value={form.sourceOfCustomer} onChange={(e) => upd('sourceOfCustomer', e.target.value)}
               size="small" fullWidth placeholder="Where did this lead come from?" autoFocus />
+          )}
+          {/* Online → which channel did the lead contact through? Feeds the CRM 360 channel breakdown. */}
+          {form.leadType === 'online' && (
+            <>
+              <FormControl size="small" fullWidth>
+                <InputLabel>Online Channel</InputLabel>
+                <Select label="Online Channel" value={form.onlineChannel}
+                  onChange={(e) => { const v = e.target.value; upd('onlineChannel', v); if (v !== 'other') upd('onlineChannelOther', ''); }}>
+                  <MenuItem value=""><em>— Select channel —</em></MenuItem>
+                  {ONLINE_CHANNELS.map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
+                </Select>
+              </FormControl>
+              {form.onlineChannel === 'other' && (
+                <TextField label="Specify channel *" value={form.onlineChannelOther} onChange={(e) => upd('onlineChannelOther', e.target.value)}
+                  size="small" fullWidth placeholder="Which channel did the lead contact through?" autoFocus />
+              )}
+            </>
           )}
 
           <Divider textAlign="left"><Typography variant="caption">Contact</Typography></Divider>
