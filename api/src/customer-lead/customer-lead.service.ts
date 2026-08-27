@@ -292,7 +292,12 @@ export class CustomerLeadService {
     if (lead.agencyId) {
       agency = await this.prisma.agency.findUnique({ where: { id: lead.agencyId }, select: { id: true, name: true, code: true } }).catch(() => null);
     }
-    return { ...lead, ownerName, closerName, agency, agencyName: agency?.name ?? lead.agencyName ?? null };
+    // hasWonDeal → drives the "Customer Repeat" button (an existing customer who has already purchased)
+    const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } }).catch(() => [])).map((s) => s.key);
+    const hasWonDeal = wonKeys.length
+      ? !!(await this.prisma.booking.findFirst({ where: { leadId: id, deletedAt: null, status: { in: wonKeys } }, select: { id: true } }).catch(() => null))
+      : false;
+    return { ...lead, ownerName, closerName, agency, agencyName: agency?.name ?? lead.agencyName ?? null, hasWonDeal };
   }
 
   /**

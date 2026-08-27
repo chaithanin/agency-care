@@ -160,7 +160,7 @@ export class DealsController {
   }
 
   @Delete(':id')
-  @Roles('manager', 'super_admin', 'admin')
+  // Permission is enforced in the service: manager/admin OR the deal's creator (D5).
   remove(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body?: { reason?: string }) {
     return this.service.remove(user, id, body?.reason);
   }

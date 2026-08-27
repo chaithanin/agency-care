@@ -140,13 +140,13 @@ export class Crm360Service {
       select: {
         id: true, status: true, agencyId: true, agentName: true, customerName: true,
         projectName: true, interestedProjects: true, unit: true, sellingPrice: true, discount: true,
-        saleId: true, unitCount: true, quotaCategory: true,
+        saleId: true, unitCount: true, quotaCategory: true, leadId: true, customerSource: true,
       },
       take: 5000,
     }).catch(() => [] as {
       id: string; status: string; agencyId: string | null; agentName: string | null; customerName: string | null;
       projectName: string | null; interestedProjects: string[]; unit: string | null; sellingPrice: number | null; discount: number | null;
-      saleId: string | null; unitCount: number | null; quotaCategory: string | null;
+      saleId: string | null; unitCount: number | null; quotaCategory: string | null; leadId: string | null; customerSource: string | null;
     }[]);
     void bookings; // (typed above; reassigned only if further narrowing is added)
 
@@ -169,6 +169,35 @@ export class Crm360Service {
     const reserve = bookings.filter((b) => b.status === 'reserve');
     const pipelineValue = bookings.filter((b) => openKeys.has(b.status)).reduce((n, b) => n + value(b), 0);
     const reservationValue = reserve.reduce((n, b) => n + value(b), 0);
+
+    // ── New vs Existing (D1) — a booking's customer is "Existing" if its lead has a WON booking other than this one ──
+    type HR = (typeof holding)[number];
+    const hrLeadIds = [...new Set([...holding, ...reserve].map((b) => b.leadId).filter(Boolean))] as string[];
+    const wonKeysRS = stages.filter((s) => s.isWon).map((s) => s.key);
+    const wonBkRS = hrLeadIds.length && wonKeysRS.length
+      ? await this.prisma.booking.findMany({ where: { leadId: { in: hrLeadIds }, deletedAt: null, status: { in: wonKeysRS } }, select: { id: true, leadId: true } })
+      : [];
+    const wonByLeadRS = new Map<string, string[]>();
+    for (const b of wonBkRS) { if (!b.leadId) continue; const a = wonByLeadRS.get(b.leadId) ?? []; a.push(b.id); wonByLeadRS.set(b.leadId, a); }
+    const isExisting = (b: HR) => (b.leadId ? wonByLeadRS.get(b.leadId) ?? [] : []).some((wid) => wid !== b.id);
+    // source classification for reservations: agency (has agency) | online | walk-in (default direct)
+    const rLeads = hrLeadIds.length ? await this.prisma.customerLead.findMany({ where: { id: { in: hrLeadIds } }, select: { id: true, leadType: true } }) : [];
+    const rLeadType = new Map(rLeads.map((l) => [l.id, l.leadType]));
+    const sourceOf = (b: HR): 'agency' | 'walkin' | 'online' => {
+      if (b.agencyId) return 'agency';
+      const s = b.customerSource || (b.leadId ? rLeadType.get(b.leadId) ?? null : null);
+      return s === 'online' ? 'online' : 'walkin';
+    };
+    const holdingSplit = { agency: { new: 0, existing: 0 }, direct: { new: 0, existing: 0 } };
+    for (const b of holding) {
+      const lane = b.agencyId ? 'agency' : 'direct';
+      if (isExisting(b)) holdingSplit[lane].existing++; else holdingSplit[lane].new++;
+    }
+    const reservationSplit = { kind: { new: 0, existing: 0 }, source: { agency: 0, walkin: 0, online: 0 } };
+    for (const b of reserve) {
+      if (isExisting(b)) reservationSplit.kind.existing++; else reservationSplit.kind.new++;
+      reservationSplit.source[sourceOf(b)]++;
+    }
 
     const buckets: Record<string, number> = {};
     for (const b of bookings) { const bk = bucketForStage(b.status); if (bk) buckets[bk] = (buckets[bk] ?? 0) + 1; }
@@ -353,6 +382,8 @@ export class Crm360Service {
         reservationCount: reserve.length,
         reservationValue,
         pipelineValue,
+        holdingSplit,
+        reservationSplit,
         holdingRows: holding.slice(0, 12).map(rowOf),
         reservationRows: reserve.slice(0, 12).map(rowOf),
       },

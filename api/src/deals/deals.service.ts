@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { RS_TO_STAGE, bucketForStage, reportStatusForStage } from '../common/report-status-stage';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
@@ -599,26 +599,44 @@ export class DealsService {
       ? await this.prisma.employee.findUnique({ where: { id: ownerId }, select: { userId: true } }).catch(() => null)
       : null;
 
+    const repeat = dto.isRepeat === true || dto.isRepeat === 'true';
+    const repeatProjects = Array.isArray(dto.interestedProjects) && dto.interestedProjects.length
+      ? (dto.interestedProjects as unknown[]).map(String)
+      : (Array.isArray((lead as any).interestedProjects) ? (lead as any).interestedProjects : []);
     const created = await this.create(user, {
       dealName: (dto.dealName as string) || lead.name,
       customerName: lead.name,
       customerPhone: lead.phone ?? undefined,
       agencyId: lead.agencyId ?? undefined,
-      projectName: (dto.projectName as string) ?? (Array.isArray((lead as any).interestedProjects) ? (lead as any).interestedProjects[0] : undefined),
+      projectName: (dto.projectName as string) ?? repeatProjects[0],
+      interestedProjects: repeatProjects,
       leadId: lead.id, // ── การอ้างอิง (reference) ──
       saleId: (dto.saleId as string) || ownerUser?.userId || undefined,
+      closerId: (dto.closerId as string) || undefined,
+      // Customer Repeat: this cycle's source/quota/note live on the DEAL (never overwrite the lead's original)
+      customerSource: (dto.customerSource as string) || undefined,
+      quotaCategory: (dto.quotaCategory as string) || undefined,
+      isRepeat: repeat,
       sellingPrice: dto.sellingPrice ?? (lead as any).dealValue ?? undefined,
       stage: (dto.stage as string) || 'open',
     });
 
-    // Lead ขยับสถานะเป็น prospect/มีดีลแล้ว
-    await this.prisma.customerLead.update({
-      where: { id: lead.id }, data: { primaryType: 'prospect' },
-    }).catch(() => {});
+    // General Note (this cycle) → append to the shared per-lead note thread, don't overwrite anything
+    const note = typeof dto.note === 'string' ? dto.note.trim() : '';
+    if (note) {
+      await this.prisma.customerRecord.create({
+        data: { customerLeadId: lead.id, kind: 'conversation', data: { note }, createdById: user.id, updatedAt: new Date() },
+      }).catch(() => {});
+    }
+
+    // Lead status: a fresh lead advances to prospect; never downgrade an existing customer on a repeat.
+    if (lead.primaryType === 'lead') {
+      await this.prisma.customerLead.update({ where: { id: lead.id }, data: { primaryType: 'prospect' } }).catch(() => {});
+    }
 
     void this.audit.log(user.id, 'create', 'deal', created.id, {
-      after: { fromLead: lead.id, leadName: lead.name },
-      remark: 'Converted from lead',
+      after: { fromLead: lead.id, leadName: lead.name, repeat },
+      remark: repeat ? 'Customer Repeat — new cycle' : 'Converted from lead',
     });
     return { dealId: created.id, bookingNo: created.bookingNo };
   }
@@ -662,6 +680,12 @@ export class DealsService {
         sellingPrice: num(dto.sellingPrice),
         discount: num(dto.discount),
         unitCount: dto.unitCount == null ? 1 : Math.max(1, Number(dto.unitCount) || 1),
+        // per-deal customer source / interest / quota + repeat marker (Customer Repeat)
+        customerSource: str(dto.customerSource),
+        isRepeat: dto.isRepeat === true || dto.isRepeat === 'true',
+        interestedProjects: Array.isArray(dto.interestedProjects) ? dto.interestedProjects.map(String) : undefined,
+        quotaCategory: str(dto.quotaCategory),
+        note: str(dto.note),
         createdById: user.id,
       },
     });
@@ -1076,7 +1100,7 @@ export class DealsService {
       agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
       leadIds.length ? this.prisma.customerLead.findMany({
         where: { id: { in: leadIds } },
-        select: { id: true, name: true, status: true, dealStages: true, quotationStatus: true, ownerIds: true, closerIds: true },
+        select: { id: true, name: true, status: true, dealStages: true, quotationStatus: true, ownerIds: true, closerIds: true, leadType: true },
       }) : [],
     ]);
     const leadMap = new Map(leads.map((l) => [l.id, l]));
@@ -1087,7 +1111,26 @@ export class DealsService {
     const emps = empIds.length ? await this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, name: true } }) : [];
     const empName = new Map(emps.map((e) => [e.id, e.name]));
 
+    // New vs Existing customer (D4): a deal's lead is "existing" if it has a WON booking OTHER than this deal.
+    const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })).map((s) => s.key);
+    const wonBk = leadIds.length && wonKeys.length
+      ? await this.prisma.booking.findMany({ where: { leadId: { in: leadIds }, deletedAt: null, status: { in: wonKeys } }, select: { id: true, leadId: true } })
+      : [];
+    const wonByLead = new Map<string, string[]>();
+    for (const b of wonBk) { if (!b.leadId) continue; const arr = wonByLead.get(b.leadId) ?? []; arr.push(b.id); wonByLead.set(b.leadId, arr); }
+    const customerKindOf = (d: (typeof deals)[number]): 'new' | 'existing' =>
+      (d.leadId ? wonByLead.get(d.leadId) ?? [] : []).some((wid) => wid !== d.id) ? 'existing' : 'new';
+
+    // Lead source for THIS deal: agency (has agency) → agency; else the deal's own source or the lead's leadType.
+    const sourceOfDeal = (d: (typeof deals)[number]): 'agency' | 'online' | 'walk_in' | 'other' => {
+      if (d.agencyId) return 'agency';
+      const raw = d.customerSource || (d.leadId ? leadMap.get(d.leadId)?.leadType ?? null : null);
+      return raw === 'online' ? 'online' : raw === 'agency' ? 'agency' : raw === 'walk_in' ? 'walk_in' : 'other';
+    };
     const card = (d: (typeof deals)[number]) => ({
+      customerKind: customerKindOf(d),
+      isRepeat: d.isRepeat ?? false,
+      source: sourceOfDeal(d),
       id: d.id, bookingNo: d.bookingNo, dealName: d.dealName, stage: d.status,
       customerName: d.customerName, customerPhone: d.customerPhone,
       agencyId: d.agencyId, agencyName: d.agencyId ? aName.get(d.agencyId) ?? null : null,
@@ -1255,6 +1298,13 @@ export class DealsService {
       await this.prisma.customerLead.updateMany({
         where: { id: before.leadId, reportStatus: { not: rs } },
         data: { reportStatus: rs },
+      }).catch(() => null);
+    }
+    // Won deal → promote the linked lead to "customer" (drives the Customer Repeat button for returning buyers).
+    if (before.leadId && target.isWon) {
+      await this.prisma.customerLead.updateMany({
+        where: { id: before.leadId, primaryType: { not: 'customer' } },
+        data: { primaryType: 'customer' },
       }).catch(() => null);
     }
 
@@ -1471,6 +1521,11 @@ export class DealsService {
     const before = await this.prisma.booking.findUnique({ where: { id } });
     if (!before) throw new NotFoundException('Deal not found');
     if (before.deletedAt) return { ok: true, alreadyDeleted: true };
+    // D5 — manager/admin OR the card's creator may remove it.
+    const isAdmin = ['manager', 'super_admin', 'admin'].includes(user.role);
+    if (!isAdmin && before.createdById !== user.id) {
+      throw new ForbiddenException('Only a manager or the card creator can remove this deal.');
+    }
     await this.prisma.booking.update({
       where: { id },
       data: { deletedAt: new Date(), deletedById: user.id },

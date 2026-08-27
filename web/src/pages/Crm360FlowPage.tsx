@@ -230,7 +230,7 @@ type Crm360Data = {
   agencyVisits: { name: string; withCustomer: number; withoutCustomer: number }[];
   purposePic: { pics: string[]; rows: { name: string; values: number[] }[] } | null;
   onlineLeadStage: Record<string, number>;
-  roomStatus: { holdingTotal: number; holdingAgency: number; holdingDirect: number; reservationCount: number; reservationValue: number; pipelineValue: number; holdingRows: Row5[]; reservationRows: Row5[] };
+  roomStatus: { holdingTotal: number; holdingAgency: number; holdingDirect: number; reservationCount: number; reservationValue: number; pipelineValue: number; holdingSplit?: { agency: { new: number; existing: number }; direct: { new: number; existing: number } }; reservationSplit?: { kind: { new: number; existing: number }; source: { agency: number; walkin: number; online: number } }; holdingRows: Row5[]; reservationRows: Row5[] };
   demand: { categories: string[]; projects: { name: string; total: number; bars: number[] }[] } | null;
   discussion: [string, number][] | null;
   visitorFlow: {
@@ -400,11 +400,20 @@ export default function Crm360FlowPage() {
     c === 'yes' ? <Box component="span" sx={{ color: h.green, fontWeight: 700 }}>✓</Box>
     : c === 'no' ? <Box component="span" sx={{ color: h.red, fontWeight: 700 }}>✗</Box>
     : <Box component="span" sx={{ color: 'text.disabled' }}>–</Box>;
-  const holdingTotal = data?.roomStatus.holdingTotal ?? 14;
-  const holdingAgency = data?.roomStatus.holdingAgency ?? 9;
-  const holdingDirect = data?.roomStatus.holdingDirect ?? 5;
-  const reservationCount = data?.roomStatus.reservationCount ?? 7;
-  const reservationValueB = moneyB(data?.roomStatus.reservationValue ?? 24_600_000);
+  const holdingTotal = data?.roomStatus.holdingTotal ?? 0;
+  const holdingAgency = data?.roomStatus.holdingAgency ?? 0;
+  const holdingDirect = data?.roomStatus.holdingDirect ?? 0;
+  const reservationCount = data?.roomStatus.reservationCount ?? 0;
+  const reservationValueB = moneyB(data?.roomStatus.reservationValue ?? 0);
+  // New-vs-Existing splits (real, from prior-won history)
+  const pctI = (n: number, tot: number) => (tot > 0 ? Math.round((n / tot) * 100) : 0);
+  const _hs = data?.roomStatus.holdingSplit ?? { agency: { new: 0, existing: 0 }, direct: { new: 0, existing: 0 } };
+  const hSplit = {
+    agency: { n: pctI(_hs.agency.new, _hs.agency.new + _hs.agency.existing), e: pctI(_hs.agency.existing, _hs.agency.new + _hs.agency.existing) },
+    direct: { n: pctI(_hs.direct.new, _hs.direct.new + _hs.direct.existing), e: pctI(_hs.direct.existing, _hs.direct.new + _hs.direct.existing) },
+  };
+  const rSplit = data?.roomStatus.reservationSplit ?? { kind: { new: 0, existing: 0 }, source: { agency: 0, walkin: 0, online: 0 } };
+  const rSrcTotal = rSplit.source.agency + rSplit.source.walkin + rSplit.source.online;
   const pipelineValueB = moneyB(data?.roomStatus.pipelineValue ?? 62_500_000);
   const agencyVisitsRows = (data?.agencyVisits?.length ? data.agencyVisits : [
     { name: 'Skyline Property', withCustomer: 1, withoutCustomer: 2 },
@@ -641,12 +650,12 @@ export default function Crm360FlowPage() {
       </Box>
 
       {/* ── 02 room status ── */}
-      <SectionHead no="02" title="Room status — holding and reservation" color={h.gold} />
+      <SectionHead no="02" title="Information of Holding, Reservation and Online Leads" color={h.gold} />
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '0.9fr 1fr 1.5fr 0.8fr' }, gap: 2.75, alignItems: 'start' }}>
-        <Card gno="23" title="Holding activity" right={<CountPill>{holdingTotal} total</CountPill>}>
+        <Card title="Holding activity" right={<CountPill>{holdingTotal} total</CountPill>}>
           <Box sx={{ display: 'grid', gap: 1.5, mt: 1 }}>
-            <SplitBar label="Agency" value={holdingAgency} segs={[{ pct: 64, color: h.green }, { pct: 36, color: h.blue }]} />
-            <SplitBar label="Direct" value={holdingDirect} segs={[{ pct: 40, color: h.green }, { pct: 60, color: h.blue }]} />
+            <SplitBar label="Agency" value={holdingAgency} segs={[{ pct: hSplit.agency.n, color: h.green }, { pct: hSplit.agency.e, color: h.blue }]} />
+            <SplitBar label="Direct" value={holdingDirect} segs={[{ pct: hSplit.direct.n, color: h.green }, { pct: hSplit.direct.e, color: h.blue }]} />
           </Box>
           <Stack direction="row" gap={2} sx={{ mt: 1.75 }}>
             {[['New', h.green], ['Existing', h.blue]].map(([n, c]) => (
@@ -655,18 +664,17 @@ export default function Crm360FlowPage() {
           </Stack>
         </Card>
 
-        <Card gno="24" title="Reservation today" right={<CountPill tone="blue">{reservationValueB}</CountPill>}>
+        <Card title="Reservation today" right={<CountPill tone="blue">{reservationValueB}</CountPill>}>
           <Stack direction="row" alignItems="baseline" gap={1.5} sx={{ mt: 0.5 }}>
             <Typography sx={{ fontSize: 32, fontWeight: 700, lineHeight: 1 }}>{reservationCount}</Typography>
-            <Typography sx={{ fontSize: 11.5, color: 'success.main' }}>▲ +2 vs yest.</Typography>
             <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>reservations · {reservationValueB} value</Typography>
           </Stack>
           <Box sx={{ display: 'grid', gap: 1.1, mt: 1.75 }}>
-            <SplitBar label="Agency" value={4} segs={[{ pct: 100, color: h.gold }]} />
-            <SplitBar label="Walk-in" value={2} segs={[{ pct: 50, color: h.green }]} />
-            <SplitBar label="Online" value={1} segs={[{ pct: 25, color: h.blue }]} />
+            <SplitBar label="Agency" value={rSplit.source.agency} segs={[{ pct: pctI(rSplit.source.agency, rSrcTotal), color: h.gold }]} />
+            <SplitBar label="Walk-in" value={rSplit.source.walkin} segs={[{ pct: pctI(rSplit.source.walkin, rSrcTotal), color: h.green }]} />
+            <SplitBar label="Online" value={rSplit.source.online} segs={[{ pct: pctI(rSplit.source.online, rSrcTotal), color: h.blue }]} />
           </Box>
-          <Typography sx={{ fontSize: 11, color: 'primary.main', mt: 1.5 }}>New 5 · Existing 2</Typography>
+          <Typography sx={{ fontSize: 11, color: 'primary.main', mt: 1.5 }}>New {rSplit.kind.new} · Existing {rSplit.kind.existing}</Typography>
         </Card>
 
         {/* Online Lead Stage — relocated from the Customer Branch; wider (9 categories) */}

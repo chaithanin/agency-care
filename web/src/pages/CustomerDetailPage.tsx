@@ -8,6 +8,7 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import EditIcon from '@mui/icons-material/Edit';
 import EventAvailableIcon from '@mui/icons-material/EventAvailableRounded';
 import OfficeVisitDialog from '../components/OfficeVisitDialog';
+import CustomerRepeatDialog from '../components/CustomerRepeatDialog';
 import AddTaskIcon from '@mui/icons-material/AddTask';
 import PhoneIcon from '@mui/icons-material/Phone';
 import SmartphoneIcon from '@mui/icons-material/Smartphone';
@@ -20,14 +21,25 @@ import CreateWorkflowDialog from '../components/CreateWorkflowDialog';
 import CustomerRecords from '../components/CustomerRecords';
 import QuotationTab from '../components/QuotationTab';
 import DealTimeline from '../components/DealTimeline';
+import { channelLabel } from '../api/officeVisits';
+
+const LEAD_SOURCE_LABEL: Record<string, string> = { agency: 'Agency', online: 'Online', walk_in: 'Walk-in', other: 'Other' };
+// Overview "Source" = the Lead Source (leadType), with the platform for Online; "Other" shows the typed source.
+function sourceDisplay(c: any): string {
+  const t = c?.leadType as string | undefined;
+  if (!t) return c?.source || '—';
+  if (t === 'online') return c?.onlineChannel ? `Online · ${channelLabel(c.onlineChannel)}` : 'Online';
+  if (t === 'other') return c?.source || 'Other';
+  return LEAD_SOURCE_LABEL[t] ?? t;
+}
 
 const PIPELINE = ['lead', 'prospect', 'customer'];
 const PIPELINE_LABEL: Record<string, string> = { lead: 'Lead', prospect: 'Prospect', customer: 'Customer' };
 // tabs implemented now vs planned (kept visible so the structure matches the spec)
-const TABS = ['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'General Note', 'Activity', 'Quotation', 'Sales Order', 'Contract', 'Case', 'Expense', 'Files', 'Warranty', 'Satisfaction', 'Event'];
-const IMPLEMENTED = new Set(['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'General Note', 'Activity', 'Quotation', 'Sales Order', 'Contract', 'Warranty', 'Case', 'Expense', 'Event', 'Satisfaction']);
+const TABS = ['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'General Note', 'Activity', 'Quotation', 'Sales Order', 'Contract'];
+const IMPLEMENTED = new Set(['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'General Note', 'Activity', 'Quotation', 'Sales Order', 'Contract']);
 // map tab name → generic record kind (Quotation/Sales Order use the custom QuotationTab)
-const TAB_KIND: Record<string, string> = { Contact: 'contact', Address: 'address', Deal: 'deal', Task: 'task', 'General Note': 'conversation', Contract: 'contract', Warranty: 'warranty', Case: 'case', Expense: 'expense', Event: 'event', Satisfaction: 'satisfaction' };
+const TAB_KIND: Record<string, string> = { Contact: 'contact', Address: 'address', Deal: 'deal', Task: 'task', 'General Note': 'conversation', Contract: 'contract' };
 const QUOTE_KIND: Record<string, string> = { Quotation: 'quotation', 'Sales Order': 'sales_order' };
 
 export default function CustomerDetailPage() {
@@ -42,6 +54,7 @@ export default function CustomerDetailPage() {
   const [tab, setTab] = useState(initialTab);
   const [editOpen, setEditOpen] = useState(false);
   const [convertOpen, setConvertOpen] = useState(false);
+  const [repeatOpen, setRepeatOpen] = useState(false);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [convertingDeal, setConvertingDeal] = useState(false);
 
@@ -89,12 +102,15 @@ export default function CustomerDetailPage() {
         <Button variant="outlined" startIcon={<AddTaskIcon />} onClick={() => setTaskOpen(true)}>
           Create Task / Workflow
         </Button>
-        {/* แปลง Lead → Deal (กฎข้อ 1) — ดีลอ้างอิงลูกค้าคนนี้ ไม่คัดลอกข้อมูล */}
-        <Button variant="contained" startIcon={<HandshakeIcon />} disabled={convertingDeal}
-          onClick={convertToDeal}>Create Deal</Button>
+        {/* Stage-aware: a Lead/Prospect starts a fresh deal; an existing Customer (has a prior won deal) uses "Customer Repeat" */}
+        {(c.primaryType === 'customer' || c.hasWonDeal) ? (
+          <Button variant="contained" color="secondary" startIcon={<HandshakeIcon />} onClick={() => setRepeatOpen(true)}>Customer Repeat</Button>
+        ) : (
+          <Button variant="contained" startIcon={<HandshakeIcon />} disabled={convertingDeal} onClick={convertToDeal}>Create Deal</Button>
+        )}
         {/* แปลง Lead → Customer Visit (เปิดฟอร์ม Office Visit พร้อมเติมข้อมูลอัตโนมัติ) */}
         <Button variant="contained" color="primary" startIcon={<EventAvailableIcon />} onClick={() => setConvertOpen(true)}>
-          Convert to Customer Visit
+          Convert to Office Visit
         </Button>
         <Button variant="outlined" startIcon={<EditIcon />} onClick={() => setEditOpen(true)}>Edit</Button>
       </Stack>
@@ -126,8 +142,8 @@ export default function CustomerDetailPage() {
                 <Grid container spacing={2}>
                   <Grid item xs={6}><InfoRow label="Pipeline" value={PIPELINE_LABEL[c.primaryType]} /></Grid>
                   <Grid item xs={6}><InfoRow label="Status" value={c.status} /></Grid>
-                  <Grid item xs={6}><InfoRow label="Source" value={c.source} /></Grid>
-                  <Grid item xs={6}><InfoRow label="Interested In" value={c.interestedIn} /></Grid>
+                  <Grid item xs={6}><InfoRow label="Source" value={sourceDisplay(c)} /></Grid>
+                  <Grid item xs={6}><InfoRow label="Interested In" value={(Array.isArray(c.interestedProjects) && c.interestedProjects.length) ? c.interestedProjects.join(', ') : c.interestedIn} /></Grid>
                   <Grid item xs={6}><InfoRow label="Sales" value={c.ownerName} /></Grid>
                   <Grid item xs={6}><InfoRow label="Closer" value={c.closerName} /></Grid>
                   <Grid item xs={6}><InfoRow label="Agency" value={c.agency?.id
@@ -248,6 +264,13 @@ export default function CustomerDetailPage() {
           // Online lead → prefill the visit as Online and carry the contact platform
           leadType: c.leadType, onlineChannel: c.onlineChannel,
         }} />
+      {repeatOpen && (
+        <CustomerRepeatDialog leadId={c.id}
+          customer={{ name: c.name, agencyName: c.agency?.name ?? c.agencyName, phone: c.phone, mobile: c.mobile, interestedProjects: c.interestedProjects }}
+          onClose={() => setRepeatOpen(false)}
+          onSaved={(dealId) => { setRepeatOpen(false); navigate(`/deals?open=${dealId}`); }}
+          onOpenDeal={(dealId) => navigate(`/deals?open=${dealId}`)} />
+      )}
     </Box>
   );
 }

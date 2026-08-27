@@ -66,6 +66,7 @@ type Deal = {
   unitCount: number; value: number; labels: string[];
   probability: number | null; nextFollowUpAt: string | null; overdue: boolean;
   updatedAt: string;
+  customerKind?: 'new' | 'existing'; isRepeat?: boolean; source?: 'agency' | 'online' | 'walk_in' | 'other';
   // ลูกค้า (Lead) ที่ผูกกับดีลนี้
   leadId?: string | null;
   lead?: { id: string; name: string; status: string; stages: string[]; quotationStatus: string } | null;
@@ -467,13 +468,23 @@ export default function DealsPage() {
                                       sx={{ height: 20, fontSize: 10, mt: 0.5, '& .MuiChip-label': { px: 0.75, lineHeight: 1.4, display: 'inline-flex', alignItems: 'center' } }}
                                     />
                                   </Tooltip>
-                                  <Stack direction="row" spacing={0.5} sx={{ mt: 0.5, flexWrap: 'wrap', gap: 0.5 }}>
-                                    {d.projects.slice(0, 2).map((p) => (
-                                      <Chip key={p} size="small" label={p} sx={{ height: 18, fontSize: 10 }} />
-                                    ))}
-                                    {d.labels.slice(0, 2).map((l) => (
-                                      <Chip key={l} size="small" color="secondary" variant="outlined" label={l} sx={{ height: 18, fontSize: 10 }} />
-                                    ))}
+                                  {/* Badges: New/Existing · Repeat · projects · labels on the LEFT (wrap); Source pinned RIGHT */}
+                                  <Stack direction="row" alignItems="flex-start" sx={{ mt: 0.5, gap: 0.5 }}>
+                                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, flex: 1, minWidth: 0 }}>
+                                      <Chip size="small" label={d.customerKind === 'existing' ? 'Existing' : 'New'}
+                                        color={d.customerKind === 'existing' ? 'success' : 'default'}
+                                        variant={d.customerKind === 'existing' ? 'filled' : 'outlined'}
+                                        sx={{ height: 18, fontSize: 10 }} />
+                                      {d.isRepeat && <Chip size="small" label="🔁 Repeat" color="info" variant="outlined" sx={{ height: 18, fontSize: 10 }} />}
+                                      {d.projects.slice(0, 2).map((p) => (
+                                        <Chip key={p} size="small" label={p} sx={{ height: 18, fontSize: 10 }} />
+                                      ))}
+                                      {d.labels.slice(0, 2).map((l) => (
+                                        <Chip key={l} size="small" color="secondary" variant="outlined" label={l} sx={{ height: 18, fontSize: 10 }} />
+                                      ))}
+                                    </Box>
+                                    <Chip size="small" label={sourceMeta(d.source).label} color={sourceMeta(d.source).color}
+                                      sx={{ height: 18, fontSize: 10, flex: 'none' }} />
                                   </Stack>
                                   <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mt: 0.75 }}>
                                     <AssigneeStack sales={d.assignedSales} closers={d.assignedClosers} />
@@ -647,14 +658,27 @@ function StageManager({ onClose, onSettingsSaved }: { onClose: () => void; onSet
   );
 }
 
+// Lead-source badge meta — shared by the Kanban card and the list. Color-coded for quick scanning.
+const SOURCE_META: Record<string, { label: string; color: 'primary' | 'warning' | 'success' | 'default' }> = {
+  agency: { label: 'Agency', color: 'primary' },
+  online: { label: 'Online', color: 'warning' },
+  walk_in: { label: 'Walk-in', color: 'success' },
+  other: { label: 'Other', color: 'default' },
+};
+const sourceMeta = (s?: string) => SOURCE_META[s ?? 'other'] ?? SOURCE_META.other;
+
 // ── List / table view ──────────────────────────────────────────────────
 const DEAL_COLS: ColumnDef[] = [
   { key: 'customer', label: 'Customer / Deal', alwaysVisible: true },
   { key: 'stage', label: 'Stage' },
+  { key: 'customerType', label: 'Customer type' },
+  { key: 'source', label: 'Source' },
+  { key: 'projects', label: 'Projects' },
   { key: 'agency', label: 'Agency' },
   { key: 'owner', label: 'Owner' },
   { key: 'units', label: 'Units' },
   { key: 'value', label: 'Value' },
+  { key: 'leadStatus', label: 'Lead status' },
   { key: 'nextFollowUp', label: 'Next follow-up' },
 ];
 
@@ -713,6 +737,41 @@ function DealsList({ board, onOpen, onChanged }: { board: Board; onOpen: (id: st
               onSave={async (v) => { await changeStage(d.id, v); toast.success('Stage updated'); onChanged(); }} />
           </TableCell>
         );
+      case 'customerType':
+        return (
+          <TableCell key={key} sx={{ width: 130 }}>
+            <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap', gap: 0.5 }}>
+              <Chip size="small" label={d.customerKind === 'existing' ? 'Existing' : 'New'}
+                color={d.customerKind === 'existing' ? 'success' : 'default'}
+                variant={d.customerKind === 'existing' ? 'filled' : 'outlined'} sx={{ height: 18, fontSize: 10 }} />
+              {d.isRepeat && <Chip size="small" label="🔁" color="info" variant="outlined" sx={{ height: 18, fontSize: 10 }} />}
+            </Stack>
+          </TableCell>
+        );
+      case 'source':
+        return (
+          <TableCell key={key} sx={{ width: 90 }}>
+            <Chip size="small" label={sourceMeta(d.source).label} color={sourceMeta(d.source).color} sx={{ height: 18, fontSize: 10 }} />
+          </TableCell>
+        );
+      case 'projects':
+        return (
+          <TableCell key={key} sx={{ maxWidth: 200 }}>
+            {d.projects.length ? (
+              <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap', gap: 0.5 }}>
+                {d.projects.slice(0, 2).map((p) => <Chip key={p} size="small" label={p} sx={{ height: 18, fontSize: 10, maxWidth: 120 }} />)}
+                {d.projects.length > 2 && <Chip size="small" label={`+${d.projects.length - 2}`} variant="outlined" sx={{ height: 18, fontSize: 10 }} />}
+              </Stack>
+            ) : <Typography fontSize={12} color="text.disabled">—</Typography>}
+          </TableCell>
+        );
+      case 'leadStatus':
+        return (
+          <TableCell key={key} sx={{ width: 110 }}>
+            <Chip size="small" label={d.lead ? `🔗 ${d.lead.status}` : 'No lead'} color={d.lead ? 'info' : 'default'}
+              variant={d.lead ? 'filled' : 'outlined'} sx={{ height: 18, fontSize: 10 }} />
+          </TableCell>
+        );
       case 'agency':
         return <TableCell key={key}><Typography fontSize={12} noWrap>{d.agencyName ?? '—'}</Typography></TableCell>;
       case 'owner':
@@ -725,7 +784,10 @@ function DealsList({ board, onOpen, onChanged }: { board: Board; onOpen: (id: st
         return (
           <TableCell key={key}>
             {d.nextFollowUpAt
-              ? <Typography fontSize={12} color={d.overdue ? 'error.main' : 'text.secondary'}>{fmtDate(d.nextFollowUpAt)}</Typography>
+              ? <Typography fontSize={12} fontWeight={d.overdue ? 700 : 400} color={d.overdue ? 'error.main' : 'text.secondary'} noWrap>
+                  {d.overdue && <EventBusyIcon sx={{ fontSize: 13, mr: 0.3, verticalAlign: 'text-bottom' }} />}
+                  {d.overdue ? 'Overdue · ' : ''}{fmtDate(d.nextFollowUpAt)}
+                </Typography>
               : <Typography fontSize={12} color="text.disabled">—</Typography>}
           </TableCell>
         );
@@ -1008,6 +1070,15 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
   const d = data?.deal;
   const f = (k: string) => (e: any) => setForm((s) => ({ ...s, [k]: e.target.value }));
 
+  // D5 — remove a card (soft-delete) for a misclick/mistake; distinct from moving to "Cancelled".
+  const removeCard = async () => {
+    const reason = window.prompt('Remove this card? Use this only for a mistake/misclick — for a real lost deal, move it to "Cancelled" instead.\n\nReason:');
+    if (reason == null) return;
+    if (!reason.trim()) { setErr('A reason is required to remove a card.'); return; }
+    try { setSaving(true); await api.delete(`/deals/${id}`, { data: { reason: reason.trim() } }); onSaved(); onClose(); }
+    catch (e) { setErr(errMsg(e)); } finally { setSaving(false); }
+  };
+
   return (
     <Drawer anchor="right" open onClose={onClose} PaperProps={{ sx: { width: { xs: '100%', sm: 460 } } }}>
       <Box sx={{ p: 2 }}>
@@ -1015,6 +1086,11 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
           <Typography variant="h6" fontWeight={700} sx={{ flex: 1 }} noWrap>
             {d?.customerName || d?.dealName || d?.bookingNo || 'Deal'}
           </Typography>
+          {(isManager || (d && user && (d as any).createdById === user.id)) && (
+            <Tooltip title="Remove card (for a misclick/mistake — use the Cancelled stage for a real lost deal)">
+              <IconButton color="error" onClick={removeCard}><DeleteIcon /></IconButton>
+            </Tooltip>
+          )}
           <IconButton onClick={onClose}><CloseIcon /></IconButton>
         </Stack>
 

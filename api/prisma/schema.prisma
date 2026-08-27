@@ -2777,7 +2777,11 @@ model Booking {
   agentName          String?   @map("agent_name") // denormalize เผื่อ staff ถูกลบ/พิมพ์เอง
   // นำเข้าจาก Venio — venioDealNo กันซ้ำตอน re-import, source แยกดีลที่มาจาก Venio
   venioDealNo        String?   @unique @map("venio_deal_no")
-  source             String?   @default("manual") // manual | venio
+  source             String?   @default("manual") // manual | venio (data origin — NOT the customer source)
+  // Per-deal customer source for THIS cycle (agency|online|walk_in|other) — set on Customer Repeat so a
+  // returning customer's new source never overwrites the original lead's registration source.
+  customerSource     String?   @map("customer_source")
+  isRepeat           Boolean   @default(false) @map("is_repeat") // created via "Customer Repeat" (returning customer)
   stageChangedAt     DateTime? @map("stage_changed_at") // ใช้ทำ timeline
   // soft delete — ลบแล้วไม่หายจากฐาน ตรวจย้อนได้ว่าใครลบ และไม่ถูกนับใน board/report
   deletedAt          DateTime? @map("deleted_at")
