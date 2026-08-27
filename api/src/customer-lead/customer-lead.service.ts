@@ -283,10 +283,15 @@ export class CustomerLeadService {
     // resolve ชื่อ Sales (ownerIds) / Closer (closerIds) + agency เพื่อให้หน้า detail โชว์ชื่อ + ลิงก์ได้
     const empIds = [...new Set([...(lead.ownerIds ?? []), ...((lead as any).closerIds ?? [])])] as string[];
     const emps = empIds.length
-      ? await this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, name: true } })
+      ? await this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, name: true, userId: true } })
       : [];
     const nameOf = new Map(emps.map((e) => [e.id, e.name]));
+    const userOf = new Map(emps.map((e) => [e.id, e.userId]));
     const ownerName = (lead.ownerIds ?? []).map((i) => nameOf.get(i)).filter(Boolean).join(', ') || lead.ownerName || null;
+    // Owners resolved to User ids (Office Visit's Sales field uses User ids, not Employee ids) — for Convert prefill
+    const owners = (lead.ownerIds ?? [])
+      .map((eid) => ({ userId: userOf.get(eid) ?? null, name: nameOf.get(eid) ?? null }))
+      .filter((o): o is { userId: string; name: string | null } => !!o.userId);
     const closerName = ((lead as any).closerIds ?? []).map((i: string) => nameOf.get(i)).filter(Boolean).join(', ') || null;
     let agency: { id: string; name: string; code: string | null } | null = null;
     if (lead.agencyId) {
@@ -297,7 +302,7 @@ export class CustomerLeadService {
     const hasWonDeal = wonKeys.length
       ? !!(await this.prisma.booking.findFirst({ where: { leadId: id, deletedAt: null, status: { in: wonKeys } }, select: { id: true } }).catch(() => null))
       : false;
-    return { ...lead, ownerName, closerName, agency, agencyName: agency?.name ?? lead.agencyName ?? null, hasWonDeal };
+    return { ...lead, ownerName, closerName, owners, agency, agencyName: agency?.name ?? lead.agencyName ?? null, hasWonDeal };
   }
 
   /**

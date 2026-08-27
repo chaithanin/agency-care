@@ -261,6 +261,8 @@ export default function CustomerDetailPage() {
           leadId: c.id, customerName: c.name, customerPhone: c.phone || c.mobile,
           agencyId: c.agency?.id ?? c.agencyId, agencyName: c.agency?.name ?? c.agencyName, agencyCode: c.agency?.code,
           interestedProjects: c.interestedProjects,
+          // Carry the lead's assigned Sales (owners resolved to User ids) into the visit
+          sales: (c.owners ?? []).map((o: { userId: string; name: string | null }) => ({ id: o.userId, name: o.name ?? '' })),
           // Online lead → prefill the visit as Online and carry the contact platform
           leadType: c.leadType, onlineChannel: c.onlineChannel,
         }} />

@@ -74,8 +74,8 @@ export default function MyDayPage() {
   const { t } = useT();
   const { user } = useAuth();
   const isManager = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '');
-  const [from, setFrom] = useState(dayShift(-1)); // default: yesterday
-  const [to, setTo] = useState(dayShift(1));      // default: tomorrow
+  const [from, setFrom] = useState(dayShift(0)); // default: today
+  const [to, setTo] = useState(dayShift(0));     // default: today
   const [saleId, setSaleId] = useState<UserOpt | null>(null); // manager-only: view a staff member's day
   const [userOpts, setUserOpts] = useState<UserOpt[]>([]);
   const [data, setData] = useState<MyDay | null>(null);

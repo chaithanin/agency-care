@@ -25,6 +25,7 @@ export interface OfficeVisitPrefill {
   leadId?: string; customerName?: string; customerPhone?: string;
   agencyId?: string; agencyName?: string; agencyCode?: string;
   saleId?: string; saleName?: string;
+  sales?: { id: string; name: string }[]; // the lead's assigned Sales (User ids) — carried onto the visit
   interestedProjects?: string[];
   leadType?: string;        // when 'online' → the visit is prefilled as an Online visit
   onlineChannel?: string;   // the lead's contact platform, carried onto the visit
@@ -124,7 +125,12 @@ export default function OfficeVisitDialog({
       setInterestedProjects(Array.isArray(prefill?.interestedProjects) ? prefill.interestedProjects : []);
       setInterestedQuota(''); setHistory([]);
       setAgency(prefill?.agencyId ? { id: prefill.agencyId, name: prefill.agencyName ?? '', code: prefill.agencyCode } : null);
-      setSales(prefill?.saleId ? [{ id: prefill.saleId, name: prefill.saleName ?? '' }] : (user ? [{ id: user.id, name: user.name }] : []));
+      // Sales: carry the lead's assigned owners (all of them); only fall back to the current user if the lead has none.
+      setSales(
+        prefill?.sales?.length ? prefill.sales
+        : prefill?.saleId ? [{ id: prefill.saleId, name: prefill.saleName ?? '' }]
+        : (user ? [{ id: user.id, name: user.name }] : []),
+      );
       setLeadId(prefill?.leadId ?? undefined);
     }
   }, [open, user, editFor]);
