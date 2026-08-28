@@ -13,10 +13,10 @@ import AgencyCard from '../components/AgencyCard';
 import { useAuth } from '../auth/AuthContext';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import OfficeVisitDialog from '../components/OfficeVisitDialog';
-import { officeVisitsApi, OfficeVisit, PURPOSES, purposeEmoji, purposeLabel, channelLabel } from '../api/officeVisits';
+import { officeVisitsApi, OfficeVisit, ENTRY_TYPES, purposeEmoji, purposeLabel, channelLabel } from '../api/officeVisits';
 
-const monthStart = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), 1).toISOString().slice(0, 10); };
 const today = () => new Date().toISOString().slice(0, 10);
+const daysAgo = (n: number) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
 
 interface UserOpt { id: string; name: string }
 
@@ -28,7 +28,7 @@ export default function OfficeVisitsPage() {
   const canEditVisits = isAdmin || ['agency_support_manager', 'businessman'].includes(user?.employee?.position ?? '');
   const isMobile = useMediaQuery('(max-width:600px)');
 
-  const [from, setFrom] = useState(monthStart());
+  const [from, setFrom] = useState(daysAgo(2)); // default: today + the past 2 days
   const [to, setTo] = useState(today());
   const [purpose, setPurpose] = useState('');
   const [search, setSearch] = useState('');
@@ -86,34 +86,25 @@ export default function OfficeVisitsPage() {
         </Stack>
       </Stack>
 
-      {/* Filters */}
+      {/* Filters — one row, proportionate widths (wraps on small screens) */}
       <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
-        <Grid container spacing={1.5}>
-          <Grid item xs={6} sm={3}>
-            <TextField label="From" type="date" size="small" fullWidth value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
-          </Grid>
-          <Grid item xs={6} sm={3}>
-            <TextField label="To" type="date" size="small" fullWidth value={to} onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
-          </Grid>
-          <Grid item xs={6} sm={3}>
-            <TextField label="Type" select size="small" fullWidth value={purpose} onChange={(e) => setPurpose(e.target.value)}>
-              <MenuItem value="">All</MenuItem>
-              {PURPOSES.map((p) => <MenuItem key={p.key} value={p.key}>{p.emoji} {p.label}</MenuItem>)}
-            </TextField>
-          </Grid>
-          <Grid item xs={6} sm={3}>
-            <TextField label="Search (customer/number/note)" size="small" fullWidth value={search} onChange={(e) => setSearch(e.target.value)} />
-          </Grid>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'center' }}>
+          <TextField label="From" type="date" size="small" value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 155 }} />
+          <TextField label="To" type="date" size="small" value={to} onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 155 }} />
+          <TextField label="Type" select size="small" value={purpose} onChange={(e) => setPurpose(e.target.value)} sx={{ width: 210 }}>
+            <MenuItem value="">All types</MenuItem>
+            {ENTRY_TYPES.map((t) => <MenuItem key={t.key} value={t.key}>{t.emoji} {t.label}</MenuItem>)}
+          </TextField>
+          <TextField label="Search (customer/number/note)" size="small" value={search} onChange={(e) => setSearch(e.target.value)} sx={{ flex: 1, minWidth: 220 }} />
           {isAdmin && (
-            <Grid item xs={12} sm={4}>
-              <Autocomplete
-                options={userOpts} value={saleId} onChange={(_, v) => setSaleId(v)}
-                getOptionLabel={(o) => o.name} isOptionEqualToValue={(o, v) => o.id === v.id}
-                renderInput={(p) => <TextField {...p} label="Sales" size="small" />}
-              />
-            </Grid>
+            <Autocomplete
+              options={userOpts} value={saleId} onChange={(_, v) => setSaleId(v)}
+              getOptionLabel={(o) => o.name} isOptionEqualToValue={(o, v) => o.id === v.id}
+              sx={{ width: 220 }}
+              renderInput={(p) => <TextField {...p} label="Sales" size="small" />}
+            />
           )}
-        </Grid>
+        </Box>
       </Paper>
 
       {/* Summary */}
@@ -140,7 +131,7 @@ export default function OfficeVisitsPage() {
               </Stack>
               <Stack spacing={0.5} mt={1}>
                 <Typography variant="caption" color="text.secondary">Date/Time: {new Date(r.visitAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</Typography>
-                <Typography variant="caption" color="text.secondary">Type: {purposeEmoji(r.purpose)} {purposeLabel(r.purpose)}{r.onlineChannel ? ` · ${channelLabel(r.onlineChannel)}` : ''}</Typography>
+                <Typography variant="caption" color="text.secondary">Type: {purposeEmoji(r.purpose)} {purposeLabel(r.purpose)}{r.onlineChannel ? ` · ${channelLabel(r.onlineChannel)}` : ''}{r.location === 'project' && r.locationDetail ? ` · 📍 ${r.locationDetail}` : ''}</Typography>
                 <Typography variant="caption" color="text.secondary">Agency: {r.agencyName ?? '-'}</Typography>
                 <Typography variant="caption" color="text.secondary">Sales: {r.saleName ?? '-'}</Typography>
                 <Typography variant="caption" color="text.secondary">Photos: {(r.photoCount ?? r.photos?.length ?? 0) > 0 ? `📷 ${r.photoCount ?? r.photos.length}` : '-'}</Typography>
@@ -172,7 +163,7 @@ export default function OfficeVisitsPage() {
                 <TableRow key={r.id} hover sx={{ cursor: 'pointer', opacity: deleted ? 0.55 : 1 }} onClick={() => setDetail(r)}>
                   <TableCell sx={{ whiteSpace: 'nowrap', textDecoration: deleted ? 'line-through' : 'none' }}>{new Date(r.visitAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</TableCell>
                   <TableCell sx={{ textDecoration: deleted ? 'line-through' : 'none' }}>{r.customerName}</TableCell>
-                  <TableCell>{purposeEmoji(r.purpose)} {purposeLabel(r.purpose)}{r.onlineChannel ? ` · ${channelLabel(r.onlineChannel)}` : ''}</TableCell>
+                  <TableCell>{purposeEmoji(r.purpose)} {purposeLabel(r.purpose)}{r.onlineChannel ? ` · ${channelLabel(r.onlineChannel)}` : ''}{r.location === 'project' && r.locationDetail ? ` · 📍 ${r.locationDetail}` : ''}</TableCell>
                   <TableCell sx={{ maxWidth: 240, whiteSpace: 'pre-wrap' }}>{r.note || '-'}</TableCell>
                   <TableCell sx={{ maxWidth: 240, whiteSpace: 'pre-wrap' }}>{r.result || '-'}</TableCell>
                   <TableCell>
@@ -239,6 +230,7 @@ export default function OfficeVisitsPage() {
               {purposeEmoji(detail.purpose)} {detail.customerName}
               <Chip size="small" label={purposeLabel(detail.purpose)} sx={{ ml: 1 }} variant="outlined" />
               {detail.onlineChannel && <Chip size="small" color="primary" label={channelLabel(detail.onlineChannel)} sx={{ ml: 0.5 }} variant="outlined" />}
+              {detail.location === 'project' && detail.locationDetail && <Chip size="small" color="secondary" label={`📍 ${detail.locationDetail}`} sx={{ ml: 0.5 }} variant="outlined" />}
               <IconButton onClick={() => setDetail(null)} sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton>
             </DialogTitle>
             <DialogContent dividers>

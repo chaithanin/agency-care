@@ -14,8 +14,8 @@ export const CHECKLIST_ITEMS = [
   { key: 'priceList', label: 'Price List' },
   { key: 'promotion', label: 'Promotion' },
   { key: 'contract', label: 'Contract' },
-  { key: 'appointmentSet', label: 'Appointment set' },
-  { key: 'customerConfirmed', label: 'Customer confirmed' },
+  { key: 'appointmentSet', label: 'Appointment Confirmed' }, // key kept for data compat; label renamed
+  { key: 'marketingMaterials', label: 'Marketing Materials' },
 ] as const;
 
 // ผลการเข้าพบ (Visit Outcome) — คนละมิติกับ status (ทำตามแผนหรือไม่)

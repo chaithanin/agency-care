@@ -21,4 +21,5 @@ export const OFFICE_PURPOSES = [
   'Create New Agency Agreement',
   'Renew Agency Agreement',
   'Meet Management for Special Offer',
+  'Make Relationship and Check Business Situation',
 ];

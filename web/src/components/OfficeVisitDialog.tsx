@@ -15,6 +15,7 @@ import { api } from '../api/client';
 import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, OfficeVisitHistory, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, LOCATIONS, CUSTOMER_KINDS, BROUGHT_CUSTOMER, INTERESTED_QUOTA, ONLINE_CHANNELS, ONLINE_CHANNEL_KEYS } from '../api/officeVisits';
 import { useAuth } from '../auth/AuthContext';
 import ProjectMultiSelect from './ProjectMultiSelect';
+import { PROJECTS } from '../api/projects';
 
 interface AgencyOpt { id: string; name: string; code?: string }
 interface UserOpt { id: string; name: string }
@@ -51,6 +52,7 @@ export default function OfficeVisitDialog({
   const [entryType, setEntryType] = useState(''); // walk_in | agency_brings | repeat_customer | agency — ต้องเลือกก่อน
   const [purposes, setPurposes] = useState<string[]>([]);
   const [location, setLocation] = useState('office');
+  const [locationDetail, setLocationDetail] = useState(''); // when location = project → the selected project
   const [note, setNote] = useState(''); // "Discussion Topics" free-text (stored in OfficeVisit.note)
   const [result, setResult] = useState('');
   const [nextVisitDate, setNextVisitDate] = useState(''); // "Next Appointment" — date (yyyy-mm-dd)
@@ -95,6 +97,7 @@ export default function OfficeVisitDialog({
       const parts = (editFor.purpose ?? '').split(',').map((x: string) => x.trim()).filter(Boolean);
       setEntryType(parts.find((p) => ENTRY_KEYS.includes(p)) ?? '');
       setPurposes(parts.filter((p) => !ENTRY_KEYS.includes(p))); setLocation(editFor.location ?? 'office');
+      setLocationDetail(editFor.locationDetail ?? '');
       setNote(editFor.note ?? ''); setResult(editFor.result ?? '');
       setNextVisitDate(editFor.nextVisitDate ? String(editFor.nextVisitDate).slice(0, 10) : '');
       setCustomerKind(editFor.customerKind ?? ''); setBroughtCustomer(editFor.broughtCustomer ?? '');
@@ -117,7 +120,7 @@ export default function OfficeVisitDialog({
       setCustomerName(prefill?.customerName ?? ''); setCustomerPhone(prefill?.customerPhone ?? '');
       // Convert of an ONLINE lead → prefill Visit Type = Online and carry the lead's platform (editable)
       const fromOnlineLead = prefill?.leadType === 'online';
-      setEntryType(fromOnlineLead ? 'online' : ''); setPurposes([]); setLocation('office');
+      setEntryType(fromOnlineLead ? 'online' : ''); setPurposes([]); setLocation('office'); setLocationDetail('');
       setNote(''); setResult(''); setNextVisitDate('');
       setCustomerKind(''); setBroughtCustomer(''); setPhotos([]);
       setOnlineChannel(fromOnlineLead && prefill?.onlineChannel ? (ONLINE_CHANNEL_KEYS.has(prefill.onlineChannel) ? prefill.onlineChannel : 'other') : '');
@@ -183,6 +186,7 @@ export default function OfficeVisitDialog({
     if (entryType === 'online' && !(onlineChannel === 'other' ? onlineChannelOther.trim() : onlineChannel)) {
       setError('Please select the online channel (platform)'); return;
     }
+    if (location === 'project' && !locationDetail) { setError('Please select a project for the Project location'); return; }
     setSaving(true); setError('');
     try {
       const payload = {
@@ -191,6 +195,7 @@ export default function OfficeVisitDialog({
         agencyId: agency?.id,
         saleIds: sales.map((s) => s.id),
         purpose: [entryType, ...purposes].join(','), location,
+        locationDetail: location === 'project' ? (locationDetail || undefined) : null,
         leadId: leadId || undefined,
         note: note.trim() || undefined,
         result: result.trim() || undefined,
@@ -305,12 +310,20 @@ export default function OfficeVisitDialog({
             renderInput={(p) => <TextField {...p} label="Sales (owner) — assign one or more" size="small" />}
           />
 
-          {/* Location */}
+          {/* Location — Branch retired; choosing Project requires picking one project */}
           <Box>
             <Typography variant="subtitle2" gutterBottom>Location</Typography>
-            <ToggleButtonGroup size="small" exclusive value={location} onChange={(_, v) => v && setLocation(v)}>
-              {LOCATIONS.map((l) => <ToggleButton key={l.key} value={l.key}>{l.label}</ToggleButton>)}
+            <ToggleButtonGroup size="small" exclusive value={location}
+              onChange={(_, v) => { if (!v) return; setLocation(v); if (v !== 'project') setLocationDetail(''); }}>
+              {LOCATIONS.filter((l) => l.key !== 'branch').map((l) => <ToggleButton key={l.key} value={l.key}>{l.label}</ToggleButton>)}
             </ToggleButtonGroup>
+            {location === 'project' && (
+              <TextField select label="Project *" size="small" fullWidth sx={{ mt: 1.5 }}
+                value={locationDetail} onChange={(e) => setLocationDetail(e.target.value)}>
+                <MenuItem value=""><em>— Select project —</em></MenuItem>
+                {PROJECTS.map((p) => <MenuItem key={p} value={p}>{p}</MenuItem>)}
+              </TextField>
+            )}
           </Box>
 
           {/* Photos */}

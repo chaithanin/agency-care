@@ -50,7 +50,7 @@ export interface OfficeVisitInput {
   leadId?: string;
   purpose: string;
   location: string;
-  locationDetail?: string;
+  locationDetail?: string | null;
   note?: string;
   result?: string;
   nextAction?: string;

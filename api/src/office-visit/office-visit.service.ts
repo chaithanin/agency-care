@@ -243,7 +243,8 @@ export class OfficeVisitService {
     if (!isAdmin) where.OR = [{ saleId: userId }, { createdById: userId }];
     else if (q.saleId) where.saleId = q.saleId;
     if (q.agencyId) where.agencyId = q.agencyId;
-    if (q.purpose) where.purpose = q.purpose;
+    // Type filter = Visit Type (entry token), which is the FIRST token of the stored purpose string.
+    if (q.purpose) where.purpose = { startsWith: q.purpose };
     if (q.status) where.status = q.status;
     if (q.from || q.to) {
       where.visitAt = {};
