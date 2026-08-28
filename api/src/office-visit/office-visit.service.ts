@@ -158,11 +158,17 @@ export class OfficeVisitService {
         : null;
       let leadId = created.leadId ?? null;
       if (!leadId) {
+        // Match an EXISTING lead by phone OR name — but never CREATE one here. Sales do not register leads
+        // (Agency Support does); silently creating a lead per walk-in was the source of duplicates.
         const digits = String(created.customerPhone ?? '').replace(/\D/g, '');
-        if (digits.length >= 6) {
-          const tail = digits.slice(-8);
+        const tail = digits.length >= 6 ? digits.slice(-8) : null;
+        const nameNorm = String(created.customerName ?? '').trim();
+        const or: Record<string, unknown>[] = [];
+        if (tail) or.push({ phone: { contains: tail } }, { mobile: { contains: tail } });
+        if (nameNorm) or.push({ name: { equals: nameNorm, mode: 'insensitive' } });
+        if (or.length) {
           const lead = await this.db.customerLead.findFirst({
-            where: { OR: [{ phone: { contains: tail } }, { mobile: { contains: tail } }] },
+            where: { OR: or },
             select: { id: true }, orderBy: { createdAt: 'desc' },
           }).catch(() => null);
           leadId = lead?.id ?? null;
@@ -171,17 +177,8 @@ export class OfficeVisitService {
       if (leadId) {
         // existing lead → (re)assign to this sales owner for follow-up
         if (saleEmp) await this.db.customerLead.update({ where: { id: leadId }, data: { ownerIds: [saleEmp.id], lastContactedAt: new Date() } }).catch(() => {});
-      } else {
-        // no match → create a new Lead owned by the sales rep
-        const lead = await this.db.customerLead.create({
-          data: {
-            name: created.customerName || 'Old Customer', phone: created.customerPhone || null,
-            primaryType: 'lead', status: 'active', source: 'office_visit',
-            ownerIds: saleEmp ? [saleEmp.id] : [], lastContactedAt: new Date(),
-          } as never,
-        }).catch(() => null);
-        leadId = lead?.id ?? null;
       }
+      // No match → the Office Visit is saved standalone (keeps the visitor name/phone on the record).
       if (leadId && leadId !== created.leadId) {
         await this.db.officeVisit.update({ where: { id: created.id }, data: { leadId } }).catch(() => {});
         created.leadId = leadId;
