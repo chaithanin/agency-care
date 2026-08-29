@@ -144,11 +144,17 @@ interface Rec { id: string; kind: string; data: any; status?: string; dueDate?: 
 
 export default function CustomerRecords({ customerId, kind }: { customerId: string; kind: string }) {
   const schema = SCHEMAS[kind];
+  const isNote = kind === 'conversation'; // General Note → simple free-text thread (plain team notes)
   const [rows, setRows] = useState<Rec[]>([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState<any>({});
+  // General Note single-box editor state
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [noteEditId, setNoteEditId] = useState<string | null>(null);
+  const [noteText, setNoteText] = useState('');
+  const [noteBusy, setNoteBusy] = useState(false);
 
   const load = () => {
     setLoading(true);
@@ -173,6 +179,77 @@ export default function CustomerRecords({ customerId, kind }: { customerId: stri
     } catch (e) { setErr(errMsg(e)); }
   };
   const del = async (id: string) => { await api.delete(`/customer-leads/records/${id}`); load(); };
+
+  // ── General Note (plain team notes) — single free-text box for Add & Edit ──
+  const noteText_ = (r: Rec) => String(r.data?.note ?? '');
+  const openNoteNew = () => { setNoteEditId(null); setNoteText(''); setErr(''); setNoteOpen(true); };
+  const openNoteEdit = (r: Rec) => { setNoteEditId(r.id); setNoteText(noteText_(r)); setErr(''); setNoteOpen(true); };
+  const saveNote = async () => {
+    const text = noteText.trim();
+    if (!text) { setErr('Please enter a note'); return; }
+    setNoteBusy(true); setErr('');
+    try {
+      if (noteEditId) {
+        // merge — preserve any other fields the record may carry
+        const orig = rows.find((r) => r.id === noteEditId)?.data ?? {};
+        await api.patch(`/customer-leads/records/${noteEditId}`, { data: { ...orig, note: text } });
+      } else {
+        await api.post(`/customer-leads/${customerId}/records`, { kind: 'conversation', data: { note: text } });
+      }
+      setNoteOpen(false); load();
+    } catch (e) { setErr(errMsg(e)); } finally { setNoteBusy(false); }
+  };
+
+  if (isNote) {
+    // Show ONLY plain team notes (records with a free-text `note`). Structured conversation logs
+    // (e.g. from the Visit Wizard) are excluded here — they remain in the Activity view.
+    const notes = rows.filter((r) => {
+      const n = r.data?.note;
+      return typeof n === 'string' && n.trim().length > 0;
+    });
+    return (
+      <Box>
+        <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
+          <Typography variant="subtitle2" fontWeight={700}>General Note ({notes.length})</Typography>
+          <Button size="small" startIcon={<AddIcon />} variant="contained" onClick={openNoteNew}>Add</Button>
+        </Stack>
+        {loading ? <Box sx={{ textAlign: 'center', py: 3 }}><CircularProgress size={22} /></Box>
+          : notes.length === 0 ? <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>No notes yet</Typography>
+          : (
+            <Stack spacing={1}>
+              {notes.map((r) => (
+                <Paper key={r.id} variant="outlined" sx={{ p: 1.5, cursor: 'pointer', '&:hover': { borderColor: 'primary.main' } }} onClick={() => openNoteEdit(r)}>
+                  <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
+                    <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', flex: 1 }}>{noteText_(r)}</Typography>
+                    <Stack direction="row">
+                      <IconButton size="small" onClick={(e) => { e.stopPropagation(); openNoteEdit(r); }}><EditIcon fontSize="small" /></IconButton>
+                      <IconButton size="small" color="error" onClick={(e) => { e.stopPropagation(); del(r.id); }}><DeleteIcon fontSize="small" /></IconButton>
+                    </Stack>
+                  </Stack>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+                    {new Date(r.createdAt).toLocaleString('en-GB')}
+                  </Typography>
+                </Paper>
+              ))}
+            </Stack>
+          )}
+
+        <Dialog open={noteOpen} onClose={() => !noteBusy && setNoteOpen(false)} maxWidth="sm" fullWidth>
+          <DialogTitle>{noteEditId ? 'Edit General Note' : 'Add General Note'}</DialogTitle>
+          <DialogContent>
+            {err && <Alert severity="error" sx={{ mb: 1.5, mt: 1 }} onClose={() => setErr('')}>{err}</Alert>}
+            <TextField autoFocus fullWidth multiline minRows={4} label="Note" sx={{ mt: 1 }}
+              value={noteText} onChange={(e) => setNoteText(e.target.value)}
+              placeholder="Add a note about this lead — shared with the team…" />
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setNoteOpen(false)} disabled={noteBusy}>Cancel</Button>
+            <Button variant="contained" onClick={saveNote} disabled={noteBusy || !noteText.trim()}>Save</Button>
+          </DialogActions>
+        </Dialog>
+      </Box>
+    );
+  }
 
   if (!schema) return <Typography variant="body2" color="text.secondary">Not supported yet</Typography>;
 

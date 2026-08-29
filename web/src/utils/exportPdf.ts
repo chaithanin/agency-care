@@ -23,6 +23,14 @@ const shot = (el: HTMLElement) =>
          [class*="MuiChip-${cls}"] * { color: ${c} !important; -webkit-text-fill-color: ${c} !important; }`;
       style.textContent = `
         * { color: #1a1a1a !important; -webkit-text-fill-color: #1a1a1a !important; border-color: #d0d5dd !important; }
+        /* Anything marked .pdf-hide (e.g. row action buttons, the on-screen status Chip) is dropped. */
+        .pdf-hide { display: none !important; }
+        /* .pdf-only is hidden on screen — reveal it in the export (plain text html2canvas renders reliably).
+           Class-level colour rules beat the blanket dark-text rule, so status stays colour-coded. */
+        .pdf-only { display: inline !important; font-weight: 700 !important; }
+        .pdf-st-ok { color: #15803d !important; -webkit-text-fill-color: #15803d !important; }
+        .pdf-st-warn { color: #b45309 !important; -webkit-text-fill-color: #b45309 !important; }
+        .pdf-st-muted { color: #6b7280 !important; -webkit-text-fill-color: #6b7280 !important; }
         [class*="MuiPaper-root"], [class*="MuiCard-root"], [class*="MuiTableCell"], [class*="MuiTable-root"],
         table, td, th, tr, [data-report-page] { background-color: #ffffff !important; box-shadow: none !important; }
         [class*="MuiChip-root"] { background-color: #ffffff !important; box-shadow: none !important; }

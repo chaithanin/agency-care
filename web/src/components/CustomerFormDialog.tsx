@@ -1,14 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Dialog, DialogTitle, DialogContent, DialogActions, Button, Stack, TextField,
   Select, MenuItem, FormControl, InputLabel, Chip, Box, Autocomplete, Divider, Typography,
-  Alert, AlertTitle,
+  Alert, AlertTitle, IconButton,
 } from '@mui/material';
 import Block from '@mui/icons-material/Block';
+import AddPhotoAlternateIcon from '@mui/icons-material/AddPhotoAlternate';
+import CloseRoundedIcon from '@mui/icons-material/Close';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useDraft } from '../hooks/useDraft';
 import ProjectMultiSelect from './ProjectMultiSelect';
+import { uploadLeadPhoto, createLeadPhotoRecord, validatePhoto, PHOTO_ACCEPT } from '../api/leadPhotos';
 
 interface Emp { id: string; name: string; code: string }
 interface DupMatch {
@@ -101,6 +104,12 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
   const [employees, setEmployees] = useState<Emp[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // Photo Evidence — files staged on the form, uploaded to private storage on save
+  const [photos, setPhotos] = useState<{ file: File; url: string }[]>([]);
+  const photoInput = useRef<HTMLInputElement>(null);
+  const photosRef = useRef<{ file: File; url: string }[]>([]);
+  photosRef.current = photos;
+  useEffect(() => () => { photosRef.current.forEach((p) => URL.revokeObjectURL(p.url)); }, []); // revoke on unmount only
   const editing = !!id;
   // Agency Support กรอกแค่ Lead Source / Contact / Assignment — ที่เหลือให้ Sales/Closer ที่ถูก assign ทำต่อ
   const { user } = useAuth();
@@ -109,7 +118,9 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
     || user?.employee?.position === 'agency_support_manager';
 
   useEffect(() => {
-    api.get<Emp[]>('/employees').then((r) => setEmployees(r.data ?? [])).catch(() => {});
+    // /employees/options → id/name/code for any authenticated user (Sales included), so the
+    // Sales/Closer chips resolve to names instead of raw IDs.
+    api.get<Emp[]>('/employees/options').then((r) => setEmployees(r.data ?? [])).catch(() => {});
     if (id) {
       api.get(`/customer-leads/${id}`).then((r) => {
         const d = r.data;
@@ -219,6 +230,13 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
       if (generalNote && leadId) {
         await api.post(`/customer-leads/${leadId}/records`, { kind: 'conversation', data: { note: generalNote } }).catch(() => {});
       }
+      // Photo Evidence → upload each staged image to private storage + store a `photo` record
+      if (leadId && photos.length) {
+        for (const p of photos) {
+          try { const up = await uploadLeadPhoto(p.file); await createLeadPhotoRecord(leadId, { ...up, uploadedByName: user?.name }); }
+          catch { /* best-effort — a failed photo shouldn't block the lead save */ }
+        }
+      }
       onSaved(); onClose();
     } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
   };
@@ -232,6 +250,19 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
   };
 
   const upd = (k: keyof CustomerForm, v: any) => setForm((f) => ({ ...f, [k]: v }));
+
+  const pickPhotos = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    const add: { file: File; url: string }[] = [];
+    for (const file of files) {
+      const bad = validatePhoto(file);
+      if (bad) { setError(bad); continue; }
+      add.push({ file, url: URL.createObjectURL(file) });
+    }
+    if (add.length) setPhotos((p) => [...p, ...add]);
+  };
+  const removePhoto = (url: string) => setPhotos((p) => { URL.revokeObjectURL(url); return p.filter((x) => x.url !== url); });
 
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth={false} PaperProps={{ sx: { width: '100%', maxWidth: 780 } }}>
@@ -456,6 +487,31 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
           <TextField label="General Note" size="small" fullWidth multiline minRows={3}
             value={form.note} onChange={(e) => upd('note', e.target.value)}
             placeholder="Add a note about this lead — shared with the team in the General Note thread…" />
+
+          {/* Photo Evidence — e.g. SNS conversation screenshots. Stored privately; shown in the lead's Photo Evidence tab. */}
+          <Divider textAlign="left"><Typography variant="caption">Photo Evidence</Typography></Divider>
+          <Box>
+            <Button size="small" variant="outlined" startIcon={<AddPhotoAlternateIcon />} onClick={() => photoInput.current?.click()}>
+              Add photos
+            </Button>
+            <input ref={photoInput} type="file" accept={PHOTO_ACCEPT} multiple hidden onChange={pickPhotos} />
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+              JPG / PNG / WEBP, up to 2 MB each (e.g. screenshots of the online conversation).
+            </Typography>
+            {photos.length > 0 && (
+              <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(84px, 1fr))', gap: 1, mt: 1 }}>
+                {photos.map((p) => (
+                  <Box key={p.url} sx={{ position: 'relative', pt: '100%', borderRadius: 1, overflow: 'hidden', border: '1px solid', borderColor: 'divider' }}>
+                    <Box component="img" src={p.url} alt={p.file.name} sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+                    <IconButton size="small" onClick={() => removePhoto(p.url)}
+                      sx={{ position: 'absolute', top: 2, right: 2, bgcolor: 'rgba(0,0,0,0.45)', color: '#fff', '&:hover': { bgcolor: 'rgba(0,0,0,0.65)' } }}>
+                      <CloseRoundedIcon sx={{ fontSize: 14 }} />
+                    </IconButton>
+                  </Box>
+                ))}
+              </Box>
+            )}
+          </Box>
 
           {!isAgencySupport && (<>
           <Divider textAlign="left"><Typography variant="caption">Lead Qualification</Typography></Divider>

@@ -703,6 +703,12 @@ export class CustomerLeadService {
   async update(id: string, dto: any, user?: EditUser) {
     await this.assertLeadAccess(id, user);
     const userId = user?.id;
+    // Reassignment tracking — capture the Sales/Closer assignment before the update so we can log
+    // a clean before→after (with names) if it changes.
+    const trackAssign = dto.ownerIds !== undefined || dto.closerIds !== undefined;
+    const beforeAssign = trackAssign
+      ? await this.prisma.customerLead.findUnique({ where: { id }, select: { ownerIds: true, closerIds: true } })
+      : null;
     // National ID / Tax ID: ถ้ามีการแก้ ต้องไม่ซ้ำกับ lead อื่น
     if (dto.nationalId !== undefined) {
       dto.nationalId = normId(dto.nationalId) || null;
@@ -764,6 +770,29 @@ export class CustomerLeadService {
         ? { closed: true, status: updated.status, lostReason: dto.lostReason ?? updated.lostReason }
         : {}),
     });
+    // Reassignment tracking — if Sales/Closer actually changed, log a dedicated, readable audit
+    // entry with names (before → after). Surfaced in the deal timeline.
+    if (trackAssign && beforeAssign) {
+      const bOwn = beforeAssign.ownerIds ?? [];
+      const aOwn = dto.ownerIds !== undefined ? (updated.ownerIds ?? []) : bOwn;
+      const bClo = beforeAssign.closerIds ?? [];
+      const aClo = dto.closerIds !== undefined ? (updated.closerIds ?? []) : bClo;
+      const same = (x: string[], y: string[]) => JSON.stringify([...x].sort()) === JSON.stringify([...y].sort());
+      const salesChanged = dto.ownerIds !== undefined && !same(bOwn, aOwn);
+      const closerChanged = dto.closerIds !== undefined && !same(bClo, aClo);
+      if (salesChanged || closerChanged) {
+        const ids = [...new Set([...bOwn, ...aOwn, ...bClo, ...aClo])];
+        const emps = ids.length
+          ? await this.prisma.employee.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }).catch(() => [])
+          : [];
+        const nm = new Map(emps.map((e) => [e.id, e.name]));
+        const names = (arr: string[]) => arr.map((i) => nm.get(i) ?? i).join(', ') || '—';
+        const meta: Record<string, unknown> = {};
+        if (salesChanged) meta.sales = `${names(bOwn)} → ${names(aOwn)}`;
+        if (closerChanged) meta.closer = `${names(bClo)} → ${names(aClo)}`;
+        void this.audit.log(userId, 'assign', 'customer_lead', id, meta);
+      }
+    }
     return updated;
   }
 
@@ -792,6 +821,16 @@ export class CustomerLeadService {
     const rec = await this.prisma.customerRecord.findUnique({ where: { id: recordId }, select: { customerLeadId: true } });
     if (!rec) throw new NotFoundException('Record not found');
     await this.assertLeadAccess(rec.customerLeadId, user);
+  }
+
+  /** Access-checked fetch of a photo-evidence record → returns its stored { path, type }. */
+  async getPhotoRecord(recordId: string, user?: EditUser): Promise<{ path: string; type?: string }> {
+    await this.assertRecordAccess(recordId, user);
+    const rec = await this.prisma.customerRecord.findUnique({ where: { id: recordId }, select: { kind: true, data: true } });
+    if (!rec || rec.kind !== 'photo') throw new NotFoundException('Photo not found');
+    const data = (rec.data ?? {}) as { path?: string; type?: string };
+    if (!data.path) throw new NotFoundException('Photo file missing');
+    return { path: data.path, type: data.type };
   }
 
   async createRecord(customerLeadId: string, userId: string, dto: { kind: string; data?: any; status?: string; dueDate?: string }, user?: EditUser) {

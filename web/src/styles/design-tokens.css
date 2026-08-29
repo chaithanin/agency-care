@@ -133,3 +133,8 @@ body {
   /* Any horizontally-overflowing block gets momentum scroll instead of clipping */
   .MuiTableContainer-root { -webkit-overflow-scrolling: touch; }
 }
+
+/* PDF-export helpers: `.pdf-only` is hidden on screen and revealed only inside the
+   html2canvas clone (see utils/exportPdf.ts), so exports can show plain text where the
+   live UI shows a component (e.g. a status Chip) that html2canvas can't reliably paint. */
+.pdf-only { display: none; }

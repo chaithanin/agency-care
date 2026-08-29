@@ -114,8 +114,9 @@ export class DealsController {
     return this.service.applyAiProbability(user, id);
   }
 
-  // ส่ง deal เข้า CTN Booking system (Google Sheet)
+  // ส่ง deal เข้า CTN Booking system (Google Sheet) — Manager/Admin only (ไม่รวม closer/sales)
   @Post(':id/send-to-booking')
+  @Roles('manager', 'super_admin', 'admin')
   sendToBooking(@CurrentUser() user: RequestUser, @Param('id') id: string) {
     return this.service.sendToBookingSystem(user, id);
   }

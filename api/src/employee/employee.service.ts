@@ -19,6 +19,17 @@ export class EmployeeService {
     });
   }
 
+  /**
+   * Minimal roster for name resolution + assignment pickers — id/name/code only.
+   * Safe for any authenticated user (no email/role/status), unlike the full list().
+   */
+  options() {
+    return this.prisma.employee.findMany({
+      orderBy: { code: 'asc' },
+      select: { id: true, name: true, code: true },
+    });
+  }
+
   async get(id: string) {
     const emp = await this.prisma.employee.findUnique({
       where: { id },

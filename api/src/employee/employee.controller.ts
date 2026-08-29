@@ -14,6 +14,14 @@ export class EmployeeController {
     return this.service.list();
   }
 
+  // Minimal id/name/code roster for name resolution + assignment pickers.
+  // @Roles() (empty) overrides the class-level admin/closer restriction → any authenticated user.
+  @Get('options')
+  @Roles()
+  options() {
+    return this.service.options();
+  }
+
   @Get(':id')
   get(@Param('id') id: string) {
     return this.service.get(id);

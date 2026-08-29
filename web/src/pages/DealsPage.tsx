@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import {
   Box, Typography, Card, CardContent, Chip, Stack, Avatar, AvatarGroup, TextField, MenuItem,
   CircularProgress, Alert, Snackbar, IconButton, Tooltip, Button, Dialog, DialogTitle,
-  DialogContent, DialogActions, FormControlLabel, Checkbox, Divider, Drawer, InputAdornment, Menu,
+  DialogContent, DialogActions, FormControlLabel, Checkbox, Divider, InputAdornment, Menu,
+  useMediaQuery, useTheme,
 } from '@mui/material';
 import { DragDropContext, Droppable, Draggable, DropResult } from 'react-beautiful-dnd';
 import SettingsIcon from '@mui/icons-material/Settings';
@@ -973,6 +974,10 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
 
   // ── Conversation minutes (shared with the Customer's Conversation tab) ──
   const { user } = useAuth();
+  const theme = useTheme();
+  const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
+  // "Send to Booking" is Manager/Admin only (excludes Closer/Sales) — stricter than isManager.
+  const canSendBooking = ['manager', 'admin', 'super_admin'].includes(user?.role ?? '');
   const isAgencySupport = user?.employee?.position === 'agency_support';
   const canEditConv = isManager || !isAgencySupport; // Management + Sales edit/delete; Agency Support view-only
   const [noteText, setNoteText] = useState('');
@@ -1080,9 +1085,9 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
   };
 
   return (
-    <Drawer anchor="right" open onClose={onClose} PaperProps={{ sx: { width: { xs: '100%', sm: 460 } } }}>
-      <Box sx={{ p: 2 }}>
-        <Stack direction="row" alignItems="center" sx={{ mb: 1 }}>
+    <Dialog open onClose={onClose} maxWidth="md" fullWidth fullScreen={fullScreen}>
+      <DialogTitle sx={{ pr: 1, py: 1.5 }}>
+        <Stack direction="row" alignItems="center" spacing={1}>
           <Typography variant="h6" fontWeight={700} sx={{ flex: 1 }} noWrap>
             {d?.customerName || d?.dealName || d?.bookingNo || 'Deal'}
           </Typography>
@@ -1093,6 +1098,8 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
           )}
           <IconButton onClick={onClose}><CloseIcon /></IconButton>
         </Stack>
+      </DialogTitle>
+      <DialogContent dividers>
 
         {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
         {!data && <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress /></Box>}
@@ -1127,24 +1134,29 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
             )}
 
             <Stack spacing={1.5}>
-              <TextField size="small" label="Deal name" value={form.dealName} onChange={f('dealName')} fullWidth />
-              <TextField
-                size="small" select label="Follow-up / Report Status"
-                value={form.reportStatus ?? ''} onChange={f('reportStatus')} fullWidth
-                helperText="Sales follow-up status — moves the deal to the matching Kanban stage"
-              >
-                <MenuItem value=""><em>— Not set —</em></MenuItem>
-                {REPORT_STATUS_OPTS.map((o) => <MenuItem key={o.key} value={o.key}>{o.label}</MenuItem>)}
-              </TextField>
-              <TextField
-                size="small" select label="Quota category"
-                value={form.quotaCategory ?? ''} onChange={f('quotaCategory')} fullWidth
-                helperText="Ownership quota interest — feeds CRM 360° Interested Project vs. Quota"
-              >
-                <MenuItem value=""><em>— Not set —</em></MenuItem>
-                {QUOTA_CATEGORIES.map((q) => <MenuItem key={q} value={q}>{q}</MenuItem>)}
-              </TextField>
-              <TextField size="small" label="Customer phone" value={form.customerPhone} onChange={f('customerPhone')} fullWidth />
+              {/* two-column field rows — roomier than the old single-column drawer */}
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+                <TextField size="small" label="Deal name" value={form.dealName} onChange={f('dealName')} fullWidth />
+                <TextField size="small" label="Customer phone" value={form.customerPhone} onChange={f('customerPhone')} fullWidth />
+              </Stack>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+                <TextField
+                  size="small" select label="Follow-up / Report Status"
+                  value={form.reportStatus ?? ''} onChange={f('reportStatus')} fullWidth
+                  helperText="Sales follow-up status — moves the deal to the matching Kanban stage"
+                >
+                  <MenuItem value=""><em>— Not set —</em></MenuItem>
+                  {REPORT_STATUS_OPTS.map((o) => <MenuItem key={o.key} value={o.key}>{o.label}</MenuItem>)}
+                </TextField>
+                <TextField
+                  size="small" select label="Quota category"
+                  value={form.quotaCategory ?? ''} onChange={f('quotaCategory')} fullWidth
+                  helperText="Ownership quota interest — feeds CRM 360° Interested Project vs. Quota"
+                >
+                  <MenuItem value=""><em>— Not set —</em></MenuItem>
+                  {QUOTA_CATEGORIES.map((q) => <MenuItem key={q} value={q}>{q}</MenuItem>)}
+                </TextField>
+              </Stack>
               <TextField
                 size="small" label="Objection / reason not booked" value={form.objection}
                 onChange={f('objection')} fullWidth multiline minRows={2}
@@ -1277,17 +1289,6 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
                 <TextField size="small" type="number" label="Cash Bonus" value={form.cashBonus} onChange={f('cashBonus')} sx={{ flex: 1 }} />
                 <TextField size="small" type="number" label="Units" value={form.unitCount} onChange={f('unitCount')} sx={{ width: 90 }} />
               </Stack>
-              <Button variant="contained" onClick={save} disabled={saving}>
-                {saving ? 'Saving…' : 'Save'}
-              </Button>
-              {/* ส่ง deal เข้า CTN Booking system (Google Sheet) */}
-              <Button variant="outlined" color="secondary" onClick={sendToBooking} disabled={sending}
-                startIcon={sending ? <CircularProgress size={14} /> : <SendIcon fontSize="small" />}>
-                {data.deal.bookingSyncedAt
-                  ? `Re-send to Booking System (sent ${new Date(data.deal.bookingSyncedAt).toLocaleDateString('en-GB')})`
-                  : 'Send to Booking System'}
-              </Button>
-              {sendMsg && <Typography variant="caption" color={sendMsg.startsWith('✓') ? 'success.main' : 'text.secondary'}>{sendMsg}</Typography>}
             </Stack>
 
             <Divider sx={{ my: 2 }} />
@@ -1431,8 +1432,23 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
             </Stack>
           </>
         )}
-      </Box>
-    </Drawer>
+      </DialogContent>
+      <DialogActions sx={{ px: 2, py: 1.5, gap: 1, flexWrap: 'wrap' }}>
+        {sendMsg && (
+          <Typography variant="caption" sx={{ mr: 'auto' }} color={sendMsg.startsWith('✓') ? 'success.main' : 'text.secondary'}>{sendMsg}</Typography>
+        )}
+        {d && canSendBooking && (
+          <Button variant="outlined" color="secondary" onClick={sendToBooking} disabled={sending}
+            startIcon={sending ? <CircularProgress size={14} /> : <SendIcon fontSize="small" />}>
+            {data?.deal?.bookingSyncedAt
+              ? `Re-send to Booking (sent ${new Date(data.deal.bookingSyncedAt).toLocaleDateString('en-GB')})`
+              : 'Send to Booking'}
+          </Button>
+        )}
+        <Button onClick={onClose}>Close</Button>
+        {d && <Button variant="contained" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>}
+      </DialogActions>
+    </Dialog>
   );
 }
 

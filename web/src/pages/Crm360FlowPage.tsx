@@ -167,10 +167,15 @@ function SplitBar({ label, value, segs }: { label: string; value: number; segs: 
 // ── header filter controls (Phase 2) ───────────────────────────────────────────────
 function FilterPill({ label, value, active, onClick }: { label: string; value: string; active?: boolean; onClick: (e: React.MouseEvent<HTMLElement>) => void }) {
   return (
-    <Stack onClick={onClick} direction="row" alignItems="center" gap={1} sx={{ bgcolor: active ? '#25406b' : '#172033', border: '1px solid', borderColor: active ? '#3b5b8f' : '#2b3a55', borderRadius: 1, px: 1.5, py: 0.85, cursor: 'pointer', userSelect: 'none', '&:hover': { borderColor: '#3b5b8f' } }}>
-      <Typography sx={{ fontSize: 10, fontWeight: 700, letterSpacing: '.09em', color: '#94a3b8' }}>{label}</Typography>
-      <Typography sx={{ fontSize: 12, fontWeight: 600, maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{value}</Typography>
-      <KeyboardArrowDownRoundedIcon sx={{ fontSize: 15, color: '#64748b' }} />
+    <Stack onClick={onClick} direction="row" alignItems="center" gap={1} sx={{
+      bgcolor: active ? (t) => alpha(t.palette.primary.main, 0.12) : 'background.paper',
+      border: '1px solid', borderColor: active ? 'primary.main' : 'divider',
+      borderRadius: 1, px: 1.5, py: 0.85, cursor: 'pointer', userSelect: 'none',
+      '&:hover': { borderColor: 'primary.main' },
+    }}>
+      <Typography sx={{ fontSize: 10, fontWeight: 700, letterSpacing: '.09em', color: 'text.secondary' }}>{label}</Typography>
+      <Typography sx={{ fontSize: 12, fontWeight: 600, color: 'text.primary', maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{value}</Typography>
+      <KeyboardArrowDownRoundedIcon sx={{ fontSize: 15, color: 'text.disabled' }} />
     </Stack>
   );
 }
@@ -464,13 +469,13 @@ export default function Crm360FlowPage() {
 
   return (
     <Box id="crm360-report" sx={{ pb: 6 }}>
-      {/* ── header band (dark navy) with filters + export ── */}
-      <Box sx={{ background: 'linear-gradient(120deg,#0f172a,#111c33)', color: '#fff', borderRadius: 2, px: 3, py: 2, mb: 3 }}>
+      {/* ── header band (theme-aware card) with filters + export ── */}
+      <Box sx={{ bgcolor: 'background.paper', color: 'text.primary', border: '1px solid', borderColor: 'divider', borderRadius: 2, px: 3, py: 2, mb: 3 }}>
         <Stack direction="row" alignItems="center" gap={2} flexWrap="wrap">
-          <Box sx={{ width: 34, height: 34, borderRadius: 1.25, bgcolor: '#1e293b', border: '1px solid #334155', display: 'grid', placeContent: 'center', fontWeight: 700, color: h.goldDark }}>C</Box>
+          <Box sx={{ width: 34, height: 34, borderRadius: 1.25, bgcolor: 'action.hover', border: '1px solid', borderColor: 'divider', display: 'grid', placeContent: 'center', fontWeight: 700, color: h.goldDark }}>C</Box>
           <Box>
             <Typography sx={{ fontSize: 18, fontWeight: 700, letterSpacing: '-.01em' }}>CRM Report — {periodLabel}</Typography>
-            <Typography sx={{ fontSize: 11.5, color: '#94a3b8' }}>Executive 360° · visitor → source → purpose → owner → result</Typography>
+            <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>Executive 360° · visitor → source → purpose → owner → result</Typography>
           </Box>
           <Box sx={{ flex: 1 }} />
         </Stack>
@@ -485,7 +490,7 @@ export default function Crm360FlowPage() {
           <Stack
             direction="row" alignItems="center" gap={0.75}
             onClick={(e) => !exporting && setExportAnchor(e.currentTarget)}
-            sx={{ bgcolor: '#fff', color: '#0f172a', borderRadius: 1, px: 2, py: 0.9, fontSize: 12, fontWeight: 700, cursor: exporting ? 'default' : 'pointer', opacity: exporting ? 0.6 : 1 }}
+            sx={{ bgcolor: 'primary.main', color: 'primary.contrastText', borderRadius: 1, px: 2, py: 0.9, fontSize: 12, fontWeight: 700, cursor: exporting ? 'default' : 'pointer', opacity: exporting ? 0.6 : 1, '&:hover': { bgcolor: 'primary.dark' } }}
           >
             <FileDownloadRoundedIcon sx={{ fontSize: 16 }} /> {exporting ? 'Exporting…' : 'Export report'}
             <KeyboardArrowDownRoundedIcon sx={{ fontSize: 16 }} />
@@ -534,13 +539,13 @@ export default function Crm360FlowPage() {
           {/* right: flow */}
           <Box>
             {/* total visitor hero */}
-            <Box sx={{ maxWidth: 440, mx: 'auto', background: 'linear-gradient(150deg,#0f172a,#1e293b)', color: '#fff', borderRadius: 2, p: 2.25 }}>
-              <Typography sx={{ fontSize: 10, fontFamily: 'ui-monospace,Menlo,monospace', letterSpacing: '.16em', color: '#94a3b8', textAlign: 'center' }}>TOTAL VISITORS</Typography>
+            <Box sx={{ maxWidth: 440, mx: 'auto', bgcolor: 'background.paper', color: 'text.primary', border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 2.25 }}>
+              <Typography sx={{ fontSize: 10, fontFamily: 'ui-monospace,Menlo,monospace', letterSpacing: '.16em', color: 'text.secondary', textAlign: 'center' }}>TOTAL VISITORS</Typography>
               <Typography sx={{ fontSize: 44, fontWeight: 700, textAlign: 'center', lineHeight: 1.05, mt: 0.5 }}>{heroTotal}</Typography>
-              <Typography sx={{ fontSize: 11, color: '#22c55e', textAlign: 'center' }}>visitors · {periodShort}</Typography>
+              <Typography sx={{ fontSize: 11, color: h.green, textAlign: 'center' }}>visitors · {periodShort}</Typography>
               <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5, mt: 1.75 }}>
-                {[['● AGENCY', heroAgency, '#60a5fa'], ['● DIRECT CUSTOMER', heroCustomer, '#fbbf24']].map(([lab, val, col]) => (
-                  <Box key={lab as string} sx={{ bgcolor: '#172033', border: '1px solid #2b3a55', borderRadius: 1.25, p: 1.5, textAlign: 'center' }}>
+                {[['● AGENCY', heroAgency, h.blue], ['● DIRECT CUSTOMER', heroCustomer, h.gold]].map(([lab, val, col]) => (
+                  <Box key={lab as string} sx={{ bgcolor: 'action.hover', border: '1px solid', borderColor: 'divider', borderRadius: 1.25, p: 1.5, textAlign: 'center' }}>
                     <Typography sx={{ fontSize: 10, fontFamily: 'ui-monospace,Menlo,monospace', letterSpacing: '.1em', color: col as string }}>{lab}</Typography>
                     <Typography sx={{ fontSize: 26, fontWeight: 700, mt: 0.5 }}>{val}</Typography>
                   </Box>

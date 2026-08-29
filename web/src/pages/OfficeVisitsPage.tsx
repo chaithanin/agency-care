@@ -153,7 +153,7 @@ export default function OfficeVisitsPage() {
                 <TableCell>Sales</TableCell>
                 <TableCell align="center">Photos</TableCell>
                 <TableCell>Status</TableCell>
-                <TableCell align="right" />
+                <TableCell align="right" className="pdf-hide" />
               </TableRow>
             </TableHead>
             <TableBody>
@@ -177,16 +177,26 @@ export default function OfficeVisitsPage() {
                   <TableCell>{r.saleNames?.length ? r.saleNames.join(', ') : (r.saleName ?? '-')}</TableCell>
                   <TableCell align="center">{(r.photoCount ?? r.photos?.length ?? 0) > 0 ? `📷 ${r.photoCount ?? r.photos.length}` : '-'}</TableCell>
                   <TableCell>
+                    {/* On screen: the coloured Chip. In the PDF export: the `.pdf-only` word (html2canvas
+                        can't reliably paint a Chip label, so the pill printed empty — see exportPdf.ts). */}
                     {deleted ? (
-                      <Tooltip title={`${r.deleteReason ?? ''}${r.deletedByName ? ` — by ${r.deletedByName}` : ''}`}>
-                        <Chip size="small" variant="filled" color="default" label="🗑 Deleted" sx={{ fontWeight: 700 }} />
-                      </Tooltip>
+                      <>
+                        <Tooltip title={`${r.deleteReason ?? ''}${r.deletedByName ? ` — by ${r.deletedByName}` : ''}`}>
+                          <Chip className="pdf-hide" size="small" variant="filled" color="default" label="🗑 Deleted" sx={{ fontWeight: 700 }} />
+                        </Tooltip>
+                        <span className="pdf-only pdf-st-muted">🗑 Deleted</span>
+                      </>
                     ) : (
-                      <Chip size="small" variant="filled" color={r.status === 'completed' ? 'success' : 'warning'}
-                        label={r.status === 'completed' ? '✓ Completed' : '● Pending'} sx={{ fontWeight: 700 }} />
+                      <>
+                        <Chip className="pdf-hide" size="small" variant="filled" color={r.status === 'completed' ? 'success' : 'warning'}
+                          label={r.status === 'completed' ? '✓ Completed' : '● Pending'} sx={{ fontWeight: 700 }} />
+                        <span className={`pdf-only ${r.status === 'completed' ? 'pdf-st-ok' : 'pdf-st-warn'}`}>
+                          {r.status === 'completed' ? '✓ Completed' : '● Pending'}
+                        </span>
+                      </>
                     )}
                   </TableCell>
-                  <TableCell align="right">
+                  <TableCell align="right" className="pdf-hide">
                     {!deleted && canDelete(r) && (
                       <Tooltip title="Delete office visit">
                         <IconButton size="small" color="error" onClick={(e) => { e.stopPropagation(); setDeleteReason(''); setDeleteFor(r); }}>

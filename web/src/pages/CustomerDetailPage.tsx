@@ -21,6 +21,7 @@ import CreateWorkflowDialog from '../components/CreateWorkflowDialog';
 import CustomerRecords from '../components/CustomerRecords';
 import QuotationTab from '../components/QuotationTab';
 import DealTimeline from '../components/DealTimeline';
+import LeadPhotosTab from '../components/LeadPhotosTab';
 import { channelLabel } from '../api/officeVisits';
 
 const LEAD_SOURCE_LABEL: Record<string, string> = { agency: 'Agency', online: 'Online', walk_in: 'Walk-in', other: 'Other' };
@@ -36,8 +37,8 @@ function sourceDisplay(c: any): string {
 const PIPELINE = ['lead', 'prospect', 'customer'];
 const PIPELINE_LABEL: Record<string, string> = { lead: 'Lead', prospect: 'Prospect', customer: 'Customer' };
 // tabs implemented now vs planned (kept visible so the structure matches the spec)
-const TABS = ['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'General Note', 'Activity', 'Quotation', 'Sales Order', 'Contract'];
-const IMPLEMENTED = new Set(['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'General Note', 'Activity', 'Quotation', 'Sales Order', 'Contract']);
+const TABS = ['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'General Note', 'Photo Evidence', 'Activity', 'Quotation', 'Sales Order', 'Contract'];
+const IMPLEMENTED = new Set(['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'General Note', 'Photo Evidence', 'Activity', 'Quotation', 'Sales Order', 'Contract']);
 // map tab name → generic record kind (Quotation/Sales Order use the custom QuotationTab)
 const TAB_KIND: Record<string, string> = { Contact: 'contact', Address: 'address', Deal: 'deal', Task: 'task', 'General Note': 'conversation', Contract: 'contract' };
 const QUOTE_KIND: Record<string, string> = { Quotation: 'quotation', 'Sales Order': 'sales_order' };
@@ -191,6 +192,7 @@ export default function CustomerDetailPage() {
                 <CustomerRecords customerId={c.id} kind={TAB_KIND[tab]} />
               </Box>
             )}
+            {tab === 'Photo Evidence' && <LeadPhotosTab leadId={c.id} />}
             {QUOTE_KIND[tab] && <QuotationTab customerId={c.id} kind={QUOTE_KIND[tab]} />}
             {tab === 'Activity' && (
               <Box>

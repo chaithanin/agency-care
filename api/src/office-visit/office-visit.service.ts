@@ -316,6 +316,7 @@ export class OfficeVisitService {
       },
     });
     // Report Status → เขียนลงที่ lead ที่ผูก (หรือจับคู่ด้วยเบอร์) เหมือนตอนสร้าง
+    let reportStatusChanged = false;
     if (reportStatus) {
       let leadId: string | null = updated.leadId;
       if (!leadId) {
@@ -329,12 +330,34 @@ export class OfficeVisitService {
         }
       }
       if (leadId) {
+        // compare against the lead's current reportStatus so we only log a real change
+        const prevLead = await this.db.customerLead.findUnique({ where: { id: leadId }, select: { reportStatus: true } }).catch(() => null);
+        reportStatusChanged = String(prevLead?.reportStatus ?? '') !== String(reportStatus);
         await this.db.customerLead.update({ where: { id: leadId }, data: { reportStatus: String(reportStatus) } }).catch(() => {});
         await this.moveLinkedDealByReportStatus(leadId, reportStatus);
       }
     }
     this.realtime.emitChange('appointments', { agencyId: updated.agencyId ?? undefined });
-    void this.audit.log(userId, 'update', 'office_visit', id, { changes: Object.keys(data) });
+    // Edit history: log ONLY the fields whose value actually changed (not the whole submitted form).
+    // Normalize so dates compare by time, arrays/objects by content, and ''/null/undefined all read empty.
+    const norm = (v: unknown): string =>
+      v === undefined || v === null || v === '' ? ''
+        : v instanceof Date ? v.toISOString()
+        : typeof v === 'object' ? JSON.stringify(v)
+        : String(v);
+    const dateKeys = new Set(['visitAt', 'nextVisitDate']);
+    const changed = Object.keys(data).filter((k) => {
+      if (k === 'status') return false; // derived, not a user edit
+      if (dateKeys.has(k)) {
+        const a = (data as any)[k] ? new Date((data as any)[k]).toISOString() : '';
+        const b = (row as any)[k] ? new Date((row as any)[k]).toISOString() : '';
+        return a !== b;
+      }
+      return norm((data as any)[k]) !== norm((row as any)[k]);
+    });
+    // Report Status is stored on the lead, not the visit — tracked separately above.
+    if (reportStatusChanged) changed.push('reportStatus');
+    void this.audit.log(userId, 'update', 'office_visit', id, { changes: changed });
     return (await this.decorate([updated]))[0];
   }
 

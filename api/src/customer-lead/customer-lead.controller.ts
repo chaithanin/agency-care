@@ -1,14 +1,25 @@
-import { Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Query,
+  Req, Res, UploadedFile, UseGuards, UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
+import type { Response } from 'express';
 import { JwtAuthGuard } from '../auth/guards';
 import { CustomerLeadService, Segment } from './customer-lead.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { StorageService } from '../storage/storage.service';
 
 interface ReqUser { user: { id: string; role?: string; activeRole?: string } }
 
 @Controller('customer-leads')
 @UseGuards(JwtAuthGuard)
 export class CustomerLeadController {
-  constructor(private readonly svc: CustomerLeadService, private prisma: PrismaService) {}
+  constructor(
+    private readonly svc: CustomerLeadService,
+    private prisma: PrismaService,
+    private storage: StorageService,
+  ) {}
 
   @Get()
   async list(@Req() req: ReqUser, @Query() q: any) {
@@ -130,6 +141,32 @@ export class CustomerLeadController {
   @Delete('records/:recordId')
   deleteRecord(@Req() req: ReqUser, @Param('recordId') recordId: string) {
     return this.svc.deleteRecord(recordId, req.user);
+  }
+
+  // ── Photo Evidence ──
+  // Upload a lead evidence image to the PRIVATE bucket → returns the object path (not a public URL).
+  // Lead-agnostic (registration uploads before the lead exists); the caller then stores a `photo` record.
+  @Post('photo-upload')
+  @UseInterceptors(FileInterceptor('file', {
+    storage: memoryStorage(),
+    limits: { fileSize: 2 * 1024 * 1024 }, // 2 MB per photo
+    fileFilter: (_req, file, cb) => cb(null, /^image\/(jpe?g|png|webp)$/i.test(file.mimetype)),
+  }))
+  async photoUpload(@UploadedFile() file?: Express.Multer.File) {
+    if (!file) throw new BadRequestException('Please attach a JPG, PNG or WEBP image (max 2 MB)');
+    const { path } = await this.storage.savePrivate(file, 'lead-evidence');
+    return { path, name: file.originalname, type: file.mimetype, size: file.size };
+  }
+
+  // Auth-gated proxy — stream a photo record's private object (verifies access to the parent lead).
+  @Get('records/:recordId/photo')
+  async photoDownload(@Req() req: ReqUser, @Param('recordId') recordId: string, @Res() res: Response) {
+    const { path, type } = await this.svc.getPhotoRecord(recordId, req.user);
+    const { buffer, contentType } = await this.storage.getPrivate(path);
+    res.setHeader('Content-Type', type || contentType);
+    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.send(buffer);
   }
 
   @Delete(':id')

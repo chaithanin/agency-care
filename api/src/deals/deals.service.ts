@@ -1363,6 +1363,14 @@ export class DealsService {
     ]);
     // เฟส 2 — Timeline เดียว: กิจกรรมของ Lead มารวมกับของ Deal
     const leadActs = d.leadId ? await this.leadActivity(d.leadId) : [];
+    // Sales/Closer reassignments on the linked lead → show in the shared timeline (before → after, names)
+    const leadReassigns = d.leadId
+      ? await this.prisma.auditLog.findMany({
+          where: { entity: 'customer_lead', entityId: d.leadId, action: 'assign' },
+          orderBy: { createdAt: 'desc' }, take: 30,
+          include: { user: { select: { name: true } } },
+        }).catch(() => [] as any[])
+      : [];
     const leadRecords = d.leadId ? await this.leadRecordsGrouped(d.leadId) : null;
     const uName = new Map(users.map((u) => [u.id, u.name]));
 
@@ -1393,6 +1401,15 @@ export class DealsService {
           at: a.at, by: null as string | null, detail: null as Record<string, unknown> | null,
           summary: a.summary, status: a.status,
         })),
+        ...leadReassigns.map((l) => {
+          const m = (l.metadata ?? {}) as { sales?: string; closer?: string };
+          const parts = [m.sales ? `Sales: ${m.sales}` : '', m.closer ? `Closer: ${m.closer}` : ''].filter(Boolean).join(' · ');
+          return {
+            id: 'ra-' + l.id, source: 'lead' as const, kind: 'reassign', label: 'Reassigned',
+            at: l.createdAt, by: l.user?.name ?? null, detail: null as Record<string, unknown> | null,
+            summary: parts, status: null as string | null,
+          };
+        }),
       ].sort((x, y) => new Date(y.at).getTime() - new Date(x.at).getTime()),
       // นับกิจกรรมของ lead แยกตามชนิด (ให้ deal เห็นว่ามี task/doc/quotation ค้างมาจาก lead)
       leadActivityCount: leadActs.reduce((m: Record<string, number>, a) => {
