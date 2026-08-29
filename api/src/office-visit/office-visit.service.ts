@@ -240,7 +240,8 @@ export class OfficeVisitService {
   ) {
     const isAdmin = ADMIN_ROLES.includes(role);
     const where: any = {};
-    if (!isAdmin) where.OR = [{ saleId: userId }, { createdById: userId }];
+    // Non-admins see only their own: primary sale, a multi-assignee sale, or the creator.
+    if (!isAdmin) where.OR = [{ saleId: userId }, { saleIds: { has: userId } }, { createdById: userId }];
     else if (q.saleId) where.saleId = q.saleId;
     if (q.agencyId) where.agencyId = q.agencyId;
     // Type filter = Visit Type (entry token), which is the FIRST token of the stored purpose string.
@@ -269,9 +270,10 @@ export class OfficeVisitService {
    *   เจ้าของ (saleId / createdById) → ของตัวเอง
    *   Agency Support Manager / Businessman (ตาม position) → ของใครก็ได้
    */
-  private async assertOfficeVisitAccess(row: { createdById?: string | null; saleId?: string | null }, userId: string, role: string) {
+  private async assertOfficeVisitAccess(row: { createdById?: string | null; saleId?: string | null; saleIds?: string[] | null }, userId: string, role: string) {
     if (ADMIN_ROLES.includes(role)) return;
-    if (row.createdById === userId || row.saleId === userId) return;
+    // Any assigned salesperson (primary saleId OR one of the multi-assignee saleIds) or the creator.
+    if (row.createdById === userId || row.saleId === userId || (Array.isArray(row.saleIds) && row.saleIds.includes(userId))) return;
     const emp = await this.db.employee.findFirst({ where: { userId }, select: { position: true } }).catch(() => null);
     const isManagerUp = emp && ['agency_support_manager', 'businessman'].includes(emp.position as string);
     if (!isManagerUp) throw new ForbiddenException('You can only access your own office visits');

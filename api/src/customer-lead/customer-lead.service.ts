@@ -810,10 +810,21 @@ export class CustomerLeadService {
   // ── per-customer sub-records (contact/address/task/conversation/deal/...) ──
   async listRecords(customerLeadId: string, kind?: string, user?: EditUser) {
     await this.assertLeadAccess(customerLeadId, user);
-    return this.prisma.customerRecord.findMany({
+    const rows = await this.prisma.customerRecord.findMany({
       where: { customerLeadId, ...(kind ? { kind } : {}) },
       orderBy: { createdAt: 'desc' },
     });
+    // Resolve who created / last-edited each record → names for display (General Note author, etc.)
+    const uids = [...new Set(rows.flatMap((r) => [r.createdById, r.editedById]).filter(Boolean))] as string[];
+    const users = uids.length
+      ? await this.prisma.user.findMany({ where: { id: { in: uids } }, select: { id: true, name: true } })
+      : [];
+    const nm = new Map(users.map((u) => [u.id, u.name]));
+    return rows.map((r) => ({
+      ...r,
+      createdByName: r.createdById ? nm.get(r.createdById) ?? null : null,
+      editedByName: r.editedById ? nm.get(r.editedById) ?? null : null,
+    }));
   }
 
   // หา lead แม่ของ record เพื่อเช็คสิทธิ์ (record มีแต่ recordId)

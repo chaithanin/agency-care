@@ -141,7 +141,7 @@ export default function MyDayPage() {
       </Stack>
 
       <Grid container spacing={1.5} mb={2}>
-        <Grid item xs={4}><Stat label={t('my.visitMonth')} value={data.month.visitDone} target={data.month.visitTarget} onClick={() => nav('/my-visits?period=month')} /></Grid>
+        <Grid item xs={4}><Stat label={t('my.visitMonth')} value={data.month.visitDone} target={data.month.visitTarget} onClick={() => { const n = new Date(); const f = iso(new Date(n.getFullYear(), n.getMonth(), 1)); const to = iso(new Date(n.getFullYear(), n.getMonth() + 1, 0)); nav(`/my-visits?from=${f}&to=${to}`); }} /></Grid>
         <Grid item xs={4}><Stat label={t('my.agencyDuty')} value={data.month.assigned} onClick={() => nav('/agencies')} /></Grid>
         <Grid item xs={4}><Stat label={t('my.newTarget')} value={data.month.newAgencyTarget} onClick={() => nav('/agencies')} /></Grid>
       </Grid>

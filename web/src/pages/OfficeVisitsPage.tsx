@@ -8,6 +8,7 @@ import AddBusinessRoundedIcon from '@mui/icons-material/AddBusinessRounded';
 import PhotoCameraRoundedIcon from '@mui/icons-material/PhotoCameraRounded';
 import CloseRoundedIcon from '@mui/icons-material/Close';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import AgencyCard from '../components/AgencyCard';
 import { useAuth } from '../auth/AuthContext';
@@ -20,7 +21,10 @@ const daysAgo = (n: number) => new Date(Date.now() - n * 86400000).toISOString()
 
 interface UserOpt { id: string; name: string }
 
-export default function OfficeVisitsPage() {
+export default function OfficeVisitsPage({ summary = false }: { summary?: boolean } = {}) {
+  // summary mode = Sales/Closer "Office Visits Summary": own reports only (server-scoped),
+  // read-only chrome (no Create button, no delete column), but the report is still editable.
+  const [searchParams] = useSearchParams();
   const [cardFor, setCardFor] = useState<string | null>(null);
   const { user } = useAuth();
   const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '');
@@ -28,8 +32,8 @@ export default function OfficeVisitsPage() {
   const canEditVisits = isAdmin || ['agency_support_manager', 'businessman'].includes(user?.employee?.position ?? '');
   const isMobile = useMediaQuery('(max-width:600px)');
 
-  const [from, setFrom] = useState(daysAgo(2)); // default: today + the past 2 days
-  const [to, setTo] = useState(today());
+  const [from, setFrom] = useState(searchParams.get('from') || daysAgo(2)); // default: today + the past 2 days (or ?from=)
+  const [to, setTo] = useState(searchParams.get('to') || today());
   const [purpose, setPurpose] = useState('');
   const [search, setSearch] = useState('');
   const [saleId, setSaleId] = useState<UserOpt | null>(null);
@@ -77,12 +81,14 @@ export default function OfficeVisitsPage() {
   return (
     <Box>
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
-        <Typography variant="h5" fontWeight={700}>🏢 Office Visits</Typography>
+        <Typography variant="h5" fontWeight={700}>🏢 {summary ? 'Office Visits Summary' : 'Office Visits'}</Typography>
         <Stack direction="row" spacing={1}>
-          <Button variant="contained" color="secondary" startIcon={<AddBusinessRoundedIcon />} onClick={() => setWalkInOpen(true)}>
-            Create
-          </Button>
-          <ExportPdfButton tableId="office-visits-table" filename="office-visits" title="Office Visits Report" variant="outlined" />
+          {!summary && (
+            <Button variant="contained" color="secondary" startIcon={<AddBusinessRoundedIcon />} onClick={() => setWalkInOpen(true)}>
+              Create
+            </Button>
+          )}
+          <ExportPdfButton tableId="office-visits-table" filename="office-visits" title={summary ? 'Office Visits Summary' : 'Office Visits Report'} variant="outlined" />
         </Stack>
       </Stack>
 
@@ -153,7 +159,7 @@ export default function OfficeVisitsPage() {
                 <TableCell>Sales</TableCell>
                 <TableCell align="center">Photos</TableCell>
                 <TableCell>Status</TableCell>
-                <TableCell align="right" className="pdf-hide" />
+                {!summary && <TableCell align="right" className="pdf-hide" />}
               </TableRow>
             </TableHead>
             <TableBody>
@@ -196,15 +202,17 @@ export default function OfficeVisitsPage() {
                       </>
                     )}
                   </TableCell>
-                  <TableCell align="right" className="pdf-hide">
-                    {!deleted && canDelete(r) && (
-                      <Tooltip title="Delete office visit">
-                        <IconButton size="small" color="error" onClick={(e) => { e.stopPropagation(); setDeleteReason(''); setDeleteFor(r); }}>
-                          <DeleteOutlineRoundedIcon fontSize="small" />
-                        </IconButton>
-                      </Tooltip>
-                    )}
-                  </TableCell>
+                  {!summary && (
+                    <TableCell align="right" className="pdf-hide">
+                      {!deleted && canDelete(r) && (
+                        <Tooltip title="Delete office visit">
+                          <IconButton size="small" color="error" onClick={(e) => { e.stopPropagation(); setDeleteReason(''); setDeleteFor(r); }}>
+                            <DeleteOutlineRoundedIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                      )}
+                    </TableCell>
+                  )}
                 </TableRow>
                 );
               })}
@@ -273,7 +281,7 @@ export default function OfficeVisitsPage() {
               </Stack>
             </DialogContent>
             <DialogActions>
-              {(canEditVisits || detail.createdById === user?.id || detail.saleId === user?.id) && (
+              {(canEditVisits || detail.createdById === user?.id || detail.saleId === user?.id || (detail.saleIds?.includes(user?.id ?? '') ?? false)) && (
                 <Button variant="contained" onClick={() => { setEditFor(detail); setDetail(null); }}>Edit</Button>
               )}
               <Button onClick={() => setDetail(null)}>Close</Button>

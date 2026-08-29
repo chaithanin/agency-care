@@ -284,7 +284,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
       { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
       { to: '/regulations', label: 'Rules & Regulations', icon: <MenuBookRoundedIcon /> },
-    { to: '/my-visits', label: 'Activity Plan', icon: <DirectionsWalkRoundedIcon /> },
+    { to: '/my-visits', label: 'Office Visits Summary', icon: <SummarizeRoundedIcon /> },
     { to: '/management/my-tasks', label: 'My Tasks', icon: <AssignmentRoundedIcon /> },
     { to: '/customers', label: 'Lead Registration', icon: <PeopleAltRoundedIcon /> },
     { to: '/agencies', label: 'Agency List', icon: <StorefrontRoundedIcon /> },

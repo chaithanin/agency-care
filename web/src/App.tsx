@@ -21,7 +21,6 @@ const ProductsPage = lazy(() => import('./pages/ProductsPage'));
 const ModelsPage = lazy(() => import('./pages/ModelsPage'));
 const RoutePage = lazy(() => import('./pages/RoutePage'));
 const AssignmentManagementPage = lazy(() => import('./pages/AssignmentManagementPage'));
-const MyVisitsPage = lazy(() => import('./pages/MyVisitsPage'));
 const OfficeVisitsPage = lazy(() => import('./pages/OfficeVisitsPage'));
 const HelpRequestsPage = lazy(() => import('./pages/HelpRequestsPage'));
 const NewsFeedPage = lazy(() => import('./pages/NewsFeedPage'));
@@ -223,7 +222,7 @@ export default function App() {
             {/* Salesperson Agency List — trimmed, scoped to the caller's assigned agencies (backend-enforced).
                 Manager/admin /agencies (AgencyHub) is served in the isManager branch above and is untouched. */}
             <Route path="/agencies" element={<SalesAgencyListPage />} />
-            <Route path="/my-visits" element={<MyVisitsPage />} />
+            <Route path="/my-visits" element={<OfficeVisitsPage summary />} />
             <Route path="/management/my-tasks" element={<MyTasksPage />} />
             <Route path="/management/tasks/:id" element={<TaskDetailPage />} />
             <Route path="/office-visits" element={<OfficeVisitsPage />} />

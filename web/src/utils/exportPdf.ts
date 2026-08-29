@@ -27,7 +27,7 @@ const shot = (el: HTMLElement) =>
         .pdf-hide { display: none !important; }
         /* .pdf-only is hidden on screen — reveal it in the export (plain text html2canvas renders reliably).
            Class-level colour rules beat the blanket dark-text rule, so status stays colour-coded. */
-        .pdf-only { display: inline !important; font-weight: 700 !important; }
+        .pdf-only { display: inline !important; font-weight: 700 !important; white-space: nowrap !important; }
         .pdf-st-ok { color: #15803d !important; -webkit-text-fill-color: #15803d !important; }
         .pdf-st-warn { color: #b45309 !important; -webkit-text-fill-color: #b45309 !important; }
         .pdf-st-muted { color: #6b7280 !important; -webkit-text-fill-color: #6b7280 !important; }

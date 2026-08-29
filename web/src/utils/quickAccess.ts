@@ -53,7 +53,7 @@ export function setShortcuts(list: Shortcut[]) {
 export const DEFAULT_SHORTCUTS: Shortcut[] = [
   { label: 'My Customers', link: '/customers', icon: '👥' },
   { label: "Today's Tasks", link: '/tasks', icon: '✅' },
-  { label: "Today's Visits", link: '/my-visits', icon: '📍' },
+  { label: 'Office Visits', link: '/my-visits', icon: '📍' },
   { label: 'Lead Status', link: '/deals', icon: '📊' },
   { label: 'Reports', link: '/reports', icon: '📈' },
 ];

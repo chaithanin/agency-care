@@ -140,7 +140,10 @@ export const SCHEMAS: Record<string, { title: string; fields: Field[]; primary: 
   },
 };
 
-interface Rec { id: string; kind: string; data: any; status?: string; dueDate?: string; createdAt: string }
+interface Rec {
+  id: string; kind: string; data: any; status?: string; dueDate?: string; createdAt: string;
+  createdByName?: string | null; editedByName?: string | null; editedAt?: string | null;
+}
 
 export default function CustomerRecords({ customerId, kind }: { customerId: string; kind: string }) {
   const schema = SCHEMAS[kind];
@@ -228,6 +231,8 @@ export default function CustomerRecords({ customerId, kind }: { customerId: stri
                   </Stack>
                   <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
                     {new Date(r.createdAt).toLocaleString('en-GB')}
+                    {r.createdByName ? ` · by ${r.createdByName}` : ''}
+                    {r.editedByName && r.editedAt ? ` · ✎ edited by ${r.editedByName}, ${new Date(r.editedAt).toLocaleString('en-GB')}` : ''}
                   </Typography>
                 </Paper>
               ))}

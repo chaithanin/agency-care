@@ -66,7 +66,7 @@ const QUICK_MANAGER = [
 ];
 // Sales quick actions — only the menus sales can access (RBAC)
 const QUICK_SALES = [
-  { icon: EventIcon, label: 'Site Visit', to: '/my-visits' }, { icon: TodayIcon, label: 'Appointment', to: '/appointments' },
+  { icon: EventIcon, label: 'Office Visits', to: '/my-visits' }, { icon: TodayIcon, label: 'Appointment', to: '/appointments' },
   { icon: ReceiptIcon, label: 'Booking', to: '/bookings' }, { icon: TaskAltIcon, label: 'Task', to: '/tasks' },
   { icon: PersonIcon, label: 'Customer', to: '/customers' }, { icon: PaymentsIcon, label: 'Expense', to: '/expenses' },
   { icon: EmailIcon, label: 'Notifications', to: '/notifications' },
