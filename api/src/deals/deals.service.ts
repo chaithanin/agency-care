@@ -181,55 +181,6 @@ export class DealsService {
     return { ok: true };
   }
 
-  // ── AI Probability (deterministic — ไม่เรียก LLM, ให้ผลคงที่ตรวจสอบได้) ──
-  // ให้คะแนนโอกาสปิดจากสัญญาณจริงของดีล: ตำแหน่ง stage + ความเคลื่อนไหว + นัด + objection
-  computeAiProbability(
-    deal: { status: string; objection: string | null; nextFollowUpAt: Date | null; closerId: string | null; stageChangedAt: Date | null; updatedAt: Date },
-    stages: { key: string; sortOrder: number; isWon: boolean; isLost: boolean }[],
-    now = new Date(),
-  ): { score: number; factors: string[] } {
-    const stage = stages.find((s) => s.key === deal.status);
-    if (stage?.isWon) return { score: 100, factors: ['Deal already won'] };
-    if (stage?.isLost) return { score: 0, factors: ['Deal closed (lost)'] };
-
-    const factors: string[] = [];
-    // base ตามลำดับ stage ในกลุ่มที่ยัง active (10–80%)
-    const open = stages.filter((s) => !s.isWon && !s.isLost).sort((a, b) => a.sortOrder - b.sortOrder);
-    const rank = Math.max(0, open.findIndex((s) => s.key === deal.status));
-    const base = open.length > 1 ? 10 + (70 * rank) / (open.length - 1) : 40;
-    let score = base;
-    factors.push(`Stage rank ${rank + 1}/${open.length}`);
-
-    if (deal.objection) { score -= 10; factors.push('Open objection (−10)'); }
-    if (deal.closerId) { score += 7; factors.push('Has a closer (+7)'); }
-
-    if (deal.nextFollowUpAt) {
-      if (deal.nextFollowUpAt < now) { score -= 12; factors.push('Follow-up overdue (−12)'); }
-      else { score += 8; factors.push('Upcoming follow-up (+8)'); }
-    } else {
-      score -= 5; factors.push('No follow-up set (−5)');
-    }
-
-    // ความนิ่ง: กี่วันแล้วที่ไม่ขยับ stage/ไม่มีอัปเดต
-    const lastMove = deal.stageChangedAt ?? deal.updatedAt;
-    const days = Math.floor((now.getTime() - new Date(lastMove).getTime()) / 86400000);
-    if (days > 30) { score -= 15; factors.push(`Stale ${days}d (−15)`); }
-    else if (days > 14) { score -= 8; factors.push(`Stale ${days}d (−8)`); }
-
-    return { score: Math.round(Math.min(95, Math.max(5, score))), factors };
-  }
-
-  async applyAiProbability(user: RequestUser, id: string) {
-    const d = await this.prisma.booking.findUnique({ where: { id } });
-    if (!d || d.deletedAt) throw new NotFoundException('Deal not found');
-    await this.assertDealAccess(user, d);
-    const stages = await this.prisma.dealStage.findMany({ select: { key: true, sortOrder: true, isWon: true, isLost: true } });
-    const ai = this.computeAiProbability(d, stages);
-    await this.prisma.booking.update({ where: { id }, data: { probability: ai.score, probabilityNote: `AI: ${ai.factors.join(' · ')}` } });
-    void this.audit.log(user.id, 'update', 'deal', id, { changes: ['probability'], after: { probability: ai.score }, remark: 'Applied AI probability' });
-    return ai;
-  }
-
   // ── รายงานกิจกรรมดีล (funnel + win rate + pipeline ถ่วงน้ำหนัก + per-owner) ──
   /**
    * Deal Activity Report — ตารางต่อ "คนขาย × closer" ตามฟอร์มที่ตกลงกัน
@@ -604,7 +555,7 @@ export class DealsService {
       ? (dto.interestedProjects as unknown[]).map(String)
       : (Array.isArray((lead as any).interestedProjects) ? (lead as any).interestedProjects : []);
     const created = await this.create(user, {
-      dealName: (dto.dealName as string) || lead.name,
+      dealName: (dto.dealName as string) || null, // blank by default — Sales enters a unique deal name
       customerName: lead.name,
       customerPhone: lead.phone ?? undefined,
       agencyId: lead.agencyId ?? undefined,
@@ -1355,8 +1306,8 @@ export class DealsService {
       d.leadId
         ? this.prisma.customerLead.findUnique({
             where: { id: d.leadId },
-            select: { id: true, name: true, firstName: true, lastName: true, phone: true, email: true,
-              primaryType: true, status: true, source: true, tags: true,
+            select: { id: true, name: true, firstName: true, lastName: true, phone: true, mobile: true, email: true,
+              primaryType: true, status: true, source: true, tags: true, ownerIds: true, closerIds: true,
               lastContactedAt: true, nextFollowUpAt: true, createdAt: true },
           })
         : null,
@@ -1374,9 +1325,6 @@ export class DealsService {
     const leadRecords = d.leadId ? await this.leadRecordsGrouped(d.leadId) : null;
     const uName = new Map(users.map((u) => [u.id, u.name]));
 
-    const allStages = await this.prisma.dealStage.findMany({ select: { key: true, sortOrder: true, isWon: true, isLost: true } });
-    const ai = this.computeAiProbability(d, allStages);
-
     return {
       deal: {
         ...d,
@@ -1386,7 +1334,6 @@ export class DealsService {
         closerName: d.closerId ? uName.get(d.closerId) ?? null : null,
         agency,
       },
-      aiProbability: ai, // { score, factors[] } — คำแนะนำ ไม่เขียนทับค่าที่ตั้งเอง
       lead, // ลูกค้าที่ผูกไว้ (null ถ้ายังไม่ผูก)
       tasks,
       timeline: [
@@ -1472,6 +1419,12 @@ export class DealsService {
     if (!changes.length) return this.detail(user, id);
 
     const updated = await this.prisma.booking.update({ where: { id }, data });
+
+    // DEAL-PHONE-SYNC: push a non-empty customer-phone edit back to the linked customer, keeping the two
+    // in sync. A blank does NOT wipe the customer's saved number (last non-empty edit wins).
+    if (changes.includes('customerPhone') && updated.leadId && updated.customerPhone) {
+      await this.prisma.customerLead.update({ where: { id: updated.leadId }, data: { phone: updated.customerPhone } }).catch(() => {});
+    }
 
     // Next Follow-up → สร้าง/อัปเดต Task อัตโนมัติ (สเปกข้อ 8)
     if (changes.includes('nextFollowUpAt')) {

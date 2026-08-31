@@ -109,11 +109,6 @@ export class DealsController {
     return this.service.report(user, { period, owner, closer, dateField, dateFrom, dateTo });
   }
 
-  @Post(':id/ai-probability')
-  applyAi(@CurrentUser() user: RequestUser, @Param('id') id: string) {
-    return this.service.applyAiProbability(user, id);
-  }
-
   // ส่ง deal เข้า CTN Booking system (Google Sheet) — Manager/Admin only (ไม่รวม closer/sales)
   @Post(':id/send-to-booking')
   @Roles('manager', 'super_admin', 'admin')

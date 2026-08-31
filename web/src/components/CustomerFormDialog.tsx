@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Dialog, DialogTitle, DialogContent, DialogActions, Button, Stack, TextField,
   Select, MenuItem, FormControl, InputLabel, Chip, Box, Autocomplete, Divider, Typography,
-  Alert, AlertTitle, IconButton,
+  Alert, AlertTitle, IconButton, Checkbox, ListItemText,
 } from '@mui/material';
 import Block from '@mui/icons-material/Block';
 import AddPhotoAlternateIcon from '@mui/icons-material/AddPhotoAlternate';
@@ -474,8 +474,8 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
             helperText={dup?.nationalIdTaken ? 'Already registered — must be unique' : 'ID card / Tax ID — must not duplicate an existing record'} />
           {!isAgencySupport && (
           <FormControl size="small" fullWidth>
-            <InputLabel>Follow-up / Report Status</InputLabel>
-            <Select label="Follow-up / Report Status" value={form.reportStatus} onChange={(e) => upd('reportStatus', e.target.value)}>
+            <InputLabel>Funnel Stage</InputLabel>
+            <Select label="Funnel Stage" value={form.reportStatus} onChange={(e) => upd('reportStatus', e.target.value)}>
               <MenuItem value=""><em>— Not set —</em></MenuItem>
               {REPORT_STATUS_OPTS.map((o) => <MenuItem key={o.key} value={o.key}>{o.label}</MenuItem>)}
             </Select>
@@ -564,7 +564,12 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
                   {(sel as string[]).map((v) => <Chip key={v} size="small" label={employees.find((e) => e.id === v)?.name ?? v} />)}
                 </Box>
               )}>
-              {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
+              {employees.map((e) => (
+                <MenuItem key={e.id} value={e.id}>
+                  <Checkbox checked={form.ownerIds.includes(e.id)} size="small" sx={{ py: 0.25 }} />
+                  <ListItemText primary={`${e.name} (${e.code})`} />
+                </MenuItem>
+              ))}
             </Select>
           </FormControl>
           <FormControl size="small" fullWidth>
@@ -575,7 +580,12 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
                   {(sel as string[]).map((v) => <Chip key={v} size="small" color="secondary" label={employees.find((e) => e.id === v)?.name ?? v} />)}
                 </Box>
               )}>
-              {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
+              {employees.map((e) => (
+                <MenuItem key={e.id} value={e.id}>
+                  <Checkbox checked={form.closerIds.includes(e.id)} size="small" sx={{ py: 0.25 }} />
+                  <ListItemText primary={`${e.name} (${e.code})`} />
+                </MenuItem>
+              ))}
             </Select>
           </FormControl>
         </Stack>

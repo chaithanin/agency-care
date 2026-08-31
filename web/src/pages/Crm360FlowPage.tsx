@@ -300,15 +300,14 @@ export default function Crm360FlowPage() {
   const ownerOpts = opt(meta.owners.map((o) => ({ value: o.id, label: o.name })));
   const agencyOpts = opt(meta.agencies.map((a) => ({ value: a.id, label: a.name })));
   const sourceOpts = [{ value: '', label: 'All' }, { value: 'agency', label: 'Agency' }, { value: 'walk_in', label: 'Walk-in' }, { value: 'online', label: 'Online' }];
-  const discussionSample: [string, number][] = [['Price', 28], ['Promotion', 22], ['Payment plan', 18], ['Unit selection', 15], ['Investment', 12], ['Site visit', 10], ['Booking', 8], ['Competitor', 5]];
-  const discussion: [string, number][] = data?.discussion?.length ? data.discussion : discussionSample;
+  const discussion: [string, number][] = data?.discussion ?? [];
   const moneyB = (b: number | undefined) => money((b ?? 0) / 1e6);
-  // visitor-flow donuts + KPIs — real when loaded, else sample matching the design
+  // visitor-flow donuts + KPIs — real figures from the backend (zeros when the period is empty)
   const vf = data?.visitorFlow ?? {
-    appt: { withAppt: 30, withoutAppt: 20 },
-    agencyBrought: { yes: 12, no: 6 },
-    customers: { walkin: 30, online: 20 },
-    walkinKind: { old: 18, new: 12 },
+    appt: { withAppt: 0, withoutAppt: 0 },
+    agencyBrought: { yes: 0, no: 0 },
+    customers: { walkin: 0, online: 0 },
+    walkinKind: { old: 0, new: 0 },
   };
   const vfb = vf.agencyBrought;
   const vfc = vf.customers;
@@ -351,41 +350,26 @@ export default function Crm360FlowPage() {
   const vfWalkTotal = vf.walkinKind.old + vf.walkinKind.new;
   const K = data?.kpis;
   const kpis = [
-    { k: 'Total visitor', v: String(K?.totalVisitors ?? 100), m: `visitors · ${data?.range.from ?? 'today'}`, tone: 'dark' as const },
-    { k: 'Agency', v: String(K?.agencyVisitors ?? 50), m: `${data?.visitorSplit.customer ?? 50} non-agency` },
+    { k: 'Total visitor', v: String(K?.totalVisitors ?? 0), m: `visitors · ${data?.range.from ?? 'today'}`, tone: 'dark' as const },
+    { k: 'Agency', v: String(K?.agencyVisitors ?? 0), m: `${data?.visitorSplit.customer ?? 0} non-agency` },
     { k: 'Cust. by agency', v: String(vfb.yes + vfb.no), m: `${vfb.yes} brought · ${vfb.no} not` },
     { k: 'Walk-in / Online', v: `${vfc.walkin} / ${vfc.online}`, m: 'customers' },
-    { k: 'Top project', v: data?.demand?.projects?.[0]?.name ?? 'FRE Wongamat', m: `${data?.demand?.projects?.[0]?.total ?? 38} interested`, tone: 'gold' as const },
-    { k: 'Top purpose', v: K?.topPurpose ?? 'Price', m: `${K?.topPurposePct ?? 28}% of talk` },
-    { k: 'Top agency', v: K?.topAgency ?? 'Agency A', m: `${K?.topAgencyCount ?? 10} activities` },
-    { k: 'Top team', v: K?.topTeam ?? 'Elite Team', m: `${K?.topTeamCount ?? 26} handled` },
-    { k: 'Top sales owner', v: K?.topSalesOwner ?? 'Henry', m: 'highest volume' },
-    { k: 'Opportunities', v: '14', m: '7 online · 7 on-site' },
-    { k: 'Reservations', v: String(K?.reservations ?? 7), m: moneyB(data?.roomStatus.reservationValue ?? 24_600_000) },
+    { k: 'Top project', v: data?.demand?.projects?.[0]?.name ?? '—', m: `${data?.demand?.projects?.[0]?.total ?? 0} interested`, tone: 'gold' as const },
+    { k: 'Top purpose', v: K?.topPurpose ?? '—', m: `${K?.topPurposePct ?? 0}% of talk` },
+    { k: 'Top agency', v: K?.topAgency ?? '—', m: `${K?.topAgencyCount ?? 0} activities` },
+    { k: 'Top team', v: K?.topTeam ?? '—', m: `${K?.topTeamCount ?? 0} handled` },
+    { k: 'Top sales owner', v: K?.topSalesOwner ?? '—', m: 'highest volume' },
+    { k: 'Reservations', v: String(K?.reservations ?? 0), m: moneyB(data?.roomStatus.reservationValue ?? 0) },
   ];
   const ols = data?.onlineLeadStage;
   const stages = [
-    { n: 'Open', v: ols?.open ?? 3, c: h.blue }, { n: '1st', v: ols?.followUp1 ?? 2, c: h.gold }, { n: '2nd', v: ols?.followUp2 ?? 2, c: h.green },
-    { n: '3rd', v: ols?.followUp3 ?? 1, c: h.blueDark }, { n: 'Holding', v: ols?.holding ?? 3, c: h.purple }, { n: 'Reservation', v: ols?.reservation ?? 2, c: h.green },
-    { n: 'Missed', v: ols?.missed ?? 1, c: h.sky }, { n: 'Closed Deal', v: ols?.closedDeals ?? 4, c: h.red }, { n: 'Cancelled', v: ols?.cancelled ?? 2, c: h.slate },
+    { n: 'Open', v: ols?.open ?? 0, c: h.blue }, { n: '1st', v: ols?.followUp1 ?? 0, c: h.gold }, { n: '2nd', v: ols?.followUp2 ?? 0, c: h.green },
+    { n: '3rd', v: ols?.followUp3 ?? 0, c: h.blueDark }, { n: 'Holding', v: ols?.holding ?? 0, c: h.purple }, { n: 'Reservation', v: ols?.reservation ?? 0, c: h.green },
+    { n: 'Missed', v: ols?.missed ?? 0, c: h.sky }, { n: 'Closed Deal', v: ols?.closedDeals ?? 0, c: h.red }, { n: 'Cancelled', v: ols?.cancelled ?? 0, c: h.slate },
   ];
   const stageMax = Math.max(1, ...stages.map((s) => s.v));
-  const holdingRows = data?.roomStatus.holdingRows.length
-    ? data.roomStatus.holdingRows.map((r) => [r.agency, r.customer, r.project, r.room, moneyB(r.value)])
-    : [
-        ['Skyline Property', 'Somchai P.', 'FRE Wongamat', 'A-1204', money(4.2)],
-        ['Pattaya Pro', 'Li Wei', 'City Garden Tower', 'B-0808', money(3.6)],
-        ['—', 'Anna Ivanova', 'Olympus', 'C-1502', money(5.1)],
-        ['DBS Real', 'Nattapong S.', 'Love It', 'D-0311', money(2.8)],
-      ];
-  const reservationRows = data?.roomStatus.reservationRows.length
-    ? data.roomStatus.reservationRows.map((r) => [r.agency, r.customer, r.project, r.room, moneyB(r.value)])
-    : [
-        ['Pattaya Pro', 'Chen Hui', 'FRE Wongamat', 'A-2101', money(6.4)],
-        ['Skyline Property', 'Michael R.', 'Olympus', 'C-0904', money(5.2)],
-        ['—', 'Warunee T.', 'City Garden Tower', 'B-1207', money(3.9)],
-        ['DBS Real', 'Ivan Petrov', 'Hamonia', 'E-0605', money(4.1)],
-      ];
+  const holdingRows = (data?.roomStatus.holdingRows ?? []).map((r) => [r.agency, r.customer, r.project, r.room, moneyB(r.value)]);
+  const reservationRows = (data?.roomStatus.reservationRows ?? []).map((r) => [r.agency, r.customer, r.project, r.room, moneyB(r.value)]);
   // Hero split — sourced from the Visit-Type sub-totals so it always reconciles with the branch donuts,
   // and shows real 0 (not sample) when the period is empty. Agency = W-appt + W/O-appt agency visits;
   // Customer = walk-in + online.
@@ -419,24 +403,12 @@ export default function Crm360FlowPage() {
   };
   const rSplit = data?.roomStatus.reservationSplit ?? { kind: { new: 0, existing: 0 }, source: { agency: 0, walkin: 0, online: 0 } };
   const rSrcTotal = rSplit.source.agency + rSplit.source.walkin + rSplit.source.online;
-  const pipelineValueB = moneyB(data?.roomStatus.pipelineValue ?? 62_500_000);
-  const agencyVisitsRows = (data?.agencyVisits?.length ? data.agencyVisits : [
-    { name: 'Skyline Property', withCustomer: 1, withoutCustomer: 2 },
-    { name: 'Pattaya Pro', withCustomer: 5, withoutCustomer: 3 },
-    { name: 'DBS Real', withCustomer: 3, withoutCustomer: 3 },
-  ]).map((a) => [a.name, <Box component="span" sx={{ color: 'primary.main' }} key="w">{a.withCustomer}</Box>, <Box component="span" sx={{ color: 'warning.main' }} key="o">{a.withoutCustomer}</Box>]);
+  const pipelineValueB = moneyB(data?.roomStatus.pipelineValue ?? 0);
+  const agencyVisitsRows = (data?.agencyVisits ?? []).map((a) => [a.name, <Box component="span" sx={{ color: 'primary.main' }} key="w">{a.withCustomer}</Box>, <Box component="span" sx={{ color: 'warning.main' }} key="o">{a.withoutCustomer}</Box>]);
   const quotaCats = [
     { n: 'Thai Quota', c: h.blue }, { n: 'Thai Company', c: h.gold }, { n: 'Sub-Ing-Sis', c: h.green }, { n: 'Lease-hold', c: h.cyan }, { n: 'Foreign Quota', c: h.purple },
   ];
-  const demandSample = [
-    { name: 'Hamonia', bars: [3, 2, 6, 2, 4] },
-    { name: 'Love It', bars: [5, 3, 2, 3, 6] },
-    { name: 'City Garden Tower', bars: [6, 4, 3, 4, 5] },
-    { name: 'Olympus', bars: [7, 5, 2, 5, 3] },
-    { name: 'Lumina', bars: [4, 3, 5, 2, 6] },
-    { name: 'Marina', bars: [6, 2, 4, 3, 5] },
-  ];
-  const demand = data?.demand?.projects?.length ? data.demand.projects.map((p) => ({ name: p.name, bars: p.bars })) : demandSample;
+  const demand = (data?.demand?.projects ?? []).map((p) => ({ name: p.name, bars: p.bars }));
   const demandMax = Math.max(4, ...demand.flatMap((d) => d.bars));
   const yTicks = [1, 0.75, 0.5, 0.25, 0].map((r) => Math.round(demandMax * r));
 
@@ -506,11 +478,12 @@ export default function Crm360FlowPage() {
       <Card sx={{ mb: 0.5 }}>
         <Stack direction="row" alignItems="center" gap={1.5} flexWrap="wrap">
           <Stack direction="row" alignItems="baseline" gap={1}>
-            <Box component="span" sx={{ fontFamily: 'ui-monospace,Menlo,monospace', fontWeight: 700, fontSize: 10, color: 'warning.main' }}>21</Box>
+            <Box component="span" sx={{ fontFamily: 'ui-monospace,Menlo,monospace', fontWeight: 700, fontSize: 10, color: 'warning.main' }}>{discussion.reduce((s, [, n]) => s + n, 0)}</Box>
             <Typography sx={{ fontSize: 13, fontWeight: 700 }}>Purpose of Visit</Typography>
             <Typography sx={{ fontSize: 11, color: 'text.disabled' }}>why they came · {periodShort}</Typography>
           </Stack>
           <Stack direction="row" gap={1.1} flexWrap="wrap">
+            {discussion.length === 0 && <Typography sx={{ fontSize: 12, color: 'text.disabled' }}>No purpose data in this period.</Typography>}
             {discussion.map(([name, n], i) => (
               <Stack key={name} direction="row" alignItems="baseline" gap={1} sx={{ bgcolor: i === 0 ? alpha(h.gold, 0.12) : 'transparent', border: '1px solid', borderColor: i === 0 ? alpha(h.gold, 0.5) : 'divider', borderRadius: 999, px: 1.75, py: 0.85 }}>
                 <Typography sx={{ fontSize: 12 }}>{name}</Typography>

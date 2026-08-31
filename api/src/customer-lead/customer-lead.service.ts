@@ -656,7 +656,7 @@ export class CustomerLeadService {
       if (emp?.userId) saleId = emp.userId;
     }
     const deal = await this.deals.create({ id: userId } as never, {
-      dealName: lead.name,
+      dealName: undefined, // blank by default — Sales enters a unique deal name (card still shows customer)
       customerName: lead.name,
       customerPhone: lead.phone ?? lead.mobile ?? undefined,
       agencyId: lead.agencyId ?? undefined,
@@ -783,14 +783,22 @@ export class CustomerLeadService {
       if (salesChanged || closerChanged) {
         const ids = [...new Set([...bOwn, ...aOwn, ...bClo, ...aClo])];
         const emps = ids.length
-          ? await this.prisma.employee.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }).catch(() => [])
+          ? await this.prisma.employee.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, userId: true } }).catch(() => [])
           : [];
         const nm = new Map(emps.map((e) => [e.id, e.name]));
+        const uid = new Map(emps.map((e) => [e.id, e.userId]));
         const names = (arr: string[]) => arr.map((i) => nm.get(i) ?? i).join(', ') || '—';
         const meta: Record<string, unknown> = {};
         if (salesChanged) meta.sales = `${names(bOwn)} → ${names(aOwn)}`;
         if (closerChanged) meta.closer = `${names(bClo)} → ${names(aClo)}`;
         void this.audit.log(userId, 'assign', 'customer_lead', id, meta);
+        // ASSIGN-MULTI: keep the linked deals' single primary saleId/closerId in sync (= first assignee's User id).
+        const dealData: Record<string, unknown> = {};
+        if (salesChanged) dealData.saleId = aOwn[0] ? (uid.get(aOwn[0]) ?? null) : null;
+        if (closerChanged) dealData.closerId = aClo[0] ? (uid.get(aClo[0]) ?? null) : null;
+        if (Object.keys(dealData).length) {
+          await this.prisma.booking.updateMany({ where: { leadId: id, deletedAt: null }, data: dealData }).catch(() => {});
+        }
       }
     }
     return updated;

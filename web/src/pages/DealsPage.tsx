@@ -20,7 +20,6 @@ import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import ViewKanbanIcon from '@mui/icons-material/ViewKanban';
 import TableRowsIcon from '@mui/icons-material/TableRows';
 import ClearIcon from '@mui/icons-material/Clear';
-import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import AssessmentIcon from '@mui/icons-material/Assessment';
 import CloudSyncIcon from '@mui/icons-material/CloudSync';
 import CheckIcon from '@mui/icons-material/Check';
@@ -40,18 +39,6 @@ import { useRowSelection } from '../hooks/useRowSelection';
 import ColumnsMenu from '../components/ColumnsMenu';
 import BulkBar from '../components/BulkBar';
 import InlineEdit from '../components/InlineEdit';
-
-// Follow-up / Report Status ที่ Sales เลือกเอง (แยกจาก pipeline stage) — feed Deal Activity Report
-const REPORT_STATUS_OPTS: { key: string; label: string }[] = [
-  { key: 'holding', label: 'Holding' },
-  { key: 'reservation', label: 'Reservation' },
-  { key: 'open', label: 'Open' },
-  { key: 'first_follow_up', label: '1st Follow up' },
-  { key: 'second_follow_up', label: '2nd Follow Up' },
-  { key: 'third_follow_up', label: '3rd Follow Up' },
-  { key: 'fourth_follow_up', label: '4th Follow Up' },
-  { key: 'missed', label: 'Missed' },
-];
 
 const QUOTA_CATEGORIES = ['Thai Quota', 'Thai Company', 'Sub-Ing-Sis', 'Lease-hold', 'Foreign Quota'];
 
@@ -85,14 +72,20 @@ type DealsMeta = {
   projects: string[];
   labels: string[];
 };
-type UserOpt = { id: string; name: string; role?: string };
 type AgencyOpt = { id: string; name: string; code?: string | null };
 
 const money = (n: number) =>
   n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : `${n}`;
 
-const initials = (name?: string | null) =>
-  (name ?? '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+const initials = (name?: string | null) => {
+  // Strip parenthetical tags like "(Online)" and ignore words that don't start with a letter/number,
+  // so "Osman (Online)" → "O" (not "O("), while "John Smith" → "JS".
+  const words = (name ?? '')
+    .replace(/\([^)]*\)/g, ' ')
+    .trim().split(/\s+/)
+    .filter((w) => /^[a-z0-9]/i.test(w));
+  return words.slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
+};
 
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', timeZone: 'Asia/Bangkok' });
@@ -161,15 +154,13 @@ export default function DealsPage() {
     const o = sp.get('open');
     if (o) { setOpenDealId(o); const n = new URLSearchParams(sp); n.delete('open'); setSp(n, { replace: true }); }
   }, [sp, setSp]);
-  const [users, setUsers] = useState<UserOpt[]>([]);
   const [agencies, setAgencies] = useState<AgencyOpt[]>([]);
   const [lostDrag, setLostDrag] = useState<{ dealId: string; stageKey: string; stageLabel: string } | null>(null);
 
   useEffect(() => { localStorage.setItem('deals_view', view); }, [view]);
 
-  // โหลด user/agency Allไว้ทำ dropdown สร้าง/โอนDeals
+  // โหลด agency Allไว้ทำ dropdown (โอนดีล/ผูก agency)
   useEffect(() => {
-    api.get('/users?limit=200').then((r) => setUsers(Array.isArray(r.data) ? r.data : (r.data?.users ?? []))).catch(() => {});
     api.get('/agencies?q=&limit=500').then((r) => setAgencies(Array.isArray(r.data) ? r.data : (r.data?.items ?? []))).catch(() => {});
   }, []);
 
@@ -541,7 +532,8 @@ export default function DealsPage() {
       )}
       {openDealId && (
         <DealDetail
-          id={openDealId} isManager={isManager} users={users} agencies={agencies}
+          id={openDealId} isManager={isManager} agencies={agencies}
+          stages={board?.columns.map((c) => ({ key: c.key, label: c.label, isLost: c.isLost })) ?? []}
           onClose={() => setOpenDealId(null)}
           onSaved={() => { load(); setToast('Saved'); }}
         />
@@ -885,7 +877,6 @@ type DealFull = {
 };
 type DetailResp = {
   deal: DealFull & { saleId: string | null; closerId: string | null; agencyId: string | null; leadId: string | null; lostReason?: string | null };
-  aiProbability: { score: number; factors: string[] };
   lead: { id: string; name: string; firstName: string | null; lastName: string | null; phone: string | null; email?: string | null; primaryType: string; status: string; source?: string | null; tags?: string[]; lastContactedAt: string | null; nextFollowUpAt: string | null; createdAt?: string | null } | null;
   tasks: { id: string; title: string; status: string; dueDate: string | null }[];
   timeline: { id: string; source: 'deal' | 'lead'; kind: string; label: string; at: string; by: string | null; detail: any; summary: string | null; status: string | null }[];
@@ -923,8 +914,9 @@ function fromLocalInput(v: string) {
   return new Date(`${v}:00+07:00`).toISOString();
 }
 
-function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
-  id: string; isManager: boolean; users: UserOpt[]; agencies: AgencyOpt[];
+function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
+  id: string; isManager: boolean; agencies: AgencyOpt[];
+  stages: { key: string; label: string; isLost: boolean }[];
   onClose: () => void; onSaved: () => void;
 }) {
   const [data, setData] = useState<DetailResp | null>(null);
@@ -934,6 +926,11 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
   const [leadOpts, setLeadOpts] = useState<LeadOpt[]>([]);
   const [leadSug, setLeadSug] = useState<{ id: string; name: string; phone: string | null; primaryType: string; agencyName: string | null; score: number; reasons: string[] }[]>([]);
   const [linking, setLinking] = useState(false);
+  const [changingLink, setChangingLink] = useState(false); // "Change customer" reveal (non-committal until re-picked)
+  const [stageLost, setStageLost] = useState<{ key: string; label: string } | null>(null); // Funnel Stage → Lost prompt
+  // ASSIGN-MULTI: Sales/Closer bind to the linked lead's ownerIds/closerIds (Employee ids, multi)
+  const [empOpts, setEmpOpts] = useState<{ id: string; name: string; code?: string }[]>([]);
+  useEffect(() => { api.get<{ id: string; name: string; code?: string }[]>('/employees/options').then((r) => setEmpOpts(r.data ?? [])).catch(() => {}); }, []);
   const [staffOpts, setStaffOpts] = useState<StaffOpt[]>([]);
 
   const load = useCallback(async () => {
@@ -942,8 +939,10 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
       const { data } = await api.get<DetailResp>(`/deals/${id}`);
       setData(data);
       const d = data.deal;
+      // Customer phone: fill-if-empty from the linked customer's phone/mobile (DEAL-PHONE-SYNC)
+      const seededPhone = d.customerPhone || (data.lead as any)?.phone || (data.lead as any)?.mobile || '';
       setForm({
-        dealName: d.dealName ?? '', customerPhone: d.customerPhone ?? '',
+        dealName: d.dealName ?? '', customerPhone: seededPhone,
         objection: d.objection ?? '', probability: d.probability ?? '',
         probabilityNote: d.probabilityNote ?? '',
         reportStatus: d.reportStatus ?? '',
@@ -952,6 +951,8 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
         commissionPct: d.commissionPct ?? '', cashback: d.cashback ?? '', cashBonus: d.cashBonus ?? '',
         unitCount: d.unitCount ?? 1,
         saleId: d.saleId ?? '', closerId: d.closerId ?? '', agencyId: d.agencyId ?? '',
+        // ASSIGN-MULTI: multi Sales/Closer come from the linked lead (Employee ids)
+        ownerIds: (data.lead as any)?.ownerIds ?? [], closerIds: (data.lead as any)?.closerIds ?? [],
         leadId: d.leadId ?? '',
         agencyStaffId: (d as any).agencyStaffId ?? '', agentName: (d as any).agentName ?? '',
       });
@@ -968,8 +969,22 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
 
   const linkLead = async (leadId: string) => {
     setLinking(true);
-    try { await api.patch(`/deals/${id}`, { leadId }); await load(); }
+    try { await api.patch(`/deals/${id}`, { leadId }); setChangingLink(false); await load(); }
     catch (e) { setErr(errMsg(e)); } finally { setLinking(false); }
+  };
+
+  // Funnel Stage — move the deal to the picked Kanban stage (reuses the drag/move endpoint, which
+  // also syncs reportStatus + timeline). A Lost stage prompts for a reason first.
+  const changeStage = async (stageKey: string, reason?: string) => {
+    if (!stageKey || stageKey === data?.deal?.status) return;
+    const stg = stages.find((s) => s.key === stageKey);
+    if (stg?.isLost && !reason) { setStageLost({ key: stageKey, label: stg.label }); return; }
+    try {
+      await api.patch(`/deals/${id}/stage`, { stage: stageKey, reason });
+      // update the box + top chip locally (don't full-reload — that would discard other in-progress edits)
+      setData((prev) => (prev ? { ...prev, deal: { ...prev.deal, status: stageKey, stageLabel: stg?.label ?? prev.deal.stageLabel } } : prev));
+      onSaved(); // refresh the board behind the modal
+    } catch (e) { setErr(errMsg(e)); }
   };
 
   // ── Conversation minutes (shared with the Customer's Conversation tab) ──
@@ -1044,28 +1059,26 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
       await api.patch(`/deals/${id}`, {
         dealName: form.dealName, customerPhone: form.customerPhone,
         objection: form.objection, probability: form.probability, probabilityNote: form.probabilityNote,
-        reportStatus: form.reportStatus || null,
+        // reportStatus is no longer edited here — the Funnel Stage box drives the stage directly
+        // (via /deals/:id/stage), which syncs reportStatus server-side. Sending a stale value would
+        // move the stage back, so we omit it.
         quotaCategory: form.quotaCategory || null,
         nextFollowUpAt: fromLocalInput(form.nextFollowUp),
         commissionPct: form.commissionPct, cashback: form.cashback, cashBonus: form.cashBonus,
         unitCount: form.unitCount,
         agencyStaffId: form.agencyStaffId || null, agentName: form.agentName || null,
-        closerId: form.closerId || null, leadId: form.leadId || null,
-        // sale/agency ส่งเฉพาะ manager (backend ก็กันซ้ำ)
-        ...(isManager ? { saleId: form.saleId || null, agencyId: form.agencyId || null } : {}),
+        leadId: form.leadId || null,
+        // Sales/Closer are now assigned on the linked customer (below) — the deal's primary
+        // saleId/closerId is derived server-side. Agency stays manager-only here.
+        ...(isManager ? { agencyId: form.agencyId || null } : {}),
       });
-      await load();
-      onSaved();
-    } catch (e) { setErr(errMsg(e)); }
-    finally { setSaving(false); }
-  };
-
-  const applyAi = async () => {
-    setSaving(true);
-    try {
-      setErr('');
-      const { data: ai } = await api.post<{ score: number }>(`/deals/${id}/ai-probability`);
-      setForm((s) => ({ ...s, probability: ai.score }));
+      // ASSIGN-MULTI: persist multi Sales/Closer to the linked customer (source of truth) — only when changed
+      const origOwners: string[] = (data?.lead as any)?.ownerIds ?? [];
+      const origClosers: string[] = (data?.lead as any)?.closerIds ?? [];
+      const sameSet = (a: string[], b: string[]) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
+      if (form.leadId && (!sameSet(form.ownerIds ?? [], origOwners) || !sameSet(form.closerIds ?? [], origClosers))) {
+        await api.patch(`/customer-leads/${form.leadId}`, { ownerIds: form.ownerIds ?? [], closerIds: form.closerIds ?? [] });
+      }
       await load();
       onSaved();
     } catch (e) { setErr(errMsg(e)); }
@@ -1085,6 +1098,7 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
   };
 
   return (
+    <>
     <Dialog open onClose={onClose} maxWidth="md" fullWidth fullScreen={fullScreen}>
       <DialogTitle sx={{ pr: 1, py: 1.5 }}>
         <Stack direction="row" alignItems="center" spacing={1}>
@@ -1115,43 +1129,28 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
               {d.bookingNo}{d.saleName ? ` · Sales: ${d.saleName}` : ''}{d.closerName ? ` · Closer: ${d.closerName}` : ''}
             </Typography>
 
-            {/* AI probability — คำแนะนำ deterministic ไม่เขียนทับค่าที่ตั้งเอง */}
-            {data.aiProbability && (
-              <Box sx={{ mb: 2, p: 1.25, borderRadius: 1, bgcolor: 'action.hover' }}>
-                <Stack direction="row" alignItems="center" spacing={1}>
-                  <AutoAwesomeIcon fontSize="small" color="secondary" />
-                  <Typography fontSize={13} fontWeight={600}>AI suggested win probability: {data.aiProbability.score}%</Typography>
-                  <Box sx={{ flex: 1 }} />
-                  <Button size="small" onClick={applyAi} disabled={saving}>Use this</Button>
-                </Stack>
-                <Typography fontSize={11} color="text.secondary" sx={{ mt: 0.5 }}>
-                  {data.aiProbability.factors.join(' · ')}
-                </Typography>
-                {d.probability != null && (
-                  <Typography fontSize={11} sx={{ mt: 0.5 }}>Current: <b>{d.probability}%</b></Typography>
-                )}
-              </Box>
-            )}
-
             <Stack spacing={1.5}>
               {/* two-column field rows — roomier than the old single-column drawer */}
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-                <TextField size="small" label="Deal name" value={form.dealName} onChange={f('dealName')} fullWidth />
+                <TextField size="small" label="Deal name" value={form.dealName} onChange={f('dealName')} fullWidth
+                  placeholder="e.g. Mr. John LIWB 1234"
+                  helperText="Please input a unique deal name for easier identification." />
                 <TextField size="small" label="Customer phone" value={form.customerPhone} onChange={f('customerPhone')} fullWidth />
               </Stack>
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
                 <TextField
-                  size="small" select label="Follow-up / Report Status"
-                  value={form.reportStatus ?? ''} onChange={f('reportStatus')} fullWidth
-                  helperText="Sales follow-up status — moves the deal to the matching Kanban stage"
+                  size="small" select label="Funnel Stage"
+                  value={stages.some((s) => s.key === data.deal.status) ? data.deal.status : ''}
+                  onChange={(e) => changeStage(e.target.value)} fullWidth
                 >
-                  <MenuItem value=""><em>— Not set —</em></MenuItem>
-                  {REPORT_STATUS_OPTS.map((o) => <MenuItem key={o.key} value={o.key}>{o.label}</MenuItem>)}
+                  {!stages.some((s) => s.key === data.deal.status) && (
+                    <MenuItem value=""><em>{data.deal.stageLabel}</em></MenuItem>
+                  )}
+                  {stages.map((s) => <MenuItem key={s.key} value={s.key}>{s.label}</MenuItem>)}
                 </TextField>
                 <TextField
                   size="small" select label="Quota category"
                   value={form.quotaCategory ?? ''} onChange={f('quotaCategory')} fullWidth
-                  helperText="Ownership quota interest — feeds CRM 360° Interested Project vs. Quota"
                 >
                   <MenuItem value=""><em>— Not set —</em></MenuItem>
                   {QUOTA_CATEGORIES.map((q) => <MenuItem key={q} value={q}>{q}</MenuItem>)}
@@ -1187,16 +1186,25 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
                 </Box>
               )}
 
-              <Autocomplete
-                size="small" options={leadOpts}
-                getOptionLabel={(o) => `${o.name}${o.phone ? ` · ${o.phone}` : ''}`}
-                isOptionEqualToValue={(a, b) => a.id === b.id}
-                value={data.lead ? { id: data.lead.id, name: data.lead.name, firstName: data.lead.firstName, lastName: data.lead.lastName, phone: data.lead.phone, primaryType: data.lead.primaryType } : null}
-                onInputChange={(_, v) => searchLeads(v)}
-                onChange={(_, v) => setForm((s) => ({ ...s, leadId: v?.id ?? '' }))}
-                renderInput={(p) => <TextField {...p} label="Linked customer (type name/phone ≥2 chars)" />}
-              />
-              {data.lead && (
+              {/* Link/change customer — shown when the deal isn't linked (imports / manual bookings) or when
+                  the user chose to change it. Picking re-links immediately (non-committal until then — Cancel
+                  keeps the original). Phone fills from the customer via load's fill-if-empty. */}
+              {(!data.lead || changingLink) && (
+                <Stack direction="row" spacing={1} alignItems="center">
+                  <Autocomplete
+                    fullWidth size="small" options={leadOpts}
+                    filterOptions={(x) => x}
+                    getOptionLabel={(o) => `${o.name}${o.phone ? ` · ${o.phone}` : ''}`}
+                    isOptionEqualToValue={(a, b) => a.id === b.id}
+                    value={null} disabled={linking}
+                    onInputChange={(_, v) => searchLeads(v)}
+                    onChange={(_, v) => { if (v?.id) linkLead(v.id); }}
+                    renderInput={(p) => <TextField {...p} label={changingLink ? 'Change customer (type name/phone ≥2 chars)' : 'Link a customer (type name/phone ≥2 chars)'} />}
+                  />
+                  {changingLink && <Button size="small" onClick={() => setChangingLink(false)} disabled={linking}>Cancel</Button>}
+                </Stack>
+              )}
+              {data.lead && !changingLink && (
                 <Box sx={{ p: 1, borderRadius: 1, bgcolor: 'action.hover', fontSize: 12 }}>
                   <Typography fontSize={12} fontWeight={600}>{data.lead.name} <Chip size="small" label={data.lead.primaryType} sx={{ height: 16, fontSize: 9 }} /></Typography>
                   {data.lead.phone && <Typography fontSize={11} color="text.secondary">☎ {data.lead.phone}</Typography>}
@@ -1215,41 +1223,53 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
                       ))}
                     </Stack>
                   )}
-                  <Button size="small" sx={{ mt: 0.5, p: 0, minWidth: 0 }}
-                    onClick={() => window.open(`/customers/${data.lead!.id}`, '_blank')}>
-                    Open customer →
-                  </Button>
+                  <Stack direction="row" spacing={1.5} sx={{ mt: 0.5 }}>
+                    <Button size="small" sx={{ p: 0, minWidth: 0 }}
+                      onClick={() => window.open(`/customers/${data.lead!.id}`, '_blank')}>
+                      Open customer →
+                    </Button>
+                    {isManager && (
+                      <Button size="small" color="inherit" sx={{ p: 0, minWidth: 0 }} disabled={linking} onClick={() => setChangingLink(true)}>
+                        Change customer
+                      </Button>
+                    )}
+                  </Stack>
                 </Box>
               )}
 
-              {/* โอน/เปลี่ยนผู้รับผิดชอบ */}
+              {/* Sales / Closer — multiple, assigned on the linked customer (ASSIGN-MULTI). The deal's
+                  single primary saleId/closerId is derived server-side (= first assignee). */}
               <Autocomplete
-                size="small" options={users}
+                multiple disableCloseOnSelect size="small" options={empOpts} disabled={!data.lead}
                 getOptionLabel={(o) => o.name}
                 isOptionEqualToValue={(a, b) => a.id === b.id}
-                value={users.find((u) => u.id === form.closerId) ?? null}
-                onChange={(_, v) => setForm((s) => ({ ...s, closerId: v?.id ?? '' }))}
-                renderInput={(p) => <TextField {...p} label="Closer" />}
+                value={empOpts.filter((e) => (form.closerIds ?? []).includes(e.id))}
+                onChange={(_, v) => setForm((s) => ({ ...s, closerIds: v.map((x) => x.id) }))}
+                renderOption={(props, o, { selected }) => (
+                  <li {...props} key={o.id}><Checkbox checked={selected} size="small" sx={{ mr: 1, p: 0.25 }} />{o.name}</li>
+                )}
+                renderInput={(p) => <TextField {...p} label="Closer" helperText={!data.lead ? 'Link a customer to assign' : undefined} />}
+              />
+              <Autocomplete
+                multiple disableCloseOnSelect size="small" options={empOpts} disabled={!data.lead}
+                getOptionLabel={(o) => o.name}
+                isOptionEqualToValue={(a, b) => a.id === b.id}
+                value={empOpts.filter((e) => (form.ownerIds ?? []).includes(e.id))}
+                onChange={(_, v) => setForm((s) => ({ ...s, ownerIds: v.map((x) => x.id) }))}
+                renderOption={(props, o, { selected }) => (
+                  <li {...props} key={o.id}><Checkbox checked={selected} size="small" sx={{ mr: 1, p: 0.25 }} />{o.name}</li>
+                )}
+                renderInput={(p) => <TextField {...p} label="Sales (assigned)" />}
               />
               {isManager && (
-                <>
-                  <Autocomplete
-                    size="small" options={users}
-                    getOptionLabel={(o) => o.name}
-                    isOptionEqualToValue={(a, b) => a.id === b.id}
-                    value={users.find((u) => u.id === form.saleId) ?? null}
-                    onChange={(_, v) => setForm((s) => ({ ...s, saleId: v?.id ?? '' }))}
-                    renderInput={(p) => <TextField {...p} label="Sales (transfer deal)" />}
-                  />
-                  <Autocomplete
-                    size="small" options={agencies}
-                    getOptionLabel={(o) => o.name}
-                    isOptionEqualToValue={(a, b) => a.id === b.id}
-                    value={agencies.find((a) => a.id === form.agencyId) ?? null}
-                    onChange={(_, v) => setForm((s) => ({ ...s, agencyId: v?.id ?? '' }))}
-                    renderInput={(p) => <TextField {...p} label="Agency" />}
-                  />
-                </>
+                <Autocomplete
+                  size="small" options={agencies}
+                  getOptionLabel={(o) => o.name}
+                  isOptionEqualToValue={(a, b) => a.id === b.id}
+                  value={agencies.find((a) => a.id === form.agencyId) ?? null}
+                  onChange={(_, v) => setForm((s) => ({ ...s, agencyId: v?.id ?? '' }))}
+                  renderInput={(p) => <TextField {...p} label="Agency" />}
+                />
               )}
               {d.lostReason && (
                 <Alert severity="warning" sx={{ py: 0 }}>Lost reason: {d.lostReason}</Alert>
@@ -1272,7 +1292,7 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
                 }}
                 onInputChange={(_, v, reason) => { if (reason === 'input') setForm((s) => ({ ...s, agentName: v, agencyStaffId: '' })); }}
                 renderOption={(props, o) => <li {...props}>{o.name}{o.position ? ` · ${o.position}` : ''}</li>}
-                renderInput={(p) => <TextField {...p} label="Referring agent (for commission)" />}
+                renderInput={(p) => <TextField {...p} label="Referring agent" />}
               />
               <Stack direction="row" spacing={1}>
                 <TextField
@@ -1449,6 +1469,14 @@ function DealDetail({ id, isManager, users, agencies, onClose, onSaved }: {
         {d && <Button variant="contained" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>}
       </DialogActions>
     </Dialog>
+    {stageLost && (
+      <LostReasonDialog
+        stageLabel={stageLost.label}
+        onCancel={() => setStageLost(null)}
+        onConfirm={(reason) => { const k = stageLost.key; setStageLost(null); changeStage(k, reason); }}
+      />
+    )}
+    </>
   );
 }
 

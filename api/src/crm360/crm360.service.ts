@@ -260,13 +260,16 @@ export class Crm360Service {
         if (isOnline(e)) vf.customers.online++;
         else {
           vf.customers.walkin++;
+          // Old/New strictly from the manual customerKind (Decision 1a). Unanswered walk-ins are
+          // left uncounted rather than inferred — consistent with the Agency table's blank rule.
           if (v.customerKind === 'new') vf.walkinKind.new++;
-          else if (v.customerKind === 'existing' || e === 'old_customer') vf.walkinKind.old++;
+          else if (v.customerKind === 'existing') vf.walkinKind.old++;
         }
       }
     }
-    const vfHasData = [vf.appt.withAppt, vf.appt.withoutAppt, vf.agencyBrought.yes, vf.agencyBrought.no, vf.customers.walkin, vf.customers.online].some((n) => n > 0);
-    const visitorFlow = vfHasData ? vf : null;
+    // Always return the real figures (even all-zero) so the UI shows honest data / empty states —
+    // no more null → frontend sample-placeholder fallback.
+    const visitorFlow = vf;
 
     // ── Agency Branch detail: appointment status × brought-customer, plus PIC·purpose scoped per lane ──
     //    Appt status from the visit-type entry token; brought/not strictly from broughtCustomer (blanks
