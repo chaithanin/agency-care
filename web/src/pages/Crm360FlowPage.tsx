@@ -1,12 +1,85 @@
 import { useEffect, useState } from 'react';
 import { useTheme } from '@mui/material';
-import { Box, Menu, MenuItem, Paper, Stack, Typography } from '@mui/material';
+import {
+  Box, Menu, MenuItem, Paper, Stack, Typography, Dialog, DialogTitle, DialogContent,
+  IconButton, List, ListItemButton, ListItemText, LinearProgress,
+} from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import FileDownloadRoundedIcon from '@mui/icons-material/FileDownloadRounded';
 import KeyboardArrowDownRoundedIcon from '@mui/icons-material/KeyboardArrowDownRounded';
+import CloseRoundedIcon from '@mui/icons-material/Close';
 import { api } from '../api/client';
+import { officeVisitsApi, OfficeVisit, purposeLabel, channelLabel } from '../api/officeVisits';
 import { exportCsv } from '../utils/csvExport';
 import { exportTableToPdf } from '../utils/exportPdf';
+
+// ── PIC·Purpose drill-down: report(s) behind one dashboard row (read-only slim summary, no photos) ──
+type PicVisitRef = { id: string; date: string; customer: string | null; status: string };
+const fmtVDate = (s?: string | null) => (s ? new Date(s).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
+const fmtVDateTime = (s?: string | null) => (s ? new Date(s).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
+const statusLabel = (s?: string | null) => (s === 'completed' ? 'Completed' : s === 'checked_in' ? 'Checked in' : s === 'deleted' ? 'Deleted' : (s ?? '—'));
+
+function SummaryRow({ label, value }: { label: string; value?: React.ReactNode }) {
+  if (value === undefined || value === null || value === '') return null;
+  return (
+    <Box sx={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: 1, py: 0.45, borderTop: '1px solid', borderColor: 'divider' }}>
+      <Typography variant="caption" color="text.secondary">{label}</Typography>
+      <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{value}</Typography>
+    </Box>
+  );
+}
+
+function PicVisitModal({ pic, purpose, period, visits, onClose }: {
+  pic: string; purpose: string; period: string; visits: PicVisitRef[]; onClose: () => void;
+}) {
+  const [selId, setSelId] = useState<string | null>(visits.length === 1 ? visits[0].id : null);
+  const [v, setV] = useState<OfficeVisit | null>(null);
+  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    if (!selId) { setV(null); return; }
+    setLoading(true);
+    officeVisitsApi.get(selId).then(setV).catch(() => setV(null)).finally(() => setLoading(false));
+  }, [selId]);
+  return (
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle sx={{ pr: 6 }}>
+        <Typography sx={{ fontWeight: 700, fontSize: 16 }}>{pic} · {purpose}</Typography>
+        <Typography variant="caption" color="text.secondary">{period} · {visits.length} report{visits.length > 1 ? 's' : ''}</Typography>
+        <IconButton onClick={onClose} sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton>
+      </DialogTitle>
+      <DialogContent dividers>
+        {visits.length > 1 && (
+          <List dense disablePadding sx={{ mb: 1 }}>
+            {visits.map((vv) => (
+              <ListItemButton key={vv.id} selected={vv.id === selId} onClick={() => setSelId(vv.id)} sx={{ borderRadius: 1 }}>
+                <ListItemText primary={`${fmtVDate(vv.date)} · ${vv.customer ?? '—'}`} secondary={statusLabel(vv.status)}
+                  primaryTypographyProps={{ fontSize: 13 }} secondaryTypographyProps={{ fontSize: 11 }} />
+              </ListItemButton>
+            ))}
+          </List>
+        )}
+        {!selId && visits.length > 1 && <Typography variant="body2" color="text.secondary">Select a report above to view its summary.</Typography>}
+        {loading && <LinearProgress />}
+        {v && (
+          <Box>
+            <SummaryRow label="Date / Time" value={fmtVDateTime(v.visitAt)} />
+            <SummaryRow label="Customer" value={v.customerName} />
+            <SummaryRow label="Type" value={purposeLabel(v.purpose)} />
+            <SummaryRow label="Agency" value={v.agencyName} />
+            <SummaryRow label="Sales" value={v.saleNames?.length ? v.saleNames.join(', ') : v.saleName} />
+            <SummaryRow label="New / Old" value={v.customerKind === 'new' ? 'New Customer' : v.customerKind === 'existing' ? 'Old Customer' : undefined} />
+            <SummaryRow label="Online Channel" value={v.onlineChannel ? channelLabel(v.onlineChannel) : undefined} />
+            <SummaryRow label="Discussion Topics" value={v.note} />
+            <SummaryRow label="Result" value={v.result} />
+            <SummaryRow label="Next appointment" value={v.nextAction} />
+            <SummaryRow label="Status" value={statusLabel(v.status)} />
+            <SummaryRow label="Recorded by" value={v.createdByName} />
+          </Box>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 /**
  * CRM 360° — "CRM Daily Report" executive dashboard, laid out as a business flow
@@ -88,7 +161,7 @@ function Donut({ size = 104, segments, center, label, tight = false }: {
 }
 
 /** "Purpose and PIC" — scoped PIC · Purpose · Qty table (lists every assigned salesperson). */
-function CustomerPurposeTable({ title, sub, rows, period }: { title: string; sub: string; rows: { pic: string; purpose: string; count: number }[]; period: string }) {
+function CustomerPurposeTable({ title, sub, rows, period, onRow }: { title: string; sub: string; rows: { pic: string; purpose: string; count: number; visits: PicVisitRef[] }[]; period: string; onRow: (r: { pic: string; purpose: string; visits: PicVisitRef[] }) => void }) {
   return (
     <Card sx={{ height: 'auto' }}>
       <Typography sx={{ fontSize: 12.5, fontWeight: 700, textAlign: 'center' }}>{title}</Typography>
@@ -102,7 +175,8 @@ function CustomerPurposeTable({ title, sub, rows, period }: { title: string; sub
               <Box>PIC</Box><Box>PURPOSE</Box><Box sx={{ textAlign: 'right' }}>QTY</Box>
             </Box>
             {rows.map((r, i) => (
-              <Box key={i} sx={{ display: 'grid', gridTemplateColumns: '1.5fr 1.6fr 40px', gap: 0.75, fontSize: 11, py: 0.6, borderTop: i ? '1px solid' : 0, borderColor: 'divider', alignItems: 'center' }}>
+              <Box key={i} onClick={() => r.visits.length && onRow({ pic: r.pic, purpose: r.purpose, visits: r.visits })}
+                sx={{ display: 'grid', gridTemplateColumns: '1.5fr 1.6fr 40px', gap: 0.75, fontSize: 11, py: 0.6, borderTop: i ? '1px solid' : 0, borderColor: 'divider', alignItems: 'center', cursor: r.visits.length ? 'pointer' : 'default', borderRadius: 0.5, '&:hover': r.visits.length ? { bgcolor: 'action.hover' } : undefined }}>
                 <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.pic}>{r.pic}</Box>
                 <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.purpose}>{r.purpose}</Box>
                 <Box sx={{ textAlign: 'right', fontFamily: 'ui-monospace,Menlo,monospace', fontWeight: 700 }}>{r.count}</Box>
@@ -247,16 +321,16 @@ type Crm360Data = {
   onlineChannels: { total: number; items: { key: string; label: string; count: number }[] } | null;
   customerBranch: {
     picPurpose: {
-      walkin: { pic: string; purpose: string; count: number }[];
-      online: { pic: string; purpose: string; count: number }[];
+      walkin: { pic: string; purpose: string; count: number; visits: PicVisitRef[] }[];
+      online: { pic: string; purpose: string; count: number; visits: PicVisitRef[] }[];
     };
   } | null;
   agencyBranch: {
     appt: { with: number; without: number };
     brought: { with: { yes: number; no: number; blank: number }; without: { yes: number; no: number; blank: number } };
     picPurpose: {
-      with: { pic: string; customer: 'yes' | 'no' | null; purpose: string; count: number }[];
-      without: { pic: string; customer: 'yes' | 'no' | null; purpose: string; count: number }[];
+      with: { pic: string; customer: 'yes' | 'no' | null; purpose: string; count: number; visits: PicVisitRef[] }[];
+      without: { pic: string; customer: 'yes' | 'no' | null; purpose: string; count: number; visits: PicVisitRef[] }[];
     };
   } | null;
 };
@@ -282,6 +356,7 @@ export default function Crm360FlowPage() {
   }, []);
   // ── Phase 3a: live aggregate (real data where available; panels without a field stay sample) ──
   const [data, setData] = useState<Crm360Data | null>(null);
+  const [picModal, setPicModal] = useState<{ pic: string; purpose: string; visits: PicVisitRef[] } | null>(null);
   useEffect(() => {
     const params: Record<string, string> = {};
     if (dateFrom) params.dateFrom = dateFrom;
@@ -563,7 +638,8 @@ export default function Crm360FlowPage() {
                               <Box>PIC</Box><Box sx={{ textAlign: 'center', lineHeight: 1.15 }}>BRING CUSTOMER</Box><Box>PURPOSE</Box><Box sx={{ textAlign: 'right' }}>QTY</Box>
                             </Box>
                             {rows.map((r, i) => (
-                              <Box key={i} sx={{ display: 'grid', gridTemplateColumns: '1.5fr 78px 1.6fr 40px', gap: 0.75, fontSize: 11, py: 0.6, borderTop: i ? '1px solid' : 0, borderColor: 'divider', alignItems: 'center' }}>
+                              <Box key={i} onClick={() => r.visits.length && setPicModal({ pic: r.pic, purpose: r.purpose, visits: r.visits })}
+                                sx={{ display: 'grid', gridTemplateColumns: '1.5fr 78px 1.6fr 40px', gap: 0.75, fontSize: 11, py: 0.6, borderTop: i ? '1px solid' : 0, borderColor: 'divider', alignItems: 'center', cursor: r.visits.length ? 'pointer' : 'default', borderRadius: 0.5, '&:hover': r.visits.length ? { bgcolor: 'action.hover' } : undefined }}>
                                 <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.pic}>{r.pic}</Box>
                                 <Box sx={{ textAlign: 'center' }}>{custMark(r.customer)}</Box>
                                 <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.purpose}>{r.purpose}</Box>
@@ -618,8 +694,8 @@ export default function Crm360FlowPage() {
                 </Box>
                 {/* Row: Purpose & PIC (walk-in) · Purpose & PIC (online) — scoped PIC·Purpose·Qty tables */}
                 <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2.5, mt: 2.5, alignItems: 'start' }}>
-                  <CustomerPurposeTable title="Purpose and PIC" sub="walk-in customers" rows={data?.customerBranch?.picPurpose.walkin ?? []} period={periodShort} />
-                  <CustomerPurposeTable title="Purpose and PIC" sub="online customers" rows={data?.customerBranch?.picPurpose.online ?? []} period={periodShort} />
+                  <CustomerPurposeTable title="Purpose and PIC" sub="walk-in customers" rows={data?.customerBranch?.picPurpose.walkin ?? []} period={periodShort} onRow={setPicModal} />
+                  <CustomerPurposeTable title="Purpose and PIC" sub="online customers" rows={data?.customerBranch?.picPurpose.online ?? []} period={periodShort} onRow={setPicModal} />
                 </Box>
               </Box>
             </Box>
@@ -721,6 +797,10 @@ export default function Crm360FlowPage() {
           ))}
         </Stack>
       </Card>
+
+      {picModal && (
+        <PicVisitModal pic={picModal.pic} purpose={picModal.purpose} period={periodShort} visits={picModal.visits} onClose={() => setPicModal(null)} />
+      )}
     </Box>
   );
 }

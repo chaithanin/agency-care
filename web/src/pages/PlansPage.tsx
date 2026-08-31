@@ -46,9 +46,8 @@ interface Suggestion {
 }
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
-// default filter = ทั้งเดือนปัจจุบัน (กันปัญหา "แอด plan วันอื่นแล้วไม่เห็น" เพราะ default วันนี้วันเดียว)
-const monthStartStr = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10); };
-const monthEndStr = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth() + 1, 0).toISOString().slice(0, 10); };
+// default filter = today + the past 2 days (today − 2 days → today) to keep the initial pull small / avoid lag
+const defaultFromStr = () => new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
 
 const statusColor: Record<string, 'default' | 'success' | 'warning' | 'error' | 'info' | 'primary'> = {
   pending: 'warning',
@@ -129,8 +128,8 @@ export default function PlansPage() {
   const [loading, setLoading] = useState(false);
 
   // ─── Filters ─────────────────────────────────────────────────────────────────
-  const [dateFrom, setDateFrom] = useState(monthStartStr());
-  const [dateTo, setDateTo] = useState(monthEndStr());
+  const [dateFrom, setDateFrom] = useState(defaultFromStr());
+  const [dateTo, setDateTo] = useState(todayStr());
   const [filterEmployee, setFilterEmployee] = useState('');
   const [filterAction, setFilterAction] = useState('');
   const [filterStatus, setFilterStatus] = useState('');

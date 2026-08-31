@@ -53,9 +53,9 @@ export class Crm360Service {
     if (f.ownerId) ovWhere.saleId = f.ownerId;
     let visits = await this.prisma.officeVisit.findMany({
       where: ovWhere,
-      select: { id: true, agencyId: true, saleId: true, saleIds: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true, onlineChannel: true },
+      select: { id: true, agencyId: true, saleId: true, saleIds: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true, onlineChannel: true, visitAt: true, status: true },
       take: 5000,
-    }).catch(() => [] as { id: string; agencyId: string | null; saleId: string | null; saleIds: string[]; purpose: string | null; customerName: string | null; customerKind: string | null; broughtCustomer: string | null; onlineChannel: string | null }[]);
+    }).catch(() => [] as { id: string; agencyId: string | null; saleId: string | null; saleIds: string[]; purpose: string | null; customerName: string | null; customerKind: string | null; broughtCustomer: string | null; onlineChannel: string | null; visitAt: Date; status: string }[]);
 
     // resolve names for every assignee (primary saleId + all multi-assignee saleIds) so the Agency Branch
     // PIC column can list co-sales, not just the primary handler.
@@ -276,7 +276,9 @@ export class Crm360Service {
     //    excluded from the donuts). PIC·purpose lists every agency visit (customer = yes/no/null) so no
     //    handler/purpose is dropped; purposes use the friendly labels (entry tokens excluded).
     const AGENCY_APPT_ENTRIES = new Set(['agency_appointment', 'agency_brings']);
-    type ABRow = { pic: string; customer: 'yes' | 'no' | null; purpose: string; count: number };
+    // per-row drill-down: the visits behind each PIC·Purpose row (for the CRM 360 report modal)
+    type PicVisit = { id: string; date: Date; customer: string | null; status: string };
+    type ABRow = { pic: string; customer: 'yes' | 'no' | null; purpose: string; count: number; visits: PicVisit[] };
     const abAppt = { with: 0, without: 0 };
     // yes/no counted in the donut; blank = "not recorded" (shown as a note, not a slice)
     const abBrought = { with: { yes: 0, no: 0, blank: 0 }, without: { yes: 0, no: 0, blank: 0 } };
@@ -298,8 +300,9 @@ export class Crm360Service {
       const purposeList = labels.length ? labels : ['—'];
       for (const purpose of purposeList) {
         const key = `${pic}${customer ?? ''}${purpose}`;
-        const row = abPP[lane].get(key) ?? { pic, customer, purpose, count: 0 };
+        const row = abPP[lane].get(key) ?? { pic, customer, purpose, count: 0, visits: [] as PicVisit[] };
         row.count++;
+        row.visits.push({ id: v.id, date: v.visitAt, customer: v.customerName, status: v.status });
         abPP[lane].set(key, row);
       }
     }
@@ -311,7 +314,7 @@ export class Crm360Service {
     };
 
     // ── Customer Branch: PIC·Purpose scoped to walk-in vs online customer visits (labels, all PICs) ──
-    type CPRow = { pic: string; purpose: string; count: number };
+    type CPRow = { pic: string; purpose: string; count: number; visits: PicVisit[] };
     const cpp: { walkin: Map<string, CPRow>; online: Map<string, CPRow> } = { walkin: new Map(), online: new Map() };
     for (const v of visits) {
       if (v.agencyId) continue; // customer branch = came without an agency
@@ -324,8 +327,9 @@ export class Crm360Service {
       const purposeList = labels.length ? labels : ['—'];
       for (const purpose of purposeList) {
         const key = `${pic}${purpose}`;
-        const row = cpp[lane].get(key) ?? { pic, purpose, count: 0 };
+        const row = cpp[lane].get(key) ?? { pic, purpose, count: 0, visits: [] as PicVisit[] };
         row.count++;
+        row.visits.push({ id: v.id, date: v.visitAt, customer: v.customerName, status: v.status });
         cpp[lane].set(key, row);
       }
     }
