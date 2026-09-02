@@ -943,9 +943,9 @@ export class AgencyMatrixService {
    * มีชื่อซ้ำกับ agency เดิมอยู่แล้วก็ไม่สร้างซ้ำ แค่เก็บว่ามาอีกครั้ง
    */
   private async linkBroughtCustomer(agencyId: string, employeeId: string, name: string, date: Date) {
-    const agency = await this.prisma.agency.findUnique({
-      where: { id: agencyId }, select: { name: true },
-    });
+    // Match-only (AGENCY-BRING-NOCREATE): if a lead already exists (same name + agency), link/touch
+    // it; NEVER auto-create a lead from a Matrix "Bring Customer" mark. Leads are created via Lead
+    // Registration only — this mirrors the office-visit walk-in fix.
     const existing = await this.prisma.customerLead.findFirst({
       where: { name: { equals: name, mode: 'insensitive' }, agencyId },
       select: { id: true },
@@ -957,19 +957,7 @@ export class AgencyMatrixService {
       }).catch(() => {});
       return existing.id;
     }
-    const created = await this.prisma.customerLead.create({
-      data: {
-        name,
-        agencyId,
-        agencyName: agency?.name ?? null,
-        primaryType: 'customer',
-        source: 'bring_customer',
-        status: 'active',
-        ownerIds: [employeeId],
-        lastContactedAt: date,
-      } as never,
-    });
-    return created.id;
+    return null;
   }
 
 }
