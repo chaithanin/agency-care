@@ -19,7 +19,7 @@ gcloud run deploy $SERVICE `
   --allow-unauthenticated `
   --memory 512Mi `
   --cpu 1 `
-  --min-instances 0 `
+  --min-instances 1 `
   --add-cloudsql-instances $SQL_CONN `
   --set-env-vars "GCS_BUCKET=$BUCKET,GCS_PRIVATE_BUCKET=$PRIVATE_BUCKET,ANALYTICS_PROVIDER=gemini,CORS_ORIGIN=*,JWT_ACCESS_TTL=15m,JWT_REFRESH_TTL=7d,CTN_WEBHOOK_URL=https://ctn-booking-mzapico4uq-as.a.run.app/api/v1/webhooks/agency-care,CTN_SSO_ISSUER=https://agency-care.chaithanin.com,CTN_SSO_AUDIENCE=ctn-bookingnow,CTN_APP_URL=https://booking.chaithanin.com,SUREMDM_BASE_URL=https://chaithanin.in.suremdm.io" `
   --set-secrets "DATABASE_URL=agency-database-url:latest,JWT_ACCESS_SECRET=agency-jwt-access:latest,JWT_REFRESH_SECRET=agency-jwt-refresh:latest,GOOGLE_MAPS_API_KEY=agency-maps-key:latest,CTN_SSO_PRIVATE_KEY=ctn-sso-private-key:latest,CTN_WEBHOOK_SECRET=ctn-webhook-secret:latest,SUREMDM_API_KEY=agency-suremdm-apikey:latest,SUREMDM_USERNAME=agency-suremdm-username:latest,SUREMDM_PASSWORD=agency-suremdm-password:latest"
