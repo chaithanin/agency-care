@@ -9,7 +9,7 @@ import { Add, Delete, ArrowBack, Save } from '@mui/icons-material';
 import { useT } from '../i18n';
 import { api, errMsg } from '../api/client';
 
-interface Employee { id: string; name: string; code: string }
+interface Employee { id: string; name: string; code: string; isActive?: boolean }
 interface User { id: string; name: string }
 interface PrItem { id?: string; name: string; detail?: string; qty: number; unit: string; budget?: number; neededBy?: string }
 
@@ -58,7 +58,7 @@ export default function PrFormPage() {
 
   const fetchUsers = async () => {
     try {
-      const res = await api.get<{ items: User[] }>('/users?limit=200');
+      const res = await api.get<{ items: User[] }>('/users?limit=200&active=true');
       setUsers(res.data.items ?? []);
     } catch { /* ignore */ }
   };
@@ -177,7 +177,7 @@ export default function PrFormPage() {
               <InputLabel>{t('prt.responsible')}</InputLabel>
               <Select value={form.responsibleId} label={t('prt.responsible')} onChange={(e) => setF('responsibleId', e.target.value)}>
                 <MenuItem value="">— Not specified —</MenuItem>
-                {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
+                {employees.filter((e) => e.isActive !== false).map((e) => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
               </Select>
             </FormControl>
           </Grid>

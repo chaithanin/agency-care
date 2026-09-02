@@ -25,6 +25,7 @@ export class EmployeeService {
    */
   options() {
     return this.prisma.employee.findMany({
+      where: { isActive: true }, // exclude resigned/disabled staff (matches the Disable button)
       orderBy: { code: 'asc' },
       select: { id: true, name: true, code: true },
     });
