@@ -132,6 +132,7 @@ interface ReleasedAgency {
   releasedAt: string | null;
   conflict: boolean;
   conflictWith: { id: string; name: string } | null;
+  suggested: boolean; // reconstructed from assign/unassign audit history = part of the real book
 }
 
 interface EmployeeInventory {
@@ -423,25 +424,39 @@ export default function EmployeesPage() {
   const [restoreSel, setRestoreSel] = useState<Set<string>>(new Set());
   const [restoreLoading, setRestoreLoading] = useState(false);
   const [restoreBusy, setRestoreBusy] = useState(false);
+  const [restoreSuggestedOnly, setRestoreSuggestedOnly] = useState(true);
+  const [restoreSearch, setRestoreSearch] = useState('');
 
   const openRestore = async (e: Employee) => {
     setError('');
     setRestoreFor(e);
     setReleased([]);
     setRestoreSel(new Set());
+    setRestoreSearch('');
     setRestoreLoading(true);
     try {
       const { data } = await api.get<ReleasedAgency[]>(`/employees/${e.id}/released-agencies`);
       const list = data ?? [];
       setReleased(list);
-      // pre-select everything that can be restored (skip conflicts)
-      setRestoreSel(new Set(list.filter((r) => !r.conflict).map((r) => r.agencyId)));
+      // Default to the reconstructed real book (suggested + restorable). If history reconstructed
+      // nothing (e.g. all auto-assigned), show the full list so the admin can pick manually.
+      const suggested = list.filter((r) => r.suggested && !r.conflict);
+      setRestoreSuggestedOnly(suggested.length > 0);
+      setRestoreSel(new Set(suggested.map((r) => r.agencyId)));
     } catch (err) {
       setError(errMsg(err));
     } finally {
       setRestoreLoading(false);
     }
   };
+
+  const suggestedCount = released.filter((r) => r.suggested && !r.conflict).length;
+  const restoreVisible = released.filter((r) => {
+    if (restoreSuggestedOnly && !r.suggested) return false;
+    const q = restoreSearch.trim().toLowerCase();
+    if (!q) return true;
+    return `${r.agencyName ?? ''} ${r.agencyCode ?? ''}`.toLowerCase().includes(q);
+  });
 
   const doRestore = async () => {
     if (!restoreFor) return;
@@ -1159,11 +1174,25 @@ export default function EmployeesPage() {
           {!restoreLoading && released.length > 0 && (
             <>
               <Typography variant="caption" color="text.secondary" sx={{ mb: 1, display: 'block' }}>
-                These agencies were released from this employee (e.g. by a Reset). Select the ones to restore.
-                Agencies now assigned to someone else are locked to avoid a double-assignment.
+                {suggestedCount > 0
+                  ? `${suggestedCount} agenc${suggestedCount === 1 ? 'y' : 'ies'} reconstructed from assign history as this person's real book (pre-selected). "${released.length}" total released rows exist — most are stale historical records, so toggle "All" only if you know what you're looking for.`
+                  : `No book could be reconstructed from assign history (agencies may have been auto-assigned). ${released.length} released rows exist — search and pick the correct ones manually.`}
+                {' '}Agencies now assigned to someone else are locked to avoid a double-assignment.
               </Typography>
-              <Stack divider={<Divider flexItem />}>
-                {released.map((r) => (
+              <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }} flexWrap="wrap" useFlexGap>
+                <ToggleButtonGroup size="small" exclusive value={restoreSuggestedOnly ? 'suggested' : 'all'}
+                  onChange={(_, v) => { if (v) setRestoreSuggestedOnly(v === 'suggested'); }}>
+                  <ToggleButton value="suggested" disabled={suggestedCount === 0}>Suggested ({suggestedCount})</ToggleButton>
+                  <ToggleButton value="all">All ({released.length})</ToggleButton>
+                </ToggleButtonGroup>
+                <TextField size="small" placeholder="Search agency…" value={restoreSearch}
+                  onChange={(ev) => setRestoreSearch(ev.target.value)} sx={{ flex: 1, minWidth: 140 }} />
+              </Stack>
+              <Typography variant="caption" color="text.secondary" sx={{ mb: 1, display: 'block' }}>
+                Showing {restoreVisible.length} · Selected {restoreSel.size}
+              </Typography>
+              <Stack divider={<Divider flexItem />} sx={{ maxHeight: 360, overflowY: 'auto' }}>
+                {restoreVisible.map((r) => (
                   <FormControlLabel
                     key={r.agencyId}
                     sx={{ py: 0.25, m: 0 }}

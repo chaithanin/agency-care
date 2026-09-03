@@ -278,6 +278,29 @@ export class EmployeeService {
         })
       : [];
     const conflictBy = new Map(activeElsewhere.map((a) => [a.agencyId, a.employee]));
+
+    // Audit-log reconstruction of the employee's ACTUAL book: a released row is a permanent
+    // historical marker (any past assign→unassign/auto-assign churn leaves one), so the raw list is
+    // polluted. Instead, replay assign/unassign audit events for this employee per agency — an agency
+    // whose most-recent event is 'assign' (with no later 'unassign') was part of the book when it was
+    // released. `suggested` flags those so the UI can pre-select the real set, not every stale row.
+    // Note: only the manual assign/unassign path writes audit — purely auto-assigned agencies won't be
+    // suggested (they'd need manual selection).
+    const events = await this.prisma.auditLog.findMany({
+      where: {
+        entity: 'agency',
+        action: { in: ['assign', 'unassign'] as never },
+        metadata: { path: ['employeeId'], equals: id },
+      },
+      select: { action: true, entityId: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const lastAction = new Map<string, string>();
+    for (const e of events) if (e.entityId) lastAction.set(e.entityId, e.action);
+    const suggested = new Set(
+      [...lastAction.entries()].filter(([, a]) => a === 'assign').map(([aid]) => aid),
+    );
+
     return rows.map((r) => ({
       agencyId: r.agencyId,
       agencyName: r.agency?.name ?? null,
@@ -285,6 +308,7 @@ export class EmployeeService {
       releasedAt: r.assignedAt,
       conflict: conflictBy.has(r.agencyId),
       conflictWith: conflictBy.get(r.agencyId) ?? null,
+      suggested: suggested.has(r.agencyId),
     }));
   }
 
