@@ -137,6 +137,8 @@ export const PURPOSES = [
   { key: 'sign_other', label: 'Sign other Documents', emoji: '🖊️' },
   { key: 'collect_docs', label: 'Collect Signed Documents', emoji: '📥' },
   { key: 'meet_management', label: 'Meet Management', emoji: '🤝' },
+  { key: 'collect_cheque', label: 'Collect Cheque', emoji: '🧾' },
+  { key: 'submit_commission_docs', label: 'Submit Documents for Commission', emoji: '💼' },
 ] as const;
 
 export const LOCATIONS = [
