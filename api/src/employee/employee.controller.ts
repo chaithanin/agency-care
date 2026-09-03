@@ -57,6 +57,22 @@ export class EmployeeController {
     return this.service.releaseAgencies(id);
   }
 
+  // Agencies previously released from this employee (isActive=false) — for the recovery view.
+  @Get(':id/released-agencies')
+  releasedAgencies(@Param('id') id: string) {
+    return this.service.releasedAgencies(id);
+  }
+
+  // Restore released agencies back to this employee (skips any now assigned to someone else).
+  @Post(':id/restore-agencies')
+  restoreAgencies(
+    @CurrentUser() user: RequestUser,
+    @Param('id') id: string,
+    @Body() dto: { agencyIds?: string[] },
+  ) {
+    return this.service.restoreAgencies(id, dto?.agencyIds, user.id);
+  }
+
   @Delete(':id')
   delete(@CurrentUser() user: RequestUser, @Param('id') id: string) {
     return this.service.delete(id, user.id);

@@ -1,11 +1,12 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import * as argon2 from 'argon2';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
 import { CreateEmployeeDto, UpdateEmployeeDto } from './dto/employee.dto';
 
 @Injectable()
 export class EmployeeService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private audit: AuditService) {}
 
   list() {
     return this.prisma.employee.findMany({
@@ -213,33 +214,43 @@ export class EmployeeService {
   }
 
   // เปิด/ปิดการใช้งาน sale (soft disable) — ปิดทั้ง employee และบัญชี login
-  // เมื่อปิดใช้งาน: คืน agency ที่ดูแล (ปลด assignment) + ยกเลิกงานที่ยังไม่ทำ
+  // Disable/enable = ACCOUNT status only. Assignments are intentionally NOT touched here:
+  // disabling someone no longer silently returns their agencies to the pool (that was the bug that
+  // wiped a resigned seller's list). To return agencies to the pool, use the explicit Reset button
+  // (releaseAgencies); to restore a released list, use restoreAgencies.
   async setActive(id: string, isActive: boolean, currentUserId?: string) {
     const emp = await this.get(id);
     if (!isActive) this.assertCanDisable(emp, 'ปิดใช้งาน', currentUserId);
-    let returnedAgencies = 0;
     await this.prisma.$transaction(async (tx) => {
       await tx.employee.update({ where: { id }, data: { isActive } });
       if (emp.userId) {
         await tx.user.update({ where: { id: emp.userId }, data: { isActive } });
       }
-      if (!isActive) {
-        returnedAgencies = await this.releaseAgenciesTx(tx, id);
-      }
-      // housekeeping: ล้างแผนเยี่ยม auto-gen ที่ถูก cancel ค้าง (จากพฤติกรรมเดิม)
-      await tx.visitPlan.deleteMany({
-        where: { employeeId: id, status: 'cancelled', note: { contains: '[AssignmentPlan:' } },
-      });
     });
-    return { ok: true, id, isActive, returnedAgencies };
+    return { ok: true, id, isActive, returnedAgencies: 0 };
   }
 
-  // ปลด agency ทั้งหมดของพนักงานคืน pool (ใน transaction) — คืนจำนวนที่ปลด
-  private async releaseAgenciesTx(tx: any, id: string): Promise<number> {
-    const r = await tx.agencyAssignment.updateMany({
-      where: { employeeId: id, isActive: true },
-      data: { isActive: false },
-    });
+  // ปลด agency ทั้งหมดของพนักงานคืน pool (ใน transaction) — คืนจำนวนที่ปลด + log audit ต่อร้าน
+  private async releaseAgenciesTx(tx: any, id: string, via: 'reset' | 'disable' = 'reset'): Promise<number> {
+    // Snapshot which agencies are being released BEFORE flipping them, so we can audit each one —
+    // AgencyAssignment only keeps the current flag, so without this the release leaves no trace.
+    const releasing: Array<{ agencyId: string; agency: { name: string | null } | null }> =
+      await tx.agencyAssignment.findMany({
+        where: { employeeId: id, isActive: true },
+        select: { agencyId: true, agency: { select: { name: true } } },
+      });
+    if (releasing.length) {
+      await tx.agencyAssignment.updateMany({
+        where: { employeeId: id, isActive: true },
+        data: { isActive: false },
+      });
+      const emp = await tx.employee.findUnique({ where: { id }, select: { name: true } });
+      for (const a of releasing) {
+        void this.audit.log(id, 'unassign', 'agency', a.agencyId, {
+          agencyName: a.agency?.name ?? null, employeeId: id, employeeName: emp?.name ?? null, releasedVia: via,
+        });
+      }
+    }
     // ลบแผนเยี่ยม auto-gen ที่ยังไม่ได้ทำ + task อัตโนมัติที่ยัง pending (ไม่ทิ้ง residue)
     await tx.visitPlan.deleteMany({
       where: { employeeId: id, status: 'pending', note: { contains: '[AssignmentPlan:' } },
@@ -247,7 +258,69 @@ export class EmployeeService {
     await tx.task.deleteMany({
       where: { assignedToId: id, tag: 'visit', status: 'pending' },
     });
-    return r.count;
+    return releasing.length;
+  }
+
+  // ── รายการ agency ที่เคยถูกปลด (isActive=false) ของพนักงานคนนี้ — สำหรับกู้คืน ──
+  // แต่ละร้านมี flag `conflict` = ตอนนี้ถูก assign ให้คนอื่นอยู่หรือยัง (กัน double-assign ตอน restore)
+  async releasedAgencies(id: string) {
+    await this.get(id);
+    const rows = await this.prisma.agencyAssignment.findMany({
+      where: { employeeId: id, isActive: false },
+      select: { agencyId: true, assignedAt: true, agency: { select: { id: true, name: true, code: true } } },
+      orderBy: { agency: { name: 'asc' } },
+    });
+    const agencyIds = rows.map((r) => r.agencyId);
+    const activeElsewhere = agencyIds.length
+      ? await this.prisma.agencyAssignment.findMany({
+          where: { agencyId: { in: agencyIds }, isActive: true, NOT: { employeeId: id } },
+          select: { agencyId: true, employee: { select: { id: true, name: true } } },
+        })
+      : [];
+    const conflictBy = new Map(activeElsewhere.map((a) => [a.agencyId, a.employee]));
+    return rows.map((r) => ({
+      agencyId: r.agencyId,
+      agencyName: r.agency?.name ?? null,
+      agencyCode: r.agency?.code ?? null,
+      releasedAt: r.assignedAt,
+      conflict: conflictBy.has(r.agencyId),
+      conflictWith: conflictBy.get(r.agencyId) ?? null,
+    }));
+  }
+
+  // ── กู้คืน agency ที่ถูกปลดกลับให้พนักงานคนนี้ (isActive=true) ──
+  // ข้ามร้านที่ตอนนี้ถูก assign ให้คนอื่นอยู่ (conflict) เสมอ — ไม่สร้าง double-assign
+  async restoreAgencies(id: string, agencyIds?: string[], currentUserId?: string) {
+    const emp = await this.get(id);
+    const inactive = await this.prisma.agencyAssignment.findMany({
+      where: {
+        employeeId: id,
+        isActive: false,
+        ...(agencyIds && agencyIds.length ? { agencyId: { in: agencyIds } } : {}),
+      },
+      select: { agencyId: true, agency: { select: { name: true } } },
+    });
+    const ids = inactive.map((r) => r.agencyId);
+    const activeElsewhere = ids.length
+      ? await this.prisma.agencyAssignment.findMany({
+          where: { agencyId: { in: ids }, isActive: true, NOT: { employeeId: id } },
+          select: { agencyId: true },
+        })
+      : [];
+    const conflictSet = new Set(activeElsewhere.map((a) => a.agencyId));
+    const toRestore = inactive.filter((r) => !conflictSet.has(r.agencyId));
+    if (toRestore.length) {
+      await this.prisma.agencyAssignment.updateMany({
+        where: { employeeId: id, agencyId: { in: toRestore.map((r) => r.agencyId) }, isActive: false },
+        data: { isActive: true },
+      });
+      for (const r of toRestore) {
+        void this.audit.log(currentUserId ?? id, 'restore', 'agency', r.agencyId, {
+          agencyName: r.agency?.name ?? null, employeeId: id, employeeName: emp.name,
+        });
+      }
+    }
+    return { ok: true, restored: toRestore.length, skipped: Array.from(conflictSet) };
   }
 
   // Reset/ปลด agency ทั้งหมดของเซลคืน pool โดยไม่ปิดใช้งาน (เซลยัง active)

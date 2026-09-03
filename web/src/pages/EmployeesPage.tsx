@@ -42,6 +42,7 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import BlockIcon from '@mui/icons-material/Block';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
+import SettingsBackupRestoreIcon from '@mui/icons-material/SettingsBackupRestore';
 import EventBusyIcon from '@mui/icons-material/EventBusy';
 import LinkIcon from '@mui/icons-material/Link';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
@@ -124,6 +125,14 @@ function ChannelDots({ emp }: { emp: Employee }) {
   );
 }
 interface Team { id: string; name: string; leaderId?: string | null; members?: { id: string; name: string }[] }
+interface ReleasedAgency {
+  agencyId: string;
+  agencyName: string | null;
+  agencyCode: string | null;
+  releasedAt: string | null;
+  conflict: boolean;
+  conflictWith: { id: string; name: string } | null;
+}
 
 interface EmployeeInventory {
   id: string;
@@ -395,16 +404,60 @@ export default function EmployeesPage() {
   const toggleActive = async (e: Employee) => {
     setError('');
     try {
-      const { data } = await api.patch(`/employees/${e.id}/active`, { isActive: !e.isActive });
-      const returned = data?.returnedAgencies ?? 0;
+      await api.patch(`/employees/${e.id}/active`, { isActive: !e.isActive });
+      // Disabling is account-only now — agencies are kept (use Reset to return them to the pool).
       setNotifyMsg(
         e.isActive
-          ? `${e.name} (${e.code}) disabled — returned ${returned} agencies to the pool`
+          ? `${e.name} (${e.code}) disabled — account off, agencies kept`
           : `${e.name} (${e.code}) enabled`,
       );
       load();
     } catch (err) {
       setError(errMsg(err));
+    }
+  };
+
+  // ── Restore released agencies (recovery view) ──
+  const [restoreFor, setRestoreFor] = useState<Employee | null>(null);
+  const [released, setReleased] = useState<ReleasedAgency[]>([]);
+  const [restoreSel, setRestoreSel] = useState<Set<string>>(new Set());
+  const [restoreLoading, setRestoreLoading] = useState(false);
+  const [restoreBusy, setRestoreBusy] = useState(false);
+
+  const openRestore = async (e: Employee) => {
+    setError('');
+    setRestoreFor(e);
+    setReleased([]);
+    setRestoreSel(new Set());
+    setRestoreLoading(true);
+    try {
+      const { data } = await api.get<ReleasedAgency[]>(`/employees/${e.id}/released-agencies`);
+      const list = data ?? [];
+      setReleased(list);
+      // pre-select everything that can be restored (skip conflicts)
+      setRestoreSel(new Set(list.filter((r) => !r.conflict).map((r) => r.agencyId)));
+    } catch (err) {
+      setError(errMsg(err));
+    } finally {
+      setRestoreLoading(false);
+    }
+  };
+
+  const doRestore = async () => {
+    if (!restoreFor) return;
+    const agencyIds = Array.from(restoreSel);
+    if (!agencyIds.length) return;
+    setRestoreBusy(true);
+    setError('');
+    try {
+      const { data } = await api.post(`/employees/${restoreFor.id}/restore-agencies`, { agencyIds });
+      setNotifyMsg(`${restoreFor.name} (${restoreFor.code}) — restored ${data?.restored ?? 0} agencies`);
+      setRestoreFor(null);
+      load();
+    } catch (err) {
+      setError(errMsg(err));
+    } finally {
+      setRestoreBusy(false);
     }
   };
 
@@ -497,6 +550,11 @@ export default function EmployeesPage() {
                   </IconButton>
                 </Tooltip>
                 <IconButton size="small" onClick={(ev) => { ev.stopPropagation(); setError(''); setEditEmail(e.user?.email ?? ''); setEditLinkUserId(''); setEdit({ ...e }); }}><EditIcon fontSize="small" /></IconButton>
+                <Tooltip title="Restore released agencies">
+                  <IconButton size="small" color="secondary" onClick={(ev) => { ev.stopPropagation(); openRestore(e); }}>
+                    <SettingsBackupRestoreIcon fontSize="small" />
+                  </IconButton>
+                </Tooltip>
                 <Tooltip title="Reset agencies (return to pool)">
                   <IconButton size="small" color="info" onClick={(ev) => { ev.stopPropagation(); resetAgencies(e); }}>
                     <RestartAltIcon fontSize="small" />
@@ -572,6 +630,11 @@ export default function EmployeesPage() {
                       </IconButton>
                     </Tooltip>
                     <IconButton size="small" onClick={(ev) => { ev.stopPropagation(); setError(''); setEditEmail(e.user?.email ?? ''); setEditLinkUserId(''); setEdit({ ...e }); }}><EditIcon fontSize="small" /></IconButton>
+                    <Tooltip title="Restore released agencies">
+                      <IconButton size="small" color="secondary" onClick={(ev) => { ev.stopPropagation(); openRestore(e); }}>
+                        <SettingsBackupRestoreIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
                     <Tooltip title="Reset agencies (return to pool)">
                       <IconButton size="small" color="info" onClick={(ev) => { ev.stopPropagation(); resetAgencies(e); }}>
                         <RestartAltIcon fontSize="small" />
@@ -1080,6 +1143,68 @@ export default function EmployeesPage() {
         onClose={() => setAddEmployeeOpen(false)}
         onSaved={() => { setAddEmployeeOpen(false); load(); }}
       />
+
+      {/* ---- Restore released agencies ---- */}
+      <Dialog open={!!restoreFor} onClose={() => (restoreBusy ? null : setRestoreFor(null))} fullWidth maxWidth="sm">
+        <DialogTitle>
+          Restore agencies — <span className="notranslate" translate="no">{restoreFor?.name}</span> ({restoreFor?.code})
+        </DialogTitle>
+        <DialogContent>
+          {restoreLoading && <LinearProgress sx={{ mb: 2 }} />}
+          {!restoreLoading && released.length === 0 && (
+            <Typography color="text.secondary" sx={{ py: 2 }}>
+              No released agencies to restore.
+            </Typography>
+          )}
+          {!restoreLoading && released.length > 0 && (
+            <>
+              <Typography variant="caption" color="text.secondary" sx={{ mb: 1, display: 'block' }}>
+                These agencies were released from this employee (e.g. by a Reset). Select the ones to restore.
+                Agencies now assigned to someone else are locked to avoid a double-assignment.
+              </Typography>
+              <Stack divider={<Divider flexItem />}>
+                {released.map((r) => (
+                  <FormControlLabel
+                    key={r.agencyId}
+                    sx={{ py: 0.25, m: 0 }}
+                    control={
+                      <Checkbox
+                        size="small"
+                        disabled={r.conflict}
+                        checked={restoreSel.has(r.agencyId)}
+                        onChange={(ev) => {
+                          setRestoreSel((prev) => {
+                            const next = new Set(prev);
+                            if (ev.target.checked) next.add(r.agencyId); else next.delete(r.agencyId);
+                            return next;
+                          });
+                        }}
+                      />
+                    }
+                    label={
+                      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                        <span className="notranslate" translate="no">
+                          {r.agencyName ?? r.agencyId}{r.agencyCode ? ` (${r.agencyCode})` : ''}
+                        </span>
+                        {r.conflict && (
+                          <Chip size="small" color="warning" variant="outlined"
+                            label={`Assigned to ${r.conflictWith?.name ?? 'someone else'}`} />
+                        )}
+                      </Stack>
+                    }
+                  />
+                ))}
+              </Stack>
+            </>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRestoreFor(null)} disabled={restoreBusy}>{t('common.cancel')}</Button>
+          <Button variant="contained" onClick={doRestore} disabled={restoreBusy || restoreSel.size === 0}>
+            Restore {restoreSel.size > 0 ? `(${restoreSel.size})` : ''}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
     </Box>
   );
