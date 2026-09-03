@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
-import { bucketForStage } from '../common/report-status-stage';
+import { bucketForStage, RS_TO_STAGE } from '../common/report-status-stage';
+import { KANBAN_STAGES } from '../common/kanban-stages';
 
 export type Crm360Filters = {
   dateFrom?: string;
@@ -53,9 +54,9 @@ export class Crm360Service {
     if (f.ownerId) ovWhere.saleId = f.ownerId;
     let visits = await this.prisma.officeVisit.findMany({
       where: ovWhere,
-      select: { id: true, agencyId: true, saleId: true, saleIds: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true, onlineChannel: true, visitAt: true, status: true },
+      select: { id: true, agencyId: true, saleId: true, saleIds: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true, onlineChannel: true, visitAt: true, status: true, interestedProjects: true, interestedQuota: true },
       take: 5000,
-    }).catch(() => [] as { id: string; agencyId: string | null; saleId: string | null; saleIds: string[]; purpose: string | null; customerName: string | null; customerKind: string | null; broughtCustomer: string | null; onlineChannel: string | null; visitAt: Date; status: string }[]);
+    }).catch(() => [] as { id: string; agencyId: string | null; saleId: string | null; saleIds: string[]; purpose: string | null; customerName: string | null; customerKind: string | null; broughtCustomer: string | null; onlineChannel: string | null; visitAt: Date; status: string; interestedProjects: string[]; interestedQuota: string | null }[]);
 
     // resolve names for every assignee (primary saleId + all multi-assignee saleIds) so the Agency Branch
     // PIC column can list co-sales, not just the primary handler.
@@ -150,65 +151,100 @@ export class Crm360Service {
     }[]);
     void bookings; // (typed above; reassigned only if further narrowing is added)
 
-    const bAgencyIds = [...new Set(bookings.map((b) => b.agencyId).filter(Boolean))] as string[];
-    const bAgencies = bAgencyIds.length ? await this.prisma.agency.findMany({ where: { id: { in: bAgencyIds } }, select: { id: true, name: true } }) : [];
-    const bAName = new Map(bAgencies.map((a) => [a.id, a.name]));
     const stages = await this.prisma.dealStage.findMany({ select: { key: true, isWon: true, isLost: true } }).catch(() => [] as { key: string; isWon: boolean; isLost: boolean }[]);
     const openKeys = new Set(stages.filter((s) => !s.isWon && !s.isLost).map((s) => s.key));
 
     const value = (b: (typeof bookings)[number]) => (b.sellingPrice ?? 0) - (b.discount ?? 0);
-    const rowOf = (b: (typeof bookings)[number]) => ({
-      agency: b.agencyId ? (bAName.get(b.agencyId) ?? '—') : (b.agentName || '—'),
-      customer: b.customerName || '—',
-      project: b.projectName || b.interestedProjects?.[0] || '—',
-      room: b.unit || '—',
-      value: value(b),
-    });
 
-    const holding = bookings.filter((b) => b.status === 'holding');
-    const reserve = bookings.filter((b) => b.status === 'reserve');
+    // pipeline $ stays booking-based (it's a value metric); holding/reservation/online-lead-stage below
+    // are LIVE SNAPSHOTS sourced from each lead's current stage (not date-filtered).
     const pipelineValue = bookings.filter((b) => openKeys.has(b.status)).reduce((n, b) => n + value(b), 0);
-    const reservationValue = reserve.reduce((n, b) => n + value(b), 0);
 
-    // ── New vs Existing (D1) — a booking's customer is "Existing" if its lead has a WON booking other than this one ──
-    type HR = (typeof holding)[number];
-    const hrLeadIds = [...new Set([...holding, ...reserve].map((b) => b.leadId).filter(Boolean))] as string[];
-    const wonKeysRS = stages.filter((s) => s.isWon).map((s) => s.key);
-    const wonBkRS = hrLeadIds.length && wonKeysRS.length
-      ? await this.prisma.booking.findMany({ where: { leadId: { in: hrLeadIds }, deletedAt: null, status: { in: wonKeysRS } }, select: { id: true, leadId: true } })
-      : [];
-    const wonByLeadRS = new Map<string, string[]>();
-    for (const b of wonBkRS) { if (!b.leadId) continue; const a = wonByLeadRS.get(b.leadId) ?? []; a.push(b.id); wonByLeadRS.set(b.leadId, a); }
-    const isExisting = (b: HR) => (b.leadId ? wonByLeadRS.get(b.leadId) ?? [] : []).some((wid) => wid !== b.id);
-    // source classification for reservations: agency (has agency) | online | walk-in (default direct)
-    const rLeads = hrLeadIds.length ? await this.prisma.customerLead.findMany({ where: { id: { in: hrLeadIds } }, select: { id: true, leadType: true } }) : [];
-    const rLeadType = new Map(rLeads.map((l) => [l.id, l.leadType]));
-    const sourceOf = (b: HR): 'agency' | 'walkin' | 'online' => {
-      if (b.agencyId) return 'agency';
-      const s = b.customerSource || (b.leadId ? rLeadType.get(b.leadId) ?? null : null);
-      return s === 'online' ? 'online' : 'walkin';
+    // ── Live snapshot of leads by their CURRENT stage ──────────────────────────
+    //  current stage = the lead's linked deal Booking.status if it has one (matches the Lead Status
+    //  Kanban), else its own reportStatus/dealStages — so imported/booking-less leads are still counted.
+    const leadWhere: Record<string, unknown> = { status: 'active', dataScope: { not: 'legacy' } };
+    if (f.agencyId) leadWhere.agencyId = f.agencyId;
+    const scopeEmpIds: string[] = [];
+    if (f.ownerId) {
+      const oe = await this.prisma.employee.findFirst({ where: { userId: f.ownerId }, select: { id: true } }).catch(() => null);
+      scopeEmpIds.push(...(oe ? [oe.id, f.ownerId] : [f.ownerId]));
+    }
+    if (f.teamId) {
+      const te = await this.prisma.employee.findMany({ where: { teamId: f.teamId }, select: { id: true } }).catch(() => [] as { id: string }[]);
+      scopeEmpIds.push(...te.map((e) => e.id));
+    }
+    if (scopeEmpIds.length) leadWhere.ownerIds = { hasSome: scopeEmpIds };
+
+    const snapLeads = await this.prisma.customerLead.findMany({
+      where: leadWhere,
+      select: { id: true, name: true, agencyId: true, agencyName: true, leadType: true, reportStatus: true, dealStages: true, dealValue: true },
+      take: 20000,
+    }).catch(() => [] as { id: string; name: string; agencyId: string | null; agencyName: string | null; leadType: string | null; reportStatus: string | null; dealStages: string[]; dealValue: number | null }[]);
+    const snapLeadIds = snapLeads.map((l) => l.id);
+    const snapBk = snapLeadIds.length ? await this.prisma.booking.findMany({
+      where: { leadId: { in: snapLeadIds }, deletedAt: null },
+      select: { leadId: true, status: true, projectName: true, interestedProjects: true, unit: true, sellingPrice: true, discount: true, customerName: true, agentName: true },
+      orderBy: { stageChangedAt: 'desc' },
+    }).catch(() => [] as { leadId: string | null; status: string; projectName: string | null; interestedProjects: string[]; unit: string | null; sellingPrice: number | null; discount: number | null; customerName: string | null; agentName: string | null }[]) : [];
+    const bkByLead = new Map<string, (typeof snapBk)[number]>();
+    for (const b of snapBk) { if (b.leadId && !bkByLead.has(b.leadId)) bkByLead.set(b.leadId, b); } // latest deal per lead (orderBy desc)
+    const wonKeys = new Set(stages.filter((s) => s.isWon).map((s) => s.key));
+    const wonLeadSet = new Set(snapBk.filter((b) => wonKeys.has(b.status)).map((b) => b.leadId).filter(Boolean) as string[]);
+
+    const LABEL_TO_KEY = new Map(KANBAN_STAGES.map((s) => [s.label, s.key]));
+    const stageOfLead = (l: (typeof snapLeads)[number]): string | null => {
+      const bk = bkByLead.get(l.id);
+      if (bk) return bk.status;
+      if (l.reportStatus && RS_TO_STAGE[l.reportStatus]) return RS_TO_STAGE[l.reportStatus];
+      const lbl = (l.dealStages ?? [])[0];
+      return lbl ? (LABEL_TO_KEY.get(lbl) ?? null) : null;
     };
+    const sourceOfLead = (l: (typeof snapLeads)[number]): 'agency' | 'walkin' | 'online' =>
+      l.agencyId ? 'agency' : (l.leadType === 'online' ? 'online' : 'walkin');
+    const rowOfLead = (l: (typeof snapLeads)[number]) => {
+      const bk = bkByLead.get(l.id);
+      return {
+        agency: l.agencyId ? (l.agencyName ?? '—') : (bk?.agentName || '—'),
+        customer: bk?.customerName || l.name || '—',
+        project: bk?.projectName || bk?.interestedProjects?.[0] || '—',
+        room: bk?.unit || '—',
+        value: bk ? ((bk.sellingPrice ?? 0) - (bk.discount ?? 0)) : (l.dealValue ?? 0),
+      };
+    };
+
+    const holdingLeads = snapLeads.filter((l) => stageOfLead(l) === 'holding');
+    const reserveLeads = snapLeads.filter((l) => stageOfLead(l) === 'reserve');
+    const reservationValue = reserveLeads.reduce((n, l) => n + rowOfLead(l).value, 0);
+
     const holdingSplit = { agency: { new: 0, existing: 0 }, direct: { new: 0, existing: 0 } };
-    for (const b of holding) {
-      const lane = b.agencyId ? 'agency' : 'direct';
-      if (isExisting(b)) holdingSplit[lane].existing++; else holdingSplit[lane].new++;
+    for (const l of holdingLeads) {
+      const lane = l.agencyId ? 'agency' : 'direct';
+      if (wonLeadSet.has(l.id)) holdingSplit[lane].existing++; else holdingSplit[lane].new++;
     }
     const reservationSplit = { kind: { new: 0, existing: 0 }, source: { agency: 0, walkin: 0, online: 0 } };
-    for (const b of reserve) {
-      if (isExisting(b)) reservationSplit.kind.existing++; else reservationSplit.kind.new++;
-      reservationSplit.source[sourceOf(b)]++;
+    for (const l of reserveLeads) {
+      if (wonLeadSet.has(l.id)) reservationSplit.kind.existing++; else reservationSplit.kind.new++;
+      reservationSplit.source[sourceOfLead(l)]++;
     }
 
+    // Online Lead Stage — ONLINE leads only, by current stage bucket (live snapshot)
     const buckets: Record<string, number> = {};
-    for (const b of bookings) { const bk = bucketForStage(b.status); if (bk) buckets[bk] = (buckets[bk] ?? 0) + 1; }
+    for (const l of snapLeads) {
+      if (l.leadType !== 'online') continue;
+      const bk = bucketForStage(stageOfLead(l));
+      if (bk) buckets[bk] = (buckets[bk] ?? 0) + 1;
+    }
 
-    // demand — interested project × quota category (Booking.quotaCategory, Phase 3b)
+    // demand — interested project × quota category, sourced from OFFICE VISITS (where Sales actually
+    // record "Interested Project" + "Interested Quota"), not bookings whose quotaCategory is rarely set.
+    // Same 5 quota categories as the visit dialog's INTERESTED_QUOTA.
     const QUOTA_CATS = ['Thai Quota', 'Thai Company', 'Sub-Ing-Sis', 'Lease-hold', 'Foreign Quota'];
     const projTotal = new Map<string, number>();
     const projQuota = new Map<string, number[]>();
-    for (const b of bookings) {
-      const projs = [...new Set([...(b.interestedProjects ?? []), ...(b.projectName ? [b.projectName] : [])])];
-      const qi = b.quotaCategory ? QUOTA_CATS.indexOf(b.quotaCategory) : -1;
+    for (const v of visits) {
+      const projs = [...new Set(v.interestedProjects ?? [])];
+      const qi = v.interestedQuota ? QUOTA_CATS.indexOf(v.interestedQuota) : -1;
       for (const p of projs) {
         projTotal.set(p, (projTotal.get(p) ?? 0) + 1);
         if (!projQuota.has(p)) projQuota.set(p, [0, 0, 0, 0, 0]);
@@ -228,6 +264,7 @@ export class Crm360Service {
       sign_reservation: 'Sign Reservation', sign_contract: 'Sign Contract', sign_transfer: 'Sign documents for Transfer Ownership',
       sign_other: 'Sign other Documents', collect_docs: 'Collect Signed Documents', meet_management: 'Meet Management',
       collect_cheque: 'Collect Cheque', submit_commission_docs: 'Submit Documents for Commission',
+      make_media_project: 'Make Photo/Video for Project',
     };
     const purposeChipCount = new Map<string, number>();
     for (const v of visits) {
@@ -298,7 +335,8 @@ export class Crm360Service {
       const pic = names.length ? names.join(', ') : '—';
       const labels = String(v.purpose ?? '').split(',').map((s) => s.trim())
         .map((t) => PURPOSE_LABELS[t]).filter(Boolean);
-      const purposeList = labels.length ? labels : ['—'];
+      // one row per visit, keyed by the whole purpose-SET (sorted) so QTYs reconcile with the donut
+      const purposeList = [labels.length ? [...new Set(labels)].sort().join(', ') : '—'];
       for (const purpose of purposeList) {
         const key = `${pic}${customer ?? ''}${purpose}`;
         const row = abPP[lane].get(key) ?? { pic, customer, purpose, count: 0, visits: [] as PicVisit[] };
@@ -325,7 +363,8 @@ export class Crm360Service {
       const pic = names.length ? names.join(', ') : '—';
       const labels = String(v.purpose ?? '').split(',').map((s) => s.trim())
         .map((t) => PURPOSE_LABELS[t]).filter(Boolean);
-      const purposeList = labels.length ? labels : ['—'];
+      // one row per visit, keyed by the whole purpose-SET (sorted) so QTYs reconcile with the donut
+      const purposeList = [labels.length ? [...new Set(labels)].sort().join(', ') : '—'];
       for (const purpose of purposeList) {
         const key = `${pic}${purpose}`;
         const row = cpp[lane].get(key) ?? { pic, purpose, count: 0, visits: [] as PicVisit[] };
@@ -376,7 +415,7 @@ export class Crm360Service {
         topTeamCount: topTeam?.[1] ?? 0,
         topPurpose: topPurpose?.[0] ?? null,
         topPurposePct: topPurpose ? Math.round((topPurpose[1] / totalPurposeHits) * 100) : 0,
-        reservations: reserve.length,
+        reservations: reserveLeads.length,
         pipelineValue,
       },
       visitorSplit: { agency: agencyVisitors, customer: Math.max(0, totalVisitors - agencyVisitors), total: totalVisitors },
@@ -384,16 +423,16 @@ export class Crm360Service {
       purposePic,
       onlineLeadStage: buckets,
       roomStatus: {
-        holdingTotal: holding.length,
-        holdingAgency: holding.filter((b) => b.agencyId).length,
-        holdingDirect: holding.filter((b) => !b.agencyId).length,
-        reservationCount: reserve.length,
+        holdingTotal: holdingLeads.length,
+        holdingAgency: holdingLeads.filter((l) => l.agencyId).length,
+        holdingDirect: holdingLeads.filter((l) => !l.agencyId).length,
+        reservationCount: reserveLeads.length,
         reservationValue,
         pipelineValue,
         holdingSplit,
         reservationSplit,
-        holdingRows: holding.slice(0, 12).map(rowOf),
-        reservationRows: reserve.slice(0, 12).map(rowOf),
+        holdingRows: holdingLeads.slice(0, 12).map(rowOfLead),
+        reservationRows: reserveLeads.slice(0, 12).map(rowOfLead),
       },
       demand,
       discussion,

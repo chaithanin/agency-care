@@ -18,6 +18,13 @@ type PicVisitRef = { id: string; date: string; customer: string | null; status: 
 const fmtVDate = (s?: string | null) => (s ? new Date(s).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
 const fmtVDateTime = (s?: string | null) => (s ? new Date(s).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
 const statusLabel = (s?: string | null) => (s === 'completed' ? 'Completed' : s === 'checked_in' ? 'Checked in' : s === 'deleted' ? 'Deleted' : (s ?? '—'));
+// QTY = completed / total reports (completed = the visit's My Day status is 'completed').
+const qtyDone = (visits: PicVisitRef[]) => visits.filter((v) => v.status === 'completed').length;
+const qtyColor = (visits: PicVisitRef[]) => {
+  const t = visits.length, d = qtyDone(visits);
+  return d === 0 ? '#ef4444' : d >= t ? '#22c55e' : '#eab308'; // red none / green all / yellow partial
+};
+const isPending = (v: PicVisitRef) => v.status !== 'completed';
 
 function SummaryRow({ label, value }: { label: string; value?: React.ReactNode }) {
   if (value === undefined || value === null || value === '') return null;
@@ -44,7 +51,7 @@ function PicVisitModal({ pic, purpose, period, visits, onClose }: {
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
       <DialogTitle sx={{ pr: 6 }}>
         <Typography sx={{ fontWeight: 700, fontSize: 16 }}>{pic} · {purpose}</Typography>
-        <Typography variant="caption" color="text.secondary">{period} · {visits.length} report{visits.length > 1 ? 's' : ''}</Typography>
+        <Typography variant="caption" color="text.secondary">{period} · {visits.length} report{visits.length > 1 ? 's' : ''} · <Box component="span" sx={{ color: qtyColor(visits), fontWeight: 700 }}>{qtyDone(visits)}/{visits.length} completed</Box></Typography>
         <IconButton onClick={onClose} sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton>
       </DialogTitle>
       <DialogContent dividers>
@@ -52,8 +59,10 @@ function PicVisitModal({ pic, purpose, period, visits, onClose }: {
           <List dense disablePadding sx={{ mb: 1 }}>
             {visits.map((vv) => (
               <ListItemButton key={vv.id} selected={vv.id === selId} onClick={() => setSelId(vv.id)} sx={{ borderRadius: 1 }}>
-                <ListItemText primary={`${fmtVDate(vv.date)} · ${vv.customer ?? '—'}`} secondary={statusLabel(vv.status)}
-                  primaryTypographyProps={{ fontSize: 13 }} secondaryTypographyProps={{ fontSize: 11 }} />
+                <ListItemText primary={`${fmtVDate(vv.date)} · ${vv.customer ?? '—'}`}
+                  secondary={isPending(vv) ? `● Pending (${statusLabel(vv.status)})` : `✓ ${statusLabel(vv.status)}`}
+                  primaryTypographyProps={{ fontSize: 13 }}
+                  secondaryTypographyProps={{ fontSize: 11, sx: { color: isPending(vv) ? '#ef4444' : '#16a34a', fontWeight: isPending(vv) ? 700 : 500 } }} />
               </ListItemButton>
             ))}
           </List>
@@ -179,7 +188,8 @@ function CustomerPurposeTable({ title, sub, rows, period, onRow }: { title: stri
                 sx={{ display: 'grid', gridTemplateColumns: '1.5fr 1.6fr 40px', gap: 0.75, fontSize: 11, py: 0.6, borderTop: i ? '1px solid' : 0, borderColor: 'divider', alignItems: 'center', cursor: r.visits.length ? 'pointer' : 'default', borderRadius: 0.5, '&:hover': r.visits.length ? { bgcolor: 'action.hover' } : undefined }}>
                 <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.pic}>{r.pic}</Box>
                 <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.purpose}>{r.purpose}</Box>
-                <Box sx={{ textAlign: 'right', fontFamily: 'ui-monospace,Menlo,monospace', fontWeight: 700 }}>{r.count}</Box>
+                <Box sx={{ textAlign: 'right', fontFamily: 'ui-monospace,Menlo,monospace', fontWeight: 700, color: qtyColor(r.visits) }}
+                  title={`${qtyDone(r.visits)} of ${r.count} reports completed`}>{qtyDone(r.visits)}/{r.count}</Box>
               </Box>
             ))}
           </Box>
@@ -643,7 +653,8 @@ export default function Crm360FlowPage() {
                                 <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.pic}>{r.pic}</Box>
                                 <Box sx={{ textAlign: 'center' }}>{custMark(r.customer)}</Box>
                                 <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.purpose}>{r.purpose}</Box>
-                                <Box sx={{ textAlign: 'right', fontFamily: 'ui-monospace,Menlo,monospace', fontWeight: 700 }}>{r.count}</Box>
+                                <Box sx={{ textAlign: 'right', fontFamily: 'ui-monospace,Menlo,monospace', fontWeight: 700, color: qtyColor(r.visits) }}
+                                  title={`${qtyDone(r.visits)} of ${r.count} reports completed`}>{qtyDone(r.visits)}/{r.count}</Box>
                               </Box>
                             ))}
                           </Box>
@@ -718,7 +729,7 @@ export default function Crm360FlowPage() {
           </Stack>
         </Card>
 
-        <Card title="Reservation today" right={<CountPill tone="blue">{reservationValueB}</CountPill>}>
+        <Card title="Reservation" right={<CountPill tone="blue">{reservationValueB}</CountPill>}>
           <Stack direction="row" alignItems="baseline" gap={1.5} sx={{ mt: 0.5 }}>
             <Typography sx={{ fontSize: 32, fontWeight: 700, lineHeight: 1 }}>{reservationCount}</Typography>
             <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>reservations · {reservationValueB} value</Typography>
@@ -757,12 +768,12 @@ export default function Crm360FlowPage() {
 
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2.75, mt: 2.75 }}>
         <DetailTable
-          head={<><Box sx={{ flex: 1 }}><Typography sx={{ fontSize: 13, fontWeight: 700 }}>Holding activity — detail</Typography><Typography sx={{ fontSize: 11, color: 'text.secondary', mt: 0.4 }}>Units currently on hold</Typography></Box><CountPill>{holdingTotal} total</CountPill></>}
+          head={<><Box sx={{ flex: 1 }}><Typography sx={{ fontSize: 13, fontWeight: 700 }}>Holding activity — detail</Typography><Typography sx={{ fontSize: 11, color: 'text.secondary', mt: 0.4 }}>Units currently on hold{holdingRows.length < holdingTotal ? ` · showing ${holdingRows.length} of ${holdingTotal}` : ''}</Typography></Box><CountPill>{holdingTotal} total</CountPill></>}
           cols={[{ label: 'Agency Name', w: '1.2fr' }, { label: 'Customer', w: '1.2fr' }, { label: 'Project', w: '1.1fr' }, { label: 'Room', align: 'right', w: '.7fr' }, { label: 'Price', align: 'right', w: '.9fr' }]}
           rows={holdingRows}
         />
         <DetailTable
-          head={<><Box sx={{ flex: 1 }}><Typography sx={{ fontSize: 13, fontWeight: 700 }}>Reservation today — detail</Typography><Typography sx={{ fontSize: 11, color: 'text.secondary', mt: 0.4 }}>Units reserved today</Typography></Box><CountPill>{reservationCount} · {reservationValueB}</CountPill></>}
+          head={<><Box sx={{ flex: 1 }}><Typography sx={{ fontSize: 13, fontWeight: 700 }}>Reservation — detail</Typography><Typography sx={{ fontSize: 11, color: 'text.secondary', mt: 0.4 }}>Units reserved{reservationRows.length < reservationCount ? ` · showing ${reservationRows.length} of ${reservationCount}` : ''}</Typography></Box><CountPill>{reservationCount} · {reservationValueB}</CountPill></>}
           cols={[{ label: 'Agency Name', w: '1.2fr' }, { label: 'Customer', w: '1.2fr' }, { label: 'Project', w: '1.1fr' }, { label: 'Room', align: 'right', w: '.7fr' }, { label: 'Price', align: 'right', w: '.9fr' }]}
           rows={reservationRows}
         />
