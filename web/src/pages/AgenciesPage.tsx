@@ -91,6 +91,7 @@ interface Agency {
   lineId?: string;
   website?: string;
   classification?: string;
+  officeType?: string;
   gradeQuality?: string;
   gradeRelationship?: string;
   priority?: string;
@@ -480,11 +481,16 @@ function AgencyTimelineDialog({ agencyId, agencyName, onClose, onEdit }: { agenc
   );
 }
 
-const STAGES = ['new', 'prospect', 'onboarding', 'active', 'grade_a', 'at_risk', 'inactive'];
-const TIERS = ['platinum', 'gold', 'silver', 'bronze', 'new'];
-
-const tierColor = (t?: string) =>
-  t === 'platinum' ? 'secondary' : t === 'gold' ? 'warning' : t === 'new' ? 'info' : 'default';
+// Office presence categorisation (Agency.officeType). null = not yet set.
+const OFFICE_FILTERS: { value: string; label: string }[] = [
+  { value: 'physical_office', label: 'Office' },
+  { value: 'booth', label: 'Booth' },
+  { value: 'non_physical', label: 'No Office' },
+  { value: '__none__', label: 'Not set' },
+];
+const OFFICE_LABEL: Record<string, string> = { physical_office: 'Office', booth: 'Booth', non_physical: 'No Office' };
+const officeChipColor = (v?: string): 'success' | 'warning' | 'default' =>
+  v === 'physical_office' ? 'success' : v === 'booth' ? 'warning' : 'default';
 
 // Agreement countdown — starts warning at 60 days; red <7, orange <15, warning <30.
 function agreementCountdown(expiry?: string | null, active?: boolean | null):
@@ -496,17 +502,6 @@ function agreementCountdown(expiry?: string | null, active?: boolean | null):
   const color = days <= 7 ? 'error' : days <= 15 ? 'warning' : days <= 30 ? 'warning' : 'info';
   return { days, color, label: `📄 Agreement: ${days} days left` };
 }
-
-const stageColor = (s?: string): 'default' | 'primary' | 'secondary' | 'error' | 'info' | 'success' | 'warning' => {
-  if (s === 'active') return 'success';
-  if (s === 'prospect') return 'info';
-  if (s === 'onboarding') return 'secondary';
-  if (s === 'grade_a') return 'primary';
-  if (s === 'at_risk') return 'warning';
-  if (s === 'new') return 'default';
-  if (s === 'inactive') return 'default';
-  return 'default';
-};
 
 interface EmpOpt { id: string; code: string; name: string; }
 
@@ -533,7 +528,6 @@ export default function AgenciesPage() {
   const [gpsErr, setGpsErr] = useState('');
 
   // tier/stage dialog
-  const [tierFor, setTierFor] = useState<Agency | null>(null);
 
   // timeline dialog
   const [timelineFor, setTimelineFor] = useState<Agency | null>(null);
@@ -547,7 +541,7 @@ export default function AgenciesPage() {
   // ── Search / Filter ───────────────────────────────────────────────────────
   const [filterQ, setFilterQ] = useState('');
   const [filterGrade, setFilterGrade] = useState('');
-  const [filterZone, setFilterZone] = useState('');
+  const [filterOffice, setFilterOffice] = useState('');
   const [filterSeller, setFilterSeller] = useState('');
   const [filterClassification, setFilterClassification] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
@@ -557,9 +551,9 @@ export default function AgenciesPage() {
   const [filterStage, setFilterStage] = useState(() => new URLSearchParams(window.location.search).get('stage') ?? '');
 
   const clearFilters = () => {
-    setFilterQ(''); setFilterGrade(''); setFilterZone(''); setFilterSeller(''); setFilterClassification(''); setFilterStatus(''); setFilterTags(''); setFilterStage('');
+    setFilterQ(''); setFilterGrade(''); setFilterOffice(''); setFilterSeller(''); setFilterClassification(''); setFilterStatus(''); setFilterTags(''); setFilterStage('');
   };
-  const hasFilter = !!(filterQ || filterGrade || filterZone || filterSeller || filterClassification || filterStatus || filterTags || filterStage);
+  const hasFilter = !!(filterQ || filterGrade || filterOffice || filterSeller || filterClassification || filterStatus || filterTags || filterStage);
 
   // ── Sort (คลิกหัวคอลัมน์ → น้อยไปมาก / มากไปน้อย) ─────────────────────────
   const [sortKey, setSortKey] = useState<SortKey | ''>('');
@@ -575,11 +569,6 @@ export default function AgenciesPage() {
   // ส่งให้ <SortHead> ทุกตัว — นิยามไว้นอก component กัน remount ทุกครั้งที่พิมพ์ค้นหา
   const sortProps = { sortKey, sortDir, onSort: toggleSort };
 
-  // unique zones from loaded data
-  const zoneOptions = useMemo(
-    () => [...new Set(rows.map((r) => r.zone).filter(Boolean))].sort() as string[],
-    [rows],
-  );
   // unique grade values
   const gradeOptions = useMemo(
     () => [...new Set(rows.map((r) => r.gradeRelationship).filter(Boolean))].sort() as string[],
@@ -639,7 +628,7 @@ export default function AgenciesPage() {
       }
       if (filterStatus && a.status !== filterStatus) return false;
       if (filterGrade && a.gradeRelationship !== filterGrade) return false;
-      if (filterZone && a.zone !== filterZone) return false;
+      if (filterOffice) { if (filterOffice === '__none__') { if (a.officeType) return false; } else if (a.officeType !== filterOffice) return false; }
       if (filterSeller === SELLER_NONE) {
         if ((a.assignments ?? []).some((x) => x.employee)) return false; // ยังไม่ได้ assign seller เท่านั้น
       } else if (filterSeller && !(a.assignments ?? []).some((x) => x.employee?.id === filterSeller)) return false;
@@ -647,7 +636,7 @@ export default function AgenciesPage() {
       if (filterStage && (a.pipelineStage ?? 'active') !== filterStage) return false;
       return true;
     });
-  }, [rows, ownerScope, filterQ, filterGrade, filterZone, filterSeller, filterClassification, filterStatus, filterTags, filterStage]);
+  }, [rows, ownerScope, filterQ, filterGrade, filterOffice, filterSeller, filterClassification, filterStatus, filterTags, filterStage]);
 
   const sorted = useMemo(() => {
     if (!sortKey) return filtered;
@@ -807,11 +796,6 @@ export default function AgenciesPage() {
     setGpsFor(null); setGpsText(''); load();
   };
 
-  const saveTier = async () => {
-    if (!tierFor) return;
-    await api.patch(`/agencies/${tierFor.id}`, { tier: tierFor.tier, pipelineStage: tierFor.pipelineStage });
-    setTierFor(null); load();
-  };
 
   return (
     <Box>
@@ -859,32 +843,15 @@ export default function AgenciesPage() {
             <MenuItem value="active">🟢 Active</MenuItem>
             <MenuItem value="inactive">⚫ Inactive</MenuItem>
           </TextField>
-          <TextField size="small" label="Hashtag / note" placeholder="e.g. renew, VIP (comma = all must match)" value={filterTags}
-            onChange={(e) => setFilterTags(e.target.value)} sx={{ minWidth: 200 }} />
-          <TextField select size="small" label="Stage" value={filterStage}
-            onChange={(e) => setFilterStage(e.target.value)} sx={{ minWidth: 140 }}>
+          <TextField select size="small" label="Office" value={filterOffice}
+            onChange={(e) => setFilterOffice(e.target.value)} sx={{ minWidth: 130 }}>
             <MenuItem value="">{t('c.all')}</MenuItem>
-            {['new', 'prospect', 'onboarding', 'active', 'grade_a', 'at_risk', 'inactive'].map((s) => (
-              <MenuItem key={s} value={s}>{t('st.' + s)}</MenuItem>
-            ))}
+            {OFFICE_FILTERS.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
           </TextField>
           <TextField select size="small" label={t('ag.filterGrade')} value={filterGrade}
             onChange={(e) => setFilterGrade(e.target.value)} sx={{ minWidth: 130 }}>
             <MenuItem value="">{t('c.all')}</MenuItem>
             {gradeOptions.map((g) => <MenuItem key={g} value={g}>{g}</MenuItem>)}
-          </TextField>
-          <TextField select size="small" label={t('c.zone')} value={filterZone}
-            onChange={(e) => setFilterZone(e.target.value)} sx={{ minWidth: 150 }}>
-            <MenuItem value="">{t('c.all')}</MenuItem>
-            {zoneOptions.map((z) => <MenuItem key={z} value={z}>{z}</MenuItem>)}
-          </TextField>
-          <TextField select size="small" label={t('c.seller')} value={filterSeller}
-            onChange={(e) => setFilterSeller(e.target.value)} sx={{ minWidth: 160 }}>
-            <MenuItem value="">{t('c.all')}</MenuItem>
-            <MenuItem value={SELLER_NONE}>
-              <em>NONE — no seller assigned</em>
-            </MenuItem>
-            {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name}</MenuItem>)}
           </TextField>
           {classificationOptions.length > 0 && (
             <TextField select size="small" label={t('ag.classification')} value={filterClassification}
@@ -893,6 +860,14 @@ export default function AgenciesPage() {
               {classificationOptions.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
             </TextField>
           )}
+          <TextField select size="small" label={t('c.seller')} value={filterSeller}
+            onChange={(e) => setFilterSeller(e.target.value)} sx={{ minWidth: 160 }}>
+            <MenuItem value="">{t('c.all')}</MenuItem>
+            <MenuItem value={SELLER_NONE}>
+              <em>NONE — no seller assigned</em>
+            </MenuItem>
+            {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name}</MenuItem>)}
+          </TextField>
           {hasFilter && (
             <Button size="small" variant="outlined" color="inherit" startIcon={<ClearIcon />} onClick={clearFilters}>
               {t('ag.clearFilter')}
@@ -948,9 +923,8 @@ export default function AgenciesPage() {
 
                   <Stack spacing={0.6} sx={{ mt: 1 }}>
                     <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap>
-                      <Typography variant="caption"><b>{t('ag.colTierStage')}:</b></Typography>
-                      <Chip size="small" clickable color={tierColor(a.tier)} label={a.tier ?? 'gold'} onClick={() => setTierFor({ ...a })} />
-                      <Chip size="small" color={stageColor(a.pipelineStage)} label={t('st.' + (a.pipelineStage ?? 'active'))} onClick={() => setTierFor({ ...a })} />
+                      {a.officeType && <Chip size="small" color={officeChipColor(a.officeType)} label={OFFICE_LABEL[a.officeType] ?? a.officeType} />}
+                      {a.classification && <Chip size="small" variant="outlined" label={a.classification} />}
                     </Stack>
                     {tags.length > 0 && (
                       <Stack direction="row" spacing={0.3} alignItems="center" flexWrap="wrap" useFlexGap>
@@ -974,7 +948,7 @@ export default function AgenciesPage() {
                     <Typography variant="caption">
                       <b>Commission:</b> {(a.totalCommission ?? 0).toLocaleString()} THB{(a.totalBonus ?? 0) > 0 ? ` · Bonus: +${(a.totalBonus ?? 0).toLocaleString()} THB` : ''}
                     </Typography>
-                    <Typography variant="caption"><b>{t('c.zone')}:</b> {a.zone || '-'}</Typography>
+                    <Typography variant="caption"><b>Contact:</b> {a.ownerName || '—'}{a.province ? ` · ${a.province}` : ''}</Typography>
                   </Stack>
 
                   <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap justifyContent="flex-end" sx={{ mt: 1 }}>
@@ -1033,18 +1007,21 @@ export default function AgenciesPage() {
               </TableCell>
               <SortHead k="code" label={t('c.code')} minWidth={90} {...sortProps} />
               <SortHead k="name" label={t('c.name')} minWidth={200} width="100%" {...sortProps} />
+              <TableCell>Status</TableCell>
+              <TableCell>{t('ag.classification')}</TableCell>
               <SortHead k="grade" label={t('ag.colGrade')} minWidth={70} {...sortProps} />
-              <SortHead k="tags" label={t('ag.colTags')} minWidth={130} {...sortProps} />
+              <TableCell>Province</TableCell>
+              <TableCell>Phone</TableCell>
+              <TableCell>Email</TableCell>
+              <TableCell>Contact Person</TableCell>
+              <TableCell>Office</TableCell>
               <SortHead k="seller" label={t('ag.assignedSeller')} minWidth={150} {...sortProps} />
-              <SortHead k="lastVisit" label={t('ag.lastVisit')} minWidth={100} {...sortProps} />
-              <SortHead k="tier" label={t('ag.colTierStage')} minWidth={150} {...sortProps} />
               <TableCell align="right" sx={{ width: 1, whiteSpace: 'nowrap' }} />
 
             </TableRow>
           </TableHead>
           <TableBody>
             {paged.map((a) => {
-              const tags = (a.tags ?? '').split(',').map((s) => s.trim()).filter(Boolean);
               const isSelected = selectedIds.has(a.id);
               return (
                 <TableRow key={a.id} hover selected={isSelected}>
@@ -1063,10 +1040,6 @@ export default function AgenciesPage() {
                       {a.name}
                     </Typography>
                     <Stack direction="row" spacing={0.3} flexWrap="wrap" useFlexGap sx={{ mt: 0.3 }}>
-                      {/* ขึ้นเฉพาะตอน inactive — active เป็นค่าปกติ ไม่ต้องประกาศ */}
-                      {a.status === 'inactive' && (
-                        <Chip size="small" variant="outlined" label="Inactive" sx={{ height: 18, fontSize: 10 }} />
-                      )}
                       {(() => {
                         const cd = agreementCountdown(a.agreementExpiry, a.agreementActive);
                         return cd ? <Chip size="small" color={cd.color} label={cd.label} sx={{ height: 18, fontSize: 10 }} /> : null;
@@ -1074,17 +1047,23 @@ export default function AgenciesPage() {
                     </Stack>
                   </TableCell>
                   <TableCell>
+                    <Chip size="small" color={a.status === 'inactive' ? 'default' : 'success'}
+                      label={a.status === 'inactive' ? 'Inactive' : 'Active'} />
+                  </TableCell>
+                  <TableCell>{a.classification ?? '—'}</TableCell>
+                  <TableCell>
                     {a.gradeRelationship ? (
                       <Chip size="small" color={gradeColor(a.gradeRelationship)} label={a.gradeRelationship} />
                     ) : <Typography variant="caption" color="text.disabled">—</Typography>}
                   </TableCell>
+                  <TableCell>{a.province ?? '—'}</TableCell>
+                  <TableCell>{a.phone ?? '—'}</TableCell>
+                  <TableCell>{a.email ?? '—'}</TableCell>
+                  <TableCell>{a.ownerName ?? '—'}</TableCell>
                   <TableCell>
-                    <Stack direction="row" spacing={0.3} flexWrap="wrap" useFlexGap>
-                      {tags.slice(0, 3).map((tg) => (
-                        <Chip key={tg} size="small" variant="outlined" label={tg} sx={{ fontSize: 10, height: 18 }} />
-                      ))}
-                      {tags.length > 3 && <Typography variant="caption" color="text.secondary">+{tags.length - 3}</Typography>}
-                    </Stack>
+                    {a.officeType
+                      ? <Chip size="small" color={officeChipColor(a.officeType)} label={OFFICE_LABEL[a.officeType] ?? a.officeType} />
+                      : '—'}
                   </TableCell>
                   <TableCell>
                     {a.assignments?.length ? (
@@ -1097,22 +1076,6 @@ export default function AgenciesPage() {
                     ) : (
                       <Typography variant="caption" color="text.secondary">{t('ag.notAssigned')}</Typography>
                     )}
-                  </TableCell>
-                  <TableCell>
-                    {a.lastVisitDate ? (
-                      <Stack direction="row" alignItems="center" spacing={0.4}>
-                        <CalendarMonthIcon sx={{ fontSize: 13, color: 'text.secondary' }} />
-                        <Typography variant="caption">{a.lastVisitDate}</Typography>
-                      </Stack>
-                    ) : <Typography variant="caption" color="text.disabled">—</Typography>}
-                  </TableCell>
-                  <TableCell>
-                    <Stack direction="row" spacing={0.5}>
-                      <Chip size="small" clickable color={tierColor(a.tier)} label={a.tier ?? 'gold'}
-                        onClick={() => setTierFor({ ...a })} />
-                      <Chip size="small" color={stageColor(a.pipelineStage)} label={t('st.' + (a.pipelineStage ?? 'active'))}
-                        onClick={() => setTierFor({ ...a })} />
-                    </Stack>
                   </TableCell>
                   <TableCell align="right" sx={{ width: 1, whiteSpace: 'nowrap' }}>
                     <Button size="small" startIcon={<HistoryIcon fontSize="small" />}
@@ -1232,28 +1195,6 @@ export default function AgenciesPage() {
         </DialogActions>
       </Dialog>
 
-      {/* ─── Tier / Pipeline Stage ─── */}
-      <Dialog open={!!tierFor} onClose={() => setTierFor(null)} fullWidth maxWidth="xs">
-        <DialogTitle>{t('ag.tierTitle')} — {tierFor?.name}</DialogTitle>
-        <DialogContent>
-          {tierFor && (
-            <Stack spacing={2} mt={1}>
-              <TextField select label={t('ag.tierFreqLabel')} value={tierFor.tier ?? 'gold'}
-                onChange={(e) => setTierFor({ ...tierFor, tier: e.target.value })}>
-                {TIERS.map((t) => <MenuItem key={t} value={t}>{t}</MenuItem>)}
-              </TextField>
-              <TextField select label={t('ag.pipelineStage')} value={tierFor.pipelineStage ?? 'active'}
-                onChange={(e) => setTierFor({ ...tierFor, pipelineStage: e.target.value })}>
-                {STAGES.map((s) => <MenuItem key={s} value={s}>{t('st.' + s)}</MenuItem>)}
-              </TextField>
-            </Stack>
-          )}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setTierFor(null)}>{t('common.cancel')}</Button>
-          <Button variant="contained" onClick={saveTier}>{t('common.save')}</Button>
-        </DialogActions>
-      </Dialog>
       {/* ─── Agency Timeline ─── */}
       {timelineFor && (
         <AgencyTimelineDialog
