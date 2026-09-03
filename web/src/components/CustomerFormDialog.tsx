@@ -548,7 +548,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
             <TextField label="Interested In" value={form.interestedIn} onChange={(e) => upd('interestedIn', e.target.value)} size="small" fullWidth />
           </Stack>
           <Stack direction="row" spacing={1}>
-            <TextField label="Classification" value={form.classification} onChange={(e) => upd('classification', e.target.value)} size="small" fullWidth />
+            <TextField label="Language" value={form.classification} onChange={(e) => upd('classification', e.target.value)} size="small" fullWidth />
             <TextField label="Group" value={form.group} onChange={(e) => upd('group', e.target.value)} size="small" fullWidth />
           </Stack>
           <Autocomplete multiple freeSolo options={[]} value={form.tags} onChange={(_, v) => upd('tags', v)}

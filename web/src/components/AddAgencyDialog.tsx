@@ -1192,7 +1192,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   sx={{ flex: 1 }}
                 />
                 <TextField
-                  label="Classification"
+                  label="Language"
                   value={form.classification}
                   onChange={(e) => setStr('classification', e.target.value)}
                   size="small"

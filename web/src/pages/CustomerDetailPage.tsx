@@ -175,7 +175,7 @@ export default function CustomerDetailPage() {
                 <InfoRow label="Business Name" value={c.name} />
                 <InfoRow label="Business Name (EN)" value={c.businessNameEn} />
                 <InfoRow label="Company Type" value={c.companyType} />
-                <InfoRow label="Classification" value={c.classification} />
+                <InfoRow label="Language" value={c.classification} />
                 <InfoRow label="Group" value={c.group} />
                 <InfoRow label="Deal Value" value={c.dealValue ? `THB ${Number(c.dealValue).toLocaleString()}` : '—'} />
               </Box>

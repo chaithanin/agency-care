@@ -358,7 +358,7 @@ export default function CustomerManagementPage() {
           <MultiFilterSelect label="Tags" value={fOwnerTags} options={opts.tags} onChange={(v) => setParam('tags', v)} />
           <MultiFilterSelect label="Source" value={fSource} options={opts.sources} onChange={(v) => setParam('source', v)} />
           <MultiFilterSelect label="Interested In" value={fInterested} options={opts.interestedIn} onChange={(v) => setParam('interestedIn', v)} />
-          <MultiFilterSelect label="Classification" value={fClassification} options={opts.classifications.length ? opts.classifications : ['Chi', 'Eng', 'Ind', 'Rus', 'Tha']} onChange={(v) => setParam('classification', v)} />
+          <MultiFilterSelect label="Language" value={fClassification} options={opts.classifications.length ? opts.classifications : ['Chi', 'Eng', 'Ind', 'Rus', 'Tha']} onChange={(v) => setParam('classification', v)} />
           <MultiFilterSelect label="Group" value={fGroup} options={opts.groups} onChange={(v) => setParam('group', v)} />
           {primary === 'all' && <FilterSelect label="Owner" value={employees.find((e) => e.id === fOwner)?.name ?? ''} options={employees.map((e) => e.name)} onChange={(name) => setParam('owner', employees.find((e) => e.name === name)?.id ?? '')} />}
           <TextField size="small" type="date" label="From" value={fFrom} InputLabelProps={{ shrink: true }}

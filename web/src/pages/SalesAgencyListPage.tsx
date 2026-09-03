@@ -33,10 +33,22 @@ interface Agency {
   email?: string;
   ownerName?: string;
   managerName?: string;
+  officeType?: string;
   tags?: string;
 }
 
 type SortKey = 'code' | 'name';
+
+// Office presence categorisation (from Agency.officeType). null = not yet set.
+const OFFICE_FILTERS: { value: string; label: string }[] = [
+  { value: 'physical_office', label: 'Office' },
+  { value: 'booth', label: 'Booth' },
+  { value: 'non_physical', label: 'No Office' },
+  { value: '__none__', label: 'Not set' },
+];
+const OFFICE_LABEL: Record<string, string> = { physical_office: 'Office', booth: 'Booth', non_physical: 'No Office' };
+const officeChipColor = (v?: string): 'success' | 'warning' | 'default' =>
+  v === 'physical_office' ? 'success' : v === 'booth' ? 'warning' : 'default';
 
 export default function SalesAgencyListPage() {
   const theme = useTheme();
@@ -48,7 +60,7 @@ export default function SalesAgencyListPage() {
 
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
-  const [zone, setZone] = useState('');
+  const [office, setOffice] = useState('');
   const [grade, setGrade] = useState('');
   const [classification, setClassification] = useState('');
 
@@ -68,18 +80,17 @@ export default function SalesAgencyListPage() {
 
   // Filter dropdown options — derived from the salesperson's own (already-scoped) agencies.
   const statusOpts = useMemo(() => [...new Set(rows.map((r) => r.status).filter(Boolean))].sort() as string[], [rows]);
-  const zoneOpts = useMemo(() => [...new Set(rows.map((r) => r.zone).filter(Boolean))].sort() as string[], [rows]);
   const gradeOpts = useMemo(() => [...new Set(rows.map((r) => r.gradeRelationship).filter(Boolean))].sort() as string[], [rows]);
   const classOpts = useMemo(() => [...new Set(rows.map((r) => r.classification).filter(Boolean))].sort() as string[], [rows]);
 
-  const hasFilter = !!(q || status || zone || grade || classification);
-  const clearFilters = () => { setQ(''); setStatus(''); setZone(''); setGrade(''); setClassification(''); };
+  const hasFilter = !!(q || status || office || grade || classification);
+  const clearFilters = () => { setQ(''); setStatus(''); setOffice(''); setGrade(''); setClassification(''); };
 
   const filtered = useMemo(() => {
     const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
     return rows.filter((a) => {
       if (status && a.status !== status) return false;
-      if (zone && a.zone !== zone) return false;
+      if (office) { if (office === '__none__') { if (a.officeType) return false; } else if (a.officeType !== office) return false; }
       if (grade && a.gradeRelationship !== grade) return false;
       if (classification && a.classification !== classification) return false;
       if (terms.length) {
@@ -91,7 +102,7 @@ export default function SalesAgencyListPage() {
       }
       return true;
     });
-  }, [rows, q, status, zone, grade, classification]);
+  }, [rows, q, status, office, grade, classification]);
 
   const sorted = useMemo(() => {
     const dir = sortDir === 'asc' ? 1 : -1;
@@ -122,7 +133,7 @@ export default function SalesAgencyListPage() {
         <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
           <TextField
             size="small" value={q} onChange={(e) => setQ(e.target.value)}
-            placeholder="Search — name / code / zone / province / phone / email / owner / manager"
+            placeholder="Search — name / code / province / phone / email / contact"
             sx={{ flex: 1, minWidth: 240 }}
             InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small" /></InputAdornment> }}
           />
@@ -132,12 +143,10 @@ export default function SalesAgencyListPage() {
               {statusOpts.map((s) => <MenuItem key={s} value={s}>{statusLabel(s)}</MenuItem>)}
             </TextField>
           )}
-          {zoneOpts.length > 0 && (
-            <TextField select size="small" label="Zone" value={zone} onChange={(e) => setZone(e.target.value)} sx={{ minWidth: 130 }}>
-              <MenuItem value="">All</MenuItem>
-              {zoneOpts.map((z) => <MenuItem key={z} value={z}>{z}</MenuItem>)}
-            </TextField>
-          )}
+          <TextField select size="small" label="Office" value={office} onChange={(e) => setOffice(e.target.value)} sx={{ minWidth: 130 }}>
+            <MenuItem value="">All</MenuItem>
+            {OFFICE_FILTERS.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
+          </TextField>
           {gradeOpts.length > 0 && (
             <TextField select size="small" label="Grade" value={grade} onChange={(e) => setGrade(e.target.value)} sx={{ minWidth: 130 }}>
               <MenuItem value="">All</MenuItem>
@@ -145,7 +154,7 @@ export default function SalesAgencyListPage() {
             </TextField>
           )}
           {classOpts.length > 0 && (
-            <TextField select size="small" label="Classification" value={classification} onChange={(e) => setClassification(e.target.value)} sx={{ minWidth: 150 }}>
+            <TextField select size="small" label="Language" value={classification} onChange={(e) => setClassification(e.target.value)} sx={{ minWidth: 150 }}>
               <MenuItem value="">All</MenuItem>
               {classOpts.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
             </TextField>
@@ -170,11 +179,12 @@ export default function SalesAgencyListPage() {
               <Stack direction="row" justifyContent="space-between" alignItems="flex-start" gap={1}>
                 <Box sx={{ minWidth: 0 }}>
                   <Typography fontWeight={700} noWrap sx={{ cursor: 'pointer', color: 'primary.main' }} onClick={() => setEditFor(a)}>{a.name}</Typography>
-                  <Typography variant="caption" color="text.secondary">{a.code}{a.zone ? ` · ${a.zone}` : ''}{a.province ? ` · ${a.province}` : ''}</Typography>
+                  <Typography variant="caption" color="text.secondary">{a.code}{a.province ? ` · ${a.province}` : ''}</Typography>
                 </Box>
                 <StatusChip s={a.status} />
               </Stack>
               <Stack direction="row" gap={1} flexWrap="wrap" mt={0.75}>
+                {a.officeType && <Chip size="small" color={officeChipColor(a.officeType)} label={OFFICE_LABEL[a.officeType] ?? a.officeType} />}
                 {a.gradeRelationship && <Chip size="small" variant="outlined" label={`Grade ${a.gradeRelationship}`} />}
                 {a.classification && <Chip size="small" variant="outlined" label={a.classification} />}
                 {a.phone && <Chip size="small" variant="outlined" label={`📞 ${a.phone}`} />}
@@ -200,14 +210,13 @@ export default function SalesAgencyListPage() {
                   <TableSortLabel active={sortKey === 'name'} direction={sortKey === 'name' ? sortDir : 'asc'} onClick={() => toggleSort('name')}>Name</TableSortLabel>
                 </TableCell>
                 <TableCell>Status</TableCell>
-                <TableCell>Zone</TableCell>
-                <TableCell>Classification</TableCell>
+                <TableCell>Language</TableCell>
                 <TableCell>Grade</TableCell>
                 <TableCell>Province</TableCell>
                 <TableCell>Phone</TableCell>
                 <TableCell>Email</TableCell>
-                <TableCell>Owner</TableCell>
-                <TableCell>Manager</TableCell>
+                <TableCell>Contact Person</TableCell>
+                <TableCell>Office</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -218,14 +227,17 @@ export default function SalesAgencyListPage() {
                     <Typography variant="body2" fontWeight={700} noWrap sx={{ cursor: 'pointer', color: 'primary.main' }} onClick={() => setEditFor(a)}>{a.name}</Typography>
                   </TableCell>
                   <TableCell><StatusChip s={a.status} /></TableCell>
-                  <TableCell>{a.zone ?? '—'}</TableCell>
                   <TableCell>{a.classification ?? '—'}</TableCell>
                   <TableCell>{a.gradeRelationship ?? '—'}</TableCell>
                   <TableCell>{a.province ?? '—'}</TableCell>
                   <TableCell>{a.phone ?? '—'}</TableCell>
                   <TableCell>{a.email ?? '—'}</TableCell>
                   <TableCell>{a.ownerName ?? '—'}</TableCell>
-                  <TableCell>{a.managerName ?? '—'}</TableCell>
+                  <TableCell>
+                    {a.officeType
+                      ? <Chip size="small" color={officeChipColor(a.officeType)} label={OFFICE_LABEL[a.officeType] ?? a.officeType} />
+                      : '—'}
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
