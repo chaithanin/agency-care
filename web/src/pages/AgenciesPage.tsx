@@ -51,7 +51,8 @@ import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { api, errMsg } from '../api/client';
 import { toast } from '../components/toast';
 import { useT } from '../i18n';
-import { ExportPdfButton } from '../components/ExportPdfButton';
+import { exportAgencyListPdf } from '../utils/exportAgencyPdf';
+import DownloadIcon from '@mui/icons-material/Download';
 
 /** ค่าพิเศษของฟิลเตอร์ Seller = agency ที่ยังไม่ได้ assign ใครเลย */
 const SELLER_NONE = '__none__';
@@ -677,6 +678,25 @@ export default function AgenciesPage() {
     [sorted, page, pageSize],
   );
 
+  const handleExportPdf = () => {
+    exportAgencyListPdf(
+      sorted.map((a) => ({
+        code: a.code,
+        name: a.name,
+        status: a.status === 'inactive' ? 'Inactive' : 'Active',
+        language: a.classification ?? '',
+        grade: a.gradeRelationship ?? '',
+        province: a.province ?? '',
+        phone: a.phone ?? '',
+        email: a.email ?? '',
+        contact: a.ownerName ?? '',
+        office: a.officeType ? (OFFICE_LABEL[a.officeType] ?? a.officeType) : '',
+        seller: (a.assignments ?? []).filter((x) => x.employee).map((x) => x.employee.name).join(', '),
+      })),
+      'agencies', 'Agency List', { showSeller: true },
+    );
+  };
+
   const allFilteredSelected = filtered.length > 0 && filtered.every((a) => selectedIds.has(a.id));
   const someFilteredSelected = filtered.some((a) => selectedIds.has(a.id));
 
@@ -805,7 +825,9 @@ export default function AgenciesPage() {
           <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={() => { setImportMsg(''); setImportErr(''); setImportRows([]); setImportOpen(true); }}>
             Import CSV
           </Button>
-          <ExportPdfButton tableId="agencies-table" filename="agencies" title="Agencies" size="small" variant="outlined" />
+          <Button variant="outlined" size="small" startIcon={<DownloadIcon />} onClick={handleExportPdf}>
+            Export PDF
+          </Button>
           <Button variant="contained" onClick={openCreate}>{t('ag.add')}</Button>
         </Stack>
       </Stack>

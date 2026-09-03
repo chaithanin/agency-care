@@ -6,8 +6,10 @@ import {
 } from '@mui/material';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import StorefrontRoundedIcon from '@mui/icons-material/StorefrontRounded';
+import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded';
 import { api, errMsg } from '../api/client';
 import { statusColor, statusLabel } from '../utils/status';
+import { exportAgencyListPdf } from '../utils/exportAgencyPdf';
 import AddAgencyDialog from '../components/AddAgencyDialog';
 
 /**
@@ -117,6 +119,24 @@ export default function SalesAgencyListPage() {
 
   const StatusChip = ({ s }: { s: string }) => <Chip size="small" color={statusColor(s)} label={statusLabel(s)} />;
 
+  const handleExportPdf = () => {
+    exportAgencyListPdf(
+      sorted.map((a) => ({
+        code: a.code,
+        name: a.name,
+        status: a.status === 'inactive' ? 'Inactive' : 'Active',
+        language: a.classification ?? '',
+        grade: a.gradeRelationship ?? '',
+        province: a.province ?? '',
+        phone: a.phone ?? '',
+        email: a.email ?? '',
+        contact: a.ownerName ?? '',
+        office: a.officeType ? (OFFICE_LABEL[a.officeType] ?? a.officeType) : '',
+      })),
+      'my-agencies', 'Agency List', { showSeller: false },
+    );
+  };
+
   return (
     <Box sx={{ pb: 4 }}>
       {/* header */}
@@ -125,7 +145,12 @@ export default function SalesAgencyListPage() {
           <StorefrontRoundedIcon color="primary" />
           <Typography variant="h5" fontWeight={800}>Agency List</Typography>
         </Stack>
-        <Typography variant="body2" color="text.secondary">{filtered.length} of {rows.length}</Typography>
+        <Stack direction="row" alignItems="center" gap={1.5}>
+          <Typography variant="body2" color="text.secondary">{filtered.length} of {rows.length}</Typography>
+          <Button size="small" variant="outlined" startIcon={<DownloadRoundedIcon />} onClick={handleExportPdf} disabled={!sorted.length}>
+            Export PDF
+          </Button>
+        </Stack>
       </Stack>
 
       {/* search + filters */}
