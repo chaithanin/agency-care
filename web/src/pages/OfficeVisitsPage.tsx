@@ -8,11 +8,12 @@ import AddBusinessRoundedIcon from '@mui/icons-material/AddBusinessRounded';
 import PhotoCameraRoundedIcon from '@mui/icons-material/PhotoCameraRounded';
 import CloseRoundedIcon from '@mui/icons-material/Close';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
+import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import AgencyCard from '../components/AgencyCard';
 import { useAuth } from '../auth/AuthContext';
-import { ExportPdfButton } from '../components/ExportPdfButton';
+import { exportOfficeVisitsPdf } from '../utils/exportOfficeVisitsPdf';
 import OfficeVisitDialog from '../components/OfficeVisitDialog';
 import { officeVisitsApi, OfficeVisit, ENTRY_TYPES, purposeEmoji, purposeLabel, channelLabel } from '../api/officeVisits';
 
@@ -78,6 +79,26 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
 
   const totalPhotos = rows?.reduce((s, r) => s + (r.photoCount ?? r.photos?.length ?? 0), 0) ?? 0;
 
+  const handleExportPdf = () => {
+    if (!rows?.length) return;
+    exportOfficeVisitsPdf(
+      rows.map((r) => ({
+        date: new Date(r.visitAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' }),
+        customer: r.customerName ?? '-',
+        type: [purposeLabel(r.purpose), r.onlineChannel ? channelLabel(r.onlineChannel) : '', r.location === 'project' && r.locationDetail ? r.locationDetail : '']
+          .filter(Boolean).join(' · ') || '-',
+        discussion: r.note || '-',
+        result: r.result || '-',
+        agency: r.agencyName ?? '-',
+        sales: r.saleNames?.length ? r.saleNames.join(', ') : (r.saleName ?? '-'),
+        photos: String(r.photoCount ?? r.photos?.length ?? 0),
+        status: r.deletedAt ? 'Deleted' : (r.status === 'completed' ? 'Completed' : 'Pending'),
+      })),
+      summary ? 'office-visits-summary' : 'office-visits',
+      summary ? 'Office Visits Summary' : 'Office Visits Report',
+    );
+  };
+
   return (
     <Box>
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
@@ -88,7 +109,7 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
               Create
             </Button>
           )}
-          <ExportPdfButton tableId="office-visits-table" filename="office-visits" title={summary ? 'Office Visits Summary' : 'Office Visits Report'} variant="outlined" />
+          <Button variant="outlined" startIcon={<DownloadRoundedIcon />} disabled={!rows?.length} onClick={handleExportPdf}>Export PDF</Button>
         </Stack>
       </Stack>
 
