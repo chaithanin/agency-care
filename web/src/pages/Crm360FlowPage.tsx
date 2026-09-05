@@ -199,6 +199,42 @@ function CustomerPurposeTable({ title, sub, rows, period, onRow }: { title: stri
   );
 }
 
+/** "New Agency Visits" — PIC · New Agency · Purpose · Qty (pending/completed), clickable rows.
+    Sits under "Agency visits by name" for prospective agencies not yet in the master list. */
+function NewAgencyTable({ rows, period, onRow }: { rows: { pic: string; agency: string; purpose: string; count: number; visits: PicVisitRef[] }[]; period: string; onRow: (r: { pic: string; purpose: string; visits: PicVisitRef[] }) => void }) {
+  const cols = '1fr 1.2fr 1.3fr 40px';
+  return (
+    <Card sx={{ height: 'auto', p: 0 }}>
+      <Box sx={{ px: 2.25, pt: 1.75, pb: 1.5, borderBottom: '1px solid', borderColor: 'divider' }}>
+        <Typography sx={{ fontSize: 13, fontWeight: 700 }}>🌱 New Agency Visits</Typography>
+      </Box>
+      <Box sx={{ p: 2 }}>
+        {rows.length === 0 ? (
+          <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>No new agency visits {period}.</Typography>
+        ) : (
+          <Box sx={{ overflowX: 'auto' }}>
+            <Box sx={{ minWidth: 260 }}>
+              <Box sx={{ display: 'grid', gridTemplateColumns: cols, gap: 0.75, fontSize: 9.5, letterSpacing: '.04em', color: 'text.disabled', fontWeight: 700, pb: 0.5, borderBottom: '1px solid', borderColor: 'divider' }}>
+                <Box>PIC</Box><Box>NEW AGENCY</Box><Box>PURPOSE</Box><Box sx={{ textAlign: 'right' }}>QTY</Box>
+              </Box>
+              {rows.map((r, i) => (
+                <Box key={i} onClick={() => r.visits.length && onRow({ pic: r.pic, purpose: r.purpose, visits: r.visits })}
+                  sx={{ display: 'grid', gridTemplateColumns: cols, gap: 0.75, fontSize: 11, py: 0.6, borderTop: i ? '1px solid' : 0, borderColor: 'divider', alignItems: 'center', cursor: r.visits.length ? 'pointer' : 'default', borderRadius: 0.5, '&:hover': r.visits.length ? { bgcolor: 'action.hover' } : undefined }}>
+                  <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.pic}>{r.pic}</Box>
+                  <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.agency}>{r.agency}</Box>
+                  <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.purpose}>{r.purpose}</Box>
+                  <Box sx={{ textAlign: 'right', fontFamily: 'ui-monospace,Menlo,monospace', fontWeight: 700, color: qtyColor(r.visits) }}
+                    title={`${qtyDone(r.visits)} of ${r.count} reports completed`}>{qtyDone(r.visits)}/{r.count}</Box>
+                </Box>
+              ))}
+            </Box>
+          </Box>
+        )}
+      </Box>
+    </Card>
+  );
+}
+
 /** Simple detail table with blue header + zebra rows. */
 function DetailTable({ head, rows, cols, minWidth = 460 }: { head: React.ReactNode; cols: { label: string; align?: 'left' | 'center' | 'right'; w: string }[]; rows: (string | React.ReactNode)[][]; minWidth?: number }) {
   const t = useTheme();
@@ -342,6 +378,9 @@ type Crm360Data = {
       with: { pic: string; customer: 'yes' | 'no' | null; purpose: string; count: number; visits: PicVisitRef[] }[];
       without: { pic: string; customer: 'yes' | 'no' | null; purpose: string; count: number; visits: PicVisitRef[] }[];
     };
+  } | null;
+  newAgencyBranch: {
+    picPurpose: { pic: string; agency: string; purpose: string; count: number; visits: PicVisitRef[] }[];
   } | null;
 };
 
@@ -584,15 +623,18 @@ export default function Crm360FlowPage() {
       {/* ── 01 visitor flow ── */}
       <SectionHead no="01" title={`Visitor flow — who came in ${periodShort}`} color={h.blue} />
       <Box sx={{ overflowX: 'auto' }}>
-        <Box sx={{ minWidth: 1120, display: 'grid', gridTemplateColumns: '300px 1fr', gap: 3.5, alignItems: 'start' }}>
+        <Box sx={{ minWidth: 1180, display: 'grid', gridTemplateColumns: '360px 1fr', gap: 3.5, alignItems: 'start' }}>
 
-          {/* left: agency visits by name */}
-          <DetailTable
-            minWidth={0}
-            head={<Box><Typography sx={{ fontSize: 13, fontWeight: 700 }}>Agency visits by name</Typography></Box>}
-            cols={[{ label: 'Agency Name', w: '1.3fr' }, { label: 'Come with customer', align: 'center', w: '.85fr' }, { label: 'Come without customer', align: 'center', w: '.85fr' }]}
-            rows={agencyVisitsRows}
-          />
+          {/* left column: agency visits by name + new agency visits, each auto-sized to its own content */}
+          <Stack spacing={2.5}>
+            <DetailTable
+              minWidth={0}
+              head={<Box><Typography sx={{ fontSize: 13, fontWeight: 700 }}>Agency visits by name</Typography></Box>}
+              cols={[{ label: 'Agency Name', w: '1.3fr' }, { label: 'Come with customer', align: 'center', w: '.85fr' }, { label: 'Come without customer', align: 'center', w: '.85fr' }]}
+              rows={agencyVisitsRows}
+            />
+            <NewAgencyTable rows={data?.newAgencyBranch?.picPurpose ?? []} period={periodShort} onRow={setPicModal} />
+          </Stack>
 
           {/* right: flow */}
           <Box>
@@ -602,7 +644,7 @@ export default function Crm360FlowPage() {
               <Typography sx={{ fontSize: 44, fontWeight: 700, textAlign: 'center', lineHeight: 1.05, mt: 0.5 }}>{heroTotal}</Typography>
               <Typography sx={{ fontSize: 11, color: h.green, textAlign: 'center' }}>visitors · {periodShort}</Typography>
               <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5, mt: 1.75 }}>
-                {[['● AGENCY', heroAgency, h.blue], ['● DIRECT CUSTOMER', heroCustomer, h.gold]].map(([lab, val, col]) => (
+                {[['● REGISTERED AGENCY', heroAgency, h.blue], ['● DIRECT CUSTOMER', heroCustomer, h.gold]].map(([lab, val, col]) => (
                   <Box key={lab as string} sx={{ bgcolor: 'action.hover', border: '1px solid', borderColor: 'divider', borderRadius: 1.25, p: 1.5, textAlign: 'center' }}>
                     <Typography sx={{ fontSize: 10, fontFamily: 'ui-monospace,Menlo,monospace', letterSpacing: '.1em', color: col as string }}>{lab}</Typography>
                     <Typography sx={{ fontSize: 26, fontWeight: 700, mt: 0.5 }}>{val}</Typography>
@@ -644,12 +686,12 @@ export default function Crm360FlowPage() {
                       ) : (
                         <Box sx={{ overflowX: 'auto' }}>
                           <Box sx={{ minWidth: 340 }}>
-                            <Box sx={{ display: 'grid', gridTemplateColumns: '1.5fr 78px 1.6fr 40px', gap: 0.75, fontSize: 9.5, letterSpacing: '.04em', color: 'text.disabled', fontWeight: 700, pb: 0.5, borderBottom: '1px solid', borderColor: 'divider' }}>
+                            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 74px 1.7fr 40px', gap: 0.75, fontSize: 9.5, letterSpacing: '.04em', color: 'text.disabled', fontWeight: 700, pb: 0.5, borderBottom: '1px solid', borderColor: 'divider' }}>
                               <Box>PIC</Box><Box sx={{ textAlign: 'center', lineHeight: 1.15 }}>BRING CUSTOMER</Box><Box>PURPOSE</Box><Box sx={{ textAlign: 'right' }}>QTY</Box>
                             </Box>
                             {rows.map((r, i) => (
                               <Box key={i} onClick={() => r.visits.length && setPicModal({ pic: r.pic, purpose: r.purpose, visits: r.visits })}
-                                sx={{ display: 'grid', gridTemplateColumns: '1.5fr 78px 1.6fr 40px', gap: 0.75, fontSize: 11, py: 0.6, borderTop: i ? '1px solid' : 0, borderColor: 'divider', alignItems: 'center', cursor: r.visits.length ? 'pointer' : 'default', borderRadius: 0.5, '&:hover': r.visits.length ? { bgcolor: 'action.hover' } : undefined }}>
+                                sx={{ display: 'grid', gridTemplateColumns: '1fr 74px 1.7fr 40px', gap: 0.75, fontSize: 11, py: 0.6, borderTop: i ? '1px solid' : 0, borderColor: 'divider', alignItems: 'center', cursor: r.visits.length ? 'pointer' : 'default', borderRadius: 0.5, '&:hover': r.visits.length ? { bgcolor: 'action.hover' } : undefined }}>
                                 <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.pic}>{r.pic}</Box>
                                 <Box sx={{ textAlign: 'center' }}>{custMark(r.customer)}</Box>
                                 <Box sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={r.purpose}>{r.purpose}</Box>

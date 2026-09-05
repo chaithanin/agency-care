@@ -12,7 +12,7 @@ import PhotoLibraryRoundedIcon from '@mui/icons-material/PhotoLibraryRounded';
 import CloseRoundedIcon from '@mui/icons-material/Close';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import { api } from '../api/client';
-import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, OfficeVisitHistory, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, LOCATIONS, CUSTOMER_KINDS, BROUGHT_CUSTOMER, INTERESTED_QUOTA, ONLINE_CHANNELS, ONLINE_CHANNEL_KEYS } from '../api/officeVisits';
+import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, OfficeVisitHistory, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, LOCATIONS, CUSTOMER_KINDS, BROUGHT_CUSTOMER, INTERESTED_QUOTA, ONLINE_CHANNELS, ONLINE_CHANNEL_KEYS, HEARD_CHANNELS } from '../api/officeVisits';
 import { useAuth } from '../auth/AuthContext';
 import ProjectMultiSelect from './ProjectMultiSelect';
 import { PROJECTS } from '../api/projects';
@@ -60,6 +60,8 @@ export default function OfficeVisitDialog({
   const [broughtCustomer, setBroughtCustomer] = useState(''); // Agency visit → yes | no
   const [onlineChannel, setOnlineChannel] = useState('');       // Online visit → contact platform (canonical key or 'other')
   const [onlineChannelOther, setOnlineChannelOther] = useState(''); // free text when 'other'
+  const [newAgencyName, setNewAgencyName] = useState('');       // New Agency visit → prospective agency name (free text)
+  const [heardChannels, setHeardChannels] = useState<string[]>([]); // New Agency visit → how did you hear about us (multi)
   const [interestedProjects, setInterestedProjects] = useState<string[]>([]);
   const [interestedQuota, setInterestedQuota] = useState('');
   const [history, setHistory] = useState<OfficeVisitHistory[]>([]);
@@ -104,6 +106,8 @@ export default function OfficeVisitDialog({
       // Online channel: known key → dropdown; any other stored value → free-text "Other"
       setOnlineChannel(editFor.onlineChannel ? (ONLINE_CHANNEL_KEYS.has(editFor.onlineChannel) ? editFor.onlineChannel : 'other') : '');
       setOnlineChannelOther(editFor.onlineChannel && !ONLINE_CHANNEL_KEYS.has(editFor.onlineChannel) ? editFor.onlineChannel : '');
+      setNewAgencyName(editFor.newAgencyName ?? '');
+      setHeardChannels(Array.isArray(editFor.heardChannels) ? editFor.heardChannels : []);
       setInterestedProjects(Array.isArray(editFor.interestedProjects) ? editFor.interestedProjects : []);
       setInterestedQuota(editFor.interestedQuota ?? '');
       officeVisitsApi.history(editFor.id).then(setHistory).catch(() => setHistory([]));
@@ -125,6 +129,7 @@ export default function OfficeVisitDialog({
       setCustomerKind(''); setBroughtCustomer(''); setPhotos([]);
       setOnlineChannel(fromOnlineLead && prefill?.onlineChannel ? (ONLINE_CHANNEL_KEYS.has(prefill.onlineChannel) ? prefill.onlineChannel : 'other') : '');
       setOnlineChannelOther(fromOnlineLead && prefill?.onlineChannel && !ONLINE_CHANNEL_KEYS.has(prefill.onlineChannel) ? prefill.onlineChannel : '');
+      setNewAgencyName(''); setHeardChannels([]);
       setInterestedProjects(Array.isArray(prefill?.interestedProjects) ? prefill.interestedProjects : []);
       setInterestedQuota(''); setHistory([]);
       setAgency(prefill?.agencyId ? { id: prefill.agencyId, name: prefill.agencyName ?? '', code: prefill.agencyCode } : null);
@@ -175,8 +180,9 @@ export default function OfficeVisitDialog({
   const reportDone = reportMissing.length === 0;
 
   const save = async () => {
-    if (!entryType) { setError('Please choose the Visit Type first (Walk-in Customer / Agency with Appointment / Agency without Appointment / Online)'); return; }
+    if (!entryType) { setError('Please choose the Visit Type first (Walk-in Customer / Agency with Appointment / Agency without Appointment / New Agency Visit / Online)'); return; }
     if (!customerName.trim()) { setError('Please enter the visitor name'); return; }
+    if (entryType === 'new_agency' && !newAgencyName.trim()) { setError('Please enter the new agency name'); return; }
     // Visit-Type sub-choice is mandatory (feeds the CRM 360 breakdowns): Walk-in → New/Old,
     // Agency with/without appointment → Bring/Not-bring customer.
     if (entryType === 'old_customer' && !customerKind) { setError('Please select New Customer or Old Customer'); return; }
@@ -192,7 +198,8 @@ export default function OfficeVisitDialog({
       const payload = {
         customerName: customerName.trim(),
         customerPhone: customerPhone.trim() || undefined,
-        agencyId: agency?.id,
+        // A New Agency Visit is a prospective agency not yet in the master list → no agencyId link
+        agencyId: entryType === 'new_agency' ? undefined : agency?.id,
         saleIds: sales.map((s) => s.id),
         purpose: [entryType, ...purposes].join(','), location,
         locationDetail: location === 'project' ? (locationDetail || undefined) : null,
@@ -206,6 +213,8 @@ export default function OfficeVisitDialog({
         onlineChannel: entryType === 'online'
           ? (onlineChannel === 'other' ? (onlineChannelOther.trim() || undefined) : (onlineChannel || undefined))
           : null,
+        newAgencyName: entryType === 'new_agency' ? (newAgencyName.trim() || undefined) : undefined,
+        heardChannels: entryType === 'new_agency' ? heardChannels : undefined,
         interestedProjects,
         interestedQuota: interestedQuota || undefined,
         photos,
@@ -247,7 +256,7 @@ export default function OfficeVisitDialog({
                     label={`${p.emoji} ${p.label}`}
                     color={on ? 'primary' : 'default'}
                     variant={on ? 'filled' : 'outlined'}
-                    onClick={() => { setEntryType(on ? '' : p.key); setCustomerKind(''); setBroughtCustomer(''); setOnlineChannel(''); setOnlineChannelOther(''); }}
+                    onClick={() => { setEntryType(on ? '' : p.key); setCustomerKind(''); setBroughtCustomer(''); setOnlineChannel(''); setOnlineChannelOther(''); setNewAgencyName(''); setHeardChannels([]); }}
                     sx={{ fontWeight: on ? 700 : 400 }}
                   />
                 );
@@ -290,15 +299,31 @@ export default function OfficeVisitDialog({
           <TextField label="Visitor Name *" value={customerName} onChange={(e) => setCustomerName(e.target.value)} fullWidth size="small" />
           <TextField label="Phone" value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} fullWidth size="small" />
 
-          <Autocomplete
-            options={agencyOpts}
-            value={agency}
-            onChange={(_, v) => setAgency(v)}
-            onInputChange={(_, v) => searchAgencies(v)}
-            getOptionLabel={(o) => o.code ? `${o.name} (${o.code})` : o.name}
-            isOptionEqualToValue={(o, v) => o.id === v.id}
-            renderInput={(p) => <TextField {...p} label="Agency" size="small" />}
-          />
+          {/* New Agency Visit: a prospective agency (not in the master list) → free-text name + how they heard.
+              Every other type keeps the master-agency picker. */}
+          {entryType === 'new_agency' ? (
+            <>
+              <TextField label="New Agency Name *" value={newAgencyName} onChange={(e) => setNewAgencyName(e.target.value)}
+                fullWidth size="small" placeholder="Name of the agency visiting for the first time" />
+              <Autocomplete
+                multiple
+                options={HEARD_CHANNELS}
+                value={heardChannels}
+                onChange={(_, v) => setHeardChannels(v)}
+                renderInput={(p) => <TextField {...p} label="How did you hear about us?" size="small" />}
+              />
+            </>
+          ) : (
+            <Autocomplete
+              options={agencyOpts}
+              value={agency}
+              onChange={(_, v) => setAgency(v)}
+              onInputChange={(_, v) => searchAgencies(v)}
+              getOptionLabel={(o) => o.code ? `${o.name} (${o.code})` : o.name}
+              isOptionEqualToValue={(o, v) => o.id === v.id}
+              renderInput={(p) => <TextField {...p} label="Agency" size="small" />}
+            />
+          )}
 
           <Autocomplete
             multiple

@@ -44,7 +44,7 @@ export class OfficeVisitService {
 
   // resolve ชื่อ agency + sale ให้ชุด record (ไม่มี FK จึง query แยก)
   // Entry-type tokens live in the `purpose` string alongside the actual purposes; exclude them.
-  private static readonly ENTRY_KEYS = ['old_customer', 'agency_appointment', 'agency_no_appointment', 'online', 'walk_in', 'repeat_customer', 'agency_brings', 'agency'];
+  private static readonly ENTRY_KEYS = ['old_customer', 'agency_appointment', 'agency_no_appointment', 'new_agency', 'online', 'walk_in', 'repeat_customer', 'agency_brings', 'agency'];
 
   /**
    * A visit's report is COMPLETE only when the salesperson has filled all mandatory report fields:
@@ -144,6 +144,8 @@ export class OfficeVisitService {
         appointmentStatus: dto.appointmentStatus ? String(dto.appointmentStatus) : null,
         broughtCustomer: dto.broughtCustomer ? String(dto.broughtCustomer) : null,
         onlineChannel: dto.onlineChannel ? String(dto.onlineChannel) : null,
+        newAgencyName: dto.newAgencyName ? String(dto.newAgencyName) : null,
+        heardChannels: Array.isArray(dto.heardChannels) ? dto.heardChannels.map(String) : [],
         interestedProjects: Array.isArray(dto.interestedProjects) ? dto.interestedProjects.map(String) : [],
         interestedQuota: dto.interestedQuota ? String(dto.interestedQuota) : null,
         photos: (Array.isArray(dto.photos) ? dto.photos : []) as never,

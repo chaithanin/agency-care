@@ -27,6 +27,8 @@ export interface OfficeVisit {
   appointmentStatus?: string | null;
   broughtCustomer?: string | null;
   onlineChannel?: string | null;
+  newAgencyName?: string | null;   // New Agency Visit — free-text prospective-agency name (not yet in master list)
+  heardChannels?: string[];        // New Agency Visit — "how did you hear about us" (multi-select)
   interestedProjects?: string[];
   interestedQuota?: string | null;
   deletedAt?: string | null;
@@ -62,6 +64,8 @@ export interface OfficeVisitInput {
   appointmentStatus?: string;
   broughtCustomer?: string;
   onlineChannel?: string | null;
+  newAgencyName?: string;
+  heardChannels?: string[];
   interestedProjects?: string[];
   interestedQuota?: string;
   photos?: OfficeVisitPhoto[];
@@ -110,8 +114,17 @@ export const ENTRY_TYPES = [
   { key: 'old_customer', label: 'Walk-in Customer', emoji: '🔁' },          // walk-in customer (matches CRM 360 "Walk-in"); new/old sub-choice below
   { key: 'agency_appointment', label: 'Agency with Appointment', emoji: '🤝' },
   { key: 'agency_no_appointment', label: 'Agency without Appointment', emoji: '🏢' },
+  { key: 'new_agency', label: 'New Agency Visit', emoji: '🌱' },                  // prospective agency, not yet in the master list
   { key: 'online', label: 'Online', emoji: '💻' },
 ] as const;
+
+// New Agency Visit — "How did you hear about us?" (multi-select). Aligned with the Agency
+// Acquisition board's source options so the two can reconcile later.
+export const HEARD_CHANNELS = [
+  'Walk-in / passed by office', 'Road Advertisement', 'Facebook', 'Instagram', 'TikTok',
+  'YouTube', 'Google search', 'Company website', 'Referral — agency', 'Referral — customer',
+  'GTG staff contact', 'Other',
+];
 // legacy keys from older records — resolve to a label but not shown as options
 const LEGACY_ENTRY: Record<string, string> = {
   walk_in: 'Old Customer', repeat_customer: 'Old Customer',

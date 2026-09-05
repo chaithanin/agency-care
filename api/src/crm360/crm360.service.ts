@@ -54,9 +54,9 @@ export class Crm360Service {
     if (f.ownerId) ovWhere.saleId = f.ownerId;
     let visits = await this.prisma.officeVisit.findMany({
       where: ovWhere,
-      select: { id: true, agencyId: true, saleId: true, saleIds: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true, onlineChannel: true, visitAt: true, status: true, interestedProjects: true, interestedQuota: true },
+      select: { id: true, agencyId: true, saleId: true, saleIds: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true, onlineChannel: true, newAgencyName: true, visitAt: true, status: true, interestedProjects: true, interestedQuota: true },
       take: 5000,
-    }).catch(() => [] as { id: string; agencyId: string | null; saleId: string | null; saleIds: string[]; purpose: string | null; customerName: string | null; customerKind: string | null; broughtCustomer: string | null; onlineChannel: string | null; visitAt: Date; status: string; interestedProjects: string[]; interestedQuota: string | null }[]);
+    }).catch(() => [] as { id: string; agencyId: string | null; saleId: string | null; saleIds: string[]; purpose: string | null; customerName: string | null; customerKind: string | null; broughtCustomer: string | null; onlineChannel: string | null; newAgencyName: string | null; visitAt: Date; status: string; interestedProjects: string[]; interestedQuota: string | null }[]);
 
     // resolve names for every assignee (primary saleId + all multi-assignee saleIds) so the Agency Branch
     // PIC column can list co-sales, not just the primary handler.
@@ -74,6 +74,13 @@ export class Crm360Service {
     const teamRows = teamIds.length ? await this.prisma.team.findMany({ where: { id: { in: teamIds } }, select: { id: true, name: true } }) : [];
     const tName = new Map(teamRows.map((t) => [t.id, t.name]));
     if (teamUserIds) visits = visits.filter((v) => v.saleId && teamUserIds!.has(v.saleId));
+
+    // New Agency Visits (prospective agencies, no master agencyId) are tracked in their OWN table and are
+    // deliberately kept OUT of the hero counters and every other visitor-flow branch. Capture them first,
+    // then strip them from `visits` so all downstream aggregations exclude them.
+    const isNewAgencyEntry = (v: (typeof visits)[number]) => String(v.purpose ?? '').split(',')[0]?.trim() === 'new_agency';
+    const newAgencyVisits = visits.filter(isNewAgencyEntry);
+    visits = visits.filter((v) => !isNewAgencyEntry(v));
 
     const totalVisitors = visits.length;
     const agencyVisitors = visits.filter((v) => v.agencyId).length;
@@ -376,6 +383,26 @@ export class Crm360Service {
     const cpRows = (m: Map<string, CPRow>) => [...m.values()].sort((a, b) => b.count - a.count);
     const customerBranch = { picPurpose: { walkin: cpRows(cpp.walkin), online: cpRows(cpp.online) } };
 
+    // ── New Agency Branch: PIC · New Agency · Purpose · Qty (pending/completed via visit.status) ──
+    //    Prospective agencies visiting for the first time — its own table under "Agency visits by name".
+    type NARow = { pic: string; agency: string; purpose: string; count: number; visits: PicVisit[] };
+    const naMap = new Map<string, NARow>();
+    for (const v of newAgencyVisits) {
+      const assignees = (v.saleIds?.length ? v.saleIds : (v.saleId ? [v.saleId] : []));
+      const names = assignees.map((id) => uName.get(id)).filter(Boolean) as string[];
+      const pic = names.length ? names.join(', ') : '—';
+      const agency = (v.newAgencyName ?? '').trim() || '—';
+      const labels = String(v.purpose ?? '').split(',').map((s) => s.trim())
+        .map((t) => PURPOSE_LABELS[t]).filter(Boolean);
+      const purpose = labels.length ? [...new Set(labels)].sort().join(', ') : '—';
+      const key = `${pic}|${agency}|${purpose}`;
+      const row = naMap.get(key) ?? { pic, agency, purpose, count: 0, visits: [] as PicVisit[] };
+      row.count++;
+      row.visits.push({ id: v.id, date: v.visitAt, customer: v.customerName, status: v.status });
+      naMap.set(key, row);
+    }
+    const newAgencyBranch = { picPurpose: [...naMap.values()].sort((a, b) => b.count - a.count) };
+
     // ── Online Lead Channels — online CUSTOMER VISITS (not registrations), by the platform captured
     //    on the visit. Same population as the "Online" slice of the Direct Customers donut: office
     //    visits with no agency and Visit Type = Online. Unknown/legacy → "Other"; missing → "Not specified".
@@ -439,6 +466,7 @@ export class Crm360Service {
       visitorFlow,
       agencyBranch,
       customerBranch,
+      newAgencyBranch,
       onlineChannels,
     };
   }

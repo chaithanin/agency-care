@@ -1554,6 +1554,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "office_visits_sale_idx" ON "office_visits"("sale_id","visit_at")`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "office_visits_agency_idx" ON "office_visits"("agency_id","visit_at")`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "office_visits_visit_at_idx" ON "office_visits"("visit_at")`).catch(() => {});
+    // New Agency Visit fields (prospective agency name + how-did-you-hear channels)
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "new_agency_name" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "heard_channels" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
     this.logger.log('OfficeVisit table ready');
 
     // Agency Location Verification
