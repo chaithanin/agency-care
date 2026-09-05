@@ -40,7 +40,7 @@ import ColumnsMenu from '../components/ColumnsMenu';
 import BulkBar from '../components/BulkBar';
 import InlineEdit from '../components/InlineEdit';
 
-const QUOTA_CATEGORIES = ['Thai Quota', 'Thai Company', 'Sub-Ing-Sis', 'Lease-hold', 'Foreign Quota'];
+const QUOTA_CATEGORIES = ['Thai Quota', 'Thai Company', 'Sap-Ing-Sith', 'Lease-hold', 'Foreign Quota'];
 
 type Deal = {
   id: string; bookingNo: string | null; dealName: string | null; stage: string;

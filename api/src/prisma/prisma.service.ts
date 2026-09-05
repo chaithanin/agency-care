@@ -1998,6 +1998,17 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       `CREATE UNIQUE INDEX IF NOT EXISTS "ctn_inbox_external_event_id_key" ON "ctn_inbox" ("external_event_id")`,
     ).catch(() => {});
     this.logger.log('CTN Booking integration tables ready');
+
+    // Quota value rename: 'Sub-Ing-Sis' → 'Sap-Ing-Sith' (stored value in office_visits + bookings).
+    // Idempotent: no-op once existing rows are migrated. Code constants use the new spelling, so old
+    // rows must be updated or they'd drop out of the CRM 360 Demand chart / show blank in dropdowns.
+    await this.$executeRawUnsafe(
+      `UPDATE "office_visits" SET "interested_quota" = 'Sap-Ing-Sith' WHERE "interested_quota" = 'Sub-Ing-Sis'`,
+    ).catch(() => {});
+    await this.$executeRawUnsafe(
+      `UPDATE "bookings" SET "quota_category" = 'Sap-Ing-Sith' WHERE "quota_category" = 'Sub-Ing-Sis'`,
+    ).catch(() => {});
+    this.logger.log('Quota rename Sub-Ing-Sis → Sap-Ing-Sith done');
   }
 
   /** seed Department / Position / Zone — เพิ่มเฉพาะที่ยังไม่มี ไม่ทับของที่แก้เอง */

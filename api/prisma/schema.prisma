@@ -2577,7 +2577,7 @@ model OfficeVisit {
   broughtCustomer   String? @map("brought_customer")    // CRM 360 visitor flow — yes|no (Agency visit brought a customer)
   onlineChannel     String? @map("online_channel")      // Online visit only — contact platform (prefilled from the online lead on Convert); powers CRM 360 Online Lead Channels
   interestedProjects String[] @default([]) @map("interested_projects") // Interested Project multi-select (canonical list, up to 3)
-  interestedQuota   String?  @map("interested_quota") // Thai Quota|Thai Company|Foreign Quota|Sub-Ing-Sis|Lease-hold (same list as CRM 360 Demand)
+  interestedQuota   String?  @map("interested_quota") // Thai Quota|Thai Company|Foreign Quota|Sap-Ing-Sith|Lease-hold (same list as CRM 360 Demand)
   photos         Json      @default("[]") // [{url,name}] สูงสุด 10 รูป
   deletedAt      DateTime? @map("deleted_at") // soft-delete: excluded from reporting; still shown (marked) in the list
   deleteReason   String?   @map("delete_reason")
@@ -2755,7 +2755,7 @@ model Booking {
   // Follow-up / Report Status — Sales เลือกเองตอนลงรายงาน (แยกจาก pipeline stage 13 ขั้น)
   // holding|reservation|open|first_follow_up|second_follow_up|third_follow_up|missed
   reportStatus       String?   @map("report_status")
-  quotaCategory      String?   @map("quota_category") // Thai Quota|Thai Company|Sub-Ing-Sis|Lease-hold|Foreign Quota (CRM 360 Demand)
+  quotaCategory      String?   @map("quota_category") // Thai Quota|Thai Company|Sap-Ing-Sith|Lease-hold|Foreign Quota (CRM 360 Demand)
   bookingSyncedAt    DateTime? @map("booking_synced_at") // ส่งเข้า CTN Booking system แล้วเมื่อไร
   // ── Deal fields ──
   dealName           String?   @map("deal_name") // ชื่อดีล เช่น "Rolf TWN2422"

@@ -491,7 +491,7 @@ export default function Crm360FlowPage() {
   const pipelineValueB = moneyB(data?.roomStatus.pipelineValue ?? 0);
   const agencyVisitsRows = (data?.agencyVisits ?? []).map((a) => [a.name, <Box component="span" sx={{ color: 'primary.main' }} key="w">{a.withCustomer}</Box>, <Box component="span" sx={{ color: 'warning.main' }} key="o">{a.withoutCustomer}</Box>]);
   const quotaCats = [
-    { n: 'Thai Quota', c: h.blue }, { n: 'Thai Company', c: h.gold }, { n: 'Sub-Ing-Sis', c: h.green }, { n: 'Lease-hold', c: h.cyan }, { n: 'Foreign Quota', c: h.purple },
+    { n: 'Thai Quota', c: h.blue }, { n: 'Thai Company', c: h.gold }, { n: 'Sap-Ing-Sith', c: h.green }, { n: 'Lease-hold', c: h.cyan }, { n: 'Foreign Quota', c: h.purple },
   ];
   const demand = (data?.demand?.projects ?? []).map((p) => ({ name: p.name, bars: p.bars }));
   const demandMax = Math.max(4, ...demand.flatMap((d) => d.bars));

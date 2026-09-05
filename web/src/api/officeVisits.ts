@@ -69,7 +69,7 @@ export interface OfficeVisitInput {
 }
 
 // Interested Quota — same 5 categories as the CRM 360 "Demand — interested project vs quota" chart
-export const INTERESTED_QUOTA = ['Thai Quota', 'Thai Company', 'Foreign Quota', 'Sub-Ing-Sis', 'Lease-hold'];
+export const INTERESTED_QUOTA = ['Thai Quota', 'Thai Company', 'Foreign Quota', 'Sap-Ing-Sith', 'Lease-hold'];
 
 export interface OfficeVisitHistory { at: string; action: string; by: string; changes: string[] }
 

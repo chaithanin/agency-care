@@ -239,7 +239,7 @@ export class Crm360Service {
     // demand — interested project × quota category, sourced from OFFICE VISITS (where Sales actually
     // record "Interested Project" + "Interested Quota"), not bookings whose quotaCategory is rarely set.
     // Same 5 quota categories as the visit dialog's INTERESTED_QUOTA.
-    const QUOTA_CATS = ['Thai Quota', 'Thai Company', 'Sub-Ing-Sis', 'Lease-hold', 'Foreign Quota'];
+    const QUOTA_CATS = ['Thai Quota', 'Thai Company', 'Sap-Ing-Sith', 'Lease-hold', 'Foreign Quota'];
     const projTotal = new Map<string, number>();
     const projQuota = new Map<string, number[]>();
     for (const v of visits) {
