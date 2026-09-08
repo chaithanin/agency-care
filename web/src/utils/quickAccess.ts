@@ -43,17 +43,29 @@ export function pushRecent(item: QuickItem) {
 
 // ── Pinned Dashboard shortcuts ──
 export interface Shortcut { label: string; link: string; icon?: string }
-export function getShortcuts(): Shortcut[] {
-  try { const raw = localStorage.getItem(SHORTCUT_KEY); return raw ? JSON.parse(raw) : DEFAULT_SHORTCUTS; } catch { return DEFAULT_SHORTCUTS; }
+// Role-aware defaults: the router splits routes by role (App.tsx isManager = activeRole !== 'sales'),
+// so a shortcut must point at a route that exists for the caller's role or it dead-ends on the "*" catch-all.
+export function getShortcuts(isManager = true): Shortcut[] {
+  try { const raw = localStorage.getItem(SHORTCUT_KEY); if (raw) return JSON.parse(raw); } catch { /* ignore */ }
+  return isManager ? MANAGER_SHORTCUTS : SALES_SHORTCUTS;
 }
 export function setShortcuts(list: Shortcut[]) {
   try { localStorage.setItem(SHORTCUT_KEY, JSON.stringify(list)); } catch { /* ignore */ }
   window.dispatchEvent(new Event('ac-quickaccess-change'));
 }
-export const DEFAULT_SHORTCUTS: Shortcut[] = [
+// Manager Home ribbon. All links resolve in the manager route table.
+export const MANAGER_SHORTCUTS: Shortcut[] = [
+  { label: 'My Customers', link: '/customers', icon: '👥' },        // Lead Registration
+  { label: "Today's Tasks", link: '/my-day', icon: '✅' },           // My Day
+  { label: 'Office Visits', link: '/office-visits', icon: '📍' },    // → Activity Plan · Office Visits tab
+  { label: 'Lead Status', link: '/deals', icon: '📊' },              // Lead Status Kanban
+  { label: 'CRM360', link: '/reports?section=crm360', icon: '📈' },  // CRM 360°
+];
+// Sales Home ribbon — same set minus CRM 360 (sales have no /reports route); /office-visits and /my-day
+// resolve to the sales pages in that role's route table.
+export const SALES_SHORTCUTS: Shortcut[] = [
   { label: 'My Customers', link: '/customers', icon: '👥' },
-  { label: "Today's Tasks", link: '/tasks', icon: '✅' },
-  { label: 'Office Visits', link: '/my-visits', icon: '📍' },
+  { label: "Today's Tasks", link: '/my-day', icon: '✅' },
+  { label: 'Office Visits', link: '/office-visits', icon: '📍' },
   { label: 'Lead Status', link: '/deals', icon: '📊' },
-  { label: 'Reports', link: '/reports', icon: '📈' },
 ];

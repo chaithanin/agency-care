@@ -5,21 +5,25 @@ import StarRoundedIcon from '@mui/icons-material/StarRounded';
 import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
 import PushPinRoundedIcon from '@mui/icons-material/PushPinRounded';
 import { getFavorites, getRecent, getShortcuts, QuickItem, Shortcut } from '../utils/quickAccess';
+import { useAuth } from '../auth/AuthContext';
 
 /** Home widget: pinned shortcuts (#8) + favorites (#6) + recently opened (#7). */
 export default function QuickAccess() {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  // Mirror App.tsx's route split so shortcut links land on routes that exist for this role.
+  const isManager = user?.activeRole !== 'sales';
   const [favs, setFavs] = useState<QuickItem[]>([]);
   const [recent, setRecent] = useState<QuickItem[]>([]);
   const [shortcuts, setShortcuts] = useState<Shortcut[]>([]);
 
   useEffect(() => {
-    const refresh = () => { setFavs(getFavorites()); setRecent(getRecent()); setShortcuts(getShortcuts()); };
+    const refresh = () => { setFavs(getFavorites()); setRecent(getRecent()); setShortcuts(getShortcuts(isManager)); };
     refresh();
     window.addEventListener('ac-quickaccess-change', refresh);
     window.addEventListener('focus', refresh);
     return () => { window.removeEventListener('ac-quickaccess-change', refresh); window.removeEventListener('focus', refresh); };
-  }, []);
+  }, [isManager]);
 
   const Section = ({ icon, label, children }: { icon: React.ReactNode; label: string; children: React.ReactNode }) => (
     <Box sx={{ mb: 1 }}>
