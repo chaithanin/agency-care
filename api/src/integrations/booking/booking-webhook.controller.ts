@@ -65,6 +65,24 @@ export class BookingWebhookController {
     }
   }
 
+  /**
+   * GET /api/integrations/booking/agencies?q=&limit=&all=1 — รายชื่อเอเจนซี่ให้ระบบ Booking ใช้ทำช่องค้นหา/เลือกตอนจองและออกใบเสนอราคา
+   * ยืนยันตัวตนด้วย Authorization: Bearer <BOOKING_WEBHOOK_SECRET> (secret เดียวกับ webhook) — ส่งเฉพาะข้อมูลทะเบียน ไม่มีข้อมูลส่วนตัว
+   */
+  @Public()
+  @SkipThrottle()
+  @Get('agencies')
+  async agencies(@Req() req: Request, @Res() res: Response, @Query('q') q?: string, @Query('limit') limit?: string, @Query('all') all?: string) {
+    const secret = (this.config.get<string>('BOOKING_WEBHOOK_SECRET') ?? '').trim();
+    if (!secret) return res.status(503).json({ ok: false, message: 'BOOKING_WEBHOOK_SECRET is not configured' });
+    const auth = String(req.headers.authorization ?? '');
+    const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+    const valid = token.length === secret.length && timingSafeEqual(Buffer.from(token), Buffer.from(secret));
+    if (!valid) return res.status(401).json({ ok: false, message: 'Invalid token' });
+    const data = await this.service.directory({ q, limit: limit ? Number(limit) : undefined, includeInactive: all === '1' });
+    return res.json({ ok: true, count: data.length, data });
+  }
+
   @Roles('admin', 'closer')
   @Get('status')
   status() {
