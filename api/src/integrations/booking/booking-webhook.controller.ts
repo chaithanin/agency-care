@@ -1,0 +1,93 @@
+import { Body, Controller, Get, HttpCode, Logger, Param, Post, Query, Req, Res } from '@nestjs/common';
+import type { Request, Response } from 'express';
+import { ConfigService } from '@nestjs/config';
+import { SkipThrottle } from '@nestjs/throttler';
+import { createHmac, timingSafeEqual } from 'crypto';
+import { Public, Roles } from '../../auth/guards';
+import { BookingWebhookService, type BookingEventPayload } from './booking-webhook.service';
+
+const MAX_SKEW_SECONDS = 300;
+
+/**
+ * รับ webhook จากระบบ Booking (booking.chaithanin.com)
+ *
+ * POST /api/integrations/booking/events
+ *   headers: X-Booking-Event-Id, X-Booking-Timestamp (unix seconds), X-Booking-Signature = v1=<hex HMAC-SHA256(secret, "<ts>.<raw body>")>
+ *   secret  = env BOOKING_WEBHOOK_SECRET (ค่าเดียวกับ AGENCY_CARE_WEBHOOK_SECRET ฝั่ง Booking)
+ *   ตอบ 200 เสมอเมื่อรับได้ (รวม event ซ้ำ) เพื่อให้ฝั่งส่งหยุด retry
+ */
+@Controller('integrations/booking')
+export class BookingWebhookController {
+  private readonly logger = new Logger(BookingWebhookController.name);
+
+  constructor(
+    private readonly config: ConfigService,
+    private readonly service: BookingWebhookService,
+  ) {}
+
+  @Public()
+  @SkipThrottle()
+  @Post('events')
+  @HttpCode(200)
+  async receive(@Req() req: Request, @Res() res: Response) {
+    const secret = (this.config.get<string>('BOOKING_WEBHOOK_SECRET') ?? '').trim();
+    if (!secret) return res.status(503).json({ ok: false, message: 'BOOKING_WEBHOOK_SECRET is not configured' });
+
+    const signature = String(req.headers['x-booking-signature'] ?? '');
+    const timestamp = String(req.headers['x-booking-timestamp'] ?? '');
+    const rawBody: Buffer = (req as unknown as { rawBody?: Buffer }).rawBody ?? Buffer.from(JSON.stringify(req.body ?? {}));
+
+    const skew = Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp));
+    if (!timestamp || !Number.isFinite(skew) || skew > MAX_SKEW_SECONDS) {
+      return res.status(401).json({ ok: false, message: 'Missing or stale X-Booking-Timestamp' });
+    }
+    const expected = `v1=${createHmac('sha256', secret).update(`${timestamp}.`).update(rawBody).digest('hex')}`;
+    const valid = signature.length === expected.length && timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
+    if (!valid) {
+      this.logger.warn(`booking webhook signature mismatch from ${req.ip}`);
+      return res.status(401).json({ ok: false, message: 'Invalid signature' });
+    }
+
+    const payload = req.body as BookingEventPayload;
+    if (!payload || typeof payload.id !== 'string' || !payload.id || typeof payload.type !== 'string') {
+      return res.status(400).json({ ok: false, message: 'Invalid event payload' });
+    }
+    if (payload.type === 'booking.ping') return res.json({ ok: true, eventId: payload.id, pong: true });
+    if (payload.type !== 'booking.status_changed') return res.json({ ok: true, eventId: payload.id, status: 'ignored', note: `unknown event type ${payload.type}` });
+
+    try {
+      const result = await this.service.handle(payload);
+      return res.json(result);
+    } catch (e) {
+      // ตอบ 500 ให้ฝั่ง Booking retry ตาม backoff
+      this.logger.error(`booking event ${payload.id} failed: ${(e as Error).message}`);
+      return res.status(500).json({ ok: false, eventId: payload.id, message: 'Processing failed' });
+    }
+  }
+
+  @Roles('admin', 'closer')
+  @Get('status')
+  status() {
+    return this.service.stats().then((s) => ({ configured: !!(this.config.get<string>('BOOKING_WEBHOOK_SECRET') ?? '').trim(), ...s }));
+  }
+
+  @Roles('admin', 'closer')
+  @Get('events')
+  list(@Query('agencyId') agencyId?: string, @Query('status') status?: string, @Query('limit') limit?: string) {
+    return this.service.list({ agencyId, status, limit: limit ? Number(limit) : undefined });
+  }
+
+  /** ประมวลผลซ้ำ event เดียว (เช่น หลังแก้รหัส/ชื่อเอเจนซี่ให้ตรงกับ Booking) */
+  @Roles('admin')
+  @Post('events/:id/reprocess')
+  reprocess(@Param('id') id: string) {
+    return this.service.process(id);
+  }
+
+  /** ประมวลผลซ้ำทุก event ที่ยังจับคู่ไม่ได้ */
+  @Roles('admin')
+  @Post('reprocess-unmatched')
+  reprocessUnmatched(@Body() _body: unknown) {
+    return this.service.reprocessUnmatched();
+  }
+}

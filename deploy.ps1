@@ -24,5 +24,6 @@ gcloud run deploy $SERVICE `
   --set-secrets "DATABASE_URL=agency-database-url:latest,JWT_ACCESS_SECRET=agency-jwt-access:latest,JWT_REFRESH_SECRET=agency-jwt-refresh:latest,GOOGLE_MAPS_API_KEY=agency-maps-key:latest"
   # --- secret ตัวเลือกเพิ่มเติม (สร้าง secret ก่อน แล้วต่อท้ายบรรทัดบนด้วย ,) ---
   # ,GEMINI_API_KEY=agency-gemini-key:latest,LINE_CHANNEL_ACCESS_TOKEN=agency-line-token:latest
+  # ,BOOKING_WEBHOOK_SECRET=agency-booking-webhook-secret:latest   # รับ webhook จากระบบ Booking (docs/BOOKING_INTEGRATION.md)
 
 Write-Host "==> เสร็จ! ดู URL ด้านบน (https://$SERVICE-xxxx.a.run.app)" -ForegroundColor Green
