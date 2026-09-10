@@ -49,6 +49,7 @@ import { AcquisitionModule } from './acquisition/acquisition.module';
 import { DepositsModule } from './deposits/deposits.module';
 import { GoFiveModule } from './gofive/gofive.module';
 import { CalendarModule } from './calendar/calendar.module';
+import { BookingIntegrationModule } from './integrations/booking/booking-integration.module';
 
 @Module({
   imports: [
@@ -109,6 +110,7 @@ import { CalendarModule } from './calendar/calendar.module';
     DepositsModule,
     GoFiveModule,
     CalendarModule,
+    BookingIntegrationModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],

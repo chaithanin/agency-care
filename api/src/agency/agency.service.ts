@@ -6,7 +6,7 @@ import { NotificationService } from '../notification/notification.service';
 import { LineService } from '../notification/line.service';
 import { CreateAgencyDto, UpdateAgencyDto } from './dto/agency.dto';
 
-function calcAgencyScore(totalUnits: number): string {
+export function calcAgencyScore(totalUnits: number): string {
   if (totalUnits >= 50) return 'A';
   if (totalUnits >= 20) return 'B';
   if (totalUnits >= 1) return 'C';
