@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Patch } from '@nestjs/common';
+import { Body, Controller, Get, Patch, Query } from '@nestjs/common';
 import { Roles } from '../auth/guards';
 import { DailyComplianceService, ComplianceSettings } from './daily-compliance.service';
 
@@ -8,8 +8,8 @@ export class DailyComplianceController {
 
   @Get('kpi')
   @Roles('admin', 'manager', 'super_admin', 'closer')
-  kpi() {
-    return this.svc.kpi();
+  kpi(@Query('team') team?: string, @Query('seller') seller?: string) {
+    return this.svc.kpi(team, seller);
   }
 
   @Get('report')

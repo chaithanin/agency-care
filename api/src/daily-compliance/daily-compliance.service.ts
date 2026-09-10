@@ -6,9 +6,12 @@ import { LineService } from '../notification/line.service';
 import { MessagingService } from '../notification/messaging.service';
 import { notifEnabled } from '../notification/notif-enabled.util';
 
-// "Active" plan สำหรับวันนี้ = แผนที่ยังจะเกิดขึ้นจริง (ไม่นับ done/cancelled/rescheduled/postponed)
-// กันการสร้างแผนหลอกให้ครบ 3 แต่ไม่มีการดำเนินการจริง
-const ACTIVE_STATUSES = ['pending', 'waiting_confirmation', 'confirmed', 'on_route'];
+// Dashboard "planned today" = every plan created for today (agency visit + call/text), regardless of
+// whether it's since been done — a completed plan was still planned — EXCEPT ones cancelled or moved
+// to another day. So the number can't shrink through the day as staff complete their work.
+const EXCLUDED_STATUSES = ['cancelled', 'rescheduled', 'postponed'];
+// Flat daily target for everyone (sales & closers) — set by the user.
+const DAILY_TARGET = 3;
 
 export interface ComplianceSettings {
   minSales: number; minCloser: number;
@@ -74,38 +77,39 @@ export class DailyComplianceService {
   }
 
   // ── data ─────────────────────────────────────────────────────────────────
-  private async activeSalesClosers() {
-    return this.prisma.employee.findMany({
+  private async activeSalesClosers(team?: string, seller?: string) {
+    const all = await this.prisma.employee.findMany({
       where: { isActive: true, userId: { not: null }, position: { in: ['sales', 'closer'] as never } },
       select: { id: true, name: true, userId: true, teamId: true, position: true },
     });
+    if (seller) return all.filter((e) => e.id === seller);
+    if (team) return all.filter((e) => e.teamId === team);
+    return all;
   }
 
-  /** นับ active plan ของวันนี้ต่อพนักงาน */
+  /** นับ plan ของวันนี้ต่อพนักงาน (visit + call/text; ตัด cancelled/rescheduled/postponed ออก) */
   private async plannedCountByEmployee(): Promise<Map<string, number>> {
     const grouped = await this.prisma.visitPlan.groupBy({
       by: ['employeeId'],
-      where: { planDate: this.bkkTodayDate(), status: { in: ACTIVE_STATUSES as never } },
+      where: { planDate: this.bkkTodayDate(), status: { notIn: EXCLUDED_STATUSES as never } },
       _count: { _all: true },
     });
     return new Map(grouped.map((g) => [g.employeeId, g._count._all]));
   }
 
-  async rows(): Promise<Row[]> {
-    const s = await this.getSettings();
-    const [emps, counts] = await Promise.all([this.activeSalesClosers(), this.plannedCountByEmployee()]);
+  async rows(team?: string, seller?: string): Promise<Row[]> {
+    const [emps, counts] = await Promise.all([this.activeSalesClosers(team, seller), this.plannedCountByEmployee()]);
     return emps.map((e) => {
-      const target = e.position === 'closer' ? s.minCloser : s.minSales;
       const planned = counts.get(e.id) ?? 0;
       return {
         employeeId: e.id, userId: e.userId, name: e.name, position: e.position ?? 'sales',
-        planned, target, status: planned >= target ? 'Compliant' : 'Below Target',
+        planned, target: DAILY_TARGET, status: planned >= DAILY_TARGET ? 'Compliant' : 'Below Target',
       } as Row;
     }).sort((a, b) => a.planned - b.planned);
   }
 
-  async kpi() {
-    const rows = await this.rows();
+  async kpi(team?: string, seller?: string) {
+    const rows = await this.rows(team, seller);
     const below = rows.filter((r) => r.status === 'Below Target');
     const s = await this.getSettings();
     return {
@@ -113,7 +117,9 @@ export class DailyComplianceService {
       totalUsers: rows.length,
       meetingTarget: rows.length - below.length,
       belowTarget: below.length,
-      minSales: s.minSales, minCloser: s.minCloser, enabled: s.enabled,
+      target: DAILY_TARGET, minSales: s.minSales, minCloser: s.minCloser, enabled: s.enabled,
+      // per-user lists for the three click dialogs (name + today's plan count + status)
+      rows: rows.map((r) => ({ name: r.name, position: r.position, planned: r.planned, met: r.status === 'Compliant' })),
     };
   }
 
