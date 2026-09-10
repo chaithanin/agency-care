@@ -86,6 +86,7 @@ X-Booking-Signature: v1=<hex HMAC-SHA256(secret, "<timestamp>.<raw body>")>
 | Method | Path | สิทธิ์ | ใช้ทำอะไร |
 | --- | --- | --- | --- |
 | POST | `/api/integrations/booking/events` | ลายเซ็น HMAC | รับ event (ตอบ 200 เสมอเมื่อรับได้ รวมซ้ำ; 401 ลายเซ็น/เวลาไม่ถูก; 503 ยังไม่ตั้ง secret; 500 → Booking retry) |
+| GET | `/api/integrations/booking/agencies?q=&limit=&all=1` | `Authorization: Bearer <BOOKING_WEBHOOK_SECRET>` | ทะเบียนเอเจนซี่ (code, name, status, tier, level, province, zone, phone, สัญญา) ให้ Booking ทำช่องค้นหาเอเจนซี่ตอนจอง/ออกใบเสนอราคา — ค่าเริ่มต้นเฉพาะ active |
 | GET | `/api/integrations/booking/status` | admin / closer | `configured`, จำนวน event ตามสถานะ, เวลารับล่าสุด |
 | GET | `/api/integrations/booking/events?agencyId=&status=&limit=` | admin / closer | รายการ event (timeline การจองของเอเจนซี่) |
 | POST | `/api/integrations/booking/events/:id/reprocess` | admin | ประมวลผลซ้ำ 1 event |

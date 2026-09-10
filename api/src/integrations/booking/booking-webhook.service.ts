@@ -165,6 +165,21 @@ export class BookingWebhookService {
     return null;
   }
 
+  /** ทะเบียนเอเจนซี่สำหรับระบบ Booking (ค้นหาจากรหัส/ชื่อ) — เฉพาะฟิลด์ที่จำเป็น */
+  async directory(params: { q?: string; limit?: number; includeInactive?: boolean }) {
+    const q = String(params.q ?? '').trim();
+    const rows = await this.prisma.agency.findMany({
+      where: {
+        ...(params.includeInactive ? {} : { status: 'active' }),
+        ...(q ? { OR: [{ code: { contains: q, mode: 'insensitive' } }, { name: { contains: q, mode: 'insensitive' } }] } : {}),
+      },
+      orderBy: [{ status: 'asc' }, { name: 'asc' }],
+      take: Math.min(Math.max(params.limit ?? 50, 1), 500),
+      select: { code: true, name: true, status: true, tier: true, level: true, province: true, zone: true, phone: true, agreementActive: true, agreementExpiry: true, updatedAt: true },
+    });
+    return rows;
+  }
+
   async list(params: { agencyId?: string; status?: string; limit?: number }) {
     return this.prisma.bookingEvent.findMany({
       where: {
