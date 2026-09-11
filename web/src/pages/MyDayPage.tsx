@@ -107,12 +107,16 @@ export default function MyDayPage() {
   // → "Called"; every other completed workflow (Visit Agency / routine_visit + the rest) → "Visited".
   // Non-completed states are unchanged: checked-out-not-done → "Done", checked-in → "On site",
   // otherwise → "Pending".
+  // A cancelled / rescheduled / postponed plan must show its real state, not fall through to "Pending".
   const visitStatus = (v: Visit) =>
     v.status === 'done'
       ? { c: 'success' as const, l: v.workflowTemplate === 'call_appointment' ? t('my.calledSt') : t('my.visitedSt') }
-      : v.checkedOut ? { c: 'success' as const, l: t('my.checkedOut') }
-        : v.checkedIn ? { c: 'info' as const, l: t('my.atSite') }
-          : { c: 'default' as const, l: t('my.waiting') };
+      : v.status === 'cancelled' ? { c: 'default' as const, l: 'Cancelled' }
+        : v.status === 'rescheduled' ? { c: 'warning' as const, l: 'Rescheduled' }
+          : v.status === 'postponed' ? { c: 'warning' as const, l: 'Postponed' }
+            : v.checkedOut ? { c: 'success' as const, l: t('my.checkedOut') }
+              : v.checkedIn ? { c: 'info' as const, l: t('my.atSite') }
+                : { c: 'default' as const, l: t('my.waiting') };
 
   return (
     <Box>

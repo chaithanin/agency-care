@@ -10,29 +10,11 @@ import {
 } from '@mui/icons-material';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
-import { useT } from '../i18n';
-import { ExportPdfButton } from '../components/ExportPdfButton';
 
-interface Summary {
-  date: string;
-  agencies: { total: number; active: number; inactive: number };
-  visits: { planned: number; done: number; pending: number; completionPct: number };
-  employees: number;
-  perEmployee: { employeeId: string; name: string; code: string; planned: number; done: number; completionPct: number }[];
-}
-interface WeekDay { date: string; planned: number; done: number; }
-interface TodayPlan {
-  id: string; status: string; planDate: string; actionType?: string | null; priority?: string;
-  agency: { code: string; name: string; phone?: string | null; zone?: string | null };
-  employee: { name: string; code: string };
-  checkin?: { checkinAt: string; withinRadius: boolean } | null;
-  report?: { id: string } | null;
-}
 interface OvSeller {
   id: string; name: string; code: string; position: string;
-  agencies: number; visitsDone: number; visitsPlanned: number; calls: number;
-  customers: number; appointmentsToday: number; active: boolean; status: string; offReason: string | null;
-  week?: { planned: number; completed: number; missed: number; agencyClosed: number; visitedSuccessfully: number; unableToComplete: number; completionPct: number };
+  agencies: number; visitX: number; visitY: number; callX: number; callY: number;
+  status: string; offReason: string | null;
 }
 interface OvAppt { id: string; time: string; seller: string; agency: string; contact: string; type: string; status: string }
 interface Overview {
@@ -42,7 +24,7 @@ interface Overview {
   holdings: number;
   sellersActive: number;
   weekPlan: { planned: number; visitedSuccessfully: number; unableToComplete: number; completionPct: number };
-  totals: { agencies: number; activeAssignments: number; sellers: number };
+  totals: { activeAgencies: number; assignedAgencies: number; activeAssignments: number; sellers: number };
   attendance: { working: { name: string; code: string }[]; off: { name: string; code: string; reason: string | null }[] };
   sellers: OvSeller[];
   todayAppointments: OvAppt[];
@@ -87,38 +69,7 @@ const statusColor: Record<string, 'default' | 'success' | 'warning' | 'error' | 
   rescheduled: 'default', on_route: 'primary',
 };
 
-function WeeklyChart({ days }: { days: WeekDay[] }) {
-  if (!days.length) return null;
-  const maxVal = Math.max(...days.map((d) => d.planned), 1);
-  const BAR_H = 100, BAR_W = 32, GAP = 12;
-  const total_w = days.length * (BAR_W + GAP) + 40;
-  return (
-    <Paper sx={{ p: 2 }}>
-      <Typography variant="subtitle2" fontWeight={700} mb={1}>7-Day Visit Overview</Typography>
-      <Box sx={{ overflowX: 'auto' }}>
-        <svg width={total_w} height={BAR_H + 40} style={{ display: 'block' }}>
-          {days.map((d, i) => {
-            const x = 20 + i * (BAR_W + GAP);
-            const planH = Math.round((d.planned / maxVal) * BAR_H);
-            const doneH = Math.round((d.done / maxVal) * BAR_H);
-            return (
-              <g key={d.date}>
-                <rect x={x} y={BAR_H - planH} width={BAR_W} height={planH} fill="#e0e7ff" rx={3} />
-                <rect x={x} y={BAR_H - doneH} width={BAR_W} height={doneH} fill="#6366f1" rx={3} />
-                <text x={x + BAR_W / 2} y={BAR_H - planH - 4} textAnchor="middle" fontSize={10} fill="#888">{d.planned > 0 ? `${d.done}/${d.planned}` : ''}</text>
-                <text x={x + BAR_W / 2} y={BAR_H + 14} textAnchor="middle" fontSize={10} fill="#888">{d.date.slice(5)}</text>
-              </g>
-            );
-          })}
-        </svg>
-      </Box>
-    </Paper>
-  );
-}
-
 export default function DashboardPage() {
-  const { t } = useT();
-
   // ── Master date-range (single source of truth) + Team/Seller filters ──
   const [from, setFrom] = useState(todayStr());
   const [to, setTo] = useState(todayStr());
@@ -129,9 +80,6 @@ export default function DashboardPage() {
 
   const [ov, setOv] = useState<Overview | null>(null);
   const [dpc, setDpc] = useState<{ totalUsers: number; meetingTarget: number; belowTarget: number; target: number; rows: ComplianceRow[] } | null>(null);
-  const [data, setData] = useState<Summary | null>(null);
-  const [weekDays, setWeekDays] = useState<WeekDay[]>([]);
-  const [todayPlans, setTodayPlans] = useState<TodayPlan[]>([]);
   const [loading, setLoading] = useState(false);
 
   // drill state
@@ -156,9 +104,6 @@ export default function DashboardPage() {
     Promise.all([
       api.get<Overview>(`/dashboard/overview?${q()}`).then((r) => setOv(r.data)).catch(() => {}),
       api.get(`/daily-compliance/kpi?${scopeQ()}`).then((r) => setDpc(r.data)).catch(() => {}),
-      api.get('/dashboard/summary', { params: { date: from } }).then((r) => setData(r.data)).catch(() => {}),
-      api.get('/dashboard/weekly').then((r) => setWeekDays(r.data.days ?? [])).catch(() => {}),
-      api.get('/dashboard/today-plans', { params: { from, to } }).then((r) => setTodayPlans(r.data ?? [])).catch(() => {}),
     ]).finally(() => setLoading(false));
   }, [from, to, team, seller]); // eslint-disable-line
 
@@ -299,13 +244,30 @@ export default function DashboardPage() {
               <Typography variant="caption" color="text.disabled">this week</Typography>
             </Stack>
             <Grid container spacing={2}>
+              {/* Agencies (far-left) — Assigned (scoped) | Active (global). Live counts. */}
+              <Grid item xs={12} sm={2.4}>
+                <Card variant="outlined" sx={{ borderTop: '3px solid #0891b2', height: '100%' }}>
+                  <CardContent sx={{ py: 1.5, textAlign: 'center', '&:last-child': { pb: 1.5 } }}>
+                    <Stack direction="row" divider={<Divider orientation="vertical" flexItem />} spacing={1.5} justifyContent="center">
+                      <Box>
+                        <Typography variant="h5" fontWeight={800} sx={{ color: '#0891b2' }}>{ov.totals.assignedAgencies}</Typography>
+                        <Typography variant="caption" color="text.secondary" display="block" sx={{ fontSize: 10.5, lineHeight: 1.2 }}>Total Assigned<br />Agencies</Typography>
+                      </Box>
+                      <Box>
+                        <Typography variant="h5" fontWeight={800} sx={{ color: '#0e7490' }}>{ov.totals.activeAgencies}</Typography>
+                        <Typography variant="caption" color="text.secondary" display="block" sx={{ fontSize: 10.5, lineHeight: 1.2 }}>Total Active<br />Agencies</Typography>
+                      </Box>
+                    </Stack>
+                  </CardContent>
+                </Card>
+              </Grid>
               {([
                 ['Planned', ov.weekPlan.planned, '#475569', 'All plans this week', 'planned'],
                 ['Visited Successfully', ov.weekPlan.visitedSuccessfully, '#16a34a', 'Completed successfully', 'visited'],
                 ['Unable to Complete Visit / Call', ov.weekPlan.unableToComplete, '#dc2626', 'Cancelled / couldn’t complete', 'unable'],
                 ['Plan Completion', `${ov.weekPlan.completionPct}%`, '#7c3aed', `${ov.weekPlan.completionPct}% of planned executed`, ''],
               ] as [string, number | string, string, string, string][]).map(([label, val, color, sub, bucket]) => (
-                <Grid item xs={6} sm={3} key={label}>
+                <Grid item xs={6} sm={2.4} key={label}>
                   <Card variant="outlined" sx={{ borderTop: `3px solid ${color}`, height: '100%', cursor: bucket ? 'pointer' : 'default', '&:hover': bucket ? { boxShadow: 3 } : undefined }}
                     onClick={bucket ? () => openPlanDrill(bucket, label) : undefined}>
                     <CardContent sx={{ py: 1.5, textAlign: 'center', '&:last-child': { pb: 1.5 } }}>
@@ -329,22 +291,19 @@ export default function DashboardPage() {
               <Box sx={{ maxHeight: 340, overflowY: 'auto' }}>
                 <Table size="small" stickyHeader>
                   <TableHead><TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'action.hover' } }}>
-                    <TableCell>Seller</TableCell><TableCell align="center">Agency</TableCell>
-                    <TableCell align="center">Visits</TableCell><TableCell align="center">Calls</TableCell>
-                    <TableCell align="center">Customers</TableCell><TableCell align="center">Active</TableCell>
+                    <TableCell>Salesperson</TableCell><TableCell align="center">Agency</TableCell>
+                    <TableCell align="center">Visit</TableCell><TableCell align="center">Calls</TableCell>
                     <TableCell align="center">Status</TableCell>
                   </TableRow></TableHead>
                   <TableBody>
                     {sellersFiltered.length === 0 ? (
-                      <TableRow><TableCell colSpan={7} align="center" sx={{ py: 3, color: 'text.secondary' }}>No sellers found</TableCell></TableRow>
+                      <TableRow><TableCell colSpan={5} align="center" sx={{ py: 3, color: 'text.secondary' }}>No salespeople found</TableCell></TableRow>
                     ) : sellersFiltered.map((s) => (
                       <TableRow key={s.id} hover>
                         <TableCell><Typography variant="body2" fontWeight={600}>{s.name}</Typography><Typography variant="caption" color="text.secondary">{s.code}</Typography></TableCell>
                         <TableCell align="center">{s.agencies}</TableCell>
-                        <TableCell align="center">{s.visitsDone}/{s.visitsPlanned}</TableCell>
-                        <TableCell align="center">{s.calls || '—'}</TableCell>
-                        <TableCell align="center">{s.customers || '—'}</TableCell>
-                        <TableCell align="center">{s.active ? <CheckCircle sx={{ fontSize: 16, color: 'success.main' }} /> : '—'}</TableCell>
+                        <TableCell align="center">{s.visitX}/{s.visitY}</TableCell>
+                        <TableCell align="center">{s.callX}/{s.callY}</TableCell>
                         <TableCell align="center">
                           {s.status === 'off'
                             ? <Chip size="small" color="error" icon={<DoNotDisturbOn />} label={s.offReason || 'off'} />
@@ -380,6 +339,7 @@ export default function DashboardPage() {
             <Stack direction="row" alignItems="center" gap={1} mb={1}>
               <EventNote fontSize="small" color="primary" />
               <Typography variant="subtitle1" fontWeight={700}>Today&apos;s Appointments ({apptsFiltered.length})</Typography>
+              <Chip size="small" label="Under Development" sx={{ height: 20, fontSize: 10.5, fontWeight: 700, color: '#b3731a', bgcolor: 'rgba(217,119,6,.12)' }} />
             </Stack>
             <Box sx={{ maxHeight: 300, overflowY: 'auto' }}>
               <Table size="small" stickyHeader>
@@ -471,90 +431,6 @@ export default function DashboardPage() {
         </DialogContent>
       </Dialog>
 
-      {/* ── Lower section (boxes 9–12): summary KPIs · weekly · per-seller · plan list ── */}
-      {data && (
-        <Stack direction="row" spacing={2} mb={3} mt={3} flexWrap="wrap" useFlexGap>
-          <Paper sx={{ p: 2, flex: 1, minWidth: 160, borderTop: '3px solid #6366f1' }}>
-            <Typography variant="body2" color="text.secondary">{t('dash.totalAgencies')}</Typography>
-            <Typography variant="h4" fontWeight={700}>{data.agencies.total}</Typography>
-            <Typography variant="caption" color="text.secondary">Active {data.agencies.active}</Typography>
-          </Paper>
-          <Paper sx={{ p: 2, flex: 1, minWidth: 160, borderTop: '3px solid #0ea5e9' }}>
-            <Typography variant="body2" color="text.secondary">{t('dash.todayPlan')}</Typography>
-            <Typography variant="h4" fontWeight={700}>{data.visits.planned}</Typography>
-          </Paper>
-          <Paper sx={{ p: 2, flex: 1, minWidth: 160, borderTop: '3px solid #22c55e' }}>
-            <Typography variant="body2" color="text.secondary">{t('dash.visited')}</Typography>
-            <Typography variant="h4" fontWeight={700}>{data.visits.done}</Typography>
-            <Typography variant="caption" color="text.secondary">{t('c.remaining')} {data.visits.pending}</Typography>
-          </Paper>
-          <Paper sx={{ p: 2, flex: 1, minWidth: 160, borderTop: `3px solid ${data.visits.completionPct >= 80 ? '#22c55e' : data.visits.completionPct >= 50 ? '#f59e0b' : '#ef4444'}` }}>
-            <Typography variant="body2" color="text.secondary">{t('dash.completion')}</Typography>
-            <Typography variant="h4" fontWeight={700}>{data.visits.completionPct}%</Typography>
-          </Paper>
-        </Stack>
-      )}
-
-      {weekDays.length > 0 && <Box mb={3}><WeeklyChart days={weekDays} /></Box>}
-
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' }, gap: 3 }}>
-        {data && (
-          <Paper sx={{ p: 2 }}>
-            <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1} flexWrap="wrap" gap={1}>
-              <Typography variant="subtitle1" fontWeight={700}>{t('dash.sellerToday')} — {from}</Typography>
-              <ExportPdfButton tableId="seller-summary-table" filename="seller-summary" title="Seller Summary" size="small" variant="outlined" />
-            </Stack>
-            <Table size="small" id="seller-summary-table">
-              <TableHead><TableRow><TableCell>{t('c.seller')}</TableCell><TableCell align="right">{t('c.plan')}</TableCell><TableCell align="right">{t('c.done')}</TableCell><TableCell align="right">%</TableCell></TableRow></TableHead>
-              <TableBody>
-                {data.perEmployee.length === 0 && <TableRow><TableCell colSpan={4} align="center" sx={{ color: 'text.secondary' }}>{t('dash.noPlan')}</TableCell></TableRow>}
-                {data.perEmployee.map((e) => (
-                  <TableRow key={e.employeeId}>
-                    <TableCell>{e.name} <Typography component="span" variant="caption" color="text.secondary">({e.code})</Typography></TableCell>
-                    <TableCell align="right">{e.planned}</TableCell>
-                    <TableCell align="right">{e.done}</TableCell>
-                    <TableCell align="right"><Chip size="small" label={`${e.completionPct}%`} color={e.completionPct >= 80 ? 'success' : e.completionPct >= 50 ? 'warning' : 'default'} /></TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </Paper>
-        )}
-
-        <Paper sx={{ p: 2 }}>
-          <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1} flexWrap="wrap" gap={1}>
-            <Typography variant="subtitle1" fontWeight={700}>Visit Plan ({todayPlans.length})</Typography>
-            <ExportPdfButton tableId="today-plans-table" filename="today-plans" title="Plans" size="small" variant="outlined" />
-          </Stack>
-          <Box sx={{ maxHeight: 400, overflowY: 'auto' }}>
-            <Table size="small" stickyHeader id="today-plans-table">
-              <TableHead><TableRow><TableCell>Date</TableCell><TableCell>Agency</TableCell><TableCell>{t('c.seller')}</TableCell><TableCell>{t('c.status')}</TableCell></TableRow></TableHead>
-              <TableBody>
-                {todayPlans.length === 0 && <TableRow><TableCell colSpan={4} align="center" sx={{ color: 'text.secondary' }}>{t('dash.noPlan')}</TableCell></TableRow>}
-                {todayPlans.map((p) => (
-                  <TableRow key={p.id} hover>
-                    <TableCell><Typography variant="caption">{p.planDate?.slice(0, 10)}</Typography></TableCell>
-                    <TableCell>
-                      <Tooltip title={p.agency.phone ?? ''}>
-                        <Typography component={Link} to={`/visits/${p.id}`} variant="body2" sx={{ textDecoration: 'none', color: 'inherit', '&:hover': { textDecoration: 'underline' } }}>{p.agency.code} {p.agency.name}</Typography>
-                      </Tooltip>
-                      {p.agency.zone && <Typography variant="caption" color="text.secondary" display="block">{p.agency.zone}</Typography>}
-                    </TableCell>
-                    <TableCell><Typography variant="caption">{p.employee.name}</Typography></TableCell>
-                    <TableCell>
-                      <Stack spacing={0.3}>
-                        <Chip size="small" label={p.status} color={statusColor[p.status] ?? 'default'} />
-                        {p.checkin && <Chip size="small" label="✓ Check-in" color="success" variant="outlined" />}
-                        {p.report && <Chip size="small" label="✓ Report" color="info" variant="outlined" />}
-                      </Stack>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </Box>
-        </Paper>
-      </Box>
     </Box>
   );
 }

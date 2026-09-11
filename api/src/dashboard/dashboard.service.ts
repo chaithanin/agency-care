@@ -129,8 +129,6 @@ export class DashboardService {
     const from = fromStr ? new Date(fromStr) : d0;
     const to = toStr ? new Date(new Date(toStr).setUTCHours(23, 59, 59, 999)) : dayEnd;
     const weekStart = new Date(d0); weekStart.setUTCDate(d0.getUTCDate() - d0.getUTCDay()); // Sunday
-    const monthStart = new Date(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth(), 1));
-    const monthEnd = new Date(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth() + 1, 1));
 
     const { emps, empIds, userIds, filtered } = await this.scope(team, seller);
     const scopeEmp = filtered ? { in: empIds } : undefined;
@@ -138,7 +136,7 @@ export class DashboardService {
 
     const [
       leadRows, holdings, checkins, doneTasksToday, callsToday, officeVisitsToday, weekPlans,
-      totalAgencies, assignments, monthDone, monthPlanned, monthCalls, leadsByOwner,
+      activeAgencies, assignments, assignedAgencyRows, rangePlans,
       holsToday, leavesToday, todayAppts,
     ] = await Promise.all([
       this.prisma.customerLead.findMany({
@@ -151,12 +149,10 @@ export class DashboardService {
       this.prisma.callHistory.findMany({ where: { createdAt: { gte: d0, lte: dayEnd }, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { employeeId: true } }),
       this.prisma.officeVisit.findMany({ where: { visitAt: { gte: d0, lte: dayEnd }, deletedAt: null }, select: { saleId: true, saleIds: true } }),
       this.prisma.visitPlan.findMany({ where: { planDate: { gte: weekStart, lte: dayEnd }, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { employeeId: true, planDate: true, status: true, outcome: true } }),
-      this.prisma.agency.count({ where: { status: 'active' } }),
+      this.prisma.agency.count({ where: { status: 'active' } }), // Total Active Agencies (global, status='active')
       this.prisma.agencyAssignment.groupBy({ by: ['employeeId'], where: { isActive: true, ...(filtered ? { employeeId: scopeEmp } : {}) }, _count: { _all: true } }),
-      this.prisma.visitPlan.groupBy({ by: ['employeeId'], where: { planDate: { gte: monthStart, lt: monthEnd }, status: 'done', ...(filtered ? { employeeId: scopeEmp } : {}) }, _count: { _all: true } }),
-      this.prisma.visitPlan.groupBy({ by: ['employeeId'], where: { planDate: { gte: monthStart, lt: monthEnd }, ...(filtered ? { employeeId: scopeEmp } : {}) }, _count: { _all: true } }),
-      this.prisma.task.groupBy({ by: ['assignedToId'], where: { tag: 'call', status: 'done', doneAt: { gte: monthStart, lt: monthEnd }, ...(filtered ? { assignedToId: scopeEmp } : {}) }, _count: { _all: true } }),
-      this.prisma.agencyLead.groupBy({ by: ['assignedToId'], where: { assignedToId: { not: null } }, _count: { _all: true } }),
+      this.prisma.agencyAssignment.findMany({ where: { isActive: true, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { agencyId: true } }), // Total Assigned Agencies (distinct, scoped)
+      this.prisma.visitPlan.findMany({ where: { planDate: { gte: from, lte: to }, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { employeeId: true, workflowTemplate: true, status: true, report: { select: { id: true } } } }), // Seller table (range-driven Visit/Calls)
       this.prisma.employeeHoliday.findMany({ where: { date: d0 }, select: { employeeId: true } }),
       this.prisma.leaveRequest.findMany({ where: { status: 'approved', startDate: { lte: d0 }, endDate: { gte: d0 } }, select: { employeeId: true, leaveType: true } }),
       this.prisma.appointment.findMany({
@@ -221,34 +217,35 @@ export class DashboardService {
     }
     const weekPlan = { planned: agg.planned, visitedSuccessfully: agg.visitedSuccessfully, unableToComplete: agg.unableToComplete, completionPct: agg.planned ? Math.round((agg.completed / agg.planned) * 100) : 0 };
 
-    // Seller table (box 6) — scoped
+    // Seller table (box 6) — Visit / Calls are x/y for the selected range:
+    // x = plans done AND report completed · y = total planned of that type, excl. cancelled/rescheduled.
     const asgMap = new Map(assignments.map((g) => [g.employeeId, g._count._all]));
-    const doneMap = new Map(monthDone.map((g) => [g.employeeId, g._count._all]));
-    const planMap = new Map(monthPlanned.map((g) => [g.employeeId, g._count._all]));
-    const callMap = new Map(monthCalls.map((g) => [g.assignedToId, g._count._all]));
-    const leadMap = new Map(leadsByOwner.map((g) => [g.assignedToId ?? '', g._count._all]));
+    type SX = { visitX: number; visitY: number; callX: number; callY: number };
+    const sx = new Map<string, SX>();
+    const EXCL = ['cancelled', 'rescheduled', 'postponed'];
+    for (const p of rangePlans) {
+      if (!sx.has(p.employeeId)) sx.set(p.employeeId, { visitX: 0, visitY: 0, callX: 0, callY: 0 });
+      const s = sx.get(p.employeeId)!;
+      if (EXCL.includes(p.status)) continue;
+      const isCall = p.workflowTemplate === 'call_appointment';
+      if (isCall) { s.callY++; if (p.status === 'done' && p.report) s.callX++; }
+      else { s.visitY++; if (p.status === 'done' && p.report) s.visitX++; }
+    }
     const offSet = new Map<string, string>();
     for (const h of holsToday) offSet.set(h.employeeId, 'holiday');
     for (const l of leavesToday) offSet.set(l.employeeId, l.leaveType || 'leave');
-    const userToApptCount = new Map<string, number>();
-    for (const a of todayAppts) if (a.saleId) userToApptCount.set(a.saleId, (userToApptCount.get(a.saleId) ?? 0) + 1);
 
     const sellers = emps.map((e) => {
-      const w = weekMap.get(e.id) ?? zero();
+      const s = sx.get(e.id) ?? { visitX: 0, visitY: 0, callX: 0, callY: 0 };
       return {
         id: e.id, name: e.name, code: e.code, position: e.position,
         agencies: asgMap.get(e.id) ?? 0,
-        visitsDone: doneMap.get(e.id) ?? 0,
-        visitsPlanned: planMap.get(e.id) ?? 0,
-        calls: callMap.get(e.id) ?? 0,
-        customers: leadMap.get(e.id) ?? 0,
-        appointmentsToday: e.userId ? (userToApptCount.get(e.userId) ?? 0) : 0,
-        active: isActive(e),
+        visitX: s.visitX, visitY: s.visitY, callX: s.callX, callY: s.callY,
         status: offSet.get(e.id) ? 'off' : 'working',
         offReason: offSet.get(e.id) ?? null,
-        week: { ...w, completionPct: w.planned ? Math.round((w.completed / w.planned) * 100) : 0 },
       };
     });
+    const assignedAgencies = new Set(assignedAgencyRows.map((a) => a.agencyId)).size;
     const attendance = {
       working: sellers.filter((s) => s.status === 'working').map((s) => ({ name: s.name, code: s.code })),
       off: sellers.filter((s) => s.status === 'off').map((s) => ({ name: s.name, code: s.code, reason: s.offReason })),
@@ -261,8 +258,7 @@ export class DashboardService {
       holdings,
       sellersActive,
       weekPlan,
-      totals: { agencies: totalAgencies, activeAssignments: assignments.reduce((s, g) => s + g._count._all, 0), sellers: sellers.length },
-      customers: { today: newLeads.total, week: newLeads.total, month: newLeads.total }, // legacy key kept; range-driven now
+      totals: { activeAgencies, assignedAgencies, activeAssignments: assignments.reduce((s, g) => s + g._count._all, 0), sellers: sellers.length },
       attendance,
       sellers,
       todayAppointments: todayAppts.map((a) => ({
