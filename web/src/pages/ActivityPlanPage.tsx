@@ -21,7 +21,7 @@ export default function ActivityPlanPage() {
   return (
     <Box>
       <Tabs value={tab} onChange={setTab} sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }}>
-        <Tab value="plans" label="Site Visits" icon={<DirectionsWalkRoundedIcon />} iconPosition="start" sx={{ minHeight: 48 }} />
+        <Tab value="plans" label="Routine Visits, Calls & Text" icon={<DirectionsWalkRoundedIcon />} iconPosition="start" sx={{ minHeight: 48 }} />
         <Tab value="office" label="Office Visits" icon={<AddBusinessRoundedIcon />} iconPosition="start" sx={{ minHeight: 48 }} />
       </Tabs>
       {tab === 'plans' ? <PlansPage /> : <OfficeVisitsPage />}

@@ -39,11 +39,12 @@ export default function QuickAccess() {
       <Section icon={<PushPinRoundedIcon sx={{ fontSize: 15 }} />} label="Shortcuts">
         {shortcuts.map((s) => (
           <Chip key={s.link} label={`${s.icon ?? ''} ${s.label}`} onClick={() => navigate(s.link)}
-            sx={{ cursor: 'pointer', fontWeight: 600 }} />
+            sx={{ cursor: 'pointer', fontWeight: 600, height: 38, fontSize: 14, borderRadius: 2.5, '& .MuiChip-label': { px: 1.75 } }} />
         ))}
         <Tooltip title="Press Ctrl/⌘ + K to search anything">
-          <Chip icon={<span style={{ fontSize: 12, paddingLeft: 4 }}>⌘K</span>} label="Search" variant="outlined"
-            onClick={() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))} sx={{ cursor: 'pointer' }} />
+          <Chip icon={<span style={{ fontSize: 13, paddingLeft: 4 }}>⌘K</span>} label="Search" variant="outlined"
+            onClick={() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))}
+            sx={{ cursor: 'pointer', height: 38, fontSize: 14, borderRadius: 2.5, '& .MuiChip-label': { px: 1.5 } }} />
         </Tooltip>
       </Section>
 

@@ -150,9 +150,10 @@ export const PURPOSES = [
   { key: 'sign_other', label: 'Sign other Documents', emoji: '🖊️' },
   { key: 'collect_docs', label: 'Collect Signed Documents', emoji: '📥' },
   { key: 'meet_management', label: 'Meet Management', emoji: '🤝' },
-  { key: 'collect_cheque', label: 'Collect Cheque', emoji: '🧾' },
+  { key: 'collect_cheque', label: 'Collect Cheque', emoji: '💵' },
   { key: 'submit_commission_docs', label: 'Submit Documents for Commission', emoji: '💼' },
   { key: 'make_media_project', label: 'Make Photo/Video for Project', emoji: '📸' },
+  { key: 'collect_receipt', label: 'Collect Receipt', emoji: '📄' },
 ] as const;
 
 export const LOCATIONS = [

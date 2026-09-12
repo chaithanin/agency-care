@@ -271,7 +271,7 @@ export class Crm360Service {
       sign_reservation: 'Sign Reservation', sign_contract: 'Sign Contract', sign_transfer: 'Sign documents for Transfer Ownership',
       sign_other: 'Sign other Documents', collect_docs: 'Collect Signed Documents', meet_management: 'Meet Management',
       collect_cheque: 'Collect Cheque', submit_commission_docs: 'Submit Documents for Commission',
-      make_media_project: 'Make Photo/Video for Project',
+      make_media_project: 'Make Photo/Video for Project', collect_receipt: 'Collect Receipt',
     };
     const purposeChipCount = new Map<string, number>();
     for (const v of visits) {

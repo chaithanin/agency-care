@@ -22,7 +22,6 @@ import AgencyCard from '../components/AgencyCard';
 import SalePlanView from './SalePlanView';
 import AgencyMatrixPage from './AgencyMatrixPage';
 import MeetingLogView from './MeetingLogView';
-import GridViewIcon from '@mui/icons-material/GridViewRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { Download, DeleteOutline } from '@mui/icons-material';
@@ -213,7 +212,7 @@ export default function AppointmentPage() {
   const isCloser = ['manager', 'super_admin', 'admin', 'closer'].includes(user?.activeRole ?? '');
 
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialView = (['dashboard', 'calendar', 'list', 'saleplan', 'matrix', 'meetinglog'].includes(searchParams.get('view') ?? '')
+  const initialView = (['dashboard', 'calendar', 'list', 'saleplan', 'meetinglog'].includes(searchParams.get('view') ?? '')
     ? searchParams.get('view')
     : 'dashboard') as 'dashboard' | 'calendar' | 'list' | 'saleplan' | 'matrix' | 'meetinglog';
   const [view, setView] = useState<'dashboard' | 'calendar' | 'list' | 'saleplan' | 'matrix' | 'meetinglog'>(initialView);
@@ -676,7 +675,6 @@ export default function AppointmentPage() {
           <Tab value="calendar" label="Calendar" icon={<CalendarMonth />} iconPosition="start" />
           <Tab value="list" label="All Appointments" icon={<ViewList />} iconPosition="start" />
           <Tab value="saleplan" label="Sale Plan" icon={<CalendarMonth />} iconPosition="start" />
-          <Tab value="matrix" label="Agency Matrix" icon={<GridViewIcon />} iconPosition="start" />
           <Tab value="meetinglog" label="Meeting Log" icon={<ViewList />} iconPosition="start" />
         </Tabs>
       </Paper>

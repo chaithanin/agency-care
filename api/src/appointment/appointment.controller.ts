@@ -80,14 +80,8 @@ export class AppointmentController {
           closer: { select: { id: true, name: true } },
         },
       }),
-      // Site-visit plans for today ("+ Add Plan") — must be reflected on this dashboard too
-      this.db.visitPlan.findMany({
-        where: { planDate: { gte: todayStart, lte: todayEnd } },
-        include: {
-          agency: { select: { id: true, name: true, code: true } },
-          employee: { select: { id: true, name: true, user: { select: { id: true, name: true } } } },
-        },
-      }).catch(() => [] as any[]),
+      // #acal1 — Activity Calendar is now appointments-only; site-visit plans live in Activity Plan.
+      Promise.resolve([] as any[]),
     ]);
 
     const planItems = (plansToday as any[]).map((p) => ({
@@ -134,6 +128,8 @@ export class AppointmentController {
       const toDateEnd = new Date(toDate);
       toDateEnd.setHours(23, 59, 59);
 
+      // #acal1 — Activity Calendar is now appointments-only. Site visits / office visits / tasks live in
+      // Activity Plan; feeding them empty keeps the calendar's merge logic intact but appointment-only.
       const [appts, visits, officeVisits, tasks] = await Promise.all([
         this.db.appointment.findMany({
           where: { apptDate: { gte: fromDate, lte: toDateEnd }, status: { not: 'cancelled' }, deletedAt: null },
@@ -144,24 +140,9 @@ export class AppointmentController {
           },
           orderBy: { startTime: 'asc' },
         }),
-        this.db.visitPlan.findMany({
-          where: { planDate: { gte: fromDate, lte: toDateEnd } },
-          include: {
-            agency: { select: { id: true, name: true } },
-            employee: { include: { user: { select: { id: true, name: true } } } },
-          },
-          orderBy: { planDate: 'asc' },
-        }),
-        this.db.officeVisit.findMany({
-          where: { deletedAt: null, visitAt: { gte: fromDate, lte: toDateEnd } },
-          orderBy: { visitAt: 'asc' },
-        }).catch(() => [] as any[]),
-        // Task ที่มีกำหนดส่งในช่วง (docx 114: task ต้องคลิกได้บนปฏิทิน)
-        this.db.task.findMany({
-          where: { dueDate: { gte: fromDate, lte: toDateEnd }, status: { notIn: ['cancelled'] as never } },
-          include: { agency: { select: { id: true, name: true } }, assignedTo: { select: { userId: true, name: true } } },
-          orderBy: { dueDate: 'asc' },
-        }).catch(() => [] as any[]),
+        Promise.resolve([] as any[]),
+        Promise.resolve([] as any[]),
+        Promise.resolve([] as any[]),
       ]);
 
       // resolve ชื่อ agency + sale ของ office visit (ไม่มี FK)
@@ -353,13 +334,14 @@ export class AppointmentController {
     // ── VisitPlan rows (site-visit + call/text) ──────────────────────────────────
     // #all-appointments — shared secure filter builder (also used by the Phase 2 report export). A
     // guided Category restricts to that workflowTemplate; "All" imposes no template restriction here.
-    const { where: planWhere, planStatusValid } = this.buildGuidedPlanWhere(userId, isAdmin, {
+    const { where: planWhere } = this.buildGuidedPlanWhere(userId, isAdmin, {
       saleId, search, status, agencyId, fromBound, toBound,
       workflowTemplate: guidedCategory ? category : undefined,
     });
 
-    const includeAppts = !guidedCategory;         // guided Category → workflow rows only
-    const includePlans = planStatusValid;         // Appointment-only status → no plan can match it
+    // #acal1 — Activity Calendar is appointments-only; site-visit / call-text plans live in Activity Plan.
+    const includeAppts = true;
+    const includePlans = false;
 
     const [apptTotal, planTotal, appts, plans] = await Promise.all([
       includeAppts ? this.db.appointment.count({ where: apptWhere }) : Promise.resolve(0),

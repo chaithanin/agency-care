@@ -78,7 +78,6 @@ export default function HomePage() {
   // RBAC: quick actions by role — manager/closer see every module, sales see only their own
   const isManager = ['manager', 'super_admin', 'admin', 'closer'].includes(user?.activeRole ?? user?.role ?? '');
   const QUICK = isManager ? QUICK_MANAGER : QUICK_SALES;
-  const [summary, setSummary] = useState<any>(null);
   const [perf, setPerf] = useState<any>(null);
   const [overdue, setOverdue] = useState<any[]>([]);
   const [feed, setFeed] = useState<any[]>([]);
@@ -95,7 +94,6 @@ export default function HomePage() {
   const [feedDetailId, setFeedDetailId] = useState<string | null>(null);
 
   useEffect(() => {
-    api.get('/home/summary').then((r) => setSummary(r.data)).catch(() => {});
     api.get('/home/performance-week').then((r) => setPerf(r.data)).catch(() => {});
     api.get('/home/overdue').then((r) => setOverdue(r.data ?? [])).catch(() => {});
     api.get('/home/pending-replies').then((r) => setPending(r.data ?? [])).catch(() => {});
@@ -124,11 +122,6 @@ export default function HomePage() {
       })
     : feed;
 
-  const summaryCards = summary ? [
-    { l: 'Visit', v: summary.visit, c: '#0ea5e9' }, { l: 'New Leads', v: summary.newLeads, c: '#6366f1' },
-    { l: 'Won Deals', v: summary.wonDeals, c: '#10b981' }, { l: 'Completed Order', v: `THB ${(summary.completedOrder || 0).toLocaleString()}`, c: '#22c55e' },
-    { l: 'Total Case', v: summary.totalCase, c: '#eab308' }, { l: 'Sent Quotation', v: summary.sentQuotation, c: '#a855f7' },
-  ] : [];
   const perfRows = perf ? [
     { icon: ChatIcon, l: 'General Note', v: perf.conversation }, { icon: EventIcon, l: 'Activity', v: perf.activity },
     { icon: PersonIcon, l: 'New Customer', v: perf.newCustomer }, { icon: HandshakeIcon, l: 'Deal', v: perf.deal }, { icon: TaskAltIcon, l: 'Task', v: perf.task },
@@ -140,7 +133,7 @@ export default function HomePage() {
           เดิมอยู่ในคอลัมน์ซ้ายแคบ ๆ ทำให้การ์ดตัวเลขต้องเลื่อนแนวนอน
           (มือถือเห็น 319px แต่เนื้อหากว้าง 704px) ย้ายมาไว้บนสุดเป็นกริดแทน */}
       <Paper variant="outlined" sx={{ p: { xs: 1.5, md: 2 }, mb: 2, borderRadius: 2 }}>
-        <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: summaryCards.length ? 2 : 0 }}>
+        <Stack direction="row" alignItems="center" spacing={1.5}>
           <Avatar src={(user as { photoUrl?: string } | null)?.photoUrl || undefined}
             sx={{ width: 44, height: 44, fontSize: 16, fontWeight: 700 }}>
             {user?.name?.slice(0, 2).toUpperCase()}
@@ -152,24 +145,6 @@ export default function HomePage() {
             </Typography>
           </Box>
         </Stack>
-
-        {summaryCards.length > 0 && (
-          <Grid container spacing={1}>
-            {summaryCards.map((s) => (
-              <Grid item xs={6} sm={4} lg={2} key={s.l}>
-                <Box sx={{
-                  p: 1.25, borderRadius: 2, height: '100%',
-                  color: '#fff', background: `linear-gradient(135deg, ${s.c}, ${s.c}CC)`,
-                }}>
-                  <Typography variant="caption" sx={{ opacity: 0.92, display: 'block', lineHeight: 1.3 }} noWrap>{s.l}</Typography>
-                  <Typography fontWeight={800} sx={{ fontSize: { xs: 18, md: 20 }, lineHeight: 1.25 }} noWrap>
-                    {s.v ?? 0}
-                  </Typography>
-                </Box>
-              </Grid>
-            ))}
-          </Grid>
-        )}
       </Paper>
 
       <QuickAccess />
