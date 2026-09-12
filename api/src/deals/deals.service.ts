@@ -192,10 +192,19 @@ export class DealsService {
     const and: any[] = [];
     if (!this.isManager(user)) and.push({ OR: await this.visibleOr(user.id) });
     // Salesperson filter (Item 3): primary Sales OR co-sales (lead.ownerIds) — closer-only never matches.
-    if (f.owner) and.push({ OR: await this.salespersonOr(f.owner) });
+    // owner/closer may be a comma-separated list (multi-select) → match ANY of the selected people.
+    const ownerIds = (f.owner ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (ownerIds.length) {
+      const ors = (await Promise.all(ownerIds.map((id) => this.salespersonOr(id)))).flat();
+      if (ors.length) and.push({ OR: ors });
+    }
     // Closer filter (independent): primary closer OR co-closer (lead.closerIds). Both filters push
     // separate OR-clauses into `and`, so Salesperson + Closer (+ date) compose as AND.
-    if (f.closer) and.push({ OR: await this.closerOr(f.closer) });
+    const closerIds = (f.closer ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (closerIds.length) {
+      const ors = (await Promise.all(closerIds.map((id) => this.closerOr(id)))).flat();
+      if (ors.length) and.push({ OR: ors });
+    }
     if (and.length) where.AND = and;
 
     // Date range — SAME semantics as the Kanban board, so the report matches the filtered Lead Status view.

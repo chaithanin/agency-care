@@ -139,7 +139,7 @@ export default function DealsPage() {
   const [label, setLabel] = useState('');
   const [probability, setProbability] = useState('');
   const [stageSel, setStageSel] = useState<string[]>([]); // Empty = ทุก stage
-  const [dateField, setDateField] = useState('created');
+  const [dateField, setDateField] = useState(''); // '' = Any (inert until a From/To range is set)
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [view, setView] = useState<'kanban' | 'list'>(() => (localStorage.getItem('deals_view') as any) || 'kanban');
@@ -267,6 +267,9 @@ export default function DealsPage() {
         {totals && (
           <Chip size="small" label={`${totals.count} deals · ${totals.units} units · ${money(totals.value)}`} />
         )}
+        <Tooltip title="Every card shows the deal's CURRENT stage, live now. The Date filter only changes which deals appear — never the stage they're shown in.">
+          <Chip size="small" label="● Live status" sx={{ height: 22, fontWeight: 700, color: '#16a34a', bgcolor: 'rgba(22,163,74,.12)' }} />
+        </Tooltip>
         {/* บอกให้ชัดว่าบอร์ดถูกตัดตามวันเริ่มต้น ไม่ใช่ข้อมูลหาย */}
         {dealsStart && (
           <Tooltip title="Older deals are hidden from the board, not deleted. A manager can change this in Stage Settings.">
@@ -381,12 +384,15 @@ export default function DealsPage() {
                 </MenuItem>
               ))}
             </TextField>
-            <TextField size="small" select label="Date" value={dateField} onChange={(e) => setDateField(e.target.value)} sx={{ minWidth: 120 }}>
-              <MenuItem value="created">Created</MenuItem>
-              <MenuItem value="deal">Deal Date</MenuItem>
-              <MenuItem value="expected">Expected Close</MenuItem>
-              <MenuItem value="stage">Stage Changed</MenuItem>
-            </TextField>
+            <Tooltip title="Filters which deals appear on the board; the stage each deal is shown in is always its current, live stage.">
+              <TextField size="small" select label="Show deals by" value={dateField} onChange={(e) => setDateField(e.target.value)} sx={{ minWidth: 150 }}>
+                <MenuItem value=""><em>Any date</em></MenuItem>
+                <MenuItem value="created">Created</MenuItem>
+                <MenuItem value="deal">Deal Date</MenuItem>
+                <MenuItem value="expected">Expected Close</MenuItem>
+                <MenuItem value="stage">Stage Changed</MenuItem>
+              </TextField>
+            </Tooltip>
             <TextField size="small" type="date" label="From" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 145 }} />
             <TextField size="small" type="date" label="To" value={dateTo} onChange={(e) => setDateTo(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 145 }} />
             {activeFilters > 0 && <Button size="small" startIcon={<ClearIcon />} onClick={clearFilters}>Clear ({activeFilters})</Button>}
@@ -1516,8 +1522,21 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose
   dateField?: string; dateFrom?: string; dateTo?: string; onClose: () => void;
 }) {
   const [data, setData] = useState<ReportResp | null>(null);
-  const [owner, setOwner] = useState(initialOwner ?? ''); // inherits the Lead Status Salesperson selection
-  const [closer, setCloser] = useState(''); // independent Closer filter (AND with Salesperson)
+  // Multi-select Salesperson + Closer. Rule: at most ONE side may hold >1 selection — when a 2nd is
+  // picked on one side, the other trims to a single value (A1: shared deals stay one combined row).
+  const [ownerIds, setOwnerIds] = useState<string[]>(initialOwner ? [initialOwner] : []);
+  const [closerIds, setCloserIds] = useState<string[]>([]);
+  const [note, setNote] = useState('');
+  const onOwners = (ids: string[]) => {
+    if (ids.length > 1 && closerIds.length > 1) { setCloserIds(closerIds.slice(0, 1)); setNote('Only one closer can be selected when multiple salespeople are chosen.'); }
+    else setNote('');
+    setOwnerIds(ids);
+  };
+  const onClosers = (ids: string[]) => {
+    if (ids.length > 1 && ownerIds.length > 1) { setOwnerIds(ownerIds.slice(0, 1)); setNote('Only one salesperson can be selected when multiple closers are chosen.'); }
+    else setNote('');
+    setCloserIds(ids);
+  };
   const [sort, setSort] = useState<ReportSort>(null); // presentation-only column sort; null = server/default order
   const [err, setErr] = useState('');
 
@@ -1531,13 +1550,13 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose
       setErr('');
       // Inherit the Lead Status filters (Salesperson + date range) so the report matches the filtered board.
       const params: Record<string, string> = {};
-      if (owner) params.owner = owner;
-      if (closer) params.closer = closer;
+      if (ownerIds.length) params.owner = ownerIds.join(',');
+      if (closerIds.length) params.closer = closerIds.join(',');
       if (dateFrom || dateTo) { params.dateField = dateField || 'created'; if (dateFrom) params.dateFrom = dateFrom; if (dateTo) params.dateTo = dateTo; }
       const { data } = await api.get<ReportResp>('/deals/report', { params });
       setData(data);
     } catch (e) { setErr(errMsg(e)); }
-  }, [owner, closer, dateField, dateFrom, dateTo]);
+  }, [ownerIds, closerIds, dateField, dateFrom, dateTo]);
   useEffect(() => { load(); }, [load]);
 
   const exportCsv = () => {
@@ -1559,23 +1578,32 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose
   return (
     <Dialog open onClose={onClose} maxWidth="xl" fullWidth>
       <DialogTitle>
-        <Stack direction="row" alignItems="center" spacing={1}>
-          <AssessmentIcon color="primary" />
-          <Typography variant="h6" fontWeight={700} sx={{ flex: 1 }}>Lead Status Quantitative Report</Typography>
-          <Button size="small" variant="outlined" onClick={() => exportTableToPdf('deal-activity-print', 'lead-status-quantitative-report', 'Lead Status Quantitative Report')} disabled={!data}>Export PDF</Button>
-          <Button size="small" variant="outlined" onClick={exportCsv} disabled={!data}>Export CSV</Button>
-          <TextField
-            size="small" select label="Salesperson" value={owner} onChange={(e) => setOwner(e.target.value)} sx={{ minWidth: 160 }}
-          >
-            <MenuItem value="">All</MenuItem>
-            {owners.map((o) => <MenuItem key={o.id} value={o.id}>{o.name}</MenuItem>)}
-          </TextField>
-          <TextField
-            size="small" select label="Closer" value={closer} onChange={(e) => setCloser(e.target.value)} sx={{ minWidth: 160 }}
-          >
-            <MenuItem value="">All</MenuItem>
-            {owners.map((o) => <MenuItem key={o.id} value={o.id}>{o.name}</MenuItem>)}
-          </TextField>
+        <Stack spacing={0.75}>
+          <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap>
+            <AssessmentIcon color="primary" />
+            <Typography variant="h6" fontWeight={700} sx={{ flex: 1, minWidth: 220 }}>Lead Status Quantitative Report</Typography>
+            <Button size="small" variant="outlined" onClick={() => exportTableToPdf('deal-activity-print', 'lead-status-quantitative-report', 'Lead Status Quantitative Report')} disabled={!data}>Export PDF</Button>
+            <Button size="small" variant="outlined" onClick={exportCsv} disabled={!data}>Export CSV</Button>
+            <Autocomplete
+              multiple size="small" disableCloseOnSelect options={owners} getOptionLabel={(o) => o.name}
+              renderOption={(props, o, { selected }) => (<li {...props} key={o.id}><Checkbox checked={selected} size="small" sx={{ mr: 1, p: 0.25 }} />{o.name}</li>)}
+              value={owners.filter((o) =>ownerIds.includes(o.id))}
+              isOptionEqualToValue={(o, v) => o.id === v.id}
+              onChange={(_, v) => onOwners(v.map((x) => x.id))}
+              renderInput={(p) => <TextField {...p} label="Salesperson" placeholder={ownerIds.length ? '' : 'All'} />}
+              sx={{ minWidth: 220, maxWidth: 320 }}
+            />
+            <Autocomplete
+              multiple size="small" disableCloseOnSelect options={owners} getOptionLabel={(o) => o.name}
+              renderOption={(props, o, { selected }) => (<li {...props} key={o.id}><Checkbox checked={selected} size="small" sx={{ mr: 1, p: 0.25 }} />{o.name}</li>)}
+              value={owners.filter((o) =>closerIds.includes(o.id))}
+              isOptionEqualToValue={(o, v) => o.id === v.id}
+              onChange={(_, v) => onClosers(v.map((x) => x.id))}
+              renderInput={(p) => <TextField {...p} label="Closer" placeholder={closerIds.length ? '' : 'All'} />}
+              sx={{ minWidth: 220, maxWidth: 320 }}
+            />
+          </Stack>
+          {note && <Typography variant="caption" color="warning.main">{note}</Typography>}
         </Stack>
       </DialogTitle>
       <DialogContent dividers sx={{ overflowX: 'auto' }}>
