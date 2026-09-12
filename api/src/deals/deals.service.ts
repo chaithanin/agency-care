@@ -286,8 +286,13 @@ export class DealsService {
       const team = d.leadId ? teamByLead.get(d.leadId) : undefined;
       // Canonicalize every member so ownerIds (Employee ids) and the saleId fallback (User id) collapse
       // to one identity — a person referenced both ways no longer splits into two rows. De-dup within a team.
-      const salesTeam = [...new Set((team?.ownerIds?.length ? team.ownerIds : (d.saleId ? [d.saleId] : [])).map(canon))];
-      const closerTeam = [...new Set((team?.closerIds?.length ? team.closerIds : (d.closerId ? [d.closerId] : [])).map(canon))];
+      // Sales/Closer team = the UNION of the lead's owner/closer lists AND the deal's own primary
+      // saleId/closerId — same definition the report's Salesperson/Closer filter matches on. Preferring
+      // ownerIds alone dropped a deal whose primary saleId differs from the lead owner, so a deal matched
+      // by saleId=X could land in a row that didn't contain X. Canonicalize so employee-id/user-id
+      // references to the same person collapse into one identity.
+      const salesTeam = [...new Set([...(team?.ownerIds ?? []), ...(d.saleId ? [d.saleId] : [])].map(canon))];
+      const closerTeam = [...new Set([...(team?.closerIds ?? []), ...(d.closerId ? [d.closerId] : [])].map(canon))];
       const key = `${[...salesTeam].sort().join(',')}|${[...closerTeam].sort().join(',')}`;
       let r = rows.get(key);
       if (!r) {
