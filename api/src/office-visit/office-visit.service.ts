@@ -238,13 +238,20 @@ export class OfficeVisitService {
   async list(
     userId: string,
     role: string,
-    q: { from?: string; to?: string; saleId?: string; agencyId?: string; purpose?: string; status?: string; search?: string; limit?: string },
+    q: { from?: string; to?: string; saleId?: string; agencyId?: string; purpose?: string; status?: string; search?: string; limit?: string; leadId?: string },
   ) {
     const isAdmin = ADMIN_ROLES.includes(role);
     const where: any = {};
-    // Non-admins see only their own: primary sale, a multi-assignee sale, or the creator.
-    if (!isAdmin) where.OR = [{ saleId: userId }, { saleIds: { has: userId } }, { createdById: userId }];
-    else if (q.saleId) where.saleId = q.saleId;
+    if (q.leadId) {
+      // Customer 360 "Office Visit Reports" tab — lead-level visibility: anyone who can view the lead
+      // sees ALL its visit reports regardless of who logged them (not the My-Day owner scope).
+      where.leadId = q.leadId;
+    } else if (!isAdmin) {
+      // Non-admins see only their own: primary sale, a multi-assignee sale, or the creator.
+      where.OR = [{ saleId: userId }, { saleIds: { has: userId } }, { createdById: userId }];
+    } else if (q.saleId) {
+      where.saleId = q.saleId;
+    }
     if (q.agencyId) where.agencyId = q.agencyId;
     // Type filter = Visit Type (entry token), which is the FIRST token of the stored purpose string.
     if (q.purpose) where.purpose = { startsWith: q.purpose };

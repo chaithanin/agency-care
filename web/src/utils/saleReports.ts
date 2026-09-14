@@ -313,6 +313,36 @@ export function openStyledReport(opts: {
   return true;
 }
 
+// ── Management Activity Report (Visit Agency & Call / Text) ──
+// The exact 11-column set the All Appointments page used to export. Now shared by the Activity Plan
+// "Routine Visits, Calls & Text" tab so its PDF and CSV are byte-for-byte the same report.
+const RV_NEXT_ACTION_LABELS: Record<string, string> = {
+  call_again: 'Call Again', visit_again: 'Visit Again', send_promotion: 'Send Promotion', send_price: 'Send Price',
+  prepare_contract: 'Prepare Contract', bring_customer: 'Bring Customer', training: 'Training', other: 'Other',
+};
+const RV_VISIT_STATUS_LABELS: Record<string, string> = {
+  pending: 'Pending', waiting_confirmation: 'Waiting Confirmation', confirmed: 'Confirmed', rescheduled: 'Rescheduled',
+  on_route: 'On Route', done: 'Done', postponed: 'Postponed', cancelled: 'Cancelled',
+};
+const rvDate = (v?: string | null) => (v ? new Date(v).toLocaleDateString('en-GB') : '—');
+const rvCat = (w?: string | null) => (w === 'routine_visit' ? 'Visit Agency' : w === 'call_appointment' ? 'Call / Text' : '—');
+export const ACTIVITY_REPORT_TITLE = 'Management Activity Report — Visit Agency & Call / Text';
+export function activityReportColumns(): RptCol[] {
+  return [
+    { label: 'Date', get: (x) => rvDate(x.date) },
+    { label: 'Salesperson', get: (x) => x.salesperson ?? '—' },
+    { label: 'Agency', get: (x) => (x.agency ? `${x.agency.name}${x.agency.code ? ` (${x.agency.code})` : ''}` : '—') },
+    { label: 'Category', get: (x) => rvCat(x.workflowTemplate) },
+    { label: 'Plan Note', get: (x) => x.planNote ?? '—' },
+    { label: 'Discussion', get: (x) => x.discussion ?? '—' },
+    { label: 'Result / Next Action', get: (x) => x.resultNextAction ?? '—' },
+    { label: 'Issue', get: (x) => x.issue ?? '—' },
+    { label: 'Next Action', get: (x) => (x.nextAction ? (RV_NEXT_ACTION_LABELS[x.nextAction] ?? x.nextAction) : '—') },
+    { label: 'Due', get: (x) => rvDate(x.due) },
+    { label: 'Status', get: (x) => (RV_VISIT_STATUS_LABELS[x.status] ?? x.status ?? '—') },
+  ];
+}
+
 export function openMonthlyLogReport(data: { rows: any[]; subtitle?: string }): boolean {
   const rows = data.rows ?? [];
   const sum = (k: string) => rows.reduce((s, r) => s + (Number(r[k]) || 0), 0);

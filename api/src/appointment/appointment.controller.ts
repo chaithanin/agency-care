@@ -409,7 +409,7 @@ export class AppointmentController {
     userId: string,
     isAdmin: boolean,
     o: {
-      saleId?: string; search?: string; status?: string; agencyId?: string;
+      saleId?: string; employeeId?: string; search?: string; status?: string; agencyId?: string;
       fromBound?: Date; toBound?: Date; workflowTemplate?: string | { in: string[] };
     },
   ): { where: any; planStatusValid: boolean } {
@@ -417,7 +417,8 @@ export class AppointmentController {
     const where: any = {};
     const and: any[] = [];
     if (!isAdmin) and.push({ employee: { userId } });          // ownership (never replaced)
-    if (o.saleId) and.push({ employee: { userId: o.saleId } }); // seller — intersects ownership
+    if (o.saleId) and.push({ employee: { userId: o.saleId } }); // seller (by User id) — intersects ownership
+    if (o.employeeId) and.push({ employeeId: o.employeeId });   // seller (by Employee id) — used by the Activity Plan tab export
     if (o.search) and.push({ agency: { name: { contains: o.search, mode: 'insensitive' } } });
     if (o.status && planStatusValid) where.status = o.status;
     if (o.agencyId) where.agencyId = o.agencyId;
@@ -442,6 +443,7 @@ export class AppointmentController {
     @Query('saleId') saleId?: string,
     @Query('agencyId') agencyId?: string,
     @Query('category') category?: string,
+    @Query('employeeId') employeeId?: string,
   ) {
     if (!from || !to) throw new BadRequestException('Select a From and To date (max 3 months) to export.');
     const fromBound = new Date(`${from}T00:00:00.000Z`);
@@ -460,7 +462,7 @@ export class AppointmentController {
         ? category
         : { in: ['routine_visit', 'call_appointment'] };
     const { where, planStatusValid } = this.buildGuidedPlanWhere(userId, isAdmin, {
-      saleId, search, status, agencyId, fromBound, toBound, workflowTemplate,
+      saleId, employeeId, search, status, agencyId, fromBound, toBound, workflowTemplate,
     });
     // An Appointment-only status (e.g. completed/no_show) can never match a guided VisitPlan → no rows.
     if (!planStatusValid) return { from, to, rows: [] as any[] };
@@ -487,6 +489,72 @@ export class AppointmentController {
       nextAction: p.nextActionType ?? null,               // Next Action — structured VisitPlan.nextActionType
       due: p.nextActionAt ?? null,                        // Due — VisitPlan.nextActionAt
       status: p.status,                                   // Status — VisitPlan.status (latest lifecycle status)
+    }));
+    return { from, to, rows };
+  }
+
+  // #acal1 — Appointments PDF/CSV dataset for the All Appointments page. Actual Appointment rows only
+  // (never VisitPlan / guided workflows — those export from Activity Plan). Same secure filter semantics
+  // as the list, bounded to a required date range of at most 3 months.
+  @Get('appointment-export')
+  async appointmentExport(
+    @CurrentUser('id') userId: string,
+    @CurrentUser('role') role: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('search') search?: string,
+    @Query('status') status?: string,
+    @Query('saleId') saleId?: string,
+    @Query('agencyId') agencyId?: string,
+  ) {
+    if (!from || !to) throw new BadRequestException('Select a From and To date (max 3 months) to export.');
+    const fromBound = new Date(`${from}T00:00:00.000Z`);
+    const toBound = new Date(`${to}T23:59:59.999Z`);
+    if (isNaN(fromBound.getTime()) || isNaN(toBound.getTime())) throw new BadRequestException('Invalid date range.');
+    if (toBound < fromBound) throw new BadRequestException('The To date is before the From date.');
+    const maxTo = new Date(fromBound);
+    maxTo.setUTCMonth(maxTo.getUTCMonth() + 3);
+    if (toBound > maxTo) throw new BadRequestException('The export date range cannot exceed 3 months.');
+
+    const isAdmin = ['manager', 'super_admin', 'admin'].includes(role);
+    const where: any = { deletedAt: null };
+    const and: any[] = [];
+    if (!isAdmin) and.push({ OR: [{ saleId: userId }, { closerId: userId }, { createdById: userId }] });
+    if (saleId) and.push({ saleId });
+    if (search) and.push({ OR: [
+      { agency: { name: { contains: search, mode: 'insensitive' } } },
+      { apptNo: { contains: search, mode: 'insensitive' } },
+      { contactPerson: { contains: search, mode: 'insensitive' } },
+    ] });
+    if (status) where.status = status;
+    if (agencyId) where.agencyId = agencyId;
+    where.apptDate = { gte: fromBound, lte: toBound };
+    if (and.length) where.AND = and;
+
+    const appts = await this.db.appointment.findMany({
+      where,
+      orderBy: [{ apptDate: 'desc' }, { id: 'desc' }],
+      include: {
+        agency: { select: { name: true, code: true } },
+        sale: { select: { name: true } },
+        closer: { select: { name: true } },
+      },
+    });
+    const rows = (appts as any[]).map((a) => ({
+      date: a.apptDate,
+      startTime: a.startTime,
+      endTime: a.endTime,
+      salesperson: a.sale?.name ?? null,
+      closer: a.closer?.name ?? null,
+      agency: a.agency ? { name: a.agency.name, code: a.agency.code } : null,
+      apptType: a.apptType ?? null,
+      meetingType: a.meetingType ?? null,
+      contactPerson: a.contactPerson ?? null,
+      contactPhone: a.contactPhone ?? null,
+      location: a.meetingRoom || a.projectName || null,
+      customer: a.customerName ?? null,
+      purpose: a.purpose ?? null,
+      status: a.status,
     }));
     return { from, to, rows };
   }

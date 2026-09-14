@@ -8,7 +8,6 @@ import {
 } from '@mui/material';
 import { Download, Phone, SwapHoriz, DeleteOutline } from '@mui/icons-material';
 import AddIcon from '@mui/icons-material/Add';
-import PrintIcon from '@mui/icons-material/Print';
 import { Link } from 'react-router-dom';
 import SearchIcon from '@mui/icons-material/Search';
 import AgencyInfoDialog from '../components/AgencyInfoDialog';
@@ -19,7 +18,7 @@ import AgencyCard from '../components/AgencyCard';
 import { useRealtime } from '../realtime/realtime';
 import { useT } from '../i18n';
 import { useAuth } from '../auth/AuthContext';
-import { openPlanReport, thaiMonthLabel } from '../utils/planReport';
+import { openStyledReport, activityReportColumns, ACTIVITY_REPORT_TITLE } from '../utils/saleReports';
 import { ddmmyy } from '../utils/exportName';
 
 interface Opt { id: string; code: string; name: string; }
@@ -275,83 +274,47 @@ export default function PlansPage() {
     }
   };
 
-  // ─── Export CSV ──────────────────────────────────────────────────────────
-  const exportCsv = () => {
-    const headers = ['Date', 'Agency Code', 'Agency', 'Phone', 'Seller', 'Type', 'Priority', 'Details', 'Status', 'Call Result', 'Check-in', 'Report'];
-    const rows = plans.map((p) => [
-      p.planDate?.slice(0, 10),
-      p.agency.code,
-      p.agency.name,
-      p.agency.phone ?? '',
-      p.employee.name,
-      ACTION_TYPES.find((a) => a.value === p.actionType)?.label ?? p.actionType ?? '',
-      p.priority ?? 'medium',
-      (p.requestDetails ?? '').replace(/,/g, ' '),
-      p.status,
-      p.callConfirmResult ?? '',
-      p.checkin ? `${p.checkin.distanceMeters}m` : '',
-      p.report ? 'Yes' : '',
-    ]);
-    const csv = [headers, ...rows].map((r) => r.join(',')).join('\n');
-    const url = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
-    const a = document.createElement('a');
-    a.href = url; a.download = `plans-${dateFrom}-to-${dateTo}-${ddmmyy()}.csv`; a.click();
-    URL.revokeObjectURL(url);
+  // ─── Management Activity Report — the exact All-Appointments format (Visit Agency & Call / Text) ───
+  // Both PDF and CSV pull the identical dataset (/appointments/report-export) + column set so they match.
+  const fetchActivityRows = async () => {
+    const p = new URLSearchParams({ from: dateFrom, to: dateTo });
+    if (filterEmployee) p.set('employeeId', filterEmployee);
+    if (filterStatus) p.set('status', filterStatus);
+    if (searchText.trim()) p.set('search', searchText.trim());
+    const r = await api.get<{ from: string; to: string; rows: any[] }>(`/appointments/report-export?${p}`);
+    return r.data.rows ?? [];
   };
 
-  // ─── Export PDF (รูปแบบReport — ไม่ใช่ภาพแคปหน้าจอ) ─────────────────────────
-  const exportPdfReport = () => {
-    if (plans.length === 0) return;
-    const empName = filterEmployee
-      ? employees.find((e) => e.id === filterEmployee)?.name ?? 'Sales'
-      : 'All';
-    const fmt = (d: string) => {
-      const dt = new Date(d);
-      return `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}/${dt.getFullYear() + 543}`;
-    };
-    const subtitle = `Date: <strong>${fmt(dateFrom)}${dateTo !== dateFrom ? ` – ${fmt(dateTo)}` : ''}</strong> &nbsp;|&nbsp; Sales: <strong>${empName}</strong>`;
-    const ok = openPlanReport(plans, {
-      subtitle,
-      groupByEmployee: !filterEmployee,
-    });
-    if (!ok) toast.warning('Please allow popups to open the PDF report');
-  };
-
-  // ─── Print Dialog ────────────────────────────────────────────────────────
-  const [printOpen, setPrintOpen] = useState(false);
-  const now = new Date();
-  const [printYear, setPrintYear] = useState(now.getFullYear());
-  const [printMonth, setPrintMonth] = useState(now.getMonth() + 1);
-  const [printEmployee, setPrintEmployee] = useState('');   // '' = all
-  const [printLoading, setPrintLoading] = useState(false);
-
-  const handlePrint = () => setPrintOpen(true);
-
-  const executePrint = async () => {
-    setPrintLoading(true);
+  // ─── Export CSV (same columns/data as the PDF) ─────────────────────────────
+  const exportCsv = async () => {
     try {
-      const from = `${printYear}-${String(printMonth).padStart(2, '0')}-01`;
-      const lastDay = new Date(printYear, printMonth, 0).getDate();
-      const to = `${printYear}-${String(printMonth).padStart(2, '0')}-${lastDay}`;
-      const params: Record<string, string> = { from, to };
-      if (printEmployee) params.employeeId = printEmployee;
+      const rows = await fetchActivityRows();
+      const cols = activityReportColumns();
+      const cell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const csv = [
+        cols.map((c) => cell(c.label)).join(','),
+        ...rows.map((r, i) => cols.map((c) => cell(c.get(r, i))).join(',')),
+      ].join('\n');
+      const url = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
+      const a = document.createElement('a');
+      a.href = url; a.download = `activity-report-${dateFrom}-to-${dateTo}-${ddmmyy()}.csv`; a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) { toast.error(errMsg(e)); }
+  };
 
-      const { data: rows } = await api.get<Plan[]>('/visits/plans', { params });
-
-      const monthLabel = thaiMonthLabel(printYear, printMonth);
-      const empName = printEmployee
-        ? employees.find((e) => e.id === printEmployee)?.name ?? 'Sales'
-        : 'All';
-
-      const ok = openPlanReport(rows, {
-        subtitle: `Month: <strong>${monthLabel}</strong> &nbsp;|&nbsp; Sales: <strong>${empName}</strong>`,
-        groupByEmployee: !printEmployee,
+  // ─── Export PDF — Management Activity Report (styled, print-to-PDF) ─────────
+  const exportPdfReport = async () => {
+    try {
+      const rows = await fetchActivityRows();
+      const ok = openStyledReport({
+        title: ACTIVITY_REPORT_TITLE,
+        subtitle: `${dateFrom} — ${dateTo}`,
+        note: `Total ${rows.length}`,
+        columns: activityReportColumns(),
+        rows,
       });
       if (!ok) toast.warning('Please allow popups to open the PDF report');
-    } finally {
-      setPrintLoading(false);
-      setPrintOpen(false);
-    }
+    } catch (e) { toast.error(errMsg(e)); }
   };
 
   // ─── Call Confirm ─────────────────────────────────────────────────────────
@@ -411,22 +374,9 @@ export default function PlansPage() {
               CSV
             </Button>
           </Tooltip>
-          <Tooltip title="Export PDF (report format)">
-            <span>
-              <Button
-                size="small"
-                variant="outlined"
-                startIcon={<Download />}
-                onClick={exportPdfReport}
-                disabled={plans.length === 0}
-              >
-                PDF
-              </Button>
-            </span>
-          </Tooltip>
-          <Tooltip title={t('pl.print')}>
-            <Button size="small" variant="outlined" startIcon={<PrintIcon />} onClick={handlePrint}>
-              {t('pl.print')}
+          <Tooltip title="Export PDF (Management Activity Report)">
+            <Button size="small" variant="outlined" startIcon={<Download />} onClick={exportPdfReport}>
+              PDF
             </Button>
           </Tooltip>
           {isManager && (
@@ -894,55 +844,6 @@ export default function PlansPage() {
           <Button variant="contained" onClick={submitCall} disabled={callLoading}
             startIcon={callLoading ? <CircularProgress size={16} /> : null}>
             {t('common.save')}
-          </Button>
-        </DialogActions>
-      </Dialog>
-
-      {/* ─── Print Dialog ─── */}
-      <Dialog open={printOpen} onClose={() => setPrintOpen(false)} maxWidth="xs" fullWidth>
-        <DialogTitle>
-          <PrintIcon sx={{ mr: 1, verticalAlign: 'middle' }} fontSize="small" />
-          Print Monthly Visit Plan
-        </DialogTitle>
-        <DialogContent>
-          <Stack spacing={2} mt={1}>
-            <Stack direction="row" spacing={2}>
-              <FormControl size="small" fullWidth>
-                <InputLabel>Month</InputLabel>
-                <Select value={printMonth} label="Month" onChange={(e) => setPrintMonth(Number(e.target.value))}>
-                  {['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'].map((m, i) => (
-                    <MenuItem key={i + 1} value={i + 1}>{m}</MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-              <TextField
-                size="small" label="Year" type="number" fullWidth
-                value={printYear}
-                onChange={(e) => setPrintYear(Number(e.target.value))}
-                inputProps={{ min: 2017, max: 2037 }}
-              />
-            </Stack>
-            <FormControl size="small" fullWidth>
-              <InputLabel>Sales</InputLabel>
-              <Select value={printEmployee} label="Sales" onChange={(e) => setPrintEmployee(e.target.value)}>
-                <MenuItem value="">All (grouped by person)</MenuItem>
-                {employees.map((e) => (
-                  <MenuItem key={e.id} value={e.id}>{e.name}</MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-            <Alert severity="info" sx={{ py: 0.5, fontSize: 12 }}>
-              A new window will open in A4 landscape format with a print button.
-            </Alert>
-          </Stack>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setPrintOpen(false)}>{t('common.cancel')}</Button>
-          <Button
-            variant="contained" startIcon={printLoading ? <CircularProgress size={16} /> : <PrintIcon />}
-            onClick={executePrint} disabled={printLoading}
-          >
-            {printLoading ? 'Loading...' : 'Print'}
           </Button>
         </DialogActions>
       </Dialog>

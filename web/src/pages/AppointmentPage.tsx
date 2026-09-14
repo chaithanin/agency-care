@@ -123,13 +123,9 @@ function categoryLabel(a: { workflowTemplate?: string | null; meetingType?: stri
   return MEETING_TYPES.find(m => m.key === a.meetingType)?.label ?? a.meetingType ?? '—';
 }
 // #all-appointments-report — presentation labels for the management PDF (structured values → readable text).
-const NEXT_ACTION_LABELS: Record<string, string> = {
-  call_again: 'Call Again', visit_again: 'Visit Again', send_promotion: 'Send Promotion', send_price: 'Send Price',
-  prepare_contract: 'Prepare Contract', bring_customer: 'Bring Customer', training: 'Training', other: 'Other',
-};
-const VISIT_STATUS_LABELS: Record<string, string> = {
+const APPT_STATUS_LABELS: Record<string, string> = {
   pending: 'Pending', waiting_confirmation: 'Waiting Confirmation', confirmed: 'Confirmed', rescheduled: 'Rescheduled',
-  on_route: 'On Route', done: 'Done', postponed: 'Postponed', cancelled: 'Cancelled',
+  checked_in: 'Checked In', completed: 'Completed', no_show: 'No Show', cancelled: 'Cancelled',
 };
 function makeBKK(date: string, time: string) {
   return `${date}T${time}:00+07:00`;
@@ -336,7 +332,9 @@ export default function AppointmentPage() {
 
   // #all-appointments-report (Phase 2) — management PDF from the SAME filtered dataset as the list,
   // guided workflows only (Visit Agency / Call/Text). Requires a From/To range of at most 3 months.
-  const exportManagementReport = async () => {
+  // #acal1 — All Appointments exports actual appointments now (routine visits & calls export from
+  // Activity Plan → Routine Visits, Calls & Text). Same styled look, appointment-relevant columns.
+  const exportAppointmentReport = async () => {
     if (!filterFrom || !filterTo) { setError('Select a From and To date (max 3 months) to export the report.'); return; }
     const f = new Date(`${filterFrom}T00:00:00.000Z`), t = new Date(`${filterTo}T00:00:00.000Z`);
     if (t < f) { setError('The To date is before the From date.'); return; }
@@ -348,27 +346,26 @@ export default function AppointmentPage() {
       if (filterSearch) p.set('search', filterSearch);
       if (filterSeller) p.set('saleId', filterSeller);
       if (filterAgency) p.set('agencyId', filterAgency);
-      if (filterCategory) p.set('category', filterCategory);
-      const r = await api.get<{ from: string; to: string; rows: any[] }>(`/appointments/report-export?${p}`);
+      const r = await api.get<{ from: string; to: string; rows: any[] }>(`/appointments/appointment-export?${p}`);
       const rows = r.data.rows ?? [];
       const dstr = (v?: string | null) => (v ? new Date(v).toLocaleDateString('en-GB') : '—');
-      const cat = (w?: string | null) => (w === 'routine_visit' ? 'Visit Agency' : w === 'call_appointment' ? 'Call / Text' : '—');
+      const timeStr = (x: any) => (x.startTime ? `${fmtTime(x.startTime)}–${fmtTime(x.endTime)}` : '—');
       openStyledReport({
-        title: 'Management Activity Report — Visit Agency & Call / Text',
+        title: 'Appointments Report',
         subtitle: `${filterFrom} — ${filterTo}`,
         note: `Total ${rows.length}`,
         columns: [
           { label: 'Date', get: (x) => dstr(x.date) },
+          { label: 'Time', get: (x) => timeStr(x) },
           { label: 'Salesperson', get: (x) => x.salesperson ?? '—' },
+          { label: 'Closer', get: (x) => x.closer ?? '—' },
           { label: 'Agency', get: (x) => (x.agency ? `${x.agency.name}${x.agency.code ? ` (${x.agency.code})` : ''}` : '—') },
-          { label: 'Category', get: (x) => cat(x.workflowTemplate) },
-          { label: 'Plan Note', get: (x) => x.planNote ?? '—' },
-          { label: 'Discussion', get: (x) => x.discussion ?? '—' },
-          { label: 'Result / Next Action', get: (x) => x.resultNextAction ?? '—' },
-          { label: 'Issue', get: (x) => x.issue ?? '—' },
-          { label: 'Next Action', get: (x) => (x.nextAction ? (NEXT_ACTION_LABELS[x.nextAction] ?? x.nextAction) : '—') },
-          { label: 'Due', get: (x) => dstr(x.due) },
-          { label: 'Status', get: (x) => (VISIT_STATUS_LABELS[x.status] ?? x.status ?? '—') },
+          { label: 'Contact', get: (x) => [x.contactPerson, x.contactPhone].filter(Boolean).join(' · ') || '—' },
+          { label: 'Category', get: (x) => categoryLabel(x) },
+          { label: 'Location / Room', get: (x) => x.location ?? '—' },
+          { label: 'Customer', get: (x) => x.customer ?? '—' },
+          { label: 'Purpose', get: (x) => x.purpose ?? '—' },
+          { label: 'Status', get: (x) => (APPT_STATUS_LABELS[x.status] ?? x.status ?? '—') },
         ],
         rows,
       });
@@ -1022,7 +1019,7 @@ export default function AppointmentPage() {
                 {/* Action Buttons */}
                 <Button variant="contained" size="small" onClick={fetchList}>Search</Button>
                 <IconButton size="small" onClick={fetchList} title="Refresh"><Refresh /></IconButton>
-                <Button size="small" variant="outlined" startIcon={<Download />} onClick={exportManagementReport}>Export PDF</Button>
+                <Button size="small" variant="outlined" startIcon={<Download />} onClick={exportAppointmentReport}>Export PDF</Button>
 
                 {/* Clear/Reset Button - Show if any filters are active */}
                 {(filterStatus || filterSearch || filterFrom || filterTo || filterSeller || filterAgency || filterCategory) && (

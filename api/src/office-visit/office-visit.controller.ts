@@ -42,8 +42,9 @@ export class OfficeVisitController {
     @Query('status') status?: string,
     @Query('search') search?: string,
     @Query('limit') limit?: string,
+    @Query('leadId') leadId?: string,
   ) {
-    return this.svc.list(userId, role, { from, to, saleId, agencyId, purpose, status, search, limit });
+    return this.svc.list(userId, role, { from, to, saleId, agencyId, purpose, status, search, limit, leadId });
   }
 
   @Get(':id')
