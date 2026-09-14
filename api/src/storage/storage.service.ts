@@ -21,11 +21,19 @@ export class StorageService {
 
   constructor(private config: ConfigService) {
     this.bucket = this.config.get<string>('GCS_BUCKET');
-    this.privateBucket = this.config.get<string>('GCS_PRIVATE_BUCKET');
+    // Resilience: GCS_PRIVATE_BUCKET keeps getting dropped from the Cloud Run config by shared-service
+    // deploys, which silently sends savePrivate() to ephemeral local disk (uploads lost on restart →
+    // "unavailable" photos). When the var is missing but the public bucket IS set, derive the private
+    // bucket from the deploy naming convention (…-uploads-… → …-private-…) so private storage keeps
+    // working regardless of which deploy dropped the env var.
+    const explicitPrivate = this.config.get<string>('GCS_PRIVATE_BUCKET');
+    const derivedPrivate = this.bucket && this.bucket.includes('-uploads-')
+      ? this.bucket.replace('-uploads-', '-private-') : undefined;
+    this.privateBucket = explicitPrivate || derivedPrivate;
     if (this.bucket || this.privateBucket) {
       // บน Cloud Run ใช้ Application Default Credentials อัตโนมัติ (ไม่ต้องใส่ key)
       this.storage = new Storage();
-      this.logger.log(`GCS ready — public:${this.bucket ?? '-'} private:${this.privateBucket ?? '-'}`);
+      this.logger.log(`GCS ready — public:${this.bucket ?? '-'} private:${this.privateBucket ?? '-'}${explicitPrivate ? '' : (derivedPrivate ? ' (derived)' : '')}`);
     } else {
       this.logger.log('ไม่ได้ตั้ง GCS_BUCKET — เก็บไฟล์ใน local disk (dev)');
     }

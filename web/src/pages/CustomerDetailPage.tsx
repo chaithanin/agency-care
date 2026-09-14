@@ -38,7 +38,7 @@ function sourceDisplay(c: any): string {
 const PIPELINE = ['lead', 'prospect', 'customer'];
 const PIPELINE_LABEL: Record<string, string> = { lead: 'Lead', prospect: 'Prospect', customer: 'Customer' };
 // tabs implemented now vs planned (kept visible so the structure matches the spec)
-const TABS = ['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'General Note', 'Photo Evidence', 'Activity', 'Office Visit Reports', 'Quotation', 'Sales Order', 'Contract'];
+const TABS = ['Home', 'General Note', 'Office Visit Reports', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'Photo Evidence', 'Activity', 'Quotation', 'Sales Order', 'Contract'];
 const IMPLEMENTED = new Set(['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'General Note', 'Photo Evidence', 'Activity', 'Office Visit Reports', 'Quotation', 'Sales Order', 'Contract']);
 // map tab name → generic record kind (Quotation/Sales Order use the custom QuotationTab)
 const TAB_KIND: Record<string, string> = { Contact: 'contact', Address: 'address', Deal: 'deal', Task: 'task', 'General Note': 'conversation', Contract: 'contract' };
