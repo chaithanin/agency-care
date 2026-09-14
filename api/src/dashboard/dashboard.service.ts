@@ -135,7 +135,7 @@ export class DashboardService {
     const scopeUser = filtered ? { in: userIds } : undefined;
 
     const [
-      leadRows, holdings, checkins, doneTasksToday, callsToday, officeVisitsToday, weekPlans,
+      leadRows, holdings, checkins, callsToday, officeVisitsToday, weekPlans,
       activeAgencies, assignments, assignedAgencyRows, rangePlans,
       holsToday, leavesToday, todayAppts,
     ] = await Promise.all([
@@ -145,9 +145,8 @@ export class DashboardService {
       }),
       this.prisma.booking.count({ where: { status: 'holding', ...(filtered ? { saleId: scopeUser } : {}) } }),
       this.prisma.visitCheckin.findMany({ where: { checkinAt: { gte: d0, lte: dayEnd }, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { employeeId: true } }),
-      this.prisma.task.findMany({ where: { status: 'done', doneAt: { gte: d0, lte: dayEnd }, ...(filtered ? { assignedToId: scopeEmp } : {}) }, select: { assignedToId: true } }),
       this.prisma.callHistory.findMany({ where: { createdAt: { gte: d0, lte: dayEnd }, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { employeeId: true } }),
-      this.prisma.officeVisit.findMany({ where: { visitAt: { gte: d0, lte: dayEnd }, deletedAt: null }, select: { saleId: true, saleIds: true } }),
+      this.prisma.officeVisit.findMany({ where: { visitAt: { gte: d0, lte: dayEnd }, deletedAt: null, ...(filtered ? { OR: [{ saleId: scopeUser }, { saleIds: { hasSome: userIds } }] } : {}) }, select: { id: true } }),
       this.prisma.visitPlan.findMany({ where: { planDate: { gte: weekStart, lte: dayEnd }, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { employeeId: true, planDate: true, status: true, outcome: true } }),
       this.prisma.agency.count({ where: { status: 'active' } }), // Total Active Agencies (global, status='active')
       this.prisma.agencyAssignment.groupBy({ by: ['employeeId'], where: { isActive: true, ...(filtered ? { employeeId: scopeEmp } : {}) }, _count: { _all: true } }),
@@ -185,15 +184,13 @@ export class DashboardService {
       .map(([k, v]) => ({ key: k, label: k === 'other' ? 'Other' : k === 'unspecified' ? 'Not specified' : (CH_LABEL[k] ?? k), count: v }));
     const newLeads = { total: leadRows.length, byType, platforms };
 
-    // Sellers Active Today — did ≥1 of check-in / office visit / completed task / call today
-    const activeEmp = new Set<string>();
-    for (const c of checkins) if (c.employeeId) activeEmp.add(c.employeeId);
-    for (const t of doneTasksToday) if (t.assignedToId) activeEmp.add(t.assignedToId);
-    for (const c of callsToday) if (c.employeeId) activeEmp.add(c.employeeId);
-    const ovUsers = new Set<string>();
-    for (const o of officeVisitsToday) { if (o.saleId) ovUsers.add(o.saleId); for (const s of (o.saleIds ?? [])) ovUsers.add(s); }
-    const isActive = (e: { id: string; userId: string | null }) => activeEmp.has(e.id) || (!!e.userId && ovUsers.has(e.userId));
-    const sellersActive = emps.filter(isActive).length;
+    // Total Salespeople Activity Today — sum of activities logged today (check-ins + calls + office visits), scoped
+    const activity = {
+      visitAgency: checkins.length,
+      callText: callsToday.length,
+      officeVisit: officeVisitsToday.length,
+      total: checkins.length + callsToday.length + officeVisitsToday.length,
+    };
 
     // Plan vs Actual — aggregate (box 5, new definitions) + per-employee (box 6, legacy shape)
     const todayISO = todayStr;
@@ -256,7 +253,7 @@ export class DashboardService {
       range: { from: from.toISOString().slice(0, 10), to: (toStr ? new Date(toStr) : dayEnd).toISOString().slice(0, 10) },
       newLeads,
       holdings,
-      sellersActive,
+      activity,
       weekPlan,
       totals: { activeAgencies, assignedAgencies, activeAssignments: assignments.reduce((s, g) => s + g._count._all, 0), sellers: sellers.length },
       attendance,
@@ -307,5 +304,78 @@ export class DashboardService {
         report: { select: { purposes: true, visitType: true, summary: true, conversation: true, problems: true, actionPlan: true, interestLevel: true, newLeads: true, nextVisitDate: true, recipientName: true } },
       },
     });
+  }
+
+  // ── New Lead Registered drill (range-driven + scoped) — matches the overview newLeads.total count ──
+  async newLeadsList(fromStr?: string, toStr?: string, team?: string, seller?: string) {
+    const { d0, dayEnd } = this.bkkDay();
+    const from = fromStr ? new Date(fromStr) : d0;
+    const to = toStr ? new Date(new Date(toStr).setUTCHours(23, 59, 59, 999)) : dayEnd;
+    const { empIds, filtered } = await this.scope(team, seller);
+    const rows = await this.prisma.customerLead.findMany({
+      where: { createdAt: { gte: from, lte: to }, dataScope: { not: 'legacy' }, ...(filtered ? { ownerIds: { hasSome: empIds } } : {}) },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true, name: true, leadType: true, onlineChannel: true, phone: true, mobile: true, email: true,
+        ownerIds: true, reportStatus: true, status: true, interestedProjects: true, agencyName: true, createdAt: true,
+      },
+    });
+    const ownerIdSet = new Set<string>();
+    for (const r of rows) for (const o of r.ownerIds) ownerIdSet.add(o);
+    const owners = ownerIdSet.size
+      ? await this.prisma.employee.findMany({ where: { id: { in: [...ownerIdSet] } }, select: { id: true, name: true } })
+      : [];
+    const ownerMap = new Map(owners.map((o) => [o.id, o.name]));
+    const CH_LABEL: Record<string, string> = {
+      facebook: 'Facebook', instagram: 'Instagram', google_ads: 'Google Ads', direct_call: 'Direct Call',
+      whatsapp: 'WhatsApp', line: 'LINE', line_official: 'LINE Official', tiktok: 'TikTok', telegram: 'Telegram',
+    };
+    const typeLabel = (t?: string | null, ch?: string | null) => {
+      if (t === 'walk_in') return 'Walk-in';
+      if (t === 'agency') return 'Agency';
+      if (t === 'online') { const c = (ch ?? '').trim(); return c ? `Online · ${CH_LABEL[c] ?? c}` : 'Online'; }
+      return 'Unspecified';
+    };
+    return rows.map((r) => ({
+      id: r.id, name: r.name, type: typeLabel(r.leadType, r.onlineChannel),
+      phone: r.phone || r.mobile || '', email: r.email || '',
+      sales: r.ownerIds.map((o) => ownerMap.get(o) || '').filter(Boolean).join(', ') || '—',
+      status: r.reportStatus || r.status || '',
+      interestedProject: (r.interestedProjects || []).join(', '),
+      registered: r.createdAt.toISOString(),
+    }));
+  }
+
+  // ── Holding drill (live + scoped) — matches the overview holdings count (Booking.status='holding') ──
+  async holdingList(team?: string, seller?: string) {
+    const { userIds, filtered } = await this.scope(team, seller);
+    const scopeUser = filtered ? { in: userIds } : undefined;
+    const rows = await this.prisma.booking.findMany({
+      where: { status: 'holding', ...(filtered ? { saleId: scopeUser } : {}) },
+      orderBy: { bookingDate: 'desc' },
+      select: {
+        id: true, bookingNo: true, dealName: true, customerName: true, customerPhone: true,
+        agencyId: true, projectName: true, roomType: true, unit: true, building: true, floor: true,
+        sellingPrice: true, bookingFee: true, quotaCategory: true, bookingDate: true, saleId: true, closerId: true,
+      },
+    });
+    const agencyIds = [...new Set(rows.map((r) => r.agencyId).filter(Boolean) as string[])];
+    const userIdSet = [...new Set(rows.flatMap((r) => [r.saleId, r.closerId]).filter(Boolean) as string[])];
+    const [agencies, users] = await Promise.all([
+      agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, code: true, name: true } }) : Promise.resolve([] as { id: string; code: string; name: string }[]),
+      userIdSet.length ? this.prisma.user.findMany({ where: { id: { in: userIdSet } }, select: { id: true, name: true } }) : Promise.resolve([] as { id: string; name: string }[]),
+    ]);
+    const agMap = new Map(agencies.map((a) => [a.id, `${a.code ? a.code + ' ' : ''}${a.name}`.trim()]));
+    const uMap = new Map(users.map((u) => [u.id, u.name]));
+    const unitStr = (r: (typeof rows)[number]) => [r.roomType, [r.building, r.floor, r.unit].filter(Boolean).join('/')].filter(Boolean).join(' · ');
+    return rows.map((r) => ({
+      id: r.id, bookingNo: r.bookingNo,
+      customer: r.customerName || r.dealName || r.bookingNo, phone: r.customerPhone || '',
+      agency: r.agencyId ? (agMap.get(r.agencyId) || '') : '',
+      project: r.projectName || '', unit: unitStr(r),
+      value: r.sellingPrice ?? null, bookingFee: r.bookingFee ?? null,
+      quota: r.quotaCategory || '', bookingDate: r.bookingDate ? r.bookingDate.toISOString().slice(0, 10) : '',
+      sales: r.saleId ? (uMap.get(r.saleId) || '') : '', closer: r.closerId ? (uMap.get(r.closerId) || '') : '',
+    }));
   }
 }

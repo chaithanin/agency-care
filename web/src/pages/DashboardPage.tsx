@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Box, Chip, LinearProgress, Paper, Stack, Table, TableBody, TableCell,
   TableHead, TableRow, TextField, Tooltip, Typography, Grid, Card, CardContent,
-  Dialog, DialogTitle, DialogContent, IconButton, InputAdornment, Divider, MenuItem,
+  Dialog, DialogTitle, DialogContent, IconButton, InputAdornment, Divider, MenuItem, Button,
 } from '@mui/material';
 import {
   Search, Groups, EventNote, PeopleAlt, Close,
@@ -22,7 +22,7 @@ interface Overview {
   range: { from: string; to: string };
   newLeads: { total: number; byType: { walk_in: number; online: number; agency: number; unspecified: number }; platforms: { key: string; label: string; count: number }[] };
   holdings: number;
-  sellersActive: number;
+  activity: { visitAgency: number; callText: number; officeVisit: number; total: number };
   weekPlan: { planned: number; visitedSuccessfully: number; unableToComplete: number; completionPct: number };
   totals: { activeAgencies: number; assignedAgencies: number; activeAssignments: number; sellers: number };
   attendance: { working: { name: string; code: string }[]; off: { name: string; code: string; reason: string | null }[] };
@@ -31,6 +31,8 @@ interface Overview {
 }
 interface FilterOpts { teams: { id: string; name: string }[]; sellers: { id: string; name: string; code: string; teamId: string | null; position: string }[] }
 interface ComplianceRow { name: string; position: string; planned: number; met: boolean }
+interface NewLeadRow { id: string; name: string; type: string; phone: string; email: string; sales: string; status: string; interestedProject: string; registered: string }
+interface HoldingRow { id: string; bookingNo: string; customer: string; phone: string; agency: string; project: string; unit: string; value: number | null; bookingFee: number | null; quota: string; bookingDate: string; sales: string; closer: string }
 interface PlanRow { id: string; date: string; agency: string; seller: string; status: string; reportComplete: boolean; reason: string }
 interface PlanReport {
   id: string; planDate: string; status: string; actionType?: string | null;
@@ -86,6 +88,14 @@ export default function DashboardPage() {
   const [compDrill, setCompDrill] = useState<{ title: string; rows: ComplianceRow[]; showMet: boolean } | null>(null);
   const [planDrill, setPlanDrill] = useState<{ title: string; rows: PlanRow[] } | null>(null);
   const [report, setReport] = useState<PlanReport | null>(null);
+  // New Lead drill (list + inline detail)
+  const [nlDrill, setNlDrill] = useState<{ rows: NewLeadRow[]; loading: boolean } | null>(null);
+  const [nlInfo, setNlInfo] = useState<NewLeadRow | null>(null);
+  // Holding drill (list + inline detail)
+  const [holdDrill, setHoldDrill] = useState<{ rows: HoldingRow[]; loading: boolean } | null>(null);
+  const [holdInfo, setHoldInfo] = useState<HoldingRow | null>(null);
+  // Activity breakdown drill
+  const [actDrill, setActDrill] = useState(false);
 
   const q = () => { const p = new URLSearchParams(); p.set('from', from); p.set('to', to); if (team) p.set('team', team); if (seller) p.set('seller', seller); return p.toString(); };
   const scopeQ = () => { const p = new URLSearchParams(); if (team) p.set('team', team); if (seller) p.set('seller', seller); return p.toString(); };
@@ -120,6 +130,17 @@ export default function DashboardPage() {
   const openReport = async (planId: string) => {
     try { const r = await api.get<PlanReport>(`/dashboard/plan/${planId}/report`); setReport(r.data); } catch { /* ignore */ }
   };
+  const openNewLeads = async () => {
+    setNlDrill({ rows: [], loading: true });
+    try { const r = await api.get<NewLeadRow[]>(`/dashboard/new-leads?${q()}`); setNlDrill({ rows: r.data ?? [], loading: false }); }
+    catch { setNlDrill({ rows: [], loading: false }); }
+  };
+  const openHolding = async () => {
+    setHoldDrill({ rows: [], loading: true });
+    try { const r = await api.get<HoldingRow[]>(`/dashboard/holding?${scopeQ()}`); setHoldDrill({ rows: r.data ?? [], loading: false }); }
+    catch { setHoldDrill({ rows: [], loading: false }); }
+  };
+  const money = (n: number | null) => n == null ? '—' : `฿${n.toLocaleString('en-US')}`;
 
   const nl = ov?.newLeads;
   const breakdown = nl ? [
@@ -160,7 +181,7 @@ export default function DashboardPage() {
           {/* Stat cards: New Lead Registered (range) · Holding (live) · Sellers Active Today (live) */}
           <Grid container spacing={2} mb={1}>
             <Grid item xs={12} sm={6} md={4}>
-              <Card variant="outlined" sx={{ borderTop: '3px solid #4F46E5', height: '100%' }}>
+              <Card variant="outlined" onClick={openNewLeads} sx={{ borderTop: '3px solid #4F46E5', height: '100%', cursor: 'pointer', '&:hover': { boxShadow: 3 } }}>
                 <CardContent sx={{ py: 1.75 }}>
                   <Typography variant="caption" color="text.secondary">New Lead Registered</Typography>
                   <Typography variant="h4" fontWeight={800} sx={{ color: '#4F46E5', lineHeight: 1.1 }}>{nl?.total ?? 0}</Typography>
@@ -182,7 +203,7 @@ export default function DashboardPage() {
               </Card>
             </Grid>
             <Grid item xs={6} sm={3} md={4}>
-              <Card variant="outlined" sx={{ borderTop: '3px solid #f59e0b', height: '100%' }}>
+              <Card variant="outlined" onClick={openHolding} sx={{ borderTop: '3px solid #f59e0b', height: '100%', cursor: 'pointer', '&:hover': { boxShadow: 3 } }}>
                 <CardContent sx={{ py: 1.75, textAlign: 'center', '&:last-child': { pb: 1.75 } }}>
                   <Stack direction="row" justifyContent="center" alignItems="center" gap={0.75} mb={0.25}><LivePill /></Stack>
                   <Typography variant="h4" fontWeight={800} sx={{ color: '#f59e0b', lineHeight: 1.1 }}>{ov.holdings}</Typography>
@@ -192,12 +213,12 @@ export default function DashboardPage() {
               </Card>
             </Grid>
             <Grid item xs={6} sm={3} md={4}>
-              <Card variant="outlined" sx={{ borderTop: '3px solid #16a34a', height: '100%' }}>
+              <Card variant="outlined" onClick={() => setActDrill(true)} sx={{ borderTop: '3px solid #16a34a', height: '100%', cursor: 'pointer', '&:hover': { boxShadow: 3 } }}>
                 <CardContent sx={{ py: 1.75, textAlign: 'center', '&:last-child': { pb: 1.75 } }}>
                   <Stack direction="row" justifyContent="center" alignItems="center" gap={0.75} mb={0.25}><LivePill /></Stack>
-                  <Typography variant="h4" fontWeight={800} sx={{ color: '#16a34a', lineHeight: 1.1 }}>{ov.sellersActive}</Typography>
-                  <Typography variant="caption" color="text.secondary">Sellers Active Today</Typography>
-                  <Typography variant="caption" color="text.disabled" display="block" sx={{ fontSize: 10 }}>did a visit / call / office visit / task</Typography>
+                  <Typography variant="h4" fontWeight={800} sx={{ color: '#16a34a', lineHeight: 1.1 }}>{ov.activity.total}</Typography>
+                  <Typography variant="caption" color="text.secondary">Total Salespeople Activity Today</Typography>
+                  <Typography variant="caption" color="text.disabled" display="block" sx={{ fontSize: 10 }}>visit agency + call/text + office visit</Typography>
                 </CardContent>
               </Card>
             </Grid>
@@ -216,8 +237,8 @@ export default function DashboardPage() {
               <Grid container spacing={2}>
                 {([
                   ['Total Users', dpc.totalUsers, '#6366f1', 'total'],
-                  ['Meeting Target', dpc.meetingTarget, '#22c55e', 'meeting'],
-                  ['Below Target', dpc.belowTarget, dpc.belowTarget ? '#ef4444' : '#94a3b8', 'below'],
+                  ['Salespeople who meet planning target', dpc.meetingTarget, '#22c55e', 'meeting'],
+                  ['Salespeople who don\'t meet planning target', dpc.belowTarget, dpc.belowTarget ? '#ef4444' : '#94a3b8', 'below'],
                 ] as [string, number, string, string][]).map(([label, val, color, kind]) => (
                   <Grid item xs={4} key={label}>
                     <Card variant="outlined" sx={{ borderTop: `3px solid ${color}`, cursor: 'pointer', '&:hover': { boxShadow: 3 } }}
@@ -427,6 +448,126 @@ export default function DashboardPage() {
                 </Stack>
               )}
             </Box>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* ── New Lead Registered drill: list ── */}
+      <Dialog open={!!nlDrill} onClose={() => setNlDrill(null)} maxWidth="md" fullWidth>
+        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>New Leads Registered ({nlDrill?.rows.length ?? 0})<Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>{from === to ? fmtDate(from) : `${fmtShort(from)} – ${fmtDate(to)}`}</Typography></Typography><IconButton onClick={() => setNlDrill(null)}><Close /></IconButton></Stack></DialogTitle>
+        <DialogContent dividers>
+          {nlDrill?.loading && <LinearProgress sx={{ mb: 1 }} />}
+          <Table size="small" stickyHeader>
+            <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}><TableCell>Name</TableCell><TableCell>Type</TableCell><TableCell>Registered</TableCell><TableCell>Sales</TableCell><TableCell>Phone</TableCell></TableRow></TableHead>
+            <TableBody>
+              {(nlDrill?.rows ?? []).map((r) => (
+                <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => setNlInfo(r)}>
+                  <TableCell sx={{ fontWeight: 600 }}>{r.name}</TableCell>
+                  <TableCell><Typography variant="caption">{r.type}</Typography></TableCell>
+                  <TableCell><Typography variant="caption" color="text.secondary">{fmtShort(r.registered)}</Typography></TableCell>
+                  <TableCell><Typography variant="caption">{r.sales}</Typography></TableCell>
+                  <TableCell><Typography variant="caption" color="text.secondary">{r.phone || '—'}</Typography></TableCell>
+                </TableRow>
+              ))}
+              {!nlDrill?.loading && (nlDrill?.rows.length ?? 0) === 0 && <TableRow><TableCell colSpan={5} align="center" sx={{ color: 'text.secondary', py: 3 }}>No new leads in this range</TableCell></TableRow>}
+            </TableBody>
+          </Table>
+          <Typography variant="caption" color="text.disabled" sx={{ mt: 1, display: 'block' }}>Click a lead to see its details.</Typography>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── New Lead inline info modal ── */}
+      <Dialog open={!!nlInfo} onClose={() => setNlInfo(null)} maxWidth="xs" fullWidth>
+        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Lead Details</Typography><IconButton onClick={() => setNlInfo(null)}><Close /></IconButton></Stack></DialogTitle>
+        <DialogContent dividers>
+          {nlInfo && (
+            <Stack spacing={1.25}>
+              <Box><Typography variant="h6" fontWeight={800}>{nlInfo.name}</Typography><Chip size="small" label={nlInfo.type} variant="outlined" sx={{ mt: 0.5 }} /></Box>
+              {([
+                ['Contact', [nlInfo.phone, nlInfo.email].filter(Boolean).join(' · ')],
+                ['Assigned Sales', nlInfo.sales],
+                ['Status', nlInfo.status],
+                ['Interested Project', nlInfo.interestedProject],
+                ['Registered', fmtDate(nlInfo.registered)],
+              ] as [string, string][]).filter(([, v]) => v && v.trim()).map(([lab, v]) => (
+                <Box key={lab}><Typography variant="caption" color="text.secondary" fontWeight={700} display="block">{lab}</Typography><Typography variant="body2">{v}</Typography></Box>
+              ))}
+              <Button component={Link} to={`/customers/${nlInfo.id}`} variant="outlined" size="small" sx={{ alignSelf: 'flex-start', mt: 0.5 }}>→ Open full lead</Button>
+            </Stack>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Holding drill: list ── */}
+      <Dialog open={!!holdDrill} onClose={() => setHoldDrill(null)} maxWidth="md" fullWidth>
+        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Holding Deals ({holdDrill?.rows.length ?? 0})<LivePill /></Typography><IconButton onClick={() => setHoldDrill(null)}><Close /></IconButton></Stack></DialogTitle>
+        <DialogContent dividers>
+          {holdDrill?.loading && <LinearProgress sx={{ mb: 1 }} />}
+          <Table size="small" stickyHeader>
+            <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}><TableCell>Customer</TableCell><TableCell>Agency</TableCell><TableCell>Project</TableCell><TableCell align="right">Value</TableCell><TableCell>Sales</TableCell></TableRow></TableHead>
+            <TableBody>
+              {(holdDrill?.rows ?? []).map((r) => (
+                <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => setHoldInfo(r)}>
+                  <TableCell sx={{ fontWeight: 600 }}>{r.customer}</TableCell>
+                  <TableCell><Typography variant="caption">{r.agency || '—'}</Typography></TableCell>
+                  <TableCell><Typography variant="caption">{r.project || '—'}</Typography></TableCell>
+                  <TableCell align="right"><Typography variant="caption" sx={{ fontVariantNumeric: 'tabular-nums' }}>{money(r.value)}</Typography></TableCell>
+                  <TableCell><Typography variant="caption">{r.sales || '—'}</Typography></TableCell>
+                </TableRow>
+              ))}
+              {!holdDrill?.loading && (holdDrill?.rows.length ?? 0) === 0 && <TableRow><TableCell colSpan={5} align="center" sx={{ color: 'text.secondary', py: 3 }}>No holding deals</TableCell></TableRow>}
+            </TableBody>
+          </Table>
+          <Typography variant="caption" color="text.disabled" sx={{ mt: 1, display: 'block' }}>Click a deal to see its details.</Typography>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Holding inline info modal ── */}
+      <Dialog open={!!holdInfo} onClose={() => setHoldInfo(null)} maxWidth="xs" fullWidth>
+        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Holding Deal</Typography><IconButton onClick={() => setHoldInfo(null)}><Close /></IconButton></Stack></DialogTitle>
+        <DialogContent dividers>
+          {holdInfo && (
+            <Stack spacing={1.25}>
+              <Box><Typography variant="h6" fontWeight={800}>{holdInfo.customer}</Typography>{holdInfo.phone && <Typography variant="caption" color="text.secondary">{holdInfo.phone}</Typography>}</Box>
+              {([
+                ['Agency', holdInfo.agency],
+                ['Sales / Closer', [holdInfo.sales, holdInfo.closer].filter(Boolean).join(' / ')],
+                ['Project / Unit', [holdInfo.project, holdInfo.unit].filter(Boolean).join(' · ')],
+                ['Selling Price', holdInfo.value != null ? money(holdInfo.value) : ''],
+                ['Booking Fee', holdInfo.bookingFee != null ? money(holdInfo.bookingFee) : ''],
+                ['Quota', holdInfo.quota],
+                ['Stage', 'Holding'],
+                ['Booking Date', holdInfo.bookingDate ? fmtDate(holdInfo.bookingDate) : ''],
+              ] as [string, string][]).filter(([, v]) => v && v.trim()).map(([lab, v]) => (
+                <Box key={lab}><Typography variant="caption" color="text.secondary" fontWeight={700} display="block">{lab}</Typography><Typography variant="body2">{v}</Typography></Box>
+              ))}
+              <Button component={Link} to={`/deals?q=${encodeURIComponent(holdInfo.bookingNo)}`} variant="outlined" size="small" sx={{ alignSelf: 'flex-start', mt: 0.5 }}>→ View on Lead Status board</Button>
+            </Stack>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Activity breakdown drill ── */}
+      <Dialog open={actDrill} onClose={() => setActDrill(false)} maxWidth="xs" fullWidth>
+        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Total Salespeople Activity Today<LivePill /></Typography><IconButton onClick={() => setActDrill(false)}><Close /></IconButton></Stack></DialogTitle>
+        <DialogContent dividers>
+          {ov && (
+            <Stack spacing={1}>
+              {([
+                ['Visit Agency', ov.activity.visitAgency, 'check-ins logged'],
+                ['Call / Text', ov.activity.callText, 'calls & texts logged'],
+                ['Office Visit', ov.activity.officeVisit, 'office visits logged'],
+              ] as [string, number, string][]).map(([lab, n, sub]) => (
+                <Stack key={lab} direction="row" justifyContent="space-between" alignItems="center" sx={{ py: 0.75, borderBottom: '1px solid', borderColor: 'divider' }}>
+                  <Box><Typography variant="body2" fontWeight={700}>{lab}</Typography><Typography variant="caption" color="text.disabled">{sub}</Typography></Box>
+                  <Typography variant="h6" fontWeight={800} sx={{ color: '#16a34a' }}>{n}</Typography>
+                </Stack>
+              ))}
+              <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ pt: 0.75 }}>
+                <Typography variant="body2" fontWeight={800}>Total activities</Typography>
+                <Typography variant="h5" fontWeight={800} sx={{ color: '#16a34a' }}>{ov.activity.total}</Typography>
+              </Stack>
+            </Stack>
           )}
         </DialogContent>
       </Dialog>

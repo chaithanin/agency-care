@@ -149,10 +149,16 @@ export default function DealsPage() {
   const [venioOpen, setVenioOpen] = useState(false);
   const [openDealId, setOpenDealId] = useState<string | null>(null);
   // เปิดดีลจากลิงก์ (?open=<id>) — เช่น หลังกด Create Deal จากหน้าลูกค้า
+  // และ (?q=<คำค้น>) — เช่น มาจาก Dashboard Holding drill (pre-filter board by booking no.)
   const [sp, setSp] = useSearchParams();
   useEffect(() => {
     const o = sp.get('open');
-    if (o) { setOpenDealId(o); const n = new URLSearchParams(sp); n.delete('open'); setSp(n, { replace: true }); }
+    const qParam = sp.get('q');
+    if (o || qParam) {
+      if (o) setOpenDealId(o);
+      if (qParam) setQ(qParam);
+      const n = new URLSearchParams(sp); n.delete('open'); n.delete('q'); setSp(n, { replace: true });
+    }
   }, [sp, setSp]);
   const [agencies, setAgencies] = useState<AgencyOpt[]>([]);
   const [lostDrag, setLostDrag] = useState<{ dealId: string; stageKey: string; stageLabel: string } | null>(null);

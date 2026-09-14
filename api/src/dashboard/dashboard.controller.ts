@@ -48,6 +48,26 @@ export class DashboardController {
     return this.service.planReport(id);
   }
 
+  // New Lead Registered drill — list of leads behind the box (range + scope)
+  @Get('new-leads')
+  newLeads(
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('team') team?: string,
+    @Query('seller') seller?: string,
+  ) {
+    return this.service.newLeadsList(from, to, team, seller);
+  }
+
+  // Holding drill — list of holding deals behind the box (live + scope)
+  @Get('holding')
+  holding(
+    @Query('team') team?: string,
+    @Query('seller') seller?: string,
+  ) {
+    return this.service.holdingList(team, seller);
+  }
+
   @Get('today-plans')
   todayPlans(
     @Query('date') date?: string,
