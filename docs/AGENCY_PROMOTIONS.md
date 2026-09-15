@@ -83,3 +83,19 @@ html2canvas + jsPDF ชื่อไฟล์รูปแบบ `AgencyName_Promo
 โลโก้และสีเอกสารตั้งค่าได้ที่ Master Data หมวด `promotion_branding`
 (คีย์: `companyLogo`, `footerLogo`, `documentBorder`, `brandPrimaryColor`, `brandSecondaryColor`,
 `address`, `website`) หรือผ่าน env `PROMO_*` — ไม่มีการฝังรูปไว้ในโค้ด
+
+## การตรวจสอบ
+
+สโมคเทสต์ยิงของจริงผ่าน HTTP อยู่ที่ `api/test/agency-promotion.e2e.mjs` — ครอบคลุม 39 เคส:
+validation, สิทธิ์ตาม role, workflow ทั้งสาย, audit log, ค้นหา/กรอง, ทำซ้ำ, ยกเลิก
+และการยืนยันว่าไม่มี endpoint DELETE
+
+```bash
+# ต้องมี API รันอยู่ และมีผู้ใช้ role manager + sales, agency 2 ราย, project อย่างน้อย 1 โครงการ
+API_BASE=http://localhost:3000/api \
+TEST_MANAGER=manager@example.com TEST_SALES=sales@example.com TEST_PASSWORD='...' \
+node api/test/agency-promotion.e2e.mjs
+```
+
+ผลการทดสอบบนเครื่อง (PostgreSQL 16 + API + เว็บจริง): API 39/39 ผ่าน และเดินหน้าเว็บด้วยเบราว์เซอร์จริง
+อีก 22 เคสผ่านทั้งหมด — สร้าง/อนุมัติ/พิมพ์/ดาวน์โหลด PDF (ไฟล์ A4 หน้าเดียว ~300 KB) จากหน้าจอจริง

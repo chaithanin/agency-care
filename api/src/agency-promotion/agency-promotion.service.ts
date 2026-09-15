@@ -434,12 +434,15 @@ export class AgencyPromotionService {
       const b = after == null ? '' : String(after);
       if (a !== b) changes.push({ fieldName: field, oldValue: a || null, newValue: b || null });
     };
+    // เทียบกับ "ค่าที่จะถูกบันทึกจริง" ไม่ใช่ค่าที่ส่งมา — ฟิลด์ที่ไม่ได้ส่งมาต้องไม่นับว่าเปลี่ยน
+    const nextSubtitle = dto.subtitle?.trim() || existing.subtitle;
+    const nextTerms = dto.terms ?? existing.terms;
     track('title', existing.title, dto.title);
-    track('subtitle', existing.subtitle, dto.subtitle);
+    track('subtitle', existing.subtitle, nextSubtitle);
     track('promotionType', existing.promotionType, dto.promotionType);
     track('startDate', existing.startDate.toISOString().slice(0, 10), start.toISOString().slice(0, 10));
     track('endDate', existing.endDate.toISOString().slice(0, 10), end.toISOString().slice(0, 10));
-    track('terms', existing.terms, dto.terms);
+    track('terms', existing.terms, nextTerms);
     track('agencyId', existing.agencyId, dto.agencyId);
     track(
       'offers',
@@ -460,23 +463,24 @@ export class AgencyPromotionService {
         data: {
           agencyId: dto.agencyId,
           title: dto.title.trim(),
-          subtitle: dto.subtitle?.trim() || existing.subtitle,
+          subtitle: nextSubtitle,
           promotionType: dto.promotionType,
           customType: dto.customType?.trim() || null,
           startDate: start,
           endDate: end,
           termsMode: dto.termsMode ?? existing.termsMode,
-          terms: dto.terms ?? existing.terms,
-          internalNote: dto.internalNote ?? null,
-          careNote: dto.careNote ?? null,
+          terms: nextTerms,
+          // ฟิลด์ที่ไม่ได้ส่งมาให้คงค่าเดิมไว้ — ส่งค่าว่างมาถึงจะถือว่าตั้งใจล้าง
+          internalNote: dto.internalNote ?? existing.internalNote,
+          careNote: dto.careNote ?? existing.careNote,
           approvalNote: dto.approvalNote ?? existing.approvalNote,
-          contactPerson: dto.contactPerson ?? null,
-          contactPhone: dto.contactPhone ?? null,
-          contactEmail: dto.contactEmail ?? null,
-          agencySignerName: dto.agencySignerName ?? null,
-          offeredByName: dto.offeredByName ?? null,
-          agencySignatureUrl: dto.agencySignatureUrl ?? null,
-          companySignatureUrl: dto.companySignatureUrl ?? null,
+          contactPerson: dto.contactPerson ?? existing.contactPerson,
+          contactPhone: dto.contactPhone ?? existing.contactPhone,
+          contactEmail: dto.contactEmail ?? existing.contactEmail,
+          agencySignerName: dto.agencySignerName ?? existing.agencySignerName,
+          offeredByName: dto.offeredByName ?? existing.offeredByName,
+          agencySignatureUrl: dto.agencySignatureUrl ?? existing.agencySignatureUrl,
+          companySignatureUrl: dto.companySignatureUrl ?? existing.companySignatureUrl,
           updatedById: actor.id,
           status: dto.submitForApproval && existing.status === 'draft'
             ? 'pending_approval'

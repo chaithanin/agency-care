@@ -180,9 +180,14 @@ export const isPromotionAdmin = (role: string) =>
   ['manager', 'super_admin', 'admin'].includes(role);
 
 /**
- * แปลงจดหมาย A4 บนหน้าจอเป็น PDF ขนาด A4 แนวตั้ง
- * ตัดหน้าอัตโนมัติถ้าเนื้อหายาวเกินหนึ่งหน้า
+ * แปลงจดหมาย A4 บนหน้าจอเป็นไฟล์ PDF ขนาด A4 แนวตั้ง
+ * แมปความกว้างจริงของเอกสาร (หน่วย mm) ลงกระดาษแล้วจัดกึ่งกลาง — ถ้าสเกลเต็ม 210 mm
+ * เอกสารจะสูงเกินหน้าจนถูกตัดเป็นหลายหน้า
  */
+const PX_PER_MM = 96 / 25.4;
+const A4_W = 210;
+const A4_H = 297;
+
 export async function exportLetterToPdf(elementId: string, filename: string) {
   const el = document.getElementById(elementId);
   if (!el) throw new Error('ไม่พบเอกสารที่จะแปลงเป็น PDF');
@@ -190,18 +195,21 @@ export async function exportLetterToPdf(elementId: string, filename: string) {
   const canvas = await html2canvas(el, {
     scale: 2, useCORS: true, allowTaint: true, logging: false, backgroundColor: '#ffffff',
   });
-  const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
-  const pageW = 210;
-  const pageH = 297;
-  const imgW = pageW;
-  const imgH = (canvas.height * imgW) / canvas.width;
 
-  if (imgH <= pageH) {
-    pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, imgW, imgH);
+  // ความกว้างจริงบนจอ → มิลลิเมตร (เผื่อขอบซ้ายขวาให้เท่ากัน)
+  const widthMm = Math.min(el.getBoundingClientRect().width / PX_PER_MM, A4_W - 10);
+  const x = (A4_W - widthMm) / 2;
+  const pxPerMm = canvas.width / widthMm;
+  const heightMm = canvas.height / pxPerMm;
+
+  const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
+  const topMm = heightMm <= A4_H - 12 ? (A4_H - heightMm) / 2 : 6;
+
+  if (heightMm <= A4_H - 10) {
+    pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', x, topMm, widthMm, heightMm);
   } else {
-    // ตัดภาพเป็นหน้า ๆ ตามความสูงหน้า A4
-    const pxPerMm = canvas.width / pageW;
-    const sliceH = Math.floor(pageH * pxPerMm);
+    // เนื้อหายาวเกินหนึ่งหน้า — ตัดตามความสูงหน้ากระดาษ
+    const sliceH = Math.floor((A4_H - 12) * pxPerMm);
     let y = 0;
     let first = true;
     while (y < canvas.height) {
@@ -211,7 +219,7 @@ export async function exportLetterToPdf(elementId: string, filename: string) {
       part.height = h;
       part.getContext('2d')?.drawImage(canvas, 0, y, canvas.width, h, 0, 0, canvas.width, h);
       if (!first) pdf.addPage();
-      pdf.addImage(part.toDataURL('image/png'), 'PNG', 0, 0, imgW, h / pxPerMm);
+      pdf.addImage(part.toDataURL('image/jpeg', 0.92), 'JPEG', x, 6, widthMm, h / pxPerMm);
       first = false;
       y += h;
     }

@@ -2,7 +2,7 @@ import {
   IsArray, IsBoolean, IsDateString, IsEmail, IsIn, IsInt, IsNumber, IsOptional,
   IsString, MaxLength, Min, MinLength, ValidateNested,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { OFFER_UNITS, PROMOTION_TYPES } from './promotion.constants';
 
 export class OfferDto {
@@ -167,16 +167,19 @@ export class TermsTemplateDto {
   isActive?: boolean;
 }
 
+/** ช่องกรองที่ยังไม่ได้เลือกจะถูกส่งมาเป็นค่าว่าง — แปลงเป็น undefined ก่อนตรวจ */
+const EmptyToUndefined = () => Transform(({ value }) => (value === '' || value === null ? undefined : value));
+
 export class ListQueryDto {
-  @IsOptional() @IsString() search?: string;
-  @IsOptional() @IsString() agencyId?: string;
-  @IsOptional() @IsString() projectId?: string;
-  @IsOptional() @IsString() promotionType?: string;
-  @IsOptional() @IsString() status?: string;
-  @IsOptional() @IsDateString() startFrom?: string;
-  @IsOptional() @IsDateString() endTo?: string;
-  @IsOptional() @IsString() sortBy?: string;
-  @IsOptional() @IsString() sortDir?: string;
+  @IsOptional() @EmptyToUndefined() @IsString() search?: string;
+  @IsOptional() @EmptyToUndefined() @IsString() agencyId?: string;
+  @IsOptional() @EmptyToUndefined() @IsString() projectId?: string;
+  @IsOptional() @EmptyToUndefined() @IsString() promotionType?: string;
+  @IsOptional() @EmptyToUndefined() @IsString() status?: string;
+  @IsOptional() @EmptyToUndefined() @IsDateString() startFrom?: string;
+  @IsOptional() @EmptyToUndefined() @IsDateString() endTo?: string;
+  @IsOptional() @EmptyToUndefined() @IsString() sortBy?: string;
+  @IsOptional() @EmptyToUndefined() @IsString() sortDir?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) limit?: number;
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) offset?: number;
 }

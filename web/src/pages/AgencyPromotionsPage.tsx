@@ -103,10 +103,13 @@ export default function AgencyPromotionsPage() {
 
   const load = useCallback(() => {
     setLoading(true);
-    const query = {
-      search, agencyId, projectId, promotionType, status, startFrom, endTo,
+    // ส่งเฉพาะช่องที่มีค่า — ค่าว่างทำให้ validation ฝั่ง API ปฏิเสธทั้งคำขอ
+    const query: Record<string, string | number> = {
       sortBy, sortDir, limit: rowsPerPage, offset: page * rowsPerPage,
     };
+    for (const [k, v] of Object.entries({ search, agencyId, projectId, promotionType, status, startFrom, endTo })) {
+      if (v) query[k] = v;
+    }
     api.get('/agency-promotions', { params: query })
       .then((r) => { setRows(r.data.rows ?? []); setTotal(r.data.total ?? 0); })
       .catch((e) => setErr(errMsg(e)))
@@ -285,7 +288,8 @@ export default function AgencyPromotionsPage() {
       ) : (
         <Paper variant="outlined">
           <TableContainer>
-            <Table size="small">
+            {/* คอลัมน์ครบตามสเปค — จอแคบให้เลื่อนแนวนอน โดยล็อกคอลัมน์ Actions ไว้ */}
+            <Table size="small" sx={{ minWidth: 1180 }}>
               <TableHead>
                 <TableRow>
                   <TableCell>Promotion No.</TableCell>
@@ -298,7 +302,9 @@ export default function AgencyPromotionsPage() {
                   {sortHead('status', 'Status')}
                   <TableCell>Created By</TableCell>
                   {sortHead('updatedAt', 'Updated At')}
-                  <TableCell align="right">Actions</TableCell>
+                  <TableCell align="right" sx={{ position: 'sticky', right: 0, bgcolor: 'background.paper', zIndex: 2 }}>
+                    Actions
+                  </TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -306,11 +312,15 @@ export default function AgencyPromotionsPage() {
                   <TableRow key={p.id} hover sx={{ cursor: 'pointer' }}
                     onClick={() => navigate(`/agency-care/promotions/${p.id}`)}>
                     <TableCell sx={{ fontFamily: 'monospace', whiteSpace: 'nowrap' }}>{p.promotionNumber}</TableCell>
-                    <TableCell sx={{ fontWeight: 600 }}>{p.agency?.name ?? '—'}</TableCell>
-                    <TableCell sx={{ maxWidth: 220 }}>
+                    <TableCell sx={{ fontWeight: 600, maxWidth: 170 }}>
+                      <Typography variant="body2" fontWeight={600} noWrap title={p.agency?.name}>
+                        {p.agency?.name ?? '—'}
+                      </Typography>
+                    </TableCell>
+                    <TableCell sx={{ maxWidth: 190 }}>
                       <Typography variant="body2" noWrap title={p.title}>{p.title}</Typography>
                     </TableCell>
-                    <TableCell sx={{ maxWidth: 220 }}>
+                    <TableCell sx={{ maxWidth: 190 }}>
                       <Typography variant="body2" color="text.secondary" noWrap title={p.offerSummary}>
                         {p.offerSummary || '—'}
                       </Typography>
@@ -325,7 +335,7 @@ export default function AgencyPromotionsPage() {
                     <TableCell><StatusChip status={p.status} daysLeft={p.daysLeft} /></TableCell>
                     <TableCell>{p.createdBy?.name ?? '—'}</TableCell>
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>{shortDate(p.updatedAt)}</TableCell>
-                    <TableCell align="right">
+                    <TableCell align="right" sx={{ position: 'sticky', right: 0, bgcolor: 'background.paper' }}>
                       <IconButton size="small" onClick={(e) => { e.stopPropagation(); setMenuFor({ el: e.currentTarget, promo: p }); }}>
                         <MoreVertIcon fontSize="small" />
                       </IconButton>
