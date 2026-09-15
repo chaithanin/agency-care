@@ -57,6 +57,7 @@ import { AiHealthModule } from './ai-health/ai-health.module';
 import { OnboardingModule } from './onboarding/onboarding.module';
 import { ProjectModule } from './project/project.module';
 import { AgencyMatrixModule } from './agency-matrix/agency-matrix.module';
+import { AgencyPromotionModule } from './agency-promotion/agency-promotion.module';
 import { PeopleModule } from './people/people.module';
 import { AgencyTransferModule } from './agency-transfer/agency-transfer.module';
 import { LocationModule } from './location/location.module';
@@ -102,6 +103,7 @@ import { LegacyModule } from './legacy/legacy.module';
     AuthModule,
     EmployeeModule,
     AgencyModule,
+    AgencyPromotionModule,
     IntegrationModule,
     AssignmentModule,
     VisitModule,
