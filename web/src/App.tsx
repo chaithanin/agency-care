@@ -46,6 +46,11 @@ import SiteVisitReportPage from './pages/SiteVisitReportPage';
 import VisitSummaryReportPage from './pages/VisitSummaryReportPage';
 import AgencyInfoFormPage from './pages/AgencyInfoFormPage';
 import AgencyDetailPage from './pages/AgencyDetailPage';
+import AgencyPromotionsPage from './pages/AgencyPromotionsPage';
+import AgencyPromotionFormPage from './pages/AgencyPromotionFormPage';
+import AgencyPromotionDetailPage from './pages/AgencyPromotionDetailPage';
+import AgencyPromotionPrintPage from './pages/AgencyPromotionPrintPage';
+import AgencyPromotionTemplatesPage from './pages/AgencyPromotionTemplatesPage';
 import LeadsRegistrationReportPage from './pages/LeadsRegistrationReportPage';
 import SettingsPage from './pages/SettingsPage';
 import DailyComplianceSettingsPage from './pages/DailyComplianceSettingsPage';
@@ -138,6 +143,12 @@ export default function App() {
             <Route path="/agency-transfers" element={<AgencyTransfersPage />} />
             <Route path="/agencies/:id/form" element={<AgencyInfoFormPage />} />
             <Route path="/agencies/:id" element={<AgencyDetailPage />} />
+            <Route path="/agency-care/promotions" element={<AgencyPromotionsPage />} />
+            <Route path="/agency-care/promotions/create" element={<AgencyPromotionFormPage />} />
+            <Route path="/agency-care/promotion-templates" element={<AgencyPromotionTemplatesPage />} />
+            <Route path="/agency-care/promotions/:id" element={<AgencyPromotionDetailPage />} />
+            <Route path="/agency-care/promotions/:id/edit" element={<AgencyPromotionFormPage />} />
+            <Route path="/agency-care/promotions/:id/print" element={<AgencyPromotionPrintPage />} />
             <Route path="/agency-location-verification" element={<AgencyLocationVerificationPage />} />
             <Route path="/office-visits" element={<Navigate to="/plans?tab=office" replace />} />
             <Route path="/help-requests" element={<HelpRequestsPage />} />

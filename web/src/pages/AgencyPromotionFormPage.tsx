@@ -1,0 +1,635 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import {
+  Alert, Autocomplete, Box, Button, Chip, CircularProgress, Dialog, DialogActions,
+  DialogContent, Divider, FormControlLabel, Grid, IconButton, MenuItem, Paper, Radio,
+  RadioGroup, Stack, TextField, Tooltip, Typography,
+} from '@mui/material';
+import AddIcon from '@mui/icons-material/Add';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
+import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
+import SaveIcon from '@mui/icons-material/Save';
+import SendIcon from '@mui/icons-material/Send';
+import DescriptionIcon from '@mui/icons-material/Description';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import { api, errMsg } from '../api/client';
+import PromotionLetter from '../components/promotion/PromotionLetter';
+import {
+  type AgencyPromotion, type DocumentBranding, type PromotionOffer,
+  OFFER_UNITS, TYPE_LABEL, longDate, shortDate,
+} from '../utils/promotionDoc';
+
+interface AgencyOption {
+  id: string; code?: string; name: string;
+  ownerName?: string | null; managerName?: string | null; phone?: string | null; email?: string | null;
+}
+interface ProjectOption { id: string; name: string; nameTh?: string | null }
+interface TemplateOption {
+  id: string; name: string; title: string; subtitle?: string | null;
+  promotionType: string; offers: PromotionOffer[]; projectIds: string[]; terms?: string | null;
+}
+
+const EMPTY_OFFER: PromotionOffer = { offerType: 'cash_bonus', offerValue: undefined, offerUnit: 'THB', currency: 'THB', description: '' };
+const OTHER_PROJECTS_LABEL = 'Other Completed Projects of Global Top Group';
+
+interface FormState {
+  agencyId: string;
+  title: string;
+  subtitle: string;
+  promotionType: string;
+  customType: string;
+  startDate: string;
+  endDate: string;
+  offers: PromotionOffer[];
+  projects: { projectId: string | null; projectName: string }[];
+  termsMode: 'standard' | 'custom';
+  terms: string;
+  internalNote: string;
+  careNote: string;
+  approvalNote: string;
+  contactPerson: string;
+  contactPhone: string;
+  contactEmail: string;
+  agencySignerName: string;
+  offeredByName: string;
+}
+
+const blankForm = (): FormState => ({
+  agencyId: '', title: '', subtitle: 'SPECIAL PROMOTION OFFER', promotionType: 'cash_bonus',
+  customType: '', startDate: '', endDate: '',
+  offers: [{ ...EMPTY_OFFER }], projects: [],
+  termsMode: 'standard', terms: '',
+  internalNote: '', careNote: '', approvalNote: '',
+  contactPerson: '', contactPhone: '', contactEmail: '',
+  agencySignerName: '', offeredByName: '',
+});
+
+export default function AgencyPromotionFormPage() {
+  const { id } = useParams();
+  const isEdit = Boolean(id);
+  const navigate = useNavigate();
+  const [qs] = useSearchParams();
+
+  const [form, setForm] = useState<FormState>(blankForm());
+  const [existing, setExisting] = useState<AgencyPromotion | null>(null);
+  const [agencies, setAgencies] = useState<AgencyOption[]>([]);
+  const [projects, setProjects] = useState<ProjectOption[]>([]);
+  const [templates, setTemplates] = useState<TemplateOption[]>([]);
+  const [branding, setBranding] = useState<DocumentBranding | null>(null);
+  const [defaultTerms, setDefaultTerms] = useState('');
+  const [loading, setLoading] = useState(isEdit);
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+  const [preview, setPreview] = useState(false);
+  const dirty = useRef(false);
+
+  const patch = useCallback((p: Partial<FormState>) => {
+    dirty.current = true;
+    setForm((f) => ({ ...f, ...p }));
+  }, []);
+
+  // เตือนก่อนปิดหน้าถ้ายังไม่ได้บันทึก
+  useEffect(() => {
+    const handler = (e: BeforeUnloadEvent) => {
+      if (!dirty.current) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, []);
+
+  useEffect(() => {
+    api.get('/agency-promotions/meta/agencies').then((r) => setAgencies(r.data)).catch(() => {});
+    api.get('/agency-promotions/meta/projects').then((r) => setProjects(r.data)).catch(() => {});
+    api.get('/agency-promotions/templates').then((r) => setTemplates(r.data)).catch(() => {});
+    api.get('/agency-promotions/meta/branding').then((r) => setBranding(r.data)).catch(() => {});
+    api.get('/agency-promotions/meta/default-terms')
+      .then((r) => setDefaultTerms(r.data.body ?? ''))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!isEdit) {
+      const preAgency = qs.get('agencyId');
+      if (preAgency) setForm((f) => ({ ...f, agencyId: preAgency }));
+      return;
+    }
+    setLoading(true);
+    api.get(`/agency-promotions/${id}`)
+      .then((r) => {
+        const p: AgencyPromotion = r.data;
+        setExisting(p);
+        setForm({
+          agencyId: p.agencyId,
+          title: p.title,
+          subtitle: p.subtitle ?? '',
+          promotionType: p.promotionType,
+          customType: p.customType ?? '',
+          startDate: p.startDate.slice(0, 10),
+          endDate: p.endDate.slice(0, 10),
+          offers: p.offers.map((o) => ({ ...o, offerValue: o.offerValue ?? undefined, description: o.description ?? '' })),
+          projects: p.projects.map((x) => ({ projectId: x.projectId ?? null, projectName: x.projectName })),
+          termsMode: (p.termsMode as 'standard' | 'custom') ?? 'standard',
+          terms: p.terms ?? '',
+          internalNote: p.internalNote ?? '',
+          careNote: p.careNote ?? '',
+          approvalNote: p.approvalNote ?? '',
+          contactPerson: p.contactPerson ?? '',
+          contactPhone: p.contactPhone ?? '',
+          contactEmail: p.contactEmail ?? '',
+          agencySignerName: p.agencySignerName ?? '',
+          offeredByName: p.offeredByName ?? '',
+        });
+        dirty.current = false;
+      })
+      .catch((e) => setErr(errMsg(e)))
+      .finally(() => setLoading(false));
+  }, [id, isEdit, qs]);
+
+  // เงื่อนไขมาตรฐาน: เติมให้อัตโนมัติเมื่อยังว่าง
+  useEffect(() => {
+    if (!isEdit && form.termsMode === 'standard' && !form.terms && defaultTerms) {
+      setForm((f) => ({ ...f, terms: defaultTerms }));
+    }
+  }, [defaultTerms, form.termsMode, form.terms, isEdit]);
+
+  const agency = useMemo(() => agencies.find((a) => a.id === form.agencyId) ?? null, [agencies, form.agencyId]);
+
+  const applyAgency = (a: AgencyOption | null) => {
+    patch({
+      agencyId: a?.id ?? '',
+      contactPerson: a?.ownerName ?? a?.managerName ?? '',
+      contactPhone: a?.phone ?? '',
+      contactEmail: a?.email ?? '',
+    });
+  };
+
+  const applyTemplate = (t: TemplateOption | null) => {
+    if (!t) return;
+    const picked = projects.filter((p) => t.projectIds.includes(p.id));
+    patch({
+      title: t.title,
+      subtitle: t.subtitle ?? 'SPECIAL PROMOTION OFFER',
+      promotionType: t.promotionType,
+      offers: (t.offers ?? []).length ? t.offers.map((o) => ({ ...o })) : [{ ...EMPTY_OFFER }],
+      projects: picked.map((p) => ({ projectId: p.id, projectName: p.name })),
+      termsMode: t.terms ? 'custom' : 'standard',
+      terms: t.terms ?? defaultTerms,
+    });
+  };
+
+  // ── ตัวจัดการรายการข้อเสนอ ───────────────────────────────────────────
+  const setOffer = (i: number, p: Partial<PromotionOffer>) => {
+    const next = form.offers.map((o, idx) => (idx === i ? { ...o, ...p } : o));
+    patch({ offers: next });
+  };
+  const moveOffer = (i: number, dir: -1 | 1) => {
+    const next = [...form.offers];
+    const j = i + dir;
+    if (j < 0 || j >= next.length) return;
+    [next[i], next[j]] = [next[j], next[i]];
+    patch({ offers: next });
+  };
+
+  const dateError = form.startDate && form.endDate && form.endDate < form.startDate
+    ? 'End Date ต้องไม่ก่อน Start Date' : '';
+
+  const computedStatus = useMemo(() => {
+    if (!form.startDate || !form.endDate) return '—';
+    const today = new Date().toISOString().slice(0, 10);
+    if (today < form.startDate) return 'Upcoming';
+    if (today > form.endDate) return 'Expired';
+    return 'Active';
+  }, [form.startDate, form.endDate]);
+
+  const validate = (): string => {
+    if (!form.agencyId) return 'ต้องเลือก Agency';
+    if (form.title.trim().length < 2) return 'ต้องระบุ Promotion Title';
+    if (!form.offers.length) return 'ต้องมีข้อเสนออย่างน้อย 1 รายการ';
+    if (!form.projects.length) return 'ต้องเลือกโครงการอย่างน้อย 1 โครงการ';
+    if (!form.startDate || !form.endDate) return 'ต้องระบุ Start Date และ End Date';
+    if (dateError) return dateError;
+    if (form.promotionType === 'custom' && !form.customType.trim()) return 'ระบุชื่อประเภทโปรโมชันเอง';
+    for (const o of form.offers) {
+      if (o.offerUnit !== 'text' && (o.offerValue == null || Number.isNaN(Number(o.offerValue))) && !o.description?.trim()) {
+        return 'ข้อเสนอต้องมีมูลค่า หรือมีคำอธิบายเมื่อเป็นข้อความอิสระ';
+      }
+      if (o.offerValue != null && Number(o.offerValue) < 0) return 'มูลค่าข้อเสนอติดลบไม่ได้';
+    }
+    return '';
+  };
+
+  const payload = () => ({
+    ...form,
+    customType: form.customType || undefined,
+    offers: form.offers.map((o) => ({
+      offerType: o.offerType,
+      offerValue: o.offerValue == null || o.offerValue === ('' as unknown) ? undefined : Number(o.offerValue),
+      offerUnit: o.offerUnit ?? 'THB',
+      currency: o.currency ?? 'THB',
+      description: o.description || undefined,
+    })),
+    projects: form.projects.map((p) => ({ projectId: p.projectId, projectName: p.projectName })),
+    contactEmail: form.contactEmail || undefined,
+  });
+
+  const save = async (submitForApproval: boolean) => {
+    const problem = validate();
+    if (problem) { setErr(problem); return; }
+    setSaving(true);
+    setErr('');
+    try {
+      const body = { ...payload(), submitForApproval };
+      const { data } = isEdit
+        ? await api.put(`/agency-promotions/${id}`, body)
+        : await api.post('/agency-promotions', body);
+      dirty.current = false;
+      navigate(`/agency-care/promotions/${data.id}`);
+    } catch (e) {
+      setErr(errMsg(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const leave = () => {
+    if (dirty.current && !window.confirm('ยังไม่ได้บันทึกการแก้ไข ต้องการออกจากหน้านี้หรือไม่')) return;
+    navigate('/agency-care/promotions');
+  };
+
+  const previewPromo: AgencyPromotion | null = useMemo(() => {
+    if (!form.agencyId) return null;
+    return {
+      id: existing?.id ?? 'preview',
+      promotionNumber: existing?.promotionNumber ?? 'AGP-XXXX-XXXX',
+      agencyId: form.agencyId,
+      agency: agency ? { id: agency.id, code: agency.code, name: agency.name } : undefined,
+      title: form.title || 'Promotion title',
+      subtitle: form.subtitle,
+      promotionType: form.promotionType,
+      customType: form.customType,
+      startDate: form.startDate || new Date().toISOString(),
+      endDate: form.endDate || new Date().toISOString(),
+      status: existing?.status ?? 'draft',
+      termsMode: form.termsMode,
+      terms: form.terms,
+      offers: form.offers,
+      projects: form.projects,
+      contactPerson: form.contactPerson,
+      agencySignerName: form.agencySignerName,
+      offeredByName: form.offeredByName,
+      daysLeft: 0,
+      createdAt: existing?.createdAt ?? new Date().toISOString(),
+      updatedAt: existing?.updatedAt ?? new Date().toISOString(),
+      createdBy: existing?.createdBy ?? null,
+    } as AgencyPromotion;
+  }, [form, agency, existing]);
+
+  if (loading) return <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box>;
+
+  return (
+    <Box sx={{ pb: 10 }}>
+      <Stack direction="row" alignItems="center" spacing={1} mb={2}>
+        <IconButton onClick={leave}><ArrowBackIcon /></IconButton>
+        <Box>
+          <Typography variant="h5" fontWeight={800}>
+            {isEdit ? `Edit ${existing?.promotionNumber ?? ''}` : 'Create Promotion'}
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            {isEdit
+              ? 'แก้ไขข้อเสนอ โครงการ และเงื่อนไขของโปรโมชันใบนี้'
+              : 'เลือก Agency กำหนดข้อเสนอและระยะเวลา แล้วบันทึกเป็นร่างหรือส่งขออนุมัติ'}
+          </Typography>
+        </Box>
+      </Stack>
+
+      {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
+
+      <Grid container spacing={2}>
+        {/* ── 1. Agency Information ── */}
+        <Grid item xs={12} lg={8}>
+          <Section title="Agency Information" subtitle="เลือกจากทะเบียน Agency ของระบบ ข้อมูลติดต่อจะถูกเติมให้อัตโนมัติ">
+            <Grid container spacing={2}>
+              <Grid item xs={12} md={7}>
+                <Autocomplete
+                  options={agencies}
+                  value={agency}
+                  onChange={(_, v) => applyAgency(v)}
+                  getOptionLabel={(o) => (o.code ? `${o.name} (${o.code})` : o.name)}
+                  isOptionEqualToValue={(o, v) => o.id === v.id}
+                  renderInput={(p) => <TextField {...p} label="Agency Name *" size="small" />}
+                />
+              </Grid>
+              <Grid item xs={12} md={3}>
+                <TextField fullWidth size="small" label="Agency Code" value={agency?.code ?? ''} disabled />
+              </Grid>
+              <Grid item xs={12} md={2}>
+                <Button fullWidth variant="outlined" size="medium" startIcon={<AddIcon />}
+                  onClick={() => window.open('/agencies', '_blank')}>
+                  Add New
+                </Button>
+              </Grid>
+              <Grid item xs={12} md={4}>
+                <TextField fullWidth size="small" label="Contact Person" value={form.contactPerson}
+                  onChange={(e) => patch({ contactPerson: e.target.value })} />
+              </Grid>
+              <Grid item xs={12} md={4}>
+                <TextField fullWidth size="small" label="Phone" value={form.contactPhone}
+                  onChange={(e) => patch({ contactPhone: e.target.value })} />
+              </Grid>
+              <Grid item xs={12} md={4}>
+                <TextField fullWidth size="small" label="Email" value={form.contactEmail}
+                  onChange={(e) => patch({ contactEmail: e.target.value })} />
+              </Grid>
+            </Grid>
+          </Section>
+
+          {/* ── 2. Promotion Information ── */}
+          <Section title="Promotion Information" subtitle="เลขที่เอกสารระบบออกให้อัตโนมัติเมื่อบันทึก">
+            <Grid container spacing={2}>
+              <Grid item xs={12} md={4}>
+                <TextField fullWidth size="small" label="Promotion Number"
+                  value={existing?.promotionNumber ?? 'ออกให้อัตโนมัติ (AGP-YYYY-NNNN)'} disabled />
+              </Grid>
+              <Grid item xs={12} md={8}>
+                <TextField fullWidth size="small" label="Promotion Title *" value={form.title}
+                  onChange={(e) => patch({ title: e.target.value })}
+                  placeholder="Joint Venture As VIP Promotion" />
+              </Grid>
+              <Grid item xs={12} md={4}>
+                <TextField fullWidth size="small" label="Promotion Subtitle" value={form.subtitle}
+                  onChange={(e) => patch({ subtitle: e.target.value })} />
+              </Grid>
+              <Grid item xs={12} md={4}>
+                <TextField select fullWidth size="small" label="Promotion Type *" value={form.promotionType}
+                  onChange={(e) => patch({ promotionType: e.target.value })}>
+                  {Object.entries(TYPE_LABEL).map(([k, v]) => <MenuItem key={k} value={k}>{v}</MenuItem>)}
+                </TextField>
+              </Grid>
+              <Grid item xs={12} md={4}>
+                <TextField fullWidth size="small" label="Custom Type" value={form.customType}
+                  disabled={form.promotionType !== 'custom'}
+                  onChange={(e) => patch({ customType: e.target.value })} />
+              </Grid>
+              {!isEdit && templates.length > 0 && (
+                <Grid item xs={12}>
+                  <Autocomplete
+                    options={templates}
+                    getOptionLabel={(t) => t.name}
+                    onChange={(_, v) => applyTemplate(v)}
+                    renderInput={(p) => <TextField {...p} size="small" label="Create From Template (ไม่บังคับ)" />}
+                  />
+                </Grid>
+              )}
+            </Grid>
+          </Section>
+
+          {/* ── 3. Offers ── */}
+          <Section
+            title="Promotion Offers"
+            subtitle="ใส่ได้หลายข้อเสนอ — เลือกหน่วยเป็น text ถ้าเป็นข้อความอิสระ"
+            action={<Button size="small" startIcon={<AddIcon />}
+              onClick={() => patch({ offers: [...form.offers, { ...EMPTY_OFFER }] })}>Add Offer</Button>}
+          >
+            <Stack spacing={1.5}>
+              {form.offers.map((o, i) => (
+                <Paper key={i} variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
+                  <Grid container spacing={1.5} alignItems="center">
+                    <Grid item xs={12} md={3}>
+                      <TextField select fullWidth size="small" label="Offer Type" value={o.offerType}
+                        onChange={(e) => setOffer(i, { offerType: e.target.value })}>
+                        {Object.entries(TYPE_LABEL).map(([k, v]) => <MenuItem key={k} value={k}>{v}</MenuItem>)}
+                      </TextField>
+                    </Grid>
+                    <Grid item xs={6} md={2}>
+                      <TextField
+                        fullWidth size="small" type="number" label="Value"
+                        value={o.offerValue ?? ''} disabled={o.offerUnit === 'text'}
+                        inputProps={{ min: 0 }}
+                        onChange={(e) => setOffer(i, { offerValue: e.target.value === '' ? undefined : Number(e.target.value) })}
+                      />
+                    </Grid>
+                    <Grid item xs={6} md={2}>
+                      <TextField select fullWidth size="small" label="Unit" value={o.offerUnit ?? 'THB'}
+                        onChange={(e) => setOffer(i, { offerUnit: e.target.value })}>
+                        {OFFER_UNITS.map((u) => <MenuItem key={u} value={u}>{u}</MenuItem>)}
+                      </TextField>
+                    </Grid>
+                    <Grid item xs={12} md={4}>
+                      <TextField fullWidth size="small" label="Description" value={o.description ?? ''}
+                        onChange={(e) => setOffer(i, { description: e.target.value })}
+                        placeholder="Special incentive for selected units" />
+                    </Grid>
+                    <Grid item xs={12} md={1}>
+                      <Stack direction="row" justifyContent="flex-end">
+                        <Tooltip title="Move up"><span>
+                          <IconButton size="small" disabled={i === 0} onClick={() => moveOffer(i, -1)}>
+                            <ArrowUpwardIcon fontSize="small" />
+                          </IconButton></span>
+                        </Tooltip>
+                        <Tooltip title="Move down"><span>
+                          <IconButton size="small" disabled={i === form.offers.length - 1} onClick={() => moveOffer(i, 1)}>
+                            <ArrowDownwardIcon fontSize="small" />
+                          </IconButton></span>
+                        </Tooltip>
+                        <Tooltip title="Remove"><span>
+                          <IconButton size="small" color="error" disabled={form.offers.length === 1}
+                            onClick={() => patch({ offers: form.offers.filter((_, idx) => idx !== i) })}>
+                            <DeleteOutlineIcon fontSize="small" />
+                          </IconButton></span>
+                        </Tooltip>
+                      </Stack>
+                    </Grid>
+                  </Grid>
+                </Paper>
+              ))}
+            </Stack>
+          </Section>
+
+          {/* ── 4. Projects ── */}
+          <Section
+            title="Applicable Projects"
+            subtitle="ดึงจากทะเบียนโครงการของระบบ"
+            action={
+              <Stack direction="row" spacing={1}>
+                <Button size="small" onClick={() => patch({
+                  projects: projects.map((p) => ({ projectId: p.id, projectName: p.name })),
+                })}>Select All</Button>
+                <Button size="small" color="inherit" onClick={() => patch({ projects: [] })}>Clear All</Button>
+              </Stack>
+            }
+          >
+            <Autocomplete
+              multiple
+              options={projects}
+              value={projects.filter((p) => form.projects.some((x) => x.projectId === p.id))}
+              onChange={(_, v) => {
+                const freeText = form.projects.filter((p) => !p.projectId);
+                patch({ projects: [...v.map((p) => ({ projectId: p.id, projectName: p.name })), ...freeText] });
+              }}
+              getOptionLabel={(o) => o.name}
+              isOptionEqualToValue={(o, v) => o.id === v.id}
+              renderInput={(p) => <TextField {...p} size="small" label="Search project" />}
+            />
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1.5 }}>
+              {form.projects.map((p, i) => (
+                <Chip key={`${p.projectId ?? 'free'}-${i}`} label={p.projectName}
+                  onDelete={() => patch({ projects: form.projects.filter((_, idx) => idx !== i) })} />
+              ))}
+            </Stack>
+            {!form.projects.some((p) => p.projectName === OTHER_PROJECTS_LABEL) && (
+              <Button size="small" sx={{ mt: 1 }} startIcon={<AddIcon />}
+                onClick={() => patch({ projects: [...form.projects, { projectId: null, projectName: OTHER_PROJECTS_LABEL }] })}>
+                เพิ่ม “{OTHER_PROJECTS_LABEL}”
+              </Button>
+            )}
+          </Section>
+
+          {/* ── 5. Validity ── */}
+          <Section title="Validity Period" subtitle="ระบบคำนวณสถานะจากช่วงวันที่นี้ให้อัตโนมัติ">
+            <Grid container spacing={2} alignItems="center">
+              <Grid item xs={12} md={4}>
+                <TextField fullWidth size="small" type="date" label="Start Date *" InputLabelProps={{ shrink: true }}
+                  value={form.startDate} onChange={(e) => patch({ startDate: e.target.value })} />
+              </Grid>
+              <Grid item xs={12} md={4}>
+                <TextField fullWidth size="small" type="date" label="End Date *" InputLabelProps={{ shrink: true }}
+                  value={form.endDate} onChange={(e) => patch({ endDate: e.target.value })}
+                  error={Boolean(dateError)} helperText={dateError} />
+              </Grid>
+              <Grid item xs={12} md={4}>
+                <Paper variant="outlined" sx={{ p: 1.2, borderRadius: 2 }}>
+                  <Typography variant="caption" color="text.secondary">Validity Period</Typography>
+                  <Typography variant="body2" fontWeight={700}>
+                    {form.startDate && form.endDate
+                      ? `${longDate(form.startDate)} – ${longDate(form.endDate)}`
+                      : '—'}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    สถานะที่จะได้: <b>{computedStatus}</b>
+                  </Typography>
+                </Paper>
+              </Grid>
+            </Grid>
+          </Section>
+
+          {/* ── 6. Terms ── */}
+          <Section title="Terms & Conditions" subtitle="แก้เฉพาะใบนี้ได้ ไม่กระทบชุดมาตรฐานกลาง">
+            <RadioGroup
+              row value={form.termsMode}
+              onChange={(e) => {
+                const mode = e.target.value as 'standard' | 'custom';
+                patch({ termsMode: mode, terms: mode === 'standard' ? defaultTerms : form.terms });
+              }}
+            >
+              <FormControlLabel value="standard" control={<Radio size="small" />} label="Use Standard Terms & Conditions" />
+              <FormControlLabel value="custom" control={<Radio size="small" />} label="Custom Terms & Conditions" />
+            </RadioGroup>
+            <TextField
+              fullWidth multiline minRows={6} size="small" sx={{ mt: 1 }}
+              value={form.terms}
+              onChange={(e) => patch({ terms: e.target.value })}
+              placeholder={'• เงื่อนไขข้อที่หนึ่ง\n• เงื่อนไขข้อที่สอง'}
+              helperText="ขึ้นบรรทัดใหม่ = หนึ่งข้อ ระบบจะจัดเป็นบุลเล็ตบนเอกสาร"
+            />
+          </Section>
+
+          {/* ── 7. Internal notes ── */}
+          <Section title="Internal Notes" subtitle="ไม่ปรากฏบนเอกสารที่พิมพ์ — เห็นเฉพาะทีมงานภายใน">
+            <Grid container spacing={2}>
+              <Grid item xs={12} md={4}>
+                <TextField fullWidth size="small" multiline minRows={2} label="Internal Note"
+                  value={form.internalNote} onChange={(e) => patch({ internalNote: e.target.value })} />
+              </Grid>
+              <Grid item xs={12} md={4}>
+                <TextField fullWidth size="small" multiline minRows={2} label="Sales / Agency Care Note"
+                  value={form.careNote} onChange={(e) => patch({ careNote: e.target.value })} />
+              </Grid>
+              <Grid item xs={12} md={4}>
+                <TextField fullWidth size="small" multiline minRows={2} label="Approval Note"
+                  value={form.approvalNote} onChange={(e) => patch({ approvalNote: e.target.value })} />
+              </Grid>
+            </Grid>
+          </Section>
+        </Grid>
+
+        {/* ── คอลัมน์ขวา: ลงนาม + ข้อมูลการอนุมัติ + ปุ่ม ── */}
+        <Grid item xs={12} lg={4}>
+          <Section title="Signature Block" subtitle="ชื่อที่จะพิมพ์ใต้เส้นลงนามบนเอกสาร">
+            <Stack spacing={2}>
+              <TextField size="small" label="Agency Representative" value={form.agencySignerName}
+                onChange={(e) => patch({ agencySignerName: e.target.value })} />
+              <TextField size="small" label="Offered By" value={form.offeredByName}
+                onChange={(e) => patch({ offeredByName: e.target.value })} />
+              <Typography variant="caption" color="text.secondary">
+                ถ้ายังไม่มีลายเซ็นดิจิทัล เอกสารจะพิมพ์เป็นเส้นลงนามเปล่าให้เซ็นด้วยปากกา
+              </Typography>
+            </Stack>
+          </Section>
+
+          {isEdit && existing && (
+            <Section title="Approval Information">
+              <Stack spacing={0.8}>
+                <Row label="Created By" value={existing.createdBy?.name ?? '—'} />
+                <Row label="Created Date" value={shortDate(existing.createdAt)} />
+                <Row label="Approved By" value={existing.approvedBy?.name ?? '—'} />
+                <Row label="Approved Date" value={existing.approvedAt ? shortDate(existing.approvedAt) : '—'} />
+                <Row label="Last Updated" value={shortDate(existing.updatedAt)} />
+              </Stack>
+            </Section>
+          )}
+
+          <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, position: 'sticky', top: 16 }}>
+            <Stack spacing={1}>
+              <Button variant="contained" startIcon={<SaveIcon />} disabled={saving}
+                onClick={() => save(false)}>Save Draft</Button>
+              <Button variant="outlined" startIcon={<SendIcon />} disabled={saving}
+                onClick={() => save(true)}>Submit for Approval</Button>
+              <Button startIcon={<DescriptionIcon />} disabled={!previewPromo}
+                onClick={() => setPreview(true)}>Preview Promotion Letter</Button>
+              <Divider />
+              <Button color="inherit" onClick={leave}>Back to list</Button>
+            </Stack>
+          </Paper>
+        </Grid>
+      </Grid>
+
+      <Dialog open={preview} onClose={() => setPreview(false)} maxWidth="lg" fullWidth>
+        <DialogContent sx={{ bgcolor: '#5b5b5b', display: 'flex', justifyContent: 'center', py: 3 }}>
+          {previewPromo && <PromotionLetter promo={previewPromo} branding={branding} />}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setPreview(false)}>Close</Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
+  );
+}
+
+function Section({
+  title, subtitle, action, children,
+}: { title: string; subtitle?: string; action?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, mb: 2 }}>
+      <Stack direction="row" justifyContent="space-between" alignItems="flex-start" sx={{ mb: 1.5 }} gap={1}>
+        <Box>
+          <Typography fontWeight={800}>{title}</Typography>
+          {subtitle && <Typography variant="caption" color="text.secondary">{subtitle}</Typography>}
+        </Box>
+        {action}
+      </Stack>
+      {children}
+    </Paper>
+  );
+}
+
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <Stack direction="row" justifyContent="space-between">
+      <Typography variant="body2" color="text.secondary">{label}</Typography>
+      <Typography variant="body2" fontWeight={600}>{value}</Typography>
+    </Stack>
+  );
+}
