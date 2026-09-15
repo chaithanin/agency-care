@@ -111,12 +111,12 @@ export default function MyDayPage() {
   const visitStatus = (v: Visit) =>
     v.status === 'done'
       ? { c: 'success' as const, l: v.workflowTemplate === 'call_appointment' ? t('my.calledSt') : t('my.visitedSt') }
-      : v.status === 'cancelled' ? { c: 'default' as const, l: 'Cancelled' }
+      : v.status === 'cancelled' ? { c: 'error' as const, l: 'Cancelled' }
         : v.status === 'rescheduled' ? { c: 'warning' as const, l: 'Rescheduled' }
           : v.status === 'postponed' ? { c: 'warning' as const, l: 'Postponed' }
             : v.checkedOut ? { c: 'success' as const, l: t('my.checkedOut') }
               : v.checkedIn ? { c: 'info' as const, l: t('my.atSite') }
-                : { c: 'default' as const, l: t('my.waiting') };
+                : { c: 'warning' as const, l: t('my.waiting') };
 
   return (
     <Box>

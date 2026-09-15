@@ -28,6 +28,13 @@ export const TASK_CATEGORIES = [
 
 const OPEN: TaskStatus[] = ['pending', 'in_progress', 'waiting', 'submitted'] as TaskStatus[];
 
+// Option A — the Management board shows ONLY tasks assigned through this module: the manager-assign
+// category tags plus the auto-spawned follow-up chain ('followup'). System-generated tasks created by
+// other modules (auto_call, office_visit, …) are EXCLUDED so the KPIs, "Needs your attention" list and
+// task list reflect real manager-assigned work — not the company-wide Sales-automation backlog.
+const MGMT_TAGS: string[] = [...TASK_CATEGORIES.map((c) => c.key), 'followup'];
+const MGMT_TAG_FILTER = { tag: { in: MGMT_TAGS } } as const;
+
 @Injectable()
 export class ManagementService {
   constructor(private prisma: PrismaService, private notify: NotificationService, private storage: StorageService) {}
@@ -58,15 +65,15 @@ export class ManagementService {
     const notClosed = { status: { in: OPEN } };
 
     const [todayCount, dueSoon, overdue, awaiting] = await Promise.all([
-      this.prisma.task.count({ where: { ...notClosed, dueDate: today } }),
-      this.prisma.task.count({ where: { ...notClosed, dueDate: { gt: today, lte: in2 } } }),
-      this.prisma.task.count({ where: { ...notClosed, dueDate: { lt: today } } }),
-      this.prisma.task.count({ where: { status: 'submitted' } }),
+      this.prisma.task.count({ where: { ...MGMT_TAG_FILTER, ...notClosed, dueDate: today } }),
+      this.prisma.task.count({ where: { ...MGMT_TAG_FILTER, ...notClosed, dueDate: { gt: today, lte: in2 } } }),
+      this.prisma.task.count({ where: { ...MGMT_TAG_FILTER, ...notClosed, dueDate: { lt: today } } }),
+      this.prisma.task.count({ where: { ...MGMT_TAG_FILTER, status: 'submitted' } }),
     ]);
 
     // งานที่ต้องจัดการด่วน = เกินกำหนด + รออนุมัติ
     const urgentRaw = await this.prisma.task.findMany({
-      where: { OR: [{ ...notClosed, dueDate: { lt: today } }, { status: 'submitted' }] },
+      where: { ...MGMT_TAG_FILTER, OR: [{ ...notClosed, dueDate: { lt: today } }, { status: 'submitted' }] },
       include: { assignedTo: { select: { name: true } } },
       orderBy: [{ dueDate: 'asc' }],
       take: 12,
@@ -137,7 +144,7 @@ export class ManagementService {
     const ids = emps.map((e) => e.id);
     const [tasks, leaves] = await Promise.all([
       this.prisma.task.findMany({
-        where: { assignedToId: { in: ids }, status: { in: OPEN } },
+        where: { ...MGMT_TAG_FILTER, assignedToId: { in: ids }, status: { in: OPEN } },
         select: { assignedToId: true, status: true, dueDate: true },
       }),
       this.prisma.leaveRequest.findMany({
@@ -164,7 +171,8 @@ export class ManagementService {
   // ── 3. Task list ─────────────────────────────────────────────────────────
   async list(user: RequestUser, filter = 'all', search = '') {
     const today = this.today();
-    const where: any = {};
+    // Option A — the Management task list is scoped to manager-assigned tasks (see MGMT_TAGS).
+    const where: any = { ...MGMT_TAG_FILTER };
     if (!this.isManager(user)) {
       const empId = await this.myEmployeeId(user);
       where.assignedToId = empId ?? '__none__';
