@@ -1,0 +1,126 @@
+# Deploy Agency Care ขึ้น Google Cloud Run
+#
+# ทำงานเมื่อ push เข้า branch ที่ใช้งานจริง หรือกดสั่งเองจากแท็บ Actions
+# ค่าทุกตัวตรงกับ deploy.ps1 ที่ใช้ deploy ด้วยมืออยู่เดิม
+#
+# ถ้ายังไม่ได้ตั้งค่า credential ของ Google Cloud workflow จะ "ข้าม" ไปเฉย ๆ
+# ไม่ทำให้ build ขึ้นสีแดง — วิธีตั้งค่าอยู่ใน docs/DEPLOY_GITHUB_ACTIONS.md
+
+name: Deploy to Cloud Run
+
+on:
+  push:
+    branches:
+      - feat/crm-modules-jul-2026
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: เหตุผลที่ deploy (ไม่บังคับ)
+        required: false
+
+concurrency:
+  group: deploy-cloud-run
+  cancel-in-progress: false
+
+env:
+  PROJECT_ID: gtg-crm-499607
+  REGION: asia-east2
+  SERVICE: agency-care
+  SQL_INSTANCE: agency-care-db
+
+jobs:
+  deploy:
+    name: Build and deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      id-token: write # ใช้กับ Workload Identity Federation
+
+    steps:
+      - name: ตรวจว่าตั้งค่า credential ไว้แบบไหน
+        id: guard
+        env:
+          SA_KEY: ${{ secrets.GCP_SA_KEY }}
+          WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+          WIF_SA: ${{ vars.GCP_SA_EMAIL }}
+        run: |
+          if [ -n "$WIF_PROVIDER" ] && [ -n "$WIF_SA" ]; then
+            echo "mode=wif" >> "$GITHUB_OUTPUT"
+            echo "ใช้ Workload Identity Federation"
+          elif [ -n "$SA_KEY" ]; then
+            echo "mode=key" >> "$GITHUB_OUTPUT"
+            echo "ใช้ service account key"
+          else
+            echo "mode=none" >> "$GITHUB_OUTPUT"
+            echo "::notice title=ข้ามการ deploy::ยังไม่ได้ตั้งค่า credential ของ Google Cloud — ดูวิธีที่ docs/DEPLOY_GITHUB_ACTIONS.md"
+          fi
+
+      - name: เช็คโค้ดออกมา
+        if: steps.guard.outputs.mode != 'none'
+        uses: actions/checkout@v4
+
+      - name: ยืนยันตัวตนด้วย Workload Identity Federation
+        if: steps.guard.outputs.mode == 'wif'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_SA_EMAIL }}
+
+      - name: ยืนยันตัวตนด้วย service account key
+        if: steps.guard.outputs.mode == 'key'
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: ติดตั้ง gcloud
+        if: steps.guard.outputs.mode != 'none'
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: gtg-crm-499607
+
+      - name: Deploy ขึ้น Cloud Run
+        if: steps.guard.outputs.mode != 'none'
+        run: |
+          set -euo pipefail
+          BUCKET="agency-care-uploads-${PROJECT_ID}"
+          SQL_CONN="${PROJECT_ID}:${REGION}:${SQL_INSTANCE}"
+
+          gcloud run deploy "$SERVICE" \
+            --source . \
+            --project "$PROJECT_ID" \
+            --region "$REGION" \
+            --allow-unauthenticated \
+            --memory 512Mi \
+            --cpu 1 \
+            --min-instances 0 \
+            --add-cloudsql-instances "$SQL_CONN" \
+            --set-env-vars "GCS_BUCKET=${BUCKET},ANALYTICS_PROVIDER=gemini,CORS_ORIGIN=*,JWT_ACCESS_TTL=15m,JWT_REFRESH_TTL=7d,CTN_WEBHOOK_URL=https://ctn-booking-mzapico4uq-as.a.run.app/api/v1/webhooks/agency-care,CTN_SSO_ISSUER=https://agency-care.chaithanin.com,CTN_SSO_AUDIENCE=ctn-bookingnow,CTN_APP_URL=https://booking.chaithanin.com" \
+            --set-secrets "DATABASE_URL=agency-database-url:latest,JWT_ACCESS_SECRET=agency-jwt-access:latest,JWT_REFRESH_SECRET=agency-jwt-refresh:latest,GOOGLE_MAPS_API_KEY=agency-maps-key:latest,CTN_SSO_PRIVATE_KEY=ctn-sso-private-key:latest,CTN_WEBHOOK_SECRET=ctn-webhook-secret:latest"
+
+      - name: ตรวจสุขภาพหลัง deploy
+        if: steps.guard.outputs.mode != 'none'
+        run: |
+          set -euo pipefail
+          URL=$(gcloud run services describe "$SERVICE" \
+            --project "$PROJECT_ID" --region "$REGION" --format='value(status.url)')
+          echo "URL: $URL"
+
+          # cold start ราว 2–5 วินาที — ลองได้สูงสุด 10 ครั้ง
+          # ใช้ if แทน "&& break" เพราะ set -e จะหลุดออกจากสคริปต์ตั้งแต่ครั้งแรกที่ยังไม่ 200
+          CODE=000
+          for i in $(seq 1 10); do
+            CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$URL/api/health") || CODE=000
+            echo "ครั้งที่ $i: $CODE"
+            if [ "$CODE" = "200" ]; then break; fi
+            sleep 6
+          done
+          [ "$CODE" = "200" ] || { echo "::error::health check ไม่ผ่าน (HTTP $CODE)"; exit 1; }
+
+          {
+            echo "### Deploy สำเร็จ"
+            echo ""
+            echo "- Service: \`$SERVICE\` ($REGION)"
+            echo "- URL: $URL"
+            echo "- Revision: $(gcloud run services describe "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --format='value(status.latestReadyRevisionName)')"
+          } >> "$GITHUB_STEP_SUMMARY"
