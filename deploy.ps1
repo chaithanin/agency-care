@@ -1,32 +1,37 @@
-# deploy.ps1 — deploy Agency Care ขึ้น Google Cloud Run (DB = Cloud SQL)
-# Migration: รันตอนแอปบูตผ่าน PrismaService (CREATE TABLE IF NOT EXISTS) ไม่ทำใน script นี้
+# deploy.ps1 - deploy Agency Care to Google Cloud Run (DB = Cloud SQL)
+# Migrations run at app boot via PrismaService (CREATE TABLE IF NOT EXISTS), not here.
 #
-# ════════════════════════════════════════════════════════════════════════
-#  สองเรื่องที่เคยทำระบบจริงพังมาแล้ว อย่าแก้กลับ
+# NOTE ON ENCODING: keep this file ASCII-only. Windows PowerShell 5.1 reads a .ps1
+# without a BOM as ANSI, so non-ASCII characters (Thai text, arrows, long dashes)
+# corrupt the parse and the script dies before running a single command.
 #
-#  1) --set-env-vars กับ --set-secrets "เขียนทับทั้งชุด" ตัวไหนไม่อยู่ในบรรทัด
-#     ตัวนั้นหลุดทันที เคยเกิดกับ GCS_PRIVATE_BUCKET → รูปที่อัปโหลดหลังจากนั้น
-#     ลงดิสก์คอนเทนเนอร์ แล้วหายถาวรตอนขึ้น revision ใหม่ (กู้ไม่ได้)
-#     ด้านล่างจึงมี preflight ตรวจ secret ทุกตัวก่อน ถ้าขาดจะหยุดก่อน deploy
+# =====================================================================
+#  Two things that have already broken production once. Do not undo them.
 #
-#  2) script นี้ "ไม่สลับทราฟฟิกให้เอง" — deploy ขึ้นเป็น canary ที่ 0% ก่อน
-#     ห้ามใช้ update-traffic --to-latest เพราะเป็นสาเหตุที่ build ผิดตัว
-#     ยึดทราฟฟิกไปเมื่อเช้า ให้ตรวจ canary แล้วสลับแบบ pinned revision
-#     (คำสั่งพิมพ์ให้ตอนจบ)
-# ════════════════════════════════════════════════════════════════════════
+#  1) --set-env-vars and --set-secrets REPLACE the entire set. Anything not on
+#     those lines is dropped from the new revision. This is how GCS_PRIVATE_BUCKET
+#     was lost once before: uploads then went to container disk and were destroyed
+#     for good on the next revision. The preflight below checks every secret exists
+#     and stops before deploying rather than shipping a half-configured revision.
+#
+#  2) This script does NOT switch traffic. It deploys a canary at 0%.
+#     Never use `update-traffic --to-latest` - that is what let the wrong build
+#     take production. Verify the canary, then switch to a pinned revision using
+#     the command printed at the end.
+# =====================================================================
 $ErrorActionPreference = "Stop"
 
-# ===== ค่าคงที่ =====
+# ===== Constants =====
 $PROJECT  = "gtg-crm-499607"
 $REGION   = "asia-east2"
 $SERVICE  = "agency-care"
-$BUCKET   = "agency-care-uploads-$PROJECT"           # public bucket (save → public URL)
-$PRIVATE_BUCKET = "agency-care-private-$PROJECT"      # private bucket (savePrivate → auth-gated proxy)
-$SQL_CONN = "${PROJECT}:${REGION}:agency-care-db"   # Cloud SQL instance connection name
+$BUCKET   = "agency-care-uploads-$PROJECT"        # public bucket (save -> public URL)
+$PRIVATE_BUCKET = "agency-care-private-$PROJECT"  # private bucket (savePrivate -> auth-gated proxy)
+$SQL_CONN = "${PROJECT}:${REGION}:agency-care-db" # Cloud SQL instance connection name
 $TAG      = "canary"
 
-# ===== secret ที่ต้องมีครบ =====
-# ถ้าขาดตัวใดตัวหนึ่ง deploy จะหยุดก่อน ไม่ปล่อยให้ revision ใหม่ขึ้นแบบ env หาย
+# ===== Secrets that must exist =====
+# If any is missing the deploy stops, so a revision can never come up with pieces gone.
 $REQUIRED_SECRETS = [ordered]@{
   "DATABASE_URL"              = "agency-database-url"
   "JWT_ACCESS_SECRET"         = "agency-jwt-access"
@@ -37,15 +42,16 @@ $REQUIRED_SECRETS = [ordered]@{
   "SUREMDM_API_KEY"           = "agency-suremdm-apikey"
   "SUREMDM_USERNAME"          = "agency-suremdm-username"
   "SUREMDM_PASSWORD"          = "agency-suremdm-password"
-  # สองตัวนี้เคยตกหล่น — respond.io sync และการส่ง LINE ดับเงียบ ๆ ทั้งคู่
+  # These two were missing from the list before. Losing them silently kills the
+  # respond.io sync and every LINE send.
   "RESPONDIO_API_TOKEN"       = "respondio-api-token"
   "LINE_CHANNEL_ACCESS_TOKEN" = "agency-line-token"
 }
 
-# ===== secret ที่ "มีก็ต่อให้ ไม่มีก็ข้าม" =====
-# ใส่ชื่อที่เป็นไปได้หลายชื่อ เจอชื่อไหนก่อนใช้ชื่อนั้น
-# LINE_CHANNEL_SECRET = กุญแจตรวจลายเซ็น webhook ของ LINE ถ้ายังไม่มี webhook
-# จะรับ request ที่ไม่ได้เซ็นด้วย (fail-open) — สร้าง secret แล้ว script จะต่อให้เอง
+# ===== Optional secrets: attached if they exist, skipped if not =====
+# Several candidate names are accepted, first match wins.
+# LINE_CHANNEL_SECRET verifies the LINE webhook signature. Without it the webhook
+# is fail-open and accepts unsigned requests. Create the secret and this picks it up.
 $OPTIONAL_SECRETS = [ordered]@{
   "LINE_CHANNEL_SECRET" = @("agency-line-channel-secret", "agency-line-secret", "line-channel-secret")
   "GEMINI_API_KEY"      = @("agency-gemini-key")
@@ -60,7 +66,7 @@ function Test-SecretExists([string]$name) {
   return $ok
 }
 
-Write-Host "==> preflight: ตรวจ secret ก่อน deploy ..." -ForegroundColor Cyan
+Write-Host "==> preflight: checking secrets before deploying ..." -ForegroundColor Cyan
 $pairs   = @()
 $missing = @()
 foreach ($envName in $REQUIRED_SECRETS.Keys) {
@@ -82,22 +88,22 @@ foreach ($envName in $OPTIONAL_SECRETS.Keys) {
     $pairs += "$envName=${found}:latest"
     Write-Host ("    ok      {0,-26} -> {1}" -f $envName, $found) -ForegroundColor DarkGray
   } else {
-    Write-Host ("    skip    {0,-26} (ยังไม่ได้สร้าง secret — ข้ามไป)" -f $envName) -ForegroundColor Yellow
+    Write-Host ("    skip    {0,-26} (secret not created yet)" -f $envName) -ForegroundColor Yellow
   }
 }
 
 if ($missing.Count -gt 0) {
   Write-Host ""
-  Write-Host "หยุดก่อน deploy — secret ที่ต้องมีหายไป $($missing.Count) ตัว:" -ForegroundColor Red
+  Write-Host "Stopping before deploy - $($missing.Count) required secret(s) missing:" -ForegroundColor Red
   $missing | ForEach-Object { Write-Host "  - $_" -ForegroundColor Red }
-  Write-Host "deploy ต่อจะทำให้ revision ใหม่ไม่มีค่าพวกนี้ (เขียนทับทั้งชุด)" -ForegroundColor Red
+  Write-Host "Deploying now would produce a revision without them (these flags replace the whole set)." -ForegroundColor Red
   exit 1
 }
 $SECRETS = ($pairs -join ",")
 
-# ===== Deploy ขึ้น Cloud Run แบบ canary 0% (build จาก Dockerfile บน Cloud Build) =====
+# ===== Deploy as a 0% canary (built from the Dockerfile on Cloud Build) =====
 Write-Host ""
-Write-Host "==> deploy $SERVICE ไป Cloud Run ($REGION) เป็น canary ที่ 0% ..." -ForegroundColor Cyan
+Write-Host "==> deploying $SERVICE to Cloud Run ($REGION) as a 0% canary ..." -ForegroundColor Cyan
 gcloud run deploy $SERVICE `
   --source . `
   --project $PROJECT `
@@ -116,15 +122,16 @@ $REV = gcloud run revisions list --service $SERVICE --project $PROJECT --region 
   --format="value(metadata.name)" --sort-by="~metadata.creationTimestamp" --limit 1
 
 Write-Host ""
-Write-Host "==> canary ขึ้นแล้ว: $REV (ยังได้ทราฟฟิก 0%)" -ForegroundColor Green
+Write-Host "==> canary is up: $REV (still receiving 0% of traffic)" -ForegroundColor Green
 Write-Host ""
-Write-Host "1) ตรวจ canary ก่อน (ยิงซ้ำ ~40 ครั้งให้ instance อุ่น migration จะได้รันจบ):" -ForegroundColor Cyan
-Write-Host "   curl -s -o /dev/null -w '%{http_code}\n' https://$TAG---$SERVICE-oohrdxzlwq-df.a.run.app/api/health"
+Write-Host "1) Warm it first - migrations finish in the background after startup," -ForegroundColor Cyan
+Write-Host "   so an idle 0% revision never gets there. Hit it about 40 times:" -ForegroundColor Cyan
+Write-Host "   https://$TAG---$SERVICE-oohrdxzlwq-df.a.run.app/api/health"
 Write-Host ""
-Write-Host "2) ดู log ว่า migration ครบ:" -ForegroundColor Cyan
+Write-Host "2) Confirm the migrations ran:" -ForegroundColor Cyan
 Write-Host "   gcloud run services logs read $SERVICE --project $PROJECT --region $REGION | Select-String 'tables ready'"
 Write-Host ""
-Write-Host "3) พอใจแล้วค่อยสลับทราฟฟิกแบบ pinned (อย่าใช้ --to-latest):" -ForegroundColor Cyan
+Write-Host "3) Only then switch traffic, pinned to that revision (never --to-latest):" -ForegroundColor Cyan
 Write-Host "   gcloud run services update-traffic $SERVICE --project $PROJECT --region $REGION --to-revisions $REV=100 --remove-tags $TAG"
 Write-Host ""
-Write-Host "ถ้าต้องถอย: สลับกลับไป revision เดิมด้วยคำสั่งเดียวกัน เปลี่ยนชื่อ revision" -ForegroundColor DarkGray
+Write-Host "To roll back: the same command with the previous revision name." -ForegroundColor DarkGray
