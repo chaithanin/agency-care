@@ -13,6 +13,43 @@ const epoch = (v: unknown): Date | null => {
 };
 const str = (v: unknown): string | null => (v == null ? null : String(v));
 
+/**
+ * respond.io ไม่ส่งเวลาของข้อความมาเลย
+ *
+ * envelope ของ /contact/:id/message/list มีแค่
+ *   messageId · channelMessageId · contactId · channelId · traffic · message · sender · replyTo · status
+ * ไม่มี timestamp, createdAt หรือ sentAt สักตัว (ตรวจกับ workspace จริงแล้ว)
+ * ส่วน status[] ที่ปกติจะมี {value,timestamp} ก็ว่างเปล่า
+ *
+ * แต่ messageId เป็น snowflake ที่ประกอบจากเวลา — id = epoch_seconds × 1e6 + counter
+ * ตรวจกับข้อมูลจริง 1,731 ข้อความแล้ว: ได้ช่วง 2025-05 ถึงเวลาซิงก์ล่าสุดพอดี
+ * และ 18 จาก 24 contact ตรงกับ last_message_at ของ channel ภายใน 2 นาที
+ * (ที่เหลือคลาดเพราะ last_message_at เป็นรายช่องทาง ส่วนเราเทียบรายคน และข้อความถูก cap ไว้)
+ *
+ * ถ้าวันหลัง respond.io เพิ่มฟิลด์เวลามาจริง ค่าจากฟิลด์นั้นจะถูกใช้ก่อนเสมอ
+ */
+const MESSAGE_ID_TIME_DIVISOR = 1_000_000;
+
+export function messageSentAt(m: { timestamp?: unknown; sentAt?: unknown; created_at?: unknown }, messageId: unknown): Date | null {
+  const explicit = epoch(m?.timestamp ?? m?.sentAt ?? m?.created_at);
+  if (explicit) return explicit;
+  try {
+    const seconds = Number(BigInt(messageId as never) / BigInt(MESSAGE_ID_TIME_DIVISOR));
+    // 2015-01-01 .. now+1d — กันค่าที่ไม่ใช่ snowflake หลุดเข้ามาเป็นปี 1970 หรืออนาคตไกล
+    if (seconds > 1_420_070_400 && seconds < Date.now() / 1000 + 86_400) return new Date(seconds * 1000);
+  } catch { /* ไม่ใช่ตัวเลข — ปล่อยเป็น null */ }
+  return null;
+}
+
+/** status มาเป็น array ของ {value,timestamp} — String() ตรง ๆ จะได้ "[object Object]" */
+function statusOf(v: unknown): string | null {
+  if (Array.isArray(v)) {
+    const last = v[v.length - 1] as { value?: unknown } | undefined;
+    return last?.value == null ? null : String(last.value);
+  }
+  return str(v);
+}
+
 @Injectable()
 export class RespondIoService {
   private readonly logger = new Logger(RespondIoService.name);
@@ -136,9 +173,11 @@ export class RespondIoService {
         channelId: m.channelId != null ? Number(m.channelId) : null,
         traffic: str(m.traffic), type: str(m.type),
         text: str(m.message?.text ?? m.text ?? (typeof m.message === 'string' ? m.message : null)),
-        payload: (m.message ?? m) as any,
-        status: str(m.status),
-        sentAt: epoch(m.timestamp ?? m.sentAt ?? m.created_at),
+        // เก็บ envelope ทั้งก้อน (เดิมเก็บแต่ m.message ซึ่งเป็นเนื้อข้อความชั้นใน
+        // ทำให้ sender/status/channelMessageId หายไปทั้งหมด)
+        payload: m as any,
+        status: statusOf(m.status),
+        sentAt: messageSentAt(m, mid),
         syncedAt: new Date(),
       };
       // respond.io message ids exceed INT4 — keep them as BigInt all the way to the column.

@@ -2028,6 +2028,60 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // ── Agency Onboarding (7 phases) ─────────────────────────────
     await this.ensureAgencyOnboardingTables();
+
+    // ── Omnichannel Overview (daily rollup) ──────────────────────
+    await this.ensureOmnichannelTables();
+  }
+
+  /**
+   * ตารางสรุปรายวันของ Omnichannel Overview + ซ่อมเวลาข้อความย้อนหลัง
+   *
+   * respond.io ไม่ส่งเวลาของข้อความมาเลย (envelope มีแค่ messageId, channelId,
+   * traffic, message, sender, status — ตรวจกับ workspace จริงแล้ว) ทำให้ sent_at
+   * ของข้อความที่ซิงก์มาก่อนหน้านี้ว่างทั้งหมด 1,731 แถว และคำนวณ response time ไม่ได้เลย
+   *
+   * แต่ messageId เป็น snowflake ที่ประกอบจากเวลา — id = epoch_seconds × 1e6
+   * เติมย้อนหลังได้ทันทีโดยไม่ต้อง re-sync (ตรวจแล้ว ได้ช่วง 2025-05 ถึงเวลาซิงก์ล่าสุดพอดี)
+   * เงื่อนไข id > 1e15 กันค่าที่ไม่ใช่ snowflake กลายเป็นปี 1970
+   */
+  private async ensureOmnichannelTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "omnichannel_daily_stats" (
+        "id" TEXT PRIMARY KEY,
+        "stat_date" DATE NOT NULL,
+        "channel" TEXT,
+        "contact_type" TEXT,
+        "new_contacts" INTEGER NOT NULL DEFAULT 0,
+        "conversations_opened" INTEGER NOT NULL DEFAULT 0,
+        "conversations_resolved" INTEGER NOT NULL DEFAULT 0,
+        "first_response_sum_sec" INTEGER NOT NULL DEFAULT 0,
+        "first_response_count" INTEGER NOT NULL DEFAULT 0,
+        "response_sum_sec" INTEGER NOT NULL DEFAULT 0,
+        "response_count" INTEGER NOT NULL DEFAULT 0,
+        "resolution_sum_sec" INTEGER NOT NULL DEFAULT 0,
+        "resolution_count" INTEGER NOT NULL DEFAULT 0,
+        "within_5min" INTEGER NOT NULL DEFAULT 0,
+        "within_15min" INTEGER NOT NULL DEFAULT 0,
+        "over_30min" INTEGER NOT NULL DEFAULT 0,
+        "awaiting_reply" INTEGER NOT NULL DEFAULT 0,
+        "messages_in" INTEGER NOT NULL DEFAULT 0,
+        "messages_out" INTEGER NOT NULL DEFAULT 0,
+        "computed_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      // id เป็น TEXT PRIMARY KEY แต่ upsert ใช้ ON CONFLICT กับ unique นี้
+      `ALTER TABLE "omnichannel_daily_stats" ALTER COLUMN "id" SET DEFAULT md5(random()::text || clock_timestamp()::text)`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "omnichannel_daily_stats_date_channel_type_key"
+         ON "omnichannel_daily_stats"("stat_date", coalesce("channel",''), coalesce("contact_type",''))`,
+      `CREATE INDEX IF NOT EXISTS "omnichannel_daily_stats_stat_date_idx" ON "omnichannel_daily_stats"("stat_date")`,
+      // ซ่อมเวลาย้อนหลังจาก messageId — idempotent, แถวที่มี sent_at แล้วไม่ถูกแตะ
+      `UPDATE "respondio_messages"
+          SET "sent_at" = to_timestamp("id" / 1000000.0)
+        WHERE "sent_at" IS NULL AND "id" > 1000000000000000`,
+      `CREATE INDEX IF NOT EXISTS "respondio_messages_sent_at_idx" ON "respondio_messages"("sent_at")`,
+      `CREATE INDEX IF NOT EXISTS "respondio_messages_contact_sent_idx" ON "respondio_messages"("contact_id","sent_at")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('Omnichannel daily stats tables ready');
   }
 
   /** LINE contact/role tables + additive Broadcast columns. CREATE IF NOT EXISTS like other modules. */
