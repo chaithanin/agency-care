@@ -4110,3 +4110,47 @@ model AgencyOnboardingActivity {
   @@index([agencyId, createdAt])
   @@map("agency_onboarding_activities")
 }
+
+// ════════════════════════════════════════════════════════════════
+// Omnichannel Overview — ตารางสรุปรายวัน
+//
+// respond.io API → ตาราง mirror (respondio_*) → ตารางนี้ → หน้า Dashboard
+// หน้า dashboard อ่านจากตารางนี้อย่างเดียว ห้ามเรียก respond.io สดตอนเปิดหน้า
+//
+// เก็บ "ผลรวมกับจำนวน" ไม่เก็บค่าเฉลี่ยสำเร็จรูป — ค่าเฉลี่ยของค่าเฉลี่ย
+// ไม่เท่ากับค่าเฉลี่ยจริง พอรวมข้ามวันตัวเลขจะเพี้ยนทันที
+//
+// สร้างตอนแอปบูตผ่าน PrismaService.ensureOmnichannelTables()
+// ════════════════════════════════════════════════════════════════
+
+model OmnichannelDailyStat {
+  id          String   @id @default(cuid())
+  statDate    DateTime @map("stat_date") @db.Date
+  channel     String? // line | facebook | instagram | outlook | ... | null = รวมทุกช่องทาง
+  contactType String?  @map("contact_type") // customer | agency | sales | null = รวมทุกประเภท
+
+  newContacts           Int @default(0) @map("new_contacts")
+  conversationsOpened   Int @default(0) @map("conversations_opened")
+  conversationsResolved Int @default(0) @map("conversations_resolved")
+
+  firstResponseSumSec Int @default(0) @map("first_response_sum_sec")
+  firstResponseCount  Int @default(0) @map("first_response_count")
+  responseSumSec      Int @default(0) @map("response_sum_sec")
+  responseCount       Int @default(0) @map("response_count")
+  resolutionSumSec    Int @default(0) @map("resolution_sum_sec")
+  resolutionCount     Int @default(0) @map("resolution_count")
+
+  within5min   Int @default(0) @map("within_5min")
+  within15min  Int @default(0) @map("within_15min")
+  over30min    Int @default(0) @map("over_30min")
+  awaitingReply Int @default(0) @map("awaiting_reply")
+
+  messagesIn  Int @default(0) @map("messages_in")
+  messagesOut Int @default(0) @map("messages_out")
+
+  computedAt DateTime @default(now()) @map("computed_at")
+
+  @@unique([statDate, channel, contactType])
+  @@index([statDate])
+  @@map("omnichannel_daily_stats")
+}
