@@ -2019,6 +2019,67 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // ── Agency Promotion Management ─────────────────────────────
     await this.ensureAgencyPromotionTables();
+
+    // ── respond.io integration (read-only mirror tables) ─────────
+    await this.ensureRespondIoTables();
+  }
+
+  /** respond.io mirror tables — created IF NOT EXISTS like every other module (no prisma migrate). */
+  private async ensureRespondIoTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "respondio_contacts" (
+        "id" INTEGER PRIMARY KEY,
+        "first_name" TEXT, "last_name" TEXT, "phone" TEXT, "email" TEXT, "language" TEXT,
+        "country_code" TEXT, "profile_pic" TEXT, "lifecycle" TEXT, "status" TEXT,
+        "assignee_id" INTEGER, "assignee_name" TEXT, "tags" TEXT[] DEFAULT '{}', "custom_fields" JSONB,
+        "remote_created_at" TIMESTAMP(3), "synced_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "respondio_contacts_phone_idx" ON "respondio_contacts"("phone")`,
+      `CREATE INDEX IF NOT EXISTS "respondio_contacts_email_idx" ON "respondio_contacts"("email")`,
+      `CREATE TABLE IF NOT EXISTS "respondio_contact_channels" (
+        "id" INTEGER PRIMARY KEY,
+        "contact_id" INTEGER NOT NULL,
+        "name" TEXT, "source" TEXT, "meta" JSONB,
+        "last_message_at" TIMESTAMP(3), "last_incoming_message_at" TIMESTAMP(3),
+        "synced_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "respondio_contact_channels_contact_id_idx" ON "respondio_contact_channels"("contact_id")`,
+      `CREATE TABLE IF NOT EXISTS "respondio_messages" (
+        "id" INTEGER PRIMARY KEY,
+        "contact_id" INTEGER NOT NULL,
+        "channel_id" INTEGER, "traffic" TEXT, "type" TEXT, "text" TEXT, "payload" JSONB, "status" TEXT,
+        "sent_at" TIMESTAMP(3), "synced_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "respondio_messages_contact_id_sent_at_idx" ON "respondio_messages"("contact_id","sent_at")`,
+      `CREATE TABLE IF NOT EXISTS "respondio_users" (
+        "id" INTEGER PRIMARY KEY, "first_name" TEXT, "last_name" TEXT, "email" TEXT,
+        "synced_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE TABLE IF NOT EXISTS "respondio_channels" (
+        "id" INTEGER PRIMARY KEY, "name" TEXT, "source" TEXT, "meta" JSONB,
+        "synced_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE TABLE IF NOT EXISTS "respondio_custom_fields" (
+        "id" INTEGER PRIMARY KEY, "name" TEXT, "type" TEXT, "meta" JSONB,
+        "synced_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE TABLE IF NOT EXISTS "respondio_contact_links" (
+        "respondio_contact_id" INTEGER PRIMARY KEY,
+        "customer_lead_id" TEXT, "agency_id" TEXT, "matched_by" TEXT NOT NULL,
+        "linked_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "respondio_contact_links_customer_lead_id_idx" ON "respondio_contact_links"("customer_lead_id")`,
+      `CREATE INDEX IF NOT EXISTS "respondio_contact_links_agency_id_idx" ON "respondio_contact_links"("agency_id")`,
+      `CREATE TABLE IF NOT EXISTS "respondio_sync_runs" (
+        "id" TEXT PRIMARY KEY,
+        "resource" TEXT NOT NULL,
+        "started_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "finished_at" TIMESTAMP(3), "ok" BOOLEAN NOT NULL DEFAULT false, "fetched" INTEGER NOT NULL DEFAULT 0, "error" TEXT
+      )`,
+      `CREATE INDEX IF NOT EXISTS "respondio_sync_runs_resource_started_at_idx" ON "respondio_sync_runs"("resource","started_at")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('respond.io tables ready');
   }
 
   /**

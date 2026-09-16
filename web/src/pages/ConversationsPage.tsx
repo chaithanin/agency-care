@@ -1,0 +1,191 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Box, Button, Chip, CircularProgress, Dialog, DialogContent, DialogTitle, Divider, IconButton,
+  MenuItem, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography, Alert, Autocomplete,
+} from '@mui/material';
+import CloseRoundedIcon from '@mui/icons-material/Close';
+import SyncRoundedIcon from '@mui/icons-material/Sync';
+import LinkRoundedIcon from '@mui/icons-material/Link';
+import LinkOffRoundedIcon from '@mui/icons-material/LinkOff';
+import { Link as RouterLink } from 'react-router-dom';
+import { respondio, RioContact, RioContactDetail, RioMessage, RioStatus } from '../api/respondio';
+import { api, errMsg } from '../api/client';
+import { toast } from '../components/toast';
+
+const fmt = (s?: string | null) => (s ? new Date(s).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
+
+export default function ConversationsPage() {
+  const [status, setStatus] = useState<RioStatus | null>(null);
+  const [rows, setRows] = useState<RioContact[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [search, setSearch] = useState('');
+  const [fStatus, setFStatus] = useState('');
+  const [fMatched, setFMatched] = useState('');
+  const [openId, setOpenId] = useState<number | null>(null);
+
+  const load = useCallback(() => {
+    setLoading(true);
+    const params: Record<string, string> = {};
+    if (search.trim()) params.search = search.trim();
+    if (fStatus) params.status = fStatus;
+    if (fMatched) params.matched = fMatched;
+    Promise.all([
+      respondio.contacts(params).then(setRows).catch(() => setRows([])),
+      respondio.status().then(setStatus).catch(() => {}),
+    ]).finally(() => setLoading(false));
+  }, [search, fStatus, fMatched]);
+  useEffect(() => { const t = setTimeout(load, search ? 300 : 0); return () => clearTimeout(t); }, [load, search]);
+
+  const doSync = async () => {
+    setSyncing(true);
+    try { const r = await respondio.sync(); toast.success(`Synced ${r.fetched} contacts`); load(); }
+    catch (e) { toast.error(errMsg(e)); } finally { setSyncing(false); }
+  };
+
+  return (
+    <Box>
+      <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
+        <Typography variant="h5" fontWeight={700}>Conversations</Typography>
+        <Stack direction="row" spacing={1} alignItems="center">
+          <Button size="small" component={RouterLink} to="/settings/respondio" variant="text">Settings</Button>
+          <Button size="small" variant="contained" startIcon={syncing ? <CircularProgress size={14} /> : <SyncRoundedIcon />}
+            disabled={syncing || !status?.configured} onClick={doSync}>Sync now</Button>
+        </Stack>
+      </Stack>
+
+      {status && !status.configured && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          respond.io isn't connected yet. Add the <code>respondio-api-token</code> secret and redeploy, then Sync.
+        </Alert>
+      )}
+      {status?.configured && (
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
+          {status.contacts} contacts · {status.matched} matched to a customer · last sync {status.lastSync ? `${fmt(status.lastSync.at)} (${status.lastSync.ok ? 'ok' : 'failed'})` : 'never'}
+        </Typography>
+      )}
+
+      <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} mb={2}>
+        <TextField fullWidth size="small" placeholder="Search name / email / phone" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <TextField select size="small" label="Status" value={fStatus} onChange={(e) => setFStatus(e.target.value)} sx={{ minWidth: 140 }}>
+          <MenuItem value="">All</MenuItem><MenuItem value="open">Open</MenuItem><MenuItem value="close">Closed</MenuItem>
+        </TextField>
+        <TextField select size="small" label="Matched" value={fMatched} onChange={(e) => setFMatched(e.target.value)} sx={{ minWidth: 150 }}>
+          <MenuItem value="">All</MenuItem><MenuItem value="yes">Matched</MenuItem><MenuItem value="no">Unmatched</MenuItem>
+        </TextField>
+      </Stack>
+
+      <Paper variant="outlined">
+        {loading ? <Box sx={{ textAlign: 'center', py: 5 }}><CircularProgress /></Box> : (
+          <Table size="small">
+            <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}>
+              <TableCell>Name</TableCell><TableCell>Channels</TableCell><TableCell>Lifecycle</TableCell>
+              <TableCell>Status</TableCell><TableCell>Assignee</TableCell><TableCell>Match</TableCell>
+            </TableRow></TableHead>
+            <TableBody>
+              {rows.map((r) => (
+                <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => setOpenId(r.id)}>
+                  <TableCell><Typography variant="body2" fontWeight={600}>{r.name}</Typography>
+                    <Typography variant="caption" color="text.secondary">{r.email || r.phone || ''}</Typography></TableCell>
+                  <TableCell>{r.sources.map((s) => <Chip key={s} size="small" label={s} sx={{ mr: 0.5, height: 18, fontSize: 10 }} />)}</TableCell>
+                  <TableCell><Typography variant="caption">{r.lifecycle || '—'}</Typography></TableCell>
+                  <TableCell><Chip size="small" label={r.status || '—'} color={r.status === 'open' ? 'success' : 'default'} variant="outlined" sx={{ height: 18, fontSize: 10 }} /></TableCell>
+                  <TableCell><Typography variant="caption">{r.assignee || '—'}</Typography></TableCell>
+                  <TableCell>{r.matched
+                    ? <Chip size="small" color="primary" label={`Matched (${r.matchedBy})`} sx={{ height: 18, fontSize: 10 }} />
+                    : <Chip size="small" variant="outlined" label="Unmatched" sx={{ height: 18, fontSize: 10 }} />}</TableCell>
+                </TableRow>
+              ))}
+              {rows.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4, color: 'text.secondary' }}>No conversations{status?.configured ? ' — run Sync to pull from respond.io' : ''}</TableCell></TableRow>}
+            </TableBody>
+          </Table>
+        )}
+      </Paper>
+
+      {openId != null && <ContactDialog id={openId} onClose={() => setOpenId(null)} onChanged={load} />}
+    </Box>
+  );
+}
+
+function ContactDialog({ id, onClose, onChanged }: { id: number; onClose: () => void; onChanged: () => void }) {
+  const [c, setC] = useState<RioContactDetail | null>(null);
+  const [msgs, setMsgs] = useState<RioMessage[]>([]);
+  const [leadOpts, setLeadOpts] = useState<{ id: string; name: string; phone: string | null }[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(() => {
+    respondio.contact(id).then(setC).catch(() => {});
+    respondio.messages(id).then(setMsgs).catch(() => {});
+  }, [id]);
+  useEffect(() => { load(); }, [load]);
+
+  const searchLeads = async (q: string) => {
+    if (q.trim().length < 2) return;
+    try { const { data } = await api.get<{ id: string; name: string; phone: string | null }[]>(`/deals/lead-search?q=${encodeURIComponent(q)}`); setLeadOpts(data); } catch { /* ignore */ }
+  };
+  const linkTo = async (leadId: string) => {
+    setBusy(true);
+    try { await respondio.link(id, { customerLeadId: leadId }); toast.success('Linked'); load(); onChanged(); }
+    catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+  };
+  const unlink = async () => {
+    setBusy(true);
+    try { await respondio.unlink(id); toast.success('Unlinked'); load(); onChanged(); }
+    catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+  };
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center">
+        <Typography fontWeight={700}>{c?.name ?? 'Contact'}</Typography>
+        <IconButton onClick={onClose}><CloseRoundedIcon /></IconButton></Stack></DialogTitle>
+      <DialogContent dividers>
+        {!c ? <Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress size={26} /></Box> : (
+          <Stack spacing={1.5}>
+            <Typography variant="caption" color="text.secondary">
+              {[c.email, c.phone, c.countryCode, c.language].filter(Boolean).join(' · ')}
+            </Typography>
+            <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+              {c.channels.map((ch) => <Chip key={ch.id} size="small" label={`${ch.source ?? ''}${ch.name ? `: ${ch.name}` : ''}`} sx={{ height: 20 }} />)}
+              {c.lifecycle && <Chip size="small" variant="outlined" label={c.lifecycle} sx={{ height: 20 }} />}
+              {c.status && <Chip size="small" color={c.status === 'open' ? 'success' : 'default'} variant="outlined" label={c.status} sx={{ height: 20 }} />}
+            </Stack>
+
+            {/* Match to a customer */}
+            <Box sx={{ p: 1, borderRadius: 1, bgcolor: 'action.hover' }}>
+              {c.link?.customerLeadId ? (
+                <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}>
+                  <Typography variant="body2">Matched to <b>{c.link.lead?.name ?? c.link.customerLeadId}</b> <Typography component="span" variant="caption" color="text.secondary">({c.link.matchedBy})</Typography></Typography>
+                  <Stack direction="row" spacing={0.5}>
+                    {c.link.lead && <Button size="small" component={RouterLink} to={`/customers/${c.link.lead.id}`} target="_blank">Open</Button>}
+                    <Tooltip title="Unlink"><IconButton size="small" disabled={busy} onClick={unlink}><LinkOffRoundedIcon fontSize="small" /></IconButton></Tooltip>
+                  </Stack>
+                </Stack>
+              ) : (
+                <Stack direction="row" alignItems="center" spacing={1}>
+                  <LinkRoundedIcon fontSize="small" color="action" />
+                  <Autocomplete fullWidth size="small" options={leadOpts} value={null}
+                    getOptionLabel={(o) => `${o.name}${o.phone ? ` · ${o.phone}` : ''}`}
+                    onInputChange={(_, v) => searchLeads(v)} onChange={(_, v) => v?.id && linkTo(v.id)}
+                    renderInput={(p) => <TextField {...p} label="Match to a customer (type name/phone)" />} />
+                </Stack>
+              )}
+            </Box>
+
+            <Divider>Messages ({msgs.length})</Divider>
+            <Stack spacing={0.75} sx={{ maxHeight: 320, overflowY: 'auto' }}>
+              {msgs.map((m) => (
+                <Box key={m.id} sx={{ alignSelf: m.traffic === 'outgoing' ? 'flex-end' : 'flex-start', maxWidth: '85%',
+                  p: 1, borderRadius: 1.5, bgcolor: m.traffic === 'outgoing' ? 'primary.light' : 'action.selected' }}>
+                  <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{m.text || `[${m.type ?? 'message'}]`}</Typography>
+                  <Typography variant="caption" color="text.secondary">{fmt(m.sentAt)}{m.status ? ` · ${m.status}` : ''}</Typography>
+                </Box>
+              ))}
+              {msgs.length === 0 && <Typography variant="body2" color="text.secondary" sx={{ py: 2, textAlign: 'center' }}>No messages synced.</Typography>}
+            </Stack>
+          </Stack>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}

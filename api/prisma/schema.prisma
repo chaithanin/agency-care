@@ -3815,3 +3815,129 @@ model AgencyPromotionSequence {
 
   @@map("agency_promotion_sequences")
 }
+
+// ============================================================
+// respond.io integration — read-only mirror tables (respondio_*)
+// Raw data pulled from respond.io kept SEPARATE from the core CRM tables so a
+// sync can never damage existing data and the matching logic can be re-run.
+// Tables are created inline at boot (ensureRespondIoTables) like other modules.
+// ============================================================
+model RespondIoContact {
+  id            Int       @id // id from respond.io
+  firstName     String?   @map("first_name")
+  lastName      String?   @map("last_name")
+  phone         String?
+  email         String?
+  language      String?
+  countryCode   String?   @map("country_code")
+  profilePic    String?   @map("profile_pic")
+  lifecycle     String?
+  status        String? // open / close
+  assigneeId    Int?      @map("assignee_id")
+  assigneeName  String?   @map("assignee_name")
+  tags          String[]  @default([])
+  customFields  Json?     @map("custom_fields")
+  remoteCreated DateTime? @map("remote_created_at")
+  syncedAt      DateTime  @default(now()) @map("synced_at")
+
+  channels RespondIoContactChannel[]
+  messages RespondIoMessage[]
+  link     RespondIoContactLink?
+
+  @@index([phone])
+  @@index([email])
+  @@map("respondio_contacts")
+}
+
+model RespondIoContactChannel {
+  id                    Int       @id
+  contactId             Int       @map("contact_id")
+  name                  String?
+  source                String?
+  meta                  Json?
+  lastMessageAt         DateTime? @map("last_message_at")
+  lastIncomingMessageAt DateTime? @map("last_incoming_message_at")
+  syncedAt              DateTime  @default(now()) @map("synced_at")
+
+  contact RespondIoContact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@index([contactId])
+  @@map("respondio_contact_channels")
+}
+
+model RespondIoMessage {
+  id        Int       @id
+  contactId Int       @map("contact_id")
+  channelId Int?      @map("channel_id")
+  traffic   String? // incoming / outgoing
+  type      String? // text / attachment / email / ...
+  text      String?
+  payload   Json?
+  status    String? // sent / delivered / read / failed
+  sentAt    DateTime? @map("sent_at")
+  syncedAt  DateTime  @default(now()) @map("synced_at")
+
+  contact RespondIoContact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@index([contactId, sentAt])
+  @@map("respondio_messages")
+}
+
+model RespondIoUser {
+  id        Int      @id
+  firstName String?  @map("first_name")
+  lastName  String?  @map("last_name")
+  email     String?
+  syncedAt  DateTime @default(now()) @map("synced_at")
+
+  @@map("respondio_users")
+}
+
+model RespondIoChannel {
+  id       Int      @id
+  name     String?
+  source   String?
+  meta     Json?
+  syncedAt DateTime @default(now()) @map("synced_at")
+
+  @@map("respondio_channels")
+}
+
+model RespondIoCustomField {
+  id       Int      @id
+  name     String?
+  type     String?
+  meta     Json?
+  syncedAt DateTime @default(now()) @map("synced_at")
+
+  @@map("respondio_custom_fields")
+}
+
+// Match a respond.io contact to a CustomerLead / Agency in the system
+model RespondIoContactLink {
+  respondIoContactId Int      @id @map("respondio_contact_id")
+  customerLeadId     String?  @map("customer_lead_id")
+  agencyId           String?  @map("agency_id")
+  matchedBy          String   @map("matched_by") // phone / email / manual / created
+  linkedAt           DateTime @default(now()) @map("linked_at")
+
+  contact RespondIoContact @relation(fields: [respondIoContactId], references: [id], onDelete: Cascade)
+
+  @@index([customerLeadId])
+  @@index([agencyId])
+  @@map("respondio_contact_links")
+}
+
+// One row per sync run — for history + incremental
+model RespondIoSyncRun {
+  id         String    @id @default(cuid())
+  resource   String
+  startedAt  DateTime  @default(now()) @map("started_at")
+  finishedAt DateTime? @map("finished_at")
+  ok         Boolean   @default(false)
+  fetched    Int       @default(0)
+  error      String?
+
+  @@index([resource, startedAt])
+  @@map("respondio_sync_runs")
+}

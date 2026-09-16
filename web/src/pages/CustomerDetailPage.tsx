@@ -23,6 +23,8 @@ import QuotationTab from '../components/QuotationTab';
 import DealTimeline from '../components/DealTimeline';
 import LeadPhotosTab from '../components/LeadPhotosTab';
 import OfficeVisitReportsTab from '../components/OfficeVisitReportsTab';
+import LeadConversationsTab from '../components/LeadConversationsTab';
+import { useAuth } from '../auth/AuthContext';
 import { channelLabel } from '../api/officeVisits';
 
 const LEAD_SOURCE_LABEL: Record<string, string> = { agency: 'Agency', online: 'Online', walk_in: 'Walk-in', other: 'Other' };
@@ -39,7 +41,7 @@ const PIPELINE = ['lead', 'prospect', 'customer'];
 const PIPELINE_LABEL: Record<string, string> = { lead: 'Lead', prospect: 'Prospect', customer: 'Customer' };
 // tabs implemented now vs planned (kept visible so the structure matches the spec)
 const TABS = ['Home', 'General Note', 'Office Visit Reports', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'Photo Evidence', 'Activity', 'Quotation', 'Sales Order', 'Contract'];
-const IMPLEMENTED = new Set(['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'General Note', 'Photo Evidence', 'Activity', 'Office Visit Reports', 'Quotation', 'Sales Order', 'Contract']);
+const IMPLEMENTED = new Set(['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'General Note', 'Photo Evidence', 'Activity', 'Office Visit Reports', 'Conversations', 'Quotation', 'Sales Order', 'Contract']);
 // map tab name → generic record kind (Quotation/Sales Order use the custom QuotationTab)
 const TAB_KIND: Record<string, string> = { Contact: 'contact', Address: 'address', Deal: 'deal', Task: 'task', 'General Note': 'conversation', Contract: 'contract' };
 const QUOTE_KIND: Record<string, string> = { Quotation: 'quotation', 'Sales Order': 'sales_order' };
@@ -52,7 +54,11 @@ export default function CustomerDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [searchParams] = useSearchParams();
-  const initialTab = TABS.includes(searchParams.get('tab') || '') ? (searchParams.get('tab') as string) : 'Home';
+  const { user } = useAuth();
+  // respond.io Conversations tab is manager-only (matches the Communication menu + server @Roles).
+  const isManager = ['admin', 'manager', 'super_admin'].includes(user?.role ?? '');
+  const visibleTabs = isManager ? [...TABS, 'Conversations'] : TABS;
+  const initialTab = visibleTabs.includes(searchParams.get('tab') || '') ? (searchParams.get('tab') as string) : 'Home';
   const [tab, setTab] = useState(initialTab);
   const [editOpen, setEditOpen] = useState(false);
   const [convertOpen, setConvertOpen] = useState(false);
@@ -130,7 +136,7 @@ export default function CustomerDetailPage() {
         <Grid item xs={12} md={8}>
           <Paper sx={{ mb: 2 }}>
             <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" scrollButtons="auto">
-              {TABS.map((tname) => (
+              {visibleTabs.map((tname) => (
                 <Tab key={tname} value={tname}
                   label={<Stack direction="row" spacing={0.5} alignItems="center"><span>{tname}</span>{!IMPLEMENTED.has(tname) && <Chip label="soon" size="small" sx={{ height: 14, fontSize: 8 }} />}</Stack>} />
               ))}
@@ -196,6 +202,7 @@ export default function CustomerDetailPage() {
             )}
             {tab === 'Photo Evidence' && <LeadPhotosTab leadId={c.id} />}
             {tab === 'Office Visit Reports' && <OfficeVisitReportsTab leadId={c.id} />}
+            {tab === 'Conversations' && <LeadConversationsTab leadId={c.id} />}
             {QUOTE_KIND[tab] && <QuotationTab customerId={c.id} kind={QUOTE_KIND[tab]} />}
             {tab === 'Activity' && (
               <Box>

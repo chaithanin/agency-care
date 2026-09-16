@@ -60,6 +60,8 @@ const AgencyPromotionTemplatesPage = lazy(() => import('./pages/AgencyPromotionT
 const LeadsRegistrationReportPage = lazy(() => import('./pages/LeadsRegistrationReportPage'));
 const StaffCalendarPage = lazy(() => import('./pages/StaffCalendarPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+const ConversationsPage = lazy(() => import('./pages/ConversationsPage'));
+const RespondIoSettingsPage = lazy(() => import('./pages/RespondIoSettingsPage'));
 const DailyComplianceSettingsPage = lazy(() => import('./pages/DailyComplianceSettingsPage'));
 const ManagementDashboard = lazy(() => import('./pages/management/ManagementDashboard'));
 const ManagementTasks = lazy(() => import('./pages/management/ManagementTasks'));
@@ -195,6 +197,8 @@ export default function App() {
             <Route path="/reports" element={<ReportsHub />} />
             <Route path="/leave" element={<LeavePage />} />
             <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/conversations" element={<ConversationsPage />} />
+            <Route path="/settings/respondio" element={<RespondIoSettingsPage />} />
             <Route path="/daily-compliance-settings" element={<DailyComplianceSettingsPage />} />
             <Route path="/management" element={<ManagementDashboard />} />
             <Route path="/management/tasks" element={<ManagementTasks />} />
