@@ -98,6 +98,13 @@ jobs:
             --set-env-vars "GCS_BUCKET=${BUCKET},ANALYTICS_PROVIDER=gemini,CORS_ORIGIN=*,JWT_ACCESS_TTL=15m,JWT_REFRESH_TTL=7d,CTN_WEBHOOK_URL=https://ctn-booking-mzapico4uq-as.a.run.app/api/v1/webhooks/agency-care,CTN_SSO_ISSUER=https://agency-care.chaithanin.com,CTN_SSO_AUDIENCE=ctn-bookingnow,CTN_APP_URL=https://booking.chaithanin.com" \
             --set-secrets "DATABASE_URL=agency-database-url:latest,JWT_ACCESS_SECRET=agency-jwt-access:latest,JWT_REFRESH_SECRET=agency-jwt-refresh:latest,GOOGLE_MAPS_API_KEY=agency-maps-key:latest,CTN_SSO_PRIVATE_KEY=ctn-sso-private-key:latest,CTN_WEBHOOK_SECRET=ctn-webhook-secret:latest"
 
+          # ถ้า service เคยถูกปักทราฟฟิกไว้ที่ revision ใดโดยเฉพาะ (LATEST_REVISION = None)
+          # คำสั่ง deploy ด้านบนจะสร้าง revision ใหม่แต่ "ไม่" ส่งทราฟฟิกให้ ต้องสั่ง --to-latest เอง
+          gcloud run services update-traffic "$SERVICE" \
+            --project "$PROJECT_ID" \
+            --region "$REGION" \
+            --to-latest
+
       - name: ตรวจสุขภาพหลัง deploy
         if: steps.guard.outputs.mode != 'none'
         run: |
@@ -117,10 +124,23 @@ jobs:
           done
           [ "$CODE" = "200" ] || { echo "::error::health check ไม่ผ่าน (HTTP $CODE)"; exit 1; }
 
+          # revision ที่รับทราฟฟิกจริง ต้องเป็นตัวล่าสุด ไม่งั้นแปลว่าโค้ดใหม่ยังไม่ขึ้น
+          LATEST=$(gcloud run services describe "$SERVICE" \
+            --project "$PROJECT_ID" --region "$REGION" \
+            --format='value(status.latestReadyRevisionName)')
+          SERVING=$(gcloud run services describe "$SERVICE" \
+            --project "$PROJECT_ID" --region "$REGION" \
+            --format='value(status.traffic[0].revisionName)')
+          echo "latest=$LATEST serving=$SERVING"
+          [ "$SERVING" = "$LATEST" ] || {
+            echo "::error::ทราฟฟิกยังอยู่ที่ $SERVING ไม่ใช่ revision ล่าสุด $LATEST"
+            exit 1
+          }
+
           {
             echo "### Deploy สำเร็จ"
             echo ""
             echo "- Service: \`$SERVICE\` ($REGION)"
             echo "- URL: $URL"
-            echo "- Revision: $(gcloud run services describe "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --format='value(status.latestReadyRevisionName)')"
+            echo "- Revision: $LATEST (รับทราฟฟิก 100%)"
           } >> "$GITHUB_STEP_SUMMARY"

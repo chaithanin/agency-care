@@ -25,4 +25,13 @@ gcloud run deploy $SERVICE `
   # --- secret ตัวเลือกเพิ่มเติม (สร้าง secret ก่อน แล้วต่อท้ายบรรทัดบนด้วย ,) ---
   # ,GEMINI_API_KEY=agency-gemini-key:latest,LINE_CHANNEL_ACCESS_TOKEN=agency-line-token:latest
 
+# ===== สลับทราฟฟิกไป revision ล่าสุด =====
+# ถ้า service เคยถูกปักทราฟฟิกไว้ที่ revision ใดโดยเฉพาะ (LATEST_REVISION = None)
+# คำสั่ง deploy ด้านบนจะสร้าง revision ใหม่แต่ "ไม่" ส่งทราฟฟิกให้ ต้องสั่ง --to-latest เอง
+Write-Host "==> สลับทราฟฟิก 100% ไป revision ล่าสุด ..." -ForegroundColor Cyan
+gcloud run services update-traffic $SERVICE `
+  --project $PROJECT `
+  --region $REGION `
+  --to-latest
+
 Write-Host "==> เสร็จ! ดู URL ด้านบน (https://$SERVICE-xxxx.a.run.app)" -ForegroundColor Green
