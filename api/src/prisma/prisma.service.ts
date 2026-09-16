@@ -2025,6 +2025,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // ── LINE Contacts & Audience Management ──────────────────────
     await this.ensureLineContactTables();
+
+    // ── Agency Onboarding (7 phases) ─────────────────────────────
+    await this.ensureAgencyOnboardingTables();
   }
 
   /** LINE contact/role tables + additive Broadcast columns. CREATE IF NOT EXISTS like other modules. */
@@ -2076,6 +2079,78 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     ];
     for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
     this.logger.log('LINE contact tables ready');
+  }
+
+  /**
+   * ตารางของโมดูล Agency Onboarding 7 เฟส — เพิ่มของใหม่อย่างเดียว ไม่แตะตารางเดิม
+   * (agency_onboardings ของ checklist ชุดเก่ายังอยู่ครบและยังใช้งานได้)
+   *
+   * สถานะ New / In Progress / Waiting Agency / Need Attention คำนวณจาก audit log
+   * จึงไม่มีคอลัมน์เก็บสถานะหรือเวลาเคลื่อนไหวในตารางนี้
+   */
+  private async ensureAgencyOnboardingTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "agency_onboarding_phases" (
+        "id" TEXT PRIMARY KEY,
+        "agency_id" TEXT NOT NULL UNIQUE,
+        "employee_id" TEXT,
+        "checklist" JSONB NOT NULL DEFAULT '{}',
+        "data" JSONB NOT NULL DEFAULT '{}',
+        "completed_at" TIMESTAMP(3),
+        "completed_by_id" TEXT,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "agency_onboarding_phases_employee_id_idx" ON "agency_onboarding_phases"("employee_id")`,
+      `CREATE TABLE IF NOT EXISTS "agency_onboarding_documents" (
+        "id" TEXT PRIMARY KEY,
+        "agency_id" TEXT NOT NULL,
+        "doc_key" TEXT NOT NULL,
+        "status" TEXT NOT NULL DEFAULT 'missing',
+        "file_path" TEXT, "file_name" TEXT,
+        "uploaded_by_id" TEXT, "uploaded_at" TIMESTAMP(3),
+        "verified_by_id" TEXT, "verified_at" TIMESTAMP(3), "verify_note" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "agency_onboarding_documents_agency_id_doc_key_key"
+         ON "agency_onboarding_documents"("agency_id","doc_key")`,
+      `CREATE TABLE IF NOT EXISTS "agency_onboarding_bank" (
+        "id" TEXT PRIMARY KEY,
+        "agency_id" TEXT NOT NULL UNIQUE,
+        "account_type" TEXT, "bank_name" TEXT, "account_name" TEXT, "account_number" TEXT,
+        "verified_by_id" TEXT, "verified_at" TIMESTAMP(3), "updated_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE TABLE IF NOT EXISTS "agency_onboarding_agreements" (
+        "id" TEXT PRIMARY KEY,
+        "agency_id" TEXT NOT NULL UNIQUE,
+        "stage" TEXT NOT NULL DEFAULT 'not_started',
+        "file_path" TEXT, "file_name" TEXT,
+        "uploaded_by_id" TEXT, "uploaded_at" TIMESTAMP(3),
+        "verified_by_id" TEXT, "verified_at" TIMESTAMP(3),
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE TABLE IF NOT EXISTS "agency_onboarding_activities" (
+        "id" TEXT PRIMARY KEY,
+        "agency_id" TEXT NOT NULL,
+        "type" TEXT NOT NULL,
+        "notes" TEXT, "customer_name" TEXT,
+        "value" DECIMAL(14,2), "next_follow_up" TIMESTAMP(3),
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "agency_onboarding_activities_agency_id_created_at_idx"
+         ON "agency_onboarding_activities"("agency_id","created_at")`,
+      // ตัวนับ Waiting Agency อ่านจาก audit log — index นี้ทำให้หาเหตุการณ์ล่าสุดเร็ว
+      `CREATE INDEX IF NOT EXISTS "audit_logs_entity_entity_id_created_at_idx"
+         ON "audit_logs"("entity","entity_id","created_at")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('Agency onboarding (7-phase) tables ready');
   }
 
   /** respond.io mirror tables — created IF NOT EXISTS like every other module (no prisma migrate). */

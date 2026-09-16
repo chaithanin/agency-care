@@ -4017,3 +4017,96 @@ model LineContactRole {
   @@index([employeeId])
   @@map("line_contact_roles")
 }
+
+// ════════════════════════════════════════════════════════════════
+// Agency Onboarding — 7-phase workflow
+//
+// เพิ่มของใหม่อย่างเดียว ไม่แตะ model เดิม (จึงไม่ประกาศ relation กับ Agency)
+// ตารางสร้างตอนแอปบูตผ่าน PrismaService.ensureAgencyOnboardingTables()
+// แบบ CREATE TABLE IF NOT EXISTS เหมือนโมดูลอื่น — ไม่ใช้ prisma migrate deploy
+//
+// สถานะ (New / In Progress / Waiting Agency / Need Attention) เป็นค่าที่ระบบ
+// คำนวณจาก audit log จึงไม่มีคอลัมน์เก็บสถานะหรือเวลาเคลื่อนไหวในตารางนี้
+// ════════════════════════════════════════════════════════════════
+
+model AgencyOnboardingPhase {
+  id            String    @id @default(cuid())
+  agencyId      String    @unique @map("agency_id")
+  employeeId    String?   @map("employee_id") // assigned seller
+  checklist     Json      @default("{}") // { itemKey: { done, at, by } }
+  data          Json      @default("{}") // { phase2: {...}, phase3: {...}, ... }
+  completedAt   DateTime? @map("completed_at")
+  completedById String?   @map("completed_by_id")
+  createdById   String?   @map("created_by_id")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  @@index([employeeId])
+  @@map("agency_onboarding_phases")
+}
+
+model AgencyOnboardingDocument {
+  id           String    @id @default(cuid())
+  agencyId     String    @map("agency_id")
+  docKey       String    @map("doc_key")
+  status       String    @default("missing") // missing|uploaded|under_review|verified|rejected
+  filePath     String?   @map("file_path") // private-bucket object path
+  fileName     String?   @map("file_name")
+  uploadedById String?   @map("uploaded_by_id")
+  uploadedAt   DateTime? @map("uploaded_at")
+  verifiedById String?   @map("verified_by_id")
+  verifiedAt   DateTime? @map("verified_at")
+  verifyNote   String?   @map("verify_note")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  @@unique([agencyId, docKey])
+  @@map("agency_onboarding_documents")
+}
+
+model AgencyOnboardingBank {
+  id            String    @id @default(cuid())
+  agencyId      String    @unique @map("agency_id")
+  accountType   String?   @map("account_type") // company | owner_personal
+  bankName      String?   @map("bank_name")
+  accountName   String?   @map("account_name")
+  accountNumber String?   @map("account_number")
+  verifiedById  String?   @map("verified_by_id")
+  verifiedAt    DateTime? @map("verified_at")
+  updatedById   String?   @map("updated_by_id")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  @@map("agency_onboarding_bank")
+}
+
+model AgencyOnboardingAgreement {
+  id           String    @id @default(cuid())
+  agencyId     String    @unique @map("agency_id")
+  stage        String    @default("not_started") // not_started|sent_support|preparing|waiting_signature|signed
+  filePath     String?   @map("file_path")
+  fileName     String?   @map("file_name")
+  uploadedById String?   @map("uploaded_by_id")
+  uploadedAt   DateTime? @map("uploaded_at")
+  verifiedById String?   @map("verified_by_id")
+  verifiedAt   DateTime? @map("verified_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  @@map("agency_onboarding_agreements")
+}
+
+model AgencyOnboardingActivity {
+  id           String    @id @default(cuid())
+  agencyId     String    @map("agency_id")
+  type         String // Meeting|Call|Visit|Customer Feedback|Opportunity|Agency Request|Issue|Closing Result
+  notes        String?
+  customerName String?   @map("customer_name")
+  value        Decimal?  @db.Decimal(14, 2)
+  nextFollowUp DateTime? @map("next_follow_up")
+  createdById  String?   @map("created_by_id")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  @@index([agencyId, createdAt])
+  @@map("agency_onboarding_activities")
+}

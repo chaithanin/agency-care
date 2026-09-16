@@ -55,6 +55,7 @@ import { AiRiskModule } from './ai-risk/ai-risk.module';
 import { AiForecastModule } from './ai-forecast/ai-forecast.module';
 import { AiHealthModule } from './ai-health/ai-health.module';
 import { OnboardingModule } from './onboarding/onboarding.module';
+import { AgencyOnboardingModule } from './agency-onboarding/agency-onboarding.module';
 import { ProjectModule } from './project/project.module';
 import { AgencyMatrixModule } from './agency-matrix/agency-matrix.module';
 import { AgencyPromotionModule } from './agency-promotion/agency-promotion.module';
@@ -161,6 +162,7 @@ import { LegacyModule } from './legacy/legacy.module';
     AiForecastModule,
     AiHealthModule,
     OnboardingModule,
+    AgencyOnboardingModule,
     ProjectModule,
     AgencyMatrixModule,
     PeopleModule,

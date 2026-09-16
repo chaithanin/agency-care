@@ -90,7 +90,9 @@ const BroadcastPage = lazy(() => import('./pages/BroadcastPage'));
 const AppointmentPage = lazy(() => import('./pages/AppointmentPage'));
 const DepositTrackingPage = lazy(() => import('./pages/DepositTrackingPage'));
 const AiHub = lazy(() => import('./pages/AiHub'));
-const OnboardingPage = lazy(() => import('./pages/OnboardingPage'));
+// Onboarding: 7-phase module. The old checklist page (pages/OnboardingPage) and its
+// /onboardings endpoints are untouched and still reachable in code.
+const OnboardingPage = lazy(() => import('./pages/AgencyOnboardingPage'));
 const ProjectsPage = lazy(() => import('./pages/ProjectsPage'));
 const BlueprintPage = lazy(() => import('./pages/BlueprintPage'));
 const AgencyMatrixPage = lazy(() => import('./pages/AgencyMatrixPage'));
