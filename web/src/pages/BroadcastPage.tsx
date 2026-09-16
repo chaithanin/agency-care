@@ -18,6 +18,7 @@ import { ExportPdfButton } from '../components/ExportPdfButton';
 import PeopleAltRounded from '@mui/icons-material/PeopleAltRounded';
 import LineContactsTab from '../components/broadcast/LineContactsTab';
 import { AudienceCounters, AudienceSelector } from '../components/broadcast/AudienceControls';
+import BroadcastWizard from '../components/broadcast/BroadcastWizard';
 import type { AudienceQuery } from '../api/lineContacts';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -26,6 +27,7 @@ interface Broadcast {
   id: string; title: string; type: string; priority: string; content: string;
   imageUrl?: string; buttons?: { label: string; url: string }[];
   recipientType: string; recipientIds: string[];
+  audienceType?: string; includeUnclassified?: boolean;
   scheduleType: string; scheduledAt?: string;
   recurringFreq?: string; recurringTime?: string; recurringDay?: number; recurringUntil?: string;
   status: string;
@@ -57,6 +59,11 @@ const STATUS_TH: Record<string, string> = {
   scheduled: 'Scheduled', sending: 'Sending', sent: 'Sent', failed: 'Failed', cancelled: 'Cancelled',
 };
 const PRIORITY_EMOJI: Record<string, string> = { low: '🔵', normal: '📢', high: '🔴', critical: '🚨' };
+/** ชื่อกลุ่มผู้รับที่คนอ่านเข้าใจ — ใช้ในประวัติการส่ง */
+const AUDIENCE_LABEL: Record<string, string> = {
+  sales: 'Sales', customer: 'Customers', agency: 'Agencies',
+  all: 'All Contacts', custom: 'Custom Selection',
+};
 const PRIORITY_LABEL_TH: Record<string, string> = { low: 'Low', normal: 'Normal', high: 'High', critical: 'Urgent' };
 
 const EMPTY_FORM = {
@@ -126,6 +133,8 @@ export default function BroadcastPage() {
   const [broadcasts, setBroadcasts] = useState<Broadcast[]>([]);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
+  // New Announcement goes through the 4-step wizard; the dialog below still handles Edit.
+  const [wizardOpen, setWizardOpen] = useState(false);
   const [analytics, setAnalytics] = useState<any>(null);
 
   const [loading, setLoading] = useState(false);
@@ -306,7 +315,7 @@ export default function BroadcastPage() {
         <Stack direction="row" spacing={1}>
           <IconButton onClick={loadAll}><Refresh /></IconButton>
           {isManager && (
-            <Button startIcon={<Add />} variant="contained" onClick={openCreate}
+            <Button startIcon={<Add />} variant="contained" onClick={() => setWizardOpen(true)}
               sx={{ bgcolor: '#06C755', '&:hover': { bgcolor: '#00A846' } }}>
               New Announcement
             </Button>
@@ -366,9 +375,17 @@ export default function BroadcastPage() {
                         <Chip label={STATUS_TH[b.status]} size="small" color={STATUS_COLOR[b.status]} />
                         <Chip label={TYPE_LABEL[b.type] ?? b.type} size="small" variant="outlined" />
                       </Stack>
-                      <Typography variant="caption" color="text.secondary">
+                      <Typography variant="caption" color="text.secondary" display="block">
+                        Audience: {AUDIENCE_LABEL[b.audienceType ?? 'all'] ?? b.audienceType}
+                        {b.sentAt ? ` · Recipients ${b.sentCount}` : ''}
+                      </Typography>
+                      {b.sentAt && (
+                        <Typography variant="caption" color="text.secondary" display="block">
+                          Delivered {b.deliveredCount} · Failed {b.failedCount} · Read {readRate(b)}%
+                        </Typography>
+                      )}
+                      <Typography variant="caption" color="text.secondary" display="block">
                         By {b.createdBy?.name} · {new Date(b.createdAt).toLocaleDateString('en-GB')}
-                        {b.sentAt && ` · Sent to ${b.sentCount} recipient(s)`}
                       </Typography>
                       {b.sentCount > 0 && (
                         <Box mt={0.5}>
@@ -580,6 +597,9 @@ export default function BroadcastPage() {
           )}
         </Box>
       )}
+
+      <BroadcastWizard open={wizardOpen} onClose={() => setWizardOpen(false)}
+        onSaved={loadAll} employees={employees} />
 
       {/* ── Create / Edit Dialog ── */}
       <Dialog open={formOpen} onClose={() => setFormOpen(false)} maxWidth="md" fullWidth
