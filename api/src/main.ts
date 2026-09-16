@@ -16,6 +16,14 @@ async function bootstrap() {
   // อยู่หลัง reverse proxy (Railway) -> ใช้ X-Forwarded-For เป็น client IP จริง
   app.getHttpAdapter().getInstance().set('trust proxy', 1);
 
+  // API responses must never revalidate to a 304. Express puts an ETag on JSON by default, so a stable
+  // endpoint (e.g. the promotion Agency/Project pickers) answers a reload with 304 — which carries NO
+  // body, and axios rejects non-2xx, so any caller with a .catch() silently renders an empty list.
+  // Disabling the app-level ETag makes res.json always return 200 + body; serve-static keeps its own
+  // ETags, so hashed frontend assets are unaffected. no-store also stops the browser reusing old bodies.
+  app.getHttpAdapter().getInstance().set('etag', false);
+  app.use('/api', (_req: any, res: any, next: any) => { res.set('Cache-Control', 'no-store'); next(); });
+
   app.setGlobalPrefix('api');
 
   // CORS: allow all origins (simple permissive config)
