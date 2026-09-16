@@ -118,6 +118,17 @@ gcloud run deploy $SERVICE `
   --set-env-vars "GCS_BUCKET=$BUCKET,GCS_PRIVATE_BUCKET=$PRIVATE_BUCKET,ANALYTICS_PROVIDER=gemini,CORS_ORIGIN=*,JWT_ACCESS_TTL=15m,JWT_REFRESH_TTL=7d,CTN_WEBHOOK_URL=https://ctn-booking-mzapico4uq-as.a.run.app/api/v1/webhooks/agency-care,CTN_SSO_ISSUER=https://agency-care.chaithanin.com,CTN_SSO_AUDIENCE=ctn-bookingnow,CTN_APP_URL=https://booking.chaithanin.com,SUREMDM_BASE_URL=https://chaithanin.in.suremdm.io" `
   --set-secrets $SECRETS
 
+# A failed build still leaves the previous revision as the newest one, so without
+# this check the script cheerfully reports the OLD revision as a fresh canary and
+# tells you to cut traffic over to it. Stop here instead.
+if ($LASTEXITCODE -ne 0) {
+  Write-Host ""
+  Write-Host "Deploy failed - no new revision was created and traffic is untouched." -ForegroundColor Red
+  Write-Host "Check the build log:" -ForegroundColor Red
+  Write-Host "   gcloud builds list --project $PROJECT --region $REGION --limit 1"
+  exit 1
+}
+
 $REV = gcloud run revisions list --service $SERVICE --project $PROJECT --region $REGION `
   --format="value(metadata.name)" --sort-by="~metadata.creationTimestamp" --limit 1
 
