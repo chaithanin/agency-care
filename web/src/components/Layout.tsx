@@ -217,6 +217,8 @@ export default function Layout({ children }: { children: ReactNode }) {
     { key: 'agencies', label: 'Agencies', items: [
       { to: '/agencies', label: 'Agency List', icon: <StorefrontRoundedIcon /> },
       { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },
+      { to: '/agency-care/promotions', label: 'Promotions', icon: <LocalOfferRoundedIcon /> },
+      { to: '/agency-care/promotion-templates', label: 'Promotion Templates', icon: <MenuBookRoundedIcon /> },
     { to: '/agency-transfers', label: 'Agency Transfers', icon: <SwapHorizRoundedIcon /> },
       { to: '/agency-location-verification', label: 'Location Verification', icon: <MyLocationRoundedIcon /> },
       { to: '/onboarding', label: 'Onboarding', icon: <RocketLaunchRoundedIcon /> },

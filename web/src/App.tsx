@@ -53,6 +53,11 @@ const SiteVisitReportPage = lazy(() => import('./pages/SiteVisitReportPage'));
 const VisitSummaryReportPage = lazy(() => import('./pages/VisitSummaryReportPage'));
 const AgencyInfoFormPage = lazy(() => import('./pages/AgencyInfoFormPage'));
 const AgencyDetailPage = lazy(() => import('./pages/AgencyDetailPage'));
+const AgencyPromotionsPage = lazy(() => import('./pages/AgencyPromotionsPage'));
+const AgencyPromotionFormPage = lazy(() => import('./pages/AgencyPromotionFormPage'));
+const AgencyPromotionDetailPage = lazy(() => import('./pages/AgencyPromotionDetailPage'));
+const AgencyPromotionPrintPage = lazy(() => import('./pages/AgencyPromotionPrintPage'));
+const AgencyPromotionTemplatesPage = lazy(() => import('./pages/AgencyPromotionTemplatesPage'));
 const LeadsRegistrationReportPage = lazy(() => import('./pages/LeadsRegistrationReportPage'));
 const StaffCalendarPage = lazy(() => import('./pages/StaffCalendarPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
@@ -152,6 +157,12 @@ export default function App() {
             <Route path="/agency-transfers" element={<AgencyTransfersPage />} />
             <Route path="/agencies/:id/form" element={<AgencyInfoFormPage />} />
             <Route path="/agencies/:id" element={<AgencyDetailPage />} />
+            <Route path="/agency-care/promotions" element={<AgencyPromotionsPage />} />
+            <Route path="/agency-care/promotions/create" element={<AgencyPromotionFormPage />} />
+            <Route path="/agency-care/promotion-templates" element={<AgencyPromotionTemplatesPage />} />
+            <Route path="/agency-care/promotions/:id" element={<AgencyPromotionDetailPage />} />
+            <Route path="/agency-care/promotions/:id/edit" element={<AgencyPromotionFormPage />} />
+            <Route path="/agency-care/promotions/:id/print" element={<AgencyPromotionPrintPage />} />
             <Route path="/agency-location-verification" element={<AgencyLocationVerificationPage />} />
             <Route path="/office-visits" element={<Navigate to="/plans?tab=office" replace />} />
             <Route path="/help-requests" element={<HelpRequestsPage />} />

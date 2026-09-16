@@ -1,0 +1,159 @@
+import {
+  Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, Req, UseGuards,
+} from '@nestjs/common';
+import { JwtAuthGuard } from '../auth/guards';
+import { AgencyPromotionService, Actor } from './agency-promotion.service';
+import {
+  ApprovePromotionDto, CancelPromotionDto, CreatePromotionDto, DuplicatePromotionDto,
+  ListQueryDto, TemplateDto, TermsTemplateDto, UpdatePromotionDto,
+} from './dto';
+
+type ReqUser = {
+  user: { id: string; name?: string; activeRole?: string; role?: string };
+};
+
+@Controller('agency-promotions')
+@UseGuards(JwtAuthGuard)
+export class AgencyPromotionController {
+  constructor(private readonly svc: AgencyPromotionService) {}
+
+  /** สิทธิ์ตัดสินจาก activeRole (role ที่สลับอยู่) ไม่ใช่ role ในโปรไฟล์ */
+  private actor(req: ReqUser): Actor {
+    return {
+      id: req.user.id,
+      name: req.user.name,
+      role: req.user.activeRole ?? req.user.role ?? 'sales',
+    };
+  }
+
+  // ── ข้อมูลประกอบฟอร์ม ────────────────────────────────────────────────
+  @Get('meta/projects')
+  projects() {
+    return this.svc.projects();
+  }
+
+  @Get('meta/agencies')
+  agencies(@Query('search') search?: string) {
+    return this.svc.agencies(search);
+  }
+
+  @Get('meta/branding')
+  branding() {
+    return this.svc.branding();
+  }
+
+  @Get('meta/default-terms')
+  async defaultTerms() {
+    return { body: await this.svc.defaultTerms() };
+  }
+
+  // ── แม่แบบ ────────────────────────────────────────────────────────────
+  @Get('templates')
+  templates() {
+    return this.svc.templates();
+  }
+
+  @Post('templates')
+  createTemplate(@Req() req: ReqUser, @Body() dto: TemplateDto) {
+    return this.svc.createTemplate(dto, this.actor(req));
+  }
+
+  @Put('templates/:id')
+  updateTemplate(@Req() req: ReqUser, @Param('id') id: string, @Body() dto: TemplateDto) {
+    return this.svc.updateTemplate(id, dto, this.actor(req));
+  }
+
+  @Delete('templates/:id')
+  deleteTemplate(@Req() req: ReqUser, @Param('id') id: string) {
+    return this.svc.deleteTemplate(id, this.actor(req));
+  }
+
+  @Get('terms-templates')
+  termsTemplates() {
+    return this.svc.termsTemplates();
+  }
+
+  @Post('terms-templates')
+  createTerms(@Req() req: ReqUser, @Body() dto: TermsTemplateDto) {
+    return this.svc.saveTermsTemplate(dto, this.actor(req));
+  }
+
+  @Put('terms-templates/:id')
+  updateTerms(@Req() req: ReqUser, @Param('id') id: string, @Body() dto: TermsTemplateDto) {
+    return this.svc.saveTermsTemplate(dto, this.actor(req), id);
+  }
+
+  // ── รายการ / สถิติ ────────────────────────────────────────────────────
+  @Get('stats')
+  stats() {
+    return this.svc.stats();
+  }
+
+  @Get()
+  list(@Req() req: ReqUser, @Query() q: ListQueryDto) {
+    return this.svc.list(q, this.actor(req));
+  }
+
+  @Get(':id')
+  findOne(@Param('id') id: string) {
+    return this.svc.findOne(id);
+  }
+
+  // ── CRUD + workflow ───────────────────────────────────────────────────
+  @Post()
+  create(@Req() req: ReqUser, @Body() dto: CreatePromotionDto) {
+    return this.svc.create(dto, this.actor(req));
+  }
+
+  @Put(':id')
+  update(@Req() req: ReqUser, @Param('id') id: string, @Body() dto: UpdatePromotionDto) {
+    return this.svc.update(id, dto, this.actor(req));
+  }
+
+  @Post(':id/submit')
+  submit(@Req() req: ReqUser, @Param('id') id: string) {
+    return this.svc.submit(id, this.actor(req));
+  }
+
+  @Post(':id/approve')
+  approve(@Req() req: ReqUser, @Param('id') id: string, @Body() dto: ApprovePromotionDto) {
+    return this.svc.approve(id, dto, this.actor(req));
+  }
+
+  @Post(':id/publish')
+  publish(@Req() req: ReqUser, @Param('id') id: string) {
+    return this.svc.publish(id, this.actor(req));
+  }
+
+  /** ไม่มี DELETE — ประวัติโปรโมชันต้องอยู่ถาวร ใช้ยกเลิกแทน */
+  @Patch(':id/cancel')
+  cancel(@Req() req: ReqUser, @Param('id') id: string, @Body() dto: CancelPromotionDto) {
+    return this.svc.cancel(id, dto, this.actor(req));
+  }
+
+  @Post(':id/duplicate')
+  duplicate(@Req() req: ReqUser, @Param('id') id: string, @Body() dto: DuplicatePromotionDto) {
+    return this.svc.duplicate(id, dto, this.actor(req));
+  }
+
+  @Post(':id/track/:action')
+  track(
+    @Req() req: ReqUser,
+    @Param('id') id: string,
+    @Param('action') action: 'printed' | 'pdf_downloaded',
+  ) {
+    return this.svc.trackDocument(id, action === 'printed' ? 'printed' : 'pdf_downloaded', this.actor(req));
+  }
+}
+
+/** เส้นทางฝั่ง Agency profile: GET /agencies/:id/promotions */
+@Controller('agencies')
+@UseGuards(JwtAuthGuard)
+export class AgencyPromotionByAgencyController {
+  constructor(private readonly svc: AgencyPromotionService) {}
+
+  @Get(':id/promotions')
+  byAgency(@Param('id') id: string) {
+    return this.svc.byAgency(id);
+  }
+}
