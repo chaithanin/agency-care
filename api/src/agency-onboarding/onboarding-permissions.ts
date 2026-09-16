@@ -1,8 +1,9 @@
 /**
  * สิทธิ์ของโมดูล Agency Onboarding — ตรวจฝั่ง server ทุก endpoint ไม่พึ่ง frontend
  *
- * ตารางสิทธิ์ในแบบมี 6 role: System Admin / Manager / Agency Support /
- * Assigned Seller / Marketing / Project Manager
+ * ตารางสิทธิ์ใช้ 5 role ที่มีอยู่จริงในระบบ: System Admin / Manager /
+ * Agency Support / Assigned Seller / Marketing
+ * (แบบวาดไว้ 6 role แต่ "Project Manager" ไม่มีอยู่จริง — ดูหมายเหตุที่ OnboardingRole)
  *
  * ── ตัดสินจาก user.role ไม่ใช่ activeRole ──────────────────────────────
  * แบบระบุให้ใช้ activeRole แต่ในรีโปนี้ activeRole คือ "role ที่สลับอยู่" ซึ่งใช้
@@ -16,9 +17,16 @@
 import { ForbiddenException } from '@nestjs/common';
 import { SUPPORT_MANAGER_POSITIONS } from '../common/positions';
 
+/**
+ * ห้า role นี้มีอยู่จริงในระบบทั้งหมด
+ *
+ * แบบ (mockup) วาดตารางไว้ 6 role โดยมี "Project Manager" ด้วย แต่ระบบนี้ไม่มีทั้ง
+ * UserRole และ EmployeePosition ชื่อนั้น จึงตัดออก ไม่แปะคอลัมน์ที่ไม่มีวันมีคนถือสิทธิ์
+ * ถ้าวันหลังมีตำแหน่ง Project Manager จริง ค่อยเพิ่ม position แล้วต่อแถวในตารางนี้
+ */
 export type OnboardingRole =
   | 'system_admin' | 'manager' | 'agency_support'
-  | 'seller' | 'marketing' | 'project_manager' | 'viewer';
+  | 'seller' | 'marketing' | 'viewer';
 
 export const SUPPORT_POSITIONS: string[] = ['agency_support', ...SUPPORT_MANAGER_POSITIONS];
 
@@ -63,10 +71,10 @@ const MATRIX: Record<Cap, OnboardingRole[]> = {
   editCommunication: ['system_admin', 'manager', 'seller'],
   editVenio:         ['system_admin', 'agency_support', 'seller'],
   editReport:        ['system_admin', 'seller'],
-  editMarketing:     ['system_admin', 'marketing', 'project_manager'],
+  editMarketing:     ['system_admin', 'marketing'],
   editAgreement:     ['system_admin', 'agency_support'],
   verifyAgreement:   ['system_admin', 'manager'],
-  editMaterials:     ['system_admin', 'marketing', 'project_manager'],
+  editMaterials:     ['system_admin', 'marketing'],
   editVisit:         ['system_admin', 'seller'],
   editActivity:      ['system_admin', 'seller'],
   // กฎที่ 3: ปิดงานได้เฉพาะ Manager ขึ้นไป (ตรวจความครบของรายการบังคับใน service)

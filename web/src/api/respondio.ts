@@ -11,7 +11,7 @@ export interface RioContact {
   lifecycle: string | null; status: string | null; assignee: string | null;
   tags: string[]; sources: string[]; matched: boolean; customerLeadId: string | null; matchedBy: string | null;
 }
-export interface RioMessage { id: number; traffic: string | null; type: string | null; text: string | null; status: string | null; sentAt: string | null }
+export interface RioMessage { id: number; traffic: string | null; type: string | null; subject: string | null; text: string | null; status: string | null; sentAt: string | null }
 export interface RioContactDetail {
   id: number; name: string; phone: string | null; email: string | null; language: string | null; countryCode: string | null;
   lifecycle: string | null; status: string | null; assignee: string | null; tags: string[]; remoteCreated: string | null;

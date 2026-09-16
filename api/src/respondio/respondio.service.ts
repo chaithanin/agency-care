@@ -41,6 +41,24 @@ export function messageSentAt(m: { timestamp?: unknown; sentAt?: unknown; create
   return null;
 }
 
+/**
+ * เนื้อความของข้อความ — respond.io วางไว้คนละที่ตามชนิด
+ *   email (1,670 แถว) → m.message.message   (ข้อความล้วน ไม่ใช่ HTML ยาวเฉลี่ย ~2,300 ตัวอักษร)
+ *   text  (52 แถว)    → m.message.text
+ *   attachment / sticker / card → ไม่มีตัวอักษร ปล่อยเป็น null ให้ UI โชว์ชนิดแทน
+ */
+function messageBody(m: { message?: unknown; text?: unknown }): string | null {
+  const inner = m?.message;
+  if (typeof inner === 'string') return inner;
+  if (inner && typeof inner === 'object') {
+    const o = inner as { text?: unknown; message?: unknown };
+    if (o.text != null && String(o.text).trim() !== '') return String(o.text);
+    if (o.message != null && String(o.message).trim() !== '') return String(o.message);
+  }
+  if (m?.text != null && String(m.text).trim() !== '') return String(m.text);
+  return null;
+}
+
 /** status มาเป็น array ของ {value,timestamp} — String() ตรง ๆ จะได้ "[object Object]" */
 function statusOf(v: unknown): string | null {
   if (Array.isArray(v)) {
@@ -171,8 +189,14 @@ export class RespondIoService {
       const data = {
         contactId,
         channelId: m.channelId != null ? Number(m.channelId) : null,
-        traffic: str(m.traffic), type: str(m.type),
-        text: str(m.message?.text ?? m.text ?? (typeof m.message === 'string' ? m.message : null)),
+        traffic: str(m.traffic),
+        // type กับเนื้อความอยู่ "ข้างใน" m.message ไม่ใช่ชั้นบนสุดของ envelope
+        // ของเดิมอ่าน m.type (ไม่มีจริง → null ทั้ง 1,731 แถว) และอ่านเนื้อความจาก
+        // m.message.text ซึ่งมีเฉพาะข้อความแชท 52 แถว ส่วนอีเมล 1,670 แถวเก็บตัวจดหมาย
+        // ไว้ที่ m.message.message → หน้าเว็บเลยขึ้น "[message]" ว่าง ๆ แทบทุกบรรทัด
+        type: str(m.message?.type ?? m.type),
+        subject: str(m.message?.subject),
+        text: str(messageBody(m)),
         // เก็บ envelope ทั้งก้อน (เดิมเก็บแต่ m.message ซึ่งเป็นเนื้อข้อความชั้นใน
         // ทำให้ sender/status/channelMessageId หายไปทั้งหมด)
         payload: m as any,
@@ -278,7 +302,7 @@ export class RespondIoService {
     const msgs = await this.prisma.respondIoMessage.findMany({ where: { contactId: id }, orderBy: { sentAt: 'asc' }, take: 500 });
     // Number() is safe: respond.io ids (~1.8e15) sit well under Number.MAX_SAFE_INTEGER (9.0e15),
     // and BigInt cannot be JSON-serialized.
-    return msgs.map((m) => ({ id: Number(m.id), traffic: m.traffic, type: m.type, text: m.text, status: m.status, sentAt: m.sentAt }));
+    return msgs.map((m) => ({ id: Number(m.id), traffic: m.traffic, type: m.type, subject: m.subject, text: m.text, status: m.status, sentAt: m.sentAt }));
   }
 
   async manualLink(id: number, dto: { customerLeadId?: string; agencyId?: string }) {
@@ -313,7 +337,7 @@ export class RespondIoService {
         id: c.id, name: [c.firstName, c.lastName].filter(Boolean).join(' ') || `Contact ${c.id}`,
         status: c.status, sources: [...new Set(c.channels.map((ch) => ch.source).filter(Boolean))],
       })),
-      messages: messages.map((m) => ({ id: Number(m.id), contactId: m.contactId, traffic: m.traffic, type: m.type, text: m.text, sentAt: m.sentAt })),
+      messages: messages.map((m) => ({ id: Number(m.id), contactId: m.contactId, traffic: m.traffic, type: m.type, subject: m.subject, text: m.text, sentAt: m.sentAt })),
     };
   }
 }
