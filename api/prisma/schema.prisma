@@ -1746,6 +1746,10 @@ model Broadcast {
   recipientType    String               @default("all") @map("recipient_type") // all/sale/closer/admin/executive/individual
   recipientIds     String[]             @map("recipient_ids")
   recipientFilter  Json?                @map("recipient_filter") // {zone?, teamId?}
+  // ── LINE audience (additive; recipientType above keeps its original employee meaning) ──
+  audienceType        String            @default("all") @map("audience_type") // sales|customer|agency|all|custom
+  audienceFilter      Json?             @map("audience_filter") // Custom Selection criteria
+  includeUnclassified Boolean           @default(false) @map("include_unclassified")
   scheduleType     String               @default("immediate") @map("schedule_type") // immediate/scheduled/recurring
   scheduledAt      DateTime?            @map("scheduled_at")
   recurringFreq    String?              @map("recurring_freq") // daily/weekly/monthly
@@ -1781,14 +1785,25 @@ model BroadcastRecipient {
   id          String    @id @default(cuid())
   broadcastId String    @map("broadcast_id")
   broadcast   Broadcast @relation(fields: [broadcastId], references: [id], onDelete: Cascade)
-  employeeId  String    @map("employee_id")
-  employee    Employee  @relation(fields: [employeeId], references: [id])
+  // employeeId is now OPTIONAL: a recipient can be a LINE contact instead of an employee.
+  // (Relaxing a constraint — existing rows keep working.)
+  employeeId  String?   @map("employee_id")
+  employee    Employee? @relation(fields: [employeeId], references: [id])
   lineUserId  String    @map("line_user_id")
   status      String    @default("pending") // pending/sent/failed
   sentAt      DateTime? @map("sent_at")
   error       String?
+  // ── LINE audience recipients ──
+  lineContactId String?      @map("line_contact_id")
+  lineContact   LineContact? @relation(fields: [lineContactId], references: [id])
+  // Snapshot of WHICH roles qualified this person at send time (roles change; history must not).
+  matchedRoles  String[]     @default([]) @map("matched_roles")
+  readAt        DateTime?    @map("read_at")
 
   @@unique([broadcastId, employeeId])
+  // DB-level safety net for rule 7: one row per person per broadcast, never a duplicate send.
+  @@unique([broadcastId, lineContactId])
+  @@index([lineContactId])
   @@map("broadcast_recipients")
 }
 
@@ -3941,4 +3956,64 @@ model RespondIoSyncRun {
 
   @@index([resource, startedAt])
   @@map("respondio_sync_runs")
+}
+
+// ============================================================
+// LINE Contacts & Audience Management
+// "Person" and "role" are deliberately separate tables: one human can be both an
+// Agency owner and a Customer. Unclassified is NOT a contactType — it is simply a
+// contact with no rows in line_contact_roles (see rule 1).
+// Tables are created inline at boot (ensureLineContactTables), like other modules.
+// ============================================================
+model LineContact {
+  id          String  @id @default(cuid())
+  lineUserId  String  @unique @map("line_user_id")
+  displayName String? @map("display_name")
+  pictureUrl  String? @map("picture_url")
+
+  phone           String?
+  email           String?
+  language        String?
+  nationality     String?
+  projectInterest String[] @default([]) @map("project_interest")
+
+  followedAt        DateTime  @map("followed_at")
+  unfollowedAt      DateTime? @map("unfollowed_at")
+  lastInteractionAt DateTime? @map("last_interaction_at")
+  status            String    @default("active") // active | blocked | inactive
+  tags              String[]  @default([])
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  roles      LineContactRole[]
+  recipients BroadcastRecipient[]
+
+  @@index([status])
+  @@map("line_contacts")
+}
+
+model LineContactRole {
+  id            String      @id @default(cuid())
+  lineContactId String      @map("line_contact_id")
+  lineContact   LineContact @relation(fields: [lineContactId], references: [id], onDelete: Cascade)
+  contactType   String      @map("contact_type") // sales | customer | agency | partner | other
+
+  customerLeadId   String? @map("customer_lead_id") // when type = customer
+  agencyId         String? @map("agency_id") // when type = agency
+  employeeId       String? @map("employee_id") // when type = sales (rule 2: required for sales)
+  position         String? // role inside the agency
+  assignedSellerId String? @map("assigned_seller_id")
+
+  isPrimary     Boolean   @default(false) @map("is_primary")
+  classifiedById String?  @map("classified_by_id")
+  classifiedAt  DateTime? @map("classified_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  @@unique([lineContactId, contactType])
+  @@index([contactType])
+  @@index([agencyId])
+  @@index([customerLeadId])
+  @@index([employeeId])
+  @@map("line_contact_roles")
 }

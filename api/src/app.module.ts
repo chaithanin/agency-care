@@ -59,6 +59,7 @@ import { ProjectModule } from './project/project.module';
 import { AgencyMatrixModule } from './agency-matrix/agency-matrix.module';
 import { AgencyPromotionModule } from './agency-promotion/agency-promotion.module';
 import { RespondIoModule } from './respondio/respondio.module';
+import { LineContactModule } from './line-contact/line-contact.module';
 import { PeopleModule } from './people/people.module';
 import { AgencyTransferModule } from './agency-transfer/agency-transfer.module';
 import { StaffScheduleModule } from './staff-schedule/staff-schedule.module';
@@ -114,6 +115,7 @@ import { LegacyModule } from './legacy/legacy.module';
     AgencyModule,
     AgencyPromotionModule,
     RespondIoModule,
+    LineContactModule,
     IntegrationModule,
     AssignmentModule,
     VisitModule,

@@ -4,6 +4,7 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { LineService } from './line.service';
+import { LineContactService } from '../line-contact/line-contact.service';
 import { Public } from '../auth/guards';
 
 interface LineEvent {
@@ -27,6 +28,7 @@ export class LineWebhookController {
     private readonly config: ConfigService,
     private readonly db: PrismaService,
     private readonly line: LineService,
+    private readonly lineContacts: LineContactService,
   ) {}
 
   /** LINE Webhook endpoint — ลงทะเบียนที่ LINE Developers Console */
@@ -76,6 +78,10 @@ export class LineWebhookController {
     // Follow event — user adds the bot
     if (event.type === 'follow') {
       this.logger.log(`New follower: ${lineUserId}`);
+      // Record the follower as a LINE contact. Rule 1: always Unclassified (no roles) unless the
+      // lineUserId is already bound to an Employee/Agency — the service decides, never this handler.
+      await this.lineContacts.onFollow(lineUserId).catch((e) =>
+        this.logger.warn(`onFollow contact upsert failed: ${(e as Error).message}`));
       await this.replyText(event.replyToken, '👋 Welcome! Agency Care is ready to notify you.\n\nSend "bind" (or "ผูก") to link your account with the system.');
       return;
     }
@@ -84,6 +90,8 @@ export class LineWebhookController {
     if (event.type === 'unfollow') {
       // Remove lineUserId from employee
       await this.db.employee.updateMany({ where: { lineUserId }, data: { lineUserId: null } });
+      // Rule 5: never delete the contact — mark inactive so send history still resolves.
+      await this.lineContacts.onUnfollow(lineUserId).catch(() => {});
       return;
     }
 

@@ -2022,6 +2022,60 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // ── respond.io integration (read-only mirror tables) ─────────
     await this.ensureRespondIoTables();
+
+    // ── LINE Contacts & Audience Management ──────────────────────
+    await this.ensureLineContactTables();
+  }
+
+  /** LINE contact/role tables + additive Broadcast columns. CREATE IF NOT EXISTS like other modules. */
+  private async ensureLineContactTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "line_contacts" (
+        "id" TEXT PRIMARY KEY,
+        "line_user_id" TEXT NOT NULL,
+        "display_name" TEXT, "picture_url" TEXT,
+        "phone" TEXT, "email" TEXT, "language" TEXT, "nationality" TEXT,
+        "project_interest" TEXT[] DEFAULT '{}',
+        "followed_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "unfollowed_at" TIMESTAMP(3), "last_interaction_at" TIMESTAMP(3),
+        "status" TEXT NOT NULL DEFAULT 'active',
+        "tags" TEXT[] DEFAULT '{}',
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "line_contacts_line_user_id_key" ON "line_contacts"("line_user_id")`,
+      `CREATE INDEX IF NOT EXISTS "line_contacts_status_idx" ON "line_contacts"("status")`,
+      `CREATE TABLE IF NOT EXISTS "line_contact_roles" (
+        "id" TEXT PRIMARY KEY,
+        "line_contact_id" TEXT NOT NULL REFERENCES "line_contacts"("id") ON DELETE CASCADE,
+        "contact_type" TEXT NOT NULL,
+        "customer_lead_id" TEXT, "agency_id" TEXT, "employee_id" TEXT,
+        "position" TEXT, "assigned_seller_id" TEXT,
+        "is_primary" BOOLEAN NOT NULL DEFAULT false,
+        "classified_by_id" TEXT, "classified_at" TIMESTAMP(3),
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "line_contact_roles_contact_type_key" ON "line_contact_roles"("line_contact_id","contact_type")`,
+      `CREATE INDEX IF NOT EXISTS "line_contact_roles_contact_type_idx" ON "line_contact_roles"("contact_type")`,
+      `CREATE INDEX IF NOT EXISTS "line_contact_roles_agency_id_idx" ON "line_contact_roles"("agency_id")`,
+      `CREATE INDEX IF NOT EXISTS "line_contact_roles_customer_lead_id_idx" ON "line_contact_roles"("customer_lead_id")`,
+      `CREATE INDEX IF NOT EXISTS "line_contact_roles_employee_id_idx" ON "line_contact_roles"("employee_id")`,
+      // Broadcast: additive LINE-audience columns (recipientType keeps its original meaning)
+      `ALTER TABLE "broadcasts" ADD COLUMN IF NOT EXISTS "audience_type" TEXT NOT NULL DEFAULT 'all'`,
+      `ALTER TABLE "broadcasts" ADD COLUMN IF NOT EXISTS "audience_filter" JSONB`,
+      `ALTER TABLE "broadcasts" ADD COLUMN IF NOT EXISTS "include_unclassified" BOOLEAN NOT NULL DEFAULT false`,
+      // BroadcastRecipient: LINE recipients + send-time role snapshot
+      `ALTER TABLE "broadcast_recipients" ADD COLUMN IF NOT EXISTS "line_contact_id" TEXT`,
+      `ALTER TABLE "broadcast_recipients" ADD COLUMN IF NOT EXISTS "matched_roles" TEXT[] DEFAULT '{}'`,
+      `ALTER TABLE "broadcast_recipients" ADD COLUMN IF NOT EXISTS "read_at" TIMESTAMP(3)`,
+      // employee_id becomes optional (a recipient may be a LINE contact instead). Relaxing only.
+      `ALTER TABLE "broadcast_recipients" ALTER COLUMN "employee_id" DROP NOT NULL`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "broadcast_recipients_line_contact_key" ON "broadcast_recipients"("broadcast_id","line_contact_id")`,
+      `CREATE INDEX IF NOT EXISTS "broadcast_recipients_line_contact_id_idx" ON "broadcast_recipients"("line_contact_id")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('LINE contact tables ready');
   }
 
   /** respond.io mirror tables — created IF NOT EXISTS like every other module (no prisma migrate). */

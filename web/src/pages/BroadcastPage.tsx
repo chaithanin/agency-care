@@ -15,6 +15,10 @@ import {
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import PeopleAltRounded from '@mui/icons-material/PeopleAltRounded';
+import LineContactsTab from '../components/broadcast/LineContactsTab';
+import { AudienceCounters, AudienceSelector } from '../components/broadcast/AudienceControls';
+import type { AudienceQuery } from '../api/lineContacts';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -133,6 +137,9 @@ export default function BroadcastPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState({ ...EMPTY_FORM });
+  // LINE audience (additive — the existing recipientType flow is untouched)
+  const [contactTypeFilter, setContactTypeFilter] = useState('');
+  const [audience, setAudience] = useState<AudienceQuery>({ audienceType: 'all' });
   const [previewOpen, setPreviewOpen] = useState(false);
   const [templatePickOpen, setTemplatePickOpen] = useState(false);
 
@@ -164,7 +171,7 @@ export default function BroadcastPage() {
   }, [isManager]);
 
   useEffect(() => {
-    if (tab === 3) {
+    if (tab === 4) {
       api.get('/broadcasts/analytics').then(r => setAnalytics(r.data)).catch(() => {});
     }
   }, [tab]);
@@ -208,6 +215,10 @@ export default function BroadcastPage() {
         recurringTime: rec ? form.recurringTime : undefined,
         recurringDay: rec && form.recurringFreq !== 'daily' ? Number(form.recurringDay) : undefined,
         recurringUntil: rec && form.recurringUntil ? new Date(form.recurringUntil).toISOString() : undefined,
+        // LINE audience (additive; recipientType above keeps working exactly as before)
+        audienceType: audience.audienceType,
+        audienceFilter: audience.audienceFilter ?? undefined,
+        includeUnclassified: !!audience.includeUnclassified,
       };
       let savedId: string;
       if (editId) {
@@ -308,6 +319,7 @@ export default function BroadcastPage() {
 
       <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
         <Tab icon={<Dashboard fontSize="small" />} label="Overview" iconPosition="start" />
+        <Tab icon={<PeopleAltRounded fontSize="small" />} label="Contacts" iconPosition="start" />
         <Tab icon={<History fontSize="small" />} label="Send History" iconPosition="start" />
         <Tab icon={<Article fontSize="small" />} label="Templates" iconPosition="start" />
         <Tab icon={<Analytics fontSize="small" />} label="Analytics" iconPosition="start" />
@@ -316,6 +328,8 @@ export default function BroadcastPage() {
       {/* ── Tab 0: Dashboard ── */}
       {tab === 0 && (
         <>
+          {/* LINE audience counters — click to drill into the Contacts tab */}
+          <AudienceCounters onDrill={(f: string) => { setContactTypeFilter(f); setTab(1); }} />
           {/* Stats */}
           <Grid container spacing={2} mb={3}>
             {[
@@ -401,7 +415,10 @@ export default function BroadcastPage() {
       )}
 
       {/* ── Tab 1: History ── */}
-      {tab === 1 && (
+      {/* ── Tab 1: LINE Contacts ── */}
+      {tab === 1 && <LineContactsTab initialType={contactTypeFilter} />}
+
+      {tab === 2 && (
         <>
           <Stack direction="row" spacing={2} mb={2} flexWrap="wrap" alignItems="center">
             <FormControl size="small" sx={{ minWidth: 150 }}>
@@ -485,7 +502,7 @@ export default function BroadcastPage() {
       )}
 
       {/* ── Tab 2: Templates ── */}
-      {tab === 2 && (
+      {tab === 3 && (
         <Grid container spacing={2}>
           {templates.map(t => (
             <Grid item xs={12} sm={6} md={4} key={t.id}>
@@ -515,7 +532,7 @@ export default function BroadcastPage() {
       )}
 
       {/* ── Tab 3: Analytics ── */}
-      {tab === 3 && (
+      {tab === 4 && (
         <Box>
           {!analytics ? <Box textAlign="center" p={4}><CircularProgress /></Box> : (
             <>
@@ -636,6 +653,10 @@ export default function BroadcastPage() {
                 onChange={e => setForm(f => ({ ...f, imageUrl: e.target.value }))} />
             </Grid>
 
+            <Grid item xs={12}><Divider><Typography variant="caption">LINE Audience</Typography></Divider></Grid>
+            <Grid item xs={12}>
+              <AudienceSelector value={audience} onChange={setAudience} broadcastType={form.type} />
+            </Grid>
             <Grid item xs={12}><Divider><Typography variant="caption">Recipients</Typography></Divider></Grid>
 
             <Grid item xs={12} sm={6}>
