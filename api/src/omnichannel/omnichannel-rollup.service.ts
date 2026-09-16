@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { RETENTION_MONTHS } from './omnichannel.constants';
@@ -14,11 +14,38 @@ import { RETENTION_MONTHS } from './omnichannel.constants';
  * ค่าเฉลี่ยจริง พอผู้ใช้เลือกช่วง 7 วันหรือ This Month ตัวเลขจะเพี้ยนทันที
  */
 @Injectable()
-export class OmnichannelRollupService {
+export class OmnichannelRollupService implements OnApplicationBootstrap {
   private readonly logger = new Logger(OmnichannelRollupService.name);
   private running = false;
 
   constructor(private prisma: PrismaService) {}
+
+  /**
+   * ตอนบูตครั้งแรก ถ้าตารางสรุปยังว่าง ให้สร้างย้อนหลังให้เลยหนึ่งรอบ
+   *
+   * ไม่งั้นหลัง deploy หน้า Omnichannel จะว่างจนกว่า cron รอบถัดไปจะมา (นานสุดเกือบชั่วโมง)
+   * แล้วต้องมีคนจำไปกดปุ่ม rebuild เอง — ทำให้อัตโนมัติจบกว่า
+   *
+   * รันแบบไม่บล็อกการบูต และเช็คว่าตารางว่างจริงก่อน จึงปลอดภัยถ้ามีหลาย instance
+   * (ต่อให้ชนกัน upsert ก็เขียนทับด้วยค่าเดิม)
+   */
+  onApplicationBootstrap() {
+    if (process.env.OMNICHANNEL_ROLLUP_DISABLED === 'true') return;
+    setTimeout(() => { void this.seedIfEmpty(); }, 20_000);
+  }
+
+  private async seedIfEmpty() {
+    try {
+      const rows = await this.prisma.$queryRawUnsafe<{ n: number }[]>(
+        `SELECT count(*)::int n FROM "omnichannel_daily_stats"`);
+      if ((rows[0]?.n ?? 0) > 0) return;
+      this.logger.log('omnichannel summary is empty — building the first rollup');
+      // ย้อนหลังให้ครบเท่าที่เก็บ (13 เดือน) เพราะเวลาข้อความถูกเติมย้อนหลังไว้แล้ว
+      await this.rollup(RETENTION_MONTHS * 31);
+    } catch (e) {
+      this.logger.warn(`initial rollup skipped: ${(e as Error).message.slice(0, 160)}`);
+    }
+  }
 
   /** ทุกชั่วโมงนาทีที่ 12 — ตรงกับความถี่ที่ระบุไว้สำหรับ response time / SLA */
   @Cron('12 * * * *')

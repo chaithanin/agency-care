@@ -2077,6 +2077,28 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       `UPDATE "respondio_messages"
           SET "sent_at" = to_timestamp("id" / 1000000.0)
         WHERE "sent_at" IS NULL AND "id" > 1000000000000000`,
+
+      // ── ซ่อมเนื้อความย้อนหลัง ─────────────────────────────────
+      // ของเดิมอ่าน type/เนื้อความผิดชั้น: type ว่างทั้ง 1,731 แถว และมีเนื้อความแค่ 52 แถว
+      // (อีเมล 1,670 แถวเก็บตัวจดหมายไว้ที่ payload->>'message') หน้าเว็บจึงขึ้น "[message]" เปล่า ๆ
+      // payload ที่ซิงก์มาก่อนหน้านี้ = ก้อน m.message ชั้นใน ส่วนที่ซิงก์หลังแก้ = envelope เต็ม
+      // จึงอ่านเผื่อทั้งสองรูปแบบ แล้วเติมเฉพาะแถวที่ยังว่าง — รันซ้ำได้ ไม่ทับของที่ถูกอยู่แล้ว
+      `ALTER TABLE "respondio_messages" ADD COLUMN IF NOT EXISTS "subject" TEXT`,
+      `UPDATE "respondio_messages"
+          SET "type" = coalesce("payload"::jsonb->'message'->>'type', "payload"::jsonb->>'type')
+        WHERE "type" IS NULL AND "payload" IS NOT NULL`,
+      `UPDATE "respondio_messages"
+          SET "subject" = coalesce("payload"::jsonb->'message'->>'subject', "payload"::jsonb->>'subject')
+        WHERE "subject" IS NULL AND "payload" IS NOT NULL`,
+      `UPDATE "respondio_messages"
+          SET "text" = coalesce(
+                "payload"::jsonb->'message'->>'text',
+                "payload"::jsonb->'message'->>'message',
+                "payload"::jsonb->>'text',
+                "payload"::jsonb->>'message')
+        WHERE "text" IS NULL AND "payload" IS NOT NULL`,
+      // status เคยถูก String() ทับจาก array → เก็บคำว่า "[object Object]" ไว้ ล้างทิ้ง
+      `UPDATE "respondio_messages" SET "status" = NULL WHERE "status" LIKE '%[object Object]%'`,
       `CREATE INDEX IF NOT EXISTS "respondio_messages_sent_at_idx" ON "respondio_messages"("sent_at")`,
       `CREATE INDEX IF NOT EXISTS "respondio_messages_contact_sent_idx" ON "respondio_messages"("contact_id","sent_at")`,
     ];

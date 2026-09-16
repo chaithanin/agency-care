@@ -174,18 +174,49 @@ function ContactDialog({ id, onClose, onChanged }: { id: number; onClose: () => 
 
             <Divider>Messages ({msgs.length})</Divider>
             <Stack spacing={0.75} sx={{ maxHeight: 320, overflowY: 'auto' }}>
-              {msgs.map((m) => (
-                <Box key={m.id} sx={{ alignSelf: m.traffic === 'outgoing' ? 'flex-end' : 'flex-start', maxWidth: '85%',
-                  p: 1, borderRadius: 1.5, bgcolor: m.traffic === 'outgoing' ? 'primary.light' : 'action.selected' }}>
-                  <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{m.text || `[${m.type ?? 'message'}]`}</Typography>
-                  <Typography variant="caption" color="text.secondary">{fmt(m.sentAt)}{m.status ? ` · ${m.status}` : ''}</Typography>
-                </Box>
-              ))}
+              {msgs.map((m) => <MessageBubble key={m.id} m={m} />)}
               {msgs.length === 0 && <Typography variant="body2" color="text.secondary" sx={{ py: 2, textAlign: 'center' }}>No messages synced.</Typography>}
             </Stack>
           </Stack>
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/**
+ * ฟองข้อความ — อีเมลคือ 96% ของข้อความใน workspace นี้ จึงต้องรองรับให้ดี
+ * โชว์หัวเรื่องเป็นบรรทัดแรก ตัวจดหมายยาวเฉลี่ย ~2,300 ตัวอักษร จึงย่อไว้ก่อนแล้วกดขยาย
+ * ถ้าไม่มีตัวอักษรเลย (attachment / sticker / card) ค่อยโชว์ชนิดแทน
+ */
+const COLLAPSE_AT = 320;
+
+function MessageBubble({ m }: { m: RioMessage }) {
+  const [open, setOpen] = useState(false);
+  const body = m.text ?? '';
+  const long = body.length > COLLAPSE_AT;
+  const shown = open || !long ? body : `${body.slice(0, COLLAPSE_AT).trimEnd()}…`;
+  const outgoing = m.traffic === 'outgoing';
+
+  return (
+    <Box sx={{
+      alignSelf: outgoing ? 'flex-end' : 'flex-start', maxWidth: '85%',
+      p: 1, borderRadius: 1.5, bgcolor: outgoing ? 'primary.light' : 'action.selected',
+    }}>
+      {m.subject && (
+        <Typography variant="body2" fontWeight={700} sx={{ mb: 0.25 }}>{m.subject}</Typography>
+      )}
+      {body
+        ? <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{shown}</Typography>
+        : !m.subject && <Typography variant="body2" color="text.secondary">[{m.type ?? 'message'}]</Typography>}
+      {long && (
+        <Button size="small" sx={{ px: 0, minWidth: 0 }} onClick={() => setOpen((v) => !v)}>
+          {open ? 'Show less' : 'Show more'}
+        </Button>
+      )}
+      <Typography variant="caption" color="text.secondary" display="block">
+        {fmt(m.sentAt)}{m.type ? ` · ${m.type}` : ''}{m.status ? ` · ${m.status}` : ''}
+      </Typography>
+    </Box>
   );
 }

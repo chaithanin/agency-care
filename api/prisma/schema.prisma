@@ -3886,7 +3886,8 @@ model RespondIoMessage {
   contactId Int       @map("contact_id")
   channelId Int?      @map("channel_id")
   traffic   String? // incoming / outgoing
-  type      String? // text / attachment / email / ...
+  type      String? // text / attachment / email / ...  (อยู่ใน payload.message.type)
+  subject   String? // หัวเรื่องอีเมล — respond.io ส่งมาที่ payload.message.subject
   text      String?
   payload   Json?
   status    String? // sent / delivered / read / failed
