@@ -10,7 +10,7 @@ export class OfferDto {
   offerType!: string;
 
   /** ว่างได้เมื่อ offerUnit = text (ข้อเสนอแบบข้อความอิสระ) */
-  @IsOptional() @IsNumber() @Min(0, { message: 'มูลค่าข้อเสนอติดลบไม่ได้' })
+  @IsOptional() @IsNumber() @Min(0, { message: 'Offer value cannot be negative' })
   offerValue?: number;
 
   @IsOptional() @IsString() @IsIn([...OFFER_UNITS])
@@ -33,10 +33,10 @@ export class PromotionProjectDto {
 }
 
 export class CreatePromotionDto {
-  @IsString() @MinLength(1, { message: 'ต้องเลือก Agency' })
+  @IsString() @MinLength(1, { message: 'Select an Agency' })
   agencyId!: string;
 
-  @IsString() @MinLength(2, { message: 'ต้องระบุชื่อโปรโมชัน' }) @MaxLength(200)
+  @IsString() @MinLength(2, { message: 'A promotion title is required' }) @MaxLength(200)
   title!: string;
 
   @IsOptional() @IsString() @MaxLength(200)
@@ -48,10 +48,10 @@ export class CreatePromotionDto {
   @IsOptional() @IsString() @MaxLength(100)
   customType?: string;
 
-  @IsDateString({}, { message: 'วันที่เริ่มไม่ถูกต้อง' })
+  @IsDateString({}, { message: 'Invalid start date' })
   startDate!: string;
 
-  @IsDateString({}, { message: 'วันที่สิ้นสุดไม่ถูกต้อง' })
+  @IsDateString({}, { message: 'Invalid end date' })
   endDate!: string;
 
   @IsArray() @ValidateNested({ each: true }) @Type(() => OfferDto)
@@ -81,7 +81,7 @@ export class CreatePromotionDto {
   @IsOptional() @IsString() @MaxLength(50)
   contactPhone?: string;
 
-  @IsOptional() @IsEmail({}, { message: 'อีเมลไม่ถูกต้อง' })
+  @IsOptional() @IsEmail({}, { message: 'Invalid email address' })
   contactEmail?: string;
 
   @IsOptional() @IsString() @MaxLength(150)

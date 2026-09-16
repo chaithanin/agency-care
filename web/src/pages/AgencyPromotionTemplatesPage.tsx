@@ -95,7 +95,7 @@ export default function AgencyPromotionTemplatesPage() {
   };
 
   const remove = async (t: Template) => {
-    if (!window.confirm(`ปิดการใช้งานแม่แบบ "${t.name}" ?`)) return;
+    if (!window.confirm(`Deactivate the template "${t.name}"?`)) return;
     try { await api.delete(`/agency-promotions/templates/${t.id}`); load(); }
     catch (e) { setErr(errMsg(e)); }
   };
@@ -111,7 +111,7 @@ export default function AgencyPromotionTemplatesPage() {
           <Box>
             <Typography variant="h5" fontWeight={800}>Promotion Templates</Typography>
             <Typography variant="body2" color="text.secondary">
-              ชุดข้อเสนอที่ใช้ซ้ำได้ — เลือกตอนสร้างโปรโมชันแล้วระบุเอเจนซี่กับช่วงวันที่เพิ่ม
+              Reusable sets of offers — pick one while creating a promotion, then add the agency and the date range
             </Typography>
           </Box>
         </Stack>
@@ -122,9 +122,9 @@ export default function AgencyPromotionTemplatesPage() {
 
       {loading ? <LinearProgress /> : rows.length === 0 ? (
         <Paper variant="outlined" sx={{ p: 6, textAlign: 'center', borderRadius: 2, borderStyle: 'dashed' }}>
-          <Typography fontWeight={700} sx={{ mb: 0.5 }}>ยังไม่มีแม่แบบ</Typography>
+          <Typography fontWeight={700} sx={{ mb: 0.5 }}>No templates yet</Typography>
           <Typography variant="body2" color="text.secondary">
-            สร้างแม่แบบไว้เมื่อหลายเอเจนซี่ได้ข้อเสนอชุดเดียวกัน
+            Create a template when several agencies receive the same set of offers
           </Typography>
         </Paper>
       ) : (
@@ -244,7 +244,7 @@ export default function AgencyPromotionTemplatesPage() {
             <Grid item xs={12}>
               <TextField fullWidth multiline minRows={4} size="small" label="Terms & Conditions"
                 value={form.terms ?? ''} onChange={(e) => setForm({ ...form, terms: e.target.value })}
-                helperText="ว่างไว้ = ใช้ชุดมาตรฐานของบริษัท" />
+                helperText="Leave empty to use the company standard set" />
             </Grid>
           </Grid>
         </DialogContent>

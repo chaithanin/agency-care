@@ -194,7 +194,7 @@ export default function AgencyPromotionFormPage() {
   };
 
   const dateError = form.startDate && form.endDate && form.endDate < form.startDate
-    ? 'End Date ต้องไม่ก่อน Start Date' : '';
+    ? 'End Date cannot be before Start Date' : '';
 
   const computedStatus = useMemo(() => {
     if (!form.startDate || !form.endDate) return '—';
@@ -205,18 +205,18 @@ export default function AgencyPromotionFormPage() {
   }, [form.startDate, form.endDate]);
 
   const validate = (): string => {
-    if (!form.agencyId) return 'ต้องเลือก Agency';
-    if (form.title.trim().length < 2) return 'ต้องระบุ Promotion Title';
-    if (!form.offers.length) return 'ต้องมีข้อเสนออย่างน้อย 1 รายการ';
-    if (!form.projects.length) return 'ต้องเลือกโครงการอย่างน้อย 1 โครงการ';
-    if (!form.startDate || !form.endDate) return 'ต้องระบุ Start Date และ End Date';
+    if (!form.agencyId) return 'Select an Agency';
+    if (form.title.trim().length < 2) return 'Promotion Title is required';
+    if (!form.offers.length) return 'Add at least one offer';
+    if (!form.projects.length) return 'Select at least one project';
+    if (!form.startDate || !form.endDate) return 'Start Date and End Date are required';
     if (dateError) return dateError;
-    if (form.promotionType === 'custom' && !form.customType.trim()) return 'ระบุชื่อประเภทโปรโมชันเอง';
+    if (form.promotionType === 'custom' && !form.customType.trim()) return 'Enter a name for the custom promotion type';
     for (const o of form.offers) {
       if (o.offerUnit !== 'text' && (o.offerValue == null || Number.isNaN(Number(o.offerValue))) && !o.description?.trim()) {
-        return 'ข้อเสนอต้องมีมูลค่า หรือมีคำอธิบายเมื่อเป็นข้อความอิสระ';
+        return 'Every offer needs a value, or a description when the unit is text';
       }
-      if (o.offerValue != null && Number(o.offerValue) < 0) return 'มูลค่าข้อเสนอติดลบไม่ได้';
+      if (o.offerValue != null && Number(o.offerValue) < 0) return 'Offer value cannot be negative';
     }
     return '';
   };
@@ -255,7 +255,7 @@ export default function AgencyPromotionFormPage() {
   };
 
   const leave = () => {
-    if (dirty.current && !window.confirm('ยังไม่ได้บันทึกการแก้ไข ต้องการออกจากหน้านี้หรือไม่')) return;
+    if (dirty.current && !window.confirm('You have unsaved changes. Leave this page?')) return;
     navigate('/agency-care/promotions');
   };
 
@@ -299,8 +299,8 @@ export default function AgencyPromotionFormPage() {
           </Typography>
           <Typography variant="body2" color="text.secondary">
             {isEdit
-              ? 'แก้ไขข้อเสนอ โครงการ และเงื่อนไขของโปรโมชันใบนี้'
-              : 'เลือก Agency กำหนดข้อเสนอและระยะเวลา แล้วบันทึกเป็นร่างหรือส่งขออนุมัติ'}
+              ? 'Edit the offers, projects and terms of this promotion'
+              : 'Pick an agency, set the offers and the period, then save as a draft or send for approval'}
           </Typography>
         </Box>
       </Stack>
@@ -310,7 +310,7 @@ export default function AgencyPromotionFormPage() {
       <Grid container spacing={2}>
         {/* ── 1. Agency Information ── */}
         <Grid item xs={12} lg={8}>
-          <Section title="Agency Information" subtitle="เลือกจากทะเบียน Agency ของระบบ ข้อมูลติดต่อจะถูกเติมให้อัตโนมัติ">
+          <Section title="Agency Information" subtitle="Pick from the agency register — the contact details are filled in automatically">
             <Grid container spacing={2}>
               <Grid item xs={12} md={7}>
                 <Autocomplete
@@ -347,11 +347,11 @@ export default function AgencyPromotionFormPage() {
           </Section>
 
           {/* ── 2. Promotion Information ── */}
-          <Section title="Promotion Information" subtitle="เลขที่เอกสารระบบออกให้อัตโนมัติเมื่อบันทึก">
+          <Section title="Promotion Information" subtitle="The document number is issued automatically when you save">
             <Grid container spacing={2}>
               <Grid item xs={12} md={4}>
                 <TextField fullWidth size="small" label="Promotion Number"
-                  value={existing?.promotionNumber ?? 'ออกให้อัตโนมัติ (AGP-YYYY-NNNN)'} disabled />
+                  value={existing?.promotionNumber ?? 'Issued automatically (AGP-YYYY-NNNN)'} disabled />
               </Grid>
               <Grid item xs={12} md={8}>
                 <TextField fullWidth size="small" label="Promotion Title *" value={form.title}
@@ -379,7 +379,7 @@ export default function AgencyPromotionFormPage() {
                     options={templates}
                     getOptionLabel={(t) => t.name}
                     onChange={(_, v) => applyTemplate(v)}
-                    renderInput={(p) => <TextField {...p} size="small" label="Create From Template (ไม่บังคับ)" />}
+                    renderInput={(p) => <TextField {...p} size="small" label="Create From Template (optional)" />}
                   />
                 </Grid>
               )}
@@ -389,7 +389,7 @@ export default function AgencyPromotionFormPage() {
           {/* ── 3. Offers ── */}
           <Section
             title="Promotion Offers"
-            subtitle="ใส่ได้หลายข้อเสนอ — เลือกหน่วยเป็น text ถ้าเป็นข้อความอิสระ"
+            subtitle="Add as many offers as you need — choose the text unit for free-form wording"
             action={<Button size="small" startIcon={<AddIcon />}
               onClick={() => patch({ offers: [...form.offers, { ...EMPTY_OFFER }] })}>Add Offer</Button>}
           >
@@ -451,7 +451,7 @@ export default function AgencyPromotionFormPage() {
           {/* ── 4. Projects ── */}
           <Section
             title="Applicable Projects"
-            subtitle="ดึงจากทะเบียนโครงการของระบบ"
+            subtitle="Taken from the project register"
             action={
               <Stack direction="row" spacing={1}>
                 <Button size="small" onClick={() => patch({
@@ -482,13 +482,13 @@ export default function AgencyPromotionFormPage() {
             {!form.projects.some((p) => p.projectName === OTHER_PROJECTS_LABEL) && (
               <Button size="small" sx={{ mt: 1 }} startIcon={<AddIcon />}
                 onClick={() => patch({ projects: [...form.projects, { projectId: null, projectName: OTHER_PROJECTS_LABEL }] })}>
-                เพิ่ม “{OTHER_PROJECTS_LABEL}”
+                Add “{OTHER_PROJECTS_LABEL}”
               </Button>
             )}
           </Section>
 
           {/* ── 5. Validity ── */}
-          <Section title="Validity Period" subtitle="ระบบคำนวณสถานะจากช่วงวันที่นี้ให้อัตโนมัติ">
+          <Section title="Validity Period" subtitle="The status is calculated from this date range automatically">
             <Grid container spacing={2} alignItems="center">
               <Grid item xs={12} md={4}>
                 <TextField fullWidth size="small" type="date" label="Start Date *" InputLabelProps={{ shrink: true }}
@@ -508,7 +508,7 @@ export default function AgencyPromotionFormPage() {
                       : '—'}
                   </Typography>
                   <Typography variant="caption" color="text.secondary">
-                    สถานะที่จะได้: <b>{computedStatus}</b>
+                    Resulting status: <b>{computedStatus}</b>
                   </Typography>
                 </Paper>
               </Grid>
@@ -516,7 +516,7 @@ export default function AgencyPromotionFormPage() {
           </Section>
 
           {/* ── 6. Terms ── */}
-          <Section title="Terms & Conditions" subtitle="แก้เฉพาะใบนี้ได้ ไม่กระทบชุดมาตรฐานกลาง">
+          <Section title="Terms & Conditions" subtitle="Edited for this promotion only — the company standard set is untouched">
             <RadioGroup
               row value={form.termsMode}
               onChange={(e) => {
@@ -531,13 +531,13 @@ export default function AgencyPromotionFormPage() {
               fullWidth multiline minRows={6} size="small" sx={{ mt: 1 }}
               value={form.terms}
               onChange={(e) => patch({ terms: e.target.value })}
-              placeholder={'• เงื่อนไขข้อที่หนึ่ง\n• เงื่อนไขข้อที่สอง'}
-              helperText="ขึ้นบรรทัดใหม่ = หนึ่งข้อ ระบบจะจัดเป็นบุลเล็ตบนเอกสาร"
+              placeholder={'• First condition\n• Second condition'}
+              helperText="One condition per line — each becomes a bullet on the document"
             />
           </Section>
 
           {/* ── 7. Internal notes ── */}
-          <Section title="Internal Notes" subtitle="ไม่ปรากฏบนเอกสารที่พิมพ์ — เห็นเฉพาะทีมงานภายใน">
+          <Section title="Internal Notes" subtitle="Never printed on the document — visible to the internal team only">
             <Grid container spacing={2}>
               <Grid item xs={12} md={4}>
                 <TextField fullWidth size="small" multiline minRows={2} label="Internal Note"
@@ -557,14 +557,14 @@ export default function AgencyPromotionFormPage() {
 
         {/* ── คอลัมน์ขวา: ลงนาม + ข้อมูลการอนุมัติ + ปุ่ม ── */}
         <Grid item xs={12} lg={4}>
-          <Section title="Signature Block" subtitle="ชื่อที่จะพิมพ์ใต้เส้นลงนามบนเอกสาร">
+          <Section title="Signature Block" subtitle="The names printed under the signature lines on the document">
             <Stack spacing={2}>
               <TextField size="small" label="Agency Representative" value={form.agencySignerName}
                 onChange={(e) => patch({ agencySignerName: e.target.value })} />
               <TextField size="small" label="Offered By" value={form.offeredByName}
                 onChange={(e) => patch({ offeredByName: e.target.value })} />
               <Typography variant="caption" color="text.secondary">
-                ถ้ายังไม่มีลายเซ็นดิจิทัล เอกสารจะพิมพ์เป็นเส้นลงนามเปล่าให้เซ็นด้วยปากกา
+                Without a digital signature on file the document prints blank signature lines to sign by hand
               </Typography>
             </Stack>
           </Section>

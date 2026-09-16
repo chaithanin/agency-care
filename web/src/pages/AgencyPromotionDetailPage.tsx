@@ -76,7 +76,7 @@ export default function AgencyPromotionDetailPage() {
   };
 
   if (loading) return <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box>;
-  if (!promo) return <Box sx={{ p: 4 }}><Alert severity="error">{err || 'ไม่พบโปรโมชันนี้'}</Alert></Box>;
+  if (!promo) return <Box sx={{ p: 4 }}><Alert severity="error">{err || 'Promotion not found'}</Alert></Box>;
 
   const approver = isApprover(role);
   const editable = canEditPromotion(promo.status, role);
@@ -146,11 +146,11 @@ export default function AgencyPromotionDetailPage() {
           )}
         </Stack>
         {promo.status === 'cancelled' && promo.cancelReason && (
-          <Alert severity="warning" sx={{ mt: 1.5 }}>ยกเลิกเมื่อ {shortDate(promo.cancelledAt)} — {promo.cancelReason}</Alert>
+          <Alert severity="warning" sx={{ mt: 1.5 }}>Cancelled on {shortDate(promo.cancelledAt)} — {promo.cancelReason}</Alert>
         )}
         {promo.expiringSoon && promo.status === 'active' && (
           <Alert severity="warning" sx={{ mt: 1.5 }}>
-            เหลืออีก {promo.daysLeft} วันจะหมดอายุ ({longDate(promo.endDate)})
+            Expires in {promo.daysLeft} day(s) ({longDate(promo.endDate)})
           </Alert>
         )}
       </Paper>
@@ -184,7 +184,7 @@ export default function AgencyPromotionDetailPage() {
           </Card>
 
           {(promo.internalNote || promo.careNote || promo.approvalNote) && (
-            <Card title="Internal Notes" subtitle="ไม่ปรากฏบนเอกสารที่พิมพ์">
+            <Card title="Internal Notes" subtitle="Not shown on the printed document">
               <Stack spacing={1.2}>
                 {promo.internalNote && <Note label="Internal" text={promo.internalNote} />}
                 {promo.careNote && <Note label="Agency Care" text={promo.careNote} />}
@@ -196,7 +196,7 @@ export default function AgencyPromotionDetailPage() {
           <Card title="History" icon={<HistoryIcon fontSize="small" />}>
             <Stack spacing={1.2}>
               {(promo.auditLogs ?? []).length === 0 && (
-                <Typography variant="body2" color="text.secondary">ยังไม่มีประวัติ</Typography>
+                <Typography variant="body2" color="text.secondary">No history yet</Typography>
               )}
               {(promo.auditLogs ?? []).map((l) => (
                 <Stack key={l.id} direction="row" spacing={1.5} alignItems="flex-start">

@@ -429,7 +429,7 @@ export default function AgencyPromotionsPage() {
         <DialogTitle>Cancel promotion</DialogTitle>
         <DialogContent>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            {cancelFor?.promotionNumber} · {cancelFor?.agency?.name}. ประวัติจะยังอยู่ในระบบ ไม่ถูกลบ
+            {cancelFor?.promotionNumber} · {cancelFor?.agency?.name}. The history stays in the system and is not deleted.
           </Typography>
           <TextField
             fullWidth multiline minRows={2} label="Reason" value={cancelReason}
@@ -447,7 +447,7 @@ export default function AgencyPromotionsPage() {
         <DialogTitle>Duplicate promotion</DialogTitle>
         <DialogContent>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            คัดลอกชื่อ ข้อเสนอ โครงการ และเงื่อนไข — ระบบจะออกเลขที่ใหม่ให้
+            Copies the title, offers, projects and terms — a new document number is issued
           </Typography>
           <Stack spacing={2} sx={{ mt: 1 }}>
             <TextField select label="Agency" value={dupForm.agencyId}

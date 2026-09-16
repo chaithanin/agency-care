@@ -34,30 +34,30 @@ export class AgencyPromotionService {
 
   private assertCanApprove(actor: Actor) {
     if (!this.isApprover(actor.role)) {
-      throw new ForbiddenException('ต้องเป็น Manager ขึ้นไปจึงจะอนุมัติ/เผยแพร่/ยกเลิกได้');
+      throw new ForbiddenException('Only a Manager or above can approve, publish or cancel a promotion');
     }
   }
 
   private assertCanManageMasters(actor: Actor) {
     if (!this.isAdmin(actor.role)) {
-      throw new ForbiddenException('เฉพาะ Admin เท่านั้นที่จัดการแม่แบบและเงื่อนไขกลางได้');
+      throw new ForbiddenException('Only an Admin can manage templates and the company standard terms');
     }
   }
 
   /** ใครแก้โปรฯ ใบนี้ได้บ้าง — ตัดสินจากสถานะ + เจ้าของ + role */
   private assertEditable(promo: { status: string; createdById: string }, actor: Actor) {
     if (promo.status === 'cancelled') {
-      throw new ForbiddenException('โปรโมชันที่ยกเลิกแล้วแก้ไขไม่ได้');
+      throw new ForbiddenException('A cancelled promotion can no longer be edited');
     }
     if (promo.status === 'expired' && !this.isAdmin(actor.role)) {
-      throw new ForbiddenException('โปรโมชันที่หมดอายุแล้วเปิดอ่านได้อย่างเดียว — ต้องให้ Admin แก้');
+      throw new ForbiddenException('An expired promotion is read-only — ask an Admin to change it');
     }
     const published = ['upcoming', 'active'].includes(promo.status);
     if (published && !this.isApprover(actor.role)) {
-      throw new ForbiddenException('โปรโมชันที่เผยแพร่แล้วต้องให้ Manager ขึ้นไปเป็นผู้แก้');
+      throw new ForbiddenException('A published promotion can only be edited by a Manager or above');
     }
     if (!published && promo.createdById !== actor.id && !this.isApprover(actor.role)) {
-      throw new ForbiddenException('แก้ได้เฉพาะฉบับร่างที่ตัวเองสร้าง');
+      throw new ForbiddenException('You can only edit drafts you created yourself');
     }
   }
 
@@ -285,7 +285,7 @@ export class AgencyPromotionService {
         auditLogs: { orderBy: { createdAt: 'desc' }, take: 100 },
       },
     });
-    if (!row) throw new NotFoundException('ไม่พบโปรโมชันนี้');
+    if (!row) throw new NotFoundException('Promotion not found');
 
     const fresh = this.computeStatus(row.status, row.startDate, row.endDate);
     if (fresh !== row.status) {
@@ -321,27 +321,27 @@ export class AgencyPromotionService {
     const s = dayOnly(startDate);
     const e = dayOnly(endDate);
     if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) {
-      throw new BadRequestException('รูปแบบวันที่ไม่ถูกต้อง');
+      throw new BadRequestException('Invalid date format');
     }
-    if (e < s) throw new BadRequestException('วันสิ้นสุดต้องไม่ก่อนวันเริ่ม');
+    if (e < s) throw new BadRequestException('The end date cannot be before the start date');
     return { start: s, end: e };
   }
 
   private validateContent(dto: CreatePromotionDto) {
-    if (!dto.offers?.length) throw new BadRequestException('ต้องมีข้อเสนออย่างน้อย 1 รายการ');
-    if (!dto.projects?.length) throw new BadRequestException('ต้องเลือกโครงการอย่างน้อย 1 โครงการ');
+    if (!dto.offers?.length) throw new BadRequestException('Add at least one offer');
+    if (!dto.projects?.length) throw new BadRequestException('Select at least one project');
     for (const o of dto.offers) {
       if (o.offerUnit !== 'text' && (o.offerValue == null || Number.isNaN(Number(o.offerValue)))) {
         if (!o.description?.trim()) {
-          throw new BadRequestException('ข้อเสนอต้องมีมูลค่า หรือมีคำอธิบายเมื่อเป็นข้อความอิสระ');
+          throw new BadRequestException('Every offer needs a value, or a description when the unit is text');
         }
       }
       if (o.offerValue != null && Number(o.offerValue) < 0) {
-        throw new BadRequestException('มูลค่าข้อเสนอติดลบไม่ได้');
+        throw new BadRequestException('Offer value cannot be negative');
       }
     }
     if (dto.promotionType === 'custom' && !dto.customType?.trim()) {
-      throw new BadRequestException('เลือกประเภท Custom ต้องระบุชื่อประเภทเอง');
+      throw new BadRequestException('Choosing the Custom type means you must name it');
     }
   }
 
@@ -350,7 +350,7 @@ export class AgencyPromotionService {
     const { start, end } = this.validateDates(dto.startDate, dto.endDate);
 
     const agency = await this.prisma.agency.findUnique({ where: { id: dto.agencyId } });
-    if (!agency) throw new BadRequestException('ไม่พบ Agency ที่เลือก');
+    if (!agency) throw new BadRequestException('The selected agency was not found');
 
     const promotionNumber = await this.nextPromotionNumber();
     const terms = dto.termsMode === 'custom' ? (dto.terms ?? '') : (dto.terms ?? await this.defaultTerms());
@@ -423,7 +423,7 @@ export class AgencyPromotionService {
       where: { id },
       include: { offers: true, projects: true },
     });
-    if (!existing) throw new NotFoundException('ไม่พบโปรโมชันนี้');
+    if (!existing) throw new NotFoundException('Promotion not found');
     this.assertEditable(existing, actor);
     this.validateContent(dto);
     const { start, end } = this.validateDates(dto.startDate, dto.endDate);
@@ -516,8 +516,8 @@ export class AgencyPromotionService {
   // ── workflow ──────────────────────────────────────────────────────────
   async submit(id: string, actor: Actor) {
     const promo = await this.prisma.agencyPromotion.findUnique({ where: { id } });
-    if (!promo) throw new NotFoundException('ไม่พบโปรโมชันนี้');
-    if (promo.status !== 'draft') throw new BadRequestException('ส่งขออนุมัติได้เฉพาะฉบับร่าง');
+    if (!promo) throw new NotFoundException('Promotion not found');
+    if (promo.status !== 'draft') throw new BadRequestException('Only a draft can be sent for approval');
     this.assertEditable(promo, actor);
     await this.prisma.agencyPromotion.update({ where: { id }, data: { status: 'pending_approval' } });
     await this.log(id, actor, 'submitted');
@@ -527,9 +527,9 @@ export class AgencyPromotionService {
   async approve(id: string, dto: ApprovePromotionDto, actor: Actor) {
     this.assertCanApprove(actor);
     const promo = await this.prisma.agencyPromotion.findUnique({ where: { id } });
-    if (!promo) throw new NotFoundException('ไม่พบโปรโมชันนี้');
+    if (!promo) throw new NotFoundException('Promotion not found');
     if (!['draft', 'pending_approval'].includes(promo.status)) {
-      throw new BadRequestException('อนุมัติได้เฉพาะใบที่เป็นร่างหรือรออนุมัติ');
+      throw new BadRequestException('Only a draft or a promotion pending approval can be approved');
     }
     const status = this.computeStatus('active', promo.startDate, promo.endDate);
     await this.prisma.agencyPromotion.update({
@@ -549,8 +549,8 @@ export class AgencyPromotionService {
   async publish(id: string, actor: Actor) {
     this.assertCanApprove(actor);
     const promo = await this.prisma.agencyPromotion.findUnique({ where: { id } });
-    if (!promo) throw new NotFoundException('ไม่พบโปรโมชันนี้');
-    if (!promo.approvedAt) throw new BadRequestException('ต้องอนุมัติก่อนจึงจะเผยแพร่ได้');
+    if (!promo) throw new NotFoundException('Promotion not found');
+    if (!promo.approvedAt) throw new BadRequestException('Approve the promotion before publishing it');
     const status = this.computeStatus('active', promo.startDate, promo.endDate);
     await this.prisma.agencyPromotion.update({
       where: { id },
@@ -563,8 +563,8 @@ export class AgencyPromotionService {
   async cancel(id: string, dto: CancelPromotionDto, actor: Actor) {
     this.assertCanApprove(actor);
     const promo = await this.prisma.agencyPromotion.findUnique({ where: { id } });
-    if (!promo) throw new NotFoundException('ไม่พบโปรโมชันนี้');
-    if (promo.status === 'cancelled') throw new BadRequestException('ใบนี้ยกเลิกไปแล้ว');
+    if (!promo) throw new NotFoundException('Promotion not found');
+    if (promo.status === 'cancelled') throw new BadRequestException('This promotion is already cancelled');
     await this.prisma.agencyPromotion.update({
       where: { id },
       data: { status: 'cancelled', cancelledAt: new Date(), cancelReason: dto.reason ?? null },
@@ -579,7 +579,7 @@ export class AgencyPromotionService {
       where: { id },
       include: { offers: { orderBy: { sortOrder: 'asc' } }, projects: { orderBy: { sortOrder: 'asc' } } },
     });
-    if (!src) throw new NotFoundException('ไม่พบโปรโมชันต้นฉบับ');
+    if (!src) throw new NotFoundException('The source promotion was not found');
 
     const copy = await this.create(
       {
@@ -610,7 +610,7 @@ export class AgencyPromotionService {
   /** บันทึกว่ามีการพิมพ์/ดาวน์โหลด PDF — ใช้ตรวจย้อนหลังว่าเอกสารออกไปถึงใคร */
   async trackDocument(id: string, action: 'printed' | 'pdf_downloaded', actor: Actor) {
     const promo = await this.prisma.agencyPromotion.findUnique({ where: { id }, select: { id: true } });
-    if (!promo) throw new NotFoundException('ไม่พบโปรโมชันนี้');
+    if (!promo) throw new NotFoundException('Promotion not found');
     await this.log(id, actor, action);
     return { ok: true };
   }

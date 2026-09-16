@@ -32,7 +32,7 @@ export default function AgencyPromotionsTab({ agencyId }: { agencyId: string }) 
     <Box>
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1.5}>
         <Typography variant="body2" color="text.secondary">
-          ประวัติโปรโมชันทั้งหมด {rows.length} รายการ — เก็บไว้ถาวรแม้หมดอายุแล้ว
+          {rows.length} promotions in total — kept permanently, expired ones included
         </Typography>
         <Button size="small" variant="outlined" startIcon={<AddIcon />}
           onClick={() => navigate(`/agency-care/promotions/create?agencyId=${agencyId}`)}>
@@ -42,7 +42,7 @@ export default function AgencyPromotionsTab({ agencyId }: { agencyId: string }) 
 
       {rows.length === 0 ? (
         <Paper variant="outlined" sx={{ p: 4, textAlign: 'center', borderStyle: 'dashed', borderRadius: 2 }}>
-          <Typography variant="body2" color="text.secondary">ยังไม่มีโปรโมชันของเอเจนซี่รายนี้</Typography>
+          <Typography variant="body2" color="text.secondary">No promotions for this agency yet</Typography>
         </Paper>
       ) : (
         <Paper variant="outlined">
