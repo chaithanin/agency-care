@@ -554,6 +554,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "closed_at" TIMESTAMP(3)`).catch(() => {});
     // Assigned Closer (แยกจาก Sales/owner_ids)
     await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "closer_ids" TEXT[] DEFAULT '{}'`).catch(() => {});
+    // Customer nationality — set from the deal dialog, shown on the lead Overview
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "nationality" TEXT`).catch(() => {});
     // Task execution report (Sales กรอกก่อน submit)
     await this.$executeRawUnsafe(`ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "report" JSONB`).catch(() => {});
     // Visit Plan: Type of Customer (Purpose of Visit ใช้ action_type เดิม)
@@ -1282,6 +1284,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       `ADD COLUMN IF NOT EXISTS "deleted_by_id" TEXT`,
       `ADD COLUMN IF NOT EXISTS "agency_staff_id" TEXT`,
       `ADD COLUMN IF NOT EXISTS "agent_name" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "agent_phone" TEXT`,
       `ADD COLUMN IF NOT EXISTS "venio_deal_no" TEXT`,
       `ADD COLUMN IF NOT EXISTS "source" TEXT DEFAULT 'manual'`,
     ]) {

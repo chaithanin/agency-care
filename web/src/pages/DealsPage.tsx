@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Box, Typography, Card, CardContent, Chip, Stack, Avatar, AvatarGroup, TextField, MenuItem,
   CircularProgress, Alert, Snackbar, IconButton, Tooltip, Button, Dialog, DialogTitle,
@@ -16,6 +16,12 @@ import CloseIcon from '@mui/icons-material/Close';
 import EditIcon from '@mui/icons-material/Edit';
 import HistoryIcon from '@mui/icons-material/History';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
+import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
+import ProjectMultiSelect from '../components/ProjectMultiSelect';
+import { uploadLeadPhoto, createLeadPhotoRecord, validatePhoto, PHOTO_ACCEPT } from '../api/leadPhotos';
+import { COUNTRIES } from '../utils/countries';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import ViewKanbanIcon from '@mui/icons-material/ViewKanban';
 import TableRowsIcon from '@mui/icons-material/TableRows';
@@ -41,6 +47,7 @@ import BulkBar from '../components/BulkBar';
 import InlineEdit from '../components/InlineEdit';
 
 const QUOTA_CATEGORIES = ['Thai Quota', 'Thai Company', 'Sap-Ing-Sith', 'Lease-hold', 'Foreign Quota'];
+const LANGS = ['Eng', 'Tha', 'Rus', 'Ind', 'Chi']; // system language dropdown (matches CustomerFormDialog)
 
 type Deal = {
   id: string; bookingNo: string | null; dealName: string | null; stage: string;
@@ -59,7 +66,7 @@ type Deal = {
   leadId?: string | null;
   lead?: { id: string; name: string; status: string; stages: string[]; quotationStatus: string } | null;
 };
-type StaffOpt = { id: string; name: string; position?: string | null };
+type StaffOpt = { id: string; name: string; position?: string | null; phone?: string | null };
 type Column = {
   id: string; key: string; label: string; color: string; sortOrder: number;
   isWon: boolean; isLost: boolean; isActive: boolean;
@@ -889,7 +896,7 @@ type DealFull = {
 };
 type DetailResp = {
   deal: DealFull & { saleId: string | null; closerId: string | null; agencyId: string | null; leadId: string | null; lostReason?: string | null };
-  lead: { id: string; name: string; firstName: string | null; lastName: string | null; phone: string | null; email?: string | null; primaryType: string; status: string; source?: string | null; tags?: string[]; lastContactedAt: string | null; nextFollowUpAt: string | null; createdAt?: string | null } | null;
+  lead: { id: string; name: string; firstName: string | null; lastName: string | null; phone: string | null; email?: string | null; primaryType: string; status: string; source?: string | null; tags?: string[]; languageTag?: string | null; nationality?: string | null; lastContactedAt: string | null; nextFollowUpAt: string | null; createdAt?: string | null } | null;
   tasks: { id: string; title: string; status: string; dueDate: string | null }[];
   timeline: { id: string; source: 'deal' | 'lead'; kind: string; label: string; at: string; by: string | null; detail: any; summary: string | null; status: string | null }[];
   leadActivityCount?: Record<string, number>;
@@ -944,6 +951,9 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
   const [empOpts, setEmpOpts] = useState<{ id: string; name: string; code?: string }[]>([]);
   useEffect(() => { api.get<{ id: string; name: string; code?: string }[]>('/employees/options').then((r) => setEmpOpts(r.data ?? [])).catch(() => {}); }, []);
   const [staffOpts, setStaffOpts] = useState<StaffOpt[]>([]);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoMsg, setPhotoMsg] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
     try {
@@ -967,6 +977,11 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
         ownerIds: (data.lead as any)?.ownerIds ?? [], closerIds: (data.lead as any)?.closerIds ?? [],
         leadId: d.leadId ?? '',
         agencyStaffId: (d as any).agencyStaffId ?? '', agentName: (d as any).agentName ?? '',
+        agentPhone: (d as any).agentPhone ?? '',
+        interestedProjects: d.interestedProjects ?? [],
+        // Nationality + Language live on the linked customer
+        nationality: (data.lead as any)?.nationality ?? '',
+        languageTag: (data.lead as any)?.languageTag ?? '',
       });
     } catch (e) { setErr(errMsg(e)); }
   }, [id]);
@@ -1075,10 +1090,14 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
         // (via /deals/:id/stage), which syncs reportStatus server-side. Sending a stale value would
         // move the stage back, so we omit it.
         quotaCategory: form.quotaCategory || null,
+        interestedProjects: form.interestedProjects ?? [],
         nextFollowUpAt: fromLocalInput(form.nextFollowUp),
-        commissionPct: form.commissionPct, cashback: form.cashback, cashBonus: form.cashBonus,
+        commissionPct: form.commissionPct, cashBonus: form.cashBonus,
         unitCount: form.unitCount,
         agencyStaffId: form.agencyStaffId || null, agentName: form.agentName || null,
+        agentPhone: form.agentPhone || null,
+        // Nationality + Language persist to the linked customer (server writes them to the CustomerLead)
+        nationality: form.nationality || null, languageTag: form.languageTag || null,
         leadId: form.leadId || null,
         // Sales/Closer are now assigned on the linked customer (below) — the deal's primary
         // saleId/closerId is derived server-side. Agency stays manager-only here.
@@ -1095,6 +1114,25 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
       onSaved();
     } catch (e) { setErr(errMsg(e)); }
     finally { setSaving(false); }
+  };
+
+  // Photo Evidence upload — saves to the linked customer's Photo Evidence tab (same store).
+  const onPickPhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (!files.length || !form.leadId) return;
+    setPhotoMsg(''); setPhotoBusy(true);
+    try {
+      let n = 0;
+      for (const file of files) {
+        const bad = validatePhoto(file);
+        if (bad) { setPhotoMsg(bad); continue; }
+        const up = await uploadLeadPhoto(file);
+        await createLeadPhotoRecord(form.leadId, { ...up, uploadedByName: user?.name });
+        n++;
+      }
+      if (n) setPhotoMsg(`${n} photo${n > 1 ? 's' : ''} saved to the customer's Photo Evidence.`);
+    } catch (err) { setPhotoMsg(errMsg(err)); } finally { setPhotoBusy(false); }
   };
 
   const d = data?.deal;
@@ -1132,46 +1170,34 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
 
         {d && (
           <>
-            <Stack direction="row" spacing={1} sx={{ mb: 1.5, flexWrap: 'wrap', gap: 0.5 }}>
-              <Chip size="small" label={d.stageLabel} color="primary" />
-              {d.agency && <Chip size="small" variant="outlined" label={d.agency.name} />}
-              {d.value > 0 && <Chip size="small" variant="outlined" label={`${money(d.value)}`} />}
+            {/* Status + Agency + Deal-value pills — a touch bigger */}
+            <Stack direction="row" spacing={1} sx={{ mb: 1.5, flexWrap: 'wrap', gap: 0.75 }}>
+              <Chip label={d.stageLabel} color="primary" sx={{ fontWeight: 700, height: 30, fontSize: 14 }} />
+              {d.agency && <Chip variant="outlined" label={d.agency.name} sx={{ height: 30, fontSize: 14, fontWeight: 600 }} />}
+              {d.value > 0 && <Chip variant="outlined" label={`${money(d.value)}`} sx={{ height: 30, fontSize: 14, fontWeight: 600 }} />}
             </Stack>
             <Typography fontSize={12} color="text.secondary" sx={{ mb: 2 }}>
               {d.bookingNo}{d.saleName ? ` · Sales: ${d.saleName}` : ''}{d.closerName ? ` · Closer: ${d.closerName}` : ''}
             </Typography>
 
-            <Stack spacing={1.5}>
-              {/* two-column field rows — roomier than the old single-column drawer */}
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-                <TextField size="small" label="Deal name" value={form.dealName} onChange={f('dealName')} fullWidth
-                  placeholder="e.g. Mr. John LIWB 1234"
-                  helperText="Please input a unique deal name for easier identification." />
-                <TextField size="small" label="Customer phone" value={form.customerPhone} onChange={f('customerPhone')} fullWidth />
-              </Stack>
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-                <TextField
-                  size="small" select label="Funnel Stage"
-                  value={stages.some((s) => s.key === data.deal.status) ? data.deal.status : ''}
-                  onChange={(e) => changeStage(e.target.value)} fullWidth
-                >
-                  {!stages.some((s) => s.key === data.deal.status) && (
-                    <MenuItem value=""><em>{data.deal.stageLabel}</em></MenuItem>
+            <Stack spacing={1.75}>
+              {/* Customer info — big name + Open/Change icons (Open = new tab; Change = picker with Cancel) */}
+              {data.lead && !changingLink && (
+                <Stack direction="row" alignItems="center" spacing={0.5} sx={{ py: 0.25 }}>
+                  <Typography variant="h6" fontWeight={800} noWrap sx={{ flex: 1, minWidth: 0 }}>
+                    {data.lead.name}
+                    <Chip size="small" label={data.lead.primaryType} sx={{ ml: 1, height: 18, fontSize: 10, verticalAlign: 'middle' }} />
+                  </Typography>
+                  <Tooltip title="Open customer in a new tab">
+                    <IconButton size="small" onClick={() => window.open(`/customers/${data.lead!.id}`, '_blank')}><OpenInNewIcon fontSize="small" /></IconButton>
+                  </Tooltip>
+                  {isManager && (
+                    <Tooltip title="Change linked customer (you can cancel)">
+                      <IconButton size="small" disabled={linking} onClick={() => setChangingLink(true)}><SwapHorizIcon fontSize="small" /></IconButton>
+                    </Tooltip>
                   )}
-                  {stages.map((s) => <MenuItem key={s.key} value={s.key}>{s.label}</MenuItem>)}
-                </TextField>
-                <TextField
-                  size="small" select label="Quota category"
-                  value={form.quotaCategory ?? ''} onChange={f('quotaCategory')} fullWidth
-                >
-                  <MenuItem value=""><em>— Not set —</em></MenuItem>
-                  {QUOTA_CATEGORIES.map((q) => <MenuItem key={q} value={q}>{q}</MenuItem>)}
-                </TextField>
-              </Stack>
-              <TextField
-                size="small" label="Objection / reason not booked" value={form.objection}
-                onChange={f('objection')} fullWidth multiline minRows={2}
-              />
+                </Stack>
+              )}
 
               {/* ลูกค้าที่ผูก (leadId) */}
               {/* เฟส 2 — ระบบเสนอ Lead ที่น่าจะใช่ ให้กดยืนยันผูก */}
@@ -1216,63 +1242,80 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
                   {changingLink && <Button size="small" onClick={() => setChangingLink(false)} disabled={linking}>Cancel</Button>}
                 </Stack>
               )}
-              {data.lead && !changingLink && (
-                <Box sx={{ p: 1, borderRadius: 1, bgcolor: 'action.hover', fontSize: 12 }}>
-                  <Typography fontSize={12} fontWeight={600}>{data.lead.name} <Chip size="small" label={data.lead.primaryType} sx={{ height: 16, fontSize: 9 }} /></Typography>
-                  {data.lead.phone && <Typography fontSize={11} color="text.secondary">☎ {data.lead.phone}</Typography>}
-                  <Typography fontSize={11} color="text.secondary">
-                    {data.lead.lastContactedAt ? `Last contacted ${fmtDate(data.lead.lastContactedAt)}` : 'No contact log yet'}
-                    {data.lead.nextFollowUpAt ? ` · Next ${fmtDate(data.lead.nextFollowUpAt)}` : ''}
-                  </Typography>
-                  <Typography fontSize={11} color="text.secondary">
-                    {data.lead.source ? `Source: ${data.lead.source}` : ''}
-                    {data.lead.createdAt ? `${data.lead.source ? ' · ' : ''}Lead since ${fmtDate(data.lead.createdAt)}` : ''}
-                  </Typography>
-                  {data.leadActivityCount && Object.keys(data.leadActivityCount).length > 0 && (
-                    <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
-                      {Object.entries(data.leadActivityCount).map(([k, n]) => (
-                        <Chip key={k} size="small" variant="outlined" label={`${k}: ${n}`} sx={{ height: 16, fontSize: 9 }} />
-                      ))}
-                    </Stack>
-                  )}
-                  <Stack direction="row" spacing={1.5} sx={{ mt: 0.5 }}>
-                    <Button size="small" sx={{ p: 0, minWidth: 0 }}
-                      onClick={() => window.open(`/customers/${data.lead!.id}`, '_blank')}>
-                      Open customer →
-                    </Button>
-                    {isManager && (
-                      <Button size="small" color="inherit" sx={{ p: 0, minWidth: 0 }} disabled={linking} onClick={() => setChangingLink(true)}>
-                        Change customer
-                      </Button>
-                    )}
-                  </Stack>
-                </Box>
-              )}
+              {/* Deal Name + Phone */}
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+                <TextField size="small" label="Deal name" value={form.dealName} onChange={f('dealName')} fullWidth
+                  placeholder="e.g. Mr. John LIWB 1234"
+                  helperText="Please input a unique deal name for easier identification." />
+                <TextField size="small" label="Customer phone" value={form.customerPhone} onChange={f('customerPhone')} fullWidth />
+              </Stack>
 
-              {/* Sales / Closer — multiple, assigned on the linked customer (ASSIGN-MULTI). The deal's
-                  single primary saleId/closerId is derived server-side (= first assignee). */}
-              <Autocomplete
-                multiple disableCloseOnSelect size="small" options={empOpts} disabled={!data.lead}
-                getOptionLabel={(o) => o.name}
-                isOptionEqualToValue={(a, b) => a.id === b.id}
-                value={empOpts.filter((e) => (form.closerIds ?? []).includes(e.id))}
-                onChange={(_, v) => setForm((s) => ({ ...s, closerIds: v.map((x) => x.id) }))}
-                renderOption={(props, o, { selected }) => (
-                  <li {...props} key={o.id}><Checkbox checked={selected} size="small" sx={{ mr: 1, p: 0.25 }} />{o.name}</li>
-                )}
-                renderInput={(p) => <TextField {...p} label="Closer" helperText={!data.lead ? 'Link a customer to assign' : undefined} />}
-              />
-              <Autocomplete
-                multiple disableCloseOnSelect size="small" options={empOpts} disabled={!data.lead}
-                getOptionLabel={(o) => o.name}
-                isOptionEqualToValue={(a, b) => a.id === b.id}
-                value={empOpts.filter((e) => (form.ownerIds ?? []).includes(e.id))}
-                onChange={(_, v) => setForm((s) => ({ ...s, ownerIds: v.map((x) => x.id) }))}
-                renderOption={(props, o, { selected }) => (
-                  <li {...props} key={o.id}><Checkbox checked={selected} size="small" sx={{ mr: 1, p: 0.25 }} />{o.name}</li>
-                )}
-                renderInput={(p) => <TextField {...p} label="Sales (assigned)" />}
-              />
+              {/* Nationality + Language — stored on the linked customer */}
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+                <Autocomplete
+                  fullWidth size="small" options={COUNTRIES} disabled={!data.lead}
+                  value={form.nationality || null}
+                  onChange={(_, v) => setForm((s) => ({ ...s, nationality: v || '' }))}
+                  renderInput={(p) => <TextField {...p} label="Nationality" helperText={!data.lead ? 'Link a customer first' : undefined} />}
+                />
+                <TextField select size="small" label="Language" value={form.languageTag || ''} onChange={f('languageTag')} disabled={!data.lead} fullWidth
+                  helperText={!data.lead ? 'Link a customer first' : undefined}>
+                  <MenuItem value=""><em>— Not set —</em></MenuItem>
+                  {LANGS.map((l) => <MenuItem key={l} value={l}>{l}</MenuItem>)}
+                </TextField>
+              </Stack>
+
+              {/* Funnel Stage + Quota Category + Interested Project */}
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+                <TextField
+                  size="small" select label="Funnel Stage"
+                  value={stages.some((s) => s.key === data.deal.status) ? data.deal.status : ''}
+                  onChange={(e) => changeStage(e.target.value)} fullWidth
+                >
+                  {!stages.some((s) => s.key === data.deal.status) && (
+                    <MenuItem value=""><em>{data.deal.stageLabel}</em></MenuItem>
+                  )}
+                  {stages.map((s) => <MenuItem key={s.key} value={s.key}>{s.label}</MenuItem>)}
+                </TextField>
+                <TextField
+                  size="small" select label="Quota category"
+                  value={form.quotaCategory ?? ''} onChange={f('quotaCategory')} fullWidth
+                >
+                  <MenuItem value=""><em>— Not set —</em></MenuItem>
+                  {QUOTA_CATEGORIES.map((q) => <MenuItem key={q} value={q}>{q}</MenuItem>)}
+                </TextField>
+              </Stack>
+              <ProjectMultiSelect value={form.interestedProjects ?? []} onChange={(v) => setForm((s) => ({ ...s, interestedProjects: v }))} />
+
+              {/* Sales Assigned + Closer (assigned on the linked customer) */}
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+                <Autocomplete
+                  sx={{ flex: 1 }}
+                  multiple disableCloseOnSelect size="small" options={empOpts} disabled={!data.lead}
+                  getOptionLabel={(o) => o.name}
+                  isOptionEqualToValue={(a, b) => a.id === b.id}
+                  value={empOpts.filter((e) => (form.ownerIds ?? []).includes(e.id))}
+                  onChange={(_, v) => setForm((s) => ({ ...s, ownerIds: v.map((x) => x.id) }))}
+                  renderOption={(props, o, { selected }) => (
+                    <li {...props} key={o.id}><Checkbox checked={selected} size="small" sx={{ mr: 1, p: 0.25 }} />{o.name}</li>
+                  )}
+                  renderInput={(p) => <TextField {...p} label="Sales (assigned)" helperText={!data.lead ? 'Link a customer to assign' : undefined} />}
+                />
+                <Autocomplete
+                  sx={{ flex: 1 }}
+                  multiple disableCloseOnSelect size="small" options={empOpts} disabled={!data.lead}
+                  getOptionLabel={(o) => o.name}
+                  isOptionEqualToValue={(a, b) => a.id === b.id}
+                  value={empOpts.filter((e) => (form.closerIds ?? []).includes(e.id))}
+                  onChange={(_, v) => setForm((s) => ({ ...s, closerIds: v.map((x) => x.id) }))}
+                  renderOption={(props, o, { selected }) => (
+                    <li {...props} key={o.id}><Checkbox checked={selected} size="small" sx={{ mr: 1, p: 0.25 }} />{o.name}</li>
+                  )}
+                  renderInput={(p) => <TextField {...p} label="Closer" />}
+                />
+              </Stack>
+
+              {/* Agency */}
               {isManager && (
                 <Autocomplete
                   size="small" options={agencies}
@@ -1287,40 +1330,60 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
                 <Alert severity="warning" sx={{ py: 0 }}>Lost reason: {d.lostReason}</Alert>
               )}
 
+              {/* Agency Salesperson Name + Contact (the referring agent — used for commission) */}
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+                <Autocomplete
+                  sx={{ flex: 1 }}
+                  size="small" freeSolo options={staffOpts}
+                  getOptionLabel={(o) => (typeof o === 'string' ? o : o.name)}
+                  value={form.agentName || null}
+                  onChange={(_, v) => {
+                    if (v && typeof v !== 'string') setForm((s) => ({ ...s, agencyStaffId: v.id, agentName: v.name, agentPhone: v.phone || s.agentPhone }));
+                    else setForm((s) => ({ ...s, agencyStaffId: '', agentName: (v as string) || '' }));
+                  }}
+                  onInputChange={(_, v, reason) => { if (reason === 'input') setForm((s) => ({ ...s, agentName: v, agencyStaffId: '' })); }}
+                  renderOption={(props, o) => <li {...props}>{o.name}{o.position ? ` · ${o.position}` : ''}</li>}
+                  renderInput={(p) => <TextField {...p} label="Agency Salesperson Name" />}
+                />
+                <TextField sx={{ flex: 1 }} size="small" label="Agency Salesperson Contact" value={form.agentPhone} onChange={f('agentPhone')} />
+              </Stack>
+
+              {/* Commission % + Cash Bonus + Unit */}
+              <Stack direction="row" spacing={1}>
+                <TextField
+                  size="small" type="number" label="Commission %" value={form.commissionPct} onChange={f('commissionPct')}
+                  sx={{ flex: 1 }} InputProps={{ endAdornment: <InputAdornment position="end">%</InputAdornment> }}
+                />
+                <TextField size="small" type="number" label="Cash Bonus" value={form.cashBonus} onChange={f('cashBonus')} sx={{ flex: 1 }} />
+                <TextField size="small" type="number" label="Unit" value={form.unitCount} onChange={f('unitCount')} sx={{ width: 90 }} />
+              </Stack>
+
+              {/* Next Follow-up */}
               <TextField
                 size="small" type="datetime-local" label="Next Follow-up"
                 value={form.nextFollowUp} onChange={f('nextFollowUp')} fullWidth InputLabelProps={{ shrink: true }}
                 helperText="Setting a date auto-creates a follow-up Task"
               />
 
-              {/* Agentผู้แนะนำ (จ่ายค่าคอม) — เลือกจาก staff ของ agency หรือพิมพ์เอง */}
-              <Autocomplete
-                size="small" freeSolo options={staffOpts}
-                getOptionLabel={(o) => (typeof o === 'string' ? o : o.name)}
-                value={form.agentName || null}
-                onChange={(_, v) => {
-                  if (v && typeof v !== 'string') setForm((s) => ({ ...s, agencyStaffId: v.id, agentName: v.name }));
-                  else setForm((s) => ({ ...s, agencyStaffId: '', agentName: (v as string) || '' }));
-                }}
-                onInputChange={(_, v, reason) => { if (reason === 'input') setForm((s) => ({ ...s, agentName: v, agencyStaffId: '' })); }}
-                renderOption={(props, o) => <li {...props}>{o.name}{o.position ? ` · ${o.position}` : ''}</li>}
-                renderInput={(p) => <TextField {...p} label="Referring agent" />}
+              {/* Objection — between Next Follow-up and the photo pill */}
+              <TextField
+                size="small" label="Objection / reason not booked" value={form.objection}
+                onChange={f('objection')} fullWidth multiline minRows={2}
               />
-              <Stack direction="row" spacing={1}>
-                <TextField
-                  size="small" type="number" label="Win probability %" value={form.probability} onChange={f('probability')}
-                  sx={{ flex: 1 }} InputProps={{ endAdornment: <InputAdornment position="end">%</InputAdornment> }}
-                />
-                <TextField
-                  size="small" type="number" label="Commission %" value={form.commissionPct} onChange={f('commissionPct')}
-                  sx={{ flex: 1 }} InputProps={{ endAdornment: <InputAdornment position="end">%</InputAdornment> }}
-                />
-              </Stack>
-              <Stack direction="row" spacing={1}>
-                <TextField size="small" type="number" label="Cashback" value={form.cashback} onChange={f('cashback')} sx={{ flex: 1 }} />
-                <TextField size="small" type="number" label="Cash Bonus" value={form.cashBonus} onChange={f('cashBonus')} sx={{ flex: 1 }} />
-                <TextField size="small" type="number" label="Units" value={form.unitCount} onChange={f('unitCount')} sx={{ width: 90 }} />
-              </Stack>
+
+              {/* Photo evidence upload → saved to the customer's Photo Evidence tab */}
+              <Box>
+                <input ref={fileRef} type="file" accept={PHOTO_ACCEPT} multiple hidden onChange={onPickPhotos} />
+                <Button size="small" variant="outlined"
+                  startIcon={photoBusy ? <CircularProgress size={14} /> : <PhotoCameraIcon />}
+                  disabled={photoBusy || !form.leadId} onClick={() => fileRef.current?.click()}>
+                  Upload evidence photo
+                </Button>
+                <Typography variant="caption" color="text.secondary" sx={{ ml: 1 }}>
+                  {!form.leadId ? 'Link a customer to attach photos' : "Saved to the customer's Photo Evidence (JPG / PNG / WEBP, up to 2 MB)"}
+                </Typography>
+                {photoMsg && <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>{photoMsg}</Typography>}
+              </Box>
             </Stack>
 
             <Divider sx={{ my: 2 }} />

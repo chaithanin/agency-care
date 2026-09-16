@@ -148,6 +148,7 @@ export default function CustomerDetailPage() {
                   <Grid item xs={6}><InfoRow label="Interested In" value={(Array.isArray(c.interestedProjects) && c.interestedProjects.length) ? c.interestedProjects.join(', ') : c.interestedIn} /></Grid>
                   <Grid item xs={6}><InfoRow label="Sales" value={c.ownerName} /></Grid>
                   <Grid item xs={6}><InfoRow label="Closer" value={c.closerName} /></Grid>
+                  <Grid item xs={6}><InfoRow label="Nationality" value={c.nationality} /></Grid>
                   <Grid item xs={6}><InfoRow label="Agency" value={c.agency?.id
                     ? <Box component="span" onClick={() => navigate(`/agencies/${c.agency.id}`)}
                         sx={{ color: 'primary.main', cursor: 'pointer', textDecoration: 'underline' }}>{c.agency.name}</Box>

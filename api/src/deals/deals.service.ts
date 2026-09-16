@@ -1322,6 +1322,7 @@ export class DealsService {
             where: { id: d.leadId },
             select: { id: true, name: true, firstName: true, lastName: true, phone: true, mobile: true, email: true,
               primaryType: true, status: true, source: true, tags: true, ownerIds: true, closerIds: true,
+              languageTag: true, nationality: true,
               lastContactedAt: true, nextFollowUpAt: true, createdAt: true },
           })
         : null,
@@ -1416,6 +1417,7 @@ export class DealsService {
     set('leadId', str(dto.leadId)); // ผูก/ยกเลิกผูกลูกค้า
     set('agencyStaffId', str(dto.agencyStaffId)); // เอเจนต์ผู้แนะนำ (จ่ายค่าคอม)
     set('agentName', str(dto.agentName));
+    set('agentPhone', str(dto.agentPhone)); // Agency Salesperson contact
     set('probability', num(dto.probability));
     set('commissionPct', num(dto.commissionPct));
     set('cashback', num(dto.cashback));
@@ -1428,6 +1430,18 @@ export class DealsService {
     if (this.isManager(user)) {
       set('saleId', str(dto.saleId));
       set('agencyId', str(dto.agencyId));
+    }
+
+    // Nationality + Language live on the linked customer (edited here in the deal dialog). Write them
+    // straight to the CustomerLead — independently of the deal-column changes above, so a nationality/
+    // language-only edit still persists (and shows on the customer's Overview).
+    if (before.leadId && (dto.nationality !== undefined || dto.languageTag !== undefined)) {
+      const leadData: Record<string, unknown> = {};
+      if (dto.nationality !== undefined) leadData.nationality = str(dto.nationality);
+      if (dto.languageTag !== undefined) leadData.languageTag = str(dto.languageTag);
+      if (Object.keys(leadData).length) {
+        await this.prisma.customerLead.update({ where: { id: before.leadId }, data: leadData }).catch(() => {});
+      }
     }
 
     if (!changes.length) return this.detail(user, id);
