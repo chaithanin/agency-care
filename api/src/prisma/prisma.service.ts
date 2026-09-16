@@ -1937,6 +1937,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       SELECT 'apt-standard-terms', 'Standard Terms & Conditions', $1, true, true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
       WHERE NOT EXISTS (SELECT 1 FROM "promotion_terms_templates" WHERE "is_default" = true)
     `, STANDARD_PROMOTION_TERMS).catch(() => {});
+
+    this.logger.log('Agency promotion tables ready');
   }
 
 

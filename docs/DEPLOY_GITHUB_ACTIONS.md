@@ -5,7 +5,9 @@
 - **push เข้า `feat/crm-modules-jul-2026`** → build + deploy อัตโนมัติ
 - หรือกดเองที่แท็บ **Actions → Deploy to Cloud Run → Run workflow**
 - ค่า env / secret / Cloud SQL ตรงกับ `deploy.ps1` ทุกตัว
-- หลัง deploy จะเรียก `/api/health` ซ้ำสูงสุด 10 ครั้ง ถ้าไม่ 200 ถือว่าล้มเหลว
+- หลัง deploy จะ **สลับทราฟฟิก 100% ไป revision ล่าสุด** (`--to-latest`)
+- แล้วเรียก `/api/health` ซ้ำสูงสุด 10 ครั้ง ถ้าไม่ 200 ถือว่าล้มเหลว
+- สุดท้ายเช็คว่า revision ที่รับทราฟฟิกจริง = revision ล่าสุด ถ้าไม่ตรงจะขึ้นแดง
 
 > ตราบใดที่ยังไม่ได้ตั้งค่าตามข้างล่าง workflow จะ **ข้าม** ไปเฉย ๆ (ขึ้นเขียว ไม่ deploy)
 > จึง merge โค้ดได้ตามปกติโดยไม่มีอะไรพัง
@@ -14,7 +16,18 @@
 
 ## ตั้งค่าครั้งเดียว — Workload Identity Federation (แนะนำ ไม่ต้องเก็บไฟล์กุญแจ)
 
-รันใน Cloud Shell ของโปรเจกต์ `gtg-crm-499607`
+วิธีที่สั้นที่สุด: เปิด Cloud Shell ของโปรเจกต์ `gtg-crm-499607` แล้วรัน
+
+```bash
+git clone https://github.com/chaithanin/agency-care.git
+cd agency-care
+bash scripts/setup-github-deploy.sh
+```
+
+สคริปต์รันซ้ำได้ (มีของอยู่แล้วจะข้ามไป) และจะพิมพ์ค่าสองตัวที่ต้องเอาไปใส่ใน GitHub ตอนจบ
+
+<details>
+<summary>ถ้าอยากรันทีละคำสั่งเอง</summary>
 
 ```bash
 PROJECT=gtg-crm-499607
@@ -61,6 +74,8 @@ echo "GCP_WIF_PROVIDER = projects/$PROJECT_NUM/locations/global/workloadIdentity
 echo "GCP_SA_EMAIL     = $SA_EMAIL"
 ```
 
+</details>
+
 เอาสองค่าที่พิมพ์ออกมาไปใส่ที่
 
 **GitHub → Settings → Secrets and variables → Actions → แท็บ `Variables` → New repository variable**
@@ -97,3 +112,21 @@ workflow จะเลือกใช้ Workload Identity ก่อนเสม�
   `api/prisma/migrations/delete_all_assignment_plans/migration.sql` อ้างถึงตาราง `assignment_plan`
   ที่ไม่มีในสคีมา — ถ้าจะกลับมาใช้ migrate ต้องแก้ไฟล์นั้นก่อน
 - ถ้าอยากให้ deploy เฉพาะตอนกดเอง ให้ลบบล็อก `push:` ออกจาก workflow
+- **เรื่องทราฟฟิก** — ถ้า service เคยถูกปักทราฟฟิกไว้ที่ revision ใดโดยเฉพาะ
+  (`gcloud run services describe agency-care --region asia-east2 --format='value(status.traffic)'`
+  แล้วเห็น `LATEST_REVISION: [None]`) คำสั่ง `gcloud run deploy` จะสร้าง revision ใหม่
+  แต่ **ไม่** ส่งทราฟฟิกให้ — โค้ดใหม่จึงไม่ขึ้นจริง ทั้ง workflow นี้และ `deploy.ps1`
+  จึงสั่ง `update-traffic --to-latest` ต่อท้ายทุกครั้ง
+
+  แก้ด้วยมือ:
+
+  ```bash
+  gcloud run services update-traffic agency-care --region asia-east2 --to-latest
+  ```
+
+- **ตรวจว่าโมดูล Promotion ขึ้นจริง** — ดูที่ log ตอนบูตจะมีบรรทัด `Agency promotion tables ready`
+
+  ```bash
+  gcloud run services logs read agency-care --region asia-east2 --limit 200 \
+    | grep -i "agency promotion tables ready"
+  ```
