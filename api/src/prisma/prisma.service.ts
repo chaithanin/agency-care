@@ -2,6 +2,7 @@ import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/commo
 import { PrismaClient } from '@prisma/client';
 import * as argon2 from 'argon2';
 import { KANBAN_STAGES, kanbanSortOrder } from '../common/kanban-stages';
+import { STANDARD_PROMOTION_TERMS } from '../agency-promotion/promotion.constants';
 
 function buildUrl() {
   const url = process.env.DATABASE_URL ?? '';
@@ -2012,7 +2013,184 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       `UPDATE "bookings" SET "quota_category" = 'Sap-Ing-Sith' WHERE "quota_category" = 'Sub-Ing-Sis'`,
     ).catch(() => {});
     this.logger.log('Quota rename Sub-Ing-Sis → Sap-Ing-Sith done');
+
+    // ── Agency Promotion Management ─────────────────────────────
+    await this.ensureAgencyPromotionTables();
   }
+
+  /**
+   * ตารางของโมดูล Agency Promotion — สร้างแบบ IF NOT EXISTS เหมือนโมดูลอื่น
+   * เพื่อให้ deploy ที่ยังไม่ได้รัน prisma migrate deploy ก็ใช้งานได้
+   */
+  private async ensureAgencyPromotionTables() {
+    await this.$executeRawUnsafe(`
+      DO $$ BEGIN
+        CREATE TYPE "AgencyPromotionStatus" AS ENUM
+          ('draft','pending_approval','upcoming','active','expired','cancelled');
+      EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+    `).catch(() => {});
+
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "agency_promotions" (
+        "id" TEXT NOT NULL,
+        "promotion_number" TEXT NOT NULL,
+        "agency_id" TEXT NOT NULL,
+        "title" TEXT NOT NULL,
+        "subtitle" TEXT,
+        "promotion_type" TEXT NOT NULL,
+        "custom_type" TEXT,
+        "start_date" DATE NOT NULL,
+        "end_date" DATE NOT NULL,
+        "status" "AgencyPromotionStatus" NOT NULL DEFAULT 'draft',
+        "terms_mode" TEXT NOT NULL DEFAULT 'standard',
+        "terms" TEXT,
+        "internal_note" TEXT,
+        "care_note" TEXT,
+        "approval_note" TEXT,
+        "contact_person" TEXT,
+        "contact_phone" TEXT,
+        "contact_email" TEXT,
+        "agency_signer_name" TEXT,
+        "offered_by_name" TEXT,
+        "agency_signature_url" TEXT,
+        "company_signature_url" TEXT,
+        "template_id" TEXT,
+        "created_by_id" TEXT NOT NULL,
+        "updated_by_id" TEXT,
+        "approved_by_id" TEXT,
+        "approved_at" TIMESTAMP(3),
+        "published_at" TIMESTAMP(3),
+        "cancelled_at" TIMESTAMP(3),
+        "cancel_reason" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "agency_promotions_pkey" PRIMARY KEY ("id"),
+        CONSTRAINT "agency_promotions_promotion_number_key" UNIQUE ("promotion_number")
+      )
+    `).catch(() => {});
+
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "agency_promotion_offers" (
+        "id" TEXT NOT NULL,
+        "promotion_id" TEXT NOT NULL,
+        "offer_type" TEXT NOT NULL,
+        "offer_value" DECIMAL(14,2),
+        "offer_unit" TEXT,
+        "currency" TEXT DEFAULT 'THB',
+        "description" TEXT,
+        "sort_order" INTEGER NOT NULL DEFAULT 0,
+        CONSTRAINT "agency_promotion_offers_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "agency_promotion_projects" (
+        "id" TEXT NOT NULL,
+        "promotion_id" TEXT NOT NULL,
+        "project_id" TEXT,
+        "project_name" TEXT NOT NULL,
+        "sort_order" INTEGER NOT NULL DEFAULT 0,
+        CONSTRAINT "agency_promotion_projects_pkey" PRIMARY KEY ("id"),
+        CONSTRAINT "agency_promotion_projects_promotion_id_project_name_key" UNIQUE ("promotion_id","project_name")
+      )
+    `).catch(() => {});
+
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "promotion_templates" (
+        "id" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "title" TEXT NOT NULL,
+        "subtitle" TEXT,
+        "promotion_type" TEXT NOT NULL,
+        "offers" JSONB NOT NULL DEFAULT '[]',
+        "project_ids" TEXT[] DEFAULT ARRAY[]::TEXT[],
+        "terms" TEXT,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "promotion_templates_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "promotion_terms_templates" (
+        "id" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "body" TEXT NOT NULL,
+        "is_default" BOOLEAN NOT NULL DEFAULT false,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "promotion_terms_templates_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "agency_promotion_audit_logs" (
+        "id" TEXT NOT NULL,
+        "promotion_id" TEXT NOT NULL,
+        "user_id" TEXT,
+        "user_name" TEXT,
+        "action" TEXT NOT NULL,
+        "field_name" TEXT,
+        "old_value" TEXT,
+        "new_value" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "agency_promotion_audit_logs_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "agency_promotion_sequences" (
+        "id" TEXT NOT NULL,
+        "year" INTEGER NOT NULL,
+        "last_seq" INTEGER NOT NULL DEFAULT 0,
+        CONSTRAINT "agency_promotion_sequences_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+
+    for (const sql of [
+      `CREATE INDEX IF NOT EXISTS "agency_promotions_agency_id_idx" ON "agency_promotions"("agency_id")`,
+      `CREATE INDEX IF NOT EXISTS "agency_promotions_status_start_date_end_date_idx" ON "agency_promotions"("status","start_date","end_date")`,
+      `CREATE INDEX IF NOT EXISTS "agency_promotions_created_by_id_idx" ON "agency_promotions"("created_by_id")`,
+      `CREATE INDEX IF NOT EXISTS "agency_promotions_end_date_idx" ON "agency_promotions"("end_date")`,
+      `CREATE INDEX IF NOT EXISTS "agency_promotion_offers_promotion_id_idx" ON "agency_promotion_offers"("promotion_id")`,
+      `CREATE INDEX IF NOT EXISTS "agency_promotion_projects_promotion_id_idx" ON "agency_promotion_projects"("promotion_id")`,
+      `CREATE INDEX IF NOT EXISTS "agency_promotion_projects_project_id_idx" ON "agency_promotion_projects"("project_id")`,
+      `CREATE INDEX IF NOT EXISTS "agency_promotion_audit_logs_promotion_id_created_at_idx" ON "agency_promotion_audit_logs"("promotion_id","created_at")`,
+    ]) {
+      await this.$executeRawUnsafe(sql).catch(() => {});
+    }
+
+    for (const sql of [
+      `ALTER TABLE "agency_promotions" ADD CONSTRAINT "agency_promotions_agency_id_fkey"
+         FOREIGN KEY ("agency_id") REFERENCES "agencies"("id") ON DELETE CASCADE ON UPDATE CASCADE`,
+      `ALTER TABLE "agency_promotions" ADD CONSTRAINT "agency_promotions_created_by_id_fkey"
+         FOREIGN KEY ("created_by_id") REFERENCES "users"("id") ON DELETE RESTRICT ON UPDATE CASCADE`,
+      `ALTER TABLE "agency_promotions" ADD CONSTRAINT "agency_promotions_approved_by_id_fkey"
+         FOREIGN KEY ("approved_by_id") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE CASCADE`,
+      `ALTER TABLE "agency_promotion_offers" ADD CONSTRAINT "agency_promotion_offers_promotion_id_fkey"
+         FOREIGN KEY ("promotion_id") REFERENCES "agency_promotions"("id") ON DELETE CASCADE ON UPDATE CASCADE`,
+      `ALTER TABLE "agency_promotion_projects" ADD CONSTRAINT "agency_promotion_projects_promotion_id_fkey"
+         FOREIGN KEY ("promotion_id") REFERENCES "agency_promotions"("id") ON DELETE CASCADE ON UPDATE CASCADE`,
+      `ALTER TABLE "agency_promotion_audit_logs" ADD CONSTRAINT "agency_promotion_audit_logs_promotion_id_fkey"
+         FOREIGN KEY ("promotion_id") REFERENCES "agency_promotions"("id") ON DELETE CASCADE ON UPDATE CASCADE`,
+    ]) {
+      // ซ้ำได้ — ถ้ามี constraint อยู่แล้วจะ throw แล้วข้ามไป
+      await this.$executeRawUnsafe(sql).catch(() => {});
+    }
+
+    // ชุดเงื่อนไขมาตรฐาน ใส่ให้ครั้งเดียวถ้ายังไม่มี
+    await this.$executeRawUnsafe(`
+      INSERT INTO "promotion_terms_templates" ("id","name","body","is_default","is_active","created_at","updated_at")
+      SELECT 'apt-standard-terms', 'Standard Terms & Conditions', $1, true, true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+      WHERE NOT EXISTS (SELECT 1 FROM "promotion_terms_templates" WHERE "is_default" = true)
+    `, STANDARD_PROMOTION_TERMS).catch(() => {});
+
+    this.logger.log('Agency promotion tables ready');
+  }
+
 
   /** seed Department / Position / Zone — เพิ่มเฉพาะที่ยังไม่มี ไม่ทับของที่แก้เอง */
   private async seedPeopleMasterData() {

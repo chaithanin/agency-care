@@ -15,6 +15,7 @@ import GridViewIcon from '@mui/icons-material/GridView';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { api, errMsg } from '../api/client';
 import AgencyTimeline from '../components/AgencyTimeline';
+import AgencyPromotionsTab from '../components/promotion/AgencyPromotionsTab';
 
 const OFFICE_LABEL: Record<string, string> = {
   physical_office: 'Physical Office', booth: 'Booth', non_physical: 'Non-Physical',
@@ -22,7 +23,7 @@ const OFFICE_LABEL: Record<string, string> = {
 const yn = (v?: boolean | null) => (v === true ? 'Yes' : v === false ? 'No' : '—');
 const fmtDate = (s?: string | null) => (s ? new Date(s).toLocaleDateString('en-GB') : '—');
 
-const TABS = ['Overview', 'Activity', 'Leads & Deals', 'Staff', 'Commission', 'Documents'] as const;
+const TABS = ['Overview', 'Activity', 'Leads & Deals', 'Staff', 'Commission', 'Promotions', 'Documents'] as const;
 type TabName = typeof TABS[number];
 
 export default function AgencyDetailPage() {
@@ -113,6 +114,7 @@ export default function AgencyDetailPage() {
             {tab === 'Leads & Deals' && <AgencyLeadsTab agencyId={String(id)} />}
             {tab === 'Staff' && <AgencyStaffTab agencyId={String(id)} />}
             {tab === 'Commission' && <AgencyCommissionTab agencyId={String(id)} />}
+            {tab === 'Promotions' && <AgencyPromotionsTab agencyId={String(id)} />}
             {tab === 'Documents' && <AgencyDocumentsTab agency={a} />}
           </Paper>
         </Grid>

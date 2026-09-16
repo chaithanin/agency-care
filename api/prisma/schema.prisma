@@ -191,6 +191,9 @@ model User {
   calendarEventVersions CalendarEventVersion[]
   calendarAuditLogs     CalendarAuditLog[]
 
+  agencyPromotionsCreated  AgencyPromotion[] @relation("AgencyPromotionCreatedBy")
+  agencyPromotionsApproved AgencyPromotion[] @relation("AgencyPromotionApprovedBy")
+
   @@map("users")
 }
 
@@ -421,6 +424,8 @@ model Agency {
   calendarEvents   CalendarEvent[]
   commissions      AgencyCommission[]
   activityMarks    AgencyActivityMark[]
+
+  agencyPromotions AgencyPromotion[]
 
   @@index([zone])
   @@index([province])
@@ -3645,4 +3650,166 @@ model SocialOauthState {
 
   @@index([expiresAt])
   @@map("social_oauth_states")
+}
+
+
+// ============================================================
+// Agency Promotion Management — โปรโมชันเฉพาะรายเอเจนซี่ + จดหมายเสนอ A4
+// ใช้ Agency / Project / User ของเดิม ไม่สร้างตารางซ้ำ
+// ============================================================
+
+enum AgencyPromotionStatus {
+  draft // ร่าง แก้ได้อิสระ
+  pending_approval // รออนุมัติ
+  upcoming // อนุมัติแล้ว แต่ยังไม่ถึงวันเริ่ม
+  active // อยู่ในช่วงใช้งาน
+  expired // เลยวันสิ้นสุด
+  cancelled // ยกเลิกด้วยมือ
+}
+
+model AgencyPromotion {
+  id              String                @id @default(cuid())
+  promotionNumber String                @unique @map("promotion_number") // AGP-2026-0001
+  agencyId        String                @map("agency_id")
+  title           String
+  subtitle        String? // เช่น SPECIAL PROMOTION OFFER
+  promotionType   String                @map("promotion_type") // cash_bonus|additional_commission|fixed_commission|cash_back|special_unit|marketing_support|custom
+  customType      String?               @map("custom_type") // ใช้เมื่อ promotionType = custom
+  startDate       DateTime              @map("start_date") @db.Date
+  endDate         DateTime              @map("end_date") @db.Date
+  status          AgencyPromotionStatus @default(draft)
+
+  // เงื่อนไข — เลือกใช้ชุดมาตรฐานหรือเขียนเอง (แก้ได้รายโปรฯ โดยไม่กระทบ template กลาง)
+  termsMode String  @default("standard") @map("terms_mode") // standard|custom
+  terms     String? @db.Text
+
+  // โน้ตภายใน ไม่ขึ้นบนเอกสารที่พิมพ์
+  internalNote String? @map("internal_note") @db.Text
+  careNote     String? @map("care_note") @db.Text
+  approvalNote String? @map("approval_note") @db.Text
+
+  // ผู้ติดต่อฝั่งเอเจนซี่ (snapshot ตอนออกเอกสาร)
+  contactPerson String? @map("contact_person")
+  contactPhone  String? @map("contact_phone")
+  contactEmail  String? @map("contact_email")
+
+  // ส่วนลงนามบนเอกสาร
+  agencySignerName  String? @map("agency_signer_name")
+  offeredByName     String? @map("offered_by_name")
+  agencySignatureUrl  String? @map("agency_signature_url")
+  companySignatureUrl String? @map("company_signature_url")
+
+  templateId String? @map("template_id")
+
+  createdById   String    @map("created_by_id")
+  updatedById   String?   @map("updated_by_id")
+  approvedById  String?   @map("approved_by_id")
+  approvedAt    DateTime? @map("approved_at")
+  publishedAt   DateTime? @map("published_at")
+  cancelledAt   DateTime? @map("cancelled_at")
+  cancelReason  String?   @map("cancel_reason")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  agency     Agency                    @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+  createdBy  User                      @relation("AgencyPromotionCreatedBy", fields: [createdById], references: [id])
+  approvedBy User?                     @relation("AgencyPromotionApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  offers     AgencyPromotionOffer[]
+  projects   AgencyPromotionProject[]
+  auditLogs  AgencyPromotionAuditLog[]
+
+  @@index([agencyId])
+  @@index([status, startDate, endDate])
+  @@index([createdById])
+  @@index([endDate])
+  @@map("agency_promotions")
+}
+
+model AgencyPromotionOffer {
+  id          String   @id @default(cuid())
+  promotionId String   @map("promotion_id")
+  offerType   String   @map("offer_type") // cash_bonus|additional_commission|...|custom
+  offerValue  Decimal? @map("offer_value") @db.Decimal(14, 2)
+  offerUnit   String?  @map("offer_unit") // THB|%|unit|text
+  currency    String?  @default("THB")
+  description String?  @db.Text
+  sortOrder   Int      @default(0) @map("sort_order")
+
+  promotion AgencyPromotion @relation(fields: [promotionId], references: [id], onDelete: Cascade)
+
+  @@index([promotionId])
+  @@map("agency_promotion_offers")
+}
+
+model AgencyPromotionProject {
+  id          String @id @default(cuid())
+  promotionId String @map("promotion_id")
+  projectId   String? @map("project_id") // อ้างอิง projects — null ได้กรณีเป็นข้อความอิสระ
+  projectName String @map("project_name") // snapshot ชื่อ ณ วันออกเอกสาร
+  sortOrder   Int    @default(0) @map("sort_order")
+
+  promotion AgencyPromotion @relation(fields: [promotionId], references: [id], onDelete: Cascade)
+
+  @@unique([promotionId, projectName])
+  @@index([promotionId])
+  @@index([projectId])
+  @@map("agency_promotion_projects")
+}
+
+// แม่แบบโปรโมชัน — ใช้สร้างโปรฯ ใหม่ให้หลายเอเจนซี่ที่ได้ข้อเสนอชุดเดียวกัน
+model PromotionTemplate {
+  id            String   @id @default(cuid())
+  name          String // เช่น "Q4 VIP Agency Promotion"
+  title         String
+  subtitle      String?
+  promotionType String   @map("promotion_type")
+  offers        Json     @default("[]") // [{offerType,offerValue,offerUnit,currency,description}]
+  projectIds    String[] @default([]) @map("project_ids")
+  terms         String?  @db.Text
+  isActive      Boolean  @default(true) @map("is_active")
+  createdById   String?  @map("created_by_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@map("promotion_templates")
+}
+
+// ชุดเงื่อนไขมาตรฐานของบริษัท
+model PromotionTermsTemplate {
+  id        String   @id @default(cuid())
+  name      String
+  body      String   @db.Text
+  isDefault Boolean  @default(false) @map("is_default")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("promotion_terms_templates")
+}
+
+// ร่องรอยการแก้ไขทุกครั้ง — เก็บไว้ถาวรแม้โปรฯ หมดอายุ
+model AgencyPromotionAuditLog {
+  id          String   @id @default(cuid())
+  promotionId String   @map("promotion_id")
+  userId      String?  @map("user_id")
+  userName    String?  @map("user_name") // snapshot กันกรณีผู้ใช้ถูกลบ
+  action      String // created|updated|submitted|approved|published|printed|pdf_downloaded|cancelled|expired|duplicated
+  fieldName   String?  @map("field_name")
+  oldValue    String?  @map("old_value") @db.Text
+  newValue    String?  @map("new_value") @db.Text
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  promotion AgencyPromotion @relation(fields: [promotionId], references: [id], onDelete: Cascade)
+
+  @@index([promotionId, createdAt])
+  @@map("agency_promotion_audit_logs")
+}
+
+// ตัวนับเลขที่เอกสารต่อปี (รูปแบบเดียวกับ PrSequence)
+model AgencyPromotionSequence {
+  id      String @id // 'singleton'
+  year    Int
+  lastSeq Int    @default(0) @map("last_seq")
+
+  @@map("agency_promotion_sequences")
 }
