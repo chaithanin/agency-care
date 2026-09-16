@@ -1,0 +1,199 @@
+import {
+  BadRequestException, Body, Controller, Get, Param, Patch, Post, Query,
+  Res, UploadedFile, UseGuards, UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
+import type { Response } from 'express';
+import { JwtAuthGuard } from '../auth/guards';
+import { CurrentUser, RequestUser } from '../common/current-user.decorator';
+import { StorageService } from '../storage/storage.service';
+import { AgencyOnboardingService } from './agency-onboarding.service';
+import { AgreementStage } from './onboarding-catalogue';
+
+/**
+ * Agency Onboarding — 7 phases
+ *
+ * ทุก endpoint ตรวจสิทธิ์ฝั่ง server ใน service (assertCan) ไม่พึ่ง @Roles อย่างเดียว
+ * เพราะสิทธิ์บางข้อขึ้นกับ Employee.position (Agency Support) ไม่ใช่ role
+ *
+ * ไม่มี endpoint สำหรับลบหรือแก้รายการใน audit log — อ่านได้อย่างเดียว
+ */
+@UseGuards(JwtAuthGuard)
+@Controller('agency-onboarding')
+export class AgencyOnboardingController {
+  constructor(
+    private readonly svc: AgencyOnboardingService,
+    private readonly storage: StorageService,
+  ) {}
+
+  @Get()
+  async list(
+    @CurrentUser() user: RequestUser,
+    @Query('status') status?: string,
+    @Query('sellerId') sellerId?: string,
+    @Query('phase') phase?: string,
+    @Query('q') q?: string,
+  ) {
+    return this.svc.list(await this.svc.actorOf(user), { status, sellerId, phase, q });
+  }
+
+  /** agency ที่ยังไม่มี onboarding — สำหรับกล่อง Start Onboarding */
+  @Get('startable')
+  startable(@Query('q') q?: string) {
+    return this.svc.startable(q);
+  }
+
+  @Get(':agencyId')
+  async detail(@CurrentUser() user: RequestUser, @Param('agencyId') agencyId: string) {
+    return this.svc.detail(await this.svc.actorOf(user), agencyId);
+  }
+
+  @Get(':agencyId/audit')
+  audit(@Param('agencyId') agencyId: string, @Query('limit') limit?: string) {
+    return this.svc.auditTrail(agencyId, limit ? Number(limit) : undefined);
+  }
+
+  @Get(':agencyId/activities')
+  activities(@Param('agencyId') agencyId: string) {
+    return this.svc.activities(agencyId);
+  }
+
+  @Post(':agencyId/start')
+  async start(
+    @CurrentUser() user: RequestUser,
+    @Param('agencyId') agencyId: string,
+    @Body() body: { employeeId?: string },
+  ) {
+    return this.svc.start(await this.svc.actorOf(user), agencyId, body?.employeeId);
+  }
+
+  @Patch(':agencyId/seller')
+  async seller(
+    @CurrentUser() user: RequestUser,
+    @Param('agencyId') agencyId: string,
+    @Body() body: { employeeId: string | null },
+  ) {
+    return this.svc.assignSeller(await this.svc.actorOf(user), agencyId, body?.employeeId ?? null);
+  }
+
+  @Patch(':agencyId/checklist')
+  async checklist(
+    @CurrentUser() user: RequestUser,
+    @Param('agencyId') agencyId: string,
+    @Body() body: { key: string; done: boolean },
+  ) {
+    return this.svc.toggleChecklist(await this.svc.actorOf(user), agencyId, body?.key, !!body?.done);
+  }
+
+  @Patch(':agencyId/phase/:phase')
+  async phase(
+    @CurrentUser() user: RequestUser,
+    @Param('agencyId') agencyId: string,
+    @Param('phase') phase: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    return this.svc.savePhaseData(await this.svc.actorOf(user), agencyId, Number(phase), body ?? {});
+  }
+
+  // ── documents ────────────────────────────────────────────────
+  @Post(':agencyId/documents/:docKey')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } }))
+  async upload(
+    @CurrentUser() user: RequestUser,
+    @Param('agencyId') agencyId: string,
+    @Param('docKey') docKey: string,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    if (!file) throw new BadRequestException('Please attach a file');
+    // เอกสารประจำตัว/สมุดบัญชี = ข้อมูลอ่อนไหว → private bucket เท่านั้น ไม่เปิด public URL
+    const { path } = await this.storage.savePrivate(file, 'agency-onboarding');
+    return this.svc.recordUpload(await this.svc.actorOf(user), agencyId, docKey, {
+      path, name: file.originalname,
+    });
+  }
+
+  @Patch(':agencyId/documents/:docKey/verify')
+  async verifyDoc(
+    @CurrentUser() user: RequestUser,
+    @Param('agencyId') agencyId: string,
+    @Param('docKey') docKey: string,
+    @Body() body: { status: 'verified' | 'rejected'; note?: string },
+  ) {
+    return this.svc.verifyDocument(await this.svc.actorOf(user), agencyId, docKey, body);
+  }
+
+  /** ดาวน์โหลดเอกสาร — proxy ผ่าน backend (auth-gated) ไม่เปิด path ให้เดา */
+  @Get(':agencyId/documents/:docKey/download')
+  async download(
+    @Param('agencyId') agencyId: string,
+    @Param('docKey') docKey: string,
+    @Res() res: Response,
+  ) {
+    const { path, name } = await this.svc.filePathOf(agencyId, docKey);
+    const { buffer, contentType } = await this.storage.getPrivate(path);
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(name)}"`);
+    res.send(buffer);
+  }
+
+  // ── bank ─────────────────────────────────────────────────────
+  @Patch(':agencyId/bank')
+  async bank(
+    @CurrentUser() user: RequestUser,
+    @Param('agencyId') agencyId: string,
+    @Body() body: { accountType?: string; bankName?: string; accountName?: string; accountNumber?: string },
+  ) {
+    return this.svc.saveBank(await this.svc.actorOf(user), agencyId, body ?? {});
+  }
+
+  @Patch(':agencyId/bank/verify')
+  async verifyBank(@CurrentUser() user: RequestUser, @Param('agencyId') agencyId: string) {
+    return this.svc.verifyBank(await this.svc.actorOf(user), agencyId);
+  }
+
+  // ── agreement ────────────────────────────────────────────────
+  @Patch(':agencyId/agreement')
+  async agreement(
+    @CurrentUser() user: RequestUser,
+    @Param('agencyId') agencyId: string,
+    @Body() body: { stage?: AgreementStage },
+  ) {
+    return this.svc.saveAgreement(await this.svc.actorOf(user), agencyId, { stage: body?.stage });
+  }
+
+  @Post(':agencyId/agreement/file')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } }))
+  async agreementFile(
+    @CurrentUser() user: RequestUser,
+    @Param('agencyId') agencyId: string,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    if (!file) throw new BadRequestException('Please attach a file');
+    const { path } = await this.storage.savePrivate(file, 'agency-onboarding');
+    return this.svc.saveAgreement(await this.svc.actorOf(user), agencyId, {
+      file: { path, name: file.originalname },
+    });
+  }
+
+  @Patch(':agencyId/agreement/verify')
+  async verifyAgreement(@CurrentUser() user: RequestUser, @Param('agencyId') agencyId: string) {
+    return this.svc.verifyAgreement(await this.svc.actorOf(user), agencyId);
+  }
+
+  // ── phase 7 ──────────────────────────────────────────────────
+  @Post(':agencyId/activities')
+  async addActivity(
+    @CurrentUser() user: RequestUser,
+    @Param('agencyId') agencyId: string,
+    @Body() body: { type: string; notes?: string; customerName?: string; value?: number; nextFollowUp?: string },
+  ) {
+    return this.svc.addActivity(await this.svc.actorOf(user), agencyId, body);
+  }
+
+  /** ปุ่ม Complete Onboarding — Manager ขึ้นไป และต่อเมื่อรายการบังคับครบ (ตรวจใน service) */
+  @Post(':agencyId/complete')
+  async complete(@CurrentUser() user: RequestUser, @Param('agencyId') agencyId: string) {
+    return this.svc.complete(await this.svc.actorOf(user), agencyId);
+  }
+}
