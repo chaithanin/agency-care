@@ -288,7 +288,6 @@ export default function CustomerManagementPage() {
             <ToggleButton value="all">All</ToggleButton>
             <ToggleButton value="incomplete">Incomplete only</ToggleButton>
           </ToggleButtonGroup>
-          <Button size="small" variant="outlined" onClick={() => navigate('/leads-registration')}>Registration report</Button>
         </Stack>
       </Paper>
 

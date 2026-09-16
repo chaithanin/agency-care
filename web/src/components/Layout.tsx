@@ -48,7 +48,6 @@ import ErrorBoundary from './ErrorBoundary';
 import GoogleTranslate from './GoogleTranslate';
 import PeopleAltRoundedIcon from '@mui/icons-material/PeopleAltRounded';
 import HomeRoundedIcon from '@mui/icons-material/HomeRounded';
-import ContactsRoundedIcon from '@mui/icons-material/ContactsRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import SummarizeRoundedIcon from '@mui/icons-material/SummarizeRounded';
 import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
@@ -203,12 +202,8 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
       { to: '/regulations', label: 'Rules & Regulations', icon: <MenuBookRoundedIcon /> },
     ] },
-    { key: 'leads', label: 'Leads & Customers', items: [
+    { key: 'sales', label: 'Lead & Sales', items: [
       { to: '/customers', label: 'Lead Registration', icon: <PeopleAltRoundedIcon /> },
-      { to: '/leads-registration', label: 'Registration Report', icon: <AssessmentRoundedIcon /> },
-      { to: '/contacts', label: 'Contacts', icon: <ContactsRoundedIcon /> },
-    ] },
-    { key: 'sales', label: 'Sales', items: [
       { to: '/deals', label: 'Lead Status', icon: <ViewKanbanRoundedIcon /> },
       { to: '/closed-deals', label: 'Closed Deals', icon: <SellRoundedIcon /> },
       { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
