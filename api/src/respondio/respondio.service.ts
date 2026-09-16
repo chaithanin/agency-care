@@ -141,7 +141,10 @@ export class RespondIoService {
         sentAt: epoch(m.timestamp ?? m.sentAt ?? m.created_at),
         syncedAt: new Date(),
       };
-      await this.prisma.respondIoMessage.upsert({ where: { id: Number(mid) }, create: { id: Number(mid), ...data }, update: data }).catch(() => {});
+      // respond.io message ids exceed INT4 — keep them as BigInt all the way to the column.
+      const key = BigInt(mid);
+      await this.prisma.respondIoMessage.upsert({ where: { id: key }, create: { id: key, ...data }, update: data })
+        .catch((e) => this.logger.warn(`message ${mid} upsert failed: ${(e as Error).message.slice(0, 120)}`));
     }
   }
 
@@ -234,7 +237,9 @@ export class RespondIoService {
 
   async contactMessages(id: number) {
     const msgs = await this.prisma.respondIoMessage.findMany({ where: { contactId: id }, orderBy: { sentAt: 'asc' }, take: 500 });
-    return msgs.map((m) => ({ id: m.id, traffic: m.traffic, type: m.type, text: m.text, status: m.status, sentAt: m.sentAt }));
+    // Number() is safe: respond.io ids (~1.8e15) sit well under Number.MAX_SAFE_INTEGER (9.0e15),
+    // and BigInt cannot be JSON-serialized.
+    return msgs.map((m) => ({ id: Number(m.id), traffic: m.traffic, type: m.type, text: m.text, status: m.status, sentAt: m.sentAt }));
   }
 
   async manualLink(id: number, dto: { customerLeadId?: string; agencyId?: string }) {
@@ -269,7 +274,7 @@ export class RespondIoService {
         id: c.id, name: [c.firstName, c.lastName].filter(Boolean).join(' ') || `Contact ${c.id}`,
         status: c.status, sources: [...new Set(c.channels.map((ch) => ch.source).filter(Boolean))],
       })),
-      messages: messages.map((m) => ({ id: m.id, contactId: m.contactId, traffic: m.traffic, type: m.type, text: m.text, sentAt: m.sentAt })),
+      messages: messages.map((m) => ({ id: Number(m.id), contactId: m.contactId, traffic: m.traffic, type: m.type, text: m.text, sentAt: m.sentAt })),
     };
   }
 }

@@ -2045,12 +2045,15 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       )`,
       `CREATE INDEX IF NOT EXISTS "respondio_contact_channels_contact_id_idx" ON "respondio_contact_channels"("contact_id")`,
       `CREATE TABLE IF NOT EXISTS "respondio_messages" (
-        "id" INTEGER PRIMARY KEY,
+        "id" BIGINT PRIMARY KEY,
         "contact_id" INTEGER NOT NULL,
         "channel_id" INTEGER, "traffic" TEXT, "type" TEXT, "text" TEXT, "payload" JSONB, "status" TEXT,
         "sent_at" TIMESTAMP(3), "synced_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
       )`,
       `CREATE INDEX IF NOT EXISTS "respondio_messages_contact_id_sent_at_idx" ON "respondio_messages"("contact_id","sent_at")`,
+      // Widen an already-created table: the first build shipped id as INTEGER, which silently rejected
+      // every real respond.io message id (~1.8e15). Idempotent — a no-op once the column is BIGINT.
+      `ALTER TABLE "respondio_messages" ALTER COLUMN "id" TYPE BIGINT`,
       `CREATE TABLE IF NOT EXISTS "respondio_users" (
         "id" INTEGER PRIMARY KEY, "first_name" TEXT, "last_name" TEXT, "email" TEXT,
         "synced_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP

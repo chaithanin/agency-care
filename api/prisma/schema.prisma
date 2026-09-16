@@ -3866,7 +3866,8 @@ model RespondIoContactChannel {
 }
 
 model RespondIoMessage {
-  id        Int       @id
+  // respond.io message ids are ~1.8e15 (epoch-microsecond style) — INT4 overflows, so BigInt/BIGINT.
+  id        BigInt    @id
   contactId Int       @map("contact_id")
   channelId Int?      @map("channel_id")
   traffic   String? // incoming / outgoing
