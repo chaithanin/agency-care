@@ -95,6 +95,7 @@ const AiHub = lazy(() => import('./pages/AiHub'));
 // /onboardings endpoints are untouched and still reachable in code.
 const OnboardingPage = lazy(() => import('./pages/AgencyOnboardingPage'));
 const ProjectsPage = lazy(() => import('./pages/ProjectsPage'));
+const ConstructionPage = lazy(() => import('./pages/ConstructionPage'));
 const BlueprintPage = lazy(() => import('./pages/BlueprintPage'));
 const AgencyMatrixPage = lazy(() => import('./pages/AgencyMatrixPage'));
 const BookingPage = lazy(() => import('./pages/BookingPage'));
@@ -227,6 +228,7 @@ export default function App() {
             <Route path="/deposits" element={<DepositTrackingPage />} />
             <Route path="/onboarding" element={<OnboardingPage />} />
             <Route path="/projects" element={<ProjectsPage />} />
+            <Route path="/construction" element={<ConstructionPage />} />
             <Route path="/price-list" element={<PriceListPage />} />
             <Route path="/venio" element={<VenioHub />} />
             <Route path="/expenses-venio" element={<Navigate to="/venio?section=expense" replace />} />

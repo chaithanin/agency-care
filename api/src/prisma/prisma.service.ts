@@ -2040,6 +2040,53 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // ── Brochure Distribution (Baseline v1.0 · module 4) ─────────
     await this.ensureDistributionTables();
+
+    // ── Construction Schedule Update (Baseline v1.0 · module 1) ──
+    await this.ensureConstructionTables();
+  }
+
+  /** construction schedule / rounds / items (module 1). Statuses stay derived, not stored. */
+  private async ensureConstructionTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "construction_schedules" (
+        "id" TEXT PRIMARY KEY,
+        "project" TEXT NOT NULL,
+        "frequency" TEXT NOT NULL DEFAULT 'semi_monthly',
+        "deadline_time" TEXT NOT NULL DEFAULT '17:00',
+        "responsible_id" TEXT, "approver_id" TEXT,
+        "remind_before_days" INTEGER NOT NULL DEFAULT 2,
+        "remind_after_days" INTEGER NOT NULL DEFAULT 1,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "note" TEXT, "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "construction_schedules_project_idx" ON "construction_schedules"("project")`,
+      `CREATE TABLE IF NOT EXISTS "construction_rounds" (
+        "id" TEXT PRIMARY KEY,
+        "schedule_id" TEXT NOT NULL REFERENCES "construction_schedules"("id") ON DELETE CASCADE,
+        "due_date" DATE NOT NULL,
+        "review_status" TEXT NOT NULL DEFAULT 'pending',
+        "submitted_at" TIMESTAMP(3), "submitted_by_id" TEXT,
+        "reviewed_at" TIMESTAMP(3), "approved_by_id" TEXT,
+        "days_late" INTEGER NOT NULL DEFAULT 0,
+        "note" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "construction_rounds_schedule_due_idx" ON "construction_rounds"("schedule_id","due_date")`,
+      `CREATE TABLE IF NOT EXISTS "construction_round_items" (
+        "id" TEXT PRIMARY KEY,
+        "round_id" TEXT NOT NULL REFERENCES "construction_rounds"("id") ON DELETE CASCADE,
+        "content" TEXT NOT NULL,
+        "photos" JSONB NOT NULL DEFAULT '[]',
+        "progress_pct" INTEGER NOT NULL DEFAULT 0,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "construction_round_items_round_id_idx" ON "construction_round_items"("round_id")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('Construction schedule tables ready');
   }
 
   /** additive columns for module 2 — where each item is received, and reject/receive audit */
