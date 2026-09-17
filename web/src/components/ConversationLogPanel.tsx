@@ -11,6 +11,11 @@ import AttachFileIcon from '@mui/icons-material/AttachFile';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { formatDate, formatDateTime } from '../utils/format';
+import { ListSkeleton } from './Skeletons';
+import LoadError from './LoadError';
+import EmptyState from './EmptyState';
+import { confirmAction } from './confirm';
 
 interface Attachment { url: string; name?: string }
 interface Log {
@@ -36,6 +41,7 @@ export default function ConversationLogPanel({ visitPlanId, agencyId }: { visitP
   const [logs, setLogs] = useState<Log[]>([]);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
+  const [loadErr, setLoadErr] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm);
@@ -50,11 +56,12 @@ export default function ConversationLogPanel({ visitPlanId, agencyId }: { visitP
   const load = useCallback(() => {
     if (!visitPlanId && !agencyId) return;
     setLoading(true);
+    setLoadErr(null);
     const params: Record<string, string> = {};
     if (visitPlanId) params.visitPlanId = visitPlanId;
     else if (agencyId) params.agencyId = agencyId;
     api.get<Log[]>('/conversation-logs', { params })
-      .then((r) => setLogs(r.data ?? [])).catch((e) => setErr(errMsg(e))).finally(() => setLoading(false));
+      .then((r) => setLogs(r.data ?? [])).catch((e) => setLoadErr(errMsg(e))).finally(() => setLoading(false));
   }, [visitPlanId, agencyId]);
   useEffect(() => { load(); }, [load]);
 
@@ -111,6 +118,7 @@ export default function ConversationLogPanel({ visitPlanId, agencyId }: { visitP
   };
 
   const remove = async (id: string) => {
+    if (!(await confirmAction({ title: 'Delete this conversation log?', message: "This can't be undone.", confirmLabel: 'Delete', destructive: true }))) return;
     try { await api.delete(`/conversation-logs/${id}`); load(); } catch (e) { setErr(errMsg(e)); }
   };
 
@@ -120,8 +128,8 @@ export default function ConversationLogPanel({ visitPlanId, agencyId }: { visitP
     catch (e) { setErr(errMsg(e)); }
   };
 
-  const fmt = (d?: string) => (d ? new Date(d).toLocaleString() : '-');
-  const fmtDay = (d?: string) => (d ? new Date(d).toLocaleDateString() : '-');
+  const fmt = (d?: string) => formatDateTime(d);
+  const fmtDay = (d?: string) => formatDate(d);
 
   return (
     <Paper sx={{ p: 2, mb: 2 }}>
@@ -132,9 +140,11 @@ export default function ConversationLogPanel({ visitPlanId, agencyId }: { visitP
       {err && <Alert severity="error" sx={{ mb: 1 }} onClose={() => setErr('')}>{err}</Alert>}
 
       {loading ? (
-        <Box sx={{ py: 2, textAlign: 'center' }}><CircularProgress size={22} /></Box>
+        <ListSkeleton rows={3} />
+      ) : loadErr ? (
+        <LoadError compact what="conversation logs" error={loadErr} onRetry={load} />
       ) : logs.length === 0 ? (
-        <Typography variant="body2" color="text.secondary">No conversation logs yet. Add one after the meeting.</Typography>
+        <EmptyState title="No conversation logs yet" message="Add one after the meeting to record what was discussed." onCreate={openNew} createLabel="Add log" />
       ) : (
         <Stack spacing={1.5}>
           {logs.map((l) => (

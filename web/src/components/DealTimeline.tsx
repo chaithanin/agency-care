@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Box, Typography, Stack, CircularProgress, Chip } from '@mui/material';
+import { Box, Typography, Stack, Chip } from '@mui/material';
 import PersonAddRoundedIcon from '@mui/icons-material/PersonAddRounded';
 import HandshakeRoundedIcon from '@mui/icons-material/HandshakeRounded';
 import AssignmentIndRoundedIcon from '@mui/icons-material/AssignmentIndRounded';
@@ -11,7 +11,10 @@ import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
 import CancelRoundedIcon from '@mui/icons-material/CancelRounded';
 import ReplayRoundedIcon from '@mui/icons-material/ReplayRounded';
 import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
+import { formatDateTime } from '../utils/format';
+import { ListSkeleton } from './Skeletons';
+import LoadError from './LoadError';
 
 interface TL {
   id: string; entity: string; entityId: string; type: string; message: string;
@@ -32,21 +35,23 @@ const META: Record<string, { icon: React.ElementType; color: string }> = {
   closed_lost: { icon: CancelRoundedIcon, color: '#dc2626' },
   reopened: { icon: ReplayRoundedIcon, color: '#059669' },
 };
-const fmt = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 export default function DealTimeline({ entity, entityId }: { entity: 'lead' | 'deal'; entityId: string }) {
   const [rows, setRows] = useState<TL[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
+    setError(null);
     api.get<TL[]>('/automation/timeline', { params: { entity, id: entityId } })
       .then((r) => { if (alive) setRows(r.data ?? []); })
-      .catch(() => { if (alive) setRows([]); })
+      .catch((e) => { if (alive) { setRows([]); setError(errMsg(e)); } })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [entity, entityId]);
+  }, [entity, entityId, reload]);
 
   return (
     <Box sx={{ mt: 2 }}>
@@ -57,7 +62,9 @@ export default function DealTimeline({ entity, entityId }: { entity: 'lead' | 'd
       </Stack>
 
       {loading ? (
-        <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}><CircularProgress size={20} /></Box>
+        <ListSkeleton rows={3} />
+      ) : error ? (
+        <LoadError compact what="the timeline" error={error} onRetry={() => setReload((n) => n + 1)} />
       ) : rows.length === 0 ? (
         <Typography variant="body2" color="text.secondary">No timeline events yet — created automatically as the lead progresses.</Typography>
       ) : (
@@ -80,7 +87,7 @@ export default function DealTimeline({ entity, entityId }: { entity: 'lead' | 'd
                 <Box sx={{ pb: last ? 0 : 1.6, pt: 0.4, minWidth: 0 }}>
                   <Typography variant="body2" fontWeight={600} sx={{ lineHeight: 1.35 }}>{r.message}</Typography>
                   <Typography variant="caption" color="text.secondary">
-                    {fmt(r.createdAt)}{r.actorName ? ` · ${r.actorName}` : ''}
+                    {formatDateTime(r.createdAt)}{r.actorName ? ` · ${r.actorName}` : ''}
                   </Typography>
                 </Box>
               </Stack>

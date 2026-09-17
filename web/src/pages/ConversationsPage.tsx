@@ -11,8 +11,14 @@ import { Link as RouterLink } from 'react-router-dom';
 import { respondio, RioContact, RioContactDetail, RioMessage, RioStatus } from '../api/respondio';
 import { api, errMsg } from '../api/client';
 import { toast } from '../components/toast';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import TablePager from '../components/TablePager';
+import { TableSkeleton } from '../components/Skeletons';
+import { usePagination } from '../hooks/usePagination';
+import { formatDateTime } from '../utils/format';
 
-const fmt = (s?: string | null) => (s ? new Date(s).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
+const fmt = (s?: string | null) => formatDateTime(s);
 
 export default function ConversationsPage() {
   const [status, setStatus] = useState<RioStatus | null>(null);
@@ -23,15 +29,19 @@ export default function ConversationsPage() {
   const [fStatus, setFStatus] = useState('');
   const [fMatched, setFMatched] = useState('');
   const [openId, setOpenId] = useState<number | null>(null);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const pg = usePagination(rows, 'conversations');
+  const filtersActive = !!(search.trim() || fStatus || fMatched);
 
   const load = useCallback(() => {
     setLoading(true);
+    setLoadErr(null);
     const params: Record<string, string> = {};
     if (search.trim()) params.search = search.trim();
     if (fStatus) params.status = fStatus;
     if (fMatched) params.matched = fMatched;
     Promise.all([
-      respondio.contacts(params).then(setRows).catch(() => setRows([])),
+      respondio.contacts(params).then(setRows).catch((e) => { setRows([]); setLoadErr(errMsg(e)); }),
       respondio.status().then(setStatus).catch(() => {}),
     ]).finally(() => setLoading(false));
   }, [search, fStatus, fMatched]);
@@ -76,14 +86,14 @@ export default function ConversationsPage() {
       </Stack>
 
       <Paper variant="outlined">
-        {loading ? <Box sx={{ textAlign: 'center', py: 5 }}><CircularProgress /></Box> : (
+        {loadErr && !loading ? <Box sx={{ px: 1.5 }}><LoadError what="conversations" error={loadErr} onRetry={load} /></Box> : (<>
           <Table size="small">
             <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}>
               <TableCell>Name</TableCell><TableCell>Channels</TableCell><TableCell>Lifecycle</TableCell>
               <TableCell>Status</TableCell><TableCell>Assignee</TableCell><TableCell>Match</TableCell>
             </TableRow></TableHead>
             <TableBody>
-              {rows.map((r) => (
+              {loading ? <TableSkeleton cols={6} /> : pg.pageRows.map((r) => (
                 <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => setOpenId(r.id)}>
                   <TableCell><Typography variant="body2" fontWeight={600}>{r.name}</Typography>
                     <Typography variant="caption" color="text.secondary">{r.email || r.phone || ''}</Typography></TableCell>
@@ -96,10 +106,21 @@ export default function ConversationsPage() {
                     : <Chip size="small" variant="outlined" label="Unmatched" sx={{ height: 18, fontSize: 10 }} />}</TableCell>
                 </TableRow>
               ))}
-              {rows.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4, color: 'text.secondary' }}>No conversations{status?.configured ? ' — run Sync to pull from respond.io' : ''}</TableCell></TableRow>}
+              {!loading && rows.length === 0 && (
+                <TableRow><TableCell colSpan={6} sx={{ p: 0 }}>
+                  {filtersActive ? (
+                    <EmptyState title="No matching conversations" message="Nothing matches this search or these filters. Try clearing them." />
+                  ) : (
+                    <EmptyState title="No conversations yet"
+                      message={status?.configured ? 'Run Sync to pull conversations from respond.io.' : 'Connect respond.io, then run Sync.'}
+                      onCreate={status?.configured ? doSync : undefined} createLabel="Sync now" />
+                  )}
+                </TableCell></TableRow>
+              )}
             </TableBody>
           </Table>
-        )}
+          {!loading && <TablePager {...pg.pager} />}
+        </>)}
       </Paper>
 
       {openId != null && <ContactDialog id={openId} onClose={() => setOpenId(null)} onChanged={load} />}
@@ -112,9 +133,11 @@ function ContactDialog({ id, onClose, onChanged }: { id: number; onClose: () => 
   const [msgs, setMsgs] = useState<RioMessage[]>([]);
   const [leadOpts, setLeadOpts] = useState<{ id: string; name: string; phone: string | null }[]>([]);
   const [busy, setBusy] = useState(false);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
 
   const load = useCallback(() => {
-    respondio.contact(id).then(setC).catch(() => {});
+    setLoadErr(null);
+    respondio.contact(id).then(setC).catch((e) => setLoadErr(errMsg(e)));
     respondio.messages(id).then(setMsgs).catch(() => {});
   }, [id]);
   useEffect(() => { load(); }, [load]);
@@ -140,7 +163,8 @@ function ContactDialog({ id, onClose, onChanged }: { id: number; onClose: () => 
         <Typography fontWeight={700}>{c?.name ?? 'Contact'}</Typography>
         <IconButton onClick={onClose}><CloseRoundedIcon /></IconButton></Stack></DialogTitle>
       <DialogContent dividers>
-        {!c ? <Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress size={26} /></Box> : (
+        {!c && loadErr ? <LoadError compact what="this contact" error={loadErr} onRetry={load} />
+          : !c ? <Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress size={26} /></Box> : (
           <Stack spacing={1.5}>
             <Typography variant="caption" color="text.secondary">
               {[c.email, c.phone, c.countryCode, c.language].filter(Boolean).join(' · ')}

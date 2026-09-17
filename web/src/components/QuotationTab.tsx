@@ -2,12 +2,18 @@ import { useEffect, useState } from 'react';
 import {
   Box, Button, Stack, Typography, Dialog, DialogTitle, DialogContent, DialogActions,
   TextField, IconButton, Chip, Paper, Table, TableHead, TableRow, TableCell, TableBody,
-  Select, MenuItem, FormControl, InputLabel, FormControlLabel, Checkbox, CircularProgress, Divider,
+  Select, MenuItem, FormControl, InputLabel, FormControlLabel, Checkbox, Divider, Alert,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
 import EditIcon from '@mui/icons-material/Edit';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
+import { formatMoney } from '../utils/format';
+import { ListSkeleton } from './Skeletons';
+import LoadError from './LoadError';
+import EmptyState from './EmptyState';
+import { confirmAction } from './confirm';
+import { toast } from './toast';
 
 interface LineItem { code: string; productName: string; quantity: number; unit: string; unitPrice: number; discount: number; vat: number }
 interface QData {
@@ -18,7 +24,7 @@ interface QData {
 }
 interface Rec { id: string; data: QData; status?: string; createdAt: string }
 
-const money = (n: number) => Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const money = (n: number) => formatMoney(Number(n || 0), 2);
 const emptyItem = (): LineItem => ({ code: '', productName: '', quantity: 1, unit: 'unit', unitPrice: 0, discount: 0, vat: 7 });
 const emptyData = (): QData => ({
   subject: '', quotationDate: '', validUntil: '', currency: 'THB', paymentTerm: 'None', remark: '',
@@ -51,16 +57,20 @@ export default function QuotationTab({ customerId, kind }: { customerId: string;
   const [open, setOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [d, setD] = useState<QData>(emptyData());
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
 
   const load = () => {
     setLoading(true);
+    setLoadErr(null);
     api.get<Rec[]>(`/customer-leads/${customerId}/records`, { params: { kind } })
-      .then((r) => setRows(r.data ?? [])).catch(() => {}).finally(() => setLoading(false));
+      .then((r) => setRows(r.data ?? [])).catch((e) => setLoadErr(errMsg(e))).finally(() => setLoading(false));
   };
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [customerId, kind]);
 
-  const openNew = () => { setEditId(null); setD(emptyData()); setOpen(true); };
-  const openEdit = (r: Rec) => { setEditId(r.id); setD({ ...emptyData(), ...r.data, lineItems: r.data.lineItems?.length ? r.data.lineItems : [emptyItem()] }); setOpen(true); };
+  const openNew = () => { setEditId(null); setD(emptyData()); setErr(''); setOpen(true); };
+  const openEdit = (r: Rec) => { setEditId(r.id); setD({ ...emptyData(), ...r.data, lineItems: r.data.lineItems?.length ? r.data.lineItems : [emptyItem()] }); setErr(''); setOpen(true); };
 
   const setItem = (i: number, patch: Partial<LineItem>) => {
     const items = d.lineItems.map((it, j) => (j === i ? { ...it, ...patch } : it));
@@ -70,13 +80,22 @@ export default function QuotationTab({ customerId, kind }: { customerId: string;
   const delItem = (i: number) => { const items = d.lineItems.filter((_, j) => j !== i); setD({ ...d, lineItems: items, ...computeTotals(items) }); };
 
   const save = async (status: 'Draft' | 'Created') => {
+    if (saving) return;
+    const bad = d.lineItems.find((it) => (Number(it.quantity) || 0) < 0 || (Number(it.unitPrice) || 0) < 0 || (Number(it.discount) || 0) < 0 || (Number(it.vat) || 0) < 0 || (Number(it.vat) || 0) > 100);
+    if (bad) { setErr('Line items need a quantity, price and discount of 0 or more, and VAT between 0 and 100%'); return; }
     const totals = computeTotals(d.lineItems);
     const data = { ...d, ...totals };
-    if (editId) await api.patch(`/customer-leads/records/${editId}`, { data, status });
-    else await api.post(`/customer-leads/${customerId}/records`, { kind, data, status });
-    setOpen(false); load();
+    setSaving(true); setErr('');
+    try {
+      if (editId) await api.patch(`/customer-leads/records/${editId}`, { data, status });
+      else await api.post(`/customer-leads/${customerId}/records`, { kind, data, status });
+      setOpen(false); load();
+    } catch (e) { setErr(errMsg(e)); } finally { setSaving(false); }
   };
-  const del = async (id: string) => { await api.delete(`/customer-leads/records/${id}`); load(); };
+  const del = async (id: string) => {
+    if (!(await confirmAction({ title: `Delete this ${label.toLowerCase()}?`, message: "This can't be undone.", confirmLabel: 'Delete', destructive: true }))) return;
+    try { await api.delete(`/customer-leads/records/${id}`); load(); } catch (e) { toast.error(errMsg(e)); }
+  };
 
   return (
     <Box>
@@ -84,8 +103,9 @@ export default function QuotationTab({ customerId, kind }: { customerId: string;
         <Typography variant="subtitle2" fontWeight={700}>{label} ({rows.length})</Typography>
         <Button size="small" startIcon={<AddIcon />} variant="contained" onClick={openNew}>New {label}</Button>
       </Stack>
-      {loading ? <Box sx={{ textAlign: 'center', py: 3 }}><CircularProgress size={22} /></Box>
-        : rows.length === 0 ? <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>No {label} yet</Typography>
+      {loading ? <ListSkeleton rows={3} />
+        : loadErr ? <LoadError compact what={`${label.toLowerCase()}s`} error={loadErr} onRetry={load} />
+        : rows.length === 0 ? <EmptyState title={`No ${label.toLowerCase()}s yet`} message={`Create a ${label.toLowerCase()} for this customer.`} onCreate={openNew} createLabel={`New ${label}`} />
         : (
           <Stack spacing={1}>
             {rows.map((r) => (
@@ -93,7 +113,7 @@ export default function QuotationTab({ customerId, kind }: { customerId: string;
                 <Stack direction="row" justifyContent="space-between" alignItems="center">
                   <Box>
                     <Typography variant="body2" fontWeight={600}>{r.data?.subject || '(no subject)'}</Typography>
-                    <Typography variant="caption" color="text.secondary">{(r.data?.lineItems ?? []).length} items · Total THB {money(r.data?.grandTotal ?? 0)}</Typography>
+                    <Typography variant="caption" color="text.secondary">{(r.data?.lineItems ?? []).length} items · Total {money(r.data?.grandTotal ?? 0)}</Typography>
                   </Box>
                   <Stack direction="row" spacing={0.5} alignItems="center">
                     <Chip size="small" label={r.status ?? 'Draft'} color={r.status === 'Created' ? 'success' : 'default'} />
@@ -109,9 +129,10 @@ export default function QuotationTab({ customerId, kind }: { customerId: string;
       <Dialog open={open} onClose={() => setOpen(false)} maxWidth="md" fullWidth>
         <DialogTitle>{editId ? `Edit ${label}` : `New ${label}`}</DialogTitle>
         <DialogContent>
+          {err && <Alert severity="error" sx={{ mt: 1 }} onClose={() => setErr('')}>{err}</Alert>}
           <Stack spacing={2} sx={{ mt: 1 }}>
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-              <TextField size="small" label="Subject *" value={d.subject} onChange={(e) => setD({ ...d, subject: e.target.value })} fullWidth />
+              <TextField size="small" label="Subject" required value={d.subject} onChange={(e) => setD({ ...d, subject: e.target.value })} fullWidth />
               <TextField size="small" label="Reference No" value={d.referenceNo} onChange={(e) => setD({ ...d, referenceNo: e.target.value })} sx={{ minWidth: 140 }} />
             </Stack>
             <Stack direction="row" spacing={1}>
@@ -136,11 +157,11 @@ export default function QuotationTab({ customerId, kind }: { customerId: string;
                     <TableRow key={i}>
                       <TableCell sx={{ px: 0.5 }}><TextField variant="standard" value={it.code} onChange={(e) => setItem(i, { code: e.target.value })} sx={{ width: 60 }} /></TableCell>
                       <TableCell sx={{ px: 0.5 }}><TextField variant="standard" value={it.productName} onChange={(e) => setItem(i, { productName: e.target.value })} sx={{ width: 130 }} /></TableCell>
-                      <TableCell sx={{ px: 0.5 }}><TextField variant="standard" type="number" value={it.quantity} onChange={(e) => setItem(i, { quantity: Number(e.target.value) })} sx={{ width: 50 }} /></TableCell>
+                      <TableCell sx={{ px: 0.5 }}><TextField variant="standard" type="number" inputProps={{ min: 0 }} value={it.quantity} onChange={(e) => setItem(i, { quantity: Number(e.target.value) })} sx={{ width: 50 }} /></TableCell>
                       <TableCell sx={{ px: 0.5 }}><TextField variant="standard" value={it.unit} onChange={(e) => setItem(i, { unit: e.target.value })} sx={{ width: 50 }} /></TableCell>
-                      <TableCell sx={{ px: 0.5 }}><TextField variant="standard" type="number" value={it.unitPrice} onChange={(e) => setItem(i, { unitPrice: Number(e.target.value) })} sx={{ width: 70 }} /></TableCell>
-                      <TableCell sx={{ px: 0.5 }}><TextField variant="standard" type="number" value={it.discount} onChange={(e) => setItem(i, { discount: Number(e.target.value) })} sx={{ width: 60 }} /></TableCell>
-                      <TableCell sx={{ px: 0.5 }}><TextField variant="standard" type="number" value={it.vat} onChange={(e) => setItem(i, { vat: Number(e.target.value) })} sx={{ width: 45 }} /></TableCell>
+                      <TableCell sx={{ px: 0.5 }}><TextField variant="standard" type="number" inputProps={{ min: 0 }} value={it.unitPrice} onChange={(e) => setItem(i, { unitPrice: Number(e.target.value) })} sx={{ width: 70 }} /></TableCell>
+                      <TableCell sx={{ px: 0.5 }}><TextField variant="standard" type="number" inputProps={{ min: 0 }} value={it.discount} onChange={(e) => setItem(i, { discount: Number(e.target.value) })} sx={{ width: 60 }} /></TableCell>
+                      <TableCell sx={{ px: 0.5 }}><TextField variant="standard" type="number" inputProps={{ min: 0, max: 100 }} value={it.vat} onChange={(e) => setItem(i, { vat: Number(e.target.value) })} sx={{ width: 45 }} /></TableCell>
                       <TableCell align="right" sx={{ px: 0.5, fontSize: 12, whiteSpace: 'nowrap' }}>{money(rowTotal(it))}</TableCell>
                       <TableCell sx={{ px: 0 }}><IconButton size="small" onClick={() => delItem(i)}><DeleteIcon sx={{ fontSize: 15 }} /></IconButton></TableCell>
                     </TableRow>
@@ -152,11 +173,11 @@ export default function QuotationTab({ customerId, kind }: { customerId: string;
 
             {/* totals — auto-computed */}
             <Stack spacing={0.5} sx={{ alignSelf: 'flex-end', minWidth: 240 }}>
-              <Stack direction="row" justifyContent="space-between"><Typography variant="caption">Subtotal</Typography><Typography variant="caption">THB {money(d.subtotal)}</Typography></Stack>
-              <Stack direction="row" justifyContent="space-between"><Typography variant="caption">Discount</Typography><Typography variant="caption">-THB {money(d.discountTotal)}</Typography></Stack>
-              <Stack direction="row" justifyContent="space-between"><Typography variant="caption">VAT</Typography><Typography variant="caption">THB {money(d.vatTotal)}</Typography></Stack>
+              <Stack direction="row" justifyContent="space-between"><Typography variant="caption">Subtotal</Typography><Typography variant="caption">{money(d.subtotal)}</Typography></Stack>
+              <Stack direction="row" justifyContent="space-between"><Typography variant="caption">Discount</Typography><Typography variant="caption">-{money(d.discountTotal)}</Typography></Stack>
+              <Stack direction="row" justifyContent="space-between"><Typography variant="caption">VAT</Typography><Typography variant="caption">{money(d.vatTotal)}</Typography></Stack>
               <Divider />
-              <Stack direction="row" justifyContent="space-between"><Typography variant="body2" fontWeight={800}>Grand Total</Typography><Typography variant="body2" fontWeight={800}>THB {money(d.grandTotal)}</Typography></Stack>
+              <Stack direction="row" justifyContent="space-between"><Typography variant="body2" fontWeight={800}>Grand Total</Typography><Typography variant="body2" fontWeight={800}>{money(d.grandTotal)}</Typography></Stack>
             </Stack>
 
             <Stack direction="row" spacing={1}>
@@ -173,8 +194,8 @@ export default function QuotationTab({ customerId, kind }: { customerId: string;
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpen(false)}>Cancel</Button>
-          <Button onClick={() => save('Draft')}>Save Draft</Button>
-          <Button variant="contained" onClick={() => save('Created')} disabled={!d.subject.trim()}>Create {label}</Button>
+          <Button onClick={() => save('Draft')} disabled={saving}>Save Draft</Button>
+          <Button variant="contained" onClick={() => save('Created')} disabled={saving || !d.subject.trim()}>Create {label}</Button>
         </DialogActions>
       </Dialog>
     </Box>

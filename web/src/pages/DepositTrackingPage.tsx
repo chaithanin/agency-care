@@ -11,17 +11,24 @@ import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import AddIcon from '@mui/icons-material/Add';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import {
-  depositsApi, DEPOSIT_STATUSES, statusColor, riskLevel,
+  depositsApi, DEPOSIT_STATUSES, riskLevel,
   type Deposit, type DepositDashboard, type RiskAnalysis, type DepositAttachment,
 } from '../api/deposits';
 import { api, errMsg } from '../api/client';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import TablePager from '../components/TablePager';
+import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
+import { toast } from '../components/toast';
+import { usePagination } from '../hooks/usePagination';
+import { statusColor, statusLabel } from '../utils/status';
+import { formatDate, formatMoney } from '../utils/format';
 
 interface LeadOpt { id: string; agencyName: string; contactPerson: string; status: string }
 
-const fmtMoney = (v: string | number | undefined) =>
-  Number(v ?? 0).toLocaleString(undefined, { maximumFractionDigits: 0 });
+const fmtMoney = (v: string | number | undefined) => formatMoney(Number(v ?? 0));
 
-const fmtDate = (d?: string | null) => (d ? new Date(d).toLocaleDateString('th-TH') : '—');
+const fmtDate = (d?: string | null) => formatDate(d);
 
 function KpiCard({ label, value, sub, color }: { label: string; value: string; sub?: string; color?: string }) {
   return (
@@ -39,6 +46,8 @@ export default function DepositTrackingPage() {
   const [rows, setRows] = useState<Deposit[]>([]);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [dialogErr, setDialogErr] = useState('');
   const [msg, setMsg] = useState('');
   const [search, setSearch] = useState('');
 
@@ -54,6 +63,7 @@ export default function DepositTrackingPage() {
         return words.every((w) => hay.includes(w));
       })
     : rows;
+  const pg = usePagination(shown, 'deposits');
 
   const [editOpen, setEditOpen] = useState(false);
   const [editing, setEditing] = useState<Deposit | null>(null);
@@ -81,21 +91,21 @@ export default function DepositTrackingPage() {
   const handleFilesUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
     if (!files.length) return;
-    setUploadingFile(true); setErr('');
+    setUploadingFile(true); setDialogErr('');
     try {
       const uploaded = await Promise.all(files.map((f) => depositsApi.uploadFile(f)));
       setNewFiles((prev) => [...prev, ...uploaded]);
-    } catch (err) { setErr(errMsg(err)); }
+    } catch (err) { setDialogErr(errMsg(err)); }
     finally { setUploadingFile(false); e.target.value = ''; }
   };
 
   const load = useCallback(async () => {
-    setLoading(true); setErr('');
+    setLoading(true); setLoadErr(null);
     try {
       const [d, l] = await Promise.all([depositsApi.dashboard(), depositsApi.list()]);
       setDash(d); setRows(l);
     } catch (e) {
-      setErr(errMsg(e));
+      setLoadErr(errMsg(e));
     } finally {
       setLoading(false);
     }
@@ -109,7 +119,7 @@ export default function DepositTrackingPage() {
     setEditAmount(String(Number(d.depositAmount)));
     setEditDate(d.depositDate ? d.depositDate.slice(0, 10) : '');
     setTxnType('deposit'); setTxnAmount(''); setTxnNotes('');
-    setRisk(null);
+    setRisk(null); setDialogErr('');
     setEditOpen(true);
     try {
       setRisk(await depositsApi.risk(d.id));
@@ -117,8 +127,10 @@ export default function DepositTrackingPage() {
   };
 
   const saveEdit = async () => {
-    if (!editing) return;
-    setSaving(true); setErr(''); setMsg('');
+    if (!editing || saving) return;
+    if (editAmount === '' || Number(editAmount) < 0) { setDialogErr('Enter a deposit amount of 0 or more'); return; }
+    if (txnAmount !== '' && Number(txnAmount) < 0) { setDialogErr("The transaction amount can't be negative"); return; }
+    setSaving(true); setDialogErr(''); setMsg('');
     try {
       await depositsApi.update(editing.id, {
         depositStatus: editStatus,
@@ -137,27 +149,29 @@ export default function DepositTrackingPage() {
       setEditOpen(false);
       await load();
     } catch (e) {
-      setErr(errMsg(e));
+      setDialogErr(errMsg(e));
     } finally {
       setSaving(false);
     }
   };
 
   const openCreate = async () => {
-    setNewLeadId(''); setNewAmount(''); setNewDate(''); setNewMethod(''); setNewFiles([]);
+    setNewLeadId(''); setNewAmount(''); setNewDate(''); setNewMethod(''); setNewFiles([]); setDialogErr('');
     setCreateOpen(true);
     try {
       const { data } = await api.get<LeadOpt[]>('/acquisition/leads');
       const existingLeadIds = new Set(rows.map((r) => r.leadId));
       setLeads((data ?? []).filter((l) => !existingLeadIds.has(l.id)));
     } catch (e) {
-      setErr(errMsg(e));
+      setDialogErr(errMsg(e));
     }
   };
 
   const saveCreate = async () => {
-    if (!newLeadId || !newAmount) { setErr('Select a lead and enter the amount'); return; }
-    setSaving(true); setErr(''); setMsg('');
+    if (saving) return;
+    if (!newLeadId) { setDialogErr('Select the agency lead'); return; }
+    if (!newAmount || Number(newAmount) < 0) { setDialogErr('Enter a deposit amount of 0 or more'); return; }
+    setSaving(true); setDialogErr(''); setMsg('');
     try {
       await depositsApi.create(newLeadId, {
         depositAmount: Number(newAmount),
@@ -169,7 +183,7 @@ export default function DepositTrackingPage() {
       setCreateOpen(false);
       await load();
     } catch (e) {
-      setErr(errMsg(e));
+      setDialogErr(errMsg(e));
     } finally {
       setSaving(false);
     }
@@ -184,7 +198,7 @@ export default function DepositTrackingPage() {
         : `Risk updated to ${r.riskScore} (sales rep not linked to LINE yet)`);
       await load();
     } catch (e) {
-      setErr(errMsg(e));
+      toast.error(errMsg(e));
     }
   };
 
@@ -207,7 +221,7 @@ export default function DepositTrackingPage() {
 
       {/* Overview KPIs */}
       <Grid container spacing={2} mb={2}>
-        <Grid item xs={6} md={3}><KpiCard label="Deposits Collected" value={`THB ${fmtMoney(dash?.totalDeposited)}`} color="#2e7d32" /></Grid>
+        <Grid item xs={6} md={3}><KpiCard label="Deposits Collected" value={fmtMoney(dash?.totalDeposited)} color="#2e7d32" /></Grid>
         <Grid item xs={6} md={3}><KpiCard label="Pending" value={String(dash?.pending ?? 0)} sub="pending" color="#ed6c02" /></Grid>
         <Grid item xs={6} md={3}><KpiCard label="High Risk (≥70)" value={String(dash?.atRisk ?? 0)} sub="at risk" color="#d32f2f" /></Grid>
         <Grid item xs={6} md={3}><KpiCard label="Collection Rate" value={`${dash?.collectionRate ?? 0}%`} sub={`${dash?.collected ?? 0}/${dash?.total ?? 0}`} color="#1565c0" /></Grid>
@@ -224,23 +238,31 @@ export default function DepositTrackingPage() {
           </Stack>
         </Box>
         {loading ? (
-          <Box sx={{ p: 4, textAlign: 'center' }}><CircularProgress /></Box>
+          isMobile ? <ListSkeleton rows={5} /> : <Table size="small"><TableBody><TableSkeleton cols={9} /></TableBody></Table>
+        ) : loadErr ? (
+          <Box sx={{ px: 1.5 }}><LoadError what="deposits" error={loadErr} onRetry={load} /></Box>
         ) : shown.length === 0 ? (
-          <Box sx={{ p: 4, textAlign: 'center', color: 'text.secondary' }}>No deposits yet</Box>
+          rows.length > 0 ? (
+            <EmptyState title="No matching deposits" message="Nothing matches this search. Try other words or clear the search."
+              onCreate={() => setSearch('')} createLabel="Clear search" />
+          ) : (
+            <EmptyState title="No deposits yet" message="Record a deposit when an agency lead pays one." onCreate={openCreate} createLabel="New Deposit" />
+          )
         ) : isMobile ? (
+          <>
           <Stack spacing={1} sx={{ p: 1 }}>
-            {shown.map((d) => {
+            {pg.pageRows.map((d) => {
               const rl = riskLevel(d.aiRiskScore);
               return (
                 <Paper key={d.id} variant="outlined" sx={{ p: 1.5 }}>
                   <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                     <Typography variant="body2" fontWeight={600} sx={{ minWidth: 0 }}>{d.lead?.agencyName ?? '—'}</Typography>
-                    <Chip size="small" label={d.depositStatus} color={statusColor[d.depositStatus] ?? 'default'} />
+                    <Chip size="small" label={statusLabel(d.depositStatus)} color={statusColor(d.depositStatus)} />
                   </Stack>
                   <Stack spacing={0.5} sx={{ mt: 1 }}>
                     <Typography variant="caption"><b>Contact:</b> {d.lead?.contactPerson ?? '—'}</Typography>
                     <Typography variant="caption"><b>Sales Rep:</b> {d.lead?.assignedTo?.name ?? '—'}</Typography>
-                    <Typography variant="caption"><b>Deposit:</b> THB {fmtMoney(d.depositAmount)}</Typography>
+                    <Typography variant="caption"><b>Deposit:</b> {fmtMoney(d.depositAmount)}</Typography>
                     <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap>
                       <Typography variant="caption"><b>Risk:</b></Typography>
                       <Chip size="small" label={rl.label} color={rl.color} variant="outlined" />
@@ -264,6 +286,8 @@ export default function DepositTrackingPage() {
               );
             })}
           </Stack>
+          <TablePager {...pg.pager} />
+          </>
         ) : (
           <Box sx={{ overflowX: 'auto' }}>
             <Table size="small">
@@ -281,16 +305,16 @@ export default function DepositTrackingPage() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {shown.map((d) => {
+                {pg.pageRows.map((d) => {
                   const rl = riskLevel(d.aiRiskScore);
                   return (
                     <TableRow key={d.id} hover>
                       <TableCell>{d.lead?.agencyName ?? '—'}</TableCell>
                       <TableCell>{d.lead?.contactPerson ?? '—'}</TableCell>
                       <TableCell>{d.lead?.assignedTo?.name ?? '—'}</TableCell>
-                      <TableCell align="right">THB {fmtMoney(d.depositAmount)}</TableCell>
+                      <TableCell align="right">{fmtMoney(d.depositAmount)}</TableCell>
                       <TableCell align="center">
-                        <Chip size="small" label={d.depositStatus} color={statusColor[d.depositStatus] ?? 'default'} />
+                        <Chip size="small" label={statusLabel(d.depositStatus)} color={statusColor(d.depositStatus)} />
                       </TableCell>
                       <TableCell align="center"><Chip size="small" label={rl.label} color={rl.color} variant="outlined" /></TableCell>
                       <TableCell align="center">{d.daysPending ?? '—'}</TableCell>
@@ -314,6 +338,7 @@ export default function DepositTrackingPage() {
                 })}
               </TableBody>
             </Table>
+            <TablePager {...pg.pager} />
           </Box>
         )}
       </Paper>
@@ -324,6 +349,7 @@ export default function DepositTrackingPage() {
           {editing?.lead?.agencyName ?? 'Deposit'} — Manage Deposit
         </DialogTitle>
         <DialogContent dividers>
+          {dialogErr && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setDialogErr('')}>{dialogErr}</Alert>}
           {risk && (
             <Alert
               icon={<WarningAmberIcon />}
@@ -345,10 +371,10 @@ export default function DepositTrackingPage() {
               select label="Status" size="small" value={editStatus}
               onChange={(e) => setEditStatus(e.target.value)}
             >
-              {DEPOSIT_STATUSES.map((s) => <MenuItem key={s} value={s}>{s}</MenuItem>)}
+              {DEPOSIT_STATUSES.map((s) => <MenuItem key={s} value={s}>{statusLabel(s)}</MenuItem>)}
             </TextField>
             <TextField
-              label="Deposit Amount" size="small" type="number" value={editAmount}
+              label="Deposit Amount" size="small" type="number" required inputProps={{ min: 0 }} value={editAmount}
               onChange={(e) => setEditAmount(e.target.value)}
             />
             <TextField
@@ -365,7 +391,7 @@ export default function DepositTrackingPage() {
               <MenuItem value="partial_return">Partial Return (partial_return)</MenuItem>
               <MenuItem value="full_refund">Full Refund (full_refund)</MenuItem>
             </TextField>
-            <TextField label="Amount" size="small" type="number" value={txnAmount} onChange={(e) => setTxnAmount(e.target.value)} />
+            <TextField label="Amount" size="small" type="number" inputProps={{ min: 0 }} value={txnAmount} onChange={(e) => setTxnAmount(e.target.value)} />
             <TextField label="Notes" size="small" value={txnNotes} onChange={(e) => setTxnNotes(e.target.value)} />
           </Stack>
 
@@ -373,7 +399,7 @@ export default function DepositTrackingPage() {
             <>
               <Divider sx={{ my: 1.5 }} />
               <Typography variant="caption" color="text.secondary">
-                Latest transaction: {editing.transactions[0].transactionType} THB {fmtMoney(editing.transactions[0].amount)} · {fmtDate(editing.transactions[0].transactionDate)}
+                Latest transaction: {editing.transactions[0].transactionType} {fmtMoney(editing.transactions[0].amount)} · {fmtDate(editing.transactions[0].transactionDate)}
               </Typography>
             </>
           )}
@@ -390,9 +416,10 @@ export default function DepositTrackingPage() {
       <Dialog open={createOpen} onClose={() => setCreateOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>Create New Deposit</DialogTitle>
         <DialogContent dividers>
+          {dialogErr && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setDialogErr('')}>{dialogErr}</Alert>}
           <Stack spacing={2} sx={{ mt: 0.5 }}>
             <TextField
-              select label="Agency Lead" size="small" value={newLeadId}
+              select label="Agency Lead" size="small" required value={newLeadId}
               onChange={(e) => setNewLeadId(e.target.value)}
               helperText={leads.length === 0 ? 'No leads without a deposit' : `${leads.length} leads`}
             >
@@ -400,7 +427,7 @@ export default function DepositTrackingPage() {
                 <MenuItem key={l.id} value={l.id}>{l.agencyName} — {l.contactPerson} ({l.status})</MenuItem>
               ))}
             </TextField>
-            <TextField label="Deposit Amount" size="small" type="number" value={newAmount} onChange={(e) => setNewAmount(e.target.value)} />
+            <TextField label="Deposit Amount" size="small" type="number" required inputProps={{ min: 0 }} value={newAmount} onChange={(e) => setNewAmount(e.target.value)} />
             <TextField label="Deposit Date" size="small" type="date" InputLabelProps={{ shrink: true }} value={newDate} onChange={(e) => setNewDate(e.target.value)} />
             <TextField label="Payment Method (e.g. transfer/cash)" size="small" value={newMethod} onChange={(e) => setNewMethod(e.target.value)} />
             <Divider textAlign="left"><Typography variant="caption" color="text.secondary">Attachments (transfer slip, documents)</Typography></Divider>

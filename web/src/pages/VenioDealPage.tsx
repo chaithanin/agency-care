@@ -14,6 +14,11 @@ import { api, errMsg } from '../api/client';
 import { useRegisterExport } from '../context/ExportContext';
 import { openDealSummaryReport } from '../utils/saleReports';
 import CreateWorkflowDialog from '../components/CreateWorkflowDialog';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
+import { toast } from '../components/toast';
+import { formatDate, formatMoney } from '../utils/format';
 
 interface Deal {
   no: string;
@@ -30,8 +35,11 @@ interface Deal {
   unit?: string | null;     // เลขห้อง (จาก Booking)
 }
 
-const money = (n: number) => `THB ${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
-const fmtDate = (d?: string | null) =>
+const money = (n: number) => formatMoney(Number(n || 0));
+const fmtDate = (d?: string | null) => formatDate(d);
+// Export (CSV/PDF via ExportContext) keeps its original number/date formatting
+const exportMoney = (n: number) => `THB ${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+const exportDate = (d?: string | null) =>
   d ? new Date(d).toLocaleDateString('th-TH', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '—';
 
 function Kpi({ label, value, color }: { label: string; value: string; color?: string }) {
@@ -79,11 +87,11 @@ export default function VenioDealPage() {
   const [importing, setImporting] = useState(false);
   const [importMsg, setImportMsg] = useState('');
   const doImport = async () => {
-    setImporting(true); setErr(''); setImportMsg('');
+    setImporting(true); setImportMsg('');
     try {
       const { data } = await api.post<{ total: number; upserted: number; linkedToAgency: number; skipped: number }>('/venio/import-deals');
       setImportMsg(`Imported ${data.upserted} deals to DB (linked to agency: ${data.linkedToAgency}, skipped: ${data.skipped})`);
-    } catch (e) { setErr(errMsg(e)); }
+    } catch (e) { toast.error(errMsg(e)); }
     finally { setImporting(false); }
   };
 
@@ -118,7 +126,7 @@ export default function VenioDealPage() {
     {
       title: 'Deals (Venio)',
       columns: ['Deal No.', 'Deal Name (Customer)', 'Agency', 'Seller', 'Stage', 'Value', 'Expected Close', 'Probability (%)'],
-      rows: filtered.map((r) => [r.no, r.name, r.customerName, r.seller ?? '', r.stage, money(r.value), fmtDate(r.expectedCloseDate), Math.round(r.probability)]),
+      rows: filtered.map((r) => [r.no, r.name, r.customerName, r.seller ?? '', r.stage, exportMoney(r.value), exportDate(r.expectedCloseDate), Math.round(r.probability)]),
     },
     [filtered],
   );
@@ -140,7 +148,7 @@ export default function VenioDealPage() {
       </Stack>
 
       {importMsg && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setImportMsg('')}>{importMsg}</Alert>}
-      {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
+      {err && <LoadError what="Venio deals" error={err} onRetry={load} />}
 
       <Stack direction="row" spacing={1} mb={2} flexWrap="wrap" useFlexGap>
         <TextField size="small" value={q} onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 300, flex: 1 }}
@@ -181,9 +189,14 @@ export default function VenioDealPage() {
           <Typography fontWeight={700}>Deals (showing {visible.length} of {filtered.length}{filtered.length !== rows.length ? ` · ${rows.length} total` : ''})</Typography>
         </Box>
         {loading ? (
-          <Box sx={{ p: 5, textAlign: 'center' }}><CircularProgress /></Box>
-        ) : filtered.length === 0 ? (
-          <Box sx={{ p: 5, textAlign: 'center', color: 'text.secondary' }}>{rows.length ? 'No results match your search' : 'No deal data yet'}</Box>
+          isMobile ? <ListSkeleton rows={5} /> : <Table size="small"><TableBody><TableSkeleton cols={9} /></TableBody></Table>
+        ) : err ? null : filtered.length === 0 ? (
+          rows.length ? (
+            <EmptyState title="No matching deals" message="Nothing matches this search, date range or stage. Try clearing the filters."
+              onCreate={() => { setQ(''); setDateFrom(''); setDateTo(''); setStageFilter([]); }} createLabel="Clear filters" />
+          ) : (
+            <EmptyState title="No Venio deals yet" message="Deals synced from Venio appear here. Press Refresh to check again." onCreate={load} createLabel="Refresh" />
+          )
         ) : isMobile ? (
           <Stack spacing={1} sx={{ p: 1.5 }}>
             {visible.map((r, i) => (

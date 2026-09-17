@@ -2,12 +2,18 @@ import { useEffect, useState } from 'react';
 import {
   Box, Button, Stack, Typography, Dialog, DialogTitle, DialogContent, DialogActions,
   TextField, Select, MenuItem, FormControl, InputLabel, IconButton, Chip, Paper,
-  Checkbox, FormControlLabel, CircularProgress, Alert,
+  Checkbox, FormControlLabel, Alert,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
 import EditIcon from '@mui/icons-material/Edit';
 import { api, errMsg } from '../api/client';
+import { formatDateTime } from '../utils/format';
+import { ListSkeleton } from './Skeletons';
+import LoadError from './LoadError';
+import EmptyState from './EmptyState';
+import { confirmAction } from './confirm';
+import { toast } from './toast';
 
 export type Field =
   | { key: string; label: string; type: 'text' | 'number' | 'date' | 'datetime' | 'textarea' | 'bool' }
@@ -150,6 +156,8 @@ export default function CustomerRecords({ customerId, kind }: { customerId: stri
   const isNote = kind === 'conversation'; // General Note → simple free-text thread (plain team notes)
   const [rows, setRows] = useState<Rec[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState<any>({});
@@ -161,8 +169,9 @@ export default function CustomerRecords({ customerId, kind }: { customerId: stri
 
   const load = () => {
     setLoading(true);
+    setLoadErr(null);
     api.get<Rec[]>(`/customer-leads/${customerId}/records`, { params: { kind } })
-      .then((r) => setRows(r.data ?? [])).catch(() => {}).finally(() => setLoading(false));
+      .then((r) => setRows(r.data ?? [])).catch((e) => setLoadErr(errMsg(e))).finally(() => setLoading(false));
   };
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [customerId, kind]);
 
@@ -172,16 +181,21 @@ export default function CustomerRecords({ customerId, kind }: { customerId: stri
 
   const save = async () => {
     // WF4 — activity ต้องมี Next Follow-up Date เสมอ
-    if (kind === 'conversation' && !form.followUpDate) { setErr('Next follow-up date is required'); return; }
-    setErr('');
+    if (kind === 'conversation' && !form.followUpDate) { setErr('Enter the next follow-up date'); return; }
+    if (saving) return;
+    setErr(''); setSaving(true);
     const payload = { kind, data: form, status: form[schema.secondary ?? ''] ?? undefined, dueDate: form.dueDate || form.followUpDate || undefined };
     try {
       if (editId) await api.patch(`/customer-leads/records/${editId}`, { data: form, status: payload.status, dueDate: payload.dueDate });
       else await api.post(`/customer-leads/${customerId}/records`, payload);
       setOpen(false); load();
-    } catch (e) { setErr(errMsg(e)); }
+    } catch (e) { setErr(errMsg(e)); } finally { setSaving(false); }
   };
-  const del = async (id: string) => { await api.delete(`/customer-leads/records/${id}`); load(); };
+  const del = async (id: string) => {
+    const what = isNote ? 'note' : (schema?.title ?? 'record').toLowerCase();
+    if (!(await confirmAction({ title: `Delete this ${what}?`, message: "This can't be undone.", confirmLabel: 'Delete', destructive: true }))) return;
+    try { await api.delete(`/customer-leads/records/${id}`); load(); } catch (e) { toast.error(errMsg(e)); }
+  };
 
   // ── General Note (plain team notes) — single free-text box for Add & Edit ──
   const noteText_ = (r: Rec) => String(r.data?.note ?? '');
@@ -189,7 +203,7 @@ export default function CustomerRecords({ customerId, kind }: { customerId: stri
   const openNoteEdit = (r: Rec) => { setNoteEditId(r.id); setNoteText(noteText_(r)); setErr(''); setNoteOpen(true); };
   const saveNote = async () => {
     const text = noteText.trim();
-    if (!text) { setErr('Please enter a note'); return; }
+    if (!text) { setErr('Enter the note text'); return; }
     setNoteBusy(true); setErr('');
     try {
       if (noteEditId) {
@@ -216,8 +230,9 @@ export default function CustomerRecords({ customerId, kind }: { customerId: stri
           <Typography variant="subtitle2" fontWeight={700}>General Note ({notes.length})</Typography>
           <Button size="small" startIcon={<AddIcon />} variant="contained" onClick={openNoteNew}>Add</Button>
         </Stack>
-        {loading ? <Box sx={{ textAlign: 'center', py: 3 }}><CircularProgress size={22} /></Box>
-          : notes.length === 0 ? <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>No notes yet</Typography>
+        {loading ? <ListSkeleton rows={3} />
+          : loadErr ? <LoadError compact what="notes" error={loadErr} onRetry={load} />
+          : notes.length === 0 ? <EmptyState title="No notes yet" message="Add a note to share context about this lead with the team." onCreate={openNoteNew} createLabel="Add note" />
           : (
             <Stack spacing={1}>
               {notes.map((r) => (
@@ -230,9 +245,9 @@ export default function CustomerRecords({ customerId, kind }: { customerId: stri
                     </Stack>
                   </Stack>
                   <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
-                    {new Date(r.createdAt).toLocaleString('en-GB')}
+                    {formatDateTime(r.createdAt)}
                     {r.createdByName ? ` · by ${r.createdByName}` : ''}
-                    {r.editedByName && r.editedAt ? ` · ✎ edited by ${r.editedByName}, ${new Date(r.editedAt).toLocaleString('en-GB')}` : ''}
+                    {r.editedByName && r.editedAt ? ` · ✎ edited by ${r.editedByName}, ${formatDateTime(r.editedAt)}` : ''}
                   </Typography>
                 </Paper>
               ))}
@@ -264,8 +279,9 @@ export default function CustomerRecords({ customerId, kind }: { customerId: stri
         <Typography variant="subtitle2" fontWeight={700}>{schema.title} ({rows.length})</Typography>
         <Button size="small" startIcon={<AddIcon />} variant="contained" onClick={openNew}>Add</Button>
       </Stack>
-      {loading ? <Box sx={{ textAlign: 'center', py: 3 }}><CircularProgress size={22} /></Box>
-        : rows.length === 0 ? <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>No data yet</Typography>
+      {loading ? <ListSkeleton rows={3} />
+        : loadErr ? <LoadError compact what={`${schema.title.toLowerCase()} records`} error={loadErr} onRetry={load} />
+        : rows.length === 0 ? <EmptyState title={`No ${schema.title.toLowerCase()} records yet`} message={`Add a ${schema.title.toLowerCase()} to keep it on this customer's record.`} onCreate={openNew} createLabel="Add" />
         : (
           <Stack spacing={1}>
             {rows.map((r) => (
@@ -304,8 +320,10 @@ export default function CustomerRecords({ customerId, kind }: { customerId: stri
                   </Select>
                 </FormControl>
               );
+              const missingFollowUp = kind === 'conversation' && f.key === 'followUpDate' && !!err && !form.followUpDate;
               return (
                 <TextField key={f.key} size="small" fullWidth label={f.label}
+                  error={missingFollowUp} helperText={missingFollowUp ? 'Enter the next follow-up date' : undefined}
                   type={f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : f.type === 'datetime' ? 'datetime-local' : 'text'}
                   multiline={f.type === 'textarea'} minRows={f.type === 'textarea' ? 2 : undefined}
                   InputLabelProps={f.type === 'date' || f.type === 'datetime' ? { shrink: true } : undefined}
@@ -316,7 +334,7 @@ export default function CustomerRecords({ customerId, kind }: { customerId: stri
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpen(false)}>Cancel</Button>
-          <Button variant="contained" onClick={save}>Save</Button>
+          <Button variant="contained" onClick={save} disabled={saving}>Save</Button>
         </DialogActions>
       </Dialog>
     </Box>

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Box, Typography, Paper, Stack, LinearProgress, Grid, Chip } from '@mui/material';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
+import LoadError from '../components/LoadError';
 import { useT } from '../i18n';
 
 interface Pipeline {
@@ -31,11 +32,15 @@ export default function PipelinePage() {
   const { t } = useT();
   const navigate = useNavigate();
   const [data, setData] = useState<Pipeline | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    api.get('/agencies/pipeline').then((r) => setData(r.data));
-  }, []);
+  const load = () => {
+    setError(null);
+    api.get('/agencies/pipeline').then((r) => setData(r.data)).catch((e) => setError(errMsg(e)));
+  };
+  useEffect(() => { load(); }, []);
 
+  if (error && !data) return <LoadError what="the pipeline" error={error} onRetry={load} />;
   if (!data) return <LinearProgress />;
   const max = Math.max(1, ...STAGE_ORDER.map((s) => data.stages[s.key] ?? 0));
 

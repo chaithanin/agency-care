@@ -2,13 +2,16 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Box, Typography, Paper, Stack, Chip, Button, Table, TableHead, TableRow, TableCell, TableBody,
-  TableContainer, CircularProgress, Alert, ToggleButtonGroup, ToggleButton, Tooltip,
+  TableContainer, ToggleButtonGroup, ToggleButton, Tooltip,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import AssessmentIcon from '@mui/icons-material/Assessment';
 import { api, errMsg } from '../api/client';
 import { leadRegistration, REGISTRATION_FIELDS } from '../utils/leadRegistration';
 import { exportTableToPdf } from '../utils/exportPdf';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
 
 interface Lead {
   id: string; name: string; phone?: string; mobile?: string; email?: string;
@@ -22,9 +25,10 @@ export default function LeadsRegistrationReportPage() {
   const [err, setErr] = useState('');
   const [filter, setFilter] = useState<'all' | 'incomplete' | 'complete'>('all');
 
-  useEffect(() => {
+  const load = () => {
     // Backend caps `limit` at 200 per page → must page through ALL rows so the report's
     // totals match the Lead Registration list (which shows the true `total`).
+    setErr(''); setLeads(null);
     (async () => {
       try {
         const PAGE = 200;
@@ -43,7 +47,8 @@ export default function LeadsRegistrationReportPage() {
         setLeads(all.filter((l) => !String(l.id).startsWith('ag:')));
       } catch (e) { setErr(errMsg(e)); setLeads([]); }
     })();
-  }, []);
+  };
+  useEffect(() => { load(); }, []);
 
   const enriched = useMemo(
     () => (leads ?? []).map((l) => ({ ...l, reg: leadRegistration(l) })),
@@ -83,12 +88,13 @@ export default function LeadsRegistrationReportPage() {
         <Typography variant="h5" fontWeight={800}>Leads Registration Report</Typography>
         <Box sx={{ flexGrow: 1 }} />
         <Button variant="outlined" startIcon={<ArrowBackIcon />} onClick={() => navigate('/customers')}>Back to Customers</Button>
-        <Button variant="outlined" disabled={!leads} onClick={() => exportTableToPdf('leads-reg-print', 'leads-registration-report', 'Leads Registration Report')}>Export PDF</Button>
-        <Button variant="outlined" disabled={!leads} onClick={exportCsv}>Export CSV</Button>
+        <Button variant="outlined" disabled={!leads || !!err} onClick={() => exportTableToPdf('leads-reg-print', 'leads-registration-report', 'Leads Registration Report')}>Export PDF</Button>
+        <Button variant="outlined" disabled={!leads || !!err} onClick={exportCsv}>Export CSV</Button>
       </Stack>
 
-      {err && <Alert severity="error" sx={{ mb: 2 }}>{err}</Alert>}
-      {!leads ? <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box> : (
+      {err ? <LoadError what="the registration report" error={err} onRetry={load} /> : !leads ? (
+        <Paper variant="outlined"><Table size="small"><TableBody><TableSkeleton cols={7} /></TableBody></Table></Paper>
+      ) : (
         <Box id="leads-reg-print" sx={{ bgcolor: 'background.paper' }}>
           {/* Summary cards */}
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2,1fr)', sm: 'repeat(4,1fr)' }, gap: 1.5, mb: 2 }}>
@@ -150,8 +156,10 @@ export default function LeadsRegistrationReportPage() {
                   </TableRow>
                 ))}
                 {shown.length === 0 && (
-                  <TableRow><TableCell colSpan={7}>
-                    <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>No leads.</Typography>
+                  <TableRow><TableCell colSpan={7} sx={{ p: 0 }}>
+                    {summary.total > 0
+                      ? <EmptyState title="No matching leads" message="No leads are in this group. Pick another filter above." onCreate={() => setFilter('all')} createLabel="Show all" />
+                      : <EmptyState title="No leads yet" message="Leads registered on the Lead Registration page appear in this report." />}
                   </TableCell></TableRow>
                 )}
               </TableBody>

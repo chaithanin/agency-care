@@ -26,6 +26,10 @@ import OfficeVisitReportsTab from '../components/OfficeVisitReportsTab';
 import LeadConversationsTab from '../components/LeadConversationsTab';
 import { useAuth } from '../auth/AuthContext';
 import { channelLabel } from '../api/officeVisits';
+import LoadError from '../components/LoadError';
+import EmptyState from '../components/EmptyState';
+import { toast } from '../components/toast';
+import { formatDate, formatMoney } from '../utils/format';
 
 const LEAD_SOURCE_LABEL: Record<string, string> = { agency: 'Agency', online: 'Online', walk_in: 'Walk-in', other: 'Other' };
 // Overview "Source" = the Lead Source (leadType), with the platform for Online; "Other" shows the typed source.
@@ -67,14 +71,15 @@ export default function CustomerDetailPage() {
   const [convertingDeal, setConvertingDeal] = useState(false);
 
   const load = () => {
-    setLoading(true);
+    setLoading(true); setError('');
     api.get(`/customer-leads/${id}`).then((r) => setC(r.data)).catch((e) => setError(errMsg(e))).finally(() => setLoading(false));
     api.get(`/customer-leads/${id}/record-counts`).then((r) => setCounts(r.data ?? {})).catch(() => {});
   };
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [id]);
 
   if (loading) return <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box>;
-  if (error || !c) return <Box sx={{ p: 4 }}><Typography color="error">{error || 'Customer not found'}</Typography></Box>;
+  if (error) return <Box sx={{ p: 4 }}><LoadError what="this customer" error={error} onRetry={load} /></Box>;
+  if (!c) return <Box sx={{ p: 4 }}><EmptyState title="Customer not found" message="It may have been removed or merged. Go back to the list to find it." onCreate={() => navigate('/customers')} createLabel="Back to Lead Registration" /></Box>;
 
   const convertToDeal = async () => {
     setConvertingDeal(true);
@@ -85,7 +90,7 @@ export default function CustomerDetailPage() {
       const d = e?.response?.data;
       // มีดีลเปิดอยู่แล้ว → พาไปที่ดีลนั้นเลย
       if (d?.code === 'LEAD_HAS_OPEN_DEAL' && d?.dealId) navigate(`/deals?open=${d.dealId}`);
-      else setError(errMsg(e));
+      else toast.error(errMsg(e));
     } finally { setConvertingDeal(false); }
   };
 
@@ -159,8 +164,8 @@ export default function CustomerDetailPage() {
                     ? <Box component="span" onClick={() => navigate(`/agencies/${c.agency.id}`)}
                         sx={{ color: 'primary.main', cursor: 'pointer', textDecoration: 'underline' }}>{c.agency.name}</Box>
                     : c.agencyName} /></Grid>
-                  <Grid item xs={6}><InfoRow label="Next Follow-up" value={c.nextFollowUpAt ? new Date(c.nextFollowUpAt).toLocaleDateString('th-TH') : '—'} /></Grid>
-                  <Grid item xs={6}><InfoRow label="Last Contacted" value={c.lastContactedAt ? new Date(c.lastContactedAt).toLocaleDateString('th-TH') : '—'} /></Grid>
+                  <Grid item xs={6}><InfoRow label="Next Follow-up" value={c.nextFollowUpAt ? formatDate(c.nextFollowUpAt) : '—'} /></Grid>
+                  <Grid item xs={6}><InfoRow label="Last Contacted" value={c.lastContactedAt ? formatDate(c.lastContactedAt) : '—'} /></Grid>
                 </Grid>
                 {(c.qualBudget || c.qualProject || c.qualUnitType || c.qualTimeline || c.qualPurpose) && (
                   <>
@@ -185,7 +190,7 @@ export default function CustomerDetailPage() {
                 <InfoRow label="Company Type" value={c.companyType} />
                 <InfoRow label="Language" value={c.classification} />
                 <InfoRow label="Group" value={c.group} />
-                <InfoRow label="Deal Value" value={c.dealValue ? `THB ${Number(c.dealValue).toLocaleString()}` : '—'} />
+                <InfoRow label="Deal Value" value={c.dealValue ? formatMoney(Number(c.dealValue)) : '—'} />
               </Box>
             )}
             {TAB_KIND[tab] && (
@@ -194,7 +199,7 @@ export default function CustomerDetailPage() {
                   <Box sx={{ mb: 2, p: 1, bgcolor: 'action.hover', borderRadius: 1 }}>
                     <Typography variant="caption" color="text.secondary">From Venio: </Typography>
                     {c.dealStages.map((s: string) => <Chip key={s} size="small" label={s} sx={{ mr: 0.5 }} />)}
-                    {c.dealValue ? <Chip size="small" color="success" label={`THB ${Number(c.dealValue).toLocaleString()}`} /> : null}
+                    {c.dealValue ? <Chip size="small" color="success" label={formatMoney(Number(c.dealValue))} /> : null}
                   </Box>
                 )}
                 <CustomerRecords customerId={c.id} kind={TAB_KIND[tab]} />

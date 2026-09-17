@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import {
-  Alert, Box, Button, Chip, CircularProgress, Grid, Paper, Stack, Table, TableBody,
+  Box, Button, Chip, Grid, Paper, Stack, Table, TableBody,
   TableCell, TableHead, TableRow, Typography, useMediaQuery,
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -11,13 +11,19 @@ import {
 } from 'recharts';
 import { api, errMsg } from '../api/client';
 import { useRegisterExport } from '../context/ExportContext';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { CardSkeleton } from '../components/Skeletons';
+import { formatDate, formatMoney, formatMoneyShort } from '../utils/format';
 
 interface Deal { no: string; name: string; value: number; customerName: string; stage: string; expectedCloseDate: string | null; probability: number; }
 interface Expense { no: string; name: string; subject: string; transactionDate: string | null; total: number; status: string; }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const PIE_COLORS = ['#1E88E5', '#67C587', '#FFB74D', '#E5484D', '#42A5F5', '#9575CD'];
+// chart axis / tooltip + export keep their original formatting; on-screen values use the shared formatters
 const bahtM = (n: number) => (n >= 1e6 ? `THB ${(n / 1e6).toFixed(1)}M` : `THB ${Math.round(n).toLocaleString()}`);
+const moneyShort = (n: number) => formatMoneyShort(Number(n || 0));
 const baht = (n: number) => `THB ${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
 const daysBetween = (d: string) => Math.floor((Date.now() - new Date(d).getTime()) / 86_400_000);
 
@@ -113,16 +119,21 @@ export default function VenioInsightsPage() {
         <Button size="small" variant="outlined" startIcon={<RefreshIcon />} onClick={load} disabled={loading}>Refresh</Button>
       </Stack>
 
-      {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
-      {loading && <Box sx={{ p: 5, textAlign: 'center' }}><CircularProgress /></Box>}
+      {err && <LoadError what="Venio insights" error={err} onRetry={load} />}
+      {loading && <CardSkeleton count={4} height={110} />}
 
-      {!loading && (
+      {!loading && !err && deals.length === 0 && expenses.length === 0 && (
+        <EmptyState title="No Venio data yet" message="Insights appear once deals or expenses are synced from Venio. Press Refresh to check again."
+          onCreate={load} createLabel="Refresh" />
+      )}
+
+      {!loading && !err && (deals.length > 0 || expenses.length > 0) && (
         <>
           <Grid container spacing={2} mb={2}>
             <Grid item xs={6} md={3}><Kpi label="Total Deals" value={String(deals.length)} color="#1565C0" /></Grid>
-            <Grid item xs={6} md={3}><Kpi label="Pipeline Value" value={bahtM(pipeline)} sub={baht(pipeline)} color="#2e7d32" /></Grid>
-            <Grid item xs={6} md={3}><Kpi label="Avg Deal Value" value={bahtM(deals.length ? pipeline / deals.length : 0)} color="#7c6ff0" /></Grid>
-            <Grid item xs={6} md={3}><Kpi label="Total Expense" value={bahtM(expenseTotal)} sub={`${expenses.length} items`} color="#ed6c02" /></Grid>
+            <Grid item xs={6} md={3}><Kpi label="Pipeline Value" value={moneyShort(pipeline)} sub={formatMoney(pipeline)} color="#2e7d32" /></Grid>
+            <Grid item xs={6} md={3}><Kpi label="Avg Deal Value" value={moneyShort(deals.length ? pipeline / deals.length : 0)} color="#7c6ff0" /></Grid>
+            <Grid item xs={6} md={3}><Kpi label="Total Expense" value={moneyShort(expenseTotal)} sub={`${expenses.length} items`} color="#ed6c02" /></Grid>
           </Grid>
 
           <Grid container spacing={2} mb={2}>
@@ -167,7 +178,7 @@ export default function VenioInsightsPage() {
                       <TableRow key={i}>
                         <TableCell sx={{ color: 'primary.main', fontWeight: 600, whiteSpace: 'nowrap' }}>{d.no}</TableCell>
                         <TableCell sx={{ maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.name || '—'}</TableCell>
-                        <TableCell align="right" sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{bahtM(d.value)}</TableCell>
+                        <TableCell align="right" sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{moneyShort(d.value)}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -189,10 +200,10 @@ export default function VenioInsightsPage() {
                             Overdue (days): <Typography component="span" variant="caption" color="text.primary">{d.overdue}</Typography>
                           </Typography>
                           <Typography variant="caption" color="text.secondary">
-                            Expected Close: <Typography component="span" variant="caption" color="text.primary">{d.expectedCloseDate ? new Date(d.expectedCloseDate).toLocaleDateString('th-TH') : '—'}</Typography>
+                            Expected Close: <Typography component="span" variant="caption" color="text.primary">{formatDate(d.expectedCloseDate)}</Typography>
                           </Typography>
                           <Typography variant="caption" color="text.secondary">
-                            Value: <Typography component="span" variant="caption" color="text.primary" fontWeight={700}>{bahtM(d.value)}</Typography>
+                            Value: <Typography component="span" variant="caption" color="text.primary" fontWeight={700}>{moneyShort(d.value)}</Typography>
                           </Typography>
                         </Stack>
                       </Paper>
@@ -216,8 +227,8 @@ export default function VenioInsightsPage() {
                             {d.name || d.no}
                           </TableCell>
                           <TableCell align="center"><Chip size="small" color="error" label={d.overdue} /></TableCell>
-                          <TableCell sx={{ whiteSpace: 'nowrap' }}>{d.expectedCloseDate ? new Date(d.expectedCloseDate).toLocaleDateString('th-TH') : '—'}</TableCell>
-                          <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{bahtM(d.value)}</TableCell>
+                          <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(d.expectedCloseDate)}</TableCell>
+                          <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{moneyShort(d.value)}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>

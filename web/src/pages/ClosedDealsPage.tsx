@@ -1,11 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Box, Typography, Paper, Grid, Stack, TextField, MenuItem, Button, Chip, CircularProgress,
+  Box, Typography, Paper, Grid, Stack, TextField, MenuItem, Button, Chip,
   Table, TableHead, TableRow, TableCell, TableBody, InputAdornment,
 } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import TablePager from '../components/TablePager';
+import { TableSkeleton } from '../components/Skeletons';
+import { confirmAction } from '../components/confirm';
+import { toast } from '../components/toast';
+import { usePagination } from '../hooks/usePagination';
+import { statusColor, statusLabel } from '../utils/status';
+import { formatDate, formatMoney } from '../utils/format';
 
 interface ClosedDeal {
   id: string; bookingNo: string; dealName?: string | null; stage: string; outcome: 'won' | 'lost';
@@ -15,8 +24,10 @@ interface ClosedDeal {
 }
 interface Stats { total: number; won: number; lost: number; value: number; units: number }
 
-const fmtMoney = (v?: number) => (v != null ? `฿${Number(v).toLocaleString()}` : '฿0');
-const fmtDate = (s?: string | null) => (s ? new Date(s).toLocaleDateString('en-GB') : '—');
+const fmtMoney = (v?: number) => formatMoney(v != null ? Number(v) : 0);
+const fmtDate = (s?: string | null) => formatDate(s);
+// CSV export keeps its numeric DD/MM/YYYY dates (spreadsheet-friendly)
+const csvDate = (s?: string | null) => (s ? new Date(s).toLocaleDateString('en-GB') : '');
 
 export default function ClosedDealsPage() {
   const { user } = useAuth();
@@ -25,29 +36,30 @@ export default function ClosedDealsPage() {
   const [stats, setStats] = useState<Stats>({ total: 0, won: 0, lost: 0, value: 0, units: 0 });
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
+  const [loadErr, setLoadErr] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [status, setStatus] = useState<'won' | 'lost' | 'all'>('won');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
 
   const load = () => {
-    setLoading(true); setErr('');
+    setLoading(true); setErr(''); setLoadErr(null);
     const params: Record<string, string> = { status };
     if (q.trim()) params.q = q.trim();
     if (from) params.from = from;
     if (to) params.to = to;
     api.get<{ items: ClosedDeal[]; stats: Stats }>('/deals/closed', { params })
       .then((r) => { setItems(r.data.items ?? []); setStats(r.data.stats); })
-      .catch((e) => setErr(errMsg(e)))
+      .catch((e) => setLoadErr(errMsg(e)))
       .finally(() => setLoading(false));
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load(); }, [status, from, to]);
 
   const restore = async (d: ClosedDeal) => {
-    if (!window.confirm(`Restore "${d.dealName ?? d.bookingNo}" back into the pipeline (Open)?`)) return;
+    if (!(await confirmAction({ title: `Restore "${d.dealName ?? d.bookingNo}"?`, message: 'The deal moves back into the pipeline as Open.', confirmLabel: 'Restore' }))) return;
     try { await api.post(`/deals/closed/${d.id}/restore`); load(); }
-    catch (e) { setErr(errMsg(e)); }
+    catch (e) { toast.error(errMsg(e)); }
   };
 
   const shown = useMemo(() => {
@@ -55,11 +67,13 @@ export default function ClosedDealsPage() {
     if (!w.length) return items;
     return items.filter((d) => w.every((t) => `${d.dealName ?? ''} ${d.customerName ?? ''} ${d.bookingNo} ${d.agencyName ?? ''} ${d.saleName ?? ''}`.toLowerCase().includes(t)));
   }, [items, q]);
+  const pg = usePagination(shown, 'closed-deals');
+  const filtersActive = !!(q.trim() || from || to || status !== 'won');
 
   const exportCsv = () => {
     const esc = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
     const head = ['Booking No', 'Deal', 'Outcome', 'Customer', 'Phone', 'Agency', 'Sale', 'Closer', 'Project', 'Units', 'Value', 'Closed Date'];
-    const lines = shown.map((d) => [d.bookingNo, d.dealName, d.outcome, d.customerName, d.customerPhone, d.agencyName, d.saleName, d.closerName, d.projectName, d.units, d.value, fmtDate(d.closedAt)].map(esc).join(','));
+    const lines = shown.map((d) => [d.bookingNo, d.dealName, d.outcome, d.customerName, d.customerPhone, d.agencyName, d.saleName, d.closerName, d.projectName, d.units, d.value, csvDate(d.closedAt)].map(esc).join(','));
     const csv = '﻿' + [head.join(','), ...lines].join('\n');
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
     const a = document.createElement('a'); a.href = url; a.download = 'closed-deals.csv'; a.click(); URL.revokeObjectURL(url);
@@ -103,10 +117,16 @@ export default function ClosedDealsPage() {
 
       <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
         {loading ? (
-          <Box sx={{ p: 5, textAlign: 'center' }}><CircularProgress /></Box>
+          <Table size="small"><TableBody><TableSkeleton cols={canManage ? 12 : 11} /></TableBody></Table>
+        ) : loadErr ? (
+          <Box sx={{ px: 1.5 }}><LoadError what="closed deals" error={loadErr} onRetry={load} /></Box>
         ) : shown.length === 0 ? (
-          <Box sx={{ p: 5, textAlign: 'center', color: 'text.secondary' }}>No closed deals in this range.</Box>
-        ) : (
+          filtersActive ? (
+            <EmptyState title="No matching closed deals" message="Try a wider date range, another outcome, or clear the search." />
+          ) : (
+            <EmptyState title="No closed deals yet" message="Deals appear here once they are won or lost in the pipeline." />
+          )
+        ) : (<>
           <Table size="small">
             <TableHead>
               <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
@@ -115,11 +135,11 @@ export default function ClosedDealsPage() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {shown.map((d) => (
+              {pg.pageRows.map((d) => (
                 <TableRow key={d.id} hover>
                   <TableCell>{d.bookingNo}</TableCell>
                   <TableCell>{d.dealName ?? '—'}</TableCell>
-                  <TableCell><Chip size="small" label={d.outcome === 'won' ? 'Won' : 'Lost'} color={d.outcome === 'won' ? 'success' : 'error'} variant="outlined" /></TableCell>
+                  <TableCell><Chip size="small" label={statusLabel(d.outcome)} color={statusColor(d.outcome)} variant="outlined" /></TableCell>
                   <TableCell>{d.customerName ?? '—'}</TableCell>
                   <TableCell>{d.agencyName ?? '—'}</TableCell>
                   <TableCell>{d.saleName ?? '—'}</TableCell>
@@ -133,7 +153,8 @@ export default function ClosedDealsPage() {
               ))}
             </TableBody>
           </Table>
-        )}
+          <TablePager {...pg.pager} />
+        </>)}
       </Paper>
     </Box>
   );

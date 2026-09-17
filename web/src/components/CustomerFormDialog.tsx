@@ -10,6 +10,7 @@ import CloseRoundedIcon from '@mui/icons-material/Close';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useDraft } from '../hooks/useDraft';
+import { formatDate } from '../utils/format';
 import ProjectMultiSelect from './ProjectMultiSelect';
 import { uploadLeadPhoto, createLeadPhotoRecord, validatePhoto, PHOTO_ACCEPT } from '../api/leadPhotos';
 
@@ -28,7 +29,6 @@ const SRC_LABEL: Record<string, string> = {
   customer_lead: 'Customer / Lead', walk_in: 'Walk-in (Office Visit)',
   booking: 'Booking', unit_request: 'Hold / Quotation',
 };
-const fmtD = (s: string) => new Date(s).toLocaleDateString('en-GB');
 interface CustomerForm {
   id?: string;
   title: string; firstName: string; lastName: string; companyName: string;
@@ -190,7 +190,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
 
   const save = async () => {
     // Only a name (or company) is required. Phone/email are optional (not mandatory).
-    if (!form.firstName.trim() && !form.companyName.trim()) { setError('Please enter a first name (or a company)'); return; }
+    if (!form.firstName.trim() && !form.companyName.trim()) { setError("Enter the customer's first name or company name"); return; }
     setBusy(true); setError('');
     const payload = {
       // Title (Mr./Mrs./Miss/Mx.) is baked into the display name so it shows everywhere the name
@@ -313,7 +313,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
                 </Typography>
                 <Typography variant="caption" display="block">
                   {m.owners.length > 0 && <>Owner: <b>{m.owners.join(', ')}</b> · </>}
-                  Registered {fmtD(m.claimedAt)} · valid until <b>{fmtD(m.expiresAt)}</b>
+                  Registered {formatDate(m.claimedAt)} · valid until <b>{formatDate(m.expiresAt)}</b>
                 </Typography>
               </Box>
             ))}
@@ -342,7 +342,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
             <AlertTitle sx={{ fontWeight: 700 }}>Similar name found — you can register, but verify first</AlertTitle>
             {dup.expiredMatches.map((m) => (
               <Typography key={m.id} variant="caption" display="block">
-                • {m.isWalkIn ? 'Walk-in' : m.owner} — rights <b>expired</b> ({fmtD(m.expiresAt)}) can be re-claimed
+                • {m.isWalkIn ? 'Walk-in' : m.owner} — rights <b>expired</b> ({formatDate(m.expiresAt)}) can be re-claimed
               </Typography>
             ))}
             {dup.weakMatches.slice(0, 4).map((m) => (
@@ -407,7 +407,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
           )}
           {/* Other → กรอกแหล่งที่มาเอง (เก็บใน Source Of Customer) */}
           {form.leadType === 'other' && (
-            <TextField label="Please specify source *" value={form.sourceOfCustomer} onChange={(e) => upd('sourceOfCustomer', e.target.value)}
+            <TextField label="Please specify source" required value={form.sourceOfCustomer} onChange={(e) => upd('sourceOfCustomer', e.target.value)}
               size="small" fullWidth placeholder="Where did this lead come from?" autoFocus />
           )}
           {/* Online → which channel did the lead contact through? Feeds the CRM 360 channel breakdown. */}
@@ -422,7 +422,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
                 </Select>
               </FormControl>
               {form.onlineChannel === 'other' && (
-                <TextField label="Specify channel *" value={form.onlineChannelOther} onChange={(e) => upd('onlineChannelOther', e.target.value)}
+                <TextField label="Specify channel" required value={form.onlineChannelOther} onChange={(e) => upd('onlineChannelOther', e.target.value)}
                   size="small" fullWidth placeholder="Which channel did the lead contact through?" autoFocus />
               )}
             </>
@@ -433,8 +433,9 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
             <TextField select label="Title" value={form.title} onChange={(e) => upd('title', e.target.value)} size="small" sx={{ minWidth: 96 }}>
               {TITLE_OPTS.map((t) => <MenuItem key={t} value={t}>{t || '—'}</MenuItem>)}
             </TextField>
-            <TextField label="First Name *" value={form.firstName} onChange={(e) => upd('firstName', e.target.value)} fullWidth size="small" autoFocus
-              error={!!error && !form.firstName.trim() && !form.companyName.trim()} />
+            <TextField label="First Name" required value={form.firstName} onChange={(e) => upd('firstName', e.target.value)} fullWidth size="small" autoFocus
+              error={!!error && !form.firstName.trim() && !form.companyName.trim()}
+              helperText={!!error && !form.firstName.trim() && !form.companyName.trim() ? 'Enter a first name or a company' : undefined} />
             <TextField label="Last Name" value={form.lastName} onChange={(e) => upd('lastName', e.target.value)} fullWidth size="small" />
           </Stack>
           <TextField label="Company (optional)" value={form.companyName} onChange={(e) => upd('companyName', e.target.value)} fullWidth size="small"

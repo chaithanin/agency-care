@@ -1,12 +1,18 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
-  Alert, Box, Button, Chip, CircularProgress, Paper, Stack, Table, TableBody,
+  Alert, Box, Button, Chip, Paper, Stack, Table, TableBody,
   TableCell, TableHead, TableRow, TextField, Typography, useMediaQuery,
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import ReceiptLongIcon from '@mui/icons-material/ReceiptLong';
 import { api, errMsg } from '../api/client';
 import { useRegisterExport } from '../context/ExportContext';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import TablePager from '../components/TablePager';
+import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
+import { usePagination } from '../hooks/usePagination';
+import { formatDateTime, formatMoney } from '../utils/format';
 
 interface Expense {
   no: string;
@@ -19,8 +25,11 @@ interface Expense {
   status: string;
 }
 
-const money = (n: number) => `THB ${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const fmtDate = (d?: string | null) =>
+const money = (n: number) => formatMoney(Number(n || 0), 2);
+const fmtDate = (d?: string | null) => formatDateTime(d);
+// Export (CSV/PDF via ExportContext) keeps its original number/date formatting
+const exportMoney = (n: number) => `THB ${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const exportDate = (d?: string | null) =>
   d ? new Date(d).toLocaleString('th-TH', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
 
 const statusColor = (s: string): 'success' | 'warning' | 'error' | 'default' => {
@@ -58,12 +67,13 @@ export default function VenioExpensePage() {
   useEffect(() => { load(); }, [load]);
 
   const total = rows.reduce((s, r) => s + (r.total || 0), 0);
+  const pg = usePagination(rows, 'venio-expenses');
 
   useRegisterExport(
     {
       title: `Expense (Venio) ${from} → ${to}`,
       columns: ['No.', 'Name', 'Position', 'Subject', 'Transaction Date', 'Description', 'Total', 'Status'],
-      rows: rows.map((r) => [r.no, r.name, r.position, r.subject, fmtDate(r.transactionDate), r.description, money(r.total), r.status]),
+      rows: rows.map((r) => [r.no, r.name, r.position, r.subject, exportDate(r.transactionDate), r.description, exportMoney(r.total), r.status]),
     },
     [rows, from, to],
   );
@@ -82,7 +92,7 @@ export default function VenioExpensePage() {
         </Stack>
       </Stack>
 
-      {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
+      {err && <LoadError what="Venio expenses" error={err} onRetry={load} />}
 
       {scopeReady === false && (
         <Alert severity="info" sx={{ mb: 2 }}>
@@ -97,12 +107,13 @@ export default function VenioExpensePage() {
           <Typography variant="body2" color="text.secondary">Total <b>{money(total)}</b></Typography>
         </Box>
         {loading ? (
-          <Box sx={{ p: 5, textAlign: 'center' }}><CircularProgress /></Box>
-        ) : rows.length === 0 ? (
-          <Box sx={{ p: 5, textAlign: 'center', color: 'text.secondary' }}>No expense data yet</Box>
+          isMobile ? <ListSkeleton rows={5} /> : <Table size="small"><TableBody><TableSkeleton cols={7} /></TableBody></Table>
+        ) : err ? null : rows.length === 0 ? (
+          <EmptyState title="No Venio expenses in this range" message="Try a wider From / To date range, then press Load." />
         ) : isMobile ? (
+          <>
           <Stack spacing={1} sx={{ p: 1.5 }}>
-            {rows.map((r, i) => (
+            {pg.pageRows.map((r, i) => (
               <Paper key={`${r.no}-${i}`} variant="outlined" sx={{ p: 1.5 }}>
                 <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
                   <Box>
@@ -129,6 +140,8 @@ export default function VenioExpensePage() {
               </Paper>
             ))}
           </Stack>
+          <TablePager {...pg.pager} />
+          </>
         ) : (
           <Box sx={{ overflowX: 'auto' }}>
             <Table size="small">
@@ -144,7 +157,7 @@ export default function VenioExpensePage() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {rows.map((r, i) => (
+                {pg.pageRows.map((r, i) => (
                   <TableRow key={`${r.no}-${i}`} hover>
                     <TableCell sx={{ color: 'primary.main', fontWeight: 600, whiteSpace: 'nowrap' }}>{r.no || '—'}</TableCell>
                     <TableCell>
@@ -162,6 +175,7 @@ export default function VenioExpensePage() {
                 ))}
               </TableBody>
             </Table>
+            <TablePager {...pg.pager} />
           </Box>
         )}
       </Paper>

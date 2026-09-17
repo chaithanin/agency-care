@@ -15,17 +15,20 @@ import EditRoundedIcon from '@mui/icons-material/EditRounded';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import TablePager from '../components/TablePager';
+import { TableSkeleton } from '../components/Skeletons';
+import { confirmAction } from '../components/confirm';
+import { usePagination } from '../hooks/usePagination';
+import { statusColor, statusLabel } from '../utils/status';
+import { formatDate, formatDateTime, formatMoney } from '../utils/format';
 
 const REQUEST_TYPES = [
   { v: 'hold', label: 'Hold' }, { v: 'booking', label: 'Booking' },
   { v: 'quotation', label: 'Quotation' }, { v: 'inquiry', label: 'Inquiry' },
 ];
-const REQ_STATUS_COLOR: Record<string, 'default' | 'info' | 'warning' | 'success' | 'error'> = {
-  new: 'warning', closer_review: 'info', appointment_set: 'info', followed_up: 'default', won: 'success', lost: 'error',
-};
-const REQ_STATUS_LABEL: Record<string, string> = {
-  new: 'New', closer_review: 'Closer review', appointment_set: 'Appointment set', followed_up: 'Followed up', won: 'Won', lost: 'Lost',
-};
+const REQ_STATUSES = ['new', 'closer_review', 'appointment_set', 'followed_up', 'won', 'lost'];
 interface UnitRequest {
   id: string; requestType: string; project?: string | null; room?: string | null; status: string;
   budget?: string | null; wantType?: string | null; location?: string | null;
@@ -54,10 +57,7 @@ interface ProjectStat {
 }
 interface PriceHist { id: string; priceTC?: number | null; priceFQ?: number | null; priceTQ?: number | null; source?: string | null; createdAt: string; }
 
-const money = (n?: number | null) => (n == null ? '—' : n.toLocaleString('en-US', { maximumFractionDigits: 0 }));
-const STATUS_COLOR: Record<string, 'success' | 'warning' | 'error' | 'default' | 'info'> = {
-  available: 'success', booked: 'error', reserved: 'warning', sold: 'default',
-};
+const money = (n?: number | null) => formatMoney(n);
 
 // map ส่วนหัวจาก Google Sheet → key ที่ import endpoint ต้องการ
 const HEADER_MAP: Record<string, string> = {
@@ -99,7 +99,8 @@ export default function PriceListPage() {
   const [project, setProject] = useState('');
   const [units, setUnits] = useState<Unit[]>([]);
   const [loading, setLoading] = useState(false);
-  const [msg, setMsg] = useState('');
+  const [statsErr, setStatsErr] = useState<string | null>(null);
+  const [unitsErr, setUnitsErr] = useState<string | null>(null);
 
   // filters
   const [status, setStatus] = useState('');
@@ -113,7 +114,7 @@ export default function PriceListPage() {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   const deleteUnit = async (u: Unit) => {
-    if (!window.confirm(`Delete unit ${u.room}? This removes it and its price history.`)) return;
+    if (!(await confirmAction({ title: `Delete unit ${u.room}?`, message: "This removes the unit and its price history. This can't be undone.", confirmLabel: 'Delete', destructive: true }))) return;
     try { await api.delete(`/bookings/units/${u.id}`); loadUnits(); loadStats(); }
     catch (e) { toast.error(errMsg(e)); }
   };
@@ -137,19 +138,20 @@ export default function PriceListPage() {
   const reqPendingCount = (reqStats.new ?? 0) + (reqStats.closer_review ?? 0);
 
   const loadStats = useCallback(() => {
+    setStatsErr(null);
     api.get<ProjectStat[]>('/bookings/price-list-stats').then((r) => {
       setStats(r.data);
       if (!project && r.data.length) setProject(r.data[0].project);
-    }).catch(() => {});
+    }).catch((e) => setStatsErr(errMsg(e)));
   }, [project]);
   useEffect(() => { loadStats(); }, [loadStats]);
 
   const loadUnits = useCallback(() => {
     if (!project) { setUnits([]); return; }
-    setLoading(true);
+    setLoading(true); setUnitsErr(null);
     api.get<Unit[]>('/bookings/units', {
       params: { project, status: status || undefined, type: type || undefined, promo: promoOnly ? 'true' : undefined, q: q || undefined },
-    }).then((r) => setUnits(r.data)).catch(() => setUnits([])).finally(() => setLoading(false));
+    }).then((r) => setUnits(r.data)).catch((e) => { setUnits([]); setUnitsErr(errMsg(e)); }).finally(() => setLoading(false));
   }, [project, status, type, promoOnly, q]);
   useEffect(() => { loadUnits(); }, [loadUnits]);
 
@@ -196,7 +198,12 @@ export default function PriceListPage() {
     try {
       await api.patch(`/bookings/units/${u.id}/promo`, { isPromo: !u.isPromo, promoNote: u.promoNote ?? undefined });
       loadUnits(); loadStats();
-    } catch (e) { setMsg(errMsg(e)); }
+    } catch (e) { toast.error(errMsg(e)); }
+  };
+  const unitFiltersActive = !!(status || type || promoOnly || q || floorF || sizeF || viewF || roomF || priceTier);
+  const clearUnitFilters = () => {
+    setStatus(''); setType(''); setPromoOnly(false); setQ('');
+    setFloorF(''); setSizeF(''); setViewF(''); setRoomF(''); setPriceTier(''); setMinPrice(''); setMaxPrice('');
   };
 
   return (
@@ -219,7 +226,6 @@ export default function PriceListPage() {
           )}
         </Stack>
       </Stack>
-      {msg && <Typography variant="caption" color="error">{msg}</Typography>}
 
       {view === 'requests' && (
         <RequestsPanel closers={closers} canManage={canManage} currentUserId={user?.id ?? ''}
@@ -231,7 +237,13 @@ export default function PriceListPage() {
       {view === 'units' && <>
       {/* project cards */}
       <Stack direction="row" spacing={1.5} sx={{ overflowX: 'auto', py: 1.5 }}>
-        {stats.length === 0 && <Typography variant="body2" color="text.secondary">No units imported yet. {canManage ? 'Use “Import from sheet”.' : ''}</Typography>}
+        {statsErr && <Box sx={{ flex: 1 }}><LoadError what="projects" error={statsErr} onRetry={loadStats} /></Box>}
+        {!statsErr && stats.length === 0 && (
+          <Box sx={{ flex: 1 }}>
+            <EmptyState title="No units imported yet" message={canManage ? 'Import units from the price list sheet to get started.' : 'Units appear here once they are imported.'}
+              onImport={canManage ? () => setImportOpen(true) : undefined} importLabel="Import" />
+          </Box>
+        )}
         {stats.map((s) => {
           const on = s.project === project;
           return (
@@ -239,11 +251,11 @@ export default function PriceListPage() {
               sx={{ p: 1.5, minWidth: 180, cursor: 'pointer', flexShrink: 0, border: 2, borderColor: on ? 'primary.main' : 'transparent', bgcolor: on ? 'primary.50' : 'background.paper' }}>
               <Typography variant="subtitle2" fontWeight={700} noWrap title={s.project}>{s.project}</Typography>
               <Stack direction="row" spacing={0.5} mt={0.5} flexWrap="wrap" useFlexGap>
-                <Chip size="small" color="success" label={`${s.available} avail`} sx={{ height: 20 }} />
-                <Chip size="small" color="error" label={`${s.booked} booked`} sx={{ height: 20 }} />
+                <Chip size="small" color={statusColor('available', 'unit')} label={`${s.available} avail`} sx={{ height: 20 }} />
+                <Chip size="small" color={statusColor('booked', 'unit')} label={`${s.booked} booked`} sx={{ height: 20 }} />
                 {s.promo > 0 && <Chip size="small" color="warning" icon={<StarRoundedIcon />} label={s.promo} sx={{ height: 20 }} />}
               </Stack>
-              <Typography variant="caption" color="text.secondary">{s.total} units · ฿{money(s.minPrice)}–{money(s.maxPrice)}</Typography>
+              <Typography variant="caption" color="text.secondary">{s.total} units · {money(s.minPrice)}–{money(s.maxPrice)}</Typography>
             </Paper>
           );
         })}
@@ -301,7 +313,10 @@ export default function PriceListPage() {
 
       {projectMeta && <ProjectInfoPanel meta={projectMeta} />}
 
-      {loading && <LinearProgress />}
+      {loading && units.length === 0 ? (
+        <Paper sx={{ mb: 1.5 }}><Table size="small"><TableBody><TableSkeleton cols={11} rows={6} /></TableBody></Table></Paper>
+      ) : loading && <LinearProgress />}
+      {unitsErr && !loading && <LoadError what="units" error={unitsErr} onRetry={loadUnits} />}
 
       {/* units grouped by building → floor */}
       {Object.entries(grouped).map(([building, floors]) => {
@@ -336,7 +351,7 @@ export default function PriceListPage() {
                       <TableCell align="right" sx={{ fontWeight: 600 }}>{money(u.priceFQ)}</TableCell>
                       <TableCell align="right">{money(u.priceTQ)}</TableCell>
                       <TableCell align="right">{money(u.priceTC)}</TableCell>
-                      <TableCell><Chip size="small" color={STATUS_COLOR[u.status] ?? 'default'} label={u.status} sx={{ height: 20, textTransform: 'capitalize' }} /></TableCell>
+                      <TableCell><Chip size="small" color={statusColor(u.status, 'unit')} label={statusLabel(u.status)} sx={{ height: 20, textTransform: 'capitalize' }} /></TableCell>
                       <TableCell align="center">
                         {canManage ? (
                           <Tooltip title={u.isPromo ? (u.promoNote || 'Hot deal') : 'Mark as hot deal'}>
@@ -374,7 +389,14 @@ export default function PriceListPage() {
           </Paper>
         );
       })}
-      {project && !loading && filteredUnits.length === 0 && <Typography color="text.secondary" sx={{ p: 2 }}>No units match the filters.</Typography>}
+      {project && !loading && !unitsErr && filteredUnits.length === 0 && (
+        <Paper>
+          {unitFiltersActive || units.length > 0
+            ? <EmptyState title="No matching units" message="No units match these filters. Try clearing some of them." onCreate={clearUnitFilters} createLabel="Clear filters" />
+            : <EmptyState title="No units in this project yet" message={canManage ? 'Import units for this project from the price list sheet.' : 'Units appear here once they are imported.'}
+                onImport={canManage ? () => setImportOpen(true) : undefined} importLabel="Import" />}
+        </Paper>
+      )}
       </>}
 
       {importOpen && <ImportDialog onClose={() => setImportOpen(false)} onDone={() => { setImportOpen(false); loadStats(); loadUnits(); }} />}
@@ -426,22 +448,26 @@ function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
 
 function HistoryDialog({ unit, onClose }: { unit: Unit; onClose: () => void }) {
   const [rows, setRows] = useState<PriceHist[] | null>(null);
-  useEffect(() => {
-    api.get<PriceHist[]>(`/bookings/units/${unit.id}/price-history`).then((r) => setRows(r.data)).catch(() => setRows([]));
+  const [err, setErr] = useState<string | null>(null);
+  const load = useCallback(() => {
+    setRows(null); setErr(null);
+    api.get<PriceHist[]>(`/bookings/units/${unit.id}/price-history`).then((r) => setRows(r.data)).catch((e) => { setErr(errMsg(e)); setRows([]); });
   }, [unit.id]);
+  useEffect(() => { load(); }, [load]);
   return (
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
       <DialogTitle>Price history — {unit.project} / {unit.room}</DialogTitle>
       <DialogContent>
         {rows === null && <LinearProgress />}
-        {rows && rows.length === 0 && <Typography color="text.secondary">No history recorded.</Typography>}
+        {err && <LoadError compact what="price history" error={err} onRetry={load} />}
+        {rows && !err && rows.length === 0 && <Typography color="text.secondary">No history recorded.</Typography>}
         {rows && rows.length > 0 && (
           <Table size="small">
             <TableHead><TableRow><TableCell>Date</TableCell><TableCell align="right">FQ</TableCell><TableCell align="right">TQ</TableCell><TableCell align="right">TC</TableCell><TableCell>Source</TableCell></TableRow></TableHead>
             <TableBody>
               {rows.map((h) => (
                 <TableRow key={h.id}>
-                  <TableCell>{new Date(h.createdAt).toLocaleDateString()}</TableCell>
+                  <TableCell>{formatDate(h.createdAt)}</TableCell>
                   <TableCell align="right">{money(h.priceFQ)}</TableCell>
                   <TableCell align="right">{money(h.priceTQ)}</TableCell>
                   <TableCell align="right">{money(h.priceTC)}</TableCell>
@@ -580,10 +606,13 @@ function RequestsPanel({ closers, canManage, currentUserId, onChange }: { closer
   const [rows, setRows] = useState<UnitRequest[] | null>(null);
   const [statusF, setStatusF] = useState('');
   const [manage, setManage] = useState<UnitRequest | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const load = useCallback(() => {
+    setErr(null);
     api.get<UnitRequest[]>('/unit-requests', { params: { status: statusF || undefined } })
-      .then((r) => setRows(r.data)).catch(() => setRows([]));
+      .then((r) => setRows(r.data)).catch((e) => { setErr(errMsg(e)); setRows([]); });
   }, [statusF]);
+  const pg = usePagination(rows ?? [], 'unit-requests');
   useEffect(() => { load(); }, [load]);
 
   return (
@@ -591,12 +620,19 @@ function RequestsPanel({ closers, canManage, currentUserId, onChange }: { closer
       <Stack direction="row" spacing={1.5} alignItems="center" mb={1.5}>
         <TextField select size="small" label="Status" value={statusF} onChange={(e) => setStatusF(e.target.value)} sx={{ minWidth: 160 }}>
           <MenuItem value="">All</MenuItem>
-          {Object.keys(REQ_STATUS_LABEL).map((s) => <MenuItem key={s} value={s}>{REQ_STATUS_LABEL[s]}</MenuItem>)}
+          {REQ_STATUSES.map((s) => <MenuItem key={s} value={s}>{statusLabel(s)}</MenuItem>)}
         </TextField>
         <Typography variant="caption" color="text.secondary">{rows?.length ?? 0} requests</Typography>
       </Stack>
-      {rows === null && <LinearProgress />}
-      {rows && rows.length === 0 && <Typography color="text.secondary" sx={{ p: 2 }}>No requests yet.</Typography>}
+      {rows === null && <Paper><Table size="small"><TableBody><TableSkeleton cols={9} rows={5} /></TableBody></Table></Paper>}
+      {err && <LoadError what="requests" error={err} onRetry={load} />}
+      {rows && !err && rows.length === 0 && (
+        <Paper>
+          {statusF
+            ? <EmptyState title="No matching requests" message="No requests have this status. Pick another status or show all." onCreate={() => setStatusF('')} createLabel="Show all" />
+            : <EmptyState title="No requests yet" message="Request a hold, booking or quotation from an available unit on the Units tab." />}
+        </Paper>
+      )}
       {rows && rows.length > 0 && (
         <Paper>
           <Table size="small">
@@ -608,7 +644,7 @@ function RequestsPanel({ closers, canManage, currentUserId, onChange }: { closer
               </TableRow>
             </TableHead>
             <TableBody>
-              {rows.map((r) => (
+              {pg.pageRows.map((r) => (
                 <TableRow key={r.id} hover>
                   <TableCell sx={{ textTransform: 'capitalize' }}>{r.requestType}</TableCell>
                   <TableCell>{r.project} / {r.room}</TableCell>
@@ -616,13 +652,14 @@ function RequestsPanel({ closers, canManage, currentUserId, onChange }: { closer
                   <TableCell>{r.agencyName || '—'}</TableCell>
                   <TableCell>{r.requestedByName || '—'}</TableCell>
                   <TableCell>{r.closerName || <Chip size="small" label="unassigned" sx={{ height: 18 }} />}</TableCell>
-                  <TableCell><Chip size="small" color={REQ_STATUS_COLOR[r.status] ?? 'default'} label={REQ_STATUS_LABEL[r.status] ?? r.status} sx={{ height: 20 }} /></TableCell>
-                  <TableCell><Typography variant="caption">{r.appointmentAt ? new Date(r.appointmentAt).toLocaleString() : '—'}</Typography></TableCell>
+                  <TableCell><Chip size="small" color={statusColor(r.status)} label={statusLabel(r.status)} sx={{ height: 20 }} /></TableCell>
+                  <TableCell><Typography variant="caption">{r.appointmentAt ? formatDateTime(r.appointmentAt) : '—'}</Typography></TableCell>
                   <TableCell><Button size="small" onClick={() => setManage(r)}>Manage</Button></TableCell>
                 </TableRow>
               ))}
             </TableBody>
           </Table>
+          <TablePager {...pg.pager} />
         </Paper>
       )}
       {manage && <ManageRequestDialog req={manage} closers={closers} canManage={canManage} currentUserId={currentUserId}
@@ -705,6 +742,11 @@ function EditUnitDialog({ unit, onClose, onSaved }: { unit: Unit; onClose: () =>
   const [err, setErr] = useState('');
   const upd = (k: string, v: string) => setF((p) => ({ ...p, [k]: v }));
   const save = async () => {
+    if (busy) return;
+    for (const [k, label] of [['priceFQ', 'Price FQ'], ['priceTQ', 'Price TQ'], ['priceTC', 'Price TC']] as const) {
+      const v = f[k].replace(/,/g, '').trim();
+      if (v && (isNaN(Number(v)) || Number(v) < 0)) { setErr(`${label} must be a number of 0 or more`); return; }
+    }
     setBusy(true); setErr('');
     try { await api.patch(`/bookings/units/${unit.id}`, f); onSaved(); }
     catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
@@ -723,7 +765,7 @@ function EditUnitDialog({ unit, onClose, onSaved }: { unit: Unit; onClose: () =>
             <TextField size="small" fullWidth label="Size" value={f.size} onChange={(e) => upd('size', e.target.value)} />
             <TextField size="small" fullWidth label="View" value={f.view} onChange={(e) => upd('view', e.target.value)} />
             <TextField size="small" select fullWidth label="Status" value={f.status} onChange={(e) => upd('status', e.target.value)}>
-              {UNIT_STATUS.map((s) => <MenuItem key={s} value={s} sx={{ textTransform: 'capitalize' }}>{s}</MenuItem>)}
+              {UNIT_STATUS.map((s) => <MenuItem key={s} value={s}>{statusLabel(s)}</MenuItem>)}
             </TextField>
           </Stack>
           <Stack direction="row" spacing={2}>
@@ -753,11 +795,12 @@ function PriceListFilesPanel({ canManage }: { canManage: boolean }) {
   const [files, setFiles] = useState<PLFile[]>([]);
   const [loading, setLoading] = useState(true);
   const [upOpen, setUpOpen] = useState(false);
-  const load = () => { setLoading(true); api.get<PLFile[]>('/bookings/price-list-files').then((r) => setFiles(r.data ?? [])).finally(() => setLoading(false)); };
+  const [err, setErr] = useState<string | null>(null);
+  const load = () => { setLoading(true); setErr(null); api.get<PLFile[]>('/bookings/price-list-files').then((r) => setFiles(r.data ?? [])).catch((e) => setErr(errMsg(e))).finally(() => setLoading(false)); };
   useEffect(() => { load(); }, []);
-  const del = async (f: PLFile) => { if (!window.confirm(`Delete "${f.fileName}" (v${f.version})?`)) return; try { await api.delete(`/bookings/price-list-files/${f.id}`); load(); } catch (e) { toast.error(errMsg(e)); } };
+  const del = async (f: PLFile) => { if (!(await confirmAction({ title: `Delete "${f.fileName}" (v${f.version})?`, message: "This can't be undone.", confirmLabel: 'Delete', destructive: true }))) return; try { await api.delete(`/bookings/price-list-files/${f.id}`); load(); } catch (e) { toast.error(errMsg(e)); } };
   const fileHref = (u: string) => (u.startsWith('http') ? u : u);
-  const d = (s?: string | null) => (s ? new Date(s).toLocaleDateString('en-GB') : '—');
+  const d = (s?: string | null) => formatDate(s);
   return (
     <Box>
       <Stack direction="row" alignItems="center" sx={{ mb: 1.5 }}>
@@ -765,8 +808,13 @@ function PriceListFilesPanel({ canManage }: { canManage: boolean }) {
         <Box flexGrow={1} />
         {canManage && <Button variant="contained" size="small" startIcon={<UploadFileRoundedIcon />} onClick={() => setUpOpen(true)}>Upload price list</Button>}
       </Stack>
-      {loading ? <LinearProgress /> : files.length === 0 ? (
-        <Typography color="text.secondary" sx={{ p: 2 }}>No price list files uploaded yet.</Typography>
+      {loading ? <Paper variant="outlined"><Table size="small"><TableBody><TableSkeleton cols={7} rows={4} /></TableBody></Table></Paper>
+      : err ? <LoadError what="price list files" error={err} onRetry={load} />
+      : files.length === 0 ? (
+        <Paper variant="outlined">
+          <EmptyState title="No price list files yet" message={canManage ? 'Upload a price list PDF so the team can preview and download it.' : 'Price list files appear here once they are uploaded.'}
+            onCreate={canManage ? () => setUpOpen(true) : undefined} createLabel="Upload price list" />
+        </Paper>
       ) : (
         <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
           <Table size="small">
@@ -804,7 +852,8 @@ function UploadPLDialog({ onClose, onDone }: { onClose: () => void; onDone: () =
   const [err, setErr] = useState('');
   const upd = (k: string, v: string) => setF((p) => ({ ...p, [k]: v }));
   const save = async () => {
-    if (!file) { setErr('Please choose a PDF file'); return; }
+    if (!file) { setErr('Choose the price list file to upload'); return; }
+    if (f.effectiveDate && f.expiryDate && f.expiryDate < f.effectiveDate) { setErr('The expiry date must be on or after the effective date'); return; }
     setBusy(true); setErr('');
     try {
       const fd = new FormData(); fd.append('file', file);

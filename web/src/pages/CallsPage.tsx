@@ -15,6 +15,10 @@ import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import EmptyState from '../components/EmptyState';
 import { usePref } from '../hooks/usePref';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
+import { statusColor } from '../utils/status';
+import { formatDateTime } from '../utils/format';
 
 interface Call {
   id: string; leadId?: string | null; agencyId?: string | null; direction: string;
@@ -29,15 +33,13 @@ interface Call {
 }
 
 const fmtDur = (s?: number | null) => (s == null ? '—' : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
-const fmtDT = (s?: string | null) => (s ? new Date(s).toLocaleString('en-GB') : '—');
-const STATUS_COLOR: Record<string, 'success' | 'warning' | 'error' | 'default' | 'info'> = {
-  completed: 'success', in_progress: 'info', ringing: 'info', missed: 'warning', failed: 'error',
-};
+const fmtDT = (s?: string | null) => formatDateTime(s);
 
 export default function CallsPage() {
   const [calls, setCalls] = useState<Call[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
+  const [loadErr, setLoadErr] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [logOpen, setLogOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -57,11 +59,12 @@ export default function CallsPage() {
 
   const load = useCallback(() => {
     setLoading(true);
+    setLoadErr(null);
     const params: Record<string, string> = { limit: '5000' };
     if (from) params.from = from;
     if (to) params.to = to;
     api.get<Call[]>('/calls', { params })
-      .then((r) => setCalls(r.data ?? [])).catch((e) => setErr(errMsg(e))).finally(() => setLoading(false));
+      .then((r) => setCalls(r.data ?? [])).catch((e) => setLoadErr(errMsg(e))).finally(() => setLoading(false));
   }, [from, to]);
   useEffect(() => { load(); }, [load]);
 
@@ -206,7 +209,9 @@ export default function CallsPage() {
 
       <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
         {loading ? (
-          <Box sx={{ p: 5, textAlign: 'center' }}><CircularProgress /></Box>
+          <Table size="small" sx={{ width: '100%', minWidth: 900 }}><TableBody><TableSkeleton cols={8} /></TableBody></Table>
+        ) : loadErr ? (
+          <Box sx={{ px: 1 }}><LoadError what="calls" error={loadErr} onRetry={load} /></Box>
         ) : calls.length === 0 ? (
           <EmptyState icon={<CallRoundedIcon />} title="No calls logged yet"
             message="Log a call manually, or press “Sync from SureMDM” to import your call history."
@@ -247,7 +252,7 @@ export default function CallsPage() {
                         ) : <Typography variant="caption" color="text.disabled">—</Typography>}
                       </TableCell>
                       <TableCell>{fmtDur(c.durationSec)}</TableCell>
-                      <TableCell><Chip size="small" color={STATUS_COLOR[c.status] ?? 'default'} label={c.status} sx={{ textTransform: 'capitalize' }} /></TableCell>
+                      <TableCell><Chip size="small" color={statusColor(c.status)} label={c.status} sx={{ textTransform: 'capitalize' }} /></TableCell>
                       <TableCell sx={{ whiteSpace: 'nowrap', color: 'text.secondary', fontSize: 12 }}>{c.deviceName || '—'}</TableCell>
                     </TableRow>
                     <TableRow>
@@ -329,7 +334,7 @@ function LogCallDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () 
             <TextField select size="small" fullWidth label="Status" value={f.status} onChange={(e) => upd('status', e.target.value)}>
               {['completed', 'missed', 'failed'].map((s) => <MenuItem key={s} value={s} sx={{ textTransform: 'capitalize' }}>{s}</MenuItem>)}
             </TextField>
-            <TextField size="small" fullWidth label="Duration (sec)" type="number" value={f.durationSec} onChange={(e) => upd('durationSec', e.target.value)} />
+            <TextField size="small" fullWidth label="Duration (sec)" type="number" inputProps={{ min: 0 }} value={f.durationSec} onChange={(e) => upd('durationSec', e.target.value)} />
           </Stack>
           <TextField size="small" label="Note" multiline minRows={2} value={f.note} onChange={(e) => upd('note', e.target.value)} />
         </Stack>
