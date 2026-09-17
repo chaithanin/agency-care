@@ -58,7 +58,11 @@ import { OnboardingModule } from './onboarding/onboarding.module';
 import { AgencyOnboardingModule } from './agency-onboarding/agency-onboarding.module';
 import { OmnichannelModule } from './omnichannel/omnichannel.module';
 import { TrainingTestModule } from './training-test/training-test.module';
+import { PromotionMessageModule } from './promotion-message/message.module';
+import { QuotaModule } from './selling-quota/quota.module';
+import { ConstructionModule } from './construction/construction.module';
 import { InventoryModule } from './inventory/inventory.module';
+import { DistributionModule } from './distribution/distribution.module';
 import { ProjectModule } from './project/project.module';
 import { AgencyMatrixModule } from './agency-matrix/agency-matrix.module';
 import { AgencyPromotionModule } from './agency-promotion/agency-promotion.module';
@@ -168,7 +172,11 @@ import { LegacyModule } from './legacy/legacy.module';
     AgencyOnboardingModule,
     OmnichannelModule,
     TrainingTestModule,
+    PromotionMessageModule,
+    QuotaModule,
+    ConstructionModule,
     InventoryModule,
+    DistributionModule,
     ProjectModule,
     AgencyMatrixModule,
     PeopleModule,

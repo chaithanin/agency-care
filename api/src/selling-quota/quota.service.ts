@@ -1,0 +1,112 @@
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { canMoveUnit, summarise } from './quota.rules';
+
+interface Actor { userId: string; role?: string }
+const isManager = (a: Actor) => ['super_admin', 'admin', 'manager'].includes(a.role ?? '');
+
+@Injectable()
+export class QuotaService {
+  constructor(private prisma: PrismaService) {}
+
+  actorOf(user: { id: string; role?: string }): Actor {
+    return { userId: user.id, role: user.role };
+  }
+
+  /** A campaign's quota + a dashboard computed live from Unit.status. */
+  async forPromotion(promotionId: string) {
+    const rows = await this.prisma.promotionQuotaUnit.findMany({ where: { promotionId, active: true } });
+    const units = await this.prisma.unit.findMany({
+      where: { id: { in: rows.map((r) => r.unitId) } },
+      select: { id: true, project: true, room: true, roomType: true, status: true },
+    });
+    const uMap = new Map(units.map((u) => [u.id, u]));
+    const list = rows.map((r) => {
+      const u = uMap.get(r.unitId);
+      return { quotaId: r.id, unitId: r.unitId, project: u?.project ?? '', room: u?.room ?? '(removed)', roomType: u?.roomType ?? '', status: u?.status ?? 'unknown' };
+    }).sort((a, b) => a.room.localeCompare(b.room));
+    return { summary: summarise(list.map((l) => l.status)), units: list };
+  }
+
+  /** Units available to add: not already in an active quota. */
+  async assignableUnits(q?: string, project?: string) {
+    const taken = await this.prisma.promotionQuotaUnit.findMany({ where: { active: true }, select: { unitId: true } });
+    return this.prisma.unit.findMany({
+      where: {
+        id: { notIn: taken.map((t) => t.unitId).length ? taken.map((t) => t.unitId) : ['-'] },
+        ...(project ? { project } : {}),
+        ...(q ? { room: { contains: q, mode: 'insensitive' as const } } : {}),
+      },
+      select: { id: true, project: true, room: true, roomType: true, status: true },
+      orderBy: [{ project: 'asc' }, { room: 'asc' }],
+      take: 200,
+    });
+  }
+
+  async addUnits(actor: Actor, promotionId: string, unitIds: string[]) {
+    if (!isManager(actor)) throw new ForbiddenException('Only an admin or manager can manage a selling quota');
+    const promo = await this.prisma.promotion.findUnique({ where: { id: promotionId }, select: { id: true } });
+    if (!promo) throw new NotFoundException('Promotion not found');
+    const units = await this.prisma.unit.findMany({ where: { id: { in: unitIds } }, select: { id: true, status: true } });
+    const results: { unitId: string; ok: boolean; error?: string }[] = [];
+    for (const u of units) {
+      try {
+        // the partial unique index refuses a second active row for the same unit
+        await this.prisma.$transaction(async (tx) => {
+          await tx.promotionQuotaUnit.create({ data: { promotionId, unitId: u.id, addedById: actor.userId } });
+          await tx.promotionQuotaHistory.create({ data: { unitId: u.id, toPromotionId: promotionId, action: 'add', unitStatusAtMove: u.status, movedById: actor.userId } });
+        });
+        results.push({ unitId: u.id, ok: true });
+      } catch {
+        results.push({ unitId: u.id, ok: false, error: 'already in an active campaign' });
+      }
+    }
+    return { results };
+  }
+
+  async removeUnit(actor: Actor, promotionId: string, unitId: string) {
+    if (!isManager(actor)) throw new ForbiddenException('Only an admin or manager can manage a selling quota');
+    const row = await this.prisma.promotionQuotaUnit.findFirst({ where: { promotionId, unitId, active: true } });
+    if (!row) throw new NotFoundException('Unit is not in this campaign');
+    const unit = await this.prisma.unit.findUnique({ where: { id: unitId }, select: { status: true } });
+    await this.prisma.$transaction(async (tx) => {
+      await tx.promotionQuotaUnit.update({ where: { id: row.id }, data: { active: false, removedAt: new Date() } });
+      await tx.promotionQuotaHistory.create({ data: { unitId, fromPromotionId: promotionId, action: 'remove', unitStatusAtMove: unit?.status ?? 'unknown', movedById: actor.userId } });
+    });
+    return { ok: true };
+  }
+
+  /**
+   * Move a unit from one campaign to another. Only an Available unit may move —
+   * a Reserved/Sold unit is locked to the campaign the customer agreed to. The
+   * check runs on the server; the move and its history are one transaction.
+   */
+  async moveUnit(actor: Actor, unitId: string, toPromotionId: string) {
+    if (!isManager(actor)) throw new ForbiddenException('Only an admin or manager can move a unit');
+    const [unit, current, target] = await Promise.all([
+      this.prisma.unit.findUnique({ where: { id: unitId }, select: { status: true } }),
+      this.prisma.promotionQuotaUnit.findFirst({ where: { unitId, active: true } }),
+      this.prisma.promotion.findUnique({ where: { id: toPromotionId }, select: { id: true } }),
+    ]);
+    if (!unit) throw new NotFoundException('Unit not found');
+    if (!target) throw new NotFoundException('Target campaign not found');
+    if (current?.promotionId === toPromotionId) throw new BadRequestException('The unit is already in this campaign');
+
+    const move = canMoveUnit(unit.status);
+    if (!move.ok) throw new BadRequestException(move.error);
+
+    await this.prisma.$transaction(async (tx) => {
+      if (current) await tx.promotionQuotaUnit.update({ where: { id: current.id }, data: { active: false, removedAt: new Date() } });
+      await tx.promotionQuotaUnit.create({ data: { promotionId: toPromotionId, unitId, addedById: actor.userId } });
+      await tx.promotionQuotaHistory.create({ data: { unitId, fromPromotionId: current?.promotionId ?? null, toPromotionId, action: 'move', unitStatusAtMove: unit.status, movedById: actor.userId } });
+    });
+    return { ok: true };
+  }
+
+  async history(unitId: string) {
+    const rows = await this.prisma.promotionQuotaHistory.findMany({ where: { unitId }, orderBy: { movedAt: 'desc' } });
+    const users = await this.prisma.user.findMany({ where: { id: { in: rows.map((r) => r.movedById).filter(Boolean) as string[] } }, select: { id: true, name: true } });
+    const uMap = new Map(users.map((u) => [u.id, u.name]));
+    return rows.map((r) => ({ ...r, by: r.movedById ? uMap.get(r.movedById) ?? '' : '' }));
+  }
+}
