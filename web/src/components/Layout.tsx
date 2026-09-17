@@ -537,7 +537,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           >
             <Stack direction="row" alignItems="center" spacing={1.5} sx={{ minWidth: 0 }}>
               {!mdUp && (
-                <IconButton onClick={() => setMobileOpen(true)} sx={{ color: 'text.primary' }}>
+                <IconButton aria-label="Open navigation menu" onClick={() => setMobileOpen(true)} sx={{ color: 'text.primary' }}>
                   <MenuRoundedIcon />
                 </IconButton>
               )}
@@ -554,6 +554,7 @@ export default function Layout({ children }: { children: ReactNode }) {
             <Stack direction="row" alignItems="center" spacing={{ xs: 0.5, sm: 1 }} sx={{ flexShrink: 0 }}>
               <Tooltip title="Export PDF (data on this page)">
                 <IconButton
+                  aria-label="Export PDF of this page"
                   size="small"
                   onClick={handleExportPdf}
                   sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, color: 'error.main', display: { xs: 'none', sm: 'inline-flex' } }}
@@ -563,6 +564,7 @@ export default function Layout({ children }: { children: ReactNode }) {
               </Tooltip>
               <Tooltip title="Export CSV (data on this page)">
                 <IconButton
+                  aria-label="Export CSV of this page"
                   size="small"
                   onClick={handleExportCsv}
                   sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, color: 'success.main', display: { xs: 'none', sm: 'inline-flex' } }}
@@ -619,6 +621,7 @@ export default function Layout({ children }: { children: ReactNode }) {
 
               <Tooltip title="Search (Ctrl+K)">
                 <IconButton
+                  aria-label="Search (Ctrl+K)"
                   onClick={() => setPaletteOpen(true)}
                   sx={{ color: 'text.secondary', border: '1px solid', borderColor: 'divider', borderRadius: 2.5, px: 1 }}
                 >
@@ -628,6 +631,7 @@ export default function Layout({ children }: { children: ReactNode }) {
 
               <Tooltip title={mode === 'light' ? 'Dark Mode' : 'Light Mode'}>
                 <IconButton
+                  aria-label={mode === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
                   onClick={toggleTheme}
                   sx={{
                     color: 'text.secondary', border: '1px solid rgba(255,255,255,0.08)',
