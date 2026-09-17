@@ -4155,3 +4155,71 @@ model OmnichannelDailyStat {
   @@index([statDate])
   @@map("omnichannel_daily_stats")
 }
+
+// ════════════════════════════════════════════════════════════════
+// Notification (Baseline v1.0 · module 8) — System + LINE + Email
+//
+// One outbox for every module's events (28 in total). A user chooses channels
+// per event; an admin sets per-role defaults; the user's choice beats the role
+// default. Duplicate sends are impossible: a UNIQUE(event, target_user_id, ref_id)
+// index rejects the second row at the database, not just in code — so overlapping
+// schedulers can't double-fire. LINE only reaches users who have linked lineUserId.
+// The legacy NotificationSetting table is NOT touched.
+// ════════════════════════════════════════════════════════════════
+
+model NotificationEvent {
+  id          String  @id // stable event key, e.g. "stock_low"
+  groupKey    String  @map("group_key") // lead | task | inventory | construction | promotion | training
+  label       String
+  description String?
+  defaultSystem Boolean @default(true) @map("default_system")
+  defaultLine   Boolean @default(false) @map("default_line")
+  defaultEmail  Boolean @default(false) @map("default_email")
+  sortOrder     Int     @default(0) @map("sort_order")
+
+  @@index([groupKey])
+  @@map("notification_events")
+}
+
+model NotificationRoleDefault {
+  id       String  @id @default(cuid())
+  role     String
+  eventKey String  @map("event_key")
+  system   Boolean @default(true)
+  line     Boolean @default(false)
+  email    Boolean @default(false)
+
+  @@unique([role, eventKey])
+  @@map("notification_role_defaults")
+}
+
+model NotificationUserPref {
+  id       String  @id @default(cuid())
+  userId   String  @map("user_id")
+  eventKey String  @map("event_key")
+  system   Boolean @default(true)
+  line     Boolean @default(false)
+  email    Boolean @default(false)
+
+  @@unique([userId, eventKey])
+  @@map("notification_user_prefs")
+}
+
+model NotificationOutbox {
+  id           String    @id @default(cuid())
+  eventKey     String    @map("event_key")
+  targetUserId String    @map("target_user_id")
+  refId        String    @map("ref_id") // the subject (task id, round id, …) — part of the dedup key
+  title        String
+  body         String    @db.Text
+  link         String?
+  channels     String[]  @default([]) // resolved channels this went to
+  systemSent   Boolean   @default(false) @map("system_sent")
+  lineSent     Boolean   @default(false) @map("line_sent")
+  emailSent    Boolean   @default(false) @map("email_sent")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  @@unique([eventKey, targetUserId, refId])
+  @@index([targetUserId, createdAt])
+  @@map("notification_outbox")
+}

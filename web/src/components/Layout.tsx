@@ -22,6 +22,7 @@ import {
   Collapse,
 } from '@mui/material';
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
+import NotificationsActiveRoundedIcon from '@mui/icons-material/NotificationsActiveRounded';
 import ExpandLessRoundedIcon from '@mui/icons-material/ExpandLessRounded';
 import { useTheme as useMuiTheme } from '@mui/material/styles';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -275,6 +276,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/master-data', label: 'Master Data', icon: <StorageRoundedIcon /> },
       { to: '/training', label: 'Training', icon: <StorageRoundedIcon /> },
       { to: '/audit', label: 'Audit', icon: <ManageSearchRoundedIcon />, adminOnly: true },
+      { to: '/notification-settings', label: 'Notifications', icon: <NotificationsActiveRoundedIcon /> },
       { to: '/settings', label: 'Settings', icon: <SettingsRoundedIcon /> },
     ] },
   ];

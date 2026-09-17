@@ -2031,6 +2031,75 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // ── Omnichannel Overview (daily rollup) ──────────────────────
     await this.ensureOmnichannelTables();
+
+    // ── Notification outbox (Baseline v1.0 · module 8) ───────────
+    await this.ensureNotificationOutboxTables();
+  }
+
+  /**
+   * notification event / role-default / user-pref / outbox tables (module 8).
+   * The outbox's UNIQUE(event_key, target_user_id, ref_id) is what makes a
+   * duplicate send impossible even with overlapping schedulers.
+   */
+  private async ensureNotificationOutboxTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "notification_events" (
+        "id" TEXT PRIMARY KEY,
+        "group_key" TEXT NOT NULL,
+        "label" TEXT NOT NULL,
+        "description" TEXT,
+        "default_system" BOOLEAN NOT NULL DEFAULT true,
+        "default_line" BOOLEAN NOT NULL DEFAULT false,
+        "default_email" BOOLEAN NOT NULL DEFAULT false,
+        "sort_order" INTEGER NOT NULL DEFAULT 0
+      )`,
+      `CREATE INDEX IF NOT EXISTS "notification_events_group_idx" ON "notification_events"("group_key")`,
+      `CREATE TABLE IF NOT EXISTS "notification_role_defaults" (
+        "id" TEXT PRIMARY KEY,
+        "role" TEXT NOT NULL, "event_key" TEXT NOT NULL,
+        "system" BOOLEAN NOT NULL DEFAULT true, "line" BOOLEAN NOT NULL DEFAULT false, "email" BOOLEAN NOT NULL DEFAULT false
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "notification_role_defaults_role_event_key" ON "notification_role_defaults"("role","event_key")`,
+      `CREATE TABLE IF NOT EXISTS "notification_user_prefs" (
+        "id" TEXT PRIMARY KEY,
+        "user_id" TEXT NOT NULL, "event_key" TEXT NOT NULL,
+        "system" BOOLEAN NOT NULL DEFAULT true, "line" BOOLEAN NOT NULL DEFAULT false, "email" BOOLEAN NOT NULL DEFAULT false
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "notification_user_prefs_user_event_key" ON "notification_user_prefs"("user_id","event_key")`,
+      `CREATE TABLE IF NOT EXISTS "notification_outbox" (
+        "id" TEXT PRIMARY KEY,
+        "event_key" TEXT NOT NULL,
+        "target_user_id" TEXT NOT NULL,
+        "ref_id" TEXT NOT NULL,
+        "title" TEXT NOT NULL, "body" TEXT NOT NULL, "link" TEXT,
+        "channels" TEXT[] DEFAULT '{}',
+        "system_sent" BOOLEAN NOT NULL DEFAULT false,
+        "line_sent" BOOLEAN NOT NULL DEFAULT false,
+        "email_sent" BOOLEAN NOT NULL DEFAULT false,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      // the anti-duplicate guarantee — DB level, not code
+      `CREATE UNIQUE INDEX IF NOT EXISTS "notification_outbox_event_target_ref_key" ON "notification_outbox"("event_key","target_user_id","ref_id")`,
+      `CREATE INDEX IF NOT EXISTS "notification_outbox_target_created_idx" ON "notification_outbox"("target_user_id","created_at")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    await this.seedNotificationEvents().catch(() => {});
+    this.logger.log('Notification outbox tables ready');
+  }
+
+  /** Upsert the 28-event catalogue so the settings screen always has labels/defaults. */
+  private async seedNotificationEvents() {
+    // require lazily to avoid a circular import at module init
+    const { NOTIFICATION_EVENTS } = await import('../notification-outbox/events');
+    for (const [i, e] of NOTIFICATION_EVENTS.entries()) {
+      await this.$executeRawUnsafe(
+        `INSERT INTO "notification_events" ("id","group_key","label","description","default_system","default_line","default_email","sort_order")
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+         ON CONFLICT ("id") DO UPDATE SET "group_key"=EXCLUDED."group_key","label"=EXCLUDED."label","sort_order"=EXCLUDED."sort_order"`,
+        e.key, e.group, e.label, e.description ?? null,
+        e.defaultSystem !== false, !!e.defaultLine, !!e.defaultEmail, i,
+      ).catch(() => {});
+    }
   }
 
   /**
