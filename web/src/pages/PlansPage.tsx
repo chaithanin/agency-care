@@ -20,6 +20,14 @@ import { useT } from '../i18n';
 import { useAuth } from '../auth/AuthContext';
 import { openStyledReport, activityReportColumns, ACTIVITY_REPORT_TITLE } from '../utils/saleReports';
 import { ddmmyy } from '../utils/exportName';
+import { statusColor, statusLabel } from '../utils/status';
+import { formatDate } from '../utils/format';
+import { confirmAction } from '../components/confirm';
+import { TableSkeleton, ListSkeleton } from '../components/Skeletons';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
 
 interface Opt { id: string; code: string; name: string; }
 
@@ -47,23 +55,6 @@ interface Suggestion {
 const todayStr = () => new Date().toISOString().slice(0, 10);
 // default filter = today + the past 2 days (today − 2 days → today) to keep the initial pull small / avoid lag
 const defaultFromStr = () => new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
-
-const statusColor: Record<string, 'default' | 'success' | 'warning' | 'error' | 'info' | 'primary'> = {
-  pending: 'warning',
-  waiting_confirmation: 'info',
-  confirmed: 'primary',
-  rescheduled: 'default',
-  on_route: 'primary',
-  done: 'success',
-  postponed: 'default',
-  cancelled: 'error',
-};
-
-const priorityColor: Record<string, 'error' | 'warning' | 'default'> = {
-  high: 'error',
-  medium: 'warning',
-  low: 'default',
-};
 
 export default function PlansPage() {
   const [cardFor, setCardFor] = useState<string | null>(null);
@@ -125,6 +116,7 @@ export default function PlansPage() {
   const [employees, setEmployees] = useState<Opt[]>([]);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // ─── Filters ─────────────────────────────────────────────────────────────────
   const [dateFrom, setDateFrom] = useState(defaultFromStr());
@@ -141,6 +133,8 @@ export default function PlansPage() {
     const hay = [p.agency?.name, p.agency?.code, p.agency?.phone, p.employee?.name, p.employee?.code, (p as { note?: string }).note, (p as { actionType?: string }).actionType, (p as { status?: string }).status].filter(Boolean).join(' ').toLowerCase();
     return sWords.every((w) => hay.includes(w));
   });
+  const pg = usePagination(filteredPlans, 'plans');
+  const hasListFilters = !!(sWords.length || filterEmployee || filterAction || filterStatus);
 
   // ─── Create form ─────────────────────────────────────────────────────────────
   const [openAdd, setOpenAdd] = useState(false);
@@ -182,9 +176,9 @@ export default function PlansPage() {
   });
 
   const doBulkCreate = async () => {
-    if (!bulkSelected.length || !bulkForm.employeeId || !bulkForm.date) {
-      setBulkMsg('Please select Agency, sales, and date'); return;
-    }
+    if (!bulkForm.employeeId) { setBulkMsg('Choose the seller for these plans'); return; }
+    if (!bulkForm.date) { setBulkMsg('Choose the plan date'); return; }
+    if (!bulkSelected.length) { setBulkMsg('Select at least one agency'); return; }
     setBulkLoading(true); setBulkMsg('');
     try {
       const { employeeId, date, actionType, priority, note } = bulkForm;
@@ -211,26 +205,30 @@ export default function PlansPage() {
   const [applyingId, setApplyingId] = useState<string | null>(null);
 
   const loadPlans = () => {
-    setLoading(true);
+    setLoading(true); setLoadError(null);
     const params: Record<string, string> = { from: dateFrom, to: dateTo };
     if (filterEmployee) params.employeeId = filterEmployee;
     if (filterAction) params.actionType = filterAction;
     if (filterStatus) params.status = filterStatus;
     api.get('/visits/plans', { params })
       .then((r) => setPlans(r.data))
-      .catch(() => {})
+      .catch((e) => setLoadError(errMsg(e)))
       .finally(() => setLoading(false));
   };
 
   const deletePlanRow = async (p: Plan) => {
-    if (!window.confirm(`Delete plan "${p.agency?.name ?? ''}" by ${p.employee?.name ?? ''}?\nPermanent delete (incl. this plan's check-in/report)`)) return;
+    if (!(await confirmAction({
+      title: 'Delete this visit plan?',
+      message: `${p.agency?.name ?? ''} · ${p.employee?.name ?? ''}\nThe plan, its check-in and its report are permanently deleted. This can't be undone.`,
+      destructive: true,
+    }))) return;
     try { await api.delete(`/visits/plans/${p.id}`); loadPlans(); }
     catch (e) { toast.error(errMsg(e)); }
   };
 
   useEffect(() => {
-    api.get('/agencies').then((r) => setAgencies(r.data));
-    if (isManager) api.get('/employees').then((r) => setEmployees(r.data));
+    api.get('/agencies').then((r) => setAgencies(r.data)).catch(() => {});
+    if (isManager) api.get('/employees').then((r) => setEmployees(r.data)).catch(() => {});
   }, [isManager]);
 
   useEffect(() => { loadPlans(); }, [dateFrom, dateTo, filterEmployee, filterAction, filterStatus]);
@@ -239,8 +237,9 @@ export default function PlansPage() {
 
   const create = async () => {
     setError('');
-    if (!form.agencyId || !form.employeeId) { setError(t('pl2.selectAgencyAndSeller') || 'Please select Agency and Seller'); return; }
-    if (!form.date) { setError('Please select a date'); return; }
+    if (!form.agencyId) { setError('Choose the agency to visit'); return; }
+    if (!form.employeeId) { setError('Choose the seller for this plan'); return; }
+    if (!form.date) { setError('Choose the plan date'); return; }
     if (form.isRecurring && !form.recurringUntil) { setError(t('pl.recurringUntilRequired') || 'Please select recurring until date'); return; }
 
     setCreateLoading(true);
@@ -343,7 +342,7 @@ export default function PlansPage() {
       const { data } = await api.get(`/visits/plans/${p.id}/suggestions`);
       setSuggestions(data.suggestions ?? []);
       setSuggestPlanDate(data.planDate ?? p.planDate.slice(0, 10));
-    } catch { /* ignore */ } finally { setSuggestLoading(false); }
+    } catch (e) { toast.error(errMsg(e)); } finally { setSuggestLoading(false); }
   };
 
   const applyReplacement = async (agencyId: string) => {
@@ -358,7 +357,7 @@ export default function PlansPage() {
       });
       setSuggestFor(null);
       loadPlans();
-    } catch { /* ignore */ } finally { setApplyingId(null); }
+    } catch (e) { toast.error(errMsg(e)); } finally { setApplyingId(null); }
   };
 
   const actionLabel = (type?: string | null) =>
@@ -449,14 +448,18 @@ export default function PlansPage() {
       </Paper>
 
       {/* ─── Plan list ─── */}
-      {loading && <LinearProgress sx={{ mb: 1 }} />}
+      {loading && plans.length > 0 && <LinearProgress sx={{ mb: 1 }} />}
+      {loadError && <LoadError what="visit plans" error={loadError} onRetry={loadPlans} />}
       <Paper ref={tableRef} id="plans-table" sx={{ overflowX: 'auto' }}>
         {isMobile ? (
           <Stack spacing={1} sx={{ p: 1 }}>
-            {filteredPlans.length === 0 && !loading && (
-              <Typography align="center" color="text.secondary" sx={{ py: 3 }}>{t('pl2.noPlanToday')}</Typography>
+            {loading && plans.length === 0 && <ListSkeleton />}
+            {filteredPlans.length === 0 && !loading && !loadError && (
+              hasListFilters
+                ? <EmptyState title="No matching plans" message="Try clearing the search, seller, purpose or status filters." />
+                : <EmptyState title={t('pl2.noPlanToday')} message="Try a wider date range, or add a visit plan." onCreate={() => { setOpenAdd(true); setError(''); }} createLabel={t('pl2.add')} />
             )}
-            {filteredPlans.map((p) => (
+            {pg.pageRows.map((p) => (
               <Paper key={p.id} variant="outlined" sx={{ p: 1.5 }}>
                 <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                   <Typography component={Link} to={`/visits/${p.id}`} variant="body2" fontWeight={700}
@@ -468,10 +471,10 @@ export default function PlansPage() {
                       <InfoOutlinedIcon sx={{ fontSize: 15 }} />
                     </IconButton>
                   </Tooltip>
-                  <Chip size="small" label={p.status} color={statusColor[p.status] ?? 'default'} />
+                  <Chip size="small" label={statusLabel(p.status)} color={statusColor(p.status, 'plan')} />
                 </Stack>
                 <Stack spacing={0.5} mt={1}>
-                  <Typography variant="caption" color="text.secondary">{t('pl2.date')}: {p.planDate?.slice(0, 10)}</Typography>
+                  <Typography variant="caption" color="text.secondary">{t('pl2.date')}: {formatDate(p.planDate)}</Typography>
                   {p.agency.phone && (
                     <Typography variant="caption" color="text.secondary">{t('pl.phone')}: {p.agency.phone}</Typography>
                   )}
@@ -483,12 +486,12 @@ export default function PlansPage() {
                     {p.customerType && <Chip size="small" color="info" variant="outlined" label={p.customerType} />}
                     {p.priority && (
                       <Chip size="small" label={PRIORITIES.find((x) => x.value === p.priority)?.label ?? p.priority}
-                        color={priorityColor[p.priority] ?? 'default'} />
+                        color={statusColor(p.priority, 'priority')} />
                     )}
                     {p.callConfirmResult && (
                       <Chip size="small" variant="outlined"
                         label={CALL_RESULTS.find((r) => r.value === p.callConfirmResult)?.label ?? p.callConfirmResult}
-                        color={p.callConfirmResult === 'confirmed' ? 'success' : p.callConfirmResult === 'cancelled' ? 'error' : 'default'} />
+                        color={statusColor(p.callConfirmResult)} />
                     )}
                     {p.report && <Chip size="small" label="✓" color="success" />}
                   </Stack>
@@ -541,16 +544,19 @@ export default function PlansPage() {
             </TableRow>
           </TableHead>
           <TableBody>
-            {filteredPlans.length === 0 && !loading && (
+            {loading && plans.length === 0 && <TableSkeleton cols={isManager ? 13 : 12} />}
+            {filteredPlans.length === 0 && !loading && !loadError && (
               <TableRow>
-                <TableCell colSpan={isManager ? 13 : 12} align="center" sx={{ color: 'text.secondary', py: 3 }}>
-                  {t('pl2.noPlanToday')}
+                <TableCell colSpan={isManager ? 13 : 12}>
+                  {hasListFilters
+                    ? <EmptyState title="No matching plans" message="Try clearing the search, seller, purpose or status filters." />
+                    : <EmptyState title={t('pl2.noPlanToday')} message="Try a wider date range, or add a visit plan." onCreate={() => { setOpenAdd(true); setError(''); }} createLabel={t('pl2.add')} />}
                 </TableCell>
               </TableRow>
             )}
-            {filteredPlans.map((p) => (
+            {pg.pageRows.map((p) => (
               <TableRow key={p.id} hover>
-                <TableCell sx={{ whiteSpace: 'nowrap' }}>{p.planDate?.slice(0, 10)}</TableCell>
+                <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(p.planDate)}</TableCell>
                 <TableCell>
                   <Typography component={Link} to={`/visits/${p.id}`} variant="body2"
                     sx={{ textDecoration: 'none', color: 'inherit', '&:hover': { textDecoration: 'underline' } }}>
@@ -581,7 +587,7 @@ export default function PlansPage() {
                 <TableCell>
                   {p.priority && (
                     <Chip size="small" label={PRIORITIES.find((x) => x.value === p.priority)?.label ?? p.priority}
-                      color={priorityColor[p.priority] ?? 'default'} />
+                      color={statusColor(p.priority, 'priority')} />
                   )}
                 </TableCell>
                 <TableCell sx={{ maxWidth: 180 }}>
@@ -594,13 +600,13 @@ export default function PlansPage() {
                   ) : <Typography variant="caption" color="text.disabled">—</Typography>}
                 </TableCell>
                 <TableCell>
-                  <Chip size="small" label={p.status} color={statusColor[p.status] ?? 'default'} />
+                  <Chip size="small" label={statusLabel(p.status)} color={statusColor(p.status, 'plan')} />
                 </TableCell>
                 <TableCell>
                   {p.callConfirmResult ? (
                     <Chip size="small" variant="outlined"
                       label={CALL_RESULTS.find((r) => r.value === p.callConfirmResult)?.label ?? p.callConfirmResult}
-                      color={p.callConfirmResult === 'confirmed' ? 'success' : p.callConfirmResult === 'cancelled' ? 'error' : 'default'}
+                      color={statusColor(p.callConfirmResult)}
                     />
                   ) : <Typography variant="caption" color="text.disabled">—</Typography>}
                 </TableCell>
@@ -647,6 +653,7 @@ export default function PlansPage() {
           </TableBody>
         </Table>
         )}
+        <TablePager {...pg.pager} />
         <Box sx={{ p: 1.5, borderTop: '1px solid', borderColor: 'divider' }}>
           <Typography variant="caption" color="text.secondary">
             {filteredPlans.length}{filteredPlans.length !== plans.length ? ` / ${plans.length}` : ''} {t('pl.planCount')}
@@ -661,13 +668,13 @@ export default function PlansPage() {
           <Stack spacing={2} mt={1}>
             {bulkMsg && <Alert severity={bulkMsg.includes('successfully') ? 'success' : 'error'}>{bulkMsg}</Alert>}
             <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
-              <FormControl size="small" sx={{ flex: 1, minWidth: 180 }}>
+              <FormControl size="small" required sx={{ flex: 1, minWidth: 180 }}>
                 <InputLabel>{t('c.seller')}</InputLabel>
                 <Select label={t('c.seller')} value={bulkForm.employeeId} onChange={(e) => setBulkForm({ ...bulkForm, employeeId: e.target.value })}>
                   {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.code} {e.name}</MenuItem>)}
                 </Select>
               </FormControl>
-              <TextField size="small" type="date" label="Date" value={bulkForm.date}
+              <TextField size="small" type="date" label="Date" required value={bulkForm.date}
                 onChange={(e) => setBulkForm({ ...bulkForm, date: e.target.value })} InputLabelProps={{ shrink: true }} sx={{ flex: 1, minWidth: 150 }} />
               <FormControl size="small" sx={{ flex: 1, minWidth: 160 }}>
                 <InputLabel>Purpose of Visit</InputLabel>
@@ -743,7 +750,7 @@ export default function PlansPage() {
                 inputValue={agencySearch}
                 onInputChange={(_event, value) => setAgencySearch(value)}
                 isOptionEqualToValue={(option, value) => option.id === value.id}
-                renderInput={(params) => <TextField {...params} label="Agency" placeholder="Search agency..." />}
+                renderInput={(params) => <TextField {...params} label="Agency" required placeholder="Search agency..." />}
               />
               <Tooltip title={form.agencyId ? 'View agency details' : 'Choose an agency first'}>
                 <span>
@@ -754,14 +761,14 @@ export default function PlansPage() {
                 </span>
               </Tooltip>
             </Stack>
-            <TextField select label={t('c.seller')} value={form.employeeId}
+            <TextField select required label={t('c.seller')} value={form.employeeId}
               onChange={(e) => setForm({ ...form, employeeId: e.target.value })} size="small" fullWidth>
               {employees.map((e) => (
                 <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>
               ))}
             </TextField>
             <Stack direction="row" spacing={2}>
-              <TextField type="date" label={t('pl2.date')} value={form.date}
+              <TextField type="date" required label={t('pl2.date')} value={form.date}
                 onChange={(e) => setForm({ ...form, date: e.target.value })}
                 InputLabelProps={{ shrink: true }} size="small" fullWidth />
               <TextField select label={t('pl.priority')} value={form.priority}
@@ -856,11 +863,11 @@ export default function PlansPage() {
         </DialogTitle>
         <DialogContent dividers>
           <Typography variant="body2" color="text.secondary" mb={1}>
-            {t('pl2.replaceDialogDesc1')} {suggestFor?.employee.name} {t('pl2.replaceDialogDesc2')} {suggestPlanDate || suggestFor?.planDate.slice(0, 10)}
+            {t('pl2.replaceDialogDesc1')} {suggestFor?.employee.name} {t('pl2.replaceDialogDesc2')} {formatDate(suggestPlanDate || suggestFor?.planDate)}
           </Typography>
           {suggestLoading && <LinearProgress />}
           {!suggestLoading && suggestions.length === 0 && (
-            <Typography color="text.secondary" align="center" py={2}>{t('pl2.noReplacement')}</Typography>
+            <EmptyState title={t('pl2.noReplacement')} message="No nearby agencies are free for this seller on that date." />
           )}
           {suggestions.map((s) => (
             <Paper key={s.id} variant="outlined" sx={{ p: 1.5, mb: 1 }}>

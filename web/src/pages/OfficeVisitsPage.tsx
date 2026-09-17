@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Box, Typography, Stack, TextField, MenuItem, Button, Paper, Chip, LinearProgress,
+  Box, Typography, Stack, TextField, MenuItem, Button, Paper, Chip,
   Table, TableHead, TableBody, TableRow, TableCell, Dialog, DialogTitle, DialogContent,
   DialogActions, IconButton, Grid, Autocomplete, Divider, Tooltip, useMediaQuery,
 } from '@mui/material';
@@ -10,7 +10,15 @@ import CloseRoundedIcon from '@mui/icons-material/Close';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded';
 import { useSearchParams } from 'react-router-dom';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
+import { statusColor } from '../utils/status';
+import { formatDate, formatDateTime } from '../utils/format';
+import { TableSkeleton, ListSkeleton } from '../components/Skeletons';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { toast } from '../components/toast';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
 import AgencyCard from '../components/AgencyCard';
 import { useAuth } from '../auth/AuthContext';
 import { exportOfficeVisitsPdf } from '../utils/exportOfficeVisitsPdf';
@@ -47,6 +55,8 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
   const [deleteFor, setDeleteFor] = useState<OfficeVisit | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const pg = usePagination(rows ?? [], 'office-visits');
 
   // Delete = admin/manager, Agency Support Manager, or the visit's creator (mirrors the backend rule).
   const canDelete = (r: OfficeVisit) => isAdmin
@@ -56,7 +66,7 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
     if (!deleteFor || !deleteReason.trim()) return;
     setDeleting(true);
     try { await officeVisitsApi.remove(deleteFor.id, deleteReason.trim()); setDeleteFor(null); setDeleteReason(''); load(); }
-    catch { /* surfaced below */ } finally { setDeleting(false); }
+    catch (e) { toast.error(errMsg(e)); } finally { setDeleting(false); }
   };
 
   useEffect(() => {
@@ -67,12 +77,12 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
   }, [isAdmin]);
 
   const load = useCallback(() => {
-    setRows(null);
+    setRows(null); setLoadError(null);
     const params: Record<string, string> = { from, to };
     if (purpose) params.purpose = purpose;
     if (search.trim()) params.search = search.trim();
     if (isAdmin && saleId) params.saleId = saleId.id;
-    officeVisitsApi.list(params).then(setRows).catch(() => setRows([]));
+    officeVisitsApi.list(params).then(setRows).catch((e) => { setRows([]); setLoadError(errMsg(e)); });
   }, [from, to, purpose, search, saleId, isAdmin]);
 
   useEffect(() => { load(); }, [load]);
@@ -140,24 +150,33 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
         <Chip variant="outlined" icon={<PhotoCameraRoundedIcon />} label={`${totalPhotos} photos`} />
       </Stack>
 
-      {rows === null && <LinearProgress />}
-      {rows?.length === 0 && <Typography color="text.secondary" textAlign="center" py={4}>No records found in the selected period</Typography>}
+      {rows === null && (isMobile ? <ListSkeleton /> : (
+        <Paper variant="outlined"><Table size="small"><TableBody><TableSkeleton cols={summary ? 9 : 10} /></TableBody></Table></Paper>
+      ))}
+      {loadError && <LoadError what="office visits" error={loadError} onRetry={load} />}
+      {!loadError && rows?.length === 0 && (
+        <Paper variant="outlined">
+          {purpose || search.trim() || saleId
+            ? <EmptyState title="No matching office visits" message="Try clearing the type, search or Sales filters, or widening the date range." />
+            : <EmptyState title="No office visits in this period" message="Try a wider date range, or log a new office visit." onCreate={summary ? undefined : () => setWalkInOpen(true)} />}
+        </Paper>
+      )}
 
       {!!rows?.length && (isMobile ? (
         <Stack spacing={1}>
-          {rows.map((r) => (
+          {pg.pageRows.map((r) => (
             <Paper key={r.id} variant="outlined" sx={{ p: 1.5, cursor: 'pointer', opacity: r.deletedAt ? 0.6 : 1 }} onClick={() => setDetail(r)}>
               <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                 <Typography variant="body2" fontWeight={700} sx={{ textDecoration: r.deletedAt ? 'line-through' : 'none' }}>{r.customerName}</Typography>
                 {r.deletedAt ? (
                   <Chip size="small" variant="filled" color="default" label="🗑 Deleted" sx={{ fontWeight: 700 }} />
                 ) : (
-                  <Chip size="small" variant="filled" color={r.status === 'completed' ? 'success' : 'warning'}
+                  <Chip size="small" variant="filled" color={statusColor(r.status === 'completed' ? 'completed' : 'pending')}
                     label={r.status === 'completed' ? '✓ Completed' : '● Pending'} sx={{ fontWeight: 700 }} />
                 )}
               </Stack>
               <Stack spacing={0.5} mt={1}>
-                <Typography variant="caption" color="text.secondary">Date/Time: {new Date(r.visitAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</Typography>
+                <Typography variant="caption" color="text.secondary">Date/Time: {formatDateTime(r.visitAt)}</Typography>
                 <Typography variant="caption" color="text.secondary">Type: {purposeEmoji(r.purpose)} {purposeLabel(r.purpose)}{r.onlineChannel ? ` · ${channelLabel(r.onlineChannel)}` : ''}{r.location === 'project' && r.locationDetail ? ` · 📍 ${r.locationDetail}` : ''}</Typography>
                 <Typography variant="caption" color="text.secondary">Agency: {r.agencyName ?? '-'}</Typography>
                 <Typography variant="caption" color="text.secondary">Sales: {r.saleName ?? '-'}</Typography>
@@ -165,6 +184,7 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
               </Stack>
             </Paper>
           ))}
+          <TablePager {...pg.pager} />
         </Stack>
       ) : (
         <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
@@ -184,11 +204,11 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
               </TableRow>
             </TableHead>
             <TableBody>
-              {rows.map((r) => {
+              {pg.pageRows.map((r) => {
                 const deleted = !!r.deletedAt;
                 return (
                 <TableRow key={r.id} hover sx={{ cursor: 'pointer', opacity: deleted ? 0.55 : 1 }} onClick={() => setDetail(r)}>
-                  <TableCell sx={{ whiteSpace: 'nowrap', textDecoration: deleted ? 'line-through' : 'none' }}>{new Date(r.visitAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap', textDecoration: deleted ? 'line-through' : 'none' }}>{formatDateTime(r.visitAt)}</TableCell>
                   <TableCell sx={{ textDecoration: deleted ? 'line-through' : 'none' }}>{r.customerName}</TableCell>
                   <TableCell>{purposeEmoji(r.purpose)} {purposeLabel(r.purpose)}{r.onlineChannel ? ` · ${channelLabel(r.onlineChannel)}` : ''}{r.location === 'project' && r.locationDetail ? ` · 📍 ${r.locationDetail}` : ''}</TableCell>
                   <TableCell sx={{ maxWidth: 240, whiteSpace: 'pre-wrap' }}>{r.note || '-'}</TableCell>
@@ -215,7 +235,7 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                       </>
                     ) : (
                       <>
-                        <Chip className="pdf-hide" size="small" variant="filled" color={r.status === 'completed' ? 'success' : 'warning'}
+                        <Chip className="pdf-hide" size="small" variant="filled" color={statusColor(r.status === 'completed' ? 'completed' : 'pending')}
                           label={r.status === 'completed' ? '✓ Completed' : '● Pending'} sx={{ fontWeight: 700 }} />
                         <span className={`pdf-only ${r.status === 'completed' ? 'pdf-st-ok' : 'pdf-st-warn'}`}>
                           {r.status === 'completed' ? '✓ Completed' : '● Pending'}
@@ -239,6 +259,7 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
               })}
             </TableBody>
           </Table>
+          <TablePager {...pg.pager} />
         </Paper>
       ))}
 
@@ -250,7 +271,7 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
         <DialogTitle>Delete office visit?</DialogTitle>
         <DialogContent>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-            {deleteFor?.customerName} · {new Date(deleteFor?.visitAt ?? Date.now()).toLocaleDateString('en-GB')}. It will be removed from reporting but kept (marked "Deleted") for the record. A reason is required.
+            {deleteFor?.customerName} · {formatDate(deleteFor?.visitAt ?? Date.now())}. It will be removed from reporting but kept (marked "Deleted") for the record. A reason is required.
           </Typography>
           <TextField label="Reason for deletion *" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)}
             fullWidth multiline minRows={2} autoFocus />
@@ -274,7 +295,7 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
             </DialogTitle>
             <DialogContent dividers>
               <Stack spacing={1}>
-                <Typography variant="body2" color="text.secondary">{detail.visitNo} · {new Date(detail.visitAt).toLocaleString('en-GB')}</Typography>
+                <Typography variant="body2" color="text.secondary">{detail.visitNo} · {formatDateTime(detail.visitAt)}</Typography>
                 {detail.agencyName && <Typography variant="body2">🏢 {detail.agencyName}</Typography>}
                 {detail.saleName && <Typography variant="body2">👤 Sales: {detail.saleName}</Typography>}
                 {detail.customerPhone && <Typography variant="body2">📞 {detail.customerPhone}</Typography>}

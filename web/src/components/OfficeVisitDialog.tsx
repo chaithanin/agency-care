@@ -14,6 +14,7 @@ import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import { api } from '../api/client';
 import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, OfficeVisitHistory, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, LOCATIONS, CUSTOMER_KINDS, BROUGHT_CUSTOMER, INTERESTED_QUOTA, ONLINE_CHANNELS, ONLINE_CHANNEL_KEYS, HEARD_CHANNELS } from '../api/officeVisits';
 import { useAuth } from '../auth/AuthContext';
+import { formatDateTime } from '../utils/format';
 import ProjectMultiSelect from './ProjectMultiSelect';
 import { PROJECTS } from '../api/projects';
 
@@ -439,7 +440,7 @@ export default function OfficeVisitDialog({
                   {history.map((h, i) => (
                     <Box key={i} sx={{ borderLeft: '2px solid', borderColor: 'divider', pl: 1.5 }}>
                       <Typography variant="caption" color="text.secondary">
-                        {new Date(h.at).toLocaleString('en-GB')} · <b>{h.by}</b> · {h.action}
+                        {formatDateTime(h.at)} · <b>{h.by}</b> · {h.action}
                       </Typography>
                       {h.changes?.length > 0 && (
                         <Typography variant="caption" sx={{ display: 'block' }}>Changed: {h.changes.join(', ')}</Typography>

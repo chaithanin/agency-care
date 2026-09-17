@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useState, type CSSProperties } from 'react';
 import {
   Box, Typography, Paper, Stack, TextField, MenuItem, Button, Chip,
-  Table, TableBody, TableCell, TableContainer, TableHead, TableRow, CircularProgress, Alert,
+  Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
 } from '@mui/material';
 import DownloadIcon from '@mui/icons-material/Download';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
 import { api, errMsg } from '../api/client';
 import { exportTableToPdf } from '../utils/exportPdf';
+import { statusLabel } from '../utils/status';
+import { formatDate } from '../utils/format';
+import { TableSkeleton } from '../components/Skeletons';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
 
 type Row = {
   planId: string; visitDate: string; agency: string; agencyCode: string; sales: string;
@@ -20,6 +27,7 @@ type Kpi = {
 };
 type EmpOpt = { id: string; name: string };
 
+// CSV / PDF export format (on-screen uses the shared formatDate, same Bangkok day)
 const fmtDate = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: '2-digit', timeZone: 'Asia/Bangkok' }) : '—');
 const todayStr = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
 const daysAgo = (n: number) => { const d = new Date(); d.setDate(d.getDate() - n); return d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' }); };
@@ -37,6 +45,8 @@ export default function VisitSummaryReportPage() {
   const [employeeId, setEmployeeId] = useState('');
   const [result, setResult] = useState('');
   const [q, setQ] = useState('');
+  const pg = usePagination(rows, 'visit-summary');
+  const screenDate = (iso: string | null) => formatDate(iso, { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Bangkok' });
 
   useEffect(() => {
     api.get('/employees').then((r) => setEmps(Array.isArray(r.data) ? r.data : [])).catch(() => {});
@@ -106,12 +116,11 @@ export default function VisitSummaryReportPage() {
         <Button variant="contained" color="error" startIcon={<PictureAsPdfIcon />} onClick={exportPdf} disabled={!rows.length}>Export PDF</Button>
       </Stack>
 
-      {err && <Alert severity="error" sx={{ mb: 2 }}>{err}</Alert>}
-      {loading && <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box>}
+      {err && !loading && <LoadError what="the visit summary" error={err} onRetry={load} />}
 
-      {!loading && (
+      {!err && (
         <>
-          <Typography fontSize={13} color="text.secondary" sx={{ mb: 1 }}>{rows.length} visits</Typography>
+          {!loading && <Typography fontSize={13} color="text.secondary" sx={{ mb: 1 }}>{rows.length} visits</Typography>}
           <TableContainer component={Paper} variant="outlined">
             <Table size="small" stickyHeader>
               <TableHead>
@@ -120,21 +129,27 @@ export default function VisitSummaryReportPage() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {rows.map((r) => (
+                {loading && <TableSkeleton cols={8} />}
+                {!loading && pg.pageRows.map((r) => (
                   <TableRow key={r.planId} hover>
-                    <TableCell>{fmtDate(r.visitDate)}</TableCell>
+                    <TableCell>{screenDate(r.visitDate)}</TableCell>
                     <TableCell><Typography fontSize={12.5} fontWeight={600} noWrap>{r.agency}</Typography>{r.contact && <Typography fontSize={11} color="text.secondary">{r.contact}</Typography>}</TableCell>
                     <TableCell>{r.sales}</TableCell>
                     <TableCell><Typography fontSize={12} noWrap sx={{ maxWidth: 140 }}>{r.purpose ?? '—'}</Typography></TableCell>
                     <TableCell><Typography fontSize={12} sx={{ maxWidth: 260 }}>{r.conversationSummary ?? '—'}</Typography></TableCell>
-                    <TableCell>{r.result ? <Chip size="small" label={r.result} color={r.result === 'success' ? 'success' : r.result === 'follow_up' ? 'warning' : 'default'} sx={{ height: 20, fontSize: 11 }} /> : '—'}</TableCell>
+                    <TableCell>{r.result ? <Chip size="small" label={statusLabel(r.result)} color={r.result === 'success' ? 'success' : r.result === 'follow_up' ? 'warning' : 'default'} sx={{ height: 20, fontSize: 11 }} /> : '—'}</TableCell>
                     <TableCell><Typography fontSize={12}>{r.nextAction ?? '—'}</Typography></TableCell>
-                    <TableCell><Typography fontSize={12} color={r.followUpDate ? 'text.primary' : 'text.disabled'}>{fmtDate(r.followUpDate)}</Typography></TableCell>
+                    <TableCell><Typography fontSize={12} color={r.followUpDate ? 'text.primary' : 'text.disabled'}>{screenDate(r.followUpDate)}</Typography></TableCell>
                   </TableRow>
                 ))}
-                {rows.length === 0 && <TableRow><TableCell colSpan={8}><Typography fontSize={13} color="text.disabled" sx={{ textAlign: 'center', py: 3 }}>No data matches the filters</Typography></TableCell></TableRow>}
+                {!loading && rows.length === 0 && (
+                  <TableRow><TableCell colSpan={8}>
+                    <EmptyState title="No matching visits" message="Try widening the date range or clearing the Sales, Result or search filters." />
+                  </TableCell></TableRow>
+                )}
               </TableBody>
             </Table>
+            <TablePager {...pg.pager} />
           </TableContainer>
         </>
       )}

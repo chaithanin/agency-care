@@ -56,6 +56,11 @@ import VisitEntriesReview from '../components/VisitEntriesReview';
 import WorkflowTemplateSelector from '../components/WorkflowTemplateSelector';
 import NextActionSection, { nextActionVisible } from '../components/NextActionSection';
 import { OFFICE_PURPOSES } from '../constants/purposes';
+import { statusColor, statusLabel } from '../utils/status';
+import { formatDate } from '../utils/format';
+import LoadError from '../components/LoadError';
+
+const fmtClock = (d: string) => new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
 interface Photo { id: string; url: string; phase: string }
 interface Checkin {
@@ -169,8 +174,14 @@ export default function VisitDetailPage() {
   const [editOpen, setEditOpen] = useState(false);
   const [completing, setCompleting] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [rsSaving, setRsSaving] = useState(false);
+  const [rsErr, setRsErr] = useState('');
 
-  const load = () => api.get(`/visits/plans/${id}`).then((r) => setPlan(r.data));
+  const load = () => {
+    setLoadError(null);
+    return api.get(`/visits/plans/${id}`).then((r) => setPlan(r.data)).catch((e) => setLoadError(errMsg(e)));
+  };
   useEffect(() => {
     load(); // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
@@ -216,13 +227,13 @@ export default function VisitDetailPage() {
   };
 
   const doReschedule = async () => {
-    if (!reason.trim()) return;
-    setError('');
+    if (!reason.trim()) { setRsErr('Enter the reason for rescheduling'); return; }
+    setError(''); setRsErr(''); setRsSaving(true);
     try {
       await api.post(`/visits/plans/${id}/reschedule`, { reason, newDate: newDate || undefined });
       setRsOpen(false); setReason(''); setNewDate('');
       await load();
-    } catch (e) { setError(errMsg(e)); }
+    } catch (e) { setRsErr(errMsg(e)); } finally { setRsSaving(false); }
   };
 
   const uploadWork = async (blob: Blob) => {
@@ -261,7 +272,7 @@ export default function VisitDetailPage() {
     } catch (e) { setError(errMsg(e)); } finally { setUploadingWork(false); }
   };
 
-  if (!plan) return <CircularProgress />;
+  if (!plan) return loadError ? <LoadError what="this visit" error={loadError} onRetry={load} /> : <CircularProgress />;
 
   return (
     <Box>
@@ -274,7 +285,7 @@ export default function VisitDetailPage() {
             </Typography>
             {plan.agency.phone && <Typography variant="body2">{t('c.phone')}: {plan.agency.phone}</Typography>}
             <Stack direction="row" spacing={1} mt={1} flexWrap="wrap" useFlexGap>
-              <Chip size="small" label={`${t('vd.statusLbl')}: ${plan.status}`} color={plan.status === 'done' ? 'success' : 'default'} />
+              <Chip size="small" label={`${t('vd.statusLbl')}: ${statusLabel(plan.status)}`} color={statusColor(plan.status, 'plan')} />
               {plan.agency.latitude != null ? (
                 <Chip size="small" color="success" clickable component="a"
                   href={`https://www.google.com/maps/search/?api=1&query=${plan.agency.latitude},${plan.agency.longitude}`}
@@ -343,7 +354,7 @@ export default function VisitDetailPage() {
               {busy ? t('vd.reading') : t('vd.checkinHere')}
             </Button>
             <Button variant="text" color="warning" startIcon={<EventBusyIcon />} sx={{ mt: 1 }}
-              onClick={() => { setError(''); setRsOpen(true); }}>
+              onClick={() => { setError(''); setRsErr(''); setRsOpen(true); }}>
               {t('vd.reschedule')}
             </Button>
           </Paper>
@@ -392,10 +403,11 @@ export default function VisitDetailPage() {
       )}
 
       {/* ---- Reschedule dialog ---- */}
-      <Dialog open={rsOpen} onClose={() => setRsOpen(false)} fullWidth maxWidth="xs">
+      <Dialog open={rsOpen} onClose={() => !rsSaving && setRsOpen(false)} fullWidth maxWidth="xs">
         <DialogTitle>{t('vd.reschedule')} — {plan.agency.name}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} mt={1}>
+            {rsErr && <Alert severity="error">{rsErr}</Alert>}
             <TextField label={t('vd.reason')} multiline minRows={2} value={reason}
               onChange={(e) => setReason(e.target.value)} required autoFocus />
             <TextField label={t('vd.newDate')} type="date" value={newDate}
@@ -403,8 +415,8 @@ export default function VisitDetailPage() {
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setRsOpen(false)}>{t('common.cancel')}</Button>
-          <Button variant="contained" color="warning" onClick={doReschedule} disabled={!reason.trim()}>{t('vd.confirmResched')}</Button>
+          <Button onClick={() => setRsOpen(false)} disabled={rsSaving}>{t('common.cancel')}</Button>
+          <Button variant="contained" color="warning" onClick={doReschedule} disabled={!reason.trim() || rsSaving}>{t('vd.confirmResched')}</Button>
         </DialogActions>
       </Dialog>
 
@@ -449,6 +461,7 @@ function CheckedInSection({
   const [actionPlan, setActionPlan] = useState(plan.report?.actionPlan ?? '');
   const [nextVisitDate, setNextVisitDate] = useState(plan.report?.nextVisitDate ? plan.report.nextVisitDate.slice(0, 10) : '');
   const [savingReport, setSavingReport] = useState(false);
+  const [savingContact, setSavingContact] = useState(false);
 
   // contact (person met)
   const [cName, setCName] = useState(checkin.contactName ?? '');
@@ -459,7 +472,7 @@ function CheckedInSection({
   const [tasks, setTasks] = useState<FollowUp[]>([]);
   const [ftTitle, setFtTitle] = useState('');
   const [ftDue, setFtDue] = useState('');
-  const loadTasks = () => api.get(`/visits/plans/${plan.id}/followups`).then((r) => setTasks(r.data));
+  const loadTasks = () => api.get(`/visits/plans/${plan.id}/followups`).then((r) => setTasks(r.data)).catch((e) => setErr(errMsg(e)));
   useEffect(() => { loadTasks(); /* eslint-disable-next-line */ }, [plan.id]);
 
   // Mandatory report gate (เฟส 1) — โชว์ว่าขาดอะไรก่อน Complete
@@ -510,11 +523,12 @@ function CheckedInSection({
     }
   };
   const saveContact = async () => {
-    setErr('');
+    setErr(''); setSavingContact(true);
     try { await api.patch(`/visits/checkins/${checkin.id}/contact`, { contactName: cName, contactPosition: cPos, contactPhone: cPhone }); await reload(); }
-    catch (e) { setErr(errMsg(e)); }
+    catch (e) { setErr(errMsg(e)); } finally { setSavingContact(false); }
   };
   const saveReport = async () => {
+    if (newLeads !== '' && !(Number(newLeads) >= 0)) { setErr('Enter the number of customers brought as 0 or more'); return; }
     setSavingReport(true); setErr('');
     try {
       await api.post(`/visits/plans/${plan.id}/report`, {
@@ -528,13 +542,16 @@ function CheckedInSection({
     } catch (e) { setErr(errMsg(e)); } finally { setSavingReport(false); }
   };
   const addTask = async () => {
-    if (!ftTitle.trim()) return;
+    if (!ftTitle.trim()) { setErr('Enter the follow-up task title'); return; }
     try {
       await api.post(`/visits/plans/${plan.id}/followups`, { title: ftTitle, dueDate: ftDue || undefined });
       setFtTitle(''); setFtDue(''); await loadTasks();
     } catch (e) { setErr(errMsg(e)); }
   };
-  const toggleTask = async (tid: string) => { await api.patch(`/visits/followups/${tid}/toggle`); await loadTasks(); };
+  const toggleTask = async (tid: string) => {
+    try { await api.patch(`/visits/followups/${tid}/toggle`); await loadTasks(); }
+    catch (e) { setErr(errMsg(e)); }
+  };
   const togglePurpose = (k: string) => setPurposes((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
 
   const dur = checkin.durationMinutes;
@@ -544,8 +561,8 @@ function CheckedInSection({
       <Alert severity={checkin.gpsStatus === 'in_area' || checkin.gpsStatus === 'no_gps' ? 'success' : 'warning'} sx={{ mb: 2 }}>
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
           <Chip size="small" color={gpsChipColor(checkin.gpsStatus)} label={checkin.gpsStatus === 'no_gps' ? 'No GPS' : t(gpsChipI18nKey(checkin.gpsStatus))} />
-          <span>{checkin.distanceMeters != null ? `${t('vd.distanceAway')} ${checkin.distanceMeters} ${t('vd.meters')} · ` : ''}{t('vd.checkinTime')} {new Date(checkin.checkinAt).toLocaleTimeString('th-TH')}</span>
-          {checkin.checkOutAt && <span>· {t('vd.checkoutTime')} {new Date(checkin.checkOutAt).toLocaleTimeString('th-TH')}</span>}
+          <span>{checkin.distanceMeters != null ? `${t('vd.distanceAway')} ${checkin.distanceMeters} ${t('vd.meters')} · ` : ''}{t('vd.checkinTime')} {fmtClock(checkin.checkinAt)}</span>
+          {checkin.checkOutAt && <span>· {t('vd.checkoutTime')} {fmtClock(checkin.checkOutAt)}</span>}
           {dur != null && <Chip size="small" label={`${t('vd.totalDur')} ${Math.floor(dur / 60)} ${t('vd.hours')} ${dur % 60} ${t('vd.minutes')}`} />}
           {checkin.isMockGps && <Chip size="small" color="error" label="⚠️ Fake GPS" />}
         </Stack>
@@ -586,7 +603,7 @@ function CheckedInSection({
           <TextField label={t('vd.contactName')} size="small" value={cName} onChange={(e) => setCName(e.target.value)} disabled={!isSales} fullWidth />
           <TextField label={t('vd.contactPos')} size="small" value={cPos} onChange={(e) => setCPos(e.target.value)} disabled={!isSales} fullWidth />
           <TextField label={t('c.phone')} size="small" value={cPhone} onChange={(e) => setCPhone(e.target.value)} disabled={!isSales} fullWidth />
-          {isSales && <Button onClick={saveContact} variant="contained">{t('common.save')}</Button>}
+          {isSales && <Button onClick={saveContact} variant="contained" disabled={savingContact}>{t('common.save')}</Button>}
         </Stack>
       </Paper>
 
@@ -673,7 +690,7 @@ function CheckedInSection({
         <Typography variant="h6" fontWeight={700} mb={1}>{t('vd.followup')}</Typography>
         {isSales && (
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} mb={1}>
-            <TextField label={t('vd.task')} size="small" value={ftTitle} onChange={(e) => setFtTitle(e.target.value)} fullWidth />
+            <TextField label={t('vd.task')} required size="small" value={ftTitle} onChange={(e) => setFtTitle(e.target.value)} fullWidth />
             <TextField label={t('vd.due')} type="date" size="small" value={ftDue} onChange={(e) => setFtDue(e.target.value)} InputLabelProps={{ shrink: true }} />
             <Button variant="contained" startIcon={<AddTaskIcon />} onClick={addTask}>{t('common.add')}</Button>
           </Stack>
@@ -691,7 +708,7 @@ function CheckedInSection({
                 }>
                 <ListItemText
                   primary={<span style={{ textDecoration: task.status === 'done' ? 'line-through' : 'none' }}>{task.title}</span>}
-                  secondary={task.dueDate ? `${t('vd.dueDate')} ${new Date(task.dueDate).toLocaleDateString('th-TH')}` : undefined}
+                  secondary={task.dueDate ? `${t('vd.dueDate')} ${formatDate(task.dueDate)}` : undefined}
                 />
               </ListItem>
             ))}
@@ -748,7 +765,7 @@ function RoutineVisitPlanSection({
   const [err, setErr] = useState('');
 
   const loadChecklist = () =>
-    api.get(`/visits/plans/${plan.id}/workflow`).then((r) => setChecklist(r.data.checklist.items));
+    api.get(`/visits/plans/${plan.id}/workflow`).then((r) => setChecklist(r.data.checklist.items)).catch((e) => setErr(errMsg(e)));
   useEffect(() => { loadChecklist(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [plan.id]);
 
   const togglePurpose = (p: string) => setPurpose((cur) => (cur.includes(p) ? cur.filter((x) => x !== p) : [...cur, p]));
@@ -913,11 +930,11 @@ function RoutineVisitCheckinPrompt({
             {busy ? t('vd.reading') : t('vd.checkinHere')}
           </Button>
           <Button variant="outlined" color="warning" size="large" fullWidth startIcon={<EventBusyOutlinedIcon />} sx={{ mt: 1 }}
-            onClick={() => { setReason(''); setUtcOpen(true); }}>
+            onClick={() => { setReason(''); setErr(''); setUtcOpen(true); }}>
             Unable to Check-in
           </Button>
           <Button variant="text" color="error" size="small" sx={{ mt: 1 }}
-            onClick={() => { setReason(''); setCancelOpen(true); }}>
+            onClick={() => { setReason(''); setErr(''); setCancelOpen(true); }}>
             Cancel Plan
           </Button>
         </>
@@ -929,6 +946,7 @@ function RoutineVisitCheckinPrompt({
           <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: 1 }}>
             You proceeded to the visit but could not check in. Enter a reason — you&apos;ll then record a Next Action, and the visit will be marked Cancelled.
           </Typography>
+          {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
           <TextField
             label="Reason *" multiline minRows={3} fullWidth autoFocus
             placeholder="e.g. Agency office closed, agency unreachable, ..."
@@ -949,6 +967,7 @@ function RoutineVisitCheckinPrompt({
           <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: 1 }}>
             This cancels the planned visit before check-in. The record is kept (marked Cancelled) and a reason is required. A future plan for this agency on another date stays possible.
           </Typography>
+          {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
           <TextField
             label="Cancellation reason *" multiline minRows={3} fullWidth autoFocus
             placeholder="e.g. Plan no longer needed, agency requested to reschedule, ..."
@@ -1032,8 +1051,8 @@ function RoutineVisitCheckedInSection({
       <Alert severity={checkin.gpsStatus === 'in_area' || checkin.gpsStatus === 'no_gps' ? 'success' : 'warning'} sx={{ mb: 2 }}>
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
           <Chip size="small" color={gpsChipColor(checkin.gpsStatus)} label={checkin.gpsStatus === 'no_gps' ? 'No GPS' : t(gpsChipI18nKey(checkin.gpsStatus))} />
-          <span>{t('vd.checkinTime')} {new Date(checkin.checkinAt).toLocaleTimeString('th-TH')}</span>
-          {checkin.checkOutAt && <span>· {t('vd.checkoutTime')} {new Date(checkin.checkOutAt).toLocaleTimeString('th-TH')}</span>}
+          <span>{t('vd.checkinTime')} {fmtClock(checkin.checkinAt)}</span>
+          {checkin.checkOutAt && <span>· {t('vd.checkoutTime')} {fmtClock(checkin.checkOutAt)}</span>}
         </Stack>
       </Alert>
 
@@ -1278,8 +1297,8 @@ function CallTextStage({
 
           <Divider />
           <Stack direction="row" spacing={1} justifyContent="center">
-            <Button color="warning" size="small" onClick={() => { setReason(''); setUnableOpen(true); }}>Unable to Call / Text</Button>
-            <Button color="error" size="small" onClick={() => { setReason(''); setCancelOpen(true); }}>Cancel Plan</Button>
+            <Button color="warning" size="small" onClick={() => { setReason(''); setErr(''); setUnableOpen(true); }}>Unable to Call / Text</Button>
+            <Button color="error" size="small" onClick={() => { setReason(''); setErr(''); setCancelOpen(true); }}>Cancel Plan</Button>
           </Stack>
         </Stack>
       ) : <Typography variant="body2" color="text.secondary">Awaiting the Sales rep to record the Call / Text.</Typography>}
@@ -1290,6 +1309,7 @@ function CallTextStage({
           <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: 1 }}>
             You could not complete the communication. Enter a reason — you&apos;ll then record a Next Action and the activity will be marked Cancelled (C ✕).
           </Typography>
+          {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
           <TextField label="Reason *" multiline minRows={3} fullWidth autoFocus value={reason} onChange={(e) => setReason(e.target.value)} />
         </DialogContent>
         <DialogActions>
@@ -1304,6 +1324,7 @@ function CallTextStage({
           <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: 1 }}>
             This cancels the plan before the communication (Matrix P ✕). The record is kept and a reason is required. A future plan on another date stays possible.
           </Typography>
+          {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
           <TextField label="Cancellation reason *" multiline minRows={3} fullWidth autoFocus value={reason} onChange={(e) => setReason(e.target.value)} />
         </DialogContent>
         <DialogActions>

@@ -52,6 +52,13 @@ import AgencyCard from '../components/AgencyCard';
 import { useAuth } from '../auth/AuthContext';
 import { openSiteVisitReport } from '../utils/siteVisitReport';
 import { ddmmyy } from '../utils/exportName';
+import { statusColor } from '../utils/status';
+import { formatDate } from '../utils/format';
+import { TableSkeleton, ListSkeleton } from '../components/Skeletons';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface DashboardSummary {
@@ -106,20 +113,12 @@ interface AiInsight {
 }
 
 // ─── Constants ───────────────────────────────────────────────────────────────
-const STATUS_COLOR: Record<string, 'default' | 'success' | 'warning' | 'error' | 'info' | 'primary'> = {
-  pending: 'warning', waiting_confirmation: 'info', confirmed: 'primary',
-  rescheduled: 'default', on_route: 'primary', done: 'success',
-  postponed: 'default', cancelled: 'error',
-};
 const STATUS_LABEL_KEY: Record<string, string> = {
   pending: 'svr.statusPending', waiting_confirmation: 'svr.statusWaitingConfirm', confirmed: 'svr.statusConfirmed',
   rescheduled: 'svr.statusRescheduled', on_route: 'svr.statusOnRoute', done: 'svr.statusDone',
   postponed: 'svr.statusPostponed', cancelled: 'svr.statusCancelled',
 };
 const INTEREST_LABEL_KEY: Record<string, string> = { high: 'svr.interestHigh', medium: 'svr.interestMedium', low: 'svr.interestLow' };
-const INTEREST_COLOR: Record<string, 'success' | 'warning' | 'error'> = {
-  high: 'success', medium: 'warning', low: 'error',
-};
 const PURPOSE_KEYS: Record<string, string> = {
   introduce_project: 'svr.purposeIntroProject',
   update_promotion: 'svr.purposeUpdatePromo',
@@ -178,8 +177,9 @@ function NotApplicable({ expected }: { expected: boolean }) {
   );
 }
 
+// CSV / PDF export date format only — on-screen dates use the shared formatDate
 const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('th-TH', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '-';
-const fmtTime = (d?: string) => d ? new Date(d).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '-';
+const fmtTime = (d?: string) => d ? new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '-';
 
 const thisMonthRange = () => {
   const now = new Date();
@@ -320,7 +320,7 @@ function VisitDetailDialog({ row, onClose }: { row: ReportRow | null; onClose: (
         <Box>
           <Typography fontWeight={800}>{row.agency.code} — {row.agency.name}</Typography>
           <Typography variant="caption" color="text.secondary">
-            {fmtDate(row.planDate)} · {row.employee.name} · <Chip size="small" label={t(STATUS_LABEL_KEY[row.status] ?? row.status)} color={STATUS_COLOR[row.status] ?? 'default'} />
+            {formatDate(row.planDate)} · {row.employee.name} · <Chip size="small" label={t(STATUS_LABEL_KEY[row.status] ?? row.status)} color={statusColor(row.status, 'plan')} />
           </Typography>
         </Box>
         <IconButton onClick={onClose}><Close /></IconButton>
@@ -424,10 +424,10 @@ function VisitDetailDialog({ row, onClose }: { row: ReportRow | null; onClose: (
                 <Grid container spacing={2}>
                   <InfoItem label={t('svr.interest')}
                     value={row.report.interestLevel
-                      ? <Chip size="small" label={t(INTEREST_LABEL_KEY[row.report.interestLevel])} color={INTEREST_COLOR[row.report.interestLevel]} />
+                      ? <Chip size="small" label={t(INTEREST_LABEL_KEY[row.report.interestLevel])} color={statusColor(row.report.interestLevel, 'interest')} />
                       : '-'} />
                   <InfoItem label={t('svr.newLead')} value={row.report.newLeads != null ? `${row.report.newLeads} ${t('svr.personUnit')}` : '-'} />
-                  <InfoItem label={t('svr.nextAppt')} value={fmtDate(row.report.nextVisitDate)} />
+                  <InfoItem label={t('svr.nextAppt')} value={formatDate(row.report.nextVisitDate)} />
                   {row.report.summary && (
                     <Grid item xs={12}>
                       <Typography variant="caption" color="text.secondary">{t('svr.summaryLabel')}</Typography>
@@ -459,7 +459,7 @@ function VisitDetailDialog({ row, onClose }: { row: ReportRow | null; onClose: (
                   <Stack key={t.id} direction="row" alignItems="center" spacing={1}>
                     <PendingActions fontSize="small" color="warning" />
                     <Typography variant="body2">{t.title}</Typography>
-                    {t.dueDate && <Chip size="small" label={fmtDate(t.dueDate)} variant="outlined" />}
+                    {t.dueDate && <Chip size="small" label={formatDate(t.dueDate)} variant="outlined" />}
                   </Stack>
                 ))}
               </Stack>
@@ -573,6 +573,7 @@ export default function SiteVisitReportPage() {
   const [rows, setRows] = useState<ReportRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const pg = usePagination(rows, 'site-visit-report');
 
   // Detail dialog
   const [selected, setSelected] = useState<ReportRow | null>(null);
@@ -632,7 +633,7 @@ export default function SiteVisitReportPage() {
         const all: { id: string; name: string; code: string; position?: string }[] = r.data;
         setEmployees(all.filter((e) => e.position === 'sales' || !e.position));
         setClosers(all.filter((e) => e.position === 'closer'));
-      });
+      }).catch(() => { /* filter options only */ });
     }
   }, [isManager]);
 
@@ -667,6 +668,11 @@ export default function SiteVisitReportPage() {
   // Sale dropdown: for closer, only show their team members (backend handles this via closerId filter,
   // but for the dropdown we show all sales from the loaded list)
   const saleOptions = employees;
+  const { from: _f, to: _t, ...narrowing } = appliedFilters;
+  const hasNarrowingFilters = Object.entries(narrowing).some(([k, v]) => !!v && !(k === 'closerId' && closerFilterLocked));
+  const emptyState = hasNarrowingFilters
+    ? <EmptyState title="No matching visits" message="Try clearing some filters or widening the date range." />
+    : <EmptyState title={t('svr.noData')} message="No visits in this date range. Pick another date, or use This Month in the filters." />;
 
   return (
     <Box>
@@ -878,14 +884,13 @@ export default function SiteVisitReportPage() {
             {t('svr.visitReport')} {rows.length > 0 && `(${rows.length} ${t('svr.itemUnit')})`}
           </Typography>
         </Stack>
-        {loading && <LinearProgress />}
-        {error && <Alert severity="error" sx={{ m: 2 }}>{error}</Alert>}
+        {loading && rows.length > 0 && <LinearProgress />}
+        {error && <Box sx={{ px: 2 }}><LoadError what="the visit report" error={error} onRetry={() => loadReport(appliedFilters)} /></Box>}
         {isMobile ? (
           <Stack spacing={1} sx={{ p: 1 }}>
-            {!loading && rows.length === 0 && (
-              <Typography align="center" color="text.secondary" sx={{ py: 4 }}>{t('svr.noData')}</Typography>
-            )}
-            {rows.map((r) => {
+            {loading && rows.length === 0 && <ListSkeleton />}
+            {!loading && !error && rows.length === 0 && emptyState}
+            {pg.pageRows.map((r) => {
               const photoCount = (r.checkin?.photos.length ?? 0) + r.workPhotos.length;
               return (
                 <Paper key={r.id} variant="outlined" sx={{ p: 1.5 }}>
@@ -894,10 +899,10 @@ export default function SiteVisitReportPage() {
                       <Typography variant="body2" fontWeight={700}>{r.agency.code}</Typography>
                       <Typography variant="caption" color="text.secondary">{r.agency.name}</Typography>
                     </Box>
-                    <Chip size="small" label={t(STATUS_LABEL_KEY[r.status] ?? r.status)} color={STATUS_COLOR[r.status] ?? 'default'} />
+                    <Chip size="small" label={t(STATUS_LABEL_KEY[r.status] ?? r.status)} color={statusColor(r.status, 'plan')} />
                   </Stack>
                   <Stack spacing={0.5} mt={1}>
-                    <Typography variant="caption" color="text.secondary">{t('pl2.date')}: {fmtDate(r.planDate)}</Typography>
+                    <Typography variant="caption" color="text.secondary">{t('pl2.date')}: {formatDate(r.planDate)}</Typography>
                     <Typography variant="caption" color="text.secondary">Sales: {r.employee.name}</Typography>
                     {isManager && (
                       <Typography variant="caption" color="text.secondary">Closer: {r.closer?.name ?? '-'}</Typography>
@@ -964,20 +969,21 @@ export default function SiteVisitReportPage() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {!loading && rows.length === 0 && (
+              {loading && rows.length === 0 && <TableSkeleton cols={isManager ? 14 : 13} />}
+              {!loading && !error && rows.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={isManager ? 14 : 13} align="center" sx={{ py: 4, color: 'text.secondary' }}>
-                    {t('svr.noData')}
+                  <TableCell colSpan={isManager ? 14 : 13}>
+                    {emptyState}
                   </TableCell>
                 </TableRow>
               )}
-              {rows.map((r) => {
+              {pg.pageRows.map((r) => {
                 const photoCount = (r.checkin?.photos.length ?? 0) + r.workPhotos.length;
                 const needsCheckin = expectsCheckin(r.actionType);
                 const rowNote = rowSummary(r); // อย่าตั้งชื่อ summary — ชนกับ state ของ dashboard
                 return (
                   <TableRow key={r.id} hover>
-                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{fmtDate(r.planDate)}</TableCell>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(r.planDate)}</TableCell>
                     <TableCell>
                       <Box
                         onClick={() => setAgencyFor({ id: r.agency.id, name: r.agency.name })}
@@ -1008,7 +1014,7 @@ export default function SiteVisitReportPage() {
                         : <Typography variant="caption" color="text.disabled">—</Typography>}
                     </TableCell>
                     <TableCell>
-                      <Chip size="small" label={t(STATUS_LABEL_KEY[r.status] ?? r.status)} color={STATUS_COLOR[r.status] ?? 'default'} />
+                      <Chip size="small" label={t(STATUS_LABEL_KEY[r.status] ?? r.status)} color={statusColor(r.status, 'plan')} />
                     </TableCell>
                     <TableCell align="center">
                       {r.checkin ? (
@@ -1074,6 +1080,7 @@ export default function SiteVisitReportPage() {
           </Table>
         </Box>
         )}
+        <TablePager {...pg.pager} />
       </Paper>
 
       {/* ── Section 4: Detail Dialog ── */}
@@ -1103,6 +1110,7 @@ function KpiDrillDialog({ kpi, date, rows, totalPhotos, onClose, onPick }: {
   kpi: KpiKey | null; date: string; rows: ReportRow[]; totalPhotos: number;
   onClose: () => void; onPick: (r: ReportRow) => void;
 }) {
+  const { t } = useT();
   if (!kpi) return null;
   const list = rows.filter(KPI_FILTER[kpi]);
   return (
@@ -1111,7 +1119,7 @@ function KpiDrillDialog({ kpi, date, rows, totalPhotos, onClose, onPick }: {
         <Box>
           <Typography fontWeight={700}>{KPI_TITLE[kpi]}</Typography>
           <Typography variant="caption" color="text.secondary">
-            {fmtDate(date)} · {list.length} visit(s)
+            {formatDate(date)} · {list.length} visit(s)
             {kpi === 'photosUploaded' && ` · ${totalPhotos} photo(s) in total`}
           </Typography>
         </Box>
@@ -1119,7 +1127,7 @@ function KpiDrillDialog({ kpi, date, rows, totalPhotos, onClose, onPick }: {
       </DialogTitle>
       <DialogContent dividers>
         {list.length === 0 ? (
-          <Typography color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>Nothing to show for this day.</Typography>
+          <EmptyState title="Nothing to show for this day" message="Pick another date on the daily overview." />
         ) : (
           <Table size="small">
             <TableHead>
@@ -1141,7 +1149,7 @@ function KpiDrillDialog({ kpi, date, rows, totalPhotos, onClose, onPick }: {
                   </TableCell>
                   <TableCell><Typography variant="body2">{r.employee.name}</Typography></TableCell>
                   <TableCell><Chip size="small" variant="outlined" label={activityLabel(r.actionType)} /></TableCell>
-                  <TableCell><Chip size="small" label={r.status} /></TableCell>
+                  <TableCell><Chip size="small" label={t(STATUS_LABEL_KEY[r.status] ?? r.status)} color={statusColor(r.status, 'plan')} /></TableCell>
                   <TableCell align="center">{(r.checkin?.photos.length ?? 0) + r.workPhotos.length || '—'}</TableCell>
                   <TableCell>
                     <Typography variant="caption" sx={{
@@ -1179,7 +1187,7 @@ function NoteDialog({ row, onClose }: { row: ReportRow | null; onClose: () => vo
         <Box>
           <Typography fontWeight={700}>Note / Summary</Typography>
           <Typography variant="caption" color="text.secondary">
-            {row.agency.name} · {row.employee.name} · {fmtDate(row.planDate)}
+            {row.agency.name} · {row.employee.name} · {formatDate(row.planDate)}
           </Typography>
         </Box>
         <IconButton onClick={onClose} size="small"><Close /></IconButton>
@@ -1217,7 +1225,7 @@ function NoteDialog({ row, onClose }: { row: ReportRow | null; onClose: () => vo
                 {(row.conversationLogs ?? []).map((c) => (
                   <Paper key={c.id} variant="outlined" sx={{ p: 1 }}>
                     <Typography variant="caption" color="text.secondary">
-                      {c.authorName} · {fmtDate(c.createdAt)}
+                      {c.authorName} · {formatDate(c.createdAt)}
                     </Typography>
                     {c.topic && <Typography variant="body2" fontWeight={600}>{c.topic}</Typography>}
                     {c.details && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{c.details}</Typography>}

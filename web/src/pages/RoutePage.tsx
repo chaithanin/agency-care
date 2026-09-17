@@ -14,7 +14,10 @@ import {
   LinearProgress,
 } from '@mui/material';
 import DirectionsIcon from '@mui/icons-material/Directions';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
+import { statusColor } from '../utils/status';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
 import { useT } from '../i18n';
 
 interface Stop {
@@ -38,13 +41,14 @@ export default function RoutePage() {
   const [date, setDate] = useState(todayStr());
   const [data, setData] = useState<RoutePlan | null>(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const load = (d: string) => {
-    setLoading(true);
-    api.get('/route', { params: { date: d } }).then((r) => {
-      setData(r.data);
-      setLoading(false);
-    });
+    setLoading(true); setError(null);
+    api.get('/route', { params: { date: d } })
+      .then((r) => setData(r.data))
+      .catch((e) => { setData(null); setError(errMsg(e)); })
+      .finally(() => setLoading(false));
   };
   useEffect(() => {
     load(date);
@@ -61,6 +65,7 @@ export default function RoutePage() {
       </Stack>
 
       {loading && <LinearProgress />}
+      {error && <LoadError what="the route" error={error} onRetry={() => load(date)} />}
 
       {data && (
         <Paper sx={{ p: 2 }}>
@@ -88,14 +93,14 @@ export default function RoutePage() {
           )}
 
           {data.stops.length === 0 ? (
-            <Typography color="text.secondary">{t('rt.noJobs')}</Typography>
+            <EmptyState title={t('rt.noJobs')} message="Visits planned for this date that have GPS coordinates will appear here." />
           ) : (
             <List dense>
               {data.stops.map((s) => (
                 <ListItem key={s.order} divider>
                   <Chip size="small" label={s.order} color="primary" sx={{ mr: 2 }} />
                   <ListItemText primary={s.name} secondary={s.code} />
-                  {s.status === 'done' && <Chip size="small" color="success" label={t('c.done')} />}
+                  {s.status === 'done' && <Chip size="small" color={statusColor(s.status, 'plan')} label={t('c.done')} />}
                 </ListItem>
               ))}
             </List>

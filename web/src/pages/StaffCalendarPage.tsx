@@ -11,6 +11,9 @@ import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import EventNoteIcon from '@mui/icons-material/EventNote';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { formatDate } from '../utils/format';
+import { confirmAction } from '../components/confirm';
+import LoadError from '../components/LoadError';
 
 interface Sched {
   id: string; employeeId: string; employeeName: string; date: string;
@@ -62,6 +65,7 @@ export default function StaffCalendarPage() {
   const [items, setItems] = useState<Sched[]>([]);
   const [emps, setEmps] = useState<Emp[]>([]);
   const [err, setErr] = useState('');
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [dayOpen, setDayOpen] = useState<string | null>(null);   // yyyy-mm-dd
   const [form, setForm] = useState(emptyForm);
   const [busy, setBusy] = useState(false);
@@ -84,8 +88,9 @@ export default function StaffCalendarPage() {
   const load = useCallback(() => {
     if (!days.length) return;
     const from = ymd(days[0]); const to = ymd(days[days.length - 1]);
+    setLoadError(null);
     api.get<Sched[]>('/staff-schedules', { params: { from, to } })
-      .then((r) => setItems(r.data ?? [])).catch((e) => setErr(errMsg(e)));
+      .then((r) => setItems(r.data ?? [])).catch((e) => setLoadError(errMsg(e)));
   }, [days]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { api.get<Emp[]>('/employees').then((r) => setEmps(r.data ?? [])).catch(() => {}); }, []);
@@ -104,15 +109,15 @@ export default function StaffCalendarPage() {
   const isReadOnly = (s: Sched) => s.source && s.source !== 'schedule';
 
   const title = mode === 'week'
-    ? `${days[0]?.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} – ${days[6]?.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`
-    : cursor.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+    ? `${formatDate(days[0], { day: 'numeric', month: 'short' })} – ${formatDate(days[6], { day: 'numeric', month: 'short', year: 'numeric' })}`
+    : formatDate(cursor, { month: 'long', year: 'numeric' });
   const shift = (n: number) => setCursor((c) => (mode === 'week' ? addDays(c, 7 * n) : new Date(c.getFullYear(), c.getMonth() + n, 1)));
 
   const openDay = (d: Date) => { setForm({ ...emptyForm }); setDayOpen(ymd(d)); setErr(''); };
   const editEntry = (s: Sched) => setForm({ id: s.id, employeeId: s.employeeId, type: s.type, startTime: s.startTime ?? '', endTime: s.endTime ?? '', note: s.note ?? '' });
 
   const save = async () => {
-    if (!form.employeeId) { setErr('Please choose an employee'); return; }
+    if (!form.employeeId) { setErr('Choose the employee this entry is for'); return; }
     setBusy(true); setErr('');
     try {
       const payload = { employeeId: form.employeeId, date: dayOpen, type: form.type, startTime: form.startTime || null, endTime: form.endTime || null, note: form.note || null };
@@ -122,7 +127,7 @@ export default function StaffCalendarPage() {
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
   const del = async (id: string) => {
-    if (!window.confirm('Delete this schedule entry?')) return;
+    if (!(await confirmAction({ title: 'Delete this schedule entry?', message: "The entry will be removed from the staff calendar. This can't be undone.", destructive: true }))) return;
     setBusy(true);
     try { await api.delete(`/staff-schedules/${id}`); load(); if (form.id === id) setForm({ ...emptyForm }); }
     catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
@@ -146,6 +151,7 @@ export default function StaffCalendarPage() {
         </ToggleButtonGroup>
       </Stack>
 
+      {loadError && <LoadError what="staff schedules" error={loadError} onRetry={load} />}
       {err && !dayOpen && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
 
       <Paper variant="outlined" sx={{ p: 1.5 }}>
@@ -195,7 +201,7 @@ export default function StaffCalendarPage() {
 
       {/* Day dialog — list + add/edit (admin) */}
       <Dialog open={!!dayOpen} onClose={() => { setDayOpen(null); setForm({ ...emptyForm }); }} maxWidth="sm" fullWidth>
-        <DialogTitle>{dayOpen && new Date(`${dayOpen}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</DialogTitle>
+        <DialogTitle>{dayOpen && formatDate(`${dayOpen}T00:00:00`, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</DialogTitle>
         <DialogContent dividers>
           {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
           {dayEntries.length === 0 && <Typography variant="body2" color="text.secondary">No schedule entries yet.</Typography>}
@@ -232,7 +238,7 @@ export default function StaffCalendarPage() {
               <Divider sx={{ my: 1.5 }} />
               <Typography variant="subtitle2" fontWeight={700} gutterBottom>{form.id ? 'Edit entry' : 'Add entry'}</Typography>
               <Stack spacing={1.5}>
-                <TextField select size="small" label="Employee" value={form.employeeId} onChange={(e) => setForm((f) => ({ ...f, employeeId: e.target.value }))} fullWidth>
+                <TextField select required size="small" label="Employee" value={form.employeeId} onChange={(e) => setForm((f) => ({ ...f, employeeId: e.target.value }))} fullWidth>
                   {emps.map((e) => <MenuItem key={e.id} value={e.id}>{e.name}{e.code ? ` (${e.code})` : ''}</MenuItem>)}
                 </TextField>
                 <ToggleButtonGroup size="small" exclusive value={form.type} onChange={(_, v) => v && setForm((f) => ({ ...f, type: v }))} fullWidth>

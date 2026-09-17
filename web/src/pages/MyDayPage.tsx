@@ -16,7 +16,12 @@ import {
 } from '@mui/material';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
+import { statusColor, statusLabel } from '../utils/status';
+import { formatDate } from '../utils/format';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { toast } from '../components/toast';
 import { useT } from '../i18n';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import OfficeVisitDialog from '../components/OfficeVisitDialog';
@@ -80,6 +85,7 @@ export default function MyDayPage() {
   const [userOpts, setUserOpts] = useState<UserOpt[]>([]);
   const [data, setData] = useState<MyDay | null>(null);
   const [editVisit, setEditVisit] = useState<OfficeVisit | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const nav = useNavigate();
 
   useEffect(() => {
@@ -89,7 +95,12 @@ export default function MyDayPage() {
       .catch(() => {});
   }, [isManager]);
 
-  const load = () => api.get('/scheduling/my-day', { params: { from, to, ...(saleId ? { saleId: saleId.id } : {}) } }).then((r) => setData(r.data));
+  const load = () => {
+    setLoadError(null);
+    return api.get('/scheduling/my-day', { params: { from, to, ...(saleId ? { saleId: saleId.id } : {}) } })
+      .then((r) => setData(r.data))
+      .catch((e) => setLoadError(errMsg(e)));
+  };
   useEffect(() => {
     setData(null);
     load();
@@ -97,9 +108,10 @@ export default function MyDayPage() {
   }, [from, to, saleId]);
 
   const openOfficeVisit = async (id: string) => {
-    try { setEditVisit(await officeVisitsApi.get(id)); } catch { /* ignore */ }
+    try { setEditVisit(await officeVisitsApi.get(id)); } catch (e) { toast.error(errMsg(e)); }
   };
 
+  if (loadError && !data) return <LoadError what="your day" error={loadError} onRetry={load} />;
   if (!data) return <LinearProgress />;
   if (data.error) return <Typography color="error">{data.error}</Typography>;
 
@@ -110,13 +122,11 @@ export default function MyDayPage() {
   // A cancelled / rescheduled / postponed plan must show its real state, not fall through to "Pending".
   const visitStatus = (v: Visit) =>
     v.status === 'done'
-      ? { c: 'success' as const, l: v.workflowTemplate === 'call_appointment' ? t('my.calledSt') : t('my.visitedSt') }
-      : v.status === 'cancelled' ? { c: 'error' as const, l: 'Cancelled' }
-        : v.status === 'rescheduled' ? { c: 'warning' as const, l: 'Rescheduled' }
-          : v.status === 'postponed' ? { c: 'warning' as const, l: 'Postponed' }
-            : v.checkedOut ? { c: 'success' as const, l: t('my.checkedOut') }
-              : v.checkedIn ? { c: 'info' as const, l: t('my.atSite') }
-                : { c: 'warning' as const, l: t('my.waiting') };
+      ? { c: statusColor('done', 'plan'), l: v.workflowTemplate === 'call_appointment' ? t('my.calledSt') : t('my.visitedSt') }
+      : ['cancelled', 'rescheduled', 'postponed'].includes(v.status) ? { c: statusColor(v.status, 'plan'), l: statusLabel(v.status) }
+        : v.checkedOut ? { c: statusColor('done', 'plan'), l: t('my.checkedOut') }
+          : v.checkedIn ? { c: statusColor('in_progress'), l: t('my.atSite') }
+            : { c: statusColor('pending', 'plan'), l: t('my.waiting') };
 
   return (
     <Box>
@@ -162,9 +172,7 @@ export default function MyDayPage() {
           <ExportPdfButton tableId="my-day-table" filename="my-day" title="My Day" size="small" />
         </Stack>
         {data.visits.length === 0 ? (
-          <Typography sx={{ p: 2, color: 'text.secondary' }}>
-            {t('my.noAppt')}
-          </Typography>
+          <EmptyState title={t('my.noAppt')} message="Routine visits and calls planned for this date range will appear here." />
         ) : (
           <List>
             {data.visits.map((v) => {
@@ -172,7 +180,7 @@ export default function MyDayPage() {
               return (
                 <ListItemButton key={v.visitPlanId} divider onClick={() => nav(`/visits/${v.visitPlanId}`)}>
                   <ListItemText
-                    primary={<span><b>{v.planDate ? new Date(v.planDate).toLocaleDateString('en-GB') : ''}</b> &nbsp; {v.agencyName}</span>}
+                    primary={<span><b>{v.planDate ? formatDate(v.planDate) : ''}</b> &nbsp; {v.agencyName}</span>}
                     secondary={[v.zone, v.phone].filter(Boolean).join(' · ') || undefined}
                   />
                   <Chip size="small" color={st.c} label={st.l} sx={{ mr: 1 }} />
@@ -190,7 +198,7 @@ export default function MyDayPage() {
           Office Visit Reports ({data.officeVisits.length}) — tap to complete or review your report
         </Typography>
         {data.officeVisits.length === 0 ? (
-          <Typography sx={{ p: 2, color: 'text.secondary' }}>No office visit reports.</Typography>
+          <EmptyState title="No office visit reports" message="Office visits assigned to you will appear here for your report." />
         ) : (
           <List>
             {data.officeVisits.map((o) => {
@@ -198,10 +206,10 @@ export default function MyDayPage() {
               return (
                 <ListItemButton key={o.id} divider onClick={() => openOfficeVisit(o.id)}>
                   <ListItemText
-                    primary={<span><b>{new Date(o.visitAt).toLocaleDateString('en-GB')}</b> &nbsp; {o.customerName}</span>}
+                    primary={<span><b>{formatDate(o.visitAt)}</b> &nbsp; {o.customerName}</span>}
                     secondary={[o.agencyName, purposeLabel(o.purpose)].filter(Boolean).join(' · ') || undefined}
                   />
-                  <Chip size="small" color={done ? 'success' : 'warning'} label={done ? '✓ Completed' : 'Report pending'} sx={{ mr: 1 }} />
+                  <Chip size="small" color={statusColor(done ? 'completed' : 'pending')} label={done ? '✓ Completed' : 'Report pending'} sx={{ mr: 1 }} />
                   <ChevronRightIcon color="action" />
                 </ListItemButton>
               );

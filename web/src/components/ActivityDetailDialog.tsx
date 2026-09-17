@@ -7,32 +7,32 @@ import PlaceIcon from '@mui/icons-material/Place';
 import EventIcon from '@mui/icons-material/Event';
 import LoginIcon from '@mui/icons-material/Login';
 import LogoutIcon from '@mui/icons-material/Logout';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
+import { statusColor, statusLabel } from '../utils/status';
+import { formatDateTime } from '../utils/format';
+import LoadError from './LoadError';
 
-const STATUS_LABEL: Record<string, string> = {
-  pending: 'Pending Plan', pending_plan: 'Pending Plan', pending_approval: 'Pending Approval',
-  pending_checkin: 'Pending Check-in', in_progress: 'In Progress', done: 'Done', pending_report: 'Pending Report',
-};
-const STATUS_COLOR: Record<string, any> = { done: 'success', pending_report: 'primary', in_progress: 'secondary', pending_approval: 'warning' };
-
-function fmtDT(d?: string) { return d ? new Date(d).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'; }
+// "pending" on an activity means the plan hasn't been made yet — keep that wording.
+const activityStatusLabel = (s: string) => (s === 'pending' ? 'Pending Plan' : s === 'pending_checkin' ? 'Pending Check-in' : statusLabel(s));
 
 export default function ActivityDetailDialog({ activityId, onClose }: { activityId: string | null; onClose: () => void }) {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [kind, setKind] = useState<'visit' | 'task' | 'appointment' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     if (!activityId) { setData(null); return; }
     const [prefix, ...rest] = activityId.split('-');
     const realId = rest.join('-');
-    setLoading(true); setData(null);
+    setLoading(true); setData(null); setError(null);
     const req = prefix === 'vp' ? { url: `/visits/plans/${realId}`, k: 'visit' as const }
       : prefix === 'ap' ? { url: `/appointments/${realId}`, k: 'appointment' as const }
       : { url: `/tasks/${realId}`, k: 'task' as const };
     setKind(req.k);
-    api.get(req.url).then((r) => setData(r.data)).catch(() => setData({ _err: true })).finally(() => setLoading(false));
-  }, [activityId]);
+    api.get(req.url).then((r) => setData(r.data)).catch((e) => setError(errMsg(e))).finally(() => setLoading(false));
+  }, [activityId, reload]);
 
   const open = !!activityId;
   const agency = data?.agency ?? {};
@@ -46,15 +46,15 @@ export default function ActivityDetailDialog({ activityId, onClose }: { activity
           <Typography variant="h6" fontWeight={800}>{data?.actionType || data?.title || 'Activity'}</Typography>
           <IconButton size="small" onClick={onClose}><CloseIcon /></IconButton>
         </Stack>
-        {loading ? <Box sx={{ py: 6, textAlign: 'center' }}><CircularProgress /></Box> : data?._err ? (
-          <Typography color="text.secondary" sx={{ py: 4 }}>Failed to load details</Typography>
+        {loading ? <Box sx={{ py: 6, textAlign: 'center' }}><CircularProgress /></Box> : error ? (
+          <LoadError compact what="activity details" error={error} onRetry={() => setReload((n) => n + 1)} />
         ) : data && (
           <>
             <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.5 }}>
               <Typography variant="body2" color="text.secondary">{agency.name ?? data.agencyName ?? ''}</Typography>
               {agency.code && <Typography variant="caption" color="primary">{agency.code}</Typography>}
             </Stack>
-            {status && <Chip size="small" color={STATUS_COLOR[status] ?? 'default'} label={STATUS_LABEL[status] ?? status} sx={{ mt: 1 }} />}
+            {status && <Chip size="small" color={statusColor(status)} label={activityStatusLabel(status)} sx={{ mt: 1 }} />}
 
             {/* Staff */}
             {(data.employee?.name || data.assignedTo?.name) && (
@@ -79,9 +79,9 @@ export default function ActivityDetailDialog({ activityId, onClose }: { activity
               <Paper variant="outlined" sx={{ mt: 2, p: 1.5, bgcolor: 'action.hover' }}>
                 <Typography variant="subtitle2" fontWeight={700} gutterBottom>Activity Summary</Typography>
                 <Stack spacing={1}>
-                  <Stack direction="row" spacing={1} alignItems="center"><EventIcon fontSize="small" color="primary" /><Box><Typography variant="caption" fontWeight={600}>Appointment</Typography><Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{fmtDT(data.planDate)}</Typography></Box></Stack>
-                  <Stack direction="row" spacing={1} alignItems="center"><LoginIcon fontSize="small" color={checkin.checkInAt ? 'success' : 'disabled'} /><Box><Typography variant="caption" fontWeight={600}>Check-in</Typography><Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{fmtDT(checkin.checkInAt)}</Typography></Box></Stack>
-                  <Stack direction="row" spacing={1} alignItems="center"><LogoutIcon fontSize="small" color={checkin.checkOutAt ? 'success' : 'disabled'} /><Box><Typography variant="caption" fontWeight={600}>Check-out</Typography><Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{fmtDT(checkin.checkOutAt)}</Typography></Box></Stack>
+                  <Stack direction="row" spacing={1} alignItems="center"><EventIcon fontSize="small" color="primary" /><Box><Typography variant="caption" fontWeight={600}>Appointment</Typography><Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{formatDateTime(data.planDate)}</Typography></Box></Stack>
+                  <Stack direction="row" spacing={1} alignItems="center"><LoginIcon fontSize="small" color={checkin.checkInAt ? 'success' : 'disabled'} /><Box><Typography variant="caption" fontWeight={600}>Check-in</Typography><Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{formatDateTime(checkin.checkInAt)}</Typography></Box></Stack>
+                  <Stack direction="row" spacing={1} alignItems="center"><LogoutIcon fontSize="small" color={checkin.checkOutAt ? 'success' : 'disabled'} /><Box><Typography variant="caption" fontWeight={600}>Check-out</Typography><Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{formatDateTime(checkin.checkOutAt)}</Typography></Box></Stack>
                 </Stack>
                 {agency.name && <Stack direction="row" spacing={0.5} alignItems="center" sx={{ mt: 1 }}><PlaceIcon fontSize="small" color="error" /><Typography variant="caption">{agency.name}</Typography></Stack>}
               </Paper>

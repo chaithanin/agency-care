@@ -1,19 +1,21 @@
 import { useEffect, useState } from 'react';
 import {
-  Box, Card, CardContent, Stack, Typography, Chip, CircularProgress, Dialog, DialogTitle,
+  Box, Card, CardContent, Stack, Typography, Chip, Dialog, DialogTitle,
   DialogContent, IconButton, Divider, Grid, Alert,
 } from '@mui/material';
 import CloseRoundedIcon from '@mui/icons-material/Close';
 import { officeVisitsApi, OfficeVisit, purposeLabel, purposeEmoji, channelLabel } from '../api/officeVisits';
-
-const fmtDateTime = (s?: string | null) =>
-  s ? new Date(s).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
-const fmtDate = (s?: string | null) =>
-  s ? new Date(s).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+import { errMsg } from '../api/client';
+import { statusColor } from '../utils/status';
+import { formatDate as fmtDate, formatDateTime as fmtDateTime } from '../utils/format';
+import { ListSkeleton } from './Skeletons';
+import EmptyState from './EmptyState';
+import LoadError from './LoadError';
 
 function StatusChip({ v }: { v: string }) {
+  // office-visit reports are either completed or still pending
   const done = v === 'completed';
-  return <Chip size="small" label={done ? '✓ Completed' : 'Pending'} color={done ? 'success' : 'warning'} variant="outlined" />;
+  return <Chip size="small" label={done ? '✓ Completed' : 'Pending'} color={statusColor(done ? 'completed' : 'pending')} variant="outlined" />;
 }
 
 /** Read-only detail row */
@@ -36,21 +38,25 @@ export default function OfficeVisitReportsTab({ leadId }: { leadId: string }) {
   const [rows, setRows] = useState<OfficeVisit[]>([]);
   const [loading, setLoading] = useState(true);
   const [sel, setSel] = useState<OfficeVisit | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     let alive = true;
-    setLoading(true);
+    setLoading(true); setError(null);
     officeVisitsApi.list({ leadId })
       .then((data) => { if (alive) setRows(data ?? []); })
-      .catch(() => { if (alive) setRows([]); })
+      .catch((e) => { if (alive) { setRows([]); setError(errMsg(e)); } })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [leadId]);
+  }, [leadId, reload]);
 
-  if (loading) return <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress size={28} /></Box>;
+  if (loading) return <ListSkeleton rows={3} />;
+
+  if (error) return <LoadError what="office-visit reports" error={error} onRetry={() => setReload((n) => n + 1)} />;
 
   if (rows.length === 0) {
-    return <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>No office-visit reports yet for this customer.</Typography>;
+    return <EmptyState title="No office-visit reports yet" message="Office visits logged for this customer will appear here." />;
   }
 
   return (

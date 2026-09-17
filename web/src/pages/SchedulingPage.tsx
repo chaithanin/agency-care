@@ -26,6 +26,9 @@ import { api, errMsg } from '../api/client';
 import { PdfExportButton } from '../utils/pdf';
 import { useT } from '../i18n';
 import { useAuth } from '../auth/AuthContext';
+import { statusColor } from '../utils/status';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
 
 interface TeamRow {
   teamId: string;
@@ -122,6 +125,7 @@ export default function SchedulingPage() {
   const [live, setLive] = useState<LiveRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const pdfRef = useRef<HTMLDivElement>(null);
 
   // Company Holidays
@@ -208,6 +212,9 @@ export default function SchedulingPage() {
     if (!editingCell || editingCell.empId !== empId) return;
     const row = targets.find((r) => r.employeeId === empId);
     if (!row) return;
+    if (editingValue.trim() === '' || !(Number(editingValue) >= 0)) {
+      setToast('Enter a target of 0 or more'); setEditingCell(null); return;
+    }
     const [y, m] = month.split('-').map(Number);
     const updated = {
       employeeId: empId,
@@ -231,7 +238,7 @@ export default function SchedulingPage() {
   }, [month]);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    setLoading(true); setLoadError(null);
     const { year, month: m } = ym();
     try {
       const [td, cov, off, na, md, lv] = await Promise.all([
@@ -249,7 +256,7 @@ export default function SchedulingPage() {
       setMonthly(md.data.rows);
       setLive(lv.data.rows);
     } catch (e) {
-      setToast(errMsg(e));
+      setLoadError(errMsg(e));
     } finally {
       setLoading(false);
     }
@@ -273,6 +280,8 @@ export default function SchedulingPage() {
 
       {loading ? (
         <LinearProgress />
+      ) : loadError ? (
+        <LoadError what="the scheduling dashboard" error={loadError} onRetry={load} />
       ) : (
         <Stack spacing={3}>
           {/* coverage summary */}
@@ -352,8 +361,8 @@ export default function SchedulingPage() {
                   </TableRow>
                 ))}
                 {monthly.length === 0 && (
-                  <TableRow><TableCell colSpan={6} align="center" sx={{ color: 'text.secondary' }}>
-                    {t('sch.noPlan')}
+                  <TableRow><TableCell colSpan={6}>
+                    <EmptyState title={t('sch.noPlan')} message="Sales reps with agencies assigned this month will appear here." />
                   </TableCell></TableRow>
                 )}
               </TableBody>
@@ -407,8 +416,8 @@ export default function SchedulingPage() {
                 ))}
                 {teams.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={8} align="center" sx={{ color: 'text.secondary' }}>
-                      {t('sch.noTeam')}
+                    <TableCell colSpan={8}>
+                      <EmptyState title={t('sch.noTeam')} message="Teams set up for sales reps will appear here with their visit progress." />
                     </TableCell>
                   </TableRow>
                 )}
@@ -444,7 +453,7 @@ export default function SchedulingPage() {
                     <TableCell align="right">{r.actual}</TableCell>
                     <TableCell align="right">{r.remaining}</TableCell>
                     <TableCell align="center">
-                      <Chip size="small" label={r.ok ? t('c.pass') : t('c.notyet')} color={r.ok ? 'success' : 'warning'} />
+                      <Chip size="small" label={r.ok ? t('c.pass') : t('c.notyet')} color={statusColor(r.ok ? 'met' : 'partial', 'target')} />
                     </TableCell>
                   </TableRow>
                 ))}
@@ -610,8 +619,8 @@ export default function SchedulingPage() {
                     ))}
                     {targets.length === 0 && (
                       <TableRow>
-                        <TableCell colSpan={4} align="center" sx={{ color: 'text.secondary' }}>
-                          {t('sched.noEmployees')}
+                        <TableCell colSpan={4}>
+                          <EmptyState title={t('sched.noEmployees')} message="Active sales and closer employees will appear here so you can set their monthly targets." />
                         </TableCell>
                       </TableRow>
                     )}
