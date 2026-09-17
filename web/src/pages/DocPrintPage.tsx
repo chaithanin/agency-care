@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
+import LoadError from '../components/LoadError';
 
 const MONTH_TH_FULL = ['','January','February','March','April','May','June',
   'July','August','September','October','November','December'];
@@ -37,17 +38,22 @@ export default function DocPrintPage() {
   const { id } = useParams<{ id: string }>();
   const [doc, setDoc] = useState<Doc | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
-  useEffect(() => {
+  const load = () => {
     if (!id) return;
-    api.get<Doc>(`/docs/${id}`).then(r => { setDoc(r.data); setLoading(false); }).catch(() => setLoading(false));
-  }, [id]);
+    setLoading(true); setLoadError('');
+    api.get<Doc>(`/docs/${id}`).then(r => { setDoc(r.data); setLoading(false); })
+      .catch((e) => { setLoadError(errMsg(e)); setLoading(false); });
+  };
+  useEffect(load, [id]);
 
   useEffect(() => {
     if (doc) setTimeout(() => window.print(), 500);
   }, [doc]);
 
   if (loading) return <div style={{ padding: 40, textAlign: 'center' }}>Loading...</div>;
+  if (loadError) return <div style={{ padding: 40 }}><LoadError what="this document" error={loadError} onRetry={load} /></div>;
   if (!doc) return <div style={{ padding: 40 }}>Document not found</div>;
 
   const scheduleRows = doc.rows.filter(r => r.rowType === 'schedule').sort((a, b) => a.sortOrder - b.sortOrder);

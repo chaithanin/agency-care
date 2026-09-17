@@ -15,6 +15,9 @@ import { api, errMsg } from '../api/client';
 import { useT } from '../i18n';
 import { useAuth, type Role } from '../auth/AuthContext';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
 
 interface User {
   id: string;
@@ -55,10 +58,25 @@ export default function UsersPage() {
   const [msg, setMsg] = useState('');
   const [photoPreview, setPhotoPreview] = useState<string>('');
   const [syncing, setSyncing] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [saving, setSaving] = useState(false);
 
   const canImpersonate = me && ['manager', 'super_admin', 'admin'].includes(me.role) && !me.isImpersonated;
 
-  const load = () => api.get('/users').then((r) => setRows(Array.isArray(r.data) ? r.data : [])).catch(() => {});
+  const load = () => {
+    setLoading(true); setLoadError('');
+    return api.get('/users')
+      .then((r) => setRows(Array.isArray(r.data) ? r.data : []))
+      .catch((e) => setLoadError(errMsg(e)))
+      .finally(() => setLoading(false));
+  };
+  // Wraps a dialog save: blocks double submits and keeps the button disabled meanwhile.
+  const withSaving = async (fn: () => Promise<void>) => {
+    if (saving) return;
+    setSaving(true);
+    try { await fn(); } finally { setSaving(false); }
+  };
 
   const syncLinePhotos = async () => {
     setError(''); setMsg(''); setSyncing(true);
@@ -72,8 +90,11 @@ export default function UsersPage() {
   };
   useEffect(() => { load(); }, []);
 
-  const create = async () => {
+  const create = () => withSaving(async () => {
     setError('');
+    if (!form.email.trim()) { setError("Enter the user's email"); return; }
+    if (!form.name.trim()) { setError("Enter the user's full name"); return; }
+    if (form.password.length < 6) { setError('Enter a password of at least 6 characters'); return; }
     try {
       await api.post('/users', {
         email: form.email,
@@ -84,9 +105,9 @@ export default function UsersPage() {
       });
       setCreateOpen(false); setForm({ ...emptyCreate }); setPhotoPreview(''); load();
     } catch (e) { setError(errMsg(e)); }
-  };
+  });
 
-  const saveEdit = async () => {
+  const saveEdit = () => withSaving(async () => {
     if (!edit) return;
     setError('');
     try {
@@ -100,25 +121,25 @@ export default function UsersPage() {
       });
       setEdit(null); setPhotoPreview(''); load();
     } catch (e) { setError(errMsg(e)); }
-  };
+  });
 
-  const resetPw = async () => {
+  const resetPw = () => withSaving(async () => {
     if (!pwFor) return;
     setError('');
     try {
       await api.post(`/users/${pwFor.id}/reset-password`, { password: pw });
       setMsg(`${t('usr.resetTitle')} ${pwFor.email} ${t('usr.done')}`); setPwFor(null); setPw('');
     } catch (e) { setError(errMsg(e)); }
-  };
+  });
 
-  const deleteUser = async () => {
+  const deleteUser = () => withSaving(async () => {
     if (!deleteFor) return;
     setError('');
     try {
       await api.delete(`/users/${deleteFor.id}`);
       setMsg(`${deleteFor.name} (${deleteFor.email}) deleted`); setDeleteFor(null); load();
     } catch (e) { setError(errMsg(e)); }
-  };
+  });
 
   const handleImpersonate = async (u: User) => {
     setError('');
@@ -181,7 +202,8 @@ export default function UsersPage() {
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
       {msg && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setMsg('')}>{msg}</Alert>}
 
-      <Paper id="users-table" sx={{ overflowX: 'auto' }}>
+      {loadError && <LoadError what="users" error={loadError} onRetry={load} />}
+      <Paper id="users-table" sx={{ overflowX: 'auto', display: loadError ? 'none' : undefined }}>
         <Table size="small">
           <TableHead className="notranslate" translate="no">
             <TableRow className="notranslate" translate="no">
@@ -196,6 +218,15 @@ export default function UsersPage() {
             </TableRow>
           </TableHead>
           <TableBody>
+            {loading && rows.length === 0 && <TableSkeleton cols={8} />}
+            {!loading && rows.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={8} sx={{ p: 0 }}>
+                  <EmptyState title="No users yet" message="Add a user account so someone can sign in." createLabel={t('usr.add')}
+                    onCreate={() => { setError(''); setCreateOpen(true); }} />
+                </TableCell>
+              </TableRow>
+            )}
             {rows.map((u) => (
               <TableRow key={u.id} sx={{ opacity: u.isActive ? 1 : 0.5 }}>
                 <TableCell align="center">
@@ -310,7 +341,7 @@ export default function UsersPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => { setCreateOpen(false); setPhotoPreview(''); }}>{t('common.cancel')}</Button>
-          <Button variant="contained" onClick={create}>{t('common.save')}</Button>
+          <Button variant="contained" onClick={create} disabled={saving}>{t('common.save')}</Button>
         </DialogActions>
       </Dialog>
 
@@ -419,7 +450,7 @@ export default function UsersPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => { setEdit(null); setPhotoPreview(''); }}>{t('common.cancel')}</Button>
-          <Button variant="contained" onClick={saveEdit}>{t('common.save')}</Button>
+          <Button variant="contained" onClick={saveEdit} disabled={saving}>{t('common.save')}</Button>
         </DialogActions>
       </Dialog>
 
@@ -434,7 +465,7 @@ export default function UsersPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setPwFor(null)}>{t('common.cancel')}</Button>
-          <Button variant="contained" color="warning" onClick={resetPw} disabled={pw.length < 6}>{t('usr.reset')}</Button>
+          <Button variant="contained" color="warning" onClick={resetPw} disabled={pw.length < 6 || saving}>{t('usr.reset')}</Button>
         </DialogActions>
       </Dialog>
 
@@ -450,7 +481,7 @@ export default function UsersPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setDeleteFor(null)}>{t('common.cancel')}</Button>
-          <Button variant="contained" color="error" onClick={deleteUser}>Delete</Button>
+          <Button variant="contained" color="error" onClick={deleteUser} disabled={saving}>Delete</Button>
         </DialogActions>
       </Dialog>
     </Box>

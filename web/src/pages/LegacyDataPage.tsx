@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, CircularProgress, Grid, InputAdornment, Paper, Stack,
+  Alert, Box, Button, Chip, Grid, InputAdornment, Paper, Stack,
   Table, TableBody, TableCell, TableHead, TableRow, TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
 import { api, errMsg } from '../api/client';
+import { formatDate } from '../utils/format';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
 
 interface Row {
   id: string; name: string; phone?: string | null; email?: string | null;
@@ -22,7 +28,7 @@ const TABS = [
   { k: '', l: 'All' }, { k: 'venio', l: 'Venio' }, { k: 'excel', l: 'Excel' },
   { k: 'unassigned', l: 'Not assigned yet' }, { k: 'activated', l: 'Brought back into use' },
 ];
-const fmtDate = (d?: string | null) => (d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
+const NO_ROWS: Row[] = [];
 
 export default function LegacyDataPage() {
   const [type, setType] = useState<'customers' | 'deals'>('customers');
@@ -31,18 +37,20 @@ export default function LegacyDataPage() {
   const [sum, setSum] = useState<Summary | null>(null);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [err, setErr] = useState('');
+  const [rowsError, setRowsError] = useState('');
 
   const loadSummary = useCallback(() => {
     api.get<Summary>('/legacy/summary').then((r) => setSum(r.data)).catch((e) => setErr(errMsg(e)));
   }, []);
   const loadRows = useCallback(() => {
-    setRows(null);
+    setRows(null); setRowsError('');
     const params: Record<string, string> = { type };
     if (tab === 'venio' || tab === 'excel') params.source = tab;
     if (tab === 'unassigned' || tab === 'activated') params.assigned = tab;
     if (search.trim()) params.search = search.trim();
-    api.get<Row[]>('/legacy/records', { params }).then((r) => setRows(r.data)).catch(() => setRows([]));
+    api.get<Row[]>('/legacy/records', { params }).then((r) => setRows(r.data)).catch((e) => { setRows([]); setRowsError(errMsg(e)); });
   }, [type, tab, search]);
+  const pg = usePagination(rows ?? NO_ROWS, 'legacy-records');
 
   useEffect(() => { loadSummary(); }, [loadSummary]);
   useEffect(() => { const t = setTimeout(loadRows, search ? 350 : 0); return () => clearTimeout(t); }, [loadRows, search]);
@@ -98,7 +106,8 @@ export default function LegacyDataPage() {
         InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon /></InputAdornment> }} sx={{ mb: 2 }} />
 
       <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
-        {!rows ? <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box> : (
+        {rowsError ? <Box sx={{ px: 2, py: 0.5 }}><LoadError what="legacy records" error={rowsError} onRetry={loadRows} /></Box> : (
+          <>
           <Table size="small">
             <TableHead>
               <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
@@ -110,7 +119,8 @@ export default function LegacyDataPage() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {rows.map((r) => (
+              {!rows && <TableSkeleton cols={5} />}
+              {pg.pageRows.map((r) => (
                 <TableRow key={r.id} hover>
                   <TableCell>
                     <Typography variant="body2" fontWeight={700}>{r.name || r.customer_name || '—'}</Typography>
@@ -122,7 +132,7 @@ export default function LegacyDataPage() {
                   <TableCell>
                     <Typography variant="body2">{r.owner_name || 'Not found'}</Typography>
                   </TableCell>
-                  <TableCell>{fmtDate(r.original_created_at || r.created_at)}</TableCell>
+                  <TableCell>{formatDate(r.original_created_at || r.created_at)}</TableCell>
                   <TableCell>
                     {r.activated_at
                       ? <Chip size="small" color="success" label="Brought back into use" />
@@ -130,15 +140,17 @@ export default function LegacyDataPage() {
                   </TableCell>
                 </TableRow>
               ))}
-              {rows.length === 0 && (
-                <TableRow><TableCell colSpan={5}>
-                  <Typography variant="body2" color="text.secondary" sx={{ py: 4, textAlign: 'center' }}>
-                    No legacy records yet. Run the backfill to tag imported data.
-                  </Typography>
+              {rows && rows.length === 0 && (
+                <TableRow><TableCell colSpan={5} sx={{ p: 0 }}>
+                  {tab || search.trim()
+                    ? <EmptyState title="No matching legacy records" message="Nothing matches this tab or search. Try All, or clear the search." />
+                    : <EmptyState title="No legacy records yet" message="Run the backfill to tag imported data." />}
                 </TableCell></TableRow>
               )}
             </TableBody>
           </Table>
+          <TablePager {...pg.pager} />
+          </>
         )}
       </Paper>
     </Box>

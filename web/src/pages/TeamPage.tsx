@@ -1,14 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Box, Paper, Stack, Typography, Avatar, Table, TableHead, TableRow, TableCell, TableBody,
-  CircularProgress, Grid, Chip, TextField, InputAdornment,
+  Grid, Chip, TextField, InputAdornment,
   Select, MenuItem, FormControl, InputLabel, Button, Divider, useMediaQuery,
 } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
 import GroupsIcon from '@mui/icons-material/Groups';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
 import SellerCard from '../components/SellerCard';
 import { useAuth } from '../auth/AuthContext';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
+import { toast } from '../components/toast';
 
 interface TeamMember { id: string; name: string; code: string; position?: string }
 interface TeamRow { id: string; name: string; code?: string; leaderId?: string | null; members: TeamMember[] }
@@ -21,13 +27,17 @@ function TeamLeaderManager() {
   const load = () => api.get<TeamRow[]>('/scheduling/teams').then((r) => setTeams(r.data)).catch(() => {});
   useEffect(() => { load(); }, []);
   const setLeader = async (teamId: string, leaderId: string) => {
-    await api.put(`/scheduling/teams/${teamId}`, { leaderId: leaderId || null });
-    setMsg('Team leader saved'); load();
+    try {
+      await api.put(`/scheduling/teams/${teamId}`, { leaderId: leaderId || null });
+      setMsg('Team leader saved'); load();
+    } catch (e) { toast.error(errMsg(e)); }
   };
   const addTeam = async () => {
     if (!newName.trim()) return;
-    await api.post('/scheduling/teams', { name: newName.trim() });
-    setNewName(''); setMsg('Team created'); load();
+    try {
+      await api.post('/scheduling/teams', { name: newName.trim() });
+      setNewName(''); setMsg('Team created'); load();
+    } catch (e) { toast.error(errMsg(e)); }
   };
   return (
     <Paper sx={{ p: 2, mb: 2 }}>
@@ -88,12 +98,22 @@ export default function TeamPage() {
   const [data, setData] = useState<Resp | null>(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [loadError, setLoadError] = useState('');
 
-  useEffect(() => {
-    api.get<Resp>('/home/team').then((r) => setData(r.data)).catch(() => {}).finally(() => setLoading(false));
-  }, []);
+  const load = () => {
+    setLoading(true); setLoadError('');
+    api.get<Resp>('/home/team').then((r) => setData(r.data)).catch((e) => setLoadError(errMsg(e))).finally(() => setLoading(false));
+  };
+  useEffect(() => { load(); }, []);
 
-  const rows = (data?.rows ?? []).filter((r) => !search || `${r.name} ${r.position ?? ''}`.toLowerCase().includes(search.toLowerCase()));
+  const rows = useMemo(
+    () => (data?.rows ?? []).filter((r) => !search || `${r.name} ${r.position ?? ''}`.toLowerCase().includes(search.toLowerCase())),
+    [data, search],
+  );
+  const pg = usePagination(rows, 'team.members');
+  const teamEmpty = search && (data?.rows.length ?? 0) > 0
+    ? <EmptyState title="No matching employees" message="Nobody matches this search. Clear it to see the whole team." />
+    : <EmptyState title="No team members yet" message="Employees in your team will appear here once they are assigned." />;
   const cards = data ? [
     { l: 'Prospect Pending Deal', v: data.summary.prospectPendingDeal, c: '#6366f1' },
     { l: 'Overdue Activity', v: data.summary.overdueActivity, c: '#f59e0b' },
@@ -127,10 +147,12 @@ export default function TeamPage() {
       </Paper>
 
       <Paper sx={{ overflowX: 'auto' }}>
-        {loading ? <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box> : isMobile ? (
+        {loadError ? <Box sx={{ px: 2, py: 0.5 }}><LoadError what="your team" error={loadError} onRetry={load} /></Box>
+          : loading ? (isMobile ? <ListSkeleton rows={5} /> : <Table size="small"><TableBody><TableSkeleton cols={10} rows={6} /></TableBody></Table>)
+          : isMobile ? (
           <Stack spacing={1} sx={{ p: 1 }}>
-            {rows.length === 0 && <Typography align="center" color="text.secondary" sx={{ py: 5 }}>No employees found</Typography>}
-            {rows.map((r) => (
+            {rows.length === 0 && teamEmpty}
+            {pg.pageRows.map((r) => (
               <Paper key={r.id} variant="outlined" sx={{ p: 1.5 }}>
                 <Stack direction="row" spacing={1} alignItems="center">
                   <Avatar src={r.photoUrl || undefined} sx={{ width: 30, height: 30, fontSize: 12 }}>{r.name.slice(0, 2).toUpperCase()}</Avatar>
@@ -160,8 +182,10 @@ export default function TeamPage() {
                 </Grid>
               </Paper>
             ))}
+            <TablePager {...pg.pager} />
           </Stack>
         ) : (
+          <>
           <Table size="small" stickyHeader>
             <TableHead>
               <TableRow sx={{ '& th': { fontWeight: 700, fontSize: 12, whiteSpace: 'nowrap' } }}>
@@ -176,8 +200,8 @@ export default function TeamPage() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {rows.length === 0 && <TableRow><TableCell colSpan={10} align="center" sx={{ py: 5, color: 'text.secondary' }}>No employees found</TableCell></TableRow>}
-              {rows.map((r) => (
+              {rows.length === 0 && <TableRow><TableCell colSpan={10} sx={{ p: 0 }}>{teamEmpty}</TableCell></TableRow>}
+              {pg.pageRows.map((r) => (
                 <TableRow key={r.id} hover>
                   <TableCell>
                     <Stack direction="row" spacing={1} alignItems="center">
@@ -200,6 +224,8 @@ export default function TeamPage() {
               ))}
             </TableBody>
           </Table>
+          <TablePager {...pg.pager} />
+          </>
         )}
       </Paper>
 

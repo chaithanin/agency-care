@@ -5,6 +5,7 @@ import {
 } from '@mui/material';
 import SaveIcon from '@mui/icons-material/Save';
 import { api, errMsg } from '../api/client';
+import LoadError from '../components/LoadError';
 
 interface Settings {
   minSales: number; minCloser: number;
@@ -27,7 +28,7 @@ export default function DailyComplianceSettingsPage() {
   const [err, setErr] = useState('');
 
   const load = useCallback(() => {
-    setLoading(true);
+    setLoading(true); setErr('');
     Promise.all([
       api.get<Settings>('/daily-compliance/settings'),
       api.get<Preview>('/daily-compliance/preview'),
@@ -50,6 +51,7 @@ export default function DailyComplianceSettingsPage() {
     finally { setSaving(false); }
   };
 
+  if (!s && !loading && err) return <Box sx={{ p: 2, maxWidth: 880, mx: 'auto' }}><LoadError what="compliance settings" error={err} onRetry={load} /></Box>;
   if (loading || !s) return <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress /></Box>;
 
   const num = (v: string) => Math.max(0, parseInt(v || '0', 10) || 0);
@@ -75,9 +77,9 @@ export default function DailyComplianceSettingsPage() {
         <Typography variant="subtitle2" fontWeight={700} mb={1.5}>Minimum Daily Activities</Typography>
         <Stack direction="row" spacing={2}>
           <TextField label="Sales" type="number" size="small" value={s.minSales}
-            onChange={(e) => setS({ ...s, minSales: num(e.target.value) })} sx={{ width: 140 }} />
+            onChange={(e) => setS({ ...s, minSales: num(e.target.value) })} inputProps={{ min: 0 }} sx={{ width: 140 }} />
           <TextField label="Closer" type="number" size="small" value={s.minCloser}
-            onChange={(e) => setS({ ...s, minCloser: num(e.target.value) })} sx={{ width: 140 }} />
+            onChange={(e) => setS({ ...s, minCloser: num(e.target.value) })} inputProps={{ min: 0 }} sx={{ width: 140 }} />
         </Stack>
 
         <Divider sx={{ my: 2 }} />

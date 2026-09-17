@@ -3,12 +3,16 @@ import { useNavigate, useParams } from 'react-router-dom';
 import {
   Box, Typography, Paper, Button, TextField, Select, MenuItem,
   FormControl, InputLabel, Grid, IconButton, Table, TableHead,
-  TableRow, TableCell, TableBody, Alert, CircularProgress,
+  TableRow, TableCell, TableBody, Alert, CircularProgress, FormHelperText,
 } from '@mui/material';
 import { Add, Delete, ArrowBack, Save } from '@mui/icons-material';
 import { useT } from '../i18n';
 import { api, errMsg } from '../api/client';
 import { inventory, StockLocation } from '../api/inventory';
+import { formatMoney } from '../utils/format';
+import LoadError from '../components/LoadError';
+
+type FieldErrors = Partial<Record<'title' | 'department' | 'prType' | 'budgetTotal', string>>;
 
 interface Employee { id: string; name: string; code: string; isActive?: boolean }
 interface User { id: string; name: string }
@@ -26,6 +30,8 @@ export default function PrFormPage() {
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [users, setUsers] = useState<User[]>([]);
 
@@ -67,6 +73,7 @@ export default function PrFormPage() {
   };
 
   const fetchPr = async (prId: string) => {
+    setLoadError('');
     try {
       const res = await api.get<{ id: string; department: string; prType: string; priority: string; title: string; description?: string; note?: string; budgetTotal?: number; dueDate?: string; responsibleId?: string; approverId?: string; items: PrItem[] }>(`/pr/${prId}`);
       const pr = res.data;
@@ -83,10 +90,13 @@ export default function PrFormPage() {
         approverId: pr.approverId ?? '',
       });
       setItems(pr.items.length ? pr.items.map((i) => ({ ...i, qty: Number(i.qty), budget: i.budget ? Number(i.budget) : undefined })) : [{ name: '', qty: 1, unit: 'Piece' }]);
-    } catch { setError('Failed to load data'); }
+    } catch (e) { setLoadError(errMsg(e)); }
   };
 
-  const setF = (key: string, val: string) => setForm((p) => ({ ...p, [key]: val }));
+  const setF = (key: string, val: string) => {
+    setForm((p) => ({ ...p, [key]: val }));
+    if (fieldErrors[key as keyof FieldErrors]) setFieldErrors((fe) => ({ ...fe, [key]: undefined }));
+  };
 
   const setItem = (i: number, key: keyof PrItem, val: string | number) =>
     setItems((prev) => prev.map((item, idx) => idx === i ? { ...item, [key]: val } : item));
@@ -95,8 +105,20 @@ export default function PrFormPage() {
   const removeItem = (i: number) => setItems((p) => p.filter((_, idx) => idx !== i));
 
   const handleSubmit = async () => {
-    if (!form.department || !form.prType || !form.title) {
-      setError('Please fill in all required fields'); return;
+    if (saving) return;
+    const fe: FieldErrors = {};
+    if (!form.title.trim()) fe.title = 'Enter a title for this purchase request';
+    if (!form.department) fe.department = 'Choose the requesting department';
+    if (!form.prType) fe.prType = 'Choose the purchase request type';
+    if (form.budgetTotal && Number(form.budgetTotal) < 0) fe.budgetTotal = 'Total budget cannot be negative';
+    setFieldErrors(fe);
+    if (Object.keys(fe).length) { setError(''); return; }
+    const badItem = items.find((i) => i.name.trim() && (!(Number(i.qty) > 0) || (i.budget ?? 0) < 0));
+    if (badItem) {
+      setError(!(Number(badItem.qty) > 0)
+        ? `Enter a quantity greater than 0 for "${badItem.name.trim()}"`
+        : `The budget for "${badItem.name.trim()}" cannot be negative`);
+      return;
     }
     setSaving(true);
     setError('');
@@ -133,6 +155,7 @@ export default function PrFormPage() {
         <Typography variant="h5" fontWeight={700}>{isEdit ? t('prt.edit') : t('prt.create')}</Typography>
       </Box>
 
+      {loadError && id && <LoadError what="this purchase request" error={loadError} onRetry={() => fetchPr(id)} />}
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
       {/* General Info */}
@@ -140,22 +163,25 @@ export default function PrFormPage() {
         <Typography variant="subtitle1" fontWeight={700} mb={2}>General Information</Typography>
         <Grid container spacing={2}>
           <Grid item xs={12} sm={6}>
-            <TextField label={t('prt.title')} value={form.title} onChange={(e) => setF('title', e.target.value)} fullWidth required />
+            <TextField label={t('prt.title')} value={form.title} onChange={(e) => setF('title', e.target.value)} fullWidth required
+              error={!!fieldErrors.title} helperText={fieldErrors.title} />
           </Grid>
           <Grid item xs={12} sm={3}>
-            <FormControl fullWidth required>
+            <FormControl fullWidth required error={!!fieldErrors.department}>
               <InputLabel>{t('prt.department')}</InputLabel>
               <Select value={form.department} label={t('prt.department')} onChange={(e) => setF('department', e.target.value)}>
                 {DEPARTMENTS.map((d) => <MenuItem key={d} value={d}>{d}</MenuItem>)}
               </Select>
+              {fieldErrors.department && <FormHelperText>{fieldErrors.department}</FormHelperText>}
             </FormControl>
           </Grid>
           <Grid item xs={12} sm={3}>
-            <FormControl fullWidth required>
+            <FormControl fullWidth required error={!!fieldErrors.prType}>
               <InputLabel>{t('prt.type')}</InputLabel>
               <Select value={form.prType} label={t('prt.type')} onChange={(e) => setF('prType', e.target.value)}>
                 {PR_TYPES.map((p) => <MenuItem key={p} value={p}>{p}</MenuItem>)}
               </Select>
+              {fieldErrors.prType && <FormHelperText>{fieldErrors.prType}</FormHelperText>}
             </FormControl>
           </Grid>
           <Grid item xs={12} sm={3}>
@@ -173,7 +199,8 @@ export default function PrFormPage() {
             <TextField label={t('prt.dueDate')} type="date" value={form.dueDate} onChange={(e) => setF('dueDate', e.target.value)} fullWidth InputLabelProps={{ shrink: true }} />
           </Grid>
           <Grid item xs={12} sm={3}>
-            <TextField label={`${t('prt.budget')} (Total)`} type="number" value={form.budgetTotal} onChange={(e) => setF('budgetTotal', e.target.value)} fullWidth InputProps={{ inputProps: { min: 0 } }} />
+            <TextField label={`${t('prt.budget')} (Total)`} type="number" value={form.budgetTotal} onChange={(e) => setF('budgetTotal', e.target.value)} fullWidth InputProps={{ inputProps: { min: 0 } }}
+              error={!!fieldErrors.budgetTotal} helperText={fieldErrors.budgetTotal} />
           </Grid>
           <Grid item xs={12} sm={3}>
             <FormControl fullWidth>
@@ -248,7 +275,7 @@ export default function PrFormPage() {
         {totalBudget > 0 && (
           <Box mt={1} textAlign="right">
             <Typography variant="body2" color="text.secondary">
-              Total item budget: <strong>{new Intl.NumberFormat('th-TH', { style: 'currency', currency: 'THB', minimumFractionDigits: 0 }).format(totalBudget)}</strong>
+              Total item budget: <strong>{formatMoney(totalBudget)}</strong>
             </Typography>
           </Box>
         )}

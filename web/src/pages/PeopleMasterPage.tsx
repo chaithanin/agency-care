@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Alert, Box, Button, Chip, CircularProgress, IconButton, MenuItem, Paper, Stack,
+  Alert, Box, Button, Chip, IconButton, MenuItem, Paper, Stack,
   Table, TableBody, TableCell, TableHead, TableRow, TextField, ToggleButton,
   ToggleButtonGroup, Tooltip, Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
 import { api, errMsg } from '../api/client';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
+import { confirmAction } from '../components/confirm';
 
 type Kind = 'departments' | 'positions' | 'zones' | 'teams';
 const TABS: { k: Kind; label: string }[] = [
@@ -39,10 +43,11 @@ export default function PeopleMasterPage() {
   const [newName, setNewName] = useState('');
   const [newDept, setNewDept] = useState('');
   const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState('');
 
   const load = useCallback(() => {
-    setRows(null); setErr('');
-    api.get<Row[]>(`/people/${tab}`).then((r) => setRows(r.data)).catch((e) => { setErr(errMsg(e)); setRows([]); });
+    setRows(null); setLoadError('');
+    api.get<Row[]>(`/people/${tab}`).then((r) => setRows(r.data)).catch((e) => { setLoadError(errMsg(e)); setRows([]); });
   }, [tab]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { api.get<Row[]>('/people/departments').then((r) => setDepts(r.data)).catch(() => {}); }, []);
@@ -67,6 +72,8 @@ export default function PeopleMasterPage() {
   };
 
   const del = async (id: string) => {
+    const noun = tab.replace(/s$/, '');
+    if (!(await confirmAction({ title: `Delete this ${noun}?`, message: "This can't be undone.", confirmLabel: 'Delete', destructive: true }))) return;
     try { await api.delete(`/people/${tab}/${id}`); load(); }
     catch (e) { setErr(errMsg(e)); }
   };
@@ -106,7 +113,7 @@ export default function PeopleMasterPage() {
       )}
 
       <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
-        {!rows ? <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box> : (
+        {loadError ? <Box sx={{ px: 2, py: 0.5 }}><LoadError what={tab} error={loadError} onRetry={load} /></Box> : (
           <Table size="small">
             <TableHead>
               <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
@@ -119,7 +126,8 @@ export default function PeopleMasterPage() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {rows.map((r) => (
+              {!rows && <TableSkeleton cols={(tab === 'positions' ? 5 : 4) + (editable ? 1 : 0)} rows={5} />}
+              {(rows ?? []).map((r) => (
                 <TableRow key={r.id} hover>
                   <TableCell>
                     {editable ? (
@@ -156,11 +164,10 @@ export default function PeopleMasterPage() {
                   )}
                 </TableRow>
               ))}
-              {rows.length === 0 && (
-                <TableRow><TableCell colSpan={6}>
-                  <Typography variant="body2" color="text.secondary" sx={{ py: 4, textAlign: 'center' }}>
-                    Nothing here yet.
-                  </Typography>
+              {rows && rows.length === 0 && (
+                <TableRow><TableCell colSpan={6} sx={{ p: 0 }}>
+                  <EmptyState title={`No ${tab} yet`}
+                    message={editable ? `Add a new ${tab.replace(/s$/, '')} with the field above.` : 'Teams are managed from the Employees page (Manage Teams).'} />
                 </TableCell></TableRow>
               )}
             </TableBody>

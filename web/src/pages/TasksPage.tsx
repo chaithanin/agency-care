@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions,
+  Alert, Box, Button, Chip, Dialog, DialogActions,
   DialogContent, DialogTitle, Divider, FormControl, FormControlLabel, IconButton,
   InputLabel, LinearProgress, MenuItem, Paper, Select, Stack, Switch, Tab, Table,
   TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Tooltip, Typography,
@@ -21,6 +21,14 @@ import CancelIcon from '@mui/icons-material/Cancel';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useT } from '../i18n';
+import { statusColor } from '../utils/status';
+import { formatDate } from '../utils/format';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
+import { confirmAction } from '../components/confirm';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
 
 interface Task {
   id: string;
@@ -51,15 +59,13 @@ interface Summary { pending: number; inProgress: number; done: number; overdue: 
 
 /** 4 ระดับตามที่ทีมใช้จริง — high/medium คือค่าเดิมในฐานข้อมูล แค่เปลี่ยนป้ายที่แสดง */
 const PRIORITY_OPTIONS = [
-  { v: 'urgent', label: 'Urgent', color: 'error' },
-  { v: 'high', label: 'Priority', color: 'warning' },
-  { v: 'medium', label: 'Regular', color: 'info' },
-  { v: 'follow_up', label: 'Follow up', color: 'secondary' },
-  { v: 'low', label: 'Low', color: 'default' },
+  { v: 'urgent', label: 'Urgent' },
+  { v: 'high', label: 'Priority' },
+  { v: 'medium', label: 'Regular' },
+  { v: 'follow_up', label: 'Follow up' },
+  { v: 'low', label: 'Low' },
 ] as const;
 const priorityLabel = (p: string) => PRIORITY_OPTIONS.find((o) => o.v === p)?.label ?? p;
-const priorityColor = (p: string) => PRIORITY_OPTIONS.find((o) => o.v === p)?.color ?? 'default';
-const statusColor = (s: string) => s === 'done' ? 'success' : s === 'overdue' ? 'error' : s === 'cancelled' ? 'default' : s === 'in_progress' ? 'info' : 'default';
 // Color by number of days carried over (roll-over): green → yellow → orange → red
 const agingColor = (d: number) => d >= 6 ? '#B04A38' : d >= 4 ? '#E4762B' : d >= 2 ? '#B87A15' : '#157A5B';
 const typeIcon = (tp: string) => tp === 'ai' ? <SmartToyIcon fontSize="small" /> : tp === 'auto' ? <AutoAwesomeIcon fontSize="small" /> : <PersonIcon fontSize="small" />;
@@ -80,6 +86,7 @@ export default function TasksPage() {
   const [employees, setEmployees] = useState<Opt[]>([]);
   const [msg, setMsg] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   // ─── Filters ─────────────────────────────────────────────────────────────
   const [filterStatus, setFilterStatus] = useState('');
@@ -98,6 +105,7 @@ export default function TasksPage() {
     isRecurring: false, recurringFreq: 'weekly', recurringUntil: '',
   });
   const [createError, setCreateError] = useState('');
+  const [saving, setSaving] = useState(false);
 
   // ─── Edit dialog ──────────────────────────────────────────────────────────
   const [editOpen, setEditOpen] = useState(false);
@@ -107,6 +115,8 @@ export default function TasksPage() {
 
   const [followups, setFollowups] = useState<FollowUp[]>([]);
   const [followupMsg, setFollowupMsg] = useState('');
+  const [followupsLoading, setFollowupsLoading] = useState(false);
+  const [followupsError, setFollowupsError] = useState('');
 
   const load = useCallback(async () => {
     const params: Record<string, string> = {};
@@ -117,7 +127,7 @@ export default function TasksPage() {
     if (filterFrom) params.from = filterFrom;
     if (filterTo) params.to = filterTo;
     // UX-001: surface load failures + track loading so the list doesn't flash a false "No tasks".
-    setLoading(true); setMsg('');
+    setLoading(true); setLoadError('');
     try {
       const [tk, s] = await Promise.all([
         api.get('/tasks', { params }),
@@ -125,13 +135,15 @@ export default function TasksPage() {
       ]);
       setTasks(tk.data);
       setSummary(s.data);
-    } catch (e) { setMsg(errMsg(e)); }
+    } catch (e) { setLoadError(errMsg(e)); }
     finally { setLoading(false); }
   }, [filterStatus, filterEmployee, filterTag, filterCustomer, filterFrom, filterTo]);
 
   const loadFollowups = async () => {
+    setFollowupsLoading(true); setFollowupsError('');
     try { const res = await api.get('/followups'); setFollowups(res.data); }
-    catch (e) { setFollowupMsg(errMsg(e)); }
+    catch (e) { setFollowupsError(errMsg(e)); }
+    finally { setFollowupsLoading(false); }
   };
 
   useEffect(() => {
@@ -146,9 +158,18 @@ export default function TasksPage() {
     if (filterAgency && !tk.agency?.name.toLowerCase().includes(filterAgency.toLowerCase())) return false;
     return true;
   });
+  const hasFilters = !!(filterAgency || filterCustomer || filterEmployee || filterTag || filterFrom || filterTo || filterStatus);
+  const clearFilters = () => {
+    setFilterAgency(''); setFilterCustomer(''); setFilterEmployee('');
+    setFilterTag(''); setFilterFrom(''); setFilterTo(''); setFilterStatus('');
+  };
+  const taskPg = usePagination(filtered, 'tasks.list');
+  const followupPg = usePagination(followups, 'tasks.followups');
 
   const create = async () => {
+    if (saving) return;
     setCreateError('');
+    setSaving(true);
     try {
       await api.post('/tasks', {
         title: form.title,
@@ -168,6 +189,7 @@ export default function TasksPage() {
       setForm({ title: '', description: '', dueDate: '', priority: 'medium', tag: '', customerName: '', agencyId: '', assignedToId: '', assigneeIds: [], isRecurring: false, recurringFreq: 'weekly', recurringUntil: '' });
       load();
     } catch (e) { setCreateError(errMsg(e)); }
+    finally { setSaving(false); }
   };
 
   const openEdit = (tk: Task) => {
@@ -182,8 +204,9 @@ export default function TasksPage() {
   };
 
   const saveEdit = async () => {
-    if (!editTask) return;
+    if (!editTask || saving) return;
     setEditError('');
+    setSaving(true);
     try {
       await api.patch(`/tasks/${editTask.id}`, {
         title: editForm.title, description: editForm.description || undefined,
@@ -193,6 +216,7 @@ export default function TasksPage() {
       });
       setEditOpen(false); setEditTask(null); load();
     } catch (e) { setEditError(errMsg(e)); }
+    finally { setSaving(false); }
   };
 
   const setStatus = async (id: string, status: string) => {
@@ -219,7 +243,7 @@ export default function TasksPage() {
   };
 
   const remove = async (id: string) => {
-    if (!window.confirm('Delete this task? This cannot be undone.')) return;
+    if (!(await confirmAction({ title: 'Delete this task?', message: "This can't be undone.", confirmLabel: 'Delete', destructive: true }))) return;
     try { await api.delete(`/tasks/${id}`); load(); }
     catch (e) { setMsg(errMsg(e)); }
   };
@@ -297,11 +321,8 @@ export default function TasksPage() {
                 onChange={(e) => setFilterFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
               <TextField size="small" type="date" label={t('pl.dateTo')} value={filterTo}
                 onChange={(e) => setFilterTo(e.target.value)} InputLabelProps={{ shrink: true }} />
-              {(filterAgency || filterCustomer || filterEmployee || filterTag || filterFrom || filterTo || filterStatus) && (
-                <Button size="small" onClick={() => {
-                  setFilterAgency(''); setFilterCustomer(''); setFilterEmployee('');
-                  setFilterTag(''); setFilterFrom(''); setFilterTo(''); setFilterStatus('');
-                }}>
+              {hasFilters && (
+                <Button size="small" onClick={clearFilters}>
                   {t('task.clearFilters')}
                 </Button>
               )}
@@ -310,15 +331,21 @@ export default function TasksPage() {
 
           {/* Task list */}
           <Stack spacing={1.5}>
-            {loading && filtered.length === 0 && (
-              <Paper sx={{ p: 4, textAlign: 'center' }}><CircularProgress size={26} /></Paper>
+            {loadError && <LoadError what="tasks" error={loadError} onRetry={load} />}
+            {loading && filtered.length === 0 && !loadError && (
+              <Paper><ListSkeleton rows={5} /></Paper>
             )}
-            {!loading && filtered.length === 0 && !msg && (
-              <Paper sx={{ p: 4, textAlign: 'center' }}>
-                <Typography color="text.secondary">{t('tk.noTask')}</Typography>
+            {!loading && !loadError && filtered.length === 0 && (
+              <Paper>
+                {hasFilters ? (
+                  <EmptyState title="No matching tasks" message="Try clearing the filters to see all tasks." />
+                ) : (
+                  <EmptyState title="No tasks yet" message="Add a task to start tracking your work." createLabel="Add Task"
+                    onCreate={() => { setCreateError(''); setCreateOpen(true); }} />
+                )}
               </Paper>
             )}
-            {filtered.map((tk) => (
+            {!loadError && taskPg.pageRows.map((tk) => (
               <Paper key={tk.id} sx={{ p: 2, opacity: tk.status === 'done' ? 0.6 : 1 }}>
                 <Stack direction="row" alignItems="flex-start" spacing={1.5}>
                   <Box sx={{ color: 'text.secondary', mt: 0.3 }}>{typeIcon(tk.type)}</Box>
@@ -328,8 +355,8 @@ export default function TasksPage() {
                         {tk.title}
                       </Typography>
                       {tk.isRecurring && <Tooltip title={t('task.recurring')}><RepeatIcon fontSize="small" color="action" /></Tooltip>}
-                      <Chip size="small" label={priorityLabel(tk.priority)} color={priorityColor(tk.priority) as any} />
-                      <Chip size="small" label={t(`tk.${tk.status}`)} color={statusColor(tk.status) as any} variant="outlined" />
+                      <Chip size="small" label={priorityLabel(tk.priority)} color={statusColor(tk.priority, 'priority')} />
+                      <Chip size="small" label={t(`tk.${tk.status}`)} color={statusColor(tk.status)} variant="outlined" />
                       <Chip size="small" label={t(`tk.${tk.type}`)} variant="outlined" />
                       {tk.tag && <Chip size="small" label={tk.tag} variant="outlined" color="info" />}
                       {!!tk.carryCount && tk.carryCount > 0 && tk.status !== 'done' && tk.status !== 'cancelled' && (
@@ -350,7 +377,7 @@ export default function TasksPage() {
                       {tk.customerName && <Typography variant="caption" color="text.secondary">👤 {tk.customerName}</Typography>}
                       {tk.dueDate && (
                         <Typography variant="caption" color={tk.status === 'overdue' ? 'error' : 'text.secondary'}>
-                          📅 {tk.dueDate.slice(0, 10)}
+                          📅 {formatDate(tk.dueDate)}
                         </Typography>
                       )}
                     </Stack>
@@ -389,6 +416,7 @@ export default function TasksPage() {
                 {tk.status === 'in_progress' && <LinearProgress sx={{ mt: 1, borderRadius: 4, height: 4 }} />}
               </Paper>
             ))}
+            {!loadError && <TablePager {...taskPg.pager} />}
           </Stack>
         </>
       )}
@@ -397,11 +425,16 @@ export default function TasksPage() {
       {tab === 1 && (
         <>
           {followupMsg && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setFollowupMsg('')}>{followupMsg}</Alert>}
-          {isMobile ? (
+          {followupsError ? (
+            <LoadError what="follow-up tasks" error={followupsError} onRetry={loadFollowups} />
+          ) : isMobile ? (
             /* ── Mobile: card view ── */
             <Stack spacing={1}>
-              {followups.length === 0 && <Typography color="text.secondary" textAlign="center" py={3}>{t('tk.noFollowup')}</Typography>}
-              {followups.map((fu) => (
+              {followupsLoading && followups.length === 0 && <Paper variant="outlined"><ListSkeleton rows={4} /></Paper>}
+              {!followupsLoading && followups.length === 0 && (
+                <EmptyState title="No follow-up tasks yet" message="Follow-ups created from visits and calls will appear here." />
+              )}
+              {followupPg.pageRows.map((fu) => (
                 <Paper key={fu.id} variant="outlined" sx={{ p: 1.5, opacity: fu.status === 'done' ? 0.55 : 1 }}>
                   <Stack direction="row" justifyContent="space-between" alignItems="flex-start" mb={0.5}>
                     <Typography variant="body2" fontWeight={600} sx={{ textDecoration: fu.status === 'done' ? 'line-through' : 'none', flex: 1, pr: 1 }}>
@@ -417,13 +450,14 @@ export default function TasksPage() {
                   </Stack>
                   {fu.detail && <Typography variant="caption" color="text.secondary" display="block">{fu.detail}</Typography>}
                   <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap mt={0.75} alignItems="center">
-                    <Chip size="small" label={fu.status} color={fu.status === 'done' ? 'success' : 'default'} variant="outlined" />
-                    <Typography variant="caption" color="text.secondary">📅 {fu.dueDate ? fu.dueDate.slice(0, 10) : '—'}</Typography>
+                    <Chip size="small" label={fu.status} color={statusColor(fu.status)} variant="outlined" />
+                    <Typography variant="caption" color="text.secondary">📅 {formatDate(fu.dueDate)}</Typography>
                     {fu.agencyName && <Typography variant="caption" color="text.secondary">🏢 {fu.agencyName}</Typography>}
                     {fu.assigneeName && <Typography variant="caption" color="text.secondary">👤 {fu.assigneeName}</Typography>}
                   </Stack>
                 </Paper>
               ))}
+              <TablePager {...followupPg.pager} />
             </Stack>
           ) : (
           <Paper sx={{ overflowX: 'auto' }}>
@@ -439,16 +473,17 @@ export default function TasksPage() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {followups.length === 0 && (
+                {followupsLoading && followups.length === 0 && <TableSkeleton cols={6} rows={5} />}
+                {!followupsLoading && followups.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={6} align="center">
-                      <Typography color="text.secondary" py={2}>{t('tk.noFollowup')}</Typography>
+                    <TableCell colSpan={6} sx={{ p: 0, borderBottom: 0 }}>
+                      <EmptyState title="No follow-up tasks yet" message="Follow-ups created from visits and calls will appear here." />
                     </TableCell>
                   </TableRow>
                 )}
-                {followups.map((fu) => (
+                {followupPg.pageRows.map((fu) => (
                   <TableRow key={fu.id} sx={{ opacity: fu.status === 'done' ? 0.5 : 1 }}>
-                    <TableCell>{fu.dueDate ? fu.dueDate.slice(0, 10) : '—'}</TableCell>
+                    <TableCell>{formatDate(fu.dueDate)}</TableCell>
                     <TableCell>
                       <Typography variant="body2" fontWeight={600} sx={{ textDecoration: fu.status === 'done' ? 'line-through' : 'none' }}>
                         {fu.title}
@@ -458,7 +493,7 @@ export default function TasksPage() {
                     <TableCell>{fu.agencyName ?? '—'}</TableCell>
                     <TableCell>{fu.assigneeName ?? '—'}</TableCell>
                     <TableCell>
-                      <Chip size="small" label={fu.status} color={fu.status === 'done' ? 'success' : 'default'} variant="outlined" />
+                      <Chip size="small" label={fu.status} color={statusColor(fu.status)} variant="outlined" />
                     </TableCell>
                     <TableCell align="right">
                       {fu.status !== 'done' && (
@@ -473,6 +508,7 @@ export default function TasksPage() {
                 ))}
               </TableBody>
             </Table>
+            <TablePager {...followupPg.pager} />
           </Paper>
           )}
         </>
@@ -568,7 +604,7 @@ export default function TasksPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setCreateOpen(false)}>{t('common.cancel')}</Button>
-          <Button variant="contained" onClick={create} disabled={!form.title}>{t('common.save')}</Button>
+          <Button variant="contained" onClick={create} disabled={!form.title || saving}>{t('common.save')}</Button>
         </DialogActions>
       </Dialog>
 
@@ -617,7 +653,7 @@ export default function TasksPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setEditOpen(false)}>{t('common.cancel')}</Button>
-          <Button variant="contained" onClick={saveEdit} disabled={!editForm.title}>{t('common.save')}</Button>
+          <Button variant="contained" onClick={saveEdit} disabled={!editForm.title || saving}>{t('common.save')}</Button>
         </DialogActions>
       </Dialog>
 

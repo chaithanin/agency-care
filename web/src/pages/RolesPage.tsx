@@ -5,6 +5,7 @@ import {
 } from '@mui/material';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import { api, errMsg } from '../api/client';
+import LoadError from '../components/LoadError';
 
 interface RoleRow { value: string; label: string; desc: string; count: number }
 interface Summary { roles: RoleRow[]; legacy: { role: string; count: number }[] }
@@ -30,9 +31,11 @@ export default function RolesPage() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ movedCount: number } | null>(null);
+  const [loadError, setLoadError] = useState('');
 
   const load = useCallback(() => {
-    api.get<Summary>('/people/roles').then((r) => setSum(r.data)).catch((e) => setErr(errMsg(e)));
+    setLoadError('');
+    api.get<Summary>('/people/roles').then((r) => setSum(r.data)).catch((e) => setLoadError(errMsg(e)));
     api.get<Preview>('/people/role-migration/preview').then((r) => setPrev(r.data)).catch(() => setPrev(null));
   }, []);
   useEffect(() => { load(); }, [load]);
@@ -54,7 +57,7 @@ export default function RolesPage() {
         Manager without any of those meanings colliding.
       </Typography>
 
-      {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
+      {loadError && <LoadError what="system roles" error={loadError} onRetry={load} />}
       {done && (
         <Alert severity="success" sx={{ mb: 2 }} onClose={() => setDone(null)}>
           Moved {done.movedCount} account(s) to the new roles.
@@ -102,7 +105,7 @@ export default function RolesPage() {
                 {prev.ready} ready · {prev.blocked} need attention · {prev.unchanged} stay as they are
               </Typography>
             </Box>
-            <Button variant="contained" disabled={!prev.ready} onClick={() => setConfirmOpen(true)}>
+            <Button variant="contained" disabled={!prev.ready} onClick={() => { setErr(''); setConfirmOpen(true); }}>
               Move {prev.ready} ready account{prev.ready === 1 ? '' : 's'}
             </Button>
           </Stack>
@@ -153,11 +156,12 @@ export default function RolesPage() {
         </Paper>
       )}
 
-      {!sum && !err && <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box>}
+      {!sum && !loadError && <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box>}
 
       <Dialog open={confirmOpen} onClose={() => setConfirmOpen(false)} maxWidth="xs" fullWidth>
         <DialogTitle>Move {prev?.ready} account(s)?</DialogTitle>
         <DialogContent>
+          {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
           <Typography variant="body2">
             Only the accounts marked <b>Ready</b> are moved. The ones needing attention are left
             untouched so nobody loses access by accident. Everyone keeps working either way — this

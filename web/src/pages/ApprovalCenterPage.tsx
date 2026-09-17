@@ -2,13 +2,17 @@ import { useEffect, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Box, Typography, Paper, Grid, Card, CardContent, Chip, Tabs, Tab, Table,
-  TableHead, TableRow, TableCell, TableBody, Button, CircularProgress, Alert, Stack,
+  TableHead, TableRow, TableCell, TableBody, Button, Alert, Stack,
   Dialog, DialogTitle, DialogContent, DialogActions, TextField, Tooltip, IconButton,
   Select, MenuItem, FormControl, InputLabel,
 } from '@mui/material';
 import { CheckCircle, Cancel, Visibility, Refresh, Close } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import { formatDate } from '../utils/format';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
 
 const MODULE_LABELS: Record<string, string> = {
   leave: 'Leave', pr: 'PR', document: 'Document', expense: 'Expense', agency: 'Agency', request: 'Request',
@@ -37,6 +41,7 @@ export default function ApprovalCenterPage() {
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState('');
+  const [actionError, setActionError] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
 
   // Filter state
@@ -96,7 +101,7 @@ export default function ApprovalCenterPage() {
   }, [items, searchText, statusFilter, dateFrom, dateTo]);
 
   // Check if any filters are active
-  const hasActiveFilters = searchText.trim() !== '' || statusFilter !== 'all';
+  const hasActiveFilters = searchText.trim() !== '' || statusFilter !== 'all' || !!dateFrom || !!dateTo;
 
   const clearFilters = () => {
     setSearchText('');
@@ -116,19 +121,20 @@ export default function ApprovalCenterPage() {
     setActionItem(item);
     setActionType(type);
     setNote('');
+    setActionError('');
   };
 
   const doAction = async () => {
-    if (!actionItem) return;
-    setSaving(true);
+    if (!actionItem || saving) return;
+    setSaving(true); setActionError('');
     try {
       await api.patch(`/approvals/${actionItem._module}/${actionItem.id}/action`, { action: actionType, note });
       setSuccess(`${actionType === 'approve' ? 'Approved' : 'Rejected'} successfully`);
       setActionItem(null);
       load();
-    } catch (e) { setError(errMsg(e)); }
+      setTimeout(() => setSuccess(''), 3000);
+    } catch (e) { setActionError(errMsg(e)); }
     setSaving(false);
-    setTimeout(() => setSuccess(''), 3000);
   };
 
   return (
@@ -142,7 +148,7 @@ export default function ApprovalCenterPage() {
       </Box>
 
       {success && <Alert severity="success" sx={{ mb: 2 }}>{success}</Alert>}
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {error && <LoadError what="the approval queue" error={error} onRetry={load} />}
 
       {/* Stats */}
       {stats && (
@@ -239,9 +245,7 @@ export default function ApprovalCenterPage() {
           )}
         </Box>
 
-        {loading ? (
-          <Box p={6} textAlign="center"><CircularProgress /></Box>
-        ) : (
+        {!error && (
           <Table id="approvals-table" size="small">
             <TableHead>
               <TableRow sx={{ bgcolor: 'action.hover' }}>
@@ -251,11 +255,18 @@ export default function ApprovalCenterPage() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {filteredItems.length === 0 ? (
+              {loading ? (
+                <TableSkeleton cols={5} />
+              ) : filteredItems.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} align="center" sx={{ py: 8, color: 'text.secondary' }}>
-                    <CheckCircle sx={{ fontSize: 48, color: '#16A34A', mb: 1, display: 'block', mx: 'auto' }} />
-                    {hasActiveFilters ? 'No approvals match your filters' : 'No pending approvals'}
+                  <TableCell colSpan={5} sx={{ p: 0 }}>
+                    {hasActiveFilters ? (
+                      <EmptyState title="No matching approvals" message="Nothing matches these filters. Clear them to see the whole queue.">
+                        <Button size="small" startIcon={<Close />} sx={{ mt: 1 }} onClick={clearFilters}>Clear Filters</Button>
+                      </EmptyState>
+                    ) : (
+                      <EmptyState icon={<CheckCircle sx={{ color: '#16A34A' }} />} title="No pending approvals" message="You're all caught up. New requests that need your decision will appear here." />
+                    )}
                   </TableCell>
                 </TableRow>
               ) : filteredItems.map(item => (
@@ -271,7 +282,7 @@ export default function ApprovalCenterPage() {
                     {item.employee && <Typography variant="caption" color="text.secondary">{item.employee.code}</Typography>}
                   </TableCell>
                   <TableCell>
-                    <Typography variant="caption" color="text.secondary">{new Date(item.createdAt).toLocaleDateString('th-TH')}</Typography>
+                    <Typography variant="caption" color="text.secondary">{formatDate(item.createdAt)}</Typography>
                   </TableCell>
                   <TableCell>
                     <Box display="flex" gap={0.5}>
@@ -297,6 +308,7 @@ export default function ApprovalCenterPage() {
       <Dialog open={!!actionItem} onClose={() => setActionItem(null)} maxWidth="sm" fullWidth>
         <DialogTitle>{actionType === 'approve' ? 'Confirm Approval' : 'Confirm Rejection'}</DialogTitle>
         <DialogContent>
+          {actionError && <Alert severity="error" sx={{ mb: 2 }}>{actionError}</Alert>}
           {actionItem && (
             <Box mb={2}>
               <Typography variant="body2" gutterBottom><strong>Item:</strong> {actionItem._label}</Typography>

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Box, Paper, Stack, Typography, Chip, Button, IconButton, Divider, TextField,
-  Dialog, DialogTitle, DialogContent, DialogActions, CircularProgress, Alert,
+  Dialog, DialogTitle, DialogContent, DialogActions, Alert,
   Table, TableHead, TableBody, TableRow, TableCell, MenuItem, Grid, useMediaQuery,
 } from '@mui/material';
 import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
@@ -20,6 +20,15 @@ import { useAuth } from '../auth/AuthContext';
 import { useRealtime } from '../realtime/realtime';
 import RequestHelpDialog from '../components/RequestHelpDialog';
 import AuthImg from '../components/AuthImg';
+import { statusColor } from '../utils/status';
+import { formatDateTime } from '../utils/format';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
+import { confirmAction } from '../components/confirm';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
+import { toast } from '../components/toast';
 
 interface HelpEvent { id: string; type: string; message?: string; actorName?: string; createdAt: string }
 interface HelpAttachment { path: string; name: string; type?: string | null; size?: number | null }
@@ -34,13 +43,6 @@ interface HelpRequest {
 const isImg = (t?: string | null) => /^image\//.test(t ?? '');
 const isPdf = (t?: string | null, name?: string) => (t ?? '') === 'application/pdf' || /\.pdf$/i.test(name ?? '');
 
-const PRIORITY_COLOR: Record<string, 'default' | 'info' | 'warning' | 'error'> = {
-  low: 'default', normal: 'info', high: 'warning', urgent: 'error',
-};
-const STATUS_COLOR: Record<string, 'default' | 'info' | 'warning' | 'success' | 'error'> = {
-  pending: 'warning', accepted: 'info', in_progress: 'info', waiting: 'default',
-  completed: 'success', cancelled: 'default', rejected: 'error',
-};
 const STATUS_LABEL: Record<string, string> = { in_progress: 'On Process', completed: 'Done' };
 const label = (s: string) => STATUS_LABEL[s] ?? (s ?? '').replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase());
 
@@ -52,6 +54,7 @@ export default function HelpRequestsPage() {
   const [rows, setRows] = useState<HelpRequest[]>([]);
   const [counts, setCounts] = useState({ pending: 0, inProgress: 0, completed: 0, urgent: 0 });
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [err, setErr] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [detail, setDetail] = useState<HelpRequest | null>(null);
@@ -65,23 +68,27 @@ export default function HelpRequestsPage() {
       const r = await api.get(apiPath, { responseType: 'blob' });
       setZoom(1);
       setLightbox({ url: URL.createObjectURL(r.data as Blob), name, kind });
-    } catch { /* ignore */ }
+    } catch (e) { toast.error(errMsg(e)); }
   };
   const closeLightbox = () => { if (lightbox) URL.revokeObjectURL(lightbox.url); setLightbox(null); };
   const [rejectReason, setRejectReason] = useState('');
   const statusFilter = sp.get('status') ?? '';
 
   const load = useCallback(() => {
-    setLoading(true); setErr('');
+    setLoading(true); setLoadError('');
     const params: Record<string, string> = {};
     if (statusFilter) params.status = statusFilter;
-    Promise.all([
-      api.get<HelpRequest[]>('/help-requests', { params }).then((r) => setRows(r.data ?? [])),
-      api.get('/help-requests/dashboard').then((r) => setCounts(r.data)),
-    ]).catch((e) => setErr(errMsg(e))).finally(() => setLoading(false));
+    // dashboard counters are secondary — a failure there must not blank the list
+    api.get('/help-requests/dashboard').then((r) => setCounts(r.data)).catch(() => {});
+    api.get<HelpRequest[]>('/help-requests', { params })
+      .then((r) => setRows(r.data ?? []))
+      .catch((e) => setLoadError(errMsg(e)))
+      .finally(() => setLoading(false));
   }, [statusFilter]);
   useEffect(() => { load(); }, [load]);
   useRealtime(['help_requests'], () => load());
+  const pg = usePagination(rows, 'help-requests');
+  const clearStatusFilter = () => { const n = new URLSearchParams(sp); n.delete('status'); setSp(n, { replace: true }); };
 
   // deep link ?id=... opens the detail
   const openId = sp.get('id');
@@ -101,7 +108,13 @@ export default function HelpRequestsPage() {
     catch (e) { setErr(errMsg(e)); }
   };
   const accept = (r: HelpRequest) => act(() => api.post(`/help-requests/${r.id}/accept`));
-  const setStatus = (r: HelpRequest, status: string) => act(() => api.patch(`/help-requests/${r.id}/status`, { status }));
+  const setStatus = async (r: HelpRequest, status: string) => {
+    if (status === 'cancelled' && !(await confirmAction({
+      title: 'Cancel this help request?', message: 'The request will be closed without being handled.',
+      confirmLabel: 'Cancel request', cancelLabel: 'Keep request', destructive: true,
+    }))) return;
+    return act(() => api.patch(`/help-requests/${r.id}/status`, { status }));
+  };
   const doReject = () => {
     if (!rejectFor || !rejectReason.trim()) return;
     const r = rejectFor;
@@ -171,28 +184,40 @@ export default function HelpRequestsPage() {
       </Stack>
 
       <Paper>
-        {loading ? (
-          <Box sx={{ p: 5, textAlign: 'center' }}><CircularProgress /></Box>
+        {loadError ? (
+          <Box sx={{ px: 2, py: 0.5 }}><LoadError what="help requests" error={loadError} onRetry={load} /></Box>
+        ) : loading ? (
+          isMobile ? <ListSkeleton rows={5} /> : (
+            <Table size="small"><TableBody><TableSkeleton cols={8} rows={6} /></TableBody></Table>
+          )
         ) : rows.length === 0 ? (
-          <Box sx={{ p: 5, textAlign: 'center', color: 'text.secondary' }}>No help requests.</Box>
+          statusFilter ? (
+            <EmptyState title="No matching help requests" message="No requests have this status. Clear the filter to see all requests.">
+              <Button size="small" sx={{ mt: 1 }} onClick={clearStatusFilter}>Clear filter</Button>
+            </EmptyState>
+          ) : (
+            <EmptyState title="No help requests yet" message="Need a hand from a closer or manager? Send a help request."
+              createLabel="Request Help" onCreate={() => setCreateOpen(true)} />
+          )
         ) : isMobile ? (
           <Stack spacing={1} sx={{ p: 1 }}>
-            {rows.map((r) => (
+            {pg.pageRows.map((r) => (
               <Paper key={r.id} variant="outlined" sx={{ p: 1.5, cursor: 'pointer' }} onClick={() => openDetail(r.id)}>
                 <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
                   <Box sx={{ minWidth: 0 }}>
                     <Typography variant="body2" fontWeight={700} noWrap>{r.subject}</Typography>
                     <Typography variant="caption" color="text.secondary">{r.requestNo} · {r.requesterName}{r.agencyName ? ` · ${r.agencyName}` : ''}</Typography>
                   </Box>
-                  <Chip size="small" color={PRIORITY_COLOR[r.priority]} label={r.priority} />
+                  <Chip size="small" color={statusColor(r.priority, 'priority')} label={r.priority} />
                 </Stack>
                 <Stack direction="row" spacing={0.5} mt={1} flexWrap="wrap" useFlexGap>
-                  <Chip size="small" color={STATUS_COLOR[r.status]} label={label(r.status)} />
+                  <Chip size="small" color={statusColor(r.status)} label={label(r.status)} />
                   <Chip size="small" variant="outlined" label={label(r.category)} />
                   {r.overdue && <Chip size="small" color="error" label="SLA overdue" />}
                 </Stack>
               </Paper>
             ))}
+            <TablePager {...pg.pager} />
           </Stack>
         ) : (
           <Box sx={{ overflowX: 'auto' }}>
@@ -205,7 +230,7 @@ export default function HelpRequestsPage() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {rows.map((r) => (
+                {pg.pageRows.map((r) => (
                   <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => openDetail(r.id)}>
                     <TableCell><Typography variant="caption" fontWeight={700} color="primary">{r.requestNo}</Typography></TableCell>
                     <TableCell>
@@ -215,8 +240,8 @@ export default function HelpRequestsPage() {
                     <TableCell><Typography variant="caption">{r.requesterName}</Typography></TableCell>
                     <TableCell><Typography variant="caption">{r.agencyName ?? '-'}</Typography></TableCell>
                     <TableCell><Typography variant="caption">{label(r.category)}</Typography></TableCell>
-                    <TableCell align="center"><Chip size="small" color={PRIORITY_COLOR[r.priority]} label={r.priority} /></TableCell>
-                    <TableCell align="center"><Chip size="small" color={STATUS_COLOR[r.status]} label={label(r.status)} /></TableCell>
+                    <TableCell align="center"><Chip size="small" color={statusColor(r.priority, 'priority')} label={r.priority} /></TableCell>
+                    <TableCell align="center"><Chip size="small" color={statusColor(r.status)} label={label(r.status)} /></TableCell>
                     <TableCell align="center" onClick={(e) => e.stopPropagation()}>
                       {isHandler && r.status === 'pending' ? (
                         <Stack direction="row" spacing={0.5} justifyContent="center">
@@ -229,6 +254,7 @@ export default function HelpRequestsPage() {
                 ))}
               </TableBody>
             </Table>
+            <TablePager {...pg.pager} />
           </Box>
         )}
       </Paper>
@@ -240,8 +266,8 @@ export default function HelpRequestsPage() {
             <DialogTitle sx={{ pb: 1 }}>
               <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
                 <Typography variant="h6" fontWeight={800}>{detail.subject}</Typography>
-                <Chip size="small" color={PRIORITY_COLOR[detail.priority]} label={detail.priority} />
-                <Chip size="small" color={STATUS_COLOR[detail.status]} label={label(detail.status)} />
+                <Chip size="small" color={statusColor(detail.priority, 'priority')} label={detail.priority} />
+                <Chip size="small" color={statusColor(detail.status)} label={label(detail.status)} />
               </Stack>
               <Typography variant="caption" color="text.secondary">
                 {detail.requestNo} · {detail.requesterName}{detail.agencyName ? ` · ${detail.agencyName}` : ''} · {label(detail.category)}
@@ -263,7 +289,7 @@ export default function HelpRequestsPage() {
                           const u = URL.createObjectURL(r.data as Blob);
                           const a = document.createElement('a'); a.href = u; a.download = f.name; a.click();
                           URL.revokeObjectURL(u);
-                        } catch { /* ignore */ }
+                        } catch (e) { toast.error(errMsg(e)); }
                       };
                       return (
                         <Paper key={f.path} variant="outlined" onClick={() => (isImg(f.type) ? openImage(apiPath, f.name, 'image') : isPdf(f.type, f.name) ? openImage(apiPath, f.name, 'pdf') : download())}
@@ -309,7 +335,7 @@ export default function HelpRequestsPage() {
                 {(detail.events ?? []).map((ev) => (
                   <Stack key={ev.id} direction="row" spacing={1}>
                     <Typography variant="caption" color="text.secondary" sx={{ minWidth: 96 }}>
-                      {new Date(ev.createdAt).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                      {formatDateTime(ev.createdAt)}
                     </Typography>
                     <Box>
                       <Typography variant="body2">{ev.message || label(ev.type)}</Typography>

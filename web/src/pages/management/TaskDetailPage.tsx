@@ -8,6 +8,8 @@ import { api, errMsg } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import MgmtNav from './MgmtNav';
 import { BIG, PRIORITY, dueText, shownStatus } from './mgmt';
+import { formatDate, formatDateTime } from '../../utils/format';
+import LoadError from '../../components/LoadError';
 
 interface Detail {
   id: string; title: string; status: string; priority: string; assignee?: string | null;
@@ -66,8 +68,10 @@ export default function TaskDetailPage() {
     catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
 
+  const [loadError, setLoadError] = useState('');
   const load = useCallback(() => {
-    api.get<Detail>(`/management/tasks/${id}`).then((r) => setT(r.data)).catch((e) => setErr(errMsg(e)));
+    setLoadError('');
+    api.get<Detail>(`/management/tasks/${id}`).then((r) => setT(r.data)).catch((e) => setLoadError(errMsg(e)));
   }, [id]);
   useEffect(() => { load(); }, [load]);
   // รายชื่อสำหรับมอบหมายต่อ — Management เท่านั้น (backend /management/team กรองให้แล้ว)
@@ -93,6 +97,14 @@ export default function TaskDetailPage() {
 
   const bigBtn = { minHeight: 56, fontSize: 19, fontWeight: 800, textTransform: 'none' as const, borderRadius: 2 };
 
+  if (!t && loadError) {
+    return (
+      <Box sx={{ p: { xs: 2, md: 3 }, maxWidth: 980, mx: 'auto' }}>
+        <Button onClick={() => nav('/management/tasks')} sx={{ ...bigBtn, mb: 2 }}>← Back to all tasks</Button>
+        <LoadError what="this task" error={loadError} onRetry={load} />
+      </Box>
+    );
+  }
   if (!t) return <Box sx={{ display: 'flex', justifyContent: 'center', py: 10 }}><CircularProgress /></Box>;
   const st = shownStatus(t);
   const done = t.checklist.filter((c) => c.done).length;
@@ -103,6 +115,7 @@ export default function TaskDetailPage() {
       <MgmtNav />
 
       {err && <Alert severity="error" sx={{ mb: 2, fontSize: BIG.body }}>{err}</Alert>}
+      {loadError && <Alert severity="error" sx={{ mb: 2, fontSize: BIG.body }}>Couldn't refresh this task. {loadError}</Alert>}
       {ok && <Alert severity="success" sx={{ mb: 2, fontSize: BIG.body }} onClose={() => setOk('')}>{ok}</Alert>}
 
       {/* ส่งกลับให้แก้ไข — ต้องเห็นชัดด้านบนสุด */}
@@ -223,7 +236,7 @@ export default function TaskDetailPage() {
                 <div><b>Discussion:</b> {t.report.discussionSummary ?? '—'}</div>
                 <div><b>Feedback:</b> {t.report.customerFeedback ?? '—'}</div>
                 <div><b>Result:</b> {t.report.visitResult ?? '—'}</div>
-                <div><b>Next Follow-up:</b> {t.report.nextFollowUpDate ?? '—'}</div>
+                <div><b>Next Follow-up:</b> {formatDate(t.report.nextFollowUpDate)}</div>
                 <div><b>Tags:</b> {(t.report.tags ?? []).join(', ') || '—'}</div>
               </Stack>
               {(t.report.photos?.length ?? 0) > 0 && (
@@ -267,7 +280,7 @@ export default function TaskDetailPage() {
             ? { label: 'Sent back for revision', at: null as string | null | undefined, who: t.rejectReason, done: true, warn: true }
             : { label: 'Approved & closed', at: t.approvedAt, done: !!t.approvedAt },
         ];
-        const fmt = (d?: string | null) => (d ? new Date(d).toLocaleString() : '');
+        const fmt = (d?: string | null) => (d ? formatDateTime(d) : '');
         return (
           <Paper sx={{ p: 3, borderRadius: 2, mt: 2 }}>
             <Typography sx={{ fontSize: BIG.sub, fontWeight: 800, mb: 2 }}>Activity history</Typography>

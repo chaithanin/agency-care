@@ -23,6 +23,13 @@ import {
 import EditIcon from '@mui/icons-material/Edit';
 import { api, errMsg } from '../api/client';
 import { useT } from '../i18n';
+import { statusColor } from '../utils/status';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
+import { toast } from '../components/toast';
 
 interface Model {
   id: string;
@@ -38,12 +45,6 @@ interface Opt {
   name: string;
 }
 
-const statusColor: Record<string, 'default' | 'success' | 'warning' | 'error'> = {
-  in_stock: 'default',
-  deployed: 'success',
-  repair: 'warning',
-  lost: 'error',
-};
 const empty = { code: '', name: '', category: '' };
 
 export default function ModelsPage() {
@@ -53,6 +54,9 @@ export default function ModelsPage() {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ ...empty });
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [saving, setSaving] = useState(false);
 
   // edit dialog
   const [editFor, setEditFor] = useState<Model | null>(null);
@@ -63,14 +67,23 @@ export default function ModelsPage() {
   const [deployFor, setDeployFor] = useState<Model | null>(null);
   const [deployAgency, setDeployAgency] = useState('');
 
-  const load = () => api.get('/models').then((r) => setRows(r.data));
+  const load = () => {
+    setLoading(true); setLoadError('');
+    return api.get('/models')
+      .then((r) => setRows(r.data))
+      .catch((e) => setLoadError(errMsg(e)))
+      .finally(() => setLoading(false));
+  };
   useEffect(() => {
     load();
-    api.get('/agencies').then((r) => setAgencies(r.data));
+    api.get('/agencies').then((r) => setAgencies(r.data)).catch(() => {});
   }, []);
+  const pg = usePagination(rows, 'models');
 
   const save = async () => {
+    if (saving) return;
     setError('');
+    setSaving(true);
     try {
       await api.post('/models', {
         code: form.code,
@@ -82,6 +95,8 @@ export default function ModelsPage() {
       load();
     } catch (e) {
       setError(errMsg(e));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -92,8 +107,9 @@ export default function ModelsPage() {
   };
 
   const saveEdit = async () => {
-    if (!editFor) return;
+    if (!editFor || saving) return;
     setEditError('');
+    setSaving(true);
     try {
       await api.patch('/models/' + editFor.id, {
         name: editForm.name || undefined,
@@ -103,20 +119,33 @@ export default function ModelsPage() {
       load();
     } catch (e) {
       setEditError(errMsg(e));
+    } finally {
+      setSaving(false);
     }
   };
 
   const doDeploy = async () => {
-    if (!deployFor || !deployAgency) return;
-    await api.post('/models/deploy', { modelId: deployFor.id, agencyId: deployAgency });
-    setDeployFor(null);
-    setDeployAgency('');
-    load();
+    if (!deployFor || !deployAgency || saving) return;
+    setSaving(true);
+    try {
+      await api.post('/models/deploy', { modelId: deployFor.id, agencyId: deployAgency });
+      setDeployFor(null);
+      setDeployAgency('');
+      load();
+    } catch (e) {
+      toast.error(errMsg(e));
+    } finally {
+      setSaving(false);
+    }
   };
 
   const doReturn = async (m: Model) => {
-    await api.post('/models/return', { modelId: m.id });
-    load();
+    try {
+      await api.post('/models/return', { modelId: m.id });
+      load();
+    } catch (e) {
+      toast.error(errMsg(e));
+    }
   };
 
   return (
@@ -130,7 +159,8 @@ export default function ModelsPage() {
         </Button>
       </Stack>
 
-      <Paper sx={{ overflowX: 'auto' }}>
+      {loadError && <LoadError what="models" error={loadError} onRetry={load} />}
+      <Paper sx={{ overflowX: 'auto', display: loadError ? 'none' : undefined }}>
         <Table size="small">
           <TableHead>
             <TableRow>
@@ -143,13 +173,22 @@ export default function ModelsPage() {
             </TableRow>
           </TableHead>
           <TableBody>
-            {rows.map((m) => (
+            {loading && rows.length === 0 && <TableSkeleton cols={6} />}
+            {!loading && rows.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={6} sx={{ p: 0 }}>
+                  <EmptyState title="No models yet" message="Add a display model to track where it is deployed."
+                    createLabel={t('m.add')} onCreate={() => setOpen(true)} />
+                </TableCell>
+              </TableRow>
+            )}
+            {pg.pageRows.map((m) => (
               <TableRow key={m.id}>
                 <TableCell>{m.code}</TableCell>
                 <TableCell>{m.name}</TableCell>
                 <TableCell>{m.category || '-'}</TableCell>
                 <TableCell>
-                  <Chip size="small" label={t('mst.' + m.status)} color={statusColor[m.status]} />
+                  <Chip size="small" label={t('mst.' + m.status)} color={statusColor(m.status)} />
                 </TableCell>
                 <TableCell>{m.currentAgency ? m.currentAgency.name : '-'}</TableCell>
                 <TableCell align="right">
@@ -176,6 +215,7 @@ export default function ModelsPage() {
             ))}
           </TableBody>
         </Table>
+        <TablePager {...pg.pager} />
       </Paper>
 
       <Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth="xs">
@@ -205,7 +245,7 @@ export default function ModelsPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpen(false)}>{t('common.cancel')}</Button>
-          <Button variant="contained" onClick={save}>
+          <Button variant="contained" onClick={save} disabled={saving}>
             {t('common.save')}
           </Button>
         </DialogActions>
@@ -232,7 +272,7 @@ export default function ModelsPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setEditFor(null)}>{t('common.cancel')}</Button>
-          <Button variant="contained" onClick={saveEdit}>
+          <Button variant="contained" onClick={saveEdit} disabled={saving}>
             {t('common.save')}
           </Button>
         </DialogActions>
@@ -258,7 +298,7 @@ export default function ModelsPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setDeployFor(null)}>{t('common.cancel')}</Button>
-          <Button variant="contained" onClick={doDeploy} disabled={!deployAgency}>
+          <Button variant="contained" onClick={doDeploy} disabled={!deployAgency || saving}>
             {t('m.deploy')}
           </Button>
         </DialogActions>

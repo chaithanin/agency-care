@@ -11,6 +11,8 @@ import PersonIcon from '@mui/icons-material/Person';
 import { useAuth } from '../auth/AuthContext';
 import { api, errMsg } from '../api/client';
 import { LINE_OA_ADD_FRIEND_URL } from '../config/lineOa';
+import LoadError from '../components/LoadError';
+import { confirmAction } from '../components/confirm';
 
 interface MeData {
   id: string; name: string; email: string; role: string; activeRole: string;
@@ -24,13 +26,14 @@ export default function ProfilePage() {
   const [linking, setLinking] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+  const [loadError, setLoadError] = useState('');
 
   const load = async () => {
-    setLoading(true);
+    setLoading(true); setLoadError('');
     try {
       const r = await api.get<MeData>('/auth/me');
       setMe(r.data);
-    } catch (e) { setErr(errMsg(e)); }
+    } catch (e) { setLoadError(errMsg(e)); }
     setLoading(false);
   };
 
@@ -72,7 +75,7 @@ export default function ProfilePage() {
   };
 
   const handleUnlinkLine = async () => {
-    if (!confirm('Unlink LINE account?')) return;
+    if (!(await confirmAction({ title: 'Unlink your LINE account?', message: "You'll stop receiving Agency Care notifications on LINE until you link it again.", confirmLabel: 'Unlink', destructive: true }))) return;
     setErr(''); setMsg('');
     try {
       await api.delete('/auth/unlink-line');
@@ -82,6 +85,14 @@ export default function ProfilePage() {
   };
 
   if (loading) return <Box p={6} textAlign="center"><CircularProgress /></Box>;
+  if (loadError && !me) {
+    return (
+      <Box p={3} maxWidth={600} mx="auto">
+        <Typography variant="h5" fontWeight={700} mb={3}>Profile</Typography>
+        <LoadError what="your profile" error={loadError} onRetry={load} />
+      </Box>
+    );
+  }
 
   const roleLabel: Record<string, string> = {
     manager: 'Manager', super_admin: 'Super Admin', admin: 'Admin', closer: 'Closer', sales: 'Sales',
