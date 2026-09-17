@@ -8,16 +8,17 @@ import { alpha } from '@mui/material/styles';
 import FileDownloadRoundedIcon from '@mui/icons-material/FileDownloadRounded';
 import KeyboardArrowDownRoundedIcon from '@mui/icons-material/KeyboardArrowDownRounded';
 import CloseRoundedIcon from '@mui/icons-material/Close';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
 import { officeVisitsApi, OfficeVisit, purposeLabel, channelLabel } from '../api/officeVisits';
 import { exportCsv } from '../utils/csvExport';
 import { exportTableToPdf } from '../utils/exportPdf';
+import LoadError from '../components/LoadError';
+import { CardSkeleton } from '../components/Skeletons';
+import { statusLabel } from '../utils/status';
+import { formatDate, formatDateTime, formatMoneyShort } from '../utils/format';
 
 // ── PIC·Purpose drill-down: report(s) behind one dashboard row (read-only slim summary, no photos) ──
 type PicVisitRef = { id: string; date: string; customer: string | null; status: string };
-const fmtVDate = (s?: string | null) => (s ? new Date(s).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
-const fmtVDateTime = (s?: string | null) => (s ? new Date(s).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
-const statusLabel = (s?: string | null) => (s === 'completed' ? 'Completed' : s === 'checked_in' ? 'Checked in' : s === 'deleted' ? 'Deleted' : (s ?? '—'));
 // QTY = completed / total reports (completed = the visit's My Day status is 'completed').
 const qtyDone = (visits: PicVisitRef[]) => visits.filter((v) => v.status === 'completed').length;
 const qtyColor = (visits: PicVisitRef[]) => {
@@ -42,11 +43,14 @@ function PicVisitModal({ pic, purpose, period, visits, onClose }: {
   const [selId, setSelId] = useState<string | null>(visits.length === 1 ? visits[0].id : null);
   const [v, setV] = useState<OfficeVisit | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadErr, setLoadErr] = useState('');
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
     if (!selId) { setV(null); return; }
     setLoading(true);
-    officeVisitsApi.get(selId).then(setV).catch(() => setV(null)).finally(() => setLoading(false));
-  }, [selId]);
+    setLoadErr('');
+    officeVisitsApi.get(selId).then(setV).catch((e) => { setV(null); setLoadErr(errMsg(e)); }).finally(() => setLoading(false));
+  }, [selId, retry]);
   return (
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
       <DialogTitle sx={{ pr: 6 }}>
@@ -59,7 +63,7 @@ function PicVisitModal({ pic, purpose, period, visits, onClose }: {
           <List dense disablePadding sx={{ mb: 1 }}>
             {visits.map((vv) => (
               <ListItemButton key={vv.id} selected={vv.id === selId} onClick={() => setSelId(vv.id)} sx={{ borderRadius: 1 }}>
-                <ListItemText primary={`${fmtVDate(vv.date)} · ${vv.customer ?? '—'}`}
+                <ListItemText primary={`${formatDate(vv.date)} · ${vv.customer ?? '—'}`}
                   secondary={isPending(vv) ? `● Pending (${statusLabel(vv.status)})` : `✓ ${statusLabel(vv.status)}`}
                   primaryTypographyProps={{ fontSize: 13 }}
                   secondaryTypographyProps={{ fontSize: 11, sx: { color: isPending(vv) ? '#ef4444' : '#16a34a', fontWeight: isPending(vv) ? 700 : 500 } }} />
@@ -69,9 +73,10 @@ function PicVisitModal({ pic, purpose, period, visits, onClose }: {
         )}
         {!selId && visits.length > 1 && <Typography variant="body2" color="text.secondary">Select a report above to view its summary.</Typography>}
         {loading && <LinearProgress />}
+        {loadErr && !loading && <LoadError what="this report" error={loadErr} compact onRetry={() => setRetry((n) => n + 1)} />}
         {v && (
           <Box>
-            <SummaryRow label="Date / Time" value={fmtVDateTime(v.visitAt)} />
+            <SummaryRow label="Date / Time" value={formatDateTime(v.visitAt)} />
             <SummaryRow label="Customer" value={v.customerName} />
             <SummaryRow label="Type" value={purposeLabel(v.purpose)} />
             <SummaryRow label="Agency" value={v.agencyName} />
@@ -108,6 +113,7 @@ function useHues() {
     sky: '#0ea5e9', violet: '#8b5cf6', slate: p.text.secondary, track: alpha(p.text.primary, 0.08),
   };
 }
+// CSV export format (always in millions). On-screen values use formatMoneyShort.
 const money = (m: number) => `฿${m.toFixed(1)}M`;
 
 // ── primitives ──────────────────────────────────────────────────────────────────────
@@ -405,6 +411,9 @@ export default function Crm360FlowPage() {
   }, []);
   // ── Phase 3a: live aggregate (real data where available; panels without a field stay sample) ──
   const [data, setData] = useState<Crm360Data | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
   const [picModal, setPicModal] = useState<{ pic: string; purpose: string; visits: PicVisitRef[] } | null>(null);
   useEffect(() => {
     const params: Record<string, string> = {};
@@ -416,8 +425,13 @@ export default function Crm360FlowPage() {
     if (fAgency) params.agencyId = fAgency;
     if (fSource) params.source = fSource;
     if (datePreset === 'all') params.all = '1'; // explicit all-time → backend removes the date bound
-    api.get<Crm360Data>('/crm360', { params }).then((r) => setData(r.data)).catch(() => setData(null));
-  }, [dateFrom, dateTo, fProject, fTeam, fOwner, fAgency, fSource, datePreset]);
+    setLoading(true);
+    setError('');
+    api.get<Crm360Data>('/crm360', { params })
+      .then((r) => setData(r.data))
+      .catch((e) => { setData(null); setError(errMsg(e)); })
+      .finally(() => setLoading(false));
+  }, [dateFrom, dateTo, fProject, fTeam, fOwner, fAgency, fSource, datePreset, reloadKey]);
   const opt = (items: { value: string; label: string }[]) => [{ value: '', label: 'All' }, ...items];
   const projectOpts = opt(meta.projects.map((p) => ({ value: p, label: p })));
   const teamOpts = opt(teams.map((t) => ({ value: t.id, label: t.name })));
@@ -426,6 +440,7 @@ export default function Crm360FlowPage() {
   const sourceOpts = [{ value: '', label: 'All' }, { value: 'agency', label: 'Agency' }, { value: 'walk_in', label: 'Walk-in' }, { value: 'online', label: 'Online' }];
   const discussion: [string, number][] = data?.discussion ?? [];
   const moneyB = (b: number | undefined) => money((b ?? 0) / 1e6);
+  const moneyScreen = (b: number | undefined) => formatMoneyShort(b ?? 0);
   // visitor-flow donuts + KPIs — real figures from the backend (zeros when the period is empty)
   const vf = data?.visitorFlow ?? {
     appt: { withAppt: 0, withoutAppt: 0 },
@@ -451,7 +466,7 @@ export default function Crm360FlowPage() {
   const niceDate = (s?: string) => {
     if (!s) return '';
     const d = new Date(`${s}T00:00:00`);
-    return Number.isNaN(d.getTime()) ? s : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    return Number.isNaN(d.getTime()) ? s : formatDate(d);
   };
   // long form for the header / titles
   const periodLabel = (() => {
@@ -492,8 +507,8 @@ export default function Crm360FlowPage() {
     { n: 'Missed', v: ols?.missed ?? 0, c: h.sky }, { n: 'Closed Deal', v: ols?.closedDeals ?? 0, c: h.red }, { n: 'Cancelled', v: ols?.cancelled ?? 0, c: h.slate },
   ];
   const stageMax = Math.max(1, ...stages.map((s) => s.v));
-  const holdingRows = (data?.roomStatus.holdingRows ?? []).map((r) => [r.agency, r.customer, r.project, r.room, moneyB(r.value)]);
-  const reservationRows = (data?.roomStatus.reservationRows ?? []).map((r) => [r.agency, r.customer, r.project, r.room, moneyB(r.value)]);
+  const holdingRows = (data?.roomStatus.holdingRows ?? []).map((r) => [r.agency, r.customer, r.project, r.room, moneyScreen(r.value)]);
+  const reservationRows = (data?.roomStatus.reservationRows ?? []).map((r) => [r.agency, r.customer, r.project, r.room, moneyScreen(r.value)]);
   // Hero split — sourced from the Visit-Type sub-totals so it always reconciles with the branch donuts,
   // and shows real 0 (not sample) when the period is empty. Agency = W-appt + W/O-appt agency visits;
   // Customer = walk-in + online.
@@ -517,7 +532,7 @@ export default function Crm360FlowPage() {
   const holdingAgency = data?.roomStatus.holdingAgency ?? 0;
   const holdingDirect = data?.roomStatus.holdingDirect ?? 0;
   const reservationCount = data?.roomStatus.reservationCount ?? 0;
-  const reservationValueB = moneyB(data?.roomStatus.reservationValue ?? 0);
+  const reservationValueB = moneyScreen(data?.roomStatus.reservationValue ?? 0);
   // New-vs-Existing splits (real, from prior-won history)
   const pctI = (n: number, tot: number) => (tot > 0 ? Math.round((n / tot) * 100) : 0);
   const _hs = data?.roomStatus.holdingSplit ?? { agency: { new: 0, existing: 0 }, direct: { new: 0, existing: 0 } };
@@ -527,7 +542,7 @@ export default function Crm360FlowPage() {
   };
   const rSplit = data?.roomStatus.reservationSplit ?? { kind: { new: 0, existing: 0 }, source: { agency: 0, walkin: 0, online: 0 } };
   const rSrcTotal = rSplit.source.agency + rSplit.source.walkin + rSplit.source.online;
-  const pipelineValueB = moneyB(data?.roomStatus.pipelineValue ?? 0);
+  const pipelineValueB = moneyScreen(data?.roomStatus.pipelineValue ?? 0);
   const agencyVisitsRows = (data?.agencyVisits ?? []).map((a) => [a.name, <Box component="span" sx={{ color: 'primary.main' }} key="w">{a.withCustomer}</Box>, <Box component="span" sx={{ color: 'warning.main' }} key="o">{a.withoutCustomer}</Box>]);
   const quotaCats = [
     { n: 'Thai Quota', c: h.blue }, { n: 'Thai Company', c: h.gold }, { n: 'Sap-Ing-Sith', c: h.green }, { n: 'Lease-hold', c: h.cyan }, { n: 'Foreign Quota', c: h.purple },
@@ -598,6 +613,11 @@ export default function Crm360FlowPage() {
         </Stack>
       </Box>
 
+      {error && <LoadError what="the CRM 360° report" error={error} onRetry={() => setReloadKey((k) => k + 1)} />}
+      {loading && !data && !error && <CardSkeleton count={6} height={160} />}
+
+      {/* the report body shows zeros for an empty period, so it is hidden while loading or when the load failed */}
+      {data && (<>
       {/* ── discussion insight ── */}
       <Card sx={{ mb: 0.5 }}>
         <Stack direction="row" alignItems="center" gap={1.5} flexWrap="wrap">
@@ -850,6 +870,7 @@ export default function Crm360FlowPage() {
           ))}
         </Stack>
       </Card>
+      </>)}
 
       {picModal && (
         <PicVisitModal pic={picModal.pic} purpose={picModal.purpose} period={periodShort} visits={picModal.visits} onClose={() => setPicModal(null)} />

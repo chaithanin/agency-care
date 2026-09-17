@@ -13,8 +13,11 @@ import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
 import ArrowUpwardRoundedIcon from '@mui/icons-material/ArrowUpwardRounded';
 import ArrowDownwardRoundedIcon from '@mui/icons-material/ArrowDownwardRounded';
 import ClearRoundedIcon from '@mui/icons-material/ClearRounded';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { CardSkeleton } from '../components/Skeletons';
 
 interface GrowthItem {
   id: string; name: string; code: string;
@@ -171,6 +174,7 @@ export default function AiForecastPage() {
   const [addSales, setAddSales] = useState(0);
   const [visitDelta, setVisitDelta] = useState(0);
   const [scenarioLoading, setScenarioLoading] = useState(false);
+  const [scenarioError, setScenarioError] = useState('');
   // Filter states for KPI tab
   const [searchText, setSearchText] = useState('');
   const [startDate, setStartDate] = useState('');
@@ -190,8 +194,8 @@ export default function AiForecastPage() {
       setKpiItems(kpiRes.data.items ?? []);
       setWorkload(workRes.data);
       setGrowth(growthRes.data);
-    } catch {
-      setError('Unable to load Forecast data');
+    } catch (e) {
+      setError(errMsg(e));
     } finally {
       setLoading(false);
     }
@@ -199,11 +203,13 @@ export default function AiForecastPage() {
 
   const loadScenario = useCallback(async () => {
     setScenarioLoading(true);
+    setScenarioError('');
     try {
       const res = await api.get(`/ai-forecast/scenario?addSales=${addSales}&visitTargetChange=${visitDelta}`);
       setScenario(res.data);
-    } catch {
-      // ignore
+    } catch (e) {
+      setScenario(null);
+      setScenarioError(errMsg(e));
     } finally {
       setScenarioLoading(false);
     }
@@ -276,7 +282,7 @@ export default function AiForecastPage() {
         </Tooltip>
       </Stack>
 
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {error && <LoadError what="forecast data" error={error} onRetry={load} />}
 
       <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2, borderBottom: '1px solid #E5E7EB' }}>
         <Tab label="Overview" />
@@ -287,10 +293,8 @@ export default function AiForecastPage() {
       </Tabs>
 
       {loading && !dashboard ? (
-        <Box sx={{ display: 'grid', placeItems: 'center', py: 8 }}>
-          <CircularProgress />
-        </Box>
-      ) : (
+        <CardSkeleton count={4} />
+      ) : error && !dashboard ? null : (
         <>
           {/* Dashboard Tab */}
           {tab === 0 && dashboard && (
@@ -526,8 +530,10 @@ export default function AiForecastPage() {
                   </TableHead>
                   <TableBody>
                     {filteredKpiItems.length === 0 ? (
-                      <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4, color: 'text.secondary' }}>
-                        {hasActiveFilters ? 'No results match your filters' : 'No KPI data found'}
+                      <TableRow><TableCell colSpan={6} sx={{ p: 0 }}>
+                        {hasActiveFilters
+                          ? <EmptyState title="No matching salespeople" message="Try a different search or period, or clear the filters." />
+                          : <EmptyState title="No KPI forecast yet" message="Forecasts appear once salespeople have KPI targets and visit history." />}
                       </TableCell></TableRow>
                     ) : (
                       filteredKpiItems.map(item => <KpiRow key={item.employeeId} item={item} />)
@@ -736,6 +742,8 @@ export default function AiForecastPage() {
 
               {scenarioLoading ? (
                 <Box sx={{ display: 'grid', placeItems: 'center', py: 4 }}><CircularProgress /></Box>
+              ) : scenarioError ? (
+                <LoadError what="the scenario" error={scenarioError} onRetry={loadScenario} />
               ) : scenario && (
                 <Grid container spacing={2}>
                   {[

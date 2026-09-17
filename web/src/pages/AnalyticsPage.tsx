@@ -13,6 +13,8 @@ import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import { api, errMsg } from '../api/client';
 import { useT } from '../i18n';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import EmptyState from '../components/EmptyState';
+import { formatDateTime } from '../utils/format';
 
 interface Insight {
   title: string;
@@ -86,8 +88,16 @@ export default function AnalyticsPage() {
 
       {generatedAt && (
         <Typography variant="caption" color="text.secondary">
-          {t('an.analyzedAt')} {new Date(generatedAt).toLocaleString()}
+          {t('an.analyzedAt')} {formatDateTime(generatedAt)}
         </Typography>
+      )}
+
+      {!loading && !error && (!insights || insights.length === 0) && (
+        <EmptyState
+          icon={<AutoAwesomeIcon />}
+          title={insights ? 'No insights found' : 'No insights yet'}
+          message={insights ? 'The analysis found nothing to flag right now. Run it again later.' : 'Run the analysis to get performance insights and recommendations.'}
+        />
       )}
 
       <Stack spacing={1.5} mt={1} id="analytics-table">

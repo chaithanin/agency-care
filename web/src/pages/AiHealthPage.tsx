@@ -1,13 +1,15 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
   Box, Typography, Tabs, Tab, Card, CardContent, Stack, Grid,
-  CircularProgress, Alert, Chip, LinearProgress, IconButton, Tooltip,
+  Chip, LinearProgress, IconButton, Tooltip,
   Table, TableHead, TableRow, TableCell, TableBody, TableContainer, Paper,
 } from '@mui/material';
 import FavoriteRoundedIcon from '@mui/icons-material/FavoriteRounded';
 import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 import { ExportPdfButton } from '../components/ExportPdfButton';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
+import LoadError from '../components/LoadError';
+import { CardSkeleton } from '../components/Skeletons';
 
 type HealthLabel = 'excellent' | 'good' | 'fair' | 'poor' | 'critical';
 
@@ -166,8 +168,8 @@ export default function AiHealthPage() {
     try {
       const res = await api.get('/ai-health/summary');
       setData(res.data);
-    } catch {
-      setError('Unable to load Health Score data');
+    } catch (e) {
+      setError(errMsg(e));
     } finally {
       setLoading(false);
     }
@@ -175,8 +177,8 @@ export default function AiHealthPage() {
 
   useEffect(() => { load(); }, [load]);
 
-  if (loading) return <Box sx={{ display: 'grid', placeItems: 'center', height: 300 }}><CircularProgress /></Box>;
-  if (error) return <Box sx={{ p: 3 }}><Alert severity="error">{error}</Alert></Box>;
+  if (loading) return <Box sx={{ p: { xs: 1.5, md: 3 } }}><CardSkeleton count={3} height={220} /></Box>;
+  if (error) return <Box sx={{ p: 3 }}><LoadError what="health scores" error={error} onRetry={load} /></Box>;
   if (!data) return null;
 
   const distEntries: { label: string; count: number; color: string }[] = [

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, CircularProgress, Grid, LinearProgress, MenuItem, Paper,
+  Alert, Box, Button, Chip, Grid, LinearProgress, MenuItem, Paper,
   Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
 import {
@@ -10,7 +10,9 @@ import {
 import RefreshIcon from '@mui/icons-material/Refresh';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { Link as RouterLink } from 'react-router-dom';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
+import LoadError from '../components/LoadError';
+import { CardSkeleton } from '../components/Skeletons';
 import {
   DATE_PRESETS, OmniData, SERIES, TONE, agoText, fmtDateTime, humanSeconds, isoDaysAgo, isoToday,
 } from '../components/omnichannel/types';
@@ -32,14 +34,14 @@ export default function OmnichannelOverviewPage() {
       params: { from: isoDaysAgo(days - 1), to: isoToday(), channel: channel || undefined },
     })
       .then((r) => { setData(r.data); setElapsed(Math.round(performance.now() - t0)); setError(''); })
-      .catch((e) => setError(e?.response?.data?.message || 'Could not load the overview'))
+      .catch((e) => setError(errMsg(e)))
       .finally(() => setLoading(false));
   }, [preset, channel]);
 
   useEffect(load, [load]);
 
-  if (loading && !data) return <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box>;
-  if (error && !data) return <Alert severity="error">{error}</Alert>;
+  if (loading && !data) return <><CardSkeleton count={8} height={80} /><CardSkeleton count={2} height={260} /></>;
+  if (error && !data) return <LoadError what="the omnichannel overview" error={error} onRetry={load} />;
   if (!data) return null;
 
   const { meta } = data;
@@ -65,6 +67,8 @@ export default function OmnichannelOverviewPage() {
         </TextField>
         <Button size="small" startIcon={<RefreshIcon />} onClick={load} disabled={loading}>Refresh</Button>
       </Stack>
+
+      {error && <LoadError what="the latest figures — showing the previous result" error={error} onRetry={load} compact />}
 
       {/* Rule 1: a failed sync shows stale data with a warning, never zeros */}
       {staleSync && (

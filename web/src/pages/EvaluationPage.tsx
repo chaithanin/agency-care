@@ -3,13 +3,23 @@ import {
   Box, Typography, Paper, Grid, Card, CardContent, Chip, Table, TableHead,
   TableRow, TableCell, TableBody, Button, TextField, Select, MenuItem,
   FormControl, InputLabel, Dialog, DialogTitle, DialogContent, DialogActions,
-  Alert, IconButton, CircularProgress, LinearProgress, Slider,
+  Alert, IconButton, LinearProgress, Slider,
 } from '@mui/material';
 import { Add, Refresh, Edit, Delete, Assessment } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
+import TablePager from '../components/TablePager';
+import { confirmAction } from '../components/confirm';
+import { toast } from '../components/toast';
+import { usePagination } from '../hooks/usePagination';
+import { formatDate } from '../utils/format';
 
 const GRADE_COLOR: Record<string,string> = { A:'#16A34A', B:'#2563EB', C:'#D97706', D:'#DC2626' };
 const MONTH_TH = ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+/** "Sep 2026" — evaluation period in the house date style (Gregorian year). */
+const periodLabel = (month: number, year: number) => formatDate(new Date(year, month - 1, 1), { month: 'short', year: 'numeric' });
 
 interface Eval {
   id: string; month: number; year: number;
@@ -36,6 +46,8 @@ export default function EvaluationPage() {
   const [items, setItems] = useState<Eval[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState('');
   const [editItem, setEditItem] = useState<typeof EMPTY & { id?: string } | null>(null);
   const [employees, setEmployees] = useState<{ id: string; name: string; code: string; position: string }[]>([]);
@@ -49,9 +61,11 @@ export default function EvaluationPage() {
     const hay = [e.employee?.name, e.employee?.code, e.employee?.position, gradeFromScore((e as { totalScore?: number }).totalScore ?? 0), String(e.month), String(e.year)].filter(Boolean).join(' ').toLowerCase();
     return words.every((w) => hay.includes(w));
   });
+  const pg = usePagination(filteredItems, 'evaluations');
 
   const load = async () => {
     setLoading(true);
+    setError('');
     try {
       const params = new URLSearchParams({ year: String(filterYear) });
       if (filterEmp) params.set('employeeId', filterEmp);
@@ -66,22 +80,27 @@ export default function EvaluationPage() {
     api.get<typeof employees>('/employees').then(r => setEmployees(r.data ?? [])).catch(() => {});
   }, [filterEmp, filterYear]);
 
+  const closeForm = () => { setEditItem(null); setSaveError(''); };
+
   const save = async () => {
     if (!editItem) return;
-    setError('');
+    if (!editItem.employeeId) { setSaveError('Choose the employee being evaluated.'); return; }
+    setSaveError('');
+    setSaving(true);
     try {
       if (editItem.id) await api.patch(`/evaluations/${editItem.id}`, editItem);
       else await api.post('/evaluations', editItem);
       setSuccess(editItem.id ? 'Saved successfully' : 'Evaluation created successfully');
-      setEditItem(null);
+      closeForm();
       load();
-    } catch (e) { setError(errMsg(e)); }
+    } catch (e) { setSaveError(errMsg(e)); }
+    finally { setSaving(false); }
     setTimeout(() => setSuccess(''), 3000);
   };
 
   const remove = async (id: string) => {
-    if (!confirm('Delete this evaluation record?')) return;
-    try { await api.delete(`/evaluations/${id}`); load(); } catch (e) { setError(errMsg(e)); }
+    if (!(await confirmAction({ title: 'Delete this evaluation?', message: "The evaluation record will be removed. This can't be undone.", confirmLabel: 'Delete', destructive: true }))) return;
+    try { await api.delete(`/evaluations/${id}`); load(); } catch (e) { toast.error(errMsg(e)); }
   };
 
   const byGrade = (g: string) => items.filter(e => e.grade === g).length;
@@ -110,7 +129,6 @@ export default function EvaluationPage() {
       </Box>
 
       {success && <Alert severity="success" sx={{ mb:2 }}>{success}</Alert>}
-      {error && <Alert severity="error" sx={{ mb:2 }}>{error}</Alert>}
 
       <Grid container spacing={2} mb={2}>
         {(['A','B','C','D'] as const).map(g => (
@@ -150,7 +168,8 @@ export default function EvaluationPage() {
       </Paper>
 
       <Paper sx={{ overflowX: 'auto' }}>
-        {loading ? <Box p={6} textAlign="center"><CircularProgress /></Box> : (
+        {error && !loading ? <Box px={2}><LoadError what="evaluations" error={error} onRetry={load} /></Box> : (
+          <>
           <Table size="small">
             <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
               {['Employee','Month','KPI (60%)','Behavior (40%)','Total','Grade','Evaluated By','Actions'].map(h=>(
@@ -158,15 +177,24 @@ export default function EvaluationPage() {
               ))}
             </TableRow></TableHead>
             <TableBody>
-              {filteredItems.length === 0 ? (
-                <TableRow><TableCell colSpan={8} align="center" sx={{ py:6, color:'text.secondary' }}>No evaluation results</TableCell></TableRow>
-              ) : filteredItems.map(e => (
+              {loading ? (
+                <TableSkeleton rows={6} cols={8} />
+              ) : filteredItems.length === 0 ? (
+                <TableRow><TableCell colSpan={8} sx={{ p: 0 }}>
+                  {words.length || filterEmp ? (
+                    <EmptyState title="No matching evaluations" message="Try different search words, or set the employee filter back to All." />
+                  ) : (
+                    <EmptyState title="No evaluations yet" message={`No evaluations recorded for ${filterYear}. Create one to start tracking results.`}
+                      onCreate={() => setEditItem({ ...EMPTY })} createLabel="Create Evaluation" />
+                  )}
+                </TableCell></TableRow>
+              ) : pg.pageRows.map(e => (
                 <TableRow key={e.id} hover>
                   <TableCell>
                     <Typography variant="body2" fontWeight={700}>{e.employee?.name}</Typography>
                     <Typography variant="caption" color="text.secondary">{e.employee?.code} · {e.employee?.position}</Typography>
                   </TableCell>
-                  <TableCell>{MONTH_TH[e.month]} {e.year + 543}</TableCell>
+                  <TableCell>{periodLabel(e.month, e.year)}</TableCell>
                   <TableCell>
                     <Box>
                       <Typography variant="body2">{e.kpiScore ?? '—'}</Typography>
@@ -194,17 +222,20 @@ export default function EvaluationPage() {
               ))}
             </TableBody>
           </Table>
+          {!loading && filteredItems.length > 0 && <TablePager {...pg.pager} />}
+          </>
         )}
       </Paper>
 
       {/* Form Dialog */}
-      <Dialog open={!!editItem} onClose={() => setEditItem(null)} maxWidth="md" fullWidth>
+      <Dialog open={!!editItem} onClose={closeForm} maxWidth="md" fullWidth>
         <DialogTitle>{editItem?.id ? 'Edit' : 'Create'} Evaluation</DialogTitle>
         <DialogContent>
+          {saveError && <Alert severity="error" sx={{ mt: 1 }} onClose={() => setSaveError('')}>{saveError}</Alert>}
           <Grid container spacing={2} sx={{ mt:0.5 }}>
             <Grid item xs={12} sm={6}>
-              <FormControl fullWidth size="small">
-                <InputLabel>Employee *</InputLabel>
+              <FormControl fullWidth size="small" required>
+                <InputLabel>Employee</InputLabel>
                 <Select value={editItem?.employeeId??''} label="Employee *" onChange={e => setEditItem(f=>({...f!, employeeId:e.target.value}))}>
                   {employees.map(e=><MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
                 </Select>
@@ -219,7 +250,7 @@ export default function EvaluationPage() {
               </FormControl>
             </Grid>
             <Grid item xs={6} sm={3}>
-              <TextField size="small" label="Year" type="number" fullWidth value={editItem?.year??2024} onChange={e=>setEditItem(f=>({...f!, year:Number(e.target.value)}))} />
+              <TextField size="small" label="Year" type="number" fullWidth required inputProps={{ min: 2000, max: 2100 }} value={editItem?.year??2024} onChange={e=>setEditItem(f=>({...f!, year:Number(e.target.value)}))} />
             </Grid>
 
             <Grid item xs={12} sm={6}>
@@ -252,8 +283,8 @@ export default function EvaluationPage() {
           </Grid>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setEditItem(null)}>Cancel</Button>
-          <Button variant="contained" onClick={save} disabled={!editItem?.employeeId}>Save</Button>
+          <Button onClick={closeForm}>Cancel</Button>
+          <Button variant="contained" onClick={save} disabled={!editItem?.employeeId || saving}>{saving ? 'Saving…' : 'Save'}</Button>
         </DialogActions>
       </Dialog>
     </Box>
