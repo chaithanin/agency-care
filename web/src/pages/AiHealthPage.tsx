@@ -199,7 +199,7 @@ export default function AiHealthPage() {
             <Typography variant="caption" color="text.secondary">Organization health score 0-100 by Agency / Employee / Team</Typography>
           </Box>
         </Stack>
-        <Tooltip title="Refresh"><IconButton onClick={load} size="small"><RefreshRoundedIcon /></IconButton></Tooltip>
+        <Tooltip title="Refresh"><IconButton onClick={load} size="small" aria-label="Refresh"><RefreshRoundedIcon /></IconButton></Tooltip>
       </Stack>
 
       <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2, borderBottom: '1px solid #E5E7EB' }}>

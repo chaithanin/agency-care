@@ -101,6 +101,7 @@ export default function BlueprintPage() {
                         href={BASE + d.file}
                         target="_blank"
                         rel="noopener"
+                        aria-label="Open in new tab"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <OpenInNewRounded fontSize="small" />
@@ -138,9 +139,11 @@ export default function BlueprintPage() {
                 New tab
               </Button>
             )}
-            <IconButton color="inherit" onClick={() => setOpen(null)} edge="end">
-              <CloseRounded />
-            </IconButton>
+            <Tooltip title="Close">
+              <IconButton color="inherit" onClick={() => setOpen(null)} edge="end" aria-label="Close">
+                <CloseRounded />
+              </IconButton>
+            </Tooltip>
           </Toolbar>
         </AppBar>
         {open && (

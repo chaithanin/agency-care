@@ -99,7 +99,7 @@ export default function AuditPage() {
         <Box display="flex" gap={1}>
           <ExportPdfButton tableId="audit-table" filename="audit-log" title="Audit" size="small" />
           <Button startIcon={<Download />} variant="outlined" size="small" onClick={exportCsv}>Export CSV</Button>
-          <IconButton onClick={load}><Refresh /></IconButton>
+          <Tooltip title="Refresh"><IconButton onClick={load} aria-label="Refresh"><Refresh /></IconButton></Tooltip>
         </Box>
       </Box>
 
@@ -151,7 +151,7 @@ export default function AuditPage() {
               ))}
             </Select>
           </FormControl>
-          <Button size="small" variant="contained" onClick={load}><Search /></Button>
+          <Tooltip title="Search"><Button size="small" variant="contained" onClick={load} aria-label="Search"><Search /></Button></Tooltip>
         </Box>
       </Paper>
 

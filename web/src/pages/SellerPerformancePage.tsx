@@ -23,6 +23,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { CardSkeleton } from '../components/Skeletons';
 import { formatDate, formatMoneyShort } from '../utils/format';
+import { statusIcon } from '../utils/status';
 
 interface Seller {
   id: string;
@@ -59,6 +60,9 @@ interface Perf {
 
 const initials = (n: string) => n.slice(0, 2).toUpperCase();
 const statusColor: Record<string, string> = { done: '#1C7A62', plan: '#E8C77E', miss: '#B0593E' };
+// Glyph + name so visited / planned / missed is never told by the dot colour alone (UX-013).
+const DOT_STATUS: Record<string, string> = { done: 'done', plan: 'scheduled', miss: 'missed' };
+const DOT_TITLE: Record<string, string> = { done: 'Visited', plan: 'Planned', miss: 'Missed' };
 
 // Insights (customer/deal statistics per seller) — deterministic, from /insights/seller/:id
 interface SellerInsight {
@@ -318,8 +322,11 @@ export default function SellerPerformancePage() {
                   )}
                   {d.items.map((it, i) => (
                     <Box key={i} sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.5 }}>
-                      <Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: statusColor[it.status], flexShrink: 0 }} />
-                      <Typography variant="caption" noWrap title={it.name}>{it.name}</Typography>
+                      <Box component="span" role="img" aria-label={DOT_TITLE[it.status]} title={DOT_TITLE[it.status]}
+                        sx={{ color: statusColor[it.status], fontSize: 11, fontWeight: 700, lineHeight: 1, width: 10, textAlign: 'center', flexShrink: 0 }}>
+                        {statusIcon(DOT_STATUS[it.status])}
+                      </Box>
+                      <Typography variant="caption" noWrap title={`${it.name} · ${DOT_TITLE[it.status] ?? it.status}`}>{it.name}</Typography>
                     </Box>
                   ))}
                 </Box>
@@ -328,7 +335,7 @@ export default function SellerPerformancePage() {
             <Stack direction="row" spacing={2} mt={1.5}>
               {[['done', t('c.visited')], ['plan', t('sp.plan')], ['miss', t('sp.miss')]].map(([k, l]) => (
                 <Stack key={k} direction="row" alignItems="center" spacing={0.5}>
-                  <Box sx={{ width: 9, height: 9, borderRadius: '50%', bgcolor: statusColor[k] }} />
+                  <Box component="span" aria-hidden sx={{ color: statusColor[k], fontSize: 12, fontWeight: 700, lineHeight: 1 }}>{statusIcon(DOT_STATUS[k])}</Box>
                   <Typography variant="caption" color="text.secondary">{l}</Typography>
                 </Stack>
               ))}
@@ -418,6 +425,7 @@ export default function SellerPerformancePage() {
           </Typography>
         </Box>
 
+        <Box sx={{ overflowX: 'auto' }}>
         <Table id="seller-perf-table" size="small">
           <TableHead>
             <TableRow>
@@ -455,6 +463,7 @@ export default function SellerPerformancePage() {
             )}
           </TableBody>
         </Table>
+        </Box>
       </Paper>
     </Box>
   );

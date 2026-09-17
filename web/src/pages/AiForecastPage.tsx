@@ -278,7 +278,7 @@ export default function AiForecastPage() {
           </Box>
         </Stack>
         <Tooltip title="Refresh">
-          <IconButton onClick={load} size="small"><RefreshRoundedIcon /></IconButton>
+          <IconButton onClick={load} size="small" aria-label="Refresh"><RefreshRoundedIcon /></IconButton>
         </Tooltip>
       </Stack>
 
