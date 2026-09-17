@@ -1,12 +1,15 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
   Box, Paper, Typography, Table, TableHead, TableRow, TableCell, TableBody, LinearProgress,
-  Chip, IconButton, TextField, Stack, CircularProgress, Tooltip,
+  Chip, IconButton, TextField, Stack, Tooltip,
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import EditIcon from '@mui/icons-material/Edit';
 import CheckIcon from '@mui/icons-material/Check';
 import { api, errMsg } from '../api/client';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
 
 interface Row {
   employeeId: string; name: string; code: string; position: string; inTraining: boolean;
@@ -37,7 +40,7 @@ export default function CapacityMatrixView() {
 
   const saveCap = async (id: string) => {
     const v = Number(editVal);
-    if (!Number.isFinite(v) || v < 0) return;
+    if (!Number.isFinite(v) || v < 0) { setError('Capacity must be 0 or more'); return; }
     try { await api.post(`/assignments/capacity/${id}`, { capacity: v }); setEditId(null); load(); }
     catch (e) { setError(errMsg(e)); }
   };
@@ -57,11 +60,11 @@ export default function CapacityMatrixView() {
         <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
       </Stack>
 
-      {error && <Typography color="error" mb={1}>{error}</Typography>}
+      {error && rows.length > 0 && <Typography color="error" mb={1}>{error}</Typography>}
 
       <Paper variant="outlined" sx={{ overflowX: 'auto', borderRadius: 2 }}>
-        {loading && rows.length === 0 ? (
-          <Box textAlign="center" py={6}><CircularProgress /></Box>
+        {error && rows.length === 0 && !loading ? (
+          <Box sx={{ px: 2 }}><LoadError what="the capacity matrix" error={error} onRetry={load} /></Box>
         ) : (
           <Table size="small" sx={{ minWidth: 620 }}>
             <TableHead>
@@ -75,6 +78,7 @@ export default function CapacityMatrixView() {
               </TableRow>
             </TableHead>
             <TableBody>
+              {loading && rows.length === 0 && <TableSkeleton cols={6} />}
               {rows.map((r) => {
                 const st = STATUS[r.status];
                 return (
@@ -88,7 +92,7 @@ export default function CapacityMatrixView() {
                     <TableCell align="right">
                       {editId === r.employeeId ? (
                         <Stack direction="row" spacing={0.5} alignItems="center" justifyContent="flex-end">
-                          <TextField size="small" type="number" value={editVal} autoFocus
+                          <TextField size="small" type="number" value={editVal} autoFocus inputProps={{ min: 0, 'aria-label': 'Capacity' }}
                             onChange={(e) => setEditVal(e.target.value)} sx={{ width: 74 }}
                             onKeyDown={(e) => e.key === 'Enter' && saveCap(r.employeeId)} />
                           <IconButton size="small" color="primary" onClick={() => saveCap(r.employeeId)}><CheckIcon fontSize="small" /></IconButton>
@@ -119,7 +123,9 @@ export default function CapacityMatrixView() {
                 );
               })}
               {rows.length === 0 && !loading && (
-                <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4, color: 'text.secondary' }}>No data</TableCell></TableRow>
+                <TableRow><TableCell colSpan={6} sx={{ p: 0 }}>
+                  <EmptyState title="No sales reps yet" message="Capacity appears here once sales reps are set up as employees." />
+                </TableCell></TableRow>
               )}
             </TableBody>
           </Table>

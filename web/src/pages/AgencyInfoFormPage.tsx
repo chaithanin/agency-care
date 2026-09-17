@@ -12,6 +12,7 @@ import {
   ArrowBack, CheckBox, CheckBoxOutlineBlank, Print, Save,
 } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
+import LoadError from '../components/LoadError';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface ProfileData {
@@ -169,6 +170,7 @@ export default function AgencyInfoFormPage() {
 
   const save = async () => {
     if (!id) return;
+    if (p.staffCount !== '' && Number(p.staffCount) < 0) { setErr('Number of staff in office cannot be negative'); return; }
     setSaving(true); setSaved(false); setErr('');
     try {
       await api.patch(`/agencies/${id}`, {
@@ -187,7 +189,7 @@ export default function AgencyInfoFormPage() {
   const handlePrint = () => window.print();
 
   if (loading) return <Box display="flex" justifyContent="center" mt={8}><CircularProgress /></Box>;
-  if (err && !agency) return <Alert severity="error">{err}</Alert>;
+  if (err && !agency) return <LoadError what="this agency" error={err} onRetry={load} />;
 
   return (
     <Box ref={printRef}>
@@ -404,7 +406,7 @@ export default function AgencyInfoFormPage() {
             Agency Staff
           </FormLabel>
           <TextField size="small" label="Number of staff in office"
-            type="number" value={p.staffCount}
+            type="number" inputProps={{ min: 0 }} value={p.staffCount}
             onChange={(e) => setP({ ...p, staffCount: e.target.value })}
             sx={{ width: 220 }} />
         </FieldRow>

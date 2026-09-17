@@ -6,7 +6,6 @@ import {
   Button,
   Checkbox,
   Chip,
-  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
@@ -49,9 +48,15 @@ import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { api, errMsg } from '../api/client';
+import { confirmAction } from '../components/confirm';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { toast } from '../components/toast';
 import { useT } from '../i18n';
 import { exportAgencyListPdf } from '../utils/exportAgencyPdf';
+import { formatDate, formatDateTime, formatMoney } from '../utils/format';
+import { statusColor, statusLabel } from '../utils/status';
 import DownloadIcon from '@mui/icons-material/Download';
 
 /** ค่าพิเศษของฟิลเตอร์ Seller = agency ที่ยังไม่ได้ assign ใครเลย */
@@ -129,22 +134,25 @@ interface CommissionRecord {
 function CommissionDialog({ agency, onClose }: { agency: Agency; onClose: () => void }) {
   const [records, setRecords] = useState<CommissionRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [form, setForm] = useState({ type: 'commission', amount: '', periodDate: new Date().toISOString().slice(0, 7) + '-01', description: '' });
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
 
   const load = () => {
-    setLoading(true);
+    setLoading(true); setLoadError(null);
     api.get(`/agencies/${agency.id}/commissions`)
       .then((r) => setRecords(r.data))
-      .catch(() => {})
+      .catch((e) => setLoadError(errMsg(e)))
       .finally(() => setLoading(false));
   };
 
   useEffect(() => { load(); }, [agency.id]);
 
   const save = async () => {
-    if (!form.amount || !form.periodDate) return;
+    if (!form.amount) { setErr('Enter the amount'); return; }
+    if (Number(form.amount) < 0) { setErr('Amount cannot be negative'); return; }
+    if (!form.periodDate) { setErr('Enter the period'); return; }
     setSaving(true); setErr('');
     try {
       await api.post(`/agencies/${agency.id}/commissions`, {
@@ -159,8 +167,11 @@ function CommissionDialog({ agency, onClose }: { agency: Agency; onClose: () => 
   };
 
   const del = async (id: string) => {
-    await api.delete(`/agencies/${agency.id}/commissions/${id}`);
-    load();
+    if (!(await confirmAction({ title: 'Delete this entry?', message: "This can't be undone.", destructive: true }))) return;
+    try {
+      await api.delete(`/agencies/${agency.id}/commissions/${id}`);
+      load();
+    } catch (e) { toast.error(errMsg(e)); }
   };
 
   const totalComm = records.filter((r) => r.type === 'commission').reduce((s, r) => s + Number(r.amount), 0);
@@ -173,11 +184,11 @@ function CommissionDialog({ agency, onClose }: { agency: Agency; onClose: () => 
         <Stack direction="row" spacing={2} mb={2}>
           <Paper variant="outlined" sx={{ p: 1.5, flex: 1, textAlign: 'center' }}>
             <Typography variant="caption" color="text.secondary">Total Commission</Typography>
-            <Typography variant="h6" fontWeight={700} color="success.main">{totalComm.toLocaleString()} THB </Typography>
+            <Typography variant="h6" fontWeight={700} color="success.main">{formatMoney(totalComm)}</Typography>
           </Paper>
           <Paper variant="outlined" sx={{ p: 1.5, flex: 1, textAlign: 'center' }}>
             <Typography variant="caption" color="text.secondary">Total Bonus</Typography>
-            <Typography variant="h6" fontWeight={700} color="warning.main">{totalBonus.toLocaleString()} THB </Typography>
+            <Typography variant="h6" fontWeight={700} color="warning.main">{formatMoney(totalBonus)}</Typography>
           </Paper>
         </Stack>
 
@@ -188,9 +199,9 @@ function CommissionDialog({ agency, onClose }: { agency: Agency; onClose: () => 
               <MenuItem value="commission">Commission</MenuItem>
               <MenuItem value="bonus">Bonus</MenuItem>
             </TextField>
-            <TextField size="small" label="Amount (THB)" type="number" value={form.amount}
+            <TextField size="small" label="Amount (THB)" type="number" required inputProps={{ min: 0 }} value={form.amount}
               onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))} sx={{ flex: 1 }} />
-            <TextField size="small" type="date" label="Period" value={form.periodDate}
+            <TextField size="small" type="date" label="Period" required value={form.periodDate}
               onChange={(e) => setForm((f) => ({ ...f, periodDate: e.target.value }))}
               InputLabelProps={{ shrink: true }} />
           </Stack>
@@ -203,23 +214,25 @@ function CommissionDialog({ agency, onClose }: { agency: Agency; onClose: () => 
         </Stack>
 
         <Divider sx={{ mb: 1 }} />
-        {loading && <LinearProgress />}
+        {loading && records.length > 0 && <LinearProgress />}
+        {loadError ? <LoadError what="commission entries" error={loadError} onRetry={load} compact /> : (
         <Table size="small">
           <TableHead>
             <TableRow>
               <TableCell>Period</TableCell>
               <TableCell>Type</TableCell>
-              <TableCell align="right">Amount (THB)</TableCell>
+              <TableCell align="right">Amount</TableCell>
               <TableCell>Remarks</TableCell>
               <TableCell />
             </TableRow>
           </TableHead>
           <TableBody>
+            {loading && records.length === 0 && <TableSkeleton rows={3} cols={5} />}
             {records.map((r) => (
               <TableRow key={r.id}>
-                <TableCell>{r.periodDate?.slice(0, 10)}</TableCell>
+                <TableCell>{formatDate(r.periodDate)}</TableCell>
                 <TableCell><Chip size="small" label={r.type} color={r.type === 'commission' ? 'success' : 'warning'} /></TableCell>
-                <TableCell align="right">{Number(r.amount).toLocaleString()}</TableCell>
+                <TableCell align="right">{formatMoney(r.amount)}</TableCell>
                 <TableCell>{r.description || '—'}</TableCell>
                 <TableCell>
                   <IconButton size="small" color="error" onClick={() => del(r.id)}>
@@ -229,10 +242,13 @@ function CommissionDialog({ agency, onClose }: { agency: Agency; onClose: () => 
               </TableRow>
             ))}
             {records.length === 0 && !loading && (
-              <TableRow><TableCell colSpan={5} align="center" sx={{ color: 'text.secondary' }}>No records found</TableCell></TableRow>
+              <TableRow><TableCell colSpan={5} sx={{ p: 0 }}>
+                <EmptyState title="No commission or bonus entries yet" message="Add the first entry with the form above." />
+              </TableCell></TableRow>
             )}
           </TableBody>
         </Table>
+        )}
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Close</Button>
@@ -264,9 +280,6 @@ interface TimelineEvent {
 }
 
 // ── Agency Timeline Dialog ─────────────────────────────────────────────────
-const INTEREST_COLOR: Record<string, 'success' | 'warning' | 'error' | 'default'> = {
-  high: 'success', medium: 'warning', low: 'error',
-};
 
 function TimelineDotIcon({ icon }: { icon?: string }) {
   const sx = { width: 32, height: 32, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 };
@@ -293,10 +306,11 @@ function AgencyTimelineDialog({ agencyId, agencyName, onClose, onEdit }: { agenc
       const fd = new FormData(); fd.append('file', file);
       const { data } = await api.post(`/agencies/${agencyId}/agreement-file`, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
       setAgFiles(data.agreementFiles ?? []);
-    } catch { /* ignore */ } finally { setUploadingAg(false); }
+    } catch (e) { toast.error(errMsg(e)); } finally { setUploadingAg(false); }
   };
   const removeAgreement = async (path: string) => {
-    try { const { data } = await api.delete(`/agencies/${agencyId}/agreement-file`, { data: { path } }); setAgFiles(data.agreementFiles ?? []); } catch { /* ignore */ }
+    if (!(await confirmAction({ title: 'Delete this agreement document?', message: "The file will be removed from this agency. This can't be undone.", destructive: true }))) return;
+    try { const { data } = await api.delete(`/agencies/${agencyId}/agreement-file`, { data: { path } }); setAgFiles(data.agreementFiles ?? []); } catch (e) { toast.error(errMsg(e)); }
   };
   const openAgreement = async (path: string) => {
     // proxy-download (auth-gated) → open the private file as a blob
@@ -305,15 +319,19 @@ function AgencyTimelineDialog({ agencyId, agencyName, onClose, onEdit }: { agenc
       const url = URL.createObjectURL(res.data as Blob);
       window.open(url, '_blank');
       setTimeout(() => URL.revokeObjectURL(url), 60000);
-    } catch { /* ignore */ }
+    } catch (e) { toast.error(errMsg(e)); }
   };
 
-  useEffect(() => {
-    setLoading(true);
+  const loadEvents = () => {
+    setLoading(true); setErr('');
     api.get(`/agencies/${agencyId}/timeline`)
       .then((r) => setEvents(Array.isArray(r.data?.events) ? r.data.events : []))
       .catch((e) => setErr(errMsg(e)))
       .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    loadEvents();
     api.get(`/agencies/${agencyId}`).then((r) => {
       setInfo(r.data);
       setEnrich({
@@ -338,7 +356,7 @@ function AgencyTimelineDialog({ agencyId, agencyName, onClose, onEdit }: { agenc
         // auto-activate the agreement when an expiry date is set
         agreementActive: enrich.agreementExpiry ? true : enrich.agreementActive,
       });
-    } catch { /* ignore */ } finally { setSavingEnrich(false); }
+    } catch (e) { toast.error(errMsg(e)); } finally { setSavingEnrich(false); }
   };
 
   const mapLink = info?.latitude != null && info?.longitude != null
@@ -347,8 +365,6 @@ function AgencyTimelineDialog({ agencyId, agencyName, onClose, onEdit }: { agenc
     ['Website', info.website], ['Facebook', info.facebook], ['Instagram', info.instagram],
     ['TikTok', info.tiktok], ['LinkedIn', info.linkedin], ['Group Chat', enrich.groupChatLink], ['Map', mapLink],
   ] : [];
-
-  const fmtDate = (d: string) => new Date(d).toLocaleDateString('th-TH', { day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' });
 
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="sm" scroll="paper">
@@ -366,7 +382,7 @@ function AgencyTimelineDialog({ agencyId, agencyName, onClose, onEdit }: { agenc
               {info.managerName && <Chip size="small" label={`Manager: ${info.managerName}`} />}
               {info.totalUnitsSold != null && <Chip size="small" color="success" label={`Total sold: ${info.totalUnitsSold} units`} />}
               {info.paidAds && <Chip size="small" color="error" label="Paid Ads" />}
-              {info.agreementActive && <Chip size="small" color="primary" label={`Agreement until ${info.agreementExpiry ? new Date(info.agreementExpiry).toLocaleDateString('en-GB') : '—'}`} />}
+              {info.agreementActive && <Chip size="small" color="primary" label={`Agreement until ${formatDate(info.agreementExpiry)}`} />}
             </Stack>
             <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mb: 1 }}>
               {socialLinks.filter(([, url]) => url).map(([label, url]) => (
@@ -420,10 +436,10 @@ function AgencyTimelineDialog({ agencyId, agencyName, onClose, onEdit }: { agenc
             </Stack>
           </Box>
         )}
-        {loading && <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress /></Box>}
-        {err && <Alert severity="error">{err}</Alert>}
-        {!loading && events.length === 0 && (
-          <Typography color="text.secondary" textAlign="center" py={4}>{t('ag.noHistory')}</Typography>
+        {loading && <ListSkeleton rows={4} />}
+        {err && !loading && <LoadError what="agency history" error={err} onRetry={loadEvents} compact />}
+        {!loading && !err && events.length === 0 && (
+          <EmptyState icon={<HistoryIcon />} title={t('ag.noHistory')} message="Visits, calls and changes for this agency are recorded here automatically." />
         )}
         {events.map((ev, i) => (
           <Box key={i} sx={{ display: 'flex', gap: 2, mb: 2 }}>
@@ -439,7 +455,7 @@ function AgencyTimelineDialog({ agencyId, agencyName, onClose, onEdit }: { agenc
               <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
                 <Typography variant="body2" fontWeight={700}>{ev.description}</Typography>
                 <Typography variant="caption" color="text.disabled" sx={{ whiteSpace: 'nowrap', ml: 1 }}>
-                  {fmtDate(ev.date)}
+                  {formatDateTime(ev.date)}
                 </Typography>
               </Stack>
               {ev.actor && (
@@ -448,7 +464,7 @@ function AgencyTimelineDialog({ agencyId, agencyName, onClose, onEdit }: { agenc
               {ev.type === 'visit' && ev.metadata && (
                 <Stack direction="row" spacing={0.5} mt={0.5} flexWrap="wrap" useFlexGap>
                   {ev.metadata.interestLevel && (
-                    <Chip size="small" color={INTEREST_COLOR[ev.metadata.interestLevel] ?? 'default'}
+                    <Chip size="small" color={statusColor(ev.metadata.interestLevel, 'interest')}
                       label={`${t('ag.interest')}: ${ev.metadata.interestLevel}`} />
                   )}
                   {(ev.metadata.newLeads ?? 0) > 0 && (
@@ -511,6 +527,8 @@ export default function AgenciesPage() {
   const isMobile = useMediaQuery('(max-width:600px)');
   const navigate = useNavigate();
   const [rows, setRows] = useState<Agency[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [employees, setEmployees] = useState<EmpOpt[]>([]);
   const [open, setOpen] = useState(false);
   const [editFor, setEditFor] = useState<Agency | null>(null); // null = create new
@@ -766,10 +784,21 @@ export default function AgenciesPage() {
   };
   // ──────────────────────────────────────────────────────────────────────────
 
-  const load = () => api.get('/agencies').then((r) => setRows(r.data)).catch((e) => toast.error(errMsg(e) || 'Failed to load agencies — please refresh.'));
+  const load = () => {
+    setLoadError(null);
+    return api.get('/agencies')
+      .then((r) => setRows(r.data))
+      .catch((e) => {
+        const m = errMsg(e) || 'Failed to load agencies — please refresh.';
+        // a failed refresh keeps the list that is already on screen; only a first load shows the error state
+        if (rows.length) toast.error(m); else setLoadError(m);
+      })
+      .finally(() => setLoading(false));
+  };
+  const retryLoad = () => { setLoading(true); load(); };
   useEffect(() => {
     load();
-    api.get('/employees').then((r) => setEmployees(r.data));
+    api.get('/employees').then((r) => setEmployees(r.data)).catch(() => {});
   }, []);
 
   const openCreate = () => {
@@ -787,13 +816,20 @@ export default function AgenciesPage() {
     try {
       await api.post('/assignments', { agencyId: assignFor.id, employeeId: assignEmp });
       setAssignFor(null); setAssignEmp(''); load();
-    } catch (e) { console.error(errMsg(e)); }
+    } catch (e) { toast.error(errMsg(e)); }
   };
 
   const doUnassign = async (agencyId: string, employeeId: string) => {
-    if (!window.confirm(t('ag.confirmUnassign'))) return;
-    await api.delete('/assignments', { data: { agencyId, employeeId } });
-    load();
+    if (!(await confirmAction({
+      title: 'Remove this seller from the agency?',
+      message: t('ag.confirmUnassign'),
+      confirmLabel: 'Remove',
+      destructive: true,
+    }))) return;
+    try {
+      await api.delete('/assignments', { data: { agencyId, employeeId } });
+      load();
+    } catch (e) { toast.error(errMsg(e)); }
   };
 
   const parseCoords = (text: string) => {
@@ -812,8 +848,10 @@ export default function AgenciesPage() {
     if (!gpsFor) return; setGpsErr('');
     const c = parseCoords(gpsText);
     if (!c) { setGpsErr(t('ag.gpsParseErr')); return; }
-    await api.patch(`/agencies/${gpsFor.id}`, { latitude: c.lat, longitude: c.lng });
-    setGpsFor(null); setGpsText(''); load();
+    try {
+      await api.patch(`/agencies/${gpsFor.id}`, { latitude: c.lat, longitude: c.lng });
+      setGpsFor(null); setGpsText(''); load();
+    } catch (e) { setGpsErr(errMsg(e)); }
   };
 
 
@@ -915,7 +953,18 @@ export default function AgenciesPage() {
       </Paper>
 
       <Paper sx={{ overflow: 'auto' }} id="agencies-table">
-        {isMobile ? (
+        {loadError ? (
+          <Box sx={{ px: 2 }}><LoadError what="agencies" error={loadError} onRetry={retryLoad} /></Box>
+        ) : !loading && rows.length === 0 ? (
+          <EmptyState title="No agencies yet" message="Add your first agency, or import a list from a CSV file."
+            onCreate={openCreate} createLabel={t('ag.add')}
+            onImport={() => { setImportMsg(''); setImportErr(''); setImportRows([]); setImportOpen(true); }} importLabel="Import CSV" />
+        ) : !loading && filtered.length === 0 ? (
+          <EmptyState title="No matching agencies" message="Try other search words or clear the filters.">
+            <Button size="small" onClick={() => { clearFilters(); setOwnerScope('all'); }}>{t('ag.clearFilter')}</Button>
+          </EmptyState>
+        ) : isMobile ? (
+          loading ? <ListSkeleton /> :
           <Stack spacing={1} sx={{ p: 1 }}>
             {paged.map((a) => {
               const tags = (a.tags ?? '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -968,7 +1017,7 @@ export default function AgenciesPage() {
                       <b>{t('ag.visits')}:</b> {a.completedVisits ?? 0} · <b>{t('ag.calls')}:</b> {a.callCount ?? 0} · <b>Clients:</b> {a.appointmentCount ?? 0}
                     </Typography>
                     <Typography variant="caption">
-                      <b>Commission:</b> {(a.totalCommission ?? 0).toLocaleString()} THB{(a.totalBonus ?? 0) > 0 ? ` · Bonus: +${(a.totalBonus ?? 0).toLocaleString()} THB` : ''}
+                      <b>Commission:</b> {formatMoney(a.totalCommission ?? 0)}{(a.totalBonus ?? 0) > 0 ? ` · Bonus: +${formatMoney(a.totalBonus ?? 0)}` : ''}
                     </Typography>
                     <Typography variant="caption"><b>Contact:</b> {a.ownerName || '—'}{a.province ? ` · ${a.province}` : ''}</Typography>
                   </Stack>
@@ -1006,7 +1055,10 @@ export default function AgenciesPage() {
                         label={a.automationPaused ? '⏸ Paused' : '▶ Auto'}
                         color={a.automationPaused ? 'default' : 'primary'}
                         variant={a.automationPaused ? 'outlined' : 'filled'}
-                        onClick={async () => { await api.patch(`/agencies/${a.id}/toggle-automation`); load(); }}
+                        onClick={async () => {
+                          try { await api.patch(`/agencies/${a.id}/toggle-automation`); load(); }
+                          catch (e) { toast.error(errMsg(e)); }
+                        }}
                         sx={{ cursor: 'pointer' }}
                       />
                     </Tooltip>
@@ -1043,7 +1095,8 @@ export default function AgenciesPage() {
             </TableRow>
           </TableHead>
           <TableBody>
-            {paged.map((a) => {
+            {loading && <TableSkeleton cols={13} />}
+            {!loading && paged.map((a) => {
               const isSelected = selectedIds.has(a.id);
               return (
                 <TableRow key={a.id} hover selected={isSelected}>
@@ -1069,8 +1122,8 @@ export default function AgenciesPage() {
                     </Stack>
                   </TableCell>
                   <TableCell>
-                    <Chip size="small" color={a.status === 'inactive' ? 'default' : 'success'}
-                      label={a.status === 'inactive' ? 'Inactive' : 'Active'} />
+                    <Chip size="small" color={statusColor(a.status || 'active')}
+                      label={statusLabel(a.status || 'active')} />
                   </TableCell>
                   <TableCell>{a.classification ?? '—'}</TableCell>
                   <TableCell>

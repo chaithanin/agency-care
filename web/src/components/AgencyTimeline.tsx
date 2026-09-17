@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Box, Paper, Stack, Typography, TextField, Chip, CircularProgress, Alert,
+  Box, Paper, Stack, Typography, TextField, Chip,
   FormControl, InputLabel, Select, MenuItem, Button,
 } from '@mui/material';
 import HistoryIcon from '@mui/icons-material/History';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import { api, errMsg } from '../api/client';
+import { formatDateTime } from '../utils/format';
+import EmptyState from './EmptyState';
+import LoadError from './LoadError';
+import { ListSkeleton } from './Skeletons';
 import { eventLabel, TIMELINE_TYPES, type TimelineEvent } from '../utils/timelineEvents';
 
 interface Emp { id: string; name: string }
@@ -40,14 +44,7 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
 
   const toggleType = (k: string) => setTypes((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
   const reset = () => { setFrom(''); setTo(''); setTypes([]); setEmployeeId(''); };
-  const fmt = (d: string) =>
-    new Date(d).toLocaleString('en-GB', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+  const filtered = !!(from || to || types.length || employeeId);
 
   return (
     <Paper sx={{ p: 2 }}>
@@ -80,11 +77,14 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
         ))}
       </Stack>
 
-      {err && <Alert severity="error" sx={{ mb: 1 }}>{err}</Alert>}
       {loading ? (
-        <Box sx={{ py: 4, textAlign: 'center' }}><CircularProgress /></Box>
+        <ListSkeleton rows={5} />
+      ) : err ? (
+        <LoadError what="agency history" error={err} onRetry={load} compact />
       ) : events.length === 0 ? (
-        <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>No history for the selected filters.</Typography>
+        filtered
+          ? <EmptyState icon={<HistoryIcon />} title="No matching history" message="Try clearing the date, responsible or type filters." />
+          : <EmptyState icon={<HistoryIcon />} title="No history yet" message="Visits, calls, tasks and changes for this agency are recorded here automatically." />
       ) : (
         <Box sx={{ position: 'relative', pl: 2, '&::before': { content: '""', position: 'absolute', left: 6, top: 0, bottom: 0, width: 2, bgcolor: 'divider' } }}>
           <Stack spacing={1.5}>
@@ -100,7 +100,7 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
                         {detail && <Typography variant="caption" color="text.secondary">{detail}</Typography>}
                       </Box>
                       <Box sx={{ textAlign: 'right', flexShrink: 0 }}>
-                        <Typography variant="caption" color="text.secondary" display="block">{fmt(e.date)}</Typography>
+                        <Typography variant="caption" color="text.secondary" display="block">{formatDateTime(e.date)}</Typography>
                         {e.actor && e.actor !== 'System' && <Typography variant="caption" color="text.disabled">{e.actor}</Typography>}
                       </Box>
                     </Stack>

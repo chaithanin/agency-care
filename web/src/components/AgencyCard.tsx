@@ -18,6 +18,9 @@ import MusicNoteIcon from '@mui/icons-material/MusicNote';
 import AddTaskIcon from '@mui/icons-material/AddTask';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { api, errMsg } from '../api/client';
+import { confirmAction } from './confirm';
+import LoadError from './LoadError';
+import { toast } from './toast';
 import AgencyTimeline from './AgencyTimeline';
 import CreateWorkflowDialog from './CreateWorkflowDialog';
 
@@ -102,6 +105,9 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
 
   const save = async () => {
     if (!agencyId) return;
+    for (const [k, label] of [['numSalesAgents', 'Sales agents'], ['totalUnitsSold', 'Units sold (total)']] as const) {
+      if (form[k] !== '' && form[k] != null && Number(form[k]) < 0) { setErr(`${label} cannot be negative`); return; }
+    }
     setSaving(true); setErr('');
     try {
       const payload: Record<string, any> = {};
@@ -158,7 +164,8 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
         </Tabs>
 
         <DialogContent dividers sx={{ minHeight: 380 }}>
-          {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
+          {err && !data && <LoadError what="this agency" error={err} onRetry={load} compact />}
+          {err && data && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
           {!data && !err && <LinearProgress />}
 
           {data && tab === 0 && !editing && (
@@ -242,8 +249,8 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
               {T('locationLink', 'Map link', { grid: { sm: 12 } })}
 
               <Grid item xs={12}><Typography variant="caption" color="text.secondary">Business</Typography></Grid>
-              {T('numSalesAgents', 'Sales agents', { props: { type: 'number' } })}
-              {T('totalUnitsSold', 'Units sold (total)', { props: { type: 'number' } })}
+              {T('numSalesAgents', 'Sales agents', { props: { type: 'number', inputProps: { min: 0 } } })}
+              {T('totalUnitsSold', 'Units sold (total)', { props: { type: 'number', inputProps: { min: 0 } } })}
               {T('promotions', 'Promotions', { grid: { sm: 12 } })}
               {T('marketingMaterials', 'Marketing materials', { grid: { sm: 12 } })}
               {T('remark', 'Remark', { grid: { sm: 12 }, props: { multiline: true, minRows: 2 } })}
@@ -302,7 +309,11 @@ function AgencyStaffTab({ agencyId }: { agencyId: string }) {
     catch (e) { setErr(errMsg(e)); }
   };
   const remove = async (s: any) => {
-    if (!window.confirm(`Delete ${s.name}? Use "mark left" to keep them as ex-staff instead.`)) return;
+    if (!(await confirmAction({
+      title: `Delete ${s.name}?`,
+      message: 'This can\'t be undone. Use "Mark left" to keep them as ex-staff instead.',
+      destructive: true,
+    }))) return;
     try { await api.delete(`/agencies/staff/${s.id}`); load(); }
     catch (e) { setErr(errMsg(e)); }
   };
@@ -419,7 +430,7 @@ function StaffFormDialog({ agencyId, staff, onClose, onSaved, onDelete }: {
             </Button>
             {f.photoUrl && <Chip size="small" label="clear" onClick={() => upd('photoUrl', '')} onDelete={() => upd('photoUrl', '')} />}
           </Stack>
-          <TextField size="small" fullWidth label="Name *" value={f.name} onChange={(e) => upd('name', e.target.value)} />
+          <TextField size="small" fullWidth required label="Name" value={f.name} onChange={(e) => upd('name', e.target.value)} />
           <TextField size="small" fullWidth label="Position" value={f.position} onChange={(e) => upd('position', e.target.value)} />
           <Stack direction="row" spacing={1}>
             <TextField size="small" fullWidth label="Phone" value={f.phone} onChange={(e) => upd('phone', e.target.value)} />
@@ -457,7 +468,7 @@ function AgencyLineBind({ agencyId, linked }: { agencyId: string; linked: boolea
   };
   const unlink = async () => {
     setBusy(true);
-    try { await api.delete(`/agencies/${agencyId}/line`); setIsLinked(false); setCode(null); } catch { /* ignore */ } finally { setBusy(false); }
+    try { await api.delete(`/agencies/${agencyId}/line`); setIsLinked(false); setCode(null); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
   };
 
   return (
