@@ -9,11 +9,14 @@ import {
   isStockLocationType, resolveMove, resolveTransfer,
 } from './inventory.rules';
 
+import { OutboxService } from '../notification-outbox/outbox.service';
+import { crossedLow, recipients, refKey } from '../notification-outbox/emit.rules';
+
 const cuid = () => `c${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
 
 @Injectable()
 export class InventoryService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private outbox: OutboxService) {}
 
   async actorOf(user: { id: string; role?: string; employeeId?: string }): Promise<InventoryActor> {
     const emp = user.employeeId
@@ -143,7 +146,7 @@ export class InventoryService {
   ): Promise<{ id: string; balanceAfter: number }> {
     if (!opts.skipPermission) assertInventory(actor, 'postTransaction', 'change stock');
     if (dto.type === 'transfer') throw new BadRequestException('Use the transfer endpoint for transfers');
-    return this.prisma.$transaction(async (tx) => {
+    const posted = await this.prisma.$transaction(async (tx) => {
       const balId = await this.lockOrCreateBalance(tx, dto.itemId, dto.locationId);
       const cur = await tx.stockBalance.findUnique({ where: { id: balId }, select: { qty: true } });
       const move = resolveMove({ type: dto.type, qty: dto.qty, currentBalance: cur?.qty ?? 0 });
@@ -160,8 +163,32 @@ export class InventoryService {
       });
       await tx.stockBalance.update({ where: { id: balId }, data: { qty: move.balanceAfter } });
       await this.mirrorPosmStock(tx, dto.itemId);
-      return { id: txnId, balanceAfter: move.balanceAfter };
+      return { id: txnId, balanceAfter: move.balanceAfter, delta: move.delta };
     });
+    await this.notifyIfLow(dto.itemId, posted.delta, posted.id, actor.userId);
+    return { id: posted.id, balanceAfter: posted.balanceAfter };
+  }
+
+  /**
+   * Module 8 `stock_low`: raised once, at the move that takes the item's total across its
+   * reorder point — not on every later move while it stays low. Transfers never change
+   * the total, so only post() checks. Managers are told; a failure here never fails the move.
+   */
+  private async notifyIfLow(itemId: string, delta: number, txnId: string, actorUserId: string) {
+    if (delta >= 0) return;
+    try {
+      const [item, agg] = await Promise.all([
+        this.prisma.posmItem.findUnique({ where: { id: itemId }, select: { code: true, name: true, unit: true, reorderPoint: true } }),
+        this.prisma.stockBalance.aggregate({ where: { itemId }, _sum: { qty: true } }),
+      ]);
+      const total = agg._sum.qty ?? 0;
+      if (!item || !crossedLow(total - delta, total, item.reorderPoint)) return;
+      await this.outbox.emit('stock_low', recipients(await this.outbox.managerUserIds(), actorUserId), {
+        refId: refKey(itemId, 'low', txnId), link: '/inventory',
+        title: `Low stock: ${item.name}`,
+        body: `${item.code} is down to ${total} ${item.unit} (reorder point ${item.reorderPoint}).`,
+      });
+    } catch { /* never fail a stock move over a notification */ }
   }
 
   /** Transfer: two ledger rows sharing one transfer_group_id, both or neither. */

@@ -6,6 +6,8 @@ import {
   ExternalChannel, MessageScope, MsgActor, assertExternalOnly, assertView, assertWrite,
   isExternalChannel, messagePerms,
 } from './message.permissions';
+import { OutboxService } from '../notification-outbox/outbox.service';
+import { recipients } from '../notification-outbox/emit.rules';
 
 @Injectable()
 export class MessageService {
@@ -13,6 +15,7 @@ export class MessageService {
     private prisma: PrismaService,
     private notif: NotificationService,
     private line: LineService,
+    private outbox: OutboxService,
   ) {}
 
   async actorOf(user: { id: string; role?: string; employeeId?: string }): Promise<MsgActor> {
@@ -112,9 +115,20 @@ export class MessageService {
       detail = `${ok}/${ids.length} LINE message(s) sent`;
     }
 
-    await this.prisma.promotionMessageSend.create({
+    const send = await this.prisma.promotionMessageSend.create({
       data: { messageId: id, channel: dto.channel, method, target: dto.target ?? null, result, detail, sentById: actor.userId },
     });
+
+    // module 8 — tell the promotion's author and the managers; a failed send is not announced.
+    // The body carries counts only, never the recipients' emails or LINE ids.
+    if (result !== 'failed') {
+      const promo = await this.prisma.promotion.findUnique({ where: { id: msg.promotionId }, select: { title: true, authorId: true } }).catch(() => null);
+      await this.outbox.emit('promo_message_sent', recipients([promo?.authorId, ...(await this.outbox.managerUserIds())], actor.userId), {
+        refId: send.id, link: '/promotion-messages',
+        title: `External message ${result === 'copied' ? 'copied for posting' : 'sent'}: ${promo?.title ?? 'promotion'}`,
+        body: `${msg.title ?? 'Message'} · ${dto.channel.toUpperCase()}${detail ? ` · ${detail}` : ''}`,
+      }).catch(() => 0);
+    }
     return { result, detail };
   }
 }

@@ -2,6 +2,8 @@ import { Injectable, NotFoundException, ForbiddenException, BadRequestException 
 import { PrismaService } from '../prisma/prisma.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { checkReject, isEditable, planReceipts, shouldPostStock } from './pr-workflow';
+import { OutboxService } from '../notification-outbox/outbox.service';
+import { prStatusEvent, recipients, refKey } from '../notification-outbox/emit.rules';
 
 export type PrStatus =
   | 'draft' | 'submitted' | 'waiting_approval' | 'approved'
@@ -42,7 +44,7 @@ export interface UpdatePrDto {
 
 @Injectable()
 export class PrService {
-  constructor(private prisma: PrismaService, private inventory: InventoryService) {}
+  constructor(private prisma: PrismaService, private inventory: InventoryService, private outbox: OutboxService) {}
 
   // ============================================================
   // PR Number generation
@@ -248,7 +250,45 @@ export class PrService {
       // never lose the status change if a receipt line is malformed — log it as an activity
       this.prisma.prActivity.create({ data: { prId: pr.id, userId, action: 'edit', note: `Stock receipt warning: ${(e as Error).message.slice(0, 160)}` } }).catch(() => {});
     });
+
+    await this.notifyStatusChange(pr, newStatus, userId, note, postStock);
     return updated;
+  }
+
+  /**
+   * Module 8 events for a PR status change: submitted → the approver (managers if none),
+   * approved / rejected / received → the requester and the responsible person.
+   * The ref carries the PR's previous updatedAt, so a double-click is one notification
+   * while a genuine resubmission after a rejection is a new one.
+   */
+  private async notifyStatusChange(
+    pr: { id: string; prNumber: string; title: string; status: string; createdById: string; responsibleId: string | null; approverId: string | null; updatedAt: Date },
+    newStatus: PrStatus, actorUserId: string, note: string | undefined, postedStock: boolean,
+  ) {
+    const link = `/pr/${pr.id}`;
+    const occurrence = refKey(pr.id, newStatus, pr.updatedAt.getTime());
+    const event = prStatusEvent(pr.status, newStatus);
+    const owners = async () => recipients([pr.createdById, ...(await this.outbox.userIdsForEmployees([pr.responsibleId]))], actorUserId);
+
+    if (event === 'pr_submitted') {
+      const approvers = pr.approverId ? [pr.approverId] : await this.outbox.managerUserIds();
+      await this.outbox.emit(event, recipients(approvers, actorUserId), {
+        refId: occurrence, link, title: `PR ${pr.prNumber} submitted`, body: `${pr.title} is waiting for approval.`,
+      });
+    } else if (event === 'pr_approved') {
+      await this.outbox.emit(event, await owners(), {
+        refId: occurrence, link, title: `PR ${pr.prNumber} approved`, body: pr.title,
+      });
+    } else if (event === 'pr_rejected') {
+      await this.outbox.emit(event, await owners(), {
+        refId: occurrence, link, title: `PR ${pr.prNumber} rejected`, body: `${pr.title}\nReason: ${note ?? ''}`,
+      });
+    }
+    if (postedStock) {
+      await this.outbox.emit('stock_received', await owners(), {
+        refId: refKey(pr.id, 'received'), link, title: `PR ${pr.prNumber} received into stock`, body: pr.title,
+      });
+    }
   }
 
   /** Turn each PR line with a location into a receive transaction through the inventory ledger. */
