@@ -4155,3 +4155,84 @@ model OmnichannelDailyStat {
   @@index([statDate])
   @@map("omnichannel_daily_stats")
 }
+
+// ════════════════════════════════════════════════════════════════
+// SOP / JD / Rules → Training & Test (Baseline v1.0 · module 7)
+//
+// A course wraps an SOP/JD/Rule with learning material and 5 questions (4 options
+// each). An attempt is graded on the SERVER — the correct answers are never sent
+// to the browser. Results are tied to the course VERSION: editing the material or
+// questions bumps the version and keeps the old questions, so an old pass still
+// references the exact content it was taken against.
+//
+// The legacy TrainingRecord table is NOT touched — it keeps its historical data.
+// ════════════════════════════════════════════════════════════════
+
+model TrainingCourse {
+  id           String   @id @default(cuid())
+  title        String
+  sourceType   String   @default("sop") @map("source_type") // sop | jd | rules | other
+  sourceRef    String?  @map("source_ref") // link or doc reference
+  material     String   @db.Text // learning material shown before the test
+  version      Int      @default(1) // bumped when material/questions change
+  passingScore Int      @default(80) @map("passing_score") // percent
+  isActive     Boolean  @default(true) @map("is_active")
+  createdById  String?  @map("created_by_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  questions   TrainingQuestion[]
+  attempts    TrainingAttempt[]
+  assignments TrainingAssignment[]
+
+  @@map("training_courses")
+}
+
+model TrainingQuestion {
+  id          String @id @default(cuid())
+  courseId    String @map("course_id")
+  version     Int // which course version this question belongs to
+  prompt      String @db.Text
+  options     Json // string[4]
+  correctIndex Int   @map("correct_index") // 0-3 — server only, never serialised to the client
+  sortOrder   Int    @default(0) @map("sort_order")
+
+  course TrainingCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@index([courseId, version])
+  @@map("training_questions")
+}
+
+model TrainingAssignment {
+  id           String    @id @default(cuid())
+  courseId     String    @map("course_id")
+  employeeId   String    @map("employee_id")
+  assignedById String?   @map("assigned_by_id")
+  dueDate      DateTime? @map("due_date") @db.Date
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  course TrainingCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([courseId, employeeId])
+  @@map("training_assignments")
+}
+
+model TrainingAttempt {
+  id              String    @id @default(cuid())
+  courseId        String    @map("course_id")
+  version         Int // the course version taken — the result is anchored to it
+  employeeId      String    @map("employee_id")
+  answers         Json // int[] chosen option per question
+  score           Int // percent
+  passed          Boolean
+  attemptNo       Int       @default(1) @map("attempt_no")
+  startedAt       DateTime  @default(now()) @map("started_at")
+  submittedAt     DateTime  @default(now()) @map("submitted_at")
+  certificatePath String?   @map("certificate_path") // private-bucket PDF, set on pass
+
+  course TrainingCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@index([courseId, employeeId])
+  @@index([employeeId])
+  @@map("training_attempts")
+}

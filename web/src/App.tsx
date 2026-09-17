@@ -83,6 +83,7 @@ const AuditPage = lazy(() => import('./pages/AuditPage'));
 const MasterDataPage = lazy(() => import('./pages/MasterDataPage'));
 const ExpensePage = lazy(() => import('./pages/ExpensePage'));
 const TrainingPage = lazy(() => import('./pages/TrainingPage'));
+const TrainingTestPage = lazy(() => import('./pages/TrainingTestPage'));
 const EvaluationPage = lazy(() => import('./pages/EvaluationPage'));
 const ProfilePage = lazy(() => import('./pages/ProfilePage'));
 const LineConnectionPage = lazy(() => import('./pages/LineConnectionPage'));
@@ -215,6 +216,7 @@ export default function App() {
             <Route path="/employees/:id/file" element={<EmployeeFilePage />} />
             <Route path="/expenses" element={<ExpensePage />} />
             <Route path="/training" element={<TrainingPage />} />
+            <Route path="/training-test" element={<TrainingTestPage />} />
             <Route path="/agency-scores" element={<Navigate to="/agencies?section=scores" replace />} />
             <Route path="/evaluations" element={<EvaluationPage />} />
             <Route path="/appointments" element={<AppointmentPage />} />

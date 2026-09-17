@@ -2031,6 +2031,64 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // ── Omnichannel Overview (daily rollup) ──────────────────────
     await this.ensureOmnichannelTables();
+
+    // ── SOP → Training & Test (Baseline v1.0 · module 7) ─────────
+    await this.ensureTrainingTestTables();
+  }
+
+  /** training-course / question / assignment / attempt tables (module 7). TrainingRecord is not touched. */
+  private async ensureTrainingTestTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "training_courses" (
+        "id" TEXT PRIMARY KEY,
+        "title" TEXT NOT NULL,
+        "source_type" TEXT NOT NULL DEFAULT 'sop',
+        "source_ref" TEXT,
+        "material" TEXT NOT NULL,
+        "version" INTEGER NOT NULL DEFAULT 1,
+        "passing_score" INTEGER NOT NULL DEFAULT 80,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE TABLE IF NOT EXISTS "training_questions" (
+        "id" TEXT PRIMARY KEY,
+        "course_id" TEXT NOT NULL REFERENCES "training_courses"("id") ON DELETE CASCADE,
+        "version" INTEGER NOT NULL,
+        "prompt" TEXT NOT NULL,
+        "options" JSONB NOT NULL,
+        "correct_index" INTEGER NOT NULL,
+        "sort_order" INTEGER NOT NULL DEFAULT 0
+      )`,
+      `CREATE INDEX IF NOT EXISTS "training_questions_course_version_idx" ON "training_questions"("course_id","version")`,
+      `CREATE TABLE IF NOT EXISTS "training_assignments" (
+        "id" TEXT PRIMARY KEY,
+        "course_id" TEXT NOT NULL REFERENCES "training_courses"("id") ON DELETE CASCADE,
+        "employee_id" TEXT NOT NULL,
+        "assigned_by_id" TEXT,
+        "due_date" DATE,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "training_assignments_course_employee_key" ON "training_assignments"("course_id","employee_id")`,
+      `CREATE TABLE IF NOT EXISTS "training_attempts" (
+        "id" TEXT PRIMARY KEY,
+        "course_id" TEXT NOT NULL REFERENCES "training_courses"("id") ON DELETE CASCADE,
+        "version" INTEGER NOT NULL,
+        "employee_id" TEXT NOT NULL,
+        "answers" JSONB NOT NULL,
+        "score" INTEGER NOT NULL,
+        "passed" BOOLEAN NOT NULL,
+        "attempt_no" INTEGER NOT NULL DEFAULT 1,
+        "started_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "submitted_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "certificate_path" TEXT
+      )`,
+      `CREATE INDEX IF NOT EXISTS "training_attempts_course_employee_idx" ON "training_attempts"("course_id","employee_id")`,
+      `CREATE INDEX IF NOT EXISTS "training_attempts_employee_idx" ON "training_attempts"("employee_id")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('Training & test tables ready');
   }
 
   /**

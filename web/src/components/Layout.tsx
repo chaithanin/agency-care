@@ -22,6 +22,7 @@ import {
   Collapse,
 } from '@mui/material';
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
+import SchoolRoundedIcon from '@mui/icons-material/SchoolRounded';
 import ExpandLessRoundedIcon from '@mui/icons-material/ExpandLessRounded';
 import { useTheme as useMuiTheme } from '@mui/material/styles';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -274,6 +275,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/blueprint', label: 'Company Blueprint', icon: <HubRoundedIcon /> },
       { to: '/master-data', label: 'Master Data', icon: <StorageRoundedIcon /> },
       { to: '/training', label: 'Training', icon: <StorageRoundedIcon /> },
+      { to: '/training-test', label: 'Training & Test', icon: <SchoolRoundedIcon /> },
       { to: '/audit', label: 'Audit', icon: <ManageSearchRoundedIcon />, adminOnly: true },
       { to: '/settings', label: 'Settings', icon: <SettingsRoundedIcon /> },
     ] },
