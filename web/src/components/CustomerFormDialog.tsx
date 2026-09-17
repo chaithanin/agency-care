@@ -11,6 +11,7 @@ import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useDraft } from '../hooks/useDraft';
 import { formatDate } from '../utils/format';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import ProjectMultiSelect from './ProjectMultiSelect';
 import { uploadLeadPhoto, createLeadPhotoRecord, validatePhoto, PHOTO_ACCEPT } from '../api/leadPhotos';
 
@@ -96,7 +97,11 @@ const LANGS = ['', 'Eng', 'Tha', 'Rus', 'Ind', 'Chi'];
 
 export default function CustomerFormDialog({ id, presetLeadType, onClose, onSaved }: { id?: string; presetLeadType?: string; onClose: () => void; onSaved: () => void }) {
   const [form, setForm] = useState<CustomerForm>(empty);
-  useEffect(() => { if (!id && presetLeadType) setForm((f) => ({ ...f, leadType: presetLeadType })); }, [id, presetLeadType]);
+  // Baseline for the unsaved-changes guard: the empty (or preset) form for a new lead, the loaded record when editing
+  const [baseForm, setBaseForm] = useState<CustomerForm>(empty);
+  useEffect(() => {
+    if (!id && presetLeadType) { setForm((f) => ({ ...f, leadType: presetLeadType })); setBaseForm((f) => ({ ...f, leadType: presetLeadType })); }
+  }, [id, presetLeadType]);
   // Auto-save draft (#11) — only for new contacts (not while editing an existing one)
   const draft = useDraft<CustomerForm>(id ? null : 'new-lead', form, !id);
   const [draftHandled, setDraftHandled] = useState(false);
@@ -106,6 +111,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
   const [busy, setBusy] = useState(false);
   // Photo Evidence — files staged on the form, uploaded to private storage on save
   const [photos, setPhotos] = useState<{ file: File; url: string }[]>([]);
+  const guard = useUnsavedGuard(JSON.stringify(form) !== JSON.stringify(baseForm) || photos.length > 0);
   const photoInput = useRef<HTMLInputElement>(null);
   const photosRef = useRef<{ file: File; url: string }[]>([]);
   photosRef.current = photos;
@@ -126,7 +132,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
         const d = r.data;
         const legacyName = d.name ?? '';
         const isIndiv = (d.companyType ?? '') === 'Individual';
-        setForm({
+        const loaded: CustomerForm = {
           id: d.id,
           title: d.title ?? '',
           firstName: d.firstName ?? (isIndiv ? legacyName : ''),
@@ -142,7 +148,8 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
           languageTag: d.languageTag ?? '', ownerIds: d.ownerIds ?? [], closerIds: d.closerIds ?? [], note: '', reportStatus: d.reportStatus ?? '',
           qualBudget: d.qualBudget ?? '', qualProject: d.qualProject ?? '', qualUnitType: d.qualUnitType ?? '', qualTimeline: d.qualTimeline ?? '', qualPurpose: d.qualPurpose ?? '',
           interestedProjects: Array.isArray(d.interestedProjects) ? d.interestedProjects : [],
-        });
+        };
+        setForm(loaded); setBaseForm(loaded);
       }).catch((e) => setError(errMsg(e)));
     }
   }, [id]);
@@ -265,7 +272,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
   const removePhoto = (url: string) => setPhotos((p) => { URL.revokeObjectURL(url); return p.filter((x) => x.url !== url); });
 
   return (
-    <Dialog open onClose={onClose} fullWidth maxWidth={false} PaperProps={{ sx: { width: '100%', maxWidth: 780 } }}>
+    <Dialog open onClose={guard(onClose)} fullWidth maxWidth={false} PaperProps={{ sx: { width: '100%', maxWidth: 780 } }}>
       <DialogTitle>{editing ? 'Edit Contact' : 'New Lead Registration'}</DialogTitle>
       <DialogContent>
         {showRestore && (
@@ -504,7 +511,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
                 {photos.map((p) => (
                   <Box key={p.url} sx={{ position: 'relative', pt: '100%', borderRadius: 1, overflow: 'hidden', border: '1px solid', borderColor: 'divider' }}>
                     <Box component="img" src={p.url} alt={p.file.name} sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
-                    <IconButton size="small" onClick={() => removePhoto(p.url)}
+                    <IconButton size="small" aria-label={`Remove photo ${p.file.name}`} onClick={() => removePhoto(p.url)}
                       sx={{ position: 'absolute', top: 2, right: 2, bgcolor: 'rgba(0,0,0,0.45)', color: '#fff', '&:hover': { bgcolor: 'rgba(0,0,0,0.65)' } }}>
                       <CloseRoundedIcon sx={{ fontSize: 14 }} />
                     </IconButton>
@@ -592,7 +599,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button onClick={guard(onClose)}>Cancel</Button>
         <Button variant="contained" onClick={save}
           disabled={busy || (!form.firstName.trim() && !form.companyName.trim())
             || (!!dup?.blocked && !ovSent) || !!dup?.nationalIdTaken}>

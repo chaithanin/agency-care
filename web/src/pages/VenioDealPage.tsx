@@ -209,7 +209,7 @@ export default function VenioDealPage() {
                   <Stack direction="row" spacing={0.5} alignItems="center">
                     {r.stage && <Chip size="small" label={r.stage} variant="outlined" />}
                     <Tooltip title="Create task / workflow">
-                      <IconButton size="small" color="primary" onClick={() => setWfDeal(r)}><AddTaskIcon fontSize="small" /></IconButton>
+                      <IconButton size="small" color="primary" aria-label="Create task / workflow" onClick={() => setWfDeal(r)}><AddTaskIcon fontSize="small" /></IconButton>
                     </Tooltip>
                   </Stack>
                 </Stack>
@@ -269,7 +269,7 @@ export default function VenioDealPage() {
                     </TableCell>
                     <TableCell align="center">
                       <Tooltip title="Create task / workflow for this deal">
-                        <IconButton size="small" color="primary" onClick={() => setWfDeal(r)}><AddTaskIcon fontSize="small" /></IconButton>
+                        <IconButton size="small" color="primary" aria-label="Create task / workflow for this deal" onClick={() => setWfDeal(r)}><AddTaskIcon fontSize="small" /></IconButton>
                       </Tooltip>
                     </TableCell>
                   </TableRow>

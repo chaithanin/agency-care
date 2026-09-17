@@ -1,5 +1,5 @@
 import { ReactNode } from 'react';
-import { Slide, Paper, Box, Typography, Button, IconButton, Stack } from '@mui/material';
+import { Slide, Paper, Box, Typography, Button, IconButton, Stack, Tooltip } from '@mui/material';
 import CloseRoundedIcon from '@mui/icons-material/Close';
 
 // Bulk action bar (#5): floats at the bottom when rows are selected. Pairs with useRowSelection.
@@ -13,7 +13,7 @@ export default function BulkBar({ count, actions, onClear }: { count: number; ac
         zIndex: (t) => t.zIndex.snackbar, px: 2, py: 1, borderRadius: 999, display: 'flex', alignItems: 'center',
         gap: 1.5, boxShadow: 6, maxWidth: '95vw',
       }}>
-        <IconButton size="small" onClick={onClear}><CloseRoundedIcon fontSize="small" /></IconButton>
+        <Tooltip title="Clear selection"><IconButton size="small" aria-label="Clear selection" onClick={onClear}><CloseRoundedIcon fontSize="small" /></IconButton></Tooltip>
         <Typography variant="body2" fontWeight={700} sx={{ whiteSpace: 'nowrap' }}>{count} selected</Typography>
         <Box sx={{ width: 1, height: 22, bgcolor: 'divider' }} />
         <Stack direction="row" spacing={1} sx={{ overflowX: 'auto' }}>

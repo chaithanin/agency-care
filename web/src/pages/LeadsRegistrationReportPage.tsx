@@ -12,6 +12,7 @@ import { exportTableToPdf } from '../utils/exportPdf';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
+import PageBreadcrumbs from '../components/PageBreadcrumbs';
 
 interface Lead {
   id: string; name: string; phone?: string; mobile?: string; email?: string;
@@ -83,6 +84,7 @@ export default function LeadsRegistrationReportPage() {
 
   return (
     <Box>
+      <PageBreadcrumbs items={[{ label: 'Lead Registration', to: '/customers' }, { label: 'Leads Registration Report' }]} />
       <Stack direction="row" alignItems="center" spacing={1} mb={2} flexWrap="wrap" useFlexGap>
         <AssessmentIcon color="primary" />
         <Typography variant="h5" fontWeight={800}>Leads Registration Report</Typography>

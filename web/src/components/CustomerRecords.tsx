@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Box, Button, Stack, Typography, Dialog, DialogTitle, DialogContent, DialogActions,
   TextField, Select, MenuItem, FormControl, InputLabel, IconButton, Chip, Paper,
-  Checkbox, FormControlLabel, Alert,
+  Checkbox, FormControlLabel, Alert, Tooltip,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
@@ -14,6 +14,7 @@ import LoadError from './LoadError';
 import EmptyState from './EmptyState';
 import { confirmAction } from './confirm';
 import { toast } from './toast';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 
 export type Field =
   | { key: string; label: string; type: 'text' | 'number' | 'date' | 'datetime' | 'textarea' | 'bool' }
@@ -161,6 +162,8 @@ export default function CustomerRecords({ customerId, kind }: { customerId: stri
   const [open, setOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState<any>({});
+  const [baseForm, setBaseForm] = useState<any>({});
+  const guard = useUnsavedGuard(open && JSON.stringify(form) !== JSON.stringify(baseForm));
   // General Note single-box editor state
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteEditId, setNoteEditId] = useState<string | null>(null);
@@ -176,8 +179,8 @@ export default function CustomerRecords({ customerId, kind }: { customerId: stri
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [customerId, kind]);
 
   const [err, setErr] = useState('');
-  const openNew = () => { setEditId(null); setForm({}); setErr(''); setOpen(true); };
-  const openEdit = (r: Rec) => { setEditId(r.id); setForm(r.data ?? {}); setErr(''); setOpen(true); };
+  const openNew = () => { setEditId(null); setForm({}); setBaseForm({}); setErr(''); setOpen(true); };
+  const openEdit = (r: Rec) => { setEditId(r.id); setForm(r.data ?? {}); setBaseForm(r.data ?? {}); setErr(''); setOpen(true); };
 
   const save = async () => {
     // WF4 — activity ต้องมี Next Follow-up Date เสมอ
@@ -240,8 +243,8 @@ export default function CustomerRecords({ customerId, kind }: { customerId: stri
                   <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                     <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', flex: 1 }}>{noteText_(r)}</Typography>
                     <Stack direction="row">
-                      <IconButton size="small" onClick={(e) => { e.stopPropagation(); openNoteEdit(r); }}><EditIcon fontSize="small" /></IconButton>
-                      <IconButton size="small" color="error" onClick={(e) => { e.stopPropagation(); del(r.id); }}><DeleteIcon fontSize="small" /></IconButton>
+                      <Tooltip title="Edit note"><IconButton size="small" aria-label="Edit note" onClick={(e) => { e.stopPropagation(); openNoteEdit(r); }}><EditIcon fontSize="small" /></IconButton></Tooltip>
+                      <Tooltip title="Delete note"><IconButton size="small" aria-label="Delete note" color="error" onClick={(e) => { e.stopPropagation(); del(r.id); }}><DeleteIcon fontSize="small" /></IconButton></Tooltip>
                     </Stack>
                   </Stack>
                   <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
@@ -295,8 +298,8 @@ export default function CustomerRecords({ customerId, kind }: { customerId: stri
                     ))}
                   </Box>
                   <Stack direction="row">
-                    <IconButton size="small" onClick={() => openEdit(r)}><EditIcon fontSize="small" /></IconButton>
-                    <IconButton size="small" color="error" onClick={() => del(r.id)}><DeleteIcon fontSize="small" /></IconButton>
+                    <Tooltip title="Edit"><IconButton size="small" aria-label={`Edit ${schema.title.toLowerCase()}`} onClick={() => openEdit(r)}><EditIcon fontSize="small" /></IconButton></Tooltip>
+                    <Tooltip title="Delete"><IconButton size="small" aria-label={`Delete ${schema.title.toLowerCase()}`} color="error" onClick={() => del(r.id)}><DeleteIcon fontSize="small" /></IconButton></Tooltip>
                   </Stack>
                 </Stack>
               </Paper>
@@ -304,7 +307,7 @@ export default function CustomerRecords({ customerId, kind }: { customerId: stri
           </Stack>
         )}
 
-      <Dialog open={open} onClose={() => setOpen(false)} maxWidth="sm" fullWidth>
+      <Dialog open={open} onClose={guard(() => setOpen(false))} maxWidth="sm" fullWidth>
         <DialogTitle>{editId ? `Edit ${schema.title}` : `Add ${schema.title}`}</DialogTitle>
         <DialogContent>
           {err && <Alert severity="error" sx={{ mb: 1.5, mt: 1 }} onClose={() => setErr('')}>{err}</Alert>}
@@ -333,7 +336,7 @@ export default function CustomerRecords({ customerId, kind }: { customerId: stri
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setOpen(false)}>Cancel</Button>
+          <Button onClick={guard(() => setOpen(false))}>Cancel</Button>
           <Button variant="contained" onClick={save} disabled={saving}>Save</Button>
         </DialogActions>
       </Dialog>
