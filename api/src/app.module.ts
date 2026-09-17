@@ -57,6 +57,7 @@ import { AiHealthModule } from './ai-health/ai-health.module';
 import { OnboardingModule } from './onboarding/onboarding.module';
 import { AgencyOnboardingModule } from './agency-onboarding/agency-onboarding.module';
 import { OmnichannelModule } from './omnichannel/omnichannel.module';
+import { NotificationOutboxModule } from './notification-outbox/outbox.module';
 import { TrainingTestModule } from './training-test/training-test.module';
 import { PromotionMessageModule } from './promotion-message/message.module';
 import { QuotaModule } from './selling-quota/quota.module';
@@ -171,6 +172,7 @@ import { LegacyModule } from './legacy/legacy.module';
     OnboardingModule,
     AgencyOnboardingModule,
     OmnichannelModule,
+    NotificationOutboxModule,
     TrainingTestModule,
     PromotionMessageModule,
     QuotaModule,
