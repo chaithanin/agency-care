@@ -3,7 +3,7 @@ import {
   Box, Typography, Button, Tab, Tabs, Chip, Dialog, DialogTitle, DialogContent,
   DialogActions, TextField, MenuItem, Grid, Card, CardContent, Stack, IconButton,
   Drawer, Stepper, Step, StepButton, FormControlLabel, Checkbox,
-  Slider, Alert, Paper, Snackbar,
+  Slider, Alert, Paper, Snackbar, Tooltip,
 } from '@mui/material';
 import { DragDropContext, Droppable, Draggable, DropResult } from 'react-beautiful-dnd';
 import AddIcon from '@mui/icons-material/Add';
@@ -18,6 +18,8 @@ import { ExportPdfButton } from '../components/ExportPdfButton';
 import LoadError from '../components/LoadError';
 import { CardSkeleton } from '../components/Skeletons';
 import { toast } from '../components/toast';
+import { useDraft } from '../hooks/useDraft';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { formatDate, formatMoney } from '../utils/format';
 import { statusColor, statusLabel } from '../utils/status';
 import {
@@ -581,6 +583,14 @@ function CreateLeadDialog({ open, onClose, onCreated, employees = [] }: { open: 
   const [form, setForm] = useState(init);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  // UX-017 — unsaved guard + auto-saved draft for the new-lead form
+  const dirty = open && JSON.stringify(form) !== JSON.stringify(init);
+  const guard = useUnsavedGuard(dirty);
+  const draft = useDraft<typeof init>(open ? 'new-acquisition-lead' : null, form, dirty);
+  const [draftHandled, setDraftHandled] = useState(false);
+  useEffect(() => { if (open) setDraftHandled(false); }, [open]);
+  const showRestore = open && !draftHandled && !!draft.saved;
+  const discardAndClose = () => { if (dirty) { draft.clear(); setForm(init); } onClose(); };
 
   const set = (k: string) => (e: any) => setForm(f => ({ ...f, [k]: e.target.value }));
 
@@ -591,6 +601,7 @@ function CreateLeadDialog({ open, onClose, onCreated, employees = [] }: { open: 
     setSaving(true); setError('');
     try {
       await api.post('/acquisition/leads', form);
+      draft.clear();
       onCreated();
       onClose();
       setForm(init);
@@ -600,9 +611,18 @@ function CreateLeadDialog({ open, onClose, onCreated, employees = [] }: { open: 
   };
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+    <Dialog open={open} onClose={guard(discardAndClose)} maxWidth="sm" fullWidth>
       <DialogTitle>+ New Lead</DialogTitle>
       <DialogContent>
+        {showRestore && (
+          <Alert severity="info" sx={{ mt: 1 }}
+            action={<>
+              <Button color="inherit" size="small" onClick={() => { if (draft.saved) setForm({ ...init, ...draft.saved }); setDraftHandled(true); }}>Restore</Button>
+              <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
+            </>}>
+            You have an unsaved lead draft from before.
+          </Alert>
+        )}
         {error && <Alert severity="error" sx={{ mt: 1 }} onClose={() => setError('')}>{error}</Alert>}
         <Grid container spacing={2} sx={{ mt: 0.5 }}>
           <Grid item xs={12}><TextField label="Agency Name" required fullWidth size="small" value={form.agencyName} onChange={set('agencyName')} /></Grid>
@@ -627,7 +647,7 @@ function CreateLeadDialog({ open, onClose, onCreated, employees = [] }: { open: 
         </Grid>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button onClick={guard(discardAndClose)}>Cancel</Button>
         <Button variant="contained" onClick={submit} disabled={saving}>
           {saving ? 'Saving...' : 'Save'}
         </Button>
@@ -657,7 +677,9 @@ function LeadDetailDrawer({ lead, employees, activeStep, setActiveStep, onClose,
               <Typography variant="caption" color="text.secondary">{lead.contactPerson} · {lead.phone}</Typography>
             </Stack>
           </Box>
-          <IconButton onClick={onClose}><CloseIcon /></IconButton>
+          <Tooltip title="Close">
+            <IconButton onClick={onClose} aria-label="Close"><CloseIcon /></IconButton>
+          </Tooltip>
         </Stack>
       </Box>
 

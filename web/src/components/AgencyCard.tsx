@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Box, Dialog, DialogTitle, DialogContent, DialogActions, Stack, Typography, Button,
   IconButton, Chip, Grid, TextField, Tabs, Tab, LinearProgress, Alert, Divider,
-  FormControlLabel, Switch,
+  FormControlLabel, Switch, Tooltip,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import EditIcon from '@mui/icons-material/Edit';
@@ -18,6 +18,7 @@ import MusicNoteIcon from '@mui/icons-material/MusicNote';
 import AddTaskIcon from '@mui/icons-material/AddTask';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { api, errMsg } from '../api/client';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { confirmAction } from './confirm';
 import LoadError from './LoadError';
 import { toast } from './toast';
@@ -81,8 +82,11 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
   const [err, setErr] = useState('');
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<Record<string, any>>({});
+  const [formBaseline, setFormBaseline] = useState('');
   const [saving, setSaving] = useState(false);
   const [taskOpen, setTaskOpen] = useState(false);
+  // UX-017 — closing or cancelling the edit form asks before throwing typing away
+  const guard = useUnsavedGuard(editing && JSON.stringify(form) !== formBaseline);
 
   const load = useCallback(() => {
     if (!agencyId) return;
@@ -100,7 +104,7 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
   const startEdit = () => {
     const f: Record<string, any> = {};
     for (const k of EDITABLE) f[k] = data?.[k] ?? '';
-    setForm(f); setEditing(true);
+    setForm(f); setFormBaseline(JSON.stringify(f)); setEditing(true);
   };
 
   const save = async () => {
@@ -137,7 +141,7 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
 
   return (
     <>
-      <Dialog open onClose={onClose} maxWidth="md" fullWidth>
+      <Dialog open onClose={guard(onClose)} maxWidth="md" fullWidth>
         <DialogTitle sx={{ pb: 1 }}>
           <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
             <Box sx={{ minWidth: 0 }}>
@@ -151,7 +155,9 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
                 {data?.paidAds && <Chip size="small" color="warning" label="Paid ads" sx={{ height: 18, fontSize: 10 }} />}
               </Stack>
             </Box>
-            <IconButton size="small" onClick={onClose}><CloseIcon /></IconButton>
+            <Tooltip title="Close">
+              <IconButton size="small" aria-label="Close" onClick={guard(onClose)}><CloseIcon /></IconButton>
+            </Tooltip>
           </Stack>
         </DialogTitle>
 
@@ -269,7 +275,7 @@ export default function AgencyCard({ agencyId, onClose, onSaved }: {
           <Stack direction="row" spacing={1}>
             {editing ? (
               <>
-                <Button onClick={() => setEditing(false)} disabled={saving}>Cancel</Button>
+                <Button onClick={guard(() => setEditing(false))} disabled={saving}>Cancel</Button>
                 <Button variant="contained" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
               </>
             ) : (
@@ -398,6 +404,8 @@ function StaffFormDialog({ agencyId, staff, onClose, onSaved, onDelete }: {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const upd = (k: string, v: any) => setF((p) => ({ ...p, [k]: v }));
+  const [baseline] = useState(() => JSON.stringify(f));
+  const guard = useUnsavedGuard(JSON.stringify(f) !== baseline);
 
   const save = async () => {
     setBusy(true); setErr('');
@@ -418,7 +426,7 @@ function StaffFormDialog({ agencyId, staff, onClose, onSaved, onDelete }: {
   };
 
   return (
-    <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
+    <Dialog open onClose={guard(onClose)} maxWidth="xs" fullWidth>
       <DialogTitle>{staff ? 'Edit staff' : 'Add staff'}</DialogTitle>
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
@@ -444,7 +452,7 @@ function StaffFormDialog({ agencyId, staff, onClose, onSaved, onDelete }: {
       <DialogActions sx={{ justifyContent: 'space-between' }}>
         {onDelete ? <Button size="small" color="error" onClick={onDelete}>Delete</Button> : <span />}
         <Stack direction="row" spacing={1}>
-          <Button onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button onClick={guard(onClose)} disabled={busy}>Cancel</Button>
           <Button variant="contained" onClick={save} disabled={!f.name.trim() || busy}>Save</Button>
         </Stack>
       </DialogActions>

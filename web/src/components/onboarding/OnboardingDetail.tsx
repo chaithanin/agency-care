@@ -67,7 +67,9 @@ export default function OnboardingDetail({ agencyId, onBack }: { agencyId: strin
   return (
     <Box>
       <Stack direction="row" alignItems="center" spacing={1} mb={2} flexWrap="wrap" useFlexGap>
-        <IconButton onClick={onBack} size="small"><ArrowBackIcon /></IconButton>
+        <Tooltip title="Back to onboarding list">
+          <IconButton onClick={onBack} size="small" aria-label="Back to onboarding list"><ArrowBackIcon /></IconButton>
+        </Tooltip>
         <Box sx={{ flex: 1, minWidth: 220 }}>
           <Typography variant="h5" fontWeight={800}>{agencyName}</Typography>
           <Typography variant="caption" color="text.secondary">
@@ -534,7 +536,7 @@ function RelationshipSchedule({ d, activities }: { d: OnbDetail; activities: Onb
   }, [activities, month]);
 
   return (
-    <Paper sx={{ p: 2, borderRadius: 3 }}>
+    <Paper sx={{ p: 2, borderRadius: 3, overflowX: 'auto' }}>
       <Stack direction="row" alignItems="center" spacing={1} mb={1}>
         <Typography variant="subtitle1" fontWeight={800} sx={{ flex: 1 }}>Relationship Schedule</Typography>
         <Typography variant="caption" color="text.secondary">
@@ -741,7 +743,7 @@ function MandatoryPanel({ d }: { d: OnbDetail }) {
         and a company bank account removes 1. This agency needs <b>{d.mandatory.total}</b>.
       </Alert>
       {groups.map(([group, list]) => (
-        <Paper key={group} sx={{ p: 2, borderRadius: 3 }}>
+        <Paper key={group} sx={{ p: 2, borderRadius: 3, overflowX: 'auto' }}>
           <Stack direction="row" alignItems="center" spacing={1} mb={1}>
             <Typography variant="subtitle1" fontWeight={800} sx={{ flex: 1 }}>{group}</Typography>
             <Chip size="small" label={`${list.filter((i) => i.required && i.done).length} / ${list.filter((i) => i.required).length}`} />

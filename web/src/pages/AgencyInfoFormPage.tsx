@@ -13,6 +13,8 @@ import {
 } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
 import LoadError from '../components/LoadError';
+import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface ProfileData {
@@ -149,6 +151,15 @@ export default function AgencyInfoFormPage() {
   // profile data
   const [p, setP] = useState<ProfileData>(DEFAULT_PROFILE);
 
+  // UX-017 — warn before leaving with unsaved edits (full-page form: also on tab close / reload)
+  const snapshot = JSON.stringify({ phone, email, contactPerson, p });
+  const [savedSnapshot, setSavedSnapshot] = useState('');
+  const guard = useUnsavedGuard(!!savedSnapshot && snapshot !== savedSnapshot, { page: true });
+  useEffect(() => {
+    // take the baseline once the loaded values have been applied to the form
+    if (agency && !savedSnapshot) setSavedSnapshot(snapshot);
+  }, [agency, savedSnapshot, snapshot]);
+
   const load = useCallback(() => {
     if (!id) return;
     setLoading(true);
@@ -181,6 +192,7 @@ export default function AgencyInfoFormPage() {
         profileData: p,
       });
       setSaved(true);
+      setSavedSnapshot(snapshot);
       setTimeout(() => setSaved(false), 3000);
     } catch (e) { setErr(errMsg(e)); }
     finally { setSaving(false); }
@@ -193,9 +205,16 @@ export default function AgencyInfoFormPage() {
 
   return (
     <Box ref={printRef}>
+      <Box sx={{ '@media print': { display: 'none' } }}>
+        <PageBreadcrumbs items={[
+          { label: 'Agency List', to: '/agencies' },
+          { label: agency?.name ?? 'Agency', to: `/agencies/${id}` },
+          { label: 'Information Form' },
+        ]} />
+      </Box>
       {/* Header — hidden on print */}
       <Stack direction="row" alignItems="center" spacing={2} mb={3} sx={{ '@media print': { display: 'none' } }}>
-        <Button startIcon={<ArrowBack />} onClick={() => navigate('/agencies')} size="small">{t('aif.back')}</Button>
+        <Button startIcon={<ArrowBack />} onClick={guard(() => navigate('/agencies'))} size="small">{t('aif.back')}</Button>
         <Typography variant="h5" fontWeight={800} flex={1}>Agency Information Form</Typography>
         <Button startIcon={<Print />} onClick={handlePrint} variant="outlined">{t('aif.print')}</Button>
         <Button startIcon={<Save />} onClick={save} variant="contained" disabled={saving}>
