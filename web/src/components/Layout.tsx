@@ -22,6 +22,7 @@ import {
   Collapse,
 } from '@mui/material';
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
+import EngineeringRoundedIcon from '@mui/icons-material/EngineeringRounded';
 import Inventory2RoundedIcon from '@mui/icons-material/Inventory2Rounded';
 import ExpandLessRoundedIcon from '@mui/icons-material/ExpandLessRounded';
 import { useTheme as useMuiTheme } from '@mui/material/styles';
@@ -203,6 +204,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
       { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
       { to: '/promotion-messages', label: 'Promotion Messages', icon: <ForumRoundedIcon /> },
+      { to: '/selling-quota', label: 'Selling Quota', icon: <SellRoundedIcon /> },
       { to: '/regulations', label: 'Rules & Regulations', icon: <MenuBookRoundedIcon /> },
     ] },
     { key: 'sales', label: 'Lead & Sales', items: [
@@ -224,6 +226,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { key: 'properties', label: 'Properties', items: [
       { to: '/projects', label: 'Projects', icon: <ApartmentRoundedIcon /> },
       { to: '/price-list', label: 'Price List', icon: <SellRoundedIcon /> },
+      { to: '/construction', label: 'Construction', icon: <EngineeringRoundedIcon /> },
       { to: '/inventory', label: 'Inventory', icon: <Inventory2RoundedIcon /> },
     ] },
     { key: 'field', label: 'Field Work', items: [
@@ -286,6 +289,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
       { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
       { to: '/promotion-messages', label: 'Promotion Messages', icon: <ForumRoundedIcon /> },
+      { to: '/selling-quota', label: 'Selling Quota', icon: <SellRoundedIcon /> },
       { to: '/regulations', label: 'Rules & Regulations', icon: <MenuBookRoundedIcon /> },
     { to: '/my-visits', label: 'Office Visits Summary', icon: <SummarizeRoundedIcon /> },
     { to: '/management/my-tasks', label: 'My Tasks', icon: <AssignmentRoundedIcon /> },
@@ -307,6 +311,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
       { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
       { to: '/promotion-messages', label: 'Promotion Messages', icon: <ForumRoundedIcon /> },
+      { to: '/selling-quota', label: 'Selling Quota', icon: <SellRoundedIcon /> },
       { to: '/regulations', label: 'Rules & Regulations', icon: <MenuBookRoundedIcon /> },
     { to: '/help-requests', label: 'Help Requests', icon: <HelpOutlineRoundedIcon /> },
     { to: '/tasks', label: 'Task', icon: <AssignmentRoundedIcon /> },
