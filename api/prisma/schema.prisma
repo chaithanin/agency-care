@@ -4155,3 +4155,42 @@ model OmnichannelDailyStat {
   @@index([statDate])
   @@map("omnichannel_daily_stats")
 }
+
+// ════════════════════════════════════════════════════════════════
+// Promotion Selling Quota (Baseline v1.0 · module 5)
+//
+// A quota is a LIST OF REAL UNITS, not a number. The dashboard (Total /
+// Available / Reserved / Sold / Remaining) is computed from Unit.status live —
+// unit status is never copied here. A unit belongs to at most one active
+// promotion at a time (a partial unique index enforces this while active).
+// Only an Available unit may move between campaigns; every move is logged with
+// the unit's status at that moment.
+// ════════════════════════════════════════════════════════════════
+
+model PromotionQuotaUnit {
+  id          String   @id @default(cuid())
+  promotionId String   @map("promotion_id")
+  unitId      String   @map("unit_id")
+  active      Boolean  @default(true) // a removed/moved-out row goes inactive, keeping history
+  addedById   String?  @map("added_by_id")
+  addedAt     DateTime @default(now()) @map("added_at")
+  removedAt   DateTime? @map("removed_at")
+
+  @@index([promotionId, active])
+  @@index([unitId])
+  @@map("promotion_quota_units")
+}
+
+model PromotionQuotaHistory {
+  id              String   @id @default(cuid())
+  unitId          String   @map("unit_id")
+  fromPromotionId String?  @map("from_promotion_id")
+  toPromotionId   String?  @map("to_promotion_id")
+  action          String // add | remove | move
+  unitStatusAtMove String  @map("unit_status_at_move") // available/reserved/booked/sold when this happened
+  movedById       String?  @map("moved_by_id")
+  movedAt         DateTime @default(now()) @map("moved_at")
+
+  @@index([unitId, movedAt])
+  @@map("promotion_quota_history")
+}

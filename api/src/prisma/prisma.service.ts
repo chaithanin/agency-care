@@ -2031,6 +2031,44 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // ── Omnichannel Overview (daily rollup) ──────────────────────
     await this.ensureOmnichannelTables();
+
+    // ── Promotion Selling Quota (Baseline v1.0 · module 5) ───────
+    await this.ensureQuotaTables();
+  }
+
+  /**
+   * selling-quota tables (module 5). The one-active-promotion-per-unit rule is a
+   * PARTIAL unique index (only while active) — enforced by the database, not code.
+   */
+  private async ensureQuotaTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "promotion_quota_units" (
+        "id" TEXT PRIMARY KEY,
+        "promotion_id" TEXT NOT NULL,
+        "unit_id" TEXT NOT NULL,
+        "active" BOOLEAN NOT NULL DEFAULT true,
+        "added_by_id" TEXT,
+        "added_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "removed_at" TIMESTAMP(3)
+      )`,
+      `CREATE INDEX IF NOT EXISTS "promotion_quota_units_promo_active_idx" ON "promotion_quota_units"("promotion_id","active")`,
+      `CREATE INDEX IF NOT EXISTS "promotion_quota_units_unit_id_idx" ON "promotion_quota_units"("unit_id")`,
+      // a unit can be in at most one ACTIVE promotion — DB-enforced, not just checked in code
+      `CREATE UNIQUE INDEX IF NOT EXISTS "promotion_quota_units_one_active_per_unit"
+         ON "promotion_quota_units"("unit_id") WHERE "active"`,
+      `CREATE TABLE IF NOT EXISTS "promotion_quota_history" (
+        "id" TEXT PRIMARY KEY,
+        "unit_id" TEXT NOT NULL,
+        "from_promotion_id" TEXT, "to_promotion_id" TEXT,
+        "action" TEXT NOT NULL,
+        "unit_status_at_move" TEXT NOT NULL,
+        "moved_by_id" TEXT,
+        "moved_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "promotion_quota_history_unit_moved_idx" ON "promotion_quota_history"("unit_id","moved_at")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('Selling quota tables ready');
   }
 
   /**

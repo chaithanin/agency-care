@@ -201,6 +201,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         : []),
       { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
       { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
+      { to: '/selling-quota', label: 'Selling Quota', icon: <SellRoundedIcon /> },
       { to: '/regulations', label: 'Rules & Regulations', icon: <MenuBookRoundedIcon /> },
     ] },
     { key: 'sales', label: 'Lead & Sales', items: [
@@ -282,6 +283,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/home', label: 'Home', icon: <HomeRoundedIcon /> },
     { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
       { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
+      { to: '/selling-quota', label: 'Selling Quota', icon: <SellRoundedIcon /> },
       { to: '/regulations', label: 'Rules & Regulations', icon: <MenuBookRoundedIcon /> },
     { to: '/my-visits', label: 'Office Visits Summary', icon: <SummarizeRoundedIcon /> },
     { to: '/management/my-tasks', label: 'My Tasks', icon: <AssignmentRoundedIcon /> },
@@ -302,6 +304,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/home', label: 'Home', icon: <HomeRoundedIcon /> },
     { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
       { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
+      { to: '/selling-quota', label: 'Selling Quota', icon: <SellRoundedIcon /> },
       { to: '/regulations', label: 'Rules & Regulations', icon: <MenuBookRoundedIcon /> },
     { to: '/help-requests', label: 'Help Requests', icon: <HelpOutlineRoundedIcon /> },
     { to: '/tasks', label: 'Task', icon: <AssignmentRoundedIcon /> },
