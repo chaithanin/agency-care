@@ -2038,6 +2038,21 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // ── Purchase Request → stock receipt (Baseline v1.0 · module 2) ──
     await this.ensurePrStockColumns();
 
+    // ── Brochure Distribution (Baseline v1.0 · module 4) ─────────
+    await this.ensureDistributionTables();
+
+    // ── Construction Schedule Update (Baseline v1.0 · module 1) ──
+    await this.ensureConstructionTables();
+
+    // ── Promotion Selling Quota (Baseline v1.0 · module 5) ───────
+    await this.ensureQuotaTables();
+
+    // ── Internal / External promotion messages (Baseline v1.0 · module 6) ──
+    await this.ensurePromotionMessageTables();
+
+    // ── SOP → Training & Test (Baseline v1.0 · module 7) ─────────
+    await this.ensureTrainingTestTables();
+
     // ── Notification outbox (Baseline v1.0 · module 8) ───────────
     await this.ensureNotificationOutboxTables();
   }
@@ -2108,6 +2123,168 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     }
   }
 
+  /** training-course / question / assignment / attempt tables (module 7). TrainingRecord is not touched. */
+  private async ensureTrainingTestTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "training_courses" (
+        "id" TEXT PRIMARY KEY,
+        "title" TEXT NOT NULL,
+        "source_type" TEXT NOT NULL DEFAULT 'sop',
+        "source_ref" TEXT,
+        "material" TEXT NOT NULL,
+        "version" INTEGER NOT NULL DEFAULT 1,
+        "passing_score" INTEGER NOT NULL DEFAULT 80,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE TABLE IF NOT EXISTS "training_questions" (
+        "id" TEXT PRIMARY KEY,
+        "course_id" TEXT NOT NULL REFERENCES "training_courses"("id") ON DELETE CASCADE,
+        "version" INTEGER NOT NULL,
+        "prompt" TEXT NOT NULL,
+        "options" JSONB NOT NULL,
+        "correct_index" INTEGER NOT NULL,
+        "sort_order" INTEGER NOT NULL DEFAULT 0
+      )`,
+      `CREATE INDEX IF NOT EXISTS "training_questions_course_version_idx" ON "training_questions"("course_id","version")`,
+      `CREATE TABLE IF NOT EXISTS "training_assignments" (
+        "id" TEXT PRIMARY KEY,
+        "course_id" TEXT NOT NULL REFERENCES "training_courses"("id") ON DELETE CASCADE,
+        "employee_id" TEXT NOT NULL,
+        "assigned_by_id" TEXT,
+        "due_date" DATE,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "training_assignments_course_employee_key" ON "training_assignments"("course_id","employee_id")`,
+      `CREATE TABLE IF NOT EXISTS "training_attempts" (
+        "id" TEXT PRIMARY KEY,
+        "course_id" TEXT NOT NULL REFERENCES "training_courses"("id") ON DELETE CASCADE,
+        "version" INTEGER NOT NULL,
+        "employee_id" TEXT NOT NULL,
+        "answers" JSONB NOT NULL,
+        "score" INTEGER NOT NULL,
+        "passed" BOOLEAN NOT NULL,
+        "attempt_no" INTEGER NOT NULL DEFAULT 1,
+        "started_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "submitted_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "certificate_path" TEXT
+      )`,
+      `CREATE INDEX IF NOT EXISTS "training_attempts_course_employee_idx" ON "training_attempts"("course_id","employee_id")`,
+      `CREATE INDEX IF NOT EXISTS "training_attempts_employee_idx" ON "training_attempts"("employee_id")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('Training & test tables ready');
+  }
+
+  /** internal/external message tables (module 6). */
+  private async ensurePromotionMessageTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "promotion_messages" (
+        "id" TEXT PRIMARY KEY,
+        "promotion_id" TEXT NOT NULL,
+        "scope" TEXT NOT NULL,
+        "title" TEXT, "body" TEXT NOT NULL,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "promotion_messages_promo_scope_idx" ON "promotion_messages"("promotion_id","scope")`,
+      `CREATE TABLE IF NOT EXISTS "promotion_message_sends" (
+        "id" TEXT PRIMARY KEY,
+        "message_id" TEXT NOT NULL REFERENCES "promotion_messages"("id") ON DELETE CASCADE,
+        "channel" TEXT NOT NULL,
+        "method" TEXT NOT NULL DEFAULT 'api',
+        "target" TEXT, "result" TEXT NOT NULL, "detail" TEXT,
+        "sent_by_id" TEXT,
+        "sent_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "promotion_message_sends_message_id_idx" ON "promotion_message_sends"("message_id")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('Promotion message tables ready');
+  }
+
+  /**
+   * selling-quota tables (module 5). The one-active-promotion-per-unit rule is a
+   * PARTIAL unique index (only while active) — enforced by the database, not code.
+   */
+  private async ensureQuotaTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "promotion_quota_units" (
+        "id" TEXT PRIMARY KEY,
+        "promotion_id" TEXT NOT NULL,
+        "unit_id" TEXT NOT NULL,
+        "active" BOOLEAN NOT NULL DEFAULT true,
+        "added_by_id" TEXT,
+        "added_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "removed_at" TIMESTAMP(3)
+      )`,
+      `CREATE INDEX IF NOT EXISTS "promotion_quota_units_promo_active_idx" ON "promotion_quota_units"("promotion_id","active")`,
+      `CREATE INDEX IF NOT EXISTS "promotion_quota_units_unit_id_idx" ON "promotion_quota_units"("unit_id")`,
+      // a unit can be in at most one ACTIVE promotion — DB-enforced, not just checked in code
+      `CREATE UNIQUE INDEX IF NOT EXISTS "promotion_quota_units_one_active_per_unit"
+         ON "promotion_quota_units"("unit_id") WHERE "active"`,
+      `CREATE TABLE IF NOT EXISTS "promotion_quota_history" (
+        "id" TEXT PRIMARY KEY,
+        "unit_id" TEXT NOT NULL,
+        "from_promotion_id" TEXT, "to_promotion_id" TEXT,
+        "action" TEXT NOT NULL,
+        "unit_status_at_move" TEXT NOT NULL,
+        "moved_by_id" TEXT,
+        "moved_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "promotion_quota_history_unit_moved_idx" ON "promotion_quota_history"("unit_id","moved_at")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('Selling quota tables ready');
+  }
+
+  /** construction schedule / rounds / items (module 1). Statuses stay derived, not stored. */
+  private async ensureConstructionTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "construction_schedules" (
+        "id" TEXT PRIMARY KEY,
+        "project" TEXT NOT NULL,
+        "frequency" TEXT NOT NULL DEFAULT 'semi_monthly',
+        "deadline_time" TEXT NOT NULL DEFAULT '17:00',
+        "responsible_id" TEXT, "approver_id" TEXT,
+        "remind_before_days" INTEGER NOT NULL DEFAULT 2,
+        "remind_after_days" INTEGER NOT NULL DEFAULT 1,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "note" TEXT, "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "construction_schedules_project_idx" ON "construction_schedules"("project")`,
+      `CREATE TABLE IF NOT EXISTS "construction_rounds" (
+        "id" TEXT PRIMARY KEY,
+        "schedule_id" TEXT NOT NULL REFERENCES "construction_schedules"("id") ON DELETE CASCADE,
+        "due_date" DATE NOT NULL,
+        "review_status" TEXT NOT NULL DEFAULT 'pending',
+        "submitted_at" TIMESTAMP(3), "submitted_by_id" TEXT,
+        "reviewed_at" TIMESTAMP(3), "approved_by_id" TEXT,
+        "days_late" INTEGER NOT NULL DEFAULT 0,
+        "note" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "construction_rounds_schedule_due_idx" ON "construction_rounds"("schedule_id","due_date")`,
+      `CREATE TABLE IF NOT EXISTS "construction_round_items" (
+        "id" TEXT PRIMARY KEY,
+        "round_id" TEXT NOT NULL REFERENCES "construction_rounds"("id") ON DELETE CASCADE,
+        "content" TEXT NOT NULL,
+        "photos" JSONB NOT NULL DEFAULT '[]',
+        "progress_pct" INTEGER NOT NULL DEFAULT 0,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "construction_round_items_round_id_idx" ON "construction_round_items"("round_id")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('Construction schedule tables ready');
+  }
+
   /** additive columns for module 2 — where each item is received, and reject/receive audit */
   private async ensurePrStockColumns() {
     const stmts = [
@@ -2119,6 +2296,38 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
     this.logger.log('PR stock-receipt columns ready');
   }
+
+  /** distribution + evidence-file tables (module 4). Files live only in the private bucket. */
+  private async ensureDistributionTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "stock_distributions" (
+        "id" TEXT PRIMARY KEY,
+        "agency_id" TEXT NOT NULL,
+        "project" TEXT,
+        "item_id" TEXT NOT NULL,
+        "location_id" TEXT NOT NULL,
+        "qty" INTEGER NOT NULL,
+        "distributed_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "delivered_by" TEXT, "received_by" TEXT, "note" TEXT,
+        "transaction_id" TEXT,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "stock_distributions_agency_id_idx" ON "stock_distributions"("agency_id")`,
+      `CREATE INDEX IF NOT EXISTS "stock_distributions_item_id_idx" ON "stock_distributions"("item_id")`,
+      `CREATE TABLE IF NOT EXISTS "stock_distribution_files" (
+        "id" TEXT PRIMARY KEY,
+        "distribution_id" TEXT NOT NULL REFERENCES "stock_distributions"("id") ON DELETE CASCADE,
+        "path" TEXT NOT NULL,
+        "file_name" TEXT NOT NULL,
+        "mime_type" TEXT, "size" INTEGER,
+        "uploaded_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "stock_distribution_files_distribution_id_idx" ON "stock_distribution_files"("distribution_id")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('Brochure distribution tables ready');  }
 
   /**
    * ตารางของ Multi-Location Inventory — ที่เก็บ / ยอดคงเหลือต่อที่ / ธุรกรรม
