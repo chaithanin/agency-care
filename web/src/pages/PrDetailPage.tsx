@@ -14,7 +14,7 @@ import { useT } from '../i18n';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 
-type PrStatus = 'draft' | 'submitted' | 'waiting_approval' | 'approved' | 'purchasing' | 'ordered' | 'received' | 'completed' | 'cancelled';
+type PrStatus = 'draft' | 'submitted' | 'waiting_approval' | 'approved' | 'purchasing' | 'ordered' | 'received' | 'completed' | 'cancelled' | 'rejected';
 
 interface PrDetail {
   id: string;
@@ -64,13 +64,14 @@ const ACTIVITY_LABELS: Record<string, string> = {
 const NEXT_STATUSES: Record<PrStatus, PrStatus[]> = {
   draft: ['submitted', 'cancelled'],
   submitted: ['waiting_approval', 'cancelled'],
-  waiting_approval: ['approved', 'cancelled'],
+  waiting_approval: ['approved', 'rejected', 'cancelled'],
   approved: ['purchasing', 'cancelled'],
   purchasing: ['ordered', 'cancelled'],
   ordered: ['received', 'cancelled'],
   received: ['completed', 'cancelled'],
   completed: [],
   cancelled: [],
+  rejected: ['submitted', 'cancelled'], // a rejected PR is fixed and resubmitted
 };
 
 function fmtBaht(n?: number | null) {
@@ -154,7 +155,7 @@ export default function PrDetailPage() {
     if (!id) return;
     setChangingStatus(true);
     try {
-      await api.patch(`/pr/${id}/status`, { status: newStatus, note: newStatus === 'cancelled' ? cancelNote : undefined });
+      await api.patch(`/pr/${id}/status`, { status: newStatus, note: (newStatus === 'cancelled' || newStatus === 'rejected') ? cancelNote : undefined });
       setStatusDialog(false);
       fetchPr(id);
     } catch (e) { setError(errMsg(e)); }
@@ -405,7 +406,7 @@ export default function PrDetailPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setStatusDialog(false)}>Cancel</Button>
-          <Button variant="contained" onClick={changeStatus} disabled={changingStatus}>
+          <Button variant="contained" onClick={changeStatus} disabled={changingStatus || (newStatus === 'rejected' && !cancelNote.trim())}>
             {changingStatus ? <CircularProgress size={18} /> : 'Confirm'}
           </Button>
         </DialogActions>

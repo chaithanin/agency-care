@@ -2035,8 +2035,23 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // ── Multi-Location Inventory (Baseline v1.0 · module 3) ──────
     await this.ensureInventoryTables();
 
+    // ── Purchase Request → stock receipt (Baseline v1.0 · module 2) ──
+    await this.ensurePrStockColumns();
+
     // ── Brochure Distribution (Baseline v1.0 · module 4) ─────────
     await this.ensureDistributionTables();
+  }
+
+  /** additive columns for module 2 — where each item is received, and reject/receive audit */
+  private async ensurePrStockColumns() {
+    const stmts = [
+      `ALTER TABLE "pr_items" ADD COLUMN IF NOT EXISTS "stock_location_id" TEXT`,
+      `ALTER TABLE "purchase_requests" ADD COLUMN IF NOT EXISTS "reject_reason" TEXT`,
+      `ALTER TABLE "purchase_requests" ADD COLUMN IF NOT EXISTS "rejected_at" TIMESTAMP(3)`,
+      `ALTER TABLE "purchase_requests" ADD COLUMN IF NOT EXISTS "received_at" TIMESTAMP(3)`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('PR stock-receipt columns ready');
   }
 
   /** distribution + evidence-file tables (module 4). Files live only in the private bucket. */
@@ -2069,8 +2084,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       `CREATE INDEX IF NOT EXISTS "stock_distribution_files_distribution_id_idx" ON "stock_distribution_files"("distribution_id")`,
     ];
     for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
-    this.logger.log('Brochure distribution tables ready');
-  }
+    this.logger.log('Brochure distribution tables ready');  }
 
   /**
    * ตารางของ Multi-Location Inventory — ที่เก็บ / ยอดคงเหลือต่อที่ / ธุรกรรม

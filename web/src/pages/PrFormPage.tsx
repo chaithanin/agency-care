@@ -8,10 +8,11 @@ import {
 import { Add, Delete, ArrowBack, Save } from '@mui/icons-material';
 import { useT } from '../i18n';
 import { api, errMsg } from '../api/client';
+import { inventory, StockLocation } from '../api/inventory';
 
 interface Employee { id: string; name: string; code: string; isActive?: boolean }
 interface User { id: string; name: string }
-interface PrItem { id?: string; name: string; detail?: string; qty: number; unit: string; budget?: number; neededBy?: string }
+interface PrItem { id?: string; name: string; detail?: string; qty: number; unit: string; budget?: number; neededBy?: string; stockLocationId?: string }
 
 const DEPARTMENTS = ['IT', 'Marketing', 'Sales', 'HR', 'Finance', 'Accounting', 'Operations', 'Procurement', 'Other'];
 const PR_TYPES = ['Goods Purchase', 'Service', 'Repair', 'Rental', 'Training', 'Advertising', 'Technology', 'Other'];
@@ -42,6 +43,8 @@ export default function PrFormPage() {
   });
 
   const [items, setItems] = useState<PrItem[]>([{ name: '', qty: 1, unit: 'Piece' }]);
+  const [locations, setLocations] = useState<StockLocation[]>([]);
+  useEffect(() => { inventory.locations().then(setLocations).catch(() => {}); }, []);
 
   useEffect(() => {
     fetchEmployees();
@@ -214,6 +217,7 @@ export default function PrFormPage() {
               <TableCell sx={{ width: 100 }}>{t('prt.unit')}</TableCell>
               <TableCell sx={{ width: 130 }}>{t('prt.itemBudget')} (THB)</TableCell>
               <TableCell sx={{ width: 130 }}>{t('prt.neededBy')}</TableCell>
+              <TableCell sx={{ width: 150 }}>Receive into</TableCell>
               <TableCell sx={{ width: 40 }} />
             </TableRow>
           </TableHead>
@@ -230,6 +234,12 @@ export default function PrFormPage() {
                 </TableCell>
                 <TableCell><TextField size="small" type="number" value={item.budget ?? ''} onChange={(e) => setItem(i, 'budget', Number(e.target.value))} inputProps={{ min: 0 }} /></TableCell>
                 <TableCell><TextField size="small" type="date" value={item.neededBy ?? ''} onChange={(e) => setItem(i, 'neededBy', e.target.value)} InputLabelProps={{ shrink: true }} /></TableCell>
+                <TableCell>
+                  <Select size="small" fullWidth displayEmpty value={item.stockLocationId ?? ''} onChange={(e) => setItem(i, 'stockLocationId', e.target.value)}>
+                    <MenuItem value=""><em>None</em></MenuItem>
+                    {locations.map((l) => <MenuItem key={l.id} value={l.id}>{l.name}</MenuItem>)}
+                  </Select>
+                </TableCell>
                 <TableCell><IconButton size="small" onClick={() => removeItem(i)} disabled={items.length === 1}><Delete fontSize="small" /></IconButton></TableCell>
               </TableRow>
             ))}
