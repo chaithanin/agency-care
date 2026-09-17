@@ -17,7 +17,7 @@
 
 export type ChipColor = 'default' | 'primary' | 'secondary' | 'info' | 'success' | 'warning' | 'error';
 
-export type StatusDomain = 'general' | 'plan' | 'unit' | 'priority' | 'interest' | 'target';
+export type StatusDomain = 'general' | 'plan' | 'unit' | 'priority' | 'interest' | 'target' | 'risk' | 'health' | 'capacity' | 'conversation';
 
 const GENERAL: Record<string, ChipColor> = {
   // neutral / not-started
@@ -29,6 +29,8 @@ const GENERAL: Record<string, ChipColor> = {
   rescheduled: 'default',
   postponed: 'default',
   waiting: 'default',
+  not_verified: 'default',
+  expired: 'default',
   // moving along
   in_progress: 'info',
   processing: 'info',
@@ -50,11 +52,18 @@ const GENERAL: Record<string, ChipColor> = {
   waiting_agency: 'info',
   purchasing: 'info',
   ordered: 'info',
+  pending_review: 'info',
+  checked_in: 'info',
+  running: 'info',
+  copied: 'info',
+  updated: 'info',
+  changed: 'info',
   retrying: 'warning',
   // committed next step
   confirmed: 'success',
   on_route: 'primary',
   pending_report: 'primary',
+  pending_checkin: 'primary',
   appointment: 'primary',
   site_visit: 'primary',
   onboarding: 'secondary',
@@ -64,6 +73,17 @@ const GENERAL: Record<string, ChipColor> = {
   pending: 'warning',
   pending_approval: 'warning',
   pending_plan: 'warning',
+  waiting_approval: 'warning',
+  signing: 'warning',
+  due: 'warning',
+  open: 'warning',
+  at_risk: 'warning',
+  expiring: 'warning',
+  need_review: 'warning',
+  need_manager: 'warning',
+  follow_up: 'warning',
+  no_show: 'warning',
+  no_answer: 'warning',
   need_attention: 'warning',
   evaluation: 'warning',
   approval: 'warning',
@@ -90,6 +110,9 @@ const GENERAL: Record<string, ChipColor> = {
   success: 'success',
   won: 'success',
   on_track: 'success',
+  created: 'success',
+  passed: 'success',
+  valid: 'success',
   // went wrong — ALWAYS distinguishable from neutral
   rejected: 'error',
   failed: 'error',
@@ -99,6 +122,11 @@ const GENERAL: Record<string, ChipColor> = {
   missing: 'error',
   not_qualified: 'error',
   lost: 'error',
+  critical: 'error',
+  blocked: 'error',
+  damaged: 'error',
+  incorrect: 'error',
+  not_found: 'error',
   // stopped-but-not-failed: one consistent choice app-wide
   cancelled: 'default',
   closed: 'default',
@@ -113,11 +141,19 @@ const DOMAINS: Record<Exclude<StatusDomain, 'general'>, Record<string, ChipColor
   // unit availability for sale: only "available" is actionable; sold is a normal end, not an error
   unit: { available: 'success', reserved: 'warning', booked: 'info', sold: 'default' },
   // work priority: high needs attention first
-  priority: { urgent: 'error', high: 'error', medium: 'warning', low: 'default' },
+  priority: { urgent: 'error', critical: 'error', high: 'error', important: 'warning', medium: 'warning', normal: 'info', follow_up: 'secondary', low: 'default' },
   // customer interest level: high is good news
   interest: { high: 'success', medium: 'warning', low: 'default' },
   // target attainment
   target: { met: 'success', partial: 'warning', missed: 'error' },
+  // risk level: low risk is good news (unlike priority, where low is just neutral)
+  risk: { low: 'success', medium: 'warning', high: 'error', critical: 'error' },
+  // health / quality scale
+  health: { excellent: 'success', good: 'success', fair: 'warning', poor: 'error', critical: 'error' },
+  // load against capacity
+  capacity: { ok: 'success', high: 'warning', full: 'warning', over: 'error' },
+  // a chat thread: open is live and fine, close is a normal stop
+  conversation: { open: 'success', close: 'default', closed: 'default' },
 };
 
 export function statusColor(status?: string | null, domain: StatusDomain = 'general'): ChipColor {
