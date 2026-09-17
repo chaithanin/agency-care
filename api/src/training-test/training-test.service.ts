@@ -5,13 +5,15 @@ import { buildCertificatePdf } from './certificate';
 import {
   QuestionInput, SOURCE_TYPES, checkQuestions, grade, isPassingScore, toClientQuestion,
 } from './training.rules';
+import { OutboxService } from '../notification-outbox/outbox.service';
+import { attemptEvent, recipients, refKey } from '../notification-outbox/emit.rules';
 
 interface Actor { userId: string; role?: string; employeeId?: string }
 const isManager = (a: Actor) => ['super_admin', 'admin', 'manager'].includes(a.role ?? '');
 
 @Injectable()
 export class TrainingTestService {
-  constructor(private prisma: PrismaService, private storage: StorageService) {}
+  constructor(private prisma: PrismaService, private storage: StorageService, private outbox: OutboxService) {}
 
   actorOf(user: { id: string; role?: string; employeeId?: string }): Actor {
     return { userId: user.id, role: user.role, employeeId: user.employeeId };
@@ -80,7 +82,7 @@ export class TrainingTestService {
     const bump = contentChanged || questionsChanged;
     const newVersion = bump ? course.version + 1 : course.version;
 
-    return this.prisma.$transaction(async (tx) => {
+    const saved = await this.prisma.$transaction(async (tx) => {
       const updated = await tx.trainingCourse.update({
         where: { id: courseId },
         data: {
@@ -105,16 +107,43 @@ export class TrainingTestService {
       }
       return updated;
     });
+
+    // module 8 — a new version is a new occurrence for everyone assigned (after commit)
+    if (bump) {
+      const assigned = await this.prisma.trainingAssignment.findMany({ where: { courseId }, select: { employeeId: true } }).catch(() => []);
+      await this.outbox.emit('course_updated', recipients(await this.outbox.userIdsForEmployees(assigned.map((a) => a.employeeId)), actor.userId), {
+        refId: refKey(courseId, 'v', newVersion), link: '/training-test',
+        title: `Course updated: ${saved.title}`,
+        body: `Version ${newVersion} is now live.`,
+      }).catch(() => 0);
+    }
+    return saved;
   }
 
   async assign(actor: Actor, courseId: string, employeeIds: string[], dueDate?: string) {
     if (!isManager(actor)) throw new ForbiddenException('Only an admin or manager can assign courses');
+    const assigned: string[] = [];
     for (const employeeId of employeeIds) {
       await this.prisma.trainingAssignment.upsert({
         where: { courseId_employeeId: { courseId, employeeId } },
         create: { courseId, employeeId, assignedById: actor.userId, dueDate: dueDate ? new Date(dueDate) : null },
         update: { dueDate: dueDate ? new Date(dueDate) : null },
-      }).catch(() => {});
+      }).then(() => assigned.push(employeeId)).catch(() => {});
+    }
+
+    // module 8 — one notification per learner; re-assigning with the same due date is swallowed
+    if (assigned.length) {
+      const course = await this.prisma.trainingCourse.findUnique({ where: { id: courseId }, select: { title: true } }).catch(() => null);
+      const emps = await this.prisma.employee.findMany({ where: { id: { in: assigned } }, select: { id: true, userId: true } }).catch(() => []);
+      const due = dueDate ? new Date(dueDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : null;
+      for (const e of emps) {
+        if (!e.userId) continue;
+        await this.outbox.emit('course_assigned', recipients([e.userId], actor.userId), {
+          refId: refKey(courseId, e.id, dueDate ?? ''), link: '/training-test',
+          title: `Course assigned: ${course?.title ?? 'training'}`,
+          body: due ? `Please complete it by ${due}.` : 'Please complete it when you can.',
+        }).catch(() => 0);
+      }
     }
     return { ok: true };
   }
@@ -152,6 +181,25 @@ export class TrainingTestService {
       const { path } = await this.storage.savePrivate({ buffer: pdf, originalname: `certificate-${attempt.id}.pdf`, mimetype: 'application/pdf' }, 'training-certificates');
       certificatePath = path;
       await this.prisma.trainingAttempt.update({ where: { id: attempt.id }, data: { certificatePath } });
+    }
+
+    // module 8 — the result goes to whoever assigned the course; the certificate to the learner
+    const assignment = await this.prisma.trainingAssignment.findUnique({
+      where: { courseId_employeeId: { courseId, employeeId: actor.employeeId } }, select: { assignedById: true },
+    }).catch(() => null);
+    const learner = await this.prisma.employee.findUnique({ where: { id: actor.employeeId }, select: { name: true } }).catch(() => null);
+    await this.outbox.emit(attemptEvent(result.passed), recipients([assignment?.assignedById], actor.userId), {
+      refId: attempt.id, link: '/training-test',
+      title: `${learner?.name ?? 'An employee'} ${result.passed ? 'passed' : 'did not pass'}: ${course.title}`,
+      body: `Score ${result.score}% (pass mark ${course.passingScore}%) · attempt ${attempt.attemptNo} · version ${course.version}.`,
+    }).catch(() => 0);
+    if (certificatePath) {
+      // the learner is the actor here, and is exactly who should get their certificate
+      await this.outbox.emit('certificate_issued', [actor.userId], {
+        refId: attempt.id, link: '/training-test',
+        title: `Certificate issued: ${course.title}`,
+        body: `You passed with ${result.score}%. Your certificate is ready to download.`,
+      }).catch(() => 0);
     }
 
     return { attemptId: attempt.id, score: result.score, correct: result.correct, total: result.total, passed: result.passed, hasCertificate: !!certificatePath };

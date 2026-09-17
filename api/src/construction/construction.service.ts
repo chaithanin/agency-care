@@ -3,13 +3,15 @@ import { PrismaService } from '../prisma/prisma.service';
 import {
   Frequency, ReviewStatus, canTransition, daysLate, displayStatus, isFrequency, nextDueDate,
 } from './construction.rules';
+import { OutboxService } from '../notification-outbox/outbox.service';
+import { recipients, refKey } from '../notification-outbox/emit.rules';
 
 interface Actor { userId: string; role?: string }
 const isManager = (a: Actor) => ['super_admin', 'admin', 'manager'].includes(a.role ?? '');
 
 @Injectable()
 export class ConstructionService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private outbox: OutboxService) {}
 
   actorOf(user: { id: string; role?: string }): Actor {
     return { userId: user.id, role: user.role };
@@ -114,13 +116,21 @@ export class ConstructionService {
     const t = canTransition(round.reviewStatus as ReviewStatus, 'submitted');
     if (!t.ok) throw new BadRequestException(t.error);
     const now = new Date();
-    return this.prisma.constructionRound.update({
+    const updated = await this.prisma.constructionRound.update({
       where: { id: roundId },
       data: {
         reviewStatus: 'submitted', submittedAt: now, submittedById: actor.userId,
         daysLate: daysLate(round.dueDate, round.schedule.deadlineTime, now),
       },
     });
+    // module 8 — the approver (managers if none); a resubmission after a bounce is a new occurrence
+    const approvers = round.schedule.approverId ? [round.schedule.approverId] : await this.outbox.managerUserIds();
+    await this.outbox.emit('construction_submitted', recipients(approvers, actor.userId), {
+      refId: refKey(roundId, 'submitted', now.getTime()), link: '/construction',
+      title: `Construction update submitted: ${round.schedule.project}`,
+      body: `Round due ${fmtDate(round.dueDate)}${updated.daysLate ? ` · ${updated.daysLate} day(s) late` : ''} is ready for review.`,
+    }).catch(() => 0);
+    return updated;
   }
 
   /** Approver moves submitted → under_review → approved, or bounces back to pending. */
@@ -130,7 +140,7 @@ export class ConstructionService {
     if (!isManager(actor)) throw new ForbiddenException('Only an admin or manager can review a round');
     const t = canTransition(round.reviewStatus as ReviewStatus, to);
     if (!t.ok) throw new BadRequestException(t.error);
-    return this.prisma.constructionRound.update({
+    const updated = await this.prisma.constructionRound.update({
       where: { id: roundId },
       data: {
         reviewStatus: to,
@@ -141,5 +151,20 @@ export class ConstructionService {
         ...(to === 'pending' ? { submittedAt: null, submittedById: null } : {}),
       },
     });
+    if (to === 'approved') {
+      // module 8 — the responsible person and whoever submitted the round
+      const schedule = await this.prisma.constructionSchedule.findUnique({ where: { id: round.scheduleId }, select: { project: true, responsibleId: true } });
+      const owners = [round.submittedById, ...(await this.outbox.userIdsForEmployees([schedule?.responsibleId]))];
+      await this.outbox.emit('construction_approved', recipients(owners, actor.userId), {
+        refId: refKey(roundId, 'approved'), link: '/construction',
+        title: `Construction update approved: ${schedule?.project ?? ''}`,
+        body: `Round due ${fmtDate(round.dueDate)} was approved.`,
+      }).catch(() => 0);
+    }
+    return updated;
   }
+}
+
+function fmtDate(d: Date): string {
+  return new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 }

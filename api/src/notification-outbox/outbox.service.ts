@@ -69,6 +69,36 @@ export class OutboxService {
     return { deduped: false, channels };
   }
 
+  /**
+   * Notify several users of one occurrence. Never throws — a notification problem must
+   * not undo or fail the business action that raised it. Recipients are sent to in
+   * parallel; only the event key and ref are logged (no names, emails or LINE ids).
+   */
+  async emit(eventKey: string, userIds: string[], msg: { refId: string; title: string; body: string; link?: string }): Promise<number> {
+    if (!userIds.length) return 0;
+    const results = await Promise.allSettled(userIds.map((targetUserId) => this.notify({ eventKey, targetUserId, ...msg })));
+    const failed = results.filter((r) => r.status === 'rejected').length;
+    if (failed) this.logger.warn(`emit ${eventKey} ${msg.refId}: ${failed}/${userIds.length} failed`);
+    return userIds.length - failed;
+  }
+
+  /** User ids behind employee ids (Employee.userId), skipping employees without a login. */
+  async userIdsForEmployees(employeeIds: (string | null | undefined)[]): Promise<string[]> {
+    const ids = [...new Set(employeeIds.filter(Boolean) as string[])];
+    if (!ids.length) return [];
+    const rows = await this.prisma.employee.findMany({ where: { id: { in: ids } }, select: { userId: true } }).catch(() => []);
+    return rows.map((r) => r.userId).filter(Boolean) as string[];
+  }
+
+  /** Active managers and admins — the fallback approvers and the owners of stock/quota/messages. */
+  async managerUserIds(): Promise<string[]> {
+    const rows = await this.prisma.user.findMany({
+      where: { isActive: true, role: { in: ['manager', 'admin', 'super_admin'] } },
+      select: { id: true },
+    }).catch(() => []);
+    return rows.map((r) => r.id);
+  }
+
   /** user pref → role default → event default, with LINE/email capability applied. */
   private async effectiveChannels(eventKey: string, userId: string): Promise<ChannelSet> {
     const [pref, user, event] = await Promise.all([
