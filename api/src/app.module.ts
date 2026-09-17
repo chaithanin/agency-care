@@ -59,6 +59,7 @@ import { AgencyOnboardingModule } from './agency-onboarding/agency-onboarding.mo
 import { OmnichannelModule } from './omnichannel/omnichannel.module';
 import { ConstructionModule } from './construction/construction.module';
 import { InventoryModule } from './inventory/inventory.module';
+import { DistributionModule } from './distribution/distribution.module';
 import { ProjectModule } from './project/project.module';
 import { AgencyMatrixModule } from './agency-matrix/agency-matrix.module';
 import { AgencyPromotionModule } from './agency-promotion/agency-promotion.module';
@@ -169,6 +170,7 @@ import { LegacyModule } from './legacy/legacy.module';
     OmnichannelModule,
     ConstructionModule,
     InventoryModule,
+    DistributionModule,
     ProjectModule,
     AgencyMatrixModule,
     PeopleModule,

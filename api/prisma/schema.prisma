@@ -4292,3 +4292,50 @@ model StockTransaction {
   @@index([transferGroupId])
   @@map("stock_transactions")
 }
+
+// ════════════════════════════════════════════════════════════════
+// Brochure Distribution with proof (Baseline v1.0 · module 4)
+//
+// Handing materials to an agency must carry evidence: at least one file, stored
+// only in the private bucket (savePrivate). Saving deducts stock at the named
+// location via a `distribution` transaction (module 3) and links the files to it.
+// Evidence files cannot be deleted — there is no delete endpoint.
+// ════════════════════════════════════════════════════════════════
+
+model StockDistribution {
+  id           String   @id @default(cuid())
+  agencyId     String   @map("agency_id")
+  project      String?
+  itemId       String   @map("item_id") // PosmItem.id
+  locationId   String   @map("location_id") // deducted from here
+  qty          Int
+  distributedAt DateTime @default(now()) @map("distributed_at")
+  deliveredBy  String?  @map("delivered_by") // free text or employee name
+  receivedBy   String?  @map("received_by") // who at the agency signed for it
+  note         String?
+  transactionId String? @map("transaction_id") // the stock_transactions row it created
+  createdById  String?  @map("created_by_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  files StockDistributionFile[]
+
+  @@index([agencyId])
+  @@index([itemId])
+  @@map("stock_distributions")
+}
+
+model StockDistributionFile {
+  id             String   @id @default(cuid())
+  distributionId String   @map("distribution_id")
+  path           String // private-bucket object path (never a public URL)
+  fileName       String   @map("file_name")
+  mimeType       String?  @map("mime_type")
+  size           Int?
+  uploadedById   String?  @map("uploaded_by_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  distribution StockDistribution @relation(fields: [distributionId], references: [id], onDelete: Cascade)
+
+  @@index([distributionId])
+  @@map("stock_distribution_files")
+}
