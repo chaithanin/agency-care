@@ -1310,6 +1310,9 @@ model PurchaseRequest {
   approvedAt    DateTime? @map("approved_at")
   closedAt      DateTime? @map("closed_at")
   cancelReason  String?   @map("cancel_reason")
+  rejectReason  String?   @map("reject_reason") // Baseline v1.0 module 2 — mandatory on reject
+  rejectedAt    DateTime? @map("rejected_at")
+  receivedAt    DateTime? @map("received_at") // when stock was posted
 
   createdBy   User           @relation("PrCreatedBy", fields: [createdById], references: [id])
   responsible Employee?      @relation("PrResponsible", fields: [responsibleId], references: [id], onDelete: SetNull)
@@ -1336,6 +1339,7 @@ model PrItem {
   unit     String?
   budget   Decimal?  @db.Decimal(14, 2)
   neededBy DateTime? @map("needed_by") @db.Date
+  stockLocationId String? @map("stock_location_id") // Baseline v1.0 module 2 — received into which location
 
   pr PurchaseRequest @relation(fields: [prId], references: [id], onDelete: Cascade)
 
