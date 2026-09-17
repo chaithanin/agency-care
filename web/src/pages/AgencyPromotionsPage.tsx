@@ -29,6 +29,7 @@ import { formatDate } from '../utils/format';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
+import ResponsiveFilters from '../components/ResponsiveFilters';
 
 interface AgencyOption { id: string; code?: string; name: string }
 interface ProjectOption { id: string; name: string }
@@ -183,6 +184,13 @@ export default function AgencyPromotionsPage() {
     } catch (e) { setDialogErr(errMsg(e)); } finally { setBusy(false); }
   };
 
+  const activeFilters = [search, agencyId, projectId, promotionType, status, startFrom, endTo].filter(Boolean).length;
+  const clearFilters = () => {
+    const next = new URLSearchParams(params);
+    ['search', 'agencyId', 'projectId', 'promotionType', 'status', 'startFrom', 'endTo', 'page'].forEach((k) => next.delete(k));
+    setParams(next, { replace: true });
+  };
+
   const sortHead = (key: string, label: string) => (
     <TableCell sortDirection={sortBy === key ? sortDir : false}>
       <TableSortLabel
@@ -251,7 +259,9 @@ export default function AgencyPromotionsPage() {
         ))}
       </Stack>
 
-      <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
+      <Box sx={{ mb: 2 }}>
+      <ResponsiveFilters activeCount={activeFilters} onClear={clearFilters}>
+      <Paper variant="outlined" sx={{ p: 1.5 }}>
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
           <TextField
             size="small" placeholder="Search — agency / promotion no. / title / project"
@@ -283,6 +293,8 @@ export default function AgencyPromotionsPage() {
             value={endTo} onChange={(e) => setParam('endTo', e.target.value)} sx={{ minWidth: 160 }} />
         </Stack>
       </Paper>
+      </ResponsiveFilters>
+      </Box>
 
       {loadErr ? <LoadError what="agency promotions" error={loadErr} onRetry={load} /> : loading ? (
         <Paper variant="outlined">
@@ -348,9 +360,12 @@ export default function AgencyPromotionsPage() {
                     <TableCell>{p.createdBy?.name ?? '—'}</TableCell>
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(p.updatedAt)}</TableCell>
                     <TableCell align="right" sx={{ position: 'sticky', right: 0, bgcolor: 'background.paper' }}>
-                      <IconButton size="small" onClick={(e) => { e.stopPropagation(); setMenuFor({ el: e.currentTarget, promo: p }); }}>
-                        <MoreVertIcon fontSize="small" />
-                      </IconButton>
+                      <Tooltip title="More actions">
+                        <IconButton size="small" aria-label={`More actions for ${p.promotionNumber}`} aria-haspopup="menu"
+                          onClick={(e) => { e.stopPropagation(); setMenuFor({ el: e.currentTarget, promo: p }); }}>
+                          <MoreVertIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
                     </TableCell>
                   </TableRow>
                 ))}

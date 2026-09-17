@@ -35,9 +35,9 @@ interface Health {
 
 type State = 'ok' | 'warn' | 'bad';
 const ICON: Record<State, JSX.Element> = {
-  ok: <CheckCircleRoundedIcon color="success" />,
-  warn: <WarningRoundedIcon sx={{ color: '#F59E0B' }} />,
-  bad: <ErrorRoundedIcon color="error" />,
+  ok: <CheckCircleRoundedIcon color="success" titleAccess="Passing" />,
+  warn: <WarningRoundedIcon sx={{ color: '#F59E0B' }} titleAccess="Needs attention" />,
+  bad: <ErrorRoundedIcon color="error" titleAccess="Failing" />,
 };
 
 export default function LineHealthPage() {

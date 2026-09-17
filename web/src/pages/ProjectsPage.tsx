@@ -17,6 +17,8 @@ import { toast } from '../components/toast';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useDraft } from '../hooks/useDraft';
 
 interface Project {
   id: string; name: string; nameTh?: string; location?: string; developer?: string; status: string;
@@ -37,6 +39,13 @@ export default function ProjectsPage() {
   const [error, setError] = useState<string | null>(null);
   const [formErr, setFormErr] = useState('');
   const [saving, setSaving] = useState(false);
+  const [formStart, setFormStart] = useState('');
+  const guard = useUnsavedGuard(!!form && JSON.stringify(form) !== formStart);
+  // Draft only while adding a new project — never while editing an existing one.
+  const isNew = !!form && !form.id;
+  const draft = useDraft<Partial<Project> | null>(isNew ? 'project-new' : null, form, isNew);
+  const [draftHandled, setDraftHandled] = useState(false);
+  const showRestore = isNew && !draftHandled && !!draft.saved && JSON.stringify(draft.saved) !== JSON.stringify(blank);
 
   const load = () => {
     setLoading(true);
@@ -45,7 +54,7 @@ export default function ProjectsPage() {
       .catch((e) => setError(errMsg(e)))
       .finally(() => setLoading(false));
   };
-  const openForm = (p: Partial<Project>) => { setFormErr(''); setForm(p); };
+  const openForm = (p: Partial<Project>) => { setFormErr(''); setFormStart(JSON.stringify(p)); setDraftHandled(false); setForm(p); };
   useEffect(() => { const t = setTimeout(load, 300); return () => clearTimeout(t); /* eslint-disable-next-line */ }, [search]);
 
   const save = async () => {
@@ -54,7 +63,7 @@ export default function ProjectsPage() {
     setSaving(true); setFormErr('');
     try {
       if (form.id) await api.patch(`/projects/${form.id}`, form);
-      else await api.post('/projects', form);
+      else { await api.post('/projects', form); draft.clear(); }
       setForm(null); load();
     } catch (e) { setFormErr(errMsg(e)); } finally { setSaving(false); }
   };
@@ -106,8 +115,8 @@ export default function ProjectsPage() {
                     <Typography variant="caption"><b>Pitch:</b> {p.pitch || '—'}</Typography>
                   </Stack>
                   <Stack direction="row" justifyContent="flex-end" sx={{ mt: 0.5 }}>
-                    <IconButton size="small" onClick={() => openForm({ ...p })}><EditIcon fontSize="small" /></IconButton>
-                    <IconButton size="small" color="error" onClick={() => del(p)}><DeleteIcon fontSize="small" /></IconButton>
+                    <Tooltip title="Edit project"><IconButton size="small" aria-label={`Edit ${p.name}`} onClick={() => openForm({ ...p })}><EditIcon fontSize="small" /></IconButton></Tooltip>
+                    <Tooltip title="Delete project"><IconButton size="small" color="error" aria-label={`Delete ${p.name}`} onClick={() => del(p)}><DeleteIcon fontSize="small" /></IconButton></Tooltip>
                   </Stack>
                 </Paper>
               ))}
@@ -132,8 +141,8 @@ export default function ProjectsPage() {
                     <TableCell align="center">{linkCell(p.brochureLink, 'file')}</TableCell>
                     <TableCell><Tooltip title={p.pitch || ''}><Typography variant="caption" noWrap sx={{ maxWidth: 200, display: 'block' }}>{p.pitch || '—'}</Typography></Tooltip></TableCell>
                     <TableCell align="right">
-                      <IconButton size="small" onClick={() => openForm({ ...p })}><EditIcon fontSize="small" /></IconButton>
-                      <IconButton size="small" color="error" onClick={() => del(p)}><DeleteIcon fontSize="small" /></IconButton>
+                      <Tooltip title="Edit project"><IconButton size="small" aria-label={`Edit ${p.name}`} onClick={() => openForm({ ...p })}><EditIcon fontSize="small" /></IconButton></Tooltip>
+                      <Tooltip title="Delete project"><IconButton size="small" color="error" aria-label={`Delete ${p.name}`} onClick={() => del(p)}><DeleteIcon fontSize="small" /></IconButton></Tooltip>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -142,10 +151,19 @@ export default function ProjectsPage() {
           )}
       </Paper>
 
-      <Dialog open={!!form} onClose={() => setForm(null)} maxWidth="sm" fullWidth>
+      <Dialog open={!!form} onClose={guard(() => setForm(null))} maxWidth="sm" fullWidth>
         <DialogTitle>{form?.id ? 'Edit Project' : 'Add Project'}</DialogTitle>
         <DialogContent>
           {formErr && <Alert severity="error" sx={{ mt: 1 }} onClose={() => setFormErr('')}>{formErr}</Alert>}
+          {showRestore && (
+            <Alert severity="info" sx={{ mt: 1 }}
+              action={<>
+                <Button color="inherit" size="small" onClick={() => { if (draft.saved) setForm({ ...blank, ...draft.saved, id: undefined }); setDraftHandled(true); }}>Restore</Button>
+                <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
+              </>}>
+              You have an unsaved draft from before.
+            </Alert>
+          )}
           {form && (
             <Stack spacing={2} sx={{ mt: 1 }}>
               <Stack direction="row" spacing={1}>
@@ -187,7 +205,7 @@ export default function ProjectsPage() {
           )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setForm(null)}>Cancel</Button>
+          <Button onClick={guard(() => setForm(null))}>Cancel</Button>
           <Button variant="contained" onClick={save} disabled={!form?.name?.trim() || saving}>Save</Button>
         </DialogActions>
       </Dialog>

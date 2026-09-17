@@ -4,7 +4,7 @@ import {
   Box, Paper, Stack, Typography, Button, Chip, TextField, MenuItem, Dialog, DialogTitle,
   DialogContent, DialogActions, Alert, LinearProgress, IconButton, Grid, Divider,
   ToggleButton, ToggleButtonGroup, Switch, FormControlLabel, useMediaQuery,
-  Checkbox, ListItemText,
+  Checkbox, ListItemText, Tooltip,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import CloseIcon from '@mui/icons-material/Close';
@@ -19,6 +19,8 @@ import { statusColor } from '../utils/status';
 import { formatDate } from '../utils/format';
 import LoadError from '../components/LoadError';
 import { CardSkeleton } from '../components/Skeletons';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useDraft } from '../hooks/useDraft';
 
 /** ไฟล์แนบ: ของใหม่เก็บเป็น path (private bucket), ของเก่าอาจเป็น url ตรง */
 interface Attach { path?: string; url?: string; name?: string; size?: number; mime?: string }
@@ -429,7 +431,7 @@ function PromoDetail({ promo, onClose, onEdit }: { promo: Promo | null; onClose:
             <Chip size="small" variant="outlined" label={CAT_LABEL[promo.category] ?? promo.category} />
           </Stack>
         </Box>
-        <IconButton size="small" onClick={onClose}><CloseIcon /></IconButton>
+        <Tooltip title="Close"><IconButton size="small" aria-label="Close" onClick={onClose}><CloseIcon /></IconButton></Tooltip>
       </DialogTitle>
       <DialogContent dividers>
         {promo.coverImage && (
@@ -586,6 +588,12 @@ function PromoFormDialog({ open, onClose, onSaved, editing }:
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const upd = (k: string, v: any) => setF((p) => ({ ...p, [k]: v }));
+  const [start, setStart] = useState('');
+  const guard = useUnsavedGuard(open && start !== '' && JSON.stringify(f) !== start);
+  // Draft only for a new promotion — never while editing an existing one.
+  const draft = useDraft(editing ? null : 'promotion-new', f, open && !editing);
+  const [draftHandled, setDraftHandled] = useState(false);
+  const showRestore = open && !editing && !draftHandled && !!draft.saved && JSON.stringify(draft.saved) !== JSON.stringify(EMPTY_FORM);
 
   useEffect(() => {
     if (open) api.get('/projects').then((r) => setProjects(r.data ?? [])).catch(() => {});
@@ -594,9 +602,9 @@ function PromoFormDialog({ open, onClose, onSaved, editing }:
   // เปิดฟอร์มแต่ละครั้ง: แก้ไข = เติมค่าเดิมทั้งหมด, สร้างใหม่ = ล้างฟอร์ม
   useEffect(() => {
     if (!open) return;
-    if (!editing) { setF({ ...EMPTY_FORM }); setErr(''); return; }
+    if (!editing) { setF({ ...EMPTY_FORM }); setStart(JSON.stringify(EMPTY_FORM)); setErr(''); return; }
     setErr('');
-    setF({
+    const next = {
       title: editing.title ?? '', promoCode: editing.promoCode ?? '',
       category: editing.category ?? 'campaign', description: editing.description ?? '',
       discount: editing.discount ?? '', freeGifts: editing.freeGifts ?? '',
@@ -619,7 +627,9 @@ function PromoFormDialog({ open, onClose, onSaved, editing }:
       audienceType: (editing.audienceType === 'role' ? 'role' : 'all') as 'all' | 'role',
       audienceRoles: editing.audienceRoles ?? [],
       projectIds: editing.projectIds ?? [], attachments: editing.attachments ?? [],
-    });
+    };
+    setF(next);
+    setStart(JSON.stringify(next));
   }, [open, editing]);
 
   const submit = async (publishNow: boolean) => {
@@ -642,6 +652,7 @@ function PromoFormDialog({ open, onClose, onSaved, editing }:
         const { data } = await api.post<{ id: string }>('/promotions', payload);
         // ตั้งเวลาไว้ → ปล่อยให้ scheduler เผยแพร่ ไม่ยิงทันที
         if (publishNow && !f.publishAt) await api.post(`/promotions/${data.id}/publish`);
+        draft.clear();
       }
       onSaved(); onClose();
       setF({ ...EMPTY_FORM });
@@ -682,10 +693,19 @@ function PromoFormDialog({ open, onClose, onSaved, editing }:
   const valid = f.title.trim() && f.startDate && (f.noEndDate || f.endDate) && cashOk;
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+    <Dialog open={open} onClose={guard(onClose)} maxWidth="sm" fullWidth>
       <DialogTitle>{editing ? 'Edit Promotion' : 'New Promotion'}</DialogTitle>
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
+        {showRestore && (
+          <Alert severity="info" sx={{ mb: 1.5 }}
+            action={<>
+              <Button color="inherit" size="small" onClick={() => { if (draft.saved) setF({ ...EMPTY_FORM, ...draft.saved }); setDraftHandled(true); }}>Restore</Button>
+              <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
+            </>}>
+            You have an unsaved draft from before.
+          </Alert>
+        )}
         <Stack spacing={2} sx={{ mt: 0.5 }}>
           <TextField size="small" fullWidth label="Promotion Title" required value={f.title} onChange={(e) => upd('title', e.target.value)} />
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
@@ -850,7 +870,7 @@ function PromoFormDialog({ open, onClose, onSaved, editing }:
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button onClick={guard(onClose)} disabled={busy}>Cancel</Button>
         {editing ? (
           <Button variant="contained" onClick={() => submit(false)} disabled={!valid || busy}>Save Changes</Button>
         ) : (

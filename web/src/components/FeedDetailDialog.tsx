@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Alert, Avatar, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent,
-  DialogTitle, Divider, IconButton, Stack, Typography,
+  DialogTitle, Divider, IconButton, Stack, Tooltip, Typography,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
@@ -67,7 +67,7 @@ export default function FeedDetailDialog({ feedId, onClose }: { feedId: string |
             </Typography>
           </Box>
         </Stack>
-        <IconButton size="small" onClick={onClose}><CloseIcon /></IconButton>
+        <Tooltip title="Close"><IconButton size="small" aria-label="Close" onClick={onClose}><CloseIcon /></IconButton></Tooltip>
       </DialogTitle>
 
       <DialogContent dividers>

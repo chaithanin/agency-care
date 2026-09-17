@@ -8,6 +8,7 @@ import PromotionLetter, { LETTER_ELEMENT_ID, PRINT_STYLE } from '../components/p
 import {
   type AgencyPromotion, type DocumentBranding, exportLetterToPdf, pdfFilename,
 } from '../utils/promotionDoc';
+import PageBreadcrumbs from '../components/PageBreadcrumbs';
 
 /**
  * หน้าพิมพ์จดหมาย A4 — เปิดจากปุ่ม Print แล้วสั่งพิมพ์อัตโนมัติหนึ่งครั้ง
@@ -40,6 +41,13 @@ export default function AgencyPromotionPrintPage() {
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
       <style>{PRINT_STYLE}</style>
+      <Box className="no-print" sx={{ alignSelf: 'stretch' }}>
+        <PageBreadcrumbs items={[
+          { label: 'Promotions', to: '/agency-care/promotions' },
+          { label: promo.promotionNumber, to: `/agency-care/promotions/${promo.id}` },
+          { label: 'Print' },
+        ]} />
+      </Box>
       <Stack direction="row" spacing={1} className="no-print">
         <Button variant="contained" startIcon={<PrintIcon />} onClick={() => window.print()}>Print A4</Button>
         <Button

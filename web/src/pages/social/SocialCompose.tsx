@@ -12,6 +12,7 @@ import SaveRoundedIcon from '@mui/icons-material/SaveRounded';
 import DeleteRoundedIcon from '@mui/icons-material/DeleteOutline';
 import { api, errMsg } from '../../api/client';
 import LoadError from '../../components/LoadError';
+import { useUnsavedGuard } from '../../hooks/useUnsavedGuard';
 import { toast } from '../../components/toast';
 import { PLATFORMS, PLATFORM_META, Platform } from './platforms';
 
@@ -32,6 +33,8 @@ export default function SocialCompose({ onDone }: { onDone: () => void }) {
   const [schedAt, setSchedAt] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
   const [accountsErr, setAccountsErr] = useState<string | null>(null);
+  // Warn before a refresh / tab close throws away a post being written (UX-017).
+  useUnsavedGuard(!busy && (!!body.trim() || media.length > 0), { page: true });
 
   // Only ACTIVE accounts are publishable (change request item 13). Reconnect happens in Settings.
   const loadAccounts = () => {
@@ -138,8 +141,10 @@ export default function SocialCompose({ onDone }: { onDone: () => void }) {
                   {m.kind === 'image'
                     ? <Avatar variant="rounded" src={m.url} sx={{ width: 72, height: 72 }} />
                     : <Box sx={{ width: 72, height: 72, borderRadius: 1, bgcolor: '#000', color: '#fff', display: 'grid', placeItems: 'center', fontSize: 11 }}>🎬 video</Box>}
-                  <IconButton size="small" onClick={() => setMedia((mm) => mm.filter((_, j) => j !== i))}
-                    sx={{ position: 'absolute', top: -8, right: -8, bgcolor: 'background.paper', boxShadow: 1 }}><DeleteRoundedIcon fontSize="small" /></IconButton>
+                  <Tooltip title="Remove media">
+                    <IconButton size="small" aria-label={`Remove ${m.name || 'media'}`} onClick={() => setMedia((mm) => mm.filter((_, j) => j !== i))}
+                      sx={{ position: 'absolute', top: -8, right: -8, bgcolor: 'background.paper', boxShadow: 1 }}><DeleteRoundedIcon fontSize="small" /></IconButton>
+                  </Tooltip>
                 </Box>
               ))}
             </Stack>

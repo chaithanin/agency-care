@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Box, Paper, Stack, Typography, Chip, Button, IconButton, Divider, TextField, MenuItem,
   Dialog, DialogTitle, DialogContent, DialogActions, Alert, Grid,
-  ToggleButtonGroup, ToggleButton, Link as MuiLink, Switch, FormControlLabel, Snackbar,
+  ToggleButtonGroup, ToggleButton, Link as MuiLink, Switch, FormControlLabel, Snackbar, Tooltip,
 } from '@mui/material';
 import CampaignIcon from '@mui/icons-material/Campaign';
 import AddIcon from '@mui/icons-material/Add';
@@ -25,6 +25,8 @@ import { formatDateTime } from '../utils/format';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton } from '../components/Skeletons';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useDraft } from '../hooks/useDraft';
 
 interface Attachment { url: string; name?: string }
 interface Ann {
@@ -132,7 +134,7 @@ export default function NewsFeedPage() {
         </TextField>
         <ToggleButtonGroup size="small" exclusive value={bookmarked ? 'bm' : 'all'} onChange={(_, v) => setParam('bookmarked', v === 'bm' ? 'true' : '')}>
           <ToggleButton value="all">All</ToggleButton>
-          <ToggleButton value="bm"><BookmarkIcon fontSize="small" /></ToggleButton>
+          <ToggleButton value="bm" aria-label="Bookmarked only"><BookmarkIcon fontSize="small" /></ToggleButton>
         </ToggleButtonGroup>
       </Stack>
 
@@ -189,14 +191,17 @@ export default function NewsFeedPage() {
                     {a.likeCount}
                   </Button>
                   <Button size="small" startIcon={<ChatBubbleOutlineIcon />} onClick={() => openDetail(a.id)}>{a.commentCount}</Button>
-                  <IconButton size="small" onClick={() => interact(a, 'bookmark')} color={a.isBookmarked ? 'primary' : 'default'}>
-                    {a.isBookmarked ? <BookmarkIcon fontSize="small" /> : <BookmarkBorderIcon fontSize="small" />}
-                  </IconButton>
+                  <Tooltip title={a.isBookmarked ? 'Remove bookmark' : 'Bookmark'}>
+                    <IconButton size="small" aria-label={a.isBookmarked ? 'Remove bookmark' : 'Bookmark'} aria-pressed={a.isBookmarked}
+                      onClick={() => interact(a, 'bookmark')} color={a.isBookmarked ? 'primary' : 'default'}>
+                      {a.isBookmarked ? <BookmarkIcon fontSize="small" /> : <BookmarkBorderIcon fontSize="small" />}
+                    </IconButton>
+                  </Tooltip>
                   {a.attachments?.length > 0 && (
                     <Chip size="small" icon={<AttachFileIcon />} label={a.attachments.length} variant="outlined" />
                   )}
                   <Box flex={1} />
-                  {canAuthor && <IconButton size="small" title="Read stats" onClick={() => openStats(a)}><BarChartIcon fontSize="small" /></IconButton>}
+                  {canAuthor && <Tooltip title="Read stats"><IconButton size="small" aria-label="Read stats" onClick={() => openStats(a)}><BarChartIcon fontSize="small" /></IconButton></Tooltip>}
                   <Button size="small" onClick={() => openDetail(a.id)}>Read More</Button>
                 </Stack>
               </Box>
@@ -316,6 +321,19 @@ function CreateAnnouncementDialog({ open, onClose, onSaved }: { open: boolean; o
   const coverRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  // Unsaved-changes guard + auto-saved draft of the text fields (UX-017).
+  const dirty = open && !!(title.trim() || summary.trim() || content.trim() || linkUrl.trim() || coverImage || attachments.length);
+  const guard = useUnsavedGuard(dirty);
+  const draftValue = useMemo(() => ({ title, category, summary, content, priority, linkUrl }), [title, category, summary, content, priority, linkUrl]);
+  const draft = useDraft('announcement-new', draftValue, open);
+  const [draftHandled, setDraftHandled] = useState(false);
+  const showRestore = open && !preview && !draftHandled && !!(draft.saved?.title || draft.saved?.summary || draft.saved?.content);
+  const restoreDraft = () => {
+    const s = draft.saved;
+    if (s) { setTitle(s.title ?? ''); setCategory(s.category ?? 'company_news'); setSummary(s.summary ?? ''); setContent(s.content ?? ''); setPriority(s.priority ?? 'normal'); setLinkUrl(s.linkUrl ?? ''); }
+    setDraftHandled(true);
+  };
+
   const upload = async (f: File): Promise<Attachment> => {
     const fd = new FormData(); fd.append('file', f);
     const { data } = await api.post<Attachment>('/announcements/upload', fd);
@@ -357,16 +375,26 @@ function CreateAnnouncementDialog({ open, onClose, onSaved }: { open: boolean; o
       } else if (publishAt) {
         msg = 'Scheduled — will be sent (Web + LINE) at the set time';
       }
+      draft.clear();
       onSaved(msg); onClose();
       setTitle(''); setSummary(''); setContent(''); setCoverImage(''); setAttachments([]); setLinkUrl('');
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+    <Dialog open={open} onClose={guard(onClose)} maxWidth="sm" fullWidth>
       <DialogTitle>New Announcement</DialogTitle>
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
+        {showRestore && (
+          <Alert severity="info" sx={{ mb: 1.5 }}
+            action={<>
+              <Button color="inherit" size="small" onClick={restoreDraft}>Restore</Button>
+              <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
+            </>}>
+            You have an unsaved draft from before.
+          </Alert>
+        )}
         {!preview ? (
         <Stack spacing={2} sx={{ mt: 0.5 }}>
           <TextField size="small" fullWidth label="Title" required value={title} onChange={(e) => setTitle(e.target.value)} />
@@ -453,7 +481,7 @@ function CreateAnnouncementDialog({ open, onClose, onSaved }: { open: boolean; o
       <DialogActions>
         {!preview ? (
           <>
-            <Button onClick={onClose} disabled={busy}>Cancel</Button>
+            <Button onClick={guard(onClose)} disabled={busy}>Cancel</Button>
             <Button onClick={() => submit(false)} disabled={!title.trim() || busy}>Save Draft</Button>
             <Button variant="contained" onClick={() => setPreview(true)} disabled={!title.trim() || busy}>Preview →</Button>
           </>

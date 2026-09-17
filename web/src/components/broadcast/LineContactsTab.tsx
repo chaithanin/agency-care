@@ -108,7 +108,7 @@ export default function LineContactsTab({ initialType }: { initialType?: string 
       )}
 
       {error ? <LoadError what="LINE contacts" error={error} onRetry={load} /> : (
-      <Paper variant="outlined">
+      <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
           <Table size="small">
             <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}>
               <TableCell padding="checkbox" />
@@ -210,7 +210,7 @@ function ContactDialog({ id, onClose, onChanged }: { id: string; onClose: () => 
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
       <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center">
         <Typography fontWeight={700}>{c?.displayName ?? 'Contact'}</Typography>
-        <IconButton onClick={onClose}><CloseRoundedIcon /></IconButton></Stack></DialogTitle>
+        <Tooltip title="Close"><IconButton aria-label="Close" onClick={onClose}><CloseRoundedIcon /></IconButton></Tooltip></Stack></DialogTitle>
       <DialogContent dividers>
         {!c && loadErr ? <LoadError compact what="this contact" error={loadErr} onRetry={load} />
         : !c ? <Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress size={26} /></Box> : (
@@ -248,7 +248,7 @@ function ContactDialog({ id, onClose, onChanged }: { id: string; onClose: () => 
                       r.assignedSellerName ? `Seller: ${r.assignedSellerName}` : null].filter(Boolean).join(' · ') || '—'}
                   </Typography>
                   <Tooltip title="Remove this role">
-                    <IconButton size="small" disabled={busy} onClick={() => removeRole(r.id, r.contactType)}><DeleteOutlineRoundedIcon fontSize="small" /></IconButton>
+                    <span><IconButton size="small" aria-label={`Remove the ${r.contactType} role`} disabled={busy} onClick={() => removeRole(r.id, r.contactType)}><DeleteOutlineRoundedIcon fontSize="small" /></IconButton></span>
                   </Tooltip>
                 </Stack>
               ))}
