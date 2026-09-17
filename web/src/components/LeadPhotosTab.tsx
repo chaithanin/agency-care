@@ -98,7 +98,7 @@ export default function LeadPhotosTab({ leadId }: { leadId: string }) {
                   <AuthPhoto recordId={r.id} onClick={() => setLightbox(r.id)} />
                 </Box>
                 <Tooltip title="Delete">
-                  <IconButton size="small" onClick={() => del(r.id)}
+                  <IconButton size="small" aria-label={`Delete photo${r.data?.name ? ` ${r.data.name}` : ''}`} onClick={() => del(r.id)}
                     sx={{ position: 'absolute', top: 2, right: 2, bgcolor: 'rgba(0,0,0,0.45)', color: '#fff', '&:hover': { bgcolor: 'rgba(0,0,0,0.65)' } }}>
                     <DeleteIcon sx={{ fontSize: 16 }} />
                   </IconButton>
@@ -115,7 +115,7 @@ export default function LeadPhotosTab({ leadId }: { leadId: string }) {
 
       <Dialog open={!!lightbox} onClose={() => setLightbox(null)} maxWidth="lg">
         <Box sx={{ position: 'relative', bgcolor: 'background.paper' }}>
-          <IconButton onClick={() => setLightbox(null)} sx={{ position: 'absolute', top: 4, right: 4, zIndex: 1, bgcolor: 'rgba(0,0,0,0.4)', color: '#fff' }}><CloseRoundedIcon /></IconButton>
+          <IconButton aria-label="Close" onClick={() => setLightbox(null)} sx={{ position: 'absolute', top: 4, right: 4, zIndex: 1, bgcolor: 'rgba(0,0,0,0.4)', color: '#fff' }}><CloseRoundedIcon /></IconButton>
           {lightbox && <AuthPhoto recordId={lightbox} style={{ objectFit: 'contain', maxWidth: '90vw', maxHeight: '85vh', width: 'auto', height: 'auto', cursor: 'default' }} />}
         </Box>
       </Dialog>

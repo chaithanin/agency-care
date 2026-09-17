@@ -22,6 +22,8 @@ import {
 import { formatDate } from '../utils/format';
 import { confirmAction } from '../components/confirm';
 import LoadError from '../components/LoadError';
+import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import { useDraft } from '../hooks/useDraft';
 
 const LONG_DATE: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long', year: 'numeric' };
 
@@ -91,6 +93,10 @@ export default function AgencyPromotionFormPage() {
   const [preview, setPreview] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const dirty = useRef(false);
+  // Auto-saved draft for a NEW promotion only (UX-017). Editing an existing one is never drafted.
+  const draft = useDraft<FormState>(isEdit ? null : 'agency-promotion-new', form, !isEdit);
+  const [draftHandled, setDraftHandled] = useState(false);
+  const showRestore = !isEdit && !draftHandled && !!draft.saved && JSON.stringify(draft.saved) !== JSON.stringify(blankForm());
 
   const patch = useCallback((p: Partial<FormState>) => {
     dirty.current = true;
@@ -258,6 +264,7 @@ export default function AgencyPromotionFormPage() {
         ? await api.put(`/agency-promotions/${id}`, body)
         : await api.post('/agency-promotions', body);
       dirty.current = false;
+      if (!isEdit) draft.clear();
       navigate(`/agency-care/promotions/${data.id}`);
     } catch (e) {
       setErr(errMsg(e));
@@ -304,8 +311,12 @@ export default function AgencyPromotionFormPage() {
 
   return (
     <Box sx={{ pb: 10 }}>
+      <PageBreadcrumbs items={[
+        { label: 'Promotions', to: '/agency-care/promotions' },
+        ...(isEdit && existing ? [{ label: existing.promotionNumber, to: `/agency-care/promotions/${existing.id}` }, { label: 'Edit' }] : [{ label: 'New Promotion' }]),
+      ]} />
       <Stack direction="row" alignItems="center" spacing={1} mb={2}>
-        <IconButton onClick={leave}><ArrowBackIcon /></IconButton>
+        <Tooltip title="Back to promotions"><IconButton aria-label="Back to promotions" onClick={leave}><ArrowBackIcon /></IconButton></Tooltip>
         <Box>
           <Typography variant="h5" fontWeight={800}>
             {isEdit ? `Edit ${existing?.promotionNumber ?? ''}` : 'Create Promotion'}
@@ -319,6 +330,15 @@ export default function AgencyPromotionFormPage() {
       </Stack>
 
       {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
+      {showRestore && (
+        <Alert severity="info" sx={{ mb: 2 }}
+          action={<>
+            <Button color="inherit" size="small" onClick={() => { if (draft.saved) { setForm({ ...blankForm(), ...draft.saved }); dirty.current = true; } setDraftHandled(true); }}>Restore</Button>
+            <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
+          </>}>
+          You have an unsaved draft from before.
+        </Alert>
+      )}
 
       <Grid container spacing={2}>
         {/* ── 1. Agency Information ── */}
@@ -441,17 +461,17 @@ export default function AgencyPromotionFormPage() {
                     <Grid item xs={12} md={1}>
                       <Stack direction="row" justifyContent="flex-end">
                         <Tooltip title="Move up"><span>
-                          <IconButton size="small" disabled={i === 0} onClick={() => moveOffer(i, -1)}>
+                          <IconButton size="small" aria-label="Move offer up" disabled={i === 0} onClick={() => moveOffer(i, -1)}>
                             <ArrowUpwardIcon fontSize="small" />
                           </IconButton></span>
                         </Tooltip>
                         <Tooltip title="Move down"><span>
-                          <IconButton size="small" disabled={i === form.offers.length - 1} onClick={() => moveOffer(i, 1)}>
+                          <IconButton size="small" aria-label="Move offer down" disabled={i === form.offers.length - 1} onClick={() => moveOffer(i, 1)}>
                             <ArrowDownwardIcon fontSize="small" />
                           </IconButton></span>
                         </Tooltip>
                         <Tooltip title="Remove"><span>
-                          <IconButton size="small" color="error" disabled={form.offers.length === 1}
+                          <IconButton size="small" color="error" aria-label="Remove offer" disabled={form.offers.length === 1}
                             onClick={() => patch({ offers: form.offers.filter((_, idx) => idx !== i) })}>
                             <DeleteOutlineIcon fontSize="small" />
                           </IconButton></span>

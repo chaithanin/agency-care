@@ -103,7 +103,7 @@ function StockTab() {
                   <TableCell align="right">
                     <Stack direction="row" spacing={0.5} justifyContent="flex-end">
                       {can?.postTransaction && <Button size="small" startIcon={<AddIcon />} onClick={() => setTxnFor(it)}>Move</Button>}
-                      {can?.postTransaction && <Tooltip title="Transfer between locations"><IconButton size="small" onClick={() => setXferFor(it)}><SwapHorizIcon fontSize="small" /></IconButton></Tooltip>}
+                      {can?.postTransaction && <Tooltip title="Transfer between locations"><IconButton size="small" aria-label={`Transfer ${it.name} between locations`} onClick={() => setXferFor(it)}><SwapHorizIcon fontSize="small" /></IconButton></Tooltip>}
                     </Stack>
                   </TableCell>
                 </TableRow>

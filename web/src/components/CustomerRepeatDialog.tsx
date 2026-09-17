@@ -6,6 +6,7 @@ import {
 import { api, errMsg } from '../api/client';
 import { INTERESTED_QUOTA } from '../api/officeVisits';
 import ProjectMultiSelect from './ProjectMultiSelect';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 
 interface UserOpt { id: string; name: string }
 
@@ -33,6 +34,7 @@ export default function CustomerRepeatDialog({ leadId, customer, onClose, onSave
   const [closerId, setCloserId] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const guard = useUnsavedGuard(!!(customerSource || projects.length || quota || note.trim() || saleId || closerId));
 
   useEffect(() => {
     api.get<UserOpt[] | { users: UserOpt[] }>('/users?limit=200&active=true')
@@ -62,7 +64,7 @@ export default function CustomerRepeatDialog({ leadId, customer, onClose, onSave
   };
 
   return (
-    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+    <Dialog open onClose={guard(onClose)} maxWidth="sm" fullWidth>
       <DialogTitle>🔁 Customer Repeat — new purchase cycle</DialogTitle>
       <DialogContent dividers>
         <Stack spacing={2} sx={{ mt: 0.5 }}>
@@ -108,7 +110,7 @@ export default function CustomerRepeatDialog({ leadId, customer, onClose, onSave
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose} disabled={saving}>Cancel</Button>
+        <Button onClick={guard(onClose)} disabled={saving}>Cancel</Button>
         <Button variant="contained" onClick={save} disabled={saving}>Create Repeat Deal</Button>
       </DialogActions>
     </Dialog>

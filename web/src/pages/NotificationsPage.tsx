@@ -177,7 +177,7 @@ export default function NotificationsPage() {
                     }}
                     onClick={() => handleClick(n)}
                   >
-                    <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: n.read ? 'transparent' : 'primary.main', mt: 1, flexShrink: 0 }} />
+                    <Box {...(n.read ? { 'aria-hidden': true } : { role: 'img', 'aria-label': 'Unread', title: 'Unread' })} sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: n.read ? 'transparent' : 'primary.main', mt: 1, flexShrink: 0 }} />
                     <Box sx={{ flex: 1, minWidth: 0 }}>
                       <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap">
                         <Typography fontWeight={n.read ? 400 : 700} noWrap>{n.title}</Typography>
@@ -209,7 +209,7 @@ export default function NotificationsPage() {
                     }}
                     onClick={() => handleClick(n)}
                   >
-                    <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: n.read ? 'transparent' : 'primary.main', mt: 1, flexShrink: 0 }} />
+                    <Box {...(n.read ? { 'aria-hidden': true } : { role: 'img', 'aria-label': 'Unread', title: 'Unread' })} sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: n.read ? 'transparent' : 'primary.main', mt: 1, flexShrink: 0 }} />
                     <Box sx={{ flex: 1, minWidth: 0 }}>
                       <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap">
                         <Typography fontWeight={n.read ? 400 : 600} noWrap>{n.title}</Typography>

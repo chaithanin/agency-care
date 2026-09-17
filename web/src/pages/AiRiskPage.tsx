@@ -107,7 +107,7 @@ function AgencyRow({ agency }: { agency: AgencyRisk }) {
       >
         <TableCell>
           <Stack direction="row" alignItems="center" spacing={1}>
-            <IconButton size="small" sx={{ p: 0 }}>
+            <IconButton size="small" sx={{ p: 0 }} aria-label={open ? 'Hide risk details' : 'Show risk details'} aria-expanded={open}>
               {open ? <ExpandLessRoundedIcon fontSize="small" /> : <ExpandMoreRoundedIcon fontSize="small" />}
             </IconButton>
             <Box>
@@ -174,7 +174,7 @@ function SaleRow({ sale }: { sale: SaleRisk }) {
       <TableRow hover sx={{ cursor: 'pointer' }} onClick={() => setOpen(o => !o)}>
         <TableCell>
           <Stack direction="row" alignItems="center" spacing={1}>
-            <IconButton size="small" sx={{ p: 0 }}>
+            <IconButton size="small" sx={{ p: 0 }} aria-label={open ? 'Hide performance details' : 'Show performance details'} aria-expanded={open}>
               {open ? <ExpandLessRoundedIcon fontSize="small" /> : <ExpandMoreRoundedIcon fontSize="small" />}
             </IconButton>
             <Box>
@@ -290,7 +290,7 @@ export default function AiRiskPage() {
           </Box>
         </Stack>
         <Tooltip title="Refresh">
-          <IconButton onClick={load} size="small"><RefreshRoundedIcon /></IconButton>
+          <IconButton onClick={load} size="small" aria-label="Refresh"><RefreshRoundedIcon /></IconButton>
         </Tooltip>
       </Stack>
 

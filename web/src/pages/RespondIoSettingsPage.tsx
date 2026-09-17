@@ -10,6 +10,7 @@ import { formatDateTime } from '../utils/format';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
+import PageBreadcrumbs from '../components/PageBreadcrumbs';
 
 const fmt = (s?: string | null) => formatDateTime(s);
 
@@ -38,6 +39,7 @@ export default function RespondIoSettingsPage() {
 
   return (
     <Box>
+      <PageBreadcrumbs items={[{ label: 'Settings', to: '/settings' }, { label: 'respond.io' }]} />
       <Typography variant="h5" fontWeight={700} mb={2}>respond.io Settings</Typography>
 
       <Paper sx={{ p: 2, mb: 2 }}>
@@ -67,7 +69,7 @@ export default function RespondIoSettingsPage() {
 
       <Typography variant="subtitle1" fontWeight={700} mb={1}>Sync history</Typography>
       {runsErr ? <LoadError what="sync history" error={runsErr} onRetry={load} /> : (
-      <Paper variant="outlined">
+      <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
         <Table size="small">
           <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}>
             <TableCell>Started</TableCell><TableCell>Finished</TableCell><TableCell>Result</TableCell><TableCell align="right">Fetched</TableCell><TableCell>Error</TableCell>

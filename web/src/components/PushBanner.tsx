@@ -18,6 +18,7 @@ const MAX_COLLAPSED = 3;
 
 type Severity = 'error' | 'warning' | 'info';
 const SEV_COLOR: Record<Severity, string> = { error: '#DC2626', warning: '#D97706', info: '#2563EB' };
+const SEV_LABEL: Record<Severity, string> = { error: 'Urgent', warning: 'Needs attention', info: 'Information' };
 
 /** อีโมจินำหน้าหัวข้อ = ระดับความเร่งด่วน — ดึงออกมาแสดงเป็นแถบสีแทนการปนอยู่ในข้อความ */
 function splitTitle(raw: string): { emoji: string; text: string; severity: Severity } {
@@ -114,7 +115,7 @@ export default function PushBanner() {
           action={
             <Stack direction="row" spacing={1}>
               <Button color="inherit" size="small" variant="outlined" onClick={turnOn}>Enable Mobile Notifications</Button>
-              <IconButton size="small" onClick={dismissPrompt}><CloseIcon fontSize="small" /></IconButton>
+              <Tooltip title="Dismiss"><IconButton size="small" aria-label="Dismiss mobile notifications prompt" onClick={dismissPrompt}><CloseIcon fontSize="small" /></IconButton></Tooltip>
             </Stack>
           }
           sx={{ mb: items.length ? 1 : 0 }}
@@ -168,7 +169,7 @@ export default function PushBanner() {
                     }}
                   >
                     {/* แถบสีบอกความเร่งด่วน */}
-                    <Box sx={{
+                    <Box role="img" aria-label={SEV_LABEL[g.severity]} title={SEV_LABEL[g.severity]} sx={{
                       position: 'absolute', left: 0, top: 6, bottom: 6, width: 3,
                       borderRadius: 3, bgcolor: SEV_COLOR[g.severity],
                     }} />
@@ -196,6 +197,7 @@ export default function PushBanner() {
                     )}
                     <Tooltip title={many ? `Acknowledge all ${g.items.length}` : 'Acknowledge'}>
                       <IconButton size="small"
+                        aria-label={many ? `Acknowledge all ${g.items.length}` : 'Acknowledge'}
                         onClick={(e) => { e.stopPropagation(); if (many) ackGroup(g); else ack(single.id); }}
                         sx={{ color: 'text.secondary', '&:hover': { color: 'success.main' } }}>
                         <CheckIcon fontSize="small" />
@@ -212,10 +214,12 @@ export default function PushBanner() {
                             noWrap onClick={() => n.link && navigate(n.link)}>
                             {n.body}
                           </Typography>
-                          <IconButton size="small" onClick={() => ack(n.id)}
-                            sx={{ color: 'text.disabled', '&:hover': { color: 'success.main' } }}>
-                            <CheckIcon sx={{ fontSize: 15 }} />
-                          </IconButton>
+                          <Tooltip title="Acknowledge">
+                            <IconButton size="small" aria-label="Acknowledge" onClick={() => ack(n.id)}
+                              sx={{ color: 'text.disabled', '&:hover': { color: 'success.main' } }}>
+                              <CheckIcon sx={{ fontSize: 15 }} />
+                            </IconButton>
+                          </Tooltip>
                         </Stack>
                       ))}
                     </Stack>

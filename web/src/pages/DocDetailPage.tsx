@@ -16,6 +16,7 @@ import { SignaturePad } from '../components/SignaturePad';
 import { statusColor, type ChipColor } from '../utils/status';
 import { formatDate } from '../utils/format';
 import LoadError from '../components/LoadError';
+import PageBreadcrumbs from '../components/PageBreadcrumbs';
 
 // 'pending_review' and 'signing' are not in utils/status.ts yet: review is moving along (like
 // under_review), a document waiting for signatures needs someone's attention (like pending).
@@ -190,8 +191,9 @@ export default function DocDetailPage() {
       {/* Header */}
       <Box display="flex" justifyContent="space-between" alignItems="flex-start" mb={3}>
         <Box display="flex" alignItems="center" gap={1}>
-          <IconButton onClick={() => navigate('/docs')}><ArrowBack /></IconButton>
+          <Tooltip title="Back to Documents"><IconButton aria-label="Back to Documents" onClick={() => navigate('/docs')}><ArrowBack /></IconButton></Tooltip>
           <Box>
+            <PageBreadcrumbs items={[{ label: 'Documents', to: '/docs' }, { label: doc.docNumber ?? doc.id.slice(0, 12) }]} />
             <Typography variant="h5" fontWeight={700}>{doc.docNumber ?? doc.id.slice(0, 12)}</Typography>
             <Typography variant="body2" color="text.secondary">{DOC_TITLE[doc.docType]} · V{doc.version} · {MONTH_TH[doc.month]} {doc.year}</Typography>
           </Box>
@@ -336,7 +338,9 @@ export default function DocDetailPage() {
                 {activityRows.map(row => (
                   <Grid item xs={6} sm={4} key={row.id}>
                     <Box display="flex" alignItems="center" gap={0.5}>
-                      {row.activityDone ? <CheckCircle sx={{ fontSize: 16, color: '#22C55E' }} /> : <RadioButtonUnchecked sx={{ fontSize: 16, color: '#CBD5E1' }} />}
+                      {row.activityDone
+                        ? <CheckCircle titleAccess="Done" sx={{ fontSize: 16, color: '#22C55E' }} />
+                        : <RadioButtonUnchecked titleAccess="Not done" sx={{ fontSize: 16, color: '#CBD5E1' }} />}
                       <Typography variant="body2">{row.activityName}</Typography>
                     </Box>
                   </Grid>
@@ -390,7 +394,9 @@ export default function DocDetailPage() {
                 <Box key={signerType} mb={2} p={1.5} sx={{ border: `1.5px ${sig ? 'solid #22C55E' : 'dashed #CBD5E1'}`, borderRadius: 1 }}>
                   <Box display="flex" justifyContent="space-between" alignItems="center">
                     <Box display="flex" alignItems="center" gap={0.5}>
-                      {sig ? <CheckCircle sx={{ fontSize: 16, color: '#22C55E' }} /> : <RadioButtonUnchecked sx={{ fontSize: 16, color: '#CBD5E1' }} />}
+                      {sig
+                        ? <CheckCircle titleAccess="Signed" sx={{ fontSize: 16, color: '#22C55E' }} />
+                        : <RadioButtonUnchecked titleAccess="Not signed yet" sx={{ fontSize: 16, color: '#CBD5E1' }} />}
                       <Typography variant="body2" fontWeight={600}>{signerLabel}</Typography>
                     </Box>
                     {sig ? (

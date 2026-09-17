@@ -32,6 +32,7 @@ import { toast } from '../components/toast';
 import { usePref } from '../hooks/usePref';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatDateTime } from '../utils/format';
+import ResponsiveFilters from '../components/ResponsiveFilters';
 
 interface Row {
   id: string; name: string; companyType?: string; languageTag?: string; primaryType: string; status: string;
@@ -269,6 +270,9 @@ export default function CustomerManagementPage() {
     setSp(n, { replace: true }); setRegFilter('all');
   };
   const visibleCols = 1 + COLUMNS.filter((c) => show(c.k)).length;
+  const barFilterKeys = ['type', 'tags', 'source', 'interestedIn', 'classification', 'group', 'owner', 'from', 'to', 'ageMin', 'ageMax', 'status'];
+  const barFilterCount = [fType, fOwnerTags, fSource, fInterested, fClassification, fGroup, fOwner, fFrom, fTo, fStatus].filter(Boolean).length + (fAgeMin || fAgeMax ? 1 : 0);
+  const clearBarFilters = () => { const n = new URLSearchParams(sp); [...barFilterKeys, 'page'].forEach((k) => n.delete(k)); setSp(n, { replace: true }); };
 
   return (
     <Box>
@@ -327,7 +331,7 @@ export default function CustomerManagementPage() {
       <Box sx={{ display: 'flex', gap: 2, alignItems: 'flex-start', flexDirection: { xs: 'column', md: 'row' } }}>
         {/* Collapsible left filter panel */}
         <Box sx={{ position: 'relative', flexShrink: 0, width: { xs: leftOpen ? '100%' : 0, md: leftOpen ? 220 : 0 }, transition: 'width .2s' }}>
-          <IconButton size="small" onClick={() => setLeftOpen((o) => !o)} sx={{ display: { xs: 'none', md: 'inline-flex' }, position: 'absolute', top: 8, right: -14, zIndex: 2, bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', width: 24, height: 24 }}>
+          <IconButton size="small" aria-label={leftOpen ? 'Hide filter panel' : 'Show filter panel'} onClick={() => setLeftOpen((o) => !o)} sx={{ display: { xs: 'none', md: 'inline-flex' }, position: 'absolute', top: 8, right: -14, zIndex: 2, bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', width: 24, height: 24 }}>
             {leftOpen ? <ChevronLeftIcon fontSize="small" /> : <ChevronRightIcon fontSize="small" />}
           </IconButton>
           {leftOpen && (
@@ -370,10 +374,12 @@ export default function CustomerManagementPage() {
         ))}
       </Stack>
 
-      {/* Filter bar — wraps on desktop, horizontal-scroll single row on mobile */}
-      <Paper sx={{ p: 1.5, mb: 2 }}>
-        <Stack direction="row" spacing={1} flexWrap={{ xs: 'nowrap', md: 'wrap' }} useFlexGap alignItems="center"
-          sx={{ overflowX: { xs: 'auto', md: 'visible' }, pb: { xs: 0.5, md: 0 }, '& > *': { flexShrink: 0 } }}>
+      {/* Filter bar — wraps on desktop; on mobile it moves into a bottom sheet (UX-012) */}
+      <Box sx={{ mb: 2 }}>
+      <ResponsiveFilters activeCount={barFilterCount} onClear={clearBarFilters}>
+      <Paper sx={{ p: 1.5 }}>
+        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center"
+          sx={{ '& > *': { flexShrink: 0 } }}>
           <MultiFilterSelect label="Type" value={fType} options={opts.types.length ? opts.types : ['Individual', 'Business']} onChange={(v) => setParam('type', v)} />
           <MultiFilterSelect label="Tags" value={fOwnerTags} options={opts.tags} onChange={(v) => setParam('tags', v)} />
           <MultiFilterSelect label="Source" value={fSource} options={opts.sources} onChange={(v) => setParam('source', v)} />
@@ -399,6 +405,8 @@ export default function CustomerManagementPage() {
           <Typography variant="caption" color="text.secondary">{data?.total ?? 0} records</Typography>
         </Stack>
       </Paper>
+      </ResponsiveFilters>
+      </Box>
 
 
       {/* Table — height-limited scroll box: horizontal/vertical scrollbars always reachable + sticky header */}
@@ -434,20 +442,22 @@ export default function CustomerManagementPage() {
                     <Stack direction="row" spacing={0.5} alignItems="center" flexShrink={0}>
                       <Chip size="small" label={statusLabel(r.status)} color={statusColor(r.status)} sx={{ height: 18, fontSize: 10 }} />
                       {r.status === 'active' && !isAgencyRow(r) && (
-                        <IconButton size="small" sx={{ p: 0.2 }} onClick={() => { setCloseReason(''); setCloseErr(''); setCloseFor({ id: r.id, name: r.name }); }}>
-                          <CancelIcon sx={{ fontSize: 16 }} color="warning" />
-                        </IconButton>
+                        <Tooltip title="Close / Lost (reason required)">
+                          <IconButton size="small" aria-label={`Close lead ${r.name}`} sx={{ p: 0.2 }} onClick={() => { setCloseReason(''); setCloseErr(''); setCloseFor({ id: r.id, name: r.name }); }}>
+                            <CancelIcon sx={{ fontSize: 16 }} color="warning" />
+                          </IconButton>
+                        </Tooltip>
                       )}
                     </Stack>
                   </Stack>
 
                   <Stack direction="row" spacing={0.5} mt={0.5}>
-                    <IconButton size="small" disabled={!r.phone} onClick={() => { if (r.phone) window.location.href = `tel:${r.phone}`; }}><PhoneIcon sx={{ fontSize: 17 }} color={r.phone ? 'primary' : 'disabled'} /></IconButton>
-                    <IconButton size="small" disabled={!r.mobile} onClick={() => { if (r.mobile) window.location.href = `sms:${r.mobile}`; }}><SmartphoneIcon sx={{ fontSize: 17 }} color={r.mobile ? 'primary' : 'disabled'} /></IconButton>
-                    <IconButton size="small" disabled={!r.email} onClick={() => { if (r.email) window.location.href = `mailto:${r.email}`; }}><EmailIcon sx={{ fontSize: 17 }} color={r.email ? 'primary' : 'disabled'} /></IconButton>
+                    <IconButton size="small" aria-label={r.phone ? `Call ${r.phone}` : 'No phone number'} disabled={!r.phone} onClick={() => { if (r.phone) window.location.href = `tel:${r.phone}`; }}><PhoneIcon sx={{ fontSize: 17 }} color={r.phone ? 'primary' : 'disabled'} /></IconButton>
+                    <IconButton size="small" aria-label={r.mobile ? `Send SMS to ${r.mobile}` : 'No mobile number'} disabled={!r.mobile} onClick={() => { if (r.mobile) window.location.href = `sms:${r.mobile}`; }}><SmartphoneIcon sx={{ fontSize: 17 }} color={r.mobile ? 'primary' : 'disabled'} /></IconButton>
+                    <IconButton size="small" aria-label={r.email ? `Email ${r.email}` : 'No email address'} disabled={!r.email} onClick={() => { if (r.email) window.location.href = `mailto:${r.email}`; }}><EmailIcon sx={{ fontSize: 17 }} color={r.email ? 'primary' : 'disabled'} /></IconButton>
                     <Box flex={1} />
                     {!isAgencyRow(r) && (
-                      <IconButton size="small" onClick={() => setExpanded(expanded === r.id ? null : r.id)}>
+                      <IconButton size="small" aria-label={expanded === r.id ? 'Hide company contacts' : 'Show company contacts'} aria-expanded={expanded === r.id} onClick={() => setExpanded(expanded === r.id ? null : r.id)}>
                         {expanded === r.id ? <KeyboardArrowUpIcon fontSize="small" /> : <KeyboardArrowDownIcon fontSize="small" />}
                       </IconButton>
                     )}
@@ -506,7 +516,7 @@ export default function CustomerManagementPage() {
                       {r.tags.length > 0 && <Box sx={{ display: 'flex', gap: 0.3, mb: 0.3 }}>{r.tags.slice(0, 3).map((tg) => <Box key={tg} sx={{ height: 3, width: 16, borderRadius: 2, bgcolor: 'primary.main' }} />)}</Box>}
                       <Stack direction="row" spacing={0.5} alignItems="center">
                         {!isAgencyRow(r) && (
-                          <IconButton size="small" sx={{ p: 0 }} onClick={(e) => { e.stopPropagation(); setExpanded(expanded === r.id ? null : r.id); }}>
+                          <IconButton size="small" aria-label={expanded === r.id ? 'Hide company contacts' : 'Show company contacts'} aria-expanded={expanded === r.id} sx={{ p: 0 }} onClick={(e) => { e.stopPropagation(); setExpanded(expanded === r.id ? null : r.id); }}>
                             {expanded === r.id ? <KeyboardArrowUpIcon fontSize="small" /> : <KeyboardArrowDownIcon fontSize="small" />}
                           </IconButton>
                         )}
@@ -517,9 +527,9 @@ export default function CustomerManagementPage() {
                     </TableCell>
                     {show('contact') && <TableCell>
                       <Stack direction="row" spacing={0.3} onClick={(e) => e.stopPropagation()}>
-                        <IconButton size="small" disabled={!r.phone} onClick={() => { if (r.phone) window.location.href = `tel:${r.phone}`; }}><PhoneIcon sx={{ fontSize: 15 }} color={r.phone ? 'primary' : 'disabled'} /></IconButton>
-                        <IconButton size="small" disabled={!r.mobile} onClick={() => { if (r.mobile) window.location.href = `sms:${r.mobile}`; }}><SmartphoneIcon sx={{ fontSize: 15 }} color={r.mobile ? 'primary' : 'disabled'} /></IconButton>
-                        <IconButton size="small" disabled={!r.email} onClick={() => { if (r.email) window.location.href = `mailto:${r.email}`; }}><EmailIcon sx={{ fontSize: 15 }} color={r.email ? 'primary' : 'disabled'} /></IconButton>
+                        <IconButton size="small" aria-label={r.phone ? `Call ${r.phone}` : 'No phone number'} disabled={!r.phone} onClick={() => { if (r.phone) window.location.href = `tel:${r.phone}`; }}><PhoneIcon sx={{ fontSize: 15 }} color={r.phone ? 'primary' : 'disabled'} /></IconButton>
+                        <IconButton size="small" aria-label={r.mobile ? `Send SMS to ${r.mobile}` : 'No mobile number'} disabled={!r.mobile} onClick={() => { if (r.mobile) window.location.href = `sms:${r.mobile}`; }}><SmartphoneIcon sx={{ fontSize: 15 }} color={r.mobile ? 'primary' : 'disabled'} /></IconButton>
+                        <IconButton size="small" aria-label={r.email ? `Email ${r.email}` : 'No email address'} disabled={!r.email} onClick={() => { if (r.email) window.location.href = `mailto:${r.email}`; }}><EmailIcon sx={{ fontSize: 15 }} color={r.email ? 'primary' : 'disabled'} /></IconButton>
                       </Stack>
                     </TableCell>}
                     {show('dealStage') && <TableCell>
@@ -555,7 +565,7 @@ export default function CustomerManagementPage() {
                         <Chip size="small" label={statusLabel(r.status)} color={statusColor(r.status)} sx={{ height: 18, fontSize: 10 }} />
                         {r.status === 'active' && !isAgencyRow(r) && (
                           <Tooltip title="Close / Lost (reason required)">
-                            <IconButton size="small" sx={{ p: 0.2 }} onClick={() => { setCloseReason(''); setCloseErr(''); setCloseFor({ id: r.id, name: r.name }); }}>
+                            <IconButton size="small" aria-label={`Close lead ${r.name}`} sx={{ p: 0.2 }} onClick={() => { setCloseReason(''); setCloseErr(''); setCloseFor({ id: r.id, name: r.name }); }}>
                               <CancelIcon sx={{ fontSize: 15 }} color="warning" />
                             </IconButton>
                           </Tooltip>
@@ -599,9 +609,11 @@ export default function CustomerManagementPage() {
 
       {/* Floating create button — only Agency Support (and management) may register new leads */}
       {canRegisterLead && (
-        <Fab color="primary" onClick={() => setFormOpen(true)} sx={{ position: 'fixed', bottom: 24, right: 24 }}>
-          <AddIcon />
-        </Fab>
+        <Tooltip title="Register new lead">
+          <Fab color="primary" aria-label="Register new lead" onClick={() => setFormOpen(true)} sx={{ position: 'fixed', bottom: 24, right: 24 }}>
+            <AddIcon />
+          </Fab>
+        </Tooltip>
       )}
       {canRegisterLead && formOpen && <CustomerFormDialog presetLeadType={newLeadType} onClose={() => { setFormOpen(false); setNewLeadType(undefined); }} onSaved={load} />}
 

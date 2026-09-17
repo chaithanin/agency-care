@@ -316,7 +316,7 @@ export default function DashboardPage() {
                 <Groups fontSize="small" color="primary" />
                 <Typography variant="subtitle1" fontWeight={700}>Seller Performance</Typography>
               </Stack>
-              <Box sx={{ maxHeight: 340, overflowY: 'auto' }}>
+              <Box sx={{ maxHeight: 340, overflowY: 'auto', overflowX: 'auto' }}>
                 <Table size="small" stickyHeader>
                   <TableHead><TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'action.hover' } }}>
                     <TableCell>Salesperson</TableCell><TableCell align="center">Agency</TableCell>
@@ -373,7 +373,7 @@ export default function DashboardPage() {
               <Typography variant="subtitle1" fontWeight={700}>Today&apos;s Appointments ({apptsFiltered.length})</Typography>
               <Chip size="small" label="Under Development" sx={{ height: 20, fontSize: 10.5, fontWeight: 700, color: '#b3731a', bgcolor: 'rgba(217,119,6,.12)' }} />
             </Stack>
-            <Box sx={{ maxHeight: 300, overflowY: 'auto' }}>
+            <Box sx={{ maxHeight: 300, overflowY: 'auto', overflowX: 'auto' }}>
               <Table size="small" stickyHeader>
                 <TableHead><TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'action.hover' } }}>
                   <TableCell>Time</TableCell><TableCell>Seller</TableCell><TableCell>Agency</TableCell><TableCell>Customer</TableCell><TableCell>Type</TableCell><TableCell>Status</TableCell>
@@ -401,7 +401,7 @@ export default function DashboardPage() {
 
       {/* ── Compliance drill dialog ── */}
       <Dialog open={!!compDrill} onClose={() => setCompDrill(null)} maxWidth="sm" fullWidth>
-        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>{compDrill?.title} ({compDrill?.rows.length ?? 0})</Typography><IconButton onClick={() => setCompDrill(null)}><Close /></IconButton></Stack></DialogTitle>
+        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>{compDrill?.title} ({compDrill?.rows.length ?? 0})</Typography><Tooltip title="Close"><IconButton onClick={() => setCompDrill(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
         <DialogContent dividers>
           <Table size="small">
             <TableHead><TableRow><TableCell>Name</TableCell><TableCell align="right">Plans Today</TableCell>{compDrill?.showMet && <TableCell align="center">Met</TableCell>}</TableRow></TableHead>
@@ -410,7 +410,7 @@ export default function DashboardPage() {
                 <TableRow key={i}>
                   <TableCell>{r.name} <Typography component="span" variant="caption" color="text.secondary">({r.position})</Typography></TableCell>
                   <TableCell align="right" sx={{ fontWeight: 700, color: r.met ? 'success.main' : 'error.main' }}>{r.planned}</TableCell>
-                  {compDrill?.showMet && <TableCell align="center">{r.met ? <CheckCircle sx={{ fontSize: 16, color: 'success.main' }} /> : <DoNotDisturbOn sx={{ fontSize: 16, color: 'error.main' }} />}</TableCell>}
+                  {compDrill?.showMet && <TableCell align="center">{r.met ? <CheckCircle titleAccess="Met" sx={{ fontSize: 16, color: 'success.main' }} /> : <DoNotDisturbOn titleAccess="Not met" sx={{ fontSize: 16, color: 'error.main' }} />}</TableCell>}
                 </TableRow>
               ))}
               {(compDrill?.rows.length ?? 0) === 0 && <TableRow><TableCell colSpan={3} align="center" sx={{ color: 'text.secondary', py: 3 }}>No one here</TableCell></TableRow>}
@@ -421,8 +421,8 @@ export default function DashboardPage() {
 
       {/* ── Plan vs Actual drill dialog ── */}
       <Dialog open={!!planDrill} onClose={() => setPlanDrill(null)} maxWidth="md" fullWidth>
-        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>{planDrill?.title} ({planDrill?.rows.length ?? 0})</Typography><IconButton onClick={() => setPlanDrill(null)}><Close /></IconButton></Stack></DialogTitle>
-        <DialogContent dividers>
+        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>{planDrill?.title} ({planDrill?.rows.length ?? 0})</Typography><Tooltip title="Close"><IconButton onClick={() => setPlanDrill(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
+        <DialogContent dividers sx={{ overflowX: 'auto' }}>
           <Table size="small" stickyHeader>
             <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}><TableCell>Date</TableCell><TableCell>Agency</TableCell><TableCell>Seller</TableCell><TableCell>Report</TableCell><TableCell>Reason</TableCell></TableRow></TableHead>
             <TableBody>
@@ -444,7 +444,7 @@ export default function DashboardPage() {
 
       {/* ── Report summary modal ── */}
       <Dialog open={!!report} onClose={() => setReport(null)} maxWidth="sm" fullWidth>
-        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Visit Report</Typography><IconButton onClick={() => setReport(null)}><Close /></IconButton></Stack></DialogTitle>
+        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Visit Report</Typography><Tooltip title="Close"><IconButton onClick={() => setReport(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
         <DialogContent dividers>
           {report && (
             <Box>
@@ -469,8 +469,8 @@ export default function DashboardPage() {
 
       {/* ── New Lead Registered drill: list ── */}
       <Dialog open={!!nlDrill} onClose={() => setNlDrill(null)} maxWidth="md" fullWidth>
-        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>New Leads Registered ({nlDrill?.rows.length ?? 0})<Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>{from === to ? fmtDate(from) : `${fmtShort(from)} – ${fmtDate(to)}`}</Typography></Typography><IconButton onClick={() => setNlDrill(null)}><Close /></IconButton></Stack></DialogTitle>
-        <DialogContent dividers>
+        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>New Leads Registered ({nlDrill?.rows.length ?? 0})<Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>{from === to ? fmtDate(from) : `${fmtShort(from)} – ${fmtDate(to)}`}</Typography></Typography><Tooltip title="Close"><IconButton onClick={() => setNlDrill(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
+        <DialogContent dividers sx={{ overflowX: 'auto' }}>
           {nlDrill?.loading && <LinearProgress sx={{ mb: 1 }} />}
           <Table size="small" stickyHeader>
             <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}><TableCell>Name</TableCell><TableCell>Type</TableCell><TableCell>Registered</TableCell><TableCell>Sales</TableCell><TableCell>Phone</TableCell></TableRow></TableHead>
@@ -493,7 +493,7 @@ export default function DashboardPage() {
 
       {/* ── New Lead inline info modal ── */}
       <Dialog open={!!nlInfo} onClose={() => setNlInfo(null)} maxWidth="xs" fullWidth>
-        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Lead Details</Typography><IconButton onClick={() => setNlInfo(null)}><Close /></IconButton></Stack></DialogTitle>
+        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Lead Details</Typography><Tooltip title="Close"><IconButton onClick={() => setNlInfo(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
         <DialogContent dividers>
           {nlInfo && (
             <Stack spacing={1.25}>
@@ -515,8 +515,8 @@ export default function DashboardPage() {
 
       {/* ── Holding drill: list ── */}
       <Dialog open={!!holdDrill} onClose={() => setHoldDrill(null)} maxWidth="md" fullWidth>
-        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Holding Deals ({holdDrill?.rows.length ?? 0})<LivePill /></Typography><IconButton onClick={() => setHoldDrill(null)}><Close /></IconButton></Stack></DialogTitle>
-        <DialogContent dividers>
+        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Holding Deals ({holdDrill?.rows.length ?? 0})<LivePill /></Typography><Tooltip title="Close"><IconButton onClick={() => setHoldDrill(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
+        <DialogContent dividers sx={{ overflowX: 'auto' }}>
           {holdDrill?.loading && <LinearProgress sx={{ mb: 1 }} />}
           <Table size="small" stickyHeader>
             <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}><TableCell>Customer</TableCell><TableCell>Agency</TableCell><TableCell>Project</TableCell><TableCell align="right">Value</TableCell><TableCell>Sales</TableCell></TableRow></TableHead>
@@ -539,7 +539,7 @@ export default function DashboardPage() {
 
       {/* ── Holding inline info modal ── */}
       <Dialog open={!!holdInfo} onClose={() => setHoldInfo(null)} maxWidth="xs" fullWidth>
-        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Holding Deal</Typography><IconButton onClick={() => setHoldInfo(null)}><Close /></IconButton></Stack></DialogTitle>
+        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Holding Deal</Typography><Tooltip title="Close"><IconButton onClick={() => setHoldInfo(null)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
         <DialogContent dividers>
           {holdInfo && (
             <Stack spacing={1.25}>
@@ -564,7 +564,7 @@ export default function DashboardPage() {
 
       {/* ── Activity breakdown drill ── */}
       <Dialog open={actDrill} onClose={() => setActDrill(false)} maxWidth="xs" fullWidth>
-        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Total Salespeople Activity Today<LivePill /></Typography><IconButton onClick={() => setActDrill(false)}><Close /></IconButton></Stack></DialogTitle>
+        <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center"><Typography fontWeight={700}>Total Salespeople Activity Today<LivePill /></Typography><Tooltip title="Close"><IconButton onClick={() => setActDrill(false)} aria-label="Close"><Close /></IconButton></Tooltip></Stack></DialogTitle>
         <DialogContent dividers>
           {ov && (
             <Stack spacing={1}>

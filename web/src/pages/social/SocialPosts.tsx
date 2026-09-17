@@ -83,14 +83,14 @@ export default function SocialPosts() {
                 <TableCell><Typography variant="body2" noWrap sx={{ maxWidth: 320 }}>{p.body?.slice(0, 80) || '(no text)'}</Typography></TableCell>
                 <TableCell>
                   <Stack direction="row" spacing={0.25}>
-                    {[...new Set((p.targets ?? []).map((t: any) => t.platform))].map((pl: any) => <span key={pl} title={pl}>{PLATFORM_META[pl as Platform]?.emoji}</span>)}
+                    {[...new Set((p.targets ?? []).map((t: any) => t.platform))].map((pl: any) => <span key={pl} role="img" aria-label={PLATFORM_META[pl as Platform]?.label ?? pl} title={PLATFORM_META[pl as Platform]?.label ?? pl}>{PLATFORM_META[pl as Platform]?.emoji}</span>)}
                   </Stack>
                 </TableCell>
                 <TableCell><Chip size="small" color={statusColor(p.status)} label={statusLabel(p.status)} /></TableCell>
                 <TableCell><Typography variant="caption">{formatDateTime(p.createdAt)}</Typography></TableCell>
                 <TableCell align="right" onClick={(e) => e.stopPropagation()}>
                   {(p.status === 'failed' || p.status === 'partially_published') && (
-                    <Tooltip title="Retry failed"><IconButton size="small" onClick={() => retry(p.id)}><ReplayRoundedIcon fontSize="small" /></IconButton></Tooltip>
+                    <Tooltip title="Retry failed"><IconButton size="small" aria-label="Retry failed targets" onClick={() => retry(p.id)}><ReplayRoundedIcon fontSize="small" /></IconButton></Tooltip>
                   )}
                 </TableCell>
               </TableRow>
@@ -113,7 +113,7 @@ export default function SocialPosts() {
           Post details
           {detail && <Chip size="small" sx={{ ml: 1 }} color={statusColor(detail.status)} label={statusLabel(detail.status)} />}
           <Box sx={{ flex: 1 }} />
-          <IconButton size="small" onClick={() => setOpenId(null)}><CloseRoundedIcon fontSize="small" /></IconButton>
+          <Tooltip title="Close"><IconButton size="small" aria-label="Close" onClick={() => setOpenId(null)}><CloseRoundedIcon fontSize="small" /></IconButton></Tooltip>
         </DialogTitle>
         <DialogContent dividers>
           {detail && <>
@@ -129,7 +129,7 @@ export default function SocialPosts() {
                     {t.errorMessage && <Typography variant="caption" color="error.main">{t.errorMessage}</Typography>}
                   </Box>
                   <Chip size="small" color={statusColor(t.status)} label={statusLabel(t.status)} />
-                  {t.remoteUrl && <IconButton size="small" component={Link} href={t.remoteUrl} target="_blank" rel="noopener"><OpenInNewRoundedIcon fontSize="small" /></IconButton>}
+                  {t.remoteUrl && <Tooltip title="Open published post"><IconButton size="small" aria-label={`Open the published post on ${PLATFORM_META[t.platform as Platform]?.label ?? t.platform}`} component={Link} href={t.remoteUrl} target="_blank" rel="noopener"><OpenInNewRoundedIcon fontSize="small" /></IconButton></Tooltip>}
                 </Stack>
               ))}
             </Stack>

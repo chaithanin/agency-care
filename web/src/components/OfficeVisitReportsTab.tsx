@@ -115,7 +115,7 @@ export default function OfficeVisitReportsTab({ leadId }: { leadId: string }) {
         <DialogTitle>
           <Stack direction="row" justifyContent="space-between" alignItems="center">
             <Typography fontWeight={700}>Office Visit Report</Typography>
-            <IconButton onClick={() => setSel(null)}><CloseRoundedIcon /></IconButton>
+            <IconButton aria-label="Close" onClick={() => setSel(null)}><CloseRoundedIcon /></IconButton>
           </Stack>
         </DialogTitle>
         <DialogContent dividers>

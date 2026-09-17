@@ -18,6 +18,7 @@ import { ExportPdfButton } from '../components/ExportPdfButton';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 
 interface User {
   id: string;
@@ -61,6 +62,8 @@ export default function UsersPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [editInitial, setEditInitial] = useState('');
+  const guardEdit = useUnsavedGuard(!!edit && !!editInitial && JSON.stringify(edit) !== editInitial);
 
   const canImpersonate = me && ['manager', 'super_admin', 'admin'].includes(me.role) && !me.isImpersonated;
 
@@ -253,7 +256,7 @@ export default function UsersPage() {
                     <Chip size="small" color={roleColor(u.role) as any} label={roleLabel[u.role] ?? u.role} />
                     {u.hasLimitedAccess && (
                       <Tooltip title="Seller has limited access to assigned agencies only">
-                        <LockIcon fontSize="small" color="warning" sx={{ display: 'flex' }} />
+                        <LockIcon fontSize="small" color="warning" titleAccess="Limited access" sx={{ display: 'flex' }} />
                       </Tooltip>
                     )}
                   </Stack>
@@ -273,22 +276,28 @@ export default function UsersPage() {
                   <Chip size="small" label={u.isActive ? t('usr.active') : t('usr.off')} color={u.isActive ? 'success' : 'default'} />
                 </TableCell>
                 <TableCell align="center">
-                  <IconButton size="small" title={t('common.edit')} onClick={() => { setError(''); setEdit({ ...u, additionalRoles: u.additionalRoles ?? [] }); setPhotoPreview(u.photoUrl ?? ''); }}>
-                    <EditIcon fontSize="small" />
-                  </IconButton>
-                  <IconButton size="small" title={t('usr.resetTitle')} onClick={() => { setError(''); setPwFor(u); setPw(''); }}>
-                    <KeyIcon fontSize="small" />
-                  </IconButton>
+                  <Tooltip title={t('common.edit')}>
+                    <IconButton size="small" aria-label={`${t('common.edit')} ${u.name}`} onClick={() => { setError(''); setEdit({ ...u, additionalRoles: u.additionalRoles ?? [] }); setEditInitial(JSON.stringify({ ...u, additionalRoles: u.additionalRoles ?? [] })); setPhotoPreview(u.photoUrl ?? ''); }}>
+                      <EditIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
+                  <Tooltip title={t('usr.resetTitle')}>
+                    <IconButton size="small" aria-label={`${t('usr.resetTitle')}: ${u.name}`} onClick={() => { setError(''); setPwFor(u); setPw(''); }}>
+                      <KeyIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
                   {canImpersonate && u.id !== me?.id && (
                     <Tooltip title={t('usr.viewAsUser')}>
-                      <IconButton size="small" color="warning" onClick={() => handleImpersonate(u)}>
+                      <IconButton size="small" color="warning" aria-label={`${t('usr.viewAsUser')}: ${u.name}`} onClick={() => handleImpersonate(u)}>
                         <VisibilityRoundedIcon fontSize="small" />
                       </IconButton>
                     </Tooltip>
                   )}
-                  <IconButton size="small" color="error" title="Delete user" onClick={() => { setError(''); setDeleteFor(u); }}>
-                    <DeleteIcon fontSize="small" />
-                  </IconButton>
+                  <Tooltip title="Delete user">
+                    <IconButton size="small" color="error" aria-label={`Delete user ${u.name}`} onClick={() => { setError(''); setDeleteFor(u); }}>
+                      <DeleteIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
                 </TableCell>
               </TableRow>
             ))}
@@ -346,7 +355,7 @@ export default function UsersPage() {
       </Dialog>
 
       {/* Edit user */}
-      <Dialog open={!!edit} onClose={() => setEdit(null)} fullWidth maxWidth="sm">
+      <Dialog open={!!edit} onClose={guardEdit(() => { setEdit(null); setPhotoPreview(''); })} fullWidth maxWidth="sm">
         <DialogTitle>{t('common.edit')}: {edit?.email}</DialogTitle>
         <DialogContent>
           {edit && (
@@ -449,7 +458,7 @@ export default function UsersPage() {
           )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => { setEdit(null); setPhotoPreview(''); }}>{t('common.cancel')}</Button>
+          <Button onClick={guardEdit(() => { setEdit(null); setPhotoPreview(''); })}>{t('common.cancel')}</Button>
           <Button variant="contained" onClick={saveEdit} disabled={saving}>{t('common.save')}</Button>
         </DialogActions>
       </Dialog>

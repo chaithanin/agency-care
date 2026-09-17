@@ -10,6 +10,7 @@ import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded';
 import { api, errMsg } from '../api/client';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
+import ResponsiveFilters from '../components/ResponsiveFilters';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import TablePager from '../components/TablePager';
 import { usePagination } from '../hooks/usePagination';
@@ -166,9 +167,13 @@ export default function SalesAgencyListPage() {
           <TextField
             size="small" value={q} onChange={(e) => setQ(e.target.value)}
             placeholder="Search — name / code / province / phone / email / contact"
-            sx={{ flex: 1, minWidth: 240 }}
+            sx={{ flex: 1, minWidth: { xs: '100%', sm: 240 } }}
             InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small" /></InputAdornment> }}
           />
+          {/* UX-012 — on small screens these selects move into a Filters bottom sheet */}
+          <ResponsiveFilters activeCount={[status, office, grade, classification].filter(Boolean).length}
+            onClear={() => { setStatus(''); setOffice(''); setGrade(''); setClassification(''); }}>
+          <Stack direction="row" gap={1} flexWrap="wrap" sx={{ display: { xs: 'flex', md: 'contents' } }}>
           {statusOpts.length > 0 && (
             <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 130 }}>
               <MenuItem value="">All</MenuItem>
@@ -191,6 +196,8 @@ export default function SalesAgencyListPage() {
               {classOpts.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
             </TextField>
           )}
+          </Stack>
+          </ResponsiveFilters>
           {hasFilter && <Button size="small" onClick={clearFilters}>Clear</Button>}
         </Stack>
       </Paper>

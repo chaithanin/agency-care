@@ -15,7 +15,8 @@ import PlaceIcon from '@mui/icons-material/Place';
 import AddIcon from '@mui/icons-material/Add';
 import { api, errMsg } from '../api/client';
 import ActivityDetailDialog from '../components/ActivityDetailDialog';
-import { statusColor, statusLabel } from '../utils/status';
+import { statusColor, statusLabel, statusIcon } from '../utils/status';
+import ResponsiveFilters from '../components/ResponsiveFilters';
 import { formatDate } from '../utils/format';
 import { ListSkeleton } from '../components/Skeletons';
 import EmptyState from '../components/EmptyState';
@@ -188,20 +189,25 @@ export default function SalePlanView() {
       <Paper sx={{ p: 1.5, mb: 2 }}>
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
           <Button size="small" variant="outlined" onClick={() => setWeekStart(startOfWeek(new Date()))}>Today</Button>
-          <IconButton size="small" onClick={() => shiftDays(-rangeLen)}><ChevronLeftIcon /></IconButton>
+          <Tooltip title="Previous period"><IconButton size="small" aria-label="Previous period" onClick={() => shiftDays(-rangeLen)}><ChevronLeftIcon /></IconButton></Tooltip>
           <Typography variant="body2" fontWeight={700} sx={{ minWidth: 150, textAlign: 'center' }}>{fmtRange(from, to)}</Typography>
-          <IconButton size="small" onClick={() => shiftDays(rangeLen)}><ChevronRightIcon /></IconButton>
+          <Tooltip title="Next period"><IconButton size="small" aria-label="Next period" onClick={() => shiftDays(rangeLen)}><ChevronRightIcon /></IconButton></Tooltip>
           <ToggleButtonGroup size="small" exclusive value={rangeMode} onChange={(_, v) => { if (v) setRangeMode(v); }} sx={{ ml: 1 }}>
             {(['week', '2weeks', 'month'] as RangeMode[]).map((m) => (
               <ToggleButton key={m} value={m} sx={{ textTransform: 'none', px: 1.5 }}>{RANGE_LABEL[m]}</ToggleButton>
             ))}
           </ToggleButtonGroup>
           <Box sx={{ flexGrow: 1 }} />
-          <MultiFilter label="Type" options={ALL_TYPE} selected={fType} onChange={setFType} />
-          <MultiFilter label="Key Activity" options={keyOptions} selected={fKey} onChange={setFKey} />
-          <MultiFilter label="Status" options={ALL_STATUS} selected={fStatus} onChange={setFStatus} />
-          <MultiFilter label="Customer" options={custOptions} selected={fCustomer} onChange={setFCustomer} />
-          <MultiFilter label="Owner" options={ownerOptions} selected={fOwner} onChange={setFOwner} />
+          <ResponsiveFilters
+            activeCount={[fType, fKey, fStatus, fCustomer, fOwner].filter((s) => s.size > 0).length}
+            onClear={() => { setFType(new Set()); setFKey(new Set()); setFStatus(new Set()); setFCustomer(new Set()); setFOwner(new Set()); }}
+          >
+            <MultiFilter label="Type" options={ALL_TYPE} selected={fType} onChange={setFType} />
+            <MultiFilter label="Key Activity" options={keyOptions} selected={fKey} onChange={setFKey} />
+            <MultiFilter label="Status" options={ALL_STATUS} selected={fStatus} onChange={setFStatus} />
+            <MultiFilter label="Customer" options={custOptions} selected={fCustomer} onChange={setFCustomer} />
+            <MultiFilter label="Owner" options={ownerOptions} selected={fOwner} onChange={setFOwner} />
+          </ResponsiveFilters>
           <Button size="small" variant="contained" color="success" startIcon={<DownloadIcon />} onClick={exportExcel} disabled={exporting}>{exporting ? 'Generating...' : 'Export Excel'}</Button>
         </Stack>
         <Stack direction="row" spacing={2} alignItems="center" sx={{ mt: 1 }}>
@@ -423,9 +429,9 @@ function PendingPlansDialog({ cell, onClose, onMoved }: { cell: { empId: string;
 
 function ActivityChip({ a, onClick }: { a: Activity; onClick: () => void }) {
   return (
-    <Tooltip title={`${a.title} · ${a.customerName} · ${a.status.replace(/_/g, ' ')}`}>
+    <Tooltip title={`${a.title} · ${a.customerName} · ${statusLabel(a.status)} · ${a.type}`}>
       <Box onClick={onClick} sx={{ p: 0.5, mb: 0.5, borderRadius: 1, bgcolor: 'action.hover', borderLeft: '3px solid', borderLeftColor: statusBorder(a.status), cursor: 'pointer', '&:hover': { bgcolor: 'action.selected' } }}>
-        <Typography variant="caption" fontWeight={600} noWrap sx={{ display: 'block', fontSize: 10 }}>{a.title || a.customerName}</Typography>
+        <Typography variant="caption" fontWeight={600} noWrap sx={{ display: 'block', fontSize: 10 }}>{statusIcon(a.status)} {a.title || a.customerName}</Typography>
         <Stack direction="row" spacing={0.3} alignItems="center">
           <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: TYPE_COLOR[a.type] ?? '#999' }} />
           <Typography variant="caption" color="text.secondary" noWrap sx={{ fontSize: 9 }}>{a.keyActivity || a.type}</Typography>

@@ -56,7 +56,7 @@ export default function NotificationSettingsPage() {
       {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
 
       {Object.entries(grouped).map(([group, rows]) => (
-        <Paper key={group} sx={{ mb: 2, borderRadius: 3, overflow: 'hidden' }}>
+        <Paper key={group} sx={{ mb: 2, borderRadius: 3, overflowX: 'auto' }}>
           <Box sx={{ px: 2, py: 1, bgcolor: 'action.hover' }}><Typography fontWeight={800}>{data.groups[group] ?? group}</Typography></Box>
           <Table size="small">
             <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}>

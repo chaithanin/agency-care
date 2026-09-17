@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { toast } from './toast';
 import {
   Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent,
-  DialogTitle, Divider, IconButton, Stack, Typography,
+  DialogTitle, Divider, IconButton, Stack, Tooltip, Typography,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import EditIcon from '@mui/icons-material/Edit';
@@ -74,7 +74,9 @@ export default function AgencyInfoDialog({
               {/* ไม่โชว์ป้าย legacy — ตอนนี้ agency ทุกตัวเป็น legacy ป้ายจึงไม่ได้บอกอะไร */}
             </Stack>
           </Box>
-          <IconButton size="small" onClick={onClose}><CloseIcon /></IconButton>
+          <Tooltip title="Close">
+            <IconButton size="small" aria-label="Close" onClick={onClose}><CloseIcon /></IconButton>
+          </Tooltip>
         </DialogTitle>
 
         <DialogContent dividers>

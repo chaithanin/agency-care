@@ -18,7 +18,7 @@ export default function WorkflowProgressBar({ wf }: { wf: WorkflowProgress | nul
           label={wf.percent === 100 ? 'Completed' : `${wf.percent}% · ${wf.currentLabel}`} />
       </Stack>
 
-      <LinearProgress variant="determinate" value={wf.percent} sx={{ height: 8, borderRadius: 4, mb: 1.5 }} />
+      <LinearProgress variant="determinate" value={wf.percent} aria-label={`Workflow ${wf.percent}% complete`} sx={{ height: 8, borderRadius: 4, mb: 1.5 }} />
 
       {/* stepper ●────●────● */}
       <Stack direction="row" spacing={0} sx={{ overflowX: 'auto', pb: 0.5 }}>
@@ -26,8 +26,9 @@ export default function WorkflowProgressBar({ wf }: { wf: WorkflowProgress | nul
           <Stack key={s.key} direction="row" alignItems="center" sx={{ flexShrink: 0 }}>
             <Stack alignItems="center" sx={{ minWidth: 68 }}>
               {s.done
-                ? <CheckCircleIcon fontSize="small" color="success" />
-                : <RadioButtonUncheckedIcon fontSize="small" color={s.key === wf.currentStep ? 'primary' : 'disabled'} />}
+                ? <CheckCircleIcon fontSize="small" color="success" titleAccess="Done" />
+                : <RadioButtonUncheckedIcon fontSize="small" color={s.key === wf.currentStep ? 'primary' : 'disabled'}
+                    titleAccess={s.key === wf.currentStep ? 'Current step' : 'Not started'} />}
               <Typography variant="caption" sx={{ fontSize: 10, mt: 0.3, textAlign: 'center' }}
                 color={s.done ? 'success.main' : s.key === wf.currentStep ? 'primary.main' : 'text.disabled'}
                 fontWeight={s.key === wf.currentStep ? 700 : 400}>

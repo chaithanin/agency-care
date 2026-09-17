@@ -800,7 +800,7 @@ function AgencyDetailDialog({ agency, onClose }: { agency: AgActivityRow | null;
               {agency.zone && <Chip size="small" label={agency.zone} variant="outlined" />}
             </Stack>
             <Typography variant="caption" color="text.secondary">{agency.code}</Typography>
-            <IconButton onClick={onClose} sx={{ position: 'absolute', right: 8, top: 8 }}><Close /></IconButton>
+            <Tooltip title="Close"><IconButton onClick={onClose} aria-label="Close" sx={{ position: 'absolute', right: 8, top: 8 }}><Close /></IconButton></Tooltip>
           </DialogTitle>
           <DialogContent dividers>
             <Grid container spacing={2}>
@@ -913,7 +913,7 @@ function AgencyMiniDialog({ agencyId, name, onClose }: { agencyId: string | null
           {info?.zone && <Chip size="small" label={info.zone} variant="outlined" />}
         </Stack>
         {info?.code && <Typography variant="caption" color="text.secondary">{info.code}</Typography>}
-        <IconButton onClick={onClose} sx={{ position: 'absolute', right: 8, top: 8 }}><Close /></IconButton>
+        <Tooltip title="Close"><IconButton onClick={onClose} aria-label="Close" sx={{ position: 'absolute', right: 8, top: 8 }}><Close /></IconButton></Tooltip>
       </DialogTitle>
       <DialogContent dividers>
         {loading && !info ? (

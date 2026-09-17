@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Box, Paper, Typography, Stack, Chip, Button, Avatar, IconButton, Tooltip, Divider, Menu, MenuItem,
-  CircularProgress, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Breadcrumbs, Link as MuiLink,
+  CircularProgress, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
 } from '@mui/material';
 import LinkRoundedIcon from '@mui/icons-material/LinkRounded';
 import ScienceRoundedIcon from '@mui/icons-material/ScienceRounded';
@@ -9,13 +9,14 @@ import RefreshRoundedIcon from '@mui/icons-material/Refresh';
 import LinkOffRoundedIcon from '@mui/icons-material/LinkOffRounded';
 import AutorenewRoundedIcon from '@mui/icons-material/AutorenewRounded';
 import FactCheckRoundedIcon from '@mui/icons-material/FactCheckRounded';
-import { useSearchParams, useNavigate } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { api, errMsg } from '../../api/client';
 import { statusColor } from '../../utils/status';
 import { formatDate } from '../../utils/format';
 import { confirmAction } from '../../components/confirm';
 import EmptyState from '../../components/EmptyState';
 import LoadError from '../../components/LoadError';
+import PageBreadcrumbs from '../../components/PageBreadcrumbs';
 import { TableSkeleton } from '../../components/Skeletons';
 import { toast } from '../../components/toast';
 import { useRealtime } from '../../realtime/realtime';
@@ -44,7 +45,6 @@ export default function SocialSettingsPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [addAnchor, setAddAnchor] = useState<null | HTMLElement>(null);
   const [sp, setSp] = useSearchParams();
-  const navigate = useNavigate();
 
   const load = () => {
     setLoading(true);
@@ -83,11 +83,7 @@ export default function SocialSettingsPage() {
 
   return (
     <Box sx={{ p: { xs: 1.5, md: 2 } }}>
-      <Breadcrumbs sx={{ mb: 1 }}>
-        <MuiLink underline="hover" color="inherit" onClick={() => navigate('/settings')} sx={{ cursor: 'pointer' }}>Settings</MuiLink>
-        <Typography color="text.secondary">Integrations</Typography>
-        <Typography color="text.primary">Social Media</Typography>
-      </Breadcrumbs>
+      <PageBreadcrumbs items={[{ label: 'Settings', to: '/settings' }, { label: 'Integrations' }, { label: 'Social Media' }]} />
 
       <Stack direction="row" alignItems="center" sx={{ mb: 0.5 }}>
         <Typography variant="h5" fontWeight={800} sx={{ flex: 1 }}>Social Media Connections</Typography>
@@ -153,10 +149,10 @@ export default function SocialSettingsPage() {
                       {busy === a.id ? <CircularProgress size={18} /> : (
                         <Stack direction="row" justifyContent="flex-end">
                           {needsReauth
-                            ? <Tooltip title="Reconnect"><IconButton size="small" color="warning" onClick={() => connect(a.platform)}><AutorenewRoundedIcon fontSize="small" /></IconButton></Tooltip>
-                            : <Tooltip title="Test connection"><IconButton size="small" onClick={() => test(a.id)}><FactCheckRoundedIcon fontSize="small" /></IconButton></Tooltip>}
-                          <Tooltip title="Refresh"><IconButton size="small" onClick={() => test(a.id)}><RefreshRoundedIcon fontSize="small" /></IconButton></Tooltip>
-                          <Tooltip title="Disconnect"><IconButton size="small" color="error" onClick={() => disconnect(a)}><LinkOffRoundedIcon fontSize="small" /></IconButton></Tooltip>
+                            ? <Tooltip title="Reconnect"><IconButton size="small" color="warning" aria-label={`Reconnect ${a.accountName}`} onClick={() => connect(a.platform)}><AutorenewRoundedIcon fontSize="small" /></IconButton></Tooltip>
+                            : <Tooltip title="Test connection"><IconButton size="small" aria-label={`Test connection for ${a.accountName}`} onClick={() => test(a.id)}><FactCheckRoundedIcon fontSize="small" /></IconButton></Tooltip>}
+                          <Tooltip title="Refresh"><IconButton size="small" aria-label={`Refresh ${a.accountName}`} onClick={() => test(a.id)}><RefreshRoundedIcon fontSize="small" /></IconButton></Tooltip>
+                          <Tooltip title="Disconnect"><IconButton size="small" color="error" aria-label={`Disconnect ${a.accountName}`} onClick={() => disconnect(a)}><LinkOffRoundedIcon fontSize="small" /></IconButton></Tooltip>
                         </Stack>
                       )}
                     </TableCell>

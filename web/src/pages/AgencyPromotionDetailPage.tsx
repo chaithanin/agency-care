@@ -24,6 +24,7 @@ import {
 } from '../utils/promotionDoc';
 import { formatDate, formatDateTime } from '../utils/format';
 import LoadError from '../components/LoadError';
+import PageBreadcrumbs from '../components/PageBreadcrumbs';
 
 const LONG_DATE: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long', year: 'numeric' };
 
@@ -90,6 +91,7 @@ export default function AgencyPromotionDetailPage() {
     <Box>
       <style>{PRINT_STYLE}</style>
 
+      <PageBreadcrumbs items={[{ label: 'Promotions', to: '/agency-care/promotions' }, { label: promo.promotionNumber }]} />
       <Stack direction="row" alignItems="flex-start" spacing={1} mb={2} flexWrap="wrap" gap={1}>
         <Button startIcon={<ArrowBackIcon />} onClick={() => navigate('/agency-care/promotions')} sx={{ mt: 0.5 }}>
           Back

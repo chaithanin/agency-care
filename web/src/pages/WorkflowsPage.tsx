@@ -17,12 +17,16 @@ import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
+import { useDraft } from '../hooks/useDraft';
 
 interface Step { title: string; tag?: string; offsetDays?: number; description?: string }
 interface Template { id: string; name: string; description?: string; category?: string; steps: Step[] }
 interface WfTask { id: string; title: string; status: string; tag?: string; dueDate?: string; workflowStep?: number }
 interface Instance { id: string; name: string; entityType?: string; entityId?: string; status: string; currentStep: number; totalSteps: number; assignedToId?: string; createdAt: string; tasks: WfTask[] }
 interface Emp { id: string; name: string; code: string }
+
+type TplForm = { name: string; category: string; description: string; steps: Step[] };
+const EMPTY_TPL: TplForm = { name: '', category: 'general', description: '', steps: [{ title: '', tag: '', offsetDays: 0 }] };
 
 const TAGS = ['', 'call', 'visit', 'orientation', 'customer', 'followup', 'followup_hold', 'delivery', 'event', 'other'];
 const CATEGORIES = ['general', 'agency', 'customer', 'onboarding', 'appointment'];
@@ -41,7 +45,12 @@ export default function WorkflowsPage() {
 
   // template editor
   const [tplOpen, setTplOpen] = useState(false);
-  const [tplForm, setTplForm] = useState<{ name: string; category: string; description: string; steps: Step[] }>({ name: '', category: 'general', description: '', steps: [{ title: '', tag: '', offsetDays: 0 }] });
+  const [tplForm, setTplForm] = useState<TplForm>({ ...EMPTY_TPL });
+  const tplDirty = JSON.stringify(tplForm) !== JSON.stringify(EMPTY_TPL);
+  // No close guard: the template form survives closing the dialog; the draft covers refresh/navigation loss.
+  const tplDraft = useDraft<TplForm>('new-workflow-template', tplForm, tplOpen);
+  const [tplDraftHandled, setTplDraftHandled] = useState(false);
+  const showTplRestore = tplOpen && !tplDraftHandled && !!tplDraft.saved && !tplDirty;
 
   // run dialog
   const [runOpen, setRunOpen] = useState(false);
@@ -72,7 +81,8 @@ export default function WorkflowsPage() {
     try {
       await api.post('/workflows/templates', { ...tplForm, steps: tplForm.steps.filter(s => s.title.trim()) });
       setTplOpen(false);
-      setTplForm({ name: '', category: 'general', description: '', steps: [{ title: '', tag: '', offsetDays: 0 }] });
+      setTplForm({ ...EMPTY_TPL });
+      tplDraft.clear();
       load();
     } catch (err) { setDialogError(errMsg(err)); }
     finally { setSaving(false); }
@@ -245,6 +255,15 @@ export default function WorkflowsPage() {
         <DialogTitle>Create Workflow Template</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
+            {showTplRestore && (
+              <Alert severity="info"
+                action={<>
+                  <Button color="inherit" size="small" onClick={() => { if (tplDraft.saved) setTplForm({ ...EMPTY_TPL, ...tplDraft.saved }); setTplDraftHandled(true); }}>Restore</Button>
+                  <Button color="inherit" size="small" onClick={() => { tplDraft.clear(); setTplDraftHandled(true); }}>Discard</Button>
+                </>}>
+                You have an unsaved template draft from before.
+              </Alert>
+            )}
             {dialogError && <Alert severity="error">{dialogError}</Alert>}
             <TextField label="Template name" required value={tplForm.name} onChange={e => setTplForm({ ...tplForm, name: e.target.value })} fullWidth />
             <FormControl fullWidth size="small">
@@ -266,7 +285,7 @@ export default function WorkflowsPage() {
                   </Select>
                 </FormControl>
                 <TextField size="small" label="+days" type="number" inputProps={{ min: 0 }} value={s.offsetDays ?? 0} onChange={e => { const st = [...tplForm.steps]; st[i] = { ...st[i], offsetDays: Number(e.target.value) }; setTplForm({ ...tplForm, steps: st }); }} sx={{ width: 80 }} />
-                <IconButton size="small" onClick={() => setTplForm({ ...tplForm, steps: tplForm.steps.filter((_, j) => j !== i) })}><DeleteIcon fontSize="small" /></IconButton>
+                <Tooltip title="Remove step"><IconButton size="small" aria-label={`Remove step ${i + 1}`} onClick={() => setTplForm({ ...tplForm, steps: tplForm.steps.filter((_, j) => j !== i) })}><DeleteIcon fontSize="small" /></IconButton></Tooltip>
               </Stack>
             ))}
             <Button size="small" startIcon={<AddIcon />} onClick={() => setTplForm({ ...tplForm, steps: [...tplForm.steps, { title: '', tag: '', offsetDays: 0 }] })}>Add step</Button>

@@ -152,9 +152,9 @@ export default function DocsPage() {
           </FormControl>
           <TextField size="small" label="Year" type="number" value={filterYear}
             onChange={(e) => setFilterYear(e.target.value)} sx={{ width: 100 }} />
-          <Button size="small" variant="contained" onClick={fetchList}><Search /></Button>
+          <Button size="small" variant="contained" aria-label="Search documents" onClick={fetchList}><Search /></Button>
           <ExportPdfButton tableId="docs-table" filename="documents" title="Documents" size="small" />
-          <Tooltip title="Refresh"><IconButton size="small" onClick={() => { fetchList(); fetchDashboard(); }}><Refresh /></IconButton></Tooltip>
+          <Tooltip title="Refresh"><IconButton size="small" aria-label="Refresh" onClick={() => { fetchList(); fetchDashboard(); }}><Refresh /></IconButton></Tooltip>
         </Box>
       </Paper>
 
@@ -195,7 +195,7 @@ export default function DocsPage() {
                     <TableCell>
                       <Box display="flex" gap={0.5}>
                         {['employee','supervisor','manager'].map((t) => (
-                          signedTypes.has(t) ? <Chip key={t} label={t[0].toUpperCase()} size="small" color="success" sx={{ fontSize: 10, height: 18 }} /> : null
+                          signedTypes.has(t) ? <Chip key={t} label={t[0].toUpperCase()} title={`Signed by ${t}`} aria-label={`Signed by ${t}`} size="small" color="success" sx={{ fontSize: 10, height: 18 }} /> : null
                         ))}
                         {!signedTypes.size && <Typography variant="caption" color="text.secondary">—</Typography>}
                       </Box>

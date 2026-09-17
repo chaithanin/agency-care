@@ -84,7 +84,7 @@ export default function NotificationCenter() {
   return (
     <>
       <Tooltip title="Notifications">
-        <IconButton onClick={onOpen}
+        <IconButton onClick={onOpen} aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
           sx={{ color: 'text.secondary', border: '1px solid', borderColor: 'divider', borderRadius: 2.5, px: 1 }}>
           <Badge badgeContent={unread > 0 ? unread : undefined} color="error" max={99}>
             <NotificationsRoundedIcon fontSize="small" />
@@ -123,7 +123,7 @@ export default function NotificationCenter() {
               <ListItemButton key={n.id} onClick={() => onItem(n)}
                 sx={{ px: 2, alignItems: 'flex-start', bgcolor: n.read ? 'transparent' : 'action.hover' }}>
                 <Box sx={{ width: 8, display: 'flex', justifyContent: 'center', pt: 0.9, mr: 1 }}>
-                  {!n.read && <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: 'primary.main' }} />}
+                  {!n.read && <Box role="img" aria-label="Unread" title="Unread" sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: 'primary.main' }} />}
                 </Box>
                 <ListItemText
                   primary={<Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>

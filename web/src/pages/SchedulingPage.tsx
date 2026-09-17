@@ -474,7 +474,7 @@ export default function SchedulingPage() {
                 <Typography variant="subtitle1" fontWeight={700}>
                   {t('sched.companyHolidays')}
                 </Typography>
-                <IconButton size="small">
+                <IconButton size="small" aria-label={holidayOpen ? 'Collapse company holidays' : 'Expand company holidays'} aria-expanded={holidayOpen}>
                   {holidayOpen ? <ExpandLessIcon /> : <ExpandMoreIcon />}
                 </IconButton>
               </Stack>
@@ -482,11 +482,11 @@ export default function SchedulingPage() {
                 <Box sx={{ px: 2, pb: 2 }}>
                   {holidayLoading && <LinearProgress sx={{ mb: 1 }} />}
                   <Stack direction="row" alignItems="center" justifyContent="center" spacing={1} mb={1.5}>
-                    <IconButton size="small" onClick={(e) => { e.stopPropagation(); prevHolidayMonth(); }}>
+                    <IconButton size="small" aria-label="Previous month" onClick={(e) => { e.stopPropagation(); prevHolidayMonth(); }}>
                       <ChevronLeftIcon />
                     </IconButton>
                     <Typography fontWeight={600}>{holidayMonth}</Typography>
-                    <IconButton size="small" onClick={(e) => { e.stopPropagation(); nextHolidayMonth(); }}>
+                    <IconButton size="small" aria-label="Next month" onClick={(e) => { e.stopPropagation(); nextHolidayMonth(); }}>
                       <ChevronRightIcon />
                     </IconButton>
                   </Stack>
@@ -543,7 +543,7 @@ export default function SchedulingPage() {
                 <Typography variant="subtitle1" fontWeight={700}>
                   {t('sched.monthlyTargets')}
                 </Typography>
-                <IconButton size="small">
+                <IconButton size="small" aria-label={targetsOpen ? 'Collapse monthly targets' : 'Expand monthly targets'} aria-expanded={targetsOpen}>
                   {targetsOpen ? <ExpandLessIcon /> : <ExpandMoreIcon />}
                 </IconButton>
               </Stack>

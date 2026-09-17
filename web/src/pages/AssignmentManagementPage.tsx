@@ -582,7 +582,7 @@ function PlanDetailPanel({
                   <TableCell align="center">
                     {!v.isCurrent && ['draft', 'pending_approval'].includes(plan.status) && (
                       <Tooltip title={`${t('aa.rollbackTo')} v${v.versionNo}`}>
-                        <IconButton size="small" onClick={() => rollback(v.id)} disabled={loading}>
+                        <IconButton size="small" aria-label={`${t('aa.rollbackTo')} v${v.versionNo}`} onClick={() => rollback(v.id)} disabled={loading}>
                           <Undo fontSize="small" />
                         </IconButton>
                       </Tooltip>
@@ -927,6 +927,7 @@ export default function AssignmentManagementPage() {
                   <Tooltip title="Delete">
                     <IconButton
                       size="small"
+                      aria-label={`Delete plan ${p.period}`}
                       onClick={(e) => {
                         e.stopPropagation();
                         handleDeletePlan(p.id);

@@ -113,6 +113,7 @@ export default function WorkflowBoardPage() {
                       </Typography>
                     </Stack>
                     <LinearProgress variant="determinate" value={s.avgPercent} color={barColor(s.avgPercent)}
+                      aria-label={`${s.sales || 'Sales'} progress ${s.avgPercent}%`}
                       sx={{ height: 7, borderRadius: 4 }} />
                   </Box>
                 ))}
@@ -144,7 +145,7 @@ export default function WorkflowBoardPage() {
               ))}
             </Stack>
           ) : (
-            <Paper>
+            <Paper sx={{ overflowX: 'auto' }}>
               <Table size="small">
                 <TableHead>
                   <TableRow>

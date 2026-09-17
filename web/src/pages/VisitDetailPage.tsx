@@ -59,6 +59,8 @@ import { OFFICE_PURPOSES } from '../constants/purposes';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate } from '../utils/format';
 import LoadError from '../components/LoadError';
+import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 
 const fmtClock = (d: string) => new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
@@ -276,6 +278,7 @@ export default function VisitDetailPage() {
 
   return (
     <Box>
+      <PageBreadcrumbs items={[{ label: 'Activity Plan', to: '/plans' }, { label: plan.agency.name }]} />
       <Paper sx={{ p: 2, mb: 2 }}>
         <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'flex-start' }} spacing={1}>
           <Box>
@@ -462,6 +465,13 @@ function CheckedInSection({
   const [nextVisitDate, setNextVisitDate] = useState(plan.report?.nextVisitDate ? plan.report.nextVisitDate.slice(0, 10) : '');
   const [savingReport, setSavingReport] = useState(false);
   const [savingContact, setSavingContact] = useState(false);
+  const reportDirty = JSON.stringify([purposes, visitType, newLeads, summary, conversation, problems, actionPlan, nextVisitDate]) !== JSON.stringify([
+    plan.report?.purposes ?? [], plan.report?.visitType ?? 'visit_agency',
+    plan.report?.newLeads != null ? String(plan.report.newLeads) : '',
+    plan.report?.summary ?? '', plan.report?.conversation ?? '', plan.report?.problems ?? '', plan.report?.actionPlan ?? '',
+    plan.report?.nextVisitDate ? plan.report.nextVisitDate.slice(0, 10) : '',
+  ]);
+  useUnsavedGuard(isSales && reportDirty, { page: true });
 
   // contact (person met)
   const [cName, setCName] = useState(checkin.contactName ?? '');
@@ -702,7 +712,7 @@ function CheckedInSection({
             {tasks.map((task) => (
               <ListItem key={task.id} divider
                 secondaryAction={
-                  <IconButton edge="end" onClick={() => toggleTask(task.id)} title={t('vd.toggleStatus')}>
+                  <IconButton edge="end" aria-label={t('vd.toggleStatus')} onClick={() => toggleTask(task.id)} title={t('vd.toggleStatus')}>
                     <Checkbox checked={task.status === 'done'} />
                   </IconButton>
                 }>
@@ -1134,6 +1144,10 @@ function RoutineVisitReportSection({
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
   const [reportSavedOpen, setReportSavedOpen] = useState(false);
+  const reportDirty = JSON.stringify([purposes, summary, result, problems]) !== JSON.stringify([
+    plan.report?.purposes ?? [], plan.report?.summary ?? '', plan.report?.conversation ?? '', plan.report?.problems ?? '',
+  ]);
+  useUnsavedGuard(isSales && reportDirty, { page: true });
 
   const togglePurpose = (k: string) => setPurposes((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
 

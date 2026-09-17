@@ -29,6 +29,8 @@ import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useDraft } from '../hooks/useDraft';
 
 interface Task {
   id: string;
@@ -70,6 +72,14 @@ const priorityLabel = (p: string) => PRIORITY_OPTIONS.find((o) => o.v === p)?.la
 const agingColor = (d: number) => d >= 6 ? '#B04A38' : d >= 4 ? '#E4762B' : d >= 2 ? '#B87A15' : '#157A5B';
 const typeIcon = (tp: string) => tp === 'ai' ? <SmartToyIcon fontSize="small" /> : tp === 'auto' ? <AutoAwesomeIcon fontSize="small" /> : <PersonIcon fontSize="small" />;
 
+const EMPTY_TASK_FORM = {
+  title: '', description: '', dueDate: '', priority: 'medium',
+  tag: '', customerName: '', agencyId: '', assignedToId: '', assigneeIds: [] as string[],
+  isRecurring: false, recurringFreq: 'weekly', recurringUntil: '',
+};
+type TaskForm = typeof EMPTY_TASK_FORM;
+type EditTaskForm = { title: string; description: string; dueDate: string; priority: string; tag: string; customerName: string; assignedToId: string };
+
 const TASK_TAGS = ['call', 'visit', 'orientation', 'customer', 'followup', 'followup_hold', 'delivery', 'event', 'meeting', 'training', 'internal', 'other'];
 
 export default function TasksPage() {
@@ -99,19 +109,23 @@ export default function TasksPage() {
 
   // ─── Create dialog ────────────────────────────────────────────────────────
   const [createOpen, setCreateOpen] = useState(false);
-  const [form, setForm] = useState({
-    title: '', description: '', dueDate: '', priority: 'medium',
-    tag: '', customerName: '', agencyId: '', assignedToId: '', assigneeIds: [] as string[],
-    isRecurring: false, recurringFreq: 'weekly', recurringUntil: '',
-  });
+  const [form, setForm] = useState<TaskForm>({ ...EMPTY_TASK_FORM });
   const [createError, setCreateError] = useState('');
   const [saving, setSaving] = useState(false);
+  // No close guard on this dialog: its form state survives closing, so nothing is lost on Cancel.
+  // The draft covers the real loss case (refresh / navigating away).
+  const createDirty = JSON.stringify(form) !== JSON.stringify(EMPTY_TASK_FORM);
+  const taskDraft = useDraft<TaskForm>('new-task', form, createOpen);
+  const [draftHandled, setDraftHandled] = useState(false);
+  const showRestore = createOpen && !draftHandled && !!taskDraft.saved && !createDirty;
 
   // ─── Edit dialog ──────────────────────────────────────────────────────────
   const [editOpen, setEditOpen] = useState(false);
   const [editTask, setEditTask] = useState<Task | null>(null);
-  const [editForm, setEditForm] = useState({ title: '', description: '', dueDate: '', priority: 'medium', tag: '', customerName: '', assignedToId: '' });
+  const [editForm, setEditForm] = useState<EditTaskForm>({ title: '', description: '', dueDate: '', priority: 'medium', tag: '', customerName: '', assignedToId: '' });
+  const [editInitial, setEditInitial] = useState<EditTaskForm | null>(null);
   const [editError, setEditError] = useState('');
+  const guardEdit = useUnsavedGuard(editOpen && !!editInitial && JSON.stringify(editForm) !== JSON.stringify(editInitial));
 
   const [followups, setFollowups] = useState<FollowUp[]>([]);
   const [followupMsg, setFollowupMsg] = useState('');
@@ -186,7 +200,8 @@ export default function TasksPage() {
         recurringUntil: form.isRecurring ? form.recurringUntil : undefined,
       });
       setCreateOpen(false);
-      setForm({ title: '', description: '', dueDate: '', priority: 'medium', tag: '', customerName: '', agencyId: '', assignedToId: '', assigneeIds: [], isRecurring: false, recurringFreq: 'weekly', recurringUntil: '' });
+      setForm({ ...EMPTY_TASK_FORM });
+      taskDraft.clear();
       load();
     } catch (e) { setCreateError(errMsg(e)); }
     finally { setSaving(false); }
@@ -194,12 +209,14 @@ export default function TasksPage() {
 
   const openEdit = (tk: Task) => {
     setEditTask(tk);
-    setEditForm({
+    const initial: EditTaskForm = {
       title: tk.title, description: tk.description ?? '',
       dueDate: tk.dueDate ? tk.dueDate.slice(0, 10) : '',
       priority: tk.priority, tag: tk.tag ?? '', customerName: tk.customerName ?? '',
       assignedToId: tk.assignedTo?.id ?? '',
-    });
+    };
+    setEditForm(initial);
+    setEditInitial(initial);
     setEditError(''); setEditOpen(true);
   };
 
@@ -354,7 +371,7 @@ export default function TasksPage() {
                       <Typography fontWeight={600} sx={{ textDecoration: tk.status === 'done' ? 'line-through' : 'none' }}>
                         {tk.title}
                       </Typography>
-                      {tk.isRecurring && <Tooltip title={t('task.recurring')}><RepeatIcon fontSize="small" color="action" /></Tooltip>}
+                      {tk.isRecurring && <Tooltip title={t('task.recurring')}><RepeatIcon fontSize="small" color="action" titleAccess={t('task.recurring')} /></Tooltip>}
                       <Chip size="small" label={priorityLabel(tk.priority)} color={statusColor(tk.priority, 'priority')} />
                       <Chip size="small" label={t(`tk.${tk.status}`)} color={statusColor(tk.status)} variant="outlined" />
                       <Chip size="small" label={t(`tk.${tk.type}`)} variant="outlined" />
@@ -384,31 +401,31 @@ export default function TasksPage() {
                   </Box>
                   <Stack direction="row" spacing={0.5}>
                     <Tooltip title={t('tk.editTooltip')}>
-                      <IconButton size="small" onClick={() => openEdit(tk)}><EditIcon fontSize="small" /></IconButton>
+                      <IconButton size="small" aria-label={t('tk.editTooltip')} onClick={() => openEdit(tk)}><EditIcon fontSize="small" /></IconButton>
                     </Tooltip>
                     {tk.status === 'pending' && (
                       <Tooltip title={t('tk.in_progress')}>
-                        <IconButton size="small" onClick={() => setStatus(tk.id, 'in_progress')}><PlayArrowIcon fontSize="small" /></IconButton>
+                        <IconButton size="small" aria-label={t('tk.in_progress')} onClick={() => setStatus(tk.id, 'in_progress')}><PlayArrowIcon fontSize="small" /></IconButton>
                       </Tooltip>
                     )}
                     {tk.status !== 'done' && tk.status !== 'cancelled' && (
                       <Tooltip title={t('tk.done')}>
-                        <IconButton size="small" color="success" onClick={() => setStatus(tk.id, 'done')}><CheckCircleOutlineIcon fontSize="small" /></IconButton>
+                        <IconButton size="small" color="success" aria-label={t('tk.done')} onClick={() => setStatus(tk.id, 'done')}><CheckCircleOutlineIcon fontSize="small" /></IconButton>
                       </Tooltip>
                     )}
                     {tk.status !== 'done' && tk.status !== 'cancelled' && (
                       <Tooltip title="Move to tomorrow">
-                        <IconButton size="small" onClick={() => moveTomorrow(tk.id)}><EventRepeatIcon fontSize="small" /></IconButton>
+                        <IconButton size="small" aria-label="Move to tomorrow" onClick={() => moveTomorrow(tk.id)}><EventRepeatIcon fontSize="small" /></IconButton>
                       </Tooltip>
                     )}
                     {tk.status !== 'done' && tk.status !== 'cancelled' && (
                       <Tooltip title="Can't do / Cancel (record reason)">
-                        <IconButton size="small" color="warning" onClick={() => { setCancelReason(''); setCancelFor(tk); }}><CancelIcon fontSize="small" /></IconButton>
+                        <IconButton size="small" color="warning" aria-label="Can't do / Cancel (record reason)" onClick={() => { setCancelReason(''); setCancelFor(tk); }}><CancelIcon fontSize="small" /></IconButton>
                       </Tooltip>
                     )}
                     {(tk.type === 'manual' || isAdmin) && (
                       <Tooltip title={t('tk.delete')}>
-                        <IconButton size="small" color="error" onClick={() => remove(tk.id)}><DeleteOutlineIcon fontSize="small" /></IconButton>
+                        <IconButton size="small" color="error" aria-label={t('tk.delete')} onClick={() => remove(tk.id)}><DeleteOutlineIcon fontSize="small" /></IconButton>
                       </Tooltip>
                     )}
                   </Stack>
@@ -442,7 +459,7 @@ export default function TasksPage() {
                     </Typography>
                     {fu.status !== 'done' && (
                       <Tooltip title={t('tk.markDone')}>
-                        <IconButton size="small" color="success" onClick={() => markFollowupDone(fu.id)}>
+                        <IconButton size="small" color="success" aria-label={t('tk.markDone')} onClick={() => markFollowupDone(fu.id)}>
                           <CheckCircleOutlineIcon fontSize="small" />
                         </IconButton>
                       </Tooltip>
@@ -498,7 +515,7 @@ export default function TasksPage() {
                     <TableCell align="right">
                       {fu.status !== 'done' && (
                         <Tooltip title={t('tk.markDone')}>
-                          <IconButton size="small" color="success" onClick={() => markFollowupDone(fu.id)}>
+                          <IconButton size="small" color="success" aria-label={t('tk.markDone')} onClick={() => markFollowupDone(fu.id)}>
                             <CheckCircleOutlineIcon fontSize="small" />
                           </IconButton>
                         </Tooltip>
@@ -519,6 +536,15 @@ export default function TasksPage() {
         <DialogTitle>{t('tk.addTitle')}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} mt={1}>
+            {showRestore && (
+              <Alert severity="info"
+                action={<>
+                  <Button color="inherit" size="small" onClick={() => { if (taskDraft.saved) setForm({ ...EMPTY_TASK_FORM, ...taskDraft.saved }); setDraftHandled(true); }}>Restore</Button>
+                  <Button color="inherit" size="small" onClick={() => { taskDraft.clear(); setDraftHandled(true); }}>Discard</Button>
+                </>}>
+                You have an unsaved task draft from before.
+              </Alert>
+            )}
             {createError && <Alert severity="error">{createError}</Alert>}
             <TextField label={t('tk.taskName')} value={form.title}
               onChange={(e) => setForm({ ...form, title: e.target.value })} required autoFocus size="small" />
@@ -609,7 +635,7 @@ export default function TasksPage() {
       </Dialog>
 
       {/* ─── Edit dialog ─── */}
-      <Dialog open={editOpen} onClose={() => setEditOpen(false)} fullWidth maxWidth="sm">
+      <Dialog open={editOpen} onClose={guardEdit(() => setEditOpen(false))} fullWidth maxWidth="sm">
         <DialogTitle>{t('tk.editTitle')}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} mt={1}>
@@ -652,7 +678,7 @@ export default function TasksPage() {
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setEditOpen(false)}>{t('common.cancel')}</Button>
+          <Button onClick={guardEdit(() => setEditOpen(false))}>{t('common.cancel')}</Button>
           <Button variant="contained" onClick={saveEdit} disabled={!editForm.title || saving}>{t('common.save')}</Button>
         </DialogActions>
       </Dialog>

@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Box, Paper, Typography, IconButton, Slide, Stack } from '@mui/material';
+import { Box, Paper, Typography, IconButton, Slide, Stack, Tooltip } from '@mui/material';
 import CloseRoundedIcon from '@mui/icons-material/Close';
 import NotificationsActiveRoundedIcon from '@mui/icons-material/NotificationsActiveRounded';
 import { useNavigate } from 'react-router-dom';
@@ -70,9 +70,11 @@ export default function NotificationToaster() {
                 <Typography variant="subtitle2" fontWeight={700} sx={{ lineHeight: 1.25 }}>{t.title}</Typography>
                 {t.body && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>{t.body}</Typography>}
               </Box>
-              <IconButton size="small" onClick={(e) => { e.stopPropagation(); remove(t.key); }} sx={{ mt: -0.25 }}>
-                <CloseRoundedIcon fontSize="small" />
-              </IconButton>
+              <Tooltip title="Dismiss">
+                <IconButton size="small" aria-label="Dismiss notification" onClick={(e) => { e.stopPropagation(); remove(t.key); }} sx={{ mt: -0.25 }}>
+                  <CloseRoundedIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
             </Paper>
           </Slide>
         ))}

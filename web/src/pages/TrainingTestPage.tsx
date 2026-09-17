@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   Divider, FormControl, FormControlLabel, Grid, MenuItem, Paper, Radio, RadioGroup, Stack, Tab,
@@ -13,6 +13,8 @@ import { formatDate } from '../utils/format';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useDraft } from '../hooks/useDraft';
 import {
   SOURCE_TYPES, TAttemptRow, TClientQuestion, TCourse, TQuestionInput, trainingTest,
 } from '../api/trainingTest';
@@ -163,6 +165,15 @@ function CreateCourseDialog({ onClose, onDone }: { onClose: () => void; onDone: 
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
+  // Unsaved-changes guard + auto-saved draft for a new course (UX-017).
+  const typed = !!(form.title.trim() || form.material.trim() || form.sourceRef.trim()
+    || questions.some((q) => q.prompt.trim() || q.options.some((o) => o.trim())));
+  const guard = useUnsavedGuard(typed);
+  const draftValue = useMemo(() => ({ form, questions }), [form, questions]);
+  const draft = useDraft('training-course-new', draftValue);
+  const [draftHandled, setDraftHandled] = useState(false);
+  const showRestore = !draftHandled && !!(draft.saved?.form?.title || draft.saved?.form?.material || draft.saved?.questions?.some((q) => q.prompt));
+
   const setQ = (i: number, patch: Partial<TQuestionInput>) => setQuestions((qs) => qs.map((q, j) => j === i ? { ...q, ...patch } : q));
   const setOpt = (i: number, oi: number, val: string) => setQuestions((qs) => qs.map((q, j) => j === i ? { ...q, options: q.options.map((o, k) => k === oi ? val : o) } : q));
 
@@ -171,15 +182,24 @@ function CreateCourseDialog({ onClose, onDone }: { onClose: () => void; onDone: 
     if (!form.material.trim()) { setErr('Enter the learning material.'); return; }
     if (!Number.isFinite(form.passingScore) || form.passingScore < 0 || form.passingScore > 100) { setErr('Passing % must be between 0 and 100.'); return; }
     setBusy(true); setErr('');
-    try { await trainingTest.create({ ...form, questions }); onDone(); }
+    try { await trainingTest.create({ ...form, questions }); draft.clear(); onDone(); }
     catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
 
   return (
-    <Dialog open onClose={onClose} maxWidth="md" fullWidth>
+    <Dialog open onClose={guard(onClose)} maxWidth="md" fullWidth>
       <DialogTitle>New Course</DialogTitle>
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 2 }}>{err}</Alert>}
+        {showRestore && (
+          <Alert severity="info" sx={{ mb: 1.5 }}
+            action={<>
+              <Button color="inherit" size="small" onClick={() => { if (draft.saved) { if (draft.saved.form) setForm(draft.saved.form); if (draft.saved.questions?.length) setQuestions(draft.saved.questions); } setDraftHandled(true); }}>Restore</Button>
+              <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
+            </>}>
+            You have an unsaved draft from before.
+          </Alert>
+        )}
         <Grid container spacing={2} sx={{ mt: 0 }}>
           <Grid item xs={12} sm={6}><TextField fullWidth size="small" label="Title" required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></Grid>
           <Grid item xs={6} sm={3}>
@@ -208,7 +228,7 @@ function CreateCourseDialog({ onClose, onDone }: { onClose: () => void; onDone: 
         ))}
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button onClick={guard(onClose)}>Cancel</Button>
         <Button variant="contained" disabled={busy || !form.title.trim() || !form.material.trim()} onClick={save}>Create</Button>
       </DialogActions>
     </Dialog>

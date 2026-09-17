@@ -7,6 +7,8 @@ import {
 import GroupsIcon from '@mui/icons-material/Groups';
 import { api, errMsg } from '../../api/client';
 import { lineContacts, AudienceQuery, AudienceResult } from '../../api/lineContacts';
+import { useUnsavedGuard } from '../../hooks/useUnsavedGuard';
+import { useDraft } from '../../hooks/useDraft';
 
 /**
  * New Announcement — 4 ขั้น
@@ -41,6 +43,14 @@ const PRIORITY_EMOJI: Record<string, string> = { low: '🔵', normal: '📢', hi
 /** hr / it / training เป็นข่าวภายใน — server ปฏิเสธถ้าเลือกผู้รับอื่นที่ไม่ใช่ Sales */
 const INTERNAL_TYPES = ['hr', 'it', 'training'];
 
+const BLANK_FORM = {
+  title: '', type: 'news', priority: 'normal', content: '',
+  imageUrl: '', buttons: [] as { label: string; url: string }[],
+  scheduleType: 'immediate', scheduledAt: '',
+  approvalRequired: false,
+};
+type WizardForm = typeof BLANK_FORM;
+
 export interface WizardEmployee { id: string; name: string; code: string }
 
 export default function BroadcastWizard({
@@ -53,18 +63,21 @@ export default function BroadcastWizard({
 }) {
   const [step, setStep] = useState(0);
   const [audience, setAudience] = useState<AudienceQuery>({ audienceType: 'sales' });
-  const [form, setForm] = useState({
-    title: '', type: 'news', priority: 'normal', content: '',
-    imageUrl: '', buttons: [] as { label: string; url: string }[],
-    scheduleType: 'immediate', scheduledAt: '',
-    approvalRequired: false,
-  });
+  const [form, setForm] = useState<WizardForm>({ ...BLANK_FORM });
   const [count, setCount] = useState<Omit<AudienceResult, 'contacts'> | null>(null);
   const [counting, setCounting] = useState(false);
   const [recipients, setRecipients] = useState<AudienceResult | null>(null);
   const [agencies, setAgencies] = useState<{ id: string; code: string; name?: string }[]>([]);
   const [err, setErr] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Unsaved-changes guard + auto-saved draft (UX-017) — a half-written announcement survives a refresh.
+  const formDirty = open && JSON.stringify(form) !== JSON.stringify(BLANK_FORM);
+  const guard = useUnsavedGuard(formDirty);
+  const draftValue = useMemo(() => ({ form, audience }), [form, audience]);
+  const draft = useDraft<{ form: WizardForm; audience: AudienceQuery }>('broadcast-wizard', draftValue, open);
+  const [draftHandled, setDraftHandled] = useState(false);
+  const showRestore = open && !draftHandled && !!draft.saved?.form && JSON.stringify(draft.saved.form) !== JSON.stringify(BLANK_FORM);
 
   useEffect(() => {
     if (!open) return;
@@ -122,6 +135,7 @@ export default function BroadcastWizard({
         audienceFilter: audience.audienceFilter ?? undefined,
         includeUnclassified: !!audience.includeUnclassified,
       });
+      draft.clear();
       onSaved();
       onClose();
     } catch (e) {
@@ -130,7 +144,7 @@ export default function BroadcastWizard({
   };
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
+    <Dialog open={open} onClose={guard(onClose)} maxWidth="md" fullWidth>
       <DialogTitle sx={{ pb: 0 }}>
         New Announcement
         <Stepper activeStep={step} sx={{ mt: 2 }}>
@@ -140,6 +154,15 @@ export default function BroadcastWizard({
 
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
+        {showRestore && (
+          <Alert severity="info" sx={{ mb: 1.5 }}
+            action={<>
+              <Button color="inherit" size="small" onClick={() => { if (draft.saved) { setForm({ ...BLANK_FORM, ...draft.saved.form }); if (draft.saved.audience) setAudience(draft.saved.audience); } setDraftHandled(true); }}>Restore</Button>
+              <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
+            </>}>
+            You have an unsaved draft from before.
+          </Alert>
+        )}
 
         {/* ── 1. Audience ── */}
         {step === 0 && (
@@ -322,7 +345,7 @@ export default function BroadcastWizard({
       </DialogContent>
 
       <DialogActions>
-        <Button onClick={onClose} disabled={saving}>Cancel</Button>
+        <Button onClick={guard(onClose)} disabled={saving}>Cancel</Button>
         <Box sx={{ flex: 1 }} />
         {step > 0 && <Button onClick={() => setStep((s) => s - 1)} disabled={saving}>Back</Button>}
         {step < 3 && <Button variant="contained" disabled={!canNext} onClick={() => setStep((s) => s + 1)}>Next</Button>}

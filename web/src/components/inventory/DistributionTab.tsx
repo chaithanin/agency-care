@@ -16,6 +16,7 @@ import LoadError from '../LoadError';
 import { TableSkeleton } from '../Skeletons';
 import { usePagination } from '../../hooks/usePagination';
 import TablePager from '../TablePager';
+import { useUnsavedGuard } from '../../hooks/useUnsavedGuard';
 
 interface Agency { id: string; code: string; name: string }
 
@@ -97,6 +98,8 @@ function RecordDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
   const [files, setFiles] = useState<File[]>([]);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [initialForm] = useState(() => JSON.stringify(form));
+  const guard = useUnsavedGuard(files.length > 0 || JSON.stringify(form) !== initialForm);
 
   useEffect(() => {
     api.get<Agency[]>('/agencies', { params: { take: 5000 } }).then((r) => setAgencies(r.data ?? [])).catch(() => {});
@@ -120,7 +123,7 @@ function RecordDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
   const ready = form.agencyId && form.itemId && form.locationId && Number(form.qty) > 0 && !qtyError && files.length > 0;
 
   return (
-    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+    <Dialog open onClose={guard(onClose)} maxWidth="sm" fullWidth>
       <DialogTitle>Record Distribution</DialogTitle>
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 2 }}>{err}</Alert>}
@@ -153,14 +156,14 @@ function RecordDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
               <input hidden type="file" multiple accept="image/*,application/pdf" onChange={(e) => setFiles(Array.from(e.target.files ?? []))} />
             </Button>
             <Stack direction="row" spacing={0.5} mt={1} flexWrap="wrap" useFlexGap>
-              {files.map((f, i) => <Chip key={i} size="small" label={f.name} onDelete={() => setFiles(files.filter((_, j) => j !== i))} />)}
+              {files.map((f, i) => <Chip key={i} size="small" label={f.name} aria-label={`Evidence file ${f.name} (press Delete to remove)`} onDelete={() => setFiles(files.filter((_, j) => j !== i))} />)}
             </Stack>
             {files.length === 0 && <Typography variant="caption" color="warning.main">At least one evidence file is required to save.</Typography>}
           </Grid>
         </Grid>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button onClick={guard(onClose)}>Cancel</Button>
         <Button variant="contained" disabled={!ready || busy} onClick={submit}>{busy ? <CircularProgress size={18} /> : 'Save'}</Button>
       </DialogActions>
     </Dialog>

@@ -131,7 +131,7 @@ export default function PeopleMasterPage() {
                 <TableRow key={r.id} hover>
                   <TableCell>
                     {editable ? (
-                      <TextField size="small" variant="standard" defaultValue={r.name}
+                      <TextField size="small" variant="standard" defaultValue={r.name} inputProps={{ 'aria-label': `Name (${r.code})` }}
                         onBlur={(e) => e.target.value !== r.name && patch(r.id, { name: e.target.value })} />
                     ) : <Typography variant="body2" fontWeight={600}>{r.name}</Typography>}
                   </TableCell>
@@ -139,6 +139,7 @@ export default function PeopleMasterPage() {
                   {tab === 'positions' && (
                     <TableCell>
                       <TextField select size="small" variant="standard" sx={{ minWidth: 150 }}
+                        SelectProps={{ inputProps: { 'aria-label': `Department for ${r.name}` } }}
                         value={r.departmentId ?? ''}
                         onChange={(e) => patch(r.id, { name: r.name, departmentId: e.target.value })}>
                         <MenuItem value="">— None —</MenuItem>
@@ -155,7 +156,7 @@ export default function PeopleMasterPage() {
                     <TableCell align="right">
                       <Tooltip title={usedCount(r) > 0 ? 'In use — cannot delete' : 'Delete'}>
                         <span>
-                          <IconButton size="small" disabled={usedCount(r) > 0} onClick={() => del(r.id)}>
+                          <IconButton size="small" aria-label={usedCount(r) > 0 ? `${r.name} is in use and cannot be deleted` : `Delete ${r.name}`} disabled={usedCount(r) > 0} onClick={() => del(r.id)}>
                             <DeleteIcon fontSize="small" />
                           </IconButton>
                         </span>

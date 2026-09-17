@@ -32,6 +32,9 @@ import { confirmAction } from '../components/confirm';
 import { TableSkeleton, ListSkeleton } from '../components/Skeletons';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
+import ResponsiveFilters from '../components/ResponsiveFilters';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useDraft } from '../hooks/useDraft';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -264,8 +267,19 @@ export default function AppointmentPage() {
   const [selectedAgencyId, setSelectedAgencyId] = useState<string | null>(null);
 
   const [form, setForm] = useState(blankForm());
+  const [formInitial, setFormInitial] = useState(form);
   const [checkinForm, setCheckinForm] = useState({ receptionName: '', meetingRoomActual: '', notes: '' });
   const [reportForm, setReportForm] = useState({ purpose: '', attendees: '', result: '', nextAction: '', topics: '', promotions: '', projects: '', newLeads: 0, salesOpportunity: '', interestScore: 3, nextApptDate: '', remarks: '' });
+  const [reportInitial, setReportInitial] = useState(reportForm);
+  // Unsaved-changes guards for the long appointment + meeting-notes forms
+  const formDirty = (addOpen || editOpen) && JSON.stringify(form) !== JSON.stringify(formInitial);
+  const guardForm = useUnsavedGuard(formDirty);
+  const guardReport = useUnsavedGuard(reportOpen && JSON.stringify(reportForm) !== JSON.stringify(reportInitial));
+  // Draft only for a new appointment
+  const apptDraft = useDraft<ReturnType<typeof blankForm>>('appointment-new', form, addOpen && formDirty);
+  const [apptDraftHandled, setApptDraftHandled] = useState(false);
+  const openCreate = () => { const b = blankForm(); setForm(b); setFormInitial(b); setError(''); setAddOpen(true); };
+  const openReportForm = (next: typeof reportForm) => { setReportForm(next); setReportInitial(next); setReportOpen(true); };
 
   const [filterStatus, setFilterStatus] = useState('');
   const [filterSearch, setFilterSearch] = useState('');
@@ -435,6 +449,7 @@ export default function AppointmentPage() {
       });
       setAddOpen(false);
       setForm(blankForm());
+      apptDraft.clear();
       fetchDashboard(); fetchEvents(); if (view === 'list') fetchList();
     } catch (e) { setError(errMsg(e)); }
     finally { setSaving(false); }
@@ -483,7 +498,7 @@ export default function AppointmentPage() {
 
   const openEdit = () => {
     if (!detail) return;
-    setForm({
+    const next = {
       agencyId: detail.agency?.id ?? '', agencyName: detail.agency?.name ?? '',
       contactPerson: detail.contactPerson ?? '', contactPhone: detail.contactPhone ?? '',
       saleId: detail.sale?.id ?? '', saleName: detail.sale?.name ?? '',
@@ -497,7 +512,8 @@ export default function AppointmentPage() {
       startTime: fmtTime(detail.startTime),
       endTime: fmtTime(detail.endTime),
       purpose: detail.purpose ?? '', notes: detail.notes ?? '',
-    });
+    };
+    setForm(next); setFormInitial(next); setError('');
     setEditOpen(true);
   };
 
@@ -513,7 +529,7 @@ export default function AppointmentPage() {
 
   const listEmpty = (filterStatus || filterSearch || filterSeller || filterAgency || filterCategory)
     ? <EmptyState title="No matching appointments" message="Try clearing the status, search, seller, agency or category filters." />
-    : <EmptyState title="No appointments in this date range" message="Try a wider date range, or create a new appointment." onCreate={() => { setForm(blankForm()); setError(''); setAddOpen(true); }} createLabel="New Appointment" />;
+    : <EmptyState title="No appointments in this date range" message="Try a wider date range, or create a new appointment." onCreate={openCreate} createLabel="New Appointment" />;
 
   const StatusChip = ({ s }: { s: string }) => {
     const st = STATUS[s] ?? { label: s, color: '#6B7280', bg: '#F9FAFB' };
@@ -532,19 +548,28 @@ export default function AppointmentPage() {
         {ev.title}
       </span>
       {!!ev.photoCount && <span style={{ whiteSpace: 'nowrap' }} title={`${ev.photoCount} photos`}>📷{ev.photoCount}</span>}
-      {ev.agencyId && <span onClick={e => { e.stopPropagation(); setSelectedAgencyId(ev.agencyId); setAgencyDetailOpen(true); }} style={{ cursor: 'pointer', whiteSpace: 'nowrap' }} title="Agency details">📌</span>}
+      {ev.agencyId && <span onClick={e => { e.stopPropagation(); setSelectedAgencyId(ev.agencyId); setAgencyDetailOpen(true); }} style={{ cursor: 'pointer', whiteSpace: 'nowrap' }} title="Agency details" role="button" aria-label="Agency details">📌</span>}
     </Box>
   );
 
-  const FormDialog = ({ open, title, onClose, onSave }: { open: boolean; title: string; onClose: () => void; onSave: () => void }) => (
-    <Dialog open={open} maxWidth="md" fullWidth onClose={onClose}>
+  const FormDialog = ({ open, title, onClose, onSave, isNew }: { open: boolean; title: string; onClose: () => void; onSave: () => void; isNew?: boolean }) => (
+    <Dialog open={open} maxWidth="md" fullWidth onClose={guardForm(onClose)}>
       <DialogTitle>
         <Box display="flex" justifyContent="space-between" alignItems="center">
           <Typography fontWeight={700}>{title}</Typography>
-          <IconButton onClick={onClose}><Close /></IconButton>
+          <IconButton aria-label="Close" onClick={guardForm(onClose)}><Close /></IconButton>
         </Box>
       </DialogTitle>
       <DialogContent dividers>
+        {isNew && !apptDraftHandled && !!apptDraft.saved && (
+          <Alert severity="info" sx={{ mb: 2 }}
+            action={<>
+              <Button color="inherit" size="small" onClick={() => { if (apptDraft.saved) setForm(apptDraft.saved); setApptDraftHandled(true); }}>Restore</Button>
+              <Button color="inherit" size="small" onClick={() => { apptDraft.clear(); setApptDraftHandled(true); }}>Discard</Button>
+            </>}>
+            You have an unsaved appointment draft from before.
+          </Alert>
+        )}
         {error && <Alert severity="error" onClose={() => setError('')} sx={{ mb: 2 }}>{error}</Alert>}
         <Grid container spacing={2} mt={0}>
           <Grid item xs={12} sm={8}>
@@ -563,7 +588,7 @@ export default function AppointmentPage() {
                 renderInput={p => <TextField {...p} label="Agency *" size="small" fullWidth />}
               />
               {/* แว่นขยาย — ดูข้อมูล agency ที่เลือก */}
-              <IconButton size="small" color="primary" disabled={!form.agencyId} title="View agency details"
+              <IconButton size="small" color="primary" aria-label="View agency details" disabled={!form.agencyId} title="View agency details"
                 onClick={() => { if (form.agencyId) { setSelectedAgencyId(form.agencyId); setAgencyDetailOpen(true); } }}>
                 <SearchRoundedIcon />
               </IconButton>
@@ -661,7 +686,7 @@ export default function AppointmentPage() {
         </Grid>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button onClick={guardForm(onClose)}>Cancel</Button>
         <Button variant="contained" onClick={onSave} disabled={saving || !form.agencyId}>
           {saving ? <CircularProgress size={20} /> : 'Save'}
         </Button>
@@ -677,7 +702,7 @@ export default function AppointmentPage() {
           <Typography variant="h5" fontWeight={700}>Activity Calendar</Typography>
           <Typography variant="body2" color="text.secondary">Combined Calendar · Showroom Appointments · Field Visits</Typography>
         </Box>
-        <Button variant="contained" startIcon={<Add />} onClick={() => { setForm(blankForm()); setError(''); setAddOpen(true); }}>New Appointment</Button>
+        <Button variant="contained" startIcon={<Add />} onClick={openCreate}>New Appointment</Button>
       </Box>
 
       {error && <Alert severity="error" onClose={() => setError('')} sx={{ mb: 2 }}>{error}</Alert>}
@@ -721,10 +746,10 @@ export default function AppointmentPage() {
               <Paper variant="outlined" sx={{ p: 2 }}>
                 <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
                   <Typography variant="subtitle1" fontWeight={700}>📅 Today — {formatDate(new Date())}</Typography>
-                  <IconButton size="small" onClick={fetchDashboard}><Refresh /></IconButton>
+                  <Tooltip title="Refresh"><IconButton size="small" aria-label="Refresh today's appointments" onClick={fetchDashboard}><Refresh /></IconButton></Tooltip>
                 </Box>
                 {dashboard.todayItems.length === 0 ? (
-                  <EmptyState title="No appointments today" message="Appointments booked for today will appear here." onCreate={() => { setForm(blankForm()); setError(''); setAddOpen(true); }} createLabel="New Appointment" />
+                  <EmptyState title="No appointments today" message="Appointments booked for today will appear here." onCreate={openCreate} createLabel="New Appointment" />
                 ) : (
                   <Stack spacing={1.5}>
                     {dashboard.todayItems.map(a => (
@@ -746,7 +771,7 @@ export default function AppointmentPage() {
                         <StatusChip s={a.status} />
                         {canDeleteAppt && a.sourceType !== 'site_visit' && (
                           <Tooltip title="Delete appointment">
-                            <IconButton size="small" color="error"
+                            <IconButton size="small" color="error" aria-label="Delete appointment"
                               onClick={(e) => { e.stopPropagation(); deleteAppt(a); }}>
                               <DeleteOutline fontSize="small" />
                             </IconButton>
@@ -772,13 +797,13 @@ export default function AppointmentPage() {
           {/* Nav */}
           <Box display="flex" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
             <Box display="flex" alignItems="center" gap={1}>
-              <IconButton onClick={() => navigate(-1)}><ChevronLeft /></IconButton>
+              <Tooltip title={`Previous ${calMode}`}><IconButton aria-label={`Previous ${calMode}`} onClick={() => navigate(-1)}><ChevronLeft /></IconButton></Tooltip>
               <Typography variant="h6" fontWeight={700} sx={{ minWidth: { xs: 130, sm: 240 } }} textAlign="center">
                 {calMode === 'month' && formatDate(curDate, { month: 'short', year: 'numeric' })}
                 {calMode === 'week' && (() => { const w = getWeekDays(curDate); return `${formatDate(w[0])} — ${formatDate(w[6])}`; })()}
                 {calMode === 'day' && formatDate(curDate)}
               </Typography>
-              <IconButton onClick={() => navigate(1)}><ChevronRight /></IconButton>
+              <Tooltip title={`Next ${calMode}`}><IconButton aria-label={`Next ${calMode}`} onClick={() => navigate(1)}><ChevronRight /></IconButton></Tooltip>
               <Button size="small" variant="outlined" onClick={() => setCurDate(new Date())}>Today</Button>
             </Box>
             <Box display="flex" gap={1} alignItems="center">
@@ -787,7 +812,7 @@ export default function AppointmentPage() {
                 <ToggleButton value="week">Week</ToggleButton>
                 <ToggleButton value="day">Day</ToggleButton>
               </ToggleButtonGroup>
-              <IconButton size="small" onClick={fetchEvents}><Refresh /></IconButton>
+              <Tooltip title="Refresh"><IconButton size="small" aria-label="Refresh calendar" onClick={fetchEvents}><Refresh /></IconButton></Tooltip>
               <Button size="small" variant="outlined" startIcon={<Download />} onClick={() => setExportDialogOpen(true)}>Export</Button>
             </Box>
           </Box>
@@ -796,6 +821,10 @@ export default function AppointmentPage() {
           <Paper sx={{ p: 1.5, mb: 1.5, bgcolor: 'action.hover' }}>
             <Stack spacing={1.5}>
               {/* Filter Controls */}
+              <ResponsiveFilters
+                activeCount={[filterSearch, filterFrom, filterTo, filterSeller, filterCategory].filter(Boolean).length}
+                onClear={() => { setFilterSearch(''); setFilterFrom(''); setFilterTo(''); setFilterSeller(''); setFilterCategory(''); }}
+              >
               <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
                 <TextField
                   size="small" label="Search" placeholder="Agency, person..."
@@ -835,6 +864,7 @@ export default function AppointmentPage() {
                   }}>Clear</Button>
                 )}
               </Stack>
+              </ResponsiveFilters>
 
               {/* Clickable Legend */}
               <Stack direction="row" spacing={0.5} flexWrap="wrap">
@@ -992,6 +1022,10 @@ export default function AppointmentPage() {
       {view === 'list' && (
         <Box>
           <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
+            <ResponsiveFilters
+              activeCount={[filterStatus, filterSearch, filterFrom, filterTo, filterSeller, filterAgency, filterCategory].filter(Boolean).length}
+              onClear={() => { setFilterStatus(''); setFilterSearch(''); setFilterFrom(''); setFilterTo(''); setFilterSeller(''); setFilterAgency(''); setFilterCategory(''); }}
+            >
             <Stack spacing={1.5}>
               {/* First Row: Search and Status */}
               <Box display="flex" gap={1.5} flexWrap="wrap" alignItems="flex-end">
@@ -1039,7 +1073,7 @@ export default function AppointmentPage() {
 
                 {/* Action Buttons */}
                 <Button variant="contained" size="small" onClick={fetchList}>Search</Button>
-                <IconButton size="small" onClick={fetchList} title="Refresh"><Refresh /></IconButton>
+                <IconButton size="small" aria-label="Refresh appointments" onClick={fetchList} title="Refresh"><Refresh /></IconButton>
                 <Button size="small" variant="outlined" startIcon={<Download />} onClick={exportAppointmentReport}>Export PDF</Button>
 
                 {/* Clear/Reset Button - Show if any filters are active */}
@@ -1058,6 +1092,7 @@ export default function AppointmentPage() {
                 )}
               </Box>
             </Stack>
+            </ResponsiveFilters>
           </Paper>
           <Paper sx={{ overflowX: 'auto' }}>
             {listError && !loading ? <Box px={2}><LoadError what="appointments" error={listError} onRetry={fetchList} /></Box>
@@ -1122,7 +1157,7 @@ export default function AppointmentPage() {
                             size="small" sx={{ bgcolor: getColor(a.apptType, a.meetingType), color: '#fff', fontWeight: 600 }} />
                         </TableCell>
                         <TableCell><StatusChip s={a.status} /></TableCell>
-                        <TableCell><Tooltip title="Report"><IconButton size="small"><Assignment /></IconButton></Tooltip></TableCell>
+                        <TableCell><Tooltip title="Report"><IconButton size="small" aria-label={`Open ${a.apptNo}`}><Assignment /></IconButton></Tooltip></TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -1136,7 +1171,7 @@ export default function AppointmentPage() {
 
       {/* ── ADD/EDIT DIALOGS ── */}
       {/* Called as a function (inline JSX) instead of <FormDialog/> to avoid remount + broken transitions */}
-      {FormDialog({ open: addOpen, title: 'Create New Appointment', onClose: () => setAddOpen(false), onSave: handleCreate })}
+      {FormDialog({ open: addOpen, title: 'Create New Appointment', onClose: () => setAddOpen(false), onSave: handleCreate, isNew: true })}
       {FormDialog({ open: editOpen, title: 'Edit Appointment', onClose: () => setEditOpen(false), onSave: handleUpdate })}
 
       {/* #8 Manage locations / Showroom */}
@@ -1172,7 +1207,7 @@ export default function AppointmentPage() {
             <DialogTitle sx={{ pr: 6 }}>
               {purposeEmoji(ovDetail.purpose)} {ovDetail.customerName}
               <Chip size="small" label={purposeLabel(ovDetail.purpose)} sx={{ ml: 1 }} variant="outlined" />
-              <IconButton onClick={() => setOvDetail(null)} sx={{ position: 'absolute', right: 8, top: 8 }}><Close /></IconButton>
+              <IconButton aria-label="Close" onClick={() => setOvDetail(null)} sx={{ position: 'absolute', right: 8, top: 8 }}><Close /></IconButton>
             </DialogTitle>
             <DialogContent dividers>
               <Stack spacing={1}>
@@ -1231,7 +1266,7 @@ export default function AppointmentPage() {
                 <Typography fontWeight={700}>{detail?.apptNo ?? '...'}</Typography>
                 {detail && <StatusChip s={detail.status} />}
               </Box>
-              <IconButton onClick={() => { setDetailId(null); setDetail(null); }}><Close /></IconButton>
+              <IconButton aria-label="Close" onClick={() => { setDetailId(null); setDetail(null); }}><Close /></IconButton>
             </Box>
           </DialogTitle>
           {!detail ? (
@@ -1313,14 +1348,14 @@ export default function AppointmentPage() {
                   <>
                     <Button size="small" variant="contained" color="success" onClick={() => handleAction('complete')} disabled={saving}>✅ Complete</Button>
                     <Button size="small" variant="outlined" startIcon={<Assignment />}
-                      onClick={() => { setReportForm({ purpose: detail.report?.purpose ?? '', attendees: detail.report?.attendees ?? '', result: detail.report?.result ?? '', nextAction: detail.report?.nextAction ?? '', topics: detail.report?.topics ?? '', promotions: detail.report?.promotions ?? '', projects: detail.report?.projects ?? '', newLeads: detail.report?.newLeads ?? 0, salesOpportunity: detail.report?.salesOpportunity ?? '', interestScore: detail.report?.interestScore ?? 3, nextApptDate: '', remarks: detail.report?.remarks ?? '' }); setReportOpen(true); }}>
+                      onClick={() => openReportForm({ purpose: detail.report?.purpose ?? '', attendees: detail.report?.attendees ?? '', result: detail.report?.result ?? '', nextAction: detail.report?.nextAction ?? '', topics: detail.report?.topics ?? '', promotions: detail.report?.promotions ?? '', projects: detail.report?.projects ?? '', newLeads: detail.report?.newLeads ?? 0, salesOpportunity: detail.report?.salesOpportunity ?? '', interestScore: detail.report?.interestScore ?? 3, nextApptDate: '', remarks: detail.report?.remarks ?? '' })}>
                       Save Meeting Notes
                     </Button>
                   </>
                 )}
                 {detail.status === 'completed' && (
                   <Button size="small" variant="outlined" startIcon={<Assignment />}
-                    onClick={() => { setReportForm({ purpose: detail.report?.purpose ?? '', attendees: detail.report?.attendees ?? '', result: detail.report?.result ?? '', nextAction: detail.report?.nextAction ?? '', topics: detail.report?.topics ?? '', promotions: detail.report?.promotions ?? '', projects: detail.report?.projects ?? '', newLeads: detail.report?.newLeads ?? 0, salesOpportunity: detail.report?.salesOpportunity ?? '', interestScore: detail.report?.interestScore ?? 3, nextApptDate: '', remarks: detail.report?.remarks ?? '' }); setReportOpen(true); }}>
+                    onClick={() => openReportForm({ purpose: detail.report?.purpose ?? '', attendees: detail.report?.attendees ?? '', result: detail.report?.result ?? '', nextAction: detail.report?.nextAction ?? '', topics: detail.report?.topics ?? '', promotions: detail.report?.promotions ?? '', projects: detail.report?.projects ?? '', newLeads: detail.report?.newLeads ?? 0, salesOpportunity: detail.report?.salesOpportunity ?? '', interestScore: detail.report?.interestScore ?? 3, nextApptDate: '', remarks: detail.report?.remarks ?? '' })}>
                     {detail.report ? 'Edit Report' : 'Save Meeting Notes'}
                   </Button>
                 )}
@@ -1344,7 +1379,7 @@ export default function AppointmentPage() {
         <DialogTitle>
           <Box display="flex" justifyContent="space-between">
             <Typography fontWeight={700}>Agency Check-In</Typography>
-            <IconButton onClick={() => setCheckinOpen(false)}><Close /></IconButton>
+            <IconButton aria-label="Close" onClick={() => setCheckinOpen(false)}><Close /></IconButton>
           </Box>
         </DialogTitle>
         <DialogContent dividers>
@@ -1380,11 +1415,11 @@ export default function AppointmentPage() {
           onClose={() => setWorkflowOpen(false)}
         />
       )}
-      <Dialog open={reportOpen} maxWidth="sm" fullWidth onClose={() => setReportOpen(false)}>
+      <Dialog open={reportOpen} maxWidth="sm" fullWidth onClose={guardReport(() => setReportOpen(false))}>
         <DialogTitle>
           <Box display="flex" justifyContent="space-between">
             <Typography fontWeight={700}>Meeting Notes</Typography>
-            <IconButton onClick={() => setReportOpen(false)}><Close /></IconButton>
+            <IconButton aria-label="Close" onClick={guardReport(() => setReportOpen(false))}><Close /></IconButton>
           </Box>
         </DialogTitle>
         <DialogContent dividers>
@@ -1443,7 +1478,7 @@ export default function AppointmentPage() {
           </Grid>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setReportOpen(false)}>Cancel</Button>
+          <Button onClick={guardReport(() => setReportOpen(false))}>Cancel</Button>
           <Button variant="contained" onClick={handleReport} disabled={saving}>
             {saving ? <CircularProgress size={20} /> : 'Save'}
           </Button>
@@ -1462,7 +1497,7 @@ export default function AppointmentPage() {
       <Dialog open={dayDetailOpen} maxWidth="sm" fullWidth onClose={() => setDayDetailOpen(false)}>
         <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <Typography fontWeight={700}>Tasks for {dayDetailDate ? formatDate(dayDetailDate, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) : ''}</Typography>
-          <IconButton onClick={() => setDayDetailOpen(false)} size="small"><Close /></IconButton>
+          <IconButton aria-label="Close" onClick={() => setDayDetailOpen(false)} size="small"><Close /></IconButton>
         </DialogTitle>
         <DialogContent>
           {dayDetailEvents.length === 0 ? (
@@ -1580,7 +1615,7 @@ function TaskQuickEditDialog({ task, onClose, onSaved }: { task: { id: string; t
   return (
     <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
       <DialogTitle sx={{ pr: 6 }}>Edit task
-        <IconButton onClick={onClose} sx={{ position: 'absolute', right: 8, top: 8 }}><Close /></IconButton>
+        <IconButton aria-label="Close" onClick={onClose} sx={{ position: 'absolute', right: 8, top: 8 }}><Close /></IconButton>
       </DialogTitle>
       <DialogContent dividers>
         <Stack spacing={2} sx={{ mt: 0.5 }}>

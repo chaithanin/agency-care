@@ -19,6 +19,8 @@ import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useDraft } from '../hooks/useDraft';
 
 interface Template {
   id: string;
@@ -57,6 +59,12 @@ export default function AgencyPromotionTemplatesPage() {
   const [form, setForm] = useState(blank());
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [formStart, setFormStart] = useState(() => JSON.stringify(blank()));
+  const guard = useUnsavedGuard(open && JSON.stringify(form) !== formStart);
+  // Draft only while creating a new template.
+  const draft = useDraft(editing ? null : 'promotion-template-new', form, open && !editing);
+  const [draftHandled, setDraftHandled] = useState(false);
+  const showRestore = open && !editing && !draftHandled && !!draft.saved && JSON.stringify(draft.saved) !== JSON.stringify(blank());
 
   const load = useCallback(() => {
     setLoading(true);
@@ -71,14 +79,16 @@ export default function AgencyPromotionTemplatesPage() {
     api.get('/agency-promotions/meta/projects').then((r) => setProjects(r.data)).catch(() => {});
   }, [load]);
 
-  const openNew = () => { setEditing(null); setForm(blank()); setFormErr(''); setTouched(false); setOpen(true); };
+  const openNew = () => { setEditing(null); setForm(blank()); setFormStart(JSON.stringify(blank())); setFormErr(''); setTouched(false); setOpen(true); };
   const openEdit = (t: Template) => {
     setEditing(t);
-    setForm({
+    const next = {
       name: t.name, title: t.title, subtitle: t.subtitle ?? '', promotionType: t.promotionType,
       offers: t.offers?.length ? t.offers : blank().offers,
       projectIds: t.projectIds ?? [], terms: t.terms ?? '',
-    });
+    };
+    setForm(next);
+    setFormStart(JSON.stringify(next));
     setFormErr(''); setTouched(false);
     setOpen(true);
   };
@@ -104,7 +114,7 @@ export default function AgencyPromotionTemplatesPage() {
         })),
       };
       if (editing) await api.put(`/agency-promotions/templates/${editing.id}`, body);
-      else await api.post('/agency-promotions/templates', body);
+      else { await api.post('/agency-promotions/templates', body); draft.clear(); }
       setOpen(false); load();
     } catch (e) { setFormErr(errMsg(e)); } finally { setBusy(false); }
   };
@@ -146,7 +156,7 @@ export default function AgencyPromotionTemplatesPage() {
             onCreate={admin ? openNew : undefined} createLabel="New Template" />
         </Paper>
       ) : (
-        <Paper variant="outlined">
+        <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
           <Table size="small">
             <TableHead>
               <TableRow>
@@ -170,16 +180,18 @@ export default function AgencyPromotionTemplatesPage() {
                   <TableCell>{t.projectIds?.length ?? 0}</TableCell>
                   <TableCell align="right">
                     <Tooltip title="Create promotion from this template">
-                      <IconButton size="small" onClick={() => navigate('/agency-care/promotions/create')}>
+                      <IconButton size="small" aria-label="Create promotion from this template" onClick={() => navigate('/agency-care/promotions/create')}>
                         <PlayArrowIcon fontSize="small" />
                       </IconButton>
                     </Tooltip>
                     {admin && (
                       <>
-                        <IconButton size="small" onClick={() => openEdit(t)}><EditIcon fontSize="small" /></IconButton>
-                        <IconButton size="small" color="error" onClick={() => remove(t)}>
-                          <DeleteOutlineIcon fontSize="small" />
-                        </IconButton>
+                        <Tooltip title="Edit template"><IconButton size="small" aria-label={`Edit template ${t.name}`} onClick={() => openEdit(t)}><EditIcon fontSize="small" /></IconButton></Tooltip>
+                        <Tooltip title="Deactivate template">
+                          <IconButton size="small" color="error" aria-label={`Deactivate template ${t.name}`} onClick={() => remove(t)}>
+                            <DeleteOutlineIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
                       </>
                     )}
                   </TableCell>
@@ -190,10 +202,19 @@ export default function AgencyPromotionTemplatesPage() {
         </Paper>
       )}
 
-      <Dialog open={open} onClose={() => setOpen(false)} maxWidth="md" fullWidth>
+      <Dialog open={open} onClose={guard(() => setOpen(false))} maxWidth="md" fullWidth>
         <DialogTitle>{editing ? 'Edit template' : 'New template'}</DialogTitle>
         <DialogContent>
           {formErr && <Alert severity="error" sx={{ mt: 1 }} onClose={() => setFormErr('')}>{formErr}</Alert>}
+          {showRestore && (
+            <Alert severity="info" sx={{ mt: 1 }}
+              action={<>
+                <Button color="inherit" size="small" onClick={() => { if (draft.saved) setForm(draft.saved); setDraftHandled(true); }}>Restore</Button>
+                <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
+              </>}>
+              You have an unsaved draft from before.
+            </Alert>
+          )}
           <Grid container spacing={2} sx={{ mt: 0 }}>
             <Grid item xs={12} md={5}>
               <TextField fullWidth size="small" label="Template Name" required value={form.name}
@@ -242,10 +263,12 @@ export default function AgencyPromotionTemplatesPage() {
                   </TextField>
                   <TextField size="small" label="Description" sx={{ flex: 1 }} value={o.description ?? ''}
                     onChange={(e) => setOffer(i, { description: e.target.value })} />
-                  <IconButton size="small" color="error" disabled={form.offers.length === 1}
-                    onClick={() => setForm({ ...form, offers: form.offers.filter((_, idx) => idx !== i) })}>
-                    <DeleteOutlineIcon fontSize="small" />
-                  </IconButton>
+                  <Tooltip title="Remove offer"><span>
+                    <IconButton size="small" color="error" aria-label="Remove offer" disabled={form.offers.length === 1}
+                      onClick={() => setForm({ ...form, offers: form.offers.filter((_, idx) => idx !== i) })}>
+                      <DeleteOutlineIcon fontSize="small" />
+                    </IconButton>
+                  </span></Tooltip>
                 </Stack>
               </Grid>
             ))}
@@ -271,7 +294,7 @@ export default function AgencyPromotionTemplatesPage() {
           </Grid>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setOpen(false)}>Cancel</Button>
+          <Button onClick={guard(() => setOpen(false))}>Cancel</Button>
           <Button variant="contained" disabled={busy} onClick={save}>Save</Button>
         </DialogActions>
       </Dialog>

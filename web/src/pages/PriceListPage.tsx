@@ -3,7 +3,7 @@ import { toast } from '../components/toast';
 import {
   Box, Typography, Paper, Stack, Chip, Table, TableHead, TableRow, TableCell, TableBody,
   TextField, MenuItem, Button, LinearProgress, Dialog, DialogTitle, DialogContent, DialogActions,
-  IconButton, Tooltip, Collapse,
+  IconButton, Tooltip, Collapse, TableContainer, Alert,
 } from '@mui/material';
 import StarRoundedIcon from '@mui/icons-material/StarRounded';
 import StarBorderRoundedIcon from '@mui/icons-material/StarBorderRounded';
@@ -23,6 +23,8 @@ import { confirmAction } from '../components/confirm';
 import { usePagination } from '../hooks/usePagination';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatDateTime, formatMoney } from '../utils/format';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useDraft } from '../hooks/useDraft';
 
 const REQUEST_TYPES = [
   { v: 'hold', label: 'Hold' }, { v: 'booking', label: 'Booking' },
@@ -331,6 +333,7 @@ export default function PriceListPage() {
               <Chip size="small" label={`${count} units`} sx={{ ml: 1 }} />
             </Stack>
             <Collapse in={open}>
+              <TableContainer sx={{ overflowX: 'auto' }}>
               <Table size="small">
                 <TableHead>
                   <TableRow>
@@ -355,28 +358,28 @@ export default function PriceListPage() {
                       <TableCell align="center">
                         {canManage ? (
                           <Tooltip title={u.isPromo ? (u.promoNote || 'Hot deal') : 'Mark as hot deal'}>
-                            <IconButton size="small" onClick={() => togglePromo(u)} color="warning">
+                            <IconButton size="small" aria-label={u.isPromo ? `Remove hot deal from ${u.room}` : `Mark ${u.room} as hot deal`} aria-pressed={!!u.isPromo} onClick={() => togglePromo(u)} color="warning">
                               {u.isPromo ? <StarRoundedIcon fontSize="small" /> : <StarBorderRoundedIcon fontSize="small" />}
                             </IconButton>
                           </Tooltip>
-                        ) : (u.isPromo && <StarRoundedIcon fontSize="small" color="warning" />)}
+                        ) : (u.isPromo && <StarRoundedIcon fontSize="small" color="warning" titleAccess="Hot deal" />)}
                       </TableCell>
                       <TableCell align="center">
                         <Stack direction="row" spacing={0}>
                           <Tooltip title="Request hold / booking / quotation">
                             <span>
-                              <IconButton size="small" color="primary" disabled={u.status !== 'available'} onClick={() => setReqUnit(u)}>
+                              <IconButton size="small" color="primary" aria-label={`Request hold / booking / quotation for ${u.room}`} disabled={u.status !== 'available'} onClick={() => setReqUnit(u)}>
                                 <RequestQuoteRoundedIcon fontSize="small" />
                               </IconButton>
                             </span>
                           </Tooltip>
                           <Tooltip title="Price history">
-                            <IconButton size="small" onClick={() => setHistUnit(u)}><HistoryRoundedIcon fontSize="small" /></IconButton>
+                            <IconButton size="small" aria-label={`Price history for ${u.room}`} onClick={() => setHistUnit(u)}><HistoryRoundedIcon fontSize="small" /></IconButton>
                           </Tooltip>
                           {canManage && (
                             <>
-                              <Tooltip title="Edit unit"><IconButton size="small" onClick={() => setEditUnit(u)}><EditRoundedIcon fontSize="small" /></IconButton></Tooltip>
-                              <Tooltip title="Delete unit"><IconButton size="small" color="error" onClick={() => deleteUnit(u)}><DeleteOutlineRoundedIcon fontSize="small" /></IconButton></Tooltip>
+                              <Tooltip title="Edit unit"><IconButton size="small" aria-label={`Edit unit ${u.room}`} onClick={() => setEditUnit(u)}><EditRoundedIcon fontSize="small" /></IconButton></Tooltip>
+                              <Tooltip title="Delete unit"><IconButton size="small" color="error" aria-label={`Delete unit ${u.room}`} onClick={() => deleteUnit(u)}><DeleteOutlineRoundedIcon fontSize="small" /></IconButton></Tooltip>
                             </>
                           )}
                         </Stack>
@@ -385,6 +388,7 @@ export default function PriceListPage() {
                   ))}
                 </TableBody>
               </Table>
+              </TableContainer>
             </Collapse>
           </Paper>
         );
@@ -529,6 +533,12 @@ function RequestDialog({ unit, closers, onClose, onDone }: { unit: Unit; closers
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const set = (k: string, v: string) => setF((p) => ({ ...p, [k]: v }));
+  const [initialF] = useState(f);
+  const dirty = JSON.stringify(f) !== JSON.stringify(initialF);
+  const guard = useUnsavedGuard(dirty);
+  const draft = useDraft<typeof f>(`unit-request-${unit.id}`, f);
+  const [draftHandled, setDraftHandled] = useState(false);
+  const closeForm = () => { if (dirty) draft.clear(); onClose(); };
 
   const save = async () => {
     setBusy(true); setErr('');
@@ -541,14 +551,24 @@ function RequestDialog({ unit, closers, onClose, onDone }: { unit: Unit; closers
         buyerType: f.buyerType, repeatDetail: f.buyerType === 'repeat' ? (f.repeatDetail || undefined) : undefined,
         agencyName: f.agencyName || undefined, closerId: f.closerId || undefined, note: f.note || undefined,
       });
+      draft.clear();
       onDone();
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
 
   return (
-    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+    <Dialog open onClose={guard(closeForm)} maxWidth="sm" fullWidth>
       <DialogTitle>Request — {unit.project} / {unit.room}</DialogTitle>
       <DialogContent>
+        {!draftHandled && draft.saved && (
+          <Alert severity="info" sx={{ mb: 1.5 }}
+            action={<>
+              <Button color="inherit" size="small" onClick={() => { if (draft.saved) setF(draft.saved); setDraftHandled(true); }}>Restore</Button>
+              <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
+            </>}>
+            You have an unsaved draft from before.
+          </Alert>
+        )}
         <Typography variant="caption" color="text.secondary">Capture the 5 qualifying points, then hand off to a Closer for the best offer.</Typography>
         <Stack spacing={1.5} sx={{ mt: 1.5 }}>
           <TextField select size="small" label="Request type" value={f.requestType} onChange={(e) => set('requestType', e.target.value)}>
@@ -594,7 +614,7 @@ function RequestDialog({ unit, closers, onClose, onDone }: { unit: Unit; closers
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button onClick={guard(closeForm)}>Cancel</Button>
         <Button variant="contained" disabled={busy} onClick={save}>Create request</Button>
       </DialogActions>
     </Dialog>
@@ -634,7 +654,7 @@ function RequestsPanel({ closers, canManage, currentUserId, onChange }: { closer
         </Paper>
       )}
       {rows && rows.length > 0 && (
-        <Paper>
+        <Paper sx={{ overflowX: 'auto' }}>
           <Table size="small">
             <TableHead>
               <TableRow>
@@ -741,6 +761,8 @@ function EditUnitDialog({ unit, onClose, onSaved }: { unit: Unit; onClose: () =>
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const upd = (k: string, v: string) => setF((p) => ({ ...p, [k]: v }));
+  const [initialF] = useState(f);
+  const guard = useUnsavedGuard(JSON.stringify(f) !== JSON.stringify(initialF));
   const save = async () => {
     if (busy) return;
     for (const [k, label] of [['priceFQ', 'Price FQ'], ['priceTQ', 'Price TQ'], ['priceTC', 'Price TC']] as const) {
@@ -752,7 +774,7 @@ function EditUnitDialog({ unit, onClose, onSaved }: { unit: Unit; onClose: () =>
     catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
   return (
-    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+    <Dialog open onClose={guard(onClose)} maxWidth="sm" fullWidth>
       <DialogTitle>Edit unit · {unit.building ? `${unit.building}-` : ''}{unit.room}</DialogTitle>
       <DialogContent dividers>
         {err && <Typography color="error" sx={{ mb: 1 }}>{err}</Typography>}
@@ -778,7 +800,7 @@ function EditUnitDialog({ unit, onClose, onSaved }: { unit: Unit; onClose: () =>
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button onClick={guard(onClose)} disabled={busy}>Cancel</Button>
         <Button variant="contained" onClick={save} disabled={busy}>Save</Button>
       </DialogActions>
     </Dialog>

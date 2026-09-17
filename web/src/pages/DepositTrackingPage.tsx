@@ -23,6 +23,7 @@ import { toast } from '../components/toast';
 import { usePagination } from '../hooks/usePagination';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 
 interface LeadOpt { id: string; agencyName: string; contactPerson: string; status: string }
 
@@ -87,6 +88,13 @@ export default function DepositTrackingPage() {
   const [newMethod, setNewMethod] = useState('');
   const [newFiles, setNewFiles] = useState<DepositAttachment[]>([]);
   const [uploadingFile, setUploadingFile] = useState(false);
+  const editDirty = editOpen && !!editing && (
+    editStatus !== editing.depositStatus || editAmount !== String(Number(editing.depositAmount))
+    || editDate !== (editing.depositDate ? editing.depositDate.slice(0, 10) : '')
+    || txnType !== 'deposit' || !!txnAmount || !!txnNotes);
+  const createDirty = createOpen && !!(newLeadId || newAmount || newDate || newMethod || newFiles.length);
+  const guardEdit = useUnsavedGuard(editDirty);
+  const guardCreate = useUnsavedGuard(createDirty);
 
   const handleFilesUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
@@ -272,12 +280,12 @@ export default function DepositTrackingPage() {
                   </Stack>
                   <Stack direction="row" spacing={0.5} justifyContent="flex-end" sx={{ mt: 0.5 }}>
                     <Tooltip title="Send LINE follow-up">
-                      <Button size="small" variant="outlined" color="success" onClick={() => sendFollowup(d)} sx={{ minWidth: 0, px: 1 }}>
+                      <Button size="small" variant="outlined" color="success" aria-label="Send LINE follow-up" onClick={() => sendFollowup(d)} sx={{ minWidth: 0, px: 1 }}>
                         <SendIcon fontSize="small" />
                       </Button>
                     </Tooltip>
                     <Tooltip title="Edit / add transaction">
-                      <Button size="small" variant="outlined" onClick={() => openEdit(d)} sx={{ minWidth: 0, px: 1 }}>
+                      <Button size="small" variant="outlined" aria-label="Edit / add transaction" onClick={() => openEdit(d)} sx={{ minWidth: 0, px: 1 }}>
                         <EditIcon fontSize="small" />
                       </Button>
                     </Tooltip>
@@ -322,12 +330,12 @@ export default function DepositTrackingPage() {
                       <TableCell align="center">
                         <Stack direction="row" spacing={0.5} justifyContent="center">
                           <Tooltip title="Send LINE follow-up">
-                            <Button size="small" variant="outlined" color="success" onClick={() => sendFollowup(d)} sx={{ minWidth: 0, px: 1 }}>
+                            <Button size="small" variant="outlined" color="success" aria-label="Send LINE follow-up" onClick={() => sendFollowup(d)} sx={{ minWidth: 0, px: 1 }}>
                               <SendIcon fontSize="small" />
                             </Button>
                           </Tooltip>
                           <Tooltip title="Edit / add transaction">
-                            <Button size="small" variant="outlined" onClick={() => openEdit(d)} sx={{ minWidth: 0, px: 1 }}>
+                            <Button size="small" variant="outlined" aria-label="Edit / add transaction" onClick={() => openEdit(d)} sx={{ minWidth: 0, px: 1 }}>
                               <EditIcon fontSize="small" />
                             </Button>
                           </Tooltip>
@@ -344,7 +352,7 @@ export default function DepositTrackingPage() {
       </Paper>
 
       {/* Edit / Transaction / Risk dialog */}
-      <Dialog open={editOpen} onClose={() => setEditOpen(false)} maxWidth="sm" fullWidth>
+      <Dialog open={editOpen} onClose={guardEdit(() => setEditOpen(false))} maxWidth="sm" fullWidth>
         <DialogTitle>
           {editing?.lead?.agencyName ?? 'Deposit'} — Manage Deposit
         </DialogTitle>
@@ -405,7 +413,7 @@ export default function DepositTrackingPage() {
           )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setEditOpen(false)}>Cancel</Button>
+          <Button onClick={guardEdit(() => setEditOpen(false))}>Cancel</Button>
           <Button variant="contained" onClick={saveEdit} disabled={saving} startIcon={saving ? <CircularProgress size={16} /> : undefined}>
             Save
           </Button>
@@ -413,7 +421,7 @@ export default function DepositTrackingPage() {
       </Dialog>
 
       {/* Create deposit dialog */}
-      <Dialog open={createOpen} onClose={() => setCreateOpen(false)} maxWidth="sm" fullWidth>
+      <Dialog open={createOpen} onClose={guardCreate(() => setCreateOpen(false))} maxWidth="sm" fullWidth>
         <DialogTitle>Create New Deposit</DialogTitle>
         <DialogContent dividers>
           {dialogErr && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setDialogErr('')}>{dialogErr}</Alert>}
@@ -444,7 +452,7 @@ export default function DepositTrackingPage() {
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setCreateOpen(false)}>Cancel</Button>
+          <Button onClick={guardCreate(() => setCreateOpen(false))}>Cancel</Button>
           <Button variant="contained" onClick={saveCreate} disabled={saving || !newLeadId || !newAmount} startIcon={saving ? <CircularProgress size={16} /> : undefined}>
             Create
           </Button>

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Box, Dialog, DialogTitle, DialogContent, DialogActions, Stack, Typography, Button,
   IconButton, Chip, Grid, Tabs, Tab, LinearProgress, Alert, Avatar, Divider, TextField,
-  Table, TableHead, TableBody, TableRow, TableCell,
+  Table, TableHead, TableBody, TableRow, TableCell, Tooltip,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import AddTaskIcon from '@mui/icons-material/AddTask';
@@ -78,7 +78,7 @@ export default function SellerCard({ employeeId, onClose }: { employeeId: string
                 </Stack>
               </Box>
             </Stack>
-            <IconButton size="small" onClick={onClose}><CloseIcon /></IconButton>
+            <Tooltip title="Close"><IconButton size="small" onClick={onClose} aria-label="Close"><CloseIcon /></IconButton></Tooltip>
           </Stack>
         </DialogTitle>
 
@@ -125,6 +125,7 @@ export default function SellerCard({ employeeId, onClose }: { employeeId: string
           )}
 
           {data && tab === 1 && (
+            <Box sx={{ overflowX: 'auto' }}>
             <Table size="small">
               <TableHead><TableRow><TableCell>Date</TableCell><TableCell>Agency</TableCell><TableCell>Type</TableCell><TableCell>Status</TableCell><TableCell>Check-in</TableCell></TableRow></TableHead>
               <TableBody>
@@ -144,9 +145,11 @@ export default function SellerCard({ employeeId, onClose }: { employeeId: string
                 {!(data.plans ?? []).length && <TableRow><TableCell colSpan={5} align="center" sx={{ py: 3, color: 'text.secondary' }}>No visits in this period</TableCell></TableRow>}
               </TableBody>
             </Table>
+            </Box>
           )}
 
           {data && tab === 2 && (
+            <Box sx={{ overflowX: 'auto' }}>
             <Table size="small">
               <TableHead><TableRow><TableCell>Due</TableCell><TableCell>Task</TableCell><TableCell>Agency</TableCell><TableCell>Priority</TableCell><TableCell>Status</TableCell></TableRow></TableHead>
               <TableBody>
@@ -162,6 +165,7 @@ export default function SellerCard({ employeeId, onClose }: { employeeId: string
                 {!(data.tasks ?? []).length && <TableRow><TableCell colSpan={5} align="center" sx={{ py: 3, color: 'text.secondary' }}>No tasks in this period</TableCell></TableRow>}
               </TableBody>
             </Table>
+            </Box>
           )}
 
           {data && tab === 3 && (

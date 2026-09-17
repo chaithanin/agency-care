@@ -3,8 +3,10 @@ import {
   Box, Typography, Paper, Grid, Card, CardContent, Chip, Table, TableHead,
   TableRow, TableCell, TableBody, Button, TextField, Select, MenuItem,
   FormControl, InputLabel, Dialog, DialogTitle, DialogContent, DialogActions,
-  Alert, IconButton, LinearProgress, Slider,
+  Alert, IconButton, LinearProgress, Slider, Tooltip,
 } from '@mui/material';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useDraft } from '../hooks/useDraft';
 import { Add, Refresh, Edit, Delete, Assessment } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
 import EmptyState from '../components/EmptyState';
@@ -80,6 +82,18 @@ export default function EvaluationPage() {
     api.get<typeof employees>('/employees').then(r => setEmployees(r.data ?? [])).catch(() => {});
   }, [filterEmp, filterYear]);
 
+  // Unsaved-changes guard (UX-017): compare the form to what it was when opened.
+  const [formInitial, setFormInitial] = useState('');
+  const [draftHandled, setDraftHandled] = useState(false);
+  const openForm = (item: typeof EMPTY & { id?: string }) => {
+    setEditItem(item); setFormInitial(JSON.stringify(item)); setDraftHandled(false); setSaveError('');
+  };
+  const dirty = !!editItem && JSON.stringify(editItem) !== formInitial;
+  const guard = useUnsavedGuard(dirty);
+  const isNew = !!editItem && !editItem.id;
+  // Drafts only for new evaluations, never for edits of an existing record.
+  const draft = useDraft<typeof EMPTY>(isNew ? 'new-evaluation' : null, editItem ?? EMPTY, isNew);
+  const showRestore = isNew && !draftHandled && !!draft.saved;
   const closeForm = () => { setEditItem(null); setSaveError(''); };
 
   const save = async () => {
@@ -89,7 +103,7 @@ export default function EvaluationPage() {
     setSaving(true);
     try {
       if (editItem.id) await api.patch(`/evaluations/${editItem.id}`, editItem);
-      else await api.post('/evaluations', editItem);
+      else { await api.post('/evaluations', editItem); draft.clear(); }
       setSuccess(editItem.id ? 'Saved successfully' : 'Evaluation created successfully');
       closeForm();
       load();
@@ -123,8 +137,8 @@ export default function EvaluationPage() {
           <Typography variant="body2" color="text.secondary">Monthly employee evaluation results</Typography>
         </Box>
         <Box display="flex" gap={1}>
-          <IconButton onClick={load}><Refresh /></IconButton>
-          <Button startIcon={<Add />} variant="contained" onClick={() => setEditItem({ ...EMPTY })}>Create Evaluation</Button>
+          <Tooltip title="Refresh"><IconButton onClick={load} aria-label="Refresh"><Refresh /></IconButton></Tooltip>
+          <Button startIcon={<Add />} variant="contained" onClick={() => openForm({ ...EMPTY })}>Create Evaluation</Button>
         </Box>
       </Box>
 
@@ -185,7 +199,7 @@ export default function EvaluationPage() {
                     <EmptyState title="No matching evaluations" message="Try different search words, or set the employee filter back to All." />
                   ) : (
                     <EmptyState title="No evaluations yet" message={`No evaluations recorded for ${filterYear}. Create one to start tracking results.`}
-                      onCreate={() => setEditItem({ ...EMPTY })} createLabel="Create Evaluation" />
+                      onCreate={() => openForm({ ...EMPTY })} createLabel="Create Evaluation" />
                   )}
                 </TableCell></TableRow>
               ) : pg.pageRows.map(e => (
@@ -214,8 +228,8 @@ export default function EvaluationPage() {
                   <TableCell>{e.evaluatedBy?.name ?? '—'}</TableCell>
                   <TableCell>
                     <Box display="flex" gap={0.5}>
-                      <IconButton size="small" onClick={() => setEditItem({ ...e, employeeId: e.employee?.id ?? '' } as typeof EMPTY & {id:string})}><Edit fontSize="small" /></IconButton>
-                      <IconButton size="small" color="error" onClick={() => remove(e.id)}><Delete fontSize="small" /></IconButton>
+                      <Tooltip title="Edit evaluation"><IconButton size="small" aria-label="Edit evaluation" onClick={() => openForm({ ...e, employeeId: e.employee?.id ?? '' } as typeof EMPTY & {id:string})}><Edit fontSize="small" /></IconButton></Tooltip>
+                      <Tooltip title="Delete evaluation"><IconButton size="small" color="error" aria-label="Delete evaluation" onClick={() => remove(e.id)}><Delete fontSize="small" /></IconButton></Tooltip>
                     </Box>
                   </TableCell>
                 </TableRow>
@@ -228,9 +242,18 @@ export default function EvaluationPage() {
       </Paper>
 
       {/* Form Dialog */}
-      <Dialog open={!!editItem} onClose={closeForm} maxWidth="md" fullWidth>
+      <Dialog open={!!editItem} onClose={guard(closeForm)} maxWidth="md" fullWidth>
         <DialogTitle>{editItem?.id ? 'Edit' : 'Create'} Evaluation</DialogTitle>
         <DialogContent>
+          {showRestore && (
+            <Alert severity="info" sx={{ mt: 1 }}
+              action={<>
+                <Button color="inherit" size="small" onClick={() => { if (draft.saved) setEditItem({ ...draft.saved }); setDraftHandled(true); }}>Restore</Button>
+                <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
+              </>}>
+              You have an unsaved draft evaluation from before.
+            </Alert>
+          )}
           {saveError && <Alert severity="error" sx={{ mt: 1 }} onClose={() => setSaveError('')}>{saveError}</Alert>}
           <Grid container spacing={2} sx={{ mt:0.5 }}>
             <Grid item xs={12} sm={6}>
@@ -283,7 +306,7 @@ export default function EvaluationPage() {
           </Grid>
         </DialogContent>
         <DialogActions>
-          <Button onClick={closeForm}>Cancel</Button>
+          <Button onClick={guard(closeForm)}>Cancel</Button>
           <Button variant="contained" onClick={save} disabled={!editItem?.employeeId || saving}>{saving ? 'Saving…' : 'Save'}</Button>
         </DialogActions>
       </Dialog>

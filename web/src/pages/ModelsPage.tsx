@@ -19,6 +19,7 @@ import {
   MenuItem,
   Alert,
   IconButton,
+  Tooltip,
 } from '@mui/material';
 import EditIcon from '@mui/icons-material/Edit';
 import { api, errMsg } from '../api/client';
@@ -192,9 +193,11 @@ export default function ModelsPage() {
                 </TableCell>
                 <TableCell>{m.currentAgency ? m.currentAgency.name : '-'}</TableCell>
                 <TableCell align="right">
-                  <IconButton size="small" onClick={() => openEdit(m)} sx={{ mr: 1 }}>
-                    <EditIcon fontSize="small" />
-                  </IconButton>
+                  <Tooltip title="Edit model">
+                    <IconButton size="small" aria-label="Edit model" onClick={() => openEdit(m)} sx={{ mr: 1 }}>
+                      <EditIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
                   {m.status === 'deployed' ? (
                     <Button size="small" onClick={() => doReturn(m)}>
                       {t('m.return')}

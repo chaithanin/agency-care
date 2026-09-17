@@ -131,6 +131,9 @@ export default function GoogleTranslate() {
       <Button
         size="small"
         onClick={(e) => setAnchor(e.currentTarget)}
+        aria-label={`Language: ${cur.name}. Change language`}
+        aria-haspopup="menu"
+        aria-expanded={anchor ? 'true' : undefined}
         endIcon={<ArrowDropDownRoundedIcon />}
         translate="no"
         className="notranslate"

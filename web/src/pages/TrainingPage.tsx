@@ -19,6 +19,8 @@ import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useDraft } from '../hooks/useDraft';
 
 interface Attachment { name: string; url: string; type?: string; size?: number }
 interface Training {
@@ -60,6 +62,17 @@ export default function TrainingPage() {
   const [filterStatus, setFilterStatus] = useState<'all' | 'passed' | 'failed'>('all');
   const [uploading, setUploading] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
+
+  // Unsaved-changes guard (UX-017): snapshot the form when the dialog opens.
+  const editOpen = !!editItem;
+  const [editStart, setEditStart] = useState('');
+  useEffect(() => { setEditStart(editItem ? JSON.stringify(editItem) : ''); }, [editOpen, editItem?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const guard = useUnsavedGuard(editOpen && editStart !== '' && JSON.stringify(editItem) !== editStart);
+  // Draft only for a new training record.
+  const isNew = editOpen && !editItem?.id;
+  const draft = useDraft<FormT | null>(isNew ? 'training-new' : null, editItem, isNew);
+  const [draftHandled, setDraftHandled] = useState(false);
+  const showRestore = isNew && !draftHandled && !!draft.saved && JSON.stringify(draft.saved) !== JSON.stringify(EMPTY);
 
   const empName = (id?: string) => employees.find(e => e.id === id)?.name ?? '';
 
@@ -112,7 +125,7 @@ export default function TrainingPage() {
         trainerName: editItem.trainerId ? empName(editItem.trainerId) : editItem.trainerName,
       };
       if (editItem.id) await api.patch(`/training/${editItem.id}`, body);
-      else await api.post('/training', body);
+      else { await api.post('/training', body); draft.clear(); }
       setSuccess(editItem.id ? 'Saved successfully' : 'Added successfully');
       setEditItem(null);
       load();
@@ -224,7 +237,7 @@ export default function TrainingPage() {
         </Box>
         <Box display="flex" gap={1} flexWrap="wrap">
           <Button size="small" variant="outlined" color="secondary" startIcon={<Hub />} href="/blueprint">Company Blueprint</Button>
-          <IconButton onClick={load}><Refresh /></IconButton>
+          <Tooltip title="Refresh"><IconButton aria-label="Refresh" onClick={load}><Refresh /></IconButton></Tooltip>
           <Button size="small" variant="outlined" startIcon={<Download />} onClick={exportCsv}>Export CSV</Button>
           {isManager && (
             <Button size="small" variant="outlined" startIcon={<UploadFile />} onClick={() => importRef.current?.click()}>Import CSV</Button>
@@ -329,12 +342,12 @@ export default function TrainingPage() {
                   <TableCell>
                     {isManager && (
                       <Box display="flex" gap={0.5}>
-                        <IconButton size="small" onClick={() => { setFormErr(''); setEditItem({
+                        <IconButton size="small" aria-label={`Edit ${t.trainingName}`} onClick={() => { setFormErr(''); setEditItem({
                           ...EMPTY, ...t, employeeId: t.employee?.id ?? '', hours: String(t.hours ?? ''), score: String(t.score ?? ''),
                           participantIds: t.participantIds ?? [], tags: t.tags ?? [], attachments: t.attachments ?? [],
                           trainerId: t.trainerId ?? '', trainerName: t.trainerName ?? '', id: t.id,
                         } as FormT); }}><Edit fontSize="small" /></IconButton>
-                        <IconButton size="small" color="error" onClick={() => remove(t.id)}><Delete fontSize="small" /></IconButton>
+                        <Tooltip title="Delete record"><IconButton size="small" color="error" aria-label={`Delete ${t.trainingName}`} onClick={() => remove(t.id)}><Delete fontSize="small" /></IconButton></Tooltip>
                       </Box>
                     )}
                   </TableCell>
@@ -346,10 +359,19 @@ export default function TrainingPage() {
       </Paper>
 
       {/* Form Dialog */}
-      <Dialog open={!!editItem} onClose={() => setEditItem(null)} maxWidth="md" fullWidth>
+      <Dialog open={!!editItem} onClose={guard(() => setEditItem(null))} maxWidth="md" fullWidth>
         <DialogTitle><School sx={{ mr: 1, verticalAlign: 'middle' }} />{editItem?.id ? 'Edit' : 'Add'} Training</DialogTitle>
         <DialogContent>
           {formErr && <Alert severity="error" sx={{ mt: 1 }} onClose={() => setFormErr('')}>{formErr}</Alert>}
+          {showRestore && (
+            <Alert severity="info" sx={{ mt: 1 }}
+              action={<>
+                <Button color="inherit" size="small" onClick={() => { if (draft.saved) setEditItem({ ...EMPTY, ...draft.saved, id: undefined }); setDraftHandled(true); }}>Restore</Button>
+                <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
+              </>}>
+              You have an unsaved draft from before.
+            </Alert>
+          )}
           <Grid container spacing={2} sx={{ mt: 0.5 }}>
             <Grid item xs={12} sm={6}>
               <FormControl fullWidth size="small" required>
@@ -414,7 +436,7 @@ export default function TrainingPage() {
                   <Box key={i} display="flex" alignItems="center" gap={1} sx={{ bgcolor: 'action.hover', px: 1, py: 0.5, borderRadius: 1 }}>
                     {fileIcon(a.type)}
                     <Link href={a.url} target="_blank" rel="noopener" sx={{ flex: 1, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</Link>
-                    <IconButton size="small" onClick={() => setEditItem(f => ({ ...f!, attachments: (f!.attachments ?? []).filter((_, j) => j !== i) }))}><Close fontSize="small" /></IconButton>
+                    <Tooltip title="Remove file"><IconButton size="small" aria-label={`Remove ${a.name}`} onClick={() => setEditItem(f => ({ ...f!, attachments: (f!.attachments ?? []).filter((_, j) => j !== i) }))}><Close fontSize="small" /></IconButton></Tooltip>
                   </Box>
                 ))}
               </Stack>
@@ -426,7 +448,7 @@ export default function TrainingPage() {
           </Grid>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setEditItem(null)}>Cancel</Button>
+          <Button onClick={guard(() => setEditItem(null))}>Cancel</Button>
           <Button variant="contained" onClick={save} disabled={!editItem?.trainingName || !editItem?.trainingDate || !editItem?.employeeId || saving || uploading}>Save</Button>
         </DialogActions>
       </Dialog>

@@ -15,6 +15,7 @@ export default function HubTabs({ tabs, param = 'section' }: { tabs: HubTab[]; p
       <ToggleButtonGroup
         size="small"
         exclusive
+        aria-label="Sections"
         value={cur.key}
         onChange={(_, v) => { if (v) { const n = new URLSearchParams(sp); n.set(param, v); setSp(n, { replace: true }); } }}
         sx={{ mb: 2, flexWrap: 'wrap', gap: 0.5, '& .MuiToggleButton-root': { border: '1px solid', borderColor: 'divider', borderRadius: '999px !important', px: 2, py: 0.6, textTransform: 'none' } }}

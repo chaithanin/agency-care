@@ -22,10 +22,10 @@ interface Sched {
 }
 interface Emp { id: string; name: string; code?: string }
 
-const TYPE_META: Record<string, { label: string; color: string; bg: string }> = {
-  working: { label: 'Working', color: '#0B7A3B', bg: '#DCFCE7' },
-  day_off: { label: 'Day Off', color: '#B91C1C', bg: '#FEE2E2' },
-  holiday: { label: 'Holiday', color: '#6D28D9', bg: '#EDE9FE' },
+const TYPE_META: Record<string, { label: string; color: string; bg: string; glyph: string }> = {
+  working: { label: 'Working', color: '#0B7A3B', bg: '#DCFCE7', glyph: '✓' },
+  day_off: { label: 'Day Off', color: '#B91C1C', bg: '#FEE2E2', glyph: '✕' },
+  holiday: { label: 'Holiday', color: '#6D28D9', bg: '#EDE9FE', glyph: '★' },
 };
 // วันหยุดราชการไทย (Thai public holidays) — company-wide, display-only
 const THAI_HOLIDAYS: Record<string, string> = {
@@ -141,9 +141,9 @@ export default function StaffCalendarPage() {
       <Stack direction="row" alignItems="center" spacing={1} mb={2} flexWrap="wrap" useFlexGap>
         <EventNoteIcon color="primary" />
         <Typography variant="h5" fontWeight={800}>Staff Calendar</Typography>
-        <Chip size="small" icon={<Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: TYPE_META.working.color, ml: 1 }} />} label="Working" variant="outlined" />
-        <Chip size="small" icon={<Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: TYPE_META.day_off.color, ml: 1 }} />} label="Day Off" variant="outlined" />
-        <Chip size="small" icon={<Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: TYPE_META.holiday.color, ml: 1 }} />} label="Holiday" variant="outlined" />
+        <Chip size="small" icon={<Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: TYPE_META.working.color, ml: 1 }} />} label={`${TYPE_META.working.glyph} Working`} variant="outlined" />
+        <Chip size="small" icon={<Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: TYPE_META.day_off.color, ml: 1 }} />} label={`${TYPE_META.day_off.glyph} Day Off`} variant="outlined" />
+        <Chip size="small" icon={<Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: TYPE_META.holiday.color, ml: 1 }} />} label={`${TYPE_META.holiday.glyph} Holiday`} variant="outlined" />
         <Box sx={{ flexGrow: 1 }} />
         <ToggleButtonGroup size="small" exclusive value={mode} onChange={(_, v) => v && setMode(v)}>
           <ToggleButton value="month">Month</ToggleButton>
@@ -156,9 +156,9 @@ export default function StaffCalendarPage() {
 
       <Paper variant="outlined" sx={{ p: 1.5 }}>
         <Stack direction="row" alignItems="center" spacing={1} mb={1}>
-          <IconButton size="small" onClick={() => shift(-1)}><ChevronLeftIcon /></IconButton>
+          <Tooltip title={mode === 'week' ? 'Previous week' : 'Previous month'}><IconButton size="small" aria-label={mode === 'week' ? 'Previous week' : 'Previous month'} onClick={() => shift(-1)}><ChevronLeftIcon /></IconButton></Tooltip>
           <Typography fontWeight={700} sx={{ minWidth: 180, textAlign: 'center' }}>{title}</Typography>
-          <IconButton size="small" onClick={() => shift(1)}><ChevronRightIcon /></IconButton>
+          <Tooltip title={mode === 'week' ? 'Next week' : 'Next month'}><IconButton size="small" aria-label={mode === 'week' ? 'Next week' : 'Next month'} onClick={() => shift(1)}><ChevronRightIcon /></IconButton></Tooltip>
           <Button size="small" onClick={() => setCursor(new Date())}>Today</Button>
           <Box sx={{ flexGrow: 1 }} />
           {!isAdmin && <Typography variant="caption" color="text.secondary">Read-only</Typography>}
@@ -184,8 +184,9 @@ export default function StaffCalendarPage() {
                     const m = TYPE_META[s.type] ?? TYPE_META.working;
                     return (
                       <Box key={s.id} sx={{ bgcolor: m.bg, color: m.color, borderRadius: 0.5, px: 0.5, py: 0.1, fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
-                        title={`${s.employeeName} — ${m.label}${s.startTime ? ` ${s.startTime}-${s.endTime ?? ''}` : ''}${s.note ? ` · ${s.note}` : ''}`}>
-                        {s.employeeName}
+                        title={`${s.employeeName} — ${m.label}${s.startTime ? ` ${s.startTime}-${s.endTime ?? ''}` : ''}${s.note ? ` · ${s.note}` : ''}`}
+                        aria-label={`${s.employeeName} — ${m.label}`}>
+                        {m.glyph} {s.employeeName}
                       </Box>
                     );
                   })}
@@ -224,8 +225,8 @@ export default function StaffCalendarPage() {
                   {/* วันลา/วันหยุด/Manage Day Off มาจากระบบอื่น — แก้ที่ต้นทาง ไม่ให้แก้/ลบตรงนี้ */}
                   {isAdmin && !isReadOnly(s) && (
                     <>
-                      <Tooltip title="Edit"><IconButton size="small" onClick={() => editEntry(s)}><EditIcon fontSize="small" /></IconButton></Tooltip>
-                      <Tooltip title="Delete"><IconButton size="small" color="error" disabled={busy} onClick={() => del(s.id)}><DeleteIcon fontSize="small" /></IconButton></Tooltip>
+                      <Tooltip title="Edit"><IconButton size="small" aria-label={`Edit entry for ${s.employeeName}`} onClick={() => editEntry(s)}><EditIcon fontSize="small" /></IconButton></Tooltip>
+                      <Tooltip title="Delete"><IconButton size="small" color="error" aria-label={`Delete entry for ${s.employeeName}`} disabled={busy} onClick={() => del(s.id)}><DeleteIcon fontSize="small" /></IconButton></Tooltip>
                     </>
                   )}
                 </Paper>

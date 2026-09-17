@@ -48,26 +48,34 @@ export default function LoginPage() {
         <Typography variant="body2" color="text.secondary" textAlign="center" mb={3}>
           {t('login.subtitle')}
         </Typography>
-        <form onSubmit={submit}>
+        <form onSubmit={submit} aria-busy={busy}>
           <Stack spacing={2}>
-            {error && <Alert severity="error">{error}</Alert>}
+            {error && <Alert severity="error" role="alert" id="login-error">{error}</Alert>}
             <TextField
               label={t('login.email')}
               type="email"
+              name="email"
+              autoComplete="username"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
+              error={!!error}
+              inputProps={{ 'aria-describedby': error ? 'login-error' : undefined }}
               fullWidth
               required
             />
             <TextField
               label={t('login.password')}
               type="password"
+              name="password"
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              error={!!error}
+              inputProps={{ 'aria-describedby': error ? 'login-error' : undefined }}
               fullWidth
               required
             />
-            <Button type="submit" variant="contained" size="large" disabled={busy}>
+            <Button type="submit" variant="contained" size="large" disabled={busy} aria-label={busy ? 'Signing in' : undefined}>
               {busy ? '…' : t('login.submit')}
             </Button>
           </Stack>

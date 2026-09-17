@@ -38,6 +38,8 @@ import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import Block from '@mui/icons-material/Block';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { api, errMsg } from '../api/client';
+import { useDraft } from '../hooks/useDraft';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useT } from '../i18n';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -270,12 +272,25 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
 
   const [form, setForm] = useState<FormState>({ ...emptyForm });
+  // Snapshot of the form as it was when the dialog opened — anything different is unsaved typing (UX-017).
+  const [baseline, setBaseline] = useState(() => JSON.stringify(emptyForm));
   const [agreementFile, setAgreementFile] = useState<File | null>(null);
   const [messageFile, setMessageFile] = useState<File | null>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [snack, setSnack] = useState('');
   const [photoBusy, setPhotoBusy] = useState(false);
+
+  // Unsaved-changes guard (UX-017) + auto-saved draft for NEW agencies only (not while editing).
+  const dirty = open && (JSON.stringify(form) !== baseline || !!agreementFile || !!messageFile);
+  const guard = useUnsavedGuard(dirty);
+  const creating = open && !editFor;
+  // key is null while closed so each open re-reads storage; only persist once something was typed
+  const draft = useDraft<FormState>(creating ? 'new-agency' : null, form, creating && dirty);
+  const [draftHandled, setDraftHandled] = useState(false);
+  const showRestore = creating && !draftHandled && !!draft.saved;
+  // Confirmed discard of a new agency also drops its stored draft, so it is not offered again.
+  const discardAndClose = () => { if (dirty && !editFor) draft.clear(); onClose(); };
 
   // อัปโหลดรูป agency ทีละหลายไฟล์ — เก็บ url ไว้ในฟอร์ม แล้วบันทึกพร้อม agency
   const onPickPhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -332,8 +347,9 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
   // ── Populate form when editing ──────────────────────────────────────────
   useEffect(() => {
     if (!open) return;
+    setDraftHandled(false);
     if (editFor) {
-      setForm({
+      const initial: FormState = {
         name: editFor.name ?? '',
         ownerName: editFor.ownerName ?? '',
         phone: editFor.phone ?? '',
@@ -383,11 +399,14 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
         propertyTypes: editFor.propertyTypes ?? [],
         mainProjects: editFor.mainProjects ?? [],
         _projectInput: '',
-      });
+      };
+      setForm(initial);
+      setBaseline(JSON.stringify(initial));
       const sid = (editFor as { assignments?: { employee?: { id?: string } | null }[] }).assignments?.[0]?.employee?.id ?? '';
       setSellerId(sid); origSellerRef.current = sid;
     } else {
       setForm({ ...emptyForm });
+      setBaseline(JSON.stringify(emptyForm));
       setAgreementFile(null);
       setMessageFile(null);
       setSellerId(''); origSellerRef.current = '';
@@ -592,6 +611,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
         setSnack('Agency saved successfully');
       } else {
         const { data } = await api.post('/agencies', payload);
+        draft.clear();
         agencyId = data?.id ?? '';
         if (data?.id) { await uploadAgreement(data.id); await uploadMessageFile(data.id); }
         setSnack('Agency created successfully');
@@ -623,7 +643,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
     <>
       <Dialog
         open={open}
-        onClose={onClose}
+        onClose={guard(discardAndClose)}
         fullWidth
         maxWidth="md"
         fullScreen={isMobile}
@@ -639,6 +659,15 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
 
         <DialogContent dividers>
           <Stack spacing={1} mt={0.5}>
+            {showRestore && (
+              <Alert severity="info"
+                action={<>
+                  <Button color="inherit" size="small" onClick={() => { if (draft.saved) setForm({ ...emptyForm, ...draft.saved }); setDraftHandled(true); }}>Restore</Button>
+                  <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
+                </>}>
+                You have an unsaved agency draft from before.
+              </Alert>
+            )}
             {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
 
             {/* Tax ID / National ID ซ้ำ — บล็อก */}
@@ -1035,7 +1064,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                       <Box key={i} sx={{ position: 'relative' }}>
                         <Box component="img" src={ph.url} alt={ph.name ?? ''}
                           sx={{ width: 88, height: 88, objectFit: 'cover', borderRadius: 1, border: '1px solid', borderColor: 'divider' }} />
-                        <Chip size="small" label="✕" onClick={() => setForm((p) => ({ ...p, photos: p.photos.filter((_, x) => x !== i) }))}
+                        <Chip size="small" label="✕" aria-label="Remove photo" onClick={() => setForm((p) => ({ ...p, photos: p.photos.filter((_, x) => x !== i) }))}
                           sx={{ position: 'absolute', top: 2, right: 2, height: 20, cursor: 'pointer' }} />
                       </Box>
                     ))}
@@ -1285,7 +1314,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
               <Alert severity="error" onClose={() => setError('')} className="notranslate" translate="no">{error}</Alert>
             </Box>
           )}
-          <Button onClick={onClose} disabled={saving} className="notranslate" translate="no">
+          <Button onClick={guard(discardAndClose)} disabled={saving} className="notranslate" translate="no">
             {t('common.cancel')}
           </Button>
           <Button

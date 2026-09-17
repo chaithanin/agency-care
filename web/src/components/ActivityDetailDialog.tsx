@@ -44,7 +44,7 @@ export default function ActivityDetailDialog({ activityId, onClose }: { activity
       <Box sx={{ p: 2 }}>
         <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
           <Typography variant="h6" fontWeight={800}>{data?.actionType || data?.title || 'Activity'}</Typography>
-          <IconButton size="small" onClick={onClose}><CloseIcon /></IconButton>
+          <IconButton size="small" aria-label="Close" onClick={onClose}><CloseIcon /></IconButton>
         </Stack>
         {loading ? <Box sx={{ py: 6, textAlign: 'center' }}><CircularProgress /></Box> : error ? (
           <LoadError compact what="activity details" error={error} onRetry={() => setReload((n) => n + 1)} />

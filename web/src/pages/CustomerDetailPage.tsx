@@ -30,6 +30,7 @@ import LoadError from '../components/LoadError';
 import EmptyState from '../components/EmptyState';
 import { toast } from '../components/toast';
 import { formatDate, formatMoney } from '../utils/format';
+import PageBreadcrumbs from '../components/PageBreadcrumbs';
 
 const LEAD_SOURCE_LABEL: Record<string, string> = { agency: 'Agency', online: 'Online', walk_in: 'Walk-in', other: 'Other' };
 // Overview "Source" = the Lead Source (leadType), with the platform for Online; "Other" shows the typed source.
@@ -105,6 +106,7 @@ export default function CustomerDetailPage() {
 
   return (
     <Box>
+      <PageBreadcrumbs items={[{ label: 'Lead Registration', to: '/customers' }, { label: c.name || 'Customer' }]} />
       <Stack direction="row" alignItems="center" spacing={1} mb={2}>
         <Tooltip title="Back to customers"><IconButton size="small" aria-label="Back to customers" onClick={() => navigate('/customers')}><ArrowBackIcon /></IconButton></Tooltip>
         <StorefrontIcon color="primary" />
@@ -253,9 +255,9 @@ export default function CustomerDetailPage() {
             </Box>
             <Divider sx={{ my: 1 }} />
             <Stack direction="row" spacing={1} sx={{ my: 1 }}>
-              <Tooltip title={c.phone || 'no phone'}><span><IconButton size="small" disabled={!c.phone} onClick={() => c.phone && (window.location.href = `tel:${c.phone}`)}><PhoneIcon fontSize="small" color={c.phone ? 'primary' : 'disabled'} /></IconButton></span></Tooltip>
-              <Tooltip title={c.mobile || 'no mobile'}><span><IconButton size="small" disabled={!c.mobile} onClick={() => c.mobile && (window.location.href = `sms:${c.mobile}`)}><SmartphoneIcon fontSize="small" color={c.mobile ? 'primary' : 'disabled'} /></IconButton></span></Tooltip>
-              <Tooltip title={c.email || 'no email'}><span><IconButton size="small" disabled={!c.email} onClick={() => c.email && (window.location.href = `mailto:${c.email}`)}><EmailIcon fontSize="small" color={c.email ? 'primary' : 'disabled'} /></IconButton></span></Tooltip>
+              <Tooltip title={c.phone || 'no phone'}><span><IconButton size="small" aria-label={c.phone ? `Call ${c.phone}` : 'No phone number'} disabled={!c.phone} onClick={() => c.phone && (window.location.href = `tel:${c.phone}`)}><PhoneIcon fontSize="small" color={c.phone ? 'primary' : 'disabled'} /></IconButton></span></Tooltip>
+              <Tooltip title={c.mobile || 'no mobile'}><span><IconButton size="small" aria-label={c.mobile ? `Send SMS to ${c.mobile}` : 'No mobile number'} disabled={!c.mobile} onClick={() => c.mobile && (window.location.href = `sms:${c.mobile}`)}><SmartphoneIcon fontSize="small" color={c.mobile ? 'primary' : 'disabled'} /></IconButton></span></Tooltip>
+              <Tooltip title={c.email || 'no email'}><span><IconButton size="small" aria-label={c.email ? `Email ${c.email}` : 'No email address'} disabled={!c.email} onClick={() => c.email && (window.location.href = `mailto:${c.email}`)}><EmailIcon fontSize="small" color={c.email ? 'primary' : 'disabled'} /></IconButton></span></Tooltip>
             </Stack>
             <InfoRow label="Telephone" value={c.phone} />
             <InfoRow label="Mobile" value={c.mobile} />

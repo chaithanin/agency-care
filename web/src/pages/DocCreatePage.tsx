@@ -1,10 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Box, Typography, Paper, Button, TextField, Select, MenuItem, FormControl, InputLabel,
   Grid, Table, TableHead, TableRow, TableCell, TableBody, IconButton, Alert, CircularProgress,
-  Divider, Chip, Accordion, AccordionSummary, AccordionDetails, FormHelperText,
+  Divider, Chip, Accordion, AccordionSummary, AccordionDetails, FormHelperText, Tooltip,
 } from '@mui/material';
+import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useDraft } from '../hooks/useDraft';
 import { ArrowBack, Add, Delete, AutoAwesome, ExpandMore, Save } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
@@ -71,6 +74,17 @@ export default function DocCreatePage() {
   const [selectedAgencies, setSelectedAgencies] = useState<Array<{ id?: string; name: string; province: string; level: string; contactPerson: string }>>([]);
   const [docId, setDocId] = useState<string | null>(null);
 
+  // Unsaved-changes guard (UX-017): snapshot the form when opened / after an existing doc loads.
+  const [initial, setInitial] = useState<string | null>(null);
+  const current = JSON.stringify({ form, rows });
+  useEffect(() => { if (initial === null) setInitial(current); }, [initial, current]);
+  const dirty = initial !== null && current !== initial;
+  const guard = useUnsavedGuard(dirty && !saving, { page: true });
+  const draftValue = useMemo(() => ({ form, rows }), [form, rows]);
+  const draft = useDraft<{ form: typeof form; rows: ScheduleRow[] }>(isEdit ? null : `new-doc-${docType}`, draftValue, !isEdit && dirty);
+  const [draftHandled, setDraftHandled] = useState(false);
+  const showRestore = !isEdit && !draftHandled && !!draft.saved && !dirty;
+
   useEffect(() => {
     fetchEmployees();
     fetchUsers();
@@ -100,6 +114,7 @@ export default function DocCreatePage() {
         kpiSales: d.kpiSales?.toString() ?? '', notes: d.notes ?? '', declaration: d.declaration ?? '',
       });
       if (d.rows?.length) setRows(d.rows as ScheduleRow[]);
+      setInitial(null); // re-snapshot the loaded document as the clean state
     } catch (e) { setLoadError(errMsg(e)); }
   };
 
@@ -145,6 +160,7 @@ export default function DocCreatePage() {
       } else {
         const r = await api.post<{ id: string }>('/docs', payload);
         newId = r.data.id;
+        draft.clear();
         setDocId(newId);
         // Add SVA schedule rows
         if (docType === 'sva') {
@@ -178,14 +194,26 @@ export default function DocCreatePage() {
 
   return (
     <Box p={3} maxWidth={960} mx="auto">
+      <PageBreadcrumbs items={[{ label: 'Documents', to: '/docs' }, { label: isEdit ? `Edit ${DOC_TITLE[docType]}` : `New ${DOC_TITLE[docType]}` }]} />
       <Box display="flex" alignItems="center" gap={1} mb={3}>
-        <IconButton onClick={() => navigate('/docs')}><ArrowBack /></IconButton>
+        <Tooltip title="Back to Documents">
+          <IconButton aria-label="Back to Documents" onClick={guard(() => navigate('/docs'))}><ArrowBack /></IconButton>
+        </Tooltip>
         <Box>
           <Typography variant="h5" fontWeight={700}>{isEdit ? 'Edit' : 'Create'} {DOC_TITLE[docType]}</Typography>
           <Chip label={docType.toUpperCase()} size="small" variant="outlined" sx={{ mt: 0.5 }} />
         </Box>
       </Box>
 
+      {showRestore && (
+        <Alert severity="info" sx={{ mb: 2 }}
+          action={<>
+            <Button color="inherit" size="small" onClick={() => { if (draft.saved) { setForm((f) => ({ ...f, ...draft.saved!.form })); if (draft.saved.rows?.length) setRows(draft.saved.rows); } setDraftHandled(true); }}>Restore</Button>
+            <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
+          </>}>
+          You have an unsaved document draft from before.
+        </Alert>
+      )}
       {loadError && id && <LoadError what="this document" error={loadError} onRetry={() => fetchDoc(id)} />}
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
@@ -291,7 +319,7 @@ export default function DocCreatePage() {
                       </Select>
                     </TableCell>
                     <TableCell><TextField size="small" value={row.note} onChange={e => setRow(i,'note',e.target.value)} sx={{ width: 120 }} /></TableCell>
-                    <TableCell><IconButton size="small" onClick={() => removeRow(i)} disabled={rows.length === 1}><Delete fontSize="small" /></IconButton></TableCell>
+                    <TableCell><IconButton size="small" aria-label={`Remove schedule row ${i + 1}`} title="Remove row" onClick={() => removeRow(i)} disabled={rows.length === 1}><Delete fontSize="small" /></IconButton></TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -328,7 +356,9 @@ export default function DocCreatePage() {
                           {LEVELS.map(l => <MenuItem key={l} value={l}>{l}</MenuItem>)}
                         </Select>
                         <TextField size="small" placeholder="Province" value={ag.province} onChange={e => setSelectedAgencies(p => p.map((a, idx) => idx === i ? { ...a, province: e.target.value } : a))} sx={{ width: 120 }} />
-                        <IconButton size="small" onClick={() => setSelectedAgencies(p => p.filter((_, idx) => idx !== i))}><Delete fontSize="small" /></IconButton>
+                        <Tooltip title={`Remove ${ag.name}`}>
+                          <IconButton size="small" aria-label={`Remove ${ag.name}`} onClick={() => setSelectedAgencies(p => p.filter((_, idx) => idx !== i))}><Delete fontSize="small" /></IconButton>
+                        </Tooltip>
                       </Box>
                     ))}
                   </Box>
@@ -359,7 +389,7 @@ export default function DocCreatePage() {
 
       {/* Actions */}
       <Box display="flex" gap={2} justifyContent="flex-end">
-        <Button variant="outlined" onClick={() => navigate('/docs')}>Cancel</Button>
+        <Button variant="outlined" onClick={guard(() => navigate('/docs'))}>Cancel</Button>
         <Button variant="contained" startIcon={saving ? <CircularProgress size={16} color="inherit" /> : <Save />} onClick={handleSubmit} disabled={saving}>
           {saving ? 'Saving...' : 'Save'}
         </Button>
