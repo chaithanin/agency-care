@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import * as argon2 from 'argon2';
 import { UserRole } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -18,6 +19,7 @@ export class AuthService {
     private prisma: PrismaService,
     private jwt: JwtService,
     private config: ConfigService,
+    private richMenu: LineRichMenuService,
   ) {}
 
   async login(email: string, password: string, ip?: string) {
@@ -315,6 +317,8 @@ export class AuthService {
       where: { id: payload.employeeId },
       data: { lineUserId },
     });
+    // switch this LINE chat to the staff rich menu straight away (never fails the link)
+    await this.richMenu.refreshFor(lineUserId);
 
     // ดึงรูปโปรไฟล์ LINE มาเป็นรูปโปรไฟล์ในระบบ (ถ้ายังไม่มี หรือเป็นรูปจาก LINE เดิม)
     if (pictureUrl && /^https?:\/\//.test(pictureUrl)) {
@@ -335,7 +339,9 @@ export class AuthService {
       include: { employee: { select: { id: true } } },
     });
     if (!user?.employee) throw new BadRequestException('Employee record not found');
+    const before = await this.prisma.employee.findUnique({ where: { id: user.employee.id }, select: { lineUserId: true } });
     await this.prisma.employee.update({ where: { id: user.employee.id }, data: { lineUserId: null } });
+    await this.richMenu.refreshFor(before?.lineUserId); // back to the default menu
     return { ok: true };
   }
 

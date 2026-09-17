@@ -67,6 +67,7 @@ import CampaignRoundedIcon from '@mui/icons-material/CampaignRounded';
 import CallRoundedIcon from '@mui/icons-material/CallRounded';
 import ForumRoundedIcon from '@mui/icons-material/ForumRounded';
 import FactCheckRoundedIcon from '@mui/icons-material/FactCheckRounded';
+import ViewQuiltRoundedIcon from '@mui/icons-material/ViewQuiltRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import CommandPalette from './CommandPalette';
 import { ToastHost, toast } from './toast';
@@ -278,6 +279,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/broadcast', label: 'LINE Broadcast', icon: <CampaignRoundedIcon sx={{ color: '#06C755' }} /> },
       { to: '/calls', label: 'Call Log', icon: <CallRoundedIcon /> },
       { to: '/line-checker', label: 'LINE Checker', icon: <FactCheckRoundedIcon sx={{ color: '#06C755' }} /> },
+      { to: '/line-rich-menu', label: 'LINE Rich Menu', icon: <ViewQuiltRoundedIcon sx={{ color: '#06C755' }} />, adminOnly: true },
     ] },
     { key: 'system', label: 'System', visible: isSupportManagerUp, items: [
       { to: '/blueprint', label: 'Company Blueprint', icon: <HubRoundedIcon /> },

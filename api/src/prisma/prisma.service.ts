@@ -2055,6 +2055,34 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // ── Notification outbox (Baseline v1.0 · module 8) ───────────
     await this.ensureNotificationOutboxTables();
+
+    // ── LINE OA rich menus (staff / agency / default) ─────────────
+    await this.ensureLineRichMenuTables();
+  }
+
+  /**
+   * LINE rich menu state. `line_rich_menus` = the menu currently published per audience;
+   * `line_rich_menu_links` = what we last linked for each LINE user, so a reconcile only sends
+   * the differences to LINE instead of re-linking everyone.
+   */
+  private async ensureLineRichMenuTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "line_rich_menus" (
+        "audience" TEXT PRIMARY KEY,
+        "rich_menu_id" TEXT NOT NULL,
+        "image_sha" TEXT,
+        "published_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "published_by_id" TEXT
+      )`,
+      `CREATE TABLE IF NOT EXISTS "line_rich_menu_links" (
+        "line_user_id" TEXT PRIMARY KEY,
+        "audience" TEXT NOT NULL,
+        "rich_menu_id" TEXT NOT NULL,
+        "linked_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('LINE rich menu tables ready');
   }
 
   /**
