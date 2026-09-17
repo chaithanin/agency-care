@@ -28,6 +28,15 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
+import ResponsiveFilters from '../components/ResponsiveFilters';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useDraft } from '../hooks/useDraft';
+
+const blankPlanForm = () => ({
+  agencyId: '', employeeId: '', date: todayStr(), note: '',
+  actionType: '', customerType: '', requestDetails: '', priority: 'medium',
+  isRecurring: false, recurringFreq: 'monthly', recurringUntil: '',
+});
 
 interface Opt { id: string; code: string; name: string; }
 
@@ -141,11 +150,12 @@ export default function PlansPage() {
   const [wizardOpen, setWizardOpen] = useState(false);
   const [dash, setDash] = useState<{ todayVisits: number; completedToday: number; todayFollowUp: number; overdueFollowUp: number; tomorrowFollowUp: number } | null>(null);
   useEffect(() => { api.get('/automation/dashboard').then((r) => setDash(r.data)).catch(() => {}); }, []);
-  const [form, setForm] = useState({
-    agencyId: '', employeeId: '', date: todayStr(), note: '',
-    actionType: '', customerType: '', requestDetails: '', priority: 'medium',
-    isRecurring: false, recurringFreq: 'monthly', recurringUntil: '',
-  });
+  const [form, setForm] = useState(blankPlanForm);
+  // Unsaved-changes guard + draft for the Add Plan dialog
+  const planFormDirty = JSON.stringify(form) !== JSON.stringify(blankPlanForm());
+  const guardAdd = useUnsavedGuard(openAdd && planFormDirty);
+  const planDraft = useDraft<ReturnType<typeof blankPlanForm>>('visit-plan-new', form, openAdd && planFormDirty);
+  const [planDraftHandled, setPlanDraftHandled] = useState(false);
   const [agencySearch, setAgencySearch] = useState('');
   const [infoAgencyId, setInfoAgencyId] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -258,7 +268,8 @@ export default function PlansPage() {
         recurringUntil: form.isRecurring ? form.recurringUntil : undefined,
       });
       setOpenAdd(false);
-      setForm({ agencyId: '', employeeId: '', date: todayStr(), note: '', actionType: '', customerType: '', requestDetails: '', priority: 'medium', isRecurring: false, recurringFreq: 'monthly', recurringUntil: '' });
+      setForm(blankPlanForm());
+      planDraft.clear();
       setAgencySearch('');
       setError('');
       // สร้างแผนสำเร็จแล้ว — ถ้ามี report ค้าง แค่เตือน (ไม่บล็อก)
@@ -412,6 +423,10 @@ export default function PlansPage() {
 
       {/* ─── Filters ─── */}
       <Paper sx={{ p: 2, mb: 2 }}>
+        <ResponsiveFilters
+          activeCount={[searchText.trim(), filterEmployee, filterAction, filterStatus].filter(Boolean).length}
+          onClear={() => { setSearchText(''); setFilterEmployee(''); setFilterAction(''); setFilterStatus(''); }}
+        >
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} flexWrap="wrap">
           <TextField size="small" placeholder="Search (multiple words) — agency/seller/note/status" value={searchText}
             onChange={(e) => setSearchText(e.target.value)} sx={{ minWidth: 280, flexGrow: 1 }} />
@@ -445,6 +460,7 @@ export default function PlansPage() {
             </Select>
           </FormControl>
         </Stack>
+        </ResponsiveFilters>
       </Paper>
 
       {/* ─── Plan list ─── */}
@@ -467,7 +483,7 @@ export default function PlansPage() {
                     {p.agency.code} — {p.agency.name}
                   </Typography>
                   <Tooltip title="Open agency card">
-                    <IconButton size="small" onClick={() => setCardFor(p.agency.id)} sx={{ p: 0.2 }}>
+                    <IconButton size="small" aria-label="Open agency card" onClick={() => setCardFor(p.agency.id)} sx={{ p: 0.2 }}>
                       <InfoOutlinedIcon sx={{ fontSize: 15 }} />
                     </IconButton>
                   </Tooltip>
@@ -516,9 +532,11 @@ export default function PlansPage() {
                     </Button>
                   )}
                   {canDeletePlan && (
-                    <IconButton size="small" color="error" onClick={() => deletePlanRow(p)}>
-                      <DeleteOutline fontSize="small" />
-                    </IconButton>
+                    <Tooltip title="Delete plan">
+                      <IconButton size="small" color="error" aria-label="Delete plan" onClick={() => deletePlanRow(p)}>
+                        <DeleteOutline fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
                   )}
                 </Stack>
               </Paper>
@@ -563,7 +581,7 @@ export default function PlansPage() {
                     {p.agency.code} — {p.agency.name}
                   </Typography>
                   <Tooltip title="Open agency card">
-                    <IconButton size="small" onClick={() => setCardFor(p.agency.id)} sx={{ p: 0.2 }}>
+                    <IconButton size="small" aria-label="Open agency card" onClick={() => setCardFor(p.agency.id)} sx={{ p: 0.2 }}>
                       <InfoOutlinedIcon sx={{ fontSize: 15 }} />
                     </IconButton>
                   </Tooltip>
@@ -641,7 +659,7 @@ export default function PlansPage() {
                     )}
                     {canDeletePlan && (
                       <Tooltip title="Delete plan (Agency Manager+)">
-                        <IconButton size="small" color="error" onClick={() => deletePlanRow(p)}>
+                        <IconButton size="small" color="error" aria-label="Delete plan" onClick={() => deletePlanRow(p)}>
                           <DeleteOutline fontSize="small" />
                         </IconButton>
                       </Tooltip>
@@ -733,10 +751,19 @@ export default function PlansPage() {
       </Dialog>
 
       {/* ─── Add Plan Dialog ─── */}
-      <Dialog open={openAdd} onClose={() => setOpenAdd(false)} maxWidth="sm" fullWidth>
+      <Dialog open={openAdd} onClose={guardAdd(() => setOpenAdd(false))} maxWidth="sm" fullWidth>
         <DialogTitle>{t('pl2.add')}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} mt={1}>
+            {!planDraftHandled && !!planDraft.saved && (
+              <Alert severity="info"
+                action={<>
+                  <Button color="inherit" size="small" onClick={() => { if (planDraft.saved) { const d = planDraft.saved; const ag = agencies.find((a) => a.id === d.agencyId); setForm(d); setAgencySearch(ag ? `${ag.code} — ${ag.name}` : ''); } setPlanDraftHandled(true); }}>Restore</Button>
+                  <Button color="inherit" size="small" onClick={() => { planDraft.clear(); setPlanDraftHandled(true); }}>Discard</Button>
+                </>}>
+                You have an unsaved visit plan draft from before.
+              </Alert>
+            )}
             {error && <Alert severity="error">{error}</Alert>}
             {/* เลือก agency แล้วกดแว่นขยายดูข้อมูลได้เลย ไม่ต้องออกไปหน้าอื่น */}
             <Stack direction="row" spacing={1} alignItems="center">
@@ -754,7 +781,7 @@ export default function PlansPage() {
               />
               <Tooltip title={form.agencyId ? 'View agency details' : 'Choose an agency first'}>
                 <span>
-                  <IconButton color="primary" disabled={!form.agencyId}
+                  <IconButton color="primary" aria-label="View agency details" disabled={!form.agencyId}
                     onClick={() => setInfoAgencyId(form.agencyId)}>
                     <SearchIcon />
                   </IconButton>
@@ -813,7 +840,7 @@ export default function PlansPage() {
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setOpenAdd(false)} disabled={createLoading}>{t('common.cancel')}</Button>
+          <Button onClick={guardAdd(() => setOpenAdd(false))} disabled={createLoading}>{t('common.cancel')}</Button>
           <Button variant="contained" onClick={create} disabled={createLoading} sx={{ position: 'relative' }}>
             {createLoading && <CircularProgress size={20} sx={{ position: 'absolute', left: 12 }} />}
             <span style={{ marginLeft: createLoading ? 28 : 0 }}>{t('pl2.add')}</span>

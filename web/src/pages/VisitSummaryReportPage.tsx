@@ -14,6 +14,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
+import ResponsiveFilters from '../components/ResponsiveFilters';
 
 type Row = {
   planId: string; visitDate: string; agency: string; agencyCode: string; sales: string;
@@ -100,6 +101,10 @@ export default function VisitSummaryReportPage() {
 
       {/* Filters */}
       <Stack direction="row" spacing={1} sx={{ mb: 2, flexWrap: 'wrap', gap: 1 }}>
+        <ResponsiveFilters
+          activeCount={[employeeId, result, q.trim()].filter(Boolean).length}
+          onClear={() => { setEmployeeId(''); setResult(''); setQ(''); }}
+        >
         <TextField size="small" type="date" label="From" value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
         <TextField size="small" type="date" label="To" value={to} onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
         <TextField size="small" select label="Sales" value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} sx={{ minWidth: 150 }}>
@@ -111,6 +116,7 @@ export default function VisitSummaryReportPage() {
           {RESULTS.map((r) => <MenuItem key={r} value={r}>{r}</MenuItem>)}
         </TextField>
         <TextField size="small" placeholder="Search agency / sales / summary" value={q} onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 200 }} />
+        </ResponsiveFilters>
         <Box sx={{ flex: 1 }} />
         <Button variant="outlined" startIcon={<DownloadIcon />} onClick={exportCsv} disabled={!rows.length}>Export CSV</Button>
         <Button variant="contained" color="error" startIcon={<PictureAsPdfIcon />} onClick={exportPdf} disabled={!rows.length}>Export PDF</Button>

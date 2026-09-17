@@ -151,6 +151,8 @@ export default function PremiumActivityCalendar() {
             <div className="flex items-center justify-between mb-6">
               <button
                 onClick={handlePrevMonth}
+                aria-label="Previous month"
+                title="Previous month"
                 className="p-2 hover:bg-purple-100 rounded-lg transition-colors"
               >
                 <ChevronLeft sx={{ fontSize: 24, color: '#9333EA' }} />
@@ -162,6 +164,8 @@ export default function PremiumActivityCalendar() {
               </div>
               <button
                 onClick={handleNextMonth}
+                aria-label="Next month"
+                title="Next month"
                 className="p-2 hover:bg-purple-100 rounded-lg transition-colors"
               >
                 <ChevronRight sx={{ fontSize: 24, color: '#9333EA' }} />

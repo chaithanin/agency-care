@@ -19,6 +19,7 @@ import LoadError from '../components/LoadError';
 import { toast } from '../components/toast';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
+import ResponsiveFilters from '../components/ResponsiveFilters';
 import AgencyCard from '../components/AgencyCard';
 import { useAuth } from '../auth/AuthContext';
 import { exportOfficeVisitsPdf } from '../utils/exportOfficeVisitsPdf';
@@ -125,6 +126,10 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
 
       {/* Filters — one row, proportionate widths (wraps on small screens) */}
       <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
+        <ResponsiveFilters
+          activeCount={[purpose, search.trim(), saleId].filter(Boolean).length}
+          onClear={() => { setPurpose(''); setSearch(''); setSaleId(null); }}
+        >
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'center' }}>
           <TextField label="From" type="date" size="small" value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 155 }} />
           <TextField label="To" type="date" size="small" value={to} onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 155 }} />
@@ -142,6 +147,7 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
             />
           )}
         </Box>
+        </ResponsiveFilters>
       </Paper>
 
       {/* Summary */}
@@ -247,7 +253,7 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
                     <TableCell align="right" className="pdf-hide">
                       {!deleted && canDelete(r) && (
                         <Tooltip title="Delete office visit">
-                          <IconButton size="small" color="error" onClick={(e) => { e.stopPropagation(); setDeleteReason(''); setDeleteFor(r); }}>
+                          <IconButton size="small" color="error" aria-label="Delete office visit" onClick={(e) => { e.stopPropagation(); setDeleteReason(''); setDeleteFor(r); }}>
                             <DeleteOutlineRoundedIcon fontSize="small" />
                           </IconButton>
                         </Tooltip>
@@ -291,7 +297,7 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
               <Chip size="small" label={purposeLabel(detail.purpose)} sx={{ ml: 1 }} variant="outlined" />
               {detail.onlineChannel && <Chip size="small" color="primary" label={channelLabel(detail.onlineChannel)} sx={{ ml: 0.5 }} variant="outlined" />}
               {detail.location === 'project' && detail.locationDetail && <Chip size="small" color="secondary" label={`📍 ${detail.locationDetail}`} sx={{ ml: 0.5 }} variant="outlined" />}
-              <IconButton onClick={() => setDetail(null)} sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton>
+              <IconButton aria-label="Close" onClick={() => setDetail(null)} sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton>
             </DialogTitle>
             <DialogContent dividers>
               <Stack spacing={1}>
