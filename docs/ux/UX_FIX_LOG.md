@@ -52,8 +52,41 @@ Re-baselined first. The app had grown to **138 pages** since the audit, and the 
 
 **Verification:** web `tsc` 0 errors after every group commit and after assembly, `vite build` OK, 0 CRLF, no files outside `web/src`, no Thai text added (7 lines removed). The Impeccable design detector reports the same 32 pre-existing warnings as the base, 0 new.
 
-## Phase 3 — planned
-- `aria-label` sweep across ~280 icon-only buttons (UX-015).
-- Shared breadcrumb component (UX-020).
-- Mobile filter drawers for DealsPage/CustomerManagement (UX-012); horizontal-scroll/mobile-card fallbacks (UX-022, UX-024).
-- `useDraft`/dirty-close guard on long forms (UX-017).
+## Phase 3 — done (2026-09-17, branch `feat/ux-phase-3`, stacked on phase 2, not deployed)
+
+**New shared foundations**
+| Piece | Purpose |
+|---|---|
+| `components/PageBreadcrumbs.tsx` | Wayfinding on nested and detail pages. Long names are truncated, and the last crumb carries `aria-current`. |
+| `components/ResponsiveFilters.tsx` | Filters in place on md and up. Below md they sit in a bottom sheet behind a "Filters (n)" button, with Clear all and Show results. |
+| `hooks/useUnsavedGuard.ts` | Routes dialog close, Esc and Cancel through "Discard unsaved changes?". Full-page forms also get the browser leave-page warning. |
+
+**Rollout results**
+| Audit ID | Result |
+|---|---|
+| UX-015 accessible names | **315/315** IconButtons have an accessible name (was 3/314): `aria-label`, plus a Tooltip where there was none. Also covers the app shell, Fabs, icon-only chips and keyboard-usable drop zones and cards. |
+| UX-013 not by color alone | SellerPerformance week dots, channel dots, notification unread dots, calendar markers and push severity bars now carry a glyph or an accessible name. |
+| UX-020 breadcrumbs | 16 detail and nested pages (Agency detail and info form, Customer detail, Visit detail, PR detail and form, Doc detail and create, Employee file, Task detail, Agency Promotion detail, form and print, Social and respond.io settings, …). |
+| UX-012 mobile filters | 11 pages use `ResponsiveFilters`, including DealsPage (whose filter sidebar was hidden on mobile), CustomerManagement, Agencies, Plans, Calendar, Office Visits and Agency Promotions. |
+| UX-022/024 wide tables | Horizontal scroll containers on dashboard panels and drill dialogs, agency detail tabs, commission, history and report tables, and more. |
+| UX-017 unsaved changes | 43 files guard long forms, and 26 use `useDraft` to restore new-record drafts (Deals detail, Booking, Add Agency, New Lead, Appointment, Add Plan, PR form, Doc create, Tasks, Promotions, Broadcast wizard, …). There are no drafts on edit-existing forms, and none on Add Employee, because it would store a password in localStorage. |
+
+**Verification:** web `tsc` 0 errors after every group commit and after assembly, `vite build` OK, 0 CRLF, no files outside `web/src`. The design detector found no new warnings.
+
+## Found during rollout — not fixed (follow-ups)
+- **Broadcast → Templates:** "Use This Template" loads the template, then immediately clears the form.
+- **SalesDashboardTab:** the Seller and Agency filter dropdowns are never applied to the data.
+- **LeavePage → Schedule tab:** reads the employee list in a shape the endpoint doesn't return, so it likely always shows empty.
+- **ProductsPage:** the form component is defined inside the page, so inputs likely lose focus while typing.
+- **PDF export reads the on-screen table:** this blocked pagination on ~15 tables. Exports should read the full data set, which would let those tables paginate too.
+- **Hardcoded Thai UI text remaining** (English-only rule):
+  - AddAgencyDialog placeholders
+  - AgencyMatrixPage tooltips and alerts
+  - AppointmentPage delete `window.prompt`
+  - VisitWorkflowPanel prompt
+  - NewsFeedPage draft/scheduled chips and banners
+  - TaskDetailPage
+  - DailyComplianceSettingsPage
+  - WeeklyTab captions
+- **Decisions needed:** should the Deals "lost reason" be required? Should `removeCard` and the appointment delete move from `window.prompt` to a proper dialog with a reason field?
+- **Existing design-detector warnings (unchanged):** 25 thick side-accent card borders, 2 broken-image references, 2 layout-property transitions, 2 palette warnings, 1 overused font.
