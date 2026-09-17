@@ -1310,6 +1310,9 @@ model PurchaseRequest {
   approvedAt    DateTime? @map("approved_at")
   closedAt      DateTime? @map("closed_at")
   cancelReason  String?   @map("cancel_reason")
+  rejectReason  String?   @map("reject_reason") // Baseline v1.0 module 2 — mandatory on reject
+  rejectedAt    DateTime? @map("rejected_at")
+  receivedAt    DateTime? @map("received_at") // when stock was posted
 
   createdBy   User           @relation("PrCreatedBy", fields: [createdById], references: [id])
   responsible Employee?      @relation("PrResponsible", fields: [responsibleId], references: [id], onDelete: SetNull)
@@ -1336,6 +1339,7 @@ model PrItem {
   unit     String?
   budget   Decimal?  @db.Decimal(14, 2)
   neededBy DateTime? @map("needed_by") @db.Date
+  stockLocationId String? @map("stock_location_id") // Baseline v1.0 module 2 — received into which location
 
   pr PurchaseRequest @relation(fields: [prId], references: [id], onDelete: Cascade)
 
@@ -4224,4 +4228,67 @@ model ConstructionRoundItem {
 
   @@index([roundId])
   @@map("construction_round_items")
+}
+
+// Multi-Location Inventory (Requirement Baseline v1.0 · module 3)
+//
+// Project -> Location -> Item, one level of location with a `type` field.
+// The balance per (item, location) is the running sum of an immutable ledger:
+// every change is a stock_transactions row, never a bare UPDATE of the balance.
+// stock_balances.qty is the materialised running total (fast reads); it only
+// ever moves inside the same DB transaction that inserts the ledger row.
+//
+// PosmItem.stockQty is kept and mirrored (= sum of that item's balances) so the
+// old POSM screens that read it keep working - it is not touched otherwise.
+//
+// Created at boot via ensureInventoryTables() (CREATE TABLE IF NOT EXISTS).
+// ════════════════════════════════════════════════════════════════
+
+model StockLocation {
+  id        String   @id @default(cuid())
+  name      String
+  type      String   @default("warehouse") // warehouse | showroom | sales_office
+  project   String? // optional project tie
+  isActive  Boolean  @default(true) @map("is_active")
+  isDefault Boolean  @default(false) @map("is_default") // the seeded Main Warehouse
+  note      String?
+  createdById String? @map("created_by_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([type])
+  @@index([project])
+  @@map("stock_locations")
+}
+
+model StockBalance {
+  id         String   @id @default(cuid())
+  itemId     String   @map("item_id") // PosmItem.id
+  locationId String   @map("location_id")
+  qty        Int      @default(0) // running balance = sum of this (item,location)'s transactions
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@unique([itemId, locationId])
+  @@index([locationId])
+  @@map("stock_balances")
+}
+
+model StockTransaction {
+  id              String   @id @default(cuid())
+  itemId          String   @map("item_id")
+  locationId      String   @map("location_id")
+  type            String // receive | issue | transfer | adjustment | distribution | return
+  qtyDelta        Int      @map("qty_delta") // +in / -out
+  balanceAfter    Int      @map("balance_after") // location balance right after this row
+  refType         String?  @map("ref_type") // pr | distribution | transfer | seed | manual
+  refId           String?  @map("ref_id")
+  transferGroupId String?  @map("transfer_group_id") // links the two rows of one transfer
+  note            String?
+  createdById     String?  @map("created_by_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@index([itemId, locationId, createdAt])
+  @@index([refType, refId])
+  @@index([transferGroupId])
+  @@map("stock_transactions")
 }

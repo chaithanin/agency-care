@@ -17,6 +17,7 @@ const EmployeesPage = lazy(() => import('./pages/EmployeesPage'));
 const ActivityPlanPage = lazy(() => import('./pages/ActivityPlanPage'));
 const AdvertisingRequestsPage = lazy(() => import('./pages/AdvertisingRequestsPage'));
 const PosmPage = lazy(() => import('./pages/PosmPage'));
+const InventoryPage = lazy(() => import('./pages/InventoryPage'));
 const ProductsPage = lazy(() => import('./pages/ProductsPage'));
 const ModelsPage = lazy(() => import('./pages/ModelsPage'));
 const RoutePage = lazy(() => import('./pages/RoutePage'));
@@ -182,6 +183,7 @@ export default function App() {
             <Route path="/advertising" element={<AdvertisingRequestsPage />} />
             <Route path="/advertising/:id" element={<AdvertisingRequestsPage />} />
             <Route path="/posm" element={<PosmPage />} />
+            <Route path="/inventory" element={<InventoryPage />} />
             <Route path="/products" element={<ProductsPage />} />
             <Route path="/models" element={<ModelsPage />} />
             <Route path="/kpi" element={<Navigate to="/reports?section=kpi" replace />} />
