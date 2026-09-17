@@ -97,8 +97,9 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 2, py: 1.25, borderBottom: '1px solid', borderColor: 'divider' }}>
         <SearchRoundedIcon color="action" />
         <InputBase autoFocus fullWidth placeholder="Search customers, deals, agencies, projects, sales…"
-          value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onKeyDown} sx={{ fontSize: 16 }} />
-        {loading && <CircularProgress size={18} />}
+          value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onKeyDown} sx={{ fontSize: 16 }}
+          inputProps={{ 'aria-label': 'Search customers, deals, agencies, projects and sales' }} />
+        {loading && <CircularProgress size={18} aria-label="Searching" />}
         <Chip size="small" label="Esc" variant="outlined" onClick={onClose} sx={{ height: 20, fontSize: 10 }} />
       </Box>
 
@@ -133,7 +134,7 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
                       secondaryTypographyProps={{ noWrap: true, variant: 'caption' }} />
                     <Chip size="small" variant="outlined" label={TYPE_LABEL[h.type]} sx={{ height: 20, fontSize: 10, mr: 0.5 }} />
                     <Tooltip title={fav ? 'Remove from favorites' : 'Add to favorites'}>
-                      <IconButton size="small" onClick={(e) => onStar(e, h)}
+                      <IconButton size="small" aria-label={fav ? `Remove ${h.title} from favorites` : `Add ${h.title} to favorites`} onClick={(e) => onStar(e, h)}
                         sx={{ color: fav ? '#F5A623' : 'text.disabled' }}>
                         {fav ? <StarRoundedIcon fontSize="small" /> : <StarBorderRoundedIcon fontSize="small" />}
                       </IconButton>

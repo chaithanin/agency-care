@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Box, Paper, Stack, Typography, Table, TableHead, TableRow, TableCell, TableBody,
-  LinearProgress, Chip, CircularProgress, Drawer, IconButton, Checkbox, Divider, Alert,
+  LinearProgress, Chip, CircularProgress, Drawer, IconButton, Checkbox, Divider, Alert, Tooltip,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import RocketLaunchIcon from '@mui/icons-material/RocketLaunch';
@@ -114,7 +114,9 @@ export default function OnboardingPage() {
           <Stack direction="row" justifyContent="space-between" alignItems="center">
             <Box><Typography variant="h6" fontWeight={800}>{detailAg?.agencyName}</Typography>
               <Typography variant="caption" color="text.secondary">{detailAg?.agencyCode} · {detailAg?.employeeName}</Typography></Box>
-            <IconButton size="small" onClick={() => setDetailAg(null)}><CloseIcon /></IconButton>
+            <Tooltip title="Close">
+              <IconButton size="small" aria-label="Close" onClick={() => setDetailAg(null)}><CloseIcon /></IconButton>
+            </Tooltip>
           </Stack>
           {detailError ? <LoadError what="this checklist" error={detailError} onRetry={() => detailAg && openDetail(detailAg)} />
             : !detail ? <Box sx={{ py: 6, textAlign: 'center' }}><CircularProgress /></Box> : (

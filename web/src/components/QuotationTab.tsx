@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Box, Button, Stack, Typography, Dialog, DialogTitle, DialogContent, DialogActions,
   TextField, IconButton, Chip, Paper, Table, TableHead, TableRow, TableCell, TableBody,
-  Select, MenuItem, FormControl, InputLabel, FormControlLabel, Checkbox, Divider, Alert,
+  Select, MenuItem, FormControl, InputLabel, FormControlLabel, Checkbox, Divider, Alert, Tooltip,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
@@ -14,6 +14,8 @@ import LoadError from './LoadError';
 import EmptyState from './EmptyState';
 import { confirmAction } from './confirm';
 import { toast } from './toast';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useDraft } from '../hooks/useDraft';
 
 interface LineItem { code: string; productName: string; quantity: number; unit: string; unitPrice: number; discount: number; vat: number }
 interface QData {
@@ -57,6 +59,13 @@ export default function QuotationTab({ customerId, kind }: { customerId: string;
   const [open, setOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [d, setD] = useState<QData>(emptyData());
+  const [baseD, setBaseD] = useState<QData>(emptyData());
+  const dirty = open && JSON.stringify(d) !== JSON.stringify(baseD);
+  const guard = useUnsavedGuard(dirty);
+  // Auto-save draft for a NEW quotation / sales order only
+  const draft = useDraft<QData>(open && !editId ? `${kind}-${customerId}` : null, d, open && !editId);
+  const [draftHandled, setDraftHandled] = useState(false);
+  const showRestore = open && !editId && !draftHandled && !!draft.saved;
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
@@ -69,8 +78,12 @@ export default function QuotationTab({ customerId, kind }: { customerId: string;
   };
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [customerId, kind]);
 
-  const openNew = () => { setEditId(null); setD(emptyData()); setErr(''); setOpen(true); };
-  const openEdit = (r: Rec) => { setEditId(r.id); setD({ ...emptyData(), ...r.data, lineItems: r.data.lineItems?.length ? r.data.lineItems : [emptyItem()] }); setErr(''); setOpen(true); };
+  const openNew = () => { setEditId(null); setD(emptyData()); setBaseD(emptyData()); setErr(''); setDraftHandled(false); setOpen(true); };
+  const openEdit = (r: Rec) => {
+    const next = { ...emptyData(), ...r.data, lineItems: r.data.lineItems?.length ? r.data.lineItems : [emptyItem()] };
+    setEditId(r.id); setD(next); setBaseD(next); setErr(''); setOpen(true);
+  };
+  const closeForm = () => { if (dirty && !editId) draft.clear(); setOpen(false); };
 
   const setItem = (i: number, patch: Partial<LineItem>) => {
     const items = d.lineItems.map((it, j) => (j === i ? { ...it, ...patch } : it));
@@ -89,6 +102,7 @@ export default function QuotationTab({ customerId, kind }: { customerId: string;
     try {
       if (editId) await api.patch(`/customer-leads/records/${editId}`, { data, status });
       else await api.post(`/customer-leads/${customerId}/records`, { kind, data, status });
+      if (!editId) draft.clear();
       setOpen(false); load();
     } catch (e) { setErr(errMsg(e)); } finally { setSaving(false); }
   };
@@ -117,8 +131,8 @@ export default function QuotationTab({ customerId, kind }: { customerId: string;
                   </Box>
                   <Stack direction="row" spacing={0.5} alignItems="center">
                     <Chip size="small" label={r.status ?? 'Draft'} color={r.status === 'Created' ? 'success' : 'default'} />
-                    <IconButton size="small" onClick={() => openEdit(r)}><EditIcon fontSize="small" /></IconButton>
-                    <IconButton size="small" color="error" onClick={() => del(r.id)}><DeleteIcon fontSize="small" /></IconButton>
+                    <Tooltip title={`Edit ${label.toLowerCase()}`}><IconButton size="small" aria-label={`Edit ${label.toLowerCase()}`} onClick={() => openEdit(r)}><EditIcon fontSize="small" /></IconButton></Tooltip>
+                    <Tooltip title={`Delete ${label.toLowerCase()}`}><IconButton size="small" aria-label={`Delete ${label.toLowerCase()}`} color="error" onClick={() => del(r.id)}><DeleteIcon fontSize="small" /></IconButton></Tooltip>
                   </Stack>
                 </Stack>
               </Paper>
@@ -126,9 +140,18 @@ export default function QuotationTab({ customerId, kind }: { customerId: string;
           </Stack>
         )}
 
-      <Dialog open={open} onClose={() => setOpen(false)} maxWidth="md" fullWidth>
+      <Dialog open={open} onClose={guard(closeForm)} maxWidth="md" fullWidth>
         <DialogTitle>{editId ? `Edit ${label}` : `New ${label}`}</DialogTitle>
         <DialogContent>
+          {showRestore && (
+            <Alert severity="info" sx={{ mt: 1 }}
+              action={<>
+                <Button color="inherit" size="small" onClick={() => { if (draft.saved) setD(draft.saved); setDraftHandled(true); }}>Restore</Button>
+                <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
+              </>}>
+              You have an unsaved draft from before.
+            </Alert>
+          )}
           {err && <Alert severity="error" sx={{ mt: 1 }} onClose={() => setErr('')}>{err}</Alert>}
           <Stack spacing={2} sx={{ mt: 1 }}>
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
@@ -163,7 +186,7 @@ export default function QuotationTab({ customerId, kind }: { customerId: string;
                       <TableCell sx={{ px: 0.5 }}><TextField variant="standard" type="number" inputProps={{ min: 0 }} value={it.discount} onChange={(e) => setItem(i, { discount: Number(e.target.value) })} sx={{ width: 60 }} /></TableCell>
                       <TableCell sx={{ px: 0.5 }}><TextField variant="standard" type="number" inputProps={{ min: 0, max: 100 }} value={it.vat} onChange={(e) => setItem(i, { vat: Number(e.target.value) })} sx={{ width: 45 }} /></TableCell>
                       <TableCell align="right" sx={{ px: 0.5, fontSize: 12, whiteSpace: 'nowrap' }}>{money(rowTotal(it))}</TableCell>
-                      <TableCell sx={{ px: 0 }}><IconButton size="small" onClick={() => delItem(i)}><DeleteIcon sx={{ fontSize: 15 }} /></IconButton></TableCell>
+                      <TableCell sx={{ px: 0 }}><Tooltip title="Remove line item"><IconButton size="small" aria-label={`Remove line item ${i + 1}`} onClick={() => delItem(i)}><DeleteIcon sx={{ fontSize: 15 }} /></IconButton></Tooltip></TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -193,7 +216,7 @@ export default function QuotationTab({ customerId, kind }: { customerId: string;
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setOpen(false)}>Cancel</Button>
+          <Button onClick={guard(closeForm)}>Cancel</Button>
           <Button onClick={() => save('Draft')} disabled={saving}>Save Draft</Button>
           <Button variant="contained" onClick={() => save('Created')} disabled={saving || !d.subject.trim()}>Create {label}</Button>
         </DialogActions>

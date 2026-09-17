@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import {
   Box, Paper, Stack, Typography, Button, Chip, TextField, MenuItem, Dialog, DialogTitle,
   DialogContent, DialogActions, Alert, LinearProgress, IconButton, Divider, Checkbox,
-  FormControlLabel, ToggleButton, ToggleButtonGroup, Table, TableHead, TableBody, TableRow, TableCell,
+  FormControlLabel, ToggleButton, ToggleButtonGroup, Table, TableHead, TableBody, TableRow, TableCell, Tooltip,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import CloseIcon from '@mui/icons-material/Close';
@@ -19,6 +19,8 @@ import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton } from '../components/Skeletons';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useDraft } from '../hooks/useDraft';
 
 interface RegRow {
   id: string; title: string; docNumber?: string | null; category: string; description?: string | null;
@@ -140,7 +142,7 @@ export default function RegulationsPage() {
                       : <Chip color="warning" label="Needs acknowledgement" />
                   ) : null}
                   {canAuthor && (
-                    <IconButton size="small" title="Read & Approval" onClick={() => setComplianceFor(r)}><AssessmentIcon fontSize="small" /></IconButton>
+                    <Tooltip title="Read & Approval"><IconButton size="small" aria-label={`Read & approval tracking for ${r.title}`} onClick={() => setComplianceFor(r)}><AssessmentIcon fontSize="small" /></IconButton></Tooltip>
                   )}
                 </Stack>
               </Stack>
@@ -210,7 +212,7 @@ function RegDetail({ id, onClose, onChanged, canAuthor }: { id: string | null; o
             <Typography fontWeight={700}>{data?.title ?? 'Document'}</Typography>
             {cur && <Typography variant="caption" color="text.secondary">Version {cur.version} · Effective {fmt(cur.effectiveDate)}</Typography>}
           </Box>
-          <IconButton size="small" onClick={onClose}><CloseIcon /></IconButton>
+          <Tooltip title="Close"><IconButton size="small" aria-label="Close" onClick={onClose}><CloseIcon /></IconButton></Tooltip>
         </DialogTitle>
         <DialogContent dividers>
           {!data && err && <LoadError compact what="this document" error={err} onRetry={() => { setErr(''); load(); }} />}
@@ -354,7 +356,7 @@ function ComplianceDialog({ reg, onClose }: { reg: RegRow; onClose: () => void }
           <Typography fontWeight={700}>Read &amp; Approval — {reg.title}</Typography>
           {data?.version && <Typography variant="caption" color="text.secondary">Version {data.version} · {data.rate}% acknowledged</Typography>}
         </Box>
-        <IconButton size="small" onClick={onClose}><CloseIcon /></IconButton>
+        <Tooltip title="Close"><IconButton size="small" aria-label="Close" onClick={onClose}><CloseIcon /></IconButton></Tooltip>
       </DialogTitle>
       <DialogContent dividers>
         {err && <LoadError compact what="read & approval tracking" error={err} onRetry={load} />}
@@ -395,6 +397,11 @@ function CreateRegDialog({ open, onClose, onSaved }: { open: boolean; onClose: (
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const upd = (k: string, v: any) => setF((p) => ({ ...p, [k]: v }));
+  // Unsaved-changes guard + auto-saved draft for a new document (UX-017).
+  const guard = useUnsavedGuard(open && !!(f.title.trim() || f.docNumber.trim() || f.description.trim() || f.content.trim() || f.effectiveDate || f.attachments.length));
+  const draft = useDraft('regulation-new', f, open);
+  const [draftHandled, setDraftHandled] = useState(false);
+  const showRestore = open && !draftHandled && !!(draft.saved?.title || draft.saved?.content);
 
   const submit = async (publishNow: boolean) => {
     if (!f.title.trim()) { setErr('Enter the document title.'); return; }
@@ -408,6 +415,7 @@ function CreateRegDialog({ open, onClose, onSaved }: { open: boolean; onClose: (
         audienceRoles: f.audienceType === 'role' ? f.audienceRoles : [],
       });
       if (publishNow && data.versions?.[0]) await api.post(`/regulations/versions/${data.versions[0].id}/publish`);
+      draft.clear();
       onSaved(); onClose();
       setF({ ...f, title: '', docNumber: '', description: '', content: '', effectiveDate: '', expiryDate: '', attachments: [] });
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
@@ -420,10 +428,19 @@ function CreateRegDialog({ open, onClose, onSaved }: { open: boolean; onClose: (
   };
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+    <Dialog open={open} onClose={guard(onClose)} maxWidth="sm" fullWidth>
       <DialogTitle>New Rules &amp; Regulations</DialogTitle>
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
+        {showRestore && (
+          <Alert severity="info" sx={{ mb: 1.5 }}
+            action={<>
+              <Button color="inherit" size="small" onClick={() => { if (draft.saved) setF({ ...f, ...draft.saved }); setDraftHandled(true); }}>Restore</Button>
+              <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
+            </>}>
+            You have an unsaved draft from before.
+          </Alert>
+        )}
         <Stack spacing={2} sx={{ mt: 0.5 }}>
           <TextField size="small" fullWidth label="Document Title" required value={f.title} onChange={(e) => upd('title', e.target.value)} />
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
@@ -464,7 +481,7 @@ function CreateRegDialog({ open, onClose, onSaved }: { open: boolean; onClose: (
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button onClick={guard(onClose)} disabled={busy}>Cancel</Button>
         <Button onClick={() => submit(false)} disabled={!f.title.trim() || !f.effectiveDate || busy}>Save Draft</Button>
         <Button variant="contained" onClick={() => submit(true)} disabled={!f.title.trim() || !f.effectiveDate || busy}>Publish Now</Button>
       </DialogActions>

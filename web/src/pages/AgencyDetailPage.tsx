@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
-  Box, Typography, Paper, Stack, Chip, Button, Tabs, Tab, Divider, IconButton, Grid,
+  Box, Typography, Paper, Stack, Chip, Button, Tabs, Tab, Divider, IconButton, Grid, TableContainer,
   CircularProgress, Tooltip, Link, Table, TableBody, TableCell, TableRow, TableHead,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
@@ -16,6 +16,7 @@ import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { api, errMsg } from '../api/client';
 import AgencyTimeline from '../components/AgencyTimeline';
 import LoadError from '../components/LoadError';
+import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import AgencyPromotionsTab from '../components/promotion/AgencyPromotionsTab';
 import { formatDate as fmtDate, formatMoney } from '../utils/format';
 import { statusColor, statusLabel } from '../utils/status';
@@ -59,6 +60,7 @@ export default function AgencyDetailPage() {
 
   return (
     <Box>
+      <PageBreadcrumbs items={[{ label: 'Agency List', to: '/agencies' }, { label: a.name }]} />
       <Stack direction="row" alignItems="center" spacing={1} mb={2} flexWrap="wrap" useFlexGap>
         <Tooltip title="Back to agencies"><IconButton size="small" aria-label="Back to agencies" onClick={() => navigate('/agencies')}><ArrowBackIcon /></IconButton></Tooltip>
         <StorefrontIcon color="primary" />
@@ -128,13 +130,13 @@ export default function AgencyDetailPage() {
           <Paper sx={{ p: 2 }}>
             <Typography variant="subtitle2" fontWeight={700} gutterBottom>Agency Details</Typography>
             <Stack direction="row" spacing={1} sx={{ my: 1 }}>
-              <Tooltip title={a.phone || 'no phone'}><span><IconButton size="small" disabled={!a.phone} component="a" href={a.phone ? `tel:${a.phone}` : undefined}><PhoneIcon fontSize="small" color={a.phone ? 'primary' : 'disabled'} /></IconButton></span></Tooltip>
-              <Tooltip title={a.email || 'no email'}><span><IconButton size="small" disabled={!a.email} component="a" href={a.email ? `mailto:${a.email}` : undefined}><EmailIcon fontSize="small" color={a.email ? 'primary' : 'disabled'} /></IconButton></span></Tooltip>
+              <Tooltip title={a.phone || 'no phone'}><span><IconButton size="small" aria-label="Call agency" disabled={!a.phone} component="a" href={a.phone ? `tel:${a.phone}` : undefined}><PhoneIcon fontSize="small" color={a.phone ? 'primary' : 'disabled'} /></IconButton></span></Tooltip>
+              <Tooltip title={a.email || 'no email'}><span><IconButton size="small" aria-label="Email agency" disabled={!a.email} component="a" href={a.email ? `mailto:${a.email}` : undefined}><EmailIcon fontSize="small" color={a.email ? 'primary' : 'disabled'} /></IconButton></span></Tooltip>
               {/* #4 P1 / HR-00046 — Open WhatsApp / LINE chat in one click + log the activity */}
-              <Tooltip title={(a as any).whatsapp ? 'Open WhatsApp' : 'no WhatsApp'}><span><IconButton size="small" disabled={!(a as any).whatsapp} component="a" target="_blank" rel="noreferrer"
+              <Tooltip title={(a as any).whatsapp ? 'Open WhatsApp' : 'no WhatsApp'}><span><IconButton size="small" aria-label="Open WhatsApp" disabled={!(a as any).whatsapp} component="a" target="_blank" rel="noreferrer"
                 onClick={() => api.post(`/agencies/${a.id}/log-communication`, { channel: 'whatsapp' }).catch(() => {})}
                 href={(a as any).whatsapp ? `https://wa.me/${String((a as any).whatsapp).replace(/\D/g, '')}` : undefined}><WhatsAppIcon fontSize="small" sx={{ color: (a as any).whatsapp ? '#25D366' : undefined }} color={(a as any).whatsapp ? undefined : 'disabled'} /></IconButton></span></Tooltip>
-              <Tooltip title={(a as any).lineId ? 'Open LINE' : 'no LINE'}><span><IconButton size="small" disabled={!(a as any).lineId} component="a" target="_blank" rel="noreferrer"
+              <Tooltip title={(a as any).lineId ? 'Open LINE' : 'no LINE'}><span><IconButton size="small" aria-label="Open LINE" disabled={!(a as any).lineId} component="a" target="_blank" rel="noreferrer"
                 onClick={() => api.post(`/agencies/${a.id}/log-communication`, { channel: 'line' }).catch(() => {})}
                 href={(a as any).lineId ? `https://line.me/R/ti/p/~${String((a as any).lineId).replace(/^[@~]/, '')}` : undefined}><ChatBubbleIcon fontSize="small" sx={{ color: (a as any).lineId ? '#06C755' : undefined }} color={(a as any).lineId ? undefined : 'disabled'} /></IconButton></span></Tooltip>
             </Stack>
@@ -173,6 +175,7 @@ function AgencyLeadsTab({ agencyId }: { agencyId: string }) {
   if (!rows) return <Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress size={24} /></Box>;
   if (!rows.length) return <Typography variant="body2" color="text.secondary">No leads linked to this agency yet.</Typography>;
   return (
+    <TableContainer sx={{ overflowX: 'auto' }}>
     <Table size="small">
       <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}>
         <TableCell>Name</TableCell><TableCell>State</TableCell><TableCell>Stage</TableCell><TableCell>Phone</TableCell>
@@ -188,6 +191,7 @@ function AgencyLeadsTab({ agencyId }: { agencyId: string }) {
         ))}
       </TableBody>
     </Table>
+    </TableContainer>
   );
 }
 
@@ -200,6 +204,7 @@ function AgencyStaffTab({ agencyId }: { agencyId: string }) {
   if (!rows) return <Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress size={24} /></Box>;
   if (!rows.length) return <Typography variant="body2" color="text.secondary">No staff recorded for this agency.</Typography>;
   return (
+    <TableContainer sx={{ overflowX: 'auto' }}>
     <Table size="small">
       <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}>
         <TableCell>Name</TableCell><TableCell>Position</TableCell><TableCell>Phone</TableCell><TableCell>Email</TableCell>
@@ -215,6 +220,7 @@ function AgencyStaffTab({ agencyId }: { agencyId: string }) {
         ))}
       </TableBody>
     </Table>
+    </TableContainer>
   );
 }
 
@@ -227,6 +233,7 @@ function AgencyCommissionTab({ agencyId }: { agencyId: string }) {
   if (!rows) return <Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress size={24} /></Box>;
   if (!rows.length) return <Typography variant="body2" color="text.secondary">No commission or bonus entries.</Typography>;
   return (
+    <TableContainer sx={{ overflowX: 'auto' }}>
     <Table size="small">
       <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}>
         <TableCell>Type</TableCell><TableCell align="right">Amount</TableCell><TableCell>Period</TableCell><TableCell>Remarks</TableCell>
@@ -242,6 +249,7 @@ function AgencyCommissionTab({ agencyId }: { agencyId: string }) {
         ))}
       </TableBody>
     </Table>
+    </TableContainer>
   );
 }
 

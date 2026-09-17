@@ -7,7 +7,7 @@ export default function MgmtNav() {
   const nav = useNavigate();
   const loc = useLocation();
   return (
-    <Box sx={{ mb: 3, overflowX: 'auto' }}>
+    <Box component="nav" aria-label="Management" sx={{ mb: 3, overflowX: 'auto' }}>
       <Stack direction="row" spacing={1.5} sx={{ minWidth: 'max-content' }}>
         {MENU.map((m) => {
           const active = m.to === '/management' ? loc.pathname === '/management' : loc.pathname.startsWith(m.to);
@@ -16,6 +16,7 @@ export default function MgmtNav() {
               key={m.to}
               onClick={() => nav(m.to)}
               variant={active ? 'contained' : 'outlined'}
+              aria-current={active ? 'page' : undefined}
               sx={{
                 minHeight: BIG.btnHeight, px: 3, fontSize: BIG.body, fontWeight: 700,
                 textTransform: 'none', borderRadius: 2, borderWidth: 2,

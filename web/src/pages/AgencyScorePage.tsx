@@ -125,7 +125,9 @@ export default function AgencyScorePage() {
             </>
           )}
           <ExportPdfButton tableId="agency-score-table" filename="agency-report" title="Agency Report" size="small" />
-          <IconButton onClick={load}><Refresh /></IconButton>
+          <Tooltip title="Refresh">
+            <IconButton onClick={load} aria-label="Refresh"><Refresh /></IconButton>
+          </Tooltip>
         </Box>
       </Box>
 

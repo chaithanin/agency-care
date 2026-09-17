@@ -6,6 +6,7 @@ import {
 } from '@mui/material';
 import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
 import { api, errMsg } from '../api/client';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 
 interface Opt { id: string; name: string; code?: string }
 interface FormOptions {
@@ -58,6 +59,8 @@ export default function AddEmployeeDialog({ open, onClose, onSaved }:
   const [missing, setMissing] = useState<string[]>([]);
   const [users, setUsers] = useState<{ id: string; name: string; email: string; role?: string }[]>([]);
   const upd = (k: string, v: any) => setF((p) => ({ ...p, [k]: v }));
+  // No auto-saved draft here on purpose: the form holds a password, which must not sit in localStorage.
+  const guard = useUnsavedGuard(open && JSON.stringify(f) !== JSON.stringify(EMPTY));
 
   useEffect(() => {
     if (!open) return;
@@ -115,7 +118,7 @@ export default function AddEmployeeDialog({ open, onClose, onSaved }:
   };
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+    <Dialog open={open} onClose={guard(onClose)} maxWidth="sm" fullWidth>
       <DialogTitle sx={{ textAlign: 'center', fontWeight: 800 }}>Add Employee</DialogTitle>
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
@@ -126,7 +129,7 @@ export default function AddEmployeeDialog({ open, onClose, onSaved }:
         <Stack spacing={2}>
           {/* รูป */}
           <Stack alignItems="center" spacing={1}>
-            <Avatar src={f.photoUrl || undefined} sx={{ width: 84, height: 84 }} />
+            <Avatar src={f.photoUrl || undefined} alt={f.name ? `Photo of ${f.name}` : 'Employee photo'} sx={{ width: 84, height: 84 }} />
             <Button size="small" component="label" startIcon={<PhotoCameraIcon />} disabled={busy}>
               {f.photoUrl ? 'Change photo' : 'Add photo'}
               <input type="file" hidden accept="image/*" onChange={uploadPhoto} />
@@ -263,7 +266,7 @@ export default function AddEmployeeDialog({ open, onClose, onSaved }:
             Still needed: {missingNow.join(', ')}
           </Typography>
         )}
-        <Button onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button onClick={guard(onClose)} disabled={busy}>Cancel</Button>
         <Button variant="contained" onClick={save} disabled={!valid || busy}
           startIcon={busy ? <CircularProgress size={16} /> : undefined}>Save</Button>
       </DialogActions>

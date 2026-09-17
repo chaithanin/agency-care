@@ -219,8 +219,8 @@ export default function PrPage() {
           </FormControl>
           <TextField label="From" type="date" size="small" value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
           <TextField label="To" type="date" size="small" value={to} onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
-          <Button variant="contained" size="small" onClick={fetchList}><Search /></Button>
-          <Tooltip title="Refresh"><IconButton size="small" onClick={() => { fetchList(); fetchDashboard(); }}><Refresh /></IconButton></Tooltip>
+          <Button variant="contained" size="small" aria-label="Search purchase requests" onClick={fetchList}><Search /></Button>
+          <Tooltip title="Refresh"><IconButton size="small" aria-label="Refresh" onClick={() => { fetchList(); fetchDashboard(); }}><Refresh /></IconButton></Tooltip>
         </Box>
       </Paper>
 

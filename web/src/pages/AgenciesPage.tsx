@@ -21,6 +21,7 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableContainer,
   TableHead,
   TableRow,
   TableSortLabel,
@@ -51,6 +52,7 @@ import { api, errMsg } from '../api/client';
 import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
+import ResponsiveFilters from '../components/ResponsiveFilters';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { toast } from '../components/toast';
 import { useT } from '../i18n';
@@ -216,6 +218,7 @@ function CommissionDialog({ agency, onClose }: { agency: Agency; onClose: () => 
         <Divider sx={{ mb: 1 }} />
         {loading && records.length > 0 && <LinearProgress />}
         {loadError ? <LoadError what="commission entries" error={loadError} onRetry={load} compact /> : (
+        <TableContainer sx={{ overflowX: 'auto' }}>
         <Table size="small">
           <TableHead>
             <TableRow>
@@ -235,9 +238,11 @@ function CommissionDialog({ agency, onClose }: { agency: Agency; onClose: () => 
                 <TableCell align="right">{formatMoney(r.amount)}</TableCell>
                 <TableCell>{r.description || '—'}</TableCell>
                 <TableCell>
-                  <IconButton size="small" color="error" onClick={() => del(r.id)}>
-                    <Typography fontSize={12}>✕</Typography>
-                  </IconButton>
+                  <Tooltip title="Delete entry">
+                    <IconButton size="small" color="error" aria-label="Delete entry" onClick={() => del(r.id)}>
+                      <Typography fontSize={12}>✕</Typography>
+                    </IconButton>
+                  </Tooltip>
                 </TableCell>
               </TableRow>
             ))}
@@ -248,6 +253,7 @@ function CommissionDialog({ agency, onClose }: { agency: Agency; onClose: () => 
             )}
           </TableBody>
         </Table>
+        </TableContainer>
         )}
       </DialogContent>
       <DialogActions>
@@ -572,6 +578,10 @@ export default function AgenciesPage() {
   const clearFilters = () => {
     setFilterQ(''); setFilterGrade(''); setFilterOffice(''); setFilterSeller(''); setFilterClassification(''); setFilterStatus(''); setFilterTags(''); setFilterStage('');
   };
+  const selectFilterCount = [filterStatus, filterOffice, filterGrade, filterClassification, filterSeller, filterStage].filter(Boolean).length;
+  const clearSelectFilters = () => {
+    setFilterStatus(''); setFilterOffice(''); setFilterGrade(''); setFilterClassification(''); setFilterSeller(''); setFilterStage('');
+  };
   const hasFilter = !!(filterQ || filterGrade || filterOffice || filterSeller || filterClassification || filterStatus || filterTags || filterStage);
 
   // ── Sort (คลิกหัวคอลัมน์ → น้อยไปมาก / มากไปน้อย) ─────────────────────────
@@ -887,16 +897,19 @@ export default function AgenciesPage() {
           <TextField
             size="small" placeholder="Search everything — multiple words at once (name/code/tag/seller/zone/phone/project)"
             value={filterQ} onChange={(e) => setFilterQ(e.target.value)}
-            sx={{ minWidth: 320 }}
+            sx={{ minWidth: { xs: '100%', sm: 320 } }}
             InputProps={{
               startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>,
               endAdornment: filterQ ? (
                 <InputAdornment position="end">
-                  <IconButton size="small" onClick={() => setFilterQ('')}><ClearIcon fontSize="small" /></IconButton>
+                  <IconButton size="small" aria-label="Clear search" onClick={() => setFilterQ('')}><ClearIcon fontSize="small" /></IconButton>
                 </InputAdornment>
               ) : undefined,
             }}
           />
+          {/* UX-012 — on small screens these selects move into a Filters bottom sheet */}
+          <ResponsiveFilters activeCount={selectFilterCount} onClear={clearSelectFilters}>
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ display: { xs: 'flex', md: 'contents' } }}>
           <TextField select size="small" label={t('c.status')} value={filterStatus}
             onChange={(e) => setFilterStatus(e.target.value)} sx={{ minWidth: 130 }}>
             <MenuItem value="">{t('c.all')}</MenuItem>
@@ -928,6 +941,8 @@ export default function AgenciesPage() {
             </MenuItem>
             {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name}</MenuItem>)}
           </TextField>
+          </Stack>
+          </ResponsiveFilters>
           {hasFilter && (
             <Button size="small" variant="outlined" color="inherit" startIcon={<ClearIcon />} onClick={clearFilters}>
               {t('ag.clearFilter')}
@@ -943,9 +958,9 @@ export default function AgenciesPage() {
             </TextField>
             {pageSize !== 'all' && filtered.length > (pageSize as number) && (
               <Stack direction="row" spacing={0.3} alignItems="center">
-                <IconButton size="small" disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}><ChevronLeftIcon fontSize="small" /></IconButton>
+                <IconButton size="small" aria-label="Previous page" disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}><ChevronLeftIcon fontSize="small" /></IconButton>
                 <Typography variant="caption" sx={{ minWidth: 44, textAlign: 'center' }}>{page + 1}/{totalPages}</Typography>
-                <IconButton size="small" disabled={page >= totalPages - 1} onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}><ChevronRightIcon fontSize="small" /></IconButton>
+                <IconButton size="small" aria-label="Next page" disabled={page >= totalPages - 1} onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}><ChevronRightIcon fontSize="small" /></IconButton>
               </Stack>
             )}
           </Stack>
@@ -1025,6 +1040,7 @@ export default function AgenciesPage() {
                   <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap justifyContent="flex-end" sx={{ mt: 1 }}>
                     <Tooltip title={t('ag.gpsTooltip')}>
                       <Chip size="small" clickable
+                        aria-label={a.latitude == null ? 'GPS coordinates missing, set GPS' : a.geocodeSource === 'google' ? 'GPS from Google, edit GPS' : 'GPS set manually, edit GPS'}
                         color={a.latitude == null ? 'warning' : a.geocodeSource === 'google' ? 'info' : 'success'}
                         label={a.latitude == null ? 'GPS?' : '📍'}
                         onClick={() => { setGpsFor(a); setGpsText(''); setGpsErr(''); }}
@@ -1037,7 +1053,7 @@ export default function AgenciesPage() {
                       {t('ag.history')}
                     </Button>
                     <Tooltip title="Commission / Bonus">
-                      <IconButton size="small" color="success" onClick={() => setCommissionFor(a)}>
+                      <IconButton size="small" color="success" aria-label="Commission / Bonus" onClick={() => setCommissionFor(a)}>
                         <MonetizationOnIcon fontSize="small" />
                       </IconButton>
                     </Tooltip>
@@ -1045,7 +1061,7 @@ export default function AgenciesPage() {
                       {t('ag.addSeller')}
                     </Button>
                     <Tooltip title="Create Task / Workflow">
-                      <IconButton size="small" color="primary" onClick={() => setWorkflowFor(a)}>
+                      <IconButton size="small" color="primary" aria-label="Create Task / Workflow" onClick={() => setWorkflowFor(a)}>
                         <AccountTreeIcon fontSize="small" />
                       </IconButton>
                     </Tooltip>

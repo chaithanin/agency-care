@@ -185,7 +185,7 @@ export default function Crm360Page() {
             <ToggleButton value="today">Today</ToggleButton>
             <ToggleButton value="month">This month</ToggleButton>
           </ToggleButtonGroup>
-          <MuiTooltip title="Refresh"><span><IconButton size="small" onClick={load}><RefreshRoundedIcon fontSize="small" /></IconButton></span></MuiTooltip>
+          <MuiTooltip title="Refresh"><span><IconButton size="small" onClick={load} aria-label="Refresh"><RefreshRoundedIcon fontSize="small" /></IconButton></span></MuiTooltip>
         </Stack>
       </Stack>
 

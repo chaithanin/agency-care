@@ -94,6 +94,7 @@ export default function CameraCapture({
             {!ready && <CircularProgress sx={{ position: 'absolute', top: '45%', left: '47%' }} />}
             <Tooltip title={facing === 'environment' ? 'Switch to front camera' : 'Switch to back camera'}>
               <IconButton
+                aria-label={facing === 'environment' ? 'Switch to front camera' : 'Switch to back camera'}
                 onClick={() => setFacing((f) => (f === 'environment' ? 'user' : 'environment'))}
                 sx={{ position: 'absolute', top: 8, right: 8, bgcolor: 'rgba(0,0,0,0.5)', color: '#fff', '&:hover': { bgcolor: 'rgba(0,0,0,0.7)' } }}
               >

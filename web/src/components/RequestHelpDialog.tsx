@@ -200,6 +200,10 @@ export default function RequestHelpDialog({
             <Typography variant="caption" color="text.secondary">Attachments (evidence)</Typography>
             <Paper
               variant="outlined"
+              role="button"
+              tabIndex={0}
+              aria-label="Add attachments: drop files, paste a screenshot, or press Enter to browse"
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.current?.click(); } }}
               onClick={() => fileInput.current?.click()}
               onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
               onDragLeave={() => setDragOver(false)}
@@ -221,7 +225,7 @@ export default function RequestHelpDialog({
               <Stack direction="row" flexWrap="wrap" useFlexGap spacing={1} sx={{ mt: 1 }}>
                 {attachments.map((a) => (
                   <Paper key={a.id} variant="outlined" sx={{ position: 'relative', width: 96, p: 0.5, textAlign: 'center' }}>
-                    <IconButton size="small" onClick={(e) => { e.stopPropagation(); removeAtt(a.id); }}
+                    <IconButton size="small" aria-label={`Remove attachment ${a.name}`} title="Remove attachment" onClick={(e) => { e.stopPropagation(); removeAtt(a.id); }}
                       sx={{ position: 'absolute', top: -8, right: -8, bgcolor: 'background.paper', boxShadow: 1, '&:hover': { bgcolor: 'background.paper' } }}>
                       <CloseIcon sx={{ fontSize: 14 }} />
                     </IconButton>
@@ -232,7 +236,7 @@ export default function RequestHelpDialog({
                     </Box>
                     <Typography variant="caption" noWrap display="block" title={a.name}>{a.name}</Typography>
                     <Typography variant="caption" color={a.error ? 'error' : 'text.secondary'} sx={{ fontSize: 10 }}>
-                      {a.uploading ? <CircularProgress size={10} /> : a.error ? 'failed' : fmtSize(a.size)}
+                      {a.uploading ? <CircularProgress size={10} aria-label="Uploading" /> : a.error ? 'failed' : fmtSize(a.size)}
                     </Typography>
                   </Paper>
                 ))}

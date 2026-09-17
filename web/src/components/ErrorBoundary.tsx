@@ -23,8 +23,8 @@ export default class ErrorBoundary extends Component<Props, State> {
     if (!this.state.hasError) return this.props.children;
     return (
       <Box sx={{ display: 'grid', placeItems: 'center', minHeight: '60vh', p: 3 }}>
-        <Stack spacing={2} alignItems="center" sx={{ maxWidth: 480, textAlign: 'center' }}>
-          <ErrorOutlineRoundedIcon color="error" sx={{ fontSize: 56 }} />
+        <Stack spacing={2} alignItems="center" role="alert" sx={{ maxWidth: 480, textAlign: 'center' }}>
+          <ErrorOutlineRoundedIcon color="error" aria-hidden="true" sx={{ fontSize: 56 }} />
           <Typography variant="h6" fontWeight={800}>A display error occurred</Typography>
           <Typography variant="body2" color="text.secondary">
             This page had a temporary problem. Try reloading. If the problem persists, contact your system administrator.

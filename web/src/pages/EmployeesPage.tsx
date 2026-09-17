@@ -70,6 +70,7 @@ import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 
 interface UserOption {
   id: string;
@@ -114,6 +115,8 @@ function ChannelDots({ emp }: { emp: Employee }) {
         return (
           <Tooltip key={c.key} title={`${c.label}: ${on ? 'Connected' : 'Not connected'}`}>
             <Box
+              role="img"
+              aria-label={`${c.label}: ${on ? 'Connected' : 'Not connected'}`}
               sx={{
                 width: 18, height: 18, borderRadius: '50%',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -217,6 +220,15 @@ export default function EmployeesPage() {
   const [notifyMsg, setNotifyMsg] = useState('');
   const [notifying, setNotifying] = useState(false);
   const [deleteFor, setDeleteFor] = useState<Employee | null>(null);
+  // Snapshot of the employee when the edit dialog opened — the unsaved-changes guard compares against it.
+  const [editInitial, setEditInitial] = useState<string>('');
+  const editSnapshot = edit ? JSON.stringify({ edit, editEmail, editLinkUserId }) : '';
+  useEffect(() => {
+    if (edit && !editInitial) setEditInitial(editSnapshot);
+    if (!edit && editInitial) setEditInitial('');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [edit]);
+  const guardEdit = useUnsavedGuard(!!edit && !!editInitial && editSnapshot !== editInitial);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -575,7 +587,7 @@ export default function EmployeesPage() {
                 <Stack direction="row" alignItems="center" spacing={1} onClick={(ev) => ev.stopPropagation()}>
                   <Typography variant="caption" color="text.secondary">{t('c.team')}:</Typography>
                   <Select size="small" variant="standard" value={e.teamId ?? ''} displayEmpty
-                    onChange={(ev) => changeTeam(e.id, ev.target.value)} sx={{ minWidth: 90, fontSize: 13 }}>
+                    onChange={(ev) => changeTeam(e.id, ev.target.value)} inputProps={{ 'aria-label': `Team for ${e.name}` }} sx={{ minWidth: 90, fontSize: 13 }}>
                     <MenuItem value=""><em>{t('emp.noTeam')}</em></MenuItem>
                     {teams.map((tm) => <MenuItem key={tm.id} value={tm.id}>{tm.name}</MenuItem>)}
                   </Select>
@@ -593,32 +605,32 @@ export default function EmployeesPage() {
               </Stack>
               <Stack direction="row" spacing={0.5} mt={1} justifyContent="flex-end">
                 <Tooltip title={t('emp.manageLeave')}>
-                  <IconButton size="small" color="error" onClick={(ev) => { ev.stopPropagation(); openLeave(e); }}>
+                  <IconButton size="small" color="error" aria-label={t('emp.manageLeave')} onClick={(ev) => { ev.stopPropagation(); openLeave(e); }}>
                     <EventBusyIcon fontSize="small" />
                   </IconButton>
                 </Tooltip>
                 <Tooltip title="View Details">
-                  <IconButton size="small" onClick={(ev) => { ev.stopPropagation(); openDetail(e); }}>
+                  <IconButton size="small" aria-label="View details" onClick={(ev) => { ev.stopPropagation(); openDetail(e); }}>
                     <VisibilityIcon fontSize="small" />
                   </IconButton>
                 </Tooltip>
-                <IconButton size="small" onClick={(ev) => { ev.stopPropagation(); setError(''); setEditEmail(e.user?.email ?? ''); setEditLinkUserId(''); setEdit({ ...e }); }}><EditIcon fontSize="small" /></IconButton>
+                <Tooltip title="Edit employee"><IconButton size="small" aria-label="Edit employee" onClick={(ev) => { ev.stopPropagation(); setError(''); setEditEmail(e.user?.email ?? ''); setEditLinkUserId(''); setEdit({ ...e }); }}><EditIcon fontSize="small" /></IconButton></Tooltip>
                 <Tooltip title="Restore released agencies">
-                  <IconButton size="small" color="secondary" onClick={(ev) => { ev.stopPropagation(); openRestore(e); }}>
+                  <IconButton size="small" color="secondary" aria-label="Restore released agencies" onClick={(ev) => { ev.stopPropagation(); openRestore(e); }}>
                     <SettingsBackupRestoreIcon fontSize="small" />
                   </IconButton>
                 </Tooltip>
                 <Tooltip title="Reset agencies (return to pool)">
-                  <IconButton size="small" color="info" onClick={(ev) => { ev.stopPropagation(); resetAgencies(e); }}>
+                  <IconButton size="small" color="info" aria-label="Reset agencies (return to pool)" onClick={(ev) => { ev.stopPropagation(); resetAgencies(e); }}>
                     <RestartAltIcon fontSize="small" />
                   </IconButton>
                 </Tooltip>
                 <Tooltip title={e.isActive ? 'Disable' : 'Enable'}>
-                  <IconButton size="small" color={e.isActive ? 'warning' : 'success'} onClick={(ev) => { ev.stopPropagation(); toggleActive(e); }}>
+                  <IconButton size="small" color={e.isActive ? 'warning' : 'success'} aria-label={e.isActive ? 'Disable employee' : 'Enable employee'} onClick={(ev) => { ev.stopPropagation(); toggleActive(e); }}>
                     {e.isActive ? <BlockIcon fontSize="small" /> : <CheckCircleIcon fontSize="small" />}
                   </IconButton>
                 </Tooltip>
-                <IconButton size="small" color="error" title="Delete employee" onClick={(ev) => { ev.stopPropagation(); setError(''); setDeleteFor(e); }}><DeleteIcon fontSize="small" /></IconButton>
+                <Tooltip title="Delete employee"><IconButton size="small" color="error" aria-label="Delete employee" onClick={(ev) => { ev.stopPropagation(); setError(''); setDeleteFor(e); }}><DeleteIcon fontSize="small" /></IconButton></Tooltip>
               </Stack>
             </Paper>
           ))}
@@ -659,7 +671,7 @@ export default function EmployeesPage() {
                 </TableCell>
                 <TableCell onClick={(ev) => ev.stopPropagation()}>
                   <Select size="small" variant="standard" value={e.teamId ?? ''} displayEmpty
-                    onChange={(ev) => changeTeam(e.id, ev.target.value)} sx={{ minWidth: 90, fontSize: 13 }}>
+                    onChange={(ev) => changeTeam(e.id, ev.target.value)} inputProps={{ 'aria-label': `Team for ${e.name}` }} sx={{ minWidth: 90, fontSize: 13 }}>
                     <MenuItem value=""><em>{t('emp.noTeam')}</em></MenuItem>
                     {teams.map((tm) => <MenuItem key={tm.id} value={tm.id}>{tm.name}</MenuItem>)}
                   </Select>
@@ -672,7 +684,7 @@ export default function EmployeesPage() {
                 <TableCell align="right">{e._count.assignments}</TableCell>
                 <TableCell align="center">
                   <Tooltip title={t('emp.manageLeave')}>
-                    <IconButton size="small" color="error" onClick={(ev) => { ev.stopPropagation(); openLeave(e); }}>
+                    <IconButton size="small" color="error" aria-label={t('emp.manageLeave')} onClick={(ev) => { ev.stopPropagation(); openLeave(e); }}>
                       <EventBusyIcon fontSize="small" />
                     </IconButton>
                   </Tooltip>
@@ -680,27 +692,27 @@ export default function EmployeesPage() {
                 <TableCell align="center">
                   <Stack direction="row" spacing={0.5} justifyContent="center">
                     <Tooltip title="View Details">
-                      <IconButton size="small" onClick={(ev) => { ev.stopPropagation(); openDetail(e); }}>
+                      <IconButton size="small" aria-label="View details" onClick={(ev) => { ev.stopPropagation(); openDetail(e); }}>
                         <VisibilityIcon fontSize="small" />
                       </IconButton>
                     </Tooltip>
-                    <IconButton size="small" onClick={(ev) => { ev.stopPropagation(); setError(''); setEditEmail(e.user?.email ?? ''); setEditLinkUserId(''); setEdit({ ...e }); }}><EditIcon fontSize="small" /></IconButton>
+                    <Tooltip title="Edit employee"><IconButton size="small" aria-label="Edit employee" onClick={(ev) => { ev.stopPropagation(); setError(''); setEditEmail(e.user?.email ?? ''); setEditLinkUserId(''); setEdit({ ...e }); }}><EditIcon fontSize="small" /></IconButton></Tooltip>
                     <Tooltip title="Restore released agencies">
-                      <IconButton size="small" color="secondary" onClick={(ev) => { ev.stopPropagation(); openRestore(e); }}>
+                      <IconButton size="small" color="secondary" aria-label="Restore released agencies" onClick={(ev) => { ev.stopPropagation(); openRestore(e); }}>
                         <SettingsBackupRestoreIcon fontSize="small" />
                       </IconButton>
                     </Tooltip>
                     <Tooltip title="Reset agencies (return to pool)">
-                      <IconButton size="small" color="info" onClick={(ev) => { ev.stopPropagation(); resetAgencies(e); }}>
+                      <IconButton size="small" color="info" aria-label="Reset agencies (return to pool)" onClick={(ev) => { ev.stopPropagation(); resetAgencies(e); }}>
                         <RestartAltIcon fontSize="small" />
                       </IconButton>
                     </Tooltip>
                     <Tooltip title={e.isActive ? 'Disable' : 'Enable'}>
-                      <IconButton size="small" color={e.isActive ? 'warning' : 'success'} onClick={(ev) => { ev.stopPropagation(); toggleActive(e); }}>
+                      <IconButton size="small" color={e.isActive ? 'warning' : 'success'} aria-label={e.isActive ? 'Disable employee' : 'Enable employee'} onClick={(ev) => { ev.stopPropagation(); toggleActive(e); }}>
                         {e.isActive ? <BlockIcon fontSize="small" /> : <CheckCircleIcon fontSize="small" />}
                       </IconButton>
                     </Tooltip>
-                    <IconButton size="small" color="error" title="Delete employee" onClick={(ev) => { ev.stopPropagation(); setError(''); setDeleteFor(e); }}><DeleteIcon fontSize="small" /></IconButton>
+                    <Tooltip title="Delete employee"><IconButton size="small" color="error" aria-label="Delete employee" onClick={(ev) => { ev.stopPropagation(); setError(''); setDeleteFor(e); }}><DeleteIcon fontSize="small" /></IconButton></Tooltip>
                   </Stack>
                 </TableCell>
               </TableRow>
@@ -718,9 +730,9 @@ export default function EmployeesPage() {
         <DialogContent>
           {leaveLoading && <LinearProgress sx={{ mb: 1 }} />}
           <Stack direction="row" alignItems="center" justifyContent="center" spacing={1} mb={1.5}>
-            <IconButton size="small" onClick={prevMonth}><ChevronLeftIcon /></IconButton>
+            <Tooltip title="Previous month"><IconButton size="small" aria-label="Previous month" onClick={prevMonth}><ChevronLeftIcon /></IconButton></Tooltip>
             <Typography fontWeight={600}>{leaveMonth}</Typography>
-            <IconButton size="small" onClick={nextMonth}><ChevronRightIcon /></IconButton>
+            <Tooltip title="Next month"><IconButton size="small" aria-label="Next month" onClick={nextMonth}><ChevronRightIcon /></IconButton></Tooltip>
           </Stack>
 
           {/* Day headers */}
@@ -735,7 +747,12 @@ export default function EmployeesPage() {
             {leaveCells.map((ds, i) => ds ? (
               <Box
                 key={ds}
+                role="button"
+                tabIndex={0}
+                aria-pressed={leaveDates.has(ds)}
+                aria-label={`${ds}${leaveDates.has(ds) ? ' — day off' : ''}`}
                 onClick={() => toggleLeave(ds)}
+                onKeyDown={(ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggleLeave(ds); } }}
                 sx={{
                   height: 44, display: 'flex', flexDirection: 'column',
                   alignItems: 'center', justifyContent: 'center', borderRadius: 1,
@@ -1071,7 +1088,7 @@ export default function EmployeesPage() {
       </Dialog>
 
       {/* ---- Edit employee ---- */}
-      <Dialog open={!!edit} onClose={() => setEdit(null)} fullWidth maxWidth="sm">
+      <Dialog open={!!edit} onClose={guardEdit(() => setEdit(null))} fullWidth maxWidth="sm">
         <DialogTitle>{t('emp.editTitle')}: {edit?.code}</DialogTitle>
         <DialogContent>
           {edit && (
@@ -1133,7 +1150,7 @@ export default function EmployeesPage() {
           )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setEdit(null)}>{t('common.cancel')}</Button>
+          <Button onClick={guardEdit(() => setEdit(null))}>{t('common.cancel')}</Button>
           <Button variant="contained" onClick={saveEdit} disabled={saving}>{t('common.save')}</Button>
         </DialogActions>
       </Dialog>
@@ -1156,14 +1173,16 @@ export default function EmployeesPage() {
             {teams.map((tm) => (
               <Stack key={tm.id} direction="row" alignItems="center" spacing={1} sx={{ p: 0.5, borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } }}>
                 <Typography variant="body2" sx={{ minWidth: 70 }}>{tm.name}</Typography>
-                <Select size="small" variant="standard" displayEmpty value={tm.leaderId ?? ''} sx={{ flex: 1, fontSize: 12 }}
+                <Select size="small" variant="standard" displayEmpty value={tm.leaderId ?? ''} inputProps={{ 'aria-label': `Leader of ${tm.name}` }} sx={{ flex: 1, fontSize: 12 }}
                   onChange={(e) => setLeader(tm.id, e.target.value)}>
                   <MenuItem value=""><em>— No leader —</em></MenuItem>
                   {rows.filter((r) => ['closer', 'manager', 'agency_support_manager', 'businessman'].includes(r.position ?? '') || r.teamId === tm.id).map((r) => (
                     <MenuItem key={r.id} value={r.id}>{r.name}{r.position === 'closer' ? ' (closer)' : ''}</MenuItem>
                   ))}
                 </Select>
-                <IconButton size="small" color="error" onClick={() => deleteTeam(tm.id)}><DeleteOutlineIcon fontSize="small" /></IconButton>
+                <Tooltip title={`Delete team ${tm.name}`}>
+                  <IconButton size="small" color="error" aria-label={`Delete team ${tm.name}`} onClick={() => deleteTeam(tm.id)}><DeleteOutlineIcon fontSize="small" /></IconButton>
+                </Tooltip>
               </Stack>
             ))}
           </Stack>

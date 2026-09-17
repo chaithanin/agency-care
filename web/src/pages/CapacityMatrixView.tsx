@@ -57,7 +57,9 @@ export default function CapacityMatrixView() {
             How many each sales rep can take · how many already assigned · how many remain — total {totalAsg.toLocaleString()} / {totalCap.toLocaleString()}
           </Typography>
         </Box>
-        <IconButton onClick={load} disabled={loading}><RefreshIcon /></IconButton>
+        <Tooltip title="Refresh">
+          <span><IconButton onClick={load} disabled={loading} aria-label="Refresh"><RefreshIcon /></IconButton></span>
+        </Tooltip>
       </Stack>
 
       {error && rows.length > 0 && <Typography color="error" mb={1}>{error}</Typography>}
@@ -95,13 +97,15 @@ export default function CapacityMatrixView() {
                           <TextField size="small" type="number" value={editVal} autoFocus inputProps={{ min: 0, 'aria-label': 'Capacity' }}
                             onChange={(e) => setEditVal(e.target.value)} sx={{ width: 74 }}
                             onKeyDown={(e) => e.key === 'Enter' && saveCap(r.employeeId)} />
-                          <IconButton size="small" color="primary" onClick={() => saveCap(r.employeeId)}><CheckIcon fontSize="small" /></IconButton>
+                          <Tooltip title="Save capacity">
+                            <IconButton size="small" color="primary" aria-label="Save capacity" onClick={() => saveCap(r.employeeId)}><CheckIcon fontSize="small" /></IconButton>
+                          </Tooltip>
                         </Stack>
                       ) : (
                         <Stack direction="row" spacing={0.3} alignItems="center" justifyContent="flex-end">
                           <span style={{ fontVariantNumeric: 'tabular-nums' }}>{r.capacity}</span>
                           <Tooltip title="Edit capacity">
-                            <IconButton size="small" onClick={() => { setEditId(r.employeeId); setEditVal(String(r.capacity)); }}>
+                            <IconButton size="small" aria-label={`Edit capacity for ${r.name}`} onClick={() => { setEditId(r.employeeId); setEditVal(String(r.capacity)); }}>
                               <EditIcon sx={{ fontSize: 14 }} />
                             </IconButton>
                           </Tooltip>

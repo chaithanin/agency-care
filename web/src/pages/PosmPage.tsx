@@ -52,6 +52,7 @@ const CATEGORY_COLOR: Record<string, 'primary' | 'secondary' | 'success' | 'defa
   display: 'primary', printed: 'success', gift: 'secondary', general: 'default',
 };
 const CATEGORIES = ['display', 'printed', 'gift', 'general'];
+const EMPTY_POSM_ITEM = { code: '', name: '', category: 'general', description: '', unit: '', stockQty: '', reorderPoint: '' };
 
 function StockBar({ qty, reorder }: { qty: number; reorder: number }) {
   if (!reorder) return null;
@@ -60,6 +61,7 @@ function StockBar({ qty, reorder }: { qty: number; reorder: number }) {
   return (
     <Tooltip title={`${qty} / min ${reorder}`}>
       <LinearProgress variant="determinate" value={pct} color={color}
+        aria-label={`Stock ${qty} of minimum ${reorder}`}
         sx={{ height: 6, borderRadius: 3, width: 80 }} />
     </Tooltip>
   );
@@ -75,7 +77,7 @@ function StockTab() {
 
   // Add item dialog
   const [addOpen, setAddOpen] = useState(false);
-  const [form, setForm] = useState({ code: '', name: '', category: 'general', description: '', unit: '', stockQty: '', reorderPoint: '' });
+  const [form, setForm] = useState({ ...EMPTY_POSM_ITEM });
   const [addErr, setAddErr] = useState('');
 
   // Manage dialog (refill + reorder point)
@@ -110,7 +112,7 @@ function StockTab() {
         reorderPoint: form.reorderPoint ? Number(form.reorderPoint) : undefined,
       });
       setAddOpen(false);
-      setForm({ code: '', name: '', category: 'general', description: '', unit: '', stockQty: '', reorderPoint: '' });
+      setForm({ ...EMPTY_POSM_ITEM });
       load();
     } catch (e) { setAddErr(errMsg(e)); }
     finally { setSaving(false); }
@@ -192,7 +194,7 @@ function StockTab() {
       {/* Tables by category */}
       <Box id="posm-inventory-table">
         {grouped.map(({ cat, rows }) => (
-          <Paper key={cat} sx={{ mb: 3, borderRadius: 3 }}>
+          <Paper key={cat} sx={{ mb: 3, borderRadius: 3, overflowX: 'auto' }}>
             <Stack direction="row" alignItems="center" spacing={1} sx={{ p: 1.5, borderBottom: '1px solid', borderColor: 'divider' }}>
               <Chip size="small" color={CATEGORY_COLOR[cat]} label={CATEGORY_LABEL[cat]} />
               <Typography variant="caption" color="text.secondary">{rows.length} {t('posm.items')}</Typography>
@@ -399,7 +401,7 @@ function AgencyTab() {
 
       {/* Agency table */}
       {!loadError && filtered.length > 0 && (
-        <Paper sx={{ borderRadius: 3 }} id="posm-agency-table">
+        <Paper sx={{ borderRadius: 3, overflowX: 'auto' }} id="posm-agency-table">
           <Table size="small">
             <TableHead>
               <TableRow sx={{ '& th': { fontWeight: 700, fontSize: 12 } }}>

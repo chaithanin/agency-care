@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Box, Typography, Stack, Button, Paper, Table, TableHead, TableBody, TableRow, TableCell, Chip,
   Dialog, DialogTitle, DialogContent, DialogActions, TextField, MenuItem, Autocomplete, Divider,
-  FormControlLabel, Checkbox, Alert, Grid, Tabs, Tab, IconButton, Rating,
+  FormControlLabel, Checkbox, Alert, Grid, Tabs, Tab, IconButton, Rating, Tooltip,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import CampaignIcon from '@mui/icons-material/CampaignRounded';
@@ -18,6 +18,8 @@ import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useDraft } from '../hooks/useDraft';
 
 const CAMPAIGN_TYPES = ['Facebook Ads', 'Google Ads', 'TikTok', 'YouTube', 'Instagram', 'Booth Event', 'Roadshow', 'Offline Event', 'Billboard', 'Flyer', 'Other'];
 const OBJECTIVES = ['Lead Generation', 'Awareness', 'Traffic', 'Conversion', 'Branding', 'Retention', 'Grand Opening', 'Promotion', 'Inventory Clearance'];
@@ -69,7 +71,7 @@ export default function AdvertisingRequestsPage() {
       {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
 
       {loadErr ? <LoadError what="advertising requests" error={loadErr} onRetry={load} /> : (
-      <Paper variant="outlined">
+      <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
         <Table size="small">
           <TableHead>
             <TableRow>
@@ -110,8 +112,15 @@ export default function AdvertisingRequestsPage() {
 }
 
 // ── Create / Edit form ──
+const BLANK_REQUEST = { projects: [], channels: {}, feeInclusive: true };
 function RequestForm({ initial, onClose, onSaved }: { initial: any; onClose: () => void; onSaved: () => void }) {
-  const [f, setF] = useState<any>(initial ?? { projects: [], channels: {}, feeInclusive: true });
+  const [f, setF] = useState<any>(initial ?? BLANK_REQUEST);
+  const [start] = useState(() => JSON.stringify(initial ?? BLANK_REQUEST));
+  const guard = useUnsavedGuard(JSON.stringify(f) !== start);
+  // Draft only for a new request — never for editing an existing one.
+  const draft = useDraft<any>(initial?.id ? null : 'advertising-request-new', f, !initial?.id);
+  const [draftHandled, setDraftHandled] = useState(false);
+  const showRestore = !initial?.id && !draftHandled && !!draft.saved && JSON.stringify(draft.saved) !== JSON.stringify(BLANK_REQUEST);
   const [agencyOpts, setAgencyOpts] = useState<{ id: string; name: string; code: string | null }[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -128,16 +137,25 @@ function RequestForm({ initial, onClose, onSaved }: { initial: any; onClose: () 
     setBusy(true); setErr('');
     try {
       if (initial?.id) await api.patch(`/advertising-requests/${initial.id}`, f);
-      else await api.post('/advertising-requests', f);
+      else { await api.post('/advertising-requests', f); draft.clear(); }
       onSaved();
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
 
   return (
-    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+    <Dialog open onClose={guard(onClose)} maxWidth="sm" fullWidth>
       <DialogTitle>{initial?.id ? 'Edit Advertising Request' : 'New Advertising Request'}</DialogTitle>
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
+        {showRestore && (
+          <Alert severity="info" sx={{ mb: 1.5 }}
+            action={<>
+              <Button color="inherit" size="small" onClick={() => { if (draft.saved) setF(draft.saved); setDraftHandled(true); }}>Restore</Button>
+              <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
+            </>}>
+            You have an unsaved draft from before.
+          </Alert>
+        )}
         <Stack spacing={1.5}>
           <Autocomplete size="small" options={agencyOpts} getOptionLabel={(o) => `${o.name}${o.code ? ` · ${o.code}` : ''}`}
             isOptionEqualToValue={(a, b) => a.id === b.id}
@@ -194,7 +212,7 @@ function RequestForm({ initial, onClose, onSaved }: { initial: any; onClose: () 
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button onClick={guard(onClose)}>Cancel</Button>
         <Button variant="contained" disabled={busy} onClick={save}>{initial?.id ? 'Save' : 'Create'}</Button>
       </DialogActions>
     </Dialog>
@@ -258,6 +276,7 @@ function LifecyclePanel({ req, onChanged }: { req: any; onChanged: () => void })
       </Tabs>
 
       {!isEvalTab && cfg && (
+        <Box sx={{ overflowX: 'auto' }}>
         <Table size="small">
           <TableHead>
             <TableRow>{cfg.fields.map((f) => <TableCell key={f.k} sx={{ fontWeight: 700, fontSize: 12 }}>{f.label}</TableCell>)}<TableCell /></TableRow>
@@ -274,7 +293,7 @@ function LifecyclePanel({ req, onChanged }: { req: any; onChanged: () => void })
                       : f.k === 'url' && e.data?.url ? <a href={e.data.url} target="_blank" rel="noreferrer">open</a> : (e.data?.[f.k] ?? '—')}
                   </TableCell>
                 ))}
-                <TableCell align="right"><IconButton size="small" disabled={busy} onClick={() => delRow(e.id)}>✕</IconButton></TableCell>
+                <TableCell align="right"><Tooltip title="Delete entry"><span><IconButton size="small" aria-label={`Delete ${cfg.label.toLowerCase()} entry`} disabled={busy} onClick={() => delRow(e.id)}>✕</IconButton></span></Tooltip></TableCell>
               </TableRow>
             ))}
             {/* add row */}
@@ -287,10 +306,11 @@ function LifecyclePanel({ req, onChanged }: { req: any; onChanged: () => void })
                     value={draft[f.k] ?? ''} onChange={(ev) => setDraft((d) => ({ ...d, [f.k]: ev.target.value }))} />
                 </TableCell>
               ))}
-              <TableCell align="right"><IconButton size="small" color="primary" disabled={busy} onClick={addRow}><AddIcon fontSize="small" /></IconButton></TableCell>
+              <TableCell align="right"><Tooltip title="Add entry"><span><IconButton size="small" color="primary" aria-label={`Add ${cfg.label.toLowerCase()} entry`} disabled={busy} onClick={addRow}><AddIcon fontSize="small" /></IconButton></span></Tooltip></TableCell>
             </TableRow>
           </TableBody>
         </Table>
+        </Box>
       )}
 
       {isEvalTab && (

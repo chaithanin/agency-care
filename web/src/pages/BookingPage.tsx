@@ -12,6 +12,8 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { formatDate, formatMoney } from '../utils/format';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useDraft } from '../hooks/useDraft';
 
 // fallback เมื่อยังโหลด DealStage ไม่เสร็จ (stage จริงมาจาก /deals/stages — ชุดเดียวกับหน้า Deals)
 const FALLBACK_LABEL: Record<string, string> = {
@@ -69,7 +71,14 @@ export default function BookingPage() {
   const [agencyOpts, setAgencyOpts] = useState<AgencyOpt[]>([]);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ ...emptyForm });
+  const [baseForm, setBaseForm] = useState({ ...emptyForm });
   const [saving, setSaving] = useState(false);
+  const formDirty = open && JSON.stringify(form) !== JSON.stringify(baseForm);
+  const guard = useUnsavedGuard(formDirty);
+  // Auto-save draft for NEW bookings only (not while editing an existing one)
+  const draft = useDraft<typeof emptyForm>(open && !editId ? 'new-booking' : null, form, open && !editId);
+  const [draftHandled, setDraftHandled] = useState(false);
+  const showRestore = open && !editId && !draftHandled && !!draft.saved;
   const [cancelFor, setCancelFor] = useState<Booking | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   // Pick a unit from the master list
@@ -143,13 +152,19 @@ export default function BookingPage() {
       } else {
         await api.post('/bookings', payload);
       }
+      if (!editId) draft.clear();
       setOpen(false); setEditId(null); setForm({ ...emptyForm }); load();
     } catch (e) { setFormErr(errMsg(e)); } finally { setSaving(false); }
   };
+  const openNew = () => {
+    setFormErr(''); setFieldErr({}); setEditId(null); setForm({ ...emptyForm }); setBaseForm({ ...emptyForm });
+    setDraftHandled(false); setOpen(true);
+  };
+  const closeForm = () => { if (formDirty && !editId) draft.clear(); setOpen(false); setEditId(null); };
   const openEdit = (b: Booking) => {
     setFormErr(''); setFieldErr({});
     setEditId(b.id);
-    setForm({
+    const next = {
       ...emptyForm,
       projectName: b.projectName ?? '', agencyId: b.agencyId ?? '', agencyName: b.agencyName ?? '',
       building: b.building ?? '', floor: b.floor ?? '', unit: b.unit ?? '', roomType: b.roomType ?? '',
@@ -160,7 +175,8 @@ export default function BookingPage() {
       bookingDate: b.bookingDate ? String(b.bookingDate).slice(0, 10) : '',
       expireDate: b.expireDate ? String(b.expireDate).slice(0, 10) : '',
       status: b.status,
-    });
+    };
+    setForm(next); setBaseForm(next);
     setOpen(true);
   };
   const advance = async (id: string) => { try { await api.post(`/bookings/${id}/advance`, {}); load(); } catch (e) { setError(errMsg(e)); } };
@@ -179,7 +195,7 @@ export default function BookingPage() {
       onCreate={() => setFilter('')} createLabel="Show all" />
   ) : (
     <EmptyState title="No bookings yet" message="Create a booking when a customer reserves a unit."
-      onCreate={() => { setFormErr(''); setFieldErr({}); setEditId(null); setForm({ ...emptyForm }); setOpen(true); }} createLabel="New Booking" />
+      onCreate={openNew} createLabel="New Booking" />
   );
 
   return (
@@ -190,8 +206,8 @@ export default function BookingPage() {
           <Typography variant="body2" color="text.secondary">Available → Reserve → Booking → Deposit → Contract → Transfer → Completed</Typography>
         </Box>
         <Stack direction="row" spacing={1}>
-          <IconButton onClick={load} disabled={loading}><Refresh /></IconButton>
-          <Button variant="contained" startIcon={<Add />} onClick={() => { setFormErr(''); setFieldErr({}); setEditId(null); setForm({ ...emptyForm }); setOpen(true); }}>New Booking</Button>
+          <Tooltip title="Refresh"><span><IconButton aria-label="Refresh" onClick={load} disabled={loading}><Refresh /></IconButton></span></Tooltip>
+          <Button variant="contained" startIcon={<Add />} onClick={openNew}>New Booking</Button>
         </Stack>
       </Stack>
 
@@ -237,23 +253,23 @@ export default function BookingPage() {
                     <Typography variant="caption" color="text.secondary">Sales: <Box component="span" color="text.primary">{b.saleName ?? '-'}</Box></Typography>
                     <Typography variant="caption" color="text.secondary">Price: <Box component="span" color="text.primary">{fmtB(b.sellingPrice)}</Box></Typography>
                     <Typography variant="caption" color="text.secondary">Deposit: <Box component="span" color="text.primary">{fmtB(b.deposit)}</Box></Typography>
-                    <Typography variant="caption" color="text.secondary">Expire: <Box component="span" color={b.expireDate && new Date(b.expireDate) < new Date() ? 'error.main' : 'text.primary'}>{b.expireDate ? formatDate(b.expireDate) : '-'}</Box></Typography>
+                    <Typography variant="caption" color="text.secondary">Expire: <Box component="span" color={b.expireDate && new Date(b.expireDate) < new Date() ? 'error.main' : 'text.primary'}>{b.expireDate ? formatDate(b.expireDate) : '-'}{b.expireDate && new Date(b.expireDate) < new Date() ? ' ⚠ Expired' : ''}</Box></Typography>
                   </Stack>
                   {(
                     <Stack direction="row" spacing={0.5} sx={{ mt: 1 }}>
-                      <Tooltip title="Edit / add deposit"><IconButton size="small" onClick={() => openEdit(b)}><Edit fontSize="small" /></IconButton></Tooltip>
+                      <Tooltip title="Edit / add deposit"><IconButton size="small" aria-label="Edit / add deposit" onClick={() => openEdit(b)}><Edit fontSize="small" /></IconButton></Tooltip>
                       {idx > 0 && b.status !== 'cancelled' && (
                         <Tooltip title={`Back to ${STAGE_LABEL[STAGES[idx - 1]]}`}>
-                          <IconButton size="small" onClick={() => revert(b.id)}><ArrowBack fontSize="small" /></IconButton>
+                          <IconButton size="small" aria-label={`Back to ${STAGE_LABEL[STAGES[idx - 1]]}`} onClick={() => revert(b.id)}><ArrowBack fontSize="small" /></IconButton>
                         </Tooltip>
                       )}
                       {canAdvance && (
                         <Tooltip title={`Advance to ${STAGE_LABEL[STAGES[idx + 1]]}`}>
-                          <IconButton size="small" color="primary" onClick={() => advance(b.id)}><ArrowForward fontSize="small" /></IconButton>
+                          <IconButton size="small" color="primary" aria-label={`Advance to ${STAGE_LABEL[STAGES[idx + 1]]}`} onClick={() => advance(b.id)}><ArrowForward fontSize="small" /></IconButton>
                         </Tooltip>
                       )}
                       {b.status !== 'completed' && b.status !== 'cancelled' && (
-                        <Tooltip title="Cancel"><IconButton size="small" color="error" onClick={() => { setCancelReason(''); setCancelErr(''); setCancelFor(b); }}><Cancel fontSize="small" /></IconButton></Tooltip>
+                        <Tooltip title="Cancel booking"><IconButton size="small" color="error" aria-label={`Cancel booking ${b.bookingNo}`} onClick={() => { setCancelReason(''); setCancelErr(''); setCancelFor(b); }}><Cancel fontSize="small" /></IconButton></Tooltip>
                       )}
                     </Stack>
                   )}
@@ -291,22 +307,22 @@ export default function BookingPage() {
                     <TableCell>{fmtB(b.sellingPrice)}</TableCell>
                     <TableCell>{fmtB(b.deposit)}</TableCell>
                     <TableCell><Chip size="small" label={STAGE_LABEL[b.status] ?? b.status} sx={{ bgcolor: STAGE_COLOR[b.status] ?? '#999', color: '#fff', fontWeight: 700 }} /></TableCell>
-                    <TableCell><Typography variant="caption" color={b.expireDate && new Date(b.expireDate) < new Date() ? 'error.main' : 'text.secondary'}>{b.expireDate ? formatDate(b.expireDate) : '-'}</Typography></TableCell>
+                    <TableCell><Typography variant="caption" color={b.expireDate && new Date(b.expireDate) < new Date() ? 'error.main' : 'text.secondary'}>{b.expireDate ? formatDate(b.expireDate) : '-'}{b.expireDate && new Date(b.expireDate) < new Date() ? ' ⚠ Expired' : ''}</Typography></TableCell>
                     <TableCell>
                       <Stack direction="row" spacing={0.3}>
-                        <Tooltip title="Edit / add deposit"><IconButton size="small" onClick={() => openEdit(b)}><Edit fontSize="small" /></IconButton></Tooltip>
+                        <Tooltip title="Edit / add deposit"><IconButton size="small" aria-label="Edit / add deposit" onClick={() => openEdit(b)}><Edit fontSize="small" /></IconButton></Tooltip>
                         {idx > 0 && b.status !== 'cancelled' && (
                           <Tooltip title={`Back to ${STAGE_LABEL[STAGES[idx - 1]]}`}>
-                            <IconButton size="small" onClick={() => revert(b.id)}><ArrowBack fontSize="small" /></IconButton>
+                            <IconButton size="small" aria-label={`Back to ${STAGE_LABEL[STAGES[idx - 1]]}`} onClick={() => revert(b.id)}><ArrowBack fontSize="small" /></IconButton>
                           </Tooltip>
                         )}
                         {canAdvance && (
                           <Tooltip title={`Advance to ${STAGE_LABEL[STAGES[idx + 1]]}`}>
-                            <IconButton size="small" color="primary" onClick={() => advance(b.id)}><ArrowForward fontSize="small" /></IconButton>
+                            <IconButton size="small" color="primary" aria-label={`Advance to ${STAGE_LABEL[STAGES[idx + 1]]}`} onClick={() => advance(b.id)}><ArrowForward fontSize="small" /></IconButton>
                           </Tooltip>
                         )}
                         {b.status !== 'completed' && b.status !== 'cancelled' && (
-                          <Tooltip title="Cancel"><IconButton size="small" color="error" onClick={() => { setCancelReason(''); setCancelErr(''); setCancelFor(b); }}><Cancel fontSize="small" /></IconButton></Tooltip>
+                          <Tooltip title="Cancel booking"><IconButton size="small" color="error" aria-label={`Cancel booking ${b.bookingNo}`} onClick={() => { setCancelReason(''); setCancelErr(''); setCancelFor(b); }}><Cancel fontSize="small" /></IconButton></Tooltip>
                         )}
                       </Stack>
                     </TableCell>
@@ -319,9 +335,18 @@ export default function BookingPage() {
       </Paper>
 
       {/* create dialog */}
-      <Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth="md">
+      <Dialog open={open} onClose={guard(closeForm)} fullWidth maxWidth="md">
         <DialogTitle>{editId ? 'Edit Booking' : 'New Booking'}</DialogTitle>
         <DialogContent dividers>
+          {showRestore && (
+            <Alert severity="info" sx={{ mb: 2 }}
+              action={<>
+                <Button color="inherit" size="small" onClick={() => { if (draft.saved) setForm(draft.saved); setDraftHandled(true); }}>Restore</Button>
+                <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
+              </>}>
+              You have an unsaved draft from before.
+            </Alert>
+          )}
           {formErr && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setFormErr('')}>{formErr}</Alert>}
           <Grid container spacing={2} sx={{ mt: 0 }}>
             {/* Pick an available unit from master → auto-fill */}
@@ -380,7 +405,7 @@ export default function BookingPage() {
           </Grid>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => { setOpen(false); setEditId(null); }} disabled={saving}>Cancel</Button>
+          <Button onClick={guard(closeForm)} disabled={saving}>Cancel</Button>
           <Button variant="contained" onClick={create} disabled={saving} startIcon={saving ? <CircularProgress size={16} /> : undefined}>Save</Button>
         </DialogActions>
       </Dialog>

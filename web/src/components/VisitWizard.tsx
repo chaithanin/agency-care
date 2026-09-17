@@ -8,6 +8,8 @@ import PersonIcon from '@mui/icons-material/PersonRounded';
 import StorefrontIcon from '@mui/icons-material/StorefrontRounded';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useDraft } from '../hooks/useDraft';
 
 const VISIT_TYPES = ['Office Visit', 'Agency Visit', 'Customer Visit', 'Orientation', 'Training', 'Meeting', 'Site Visit', 'Marketing Visit', 'Collection Visit', 'Other'];
 const RESULTS = ['Interested', 'Not Interested', 'Follow-up needed', 'Booking soon', 'Closed Won', 'No Answer', 'Postponed'];
@@ -44,6 +46,19 @@ export default function VisitWizard({ onClose, onSaved }: { onClose: () => void;
   const [tags, setTags] = useState<string[]>([]);
   const [ownerId, setOwnerId] = useState('');
   const [employees, setEmployees] = useState<Emp[]>([]);
+
+  // Unsaved-changes guard + draft (Sales Owner is auto-filled, so it doesn't count as a change)
+  const draftValue = { visitType, lead, result, note, feedback, interest, status, apptDate, apptTime, followUp, tags };
+  const dirty = !!(visitType || lead || result || note || feedback || interest || status !== 'completed' || apptDate || apptTime || followUp || tags.length);
+  const guard = useUnsavedGuard(dirty);
+  const draft = useDraft<typeof draftValue>('visit-wizard-new', draftValue, dirty);
+  const [draftHandled, setDraftHandled] = useState(false);
+  const showRestore = !draftHandled && !!draft.saved;
+  const restoreDraft = (d: typeof draftValue) => {
+    setVisitType(d.visitType ?? ''); setLead(d.lead ?? null); setResult(d.result ?? ''); setNote(d.note ?? '');
+    setFeedback(d.feedback ?? ''); setInterest(d.interest ?? ''); setStatus(d.status || 'completed');
+    setApptDate(d.apptDate ?? ''); setApptTime(d.apptTime ?? ''); setFollowUp(d.followUp ?? ''); setTags(d.tags ?? []);
+  };
 
   useEffect(() => { api.get<Emp[]>('/employees').then((r) => setEmployees(r.data ?? [])).catch(() => {}); }, []);
   // prefill Sales Owner = ผู้ใช้ปัจจุบัน (ถ้าผูก employee)
@@ -97,17 +112,27 @@ export default function VisitWizard({ onClose, onSaved }: { onClose: () => void;
           salesOwnerId: ownerId,
         },
       });
+      draft.clear();
       onSaved?.(); onClose();
     } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
 
   return (
-    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+    <Dialog open onClose={guard(onClose)} maxWidth="sm" fullWidth>
       <DialogTitle>Log Visit</DialogTitle>
       <DialogContent dividers>
         <Stepper activeStep={step} alternativeLabel sx={{ mb: 2.5 }}>
           {STEPS.map((s) => <Step key={s}><StepLabel>{s}</StepLabel></Step>)}
         </Stepper>
+        {showRestore && (
+          <Alert severity="info" sx={{ mb: 2 }}
+            action={<>
+              <Button color="inherit" size="small" onClick={() => { if (draft.saved) restoreDraft(draft.saved); setDraftHandled(true); }}>Restore</Button>
+              <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
+            </>}>
+            You have an unsaved visit log draft from before.
+          </Alert>
+        )}
         {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
 
         {/* Step 1 — Visit Type */}
@@ -197,7 +222,7 @@ export default function VisitWizard({ onClose, onSaved }: { onClose: () => void;
         )}
       </DialogContent>
       <DialogActions sx={{ justifyContent: 'space-between', px: 3 }}>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button onClick={guard(onClose)}>Cancel</Button>
         <Stack direction="row" spacing={1}>
           {step > 0 && <Button onClick={() => setStep((s) => s - 1)}>Back</Button>}
           {step < 3 ? (

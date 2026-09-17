@@ -16,6 +16,7 @@ import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 
 interface NotifSetting {
   id: string;
@@ -128,6 +129,8 @@ export default function NotificationCenterPage() {
   const [tplForm, setTplForm] = useState<{ name: string; event: string; channels: string[]; subject: string; body: string; isActive: boolean }>(
     { name: '', event: 'daily_brief', channels: ['in_app'], subject: '', body: '', isActive: true });
   const [tplSaving, setTplSaving] = useState(false);
+  const [tplStart, setTplStart] = useState('');
+  const guardTpl = useUnsavedGuard(tplDialog && tplStart !== '' && JSON.stringify(tplForm) !== tplStart);
 
   useEffect(() => {
     fetchSettings();
@@ -150,10 +153,14 @@ export default function NotificationCenterPage() {
   const openTplDialog = (tpl?: NotifTemplate) => {
     if (tpl) {
       setTplEditing(tpl);
-      setTplForm({ name: tpl.name, event: tpl.event, channels: tpl.channels ?? [], subject: tpl.subject ?? '', body: tpl.body, isActive: tpl.isActive });
+      const next = { name: tpl.name, event: tpl.event, channels: tpl.channels ?? [], subject: tpl.subject ?? '', body: tpl.body, isActive: tpl.isActive };
+      setTplForm(next);
+      setTplStart(JSON.stringify(next));
     } else {
       setTplEditing(null);
-      setTplForm({ name: '', event: 'daily_brief', channels: ['in_app'], subject: '', body: '', isActive: true });
+      const next = { name: '', event: 'daily_brief', channels: ['in_app'], subject: '', body: '', isActive: true };
+      setTplForm(next);
+      setTplStart(JSON.stringify(next));
     }
     setTplErr('');
     setTplDialog(true);
@@ -357,6 +364,7 @@ export default function NotificationCenterPage() {
                           <span>
                             <IconButton
                               size="small"
+                              aria-label={t('ntf.sendNow')}
                               color="primary"
                               disabled={sending === s.notifType}
                               onClick={() => sendNow(s.notifType)}
@@ -678,8 +686,8 @@ export default function NotificationCenterPage() {
                       titleTypographyProps={{ variant: 'subtitle1', fontWeight: 700 }}
                       action={
                         <>
-                          <IconButton size="small" onClick={() => openTplDialog(tpl)}><Edit fontSize="small" /></IconButton>
-                          <IconButton size="small" color="error" onClick={() => deleteTemplate(tpl)}><Delete fontSize="small" /></IconButton>
+                          <Tooltip title="Edit template"><IconButton size="small" aria-label={`Edit template ${tpl.name}`} onClick={() => openTplDialog(tpl)}><Edit fontSize="small" /></IconButton></Tooltip>
+                          <Tooltip title="Delete template"><IconButton size="small" color="error" aria-label={`Delete template ${tpl.name}`} onClick={() => deleteTemplate(tpl)}><Delete fontSize="small" /></IconButton></Tooltip>
                         </>
                       }
                     />
@@ -699,7 +707,7 @@ export default function NotificationCenterPage() {
             </Grid>
           )}
 
-          <Dialog open={tplDialog} onClose={() => setTplDialog(false)} maxWidth="sm" fullWidth>
+          <Dialog open={tplDialog} onClose={guardTpl(() => setTplDialog(false))} maxWidth="sm" fullWidth>
             <DialogTitle>{tplEditing ? 'Edit Template' : 'Create New Template'}</DialogTitle>
             <DialogContent>
               {tplErr && <Alert severity="error" sx={{ mt: 1 }} onClose={() => setTplErr('')}>{tplErr}</Alert>}
@@ -729,7 +737,7 @@ export default function NotificationCenterPage() {
               </Stack>
             </DialogContent>
             <DialogActions>
-              <Button onClick={() => setTplDialog(false)}>Cancel</Button>
+              <Button onClick={guardTpl(() => setTplDialog(false))}>Cancel</Button>
               <Button variant="contained" onClick={saveTemplate} disabled={tplSaving}>{tplSaving ? <CircularProgress size={20} /> : 'Save'}</Button>
             </DialogActions>
           </Dialog>

@@ -143,7 +143,7 @@ export default function ExpensePage() {
         </Box>
         <Box display="flex" gap={1}>
           <ExportPdfButton tableId="expenses-table" filename="expenses" title="Expenses" />
-          <IconButton onClick={load}><Refresh /></IconButton>
+          <Tooltip title="Refresh"><IconButton aria-label="Refresh" onClick={load}><Refresh /></IconButton></Tooltip>
           <Button startIcon={<Add />} variant="contained" onClick={() => { setError(''); setShowForm(true); }}>Add Expense</Button>
         </Box>
       </Box>
@@ -225,7 +225,7 @@ export default function ExpensePage() {
           </FormControl>
           {hasActiveFilters && (
             <Tooltip title="Clear filters">
-              <IconButton size="small" onClick={resetFilters} color="default">
+              <IconButton size="small" aria-label="Clear filters" onClick={resetFilters} color="default">
                 <Clear fontSize="small" />
               </IconButton>
             </Tooltip>
@@ -270,10 +270,10 @@ export default function ExpensePage() {
                   {isManager && e.status === 'pending' && (
                     <Stack direction="row" spacing={0.5} mt={1} alignItems="center">
                       <Tooltip title="Approve">
-                        <IconButton size="small" color="success" onClick={() => doApprove(e.id,'approve')}><CheckCircle fontSize="small" /></IconButton>
+                        <IconButton size="small" color="success" aria-label="Approve expense" onClick={() => doApprove(e.id,'approve')}><CheckCircle fontSize="small" /></IconButton>
                       </Tooltip>
                       <Tooltip title="Reject">
-                        <IconButton size="small" color="error" onClick={() => doApprove(e.id,'reject')}><Cancel fontSize="small" /></IconButton>
+                        <IconButton size="small" color="error" aria-label="Reject expense" onClick={() => doApprove(e.id,'reject')}><Cancel fontSize="small" /></IconButton>
                       </Tooltip>
                     </Stack>
                   )}
@@ -310,10 +310,10 @@ export default function ExpensePage() {
                       {e.status === 'pending' && (
                         <Box display="flex" gap={0.5}>
                           <Tooltip title="Approve">
-                            <IconButton size="small" color="success" onClick={() => doApprove(e.id,'approve')}><CheckCircle fontSize="small" /></IconButton>
+                            <IconButton size="small" color="success" aria-label="Approve expense" onClick={() => doApprove(e.id,'approve')}><CheckCircle fontSize="small" /></IconButton>
                           </Tooltip>
                           <Tooltip title="Reject">
-                            <IconButton size="small" color="error" onClick={() => doApprove(e.id,'reject')}><Cancel fontSize="small" /></IconButton>
+                            <IconButton size="small" color="error" aria-label="Reject expense" onClick={() => doApprove(e.id,'reject')}><Cancel fontSize="small" /></IconButton>
                           </Tooltip>
                         </Box>
                       )}

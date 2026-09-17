@@ -37,10 +37,10 @@ export default function ColumnsMenu({ columns, isVisible, toggle, move, reset, s
               onChange={() => toggle(c.key)} sx={{ py: 0.25 }} />
             <ListItemText primary={c.label} primaryTypographyProps={{ variant: 'body2', noWrap: true }} />
             <Tooltip title="Move up"><span>
-              <IconButton size="small" disabled={i === 0} onClick={() => move(c.key, -1)}><ArrowUpwardRoundedIcon sx={{ fontSize: 15 }} /></IconButton>
+              <IconButton size="small" aria-label={`Move ${c.label} up`} disabled={i === 0} onClick={() => move(c.key, -1)}><ArrowUpwardRoundedIcon sx={{ fontSize: 15 }} /></IconButton>
             </span></Tooltip>
             <Tooltip title="Move down"><span>
-              <IconButton size="small" disabled={i === columns.length - 1} onClick={() => move(c.key, 1)}><ArrowDownwardRoundedIcon sx={{ fontSize: 15 }} /></IconButton>
+              <IconButton size="small" aria-label={`Move ${c.label} down`} disabled={i === columns.length - 1} onClick={() => move(c.key, 1)}><ArrowDownwardRoundedIcon sx={{ fontSize: 15 }} /></IconButton>
             </span></Tooltip>
           </MenuItem>
         ))}

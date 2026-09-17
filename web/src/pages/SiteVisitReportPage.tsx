@@ -323,7 +323,7 @@ function VisitDetailDialog({ row, onClose }: { row: ReportRow | null; onClose: (
             {formatDate(row.planDate)} · {row.employee.name} · <Chip size="small" label={t(STATUS_LABEL_KEY[row.status] ?? row.status)} color={statusColor(row.status, 'plan')} />
           </Typography>
         </Box>
-        <IconButton onClick={onClose}><Close /></IconButton>
+        <IconButton aria-label="Close" onClick={onClose}><Close /></IconButton>
       </DialogTitle>
       <DialogContent dividers>
         <Stack spacing={3}>
@@ -712,7 +712,7 @@ export default function SiteVisitReportPage() {
             </Tooltip>
           )}
           <Tooltip title={t('svr.refresh')}>
-            <IconButton onClick={() => { loadDashboard(dashDate); loadReport(appliedFilters); }}>
+            <IconButton aria-label={t('svr.refresh')} onClick={() => { loadDashboard(dashDate); loadReport(appliedFilters); }}>
               <Refresh />
             </IconButton>
           </Tooltip>
@@ -924,10 +924,10 @@ export default function SiteVisitReportPage() {
                           ? 'Checked in from Appointments — no GPS recorded'
                           : `${r.checkin.distanceMeters} ${t('svr.meterUnit')}${r.checkin.withinRadius === false ? ' — outside allowed radius' : ''}`}>
                           <Chip size="small" variant="outlined"
-                            icon={<CheckCircle
-                              color={r.checkin.withinRadius == null ? 'disabled' : r.checkin.withinRadius ? 'success' : 'warning'}
-                              fontSize="small" />}
-                            label="Check-in" />
+                            icon={r.checkin.withinRadius === false
+                              ? <Warning color="warning" fontSize="small" />
+                              : <CheckCircle color={r.checkin.withinRadius == null ? 'disabled' : 'success'} fontSize="small" />}
+                            label={r.checkin.withinRadius === false ? 'Check-in (outside radius)' : 'Check-in'} />
                         </Tooltip>
                       )}
                       {photoCount > 0 && (
@@ -1037,10 +1037,13 @@ export default function SiteVisitReportPage() {
                               ? 'Checked in from Appointments — no GPS recorded'
                               : `${r.checkin.distanceMeters} ${t('svr.meterUnit')}${r.checkin.withinRadius === false ? ' — outside allowed radius' : ''}`
                           }>
-                            <CheckCircle
-                              color={r.checkin.withinRadius == null ? 'disabled' : r.checkin.withinRadius ? 'success' : 'warning'}
-                              fontSize="small"
-                            />
+                            {r.checkin.withinRadius === false
+                              ? <Warning color="warning" fontSize="small" titleAccess="Checked in outside the allowed radius" />
+                              : <CheckCircle
+                                  color={r.checkin.withinRadius == null ? 'disabled' : 'success'}
+                                  fontSize="small"
+                                  titleAccess={r.checkin.withinRadius == null ? 'Checked in (no GPS recorded)' : 'Checked in within radius'}
+                                />}
                           </Tooltip>
                         )
                         : <NotApplicable expected={needsCheckin} />}
@@ -1123,12 +1126,13 @@ function KpiDrillDialog({ kpi, date, rows, totalPhotos, onClose, onPick }: {
             {kpi === 'photosUploaded' && ` · ${totalPhotos} photo(s) in total`}
           </Typography>
         </Box>
-        <IconButton onClick={onClose} size="small"><Close /></IconButton>
+        <IconButton aria-label="Close" onClick={onClose} size="small"><Close /></IconButton>
       </DialogTitle>
       <DialogContent dividers>
         {list.length === 0 ? (
           <EmptyState title="Nothing to show for this day" message="Pick another date on the daily overview." />
         ) : (
+          <Box sx={{ overflowX: 'auto' }}>
           <Table size="small">
             <TableHead>
               <TableRow>
@@ -1163,6 +1167,7 @@ function KpiDrillDialog({ kpi, date, rows, totalPhotos, onClose, onPick }: {
               ))}
             </TableBody>
           </Table>
+          </Box>
         )}
       </DialogContent>
       <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
@@ -1190,7 +1195,7 @@ function NoteDialog({ row, onClose }: { row: ReportRow | null; onClose: () => vo
             {row.agency.name} · {row.employee.name} · {formatDate(row.planDate)}
           </Typography>
         </Box>
-        <IconButton onClick={onClose} size="small"><Close /></IconButton>
+        <IconButton aria-label="Close" onClick={onClose} size="small"><Close /></IconButton>
       </DialogTitle>
       <DialogContent dividers>
         <Stack spacing={2}>

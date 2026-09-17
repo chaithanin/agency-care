@@ -1,43 +1,42 @@
 # UX_ACCEPTANCE_REPORT.md
-**Agency Care — UX acceptance status.** Rev `agency-care-00668` · 2026-08-11.
+**Agency Care — UX acceptance status.** Phase 1 shipped in rev `agency-care-00668` (2026-08-11). Phases 2 and 3 were built on 2026-09-17 on branches `feat/ux-phase-2` and `feat/ux-phase-3`. **They are not deployed.**
 
 ## Summary
-- **Audited** the whole web app (Nav, Layout, Forms, Tables, States, Status, Responsive, A11y, Date/Currency) with concrete `file:line` evidence → **25 findings** classified (`UX_AUDIT_REPORT.md`).
-- **Fixed & shipped** the highest-value, lowest-risk **Phase-1** batch (13 items) — critical data-loss, silent failures, nav bugs, and the shared status/format foundations.
-- **Deferred** Phase 2/3 (large, page-by-page rollouts + a11y sweep) with a clear plan.
+- **Phase 1** (13 items): destructive-delete confirms, the 3 worst silent-failure pages, nav duplicate and active highlight, shared status/format foundations.
+- **Phase 2**: shared status/date/money, loading/error/empty states, MUI confirm, pagination and form validation, rolled across all 138 pages and 58 components in 6 domain groups.
+- **Phase 3**: accessible names on every icon button, color-independent status, breadcrumbs, mobile filter sheets, wide-table scroll, unsaved-changes guards and drafts.
+- Details, numbers and follow-ups: `UX_FIX_LOG.md`.
 
 ## Acceptance criteria — status
 | Criterion (from brief) | Status |
 |---|---|
-| Every page passes UX audit | 🟡 Audited; fixes phased (Phase 1 done) |
-| Every workflow completes end-to-end | 🟢 No workflow broken; not re-verified per-role manually |
-| No broken navigation | 🟢 Duplicate nav removed; active-highlight fixed |
-| No dead buttons | 🟡 Destructive deletes now confirmed; full dead-button sweep pending |
-| No mock data | 🟢 None introduced (Social mock mode is intentional & labeled, separate feature) |
-| No preventable duplicate data | 🟡 CustomerFormDialog dedupe is strong; bookings/deals dedupe not added |
-| Form validation complete | 🔴 Phase 2 — several forms still lack client validation (BookingPage, DealDetail) |
-| Loading/Empty/Error/Success states complete | 🟡 3 worst silent-failure pages fixed; full rollout Phase 2 |
-| Responsive works | 🟡 Drawer works on mobile; DealsPage/Customer filter drawers Phase 3 |
-| Permissions correct | 🟢 Unchanged (backend untouched) |
+| Every page passes UX audit | 🟢 All 25 findings addressed. Remaining exceptions are listed as follow-ups in `UX_FIX_LOG.md` |
+| Every workflow completes end-to-end | 🟡 No workflow intentionally changed; **not click-tested per role** (see Risks) |
+| No broken navigation | 🟢 Plus breadcrumbs on 16 detail/nested pages |
+| No dead buttons | 🟢 Every icon button is named; 0 native `confirm()`; the PR Reject button now works (its reason field was never shown) |
+| No mock data | 🟢 None introduced |
+| No preventable duplicate data | 🟡 Double-submit is disabled on forms that were touched; there is still no server-side dedupe for bookings/deals |
+| Form validation complete | 🟢 Field-specific messages, required marks, min/max on numeric inputs, errors shown inside dialogs |
+| Loading/Empty/Error/Success states complete | 🟢 Primary loads app-wide; secondary widgets may still fail quietly without blanking the page |
+| Responsive works | 🟢 Filter sheets on mobile, horizontal scroll on wide tables; no new mobile card layouts |
+| Permissions correct | 🟢 Unchanged (no API changes) |
 | Cross-module data links correct | 🟢 Unchanged |
-| Consistent UI standard | 🟡 Shared status/format utils created; rollout Phase 2 |
-| New user can follow workflows unaided | 🟡 Improved (nav/back/empty copy); breadcrumbs Phase 3 |
-| Regression passes | 🟢 Build+typecheck+clean boot; manual per-feature regression recommended |
-
-## Critical issues — status
-- 🔴→✅ Destructive deletes without confirmation (UX-004/005/006) — **fixed**.
-- 🔴→✅ Silent load failures leaving blank screens (UX-001/002/003) — **fixed** on the 3 worst pages.
-- 🟠→✅ Duplicate nav + broken active highlight (UX-007/008) — **fixed**.
-- 🟠 open: no shared status/format rollout (foundation shipped, rollout Phase 2); BookingPage validation + hidden-modal error (UX-014); a11y icon-button labels (UX-015).
-
-## Workflows: pass / not-yet-verified
-- **Pass (unaffected):** Login, permissions, all backend workflows (no API changes this pass).
-- **Improved:** Task/Agency/Employee list loading & error feedback; destructive-delete safety; nav wayfinding.
-- **Not manually re-verified this pass:** full per-role click-through (needs an authenticated tester — see `UX_TEST_REPORT.md`).
+| Consistent UI standard | 🟢 One status map with domains, one date/money style (on screen), one confirm, one pager |
+| New user can follow workflows unaided | 🟢 Breadcrumbs, clearer empty/error copy, named validation |
+| Regression passes | 🟡 `tsc` 0 errors after every commit, production build OK, design detector 0 new warnings; **no manual per-feature regression yet** |
 
 ## Risks
-- Phase-1 changes are localized and build-verified, but **not exercised via an authenticated session** in this environment. Low risk, but a human smoke-test of the six touched pages is recommended before wide announcement.
-- The shared `utils/status.ts`/`utils/format.ts` are adopted on 1 page; until Phase-2 rollout, the app still has mixed status colors/date formats elsewhere (unchanged from before — no regression, just not-yet-improved).
+- **No authenticated click-through.** The build environment cannot sign in. Everything is verified by type-checking, production build and code review only. Before announcing, a human should smoke-test these high-traffic flows:
+  - Deals: filter on a phone, open a deal, edit, close the dialog with changes (should ask).
+  - Bookings: create with empty fields (should name the field).
+  - PR: submit, then reject with a reason.
+  - Tasks: delete (MUI confirm), paging.
+  - Agencies: list states, detail breadcrumbs.
+  - Appointments: create, cancel.
+  - Any list with the network offline (should show "Couldn't load … Try again", not a blank page or "No items").
+- **Deliberate visual changes:** `cancelled`/`expired` are now grey where some pages showed red; priority `medium` is amber and `high` is red on Tasks/Help Requests; the Selling Quota "Sold" card is grey.
+- **Tables not paginated** because their Export PDF captures the on-screen table (see follow-ups).
 
-## Recommended next phase
-Phase 2 (see `UX_FIX_LOG.md`): status/format rollout across all list pages, EmptyState/Skeletons rollout, BookingPage validation, pagination on render-all tables, field-specific form errors. Then Phase 3: a11y label sweep, breadcrumbs, mobile filter drawers, form dirty-guards.
+## Recommended next steps
+1. Human smoke-test of the flows above on a staging canary before cutover.
+2. Follow-ups in `UX_FIX_LOG.md`: the 4 existing bugs found, full-data PDF export, remaining Thai UI text.

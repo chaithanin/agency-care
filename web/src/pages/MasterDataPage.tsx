@@ -3,7 +3,7 @@ import {
   Box, Typography, Paper, Grid, Tabs, Tab, Table, TableHead, TableRow, TableCell,
   TableBody, Button, TextField, Switch, FormControlLabel, Dialog, DialogTitle,
   DialogContent, DialogActions, Chip, IconButton, CircularProgress, Alert, Select,
-  MenuItem, FormControl, InputLabel, Stack,
+  MenuItem, FormControl, InputLabel, Stack, Tooltip,
 } from '@mui/material';
 import { Add, Edit, Delete, Save } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
@@ -161,8 +161,8 @@ export default function MasterDataPage() {
                     <TableCell>{r.branches?.length ?? 0} branches</TableCell>
                     <TableCell><Chip label={r.isActive ? 'Active' : 'Inactive'} size="small" color={r.isActive ? 'success' : 'default'} /></TableCell>
                     <TableCell>
-                      <IconButton size="small" onClick={() => openEdit('region', r as unknown as Record<string,unknown>)}><Edit fontSize="small" /></IconButton>
-                      <IconButton size="small" color="error" onClick={() => deleteItem('region', r.id)}><Delete fontSize="small" /></IconButton>
+                      <Tooltip title="Edit region"><IconButton size="small" aria-label="Edit region" onClick={() => openEdit('region', r as unknown as Record<string,unknown>)}><Edit fontSize="small" /></IconButton></Tooltip>
+                      <Tooltip title="Delete region"><IconButton size="small" color="error" aria-label="Delete region" onClick={() => deleteItem('region', r.id)}><Delete fontSize="small" /></IconButton></Tooltip>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -192,8 +192,8 @@ export default function MasterDataPage() {
                     <TableCell>{b.region?.name ?? '—'}</TableCell>
                     <TableCell><Chip label={b.isActive ? 'Active' : 'Inactive'} size="small" color={b.isActive ? 'success' : 'default'} /></TableCell>
                     <TableCell>
-                      <IconButton size="small" onClick={() => openEdit('branch', b as unknown as Record<string,unknown>)}><Edit fontSize="small" /></IconButton>
-                      <IconButton size="small" color="error" onClick={() => deleteItem('branch', b.id)}><Delete fontSize="small" /></IconButton>
+                      <Tooltip title="Edit branch"><IconButton size="small" aria-label="Edit branch" onClick={() => openEdit('branch', b as unknown as Record<string,unknown>)}><Edit fontSize="small" /></IconButton></Tooltip>
+                      <Tooltip title="Delete branch"><IconButton size="small" color="error" aria-label="Delete branch" onClick={() => deleteItem('branch', b.id)}><Delete fontSize="small" /></IconButton></Tooltip>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -222,8 +222,8 @@ export default function MasterDataPage() {
                     <TableCell>{d.name}</TableCell>
                     <TableCell><Chip label={d.isActive ? 'Active' : 'Inactive'} size="small" color={d.isActive ? 'success' : 'default'} /></TableCell>
                     <TableCell>
-                      <IconButton size="small" onClick={() => openEdit('department', d as unknown as Record<string,unknown>)}><Edit fontSize="small" /></IconButton>
-                      <IconButton size="small" color="error" onClick={() => deleteItem('department', d.id)}><Delete fontSize="small" /></IconButton>
+                      <Tooltip title="Edit department"><IconButton size="small" aria-label="Edit department" onClick={() => openEdit('department', d as unknown as Record<string,unknown>)}><Edit fontSize="small" /></IconButton></Tooltip>
+                      <Tooltip title="Delete department"><IconButton size="small" color="error" aria-label="Delete department" onClick={() => deleteItem('department', d.id)}><Delete fontSize="small" /></IconButton></Tooltip>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -260,8 +260,8 @@ export default function MasterDataPage() {
                     <TableCell>{m.sortOrder}</TableCell>
                     <TableCell><Chip label={m.isActive ? 'Active' : 'Inactive'} size="small" color={m.isActive ? 'success' : 'default'} /></TableCell>
                     <TableCell>
-                      <IconButton size="small" onClick={() => openEdit('item', m as unknown as Record<string,unknown>)}><Edit fontSize="small" /></IconButton>
-                      <IconButton size="small" color="error" onClick={() => deleteItem('item', m.id)}><Delete fontSize="small" /></IconButton>
+                      <Tooltip title="Edit item"><IconButton size="small" aria-label="Edit item" onClick={() => openEdit('item', m as unknown as Record<string,unknown>)}><Edit fontSize="small" /></IconButton></Tooltip>
+                      <Tooltip title="Delete item"><IconButton size="small" color="error" aria-label="Delete item" onClick={() => deleteItem('item', m.id)}><Delete fontSize="small" /></IconButton></Tooltip>
                     </TableCell>
                   </TableRow>
                 ))}

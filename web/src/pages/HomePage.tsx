@@ -246,8 +246,8 @@ export default function HomePage() {
               <Stack direction="row" spacing={1} alignItems="center">
                 <ToggleButtonGroup size="small" exclusive value={feedView}
                   onChange={(_, v) => v && setFeedView(v)}>
-                  <ToggleButton value="list" sx={{ px: 1 }}><ViewListIcon sx={{ fontSize: 18 }} /></ToggleButton>
-                  <ToggleButton value="calendar" sx={{ px: 1 }}><CalendarMonthIcon sx={{ fontSize: 18 }} /></ToggleButton>
+                  <ToggleButton value="list" sx={{ px: 1 }} aria-label="List view"><ViewListIcon sx={{ fontSize: 18 }} /></ToggleButton>
+                  <ToggleButton value="calendar" sx={{ px: 1 }} aria-label="Calendar view"><CalendarMonthIcon sx={{ fontSize: 18 }} /></ToggleButton>
                 </ToggleButtonGroup>
                 <FormControl size="small"><Select value={feedFilter} onChange={(e) => setFeedFilter(e.target.value)} sx={{ minWidth: 120 }}>
                   {FEED_FILTERS.map((f) => <MenuItem key={f} value={f}>{f}</MenuItem>)}
@@ -429,14 +429,14 @@ function FeedCalendar({ posts, month, onPickDay }: {
   return (
     <Box>
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
-        <Button size="small" onClick={() => setCursor(new Date(year, mon - 1, 1))}>‹</Button>
+        <Button size="small" onClick={() => setCursor(new Date(year, mon - 1, 1))} aria-label="Previous month">‹</Button>
         <Typography variant="body2" fontWeight={700}>
           {formatDate(first, { month: 'long', year: 'numeric' })}
           <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
             {monthTotal} activities
           </Typography>
         </Typography>
-        <Button size="small" onClick={() => setCursor(new Date(year, mon + 1, 1))}>›</Button>
+        <Button size="small" onClick={() => setCursor(new Date(year, mon + 1, 1))} aria-label="Next month">›</Button>
       </Stack>
 
       <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 0.5 }}>

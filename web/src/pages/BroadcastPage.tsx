@@ -26,6 +26,7 @@ import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -150,11 +151,14 @@ export default function BroadcastPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState({ ...EMPTY_FORM });
+  const [formInitial, setFormInitial] = useState({ ...EMPTY_FORM });
   // LINE audience (additive — the existing recipientType flow is untouched)
   const [contactTypeFilter, setContactTypeFilter] = useState('');
   const [audience, setAudience] = useState<AudienceQuery>({ audienceType: 'all' });
   const [previewOpen, setPreviewOpen] = useState(false);
   const [templatePickOpen, setTemplatePickOpen] = useState(false);
+  const formDirty = formOpen && JSON.stringify(form) !== JSON.stringify(formInitial);
+  const guardForm = useUnsavedGuard(formDirty);
 
   // Detail dialog
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -201,13 +205,14 @@ export default function BroadcastPage() {
   const openCreate = () => {
     setEditId(null);
     setForm({ ...EMPTY_FORM });
+    setFormInitial({ ...EMPTY_FORM });
     setFormErr(''); setFormTouched(false);
     setFormOpen(true);
   };
 
   const openEdit = (b: Broadcast) => {
     setEditId(b.id);
-    setForm({
+    const next = {
       title: b.title, type: b.type, priority: b.priority, content: b.content,
       imageUrl: b.imageUrl ?? '', buttons: b.buttons ?? [],
       recipientType: b.recipientType, recipientIds: b.recipientIds ?? [],
@@ -216,7 +221,9 @@ export default function BroadcastPage() {
       recurringFreq: b.recurringFreq ?? 'weekly', recurringTime: b.recurringTime ?? '08:30',
       recurringDay: b.recurringDay ?? 1, recurringUntil: b.recurringUntil ? b.recurringUntil.slice(0, 10) : '',
       approvalRequired: b.approvalRequired,
-    });
+    };
+    setForm(next);
+    setFormInitial(next);
     setFormErr(''); setFormTouched(false);
     setFormOpen(true);
   };
@@ -326,7 +333,7 @@ export default function BroadcastPage() {
           <Typography variant="body2" color="text.secondary">Send messages via LINE OA to employees</Typography>
         </Box>
         <Stack direction="row" spacing={1}>
-          <IconButton onClick={loadAll}><Refresh /></IconButton>
+          <Tooltip title="Refresh"><IconButton aria-label="Refresh" onClick={loadAll}><Refresh /></IconButton></Tooltip>
           {isManager && (
             <Button startIcon={<Add />} variant="contained" onClick={() => setWizardOpen(true)}
               sx={{ bgcolor: '#06C755', '&:hover': { bgcolor: '#00A846' } }}>
@@ -424,21 +431,21 @@ export default function BroadcastPage() {
                     <Stack direction="row" spacing={0.5}>
                       {['draft', 'approved'].includes(b.status) && isManager && (
                         <Tooltip title="Send Now">
-                          <IconButton size="small" color="success" onClick={(e) => { e.stopPropagation(); sendNow(b.id); }}>
+                          <IconButton size="small" color="success" aria-label="Send now" onClick={(e) => { e.stopPropagation(); sendNow(b.id); }}>
                             <Send fontSize="small" />
                           </IconButton>
                         </Tooltip>
                       )}
                       {b.status === 'pending_approval' && isAdmin && (
                         <Tooltip title="Approve">
-                          <IconButton size="small" color="success" onClick={(e) => { e.stopPropagation(); approve(b.id); }}>
+                          <IconButton size="small" color="success" aria-label="Approve" onClick={(e) => { e.stopPropagation(); approve(b.id); }}>
                             <CheckCircle fontSize="small" />
                           </IconButton>
                         </Tooltip>
                       )}
                       {['draft', 'pending_approval'].includes(b.status) && isManager && (
                         <Tooltip title="Edit">
-                          <IconButton size="small" onClick={(e) => { e.stopPropagation(); openEdit(b); }}>
+                          <IconButton size="small" aria-label="Edit" onClick={(e) => { e.stopPropagation(); openEdit(b); }}>
                             <Edit fontSize="small" />
                           </IconButton>
                         </Tooltip>
@@ -516,23 +523,23 @@ export default function BroadcastPage() {
                       <Stack direction="row" spacing={0.5}>
                         {['draft', 'approved'].includes(b.status) && isManager && (
                           <Tooltip title="Send">
-                            <IconButton size="small" color="success" onClick={() => sendNow(b.id)}>
+                            <IconButton size="small" color="success" aria-label="Send" onClick={() => sendNow(b.id)}>
                               <Send fontSize="small" />
                             </IconButton>
                           </Tooltip>
                         )}
                         {b.status === 'pending_approval' && isAdmin && (
                           <Tooltip title="Approve">
-                            <IconButton size="small" color="success" onClick={() => approve(b.id)}>
+                            <IconButton size="small" color="success" aria-label="Approve" onClick={() => approve(b.id)}>
                               <CheckCircle fontSize="small" />
                             </IconButton>
                           </Tooltip>
                         )}
                         {['draft', 'pending_approval'].includes(b.status) && isManager && (
-                          <IconButton size="small" onClick={() => openEdit(b)}><Edit fontSize="small" /></IconButton>
+                          <Tooltip title="Edit"><IconButton size="small" aria-label="Edit" onClick={() => openEdit(b)}><Edit fontSize="small" /></IconButton></Tooltip>
                         )}
                         {!['sent', 'sending'].includes(b.status) && isAdmin && (
-                          <IconButton size="small" color="error" onClick={() => remove(b.id)}><Delete fontSize="small" /></IconButton>
+                          <Tooltip title="Delete"><IconButton size="small" color="error" aria-label="Delete announcement" onClick={() => remove(b.id)}><Delete fontSize="small" /></IconButton></Tooltip>
                         )}
                       </Stack>
                     </TableCell>
@@ -630,7 +637,7 @@ export default function BroadcastPage() {
         onSaved={loadAll} employees={employees} />
 
       {/* ── Create / Edit Dialog ── */}
-      <Dialog open={formOpen} onClose={() => setFormOpen(false)} maxWidth="md" fullWidth
+      <Dialog open={formOpen} onClose={guardForm(() => setFormOpen(false))} maxWidth="md" fullWidth
         PaperProps={{ sx: { backgroundImage: 'none', bgcolor: 'background.paper' } }}
         slotProps={{ backdrop: { sx: { bgcolor: 'rgba(0,0,0,0.75)' } } }}>
         <DialogTitle>
@@ -820,7 +827,7 @@ export default function BroadcastPage() {
           </Grid>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setFormOpen(false)}>Cancel</Button>
+          <Button onClick={guardForm(() => setFormOpen(false))}>Cancel</Button>
           <Button variant="outlined" onClick={() => save()} disabled={!form.title || saving}>
             Save Draft
           </Button>

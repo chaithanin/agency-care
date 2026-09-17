@@ -16,6 +16,8 @@ import { ListSkeleton } from './Skeletons';
 import LoadError from './LoadError';
 import EmptyState from './EmptyState';
 import { confirmAction } from './confirm';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useDraft } from '../hooks/useDraft';
 
 interface Attachment { url: string; name?: string }
 interface Log {
@@ -45,6 +47,13 @@ export default function ConversationLogPanel({ visitPlanId, agencyId }: { visitP
   const [showForm, setShowForm] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm);
+  const [baseForm, setBaseForm] = useState(emptyForm);
+  const formDirty = showForm && JSON.stringify(form) !== JSON.stringify(baseForm);
+  const guard = useUnsavedGuard(formDirty);
+  // Auto-save draft for NEW logs only (not while editing an existing one)
+  const draft = useDraft<typeof emptyForm>(showForm && !editId ? `conversation-log-${visitPlanId ?? agencyId ?? 'none'}` : null, form, showForm && !editId);
+  const [draftHandled, setDraftHandled] = useState(false);
+  const showRestore = showForm && !editId && !draftHandled && !!draft.saved;
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -68,15 +77,16 @@ export default function ConversationLogPanel({ visitPlanId, agencyId }: { visitP
   const canEdit = (l: Log) => isAdmin || l.authorId === user?.id;
   const upd = (k: keyof typeof form, v: any) => setForm((f) => ({ ...f, [k]: v }));
 
-  const openNew = () => { setEditId(null); setForm(emptyForm); setAi(null); setShowForm(true); };
+  const openNew = () => { setEditId(null); setForm(emptyForm); setBaseForm(emptyForm); setAi(null); setDraftHandled(false); setShowForm(true); };
   const openEdit = (l: Log) => {
     setEditId(l.id); setAi(null);
-    setForm({
+    const next = {
       topic: l.topic ?? '', details: l.details ?? '', customerNeeds: l.customerNeeds ?? '',
       painPoint: l.painPoint ?? '', competitor: l.competitor ?? '', interestLevel: l.interestLevel ?? '',
       result: l.result ?? '', nextAction: l.nextAction ?? '',
       nextVisitDate: l.nextVisitDate ? l.nextVisitDate.slice(0, 10) : '', attachments: l.attachments ?? [],
-    });
+    };
+    setForm(next); setBaseForm(next);
     setShowForm(true);
   };
 
@@ -113,6 +123,7 @@ export default function ConversationLogPanel({ visitPlanId, agencyId }: { visitP
     try {
       if (editId) await api.patch(`/conversation-logs/${editId}`, payload);
       else await api.post('/conversation-logs', payload);
+      if (!editId) draft.clear();
       setShowForm(false); load();
     } catch (e) { setErr(errMsg(e)); } finally { setSaving(false); }
   };
@@ -128,6 +139,7 @@ export default function ConversationLogPanel({ visitPlanId, agencyId }: { visitP
     catch (e) { setErr(errMsg(e)); }
   };
 
+  const closeForm = () => { if (formDirty && !editId) draft.clear(); setShowForm(false); };
   const fmt = (d?: string) => formatDateTime(d);
   const fmtDay = (d?: string) => formatDate(d);
 
@@ -157,9 +169,9 @@ export default function ConversationLogPanel({ visitPlanId, agencyId }: { visitP
                   </Typography>
                 </Box>
                 <Stack direction="row" spacing={0.5}>
-                  <IconButton size="small" title="History" onClick={() => openHistory(l)}><HistoryIcon fontSize="small" /></IconButton>
-                  {canEdit(l) && <IconButton size="small" title="Edit" onClick={() => openEdit(l)}><EditIcon fontSize="small" /></IconButton>}
-                  {canEdit(l) && <IconButton size="small" title="Delete" color="error" onClick={() => remove(l.id)}><DeleteIcon fontSize="small" /></IconButton>}
+                  <IconButton size="small" title="History" aria-label="Edit history" onClick={() => openHistory(l)}><HistoryIcon fontSize="small" /></IconButton>
+                  {canEdit(l) && <IconButton size="small" title="Edit" aria-label="Edit log" onClick={() => openEdit(l)}><EditIcon fontSize="small" /></IconButton>}
+                  {canEdit(l) && <IconButton size="small" title="Delete" aria-label="Delete log" color="error" onClick={() => remove(l.id)}><DeleteIcon fontSize="small" /></IconButton>}
                 </Stack>
               </Stack>
               <Stack spacing={0.3} mt={1}>
@@ -185,9 +197,18 @@ export default function ConversationLogPanel({ visitPlanId, agencyId }: { visitP
       )}
 
       {/* Add / Edit dialog */}
-      <Dialog open={showForm} onClose={() => setShowForm(false)} maxWidth="sm" fullWidth>
+      <Dialog open={showForm} onClose={guard(closeForm)} maxWidth="sm" fullWidth>
         <DialogTitle>{editId ? 'Edit Conversation Log' : 'New Conversation Log'}</DialogTitle>
         <DialogContent dividers>
+          {showRestore && (
+            <Alert severity="info" sx={{ mb: 1.5 }}
+              action={<>
+                <Button color="inherit" size="small" onClick={() => { if (draft.saved) setForm(draft.saved); setDraftHandled(true); }}>Restore</Button>
+                <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
+              </>}>
+              You have an unsaved draft from before.
+            </Alert>
+          )}
           <Stack spacing={2} sx={{ mt: 0.5 }}>
             <TextField label="Topic" size="small" value={form.topic} onChange={(e) => upd('topic', e.target.value)} fullWidth />
             <TextField label="Discussion details" size="small" multiline minRows={2} value={form.details} onChange={(e) => upd('details', e.target.value)} fullWidth />
@@ -233,7 +254,7 @@ export default function ConversationLogPanel({ visitPlanId, agencyId }: { visitP
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setShowForm(false)}>Cancel</Button>
+          <Button onClick={guard(closeForm)}>Cancel</Button>
           <Button variant="contained" onClick={save} disabled={saving}>{saving ? 'Saving…' : (editId ? 'Save' : 'Create')}</Button>
         </DialogActions>
       </Dialog>

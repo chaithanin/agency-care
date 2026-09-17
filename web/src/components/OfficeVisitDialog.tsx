@@ -15,6 +15,8 @@ import { api } from '../api/client';
 import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, OfficeVisitHistory, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, LOCATIONS, CUSTOMER_KINDS, BROUGHT_CUSTOMER, INTERESTED_QUOTA, ONLINE_CHANNELS, ONLINE_CHANNEL_KEYS, HEARD_CHANNELS } from '../api/officeVisits';
 import { useAuth } from '../auth/AuthContext';
 import { formatDateTime } from '../utils/format';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useDraft } from '../hooks/useDraft';
 import ProjectMultiSelect from './ProjectMultiSelect';
 import { PROJECTS } from '../api/projects';
 
@@ -74,6 +76,37 @@ export default function OfficeVisitDialog({
   const [error, setError] = useState('');
   const cameraRef = useRef<HTMLInputElement>(null);
   const galleryRef = useRef<HTMLInputElement>(null);
+
+  // Unsaved-changes guard: snapshot of every input, compared with the values the form opened with.
+  const formValue = {
+    customerName, customerPhone, entryType, purposes, location, locationDetail, note, result, nextVisitDate,
+    customerKind, broughtCustomer, onlineChannel, onlineChannelOther, newAgencyName, heardChannels,
+    interestedProjects, interestedQuota, photos, agency, sales,
+  };
+  const formSnap = JSON.stringify(formValue);
+  const [resetTick, setResetTick] = useState(0);
+  const [baseline, setBaseline] = useState<{ tick: number; snap: string } | null>(null);
+  // capture the baseline on the render AFTER the open-reset has applied its values
+  useEffect(() => {
+    if (open && resetTick > 0 && baseline?.tick !== resetTick) setBaseline({ tick: resetTick, snap: formSnap });
+  }, [open, resetTick, formSnap, baseline]);
+  const dirty = !!baseline && baseline.tick === resetTick && baseline.snap !== formSnap;
+  const guard = useUnsavedGuard(open && dirty);
+  // Draft only for a brand-new visit (not edits, not a lead conversion that carries its own prefill)
+  const draftable = !editFor && !prefill;
+  const draft = useDraft<typeof formValue>(draftable ? 'office-visit-new' : null, formValue, open && draftable && dirty);
+  const [draftHandled, setDraftHandled] = useState(false);
+  const showRestore = open && draftable && !draftHandled && !!draft.saved;
+  const restoreDraft = (d: typeof formValue) => {
+    setCustomerName(d.customerName ?? ''); setCustomerPhone(d.customerPhone ?? ''); setEntryType(d.entryType ?? '');
+    setPurposes(d.purposes ?? []); setLocation(d.location ?? 'office'); setLocationDetail(d.locationDetail ?? '');
+    setNote(d.note ?? ''); setResult(d.result ?? ''); setNextVisitDate(d.nextVisitDate ?? '');
+    setCustomerKind(d.customerKind ?? ''); setBroughtCustomer(d.broughtCustomer ?? '');
+    setOnlineChannel(d.onlineChannel ?? ''); setOnlineChannelOther(d.onlineChannelOther ?? '');
+    setNewAgencyName(d.newAgencyName ?? ''); setHeardChannels(d.heardChannels ?? []);
+    setInterestedProjects(d.interestedProjects ?? []); setInterestedQuota(d.interestedQuota ?? '');
+    setPhotos(d.photos ?? []); setAgency(d.agency ?? null); setSales(d.sales ?? []);
+  };
 
   const searchAgencies = useCallback(async (q: string) => {
     try {
@@ -142,6 +175,7 @@ export default function OfficeVisitDialog({
       );
       setLeadId(prefill?.leadId ?? undefined);
     }
+    setResetTick((n) => n + 1);
   }, [open, user, editFor]);
 
   useEffect(() => {
@@ -223,7 +257,7 @@ export default function OfficeVisitDialog({
         // not sent by the client — Agency Support can save a header-only assignment without being blocked.
       };
       if (editFor) await officeVisitsApi.update(editFor.id, payload);
-      else await officeVisitsApi.create(payload);
+      else { await officeVisitsApi.create(payload); if (draftable) draft.clear(); }
       onSaved?.();
       onClose();
     } catch (e: any) {
@@ -234,15 +268,24 @@ export default function OfficeVisitDialog({
   };
 
   return (
-    <Dialog open={open} onClose={saving ? undefined : onClose} fullWidth maxWidth={false} PaperProps={{ sx: { width: '100%', maxWidth: 780 } }}>
+    <Dialog open={open} onClose={saving ? undefined : guard(onClose)} fullWidth maxWidth={false} PaperProps={{ sx: { width: '100%', maxWidth: 780 } }}>
       <DialogTitle sx={{ pr: 6 }}>
         {editFor ? '🏢 Edit Office Visit' : '🏢 Office Visit'}
-        <IconButton onClick={onClose} sx={{ position: 'absolute', right: 8, top: 8 }} disabled={saving}>
+        <IconButton aria-label="Close" onClick={guard(onClose)} sx={{ position: 'absolute', right: 8, top: 8 }} disabled={saving}>
           <CloseRoundedIcon />
         </IconButton>
       </DialogTitle>
       <DialogContent dividers>
         <Stack spacing={2.2} mt={0.5}>
+          {showRestore && (
+            <Alert severity="info"
+              action={<>
+                <Button color="inherit" size="small" onClick={() => { if (draft.saved) restoreDraft(draft.saved); setDraftHandled(true); }}>Restore</Button>
+                <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
+              </>}>
+              You have an unsaved office visit draft from before.
+            </Alert>
+          )}
           {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
 
           {/* Visit type — how the customer arrived (exactly one, required) */}
@@ -377,7 +420,7 @@ export default function OfficeVisitDialog({
                     <Box sx={{ position: 'relative', pt: '100%', borderRadius: 1, overflow: 'hidden', border: '1px solid', borderColor: 'divider' }}>
                       <Box component="img" src={ph.url} alt={ph.name}
                         sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
-                      <IconButton size="small" onClick={() => removePhoto(i)}
+                      <IconButton size="small" aria-label={`Remove photo ${i + 1}`} onClick={() => removePhoto(i)}
                         sx={{ position: 'absolute', top: 2, right: 2, bgcolor: 'rgba(0,0,0,0.55)', color: '#fff', '&:hover': { bgcolor: 'rgba(0,0,0,0.75)' } }}>
                         <DeleteOutlineRoundedIcon fontSize="small" />
                       </IconButton>
@@ -454,7 +497,7 @@ export default function OfficeVisitDialog({
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, py: 2 }}>
-        <Button onClick={onClose} disabled={saving}>Cancel</Button>
+        <Button onClick={guard(onClose)} disabled={saving}>Cancel</Button>
         {/* single Save — status (Pending / Completed) is derived from the report fields, not the button */}
         <Button variant="contained" onClick={save} disabled={saving || uploading}
           startIcon={saving ? <CircularProgress size={16} color="inherit" /> : undefined}>

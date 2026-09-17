@@ -24,6 +24,7 @@ import { TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 
 interface QuoteLine { product: Product; qty: number; unitPrice: number; }
 
@@ -165,7 +166,9 @@ function QuotationDialog({ open, onClose, products }: { open: boolean; onClose: 
                     </TableCell>
                     <TableCell align="right">{formatMoney(l.qty * l.unitPrice)}</TableCell>
                     <TableCell>
-                      <IconButton size="small" onClick={(e) => { e.stopPropagation(); toggleProduct(l.product); }}><DeleteIcon fontSize="small" /></IconButton>
+                      <Tooltip title="Remove from quotation">
+                        <IconButton size="small" aria-label={`Remove ${l.product.name} from quotation`} onClick={(e) => { e.stopPropagation(); toggleProduct(l.product); }}><DeleteIcon fontSize="small" /></IconButton>
+                      </Tooltip>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -455,6 +458,8 @@ export default function ProductsPage() {
   const [editForm, setEditForm] = useState({ ...emptyForm, isActive: true as boolean });
   const [editOpen, setEditOpen] = useState(false);
   const [editError, setEditError] = useState('');
+  const [editInitial, setEditInitial] = useState('');
+  const guardEdit = useUnsavedGuard(editOpen && !!editInitial && JSON.stringify(editForm) !== editInitial);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -506,12 +511,14 @@ export default function ProductsPage() {
 
   const openEdit = (p: Product) => {
     setEditId(p.id);
-    setEditForm({
+    const initial = {
       code: p.code, name: p.name, price: String(p.price),
       description: p.description ?? '', projectType: p.projectType ?? '',
       unit: p.unit ?? '', quota: p.quota != null ? String(p.quota) : '',
       marketingLink: p.marketingLink ?? '', isActive: p.isActive,
-    });
+    };
+    setEditForm(initial);
+    setEditInitial(JSON.stringify(initial));
     setEditError('');
     setEditOpen(true);
   };
@@ -616,7 +623,7 @@ export default function ProductsPage() {
                 <TableCell align="center">
                   {p.marketingLink ? (
                     <Tooltip title={p.marketingLink}>
-                      <IconButton size="small" component={Link} href={p.marketingLink} target="_blank" rel="noopener">
+                      <IconButton size="small" aria-label={`Open marketing link for ${p.name}`} component={Link} href={p.marketingLink} target="_blank" rel="noopener">
                         <LaunchIcon fontSize="small" />
                       </IconButton>
                     </Tooltip>
@@ -624,13 +631,13 @@ export default function ProductsPage() {
                 </TableCell>
                 <TableCell align="right">
                   <Tooltip title="View Details & Booking">
-                    <IconButton size="small" onClick={() => openDetail(p)}><BookmarkIcon fontSize="small" /></IconButton>
+                    <IconButton size="small" aria-label="View details & booking" onClick={() => openDetail(p)}><BookmarkIcon fontSize="small" /></IconButton>
                   </Tooltip>
                   <Tooltip title="Edit">
-                    <IconButton size="small" onClick={() => openEdit(p)}><EditIcon fontSize="small" /></IconButton>
+                    <IconButton size="small" aria-label={`Edit ${p.name}`} onClick={() => openEdit(p)}><EditIcon fontSize="small" /></IconButton>
                   </Tooltip>
                   <Tooltip title="Delete">
-                    <IconButton size="small" color="error" onClick={() => remove(p)}><DeleteIcon fontSize="small" /></IconButton>
+                    <IconButton size="small" color="error" aria-label={`Delete ${p.name}`} onClick={() => remove(p)}><DeleteIcon fontSize="small" /></IconButton>
                   </Tooltip>
                 </TableCell>
               </TableRow>
@@ -666,7 +673,7 @@ export default function ProductsPage() {
       <QuotationDialog open={quoteOpen} onClose={() => setQuoteOpen(false)} products={rows} />
 
       {/* Edit dialog */}
-      <Dialog open={editOpen} onClose={() => setEditOpen(false)} fullWidth maxWidth="sm">
+      <Dialog open={editOpen} onClose={guardEdit(() => setEditOpen(false))} fullWidth maxWidth="sm">
         <DialogTitle>{t('pr.editTitle')}</DialogTitle>
         <DialogContent>
           {editError && <Alert severity="error" sx={{ mb: 1 }}>{editError}</Alert>}
@@ -676,7 +683,7 @@ export default function ProductsPage() {
           } label={t('pr.active')} />
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setEditOpen(false)}>{t('common.cancel')}</Button>
+          <Button onClick={guardEdit(() => setEditOpen(false))}>{t('common.cancel')}</Button>
           <Button variant="contained" onClick={saveEdit} disabled={saving}>{t('common.save')}</Button>
         </DialogActions>
       </Dialog>

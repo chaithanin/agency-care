@@ -46,12 +46,14 @@ export default function FilePreview({ file, onClose }: { file: PreviewFile | nul
         <InsertDriveFileRoundedIcon color="action" fontSize="small" />
         <Typography variant="subtitle2" fontWeight={700} noWrap sx={{ flex: 1, minWidth: 0 }}>{label}</Typography>
         <Tooltip title="Open in new tab">
-          <IconButton size="small" component="a" href={file.url} target="_blank" rel="noopener noreferrer"><OpenInNewRoundedIcon fontSize="small" /></IconButton>
+          <IconButton size="small" aria-label="Open in new tab" component="a" href={file.url} target="_blank" rel="noopener noreferrer"><OpenInNewRoundedIcon fontSize="small" /></IconButton>
         </Tooltip>
         <Tooltip title="Download">
-          <IconButton size="small" component="a" href={file.url} download={label}><DownloadRoundedIcon fontSize="small" /></IconButton>
+          <IconButton size="small" aria-label="Download" component="a" href={file.url} download={label}><DownloadRoundedIcon fontSize="small" /></IconButton>
         </Tooltip>
-        <IconButton size="small" onClick={onClose}><CloseRoundedIcon fontSize="small" /></IconButton>
+        <Tooltip title="Close">
+          <IconButton size="small" aria-label="Close preview" onClick={onClose}><CloseRoundedIcon fontSize="small" /></IconButton>
+        </Tooltip>
       </Stack>
 
       <Box sx={{ position: 'relative', bgcolor: '#0b0f14', minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>

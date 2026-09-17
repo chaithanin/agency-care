@@ -3,7 +3,7 @@ import {
   Box, Paper, Stack, Typography, TextField, MenuItem, Button, Chip, IconButton,
   Table, TableHead, TableBody, TableRow, TableCell, Checkbox, LinearProgress,
   Dialog, DialogTitle, DialogContent, DialogActions, Alert, Tooltip, Divider,
-  CircularProgress, Pagination, Snackbar,
+  CircularProgress, Pagination, Snackbar, TableContainer,
 } from '@mui/material';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
@@ -196,7 +196,7 @@ export default function AgencyLocationVerificationPage() {
           <TextField size="small" select label="Filter" value={filter} onChange={(e) => { setPage(1); setFilter(e.target.value); }} sx={{ minWidth: 140 }}>
             {FILTER_OPTIONS.map((f) => <MenuItem key={f.v} value={f.v}>{f.l}</MenuItem>)}
           </TextField>
-          <IconButton size="small" onClick={load}><RefreshIcon /></IconButton>
+          <Tooltip title="Refresh"><IconButton size="small" aria-label="Refresh" onClick={load}><RefreshIcon /></IconButton></Tooltip>
           <Box flex={1} />
           {isAdmin && checked.size > 0 && (
             <Button size="small" variant="contained" color="secondary" disabled={bulkRunning}
@@ -254,7 +254,7 @@ export default function AgencyLocationVerificationPage() {
                     {isAdmin && (
                       <TableCell align="right" onClick={(e) => e.stopPropagation()}>
                         <Tooltip title="Verify with Google">
-                          <IconButton size="small" color="primary" onClick={() => doVerify(a)}><MyLocationIcon fontSize="small" /></IconButton>
+                          <IconButton size="small" color="primary" aria-label={`Verify ${a.name} with Google`} onClick={() => doVerify(a)}><MyLocationIcon fontSize="small" /></IconButton>
                         </Tooltip>
                       </TableCell>
                     )}
@@ -293,8 +293,8 @@ export default function AgencyLocationVerificationPage() {
                     <Typography variant="caption" color="text.secondary">{selected.code} · {selected.province ?? '-'}{selected.zone ? ` · ${selected.zone}` : ''}</Typography>
                   </Box>
                   <Stack direction="row" spacing={0.5}>
-                    <Tooltip title="History"><IconButton size="small" onClick={openHist}><HistoryIcon fontSize="small" /></IconButton></Tooltip>
-                    {selected.googleMapUrl && <Tooltip title="Open Google Maps"><IconButton size="small" component="a" href={selected.googleMapUrl} target="_blank"><OpenInNewIcon fontSize="small" /></IconButton></Tooltip>}
+                    <Tooltip title="History"><IconButton size="small" aria-label="Coordinate change history" onClick={openHist}><HistoryIcon fontSize="small" /></IconButton></Tooltip>
+                    {selected.googleMapUrl && <Tooltip title="Open Google Maps"><IconButton size="small" aria-label="Open Google Maps" component="a" href={selected.googleMapUrl} target="_blank"><OpenInNewIcon fontSize="small" /></IconButton></Tooltip>}
                   </Stack>
                 </Stack>
               </Box>
@@ -337,6 +337,7 @@ export default function AgencyLocationVerificationPage() {
         <DialogTitle>Duplicate Coordinates</DialogTitle>
         <DialogContent dividers>
           {dups === null ? <LinearProgress /> : dups.length === 0 ? <Typography color="text.secondary">No duplicate coordinates found</Typography> : (
+            <TableContainer sx={{ overflowX: 'auto' }}>
             <Table size="small">
               <TableHead><TableRow><TableCell>Coordinates</TableCell><TableCell align="center">Count</TableCell><TableCell>Agency</TableCell><TableCell /></TableRow></TableHead>
               <TableBody>
@@ -345,11 +346,12 @@ export default function AgencyLocationVerificationPage() {
                     <TableCell><Typography variant="caption">{d.latitude.toFixed(6)}, {d.longitude.toFixed(6)}</Typography></TableCell>
                     <TableCell align="center"><Chip size="small" color="warning" label={d.count} /></TableCell>
                     <TableCell><Typography variant="caption">{d.agencies.slice(0, 4).map((a) => a.name).join(', ')}{d.agencies.length > 4 ? ` +${d.agencies.length - 4}` : ''}</Typography></TableCell>
-                    <TableCell><IconButton size="small" component="a" href={d.googleMapUrl} target="_blank"><OpenInNewIcon fontSize="small" /></IconButton></TableCell>
+                    <TableCell><Tooltip title="Open Google Maps"><IconButton size="small" aria-label="Open Google Maps" component="a" href={d.googleMapUrl} target="_blank"><OpenInNewIcon fontSize="small" /></IconButton></Tooltip></TableCell>
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
+            </TableContainer>
           )}
         </DialogContent>
         <DialogActions><Button onClick={() => setDupOpen(false)}>Close</Button></DialogActions>
@@ -371,6 +373,7 @@ export default function AgencyLocationVerificationPage() {
               {sus.rows.length === 0 ? (
                 <Typography color="text.secondary">Nothing suspicious among the agencies with activity.</Typography>
               ) : (
+                <TableContainer sx={{ overflowX: 'auto' }}>
                 <Table size="small">
                   <TableHead>
                     <TableRow>
@@ -411,15 +414,18 @@ export default function AgencyLocationVerificationPage() {
                         </TableCell>
                         <TableCell align="right">
                           {r.googleMapUrl && (
-                            <IconButton size="small" component="a" href={r.googleMapUrl} target="_blank">
-                              <OpenInNewIcon fontSize="small" />
-                            </IconButton>
+                            <Tooltip title="Open Google Maps">
+                              <IconButton size="small" aria-label="Open Google Maps" component="a" href={r.googleMapUrl} target="_blank">
+                                <OpenInNewIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
                           )}
                         </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
                 </Table>
+                </TableContainer>
               )}
             </>
           )}

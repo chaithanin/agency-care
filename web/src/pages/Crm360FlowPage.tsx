@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useTheme } from '@mui/material';
 import {
   Box, Menu, MenuItem, Paper, Stack, Typography, Dialog, DialogTitle, DialogContent,
-  IconButton, List, ListItemButton, ListItemText, LinearProgress,
+  IconButton, List, ListItemButton, ListItemText, LinearProgress, Tooltip,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import FileDownloadRoundedIcon from '@mui/icons-material/FileDownloadRounded';
@@ -56,7 +56,7 @@ function PicVisitModal({ pic, purpose, period, visits, onClose }: {
       <DialogTitle sx={{ pr: 6 }}>
         <Typography sx={{ fontWeight: 700, fontSize: 16 }}>{pic} · {purpose}</Typography>
         <Typography variant="caption" color="text.secondary">{period} · {visits.length} report{visits.length > 1 ? 's' : ''} · <Box component="span" sx={{ color: qtyColor(visits), fontWeight: 700 }}>{qtyDone(visits)}/{visits.length} completed</Box></Typography>
-        <IconButton onClick={onClose} sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton>
+        <Tooltip title="Close"><IconButton onClick={onClose} aria-label="Close" sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton></Tooltip>
       </DialogTitle>
       <DialogContent dividers>
         {visits.length > 1 && (

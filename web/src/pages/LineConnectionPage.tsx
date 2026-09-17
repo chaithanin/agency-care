@@ -268,7 +268,7 @@ export default function LineConnectionPage() {
 
             {isLinked && (
               <Tooltip title="Unlink LINE">
-                <IconButton color="error" onClick={handleUnlinkLine}><LinkOffIcon /></IconButton>
+                <IconButton color="error" aria-label="Unlink LINE" onClick={handleUnlinkLine}><LinkOffIcon /></IconButton>
               </Tooltip>
             )}
           </Stack>
@@ -309,7 +309,7 @@ export default function LineConnectionPage() {
               {tgLinked ? 'Re-link' : 'Link Telegram'}
             </Button>
             {tgLinked && (
-              <Tooltip title="Unlink Telegram"><IconButton color="error" onClick={handleUnlinkTelegram}><LinkOffIcon /></IconButton></Tooltip>
+              <Tooltip title="Unlink Telegram"><IconButton color="error" aria-label="Unlink Telegram" onClick={handleUnlinkTelegram}><LinkOffIcon /></IconButton></Tooltip>
             )}
           </Stack>
         </CardContent>
@@ -343,7 +343,7 @@ export default function LineConnectionPage() {
               {waLinked ? 'Re-link' : 'Link WhatsApp'}
             </Button>
             {waLinked && (
-              <Tooltip title="Unlink WhatsApp"><IconButton color="error" onClick={handleUnlinkWhatsApp}><LinkOffIcon /></IconButton></Tooltip>
+              <Tooltip title="Unlink WhatsApp"><IconButton color="error" aria-label="Unlink WhatsApp" onClick={handleUnlinkWhatsApp}><LinkOffIcon /></IconButton></Tooltip>
             )}
           </Stack>
         </CardContent>
@@ -377,7 +377,7 @@ export default function LineConnectionPage() {
               {wcLinked ? 'Re-link' : 'Connect WeChat Work'}
             </Button>
             {wcLinked && (
-              <Tooltip title="Unlink WeChat Work"><IconButton color="error" onClick={handleUnlinkWeCom}><LinkOffIcon /></IconButton></Tooltip>
+              <Tooltip title="Unlink WeChat Work"><IconButton color="error" aria-label="Unlink WeChat Work" onClick={handleUnlinkWeCom}><LinkOffIcon /></IconButton></Tooltip>
             )}
           </Stack>
         </CardContent>

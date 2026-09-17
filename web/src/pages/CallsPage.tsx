@@ -19,6 +19,7 @@ import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import { statusColor } from '../utils/status';
 import { formatDateTime } from '../utils/format';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 
 interface Call {
   id: string; leadId?: string | null; agencyId?: string | null; direction: string;
@@ -312,13 +313,14 @@ function LogCallDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () 
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const upd = (k: string, v: string) => setF((p) => ({ ...p, [k]: v }));
+  const guard = useUnsavedGuard(!!(f.toNumber || f.fromNumber || f.durationSec || f.note || f.direction !== 'outbound' || f.status !== 'completed'));
   const save = async () => {
     setBusy(true); setErr('');
     try { await api.post('/calls', { ...f, durationSec: f.durationSec ? Number(f.durationSec) : undefined, provider: 'manual' }); onSaved(); }
     catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
   return (
-    <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
+    <Dialog open onClose={guard(onClose)} maxWidth="xs" fullWidth>
       <DialogTitle>Log a call</DialogTitle>
       <DialogContent dividers>
         {err && <Typography color="error" sx={{ mb: 1 }}>{err}</Typography>}
@@ -340,7 +342,7 @@ function LogCallDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () 
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button onClick={guard(onClose)} disabled={busy}>Cancel</Button>
         <Button variant="contained" onClick={save} disabled={busy}>Save</Button>
       </DialogActions>
     </Dialog>

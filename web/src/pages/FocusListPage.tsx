@@ -64,7 +64,7 @@ export default function FocusListPage() {
                   <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                     <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
                       <Tooltip title={r.isFocus ? 'Remove from focus' : 'Set as focus'}>
-                        <IconButton size="small" color={r.isFocus ? 'warning' : 'default'} onClick={() => toggle(r)}>
+                        <IconButton size="small" aria-label={r.isFocus ? 'Remove from focus' : 'Set as focus'} color={r.isFocus ? 'warning' : 'default'} onClick={() => toggle(r)}>
                           {r.isFocus ? <StarIcon fontSize="small" /> : <StarBorderIcon fontSize="small" />}
                         </IconButton>
                       </Tooltip>
@@ -74,7 +74,7 @@ export default function FocusListPage() {
                         <Typography variant="caption" color="text.secondary">{r.code}{r.phone ? ` · ${r.phone}` : ''}</Typography>
                       </Box>
                     </Stack>
-                    <Chip size="small" color={r.overdue ? 'error' : 'success'} label={r.daysSince == null ? 'Never' : `${r.daysSince}d`} variant={r.overdue ? 'filled' : 'outlined'} />
+                    <Chip size="small" color={r.overdue ? 'error' : 'success'} label={`${r.overdue ? '⚠ ' : ''}${r.daysSince == null ? 'Never' : `${r.daysSince}d`}`} title={r.overdue ? 'Overdue — no contact for over 30 days' : 'Contacted within 30 days'} variant={r.overdue ? 'filled' : 'outlined'} />
                   </Stack>
                   <Stack spacing={0.5} sx={{ mt: 1 }}>
                     <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap>
@@ -99,7 +99,7 @@ export default function FocusListPage() {
                   <TableRow key={r.id} hover sx={{ bgcolor: r.overdue ? 'action.hover' : 'transparent' }}>
                     <TableCell align="center">
                       <Tooltip title={r.isFocus ? 'Remove from focus' : 'Set as focus'}>
-                        <IconButton size="small" color={r.isFocus ? 'warning' : 'default'} onClick={() => toggle(r)}>
+                        <IconButton size="small" aria-label={r.isFocus ? 'Remove from focus' : 'Set as focus'} color={r.isFocus ? 'warning' : 'default'} onClick={() => toggle(r)}>
                           {r.isFocus ? <StarIcon fontSize="small" /> : <StarBorderIcon fontSize="small" />}
                         </IconButton>
                       </Tooltip>
@@ -112,7 +112,7 @@ export default function FocusListPage() {
                     <TableCell><Typography variant="caption">{r.sellers.join(', ') || '—'}</Typography></TableCell>
                     <TableCell><Typography variant="caption">{formatDate(r.lastContact)}</Typography></TableCell>
                     <TableCell align="center">
-                      <Chip size="small" color={r.overdue ? 'error' : 'success'} label={r.daysSince == null ? 'Never' : `${r.daysSince}d`} variant={r.overdue ? 'filled' : 'outlined'} />
+                      <Chip size="small" color={r.overdue ? 'error' : 'success'} label={`${r.overdue ? '⚠ ' : ''}${r.daysSince == null ? 'Never' : `${r.daysSince}d`}`} title={r.overdue ? 'Overdue — no contact for over 30 days' : 'Contacted within 30 days'} variant={r.overdue ? 'filled' : 'outlined'} />
                     </TableCell>
                   </TableRow>
                 ))}

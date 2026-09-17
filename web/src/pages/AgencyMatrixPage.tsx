@@ -3,7 +3,7 @@ import {
   Box, Typography, Paper, Stack, TextField, MenuItem, Button, IconButton, Chip,
   Dialog, DialogTitle, DialogContent, DialogActions, CircularProgress, Alert,
   ToggleButtonGroup, ToggleButton, Divider, useMediaQuery, Tooltip,
-  Table, TableHead, TableBody, TableRow, TableCell, Checkbox, FormControlLabel,
+  Table, TableHead, TableBody, TableRow, TableCell, TableContainer, Checkbox, FormControlLabel,
 } from '@mui/material';
 import {
   Refresh, MyLocation, CameraAlt, UploadFile, Delete, SwapHoriz, Phone, Check, Close, EventRepeat as EventRepeatIcon, Lock, Search,
@@ -21,6 +21,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton } from '../components/Skeletons';
 import { OFFICE_PURPOSES } from '../constants/purposes';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { formatDate, formatDateTime } from '../utils/format';
 
 type ActType = 'plan' | 'call' | 'line' | 'visit' | 'visit_us' | 'bring_customer' | 'event' | 'other';
@@ -250,7 +251,9 @@ export default function AgencyMatrixPage() {
           )}
           <TextField size="small" type="date" label="Start date" value={start}
             onChange={(e) => setStart(e.target.value)} InputLabelProps={{ shrink: true }} />
-          <IconButton onClick={load} disabled={loading}><Refresh /></IconButton>
+          <Tooltip title="Refresh">
+            <span><IconButton onClick={load} disabled={loading} aria-label="Refresh"><Refresh /></IconButton></span>
+          </Tooltip>
         </Stack>
       </Stack>
 
@@ -333,6 +336,7 @@ export default function AgencyMatrixPage() {
                     const mk = markMap.get(`${ag.id}|${selDay.date}|${t}`);
                     return (
                       <Box key={t} onClick={() => openCell(ag, selDay, t, mk)}
+                        role="button" aria-label={`${META[t].label}: ${mk ? mk.status : 'no record'}${mk?.hasPhoto ? ', with photo' : ''}`}
                         sx={{ flex: 1, textAlign: 'center', py: 1, borderRadius: 1.5, cursor: 'pointer', fontWeight: 800, fontSize: 14,
                           border: '1px solid', borderColor: 'divider',
                           ...(mk ? cellStyle(mk, t) : { color: META[t].color }) }}>
@@ -427,10 +431,11 @@ export default function AgencyMatrixPage() {
                     return (
                       <Box component="td" key={d.date + t}
                         onClick={() => openCell(ag, d, t, mk)}
+                        aria-label={`${ag.name}, day ${d.dom}, ${META[t].label}: ${mk ? mk.status : 'no record'}${mk?.tags?.length ? ', has follow-up tags' : ''}`}
                         sx={{ ...cellBase, position: 'relative', borderLeft: i === 0 ? '2px solid' : '1px solid', borderLeftColor: 'divider', ...cellStyle(mk, t) }}>
                         {mk && (mk.status === 'cancelled' ? <Close sx={{ fontSize: 13 }} /> : mk.hasPhoto ? '📷' : mk.status === 'done' ? <Check sx={{ fontSize: 13 }} /> : META[t].code)}
                         {mk?.tags && mk.tags.length > 0 && (
-                          <Box sx={{ position: 'absolute', top: 1, right: 1, width: 6, height: 6, borderRadius: '50%', bgcolor: 'error.main' }} />
+                          <Box title="Has follow-up tags" sx={{ position: 'absolute', top: 1, right: 1, width: 6, height: 6, borderRadius: '50%', bgcolor: 'error.main' }} />
                         )}
                       </Box>
                     );
@@ -568,6 +573,7 @@ function ConversationVersions({ activityId, agencyId, markStatus }: { activityId
       <Dialog open={historyOpen} onClose={() => setHistoryOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>Conversation History</DialogTitle>
         <DialogContent dividers>
+          <TableContainer sx={{ overflowX: 'auto' }}>
           <Table size="small">
             <TableHead>
               <TableRow>
@@ -585,6 +591,7 @@ function ConversationVersions({ activityId, agencyId, markStatus }: { activityId
               ))}
             </TableBody>
           </Table>
+          </TableContainer>
         </DialogContent>
         <DialogActions><Button onClick={() => setHistoryOpen(false)}>Close</Button></DialogActions>
       </Dialog>
@@ -631,6 +638,10 @@ function CellDialog({
   const [err, setErr] = useState('');
   const [tags, setTags] = useState<string[]>(existing?.tags ?? []);
   const [savingTags, setSavingTags] = useState(false);
+  // UX-017 — this dialog collects a report, reason, purpose, evidence and tags; closing asks before losing them
+  const [initialEntry] = useState(() => JSON.stringify({ status, note, reason, purpose, customerName, gps, tags }));
+  const entryDirty = !!photoBlob || JSON.stringify({ status, note, reason, purpose, customerName, gps, tags }) !== initialEntry;
+  const guard = useUnsavedGuard(entryDirty);
 
   // #visit-agency-redesign — the old 3-item pre-check has been removed from the Matrix Plan flow.
   // A new Plan cell now opens template selection (see the `isNewPlan` branch below); the pre-check
@@ -785,7 +796,7 @@ function CellDialog({
 
   return (
     <>
-      <Dialog open onClose={onClose} fullWidth maxWidth="xs">
+      <Dialog open onClose={guard(onClose)} fullWidth maxWidth="xs">
         <DialogTitle sx={{ pb: 0.5 }}>
           <Stack direction="row" alignItems="center" spacing={1}>
             <Box sx={{ width: 26, height: 26, borderRadius: 1, bgcolor: m.color, color: cell.type === 'visit_us' ? '#000' : '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 14 }}>{m.code}</Box>
@@ -800,7 +811,7 @@ function CellDialog({
               {cell.agency.name}{cell.agency.phone ? ` · ${cell.agency.phone}` : ''} · Day {cell.day.dom}
             </Typography>
             <Tooltip title="View / edit agency details">
-              <IconButton size="small" sx={{ p: 0.3 }} onClick={() => setAgencyInfo(cell.agency.id)}>
+              <IconButton size="small" sx={{ p: 0.3 }} aria-label="View / edit agency details" onClick={() => setAgencyInfo(cell.agency.id)}>
                 <Search sx={{ fontSize: 16 }} />
               </IconButton>
             </Tooltip>
@@ -1133,7 +1144,7 @@ function CellDialog({
             {!profileBlocked && !isNewPlan && step === 'form' && needsPreCheck && (
               <Button onClick={() => setStep('precheck')} disabled={saving}>Back</Button>
             )}
-            <Button onClick={onClose} disabled={saving}>{locked ? 'Close' : 'Cancel'}</Button>
+            <Button onClick={guard(onClose)} disabled={saving}>{locked ? 'Close' : 'Cancel'}</Button>
             {profileBlocked ? null : isNewPlan ? (
               <Button variant="contained" onClick={createPlanWithTemplate} disabled={saving || !selectedTemplate} startIcon={saving ? <CircularProgress size={16} /> : undefined}>Proceed</Button>
             ) : step === 'precheck' ? (

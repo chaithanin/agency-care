@@ -6,6 +6,7 @@ import {
 import { api, errMsg } from '../../api/client';
 import { BIG, PRIORITY, WORKLOAD } from './mgmt';
 import { formatDate } from '../../utils/format';
+import { useUnsavedGuard } from '../../hooks/useUnsavedGuard';
 
 interface Category { key: string; label: string; checklist: string[] }
 interface Member {
@@ -31,6 +32,8 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
   const [projectName, setProjectName] = useState('');
   const [unitNo, setUnitNo] = useState('');
   const [customerName, setCustomerName] = useState('');
+  // Guard closing mid-wizard once something has been picked or typed (not on the success screen).
+  const guard = useUnsavedGuard(open && !okId && !saving && !!(category || assignee || due.kind || projectName || unitNo || customerName));
 
   useEffect(() => {
     if (!open) return;
@@ -93,7 +96,7 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
   }
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
+    <Dialog open={open} onClose={guard(onClose)} maxWidth="md" fullWidth>
       <DialogTitle sx={{ fontSize: BIG.sub, fontWeight: 800 }}>
         Step {step + 1} of 4 — {STEPS[step]}
       </DialogTitle>
@@ -133,7 +136,12 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
                 return (
                   <Grid item xs={12} sm={6} key={m.employeeId}>
                     <Box
+                      role="button"
+                      tabIndex={0}
+                      aria-pressed={picked}
+                      aria-label={`Assign to ${m.name}`}
                       onClick={() => setAssignee(m)}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setAssignee(m); } }}
                       sx={{
                         p: 2, borderRadius: 2, cursor: 'pointer', display: 'flex', gap: 2, alignItems: 'center',
                         border: '3px solid', borderColor: picked ? 'primary.main' : 'divider',
@@ -235,7 +243,7 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
       </DialogContent>
 
       <DialogActions sx={{ p: 2.5, gap: 1.5 }}>
-        <Button onClick={onClose} sx={{ ...bigBtn }}>Cancel</Button>
+        <Button onClick={guard(onClose)} sx={{ ...bigBtn }}>Cancel</Button>
         <Box sx={{ flex: 1 }} />
         {step > 0 && <Button variant="outlined" onClick={() => setStep(step - 1)} sx={{ ...bigBtn, borderWidth: 2, '&:hover': { borderWidth: 2 } }}>Go back and edit</Button>}
         {step < 3 && (

@@ -85,7 +85,7 @@ export default function ConversationsPage() {
         </TextField>
       </Stack>
 
-      <Paper variant="outlined">
+      <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
         {loadErr && !loading ? <Box sx={{ px: 1.5 }}><LoadError what="conversations" error={loadErr} onRetry={load} /></Box> : (<>
           <Table size="small">
             <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}>
@@ -161,7 +161,7 @@ function ContactDialog({ id, onClose, onChanged }: { id: number; onClose: () => 
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
       <DialogTitle><Stack direction="row" justifyContent="space-between" alignItems="center">
         <Typography fontWeight={700}>{c?.name ?? 'Contact'}</Typography>
-        <IconButton onClick={onClose}><CloseRoundedIcon /></IconButton></Stack></DialogTitle>
+        <IconButton aria-label="Close" onClick={onClose}><CloseRoundedIcon /></IconButton></Stack></DialogTitle>
       <DialogContent dividers>
         {!c && loadErr ? <LoadError compact what="this contact" error={loadErr} onRetry={load} />
           : !c ? <Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress size={26} /></Box> : (
@@ -182,7 +182,7 @@ function ContactDialog({ id, onClose, onChanged }: { id: number; onClose: () => 
                   <Typography variant="body2">Matched to <b>{c.link.lead?.name ?? c.link.customerLeadId}</b> <Typography component="span" variant="caption" color="text.secondary">({c.link.matchedBy})</Typography></Typography>
                   <Stack direction="row" spacing={0.5}>
                     {c.link.lead && <Button size="small" component={RouterLink} to={`/customers/${c.link.lead.id}`} target="_blank">Open</Button>}
-                    <Tooltip title="Unlink"><IconButton size="small" disabled={busy} onClick={unlink}><LinkOffRoundedIcon fontSize="small" /></IconButton></Tooltip>
+                    <Tooltip title="Unlink"><span><IconButton size="small" aria-label="Unlink customer" disabled={busy} onClick={unlink}><LinkOffRoundedIcon fontSize="small" /></IconButton></span></Tooltip>
                   </Stack>
                 </Stack>
               ) : (

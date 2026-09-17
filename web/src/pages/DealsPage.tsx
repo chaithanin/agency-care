@@ -53,6 +53,8 @@ import { confirmAction } from '../components/confirm';
 import { usePagination } from '../hooks/usePagination';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoneyShort } from '../utils/format';
+import ResponsiveFilters from '../components/ResponsiveFilters';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 
 const QUOTA_CATEGORIES = ['Thai Quota', 'Thai Company', 'Sap-Ing-Sith', 'Lease-hold', 'Foreign Quota'];
 const LANGS = ['Eng', 'Tha', 'Rus', 'Ind', 'Chi']; // system language dropdown (matches CustomerFormDialog)
@@ -298,13 +300,13 @@ export default function DealsPage() {
         )}
         <Box sx={{ flex: 1 }} />
         <ToggleButtonGroup size="small" exclusive value={view} onChange={(_, v) => v && setView(v)}>
-          <ToggleButton value="kanban"><Tooltip title="Kanban"><ViewKanbanIcon fontSize="small" /></Tooltip></ToggleButton>
-          <ToggleButton value="list"><Tooltip title="Table"><TableRowsIcon fontSize="small" /></Tooltip></ToggleButton>
+          <ToggleButton value="kanban" aria-label="Kanban view"><Tooltip title="Kanban"><ViewKanbanIcon fontSize="small" /></Tooltip></ToggleButton>
+          <ToggleButton value="list" aria-label="Table view"><Tooltip title="Table"><TableRowsIcon fontSize="small" /></Tooltip></ToggleButton>
         </ToggleButtonGroup>
-        <Tooltip title="Report"><IconButton onClick={() => setReportOpen(true)}><AssessmentIcon /></IconButton></Tooltip>
-        <Tooltip title="Refresh"><IconButton onClick={load}><RefreshIcon /></IconButton></Tooltip>
-        {isManager && <Tooltip title="Stage settings"><IconButton onClick={() => setStagesOpen(true)}><SettingsIcon /></IconButton></Tooltip>}
-        {isManager && <Tooltip title="Import Deals from Venio"><IconButton onClick={() => setVenioOpen(true)}><CloudSyncIcon /></IconButton></Tooltip>}
+        <Tooltip title="Report"><IconButton aria-label="Report" onClick={() => setReportOpen(true)}><AssessmentIcon /></IconButton></Tooltip>
+        <Tooltip title="Refresh"><IconButton aria-label="Refresh" onClick={load}><RefreshIcon /></IconButton></Tooltip>
+        {isManager && <Tooltip title="Stage settings"><IconButton aria-label="Stage settings" onClick={() => setStagesOpen(true)}><SettingsIcon /></IconButton></Tooltip>}
+        {isManager && <Tooltip title="Import Deals from Venio"><IconButton aria-label="Import Deals from Venio" onClick={() => setVenioOpen(true)}><CloudSyncIcon /></IconButton></Tooltip>}
       </Stack>
 
       {/* Smart filter chips (#4): one-tap presets + removable active filters. Works on mobile,
@@ -325,9 +327,10 @@ export default function DealsPage() {
         {activeFilters > 0 && <Button size="small" onClick={clearFilters} sx={{ minWidth: 0 }}>Clear all</Button>}
       </Stack>
 
-      <Box sx={{ display: 'flex', gap: 2, alignItems: 'flex-start' }}>
-        {/* ── Filter sidebar (ซ้าย) แบบ Venio ── */}
-        <Box sx={{ width: 232, flexShrink: 0, display: { xs: 'none', md: 'block' } }}>
+      <Box sx={{ display: 'flex', gap: 2, alignItems: 'flex-start', flexDirection: { xs: 'column', md: 'row' } }}>
+        {/* ── Filter sidebar (ซ้าย) แบบ Venio — a bottom sheet on mobile (UX-012) ── */}
+        <ResponsiveFilters activeCount={activeFilters} onClear={clearFilters}>
+        <Box sx={{ width: { xs: '100%', md: 232 }, flexShrink: 0 }}>
           <Stack direction="row" alignItems="center" sx={{ mb: 1 }}>
             <Typography fontSize={13} fontWeight={700} color="text.secondary" sx={{ flex: 1 }}>Filters</Typography>
             {activeFilters > 0 && <Button size="small" sx={{ minWidth: 0 }} onClick={clearFilters}>Clear all</Button>}
@@ -371,9 +374,10 @@ export default function DealsPage() {
             ))}
           </FilterSection>
         </Box>
+        </ResponsiveFilters>
 
         {/* ── Main content ── */}
-        <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Box sx={{ flex: 1, minWidth: 0, width: { xs: '100%', md: 'auto' } }}>
           {/* Top filter chips */}
           <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2, flexWrap: 'wrap', gap: 1 }}>
             <TextField size="small" placeholder="Search name / deal no. / phone" value={q} onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 200 }} />
@@ -651,7 +655,7 @@ function StageManager({ onClose, onSettingsSaved }: { onClose: () => void; onSet
                 label={<Typography fontSize={12}>Show</Typography>}
               />
               <Tooltip title="Delete (must have no deals in this stage)">
-                <IconButton size="small" onClick={() => del(s.id)}><DeleteIcon fontSize="small" /></IconButton>
+                <IconButton size="small" aria-label={`Delete stage ${s.label}`} onClick={() => del(s.id)}><DeleteIcon fontSize="small" /></IconButton>
               </Tooltip>
             </Stack>
           ))}
@@ -851,7 +855,7 @@ function DealsList({ board, onOpen, onChanged, filtered, onClearFilters }: {
                 {visibleColumns.map((c) => renderCell(c.key, d))}
                 <TableCell padding="checkbox" onClick={(e) => e.stopPropagation()}>
                   <Tooltip title="Quick actions">
-                    <IconButton size="small" onClick={(e) => setRowMenu({ anchor: e.currentTarget, deal: d })}><MoreVertIcon fontSize="small" /></IconButton>
+                    <IconButton size="small" aria-label="Quick actions" aria-haspopup="menu" onClick={(e) => setRowMenu({ anchor: e.currentTarget, deal: d })}><MoreVertIcon fontSize="small" /></IconButton>
                   </Tooltip>
                 </TableCell>
               </TableRow>
@@ -964,6 +968,8 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
   const [err, setErr] = useState('');
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<Record<string, any>>({});
+  const [baseForm, setBaseForm] = useState<Record<string, any>>({});
+  const guard = useUnsavedGuard(!!data && JSON.stringify(form) !== JSON.stringify(baseForm));
   const [leadOpts, setLeadOpts] = useState<LeadOpt[]>([]);
   const [leadSug, setLeadSug] = useState<{ id: string; name: string; phone: string | null; primaryType: string; agencyName: string | null; score: number; reasons: string[] }[]>([]);
   const [linking, setLinking] = useState(false);
@@ -985,7 +991,7 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
       const d = data.deal;
       // Customer phone: fill-if-empty from the linked customer's phone/mobile (DEAL-PHONE-SYNC)
       const seededPhone = d.customerPhone || (data.lead as any)?.phone || (data.lead as any)?.mobile || '';
-      setForm({
+      const loadedForm: Record<string, any> = {
         dealName: d.dealName ?? '', customerPhone: seededPhone,
         objection: d.objection ?? '', probability: d.probability ?? '',
         probabilityNote: d.probabilityNote ?? '',
@@ -1004,7 +1010,8 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
         // Nationality + Language live on the linked customer
         nationality: (data.lead as any)?.nationality ?? '',
         languageTag: (data.lead as any)?.languageTag ?? '',
-      });
+      };
+      setForm(loadedForm); setBaseForm(loadedForm);
     } catch (e) { setErr(errMsg(e)); }
   }, [id]);
   useEffect(() => { load(); }, [load]);
@@ -1176,7 +1183,7 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
 
   return (
     <>
-    <Dialog open onClose={onClose} maxWidth="md" fullWidth fullScreen={fullScreen}>
+    <Dialog open onClose={guard(onClose)} maxWidth="md" fullWidth fullScreen={fullScreen}>
       <DialogTitle sx={{ pr: 1, py: 1.5 }}>
         <Stack direction="row" alignItems="center" spacing={1}>
           <Typography variant="h6" fontWeight={700} sx={{ flex: 1 }} noWrap>
@@ -1184,10 +1191,10 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
           </Typography>
           {(isManager || (d && user && (d as any).createdById === user.id)) && (
             <Tooltip title="Remove card (for a misclick/mistake — use the Cancelled stage for a real lost deal)">
-              <IconButton color="error" onClick={removeCard}><DeleteIcon /></IconButton>
+              <IconButton color="error" aria-label="Remove card" onClick={removeCard}><DeleteIcon /></IconButton>
             </Tooltip>
           )}
-          <IconButton onClick={onClose}><CloseIcon /></IconButton>
+          <Tooltip title="Close"><IconButton aria-label="Close" onClick={guard(onClose)}><CloseIcon /></IconButton></Tooltip>
         </Stack>
       </DialogTitle>
       <DialogContent dividers>
@@ -1217,11 +1224,11 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
                     <Chip size="small" label={data.lead.primaryType} sx={{ ml: 1, height: 18, fontSize: 10, verticalAlign: 'middle' }} />
                   </Typography>
                   <Tooltip title="Open customer in a new tab">
-                    <IconButton size="small" onClick={() => window.open(`/customers/${data.lead!.id}`, '_blank')}><OpenInNewIcon fontSize="small" /></IconButton>
+                    <IconButton size="small" aria-label="Open customer in a new tab" onClick={() => window.open(`/customers/${data.lead!.id}`, '_blank')}><OpenInNewIcon fontSize="small" /></IconButton>
                   </Tooltip>
                   {isManager && (
                     <Tooltip title="Change linked customer (you can cancel)">
-                      <IconButton size="small" disabled={linking} onClick={() => setChangingLink(true)}><SwapHorizIcon fontSize="small" /></IconButton>
+                      <IconButton size="small" aria-label="Change linked customer" disabled={linking} onClick={() => setChangingLink(true)}><SwapHorizIcon fontSize="small" /></IconButton>
                     </Tooltip>
                   )}
                 </Stack>
@@ -1491,8 +1498,8 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
                       {editConvId === c.id ? (
                         <Stack direction="row" spacing={0.5} alignItems="flex-start">
                           <TextField size="small" fullWidth multiline value={editConvText} onChange={(e) => setEditConvText(e.target.value)} autoFocus />
-                          <IconButton size="small" color="primary" disabled={busyRec || !editConvText.trim()} onClick={saveEditConversation}><CheckIcon sx={{ fontSize: 16 }} /></IconButton>
-                          <IconButton size="small" onClick={() => { setEditConvId(null); setEditConvText(''); }}><CloseIcon sx={{ fontSize: 16 }} /></IconButton>
+                          <Tooltip title="Save note"><span><IconButton size="small" color="primary" aria-label="Save note" disabled={busyRec || !editConvText.trim()} onClick={saveEditConversation}><CheckIcon sx={{ fontSize: 16 }} /></IconButton></span></Tooltip>
+                          <Tooltip title="Cancel editing"><IconButton size="small" aria-label="Cancel editing" onClick={() => { setEditConvId(null); setEditConvText(''); }}><CloseIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>
                         </Stack>
                       ) : (
                         <>
@@ -1500,8 +1507,8 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
                             <Typography fontSize={12} sx={{ flex: 1, whiteSpace: 'pre-wrap' }}>{c.text || c.title}</Typography>
                             {canEditConv && (
                               <>
-                                <IconButton size="small" onClick={() => { setEditConvId(c.id); setEditConvText(c.text || ''); }}><EditIcon sx={{ fontSize: 14 }} /></IconButton>
-                                <IconButton size="small" color="error" onClick={() => deleteConversation(c.id)}><DeleteIcon sx={{ fontSize: 14 }} /></IconButton>
+                                <Tooltip title="Edit note"><IconButton size="small" aria-label="Edit note" onClick={() => { setEditConvId(c.id); setEditConvText(c.text || ''); }}><EditIcon sx={{ fontSize: 14 }} /></IconButton></Tooltip>
+                                <Tooltip title="Delete note"><IconButton size="small" color="error" aria-label="Delete note" onClick={() => deleteConversation(c.id)}><DeleteIcon sx={{ fontSize: 14 }} /></IconButton></Tooltip>
                               </>
                             )}
                           </Stack>
@@ -1568,7 +1575,7 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
               : 'Send to Booking'}
           </Button>
         )}
-        <Button onClick={onClose}>Close</Button>
+        <Button onClick={guard(onClose)}>Close</Button>
         {d && <Button variant="contained" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>}
       </DialogActions>
     </Dialog>

@@ -52,7 +52,7 @@ export default function AgencyPromotionsTab({ agencyId }: { agencyId: string }) 
             onCreate={() => navigate(`/agency-care/promotions/create?agencyId=${agencyId}`)} createLabel="New Promotion" />
         </Paper>
       ) : (
-        <Paper variant="outlined">
+        <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
           <Table size="small">
             <TableHead>
               <TableRow>

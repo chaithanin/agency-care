@@ -12,7 +12,8 @@ import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 import { ddmmyy } from '../utils/exportName';
 import { api, errMsg } from '../api/client';
-import { statusColor } from '../utils/status';
+import { statusColor, statusIcon } from '../utils/status';
+import ResponsiveFilters from '../components/ResponsiveFilters';
 import { formatDate } from '../utils/format';
 import { confirmAction } from '../components/confirm';
 import { toast } from '../components/toast';
@@ -368,7 +369,7 @@ export default function CalendarPage() {
               color: sc === 'success' ? 'success.dark' : 'text.secondary',
               border: '1px solid', borderColor: sc === 'default' ? 'divider' : `${sc}.200`,
             }}>
-              {empId ? v.agencyName : `${v.employeeName}: ${v.agencyName}`}
+              {statusIcon(v.status, 'plan')} {empId ? v.agencyName : `${v.employeeName}: ${v.agencyName}`}
             </Box>
           </Tooltip>
           );
@@ -421,6 +422,7 @@ export default function CalendarPage() {
   };
 
   const hasAnyFilters = filterDateFrom || filterDateTo || filterType.length > 0 || filterKeyActivity || filterStatus || filterCustomer || filterOwner.length > 0 || agencySearch;
+  const activeFilterCount = [filterDateFrom, filterDateTo, filterType.length, filterKeyActivity, filterStatus, filterCustomer, filterOwner.length, agencySearch].filter(Boolean).length;
 
   return (
     <Box>
@@ -442,6 +444,7 @@ export default function CalendarPage() {
             {agencySearch && <Chip label={`Agency: ${agencySearch}`} onDelete={() => setAgencySearch('')} size="small" />}
             </Stack>
           </Stack>
+          <ResponsiveFilters activeCount={activeFilterCount} onClear={resetFilters}>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems="flex-end" flexWrap="wrap" useFlexGap>
             {/* Type Filter */}
             <FormControl size="small" sx={{ minWidth: 140 }}>
@@ -537,6 +540,7 @@ export default function CalendarPage() {
               {resultCount} {resultCount === 1 ? 'visit' : 'visits'}
             </Typography>
           </Stack>
+          </ResponsiveFilters>
         </Stack>
       </Paper>
 
@@ -585,9 +589,9 @@ export default function CalendarPage() {
 
       {view !== 'month' && (
         <Stack direction="row" alignItems="center" justifyContent="center" spacing={1} mb={1}>
-          <IconButton size="small" disabled={anchor <= 0} onClick={() => setAnchor((a) => a - 1)}><ChevronLeftIcon /></IconButton>
+          <IconButton size="small" aria-label="Previous range" disabled={anchor <= 0} onClick={() => setAnchor((a) => a - 1)}><ChevronLeftIcon /></IconButton>
           <Typography variant="body2">{t('cal.range')} {anchor + 1}/{maxAnchor + 1}</Typography>
-          <IconButton size="small" disabled={anchor >= maxAnchor} onClick={() => setAnchor((a) => a + 1)}><ChevronRightIcon /></IconButton>
+          <IconButton size="small" aria-label="Next range" disabled={anchor >= maxAnchor} onClick={() => setAnchor((a) => a + 1)}><ChevronRightIcon /></IconButton>
         </Stack>
       )}
 
@@ -623,9 +627,9 @@ function TimelineView({ date, setDate }: { date: string; setDate: (d: string) =>
   return (
     <Box>
       <Stack direction="row" alignItems="center" spacing={1} mb={1.5} flexWrap="wrap" useFlexGap>
-        <IconButton size="small" onClick={() => shiftDay(-1)}><ChevronLeftIcon /></IconButton>
+        <Tooltip title="Previous day"><IconButton size="small" aria-label="Previous day" onClick={() => shiftDay(-1)}><ChevronLeftIcon /></IconButton></Tooltip>
         <TextField size="small" type="date" value={date} onChange={(e) => setDate(e.target.value)} InputLabelProps={{ shrink: true }} />
-        <IconButton size="small" onClick={() => shiftDay(1)}><ChevronRightIcon /></IconButton>
+        <Tooltip title="Next day"><IconButton size="small" aria-label="Next day" onClick={() => shiftDay(1)}><ChevronRightIcon /></IconButton></Tooltip>
         <Button size="small" onClick={() => setDate(new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10))}>Today</Button>
         <Typography variant="body2" color="text.secondary">{label}</Typography>
         {loading && <CircularProgress size={16} />}
