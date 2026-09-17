@@ -70,6 +70,7 @@ import FactCheckRoundedIcon from '@mui/icons-material/FactCheckRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import CommandPalette from './CommandPalette';
 import { ToastHost, toast } from './toast';
+import { ConfirmHost } from './confirm';
 import HelpOutlineRoundedIcon from '@mui/icons-material/HelpOutlineRounded';
 import ReceiptLongRoundedIcon from '@mui/icons-material/ReceiptLongRounded';
 import FolderSpecialRoundedIcon from '@mui/icons-material/FolderSpecialRounded';
@@ -675,6 +676,7 @@ export default function Layout({ children }: { children: ReactNode }) {
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
       <ToastHost />
+      <ConfirmHost />
       <NotificationToaster />
 
       <Snackbar
