@@ -2032,6 +2032,12 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // ── Omnichannel Overview (daily rollup) ──────────────────────
     await this.ensureOmnichannelTables();
 
+    // ── Multi-Location Inventory (Baseline v1.0 · module 3) ──────
+    await this.ensureInventoryTables();
+
+    // ── Purchase Request → stock receipt (Baseline v1.0 · module 2) ──
+    await this.ensurePrStockColumns();
+
     // ── Notification outbox (Baseline v1.0 · module 8) ───────────
     await this.ensureNotificationOutboxTables();
   }
@@ -2100,6 +2106,107 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
         e.defaultSystem !== false, !!e.defaultLine, !!e.defaultEmail, i,
       ).catch(() => {});
     }
+  }
+
+  /** additive columns for module 2 — where each item is received, and reject/receive audit */
+  private async ensurePrStockColumns() {
+    const stmts = [
+      `ALTER TABLE "pr_items" ADD COLUMN IF NOT EXISTS "stock_location_id" TEXT`,
+      `ALTER TABLE "purchase_requests" ADD COLUMN IF NOT EXISTS "reject_reason" TEXT`,
+      `ALTER TABLE "purchase_requests" ADD COLUMN IF NOT EXISTS "rejected_at" TIMESTAMP(3)`,
+      `ALTER TABLE "purchase_requests" ADD COLUMN IF NOT EXISTS "received_at" TIMESTAMP(3)`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('PR stock-receipt columns ready');
+  }
+
+  /**
+   * ตารางของ Multi-Location Inventory — ที่เก็บ / ยอดคงเหลือต่อที่ / ธุรกรรม
+   *
+   * ยอดคงเหลือคือผลรวมของธุรกรรม: stock_balances.qty เป็นยอดสะสมที่ขยับเฉพาะ
+   * ตอนแทรกแถวใน stock_transactions เท่านั้น ไม่มีการ UPDATE ยอดตรง ๆ
+   *
+   * seed ครั้งแรก: ถ้ายังไม่มีที่เก็บเลย สร้าง "Main Warehouse" แล้วโพสต์ stockQty
+   * ปัจจุบันของทุก PosmItem เป็นธุรกรรม receive ยอดเปิด (ref_type='seed') ที่นั่น
+   * — ยอดเดิมไม่หาย และทุกชิ้นมีธุรกรรมกำกับตามกฎ
+   */
+  private async ensureInventoryTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "stock_locations" (
+        "id" TEXT PRIMARY KEY,
+        "name" TEXT NOT NULL,
+        "type" TEXT NOT NULL DEFAULT 'warehouse',
+        "project" TEXT,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "is_default" BOOLEAN NOT NULL DEFAULT false,
+        "note" TEXT,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "stock_locations_type_idx" ON "stock_locations"("type")`,
+      `CREATE INDEX IF NOT EXISTS "stock_locations_project_idx" ON "stock_locations"("project")`,
+      `CREATE TABLE IF NOT EXISTS "stock_balances" (
+        "id" TEXT PRIMARY KEY,
+        "item_id" TEXT NOT NULL,
+        "location_id" TEXT NOT NULL,
+        "qty" INTEGER NOT NULL DEFAULT 0,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "stock_balances_item_location_key" ON "stock_balances"("item_id","location_id")`,
+      `CREATE INDEX IF NOT EXISTS "stock_balances_location_id_idx" ON "stock_balances"("location_id")`,
+      `CREATE TABLE IF NOT EXISTS "stock_transactions" (
+        "id" TEXT PRIMARY KEY,
+        "item_id" TEXT NOT NULL,
+        "location_id" TEXT NOT NULL,
+        "type" TEXT NOT NULL,
+        "qty_delta" INTEGER NOT NULL,
+        "balance_after" INTEGER NOT NULL,
+        "ref_type" TEXT, "ref_id" TEXT,
+        "transfer_group_id" TEXT,
+        "note" TEXT,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "stock_transactions_item_loc_created_idx" ON "stock_transactions"("item_id","location_id","created_at")`,
+      `CREATE INDEX IF NOT EXISTS "stock_transactions_ref_idx" ON "stock_transactions"("ref_type","ref_id")`,
+      `CREATE INDEX IF NOT EXISTS "stock_transactions_transfer_group_idx" ON "stock_transactions"("transfer_group_id")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+
+    // seed ครั้งแรกเท่านั้น — ถ้ามีที่เก็บอยู่แล้วข้าม
+    const existing = await this.$queryRawUnsafe<{ n: number }[]>(
+      `SELECT count(*)::int n FROM "stock_locations"`).catch(() => [{ n: 1 }]);
+    if ((existing[0]?.n ?? 0) === 0) {
+      await this.seedOpeningStock().catch((e) =>
+        this.logger.warn(`inventory seed skipped: ${(e as Error).message.slice(0, 160)}`));
+    }
+    this.logger.log('Multi-location inventory tables ready');
+  }
+
+  /** สร้าง Main Warehouse แล้วยกยอด PosmItem.stockQty เป็นธุรกรรม receive ยอดเปิด */
+  private async seedOpeningStock() {
+    const locId = 'seed-main-warehouse';
+    await this.$executeRawUnsafe(
+      `INSERT INTO "stock_locations" ("id","name","type","is_default","note")
+       VALUES ($1,'Main Warehouse','warehouse',true,'Opening balances migrated from POSM stock')
+       ON CONFLICT ("id") DO NOTHING`, locId);
+    const items = await this.$queryRawUnsafe<{ id: string; stock_qty: number }[]>(
+      `SELECT "id","stock_qty" FROM "posm_items" WHERE "stock_qty" > 0`).catch(() => []);
+    for (const it of items) {
+      const txId = `seed-${it.id}`;
+      const balId = `seedbal-${it.id}`;
+      await this.$executeRawUnsafe(
+        `INSERT INTO "stock_transactions"
+           ("id","item_id","location_id","type","qty_delta","balance_after","ref_type","ref_id","note")
+         VALUES ($1,$2,$3,'receive',$4,$4,'seed',$2,'Opening balance')
+         ON CONFLICT ("id") DO NOTHING`, txId, it.id, locId, it.stock_qty);
+      await this.$executeRawUnsafe(
+        `INSERT INTO "stock_balances" ("id","item_id","location_id","qty")
+         VALUES ($1,$2,$3,$4)
+         ON CONFLICT ("item_id","location_id") DO NOTHING`, balId, it.id, locId, it.stock_qty);
+    }
+    this.logger.log(`inventory seed: opening balances for ${items.length} item(s) into Main Warehouse`);
   }
 
   /**
