@@ -22,6 +22,7 @@ import {
   Collapse,
 } from '@mui/material';
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
+import EngineeringRoundedIcon from '@mui/icons-material/EngineeringRounded';
 import Inventory2RoundedIcon from '@mui/icons-material/Inventory2Rounded';
 import ExpandLessRoundedIcon from '@mui/icons-material/ExpandLessRounded';
 import { useTheme as useMuiTheme } from '@mui/material/styles';
@@ -224,6 +225,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { key: 'properties', label: 'Properties', items: [
       { to: '/projects', label: 'Projects', icon: <ApartmentRoundedIcon /> },
       { to: '/price-list', label: 'Price List', icon: <SellRoundedIcon /> },
+      { to: '/construction', label: 'Construction', icon: <EngineeringRoundedIcon /> },
       { to: '/inventory', label: 'Inventory', icon: <Inventory2RoundedIcon /> },
     ] },
     { key: 'field', label: 'Field Work', items: [
