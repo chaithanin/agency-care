@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import { Cron } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
@@ -25,6 +26,7 @@ export class SmartNotificationService {
     private whatsapp: WhatsAppService,
     private wecom: WeComService,
     private notif: NotificationService,
+    private richMenu: LineRichMenuService,
   ) {}
 
   // ============================================================
@@ -618,11 +620,16 @@ export class SmartNotificationService {
   // ============================================================
 
   async bindLine(employeeId: string, lineUserId: string) {
-    return this.prisma.employee.update({ where: { id: employeeId }, data: { lineUserId } });
+    const emp = await this.prisma.employee.update({ where: { id: employeeId }, data: { lineUserId } });
+    await this.richMenu.refreshFor(lineUserId); // staff rich menu
+    return emp;
   }
 
   async unbindLine(employeeId: string) {
-    return this.prisma.employee.update({ where: { id: employeeId }, data: { lineUserId: null } });
+    const before = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { lineUserId: true } });
+    const emp = await this.prisma.employee.update({ where: { id: employeeId }, data: { lineUserId: null } });
+    await this.richMenu.refreshFor(before?.lineUserId); // back to the default menu
+    return emp;
   }
 
   async markLogRead(logId: string) {

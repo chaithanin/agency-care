@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -30,6 +31,7 @@ export class AgencyService {
     private notif: NotificationService,
     private line: LineService,
     private ctnOutbox: CtnOutboxService,
+    private richMenu: LineRichMenuService,
   ) {}
 
   /**
@@ -1131,7 +1133,9 @@ export class AgencyService {
   }
 
   async unlinkLine(id: string) {
+    const before = await this.prisma.agency.findUnique({ where: { id }, select: { lineUserId: true } });
     await this.prisma.agency.update({ where: { id }, data: { lineUserId: null, lineBindCode: null } });
+    await this.richMenu.refreshFor(before?.lineUserId); // back to the default menu
     return { id, unlinked: true };
   }
 

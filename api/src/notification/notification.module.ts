@@ -15,11 +15,13 @@ import { WeComController } from './wecom.controller';
 import { MessagingService } from './messaging.service';
 import { PlanEscalationService } from './plan-escalation.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { LineRichMenuModule } from '../line-rich-menu/line-rich-menu.module';
+import { AgencyLineBotService } from './agency-line-bot.service';
 
 @Module({
-  imports: [LineContactModule, JwtModule.register({})],
+  imports: [LineContactModule, LineRichMenuModule, JwtModule.register({})],
   controllers: [NotificationController, LineWebhookController, TelegramWebhookController, WhatsAppWebhookController, WeComController],
-  providers: [NotificationService, SmartNotificationService, LineService, TelegramService, WhatsAppService, WeComService, MessagingService, PlanEscalationService, PrismaService],
+  providers: [NotificationService, SmartNotificationService, LineService, TelegramService, WhatsAppService, WeComService, MessagingService, PlanEscalationService, PrismaService, AgencyLineBotService],
   exports: [NotificationService, SmartNotificationService, LineService, TelegramService, WhatsAppService, WeComService, MessagingService, PlanEscalationService],
 })
 export class NotificationModule {}

@@ -58,6 +58,7 @@ import { OnboardingModule } from './onboarding/onboarding.module';
 import { AgencyOnboardingModule } from './agency-onboarding/agency-onboarding.module';
 import { OmnichannelModule } from './omnichannel/omnichannel.module';
 import { NotificationOutboxModule } from './notification-outbox/outbox.module';
+import { LineRichMenuModule } from './line-rich-menu/line-rich-menu.module';
 import { TrainingTestModule } from './training-test/training-test.module';
 import { PromotionMessageModule } from './promotion-message/message.module';
 import { QuotaModule } from './selling-quota/quota.module';
@@ -173,6 +174,7 @@ import { LegacyModule } from './legacy/legacy.module';
     AgencyOnboardingModule,
     OmnichannelModule,
     NotificationOutboxModule,
+    LineRichMenuModule,
     TrainingTestModule,
     PromotionMessageModule,
     QuotaModule,

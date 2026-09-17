@@ -107,6 +107,7 @@ const DealsPage = lazy(() => import('./pages/DealsPage'));
 const ClosedDealsPage = lazy(() => import('./pages/ClosedDealsPage'));
 const CallsPage = lazy(() => import('./pages/CallsPage'));
 const LineHealthPage = lazy(() => import('./pages/LineHealthPage'));
+const LineRichMenuPage = lazy(() => import('./pages/LineRichMenuPage'));
 const PriceListPage = lazy(() => import('./pages/PriceListPage'));
 const VenioHub = lazy(() => import('./pages/VenioHub'));
 const AgencyHub = lazy(() => import('./pages/AgencyHub'));
@@ -295,6 +296,7 @@ export default function App() {
         <Route path="/closed-deals" element={<ClosedDealsPage />} />
         <Route path="/calls" element={<CallsPage />} />
         <Route path="/line-checker" element={<LineHealthPage />} />
+        <Route path="/line-rich-menu" element={<LineRichMenuPage />} />
         <Route path="/social" element={<SocialHub />} />
         <Route path="/settings/integrations/social" element={<SocialSettingsPage />} />
         <Route path="/notifications" element={<NotificationsPage />} />
