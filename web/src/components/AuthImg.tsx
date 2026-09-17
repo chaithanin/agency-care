@@ -25,6 +25,6 @@ export default function AuthImg({ path, alt, sx }: { path: string; alt?: string;
       <Typography variant="caption" sx={{ fontSize: 9, lineHeight: 1 }}>Open file</Typography>
     </Box>
   );
-  if (!url) return <CircularProgress size={16} />;
+  if (!url) return <CircularProgress size={16} aria-label={alt ? `Loading ${alt}` : 'Loading image'} />;
   return <Box component="img" src={url} alt={alt} sx={sx} />;
 }

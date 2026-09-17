@@ -117,6 +117,7 @@ export default function DailyComplianceSettingsPage() {
               </Grid>
             ))}
           </Grid>
+          <Box sx={{ overflowX: 'auto' }}>
           <Table size="small">
             <TableHead>
               <TableRow>
@@ -138,6 +139,7 @@ export default function DailyComplianceSettingsPage() {
               {!preview.rows.length && <TableRow><TableCell colSpan={4}><Typography variant="caption" color="text.secondary">No active Sales/Closer found.</Typography></TableCell></TableRow>}
             </TableBody>
           </Table>
+          </Box>
         </Paper>
       )}
     </Box>

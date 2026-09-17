@@ -144,7 +144,7 @@ export default function ApprovalCenterPage() {
           <Typography variant="h5" fontWeight={700}>Approval Center</Typography>
           <Typography variant="body2" color="text.secondary">All pending approval items</Typography>
         </Box>
-        <Box display="flex" gap={1} alignItems="center"><Button variant="contained" size="small" onClick={() => setCreateOpen(true)}>+ New Request</Button><IconButton onClick={load}><Refresh /></IconButton></Box>
+        <Box display="flex" gap={1} alignItems="center"><Button variant="contained" size="small" onClick={() => setCreateOpen(true)}>+ New Request</Button><Tooltip title="Refresh"><IconButton aria-label="Refresh approval queue" onClick={load}><Refresh /></IconButton></Tooltip></Box>
       </Box>
 
       {success && <Alert severity="success" sx={{ mb: 2 }}>{success}</Alert>}
@@ -287,13 +287,13 @@ export default function ApprovalCenterPage() {
                   <TableCell>
                     <Box display="flex" gap={0.5}>
                       <Tooltip title="View Details">
-                        <IconButton size="small" onClick={() => viewItem(item)}><Visibility fontSize="small" /></IconButton>
+                        <IconButton size="small" aria-label="View details" onClick={() => viewItem(item)}><Visibility fontSize="small" /></IconButton>
                       </Tooltip>
                       <Tooltip title="Approve">
-                        <IconButton size="small" color="success" onClick={() => openAction(item, 'approve')}><CheckCircle fontSize="small" /></IconButton>
+                        <IconButton size="small" color="success" aria-label="Approve" onClick={() => openAction(item, 'approve')}><CheckCircle fontSize="small" /></IconButton>
                       </Tooltip>
                       <Tooltip title="Reject">
-                        <IconButton size="small" color="error" onClick={() => openAction(item, 'reject')}><Cancel fontSize="small" /></IconButton>
+                        <IconButton size="small" color="error" aria-label="Reject" onClick={() => openAction(item, 'reject')}><Cancel fontSize="small" /></IconButton>
                       </Tooltip>
                     </Box>
                   </TableCell>

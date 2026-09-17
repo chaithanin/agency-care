@@ -16,6 +16,7 @@ import { formatDate } from '../utils/format';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 
 // 'due' is not in utils/status.ts yet — a round due now needs someone's attention.
 const roundColor = (s: string): ChipColor => (s === 'due' ? 'warning' : statusColor(s));
@@ -166,17 +167,20 @@ function ScheduleDetail({ schedule, isManager, onBack }: { schedule: Constructio
   );
 }
 
+const EMPTY_SCHEDULE = { project: '', frequency: 'semi_monthly', deadlineTime: '17:00', firstDueDate: '', remindBeforeDays: 2, remindAfterDays: 1, note: '' };
+
 function CreateDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const [form, setForm] = useState({ project: '', frequency: 'semi_monthly', deadlineTime: '17:00', firstDueDate: '', remindBeforeDays: 2, remindAfterDays: 1, note: '' });
+  const [form, setForm] = useState({ ...EMPTY_SCHEDULE });
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const guard = useUnsavedGuard(JSON.stringify(form) !== JSON.stringify(EMPTY_SCHEDULE));
   const save = async () => {
     if (form.remindBeforeDays < 0 || form.remindAfterDays < 0) { setErr('Reminder days cannot be negative'); return; }
     setBusy(true); setErr('');
     try { await construction.createSchedule(form); onDone(); } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
   return (
-    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+    <Dialog open onClose={guard(onClose)} maxWidth="sm" fullWidth>
       <DialogTitle>New Construction Schedule</DialogTitle>
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 2 }}>{err}</Alert>}
@@ -198,7 +202,7 @@ function CreateDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
         </Typography>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button onClick={guard(onClose)}>Cancel</Button>
         <Button variant="contained" disabled={busy || !form.project.trim() || !form.firstDueDate} onClick={save}>Create</Button>
       </DialogActions>
     </Dialog>

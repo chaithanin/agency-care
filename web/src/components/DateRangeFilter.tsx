@@ -45,7 +45,7 @@ export default function DateRangeFilter({ value, onChange }: { value: DateRange;
   const [custom, setCustom] = useState(false);
   const pick = (key: string) => { setActive(key); setCustom(false); onChange(presetRange(key)); };
   return (
-    <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap alignItems="center">
+    <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap alignItems="center" role="group" aria-label="Date range">
       {PRESETS.map((p) => (
         <Chip key={p.key} label={p.label} size="small" onClick={() => pick(p.key)}
           color={active === p.key && !custom ? 'primary' : 'default'}
@@ -55,9 +55,9 @@ export default function DateRangeFilter({ value, onChange }: { value: DateRange;
         color={custom ? 'primary' : 'default'} variant={custom ? 'filled' : 'outlined'} sx={{ fontWeight: 600 }} />
       {custom && (
         <Box component="span" sx={{ display: 'inline-flex', gap: 0.7, alignItems: 'center', ml: 0.5 }}>
-          <TextField size="small" type="date" value={value.from} onChange={(e) => onChange({ ...value, from: e.target.value })} InputLabelProps={{ shrink: true }} sx={{ width: 150 }} />
-          <span>–</span>
-          <TextField size="small" type="date" value={value.to} onChange={(e) => onChange({ ...value, to: e.target.value })} InputLabelProps={{ shrink: true }} sx={{ width: 150 }} />
+          <TextField size="small" type="date" value={value.from} onChange={(e) => onChange({ ...value, from: e.target.value })} InputLabelProps={{ shrink: true }} inputProps={{ 'aria-label': 'From date' }} sx={{ width: 150 }} />
+          <span aria-hidden="true">–</span>
+          <TextField size="small" type="date" value={value.to} onChange={(e) => onChange({ ...value, to: e.target.value })} InputLabelProps={{ shrink: true }} inputProps={{ 'aria-label': 'To date' }} sx={{ width: 150 }} />
         </Box>
       )}
     </Stack>

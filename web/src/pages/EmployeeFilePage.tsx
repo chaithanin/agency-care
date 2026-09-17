@@ -14,6 +14,7 @@ import { ExportPdfButton } from '../components/ExportPdfButton';
 import { statusColor } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
 import LoadError from '../components/LoadError';
+import PageBreadcrumbs from '../components/PageBreadcrumbs';
 
 const GRADE_COLOR: Record<string, string> = { A: '#16A34A', B: '#2563EB', C: '#D97706', D: '#DC2626' };
 const MONTH_TH = ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -73,6 +74,7 @@ export default function EmployeeFilePage() {
   return (
     <Box p={3}>
       {/* Header */}
+      <PageBreadcrumbs items={[{ label: 'Employees', to: '/employees' }, { label: emp.name }]} />
       <Box display="flex" alignItems="center" gap={1} mb={3}>
         <Button startIcon={<ArrowBack />} onClick={() => navigate('/employees')}>Back</Button>
         <Typography variant="h5" fontWeight={700} flex={1}>{emp.name}</Typography>

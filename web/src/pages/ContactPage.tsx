@@ -22,6 +22,7 @@ interface Contact {
   email: string; birthdate: string; tags: string[]; company: string; updatedAt: string;
 }
 interface Company { id: string; name: string }
+const EMPTY_CONTACT = { company: null, name: '', nameEn: '', position: '', birthdate: '', phone: '', mobile: '', email: '', social: '', tags: [] as string[], enabled: true };
 
 function relTime(d?: string) {
   if (!d) return '';
@@ -39,7 +40,7 @@ export default function ContactPage() {
   const [selected, setSelected] = useState<Contact | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [companies, setCompanies] = useState<Company[]>([]);
-  const [form, setForm] = useState<any>({ company: null, name: '', nameEn: '', position: '', birthdate: '', phone: '', mobile: '', email: '', social: '', tags: [], enabled: true });
+  const [form, setForm] = useState<any>({ ...EMPTY_CONTACT });
 
   const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -67,7 +68,7 @@ export default function ContactPage() {
         data: { name: form.name, nameEn: form.nameEn, position: form.position, birthdate: form.birthdate, phone: form.phone, mobile: form.mobile, email: form.email, social: form.social, tags: form.tags, enabled: form.enabled },
       });
       setFormOpen(false);
-      setForm({ company: null, name: '', nameEn: '', position: '', birthdate: '', phone: '', mobile: '', email: '', social: '', tags: [], enabled: true });
+      setForm({ ...EMPTY_CONTACT });
       load();
     } catch (e) {
       setSaveError(errMsg(e));
@@ -109,9 +110,9 @@ export default function ContactPage() {
                         </Box>
                       </Stack>
                       <Stack direction="row" spacing={0.3} onClick={(e) => e.stopPropagation()}>
-                        <IconButton size="small" disabled={!c.phone} onClick={() => c.phone && (window.location.href = `tel:${c.phone}`)}><PhoneIcon sx={{ fontSize: 15 }} color={c.phone ? 'primary' : 'disabled'} /></IconButton>
-                        <IconButton size="small" disabled={!c.mobile} onClick={() => c.mobile && (window.location.href = `sms:${c.mobile}`)}><SmartphoneIcon sx={{ fontSize: 15 }} color={c.mobile ? 'primary' : 'disabled'} /></IconButton>
-                        <IconButton size="small" disabled={!c.email} onClick={() => c.email && (window.location.href = `mailto:${c.email}`)}><EmailIcon sx={{ fontSize: 15 }} color={c.email ? 'primary' : 'disabled'} /></IconButton>
+                        <IconButton size="small" aria-label={`Call ${c.name || 'contact'}`} title="Call" disabled={!c.phone} onClick={() => c.phone && (window.location.href = `tel:${c.phone}`)}><PhoneIcon sx={{ fontSize: 15 }} color={c.phone ? 'primary' : 'disabled'} /></IconButton>
+                        <IconButton size="small" aria-label={`Text ${c.name || 'contact'}`} title="Send SMS" disabled={!c.mobile} onClick={() => c.mobile && (window.location.href = `sms:${c.mobile}`)}><SmartphoneIcon sx={{ fontSize: 15 }} color={c.mobile ? 'primary' : 'disabled'} /></IconButton>
+                        <IconButton size="small" aria-label={`Email ${c.name || 'contact'}`} title="Send email" disabled={!c.email} onClick={() => c.email && (window.location.href = `mailto:${c.email}`)}><EmailIcon sx={{ fontSize: 15 }} color={c.email ? 'primary' : 'disabled'} /></IconButton>
                       </Stack>
                     </Stack>
                     <Stack spacing={0.5} sx={{ mt: 1 }}>
@@ -146,9 +147,9 @@ export default function ContactPage() {
                       </TableCell>
                       <TableCell onClick={(e) => e.stopPropagation()}>
                         <Stack direction="row" spacing={0.3}>
-                          <IconButton size="small" disabled={!c.phone} onClick={() => c.phone && (window.location.href = `tel:${c.phone}`)}><PhoneIcon sx={{ fontSize: 15 }} color={c.phone ? 'primary' : 'disabled'} /></IconButton>
-                          <IconButton size="small" disabled={!c.mobile} onClick={() => c.mobile && (window.location.href = `sms:${c.mobile}`)}><SmartphoneIcon sx={{ fontSize: 15 }} color={c.mobile ? 'primary' : 'disabled'} /></IconButton>
-                          <IconButton size="small" disabled={!c.email} onClick={() => c.email && (window.location.href = `mailto:${c.email}`)}><EmailIcon sx={{ fontSize: 15 }} color={c.email ? 'primary' : 'disabled'} /></IconButton>
+                          <IconButton size="small" aria-label={`Call ${c.name || 'contact'}`} title="Call" disabled={!c.phone} onClick={() => c.phone && (window.location.href = `tel:${c.phone}`)}><PhoneIcon sx={{ fontSize: 15 }} color={c.phone ? 'primary' : 'disabled'} /></IconButton>
+                          <IconButton size="small" aria-label={`Text ${c.name || 'contact'}`} title="Send SMS" disabled={!c.mobile} onClick={() => c.mobile && (window.location.href = `sms:${c.mobile}`)}><SmartphoneIcon sx={{ fontSize: 15 }} color={c.mobile ? 'primary' : 'disabled'} /></IconButton>
+                          <IconButton size="small" aria-label={`Email ${c.name || 'contact'}`} title="Send email" disabled={!c.email} onClick={() => c.email && (window.location.href = `mailto:${c.email}`)}><EmailIcon sx={{ fontSize: 15 }} color={c.email ? 'primary' : 'disabled'} /></IconButton>
                         </Stack>
                       </TableCell>
                       <TableCell><Stack direction="row" spacing={0.3}>{(c.tags ?? []).slice(0, 2).map((t) => <Chip key={t} size="small" label={t} />)}</Stack></TableCell>

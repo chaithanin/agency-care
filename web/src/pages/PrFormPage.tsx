@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Box, Typography, Paper, Button, TextField, Select, MenuItem,
   FormControl, InputLabel, Grid, IconButton, Table, TableHead,
-  TableRow, TableCell, TableBody, Alert, CircularProgress, FormHelperText,
+  TableRow, TableCell, TableBody, Alert, CircularProgress, FormHelperText, Tooltip,
 } from '@mui/material';
 import { Add, Delete, ArrowBack, Save } from '@mui/icons-material';
 import { useT } from '../i18n';
@@ -11,8 +11,17 @@ import { api, errMsg } from '../api/client';
 import { inventory, StockLocation } from '../api/inventory';
 import { formatMoney } from '../utils/format';
 import LoadError from '../components/LoadError';
+import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useDraft } from '../hooks/useDraft';
 
-type FieldErrors = Partial<Record<'title' | 'department' | 'prType' | 'budgetTotal', string>>;
+const EMPTY_PR_FORM = {
+  department: '', prType: '', priority: 'medium', title: '', description: '', note: '',
+  budgetTotal: '', dueDate: '', responsibleId: '', approverId: '',
+};
+const EMPTY_ITEM: PrItem = { name: '', qty: 1, unit: 'Piece' };
+
+type FieldErrors =Partial<Record<'title' | 'department' | 'prType' | 'budgetTotal', string>>;
 
 interface Employee { id: string; name: string; code: string; isActive?: boolean }
 interface User { id: string; name: string }
@@ -35,20 +44,19 @@ export default function PrFormPage() {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [users, setUsers] = useState<User[]>([]);
 
-  const [form, setForm] = useState({
-    department: '',
-    prType: '',
-    priority: 'medium',
-    title: '',
-    description: '',
-    note: '',
-    budgetTotal: '',
-    dueDate: '',
-    responsibleId: '',
-    approverId: '',
-  });
+  const [form, setForm] = useState({ ...EMPTY_PR_FORM });
 
-  const [items, setItems] = useState<PrItem[]>([{ name: '', qty: 1, unit: 'Piece' }]);
+  const [items, setItems] = useState<PrItem[]>([{ ...EMPTY_ITEM }]);
+
+  // Unsaved-changes guard: compare against what the form held when it was opened/loaded (UX-017).
+  const [initial, setInitial] = useState(() => JSON.stringify({ form: EMPTY_PR_FORM, items: [EMPTY_ITEM] }));
+  const dirty = JSON.stringify({ form, items }) !== initial;
+  const guard = useUnsavedGuard(dirty && !saving, { page: true });
+  // Draft only for a new PR (not while editing an existing one).
+  const draftValue = useMemo(() => ({ form, items }), [form, items]);
+  const draft = useDraft<{ form: typeof EMPTY_PR_FORM; items: PrItem[] }>(isEdit ? null : 'new-pr', draftValue, !isEdit && dirty);
+  const [draftHandled, setDraftHandled] = useState(false);
+  const showRestore = !isEdit && !draftHandled && !!draft.saved && !dirty;
   const [locations, setLocations] = useState<StockLocation[]>([]);
   useEffect(() => { inventory.locations().then(setLocations).catch(() => {}); }, []);
 
@@ -77,7 +85,7 @@ export default function PrFormPage() {
     try {
       const res = await api.get<{ id: string; department: string; prType: string; priority: string; title: string; description?: string; note?: string; budgetTotal?: number; dueDate?: string; responsibleId?: string; approverId?: string; items: PrItem[] }>(`/pr/${prId}`);
       const pr = res.data;
-      setForm({
+      const loadedForm = {
         department: pr.department,
         prType: pr.prType,
         priority: pr.priority,
@@ -88,8 +96,11 @@ export default function PrFormPage() {
         dueDate: pr.dueDate ? pr.dueDate.slice(0, 10) : '',
         responsibleId: pr.responsibleId ?? '',
         approverId: pr.approverId ?? '',
-      });
-      setItems(pr.items.length ? pr.items.map((i) => ({ ...i, qty: Number(i.qty), budget: i.budget ? Number(i.budget) : undefined })) : [{ name: '', qty: 1, unit: 'Piece' }]);
+      };
+      const loadedItems = pr.items.length ? pr.items.map((i) => ({ ...i, qty: Number(i.qty), budget: i.budget ? Number(i.budget) : undefined })) : [{ ...EMPTY_ITEM }];
+      setForm(loadedForm);
+      setItems(loadedItems);
+      setInitial(JSON.stringify({ form: loadedForm, items: loadedItems }));
     } catch (e) { setLoadError(errMsg(e)); }
   };
 
@@ -101,7 +112,7 @@ export default function PrFormPage() {
   const setItem = (i: number, key: keyof PrItem, val: string | number) =>
     setItems((prev) => prev.map((item, idx) => idx === i ? { ...item, [key]: val } : item));
 
-  const addItem = () => setItems((p) => [...p, { name: '', qty: 1, unit: 'Piece' }]);
+  const addItem = () => setItems((p) => [...p, { ...EMPTY_ITEM }]);
   const removeItem = (i: number) => setItems((p) => p.filter((_, idx) => idx !== i));
 
   const handleSubmit = async () => {
@@ -135,6 +146,7 @@ export default function PrFormPage() {
         await api.patch(`/pr/${id}`, payload);
       } else {
         const res = await api.post<{ id: string }>('/pr', payload);
+        draft.clear();
         navigate(`/pr/${res.data.id}`);
         return;
       }
@@ -150,11 +162,23 @@ export default function PrFormPage() {
 
   return (
     <Box p={3} maxWidth={900} mx="auto">
+      <PageBreadcrumbs items={[{ label: 'PR Tracking', to: '/pr' }, { label: isEdit ? 'Edit PR' : 'New PR' }]} />
       <Box display="flex" alignItems="center" gap={1} mb={3}>
-        <IconButton onClick={() => navigate('/pr')}><ArrowBack /></IconButton>
+        <Tooltip title="Back to PR Tracking">
+          <IconButton aria-label="Back to PR Tracking" onClick={guard(() => navigate('/pr'))}><ArrowBack /></IconButton>
+        </Tooltip>
         <Typography variant="h5" fontWeight={700}>{isEdit ? t('prt.edit') : t('prt.create')}</Typography>
       </Box>
 
+      {showRestore && (
+        <Alert severity="info" sx={{ mb: 2 }}
+          action={<>
+            <Button color="inherit" size="small" onClick={() => { if (draft.saved) { setForm({ ...EMPTY_PR_FORM, ...draft.saved.form }); setItems(draft.saved.items?.length ? draft.saved.items : [{ ...EMPTY_ITEM }]); } setDraftHandled(true); }}>Restore</Button>
+            <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
+          </>}>
+          You have an unsaved purchase request draft from before.
+        </Alert>
+      )}
       {loadError && id && <LoadError what="this purchase request" error={loadError} onRetry={() => fetchPr(id)} />}
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
@@ -267,7 +291,7 @@ export default function PrFormPage() {
                     {locations.map((l) => <MenuItem key={l.id} value={l.id}>{l.name}</MenuItem>)}
                   </Select>
                 </TableCell>
-                <TableCell><IconButton size="small" onClick={() => removeItem(i)} disabled={items.length === 1}><Delete fontSize="small" /></IconButton></TableCell>
+                <TableCell><IconButton size="small" aria-label={`Remove item ${i + 1}`} title="Remove item" onClick={() => removeItem(i)} disabled={items.length === 1}><Delete fontSize="small" /></IconButton></TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -283,7 +307,7 @@ export default function PrFormPage() {
 
       {/* Actions */}
       <Box display="flex" gap={2} justifyContent="flex-end">
-        <Button variant="outlined" onClick={() => navigate('/pr')}>Cancel</Button>
+        <Button variant="outlined" onClick={guard(() => navigate('/pr'))}>Cancel</Button>
         <Button variant="contained" startIcon={saving ? <CircularProgress size={16} color="inherit" /> : <Save />} onClick={handleSubmit} disabled={saving}>
           {saving ? 'Saving...' : 'Save'}
         </Button>

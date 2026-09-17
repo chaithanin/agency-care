@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import {
   Box, Paper, Stack, Typography, Chip, Button, IconButton, Divider, TextField,
   Dialog, DialogTitle, DialogContent, DialogActions, Alert,
-  Table, TableHead, TableBody, TableRow, TableCell, MenuItem, Grid, useMediaQuery,
+  Table, TableHead, TableBody, TableRow, TableCell, MenuItem, Grid, useMediaQuery, Tooltip,
 } from '@mui/material';
 import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
 import AddIcon from '@mui/icons-material/Add';
@@ -245,8 +245,8 @@ export default function HelpRequestsPage() {
                     <TableCell align="center" onClick={(e) => e.stopPropagation()}>
                       {isHandler && r.status === 'pending' ? (
                         <Stack direction="row" spacing={0.5} justifyContent="center">
-                          <IconButton size="small" color="success" title="Accept" onClick={() => accept(r)}><CheckIcon fontSize="small" /></IconButton>
-                          <IconButton size="small" color="error" title="Reject" onClick={() => { setRejectReason(''); setRejectFor(r); }}><CloseIcon fontSize="small" /></IconButton>
+                          <Tooltip title="Accept"><IconButton size="small" color="success" aria-label="Accept request" onClick={() => accept(r)}><CheckIcon fontSize="small" /></IconButton></Tooltip>
+                          <Tooltip title="Reject"><IconButton size="small" color="error" aria-label="Reject request" onClick={() => { setRejectReason(''); setRejectFor(r); }}><CloseIcon fontSize="small" /></IconButton></Tooltip>
                         </Stack>
                       ) : <Typography variant="caption" color="text.disabled">—</Typography>}
                     </TableCell>
@@ -381,14 +381,14 @@ export default function HelpRequestsPage() {
         <Stack direction="row" alignItems="center" sx={{ p: 1, color: '#fff' }}>
           <Typography variant="body2" noWrap sx={{ flexGrow: 1, pl: 1 }}>{lightbox?.name}</Typography>
           {lightbox?.kind === 'image' && <>
-            <IconButton size="small" sx={{ color: '#fff' }} onClick={() => setZoom((z) => Math.max(1, +(z - 0.5).toFixed(1)))} disabled={zoom <= 1}><ZoomOutIcon /></IconButton>
+            <IconButton size="small" sx={{ color: '#fff' }} aria-label="Zoom out" title="Zoom out" onClick={() => setZoom((z) => Math.max(1, +(z - 0.5).toFixed(1)))} disabled={zoom <= 1}><ZoomOutIcon /></IconButton>
             <Typography variant="caption" sx={{ width: 44, textAlign: 'center' }}>{Math.round(zoom * 100)}%</Typography>
-            <IconButton size="small" sx={{ color: '#fff' }} onClick={() => setZoom((z) => Math.min(5, +(z + 0.5).toFixed(1)))} disabled={zoom >= 5}><ZoomInIcon /></IconButton>
+            <IconButton size="small" sx={{ color: '#fff' }} aria-label="Zoom in" title="Zoom in" onClick={() => setZoom((z) => Math.min(5, +(z + 0.5).toFixed(1)))} disabled={zoom >= 5}><ZoomInIcon /></IconButton>
           </>}
           {lightbox && (
-            <IconButton size="small" sx={{ color: '#fff' }} component="a" href={lightbox.url} download={lightbox.name}><FileDownloadIcon /></IconButton>
+            <Tooltip title="Download"><IconButton size="small" sx={{ color: '#fff' }} aria-label="Download attachment" component="a" href={lightbox.url} download={lightbox.name}><FileDownloadIcon /></IconButton></Tooltip>
           )}
-          <IconButton size="small" sx={{ color: '#fff' }} onClick={closeLightbox}><CloseIcon /></IconButton>
+          <Tooltip title="Close"><IconButton size="small" sx={{ color: '#fff' }} aria-label="Close preview" onClick={closeLightbox}><CloseIcon /></IconButton></Tooltip>
         </Stack>
         <Box sx={{ overflow: 'auto', maxHeight: '82vh', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', p: 1 }}>
           {lightbox?.kind === 'image' && (

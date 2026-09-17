@@ -10,6 +10,7 @@ import MgmtNav from './MgmtNav';
 import { BIG, PRIORITY, dueText, shownStatus } from './mgmt';
 import { formatDate, formatDateTime } from '../../utils/format';
 import LoadError from '../../components/LoadError';
+import PageBreadcrumbs from '../../components/PageBreadcrumbs';
 
 interface Detail {
   id: string; title: string; status: string; priority: string; assignee?: string | null;
@@ -111,6 +112,9 @@ export default function TaskDetailPage() {
 
   return (
     <Box sx={{ p: { xs: 2, md: 3 }, maxWidth: 980, mx: 'auto' }}>
+      <PageBreadcrumbs items={isManager
+        ? [{ label: 'Management', to: '/management' }, { label: 'All tasks', to: '/management/tasks' }, { label: t.title }]
+        : [{ label: 'My Tasks', to: '/management/my-tasks' }, { label: t.title }]} />
       <Button onClick={() => nav('/management/tasks')} sx={{ ...bigBtn, mb: 2 }}>← Back to all tasks</Button>
       <MgmtNav />
 
@@ -208,11 +212,11 @@ export default function TaskDetailPage() {
                       {(rpt.photos ?? []).map((ph, i) => (
                         <Box key={i} sx={{ position: 'relative' }}>
                           <Box component="img" src={ph.url} alt={ph.name} sx={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 1, border: '1px solid', borderColor: 'divider' }} />
-                          <Chip label="✕" size="small" onClick={() => setRpt((r) => ({ ...r, photos: (r.photos ?? []).filter((_, j) => j !== i) }))}
+                          <Chip label="✕" size="small" aria-label={`Remove photo ${i + 1}`} title="Remove photo" onClick={() => setRpt((r) => ({ ...r, photos: (r.photos ?? []).filter((_, j) => j !== i) }))}
                             sx={{ position: 'absolute', top: -8, right: -8, height: 22, minWidth: 22, cursor: 'pointer', bgcolor: 'error.main', color: '#fff', '& .MuiChip-label': { px: 0.6 } }} />
                         </Box>
                       ))}
-                      <Button component="label" variant="outlined" size="small" disabled={uploading} sx={{ width: 72, height: 72, minWidth: 72, borderStyle: 'dashed' }}>
+                      <Button component="label" variant="outlined" size="small" disabled={uploading} aria-label="Add photos" title="Add photos" sx={{ width: 72, height: 72, minWidth: 72, borderStyle: 'dashed' }}>
                         {uploading ? <CircularProgress size={20} /> : '＋'}
                         <input hidden type="file" accept="image/*" multiple onChange={(e) => { void uploadPhotos(e.target.files); e.currentTarget.value = ''; }} />
                       </Button>
@@ -288,7 +292,8 @@ export default function TaskDetailPage() {
               {steps.map((s, i) => (
                 <Stack key={i} direction="row" spacing={1.5} alignItems="flex-start">
                   <Stack alignItems="center" sx={{ minWidth: 24 }}>
-                    <Box sx={{ width: 14, height: 14, borderRadius: '50%', mt: 0.6,
+                    <Box role="img" aria-label={s.done ? ((s as { warn?: boolean }).warn ? 'Needs attention' : 'Done') : 'Not yet'}
+                      sx={{ width: 14, height: 14, borderRadius: '50%', mt: 0.6,
                       bgcolor: s.done ? ((s as { warn?: boolean }).warn ? 'warning.main' : 'success.main') : 'action.disabledBackground',
                       border: '2px solid', borderColor: s.done ? 'transparent' : 'divider' }} />
                     {i < steps.length - 1 && <Box sx={{ width: 2, flex: 1, minHeight: 26, bgcolor: 'divider' }} />}

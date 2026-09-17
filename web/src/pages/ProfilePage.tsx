@@ -173,17 +173,17 @@ export default function ProfilePage() {
                 Change LINE Account
               </Button>
               <Tooltip title="Refresh Status">
-                <IconButton color="primary" onClick={handleRefreshLineStatus} size="small">
+                <IconButton color="primary" aria-label="Refresh LINE status" onClick={handleRefreshLineStatus} size="small">
                   <RefreshIcon />
                 </IconButton>
               </Tooltip>
               <Tooltip title="Unlink LINE">
-                <IconButton color="error" onClick={handleUnlinkLine}><LinkOffIcon /></IconButton>
+                <IconButton color="error" aria-label="Unlink LINE" onClick={handleUnlinkLine}><LinkOffIcon /></IconButton>
               </Tooltip>
             </>
           )}
           <Tooltip title="Open LINE OA">
-            <IconButton onClick={() => window.open(LINE_OA_ADD_FRIEND_URL, '_blank')}>
+            <IconButton aria-label="Open LINE OA" onClick={() => window.open(LINE_OA_ADD_FRIEND_URL, '_blank')}>
               <OpenInNewIcon fontSize="small" />
             </IconButton>
           </Tooltip>

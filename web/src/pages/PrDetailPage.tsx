@@ -4,8 +4,9 @@ import {
   Box, Typography, Paper, Button, Chip, Grid, Divider, TextField,
   IconButton, Select, MenuItem, FormControl, InputLabel, CircularProgress,
   Alert, Checkbox, FormControlLabel, Dialog, DialogTitle, DialogContent,
-  DialogActions, List, ListItem, ListItemText, Avatar,
+  DialogActions, List, ListItem, ListItemText, Avatar, Tooltip,
 } from '@mui/material';
+import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import {
   ArrowBack, Edit, CheckCircle, FiberManualRecord, AttachFile,
   Send, PlayArrow,
@@ -193,8 +194,9 @@ export default function PrDetailPage() {
       {/* Header */}
       <Box display="flex" justifyContent="space-between" alignItems="flex-start" mb={3}>
         <Box display="flex" alignItems="center" gap={1}>
-          <IconButton onClick={() => navigate('/pr')}><ArrowBack /></IconButton>
+          <Tooltip title="Back to PR Tracking"><IconButton aria-label="Back to PR Tracking" onClick={() => navigate('/pr')}><ArrowBack /></IconButton></Tooltip>
           <Box>
+            <PageBreadcrumbs items={[{ label: 'PR Tracking', to: '/pr' }, { label: pr.prNumber }]} />
             <Typography variant="h5" fontWeight={700}>{pr.prNumber}</Typography>
             <Typography variant="body2" color="text.secondary">{pr.title}</Typography>
           </Box>
@@ -317,7 +319,7 @@ export default function PrDetailPage() {
                 value={comment} onChange={(e) => setComment(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendComment(); } }}
               />
-              <IconButton color="primary" onClick={sendComment} disabled={!comment.trim() || sendingComment}>
+              <IconButton color="primary" aria-label="Send comment" title="Send comment" onClick={sendComment} disabled={!comment.trim() || sendingComment}>
                 {sendingComment ? <CircularProgress size={20} /> : <Send />}
               </IconButton>
             </Box>
