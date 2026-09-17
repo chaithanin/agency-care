@@ -2037,6 +2037,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // ── Purchase Request → stock receipt (Baseline v1.0 · module 2) ──
     await this.ensurePrStockColumns();
+
+    // ── Brochure Distribution (Baseline v1.0 · module 4) ─────────
+    await this.ensureDistributionTables();
   }
 
   /** additive columns for module 2 — where each item is received, and reject/receive audit */
@@ -2050,6 +2053,38 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
     this.logger.log('PR stock-receipt columns ready');
   }
+
+  /** distribution + evidence-file tables (module 4). Files live only in the private bucket. */
+  private async ensureDistributionTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "stock_distributions" (
+        "id" TEXT PRIMARY KEY,
+        "agency_id" TEXT NOT NULL,
+        "project" TEXT,
+        "item_id" TEXT NOT NULL,
+        "location_id" TEXT NOT NULL,
+        "qty" INTEGER NOT NULL,
+        "distributed_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "delivered_by" TEXT, "received_by" TEXT, "note" TEXT,
+        "transaction_id" TEXT,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "stock_distributions_agency_id_idx" ON "stock_distributions"("agency_id")`,
+      `CREATE INDEX IF NOT EXISTS "stock_distributions_item_id_idx" ON "stock_distributions"("item_id")`,
+      `CREATE TABLE IF NOT EXISTS "stock_distribution_files" (
+        "id" TEXT PRIMARY KEY,
+        "distribution_id" TEXT NOT NULL REFERENCES "stock_distributions"("id") ON DELETE CASCADE,
+        "path" TEXT NOT NULL,
+        "file_name" TEXT NOT NULL,
+        "mime_type" TEXT, "size" INTEGER,
+        "uploaded_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "stock_distribution_files_distribution_id_idx" ON "stock_distribution_files"("distribution_id")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('Brochure distribution tables ready');  }
 
   /**
    * ตารางของ Multi-Location Inventory — ที่เก็บ / ยอดคงเหลือต่อที่ / ธุรกรรม
