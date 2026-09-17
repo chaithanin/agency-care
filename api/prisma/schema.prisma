@@ -4155,3 +4155,45 @@ model OmnichannelDailyStat {
   @@index([statDate])
   @@map("omnichannel_daily_stats")
 }
+
+// ════════════════════════════════════════════════════════════════
+// Internal / External promotion messages (Baseline v1.0 · module 6)
+//
+// A promotion has two message sets. INTERNAL messages have NO path to any
+// external channel — there is no endpoint that sends scope='internal' out, and
+// no copy-to-external. EXTERNAL messages can be sent to LINE / Email / Social
+// (Manager/Admin only, with a preview first), and every send is logged.
+// ════════════════════════════════════════════════════════════════
+
+model PromotionMessage {
+  id          String   @id @default(cuid())
+  promotionId String   @map("promotion_id")
+  scope       String // internal | external
+  title       String?
+  body        String   @db.Text
+  createdById String?  @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  sends PromotionMessageSend[]
+
+  @@index([promotionId, scope])
+  @@map("promotion_messages")
+}
+
+model PromotionMessageSend {
+  id        String   @id @default(cuid())
+  messageId String   @map("message_id")
+  channel   String // line | email | social
+  method    String   @default("api") // api (real send) | manual (copy-to-post)
+  target    String? // free-text description of who it went to
+  result    String // sent | failed | copied
+  detail    String?
+  sentById  String?  @map("sent_by_id")
+  sentAt    DateTime @default(now()) @map("sent_at")
+
+  message PromotionMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([messageId])
+  @@map("promotion_message_sends")
+}

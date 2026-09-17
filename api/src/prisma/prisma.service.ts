@@ -2031,6 +2031,37 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // ── Omnichannel Overview (daily rollup) ──────────────────────
     await this.ensureOmnichannelTables();
+
+    // ── Internal / External promotion messages (Baseline v1.0 · module 6) ──
+    await this.ensurePromotionMessageTables();
+  }
+
+  /** internal/external message tables (module 6). */
+  private async ensurePromotionMessageTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "promotion_messages" (
+        "id" TEXT PRIMARY KEY,
+        "promotion_id" TEXT NOT NULL,
+        "scope" TEXT NOT NULL,
+        "title" TEXT, "body" TEXT NOT NULL,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "promotion_messages_promo_scope_idx" ON "promotion_messages"("promotion_id","scope")`,
+      `CREATE TABLE IF NOT EXISTS "promotion_message_sends" (
+        "id" TEXT PRIMARY KEY,
+        "message_id" TEXT NOT NULL REFERENCES "promotion_messages"("id") ON DELETE CASCADE,
+        "channel" TEXT NOT NULL,
+        "method" TEXT NOT NULL DEFAULT 'api',
+        "target" TEXT, "result" TEXT NOT NULL, "detail" TEXT,
+        "sent_by_id" TEXT,
+        "sent_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "promotion_message_sends_message_id_idx" ON "promotion_message_sends"("message_id")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('Promotion message tables ready');
   }
 
   /**

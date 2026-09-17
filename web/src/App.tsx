@@ -25,6 +25,7 @@ const OfficeVisitsPage = lazy(() => import('./pages/OfficeVisitsPage'));
 const HelpRequestsPage = lazy(() => import('./pages/HelpRequestsPage'));
 const NewsFeedPage = lazy(() => import('./pages/NewsFeedPage'));
 const PromotionsPage = lazy(() => import('./pages/PromotionsPage'));
+const PromotionMessagesPage = lazy(() => import('./pages/PromotionMessagesPage'));
 const RegulationsPage = lazy(() => import('./pages/RegulationsPage'));
 const AgencyLocationVerificationPage = lazy(() => import('./pages/AgencyLocationVerificationPage'));
 const VisitDetailPage = lazy(() => import('./pages/VisitDetailPage'));
@@ -171,6 +172,7 @@ export default function App() {
             <Route path="/help-requests" element={<HelpRequestsPage />} />
             <Route path="/news" element={<NewsFeedPage />} />
             <Route path="/promotions" element={<PromotionsPage />} />
+            <Route path="/promotion-messages" element={<PromotionMessagesPage />} />
             <Route path="/regulations" element={<RegulationsPage />} />
             <Route path="/employees" element={<EmployeesPage />} />
             <Route path="/staff-calendar" element={<StaffCalendarPage />} />
@@ -246,6 +248,7 @@ export default function App() {
             <Route path="/help-requests" element={<HelpRequestsPage />} />
             <Route path="/news" element={<NewsFeedPage />} />
             <Route path="/promotions" element={<PromotionsPage />} />
+            <Route path="/promotion-messages" element={<PromotionMessagesPage />} />
             <Route path="/regulations" element={<RegulationsPage />} />
             <Route path="/agency-location-verification" element={<AgencyLocationVerificationPage />} />
             <Route path="/price-list" element={<PriceListPage />} />
