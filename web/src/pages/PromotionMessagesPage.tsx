@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
+  Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
   MenuItem, Paper, Stack, Tab, Tabs, TextField, Typography,
 } from '@mui/material';
 import ForumIcon from '@mui/icons-material/Forum';
@@ -8,6 +8,10 @@ import SendIcon from '@mui/icons-material/Send';
 import LockIcon from '@mui/icons-material/Lock';
 import PublicIcon from '@mui/icons-material/Public';
 import { api, errMsg } from '../api/client';
+import { statusColor } from '../utils/status';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { CardSkeleton } from '../components/Skeletons';
 
 interface Promotion { id: string; title: string }
 interface Send { id: string; channel: string; method: string; result: string; detail: string | null; target: string | null; sentAt: string }
@@ -24,13 +28,16 @@ export default function PromotionMessagesPage() {
   const [promotions, setPromotions] = useState<Promotion[]>([]);
   const [promotionId, setPromotionId] = useState('');
   const [scope, setScope] = useState<'internal' | 'external'>('external');
+  const [promoErr, setPromoErr] = useState<string | null>(null);
 
-  useEffect(() => {
+  const loadPromotions = useCallback(() => {
+    setPromoErr(null);
     api.get<{ items?: Promotion[] } | Promotion[]>('/promotions').then((r) => {
       const list = Array.isArray(r.data) ? r.data : (r.data.items ?? []);
-      setPromotions(list); if (list[0]) setPromotionId(list[0].id);
-    }).catch(() => {});
+      setPromotions(list); if (list[0]) setPromotionId((cur) => cur || list[0].id);
+    }).catch((e) => setPromoErr(errMsg(e)));
   }, []);
+  useEffect(loadPromotions, [loadPromotions]);
 
   return (
     <Box>
@@ -45,6 +52,10 @@ export default function PromotionMessagesPage() {
         <Tab value="external" icon={<PublicIcon fontSize="small" />} iconPosition="start" label="External" />
         <Tab value="internal" icon={<LockIcon fontSize="small" />} iconPosition="start" label="Internal" />
       </Tabs>
+      {promoErr && <LoadError what="campaigns" error={promoErr} onRetry={loadPromotions} />}
+      {!promoErr && !promotionId && promotions.length === 0 && (
+        <EmptyState icon={<ForumIcon />} title="No campaigns yet" message="Promotion messages belong to a campaign. Create a campaign on the Promotions page first." />
+      )}
       {promotionId && <ScopePanel key={`${promotionId}-${scope}`} promotionId={promotionId} scope={scope} />}
     </Box>
   );
@@ -64,8 +75,8 @@ function ScopePanel({ promotionId, scope }: { promotionId: string; scope: 'inter
   }, [promotionId, scope]);
   useEffect(load, [load]);
 
-  if (loading) return <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box>;
-  if (err) return <Alert severity="warning">{err}</Alert>;
+  if (loading) return <CardSkeleton count={3} height={110} />;
+  if (err) return <LoadError what={`${scope} messages`} error={err} onRetry={load} />;
 
   return (
     <Box>
@@ -90,14 +101,20 @@ function ScopePanel({ promotionId, scope }: { promotionId: string; scope: 'inter
               <Stack direction="row" spacing={0.5} mt={1.5} flexWrap="wrap" useFlexGap>
                 {m.sends.map((s) => (
                   <Chip key={s.id} size="small"
-                    color={s.result === 'sent' ? 'success' : s.result === 'copied' ? 'info' : 'error'}
+                    color={s.result === 'copied' ? 'info' : statusColor(s.result)}
                     label={`${s.channel} · ${s.result}${s.detail ? ` · ${s.detail}` : ''}`} />
                 ))}
               </Stack>
             )}
           </Paper>
         ))}
-        {(data?.messages.length ?? 0) === 0 && <Paper sx={{ p: 6, textAlign: 'center', color: 'text.secondary', borderRadius: 3 }}>No {scope} messages</Paper>}
+        {(data?.messages.length ?? 0) === 0 && (
+          <Paper sx={{ borderRadius: 3 }}>
+            <EmptyState icon={<ForumIcon />} title={`No ${scope} messages yet`}
+              message={scope === 'internal' ? 'Write a note for the team about this campaign.' : 'Write a public message that can be sent to LINE, Email or Social.'}
+              onCreate={data?.can.write ? () => setCompose(true) : undefined} createLabel={`New ${scope} message`} />
+          </Paper>
+        )}
       </Stack>
 
       {compose && <ComposeDialog promotionId={promotionId} scope={scope} onClose={() => setCompose(false)} onDone={() => { setCompose(false); load(); }} />}
@@ -123,7 +140,7 @@ function ComposeDialog({ promotionId, scope, onClose, onDone }: { promotionId: s
         {err && <Alert severity="error" sx={{ mb: 2 }}>{err}</Alert>}
         <Stack spacing={2} sx={{ mt: 0.5 }}>
           <TextField size="small" label="Title (optional)" value={title} onChange={(e) => setTitle(e.target.value)} />
-          <TextField size="small" label="Message" multiline minRows={5} value={body} onChange={(e) => setBody(e.target.value)} />
+          <TextField size="small" label="Message" required multiline minRows={5} value={body} onChange={(e) => setBody(e.target.value)} />
         </Stack>
       </DialogContent>
       <DialogActions>
@@ -160,7 +177,7 @@ function SendDialog({ message, onClose, onDone }: { message: Message; onClose: (
           </TextField>
           {channel !== 'social' && (
             <TextField size="small" label={channel === 'email' ? 'Email addresses (comma-separated)' : 'LINE user ids (comma-separated)'}
-              value={target} onChange={(e) => setTarget(e.target.value)} multiline minRows={2} />
+              required value={target} onChange={(e) => setTarget(e.target.value)} multiline minRows={2} />
           )}
           {channel === 'social' && <Alert severity="info">No social integration yet — this copies the text and logs it as a manual post. Nothing is sent automatically.</Alert>}
         </Stack>

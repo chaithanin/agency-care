@@ -14,6 +14,11 @@ import PictureAsPdfRoundedIcon from '@mui/icons-material/PictureAsPdfRounded';
 import GridOnRoundedIcon from '@mui/icons-material/GridOnRounded';
 import { api, errMsg } from '../api/client';
 import { exportTableToPdf } from '../utils/exportPdf';
+import { statusColor } from '../utils/status';
+import { formatDateTime } from '../utils/format';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
 
 interface LineReport {
   summary: { total: number; sent: number; failed: number; skipped: number };
@@ -48,6 +53,7 @@ export default function LineHealthPage() {
   const [rep, setRep] = useState<LineReport | null>(null);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const [repErr, setRepErr] = useState<string | null>(null);
 
   const load = useCallback(() => {
     setLoading(true); setErr('');
@@ -60,17 +66,20 @@ export default function LineHealthPage() {
     const params: Record<string, string> = { limit: '2000' };
     if (from) params.from = from;
     if (to) params.to = to;
-    api.get<LineReport>('/notifications/line-report', { params }).then((r) => setRep(r.data)).catch(() => setRep(null));
+    setRepErr(null);
+    api.get<LineReport>('/notifications/line-report', { params }).then((r) => setRep(r.data)).catch((e) => { setRep(null); setRepErr(errMsg(e)); });
   }, [from, to]);
   useEffect(() => { loadReport(); }, [loadReport]);
 
-  const fmtDT = (s: string) => (s ? new Date(s).toLocaleString('en-GB') : '—');
+  const fmtDT = (s: string) => formatDateTime(s);
+  // CSV export keeps its original machine-friendly timestamp format.
+  const csvDT = (s: string) => (s ? new Date(s).toLocaleString('en-GB') : '—');
 
   const exportCsv = () => {
     if (!rep) return;
     const esc = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
     const head = ['Date/Time', 'Type', 'Recipient', 'Code', 'Role', 'Status', 'Message', 'Error'];
-    const lines = rep.rows.map((r) => [fmtDT(r.at), r.notifType, r.recipient, r.code, r.role, r.status, r.message, r.error].map(esc).join(','));
+    const lines = rep.rows.map((r) => [csvDT(r.at), r.notifType, r.recipient, r.code, r.role, r.status, r.message, r.error].map(esc).join(','));
     const csv = '﻿' + [head.join(','), ...lines].join('\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
@@ -139,7 +148,7 @@ export default function LineHealthPage() {
       </Typography>
 
       {testMsg && <Alert severity={/sent/i.test(testMsg) ? 'success' : 'warning'} sx={{ mb: 2 }} onClose={() => setTestMsg('')}>{testMsg}</Alert>}
-      {err && <Alert severity="error" sx={{ mb: 2 }}>{err}</Alert>}
+      {err && <LoadError what="the LINE health check" error={err} onRetry={load} />}
 
       {loading && !h ? (
         <Box sx={{ p: 5, textAlign: 'center' }}><CircularProgress /></Box>
@@ -267,8 +276,12 @@ export default function LineHealthPage() {
             </Stack>
 
             <Box id="line-report-table" sx={{ overflowX: 'auto' }}>
-              {!rep ? <Box sx={{ p: 3, textAlign: 'center' }}><CircularProgress size={22} /></Box>
-                : rep.rows.length === 0 ? <Box sx={{ p: 3, textAlign: 'center', color: 'text.secondary' }}>No LINE messages sent in this period yet.</Box>
+              {repErr ? <LoadError compact what="the sending report" error={repErr} onRetry={loadReport} />
+                : !rep ? <Table size="small"><TableBody><TableSkeleton rows={4} cols={6} /></TableBody></Table>
+                : rep.rows.length === 0 ? (
+                  <EmptyState title={from || to ? 'No LINE messages in this period' : 'No LINE messages sent yet'}
+                    message={from || to ? 'Nothing was sent between these dates. Widen or clear the date range.' : 'Messages sent through the LINE OA will be listed here with their delivery status.'} />
+                )
                   : (
                     <Table size="small" sx={{ minWidth: 760 }}>
                       <TableHead>
@@ -284,7 +297,7 @@ export default function LineHealthPage() {
                             <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.recipient}{r.code ? ` (${r.code})` : ''}</TableCell>
                             <TableCell>{r.role}</TableCell>
                             <TableCell>
-                              <Chip size="small" color={r.status === 'sent' ? 'success' : r.status === 'failed' ? 'error' : 'default'} label={r.status} />
+                              <Chip size="small" color={statusColor(r.status)} label={r.status} />
                             </TableCell>
                             <TableCell sx={{ maxWidth: 320 }}>
                               <Typography variant="body2" noWrap title={r.message}>{r.message}</Typography>

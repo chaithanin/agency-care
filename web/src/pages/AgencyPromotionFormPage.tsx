@@ -17,8 +17,13 @@ import { api, errMsg } from '../api/client';
 import PromotionLetter from '../components/promotion/PromotionLetter';
 import {
   type AgencyPromotion, type DocumentBranding, type PromotionOffer,
-  OFFER_UNITS, TYPE_LABEL, longDate, shortDate,
+  OFFER_UNITS, TYPE_LABEL,
 } from '../utils/promotionDoc';
+import { formatDate } from '../utils/format';
+import { confirmAction } from '../components/confirm';
+import LoadError from '../components/LoadError';
+
+const LONG_DATE: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long', year: 'numeric' };
 
 interface AgencyOption {
   id: string; code?: string; name: string;
@@ -81,7 +86,10 @@ export default function AgencyPromotionFormPage() {
   const [loading, setLoading] = useState(isEdit);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [touched, setTouched] = useState(false);
   const [preview, setPreview] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const dirty = useRef(false);
 
   const patch = useCallback((p: Partial<FormState>) => {
@@ -143,10 +151,11 @@ export default function AgencyPromotionFormPage() {
           offeredByName: p.offeredByName ?? '',
         });
         dirty.current = false;
+        setLoadErr(null);
       })
-      .catch((e) => setErr(errMsg(e)))
+      .catch((e) => setLoadErr(errMsg(e)))
       .finally(() => setLoading(false));
-  }, [id, isEdit, qs]);
+  }, [id, isEdit, qs, reloadKey]);
 
   // เงื่อนไขมาตรฐาน: เติมให้อัตโนมัติเมื่อยังว่าง
   useEffect(() => {
@@ -205,11 +214,12 @@ export default function AgencyPromotionFormPage() {
   }, [form.startDate, form.endDate]);
 
   const validate = (): string => {
-    if (!form.agencyId) return 'Select an Agency';
-    if (form.title.trim().length < 2) return 'Promotion Title is required';
+    if (!form.agencyId) return 'Select the agency this promotion is for';
+    if (form.title.trim().length < 2) return 'Enter the promotion title (at least 2 characters)';
     if (!form.offers.length) return 'Add at least one offer';
-    if (!form.projects.length) return 'Select at least one project';
-    if (!form.startDate || !form.endDate) return 'Start Date and End Date are required';
+    if (!form.projects.length) return 'Select at least one applicable project';
+    if (!form.startDate) return 'Enter the start date';
+    if (!form.endDate) return 'Enter the end date';
     if (dateError) return dateError;
     if (form.promotionType === 'custom' && !form.customType.trim()) return 'Enter a name for the custom promotion type';
     for (const o of form.offers) {
@@ -217,6 +227,7 @@ export default function AgencyPromotionFormPage() {
         return 'Every offer needs a value, or a description when the unit is text';
       }
       if (o.offerValue != null && Number(o.offerValue) < 0) return 'Offer value cannot be negative';
+      if (o.offerUnit === '%' && o.offerValue != null && Number(o.offerValue) > 100) return 'A percentage offer must be between 0 and 100';
     }
     return '';
   };
@@ -237,6 +248,7 @@ export default function AgencyPromotionFormPage() {
 
   const save = async (submitForApproval: boolean) => {
     const problem = validate();
+    setTouched(true);
     if (problem) { setErr(problem); return; }
     setSaving(true);
     setErr('');
@@ -254,8 +266,8 @@ export default function AgencyPromotionFormPage() {
     }
   };
 
-  const leave = () => {
-    if (dirty.current && !window.confirm('You have unsaved changes. Leave this page?')) return;
+  const leave = async () => {
+    if (dirty.current && !(await confirmAction({ title: 'Leave without saving?', message: 'The changes you made to this promotion will be lost.', confirmLabel: 'Leave', cancelLabel: 'Keep editing', destructive: true }))) return;
     navigate('/agency-care/promotions');
   };
 
@@ -288,6 +300,7 @@ export default function AgencyPromotionFormPage() {
   }, [form, agency, existing]);
 
   if (loading) return <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box>;
+  if (isEdit && loadErr) return <Box sx={{ p: 2 }}><LoadError what="this promotion" error={loadErr} onRetry={() => setReloadKey((k) => k + 1)} /></Box>;
 
   return (
     <Box sx={{ pb: 10 }}>
@@ -319,7 +332,8 @@ export default function AgencyPromotionFormPage() {
                   onChange={(_, v) => applyAgency(v)}
                   getOptionLabel={(o) => (o.code ? `${o.name} (${o.code})` : o.name)}
                   isOptionEqualToValue={(o, v) => o.id === v.id}
-                  renderInput={(p) => <TextField {...p} label="Agency Name *" size="small" />}
+                  renderInput={(p) => <TextField {...p} label="Agency Name" required size="small"
+                    error={touched && !form.agencyId} helperText={touched && !form.agencyId ? 'Select the agency this promotion is for' : undefined} />}
                 />
               </Grid>
               <Grid item xs={12} md={3}>
@@ -354,7 +368,8 @@ export default function AgencyPromotionFormPage() {
                   value={existing?.promotionNumber ?? 'Issued automatically (AGP-YYYY-NNNN)'} disabled />
               </Grid>
               <Grid item xs={12} md={8}>
-                <TextField fullWidth size="small" label="Promotion Title *" value={form.title}
+                <TextField fullWidth size="small" label="Promotion Title" required value={form.title}
+                  error={touched && form.title.trim().length < 2} helperText={touched && form.title.trim().length < 2 ? 'Enter the promotion title' : undefined}
                   onChange={(e) => patch({ title: e.target.value })}
                   placeholder="Joint Venture As VIP Promotion" />
               </Grid>
@@ -363,14 +378,15 @@ export default function AgencyPromotionFormPage() {
                   onChange={(e) => patch({ subtitle: e.target.value })} />
               </Grid>
               <Grid item xs={12} md={4}>
-                <TextField select fullWidth size="small" label="Promotion Type *" value={form.promotionType}
+                <TextField select fullWidth size="small" label="Promotion Type" required value={form.promotionType}
                   onChange={(e) => patch({ promotionType: e.target.value })}>
                   {Object.entries(TYPE_LABEL).map(([k, v]) => <MenuItem key={k} value={k}>{v}</MenuItem>)}
                 </TextField>
               </Grid>
               <Grid item xs={12} md={4}>
                 <TextField fullWidth size="small" label="Custom Type" value={form.customType}
-                  disabled={form.promotionType !== 'custom'}
+                  disabled={form.promotionType !== 'custom'} required={form.promotionType === 'custom'}
+                  error={touched && form.promotionType === 'custom' && !form.customType.trim()}
                   onChange={(e) => patch({ customType: e.target.value })} />
               </Grid>
               {!isEdit && templates.length > 0 && (
@@ -407,7 +423,7 @@ export default function AgencyPromotionFormPage() {
                       <TextField
                         fullWidth size="small" type="number" label="Value"
                         value={o.offerValue ?? ''} disabled={o.offerUnit === 'text'}
-                        inputProps={{ min: 0 }}
+                        inputProps={{ min: 0, max: o.offerUnit === '%' ? 100 : undefined }}
                         onChange={(e) => setOffer(i, { offerValue: e.target.value === '' ? undefined : Number(e.target.value) })}
                       />
                     </Grid>
@@ -491,20 +507,21 @@ export default function AgencyPromotionFormPage() {
           <Section title="Validity Period" subtitle="The status is calculated from this date range automatically">
             <Grid container spacing={2} alignItems="center">
               <Grid item xs={12} md={4}>
-                <TextField fullWidth size="small" type="date" label="Start Date *" InputLabelProps={{ shrink: true }}
+                <TextField fullWidth size="small" type="date" label="Start Date" required InputLabelProps={{ shrink: true }}
+                  error={touched && !form.startDate} helperText={touched && !form.startDate ? 'Enter the start date' : undefined}
                   value={form.startDate} onChange={(e) => patch({ startDate: e.target.value })} />
               </Grid>
               <Grid item xs={12} md={4}>
-                <TextField fullWidth size="small" type="date" label="End Date *" InputLabelProps={{ shrink: true }}
+                <TextField fullWidth size="small" type="date" label="End Date" required InputLabelProps={{ shrink: true }}
                   value={form.endDate} onChange={(e) => patch({ endDate: e.target.value })}
-                  error={Boolean(dateError)} helperText={dateError} />
+                  error={Boolean(dateError) || (touched && !form.endDate)} helperText={dateError || (touched && !form.endDate ? 'Enter the end date' : undefined)} />
               </Grid>
               <Grid item xs={12} md={4}>
                 <Paper variant="outlined" sx={{ p: 1.2, borderRadius: 2 }}>
                   <Typography variant="caption" color="text.secondary">Validity Period</Typography>
                   <Typography variant="body2" fontWeight={700}>
                     {form.startDate && form.endDate
-                      ? `${longDate(form.startDate)} – ${longDate(form.endDate)}`
+                      ? `${formatDate(form.startDate, LONG_DATE)} – ${formatDate(form.endDate, LONG_DATE)}`
                       : '—'}
                   </Typography>
                   <Typography variant="caption" color="text.secondary">
@@ -573,10 +590,10 @@ export default function AgencyPromotionFormPage() {
             <Section title="Approval Information">
               <Stack spacing={0.8}>
                 <Row label="Created By" value={existing.createdBy?.name ?? '—'} />
-                <Row label="Created Date" value={shortDate(existing.createdAt)} />
+                <Row label="Created Date" value={formatDate(existing.createdAt)} />
                 <Row label="Approved By" value={existing.approvedBy?.name ?? '—'} />
-                <Row label="Approved Date" value={existing.approvedAt ? shortDate(existing.approvedAt) : '—'} />
-                <Row label="Last Updated" value={shortDate(existing.updatedAt)} />
+                <Row label="Approved Date" value={formatDate(existing.approvedAt)} />
+                <Row label="Last Updated" value={formatDate(existing.updatedAt)} />
               </Stack>
             </Section>
           )}

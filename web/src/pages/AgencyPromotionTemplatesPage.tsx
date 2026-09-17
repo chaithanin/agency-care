@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Alert, Autocomplete, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
-  Grid, IconButton, LinearProgress, MenuItem, Paper, Stack, Table, TableBody, TableCell,
+  Grid, IconButton, MenuItem, Paper, Stack, Table, TableBody, TableCell,
   TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
@@ -15,6 +15,10 @@ import { useAuth } from '../auth/AuthContext';
 import {
   type PromotionOffer, OFFER_UNITS, TYPE_LABEL, isPromotionAdmin, offerText,
 } from '../utils/promotionDoc';
+import { confirmAction } from '../components/confirm';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
 
 interface Template {
   id: string;
@@ -46,6 +50,9 @@ export default function AgencyPromotionTemplatesPage() {
   const [projects, setProjects] = useState<ProjectOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [formErr, setFormErr] = useState('');
+  const [touched, setTouched] = useState(false);
   const [editing, setEditing] = useState<Template | null>(null);
   const [form, setForm] = useState(blank());
   const [open, setOpen] = useState(false);
@@ -54,8 +61,8 @@ export default function AgencyPromotionTemplatesPage() {
   const load = useCallback(() => {
     setLoading(true);
     api.get('/agency-promotions/templates')
-      .then((r) => setRows(r.data))
-      .catch((e) => setErr(errMsg(e)))
+      .then((r) => { setRows(r.data); setLoadErr(null); })
+      .catch((e) => setLoadErr(errMsg(e)))
       .finally(() => setLoading(false));
   }, []);
 
@@ -64,7 +71,7 @@ export default function AgencyPromotionTemplatesPage() {
     api.get('/agency-promotions/meta/projects').then((r) => setProjects(r.data)).catch(() => {});
   }, [load]);
 
-  const openNew = () => { setEditing(null); setForm(blank()); setOpen(true); };
+  const openNew = () => { setEditing(null); setForm(blank()); setFormErr(''); setTouched(false); setOpen(true); };
   const openEdit = (t: Template) => {
     setEditing(t);
     setForm({
@@ -72,11 +79,19 @@ export default function AgencyPromotionTemplatesPage() {
       offers: t.offers?.length ? t.offers : blank().offers,
       projectIds: t.projectIds ?? [], terms: t.terms ?? '',
     });
+    setFormErr(''); setTouched(false);
     setOpen(true);
   };
 
   const save = async () => {
-    setBusy(true); setErr('');
+    setTouched(true);
+    if (!form.name.trim()) { setFormErr('Enter a template name.'); return; }
+    if (!form.title.trim()) { setFormErr('Enter the promotion title.'); return; }
+    for (const o of form.offers) {
+      if (o.offerValue != null && Number(o.offerValue) < 0) { setFormErr('Offer values can\'t be negative.'); return; }
+      if (o.offerUnit === '%' && o.offerValue != null && Number(o.offerValue) > 100) { setFormErr('A percentage offer must be between 0 and 100.'); return; }
+    }
+    setBusy(true); setFormErr('');
     try {
       const body = {
         ...form,
@@ -91,11 +106,11 @@ export default function AgencyPromotionTemplatesPage() {
       if (editing) await api.put(`/agency-promotions/templates/${editing.id}`, body);
       else await api.post('/agency-promotions/templates', body);
       setOpen(false); load();
-    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+    } catch (e) { setFormErr(errMsg(e)); } finally { setBusy(false); }
   };
 
   const remove = async (t: Template) => {
-    if (!window.confirm(`Deactivate the template "${t.name}"?`)) return;
+    if (!(await confirmAction({ title: `Deactivate the template "${t.name}"?`, message: 'It will no longer be offered when creating a promotion. Promotions already created from it are not affected.', confirmLabel: 'Deactivate', destructive: true }))) return;
     try { await api.delete(`/agency-promotions/templates/${t.id}`); load(); }
     catch (e) { setErr(errMsg(e)); }
   };
@@ -120,12 +135,15 @@ export default function AgencyPromotionTemplatesPage() {
 
       {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
 
-      {loading ? <LinearProgress /> : rows.length === 0 ? (
-        <Paper variant="outlined" sx={{ p: 6, textAlign: 'center', borderRadius: 2, borderStyle: 'dashed' }}>
-          <Typography fontWeight={700} sx={{ mb: 0.5 }}>No templates yet</Typography>
-          <Typography variant="body2" color="text.secondary">
-            Create a template when several agencies receive the same set of offers
-          </Typography>
+      {loadErr ? <LoadError what="promotion templates" error={loadErr} onRetry={load} /> : loading ? (
+        <Paper variant="outlined">
+          <Table size="small"><TableBody><TableSkeleton rows={5} cols={5} /></TableBody></Table>
+        </Paper>
+      ) : rows.length === 0 ? (
+        <Paper variant="outlined" sx={{ borderRadius: 2, borderStyle: 'dashed' }}>
+          <EmptyState icon={<LibraryBooksRoundedIcon />} title="No templates yet"
+            message="Create a template when several agencies receive the same set of offers."
+            onCreate={admin ? openNew : undefined} createLabel="New Template" />
         </Paper>
       ) : (
         <Paper variant="outlined">
@@ -175,13 +193,16 @@ export default function AgencyPromotionTemplatesPage() {
       <Dialog open={open} onClose={() => setOpen(false)} maxWidth="md" fullWidth>
         <DialogTitle>{editing ? 'Edit template' : 'New template'}</DialogTitle>
         <DialogContent>
+          {formErr && <Alert severity="error" sx={{ mt: 1 }} onClose={() => setFormErr('')}>{formErr}</Alert>}
           <Grid container spacing={2} sx={{ mt: 0 }}>
             <Grid item xs={12} md={5}>
-              <TextField fullWidth size="small" label="Template Name *" value={form.name}
+              <TextField fullWidth size="small" label="Template Name" required value={form.name}
+                error={touched && !form.name.trim()} helperText={touched && !form.name.trim() ? 'Enter a template name' : undefined}
                 onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Q4 VIP Agency Promotion" />
             </Grid>
             <Grid item xs={12} md={7}>
-              <TextField fullWidth size="small" label="Promotion Title *" value={form.title}
+              <TextField fullWidth size="small" label="Promotion Title" required value={form.title}
+                error={touched && !form.title.trim()} helperText={touched && !form.title.trim() ? 'Enter the promotion title' : undefined}
                 onChange={(e) => setForm({ ...form, title: e.target.value })} />
             </Grid>
             <Grid item xs={12} md={5}>
@@ -212,6 +233,7 @@ export default function AgencyPromotionTemplatesPage() {
                     {Object.entries(TYPE_LABEL).map(([k, v]) => <MenuItem key={k} value={k}>{v}</MenuItem>)}
                   </TextField>
                   <TextField size="small" type="number" label="Value" sx={{ width: 130 }}
+                    inputProps={{ min: 0, max: o.offerUnit === '%' ? 100 : undefined }}
                     value={o.offerValue ?? ''} disabled={o.offerUnit === 'text'}
                     onChange={(e) => setOffer(i, { offerValue: e.target.value === '' ? undefined : Number(e.target.value) })} />
                   <TextField select size="small" label="Unit" sx={{ width: 110 }} value={o.offerUnit ?? 'THB'}
@@ -250,7 +272,7 @@ export default function AgencyPromotionTemplatesPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpen(false)}>Cancel</Button>
-          <Button variant="contained" disabled={busy || !form.name || !form.title} onClick={save}>Save</Button>
+          <Button variant="contained" disabled={busy} onClick={save}>Save</Button>
         </DialogActions>
       </Dialog>
     </Box>

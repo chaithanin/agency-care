@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Box, Paper, Stack, Typography, Chip, Button, IconButton, Divider, TextField, MenuItem,
-  Dialog, DialogTitle, DialogContent, DialogActions, CircularProgress, Alert, Grid,
+  Dialog, DialogTitle, DialogContent, DialogActions, Alert, Grid,
   ToggleButtonGroup, ToggleButton, Link as MuiLink, Switch, FormControlLabel, Snackbar,
 } from '@mui/material';
 import CampaignIcon from '@mui/icons-material/Campaign';
@@ -20,6 +20,11 @@ import SendIcon from '@mui/icons-material/Send';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useRealtime } from '../realtime/realtime';
+import { statusColor } from '../utils/status';
+import { formatDateTime } from '../utils/format';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { ListSkeleton } from '../components/Skeletons';
 
 interface Attachment { url: string; name?: string }
 interface Ann {
@@ -37,9 +42,10 @@ const CAT_LABEL: Record<string, string> = {
   project_update: 'Project Update', meeting: 'Meeting', training: 'Training', event: 'Event',
   policy: 'Policy', maintenance: 'System Maintenance', emergency: 'Emergency', general: 'General Notice',
 };
-const PRIORITY_COLOR: Record<string, 'info' | 'warning' | 'error' | 'default'> = {
-  normal: 'default', important: 'warning', urgent: 'error', critical: 'error',
-};
+// Announcement priorities use their own words; map them onto the shared priority scale
+// (normal ≈ low, important ≈ medium, critical ≈ urgent) so the colors match the rest of the app.
+const PRIORITY_ALIAS: Record<string, string> = { normal: 'low', important: 'medium', critical: 'urgent' };
+const priorityColor = (p: string) => statusColor(PRIORITY_ALIAS[p] ?? p, 'priority');
 const AUDIENCE_ROLES = ['sales', 'closer', 'agency_support', 'agency_support_manager', 'businessman', 'manager', 'admin', 'hr', 'marketing', 'super_admin'];
 
 export default function NewsFeedPage() {
@@ -50,6 +56,7 @@ export default function NewsFeedPage() {
   const [rows, setRows] = useState<Ann[]>([]);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
+  const [loadErr, setLoadErr] = useState<string | null>(null);
   const [detail, setDetail] = useState<Ann | null>(null);
   const [comment, setComment] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
@@ -60,13 +67,13 @@ export default function NewsFeedPage() {
   const bookmarked = sp.get('bookmarked') === 'true';
 
   const load = useCallback(() => {
-    setLoading(true); setErr('');
+    setLoading(true);
     const params: Record<string, string> = {};
     if (category) params.category = category;
     if (search) params.search = search;
     if (bookmarked) params.bookmarked = 'true';
     api.get<Ann[]>('/announcements', { params })
-      .then((r) => setRows(r.data ?? [])).catch((e) => setErr(errMsg(e))).finally(() => setLoading(false));
+      .then((r) => { setRows(r.data ?? []); setLoadErr(null); }).catch((e) => setLoadErr(errMsg(e))).finally(() => setLoading(false));
   }, [category, search, bookmarked]);
   useEffect(() => { load(); }, [load]);
   useRealtime(['announcements'], () => load());
@@ -98,7 +105,7 @@ export default function NewsFeedPage() {
     try { const { data } = await api.get(`/announcements/${a.id}/stats`); setStatsFor({ ...data, title: a.title }); }
     catch (e) { setErr(errMsg(e)); }
   };
-  const fmt = (d?: string) => (d ? new Date(d).toLocaleString([], { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
+  const fmt = (d?: string) => (d ? formatDateTime(d) : '');
 
   return (
     <Box sx={{ maxWidth: 860, mx: 'auto' }}>
@@ -129,10 +136,19 @@ export default function NewsFeedPage() {
         </ToggleButtonGroup>
       </Stack>
 
-      {loading ? (
-        <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box>
+      {loadErr ? (
+        <LoadError what="announcements" error={loadErr} onRetry={load} />
+      ) : loading && rows.length === 0 ? (
+        <Paper><ListSkeleton rows={4} /></Paper>
       ) : rows.length === 0 ? (
-        <Paper sx={{ p: 6, textAlign: 'center', color: 'text.secondary' }}>No announcements.</Paper>
+        <Paper>
+          {category || search || bookmarked
+            ? <EmptyState icon={<CampaignIcon />} title="No matching announcements"
+                message={bookmarked ? 'You have no bookmarked announcements here. Switch to All or clear the search and category.' : 'Try a different search, or clear the category filter.'} />
+            : <EmptyState icon={<CampaignIcon />} title="No announcements yet"
+                message={canAuthor ? 'Publish an announcement to share news with the team.' : 'Company news will show up here when it is published.'}
+                onCreate={canAuthor ? () => setCreateOpen(true) : undefined} createLabel="New Announcement" />}
+        </Paper>
       ) : (
         <Stack spacing={2}>
           {rows.map((a) => (
@@ -149,7 +165,7 @@ export default function NewsFeedPage() {
                   {a.status === 'draft' && <Chip size="small" color="warning" label="⚠️ Draft — ยังไม่เผยแพร่" />}
                   {a.status === 'scheduled' && <Chip size="small" color="info" variant="outlined" label="⏰ ตั้งเวลาเผยแพร่" />}
                   <Chip size="small" label={CAT_LABEL[a.category] ?? a.category} />
-                  {a.priority !== 'normal' && <Chip size="small" color={PRIORITY_COLOR[a.priority]} label={a.priority} />}
+                  {a.priority !== 'normal' && <Chip size="small" color={priorityColor(a.priority)} label={a.priority} />}
                   {a.requireAck && !a.isAcknowledged && <Chip size="small" color="error" variant="outlined" label="Acknowledge required" />}
                   {a.status === 'published' && !a.isRead && <Chip size="small" color="primary" variant="outlined" label="New" />}
                 </Stack>
@@ -196,7 +212,7 @@ export default function NewsFeedPage() {
             <DialogTitle sx={{ pb: 1 }}>
               <Stack direction="row" spacing={0.7} flexWrap="wrap" alignItems="center" mb={0.5}>
                 <Chip size="small" label={CAT_LABEL[detail.category] ?? detail.category} />
-                {detail.priority !== 'normal' && <Chip size="small" color={PRIORITY_COLOR[detail.priority]} label={detail.priority} />}
+                {detail.priority !== 'normal' && <Chip size="small" color={priorityColor(detail.priority)} label={detail.priority} />}
               </Stack>
               <Typography variant="h6" fontWeight={800}>{detail.title}</Typography>
               <Typography variant="caption" color="text.secondary">{detail.authorName} · {fmt(detail.publishedAt)}</Typography>
@@ -321,6 +337,8 @@ function CreateAnnouncementDialog({ open, onClose, onSaved }: { open: boolean; o
   };
 
   const submit = async (publishNow: boolean) => {
+    if (!title.trim()) { setErr('Enter a title for the announcement.'); setPreview(false); return; }
+    if (publishAt && expiredAt && expiredAt <= publishAt) { setErr('The expiry date must be after the scheduled publish time.'); setPreview(false); return; }
     setBusy(true); setErr('');
     try {
       const { data } = await api.post<{ id: string }>('/announcements', {
@@ -351,7 +369,7 @@ function CreateAnnouncementDialog({ open, onClose, onSaved }: { open: boolean; o
         {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
         {!preview ? (
         <Stack spacing={2} sx={{ mt: 0.5 }}>
-          <TextField size="small" fullWidth label="Title *" value={title} onChange={(e) => setTitle(e.target.value)} />
+          <TextField size="small" fullWidth label="Title" required value={title} onChange={(e) => setTitle(e.target.value)} />
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
             <TextField select size="small" fullWidth label="Category" value={category} onChange={(e) => setCategory(e.target.value)}>
               {Object.entries(CAT_LABEL).map(([k, v]) => <MenuItem key={k} value={k}>{v}</MenuItem>)}
@@ -412,7 +430,7 @@ function CreateAnnouncementDialog({ open, onClose, onSaved }: { open: boolean; o
                 <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap alignItems="center" mb={0.5}>
                   {isPinned && <PushPinIcon fontSize="small" color="warning" />}
                   <Chip size="small" label={CAT_LABEL[category] ?? category} />
-                  {priority !== 'normal' && <Chip size="small" color={PRIORITY_COLOR[priority]} label={priority} />}
+                  {priority !== 'normal' && <Chip size="small" color={priorityColor(priority)} label={priority} />}
                   {requireAck && <Chip size="small" color="error" variant="outlined" label="Acknowledge required" />}
                 </Stack>
                 <Typography variant="h6" fontWeight={800}>{title || '(no title)'}</Typography>

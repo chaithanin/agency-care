@@ -10,7 +10,13 @@ import LinkOffRoundedIcon from '@mui/icons-material/LinkOffRounded';
 import AutorenewRoundedIcon from '@mui/icons-material/AutorenewRounded';
 import FactCheckRoundedIcon from '@mui/icons-material/FactCheckRounded';
 import { useSearchParams, useNavigate } from 'react-router-dom';
-import { api } from '../../api/client';
+import { api, errMsg } from '../../api/client';
+import { statusColor } from '../../utils/status';
+import { formatDate } from '../../utils/format';
+import { confirmAction } from '../../components/confirm';
+import EmptyState from '../../components/EmptyState';
+import LoadError from '../../components/LoadError';
+import { TableSkeleton } from '../../components/Skeletons';
 import { toast } from '../../components/toast';
 import { useRealtime } from '../../realtime/realtime';
 import { PLATFORMS, PLATFORM_META, Platform } from './platforms';
@@ -21,25 +27,32 @@ interface Account {
   lastSyncAt?: string; createdAt: string; canPublish: boolean;
 }
 
-// Central account STATUS → label/color (change request item 8).
-const ACCOUNT_STATUS: Record<string, { label: string; color: 'success' | 'warning' | 'error' | 'default' }> = {
-  active: { label: '● Connected', color: 'success' },
-  token_expired: { label: '⚠ Token Expired', color: 'warning' },
-  reauth_required: { label: '⚠ Reauthorization Required', color: 'warning' },
-  disconnected: { label: '○ Disconnected', color: 'default' },
-  error: { label: '✕ Error', color: 'error' },
+// Account STATUS wording (change request item 8). Colors come from the shared status map.
+const ACCOUNT_STATUS_LABEL: Record<string, string> = {
+  active: '● Connected',
+  token_expired: '⚠ Token Expired',
+  reauth_required: '⚠ Reauthorization Required',
+  disconnected: '○ Disconnected',
+  error: '✕ Error',
 };
 
 /** Settings → Integrations → Social Media. THE ONLY place accounts are connected/disconnected. */
 export default function SocialSettingsPage() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [addAnchor, setAddAnchor] = useState<null | HTMLElement>(null);
   const [sp, setSp] = useSearchParams();
   const navigate = useNavigate();
 
-  const load = () => { setLoading(true); api.get<Account[]>('/social/accounts').then((r) => setAccounts(r.data ?? [])).catch(() => {}).finally(() => setLoading(false)); };
+  const load = () => {
+    setLoading(true);
+    api.get<Account[]>('/social/accounts')
+      .then((r) => { setAccounts(r.data ?? []); setError(null); })
+      .catch((e) => setError(errMsg(e)))
+      .finally(() => setLoading(false));
+  };
   useEffect(load, []);
   useRealtime('social', load);
 
@@ -51,17 +64,21 @@ export default function SocialSettingsPage() {
   const connect = async (platform: Platform) => {
     setAddAnchor(null);
     try { const { data } = await api.get<{ url: string }>(`/social/oauth/${platform}/connect`); window.location.href = data.url; }
-    catch (e: any) { toast.error(e?.response?.data?.message ?? 'Could not start connection'); }
+    catch (e) { toast.error(errMsg(e)); }
   };
   const seedMock = async (platform: Platform) => {
     setAddAnchor(null);
     try { await api.post(`/social/accounts/seed-mock?platform=${platform}`); toast.success(`Mock ${platform} account added`); load(); }
-    catch (e: any) { toast.error(e?.response?.data?.message ?? 'Failed'); }
+    catch (e) { toast.error(errMsg(e)); }
   };
-  const test = async (id: string) => { setBusy(id); try { const { data } = await api.post<{ ok: boolean }>(`/social/accounts/${id}/test`); toast[data.ok ? 'success' : 'error'](data.ok ? 'Connection OK' : 'Connection failed'); } catch { toast.error('Test failed'); } finally { setBusy(null); load(); } };
-  const disconnect = async (id: string) => { setBusy(id); try { await api.delete(`/social/accounts/${id}`); toast.success('Disconnected (post history kept)'); } catch { toast.error('Failed'); } finally { setBusy(null); load(); } };
+  const test = async (id: string) => { setBusy(id); try { const { data } = await api.post<{ ok: boolean }>(`/social/accounts/${id}/test`); toast[data.ok ? 'success' : 'error'](data.ok ? 'Connection OK' : 'Connection failed'); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(null); load(); } };
+  const disconnect = async (a: Account) => {
+    if (!(await confirmAction({ title: `Disconnect ${a.accountName}?`, message: 'You won\'t be able to publish to this account until it is connected again. Post history is kept.', confirmLabel: 'Disconnect', destructive: true }))) return;
+    setBusy(a.id);
+    try { await api.delete(`/social/accounts/${a.id}`); toast.success('Disconnected (post history kept)'); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(null); load(); }
+  };
 
-  const fmt = (d?: string) => (d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
+  const fmt = (d?: string) => formatDate(d);
   const byPlatform = (p: Platform) => accounts.filter((a) => a.platform === p);
 
   return (
@@ -97,7 +114,8 @@ export default function SocialSettingsPage() {
       </Stack>
 
       {/* Management table */}
-      <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden' }}>
+      {error && <LoadError what="social accounts" error={error} onRetry={load} />}
+      {!error && <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden' }}>
         <TableContainer>
           <Table size="small">
             <TableHead>
@@ -107,10 +125,14 @@ export default function SocialSettingsPage() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {loading && <TableRow><TableCell colSpan={8} align="center"><CircularProgress size={22} sx={{ my: 2 }} /></TableCell></TableRow>}
-              {!loading && accounts.length === 0 && <TableRow><TableCell colSpan={8}><Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', py: 3 }}>No accounts connected yet. Use “Connect Account”.</Typography></TableCell></TableRow>}
+              {loading && !accounts.length && <TableSkeleton rows={3} cols={8} />}
+              {!loading && accounts.length === 0 && (
+                <TableRow><TableCell colSpan={8} sx={{ p: 0 }}>
+                  <EmptyState icon={<LinkRoundedIcon />} title="No accounts connected yet" message="Connect a Facebook Page, Instagram, TikTok or X account to start publishing from the Social Media page." />
+                </TableCell></TableRow>
+              )}
               {accounts.map((a) => {
-                const s = ACCOUNT_STATUS[a.status] ?? { label: a.status, color: 'default' as const };
+                const s = { label: ACCOUNT_STATUS_LABEL[a.status] ?? a.status, color: statusColor(a.status) };
                 const needsReauth = a.status === 'reauth_required' || a.status === 'token_expired';
                 return (
                   <TableRow key={a.id} hover>
@@ -134,7 +156,7 @@ export default function SocialSettingsPage() {
                             ? <Tooltip title="Reconnect"><IconButton size="small" color="warning" onClick={() => connect(a.platform)}><AutorenewRoundedIcon fontSize="small" /></IconButton></Tooltip>
                             : <Tooltip title="Test connection"><IconButton size="small" onClick={() => test(a.id)}><FactCheckRoundedIcon fontSize="small" /></IconButton></Tooltip>}
                           <Tooltip title="Refresh"><IconButton size="small" onClick={() => test(a.id)}><RefreshRoundedIcon fontSize="small" /></IconButton></Tooltip>
-                          <Tooltip title="Disconnect"><IconButton size="small" color="error" onClick={() => disconnect(a.id)}><LinkOffRoundedIcon fontSize="small" /></IconButton></Tooltip>
+                          <Tooltip title="Disconnect"><IconButton size="small" color="error" onClick={() => disconnect(a)}><LinkOffRoundedIcon fontSize="small" /></IconButton></Tooltip>
                         </Stack>
                       )}
                     </TableCell>
@@ -144,7 +166,7 @@ export default function SocialSettingsPage() {
             </TableBody>
           </Table>
         </TableContainer>
-      </Paper>
+      </Paper>}
     </Box>
   );
 }

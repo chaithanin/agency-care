@@ -2,13 +2,16 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   IconButton, Badge, Popover, Box, Typography, List, ListItemButton,
-  ListItemText, Divider, Button, Tooltip, Stack, Chip, CircularProgress,
+  ListItemText, Divider, Button, Tooltip, Stack, Chip,
 } from '@mui/material';
 import NotificationsRoundedIcon from '@mui/icons-material/NotificationsRounded';
 import NotificationsNoneRoundedIcon from '@mui/icons-material/NotificationsNoneRounded';
 import DoneAllRoundedIcon from '@mui/icons-material/DoneAllRounded';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
 import { subscribeRealtime } from '../realtime/realtime';
+import { formatDate } from '../utils/format';
+import LoadError from './LoadError';
+import { ListSkeleton } from './Skeletons';
 
 interface Notif { id: string; title: string; body: string; type: string; read: boolean; link?: string; createdAt: string; }
 
@@ -26,7 +29,7 @@ function timeAgo(dateStr: string): string {
   if (diff < 1) return 'just now';
   if (diff < 60) return `${diff}m ago`;
   if (diff < 1440) return `${Math.round(diff / 60)}h ago`;
-  return new Date(dateStr).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  return formatDate(dateStr, { day: 'numeric', month: 'short' });
 }
 
 /** Bell dropdown preview backed by /notifications/my — mark read inline, no full-page nav needed (#17). */
@@ -36,16 +39,17 @@ export default function NotificationCenter() {
   const [items, setItems] = useState<Notif[]>([]);
   const [unread, setUnread] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const loadCount = useCallback(() => {
     api.get('/notifications/my/unread-count').then((r) => setUnread(r.data?.count ?? 0)).catch(() => {});
   }, []);
 
   const loadItems = useCallback(() => {
-    setLoading(true);
+    setLoading(true); setError(null);
     api.get<Notif[]>('/notifications/my?limit=20')
       .then((r) => setItems(r.data ?? []))
-      .catch(() => setItems([]))
+      .catch((e) => { setItems([]); setError(errMsg(e)); })
       .finally(() => setLoading(false));
   }, []);
 
@@ -105,7 +109,9 @@ export default function NotificationCenter() {
         <Divider />
 
         {loading ? (
-          <Box sx={{ p: 4, textAlign: 'center' }}><CircularProgress size={22} /></Box>
+          <ListSkeleton rows={3} />
+        ) : error ? (
+          <Box sx={{ px: 1.5 }}><LoadError compact what="notifications" error={error} onRetry={loadItems} /></Box>
         ) : items.length === 0 ? (
           <Box sx={{ p: 4, textAlign: 'center', color: 'text.secondary' }}>
             <NotificationsNoneRoundedIcon sx={{ fontSize: 40, opacity: 0.35 }} />

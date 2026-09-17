@@ -6,17 +6,27 @@ import SyncRoundedIcon from '@mui/icons-material/Sync';
 import { respondio, RioStatus, RioSyncRun } from '../api/respondio';
 import { errMsg } from '../api/client';
 import { toast } from '../components/toast';
+import { formatDateTime } from '../utils/format';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
 
-const fmt = (s?: string | null) => (s ? new Date(s).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
+const fmt = (s?: string | null) => formatDateTime(s);
 
 export default function RespondIoSettingsPage() {
   const [status, setStatus] = useState<RioStatus | null>(null);
   const [runs, setRuns] = useState<RioSyncRun[]>([]);
   const [syncing, setSyncing] = useState(false);
+  const [statusErr, setStatusErr] = useState<string | null>(null);
+  const [runsErr, setRunsErr] = useState<string | null>(null);
+  const [runsLoading, setRunsLoading] = useState(true);
 
   const load = () => {
-    respondio.status().then(setStatus).catch(() => {});
-    respondio.syncRuns().then(setRuns).catch(() => setRuns([]));
+    respondio.status().then((s) => { setStatus(s); setStatusErr(null); }).catch((e) => setStatusErr(errMsg(e)));
+    respondio.syncRuns()
+      .then((r) => { setRuns(r); setRunsErr(null); })
+      .catch((e) => setRunsErr(errMsg(e)))
+      .finally(() => setRunsLoading(false));
   };
   useEffect(() => { load(); }, []);
 
@@ -36,11 +46,12 @@ export default function RespondIoSettingsPage() {
             <Typography variant="subtitle1" fontWeight={700}>Connection</Typography>
             {status ? (
               <Chip size="small" color={status.configured ? 'success' : 'warning'} label={status.configured ? 'Connected' : 'Not configured'} sx={{ mt: 0.5 }} />
-            ) : <CircularProgress size={18} />}
+            ) : statusErr ? null : <CircularProgress size={18} />}
           </Box>
           <Button variant="contained" startIcon={syncing ? <CircularProgress size={16} /> : <SyncRoundedIcon />}
             disabled={syncing || !status?.configured} onClick={doSync}>Sync now</Button>
         </Stack>
+        {statusErr && !status && <LoadError compact what="the respond.io connection status" error={statusErr} onRetry={load} />}
         {status && !status.configured && (
           <Alert severity="info" sx={{ mt: 1.5 }}>
             Add the <code>respondio-api-token</code> secret in Secret Manager and redeploy; the module reads it at runtime. The app runs fine without it.
@@ -55,12 +66,14 @@ export default function RespondIoSettingsPage() {
       </Paper>
 
       <Typography variant="subtitle1" fontWeight={700} mb={1}>Sync history</Typography>
+      {runsErr ? <LoadError what="sync history" error={runsErr} onRetry={load} /> : (
       <Paper variant="outlined">
         <Table size="small">
           <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}>
             <TableCell>Started</TableCell><TableCell>Finished</TableCell><TableCell>Result</TableCell><TableCell align="right">Fetched</TableCell><TableCell>Error</TableCell>
           </TableRow></TableHead>
           <TableBody>
+            {runsLoading && <TableSkeleton rows={3} cols={5} />}
             {runs.map((r) => (
               <TableRow key={r.id}>
                 <TableCell>{fmt(r.startedAt)}</TableCell>
@@ -70,10 +83,16 @@ export default function RespondIoSettingsPage() {
                 <TableCell><Typography variant="caption" color="error">{r.error ?? ''}</Typography></TableCell>
               </TableRow>
             ))}
-            {runs.length === 0 && <TableRow><TableCell colSpan={5} align="center" sx={{ py: 3, color: 'text.secondary' }}>No sync runs yet</TableCell></TableRow>}
+            {!runsLoading && runs.length === 0 && (
+              <TableRow><TableCell colSpan={5} sx={{ p: 0 }}>
+                <EmptyState icon={<SyncRoundedIcon />} title="No sync runs yet"
+                  message={status?.configured ? 'Run Sync now to pull contacts from respond.io.' : 'Connect respond.io first, then run a sync to pull contacts.'} />
+              </TableCell></TableRow>
+            )}
           </TableBody>
         </Table>
       </Paper>
+      )}
     </Box>
   );
 }

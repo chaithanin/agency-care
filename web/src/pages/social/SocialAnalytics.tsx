@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Box, Grid, Paper, Typography, Stack, ToggleButton, ToggleButtonGroup } from '@mui/material';
-import { api } from '../../api/client';
+import { api, errMsg } from '../../api/client';
+import LoadError from '../../components/LoadError';
 import { PLATFORMS, PLATFORM_META } from './platforms';
 
 interface Overview {
@@ -12,8 +13,14 @@ interface Overview {
 export default function SocialAnalytics() {
   const [days, setDays] = useState(30);
   const [data, setData] = useState<Overview | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => { api.get<Overview>(`/social/analytics?days=${days}`).then((r) => setData(r.data)).catch(() => {}); }, [days]);
+  const load = () => {
+    api.get<Overview>(`/social/analytics?days=${days}`)
+      .then((r) => { setData(r.data); setError(null); })
+      .catch((e) => setError(errMsg(e)));
+  };
+  useEffect(load, [days]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const totals = data?.totals;
   const tiles = [
@@ -37,6 +44,8 @@ export default function SocialAnalytics() {
           <ToggleButton value={30}>30 Days</ToggleButton>
         </ToggleButtonGroup>
       </Stack>
+
+      {error && <LoadError what="social analytics" error={error} onRetry={load} />}
 
       <Grid container spacing={1.5} sx={{ mb: 2 }}>
         {tiles.map((t) => (

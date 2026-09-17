@@ -9,6 +9,10 @@ import AddIcon from '@mui/icons-material/Add';
 import WorkspacePremiumIcon from '@mui/icons-material/WorkspacePremium';
 import { errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { formatDate } from '../utils/format';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
 import {
   SOURCE_TYPES, TAttemptRow, TClientQuestion, TCourse, TQuestionInput, trainingTest,
 } from '../api/trainingTest';
@@ -43,17 +47,21 @@ function CoursesTab({ isManager }: { isManager: boolean }) {
   const [loading, setLoading] = useState(true);
   const [create, setCreate] = useState(false);
   const [take, setTake] = useState<TCourse | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => {
     setLoading(true);
-    trainingTest.courses().then(setCourses).catch(() => setCourses([])).finally(() => setLoading(false));
+    trainingTest.courses()
+      .then((r) => { setCourses(r); setError(null); })
+      .catch((e) => setError(errMsg(e)))
+      .finally(() => setLoading(false));
   }, []);
   useEffect(load, [load]);
 
   return (
     <Box>
       {isManager && <Button variant="contained" startIcon={<AddIcon />} sx={{ mb: 2, borderRadius: 999 }} onClick={() => setCreate(true)}>New Course</Button>}
-      {loading ? <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box> : (
+      {error ? <LoadError what="courses" error={error} onRetry={load} /> : loading ? <CardSkeleton count={3} height={130} /> : (
         <Grid container spacing={2}>
           {courses.map((c) => (
             <Grid item xs={12} sm={6} md={4} key={c.id}>
@@ -65,7 +73,15 @@ function CoursesTab({ isManager }: { isManager: boolean }) {
               </Paper>
             </Grid>
           ))}
-          {courses.length === 0 && <Grid item xs={12}><Paper sx={{ p: 6, textAlign: 'center', color: 'text.secondary', borderRadius: 3 }}>No courses yet</Paper></Grid>}
+          {courses.length === 0 && (
+            <Grid item xs={12}>
+              <Paper sx={{ borderRadius: 3 }}>
+                <EmptyState icon={<SchoolIcon />} title="No courses yet"
+                  message={isManager ? 'Create a course from an SOP with a short test so the team can learn and certify.' : 'Courses you can take will appear here once a manager publishes them.'}
+                  onCreate={isManager ? () => setCreate(true) : undefined} createLabel="New Course" />
+              </Paper>
+            </Grid>
+          )}
         </Grid>
       )}
       {create && <CreateCourseDialog onClose={() => setCreate(false)} onDone={() => { setCreate(false); load(); }} />}
@@ -151,6 +167,9 @@ function CreateCourseDialog({ onClose, onDone }: { onClose: () => void; onDone: 
   const setOpt = (i: number, oi: number, val: string) => setQuestions((qs) => qs.map((q, j) => j === i ? { ...q, options: q.options.map((o, k) => k === oi ? val : o) } : q));
 
   const save = async () => {
+    if (!form.title.trim()) { setErr('Enter the course title.'); return; }
+    if (!form.material.trim()) { setErr('Enter the learning material.'); return; }
+    if (!Number.isFinite(form.passingScore) || form.passingScore < 0 || form.passingScore > 100) { setErr('Passing % must be between 0 and 100.'); return; }
     setBusy(true); setErr('');
     try { await trainingTest.create({ ...form, questions }); onDone(); }
     catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
@@ -162,15 +181,15 @@ function CreateCourseDialog({ onClose, onDone }: { onClose: () => void; onDone: 
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 2 }}>{err}</Alert>}
         <Grid container spacing={2} sx={{ mt: 0 }}>
-          <Grid item xs={12} sm={6}><TextField fullWidth size="small" label="Title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></Grid>
+          <Grid item xs={12} sm={6}><TextField fullWidth size="small" label="Title" required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></Grid>
           <Grid item xs={6} sm={3}>
             <TextField select fullWidth size="small" label="Source" value={form.sourceType} onChange={(e) => setForm({ ...form, sourceType: e.target.value })}>
               {SOURCE_TYPES.map((s) => <MenuItem key={s.key} value={s.key}>{s.label}</MenuItem>)}
             </TextField>
           </Grid>
-          <Grid item xs={6} sm={3}><TextField fullWidth size="small" type="number" label="Passing %" value={form.passingScore} onChange={(e) => setForm({ ...form, passingScore: Number(e.target.value) })} /></Grid>
+          <Grid item xs={6} sm={3}><TextField fullWidth size="small" type="number" label="Passing %" inputProps={{ min: 0, max: 100 }} value={form.passingScore} onChange={(e) => setForm({ ...form, passingScore: Number(e.target.value) })} /></Grid>
           <Grid item xs={12}><TextField fullWidth size="small" label="Reference (optional link)" value={form.sourceRef} onChange={(e) => setForm({ ...form, sourceRef: e.target.value })} /></Grid>
-          <Grid item xs={12}><TextField fullWidth size="small" label="Learning material" multiline minRows={4} value={form.material} onChange={(e) => setForm({ ...form, material: e.target.value })} /></Grid>
+          <Grid item xs={12}><TextField fullWidth size="small" label="Learning material" required multiline minRows={4} value={form.material} onChange={(e) => setForm({ ...form, material: e.target.value })} /></Grid>
         </Grid>
         <Divider sx={{ my: 2 }}><Chip label="5 Questions" size="small" /></Divider>
         {questions.map((q, i) => (
@@ -199,8 +218,16 @@ function CreateCourseDialog({ onClose, onDone }: { onClose: () => void; onDone: 
 function ResultsTab() {
   const [rows, setRows] = useState<TAttemptRow[]>([]);
   const [loading, setLoading] = useState(true);
-  useEffect(() => { trainingTest.myHistory().then(setRows).catch(() => setRows([])).finally(() => setLoading(false)); }, []);
-  if (loading) return <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box>;
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => {
+    setLoading(true);
+    trainingTest.myHistory()
+      .then((r) => { setRows(r); setError(null); })
+      .catch((e) => setError(errMsg(e)))
+      .finally(() => setLoading(false));
+  }, []);
+  useEffect(load, [load]);
+  if (error) return <LoadError what="your test results" error={error} onRetry={load} />;
   return (
     <Paper sx={{ borderRadius: 3, overflowX: 'auto' }}>
       <Table size="small">
@@ -209,18 +236,23 @@ function ResultsTab() {
           <TableCell align="right">Score</TableCell><TableCell>Result</TableCell><TableCell>When</TableCell><TableCell>Certificate</TableCell>
         </TableRow></TableHead>
         <TableBody>
-          {rows.map((r) => (
+          {loading && <TableSkeleton rows={4} cols={7} />}
+          {!loading && rows.map((r) => (
             <TableRow key={r.id}>
               <TableCell sx={{ fontWeight: 600 }}>{r.courseTitle}</TableCell>
               <TableCell>v{r.version}</TableCell>
               <TableCell>#{r.attemptNo}</TableCell>
               <TableCell align="right" sx={{ fontWeight: 700 }}>{r.score}%</TableCell>
               <TableCell><Chip size="small" color={r.passed ? 'success' : 'error'} label={r.passed ? 'Passed' : 'Failed'} /></TableCell>
-              <TableCell sx={{ whiteSpace: 'nowrap' }}>{new Date(r.submittedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}</TableCell>
+              <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(r.submittedAt)}</TableCell>
               <TableCell>{r.hasCertificate ? <Button size="small" startIcon={<WorkspacePremiumIcon />} href={trainingTest.certificateUrl(r.id)} target="_blank" rel="noreferrer">PDF</Button> : '—'}</TableCell>
             </TableRow>
           ))}
-          {rows.length === 0 && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 4, color: 'text.secondary' }}>No attempts yet</TableCell></TableRow>}
+          {!loading && rows.length === 0 && (
+            <TableRow><TableCell colSpan={7} sx={{ p: 0 }}>
+              <EmptyState icon={<SchoolIcon />} title="No attempts yet" message="Take a test from the Courses tab — your scores and certificates will be listed here." />
+            </TableCell></TableRow>
+          )}
         </TableBody>
       </Table>
     </Paper>

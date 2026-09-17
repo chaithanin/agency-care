@@ -6,10 +6,18 @@ import {
 import ReplayRoundedIcon from '@mui/icons-material/ReplayRounded';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import CloseRoundedIcon from '@mui/icons-material/Close';
-import { api } from '../../api/client';
+import { api, errMsg } from '../../api/client';
 import { toast } from '../../components/toast';
 import { useRealtime } from '../../realtime/realtime';
-import { PLATFORMS, PLATFORM_META, STATUS_COLOR, statusLabel, Platform } from './platforms';
+import { PLATFORMS, PLATFORM_META, Platform } from './platforms';
+import { statusColor, statusLabel } from '../../utils/status';
+import { formatDateTime } from '../../utils/format';
+import { confirmAction } from '../../components/confirm';
+import EmptyState from '../../components/EmptyState';
+import LoadError from '../../components/LoadError';
+import { TableSkeleton } from '../../components/Skeletons';
+import { usePagination } from '../../hooks/usePagination';
+import TablePager from '../../components/TablePager';
 
 export default function SocialPosts() {
   const [posts, setPosts] = useState<any[]>([]);
@@ -18,11 +26,18 @@ export default function SocialPosts() {
   const [q, setQ] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
   const [detail, setDetail] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const pg = usePagination(posts, 'social-posts');
+  const filtered = !!(status || platform || q);
 
   const load = () => {
     const p = new URLSearchParams();
     if (status) p.set('status', status); if (platform) p.set('platform', platform); if (q) p.set('q', q);
-    api.get<any[]>(`/social/posts?${p.toString()}`).then((r) => setPosts(r.data ?? [])).catch(() => {});
+    api.get<any[]>(`/social/posts?${p.toString()}`)
+      .then((r) => { setPosts(r.data ?? []); setError(null); })
+      .catch((e) => setError(errMsg(e)))
+      .finally(() => setLoading(false));
   };
   useEffect(load, [status, platform, q]);
   useRealtime('social', load);
@@ -33,8 +48,11 @@ export default function SocialPosts() {
   }, [openId]);
   useRealtime('social', () => { if (openId) api.get(`/social/posts/${openId}`).then((r) => setDetail(r.data)).catch(() => {}); });
 
-  const retry = async (id: string) => { try { await api.post(`/social/posts/${id}/retry`); toast.success('Retrying failed targets'); } catch (e: any) { toast.error(e?.response?.data?.message ?? 'Failed'); } };
-  const cancel = async (id: string) => { try { await api.post(`/social/posts/${id}/cancel`); toast.success('Cancelled'); } catch { toast.error('Failed'); } };
+  const retry = async (id: string) => { try { await api.post(`/social/posts/${id}/retry`); toast.success('Retrying failed targets'); } catch (e) { toast.error(errMsg(e)); } };
+  const cancel = async (id: string) => {
+    if (!(await confirmAction({ title: 'Cancel this post?', message: 'It will not be published to any of its platforms.', confirmLabel: 'Cancel post', cancelLabel: 'Keep post', destructive: true }))) return;
+    try { await api.post(`/social/posts/${id}/cancel`); toast.success('Cancelled'); } catch (e) { toast.error(errMsg(e)); }
+  };
 
   return (
     <Box>
@@ -50,7 +68,8 @@ export default function SocialPosts() {
         </TextField>
       </Stack>
 
-      <TableContainer component={Paper} variant="outlined">
+      {error && <LoadError what="posts" error={error} onRetry={load} />}
+      {!error && <TableContainer component={Paper} variant="outlined">
         <Table size="small">
           <TableHead>
             <TableRow>
@@ -58,7 +77,8 @@ export default function SocialPosts() {
             </TableRow>
           </TableHead>
           <TableBody>
-            {posts.map((p) => (
+            {loading && posts.length === 0 && <TableSkeleton rows={6} cols={5} />}
+            {pg.pageRows.map((p) => (
               <TableRow key={p.id} hover sx={{ cursor: 'pointer' }} onClick={() => setOpenId(p.id)}>
                 <TableCell><Typography variant="body2" noWrap sx={{ maxWidth: 320 }}>{p.body?.slice(0, 80) || '(no text)'}</Typography></TableCell>
                 <TableCell>
@@ -66,8 +86,8 @@ export default function SocialPosts() {
                     {[...new Set((p.targets ?? []).map((t: any) => t.platform))].map((pl: any) => <span key={pl} title={pl}>{PLATFORM_META[pl as Platform]?.emoji}</span>)}
                   </Stack>
                 </TableCell>
-                <TableCell><Chip size="small" color={STATUS_COLOR[p.status] ?? 'default'} label={statusLabel(p.status)} /></TableCell>
-                <TableCell><Typography variant="caption">{new Date(p.createdAt).toLocaleString('en-GB')}</Typography></TableCell>
+                <TableCell><Chip size="small" color={statusColor(p.status)} label={statusLabel(p.status)} /></TableCell>
+                <TableCell><Typography variant="caption">{formatDateTime(p.createdAt)}</Typography></TableCell>
                 <TableCell align="right" onClick={(e) => e.stopPropagation()}>
                   {(p.status === 'failed' || p.status === 'partially_published') && (
                     <Tooltip title="Retry failed"><IconButton size="small" onClick={() => retry(p.id)}><ReplayRoundedIcon fontSize="small" /></IconButton></Tooltip>
@@ -75,16 +95,23 @@ export default function SocialPosts() {
                 </TableCell>
               </TableRow>
             ))}
-            {posts.length === 0 && <TableRow><TableCell colSpan={5}><Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', py: 3 }}>No posts.</Typography></TableCell></TableRow>}
+            {!loading && posts.length === 0 && (
+              <TableRow><TableCell colSpan={5} sx={{ p: 0 }}>
+                {filtered
+                  ? <EmptyState title="No matching posts" message="Try a different search, or clear the status and platform filters." />
+                  : <EmptyState title="No posts yet" message="Posts you create or schedule from Create Post will show up here." />}
+              </TableCell></TableRow>
+            )}
           </TableBody>
         </Table>
-      </TableContainer>
+        <TablePager {...pg.pager} />
+      </TableContainer>}
 
       {/* Detail */}
       <Dialog open={!!openId} onClose={() => setOpenId(null)} maxWidth="sm" fullWidth>
         <DialogTitle sx={{ display: 'flex', alignItems: 'center' }}>
           Post details
-          {detail && <Chip size="small" sx={{ ml: 1 }} color={STATUS_COLOR[detail.status] ?? 'default'} label={statusLabel(detail.status)} />}
+          {detail && <Chip size="small" sx={{ ml: 1 }} color={statusColor(detail.status)} label={statusLabel(detail.status)} />}
           <Box sx={{ flex: 1 }} />
           <IconButton size="small" onClick={() => setOpenId(null)}><CloseRoundedIcon fontSize="small" /></IconButton>
         </DialogTitle>
@@ -101,7 +128,7 @@ export default function SocialPosts() {
                     <Typography variant="body2" noWrap>{t.account?.accountName ?? t.platform}</Typography>
                     {t.errorMessage && <Typography variant="caption" color="error.main">{t.errorMessage}</Typography>}
                   </Box>
-                  <Chip size="small" color={STATUS_COLOR[t.status] ?? 'default'} label={statusLabel(t.status)} />
+                  <Chip size="small" color={statusColor(t.status)} label={statusLabel(t.status)} />
                   {t.remoteUrl && <IconButton size="small" component={Link} href={t.remoteUrl} target="_blank" rel="noopener"><OpenInNewRoundedIcon fontSize="small" /></IconButton>}
                 </Stack>
               ))}

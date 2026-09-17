@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Box, Checkbox, Chip, CircularProgress, Paper, Stack, Table, TableBody, TableCell,
+  Alert, Box, Checkbox, Chip, Paper, Stack, Table, TableBody, TableCell,
   TableHead, TableRow, Tooltip, Typography,
 } from '@mui/material';
 import NotificationsActiveIcon from '@mui/icons-material/NotificationsActive';
 import { api, errMsg } from '../api/client';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
 
 interface ChannelSet { system: boolean; line: boolean; email: boolean }
 interface EventRow { key: string; group: string; label: string; source: 'user' | 'role' | 'default'; channels: ChannelSet; unavailable: string[] }
@@ -22,7 +24,7 @@ export default function NotificationSettingsPage() {
 
   const load = useCallback(() => {
     setLoading(true);
-    api.get<Settings>('/notification-outbox/settings').then((r) => setData(r.data)).catch((e) => setErr(errMsg(e))).finally(() => setLoading(false));
+    api.get<Settings>('/notification-outbox/settings').then((r) => { setData(r.data); setErr(''); }).catch((e) => setErr(errMsg(e))).finally(() => setLoading(false));
   }, []);
   useEffect(load, [load]);
 
@@ -34,8 +36,8 @@ export default function NotificationSettingsPage() {
     try { await api.post(`/notification-outbox/settings/${row.key}`, next); } catch (e) { setErr(errMsg(e)); load(); }
   };
 
-  if (loading) return <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box>;
-  if (!data) return <Alert severity="error">{err || 'Could not load settings'}</Alert>;
+  if (loading && !data) return <Paper sx={{ borderRadius: 3 }}><Table size="small"><TableBody><TableSkeleton rows={6} cols={5} /></TableBody></Table></Paper>;
+  if (!data) return <LoadError what="your notification settings" error={err} onRetry={load} />;
 
   const grouped = data.events.reduce<Record<string, EventRow[]>>((m, e) => { (m[e.group] ??= []).push(e); return m; }, {});
 
