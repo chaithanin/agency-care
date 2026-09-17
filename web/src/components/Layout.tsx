@@ -22,6 +22,7 @@ import {
   Collapse,
 } from '@mui/material';
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
+import EngineeringRoundedIcon from '@mui/icons-material/EngineeringRounded';
 import ExpandLessRoundedIcon from '@mui/icons-material/ExpandLessRounded';
 import { useTheme as useMuiTheme } from '@mui/material/styles';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -222,6 +223,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { key: 'properties', label: 'Properties', items: [
       { to: '/projects', label: 'Projects', icon: <ApartmentRoundedIcon /> },
       { to: '/price-list', label: 'Price List', icon: <SellRoundedIcon /> },
+      { to: '/construction', label: 'Construction', icon: <EngineeringRoundedIcon /> },
     ] },
     { key: 'field', label: 'Field Work', items: [
       { to: '/my-day', label: 'My Day', icon: <TodayRoundedIcon /> },
