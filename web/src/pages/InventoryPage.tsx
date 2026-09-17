@@ -12,6 +12,7 @@ import { errMsg } from '../api/client';
 import {
   inventory, LOCATION_TYPES, Overview, OverviewItem, StockLocation, StockTxnRow, TXN_TYPES,
 } from '../api/inventory';
+import DistributionTab from '../components/inventory/DistributionTab';
 
 /**
  * Multi-Location Inventory. Read the overview grid (item x total, with the
@@ -31,10 +32,12 @@ export default function InventoryPage() {
         <Tab label="Stock" />
         <Tab label="Movements" />
         <Tab label="Locations" />
+        <Tab label="Distribution" />
       </Tabs>
       {tab === 0 && <StockTab />}
       {tab === 1 && <MovementsTab />}
       {tab === 2 && <LocationsTab />}
+      {tab === 3 && <DistributionTab />}
     </Box>
   );
 }
