@@ -62,6 +62,14 @@ import { toast } from '../components/toast';
 import { useT } from '../i18n';
 import AddEmployeeDialog from '../components/AddEmployeeDialog';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import { statusColor } from '../utils/status';
+import { formatDate, formatMoney } from '../utils/format';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
+import { confirmAction } from '../components/confirm';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
 
 interface UserOption {
   id: string;
@@ -209,6 +217,9 @@ export default function EmployeesPage() {
   const [notifyMsg, setNotifyMsg] = useState('');
   const [notifying, setNotifying] = useState(false);
   const [deleteFor, setDeleteFor] = useState<Employee | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [saving, setSaving] = useState(false);
 
   // ── Leave management ──────────────────────────────────────────────────────
   const [leaveEmp, setLeaveEmp] = useState<Employee | null>(null);
@@ -235,7 +246,8 @@ export default function EmployeesPage() {
 
   const toggleLeave = async (ds: string) => {
     if (!leaveEmp) return;
-    await api.post('/scheduling/holidays/toggle', { employeeId: leaveEmp.id, date: ds });
+    try { await api.post('/scheduling/holidays/toggle', { employeeId: leaveEmp.id, date: ds }); }
+    catch (e) { toast.error(errMsg(e)); }
     loadLeaves(leaveEmp, leaveMonth);
   };
 
@@ -281,7 +293,14 @@ export default function EmployeesPage() {
   };
   // ──────────────────────────────────────────────────────────────────────────
 
-  const load = () => api.get('/employees').then((r) => setRows(Array.isArray(r.data) ? r.data : [])).catch((e) => toast.error(errMsg(e) || 'Failed to load employees — please refresh.'));
+  const load = () => {
+    setLoading(true); setLoadError('');
+    return api.get('/employees')
+      .then((r) => setRows(Array.isArray(r.data) ? r.data : []))
+      .catch((e) => setLoadError(errMsg(e)))
+      .finally(() => setLoading(false));
+  };
+  const mobilePg = usePagination(rows, 'employees.mobile');
   const loadUsers = () => api.get('/users').then((r) => setUsers(r.data)).catch(() => {});
   useEffect(() => {
     load();
@@ -329,8 +348,9 @@ export default function EmployeesPage() {
   };
 
   const saveEdit = async () => {
-    if (!edit) return;
+    if (!edit || saving) return;
     setError('');
+    setSaving(true);
     try {
       await api.patch(`/employees/${edit.id}`, {
         code: edit.code?.trim() || undefined,
@@ -350,6 +370,8 @@ export default function EmployeesPage() {
       loadUsers();
     } catch (e) {
       setError(errMsg(e));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -360,7 +382,7 @@ export default function EmployeesPage() {
   const reloadTeams = () => api.get('/scheduling/teams').then((r) => setTeams(r.data)).catch(() => {});
   const changeTeam = async (empId: string, teamId: string) => {
     setRows((rs) => rs.map((r) => r.id === empId ? { ...r, teamId: teamId || null, team: teams.find((t) => t.id === teamId) ?? null } : r));
-    try { await api.patch(`/employees/${empId}`, { teamId }); } catch (e) { setError(errMsg(e)); load(); }
+    try { await api.patch(`/employees/${empId}`, { teamId }); } catch (e) { toast.error(errMsg(e)); load(); }
   };
   const createTeam = async () => {
     if (!newTeamName.trim()) return;
@@ -370,6 +392,8 @@ export default function EmployeesPage() {
     } catch (e) { setError(errMsg(e)); }
   };
   const deleteTeam = async (id: string) => {
+    if (!(await confirmAction({ title: 'Delete this team?', message: 'Its members will be left with no team.', confirmLabel: 'Delete', destructive: true }))) return;
+    setError('');
     try { await api.delete(`/scheduling/teams/${id}`); reloadTeams(); load(); } catch (e) { setError(errMsg(e)); }
   };
   const setLeader = async (teamId: string, leaderId: string) => {
@@ -378,8 +402,9 @@ export default function EmployeesPage() {
   };
 
   const deleteEmployee = async () => {
-    if (!deleteFor) return;
+    if (!deleteFor || saving) return;
     setError('');
+    setSaving(true);
     try {
       await api.delete(`/employees/${deleteFor.id}`);
       setNotifyMsg(`${deleteFor.name} (${deleteFor.code}) deleted`);
@@ -387,23 +412,28 @@ export default function EmployeesPage() {
       load();
     } catch (e) {
       setError(errMsg(e));
+    } finally {
+      setSaving(false);
     }
   };
 
   const resetAgencies = async (e: Employee) => {
-    if (!window.confirm(`Return all agencies of ${e.name} (${e.code}) back to the pool?\n(The sales rep stays active but will have no agencies to manage until reassigned)`)) return;
-    setError('');
+    if (!(await confirmAction({
+      title: `Return all agencies of ${e.name} (${e.code}) to the pool?`,
+      message: 'The sales rep stays active but will have no agencies to manage until reassigned.',
+      confirmLabel: 'Return to pool',
+      destructive: true,
+    }))) return;
     try {
       const { data } = await api.post(`/employees/${e.id}/release-agencies`);
       setNotifyMsg(`${e.name} (${e.code}) — returned ${data?.returnedAgencies ?? 0} agencies to the pool`);
       load();
     } catch (err) {
-      setError(errMsg(err));
+      toast.error(errMsg(err));
     }
   };
 
   const toggleActive = async (e: Employee) => {
-    setError('');
     try {
       await api.patch(`/employees/${e.id}/active`, { isActive: !e.isActive });
       // Disabling is account-only now — agencies are kept (use Reset to return them to the pool).
@@ -414,7 +444,7 @@ export default function EmployeesPage() {
       );
       load();
     } catch (err) {
-      setError(errMsg(err));
+      toast.error(errMsg(err));
     }
   };
 
@@ -517,9 +547,17 @@ export default function EmployeesPage() {
         </Stack>
       )}
 
-      {isMobile ? (
+      {loadError ? (
+        <LoadError what="employees" error={loadError} onRetry={load} />
+      ) : !loading && rows.length === 0 ? (
+        <Paper>
+          <EmptyState title="No employees yet" message="Add an employee to create their login and staff profile."
+            createLabel="Add Employee" onCreate={() => setAddEmployeeOpen(true)} />
+        </Paper>
+      ) : isMobile ? (
         <Stack spacing={1}>
-          {rows.map((e) => (
+          {loading && rows.length === 0 && <Paper variant="outlined"><ListSkeleton rows={5} /></Paper>}
+          {mobilePg.pageRows.map((e) => (
             <Paper key={e.id} variant="outlined" sx={{ p: 1.5, opacity: e.isActive ? 1 : 0.5, cursor: 'pointer' }} onClick={() => openDetail(e)}>
               <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                 <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0 }}>
@@ -584,6 +622,7 @@ export default function EmployeesPage() {
               </Stack>
             </Paper>
           ))}
+          <TablePager {...mobilePg.pager} />
         </Stack>
       ) : (
       <Paper sx={{ overflowX: 'auto' }}>
@@ -603,6 +642,7 @@ export default function EmployeesPage() {
             </TableRow>
           </TableHead>
           <TableBody>
+            {loading && rows.length === 0 && <TableSkeleton cols={10} />}
             {rows.map((e) => (
               <TableRow key={e.id} sx={{ opacity: e.isActive ? 1 : 0.5, cursor: 'pointer', '&:hover': { bgcolor: 'action.hover' } }} onClick={() => openDetail(e)}>
                 <TableCell><span className="notranslate" translate="no">{e.code}</span></TableCell>
@@ -867,7 +907,7 @@ export default function EmployeesPage() {
                   <Grid item xs={12} sm={6}>
                     <Stack spacing={1}>
                       <Typography variant="caption" color="text.secondary" fontWeight={600}>Join Date</Typography>
-                      <Typography>{detailEmp.joinDate ? new Date(detailEmp.joinDate).toLocaleDateString() : '-'}</Typography>
+                      <Typography>{detailEmp.joinDate ? formatDate(detailEmp.joinDate) : '-'}</Typography>
                     </Stack>
                   </Grid>
                   <Grid item xs={12}>
@@ -910,7 +950,7 @@ export default function EmployeesPage() {
                               <Chip
                                 size="small"
                                 label={item.deviceStatus.charAt(0).toUpperCase() + item.deviceStatus.slice(1)}
-                                color={item.deviceStatus === 'active' ? 'success' : 'error'}
+                                color={item.deviceStatus === 'damaged' ? 'error' /* 'damaged' is not in status.ts yet */ : statusColor(item.deviceStatus)}
                                 variant={item.deviceStatus === 'active' ? 'filled' : 'outlined'}
                               />
                             )}
@@ -922,7 +962,7 @@ export default function EmployeesPage() {
                             </Grid>
                             <Grid item xs={6}>
                               <Typography variant="caption" color="text.secondary">Value</Typography>
-                              <Typography variant="body2">THB {item.value.toLocaleString()}</Typography>
+                              <Typography variant="body2">{formatMoney(item.value)}</Typography>
                             </Grid>
                             {item.deviceSerial && (
                               <Grid item xs={6}>
@@ -938,7 +978,7 @@ export default function EmployeesPage() {
                             )}
                             <Grid item xs={12}>
                               <Typography variant="caption" color="text.secondary">Assigned</Typography>
-                              <Typography variant="body2">{new Date(item.dateAssigned).toLocaleDateString()}</Typography>
+                              <Typography variant="body2">{formatDate(item.dateAssigned)}</Typography>
                             </Grid>
                           </Grid>
                         </CardContent>
@@ -950,7 +990,7 @@ export default function EmployeesPage() {
                         <Stack direction="row" justifyContent="space-between">
                           <Typography fontWeight={600}>Total Inventory Value</Typography>
                           <Typography fontWeight={700} color="primary">
-                            THB {detailEmp.inventory.reduce((sum, i) => sum + i.value, 0).toLocaleString()}
+                            {formatMoney(detailEmp.inventory.reduce((sum, i) => sum + i.value, 0))}
                           </Typography>
                         </Stack>
                       </CardContent>
@@ -1094,7 +1134,7 @@ export default function EmployeesPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setEdit(null)}>{t('common.cancel')}</Button>
-          <Button variant="contained" onClick={saveEdit}>{t('common.save')}</Button>
+          <Button variant="contained" onClick={saveEdit} disabled={saving}>{t('common.save')}</Button>
         </DialogActions>
       </Dialog>
 
@@ -1102,6 +1142,7 @@ export default function EmployeesPage() {
       <Dialog open={teamDlgOpen} onClose={() => setTeamDlgOpen(false)} fullWidth maxWidth="xs">
         <DialogTitle>Manage Teams</DialogTitle>
         <DialogContent dividers>
+          {error && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setError('')}>{error}</Alert>}
           <Typography variant="caption" color="text.secondary">Create new team</Typography>
           <Stack direction="row" spacing={1} mt={0.5} mb={2}>
             <TextField size="small" label="Team name" value={newTeamName} onChange={(e) => setNewTeamName(e.target.value)}
@@ -1139,6 +1180,7 @@ export default function EmployeesPage() {
       <Dialog open={!!deleteFor} onClose={() => setDeleteFor(null)} maxWidth="xs">
         <DialogTitle color="error">Delete Employee</DialogTitle>
         <DialogContent>
+          {error && <Alert severity="error" sx={{ mb: 1.5 }}>{error}</Alert>}
           <Typography>
             Delete <strong>{deleteFor?.name}</strong> ({deleteFor?.code})?
           </Typography>
@@ -1148,7 +1190,7 @@ export default function EmployeesPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setDeleteFor(null)}>{t('common.cancel')}</Button>
-          <Button variant="contained" color="error" onClick={deleteEmployee}>
+          <Button variant="contained" color="error" onClick={deleteEmployee} disabled={saving}>
             Delete
           </Button>
         </DialogActions>
@@ -1165,8 +1207,9 @@ export default function EmployeesPage() {
           Restore agencies — <span className="notranslate" translate="no">{restoreFor?.name}</span> ({restoreFor?.code})
         </DialogTitle>
         <DialogContent>
+          {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
           {restoreLoading && <LinearProgress sx={{ mb: 2 }} />}
-          {!restoreLoading && released.length === 0 && (
+          {!restoreLoading && !error && released.length === 0 && (
             <Typography color="text.secondary" sx={{ py: 2 }}>
               No released agencies to restore.
             </Typography>

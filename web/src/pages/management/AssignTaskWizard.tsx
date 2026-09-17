@@ -5,6 +5,7 @@ import {
 } from '@mui/material';
 import { api, errMsg } from '../../api/client';
 import { BIG, PRIORITY, WORKLOAD } from './mgmt';
+import { formatDate } from '../../utils/format';
 
 interface Category { key: string; label: string; checklist: string[] }
 interface Member {
@@ -36,8 +37,9 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
     setStep(0); setErr(''); setOkId(null);
     setCategory(null); setTitle(''); setAssignee(null); setDue({ kind: '', date: '' });
     setPriority('medium'); setProjectName(''); setUnitNo(''); setCustomerName('');
-    api.get<Category[]>('/management/categories').then((r) => setCats(r.data)).catch(() => {});
-    api.get<Member[]>('/management/team').then((r) => setTeam(r.data)).catch(() => {});
+    // Without categories or team the wizard can't move past steps 1–2, so say so instead of showing an empty step.
+    api.get<Category[]>('/management/categories').then((r) => setCats(r.data)).catch((e) => setErr(errMsg(e)));
+    api.get<Member[]>('/management/team').then((r) => setTeam(r.data)).catch((e) => setErr(errMsg(e)));
   }, [open]);
 
   const dateFor = (kind: string) => {
@@ -53,7 +55,7 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
   const suggested = [...team].filter((m) => m.workload !== 'on_leave').sort((a, b) => a.active - b.active)[0];
 
   const submit = async () => {
-    if (!assignee) return;
+    if (!assignee || saving) return;
     setSaving(true); setErr('');
     try {
       const { data } = await api.post('/management/tasks', {
@@ -219,7 +221,7 @@ export default function AssignTaskWizard({ open, onClose, onDone }: { open: bool
                 ['Customer', customerName || '—'],
                 ['Unit / Room', unitNo || '—'],
                 ['Responsible', assignee?.name ?? '—'],
-                ['Due', finalDue ? new Date(finalDue).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : 'No due date'],
+                ['Due', finalDue ? formatDate(finalDue, { day: 'numeric', month: 'long', year: 'numeric' }) : 'No due date'],
                 ['Priority', PRIORITY[priority]?.label ?? '—'],
               ].map(([k, v]) => (
                 <Stack key={k} direction="row" spacing={2} sx={{ borderBottom: '1px solid', borderColor: 'divider', pb: 1.2 }}>

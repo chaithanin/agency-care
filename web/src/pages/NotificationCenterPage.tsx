@@ -8,8 +8,14 @@ import {
 } from '@mui/material';
 import { Send, Settings, History, NotificationsActive, CheckCircle, Error, PlayArrow, Description, Add, Edit, Delete } from '@mui/icons-material';
 import { useT } from '../i18n';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import { statusColor } from '../utils/status';
+import { formatDateTime } from '../utils/format';
+import { confirmAction } from '../components/confirm';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
 
 interface NotifSetting {
   id: string;
@@ -85,7 +91,7 @@ const ESCALATION_TABLE = [
 ];
 
 function fmtDate(d: string) {
-  return new Date(d).toLocaleString('th-TH', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+  return formatDateTime(d);
 }
 
 export default function NotificationCenterPage() {
@@ -99,6 +105,10 @@ export default function NotificationCenterPage() {
   const [saving, setSaving] = useState<string | null>(null);
   const [sending, setSending] = useState<string | null>(null);
   const [alert, setAlert] = useState<{ msg: string; sev: 'success' | 'error' } | null>(null);
+  const [settingsErr, setSettingsErr] = useState<string | null>(null);
+  const [logsErr, setLogsErr] = useState<string | null>(null);
+  const [templatesErr, setTemplatesErr] = useState<string | null>(null);
+  const [tplErr, setTplErr] = useState('');
 
   // Log filters
   const [logTypeFilter, setLogTypeFilter] = useState('');
@@ -132,7 +142,8 @@ export default function NotificationCenterPage() {
     try {
       const res = await api.get<NotifTemplate[]>('/notifications/templates');
       setTemplates(res.data);
-    } catch { setTemplates([]); }
+      setTemplatesErr(null);
+    } catch (e) { setTemplatesErr(errMsg(e)); }
     finally { setLoadingTemplates(false); }
   };
 
@@ -144,11 +155,14 @@ export default function NotificationCenterPage() {
       setTplEditing(null);
       setTplForm({ name: '', event: 'daily_brief', channels: ['in_app'], subject: '', body: '', isActive: true });
     }
+    setTplErr('');
     setTplDialog(true);
   };
 
   const saveTemplate = async () => {
-    if (!tplForm.name.trim() || !tplForm.body.trim()) { showAlert('Please enter a name and content', 'error'); return; }
+    if (!tplForm.name.trim()) { setTplErr('Enter a template name.'); return; }
+    if (!tplForm.body.trim()) { setTplErr('Enter the template content.'); return; }
+    setTplErr('');
     setTplSaving(true);
     try {
       if (tplEditing) await api.patch(`/notifications/templates/${tplEditing.id}`, tplForm);
@@ -156,14 +170,14 @@ export default function NotificationCenterPage() {
       setTplDialog(false);
       fetchTemplates();
       showAlert('Template saved', 'success');
-    } catch { showAlert('Failed to save', 'error'); }
+    } catch (e) { setTplErr(errMsg(e)); }
     finally { setTplSaving(false); }
   };
 
-  const deleteTemplate = async (id: string) => {
-    if (!confirm('Delete this template?')) return;
-    try { await api.delete(`/notifications/templates/${id}`); fetchTemplates(); showAlert('Deleted', 'success'); }
-    catch { showAlert('Failed to delete', 'error'); }
+  const deleteTemplate = async (tpl: NotifTemplate) => {
+    if (!(await confirmAction({ title: `Delete the template "${tpl.name}"?`, message: 'Notifications that use it will fall back to the default wording. This can\'t be undone.', destructive: true }))) return;
+    try { await api.delete(`/notifications/templates/${tpl.id}`); fetchTemplates(); showAlert('Deleted', 'success'); }
+    catch (e) { showAlert(errMsg(e), 'error'); }
   };
 
   const toggleTplChannel = (ch: string) => {
@@ -201,8 +215,9 @@ export default function NotificationCenterPage() {
     try {
       const res = await api.get<NotifSetting[]>('/notifications/smart/settings');
       setSettings(res.data);
-    } catch {
-      // might not exist yet in DB
+      setSettingsErr(null);
+    } catch (e) {
+      setSettingsErr(errMsg(e));
     } finally {
       setLoadingSettings(false);
     }
@@ -219,8 +234,10 @@ export default function NotificationCenterPage() {
       if (logTo) params.set('to', logTo);
       const res = await api.get<NotifLog[]>(`/notifications/smart/logs?${params}`);
       setLogs(res.data);
-    } catch {
+      setLogsErr(null);
+    } catch (e) {
       setLogs([]);
+      setLogsErr(errMsg(e));
     } finally {
       setLoadingLogs(false);
     }
@@ -232,8 +249,8 @@ export default function NotificationCenterPage() {
       await api.patch(`/notifications/smart/settings/${notifType}`, data);
       setSettings((prev) => prev.map((s) => (s.notifType === notifType ? { ...s, ...data } : s)));
       showAlert('Saved successfully', 'success');
-    } catch {
-      showAlert('An error occurred', 'error');
+    } catch (e) {
+      showAlert(errMsg(e), 'error');
     } finally {
       setSaving(null);
     }
@@ -247,8 +264,8 @@ export default function NotificationCenterPage() {
       const counts = Object.entries(r).map(([k, v]) => `${k}: ${v}`).join(', ');
       showAlert(`Sent successfully — ${counts}`, 'success');
       if (tab === 1) fetchLogs();
-    } catch {
-      showAlert('Failed to send', 'error');
+    } catch (e) {
+      showAlert(errMsg(e), 'error');
     } finally {
       setSending(null);
     }
@@ -260,14 +277,10 @@ export default function NotificationCenterPage() {
   };
 
   const statusChip = (s: string) => {
-    const map: Record<string, { label: string; color: 'success' | 'error' | 'default' }> = {
-      sent: { label: t('ntf.statusSent'), color: 'success' },
-      failed: { label: t('ntf.statusFailed'), color: 'error' },
-      read: { label: t('ntf.statusRead'), color: 'default' },
-      skipped: { label: 'Skipped', color: 'default' },
+    const labels: Record<string, string> = {
+      sent: t('ntf.statusSent'), failed: t('ntf.statusFailed'), read: t('ntf.statusRead'), skipped: 'Skipped',
     };
-    const m = map[s] ?? { label: s, color: 'default' };
-    return <Chip label={m.label} color={m.color} size="small" />;
+    return <Chip label={labels[s] ?? s} color={statusColor(s)} size="small" />;
   };
 
   const hasActiveFilters =
@@ -323,8 +336,10 @@ export default function NotificationCenterPage() {
           </Paper>
 
           {/* Settings cards */}
-          {loadingSettings ? (
-            <CircularProgress />
+          {settingsErr && !loadingSettings ? (
+            <LoadError what="notification settings" error={settingsErr} onRetry={fetchSettings} />
+          ) : loadingSettings ? (
+            <CardSkeleton count={4} height={150} />
           ) : settings.length === 0 ? (
             <Alert severity="info">No settings found (migration may not have run yet)</Alert>
           ) : (
@@ -570,8 +585,8 @@ export default function NotificationCenterPage() {
 
           {/* Log table */}
           <Paper sx={{ overflowX: 'auto' }}>
-            {loadingLogs ? (
-              <Box p={4} textAlign="center"><CircularProgress /></Box>
+            {logsErr && !loadingLogs ? (
+              <LoadError what="notification logs" error={logsErr} onRetry={fetchLogs} />
             ) : (
               <Table id="notifications-table" size="small">
                 <TableHead>
@@ -587,10 +602,16 @@ export default function NotificationCenterPage() {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {filteredLogs.length === 0 ? (
+                  {loadingLogs ? (
+                    <TableSkeleton rows={6} cols={8} />
+                  ) : filteredLogs.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={8} align="center" sx={{ py: 4, color: 'text.secondary' }}>
-                        {logs.length === 0 ? 'No data' : hasActiveFilters ? 'No results found. Try adjusting your filters.' : 'No data'}
+                      <TableCell colSpan={8} sx={{ p: 0 }}>
+                        {logs.length > 0 && hasActiveFilters
+                          ? <EmptyState title="No matching notifications" message="Nothing matches these searches. Clear the search filters to see every log." />
+                          : (logTypeFilter || logStatusFilter || logFrom || logTo)
+                            ? <EmptyState title="No matching notifications" message="No notifications were logged for this type, status or date range. Widen the filters and search again." />
+                            : <EmptyState icon={<History />} title="No notifications logged yet" message="Scheduled and manually sent notifications will be logged here." />}
                       </TableCell>
                     </TableRow>
                   ) : (
@@ -636,10 +657,16 @@ export default function NotificationCenterPage() {
             <Typography variant="subtitle1" fontWeight={700}>Notification Templates</Typography>
             <Button variant="contained" startIcon={<Add />} onClick={() => openTplDialog()}>New Template</Button>
           </Box>
-          {loadingTemplates ? (
-            <Box p={4} textAlign="center"><CircularProgress /></Box>
+          {templatesErr && !loadingTemplates ? (
+            <LoadError what="notification templates" error={templatesErr} onRetry={fetchTemplates} />
+          ) : loadingTemplates ? (
+            <CardSkeleton count={4} height={140} />
           ) : templates.length === 0 ? (
-            <Alert severity="info">No templates yet — click "New Template" to create one</Alert>
+            <Paper variant="outlined">
+              <EmptyState icon={<Description />} title="No templates yet"
+                message="Create a template to customise the wording of a notification for each channel."
+                onCreate={() => openTplDialog()} createLabel="New Template" />
+            </Paper>
           ) : (
             <Grid container spacing={2}>
               {templates.map((tpl) => (
@@ -652,7 +679,7 @@ export default function NotificationCenterPage() {
                       action={
                         <>
                           <IconButton size="small" onClick={() => openTplDialog(tpl)}><Edit fontSize="small" /></IconButton>
-                          <IconButton size="small" color="error" onClick={() => deleteTemplate(tpl.id)}><Delete fontSize="small" /></IconButton>
+                          <IconButton size="small" color="error" onClick={() => deleteTemplate(tpl)}><Delete fontSize="small" /></IconButton>
                         </>
                       }
                     />
@@ -675,8 +702,9 @@ export default function NotificationCenterPage() {
           <Dialog open={tplDialog} onClose={() => setTplDialog(false)} maxWidth="sm" fullWidth>
             <DialogTitle>{tplEditing ? 'Edit Template' : 'Create New Template'}</DialogTitle>
             <DialogContent>
+              {tplErr && <Alert severity="error" sx={{ mt: 1 }} onClose={() => setTplErr('')}>{tplErr}</Alert>}
               <Stack spacing={2} mt={1}>
-                <TextField label="Template Name" fullWidth size="small" value={tplForm.name} onChange={(e) => setTplForm((f) => ({ ...f, name: e.target.value }))} />
+                <TextField label="Template Name" required fullWidth size="small" value={tplForm.name} onChange={(e) => setTplForm((f) => ({ ...f, name: e.target.value }))} />
                 <FormControl fullWidth size="small">
                   <InputLabel>Event</InputLabel>
                   <Select label="Event" value={tplForm.event} onChange={(e) => setTplForm((f) => ({ ...f, event: e.target.value }))}>
@@ -696,7 +724,7 @@ export default function NotificationCenterPage() {
                   </Box>
                 </Box>
                 <TextField label="Subject (for Email)" fullWidth size="small" value={tplForm.subject} onChange={(e) => setTplForm((f) => ({ ...f, subject: e.target.value }))} />
-                <TextField label="Content (you can use variables {{name}} {{taskCount}})" fullWidth multiline rows={5} value={tplForm.body} onChange={(e) => setTplForm((f) => ({ ...f, body: e.target.value }))} />
+                <TextField label="Content (you can use variables {{name}} {{taskCount}})" required fullWidth multiline rows={5} value={tplForm.body} onChange={(e) => setTplForm((f) => ({ ...f, body: e.target.value }))} />
                 <FormControlLabel control={<Switch checked={tplForm.isActive} onChange={(e) => setTplForm((f) => ({ ...f, isActive: e.target.checked }))} />} label="Active" />
               </Stack>
             </DialogContent>

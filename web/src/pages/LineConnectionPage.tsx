@@ -10,6 +10,8 @@ import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import { api, errMsg } from '../api/client';
 import { LINE_OA_ADD_FRIEND_URL, LINE_OA_BASIC_ID } from '../config/lineOa';
+import { confirmAction } from '../components/confirm';
+import LoadError from '../components/LoadError';
 
 interface MeData {
   id: string; name: string; email: string;
@@ -22,13 +24,15 @@ export default function LineConnectionPage() {
   const [linking, setLinking] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+  const [loadErr, setLoadErr] = useState<string | null>(null);
 
   const load = async () => {
     setLoading(true);
     try {
       const r = await api.get<MeData>('/auth/me');
       setMe(r.data);
-    } catch (e) { setErr(errMsg(e)); }
+      setLoadErr(null);
+    } catch (e) { setLoadErr(errMsg(e)); }
     setLoading(false);
   };
 
@@ -58,7 +62,7 @@ export default function LineConnectionPage() {
   };
 
   const handleUnlinkLine = async () => {
-    if (!confirm('Unlink LINE account?')) return;
+    if (!(await confirmAction({ title: 'Unlink LINE account?', message: 'You will stop receiving Agency Care notifications on LINE until you link it again.', confirmLabel: 'Unlink', destructive: true }))) return;
     setErr(''); setMsg('');
     try {
       await api.delete('/auth/unlink-line');
@@ -100,7 +104,7 @@ export default function LineConnectionPage() {
     setTgLinking(false);
   };
   const handleUnlinkTelegram = async () => {
-    if (!confirm('Unlink Telegram account?')) return;
+    if (!(await confirmAction({ title: 'Unlink Telegram account?', message: 'You will stop receiving Agency Care notifications on Telegram until you link it again.', confirmLabel: 'Unlink', destructive: true }))) return;
     setErr(''); setMsg('');
     try { await api.delete('/auth/unlink-telegram'); setMsg('Telegram unlinked.'); load(); }
     catch (e) { setErr(errMsg(e)); }
@@ -134,7 +138,7 @@ export default function LineConnectionPage() {
     setWaLinking(false);
   };
   const handleUnlinkWhatsApp = async () => {
-    if (!confirm('Unlink WhatsApp account?')) return;
+    if (!(await confirmAction({ title: 'Unlink WhatsApp account?', message: 'You will stop receiving Agency Care notifications on WhatsApp until you link it again.', confirmLabel: 'Unlink', destructive: true }))) return;
     setErr(''); setMsg('');
     try { await api.delete('/auth/unlink-whatsapp'); setMsg('WhatsApp unlinked.'); load(); }
     catch (e) { setErr(errMsg(e)); }
@@ -168,13 +172,14 @@ export default function LineConnectionPage() {
     setWcLinking(false);
   };
   const handleUnlinkWeCom = async () => {
-    if (!confirm('Unlink WeChat Work account?')) return;
+    if (!(await confirmAction({ title: 'Unlink WeChat Work account?', message: 'You will stop receiving Agency Care notifications on WeChat Work until you link it again.', confirmLabel: 'Unlink', destructive: true }))) return;
     setErr(''); setMsg('');
     try { await api.delete('/auth/unlink-wecom'); setMsg('WeChat Work unlinked.'); load(); }
     catch (e) { setErr(errMsg(e)); }
   };
 
   if (loading) return <Box p={6} textAlign="center"><CircularProgress /></Box>;
+  if (loadErr && !me) return <Box p={3} maxWidth={700} mx="auto"><LoadError what="your connection details" error={loadErr} onRetry={load} /></Box>;
 
   const isLinked = !!me?.employee?.lineUserId;
   const tgLinked = !!me?.employee?.telegramChatId;

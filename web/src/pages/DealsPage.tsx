@@ -45,6 +45,14 @@ import { useRowSelection } from '../hooks/useRowSelection';
 import ColumnsMenu from '../components/ColumnsMenu';
 import BulkBar from '../components/BulkBar';
 import InlineEdit from '../components/InlineEdit';
+import LoadError from '../components/LoadError';
+import EmptyState from '../components/EmptyState';
+import TablePager from '../components/TablePager';
+import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
+import { confirmAction } from '../components/confirm';
+import { usePagination } from '../hooks/usePagination';
+import { statusColor, statusLabel } from '../utils/status';
+import { formatDate, formatMoneyShort } from '../utils/format';
 
 const QUOTA_CATEGORIES = ['Thai Quota', 'Thai Company', 'Sap-Ing-Sith', 'Lease-hold', 'Foreign Quota'];
 const LANGS = ['Eng', 'Tha', 'Rus', 'Ind', 'Chi']; // system language dropdown (matches CustomerFormDialog)
@@ -81,8 +89,7 @@ type DealsMeta = {
 };
 type AgencyOpt = { id: string; name: string; code?: string | null };
 
-const money = (n: number) =>
-  n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : `${n}`;
+const money = (n: number) => formatMoneyShort(n);
 
 const initials = (name?: string | null) => {
   // Strip parenthetical tags like "(Online)" and ignore words that don't start with a letter/number,
@@ -94,8 +101,7 @@ const initials = (name?: string | null) => {
   return words.slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
 };
 
-const fmtDate = (iso: string) =>
-  new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', timeZone: 'Asia/Bangkok' });
+const fmtDate = (iso: string) => formatDate(iso, { day: '2-digit', month: 'short', timeZone: 'Asia/Bangkok' });
 
 // Stacked avatars of ALL assigned Sales (blue) + Closers (green), with +N overflow and a
 // hover tooltip listing everyone. Falls back to the deal's single sale/closer if the API
@@ -287,7 +293,7 @@ export default function DealsPage() {
         {dealsStart && (
           <Tooltip title="Older deals are hidden from the board, not deleted. A manager can change this in Stage Settings.">
             <Chip size="small" variant="outlined" color="info"
-              label={`from ${new Date(`${dealsStart}T00:00:00`).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}`} />
+              label={`from ${formatDate(`${dealsStart}T00:00:00`)}`} />
           </Tooltip>
         )}
         <Box sx={{ flex: 1 }} />
@@ -411,8 +417,10 @@ export default function DealsPage() {
             {activeFilters > 0 && <Button size="small" startIcon={<ClearIcon />} onClick={clearFilters}>Clear ({activeFilters})</Button>}
           </Stack>
 
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-      {loading && <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box>}
+      {error && <LoadError what="deals" error={error} onRetry={load} />}
+      {loading && !error && (view === 'list'
+        ? <Paper variant="outlined"><Table size="small"><TableBody><TableSkeleton cols={DEAL_COLS.length + 2} /></TableBody></Table></Paper>
+        : <CardSkeleton count={4} height={260} />)}
 
       {board && !loading && (
         <>
@@ -422,7 +430,7 @@ export default function DealsPage() {
             </Alert>
           )}
           {view === 'list' ? (
-            <DealsList board={board} onOpen={setOpenDealId} onChanged={load} />
+            <DealsList board={board} onOpen={setOpenDealId} onChanged={load} filtered={activeFilters > 0} onClearFilters={clearFilters} />
           ) : (
           <DragDropContext onDragEnd={onDragEnd}>
             <Box sx={{ display: 'flex', gap: 1.5, overflowX: 'auto', pb: 1, alignItems: 'flex-start' }}>
@@ -599,8 +607,10 @@ function StageManager({ onClose, onSettingsSaved }: { onClose: () => void; onSet
   };
 
   const load = useCallback(async () => {
-    const { data } = await api.get<Column[]>('/deals/stages');
-    setRows(data);
+    try {
+      const { data } = await api.get<Column[]>('/deals/stages');
+      setRows(data);
+    } catch (e) { setErr(errMsg(e)); }
   }, []);
   useEffect(() => { load(); }, [load]);
 
@@ -614,6 +624,7 @@ function StageManager({ onClose, onSettingsSaved }: { onClose: () => void; onSet
     catch (e) { setErr(errMsg(e)); }
   };
   const del = async (id: string) => {
+    if (!(await confirmAction({ title: 'Delete this stage?', message: "Only a stage with no deals can be deleted. This can't be undone.", confirmLabel: 'Delete', destructive: true }))) return;
     try { setErr(''); await api.delete(`/deals/stages/${id}`); load(); }
     catch (e) { setErr(errMsg(e)); }
   };
@@ -632,7 +643,7 @@ function StageManager({ onClose, onSettingsSaved }: { onClose: () => void; onSet
                 onBlur={(e) => e.target.value !== s.label && patch(s.id, { label: e.target.value })}
               />
               <TextField
-                size="small" type="number" defaultValue={s.sortOrder} sx={{ width: 80 }} label="Order"
+                size="small" type="number" inputProps={{ min: 0 }} defaultValue={s.sortOrder} sx={{ width: 80 }} label="Order"
                 onBlur={(e) => Number(e.target.value) !== s.sortOrder && patch(s.id, { sortOrder: Number(e.target.value) })}
               />
               <FormControlLabel
@@ -694,10 +705,16 @@ const DEAL_COLS: ColumnDef[] = [
   { key: 'nextFollowUp', label: 'Next follow-up' },
 ];
 
-function DealsList({ board, onOpen, onChanged }: { board: Board; onOpen: (id: string) => void; onChanged: () => void }) {
+function DealsList({ board, onOpen, onChanged, filtered, onClearFilters }: {
+  board: Board; onOpen: (id: string) => void; onChanged: () => void; filtered?: boolean; onClearFilters?: () => void;
+}) {
   // แผ่ทุก deal จากทุกคอลัมน์เป็นแถวเดียว เรียงตามอัปเดตล่าสุด
-  const rows = board.columns.flatMap((c) => c.deals.map((d) => ({ ...d, stageLabel: c.label, stageColor: c.color })));
-  rows.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+  const rows = useMemo(() => {
+    const all = board.columns.flatMap((c) => c.deals.map((d) => ({ ...d, stageLabel: c.label, stageColor: c.color })));
+    all.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+    return all;
+  }, [board]);
+  const pg = usePagination(rows, 'deals-list');
 
   const navigate = useNavigate();
   const { visibleColumns, orderedColumns, isVisible, toggle, move, reset } = useTablePrefs('deals-list', DEAL_COLS);
@@ -725,7 +742,7 @@ function DealsList({ board, onOpen, onChanged }: { board: Board; onOpen: (id: st
       toast.success(`Moved ${ids.length} deal${ids.length > 1 ? 's' : ''} → ${label}`);
       sel.clear();
       onChanged();
-    } catch { toast.error('Some deals could not be moved'); onChanged(); }
+    } catch (e) { toast.error(errMsg(e)); onChanged(); }
   };
 
   const renderCell = (key: string, d: typeof rows[number]) => {
@@ -826,7 +843,7 @@ function DealsList({ board, onOpen, onChanged }: { board: Board; onOpen: (id: st
             </TableRow>
           </TableHead>
           <TableBody>
-            {rows.map((d) => (
+            {pg.pageRows.map((d) => (
               <TableRow key={d.id} hover selected={sel.has(d.id)} sx={{ cursor: 'pointer' }} onClick={() => onOpen(d.id)}>
                 <TableCell padding="checkbox" onClick={(e) => e.stopPropagation()} sx={{ position: 'sticky', left: 0, bgcolor: 'background.paper', zIndex: 1 }}>
                   <Checkbox size="small" checked={sel.has(d.id)} onChange={() => sel.toggle(d.id)} />
@@ -840,10 +857,15 @@ function DealsList({ board, onOpen, onChanged }: { board: Board; onOpen: (id: st
               </TableRow>
             ))}
             {rows.length === 0 && (
-              <TableRow><TableCell colSpan={visibleColumns.length + 2}><Typography fontSize={13} color="text.disabled" sx={{ textAlign: 'center', py: 3 }}>No deals match the filters</Typography></TableCell></TableRow>
+              <TableRow><TableCell colSpan={visibleColumns.length + 2} sx={{ p: 0 }}>
+                {filtered
+                  ? <EmptyState title="No matching deals" message="Nothing matches these filters. Try clearing some of them." onCreate={onClearFilters} createLabel="Clear filters" />
+                  : <EmptyState title="No deals yet" message="Deals appear here when a customer is converted to a deal or imported from Venio." />}
+              </TableCell></TableRow>
             )}
           </TableBody>
         </Table>
+        <TablePager {...pg.pager} />
       </TableContainer>
 
       <BulkBar count={sel.count} onClear={sel.clear} actions={[
@@ -871,7 +893,7 @@ function DealsList({ board, onOpen, onChanged }: { board: Board; onOpen: (id: st
           <Divider key="d1" />,
           <Typography key="hdr" variant="caption" color="text.secondary" sx={{ px: 2, py: 0.5, display: 'block' }}>Move to stage</Typography>,
           ...moveTargets.map((c) => (
-            <MenuItem key={c.key} onClick={async () => { closeRow(); try { await changeStage(rowMenu.deal.id, c.key); toast.success(`Moved → ${c.label}`); onChanged(); } catch { toast.error('Could not move deal'); } }}>
+            <MenuItem key={c.key} onClick={async () => { closeRow(); try { await changeStage(rowMenu.deal.id, c.key); toast.success(`Moved → ${c.label}`); onChanged(); } catch (e) { toast.error(errMsg(e)); } }}>
               <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: c.color, mr: 1 }} />{c.label}
             </MenuItem>
           )),
@@ -1060,7 +1082,7 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
     } catch (e) { toast.error(errMsg(e)); } finally { setBusyRec(false); }
   };
   const deleteConversation = async (recId: string) => {
-    if (!window.confirm('Delete this general note?')) return;
+    if (!(await confirmAction({ title: 'Delete this general note?', message: "It's also removed from the customer's General Note tab. This can't be undone.", confirmLabel: 'Delete', destructive: true }))) return;
     setBusyRec(true);
     try { await api.delete(`/customer-leads/records/${recId}`); await load(); toast.success('General note deleted'); }
     catch (e) { toast.error(errMsg(e)); } finally { setBusyRec(false); }
@@ -1080,6 +1102,11 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
   };
 
   const save = async () => {
+    if (saving) return;
+    const pct = form.commissionPct === '' || form.commissionPct == null ? null : Number(form.commissionPct);
+    if (pct != null && (isNaN(pct) || pct < 0 || pct > 100)) { setErr('Enter a commission between 0 and 100%'); return; }
+    if (form.cashBonus !== '' && form.cashBonus != null && Number(form.cashBonus) < 0) { setErr("The cash bonus can't be negative"); return; }
+    if (form.unitCount !== '' && form.unitCount != null && Number(form.unitCount) < 0) { setErr("The unit count can't be negative"); return; }
     setSaving(true);
     try {
       setErr('');
@@ -1165,8 +1192,9 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
       </DialogTitle>
       <DialogContent dividers>
 
-        {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
-        {!data && <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress /></Box>}
+        {err && data && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
+        {err && !data && <LoadError compact what="this deal" error={err} onRetry={load} />}
+        {!data && !err && <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress /></Box>}
 
         {d && (
           <>
@@ -1351,11 +1379,11 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
               {/* Commission % + Cash Bonus + Unit */}
               <Stack direction="row" spacing={1}>
                 <TextField
-                  size="small" type="number" label="Commission %" value={form.commissionPct} onChange={f('commissionPct')}
+                  size="small" type="number" label="Commission %" inputProps={{ min: 0, max: 100 }} value={form.commissionPct} onChange={f('commissionPct')}
                   sx={{ flex: 1 }} InputProps={{ endAdornment: <InputAdornment position="end">%</InputAdornment> }}
                 />
-                <TextField size="small" type="number" label="Cash Bonus" value={form.cashBonus} onChange={f('cashBonus')} sx={{ flex: 1 }} />
-                <TextField size="small" type="number" label="Unit" value={form.unitCount} onChange={f('unitCount')} sx={{ width: 90 }} />
+                <TextField size="small" type="number" label="Cash Bonus" inputProps={{ min: 0 }} value={form.cashBonus} onChange={f('cashBonus')} sx={{ flex: 1 }} />
+                <TextField size="small" type="number" label="Unit" inputProps={{ min: 0 }} value={form.unitCount} onChange={f('unitCount')} sx={{ width: 90 }} />
               </Stack>
 
               {/* Next Follow-up */}
@@ -1395,8 +1423,8 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
             <Stack spacing={0.5}>
               {data.tasks.map((t) => (
                 <Stack key={t.id} direction="row" alignItems="center" spacing={1}>
-                  <Chip size="small" label={t.status} sx={{ height: 18, fontSize: 10 }}
-                    color={t.status === 'done' ? 'success' : t.status === 'cancelled' ? 'default' : 'warning'} />
+                  <Chip size="small" label={statusLabel(t.status)} sx={{ height: 18, fontSize: 10 }}
+                    color={statusColor(t.status)} />
                   <Typography fontSize={12} sx={{ flex: 1 }} noWrap>{t.title}</Typography>
                   {t.dueDate && <Typography fontSize={11} color="text.secondary">{fmtDate(t.dueDate)}</Typography>}
                 </Stack>
@@ -1417,8 +1445,8 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
                     <Stack spacing={0.5}>
                       {data.leadRecords.tasks.map((t) => (
                         <Stack key={t.id} direction="row" alignItems="center" spacing={1}>
-                          <Chip size="small" label={t.status ?? 'pending'} sx={{ height: 18, fontSize: 10 }}
-                            color={t.status === 'done' ? 'success' : 'warning'} />
+                          <Chip size="small" label={statusLabel(t.status ?? 'pending')} sx={{ height: 18, fontSize: 10 }}
+                            color={statusColor(t.status ?? 'pending')} />
                           <Typography fontSize={12} sx={{ flex: 1 }} noWrap>{t.title || t.text || 'Task'}</Typography>
                           {t.dueDate && <Typography fontSize={11} color="text.secondary">{fmtDate(t.dueDate)}</Typography>}
                           {t.status !== 'done' && (
@@ -1536,7 +1564,7 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
           <Button variant="outlined" color="secondary" onClick={sendToBooking} disabled={sending}
             startIcon={sending ? <CircularProgress size={14} /> : <SendIcon fontSize="small" />}>
             {data?.deal?.bookingSyncedAt
-              ? `Re-send to Booking (sent ${new Date(data.deal.bookingSyncedAt).toLocaleDateString('en-GB')})`
+              ? `Re-send to Booking (sent ${formatDate(data.deal.bookingSyncedAt)})`
               : 'Send to Booking'}
           </Button>
         )}
@@ -1676,8 +1704,9 @@ function DealReport({ owners, initialOwner, dateField, dateFrom, dateTo, onClose
         </Stack>
       </DialogTitle>
       <DialogContent dividers sx={{ overflowX: 'auto' }}>
-        {err && <Alert severity="error" sx={{ mb: 2 }}>{err}</Alert>}
-        {!data && <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress /></Box>}
+        {err && data && <Alert severity="error" sx={{ mb: 2 }}>{err}</Alert>}
+        {err && !data && <LoadError what="the report" error={err} onRetry={load} />}
+        {!data && !err && <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress /></Box>}
         {data && (
           // inline-block + minWidth:100% lets the captured element grow to the FULL table width so
           // every column (incl. Missed / Closed Deals / Cancelled) is rendered — the on-screen

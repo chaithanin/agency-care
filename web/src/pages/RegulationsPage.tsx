@@ -13,6 +13,12 @@ import HistoryIcon from '@mui/icons-material/History';
 import AssessmentIcon from '@mui/icons-material/Assessment';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { statusColor, statusLabel } from '../utils/status';
+import { formatDate, formatDateTime } from '../utils/format';
+import { confirmAction } from '../components/confirm';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { ListSkeleton } from '../components/Skeletons';
 
 interface RegRow {
   id: string; title: string; docNumber?: string | null; category: string; description?: string | null;
@@ -25,10 +31,9 @@ const CAT_LABEL: Record<string, string> = {
   hr_policy: 'HR Policy', code_of_conduct: 'Code of Conduct', it_policy: 'IT Policy',
   compliance: 'Compliance Rules', commission: 'Commission Rules', other: 'Other',
 };
-const fmt = (d?: string | null) =>
-  d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '—';
-const fmtDT = (d?: string | null) =>
-  d ? new Date(d).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+// Effective dates are calendar days stored at UTC midnight — format in UTC so they never shift a day.
+const fmt = (d?: string | null) => formatDate(d, { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const fmtDT = (d?: string | null) => formatDateTime(d);
 
 export default function RegulationsPage() {
   const { user } = useAuth();
@@ -39,6 +44,7 @@ export default function RegulationsPage() {
   const [dash, setDash] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
+  const [loadErr, setLoadErr] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [complianceFor, setComplianceFor] = useState<RegRow | null>(null);
@@ -57,7 +63,7 @@ export default function RegulationsPage() {
     if (search) params.search = search;
     if (status) params.status = status;
     api.get<RegRow[]>('/regulations', { params })
-      .then((r) => setRows(r.data ?? [])).catch((e) => setErr(errMsg(e))).finally(() => setLoading(false));
+      .then((r) => { setRows(r.data ?? []); setLoadErr(null); }).catch((e) => setLoadErr(errMsg(e))).finally(() => setLoading(false));
     if (canAuthor) api.get('/regulations/dashboard').then((r) => setDash(r.data)).catch(() => {});
   }, [category, search, status, canAuthor]);
   useEffect(() => { load(); }, [load]);
@@ -105,8 +111,14 @@ export default function RegulationsPage() {
         </Stack>
       </Paper>
 
-      {loading ? <LinearProgress /> : rows.length === 0 ? (
-        <Paper sx={{ p: 5, textAlign: 'center' }}><Typography color="text.secondary">No documents yet.</Typography></Paper>
+      {loadErr ? <LoadError what="documents" error={loadErr} onRetry={load} /> : loading ? <Paper><ListSkeleton rows={5} /></Paper> : rows.length === 0 ? (
+        <Paper>
+          {category || search || status
+            ? <EmptyState icon={<MenuBookIcon />} title="No matching documents" message="Nothing matches these filters. Clear the search, category and acknowledgement filter to see every document." />
+            : <EmptyState icon={<MenuBookIcon />} title="No documents yet"
+                message={canAuthor ? 'Add a policy or SOP so employees can read and acknowledge it.' : 'Company rules and regulations will appear here once they are published.'}
+                onCreate={canAuthor ? () => setCreateOpen(true) : undefined} createLabel="New Document" />}
+        </Paper>
       ) : (
         <Stack spacing={1.5}>
           {rows.map((r) => (
@@ -163,7 +175,7 @@ function RegDetail({ id, onClose, onChanged, canAuthor }: { id: string | null; o
   const [newVerOpen, setNewVerOpen] = useState(false);
 
   const removeDoc = async () => {
-    if (!id || !window.confirm('Cancel this document? Acknowledgement history is kept.')) return;
+    if (!id || !(await confirmAction({ title: 'Cancel this document?', message: 'Employees will no longer be asked to acknowledge it. Acknowledgement history is kept.', confirmLabel: 'Cancel document', cancelLabel: 'Keep document', destructive: true }))) return;
     setBusy(true);
     try { await api.delete(`/regulations/${id}`); onChanged(); onClose(); }
     catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
@@ -201,7 +213,8 @@ function RegDetail({ id, onClose, onChanged, canAuthor }: { id: string | null; o
           <IconButton size="small" onClick={onClose}><CloseIcon /></IconButton>
         </DialogTitle>
         <DialogContent dividers>
-          {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
+          {!data && err && <LoadError compact what="this document" error={err} onRetry={() => { setErr(''); load(); }} />}
+          {data && err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
           {!data && !err && <LinearProgress />}
           {data && (
             <Stack spacing={2}>
@@ -245,7 +258,7 @@ function RegDetail({ id, onClose, onChanged, canAuthor }: { id: string | null; o
                       {v.changeNote ? ` — ${v.changeNote}` : ''}
                     </Typography>
                     <Stack direction="row" spacing={0.5} alignItems="center">
-                      <Chip size="small" label={v.status} color={v.status === 'published' ? 'success' : v.status === 'draft' ? 'warning' : 'default'} />
+                      <Chip size="small" label={statusLabel(v.status)} color={statusColor(v.status)} />
                       {v.myAckedAt && <Chip size="small" variant="outlined" label="you acked" />}
                       {canAuthor && v.status === 'draft' && (
                         <Button size="small" disabled={busy} onClick={() => publish(v.id)}>Publish</Button>
@@ -279,6 +292,8 @@ function NewVersionDialog({ regId, onClose, onSaved }: { regId: string; onClose:
   const upd = (k: string, v: any) => setF((p) => ({ ...p, [k]: v }));
 
   const save = async () => {
+    if (!f.effectiveDate) { setErr('Enter the effective date for this version.'); return; }
+    if (f.expiryDate && f.expiryDate < f.effectiveDate) { setErr('The expiry date must be on or after the effective date.'); return; }
     setBusy(true); setErr('');
     try { await api.post(`/regulations/${regId}/versions`, { ...f, expiryDate: f.expiryDate || undefined }); onSaved(); }
     catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
@@ -300,8 +315,10 @@ function NewVersionDialog({ regId, onClose, onSaved }: { regId: string; onClose:
           <TextField size="small" fullWidth label="What changed?" value={f.changeNote} onChange={(e) => upd('changeNote', e.target.value)} />
           <TextField size="small" fullWidth multiline minRows={4} label="Content" value={f.content} onChange={(e) => upd('content', e.target.value)} />
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-            <TextField size="small" fullWidth type="date" label="Effective Date *" value={f.effectiveDate} onChange={(e) => upd('effectiveDate', e.target.value)} InputLabelProps={{ shrink: true }} />
-            <TextField size="small" fullWidth type="date" label="Expiry (optional)" value={f.expiryDate} onChange={(e) => upd('expiryDate', e.target.value)} InputLabelProps={{ shrink: true }} />
+            <TextField size="small" fullWidth type="date" label="Effective Date" required value={f.effectiveDate} onChange={(e) => upd('effectiveDate', e.target.value)} InputLabelProps={{ shrink: true }} />
+            <TextField size="small" fullWidth type="date" label="Expiry (optional)" value={f.expiryDate} onChange={(e) => upd('expiryDate', e.target.value)} InputLabelProps={{ shrink: true }}
+              error={!!f.expiryDate && !!f.effectiveDate && f.expiryDate < f.effectiveDate}
+              helperText={!!f.expiryDate && !!f.effectiveDate && f.expiryDate < f.effectiveDate ? 'Expiry must be on or after the effective date' : undefined} />
           </Stack>
           <Box>
             <Button size="small" variant="outlined" component="label" startIcon={<AttachFileIcon />} disabled={busy}>
@@ -324,9 +341,11 @@ function NewVersionDialog({ regId, onClose, onSaved }: { regId: string; onClose:
 function ComplianceDialog({ reg, onClose }: { reg: RegRow; onClose: () => void }) {
   const [data, setData] = useState<any>(null);
   const [err, setErr] = useState('');
-  useEffect(() => {
+  const load = useCallback(() => {
+    setErr('');
     api.get(`/regulations/${reg.id}/compliance`).then((r) => setData(r.data)).catch((e) => setErr(errMsg(e)));
   }, [reg.id]);
+  useEffect(() => { load(); }, [load]);
 
   return (
     <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
@@ -338,7 +357,7 @@ function ComplianceDialog({ reg, onClose }: { reg: RegRow; onClose: () => void }
         <IconButton size="small" onClick={onClose}><CloseIcon /></IconButton>
       </DialogTitle>
       <DialogContent dividers>
-        {err && <Alert severity="error">{err}</Alert>}
+        {err && <LoadError compact what="read & approval tracking" error={err} onRetry={load} />}
         {!data && !err && <LinearProgress />}
         {data && (data.rows?.length ? (
           <>
@@ -378,6 +397,9 @@ function CreateRegDialog({ open, onClose, onSaved }: { open: boolean; onClose: (
   const upd = (k: string, v: any) => setF((p) => ({ ...p, [k]: v }));
 
   const submit = async (publishNow: boolean) => {
+    if (!f.title.trim()) { setErr('Enter the document title.'); return; }
+    if (!f.effectiveDate) { setErr('Enter the effective date.'); return; }
+    if (f.expiryDate && f.expiryDate < f.effectiveDate) { setErr('The expiry date must be on or after the effective date.'); return; }
     setBusy(true); setErr('');
     try {
       const { data } = await api.post<{ id: string; versions: { id: string }[] }>('/regulations', {
@@ -403,7 +425,7 @@ function CreateRegDialog({ open, onClose, onSaved }: { open: boolean; onClose: (
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
         <Stack spacing={2} sx={{ mt: 0.5 }}>
-          <TextField size="small" fullWidth label="Document Title *" value={f.title} onChange={(e) => upd('title', e.target.value)} />
+          <TextField size="small" fullWidth label="Document Title" required value={f.title} onChange={(e) => upd('title', e.target.value)} />
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
             <TextField size="small" fullWidth label="Document Number" value={f.docNumber} onChange={(e) => upd('docNumber', e.target.value)} />
             <TextField select size="small" fullWidth label="Category" value={f.category} onChange={(e) => upd('category', e.target.value)}>
@@ -413,7 +435,7 @@ function CreateRegDialog({ open, onClose, onSaved }: { open: boolean; onClose: (
           <TextField size="small" fullWidth label="Description" value={f.description} onChange={(e) => upd('description', e.target.value)} />
           <TextField size="small" fullWidth multiline minRows={4} label="Content" value={f.content} onChange={(e) => upd('content', e.target.value)} />
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-            <TextField size="small" fullWidth type="date" label="Effective Date *" value={f.effectiveDate} onChange={(e) => upd('effectiveDate', e.target.value)} InputLabelProps={{ shrink: true }} />
+            <TextField size="small" fullWidth type="date" label="Effective Date" required value={f.effectiveDate} onChange={(e) => upd('effectiveDate', e.target.value)} InputLabelProps={{ shrink: true }} />
             <TextField size="small" fullWidth type="date" label="Expiry (optional)" value={f.expiryDate} onChange={(e) => upd('expiryDate', e.target.value)} InputLabelProps={{ shrink: true }} />
           </Stack>
           <Box>

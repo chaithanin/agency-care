@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Box, Button, CircularProgress, Grid, Paper, Stack, Typography } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../../api/client';
+import { api, errMsg } from '../../api/client';
 import MgmtNav from './MgmtNav';
 import AssignTaskWizard from './AssignTaskWizard';
 import { BIG, WORKLOAD, shownStatus } from './mgmt';
+import { formatDate } from '../../utils/format';
+import LoadError from '../../components/LoadError';
 
 interface Task { id: string; title: string; status: string; assignee?: string | null; dueDate?: string | null; overdueDays: number; unitNo?: string | null; projectName?: string | null }
 interface Member { employeeId: string; name: string; active: number; overdue: number; workload: string }
@@ -22,10 +24,14 @@ export default function ManagementDashboard() {
   const [open, setOpen] = useState(false);
   const nav = useNavigate();
 
-  const load = useCallback(() => { api.get<Dash>('/management/dashboard').then((r) => setD(r.data)).catch(() => {}); }, []);
+  const [loadError, setLoadError] = useState('');
+  const load = useCallback(() => {
+    setLoadError('');
+    api.get<Dash>('/management/dashboard').then((r) => setD(r.data)).catch((e) => setLoadError(errMsg(e)));
+  }, []);
   useEffect(() => { load(); }, [load]);
 
-  const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const today = formatDate(new Date(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   const bigBtn = { minHeight: BIG.btnHeight, fontSize: BIG.body, fontWeight: 700, textTransform: 'none' as const, borderRadius: 2 };
 
   return (
@@ -42,7 +48,8 @@ export default function ManagementDashboard() {
 
       <MgmtNav />
 
-      {!d ? <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress /></Box> : (
+      {loadError && !d ? <LoadError what="the management dashboard" error={loadError} onRetry={load} />
+        : !d ? <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress /></Box> : (
         <>
           {/* 4 กล่องใหญ่ */}
           <Grid container spacing={2} mb={4}>

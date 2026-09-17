@@ -1,13 +1,20 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Box, Button, CircularProgress, Grid, InputAdornment, Paper, Stack, TextField, Typography,
+  Box, Button, Grid, InputAdornment, Paper, Stack, TextField, Typography,
 } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { api } from '../../api/client';
+import { api, errMsg } from '../../api/client';
 import MgmtNav from './MgmtNav';
 import AssignTaskWizard from './AssignTaskWizard';
 import { BIG, dueText, shownStatus } from './mgmt';
+import EmptyState from '../../components/EmptyState';
+import LoadError from '../../components/LoadError';
+import { ListSkeleton } from '../../components/Skeletons';
+import { usePagination } from '../../hooks/usePagination';
+import TablePager from '../../components/TablePager';
+
+const NO_TASKS: Task[] = [];
 
 interface Task {
   id: string; title: string; status: string; assignee?: string | null;
@@ -28,12 +35,14 @@ export default function ManagementTasks() {
   const [rows, setRows] = useState<Task[] | null>(null);
   const [open, setOpen] = useState(false);
   const nav = useNavigate();
+  const [loadError, setLoadError] = useState('');
 
   const load = useCallback(() => {
-    setRows(null);
+    setRows(null); setLoadError('');
     api.get<Task[]>('/management/tasks', { params: { filter, search } })
-      .then((r) => setRows(r.data)).catch(() => setRows([]));
+      .then((r) => setRows(r.data)).catch((e) => { setRows([]); setLoadError(errMsg(e)); });
   }, [filter, search]);
+  const pg = usePagination(rows ?? NO_TASKS, 'management.tasks');
   useEffect(() => { const t = setTimeout(load, search ? 350 : 0); return () => clearTimeout(t); }, [load, search]);
 
   const bigBtn = { minHeight: BIG.btnHeight, fontSize: BIG.body, fontWeight: 700, textTransform: 'none' as const, borderRadius: 2 };
@@ -65,14 +74,17 @@ export default function ManagementTasks() {
         sx={{ mb: 3, '& input': { fontSize: BIG.body, py: 2 } }}
       />
 
-      {!rows ? <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress /></Box> : (
+      {loadError ? <LoadError what="tasks" error={loadError} onRetry={load} />
+        : !rows ? <Paper><ListSkeleton rows={5} /></Paper> : (
         <Stack spacing={1.5}>
           {rows.length === 0 && (
-            <Paper sx={{ p: 4, textAlign: 'center' }}>
-              <Typography sx={{ fontSize: BIG.body }} color="text.secondary">No tasks found.</Typography>
+            <Paper>
+              {search || filter !== 'all'
+                ? <EmptyState title="No matching tasks" message="Nothing matches this filter or search. Choose All tasks or clear the search." />
+                : <EmptyState title="No tasks yet" message="Assign a task to someone on your team to get started." createLabel="Assign a new task" onCreate={() => setOpen(true)} />}
             </Paper>
           )}
-          {rows.map((t) => {
+          {pg.pageRows.map((t) => {
             const st = shownStatus(t);
             return (
               <Paper key={t.id} onClick={() => nav(`/management/tasks/${t.id}`)}
@@ -110,6 +122,7 @@ export default function ManagementTasks() {
               </Paper>
             );
           })}
+          <TablePager {...pg.pager} />
         </Stack>
       )}
 

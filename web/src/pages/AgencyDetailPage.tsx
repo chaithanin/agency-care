@@ -15,13 +15,15 @@ import GridViewIcon from '@mui/icons-material/GridView';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { api, errMsg } from '../api/client';
 import AgencyTimeline from '../components/AgencyTimeline';
+import LoadError from '../components/LoadError';
 import AgencyPromotionsTab from '../components/promotion/AgencyPromotionsTab';
+import { formatDate as fmtDate, formatMoney } from '../utils/format';
+import { statusColor, statusLabel } from '../utils/status';
 
 const OFFICE_LABEL: Record<string, string> = {
   physical_office: 'Physical Office', booth: 'Booth', non_physical: 'Non-Physical',
 };
 const yn = (v?: boolean | null) => (v === true ? 'Yes' : v === false ? 'No' : '—');
-const fmtDate = (s?: string | null) => (s ? new Date(s).toLocaleDateString('en-GB') : '—');
 
 const TABS = ['Overview', 'Activity', 'Leads & Deals', 'Staff', 'Commission', 'Promotions', 'Documents'] as const;
 type TabName = typeof TABS[number];
@@ -34,13 +36,15 @@ export default function AgencyDetailPage() {
   const [error, setError] = useState('');
   const [tab, setTab] = useState<TabName>('Overview');
 
-  useEffect(() => {
-    setLoading(true);
+  const load = () => {
+    setLoading(true); setError('');
     api.get(`/agencies/${id}`).then((r) => setA(r.data)).catch((e) => setError(errMsg(e))).finally(() => setLoading(false));
-  }, [id]);
+  };
+  useEffect(load, [id]);
 
   if (loading) return <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box>;
-  if (error || !a) return <Box sx={{ p: 4 }}><Typography color="error">{error || 'Agency not found'}</Typography></Box>;
+  if (error) return <Box sx={{ p: 2 }}><LoadError what="this agency" error={error} onRetry={load} /></Box>;
+  if (!a) return <Box sx={{ p: 4 }}><Typography color="error">Agency not found</Typography></Box>;
 
   const owners: string = (a.assignments ?? []).filter((x: any) => x.isActive).map((x: any) => x.employee?.name).filter(Boolean).join(', ')
     || a.ownerName || '—';
@@ -61,7 +65,7 @@ export default function AgencyDetailPage() {
         <Typography variant="h5" fontWeight={800}>{a.name}</Typography>
         {a.code && <Chip size="small" variant="outlined" label={a.code} />}
         {a.isFocus && <Chip size="small" color="warning" label="⭐ Focus" />}
-        {a.status && <Chip size="small" color={a.status === 'active' ? 'success' : 'default'} label={a.status} />}
+        {a.status && <Chip size="small" color={statusColor(a.status)} label={statusLabel(a.status)} />}
         <Box sx={{ flexGrow: 1 }} />
         <Button variant="outlined" startIcon={<GridViewIcon />} onClick={() => navigate('/agency-matrix')}>Matrix</Button>
         <Button variant="contained" startIcon={<EditIcon />} onClick={() => navigate(`/agencies/${id}/form`)}>Edit</Button>
@@ -225,13 +229,13 @@ function AgencyCommissionTab({ agencyId }: { agencyId: string }) {
   return (
     <Table size="small">
       <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}>
-        <TableCell>Type</TableCell><TableCell align="right">Amount (THB)</TableCell><TableCell>Period</TableCell><TableCell>Remarks</TableCell>
+        <TableCell>Type</TableCell><TableCell align="right">Amount</TableCell><TableCell>Period</TableCell><TableCell>Remarks</TableCell>
       </TableRow></TableHead>
       <TableBody>
         {rows.map((c) => (
           <TableRow key={c.id} hover>
             <TableCell><Chip size="small" label={c.type} /></TableCell>
-            <TableCell align="right">{Number(c.amount).toLocaleString()}</TableCell>
+            <TableCell align="right">{formatMoney(c.amount)}</TableCell>
             <TableCell>{fmtDate(c.periodDate)}</TableCell>
             <TableCell>{c.description || '—'}</TableCell>
           </TableRow>

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider,
-  IconButton, LinearProgress, Menu, MenuItem, Paper, Stack, Table, TableBody, TableCell,
+  IconButton, Menu, MenuItem, Paper, Stack, Table, TableBody, TableCell,
   TableContainer, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Tooltip,
   Typography,
 } from '@mui/material';
@@ -22,8 +22,13 @@ import PromotionLetter, { LETTER_ELEMENT_ID, PRINT_STYLE } from '../components/p
 import {
   type AgencyPromotion, type DocumentBranding, type PromotionStatus,
   STATUS_META, TYPE_LABEL, canEditPromotion, exportLetterToPdf, isApprover,
-  pdfFilename, shortDate,
+  pdfFilename,
 } from '../utils/promotionDoc';
+import { statusColor } from '../utils/status';
+import { formatDate } from '../utils/format';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
 
 interface AgencyOption { id: string; code?: string; name: string }
 interface ProjectOption { id: string; name: string }
@@ -43,16 +48,14 @@ export function StatusChip({ status, daysLeft }: { status: PromotionStatus; days
   const warn = status === 'active' && typeof daysLeft === 'number' && daysLeft <= 30;
   return (
     <Stack direction="row" spacing={0.5} alignItems="center">
-      <Chip
-        size="small"
-        label={meta.label}
-        sx={{ bgcolor: `${meta.color}22`, color: meta.color, border: `1px solid ${meta.color}55`, fontWeight: 700 }}
-      />
+      <Chip size="small" label={meta.label} color={statusColor(status)} sx={{ fontWeight: 700 }} />
       {warn && (
         <Chip
           size="small"
+          variant="outlined"
+          color="warning"
           label={daysLeft! <= 0 ? 'Ends today' : `Expires in ${daysLeft} days`}
-          sx={{ bgcolor: '#FBBF2422', color: '#FBBF24', border: '1px solid #FBBF2455', fontWeight: 700 }}
+          sx={{ fontWeight: 700 }}
         />
       )}
     </Stack>
@@ -73,6 +76,8 @@ export default function AgencyPromotionsPage() {
   const [branding, setBranding] = useState<DocumentBranding | null>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [dialogErr, setDialogErr] = useState('');
 
   const [menuFor, setMenuFor] = useState<{ el: HTMLElement; promo: AgencyPromotion } | null>(null);
   const [preview, setPreview] = useState<AgencyPromotion | null>(null);
@@ -111,8 +116,8 @@ export default function AgencyPromotionsPage() {
       if (v) query[k] = v;
     }
     api.get('/agency-promotions', { params: query })
-      .then((r) => { setRows(r.data.rows ?? []); setTotal(r.data.total ?? 0); })
-      .catch((e) => setErr(errMsg(e)))
+      .then((r) => { setRows(r.data.rows ?? []); setTotal(r.data.total ?? 0); setLoadErr(null); })
+      .catch((e) => setLoadErr(errMsg(e)))
       .finally(() => setLoading(false));
     api.get('/agency-promotions/stats').then((r) => setStats(r.data)).catch(() => {});
   }, [search, agencyId, projectId, promotionType, status, startFrom, endTo, sortBy, sortDir, page, rowsPerPage]);
@@ -159,21 +164,23 @@ export default function AgencyPromotionsPage() {
 
   const doCancel = async () => {
     if (!cancelFor) return;
-    setBusy(true);
+    setBusy(true); setDialogErr('');
     try {
       await api.patch(`/agency-promotions/${cancelFor.id}/cancel`, { reason: cancelReason });
       setCancelFor(null); setCancelReason(''); load();
-    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+    } catch (e) { setDialogErr(errMsg(e)); } finally { setBusy(false); }
   };
 
   const doDuplicate = async () => {
     if (!dupFor) return;
-    setBusy(true);
+    if (!dupForm.agencyId) { setDialogErr('Choose the agency to copy this promotion to.'); return; }
+    if (dupForm.startDate && dupForm.endDate && dupForm.endDate < dupForm.startDate) { setDialogErr('The end date must be on or after the start date.'); return; }
+    setBusy(true); setDialogErr('');
     try {
       const { data } = await api.post(`/agency-promotions/${dupFor.id}/duplicate`, dupForm);
       setDupFor(null);
       navigate(`/agency-care/promotions/${data.id}/edit`);
-    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+    } catch (e) { setDialogErr(errMsg(e)); } finally { setBusy(false); }
   };
 
   const sortHead = (key: string, label: string) => (
@@ -277,13 +284,18 @@ export default function AgencyPromotionsPage() {
         </Stack>
       </Paper>
 
-      {loading ? <LinearProgress /> : rows.length === 0 ? (
-        <Paper variant="outlined" sx={{ p: 6, textAlign: 'center', borderRadius: 2, borderStyle: 'dashed' }}>
-          <LocalOfferRoundedIcon sx={{ fontSize: 42, color: 'text.disabled', mb: 1 }} />
-          <Typography fontWeight={700} sx={{ mb: 0.5 }}>No promotions found</Typography>
-          <Typography variant="body2" color="text.secondary">
-            Create the first agency promotion, or clear the filters to see everything.
-          </Typography>
+      {loadErr ? <LoadError what="agency promotions" error={loadErr} onRetry={load} /> : loading ? (
+        <Paper variant="outlined">
+          <Table size="small"><TableBody><TableSkeleton rows={8} cols={11} /></TableBody></Table>
+        </Paper>
+      ) : rows.length === 0 ? (
+        <Paper variant="outlined" sx={{ borderRadius: 2, borderStyle: 'dashed' }}>
+          {(search || agencyId || projectId || promotionType || status || startFrom || endTo)
+            ? <EmptyState icon={<LocalOfferRoundedIcon />} title="No matching promotions"
+                message="Nothing matches these filters. Clear the search and filters to see every promotion." />
+            : <EmptyState icon={<LocalOfferRoundedIcon />} title="No agency promotions yet"
+                message="Create the first agency promotion to issue its letter and track its validity period."
+                onCreate={() => navigate('/agency-care/promotions/create')} createLabel="Create Promotion" />}
         </Paper>
       ) : (
         <Paper variant="outlined">
@@ -330,11 +342,11 @@ export default function AgencyPromotionsPage() {
                         <span>{p.projectNames?.length ?? 0} project{(p.projectNames?.length ?? 0) === 1 ? '' : 's'}</span>
                       </Tooltip>
                     </TableCell>
-                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{shortDate(p.startDate)}</TableCell>
-                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{shortDate(p.endDate)}</TableCell>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(p.startDate)}</TableCell>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(p.endDate)}</TableCell>
                     <TableCell><StatusChip status={p.status} daysLeft={p.daysLeft} /></TableCell>
                     <TableCell>{p.createdBy?.name ?? '—'}</TableCell>
-                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{shortDate(p.updatedAt)}</TableCell>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(p.updatedAt)}</TableCell>
                     <TableCell align="right" sx={{ position: 'sticky', right: 0, bgcolor: 'background.paper' }}>
                       <IconButton size="small" onClick={(e) => { e.stopPropagation(); setMenuFor({ el: e.currentTarget, promo: p }); }}>
                         <MoreVertIcon fontSize="small" />
@@ -369,7 +381,7 @@ export default function AgencyPromotionsPage() {
             </MenuItem>,
           ] : []),
           <MenuItem key="dup" onClick={() => {
-            setDupFor(menuFor.promo);
+            setDupFor(menuFor.promo); setDialogErr('');
             setDupForm({ agencyId: '', startDate: menuFor.promo.startDate.slice(0, 10), endDate: menuFor.promo.endDate.slice(0, 10) });
             setMenuFor(null);
           }}>
@@ -388,7 +400,7 @@ export default function AgencyPromotionsPage() {
           ...(isApprover(role) && menuFor.promo.status !== 'cancelled' ? [
             <Divider key="d2" />,
             <MenuItem key="cancel" sx={{ color: 'error.main' }}
-              onClick={() => { setCancelFor(menuFor.promo); setMenuFor(null); }}>
+              onClick={() => { setCancelFor(menuFor.promo); setDialogErr(''); setMenuFor(null); }}>
               <BlockIcon fontSize="small" sx={{ mr: 1 }} /> Cancel Promotion
             </MenuItem>,
           ] : []),
@@ -428,6 +440,7 @@ export default function AgencyPromotionsPage() {
       <Dialog open={Boolean(cancelFor)} onClose={() => setCancelFor(null)} maxWidth="xs" fullWidth>
         <DialogTitle>Cancel promotion</DialogTitle>
         <DialogContent>
+          {dialogErr && <Alert severity="error" sx={{ mb: 2 }}>{dialogErr}</Alert>}
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
             {cancelFor?.promotionNumber} · {cancelFor?.agency?.name}. The history stays in the system and is not deleted.
           </Typography>
@@ -446,11 +459,12 @@ export default function AgencyPromotionsPage() {
       <Dialog open={Boolean(dupFor)} onClose={() => setDupFor(null)} maxWidth="xs" fullWidth>
         <DialogTitle>Duplicate promotion</DialogTitle>
         <DialogContent>
+          {dialogErr && <Alert severity="error" sx={{ mb: 2 }}>{dialogErr}</Alert>}
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
             Copies the title, offers, projects and terms — a new document number is issued
           </Typography>
           <Stack spacing={2} sx={{ mt: 1 }}>
-            <TextField select label="Agency" value={dupForm.agencyId}
+            <TextField select label="Agency" required value={dupForm.agencyId}
               onChange={(e) => setDupForm({ ...dupForm, agencyId: e.target.value })}>
               {agencies.map((a) => <MenuItem key={a.id} value={a.id}>{a.name}</MenuItem>)}
             </TextField>

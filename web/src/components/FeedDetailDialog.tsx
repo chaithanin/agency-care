@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Alert, Avatar, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent,
   DialogTitle, Divider, IconButton, Stack, Typography,
@@ -8,6 +8,8 @@ import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { useNavigate } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
+import { formatDateTime } from '../utils/format';
+import LoadError from './LoadError';
 
 interface Change { field: string; label: string; before: string; after: string }
 interface Detail {
@@ -23,8 +25,7 @@ const ENTITY_LABEL: Record<string, string> = {
 };
 const ACTION_COLOR: Record<string, any> = { create: 'success', update: 'info', delete: 'error' };
 
-const fmtDT = (d?: string) =>
-  d ? new Date(d).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+const fmtDT = (d?: string) => formatDateTime(d);
 
 /**
  * รายละเอียดของรายการใน Activity Feed
@@ -36,7 +37,7 @@ export default function FeedDetailDialog({ feedId, onClose }: { feedId: string |
   const [err, setErr] = useState('');
   const [loading, setLoading] = useState(false);
 
-  useEffect(() => {
+  const load = useCallback(() => {
     if (!feedId) { setData(null); setErr(''); return; }
     setLoading(true); setErr(''); setData(null);
     api.get<Detail>(`/home/feed/${feedId}`)
@@ -44,6 +45,7 @@ export default function FeedDetailDialog({ feedId, onClose }: { feedId: string |
       .catch((e) => setErr(errMsg(e)))
       .finally(() => setLoading(false));
   }, [feedId]);
+  useEffect(() => { load(); }, [load]);
 
   if (!feedId) return null;
   const changes = data?.changes ?? [];
@@ -70,7 +72,7 @@ export default function FeedDetailDialog({ feedId, onClose }: { feedId: string |
 
       <DialogContent dividers>
         {loading && <Box sx={{ display: 'flex', justifyContent: 'center', py: 5 }}><CircularProgress /></Box>}
-        {err && <Alert severity="info">{err}</Alert>}
+        {err && <LoadError compact what="this activity" error={err} onRetry={load} />}
 
         {data && (
           <>

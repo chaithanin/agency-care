@@ -2,12 +2,17 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Box, Paper, Typography, Stack, Chip, TextField, MenuItem, InputAdornment,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TableSortLabel,
-  CircularProgress, Button, useMediaQuery, useTheme,
+  Button, useMediaQuery, useTheme,
 } from '@mui/material';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import StorefrontRoundedIcon from '@mui/icons-material/StorefrontRounded';
 import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded';
 import { api, errMsg } from '../api/client';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
+import TablePager from '../components/TablePager';
+import { usePagination } from '../hooks/usePagination';
 import { statusColor, statusLabel } from '../utils/status';
 import { exportAgencyListPdf } from '../utils/exportAgencyPdf';
 import AddAgencyDialog from '../components/AddAgencyDialog';
@@ -112,6 +117,8 @@ export default function SalesAgencyListPage() {
       (x[sortKey] ?? '').localeCompare(y[sortKey] ?? '', undefined, { numeric: true, sensitivity: 'base' }) * dir);
   }, [filtered, sortKey, sortDir]);
 
+  const pg = usePagination(sorted, 'sales-agency-list');
+
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
     else { setSortKey(key); setSortDir('asc'); }
@@ -188,18 +195,21 @@ export default function SalesAgencyListPage() {
         </Stack>
       </Paper>
 
-      {err && <Typography color="error" variant="body2" sx={{ mb: 2 }}>{err}</Typography>}
-
       {loading ? (
-        <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress /></Box>
+        isMobile
+          ? <ListSkeleton />
+          : <Paper variant="outlined" sx={{ borderRadius: 2 }}><Table size="small"><TableBody><TableSkeleton cols={10} /></TableBody></Table></Paper>
+      ) : err ? (
+        <LoadError what="your agencies" error={err} onRetry={load} />
       ) : rows.length === 0 ? (
-        <Paper variant="outlined" sx={{ p: 6, borderRadius: 2, textAlign: 'center' }}>
-          <Typography variant="body1" color="text.secondary">No agencies assigned to you yet.</Typography>
+        <Paper variant="outlined" sx={{ borderRadius: 2 }}>
+          <EmptyState icon={<StorefrontRoundedIcon />} title="No agencies assigned to you yet"
+            message="Agencies your manager assigns to you will appear here." />
         </Paper>
       ) : isMobile ? (
         /* mobile: cards */
         <Stack gap={1.25}>
-          {sorted.map((a) => (
+          {pg.pageRows.map((a) => (
             <Paper key={a.id} variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
               <Stack direction="row" justifyContent="space-between" alignItems="flex-start" gap={1}>
                 <Box sx={{ minWidth: 0 }}>
@@ -217,10 +227,13 @@ export default function SalesAgencyListPage() {
             </Paper>
           ))}
           {filtered.length === 0 && (
-            <Paper variant="outlined" sx={{ p: 4, borderRadius: 2, textAlign: 'center' }}>
-              <Typography variant="body2" color="text.secondary">No agencies match the filters.</Typography>
+            <Paper variant="outlined" sx={{ borderRadius: 2 }}>
+              <EmptyState title="No matching agencies" message="Try other search words or clear the filters.">
+                <Button size="small" onClick={clearFilters}>Clear filters</Button>
+              </EmptyState>
             </Paper>
           )}
+          <TablePager {...pg.pager} />
         </Stack>
       ) : (
         /* desktop: table */
@@ -245,7 +258,7 @@ export default function SalesAgencyListPage() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {sorted.map((a) => (
+              {pg.pageRows.map((a) => (
                 <TableRow key={a.id} hover>
                   <TableCell>{a.code}</TableCell>
                   <TableCell>
@@ -268,10 +281,11 @@ export default function SalesAgencyListPage() {
             </TableBody>
           </Table>
           {filtered.length === 0 && (
-            <Box sx={{ p: 4, textAlign: 'center' }}>
-              <Typography variant="body2" color="text.secondary">No agencies match the filters.</Typography>
-            </Box>
+            <EmptyState title="No matching agencies" message="Try other search words or clear the filters.">
+              <Button size="small" onClick={clearFilters}>Clear filters</Button>
+            </EmptyState>
           )}
+          <TablePager {...pg.pager} />
         </TableContainer>
       )}
 

@@ -26,6 +26,12 @@ import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { Download, DeleteOutline } from '@mui/icons-material';
 import { officeVisitsApi, OfficeVisit, purposeEmoji, purposeLabel } from '../api/officeVisits';
+import { statusLabel } from '../utils/status';
+import { formatDate, formatDateTime } from '../utils/format';
+import { confirmAction } from '../components/confirm';
+import { TableSkeleton, ListSkeleton } from '../components/Skeletons';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -82,17 +88,18 @@ const MEETING_TYPES = [
 
 const MEETING_ROOMS = ['Meeting Room A', 'Meeting Room B', 'Meeting Room C', 'Showroom 1', 'Showroom 2', 'Showroom Area', 'Theater', 'Lobby Marina', 'Showroom LoveIt'];
 
+// Appointment status badge (custom look). Meaning follows utils/status 'plan' domain:
+// pending = needs attention, confirmed = committed step, completed = good end, cancelled = neutral stop.
 const STATUS: Record<string, { label: string; color: string; bg: string }> = {
   pending:    { label: 'Pending',    color: '#D97706', bg: '#FEF3C7' },
   confirmed:  { label: 'Confirmed',  color: '#2563EB', bg: '#EFF6FF' },
   checked_in: { label: 'Checked In', color: '#7C3AED', bg: '#F5F3FF' },
   completed:  { label: 'Completed',  color: '#16A34A', bg: '#ECFDF5' },
-  cancelled:  { label: 'Cancelled',  color: '#DC2626', bg: '#FEF2F2' },
+  cancelled:  { label: 'Cancelled',  color: '#475569', bg: '#F1F5F9' },
   no_show:    { label: 'No Show',    color: '#6B7280', bg: '#F9FAFB' },
 };
 
 const DAY_ABBR = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const MONTHS_TH = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const SLOT_HEIGHT = 40;
 const TIME_SLOTS = Array.from({ length: 28 }, (_, i) => {
   const h = Math.floor(i / 2) + 7;
@@ -101,12 +108,9 @@ const TIME_SLOTS = Array.from({ length: 28 }, (_, i) => {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-function fmtDate(d: Date) {
-  return `${d.getDate()} ${MONTHS_TH[d.getMonth()]} ${d.getFullYear()}`;
-}
 function fmtTime(isoStr?: string) {
   if (!isoStr) return '';
-  try { return new Date(isoStr).toLocaleTimeString('th-TH', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hour12: false }); } catch { return ''; }
+  try { return new Date(isoStr).toLocaleTimeString('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hour12: false }); } catch { return ''; }
 }
 function toBKKDate(d: Date) {
   return d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
@@ -236,7 +240,7 @@ export default function AppointmentPage() {
   };
   const [detail, setDetail] = useState<Appointment | null>(null);
   const [ovDetail, setOvDetail] = useState<OfficeVisit | null>(null);
-  const openOfficeVisit = (id: string) => { officeVisitsApi.get(id).then(setOvDetail).catch(() => {}); };
+  const openOfficeVisit = (id: string) => { officeVisitsApi.get(id).then(setOvDetail).catch((e) => toast.error(errMsg(e))); };
   // แก้ site-visit plan ในปฏิทินโดยตรง (สถานะ / เลื่อนวัน) — docx 114
   const [planEditId, setPlanEditId] = useState<string | null>(null);
   const [taskEdit, setTaskEdit] = useState<CalendarEvent | null>(null);
@@ -290,9 +294,14 @@ export default function AppointmentPage() {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
+  const [dashError, setDashError] = useState<string | null>(null);
+  const [eventsError, setEventsError] = useState<string | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
 
   const fetchDashboard = useCallback(async () => {
-    try { const r = await api.get<DashboardData>('/appointments/dashboard'); setDashboard(r.data); } catch { /* ignore */ }
+    setDashError(null);
+    try { const r = await api.get<DashboardData>('/appointments/dashboard'); setDashboard(r.data); } catch (e) { setDashError(errMsg(e)); }
   }, []);
 
   const fetchEvents = useCallback(async () => {
@@ -307,12 +316,13 @@ export default function AppointmentPage() {
       // #all-appointments — Category now means workflow family (list-only); the calendar does not filter by it.
       const r = await api.get<CalendarEvent[]>(`/appointments/calendar?${p}`);
       setEvents(r.data);
-    } catch { /* ignore */ }
+      setEventsError(null);
+    } catch (e) { setEventsError(errMsg(e)); }
   }, [calMode, curDate, filterSearch, filterSeller]);
 
   const fetchList = useCallback(async () => {
     setLoading(true);
-    setError('');
+    setListError(null);
     try {
       const p = new URLSearchParams({ limit: String(APPT_LIST_PAGE_SIZE), offset: String(listPage * APPT_LIST_PAGE_SIZE) });
       if (filterStatus) p.set('status', filterStatus);
@@ -326,7 +336,7 @@ export default function AppointmentPage() {
       const r = await api.get<{ total: number; items: Appointment[] }>(`/appointments?${p}`);
       setAppts(r.data.items);
       setApptTotal(r.data.total);
-    } catch { setError('Failed to load data'); }
+    } catch (e) { setListError(errMsg(e)); }
     finally { setLoading(false); }
   }, [filterStatus, filterSearch, filterFrom, filterTo, filterSeller, filterAgency, filterCategory, listPage]);
 
@@ -376,7 +386,8 @@ export default function AppointmentPage() {
   };
 
   const fetchDetail = useCallback(async (id: string) => {
-    try { const r = await api.get<Appointment>(`/appointments/${id}`); setDetail(r.data); } catch { /* ignore */ }
+    setDetailError(null);
+    try { const r = await api.get<Appointment>(`/appointments/${id}`); setDetail(r.data); } catch (e) { setDetailError(errMsg(e)); }
   }, []);
 
   useEffect(() => { fetchDashboard(); }, [fetchDashboard]);
@@ -413,8 +424,9 @@ export default function AppointmentPage() {
   useEffect(() => { loadUsers(); searchAgencies(''); }, [loadUsers, searchAgencies]);
 
   const handleCreate = async () => {
-    if (!form.agencyId || !form.apptDate) return;
-    setSaving(true);
+    if (!form.agencyId) { setError('Choose the agency for this appointment'); return; }
+    if (!form.apptDate) { setError('Choose the appointment date'); return; }
+    setSaving(true); setError('');
     try {
       await api.post('/appointments', {
         ...form,
@@ -424,13 +436,13 @@ export default function AppointmentPage() {
       setAddOpen(false);
       setForm(blankForm());
       fetchDashboard(); fetchEvents(); if (view === 'list') fetchList();
-    } catch (e: any) { setError(e.response?.data?.message ?? 'Failed to create appointment'); }
+    } catch (e) { setError(errMsg(e)); }
     finally { setSaving(false); }
   };
 
   const handleUpdate = async () => {
     if (!detail) return;
-    setSaving(true);
+    setSaving(true); setError('');
     try {
       await api.patch(`/appointments/${detail.id}`, {
         ...form,
@@ -439,7 +451,7 @@ export default function AppointmentPage() {
       });
       setEditOpen(false);
       fetchDetail(detail.id); fetchDashboard(); fetchEvents();
-    } catch { setError('Failed to save'); }
+    } catch (e) { setError(errMsg(e)); }
     finally { setSaving(false); }
   };
 
@@ -449,7 +461,7 @@ export default function AppointmentPage() {
     try {
       await api.post(`/appointments/${detail.id}/${action}`, data ?? {});
       fetchDetail(detail.id); fetchDashboard(); fetchEvents();
-    } catch { setError('Action failed'); }
+    } catch (e) { setError(errMsg(e)); }
     finally { setSaving(false); }
   };
 
@@ -457,7 +469,7 @@ export default function AppointmentPage() {
 
   const handleReport = async () => {
     if (!detail) return;
-    setSaving(true);
+    setSaving(true); setError('');
     try {
       await api.post(`/appointments/${detail.id}/report`, {
         ...reportForm,
@@ -465,7 +477,7 @@ export default function AppointmentPage() {
       });
       setReportOpen(false);
       fetchDetail(detail.id);
-    } catch { setError('Failed to save report'); }
+    } catch (e) { setError(errMsg(e)); }
     finally { setSaving(false); }
   };
 
@@ -499,6 +511,10 @@ export default function AppointmentPage() {
 
   const eventsOnDate = (dateStr: string) => events.filter(e => e.date === dateStr);
 
+  const listEmpty = (filterStatus || filterSearch || filterSeller || filterAgency || filterCategory)
+    ? <EmptyState title="No matching appointments" message="Try clearing the status, search, seller, agency or category filters." />
+    : <EmptyState title="No appointments in this date range" message="Try a wider date range, or create a new appointment." onCreate={() => { setForm(blankForm()); setError(''); setAddOpen(true); }} createLabel="New Appointment" />;
+
   const StatusChip = ({ s }: { s: string }) => {
     const st = STATUS[s] ?? { label: s, color: '#6B7280', bg: '#F9FAFB' };
     return <Chip label={st.label} size="small" sx={{ bgcolor: st.bg, color: st.color, fontWeight: 600, border: `1px solid ${st.color}40` }} />;
@@ -529,6 +545,7 @@ export default function AppointmentPage() {
         </Box>
       </DialogTitle>
       <DialogContent dividers>
+        {error && <Alert severity="error" onClose={() => setError('')} sx={{ mb: 2 }}>{error}</Alert>}
         <Grid container spacing={2} mt={0}>
           <Grid item xs={12} sm={8}>
             <Stack direction="row" spacing={0.5} alignItems="center">
@@ -660,7 +677,7 @@ export default function AppointmentPage() {
           <Typography variant="h5" fontWeight={700}>Activity Calendar</Typography>
           <Typography variant="body2" color="text.secondary">Combined Calendar · Showroom Appointments · Field Visits</Typography>
         </Box>
-        <Button variant="contained" startIcon={<Add />} onClick={() => { setForm(blankForm()); setAddOpen(true); }}>New Appointment</Button>
+        <Button variant="contained" startIcon={<Add />} onClick={() => { setForm(blankForm()); setError(''); setAddOpen(true); }}>New Appointment</Button>
       </Box>
 
       {error && <Alert severity="error" onClose={() => setError('')} sx={{ mb: 2 }}>{error}</Alert>}
@@ -703,11 +720,11 @@ export default function AppointmentPage() {
 
               <Paper variant="outlined" sx={{ p: 2 }}>
                 <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
-                  <Typography variant="subtitle1" fontWeight={700}>📅 Today — {fmtDate(new Date())}</Typography>
+                  <Typography variant="subtitle1" fontWeight={700}>📅 Today — {formatDate(new Date())}</Typography>
                   <IconButton size="small" onClick={fetchDashboard}><Refresh /></IconButton>
                 </Box>
                 {dashboard.todayItems.length === 0 ? (
-                  <Typography color="text.secondary">No appointments today</Typography>
+                  <EmptyState title="No appointments today" message="Appointments booked for today will appear here." onCreate={() => { setForm(blankForm()); setError(''); setAddOpen(true); }} createLabel="New Appointment" />
                 ) : (
                   <Stack spacing={1.5}>
                     {dashboard.todayItems.map(a => (
@@ -741,6 +758,8 @@ export default function AppointmentPage() {
                 )}
               </Paper>
             </>
+          ) : dashError ? (
+            <LoadError what="today's appointments" error={dashError} onRetry={fetchDashboard} />
           ) : (
             <Box textAlign="center" py={8}><CircularProgress /></Box>
           )}
@@ -755,9 +774,9 @@ export default function AppointmentPage() {
             <Box display="flex" alignItems="center" gap={1}>
               <IconButton onClick={() => navigate(-1)}><ChevronLeft /></IconButton>
               <Typography variant="h6" fontWeight={700} sx={{ minWidth: { xs: 130, sm: 240 } }} textAlign="center">
-                {calMode === 'month' && `${MONTHS_TH[curDate.getMonth()]} ${curDate.getFullYear()}`}
-                {calMode === 'week' && (() => { const w = getWeekDays(curDate); return `${fmtDate(w[0])} — ${fmtDate(w[6])}`; })()}
-                {calMode === 'day' && fmtDate(curDate)}
+                {calMode === 'month' && formatDate(curDate, { month: 'short', year: 'numeric' })}
+                {calMode === 'week' && (() => { const w = getWeekDays(curDate); return `${formatDate(w[0])} — ${formatDate(w[6])}`; })()}
+                {calMode === 'day' && formatDate(curDate)}
               </Typography>
               <IconButton onClick={() => navigate(1)}><ChevronRight /></IconButton>
               <Button size="small" variant="outlined" onClick={() => setCurDate(new Date())}>Today</Button>
@@ -831,6 +850,8 @@ export default function AppointmentPage() {
               </Stack>
             </Stack>
           </Paper>
+
+          {eventsError && <LoadError what="calendar events" error={eventsError} onRetry={fetchEvents} />}
 
           {/* Month View */}
           {calMode === 'month' && (
@@ -933,7 +954,7 @@ export default function AppointmentPage() {
                 </Box>
                 <Box flex={1}>
                   <Box sx={{ height: 52, borderBottom: '1px solid #E2E8F0', p: 1, textAlign: 'center', bgcolor: '#EFF6FF' }}>
-                    <Typography fontWeight={700}>{fmtDate(curDate)}</Typography>
+                    <Typography fontWeight={700}>{formatDate(curDate)}</Typography>
                   </Box>
                   <Box sx={{ height: 72, overflowY: 'auto', borderBottom: '2px solid #E2E8F0', p: 0.5, bgcolor: '#FAFCFF' }}>
                     {eventsOnDate(toBKKDate(curDate)).filter(e => !e.startTime).map(ev => <EventChip key={ev.id} ev={ev} />)}
@@ -1039,7 +1060,8 @@ export default function AppointmentPage() {
             </Stack>
           </Paper>
           <Paper sx={{ overflowX: 'auto' }}>
-            {loading ? <Box p={6} textAlign="center"><CircularProgress /></Box> : (
+            {listError && !loading ? <Box px={2}><LoadError what="appointments" error={listError} onRetry={fetchList} /></Box>
+            : loading ? (isMobile ? <ListSkeleton /> : <Table size="small"><TableBody><TableSkeleton cols={7} /></TableBody></Table>) : (
               <>
                 <Stack direction="row" alignItems="center" justifyContent="space-between" px={2} py={1} flexWrap="wrap" gap={1}>
                   <Typography variant="caption" color="text.secondary">
@@ -1054,9 +1076,7 @@ export default function AppointmentPage() {
                 {isMobile ? (
                   /* ── Mobile: card view ── */
                   <Stack spacing={1} sx={{ p: 1.5 }}>
-                    {appts.length === 0 ? (
-                      <Typography color="text.secondary" textAlign="center" py={4}>No appointments</Typography>
-                    ) : appts.map(a => (
+                    {appts.length === 0 ? listEmpty : appts.map(a => (
                       <Paper key={a.id} variant="outlined" sx={{ p: 1.5, cursor: 'pointer' }} onClick={() => openRow(a)}>
                         <Stack direction="row" justifyContent="space-between" alignItems="flex-start" mb={0.5}>
                           <Typography variant="body2" fontWeight={700} color="primary">{a.apptNo}</Typography>
@@ -1065,7 +1085,7 @@ export default function AppointmentPage() {
                         <Typography variant="subtitle2" fontWeight={700} noWrap>{a.agency?.name}</Typography>
                         <Typography variant="caption" color="text.secondary" display="block">{a.agency?.code}</Typography>
                         <Typography variant="body2" sx={{ mt: 0.5 }}>
-                          {new Date(a.apptDate).toLocaleDateString('en-GB')} · {fmtTime(a.startTime)}–{fmtTime(a.endTime)}
+                          {formatDate(a.apptDate)} · {fmtTime(a.startTime)}–{fmtTime(a.endTime)}
                         </Typography>
                         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap mt={0.75}>
                           <Chip label={categoryLabel(a)}
@@ -1087,10 +1107,10 @@ export default function AppointmentPage() {
                   </TableHead>
                   <TableBody>
                     {appts.length === 0 ? (
-                      <TableRow><TableCell colSpan={7} align="center" sx={{ py: 6, color: 'text.secondary' }}>No appointments</TableCell></TableRow>
+                      <TableRow><TableCell colSpan={7}>{listEmpty}</TableCell></TableRow>
                     ) : appts.map(a => (
                       <TableRow key={a.id} hover sx={{ cursor: 'pointer' }} onClick={() => openRow(a)}>
-                        <TableCell><Typography variant="body2">{new Date(a.apptDate).toLocaleDateString('en-GB')}</Typography></TableCell>
+                        <TableCell><Typography variant="body2">{formatDate(a.apptDate)}</Typography></TableCell>
                         <TableCell><Typography variant="body2">{a.startTime ? `${fmtTime(a.startTime)}–${fmtTime(a.endTime)}` : '—'}</Typography></TableCell>
                         <TableCell><Typography variant="body2">{a.sale?.name ?? '—'}</Typography></TableCell>
                         <TableCell>
@@ -1125,8 +1145,8 @@ export default function AppointmentPage() {
         <DialogContent dividers>
           <Stack direction="row" spacing={1} mb={2}>
             <TextField size="small" fullWidth label="Location name (e.g. Marina, Aree, Showroom 1)" value={newLocName}
-              onChange={(e) => setNewLocName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && newLocName.trim()) { api.post('/locations', { name: newLocName.trim() }).then(() => { setNewLocName(''); reloadLocations(); }); } }} />
-            <Button variant="contained" disabled={!newLocName.trim()} onClick={() => api.post('/locations', { name: newLocName.trim() }).then(() => { setNewLocName(''); reloadLocations(); })}>Add</Button>
+              onChange={(e) => setNewLocName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && newLocName.trim()) { api.post('/locations', { name: newLocName.trim() }).then(() => { setNewLocName(''); reloadLocations(); }).catch((err) => toast.error(errMsg(err))); } }} />
+            <Button variant="contained" disabled={!newLocName.trim()} onClick={() => api.post('/locations', { name: newLocName.trim() }).then(() => { setNewLocName(''); reloadLocations(); }).catch((err) => toast.error(errMsg(err)))}>Add</Button>
           </Stack>
           <Stack spacing={0.5}>
             {locations.length === 0 && <Typography variant="body2" color="text.disabled">No locations yet (using defaults)</Typography>}
@@ -1134,7 +1154,10 @@ export default function AppointmentPage() {
               <Stack key={l.id} direction="row" alignItems="center" spacing={1} sx={{ p: 0.5, borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } }}>
                 <Typography variant="body2" flex={1}>{l.name}</Typography>
                 <Tooltip title="Delete location"><IconButton size="small" color="error" aria-label={`Delete location ${l.name}`}
-                  onClick={() => { if (window.confirm(`Delete location "${l.name}"? This cannot be undone.`)) api.delete(`/locations/${l.id}`).then(reloadLocations); }}><DeleteOutline fontSize="small" /></IconButton></Tooltip>
+                  onClick={async () => {
+                    if (!(await confirmAction({ title: `Delete location "${l.name}"?`, message: "It will no longer be offered as an appointment location. This can't be undone.", destructive: true }))) return;
+                    api.delete(`/locations/${l.id}`).then(reloadLocations).catch((err) => toast.error(errMsg(err)));
+                  }}><DeleteOutline fontSize="small" /></IconButton></Tooltip>
               </Stack>
             ))}
           </Stack>
@@ -1153,7 +1176,7 @@ export default function AppointmentPage() {
             </DialogTitle>
             <DialogContent dividers>
               <Stack spacing={1}>
-                <Typography variant="body2" color="text.secondary">{ovDetail.visitNo} · {new Date(ovDetail.visitAt).toLocaleString('th-TH')}</Typography>
+                <Typography variant="body2" color="text.secondary">{ovDetail.visitNo} · {formatDateTime(ovDetail.visitAt)}</Typography>
                 {ovDetail.agencyName && <Typography variant="body2">🏢 {ovDetail.agencyName}</Typography>}
                 {ovDetail.saleName && <Typography variant="body2">👤 Sales: {ovDetail.saleName}</Typography>}
                 {ovDetail.customerPhone && <Typography variant="body2">📞 {ovDetail.customerPhone}</Typography>}
@@ -1212,11 +1235,16 @@ export default function AppointmentPage() {
             </Box>
           </DialogTitle>
           {!detail ? (
-            <DialogContent><Box p={4} textAlign="center"><CircularProgress /></Box></DialogContent>
+            <DialogContent>
+              {detailError
+                ? <LoadError compact what="this appointment" error={detailError} onRetry={() => fetchDetail(detailId)} />
+                : <Box p={4} textAlign="center"><CircularProgress /></Box>}
+            </DialogContent>
           ) : (
             <>
               <DialogContent dividers>
                 <Stack spacing={1.5}>
+                  {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
                   <Box display="flex" gap={1} alignItems="center">
                     <Business sx={{ color: 'text.secondary', fontSize: 20 }} />
                     <Box>
@@ -1227,7 +1255,7 @@ export default function AppointmentPage() {
                   <Box display="flex" gap={1} alignItems="center">
                     <Schedule sx={{ color: 'text.secondary', fontSize: 20 }} />
                     <Typography variant="body2">
-                      {new Date(detail.apptDate).toLocaleDateString('en-GB', { dateStyle: 'long', timeZone: 'Asia/Bangkok' })} · {fmtTime(detail.startTime)} – {fmtTime(detail.endTime)}
+                      {formatDate(detail.apptDate, { dateStyle: 'long', timeZone: 'Asia/Bangkok' })} · {fmtTime(detail.startTime)} – {fmtTime(detail.endTime)}
                     </Typography>
                   </Box>
                   {detail.meetingRoom && (
@@ -1252,7 +1280,7 @@ export default function AppointmentPage() {
                   {detail.purpose && <Typography variant="body2"><strong>Purpose:</strong> {detail.purpose}</Typography>}
                   {detail.checkInAt && (
                     <Alert severity="success" sx={{ py: 0.5 }}>
-                      Check-in: {new Date(detail.checkInAt).toLocaleString('en-GB', { timeZone: 'Asia/Bangkok' })}
+                      Check-in: {formatDate(detail.checkInAt, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' })}
                       {detail.receptionName && ` · Received by: ${detail.receptionName}`}
                       {detail.meetingRoomActual && ` · ${detail.meetingRoomActual}`}
                     </Alert>
@@ -1297,7 +1325,9 @@ export default function AppointmentPage() {
                   </Button>
                 )}
                 {isCloser && ['pending', 'confirmed', 'checked_in'].includes(detail.status) && (
-                  <Button size="small" color="error" onClick={() => { if (window.confirm('Confirm cancellation?')) handleAction('cancel', { reason: '' }); }}>Cancel Appointment</Button>
+                  <Button size="small" color="error" onClick={async () => {
+                    if (await confirmAction({ title: 'Cancel this appointment?', message: 'The appointment will be marked Cancelled.', confirmLabel: 'Cancel appointment', cancelLabel: 'Keep appointment', destructive: true })) handleAction('cancel', { reason: '' });
+                  }}>Cancel Appointment</Button>
                 )}
                 {isAdmin && (
                   <Button size="small" startIcon={<Edit />} onClick={openEdit}>Edit</Button>
@@ -1319,6 +1349,7 @@ export default function AppointmentPage() {
         </DialogTitle>
         <DialogContent dividers>
           <Stack spacing={2} mt={0.5}>
+            {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
             <TextField size="small" fullWidth label="Receptionist Name" value={checkinForm.receptionName}
               onChange={e => setCheckinForm(f => ({ ...f, receptionName: e.target.value }))} />
             <FormControl size="small" fullWidth>
@@ -1357,6 +1388,7 @@ export default function AppointmentPage() {
           </Box>
         </DialogTitle>
         <DialogContent dividers>
+          {error && <Alert severity="error" onClose={() => setError('')} sx={{ mb: 2 }}>{error}</Alert>}
           <Grid container spacing={2} mt={0}>
             <Grid item xs={12}>
               <TextField size="small" fullWidth label="Purpose" value={reportForm.purpose}
@@ -1429,12 +1461,12 @@ export default function AppointmentPage() {
       {/* Day Detail Modal */}
       <Dialog open={dayDetailOpen} maxWidth="sm" fullWidth onClose={() => setDayDetailOpen(false)}>
         <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Typography fontWeight={700}>Tasks for {dayDetailDate ? new Date(dayDetailDate).toLocaleDateString('th-TH', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) : ''}</Typography>
+          <Typography fontWeight={700}>Tasks for {dayDetailDate ? formatDate(dayDetailDate, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) : ''}</Typography>
           <IconButton onClick={() => setDayDetailOpen(false)} size="small"><Close /></IconButton>
         </DialogTitle>
         <DialogContent>
           {dayDetailEvents.length === 0 ? (
-            <Typography color="text.secondary" textAlign="center" py={3}>No appointments for this day</Typography>
+            <EmptyState title="No appointments for this day" message="Pick another day on the calendar." />
           ) : (
             <Stack spacing={1.5}>
               {dayDetailEvents.map(ev => (
@@ -1505,10 +1537,10 @@ function PlanQuickEditDialog({ planId, onClose, onSaved }: { planId: string; onC
         {plan && (
           <Stack spacing={2} sx={{ mt: 0.5 }}>
             <Typography variant="caption" color="text.secondary">
-              {plan.planDate ? new Date(plan.planDate).toLocaleDateString() : ''}{plan.note ? ` · ${plan.note}` : ''}
+              {plan.planDate ? formatDate(plan.planDate) : ''}{plan.note ? ` · ${plan.note}` : ''}
             </Typography>
             <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} fullWidth>
-              {PLAN_STATUSES.map((s) => <MenuItem key={s} value={s}>{s.replace(/_/g, ' ')}</MenuItem>)}
+              {PLAN_STATUSES.map((s) => <MenuItem key={s} value={s}>{statusLabel(s)}</MenuItem>)}
             </TextField>
             <Button variant="contained" size="small" disabled={busy || status === plan.status} onClick={saveStatus}>Update status</Button>
             <Divider>reschedule</Divider>
@@ -1554,7 +1586,7 @@ function TaskQuickEditDialog({ task, onClose, onSaved }: { task: { id: string; t
         <Stack spacing={2} sx={{ mt: 0.5 }}>
           <Typography variant="body2" fontWeight={600}>{task.title.replace(/^📋\s*/, '')}</Typography>
           <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} fullWidth>
-            {TASK_STATUSES.map((s) => <MenuItem key={s} value={s}>{s.replace(/_/g, ' ')}</MenuItem>)}
+            {TASK_STATUSES.map((s) => <MenuItem key={s} value={s}>{statusLabel(s)}</MenuItem>)}
           </TextField>
           <TextField type="date" size="small" label="Due date" InputLabelProps={{ shrink: true }} value={dueDate} onChange={(e) => setDueDate(e.target.value)} fullWidth />
           {err && <Typography variant="caption" color="error">{err}</Typography>}

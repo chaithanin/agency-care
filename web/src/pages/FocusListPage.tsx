@@ -1,13 +1,20 @@
 import { useEffect, useState } from 'react';
 import {
   Box, Paper, Stack, Typography, Table, TableHead, TableRow, TableCell, TableBody,
-  Chip, CircularProgress, IconButton, Tooltip, useMediaQuery,
+  Chip, IconButton, Tooltip, useMediaQuery,
 } from '@mui/material';
 import StarIcon from '@mui/icons-material/Star';
 import StarBorderIcon from '@mui/icons-material/StarBorder';
 import GpsFixedIcon from '@mui/icons-material/GpsFixed';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
 import AgencyCard from '../components/AgencyCard';
+import { formatDate } from '../utils/format';
+import { TableSkeleton, ListSkeleton } from '../components/Skeletons';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { toast } from '../components/toast';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
 
 interface FocusRow {
   id: string; code: string; name: string; zone?: string; tier: string; grade?: string;
@@ -19,16 +26,18 @@ export default function FocusListPage() {
   const isMobile = useMediaQuery('(max-width:600px)');
   const [rows, setRows] = useState<FocusRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const pg = usePagination(rows, 'focus-list');
 
   const load = () => {
-    setLoading(true);
-    api.get<FocusRow[]>('/agencies/focus-list').then((r) => setRows(r.data ?? [])).catch(() => {}).finally(() => setLoading(false));
+    setLoading(true); setError(null);
+    api.get<FocusRow[]>('/agencies/focus-list').then((r) => setRows(r.data ?? [])).catch((e) => setError(errMsg(e))).finally(() => setLoading(false));
   };
   useEffect(load, []);
 
   const toggle = async (r: FocusRow) => {
     setRows((prev) => prev.map((x) => x.id === r.id ? { ...x, isFocus: !x.isFocus } : x));
-    await api.patch(`/agencies/${r.id}/focus`, { isFocus: !r.isFocus }).catch(load);
+    await api.patch(`/agencies/${r.id}/focus`, { isFocus: !r.isFocus }).catch((e) => { toast.error(errMsg(e)); load(); });
   };
 
   const overdue = rows.filter((r) => r.overdue).length;
@@ -45,11 +54,12 @@ export default function FocusListPage() {
       </Typography>
 
       <Paper sx={{ overflowX: 'auto' }}>
-        {loading ? <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box>
-          : rows.length === 0 ? <Box sx={{ p: 8, textAlign: 'center', color: 'text.secondary' }}>No target agencies yet — star them on the Agency page to add, or assign grade A</Box>
+        {loading ? (isMobile ? <ListSkeleton /> : <Table size="small"><TableBody><TableSkeleton cols={7} /></TableBody></Table>)
+          : error ? <Box sx={{ px: 2 }}><LoadError what="focus agencies" error={error} onRetry={load} /></Box>
+          : rows.length === 0 ? <EmptyState title="No target agencies yet" message="Star agencies on the Agency page to add them here, or assign them grade A." />
           : isMobile ? (
             <Stack spacing={1} sx={{ p: 1 }}>
-              {rows.map((r) => (
+              {pg.pageRows.map((r) => (
                 <Paper key={r.id} variant="outlined" sx={{ p: 1.5, bgcolor: r.overdue ? 'action.hover' : 'transparent' }}>
                   <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                     <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
@@ -73,7 +83,7 @@ export default function FocusListPage() {
                     </Stack>
                     <Typography variant="caption"><b>Zone:</b> {r.zone || '—'}</Typography>
                     <Typography variant="caption"><b>Assigned To:</b> {r.sellers.join(', ') || '—'}</Typography>
-                    <Typography variant="caption"><b>Last Contact:</b> {r.lastContact ? new Date(r.lastContact).toLocaleDateString('en-GB') : '—'}</Typography>
+                    <Typography variant="caption"><b>Last Contact:</b> {formatDate(r.lastContact)}</Typography>
                   </Stack>
                 </Paper>
               ))}
@@ -85,7 +95,7 @@ export default function FocusListPage() {
                 <TableCell>Zone</TableCell><TableCell>Assigned To</TableCell><TableCell>Last Contact</TableCell><TableCell align="center">Overdue (days)</TableCell>
               </TableRow></TableHead>
               <TableBody>
-                {rows.map((r) => (
+                {pg.pageRows.map((r) => (
                   <TableRow key={r.id} hover sx={{ bgcolor: r.overdue ? 'action.hover' : 'transparent' }}>
                     <TableCell align="center">
                       <Tooltip title={r.isFocus ? 'Remove from focus' : 'Set as focus'}>
@@ -100,7 +110,7 @@ export default function FocusListPage() {
                     <TableCell>{r.grade ? <Chip size="small" color={r.grade.startsWith('A') ? 'success' : 'default'} label={r.grade} /> : <Typography variant="caption" color="text.disabled">—</Typography>}</TableCell>
                     <TableCell><Typography variant="caption">{r.zone || '—'}</Typography></TableCell>
                     <TableCell><Typography variant="caption">{r.sellers.join(', ') || '—'}</Typography></TableCell>
-                    <TableCell><Typography variant="caption">{r.lastContact ? new Date(r.lastContact).toLocaleDateString('en-GB') : '—'}</Typography></TableCell>
+                    <TableCell><Typography variant="caption">{formatDate(r.lastContact)}</Typography></TableCell>
                     <TableCell align="center">
                       <Chip size="small" color={r.overdue ? 'error' : 'success'} label={r.daysSince == null ? 'Never' : `${r.daysSince}d`} variant={r.overdue ? 'filled' : 'outlined'} />
                     </TableCell>
@@ -109,6 +119,7 @@ export default function FocusListPage() {
               </TableBody>
             </Table>
           )}
+        {!loading && !error && <TablePager {...pg.pager} />}
       </Paper>
 
       <AgencyCard agencyId={cardFor} onClose={() => setCardFor(null)} onSaved={load} />

@@ -13,13 +13,24 @@ import { toast } from '../toast';
 import {
   lineContacts, LineContactDetail, LineContactRow, TYPE_COLORS,
 } from '../../api/lineContacts';
+import { formatDate } from '../../utils/format';
+import { statusColor } from '../../utils/status';
+import { confirmAction } from '../confirm';
+import EmptyState from '../EmptyState';
+import LoadError from '../LoadError';
+import { TableSkeleton } from '../Skeletons';
+import { usePagination } from '../../hooks/usePagination';
+import TablePager from '../TablePager';
 
-const fmt = (s?: string | null) => (s ? new Date(s).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
+const fmt = (s?: string | null) => formatDate(s);
+// "blocked" is not in the shared status map yet — keep it red (the contact can never receive a broadcast).
+const contactStatusColor = (s: string) => (s === 'blocked' ? 'error' : statusColor(s));
 
 /** Contacts tab of the LINE Broadcast Center — every follower, with all of their roles. */
 export default function LineContactsTab({ initialType }: { initialType?: string }) {
   const [rows, setRows] = useState<LineContactRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [type, setType] = useState(initialType ?? '');
   const [status, setStatus] = useState('');
@@ -42,7 +53,10 @@ export default function LineContactsTab({ initialType }: { initialType?: string 
     if (type) p.type = type;
     if (status) p.status = status;
     if (agencyId) p.agencyId = agencyId;
-    lineContacts.list(p).then(setRows).catch(() => setRows([])).finally(() => setLoading(false));
+    lineContacts.list(p)
+      .then((r) => { setRows(r); setError(null); })
+      .catch((e) => { setRows([]); setError(errMsg(e)); })
+      .finally(() => setLoading(false));
   }, [search, type, status, agencyId]);
   useEffect(() => { const t = setTimeout(load, search ? 300 : 0); return () => clearTimeout(t); }, [load, search]);
 
@@ -52,6 +66,9 @@ export default function LineContactsTab({ initialType }: { initialType?: string 
     try { await lineContacts.addTag(sel, tag.trim()); toast.success(`Tagged ${sel.length} contact(s)`); setSel([]); load(); }
     catch (e) { toast.error(errMsg(e)); }
   };
+
+  const pg = usePagination(rows, 'line-contacts');
+  const filtered = !!(search.trim() || type || status || agencyId);
 
   const toggle = (id: string) => setSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
 
@@ -90,8 +107,8 @@ export default function LineContactsTab({ initialType }: { initialType?: string 
         </Stack>
       )}
 
+      {error ? <LoadError what="LINE contacts" error={error} onRetry={load} /> : (
       <Paper variant="outlined">
-        {loading ? <Box sx={{ textAlign: 'center', py: 5 }}><CircularProgress /></Box> : (
           <Table size="small">
             <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}>
               <TableCell padding="checkbox" />
@@ -99,7 +116,7 @@ export default function LineContactsTab({ initialType }: { initialType?: string 
               <TableCell>Status</TableCell><TableCell>Followed Since</TableCell><TableCell>Last Activity</TableCell>
             </TableRow></TableHead>
             <TableBody>
-              {rows.map((r) => (
+              {loading ? <TableSkeleton rows={6} cols={7} /> : pg.pageRows.map((r) => (
                 <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => setOpenId(r.id)}>
                   <TableCell padding="checkbox" onClick={(e) => e.stopPropagation()}>
                     <Checkbox size="small" checked={sel.includes(r.id)} onChange={() => toggle(r.id)} />
@@ -126,22 +143,25 @@ export default function LineContactsTab({ initialType }: { initialType?: string 
                   <TableCell><Typography variant="caption">{r.company ?? '—'}</Typography></TableCell>
                   <TableCell>
                     <Chip size="small" variant="outlined" label={r.status}
-                      color={r.status === 'active' ? 'success' : r.status === 'blocked' ? 'error' : 'default'}
+                      color={contactStatusColor(r.status)}
                       sx={{ height: 20, fontSize: 10 }} />
                   </TableCell>
                   <TableCell><Typography variant="caption">{fmt(r.followedAt)}</Typography></TableCell>
                   <TableCell><Typography variant="caption">{fmt(r.lastInteractionAt)}</Typography></TableCell>
                 </TableRow>
               ))}
-              {rows.length === 0 && (
-                <TableRow><TableCell colSpan={7} align="center" sx={{ py: 4, color: 'text.secondary' }}>
-                  No contacts yet — they are created automatically when someone adds the LINE OA.
+              {!loading && rows.length === 0 && (
+                <TableRow><TableCell colSpan={7} sx={{ p: 0 }}>
+                  {filtered
+                    ? <EmptyState title="No matching contacts" message="Try a different search, or clear the type, status and agency filters." />
+                    : <EmptyState title="No contacts yet" message="Contacts are created automatically when someone adds the LINE OA as a friend." />}
                 </TableCell></TableRow>
               )}
             </TableBody>
           </Table>
-        )}
+          {!loading && <TablePager {...pg.pager} />}
       </Paper>
+      )}
 
       {openId && <ContactDialog id={openId} onClose={() => setOpenId(null)} onChanged={load} />}
     </Box>
@@ -158,7 +178,10 @@ function ContactDialog({ id, onClose, onChanged }: { id: string; onClose: () => 
   const [emps, setEmps] = useState<{ id: string; name: string }[]>([]);
   const [pick, setPick] = useState<{ agencyId?: string; employeeId?: string; position?: string; assignedSellerId?: string; customerLeadId?: string }>({});
 
-  const load = useCallback(() => { lineContacts.detail(id).then(setC).catch(() => {}); }, [id]);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const load = useCallback(() => {
+    lineContacts.detail(id).then((r) => { setC(r); setLoadErr(null); }).catch((e) => setLoadErr(errMsg(e)));
+  }, [id]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     lineContacts.possibleLeads(id).then(setLeads).catch(() => setLeads([]));
@@ -168,13 +191,16 @@ function ContactDialog({ id, onClose, onChanged }: { id: string; onClose: () => 
 
   const addRole = async () => {
     if (!adding) return;
+    if (adding === 'agency' && !pick.agencyId) { toast.error('Choose the agency for this role.'); return; }
+    if (adding === 'sales' && !pick.employeeId) { toast.error('Choose the employee for the Sales role.'); return; }
     setBusy(true);
     try {
       await lineContacts.addRole(id, { contactType: adding, ...pick });
       toast.success('Role added'); setAdding(''); setPick({}); load(); onChanged();
     } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
   };
-  const removeRole = async (roleId: string) => {
+  const removeRole = async (roleId: string, label: string) => {
+    if (!(await confirmAction({ title: `Remove the ${label} role?`, message: 'This contact will stop receiving broadcasts sent to that audience.', confirmLabel: 'Remove', destructive: true }))) return;
     setBusy(true);
     try { await lineContacts.removeRole(id, roleId); toast.success('Role removed'); load(); onChanged(); }
     catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
@@ -186,7 +212,8 @@ function ContactDialog({ id, onClose, onChanged }: { id: string; onClose: () => 
         <Typography fontWeight={700}>{c?.displayName ?? 'Contact'}</Typography>
         <IconButton onClick={onClose}><CloseRoundedIcon /></IconButton></Stack></DialogTitle>
       <DialogContent dividers>
-        {!c ? <Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress size={26} /></Box> : (
+        {!c && loadErr ? <LoadError compact what="this contact" error={loadErr} onRetry={load} />
+        : !c ? <Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress size={26} /></Box> : (
           <Stack spacing={1.5}>
             <Stack direction="row" spacing={1.5} alignItems="center">
               <Avatar src={c.pictureUrl ?? undefined} sx={{ width: 48, height: 48 }}>{(c.displayName ?? '?').charAt(0)}</Avatar>
@@ -221,7 +248,7 @@ function ContactDialog({ id, onClose, onChanged }: { id: string; onClose: () => 
                       r.assignedSellerName ? `Seller: ${r.assignedSellerName}` : null].filter(Boolean).join(' · ') || '—'}
                   </Typography>
                   <Tooltip title="Remove this role">
-                    <IconButton size="small" disabled={busy} onClick={() => removeRole(r.id)}><DeleteOutlineRoundedIcon fontSize="small" /></IconButton>
+                    <IconButton size="small" disabled={busy} onClick={() => removeRole(r.id, r.contactType)}><DeleteOutlineRoundedIcon fontSize="small" /></IconButton>
                   </Tooltip>
                 </Stack>
               ))}
@@ -260,7 +287,7 @@ function ContactDialog({ id, onClose, onChanged }: { id: string; onClose: () => 
               <Stack spacing={1}>
                 <Autocomplete size="small" options={agencies} getOptionLabel={(o) => o.name}
                   onChange={(_, v) => setPick((p) => ({ ...p, agencyId: v?.id }))}
-                  renderInput={(p) => <TextField {...p} label="Agency *" />} />
+                  renderInput={(p) => <TextField {...p} label="Agency" required />} />
                 <TextField size="small" label="Position" value={pick.position ?? ''} onChange={(e) => setPick((p) => ({ ...p, position: e.target.value }))} />
                 <Autocomplete size="small" options={emps} getOptionLabel={(o) => o.name}
                   onChange={(_, v) => setPick((p) => ({ ...p, assignedSellerId: v?.id }))}
@@ -270,7 +297,7 @@ function ContactDialog({ id, onClose, onChanged }: { id: string; onClose: () => 
             {adding === 'sales' && (
               <Autocomplete size="small" options={emps} getOptionLabel={(o) => o.name}
                 onChange={(_, v) => setPick((p) => ({ ...p, employeeId: v?.id }))}
-                renderInput={(p) => <TextField {...p} label="Employee * (required for Sales)" />} />
+                renderInput={(p) => <TextField {...p} label="Employee (required for Sales)" required />} />
             )}
 
             {adding && (

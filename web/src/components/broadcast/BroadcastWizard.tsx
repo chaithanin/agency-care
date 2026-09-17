@@ -106,6 +106,7 @@ export default function BroadcastWizard({
     step === 2;
 
   const submit = async (asDraft: boolean) => {
+    if (!asDraft && form.scheduleType === 'scheduled' && !form.scheduledAt) { setErr('Pick the date and time to send this announcement.'); return; }
     setSaving(true); setErr('');
     try {
       await api.post('/broadcasts', {
@@ -232,7 +233,7 @@ export default function BroadcastWizard({
           <Grid container spacing={2}>
             <Grid item xs={12} md={7}>
               <Stack spacing={1.5}>
-                <TextField fullWidth size="small" label="Title *" value={form.title}
+                <TextField fullWidth size="small" label="Title" required value={form.title}
                   onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} />
                 <Stack direction="row" spacing={1.5}>
                   <TextField select fullWidth size="small" label="Type" value={form.type}
@@ -246,7 +247,7 @@ export default function BroadcastWizard({
                     ))}
                   </TextField>
                 </Stack>
-                <TextField fullWidth multiline minRows={7} size="small" label="Message *" value={form.content}
+                <TextField fullWidth multiline minRows={7} size="small" label="Message" required value={form.content}
                   placeholder="Write your message…"
                   onChange={(e) => setForm((f) => ({ ...f, content: e.target.value }))} />
                 <TextField fullWidth size="small" label="Image URL (optional)" value={form.imageUrl}
@@ -304,7 +305,7 @@ export default function BroadcastWizard({
               <MenuItem value="scheduled">Schedule for a date and time</MenuItem>
             </TextField>
             {form.scheduleType === 'scheduled' && (
-              <TextField size="small" type="datetime-local" label="Send at" sx={{ maxWidth: 260 }}
+              <TextField size="small" type="datetime-local" label="Send at" required sx={{ maxWidth: 260 }}
                 InputLabelProps={{ shrink: true }} value={form.scheduledAt}
                 onChange={(e) => setForm((f) => ({ ...f, scheduledAt: e.target.value }))} />
             )}

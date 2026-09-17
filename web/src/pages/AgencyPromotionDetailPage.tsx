@@ -20,8 +20,12 @@ import PromotionLetter, { LETTER_ELEMENT_ID, PRINT_STYLE } from '../components/p
 import { StatusChip } from './AgencyPromotionsPage';
 import {
   type AgencyPromotion, type DocumentBranding, TYPE_LABEL, canEditPromotion,
-  exportLetterToPdf, isApprover, longDate, offerText, pdfFilename, shortDate, validityText,
+  exportLetterToPdf, isApprover, offerText, pdfFilename, validityText,
 } from '../utils/promotionDoc';
+import { formatDate, formatDateTime } from '../utils/format';
+import LoadError from '../components/LoadError';
+
+const LONG_DATE: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long', year: 'numeric' };
 
 const ACTION_LABEL: Record<string, string> = {
   created: 'Created', updated: 'Edited', submitted: 'Submitted for approval',
@@ -41,6 +45,7 @@ export default function AgencyPromotionDetailPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [loadErr, setLoadErr] = useState<string | null>(null);
   const [preview, setPreview] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
@@ -48,8 +53,8 @@ export default function AgencyPromotionDetailPage() {
   const load = useCallback(() => {
     setLoading(true);
     api.get(`/agency-promotions/${id}`)
-      .then((r) => setPromo(r.data))
-      .catch((e) => setErr(errMsg(e)))
+      .then((r) => { setPromo(r.data); setLoadErr(null); })
+      .catch((e) => setLoadErr(errMsg(e)))
       .finally(() => setLoading(false));
   }, [id]);
 
@@ -75,8 +80,8 @@ export default function AgencyPromotionDetailPage() {
     }, 400);
   };
 
-  if (loading) return <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box>;
-  if (!promo) return <Box sx={{ p: 4 }}><Alert severity="error">{err || 'Promotion not found'}</Alert></Box>;
+  if (loading && !promo) return <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box>;
+  if (!promo) return <Box sx={{ p: 4 }}>{loadErr ? <LoadError what="this promotion" error={loadErr} onRetry={load} /> : <Alert severity="error">Promotion not found</Alert>}</Box>;
 
   const approver = isApprover(role);
   const editable = canEditPromotion(promo.status, role);
@@ -140,17 +145,17 @@ export default function AgencyPromotionDetailPage() {
           )}
           <Box sx={{ flex: 1 }} />
           {approver && promo.status !== 'cancelled' && (
-            <Button size="small" color="error" startIcon={<BlockIcon />} onClick={() => setCancelOpen(true)}>
+            <Button size="small" color="error" startIcon={<BlockIcon />} onClick={() => { setErr(''); setCancelOpen(true); }}>
               Cancel Promotion
             </Button>
           )}
         </Stack>
         {promo.status === 'cancelled' && promo.cancelReason && (
-          <Alert severity="warning" sx={{ mt: 1.5 }}>Cancelled on {shortDate(promo.cancelledAt)} — {promo.cancelReason}</Alert>
+          <Alert severity="warning" sx={{ mt: 1.5 }}>Cancelled on {formatDate(promo.cancelledAt)} — {promo.cancelReason}</Alert>
         )}
         {promo.expiringSoon && promo.status === 'active' && (
           <Alert severity="warning" sx={{ mt: 1.5 }}>
-            Expires in {promo.daysLeft} day(s) ({longDate(promo.endDate)})
+            Expires in {promo.daysLeft} day(s) ({formatDate(promo.endDate, LONG_DATE)})
           </Alert>
         )}
       </Paper>
@@ -196,12 +201,12 @@ export default function AgencyPromotionDetailPage() {
           <Card title="History" icon={<HistoryIcon fontSize="small" />}>
             <Stack spacing={1.2}>
               {(promo.auditLogs ?? []).length === 0 && (
-                <Typography variant="body2" color="text.secondary">No history yet</Typography>
+                <Typography variant="body2" color="text.secondary">No history yet — edits, approvals and prints will be logged here.</Typography>
               )}
               {(promo.auditLogs ?? []).map((l) => (
                 <Stack key={l.id} direction="row" spacing={1.5} alignItems="flex-start">
                   <Typography variant="caption" color="text.secondary" sx={{ minWidth: 118 }}>
-                    {new Date(l.createdAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}
+                    {formatDateTime(l.createdAt)}
                   </Typography>
                   <Box>
                     <Typography variant="body2">
@@ -226,8 +231,8 @@ export default function AgencyPromotionDetailPage() {
               <Row label="Promotion No." value={promo.promotionNumber} />
               <Row label="Agency" value={promo.agency?.name ?? '—'} />
               <Row label="Type" value={promo.customType || TYPE_LABEL[promo.promotionType] || promo.promotionType} />
-              <Row label="Start Date" value={longDate(promo.startDate)} />
-              <Row label="End Date" value={longDate(promo.endDate)} />
+              <Row label="Start Date" value={formatDate(promo.startDate, LONG_DATE)} />
+              <Row label="End Date" value={formatDate(promo.endDate, LONG_DATE)} />
               <Divider />
               <Row label="Contact" value={promo.contactPerson ?? '—'} />
               <Row label="Phone" value={promo.contactPhone ?? '—'} />
@@ -238,11 +243,11 @@ export default function AgencyPromotionDetailPage() {
           <Card title="Approval">
             <Stack spacing={0.9}>
               <Row label="Created By" value={promo.createdBy?.name ?? '—'} />
-              <Row label="Created" value={shortDate(promo.createdAt)} />
+              <Row label="Created" value={formatDate(promo.createdAt)} />
               <Row label="Approved By" value={promo.approvedBy?.name ?? '—'} />
-              <Row label="Approved" value={promo.approvedAt ? shortDate(promo.approvedAt) : '—'} />
-              <Row label="Published" value={promo.publishedAt ? shortDate(promo.publishedAt) : '—'} />
-              <Row label="Last Updated" value={shortDate(promo.updatedAt)} />
+              <Row label="Approved" value={formatDate(promo.approvedAt)} />
+              <Row label="Published" value={formatDate(promo.publishedAt)} />
+              <Row label="Last Updated" value={formatDate(promo.updatedAt)} />
             </Stack>
           </Card>
         </Grid>
@@ -268,6 +273,10 @@ export default function AgencyPromotionDetailPage() {
       <Dialog open={cancelOpen} onClose={() => setCancelOpen(false)} maxWidth="xs" fullWidth>
         <DialogTitle>Cancel promotion</DialogTitle>
         <DialogContent>
+          {err && <Alert severity="error" sx={{ mt: 1 }}>{err}</Alert>}
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+            The promotion stops applying. Its history stays in the system and is not deleted.
+          </Typography>
           <TextField autoFocus fullWidth multiline minRows={2} label="Reason" value={cancelReason}
             onChange={(e) => setCancelReason(e.target.value)} sx={{ mt: 1 }} />
         </DialogContent>

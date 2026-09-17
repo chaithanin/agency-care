@@ -1,20 +1,21 @@
+import { statusColor } from '../../utils/status';
+
 // Agency Onboarding (7 phases) — shapes returned by /api/agency-onboarding
 export type OnbStatus = 'new' | 'in_progress' | 'waiting_agency' | 'need_attention' | 'completed';
 
-export const STATUS_LABEL: Record<OnbStatus, string> = {
-  new: 'New',
-  in_progress: 'In Progress',
-  waiting_agency: 'Waiting Agency',
-  need_attention: 'Need Attention',
-  completed: 'Completed',
+/** Filter order. Colors and labels come from the shared statusColor / statusLabel (UX-009). */
+export const ONB_STATUSES: OnbStatus[] = ['new', 'in_progress', 'waiting_agency', 'need_attention', 'completed'];
+
+/** statusColor for components that have no 'default' color (LinearProgress). */
+export const statusBarColor = (s?: string | null) => {
+  const c = statusColor(s);
+  return c === 'default' ? 'inherit' : c;
 };
 
-export const STATUS_COLOR: Record<OnbStatus, 'info' | 'primary' | 'secondary' | 'warning' | 'success'> = {
-  new: 'info',
-  in_progress: 'primary',
-  waiting_agency: 'secondary',
-  need_attention: 'warning',
-  completed: 'success',
+/** statusColor as a palette text color (Typography color / sx). */
+export const statusTextColor = (s?: string | null) => {
+  const c = statusColor(s);
+  return c === 'default' ? 'text.secondary' : `${c}.main`;
 };
 
 export interface OnbCaps {
@@ -156,32 +157,10 @@ export const AGREEMENT_STAGES: { key: string; label: string }[] = [
   { key: 'signed', label: 'Signed' },
 ];
 
-export const DOC_STATUS_COLOR: Record<string, 'default' | 'info' | 'warning' | 'success' | 'error'> = {
-  missing: 'error',
-  uploaded: 'info',
-  under_review: 'warning',
-  verified: 'success',
-  rejected: 'error',
-};
-
-export const DOC_STATUS_LABEL: Record<string, string> = {
-  missing: 'Missing',
-  uploaded: 'Uploaded',
-  under_review: 'Under Review',
-  verified: 'Verified',
-  rejected: 'Rejected',
-};
-
 export const ACTIVITY_TYPES = [
   'Meeting', 'Call', 'Visit', 'Customer Feedback',
   'Opportunity', 'Agency Request', 'Issue', 'Closing Result',
 ];
-
-export const fmtDate = (v?: string | null) =>
-  v ? new Date(v).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
-
-export const fmtDateTime = (v?: string | null) =>
-  v ? new Date(v).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
 
 export const daysSince = (v?: string | null) =>
   v ? Math.floor((Date.now() - new Date(v).getTime()) / 86_400_000) : null;

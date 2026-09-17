@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Box, Paper, Stack, Typography, Chip, TextField, LinearProgress, Alert, CircularProgress,
+  Box, Paper, Stack, Typography, Chip, TextField, LinearProgress, CircularProgress,
   Table, TableHead, TableRow, TableCell, TableBody, Tabs, Tab, useMediaQuery, Divider, Tooltip,
 } from '@mui/material';
 import { api, errMsg } from '../api/client';
 import { useRealtime } from '../realtime/realtime';
+import { statusColor } from '../utils/status';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { CardSkeleton, ListSkeleton } from '../components/Skeletons';
 
 interface Row {
   planId: string; agency: string; sales: string; salesId?: string;
@@ -56,17 +60,19 @@ export default function WorkflowBoardPage() {
   const [from, setFrom] = useState(daysAgo(29));
   const [to, setTo] = useState(today());
   const [loading, setLoading] = useState(false);
-  const [err, setErr] = useState('');
+  const [boardError, setBoardError] = useState('');
+  const [kpiError, setKpiError] = useState('');
 
   const loadBoard = useCallback(() => {
-    setLoading(true);
+    setLoading(true); setBoardError('');
     api.get<Board>('/visits/workflow-board', { params: { date } })
-      .then((r) => setBoard(r.data)).catch((e) => setErr(errMsg(e))).finally(() => setLoading(false));
+      .then((r) => setBoard(r.data)).catch((e) => setBoardError(errMsg(e))).finally(() => setLoading(false));
   }, [date]);
 
   const loadKpi = useCallback(() => {
+    setKpiError('');
     api.get<Kpi>('/visits/workflow-kpi', { params: { from, to } })
-      .then((r) => setKpi(r.data)).catch((e) => setErr(errMsg(e)));
+      .then((r) => setKpi(r.data)).catch((e) => setKpiError(errMsg(e)));
   }, [from, to]);
 
   useEffect(() => { loadBoard(); }, [loadBoard]);
@@ -79,7 +85,6 @@ export default function WorkflowBoardPage() {
       <Typography variant="body2" color="text.secondary" mb={2}>
         Live workflow progress per visit, and the KPIs behind it.
       </Typography>
-      {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
 
       <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }} variant="scrollable" allowScrollButtonsMobile>
         <Tab label="Manager Board" />
@@ -116,9 +121,13 @@ export default function WorkflowBoardPage() {
           ) : null}
 
           {/* per-visit rows */}
-          {!board?.rows.length ? (
-            <Paper sx={{ p: 4, textAlign: 'center' }}>
-              <Typography color="text.secondary">No visits planned for this date.</Typography>
+          {boardError ? (
+            <LoadError what="the follow-up board" error={boardError} onRetry={loadBoard} />
+          ) : !board && loading ? (
+            <Paper><ListSkeleton rows={5} /></Paper>
+          ) : !board?.rows.length ? (
+            <Paper>
+              <EmptyState title="No visits planned for this date" message="Pick another date to see its visit workflow progress." />
             </Paper>
           ) : isMobile ? (
             <Stack spacing={1}>
@@ -165,7 +174,7 @@ export default function WorkflowBoardPage() {
                         </Stack>
                       </TableCell>
                       <TableCell>{r.outcome ? <Chip size="small" variant="outlined" label={OUTCOME_LABEL[r.outcome] ?? r.outcome} /> : '—'}</TableCell>
-                      <TableCell><Chip size="small" label={r.status} /></TableCell>
+                      <TableCell><Chip size="small" label={r.status} color={statusColor(r.status, 'plan')} /></TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -182,7 +191,11 @@ export default function WorkflowBoardPage() {
             <TextField type="date" size="small" label="To" value={to} onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
           </Stack>
 
-          {!kpi ? <CircularProgress size={22} /> : (
+          {kpiError ? <LoadError what="workflow KPIs" error={kpiError} onRetry={loadKpi} /> : !kpi ? (
+            <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
+              {[0, 1, 2, 3].map((i) => <Box key={i} sx={{ flex: '1 1 190px', minWidth: 170 }}><CardSkeleton /></Box>)}
+            </Stack>
+          ) : (
             <>
               <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
                 <Kpi1 label="Planned visits" value={String(kpi.plannedVisits)} sub={`${kpi.checkedIn} checked in`} />

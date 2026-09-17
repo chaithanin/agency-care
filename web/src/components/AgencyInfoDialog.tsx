@@ -9,7 +9,9 @@ import EditIcon from '@mui/icons-material/Edit';
 import PhoneIcon from '@mui/icons-material/Phone';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { api, errMsg } from '../api/client';
+import { statusColor, statusLabel } from '../utils/status';
 import AddAgencyDialog from './AddAgencyDialog';
+import LoadError from './LoadError';
 
 /**
  * ป๊อบอัพข้อมูล agency — เปิดจากชื่อ agency (เช่นในหน้า Matrix)
@@ -66,8 +68,8 @@ export default function AgencyInfoDialog({
               {data?.level && <Chip size="small" label={`Level ${data.level}`} />}
               {data?.tier && <Chip size="small" variant="outlined" label={data.tier} />}
               {data?.status && (
-                <Chip size="small" label={data.status}
-                  color={data.status === 'active' ? 'success' : 'default'} />
+                <Chip size="small" label={statusLabel(data.status)}
+                  color={statusColor(data.status)} />
               )}
               {/* ไม่โชว์ป้าย legacy — ตอนนี้ agency ทุกตัวเป็น legacy ป้ายจึงไม่ได้บอกอะไร */}
             </Stack>
@@ -76,7 +78,8 @@ export default function AgencyInfoDialog({
         </DialogTitle>
 
         <DialogContent dividers>
-          {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
+          {err && !data && <LoadError what="this agency" error={err} onRetry={load} compact />}
+          {err && data && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
           {!data && !err ? (
             <Box sx={{ display: 'flex', justifyContent: 'center', py: 5 }}><CircularProgress /></Box>
           ) : data && (

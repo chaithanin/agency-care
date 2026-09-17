@@ -6,7 +6,6 @@ import {
   Stack,
   Chip,
   Avatar,
-  LinearProgress,
   Grid,
   Table,
   TableHead,
@@ -16,10 +15,14 @@ import {
   TextField,
   Button,
 } from '@mui/material';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
 import { PdfExportButton } from '../utils/pdf';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import { useT } from '../i18n';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { CardSkeleton } from '../components/Skeletons';
+import { formatDate, formatMoneyShort } from '../utils/format';
 
 interface Seller {
   id: string;
@@ -81,7 +84,6 @@ const STAGE_COLOR: Record<string, string> = {
   open: '#8AA0B0', pending: '#B0A080', lost: '#B0593E', cancelled: '#9E9E9E', cancelled_holding: '#B0593E',
   no_stage: '#CCCCCC', other: '#BDBDBD',
 };
-const fmtMoney = (n: number) => n >= 1e6 ? `฿${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `฿${Math.round(n / 1e3)}K` : `฿${n}`;
 
 function Kpi({ value, sub, label, color }: { value: number | string; sub?: string; label: string; color?: string }) {
   return (
@@ -105,10 +107,16 @@ export default function SellerPerformancePage() {
   const [endDate, setEndDate] = useState('');
 
   const [insight, setInsight] = useState<SellerInsight | null>(null);
+  const [error, setError] = useState('');
 
   const load = useCallback(async (id?: string) => {
-    const r = await api.get('/scheduling/seller-performance', { params: { employeeId: id } });
-    setData(r.data);
+    setError('');
+    try {
+      const r = await api.get('/scheduling/seller-performance', { params: { employeeId: id } });
+      setData(r.data);
+    } catch (e) {
+      setError(errMsg(e));
+    }
   }, []);
 
   useEffect(() => {
@@ -155,8 +163,9 @@ export default function SellerPerformancePage() {
     setEndDate('');
   };
 
-  if (!data) return <LinearProgress />;
-  if (!data.selected) return <Typography>{t('sp.noSeller')}</Typography>;
+  if (error && !data) return <LoadError what="seller performance" error={error} onRetry={() => load(selId)} />;
+  if (!data) return <CardSkeleton count={4} height={90} />;
+  if (!data.selected) return <EmptyState title="No salespeople yet" message={t('sp.noSeller')} />;
 
   const { kpis, pipeline } = data;
   const pp = pipeline.total || 1;
@@ -221,7 +230,7 @@ export default function SellerPerformancePage() {
             <Grid item xs={6} md={2.4}><Kpi value={insight.customers} label="Customers" color="primary.main" /></Grid>
             <Grid item xs={6} md={2.4}><Kpi value={insight.closed} sub={insight.closedThisMonth ? `+${insight.closedThisMonth} mo` : undefined} label="Closed (sold/rent)" color="success.main" /></Grid>
             <Grid item xs={6} md={2.4}><Kpi value={insight.activePipeline} label="Active pipeline" /></Grid>
-            <Grid item xs={6} md={2.4}><Kpi value={fmtMoney(insight.dealValueOpen)} label="Open value" color="warning.main" /></Grid>
+            <Grid item xs={6} md={2.4}><Kpi value={formatMoneyShort(insight.dealValueOpen)} label="Open value" color="warning.main" /></Grid>
             <Grid item xs={6} md={2.4}><Kpi value={insight.newCustomers.thisMonth} sub={`${insight.newCustomers.today} today`} label="New this month" /></Grid>
           </Grid>
 
@@ -268,7 +277,7 @@ export default function SellerPerformancePage() {
                 {insight.followSchedule.length === 0 && <Typography variant="caption" color="text.disabled">No upcoming follow-ups</Typography>}
                 {insight.followSchedule.map((f) => (
                   <Stack key={f.date} direction="row" justifyContent="space-between" sx={{ px: 1, py: 0.5, borderRadius: 1, bgcolor: 'grey.50' }}>
-                    <Typography variant="caption">{new Date(f.date).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}</Typography>
+                    <Typography variant="caption">{formatDate(f.date, { weekday: 'short', day: '2-digit', month: 'short' })}</Typography>
                     <Typography variant="caption" fontWeight={700}>{f.count}</Typography>
                   </Stack>
                 ))}
@@ -437,8 +446,10 @@ export default function SellerPerformancePage() {
               ))
             ) : (
               <TableRow>
-                <TableCell colSpan={5} sx={{ textAlign: 'center', py: 3 }}>
-                  <Typography color="text.secondary">No results found</Typography>
+                <TableCell colSpan={5} sx={{ p: 0 }}>
+                  {hasActiveFilters
+                    ? <EmptyState title="No matching sellers" message="Try a different name, or clear the filters." />
+                    : <EmptyState title="No leaderboard data yet" message="Rankings appear once sellers complete visits this month." />}
                 </TableCell>
               </TableRow>
             )}

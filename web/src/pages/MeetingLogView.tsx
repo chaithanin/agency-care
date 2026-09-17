@@ -6,7 +6,13 @@ import {
 import SearchIcon from '@mui/icons-material/Search';
 import DownloadIcon from '@mui/icons-material/Download';
 import DescriptionIcon from '@mui/icons-material/Description';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
+import { formatDate } from '../utils/format';
+import { TableSkeleton } from '../components/Skeletons';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
 import { useRealtime } from '../realtime/realtime';
 import DateRangeFilter, { presetRange, type DateRange } from '../components/DateRangeFilter';
 
@@ -21,6 +27,7 @@ const typeLabel: Record<string, string> = {
   project_presentation: 'Project Presentation', training: 'Training', contract: 'Contract',
   marketing: 'Marketing', campaign: 'Campaign', follow_up: 'Follow-up', complaint: 'Complaint',
 };
+// CSV export only (on-screen dates use formatDate)
 const fmtDate = (s?: string | null) => (s ? new Date(s).toLocaleDateString('th-TH', { day: '2-digit', month: 'short', year: '2-digit' }) : '—');
 const ddmmyy = () => { const d = new Date(); const p = (n: number) => String(n).padStart(2, '0'); return `${p(d.getDate())}${p(d.getMonth() + 1)}${String(d.getFullYear()).slice(2)}`; };
 
@@ -29,14 +36,16 @@ export default function MeetingLogView() {
   const [loading, setLoading] = useState(true);
   const [range, setRange] = useState<DateRange>(presetRange('this_month'));
   const [search, setSearch] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const pg = usePagination(rows, 'meeting-log');
 
   const load = () => {
-    setLoading(true);
+    setLoading(true); setError(null);
     const params: Record<string, string> = { from: range.from, to: range.to };
     if (search.trim()) params.search = search.trim();
     api.get<MeetingLog[]>('/appointments/meeting-logs', { params })
       .then((r) => setRows(r.data ?? []))
-      .catch(() => setRows([]))
+      .catch((e) => { setRows([]); setError(errMsg(e)); })
       .finally(() => setLoading(false));
   };
   useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [range.from, range.to, search]);
@@ -99,12 +108,20 @@ export default function MeetingLogView() {
             </TableRow>
           </TableHead>
           <TableBody>
-            {!loading && rows.length === 0 && (
-              <TableRow><TableCell colSpan={9} align="center" sx={{ color: 'text.secondary', py: 4 }}>No meeting records in the selected period</TableCell></TableRow>
+            {loading && <TableSkeleton cols={9} />}
+            {!loading && error && (
+              <TableRow><TableCell colSpan={9}><LoadError what="meeting records" error={error} onRetry={load} /></TableCell></TableRow>
             )}
-            {rows.map((r) => (
+            {!loading && !error && rows.length === 0 && (
+              <TableRow><TableCell colSpan={9}>
+                {search.trim()
+                  ? <EmptyState title="No matching meeting records" message="Try clearing the search or widening the date range." />
+                  : <EmptyState title="No meeting records in this period" message="Meeting reports saved on appointments will appear here. Try a wider date range." />}
+              </TableCell></TableRow>
+            )}
+            {!loading && !error && pg.pageRows.map((r) => (
               <TableRow key={r.id} hover>
-                <TableCell sx={{ whiteSpace: 'nowrap' }}>{fmtDate(r.date)}</TableCell>
+                <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(r.date)}</TableCell>
                 <TableCell><Chip size="small" label={typeLabel[r.type] ?? r.type} /></TableCell>
                 <TableCell sx={{ maxWidth: 160 }}><span className="notranslate" translate="no">{r.agencyName ?? '—'}</span></TableCell>
                 <TableCell><span className="notranslate" translate="no">{r.saleName ?? '—'}</span></TableCell>
@@ -117,6 +134,7 @@ export default function MeetingLogView() {
             ))}
           </TableBody>
         </Table>
+        <TablePager {...pg.pager} />
       </TableContainer>
     </Box>
   );

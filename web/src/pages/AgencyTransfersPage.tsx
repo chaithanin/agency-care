@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, CircularProgress, Paper, Stack, Table, TableBody, TableCell,
+  Alert, Box, Button, Chip, Paper, Stack, Table, TableBody, TableCell,
   TableHead, TableRow, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
+import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
 import { api, errMsg } from '../api/client';
+import { confirmAction } from '../components/confirm';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
+import TablePager from '../components/TablePager';
+import { usePagination } from '../hooks/usePagination';
 import { useAuth } from '../auth/AuthContext';
 import { useRealtime } from '../realtime/realtime';
 import { statusColor, statusLabel } from '../utils/status';
@@ -29,17 +36,26 @@ export default function AgencyTransfersPage() {
   const [status, setStatus] = useState('pending');
   const [rows, setRows] = useState<Req[] | null>(null);
   const [err, setErr] = useState('');
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const pg = usePagination(rows ?? [], 'agency-transfers');
 
   const load = useCallback(() => {
-    setRows(null);
+    setRows(null); setLoadError(null);
     api.get<Req[]>('/agency-transfers', { params: status ? { status } : {} })
-      .then((r) => setRows(r.data)).catch((e) => { setErr(errMsg(e)); setRows([]); });
+      .then((r) => setRows(r.data)).catch((e) => { setLoadError(errMsg(e)); setRows([]); });
   }, [status]);
   useEffect(() => { load(); }, [load]);
   useRealtime('agency-transfers', load);
 
   const decide = async (id: string, action: 'approve' | 'reject' | 'cancel') => {
+    if (action === 'cancel' && !(await confirmAction({
+      title: 'Cancel this request?',
+      message: 'The transfer request will be withdrawn. You can send a new one later.',
+      confirmLabel: 'Cancel request',
+      cancelLabel: 'Keep request',
+      destructive: true,
+    }))) return;
     setBusy(id); setErr('');
     try {
       let note: string | undefined;
@@ -67,7 +83,13 @@ export default function AgencyTransfersPage() {
       </ToggleButtonGroup>
 
       <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
-        {!rows ? <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box> : (
+        {loadError ? (
+          <Box sx={{ px: 2 }}><LoadError what="transfer requests" error={loadError} onRetry={load} /></Box>
+        ) : rows && rows.length === 0 ? (
+          status
+            ? <EmptyState icon={<SwapHorizIcon />} title={`No ${status} requests`} message="Choose All to see every transfer request." />
+            : <EmptyState icon={<SwapHorizIcon />} title="No transfer requests yet" message="Requests appear here when a seller asks to take over or share an agency." />
+        ) : (<>
           <Table size="small">
             <TableHead>
               <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
@@ -81,7 +103,8 @@ export default function AgencyTransfersPage() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {rows.map((r) => (
+              {!rows && <TableSkeleton cols={7} />}
+              {pg.pageRows.map((r) => (
                 <TableRow key={r.id} hover>
                   <TableCell>
                     <Typography variant="body2" fontWeight={700}>{r.agency.name}</Typography>
@@ -122,16 +145,10 @@ export default function AgencyTransfersPage() {
                   </TableCell>
                 </TableRow>
               ))}
-              {rows.length === 0 && (
-                <TableRow><TableCell colSpan={7}>
-                  <Typography variant="body2" color="text.secondary" sx={{ py: 4, textAlign: 'center' }}>
-                    No {status || ''} requests.
-                  </Typography>
-                </TableCell></TableRow>
-              )}
             </TableBody>
           </Table>
-        )}
+          <TablePager {...pg.pager} />
+        </>)}
       </Paper>
     </Box>
   );

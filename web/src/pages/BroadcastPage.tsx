@@ -20,6 +20,12 @@ import LineContactsTab from '../components/broadcast/LineContactsTab';
 import { AudienceCounters, AudienceSelector } from '../components/broadcast/AudienceControls';
 import BroadcastWizard from '../components/broadcast/BroadcastWizard';
 import type { AudienceQuery } from '../api/lineContacts';
+import { statusColor, statusLabel } from '../utils/status';
+import { formatDate, formatDateTime } from '../utils/format';
+import { confirmAction } from '../components/confirm';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -50,14 +56,7 @@ const TYPE_LABEL: Record<string, string> = {
   news: 'News', announcement: 'Announcement', promotion: 'Promotion',
   hr: 'HR', it: 'IT', training: 'Training', emergency: 'Emergency',
 };
-const STATUS_COLOR: Record<string, 'default' | 'info' | 'success' | 'error' | 'warning'> = {
-  draft: 'default', pending_approval: 'warning', approved: 'info',
-  scheduled: 'info', sending: 'warning', sent: 'success', failed: 'error', cancelled: 'default',
-};
-const STATUS_TH: Record<string, string> = {
-  draft: 'Draft', pending_approval: 'Pending Approval', approved: 'Approved',
-  scheduled: 'Scheduled', sending: 'Sending', sent: 'Sent', failed: 'Failed', cancelled: 'Cancelled',
-};
+const STATUSES = ['draft', 'pending_approval', 'approved', 'scheduled', 'sending', 'sent', 'failed', 'cancelled'];
 const PRIORITY_EMOJI: Record<string, string> = { low: '🔵', normal: '📢', high: '🔴', critical: '🚨' };
 /** ชื่อกลุ่มผู้รับที่คนอ่านเข้าใจ — ใช้ในประวัติการส่ง */
 const AUDIENCE_LABEL: Record<string, string> = {
@@ -139,6 +138,11 @@ export default function BroadcastPage() {
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [analyticsErr, setAnalyticsErr] = useState<string | null>(null);
+  const [formErr, setFormErr] = useState('');
+  const [formTouched, setFormTouched] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
 
@@ -168,7 +172,8 @@ export default function BroadcastPage() {
       ]);
       setBroadcasts(bRes.data ?? []);
       setStats(sRes.data);
-    } catch (e) { setError(errMsg(e)); }
+      setLoadErr(null);
+    } catch (e) { setLoadErr(errMsg(e)); }
     setLoading(false);
   }, [filterStatus]);
 
@@ -179,11 +184,13 @@ export default function BroadcastPage() {
     if (isManager) api.get<Employee[]>('/employees').then(r => setEmployees(r.data ?? [])).catch(() => {});
   }, [isManager]);
 
+  const loadAnalytics = useCallback(() => {
+    setAnalyticsErr(null);
+    api.get('/broadcasts/analytics').then(r => setAnalytics(r.data)).catch((e) => setAnalyticsErr(errMsg(e)));
+  }, []);
   useEffect(() => {
-    if (tab === 4) {
-      api.get('/broadcasts/analytics').then(r => setAnalytics(r.data)).catch(() => {});
-    }
-  }, [tab]);
+    if (tab === 4) loadAnalytics();
+  }, [tab, loadAnalytics]);
 
   const flash = (msg: string, isErr = false) => {
     if (isErr) setError(msg); else setSuccess(msg);
@@ -194,6 +201,7 @@ export default function BroadcastPage() {
   const openCreate = () => {
     setEditId(null);
     setForm({ ...EMPTY_FORM });
+    setFormErr(''); setFormTouched(false);
     setFormOpen(true);
   };
 
@@ -209,11 +217,16 @@ export default function BroadcastPage() {
       recurringDay: b.recurringDay ?? 1, recurringUntil: b.recurringUntil ? b.recurringUntil.slice(0, 10) : '',
       approvalRequired: b.approvalRequired,
     });
+    setFormErr(''); setFormTouched(false);
     setFormOpen(true);
   };
 
   const save = async (): Promise<string | null> => {
-    if (!form.title || !form.content) { flash('Please enter a title and content', true); return null; }
+    setFormTouched(true);
+    if (!form.title.trim()) { setFormErr('Enter a title for the announcement.'); return null; }
+    if (!form.content.trim()) { setFormErr('Enter the message content.'); return null; }
+    setFormErr('');
+    setSaving(true);
     try {
       const rec = form.scheduleType === 'recurring';
       const payload = {
@@ -240,7 +253,7 @@ export default function BroadcastPage() {
       setFormOpen(false);
       loadAll();
       return savedId;
-    } catch (e) { flash(errMsg(e), true); return null; }
+    } catch (e) { setFormErr(errMsg(e)); return null; } finally { setSaving(false); }
   };
 
   const applyTemplate = (t: Template) => {
@@ -275,7 +288,7 @@ export default function BroadcastPage() {
   };
 
   const remove = async (id: string) => {
-    if (!confirm('Delete this item?')) return;
+    if (!(await confirmAction({ title: 'Delete this announcement?', message: 'The announcement and its send history will be removed. This can\'t be undone.', destructive: true }))) return;
     try { await api.delete(`/broadcasts/${id}`); flash('Deleted'); loadAll(); }
     catch (e) { flash(errMsg(e), true); }
   };
@@ -288,12 +301,12 @@ export default function BroadcastPage() {
 
   // ─── AI Draft ─────────────────────────────────────────────────
   const aiDraft = async () => {
-    if (!form.title) { flash('Enter a title first, then click AI', true); return; }
+    if (!form.title) { setFormErr('Enter a title first, then click Draft with AI.'); return; }
     try {
       const prompt = `Write an announcement for LINE OA about "${form.title}", type ${TYPE_LABEL[form.type] ?? form.type}, concise and clear, no more than 200 words.`;
       const r = await api.post('/analytics/ai-chat', { message: prompt });
       setForm(f => ({ ...f, content: r.data?.reply ?? r.data?.message ?? '' }));
-    } catch { flash('AI is not available', true); }
+    } catch { setFormErr('AI is not available right now. Write the content yourself or try again later.'); }
   };
 
   // ─── Read rate bar ────────────────────────────────────────────
@@ -362,7 +375,15 @@ export default function BroadcastPage() {
 
           {/* Recent broadcasts */}
           <Typography variant="subtitle1" fontWeight={700} mb={1}>Recent</Typography>
-          {loading ? <Box textAlign="center" p={4}><CircularProgress /></Box> : (
+          {loadErr ? <LoadError what="announcements" error={loadErr} onRetry={loadAll} />
+          : loading && broadcasts.length === 0 ? <ListSkeleton rows={4} />
+          : !loading && broadcasts.length === 0 ? (
+            <Paper variant="outlined">
+              <EmptyState icon={<Campaign />} title="No announcements yet"
+                message={isManager ? 'Create an announcement to send it to staff through LINE OA.' : 'Announcements sent through LINE OA will show up here.'}
+                onCreate={isManager ? () => setWizardOpen(true) : undefined} createLabel="New Announcement" />
+            </Paper>
+          ) : (
             <Stack spacing={1.5}>
               {broadcasts.slice(0, 6).map((b) => (
                 <Paper key={b.id} sx={{ p: 2, cursor: 'pointer', '&:hover': { boxShadow: 4 } }}
@@ -372,7 +393,7 @@ export default function BroadcastPage() {
                     <Box flex={1} minWidth={0}>
                       <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap">
                         <Typography fontWeight={700} noWrap>{b.title}</Typography>
-                        <Chip label={STATUS_TH[b.status]} size="small" color={STATUS_COLOR[b.status]} />
+                        <Chip label={statusLabel(b.status)} size="small" color={statusColor(b.status)} />
                         <Chip label={TYPE_LABEL[b.type] ?? b.type} size="small" variant="outlined" />
                       </Stack>
                       <Typography variant="caption" color="text.secondary" display="block">
@@ -385,7 +406,7 @@ export default function BroadcastPage() {
                         </Typography>
                       )}
                       <Typography variant="caption" color="text.secondary" display="block">
-                        By {b.createdBy?.name} · {new Date(b.createdAt).toLocaleDateString('en-GB')}
+                        By {b.createdBy?.name} · {formatDate(b.createdAt)}
                       </Typography>
                       {b.sentCount > 0 && (
                         <Box mt={0.5}>
@@ -442,11 +463,12 @@ export default function BroadcastPage() {
               <InputLabel>Status</InputLabel>
               <Select value={filterStatus} label="Status" onChange={e => setFilterStatus(e.target.value)}>
                 <MenuItem value="">All</MenuItem>
-                {Object.entries(STATUS_TH).map(([k, v]) => <MenuItem key={k} value={k}>{v}</MenuItem>)}
+                {STATUSES.map((k) => <MenuItem key={k} value={k}>{statusLabel(k)}</MenuItem>)}
               </Select>
             </FormControl>
             <ExportPdfButton tableId="broadcast-table" filename="broadcasts" title="Broadcast" size="small" />
           </Stack>
+          {loadErr ? <LoadError what="send history" error={loadErr} onRetry={loadAll} /> : (
           <Paper id="broadcast-table" sx={{ overflowX: 'auto' }}>
             <Table size="small">
               <TableHead>
@@ -458,13 +480,17 @@ export default function BroadcastPage() {
               </TableHead>
               <TableBody>
                 {loading ? (
-                  <TableRow><TableCell colSpan={9} align="center"><CircularProgress size={24} /></TableCell></TableRow>
+                  <TableSkeleton rows={6} cols={9} />
                 ) : broadcasts.length === 0 ? (
-                  <TableRow><TableCell colSpan={9} align="center" sx={{ py: 4, color: 'text.secondary' }}>No data</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={9} sx={{ p: 0 }}>
+                    {filterStatus
+                      ? <EmptyState title="No matching announcements" message="Nothing has this status. Clear the Status filter to see all announcements." />
+                      : <EmptyState icon={<History />} title="No announcements sent yet" message="Announcements you create and send will be listed here with their delivery and read stats." />}
+                  </TableCell></TableRow>
                 ) : broadcasts.map(b => (
                   <TableRow key={b.id} hover sx={{ cursor: 'pointer' }} onClick={() => loadDetail(b.id)}>
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                      {new Date(b.createdAt).toLocaleDateString('en-GB')}
+                      {formatDate(b.createdAt)}
                     </TableCell>
                     <TableCell>
                       <Typography variant="body2" fontWeight={600}>{b.title}</Typography>
@@ -484,7 +510,7 @@ export default function BroadcastPage() {
                       ) : '—'}
                     </TableCell>
                     <TableCell>
-                      <Chip label={STATUS_TH[b.status]} size="small" color={STATUS_COLOR[b.status]} />
+                      <Chip label={statusLabel(b.status)} size="small" color={statusColor(b.status)} />
                     </TableCell>
                     <TableCell onClick={e => e.stopPropagation()}>
                       <Stack direction="row" spacing={0.5}>
@@ -515,6 +541,7 @@ export default function BroadcastPage() {
               </TableBody>
             </Table>
           </Paper>
+          )}
         </>
       )}
 
@@ -543,7 +570,7 @@ export default function BroadcastPage() {
             </Grid>
           ))}
           {templates.length === 0 && (
-            <Grid item xs={12}><Typography color="text.secondary" align="center" py={4}>No templates yet</Typography></Grid>
+            <Grid item xs={12}><EmptyState icon={<Article />} title="No templates yet" message="Saved message templates will appear here so you can reuse them for new announcements." /></Grid>
           )}
         </Grid>
       )}
@@ -551,7 +578,8 @@ export default function BroadcastPage() {
       {/* ── Tab 3: Analytics ── */}
       {tab === 4 && (
         <Box>
-          {!analytics ? <Box textAlign="center" p={4}><CircularProgress /></Box> : (
+          {analyticsErr ? <LoadError what="broadcast analytics" error={analyticsErr} onRetry={loadAnalytics} />
+          : !analytics ? <Box textAlign="center" p={4}><CircularProgress /></Box> : (
             <>
               <Grid container spacing={2} mb={3}>
                 {[
@@ -612,6 +640,7 @@ export default function BroadcastPage() {
           </Stack>
         </DialogTitle>
         <DialogContent dividers>
+          {formErr && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setFormErr('')}>{formErr}</Alert>}
           <Grid container spacing={2}>
             {/* Header row */}
             <Grid item xs={12}>
@@ -632,7 +661,8 @@ export default function BroadcastPage() {
             </Grid>
 
             <Grid item xs={12}>
-              <TextField label="Title *" fullWidth size="small" value={form.title}
+              <TextField label="Title" required fullWidth size="small" value={form.title}
+                error={formTouched && !form.title.trim()} helperText={formTouched && !form.title.trim() ? 'Enter a title for the announcement' : undefined}
                 onChange={e => setForm(f => ({ ...f, title: e.target.value }))} />
             </Grid>
 
@@ -661,8 +691,9 @@ export default function BroadcastPage() {
             </Grid>
 
             <Grid item xs={12}>
-              <TextField label="Content *" fullWidth multiline rows={6} size="small"
+              <TextField label="Content" required fullWidth multiline rows={6} size="small"
                 value={form.content}
+                error={formTouched && !form.content.trim()} helperText={formTouched && !form.content.trim() ? 'Enter the message content' : undefined}
                 onChange={e => setForm(f => ({ ...f, content: e.target.value }))}
                 placeholder="Write your message..." />
             </Grid>
@@ -790,13 +821,13 @@ export default function BroadcastPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setFormOpen(false)}>Cancel</Button>
-          <Button variant="outlined" onClick={() => save()} disabled={!form.title}>
+          <Button variant="outlined" onClick={() => save()} disabled={!form.title || saving}>
             Save Draft
           </Button>
           {form.approvalRequired ? (
             <Button variant="contained" color="warning"
               onClick={() => save()}
-              disabled={!form.title || !form.content}>
+              disabled={!form.title || !form.content || saving}>
               Submit for Approval
             </Button>
           ) : (
@@ -806,7 +837,7 @@ export default function BroadcastPage() {
                 if (id) await sendNow(id);
               }}
               sx={{ bgcolor: '#06C755', '&:hover': { bgcolor: '#00A846' } }}
-              disabled={!form.title || !form.content} startIcon={<Send />}>
+              disabled={!form.title || !form.content || saving} startIcon={<Send />}>
               Save & Send
             </Button>
           )}
@@ -856,7 +887,7 @@ export default function BroadcastPage() {
         <DialogTitle>
           <Stack direction="row" alignItems="center" spacing={1}>
             <span>{detail?.title ?? '...'}</span>
-            {detail && <Chip label={STATUS_TH[detail.status]} size="small" color={STATUS_COLOR[detail.status]} />}
+            {detail && <Chip label={statusLabel(detail.status)} size="small" color={statusColor(detail.status)} />}
           </Stack>
         </DialogTitle>
         <DialogContent dividers>
@@ -868,7 +899,7 @@ export default function BroadcastPage() {
               </Grid>
               <Grid item xs={12} sm={6}>
                 <Typography variant="caption" color="text.secondary">Sent At</Typography>
-                <Typography>{detail.sentAt ? new Date(detail.sentAt).toLocaleString('en-GB') : '—'}</Typography>
+                <Typography>{formatDateTime(detail.sentAt)}</Typography>
               </Grid>
 
               <Grid item xs={12}>
@@ -903,7 +934,7 @@ export default function BroadcastPage() {
                       <ListItem key={log.id} disableGutters>
                         <ListItemText
                           primary={`${log.action} — ${log.user?.name ?? 'System'}`}
-                          secondary={`${new Date(log.createdAt).toLocaleString('en-GB')}${log.detail ? ' · ' + log.detail : ''}`}
+                          secondary={`${formatDateTime(log.createdAt)}${log.detail ? ' · ' + log.detail : ''}`}
                         />
                       </ListItem>
                     ))}

@@ -8,6 +8,10 @@ import {
 import { Add, ArrowForward, ArrowBack, Cancel, Refresh, Edit } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
 import AgencyCard from '../components/AgencyCard';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
+import { formatDate, formatMoney } from '../utils/format';
 
 // fallback เมื่อยังโหลด DealStage ไม่เสร็จ (stage จริงมาจาก /deals/stages — ชุดเดียวกับหน้า Deals)
 const FALLBACK_LABEL: Record<string, string> = {
@@ -28,7 +32,7 @@ interface Booking {
   projectName?: string | null; agencyId?: string | null;
 }
 interface AgencyOpt { id: string; name: string; code: string }
-const fmtB = (n?: number | null) => (n != null ? 'THB ' + n.toLocaleString('th-TH') : '-');
+const fmtB = (n?: number | null) => (n != null ? formatMoney(n) : '-');
 
 interface Unit { id: string; project: string; building?: string | null; floor?: string | null; room: string; roomType?: string | null; size?: string | null; view?: string | null; priceFQ?: number | null; priceTC?: number | null }
 const emptyForm = {
@@ -57,6 +61,9 @@ export default function BookingPage() {
   const cancelledColor = STAGE_COLOR.cancelled ?? '#EF4444';
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [formErr, setFormErr] = useState('');
+  const [fieldErr, setFieldErr] = useState<Record<string, string>>({});
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
   const [users, setUsers] = useState<{ id: string; name: string; role: string }[]>([]);
   const [agencyOpts, setAgencyOpts] = useState<AgencyOpt[]>([]);
@@ -80,12 +87,12 @@ export default function BookingPage() {
   };
 
   const load = useCallback(() => {
-    setLoading(true); setError('');
+    setLoading(true); setError(''); setLoadErr(null);
     Promise.all([
       api.get<Booking[]>('/bookings', { params: filter ? { status: filter } : {} }),
       api.get<Record<string, number>>('/bookings/summary'),
     ]).then(([r, s]) => { setRows(r.data); setSummary(s.data); })
-      .catch((e) => setError(errMsg(e))).finally(() => setLoading(false));
+      .catch((e) => setLoadErr(errMsg(e))).finally(() => setLoading(false));
   }, [filter]);
   useEffect(() => { load(); }, [load]);
   // Booking = Deal ตารางเดียวกัน — ฟัง channel เดียวกับ Deals ให้ sync กัน
@@ -99,8 +106,29 @@ export default function BookingPage() {
     api.get<AgencyOpt[]>(`/agencies?q=${encodeURIComponent(q)}&limit=20`).then((r) => setAgencyOpts(r.data)).catch(() => {});
   };
 
+  const validate = () => {
+    const errs: Record<string, string> = {};
+    if (!editId) {
+      if (!form.unitId && !form.projectId) errs.projectId = 'Select the project';
+      if (form.projectId === '__other__' && !form.projectName.trim()) errs.projectName = 'Enter the project name';
+      if (!form.unit.trim()) errs.unit = 'Enter the unit number';
+      if (!form.customerName.trim()) errs.customerName = "Enter the customer's name";
+    }
+    const money: [keyof typeof form, string][] = [['sellingPrice', 'Selling price'], ['discount', 'Discount'], ['bookingFee', 'Booking fee'], ['deposit', 'Deposit']];
+    for (const [k, label] of money) {
+      if (form[k] !== '' && Number(form[k]) < 0) errs[k] = `${label} can't be negative`;
+    }
+    if (form.bookingDate && form.expireDate && form.expireDate < form.bookingDate) errs.expireDate = 'Expire date must be on or after the booking date';
+    return errs;
+  };
+  const fe = (k: string) => (fieldErr[k] ? { error: true, helperText: fieldErr[k] } : {});
+
   const create = async () => {
-    setSaving(true); setError('');
+    if (saving) return;
+    const errs = validate();
+    setFieldErr(errs);
+    if (Object.keys(errs).length) { setFormErr(Object.values(errs)[0]); return; }
+    setSaving(true); setFormErr('');
     try {
       const payload: Record<string, unknown> = {
         ...form,
@@ -116,9 +144,10 @@ export default function BookingPage() {
         await api.post('/bookings', payload);
       }
       setOpen(false); setEditId(null); setForm({ ...emptyForm }); load();
-    } catch (e) { setError(errMsg(e)); } finally { setSaving(false); }
+    } catch (e) { setFormErr(errMsg(e)); } finally { setSaving(false); }
   };
   const openEdit = (b: Booking) => {
+    setFormErr(''); setFieldErr({});
     setEditId(b.id);
     setForm({
       ...emptyForm,
@@ -136,11 +165,22 @@ export default function BookingPage() {
   };
   const advance = async (id: string) => { try { await api.post(`/bookings/${id}/advance`, {}); load(); } catch (e) { setError(errMsg(e)); } };
   const revert = async (id: string) => { try { await api.post(`/bookings/${id}/revert`, {}); load(); } catch (e) { setError(errMsg(e)); } };
+  const [cancelErr, setCancelErr] = useState('');
+  const [cancelling, setCancelling] = useState(false);
   const doCancel = async () => {
-    if (!cancelFor) return;
+    if (!cancelFor || cancelling) return;
+    setCancelling(true); setCancelErr('');
     try { await api.post(`/bookings/${cancelFor.id}/cancel`, { lostReason: cancelReason }); setCancelFor(null); setCancelReason(''); load(); }
-    catch (e) { setError(errMsg(e)); }
+    catch (e) { setCancelErr(errMsg(e)); } finally { setCancelling(false); }
   };
+
+  const emptyState = filter ? (
+    <EmptyState title="No matching bookings" message="No bookings are at this stage. Pick another stage or clear the filter."
+      onCreate={() => setFilter('')} createLabel="Show all" />
+  ) : (
+    <EmptyState title="No bookings yet" message="Create a booking when a customer reserves a unit."
+      onCreate={() => { setFormErr(''); setFieldErr({}); setEditId(null); setForm({ ...emptyForm }); setOpen(true); }} createLabel="New Booking" />
+  );
 
   return (
     <Box p={{ xs: 1.5, md: 3 }}>
@@ -151,7 +191,7 @@ export default function BookingPage() {
         </Box>
         <Stack direction="row" spacing={1}>
           <IconButton onClick={load} disabled={loading}><Refresh /></IconButton>
-          <Button variant="contained" startIcon={<Add />} onClick={() => { setError(''); setEditId(null); setForm({ ...emptyForm }); setOpen(true); }}>New Booking</Button>
+          <Button variant="contained" startIcon={<Add />} onClick={() => { setFormErr(''); setFieldErr({}); setEditId(null); setForm({ ...emptyForm }); setOpen(true); }}>New Booking</Button>
         </Stack>
       </Stack>
 
@@ -171,10 +211,14 @@ export default function BookingPage() {
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
       <Paper variant="outlined" sx={{ overflowX: 'auto', borderRadius: 2 }}>
-        {loading && !rows.length ? <Box p={6} textAlign="center"><CircularProgress /></Box> : isMobile ? (
+        {loading && !rows.length ? (isMobile ? <ListSkeleton rows={5} /> : (
+          <Table size="small"><TableBody><TableSkeleton cols={12} /></TableBody></Table>
+        )) : loadErr ? (
+          <Box sx={{ px: 1.5 }}><LoadError what="bookings" error={loadErr} onRetry={load} /></Box>
+        ) : isMobile ? (
           <Stack spacing={1} sx={{ p: 1.5 }}>
             {rows.length === 0 ? (
-              <Typography variant="body2" align="center" sx={{ py: 4, color: 'text.secondary' }}>No bookings yet</Typography>
+              emptyState
             ) : rows.map((b) => {
               const idx = STAGES.indexOf(b.status as never);
               const canAdvance = idx >= 0 && idx < STAGES.length - 1;
@@ -193,7 +237,7 @@ export default function BookingPage() {
                     <Typography variant="caption" color="text.secondary">Sales: <Box component="span" color="text.primary">{b.saleName ?? '-'}</Box></Typography>
                     <Typography variant="caption" color="text.secondary">Price: <Box component="span" color="text.primary">{fmtB(b.sellingPrice)}</Box></Typography>
                     <Typography variant="caption" color="text.secondary">Deposit: <Box component="span" color="text.primary">{fmtB(b.deposit)}</Box></Typography>
-                    <Typography variant="caption" color="text.secondary">Expire: <Box component="span" color={b.expireDate && new Date(b.expireDate) < new Date() ? 'error.main' : 'text.primary'}>{b.expireDate ? new Date(b.expireDate).toLocaleDateString('th-TH') : '-'}</Box></Typography>
+                    <Typography variant="caption" color="text.secondary">Expire: <Box component="span" color={b.expireDate && new Date(b.expireDate) < new Date() ? 'error.main' : 'text.primary'}>{b.expireDate ? formatDate(b.expireDate) : '-'}</Box></Typography>
                   </Stack>
                   {(
                     <Stack direction="row" spacing={0.5} sx={{ mt: 1 }}>
@@ -209,7 +253,7 @@ export default function BookingPage() {
                         </Tooltip>
                       )}
                       {b.status !== 'completed' && b.status !== 'cancelled' && (
-                        <Tooltip title="Cancel"><IconButton size="small" color="error" onClick={() => { setCancelReason(''); setCancelFor(b); }}><Cancel fontSize="small" /></IconButton></Tooltip>
+                        <Tooltip title="Cancel"><IconButton size="small" color="error" onClick={() => { setCancelReason(''); setCancelErr(''); setCancelFor(b); }}><Cancel fontSize="small" /></IconButton></Tooltip>
                       )}
                     </Stack>
                   )}
@@ -226,7 +270,7 @@ export default function BookingPage() {
             </TableHead>
             <TableBody>
               {rows.length === 0 ? (
-                <TableRow><TableCell colSpan={12} align="center" sx={{ py: 5, color: 'text.secondary' }}>No bookings yet</TableCell></TableRow>
+                <TableRow><TableCell colSpan={12} sx={{ p: 0 }}>{emptyState}</TableCell></TableRow>
               ) : rows.map((b) => {
                 const idx = STAGES.indexOf(b.status as never);
                 const canAdvance = idx >= 0 && idx < STAGES.length - 1;
@@ -247,7 +291,7 @@ export default function BookingPage() {
                     <TableCell>{fmtB(b.sellingPrice)}</TableCell>
                     <TableCell>{fmtB(b.deposit)}</TableCell>
                     <TableCell><Chip size="small" label={STAGE_LABEL[b.status] ?? b.status} sx={{ bgcolor: STAGE_COLOR[b.status] ?? '#999', color: '#fff', fontWeight: 700 }} /></TableCell>
-                    <TableCell><Typography variant="caption" color={b.expireDate && new Date(b.expireDate) < new Date() ? 'error.main' : 'text.secondary'}>{b.expireDate ? new Date(b.expireDate).toLocaleDateString('th-TH') : '-'}</Typography></TableCell>
+                    <TableCell><Typography variant="caption" color={b.expireDate && new Date(b.expireDate) < new Date() ? 'error.main' : 'text.secondary'}>{b.expireDate ? formatDate(b.expireDate) : '-'}</Typography></TableCell>
                     <TableCell>
                       <Stack direction="row" spacing={0.3}>
                         <Tooltip title="Edit / add deposit"><IconButton size="small" onClick={() => openEdit(b)}><Edit fontSize="small" /></IconButton></Tooltip>
@@ -262,7 +306,7 @@ export default function BookingPage() {
                           </Tooltip>
                         )}
                         {b.status !== 'completed' && b.status !== 'cancelled' && (
-                          <Tooltip title="Cancel"><IconButton size="small" color="error" onClick={() => { setCancelReason(''); setCancelFor(b); }}><Cancel fontSize="small" /></IconButton></Tooltip>
+                          <Tooltip title="Cancel"><IconButton size="small" color="error" onClick={() => { setCancelReason(''); setCancelErr(''); setCancelFor(b); }}><Cancel fontSize="small" /></IconButton></Tooltip>
                         )}
                       </Stack>
                     </TableCell>
@@ -278,6 +322,7 @@ export default function BookingPage() {
       <Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth="md">
         <DialogTitle>{editId ? 'Edit Booking' : 'New Booking'}</DialogTitle>
         <DialogContent dividers>
+          {formErr && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setFormErr('')}>{formErr}</Alert>}
           <Grid container spacing={2} sx={{ mt: 0 }}>
             {/* Pick an available unit from master → auto-fill */}
             <Grid item xs={12}>
@@ -289,14 +334,14 @@ export default function BookingPage() {
                     {unitProjects.map((p) => <MenuItem key={p} value={p}>{p}</MenuItem>)}
                   </TextField>
                   <Autocomplete size="small" sx={{ flex: 1, minWidth: 220 }} options={availUnits} disabled={!unitProject}
-                    getOptionLabel={(u) => `${u.room}${u.roomType ? ' · ' + u.roomType : ''}${u.size ? ' · ' + u.size + 'sqm' : ''}${u.priceFQ != null ? ' · THB ' + u.priceFQ.toLocaleString() : ''}`}
+                    getOptionLabel={(u) => `${u.room}${u.roomType ? ' · ' + u.roomType : ''}${u.size ? ' · ' + u.size + 'sqm' : ''}${u.priceFQ != null ? ' · ' + formatMoney(u.priceFQ) : ''}`}
                     onChange={(_, v) => pickUnit(v)}
                     renderInput={(p) => <TextField {...p} label={`Available units (${availUnits.length})`} />} />
                 </Stack>
               </Paper>
             </Grid>
             <Grid item xs={12} sm={6}>
-              <TextField select size="small" fullWidth label="Project (Project master)" value={form.projectId}
+              <TextField select size="small" fullWidth label="Project (Project master)" required={!editId && !form.unitId} {...fe('projectId')} value={form.projectId}
                 onChange={(e) => setForm((f) => ({ ...f, projectId: e.target.value }))}>
                 <MenuItem value="">—</MenuItem>
                 {projects.map((p) => <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>)}
@@ -304,7 +349,7 @@ export default function BookingPage() {
               </TextField>
             </Grid>
             {form.projectId === '__other__' && (
-              <Grid item xs={12} sm={6}><TextField size="small" fullWidth label="Project Name (Other)" value={form.projectName} onChange={(e) => setForm((f) => ({ ...f, projectName: e.target.value }))} /></Grid>
+              <Grid item xs={12} sm={6}><TextField size="small" fullWidth label="Project Name (Other)" required {...fe('projectName')} value={form.projectName} onChange={(e) => setForm((f) => ({ ...f, projectName: e.target.value }))} /></Grid>
             )}
             <Grid item xs={12} sm={6}>
               <Autocomplete size="small" options={agencyOpts} getOptionLabel={(o) => `${o.name} (${o.code})`}
@@ -313,12 +358,12 @@ export default function BookingPage() {
                 renderInput={(p) => <TextField {...p} label="Agency (type to search)" />} />
             </Grid>
             {(['building', 'floor', 'unit', 'roomType'] as const).map((k) => (
-              <Grid item xs={6} sm={3} key={k}><TextField size="small" fullWidth label={{ building: 'Building', floor: 'Floor', unit: 'Unit', roomType: 'Room Type' }[k]} value={form[k]} onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))} /></Grid>
+              <Grid item xs={6} sm={3} key={k}><TextField size="small" fullWidth label={{ building: 'Building', floor: 'Floor', unit: 'Unit', roomType: 'Room Type' }[k]} required={k === 'unit' && !editId} {...fe(k)} value={form[k]} onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))} /></Grid>
             ))}
-            <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="number" label="Selling Price" value={form.sellingPrice} onChange={(e) => setForm((f) => ({ ...f, sellingPrice: e.target.value }))} /></Grid>
-            <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="number" label="Discount" value={form.discount} onChange={(e) => setForm((f) => ({ ...f, discount: e.target.value }))} /></Grid>
+            <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="number" label="Selling Price" inputProps={{ min: 0 }} {...fe('sellingPrice')} value={form.sellingPrice} onChange={(e) => setForm((f) => ({ ...f, sellingPrice: e.target.value }))} /></Grid>
+            <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="number" label="Discount" inputProps={{ min: 0 }} {...fe('discount')} value={form.discount} onChange={(e) => setForm((f) => ({ ...f, discount: e.target.value }))} /></Grid>
             <Grid item xs={12} sm={6}><TextField size="small" fullWidth label="Promotion" value={form.promotion} onChange={(e) => setForm((f) => ({ ...f, promotion: e.target.value }))} /></Grid>
-            <Grid item xs={12} sm={6}><TextField size="small" fullWidth label="Customer Name" value={form.customerName} onChange={(e) => setForm((f) => ({ ...f, customerName: e.target.value }))} /></Grid>
+            <Grid item xs={12} sm={6}><TextField size="small" fullWidth label="Customer Name" required={!editId} {...fe('customerName')} value={form.customerName} onChange={(e) => setForm((f) => ({ ...f, customerName: e.target.value }))} /></Grid>
             <Grid item xs={12} sm={6}><TextField size="small" fullWidth label="Agent (referring agent)" value={form.agentName} onChange={(e) => setForm((f) => ({ ...f, agentName: e.target.value }))} /></Grid>
             <Grid item xs={12} sm={6}>
               <TextField select size="small" fullWidth label="Sales" value={form.saleId} onChange={(e) => setForm((f) => ({ ...f, saleId: e.target.value }))}>
@@ -326,11 +371,11 @@ export default function BookingPage() {
                 {users.filter((u) => ['sales', 'closer'].includes(u.role)).map((u) => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
               </TextField>
             </Grid>
-            <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="number" label="Booking Fee" value={form.bookingFee} onChange={(e) => setForm((f) => ({ ...f, bookingFee: e.target.value }))} /></Grid>
-            <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="number" label="Deposit" value={form.deposit} onChange={(e) => setForm((f) => ({ ...f, deposit: e.target.value }))} /></Grid>
+            <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="number" label="Booking Fee" inputProps={{ min: 0 }} {...fe('bookingFee')} value={form.bookingFee} onChange={(e) => setForm((f) => ({ ...f, bookingFee: e.target.value }))} /></Grid>
+            <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="number" label="Deposit" inputProps={{ min: 0 }} {...fe('deposit')} value={form.deposit} onChange={(e) => setForm((f) => ({ ...f, deposit: e.target.value }))} /></Grid>
             <Grid item xs={12} sm={6}><TextField size="small" fullWidth label="Payment Method" value={form.paymentMethod} onChange={(e) => setForm((f) => ({ ...f, paymentMethod: e.target.value }))} /></Grid>
             <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="date" label="Booking Date" InputLabelProps={{ shrink: true }} value={form.bookingDate} onChange={(e) => setForm((f) => ({ ...f, bookingDate: e.target.value }))} /></Grid>
-            <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="date" label="Expire Date" InputLabelProps={{ shrink: true }} value={form.expireDate} onChange={(e) => setForm((f) => ({ ...f, expireDate: e.target.value }))} /></Grid>
+            <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="date" label="Expire Date" InputLabelProps={{ shrink: true }} {...fe('expireDate')} value={form.expireDate} onChange={(e) => setForm((f) => ({ ...f, expireDate: e.target.value }))} /></Grid>
             <Grid item xs={12}><TextField size="small" fullWidth multiline minRows={2} label="Notes" value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} /></Grid>
           </Grid>
         </DialogContent>
@@ -344,11 +389,12 @@ export default function BookingPage() {
       <Dialog open={!!cancelFor} onClose={() => setCancelFor(null)} fullWidth maxWidth="xs">
         <DialogTitle>Cancel Booking {cancelFor?.bookingNo}</DialogTitle>
         <DialogContent>
+          {cancelErr && <Alert severity="error" sx={{ mt: 1 }} onClose={() => setCancelErr('')}>{cancelErr}</Alert>}
           <TextField size="small" fullWidth label="Reason" value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} sx={{ mt: 1 }} />
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setCancelFor(null)}>Close</Button>
-          <Button variant="contained" color="error" onClick={doCancel}>Confirm Cancel</Button>
+          <Button variant="contained" color="error" onClick={doCancel} disabled={cancelling}>Confirm Cancel</Button>
         </DialogActions>
       </Dialog>
 

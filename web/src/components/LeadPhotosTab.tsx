@@ -6,6 +6,10 @@ import AddPhotoAlternateIcon from '@mui/icons-material/AddPhotoAlternate';
 import DeleteIcon from '@mui/icons-material/Delete';
 import CloseRoundedIcon from '@mui/icons-material/Close';
 import { errMsg } from '../api/client';
+import { CardSkeleton } from './Skeletons';
+import LoadError from './LoadError';
+import EmptyState from './EmptyState';
+import { confirmAction } from './confirm';
 import { useAuth } from '../auth/AuthContext';
 import {
   LeadPhoto, listLeadPhotos, uploadLeadPhoto, createLeadPhotoRecord, deleteLeadPhoto,
@@ -34,12 +38,14 @@ export default function LeadPhotosTab({ leadId }: { leadId: string }) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [loadErr, setLoadErr] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const load = () => {
     setLoading(true);
-    listLeadPhotos(leadId).then(setRows).catch(() => setRows([])).finally(() => setLoading(false));
+    setLoadErr(null);
+    listLeadPhotos(leadId).then(setRows).catch((e) => { setRows([]); setLoadErr(errMsg(e)); }).finally(() => setLoading(false));
   };
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [leadId]);
 
@@ -60,7 +66,7 @@ export default function LeadPhotosTab({ leadId }: { leadId: string }) {
   };
 
   const del = async (id: string) => {
-    if (!window.confirm('Delete this photo?')) return;
+    if (!(await confirmAction({ title: 'Delete this photo?', message: "This can't be undone.", confirmLabel: 'Delete', destructive: true }))) return;
     setBusy(true);
     try { await deleteLeadPhoto(id); load(); }
     catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
@@ -81,8 +87,9 @@ export default function LeadPhotosTab({ leadId }: { leadId: string }) {
       </Typography>
       {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
 
-      {loading ? <Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress size={22} /></Box>
-        : rows.length === 0 ? <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>No photos yet</Typography>
+      {loading ? <CardSkeleton count={4} height={140} />
+        : loadErr ? <LoadError compact what="photos" error={loadErr} onRetry={load} />
+        : rows.length === 0 ? <EmptyState title="No photos yet" message="Add screenshots or photos as evidence for this lead." onCreate={() => fileRef.current?.click()} createLabel="Add photos" />
         : (
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2,1fr)', sm: 'repeat(3,1fr)', md: 'repeat(4,1fr)' }, gap: 1 }}>
             {rows.map((r) => (

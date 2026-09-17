@@ -11,7 +11,13 @@ import DownloadIcon from '@mui/icons-material/Download';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 import { ddmmyy } from '../utils/exportName';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
+import { statusColor } from '../utils/status';
+import { formatDate } from '../utils/format';
+import { confirmAction } from '../components/confirm';
+import { toast } from '../components/toast';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
 import { useRealtime } from '../realtime/realtime';
 import { exportElementToPdf } from '../utils/pdf';
 import { useAuth } from '../auth/AuthContext';
@@ -67,6 +73,7 @@ export default function CalendarPage() {
   const [rangeMode, setRangeMode] = useState(false);
   const [rangeFrom, setRangeFrom] = useState(todayStr2());
   const [rangeTo, setRangeTo] = useState(todayStr2());
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Filter state
   const [filterDateFrom, setFilterDateFrom] = useState('');
@@ -174,6 +181,8 @@ export default function CalendarPage() {
       } finally {
         document.body.removeChild(container);
       }
+    } catch (e) {
+      toast.error(`Couldn't export the PDF. ${errMsg(e)}`);
     } finally { setExporting(false); }
   };
 
@@ -200,6 +209,8 @@ export default function CalendarPage() {
         pdf.addImage(img, 'JPEG', 0, 0, pw, h);
       }
       pdf.save(`${t('cal.pdfPerPerson')}-${month}.pdf`);
+    } catch (e) {
+      toast.error(`Couldn't export the PDF. ${errMsg(e)}`);
     } finally {
       document.body.removeChild(holder);
       setExporting(false);
@@ -207,15 +218,19 @@ export default function CalendarPage() {
   };
 
   const load = useCallback(async () => {
-    setData(null);
-    if (rangeMode && !isSales) {
-      const r = await api.get('/scheduling/calendar-range', { params: { from: rangeFrom, to: rangeTo, employeeId: empId || undefined } });
-      setData({ ...r.data, year: new Date(rangeFrom).getUTCFullYear(), month: new Date(rangeFrom).getUTCMonth() + 1 });
-    } else {
-      const [y, m] = month.split('-').map(Number);
-      const url = isSales ? '/scheduling/my-calendar' : '/scheduling/calendar';
-      const r = await api.get(url, { params: { year: y, month: m, employeeId: isSales ? undefined : empId || undefined } });
-      setData(r.data);
+    setData(null); setLoadError(null);
+    try {
+      if (rangeMode && !isSales) {
+        const r = await api.get('/scheduling/calendar-range', { params: { from: rangeFrom, to: rangeTo, employeeId: empId || undefined } });
+        setData({ ...r.data, year: new Date(rangeFrom).getUTCFullYear(), month: new Date(rangeFrom).getUTCMonth() + 1 });
+      } else {
+        const [y, m] = month.split('-').map(Number);
+        const url = isSales ? '/scheduling/my-calendar' : '/scheduling/calendar';
+        const r = await api.get(url, { params: { year: y, month: m, employeeId: isSales ? undefined : empId || undefined } });
+        setData(r.data);
+      }
+    } catch (e) {
+      setLoadError(errMsg(e));
     }
   }, [month, empId, isSales, rangeMode, rangeFrom, rangeTo]);
   useEffect(() => { load(); }, [load]);
@@ -225,14 +240,18 @@ export default function CalendarPage() {
 
   // Click a day: sales=own day off · manager+selected salesperson=that salesperson's day off · manager+everyone=company holiday
   const onDayClick = async (ds: string) => {
-    if (isSales) {
-      await api.post('/scheduling/my-holidays/toggle', { date: ds });
-    } else if (empId) {
-      await api.post('/scheduling/holidays/toggle', { employeeId: empId, date: ds });
-    } else {
-      const msg = t('cal.confirmCompanyHol').replace('{{date}}', ds);
-      if (!window.confirm(msg)) return;
-      await api.post('/scheduling/company-holidays/toggle', { date: ds });
+    try {
+      if (isSales) {
+        await api.post('/scheduling/my-holidays/toggle', { date: ds });
+      } else if (empId) {
+        await api.post('/scheduling/holidays/toggle', { employeeId: empId, date: ds });
+      } else {
+        const msg = t('cal.confirmCompanyHol').replace('{{date}}', ds);
+        if (!(await confirmAction({ title: 'Change company holiday?', message: msg, confirmLabel: 'Change' }))) return;
+        await api.post('/scheduling/company-holidays/toggle', { date: ds });
+      }
+    } catch (e) {
+      toast.error(errMsg(e));
     }
     load();
   };
@@ -310,6 +329,7 @@ export default function CalendarPage() {
     return Object.values(filteredData.days).reduce((sum, visits) => sum + visits.length, 0);
   }, [filteredData]);
 
+  if (loadError && !data) return <LoadError what="the calendar" error={loadError} onRetry={load} />;
   if (!data || !filteredData) return <LinearProgress />;
   const holidaySet = new Set(data.holidays);
   const empHolSet = new Set(data.empHolidays);
@@ -338,18 +358,21 @@ export default function CalendarPage() {
           {isEmpHol && <Chip size="small" label={t('cal.holiday')} color="error" sx={{ height: 16, fontSize: 9 }} />}
           {isHoliday && !isEmpHol && <Chip size="small" label={t('cal.companyHol')} sx={{ height: 16, fontSize: 9, bgcolor: 'grey.500', color: '#fff' }} />}
         </Stack>
-        {visits.slice(0, view === 'month' ? 3 : 8).map((v, j) => (
+        {visits.slice(0, view === 'month' ? 3 : 8).map((v, j) => {
+          const sc = statusColor(v.status, 'plan');
+          return (
           <Tooltip key={j} title={`${v.agencyName}${empId ? '' : ' · ' + v.employeeName} (${v.status})`}>
             <Box sx={{
               fontSize: 9.5, lineHeight: 1.25, px: 0.4, borderRadius: 0.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-              bgcolor: v.status === 'done' ? 'success.50' : 'warning.50',
-              color: v.status === 'done' ? 'success.dark' : 'text.secondary',
-              border: '1px solid', borderColor: v.status === 'done' ? 'success.200' : 'warning.200',
+              bgcolor: sc === 'default' ? 'action.hover' : `${sc}.50`,
+              color: sc === 'success' ? 'success.dark' : 'text.secondary',
+              border: '1px solid', borderColor: sc === 'default' ? 'divider' : `${sc}.200`,
             }}>
               {empId ? v.agencyName : `${v.employeeName}: ${v.agencyName}`}
             </Box>
           </Tooltip>
-        ))}
+          );
+        })}
         {view === 'month' && visits.length > 3 && <Typography variant="caption" color="text.secondary" sx={{ fontSize: 9 }}>+{visits.length - 3}</Typography>}
       </Box>
     );
@@ -583,18 +606,20 @@ interface TlEvent { id: string; title: string; startTime?: string; endTime?: str
 function TimelineView({ date, setDate }: { date: string; setDate: (d: string) => void }) {
   const [events, setEvents] = useState<TlEvent[]>([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
   useEffect(() => {
-    setLoading(true);
+    setLoading(true); setError(null);
     api.get<TlEvent[]>('/appointments/calendar', { params: { from: date, to: date } })
       .then((r) => setEvents(Array.isArray(r.data) ? r.data : []))
-      .catch(() => setEvents([]))
+      .catch((e) => { setEvents([]); setError(errMsg(e)); })
       .finally(() => setLoading(false));
-  }, [date]);
+  }, [date, reload]);
   const shiftDay = (n: number) => { const d = new Date(date + 'T00:00:00'); d.setDate(d.getDate() + n); setDate(d.toISOString().slice(0, 10)); };
   const timed = events.filter((e) => e.startTime).sort((a, b) => String(a.startTime).localeCompare(String(b.startTime)));
   const allDay = events.filter((e) => !e.startTime);
   const HOURS = Array.from({ length: 14 }, (_, i) => i + 7); // 07:00–20:00
-  const label = new Date(date + 'T00:00:00').toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const label = formatDate(date + 'T00:00:00', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   return (
     <Box>
       <Stack direction="row" alignItems="center" spacing={1} mb={1.5} flexWrap="wrap" useFlexGap>
@@ -605,6 +630,8 @@ function TimelineView({ date, setDate }: { date: string; setDate: (d: string) =>
         <Typography variant="body2" color="text.secondary">{label}</Typography>
         {loading && <CircularProgress size={16} />}
       </Stack>
+
+      {error && <LoadError what="appointments for this day" error={error} onRetry={() => setReload((n) => n + 1)} />}
 
       {allDay.length > 0 && (
         <Paper variant="outlined" sx={{ p: 1, mb: 1.5, borderRadius: 2 }}>
@@ -634,7 +661,7 @@ function TimelineView({ date, setDate }: { date: string; setDate: (d: string) =>
           );
         })}
       </Paper>
-      {timed.length === 0 && allDay.length === 0 && !loading && <Typography color="text.secondary" textAlign="center" py={4}>No appointments or tasks today</Typography>}
+      {timed.length === 0 && allDay.length === 0 && !loading && !error && <EmptyState title="No appointments or tasks on this day" message="Pick another day, or add an appointment from the Appointments page." />}
     </Box>
   );
 }

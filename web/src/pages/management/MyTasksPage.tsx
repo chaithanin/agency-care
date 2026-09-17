@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Box, Button, CircularProgress, Paper, Stack, Typography } from '@mui/material';
+import { Box, Button, Paper, Stack, Typography } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../../api/client';
+import { api, errMsg } from '../../api/client';
 import { BIG, dueText, shownStatus } from './mgmt';
+import { formatDate } from '../../utils/format';
+import LoadError from '../../components/LoadError';
+import { ListSkeleton } from '../../components/Skeletons';
 
 interface Task {
   id: string; title: string; status: string; dueDate?: string | null; overdueDays: number;
@@ -20,17 +23,23 @@ function mainAction(status: string) {
 export default function MyTasksPage() {
   const [rows, setRows] = useState<Task[] | null>(null);
   const nav = useNavigate();
-  useEffect(() => { api.get<Task[]>('/management/my-tasks').then((r) => setRows(r.data)).catch(() => setRows([])); }, []);
+  const [loadError, setLoadError] = useState('');
+  const load = () => {
+    setRows(null); setLoadError('');
+    api.get<Task[]>('/management/my-tasks').then((r) => setRows(r.data)).catch((e) => { setRows([]); setLoadError(errMsg(e)); });
+  };
+  useEffect(() => { load(); }, []);
 
   const bigBtn = { minHeight: 54, fontSize: 18, fontWeight: 800, textTransform: 'none' as const, borderRadius: 2 };
-  const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const today = formatDate(new Date(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
   return (
     <Box sx={{ p: { xs: 2, md: 3 }, maxWidth: 900, mx: 'auto' }}>
       <Typography sx={{ fontSize: BIG.title, fontWeight: 800 }}>My tasks</Typography>
       <Typography sx={{ fontSize: BIG.body, mb: 3 }} color="text.secondary">{today}</Typography>
 
-      {!rows ? <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress /></Box> : (
+      {loadError ? <LoadError what="your tasks" error={loadError} onRetry={load} />
+        : !rows ? <Paper><ListSkeleton rows={4} /></Paper> : (
         <Stack spacing={2}>
           {rows.length === 0 && (
             <Paper sx={{ p: 4, textAlign: 'center' }}>

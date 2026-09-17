@@ -3,17 +3,23 @@ import { useNavigate } from 'react-router-dom';
 import {
   Box, Typography, Paper, Button, Chip, Table, TableHead, TableRow, TableCell,
   TableBody, TextField, Select, MenuItem, FormControl, InputLabel, IconButton,
-  Tooltip, Grid, Card, CardContent, CircularProgress, Alert,
+  Tooltip, Grid, Card, CardContent,
 } from '@mui/material';
 import {
   Add, Search, Download, Refresh, Assignment, CheckCircle,
   Warning, AccessTime, TrendingDown,
 } from '@mui/icons-material';
 import { useT } from '../i18n';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import { ddmmyy } from '../utils/exportName';
+import { statusColor, statusLabel, type ChipColor } from '../utils/status';
+import { formatDate, formatMoney } from '../utils/format';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
+import { toast } from '../components/toast';
 
 interface PrSummary {
   id: string;
@@ -44,15 +50,8 @@ interface Dashboard {
   byResponsible: { name: string; count: number }[];
 }
 
-const STATUS_COLORS: Record<string, string> = {
-  draft: '#94A3B8', submitted: '#60A5FA', waiting_approval: '#FBBF24',
-  approved: '#34D399', purchasing: '#818CF8', ordered: '#F472B6',
-  received: '#2DD4BF', completed: '#22C55E', cancelled: '#EF4444',
-};
-
-const PRIORITY_COLORS: Record<string, string> = {
-  low: '#94A3B8', medium: '#60A5FA', high: '#FBBF24', urgent: '#EF4444',
-};
+// 'waiting_approval' is not in utils/status.ts yet — it means the same as pending_approval.
+const prStatusColor = (s: string): ChipColor => (s === 'waiting_approval' ? 'warning' : statusColor(s));
 
 function StatusChip({ status, t }: { status: string; t: (k: string) => string }) {
   const keyMap: Record<string, string> = {
@@ -60,22 +59,19 @@ function StatusChip({ status, t }: { status: string; t: (k: string) => string })
     approved: 'prt.statusApproved', purchasing: 'prt.statusPurchasing', ordered: 'prt.statusOrdered',
     received: 'prt.statusReceived', completed: 'prt.statusCompleted', cancelled: 'prt.statusCancelled',
   };
-  return <Chip label={t(keyMap[status] ?? status)} size="small" sx={{ bgcolor: STATUS_COLORS[status] ?? '#E2E8F0', color: '#fff', fontWeight: 600 }} />;
+  return <Chip label={keyMap[status] ? t(keyMap[status]) : statusLabel(status)} size="small" color={prStatusColor(status)} sx={{ fontWeight: 600 }} />;
 }
 
 function PriorityChip({ priority, t }: { priority: string; t: (k: string) => string }) {
   const keyMap: Record<string, string> = { low: 'prt.priorityLow', medium: 'prt.priorityMedium', high: 'prt.priorityHigh', urgent: 'prt.priorityUrgent' };
-  return <Chip label={t(keyMap[priority] ?? priority)} size="small" sx={{ bgcolor: PRIORITY_COLORS[priority] ?? '#E2E8F0', color: '#fff', fontWeight: 600 }} />;
+  return <Chip label={keyMap[priority] ? t(keyMap[priority]) : statusLabel(priority)} size="small" color={statusColor(priority, 'priority')} sx={{ fontWeight: 600 }} />;
 }
 
 function daysAgo(d: string) {
   return Math.floor((Date.now() - new Date(d).getTime()) / 86400000);
 }
 
-function fmtBaht(n: number | null) {
-  if (!n) return '—';
-  return new Intl.NumberFormat('th-TH', { style: 'currency', currency: 'THB', minimumFractionDigits: 0 }).format(n);
-}
+const fmtBaht = (n: number | null) => (n ? formatMoney(n) : '—');
 
 export default function PrPage() {
   const { t } = useT();
@@ -106,7 +102,7 @@ export default function PrPage() {
   };
 
   const fetchList = async () => {
-    setLoading(true);
+    setLoading(true); setError('');
     try {
       const params = new URLSearchParams();
       if (search) params.set('search', search);
@@ -119,7 +115,7 @@ export default function PrPage() {
       setItems(res.data.items);
       setTotal(res.data.total);
     } catch (e) {
-      setError('Failed to load data');
+      setError(errMsg(e));
     } finally {
       setLoading(false);
     }
@@ -138,8 +134,9 @@ export default function PrPage() {
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
       const a = document.createElement('a'); a.href = url; a.download = `pr-export-${ddmmyy()}.csv`; a.click();
       URL.revokeObjectURL(url);
-    } catch { /* ignore */ }
+    } catch (e) { toast.error(errMsg(e)); }
   };
+  const hasFilters = !!(search || filterStatus || filterPriority || filterDept || from || to);
 
   const departments = useMemo(() => [...new Set(items.map((i) => i.department))].filter(Boolean), [items]);
 
@@ -165,8 +162,6 @@ export default function PrPage() {
           <Button variant="contained" startIcon={<Add />} onClick={() => navigate('/pr/create')}>{t('prt.create')}</Button>
         </Box>
       </Box>
-
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
       {/* KPI Cards */}
       {dashboard && (
@@ -231,8 +226,8 @@ export default function PrPage() {
 
       {/* Table */}
       <Paper sx={{ overflowX: 'auto' }}>
-        {loading ? (
-          <Box p={6} textAlign="center"><CircularProgress /></Box>
+        {error ? (
+          <Box px={2} py={0.5}><LoadError what="purchase requests" error={error} onRetry={fetchList} /></Box>
         ) : (
           <Table id="pr-table" size="small">
             <TableHead>
@@ -249,9 +244,18 @@ export default function PrPage() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {items.length === 0 ? (
+              {loading ? (
+                <TableSkeleton cols={9} />
+              ) : items.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={9} align="center" sx={{ py: 6, color: 'text.secondary' }}>No PRs found</TableCell>
+                  <TableCell colSpan={9} sx={{ p: 0 }}>
+                    {hasFilters ? (
+                      <EmptyState title="No matching purchase requests" message="Try clearing the search and filters, then search again." />
+                    ) : (
+                      <EmptyState title="No purchase requests yet" message="Create a PR to start tracking a purchase until it's closed."
+                        createLabel={t('prt.create')} onCreate={() => navigate('/pr/create')} />
+                    )}
+                  </TableCell>
                 </TableRow>
               ) : (
                 items.map((pr) => {
@@ -279,7 +283,7 @@ export default function PrPage() {
                       <TableCell>
                         {pr.dueDate ? (
                           <Typography variant="body2" color={isOverdue ? 'error' : 'text.primary'} fontWeight={isOverdue ? 700 : 400}>
-                            {new Date(pr.dueDate).toLocaleDateString('th-TH')}
+                            {formatDate(pr.dueDate)}
                           </Typography>
                         ) : '—'}
                       </TableCell>

@@ -8,15 +8,16 @@ import CloseIcon from '@mui/icons-material/Close';
 import AddTaskIcon from '@mui/icons-material/AddTask';
 import { api, errMsg } from '../api/client';
 import CreateWorkflowDialog from './CreateWorkflowDialog';
+import { statusColor, statusLabel } from '../utils/status';
+import { formatDate } from '../utils/format';
 
 const initials = (n = '') => n.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('');
-const fmt = (d?: string | null) => (d ? new Date(d).toLocaleDateString('th-TH', { day: '2-digit', month: 'short' }) : '—');
+const fmt = (d?: string | null) => formatDate(d, { day: '2-digit', month: 'short' });
 
+// Task priority wording is product copy ("Priority" / "Regular"), so the labels stay local;
+// the colour comes from the shared priority domain.
 const PRIORITY_LABEL: Record<string, string> = {
   urgent: 'Urgent', high: 'Priority', medium: 'Regular', follow_up: 'Follow up', low: 'Low',
-};
-const PRIORITY_COLOR: Record<string, any> = {
-  urgent: 'error', high: 'warning', medium: 'info', follow_up: 'secondary', low: 'default',
 };
 
 function Kpi({ label, value, color }: { label: string; value: number; color?: string }) {
@@ -132,7 +133,7 @@ export default function SellerCard({ employeeId, onClose }: { employeeId: string
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>{fmt(p.planDate)}</TableCell>
                     <TableCell>{p.agency?.name ?? '—'}</TableCell>
                     <TableCell><Chip size="small" variant="outlined" label={p.actionType ?? '—'} /></TableCell>
-                    <TableCell><Chip size="small" label={p.status} color={p.status === 'done' ? 'success' : 'default'} /></TableCell>
+                    <TableCell><Chip size="small" label={statusLabel(p.status)} color={statusColor(p.status, 'plan')} /></TableCell>
                     <TableCell>
                       {p.checkin
                         ? <Chip size="small" color={p.checkin.withinRadius ? 'success' : 'warning'} label={`${p.checkin.distanceMeters ?? '?'} m`} />
@@ -154,8 +155,8 @@ export default function SellerCard({ employeeId, onClose }: { employeeId: string
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>{fmt(t.dueDate)}</TableCell>
                     <TableCell>{t.title}</TableCell>
                     <TableCell>{t.agency?.name ?? '—'}</TableCell>
-                    <TableCell><Chip size="small" color={PRIORITY_COLOR[t.priority]} label={PRIORITY_LABEL[t.priority] ?? t.priority} /></TableCell>
-                    <TableCell><Chip size="small" label={t.status} color={t.status === 'done' ? 'success' : 'default'} /></TableCell>
+                    <TableCell><Chip size="small" color={statusColor(t.priority, 'priority')} label={PRIORITY_LABEL[t.priority] ?? statusLabel(t.priority)} /></TableCell>
+                    <TableCell><Chip size="small" label={statusLabel(t.status)} color={statusColor(t.status)} /></TableCell>
                   </TableRow>
                 ))}
                 {!(data.tasks ?? []).length && <TableRow><TableCell colSpan={5} align="center" sx={{ py: 3, color: 'text.secondary' }}>No tasks in this period</TableCell></TableRow>}

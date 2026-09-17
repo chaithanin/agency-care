@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Box, Paper, Grid, Stack, Typography, Chip, CircularProgress, Alert,
+  Box, Paper, Grid, Stack, Typography, Chip,
   ToggleButtonGroup, ToggleButton, IconButton, Tooltip as MuiTooltip, useTheme,
   Table, TableBody, TableCell, TableHead, TableRow,
 } from '@mui/material';
@@ -10,6 +10,10 @@ import {
   Tooltip, PieChart, Pie, LabelList,
 } from 'recharts';
 import { api, errMsg } from '../api/client';
+import LoadError from '../components/LoadError';
+import { CardSkeleton } from '../components/Skeletons';
+import { statusColor, statusLabel } from '../utils/status';
+import { formatMoneyShort } from '../utils/format';
 
 /**
  * CRM 360° Analytics — executive daily command view.
@@ -45,6 +49,7 @@ const rangeFor = (preset: 'today' | 'month') => {
   if (preset === 'today') return { from: iso(now), to: iso(now) };
   return { from: iso(new Date(now.getFullYear(), now.getMonth(), 1)), to: iso(now) };
 };
+// chart ticks / tooltips / bar labels only — on-screen KPI values use formatMoneyShort
 const baht = (n: number) =>
   n >= 1_000_000 ? `฿${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `฿${(n / 1000).toFixed(0)}K` : `฿${n.toLocaleString()}`;
 const nfmt = (n: number) => n.toLocaleString('en-US');
@@ -162,7 +167,7 @@ export default function Crm360Page() {
   const tickStyle = { fontSize: 11, fill: C.axis };
 
   if (loading) {
-    return <Box sx={{ display: 'flex', justifyContent: 'center', py: 10 }}><CircularProgress /></Box>;
+    return <Box sx={{ pb: 4 }}><CardSkeleton count={6} height={110} /><CardSkeleton count={2} height={300} /></Box>;
   }
 
   return (
@@ -184,7 +189,7 @@ export default function Crm360Page() {
         </Stack>
       </Stack>
 
-      {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
+      {err && <LoadError what="CRM 360° data" error={err} onRetry={load} />}
 
       {/* ── KPI row ── */}
       <Grid container spacing={1.5} mb={0.5}>
@@ -195,7 +200,7 @@ export default function Crm360Page() {
         {perf?.totals && <Grid item xs={6} sm={4} md={2}><Kpi label="Deals" value={nfmt(perf.totals.totalDeals)} tone="warning.main" /></Grid>}
         {(perf?.totals || board?.totals) && (
           <Grid item xs={6} sm={4} md={2}>
-            <Kpi label="Pipeline value" value={baht(board?.totals?.value ?? perf?.totals?.totalDealValue ?? 0)} tone="secondary.main" />
+            <Kpi label="Pipeline value" value={formatMoneyShort(board?.totals?.value ?? perf?.totals?.totalDealValue ?? 0)} tone="secondary.main" />
           </Grid>
         )}
       </Grid>
@@ -349,7 +354,7 @@ export default function Crm360Page() {
                         <TableCell>{a.agency}</TableCell>
                         <TableCell>{a.contact}</TableCell>
                         <TableCell>{a.type}</TableCell>
-                        <TableCell><Chip size="small" label={a.status} /></TableCell>
+                        <TableCell><Chip size="small" label={statusLabel(a.status)} color={statusColor(a.status, 'plan')} /></TableCell>
                       </TableRow>
                     ))}
                   </TableBody>

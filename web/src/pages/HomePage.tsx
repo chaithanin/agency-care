@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Box, Grid, Paper, Stack, Typography, Avatar, Chip, Button, Divider, Tabs, Tab,
-  Select, MenuItem, FormControl, CircularProgress, Badge,
+  Select, MenuItem, FormControl, Badge,
   ToggleButton, ToggleButtonGroup, TextField,
 } from '@mui/material';
 import ViewListIcon from '@mui/icons-material/ViewList';
@@ -20,8 +20,12 @@ import TaskAltIcon from '@mui/icons-material/TaskAlt';
 import EmailIcon from '@mui/icons-material/EmailOutlined';
 import TodayIcon from '@mui/icons-material/Today';
 import CampaignIcon from '@mui/icons-material/Campaign';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
 import FeedDetailDialog from '../components/FeedDetailDialog';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { ListSkeleton } from '../components/Skeletons';
+import { formatDate } from '../utils/format';
 import QuickAccess from '../components/QuickAccess';
 import { useAuth } from '../auth/AuthContext';
 
@@ -83,6 +87,8 @@ export default function HomePage() {
   const [feed, setFeed] = useState<any[]>([]);
   const [feedFilter, setFeedFilter] = useState('All');
   const [feedLoading, setFeedLoading] = useState(true);
+  const [feedError, setFeedError] = useState('');
+  const [feedReload, setFeedReload] = useState(0);
   const [feedView, setFeedView] = useState<'list' | 'calendar'>('list');
   const [feedSearch, setFeedSearch] = useState('');
   const [feedFrom, setFeedFrom] = useState('');
@@ -101,14 +107,17 @@ export default function HomePage() {
   }, []);
   useEffect(() => {
     setFeedLoading(true);
+    setFeedError('');
     // 'General Note' is the display label for the per-lead 'conversation' record kind
     const params: Record<string, string> = { type: feedFilter === 'General Note' ? 'conversation' : feedFilter.toLowerCase() };
     if (feedFrom) params.from = feedFrom;
     if (feedTo) params.to = feedTo;
     // มุมมองปฏิทินต้องเห็นทั้งเดือน ไม่ใช่แค่ 40 รายการล่าสุด
     if (feedView === 'calendar') params.limit = '500';
-    api.get('/home/feed', { params }).then((r) => setFeed(r.data ?? [])).catch(() => {}).finally(() => setFeedLoading(false));
-  }, [feedFilter, feedFrom, feedTo, feedView]);
+    api.get('/home/feed', { params }).then((r) => setFeed(r.data ?? []))
+      .catch((e) => { setFeed([]); setFeedError(errMsg(e)); })
+      .finally(() => setFeedLoading(false));
+  }, [feedFilter, feedFrom, feedTo, feedView, feedReload]);
   useEffect(() => {
     api.get('/home/leaderboard', { params: { metric: lbMetric } }).then((r) => setLeaderboard(r.data ?? [])).catch(() => {});
   }, [lbMetric]);
@@ -264,7 +273,8 @@ export default function HomePage() {
                   onClick={() => { setFeedFrom(''); setFeedTo(''); }} />
               )}
             </Stack>
-            {feedLoading ? <Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress size={24} /></Box>
+            {feedLoading ? <ListSkeleton rows={5} />
+              : feedError ? <LoadError what="the activity feed" error={feedError} compact onRetry={() => setFeedReload((n) => n + 1)} />
               : feedView === 'calendar' ? (
                 <FeedCalendar
                   posts={shownFeed}
@@ -272,7 +282,11 @@ export default function HomePage() {
                   onPickDay={(d) => { setFeedFrom(d); setFeedTo(d); setFeedView('list'); }}
                 />
               )
-              : shownFeed.length === 0 ? <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>No activity yet</Typography>
+              : shownFeed.length === 0 ? (
+                feedWords.length || feedFrom || feedTo || feedFilter !== 'All'
+                  ? <EmptyState title="No matching activity" message="Try different search words, another type, or clear the dates." />
+                  : <EmptyState title="No activity yet" message="Notes, tasks, deals and visits from your team will show up here." />
+              )
               : (
                 <Stack spacing={1.5}>
                   {shownFeed.map((p) => {
@@ -417,7 +431,7 @@ function FeedCalendar({ posts, month, onPickDay }: {
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
         <Button size="small" onClick={() => setCursor(new Date(year, mon - 1, 1))}>‹</Button>
         <Typography variant="body2" fontWeight={700}>
-          {first.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
+          {formatDate(first, { month: 'long', year: 'numeric' })}
           <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
             {monthTotal} activities
           </Typography>

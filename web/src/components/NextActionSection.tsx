@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Divider, Typography, Stack, Chip, TextField, MenuItem, Button, Alert } from '@mui/material';
 import { api, errMsg } from '../api/client';
 import type { WorkflowProgress } from './VisitWorkflowPanel';
+import { formatDate } from '../utils/format';
 
 // #routine-visit-redesign — the Next Action options (auto-creates a follow-up task on save).
 // Moved verbatim out of VisitWorkflowPanel so the exact same UI/behaviour can be rendered either
@@ -41,11 +42,13 @@ export default function NextActionSection({
   const [nextType, setNextType] = useState('');
   const [nextAt, setNextAt] = useState('');
   const [err, setErr] = useState('');
+  const [saving, setSaving] = useState(false);
 
   if (!wf || !nextActionVisible(wf)) return null;
 
   const saveNext = async () => {
-    if (!nextType) return;
+    if (!nextType || saving) return;
+    setSaving(true);
     try {
       const { data } = await api.patch<WorkflowProgress>(`/visits/plans/${wf.planId}/workflow/next-action`, { type: nextType, at: nextAt || undefined });
       onChanged(data);
@@ -53,6 +56,8 @@ export default function NextActionSection({
       setNextAt('');
     } catch (e) {
       setErr(errMsg(e));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -62,15 +67,15 @@ export default function NextActionSection({
       {err && <Alert severity="error" sx={{ mb: 1 }} onClose={() => setErr('')}>{err}</Alert>}
       {wf.nextActionType ? (
         <Chip size="small" color="success"
-          label={`${NEXT_ACTIONS.find((n) => n.key === wf.nextActionType)?.label ?? wf.nextActionType}${wf.nextActionAt ? ` · ${new Date(wf.nextActionAt).toLocaleDateString()}` : ''} — task created`} />
+          label={`${NEXT_ACTIONS.find((n) => n.key === wf.nextActionType)?.label ?? wf.nextActionType}${wf.nextActionAt ? ` · ${formatDate(wf.nextActionAt)}` : ''} — task created`} />
       ) : isSales ? (
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
           <TextField select size="small" label="Next action" value={nextType} onChange={(e) => setNextType(e.target.value)} sx={{ minWidth: 180 }}>
             {NEXT_ACTIONS.map((n) => <MenuItem key={n.key} value={n.key}>{n.label}</MenuItem>)}
           </TextField>
-          <TextField size="small" type="date" label={wf.template === 'routine_visit' ? 'Due date *' : 'When'} value={nextAt} onChange={(e) => setNextAt(e.target.value)} InputLabelProps={{ shrink: true }} />
+          <TextField size="small" type="date" label={wf.template === 'routine_visit' ? 'Due date' : 'When'} required={wf.template === 'routine_visit'} value={nextAt} onChange={(e) => setNextAt(e.target.value)} InputLabelProps={{ shrink: true }} />
           {/* #routine-visit-redesign — Task + Due Date are both required for this template; other templates keep the date optional. */}
-          <Button size="small" variant="contained" onClick={saveNext} disabled={!nextType || (wf.template === 'routine_visit' && !nextAt)}>Save</Button>
+          <Button size="small" variant="contained" onClick={saveNext} disabled={saving || !nextType || (wf.template === 'routine_visit' && !nextAt)}>Save</Button>
         </Stack>
       ) : <Typography variant="body2" color="text.secondary">—</Typography>}
     </>

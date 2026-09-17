@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Box, Paper, Stack, Typography, Table, TableHead, TableRow, TableCell, TableBody,
-  Button, IconButton, Chip, CircularProgress, TextField, InputAdornment, Dialog,
+  Button, IconButton, Chip, TextField, InputAdornment, Dialog, Alert,
   DialogTitle, DialogContent, DialogActions, MenuItem, Link, Tooltip, useMediaQuery,
 } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
@@ -10,7 +10,13 @@ import EditIcon from '@mui/icons-material/Edit';
 import DeleteIcon from '@mui/icons-material/Delete';
 import ApartmentIcon from '@mui/icons-material/Apartment';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
+import { statusColor, statusLabel } from '../utils/status';
+import { confirmAction } from '../components/confirm';
+import { toast } from '../components/toast';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 
 interface Project {
   id: string; name: string; nameTh?: string; location?: string; developer?: string; status: string;
@@ -20,7 +26,6 @@ interface Project {
   paymentPlan?: string; facilities?: string;
 }
 const STATUS = ['active', 'upcoming', 'sold_out', 'inactive'];
-const STATUS_COLOR: Record<string, 'success' | 'info' | 'warning' | 'default'> = { active: 'success', upcoming: 'info', sold_out: 'warning', inactive: 'default' };
 const blank: Partial<Project> = { name: '', nameTh: '', location: '', developer: 'GTG', status: 'active', priceRange: '', marketingLink: '', photoLink: '', brochureLink: '', pitch: '' };
 
 export default function ProjectsPage() {
@@ -29,20 +34,34 @@ export default function ProjectsPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [form, setForm] = useState<Partial<Project> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [formErr, setFormErr] = useState('');
+  const [saving, setSaving] = useState(false);
 
   const load = () => {
     setLoading(true);
-    api.get<Project[]>('/projects', { params: { q: search } }).then((r) => setRows(r.data ?? [])).catch(() => {}).finally(() => setLoading(false));
+    api.get<Project[]>('/projects', { params: { q: search } })
+      .then((r) => { setRows(r.data ?? []); setError(null); })
+      .catch((e) => setError(errMsg(e)))
+      .finally(() => setLoading(false));
   };
+  const openForm = (p: Partial<Project>) => { setFormErr(''); setForm(p); };
   useEffect(() => { const t = setTimeout(load, 300); return () => clearTimeout(t); /* eslint-disable-next-line */ }, [search]);
 
   const save = async () => {
-    if (!form?.name?.trim()) return;
-    if (form.id) await api.patch(`/projects/${form.id}`, form);
-    else await api.post('/projects', form);
-    setForm(null); load();
+    if (!form) return;
+    if (!form.name?.trim()) { setFormErr('Enter the project name.'); return; }
+    setSaving(true); setFormErr('');
+    try {
+      if (form.id) await api.patch(`/projects/${form.id}`, form);
+      else await api.post('/projects', form);
+      setForm(null); load();
+    } catch (e) { setFormErr(errMsg(e)); } finally { setSaving(false); }
   };
-  const del = async (id: string) => { if (window.confirm('Delete this project?')) { await api.delete(`/projects/${id}`); load(); } };
+  const del = async (p: Project) => {
+    if (!(await confirmAction({ title: `Delete ${p.name}?`, message: 'The project and its asset links will be removed. This can\'t be undone.', destructive: true }))) return;
+    try { await api.delete(`/projects/${p.id}`); load(); } catch (e) { toast.error(errMsg(e)); }
+  };
 
   const linkCell = (url?: string, label?: string) => url
     ? <Link href={url} target="_blank" rel="noreferrer" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.3, fontSize: 12 }}>{label}<OpenInNewIcon sx={{ fontSize: 12 }} /></Link>
@@ -52,7 +71,7 @@ export default function ProjectsPage() {
     <Box>
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2}>
         <Stack direction="row" alignItems="center" spacing={1}><ApartmentIcon color="primary" /><Typography variant="h5" fontWeight={800}>Projects & Assets</Typography></Stack>
-        <Button variant="contained" startIcon={<AddIcon />} onClick={() => setForm({ ...blank })}>Add Project</Button>
+        <Button variant="contained" startIcon={<AddIcon />} onClick={() => openForm({ ...blank })}>Add Project</Button>
       </Stack>
       <Paper sx={{ p: 1.5, mb: 2 }}>
         <TextField size="small" fullWidth placeholder="Search — name/location" value={search} onChange={(e) => setSearch(e.target.value)}
@@ -60,8 +79,11 @@ export default function ProjectsPage() {
       </Paper>
 
       <Paper sx={{ overflowX: 'auto' }}>
-        {loading ? <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box>
-          : rows.length === 0 ? <Box sx={{ p: 8, textAlign: 'center', color: 'text.secondary' }}><ApartmentIcon sx={{ fontSize: 48, opacity: 0.3 }} /><Typography>No projects yet</Typography></Box>
+        {error ? <LoadError what="projects" error={error} onRetry={load} />
+          : loading && rows.length === 0 ? (isMobile ? <ListSkeleton rows={4} /> : <Table size="small"><TableBody><TableSkeleton rows={6} cols={9} /></TableBody></Table>)
+          : rows.length === 0 ? (search.trim()
+            ? <EmptyState icon={<ApartmentIcon />} title="No matching projects" message="Nothing matches this search. Clear it to see every project." />
+            : <EmptyState icon={<ApartmentIcon />} title="No projects yet" message="Add a project to keep its marketing links, brochure and selling points in one place." onCreate={() => openForm({ ...blank })} createLabel="Add Project" />)
           : isMobile ? (
             <Stack spacing={1} sx={{ p: 1 }}>
               {rows.map((p) => (
@@ -71,7 +93,7 @@ export default function ProjectsPage() {
                       <Typography variant="body2" fontWeight={600}>{p.name}</Typography>
                       {p.nameTh && <Typography variant="caption" color="text.secondary">{p.nameTh}</Typography>}
                     </Box>
-                    <Chip size="small" color={STATUS_COLOR[p.status] ?? 'default'} label={p.status.replace('_', ' ')} />
+                    <Chip size="small" color={statusColor(p.status)} label={statusLabel(p.status)} />
                   </Stack>
                   <Stack spacing={0.5} sx={{ mt: 1 }}>
                     <Typography variant="caption"><b>Location:</b> {p.location || '—'}</Typography>
@@ -84,8 +106,8 @@ export default function ProjectsPage() {
                     <Typography variant="caption"><b>Pitch:</b> {p.pitch || '—'}</Typography>
                   </Stack>
                   <Stack direction="row" justifyContent="flex-end" sx={{ mt: 0.5 }}>
-                    <IconButton size="small" onClick={() => setForm({ ...p })}><EditIcon fontSize="small" /></IconButton>
-                    <IconButton size="small" color="error" onClick={() => del(p.id)}><DeleteIcon fontSize="small" /></IconButton>
+                    <IconButton size="small" onClick={() => openForm({ ...p })}><EditIcon fontSize="small" /></IconButton>
+                    <IconButton size="small" color="error" onClick={() => del(p)}><DeleteIcon fontSize="small" /></IconButton>
                   </Stack>
                 </Paper>
               ))}
@@ -103,15 +125,15 @@ export default function ProjectsPage() {
                     <TableCell><Typography variant="body2" fontWeight={600}>{p.name}</Typography>
                       {p.nameTh && <Typography variant="caption" color="text.secondary">{p.nameTh}</Typography>}</TableCell>
                     <TableCell><Typography variant="caption">{p.location || '—'}</Typography></TableCell>
-                    <TableCell><Chip size="small" color={STATUS_COLOR[p.status] ?? 'default'} label={p.status.replace('_', ' ')} /></TableCell>
+                    <TableCell><Chip size="small" color={statusColor(p.status)} label={statusLabel(p.status)} /></TableCell>
                     <TableCell><Typography variant="caption">{p.priceRange || '—'}</Typography></TableCell>
                     <TableCell align="center">{linkCell(p.marketingLink, 'link')}</TableCell>
                     <TableCell align="center">{linkCell(p.photoLink, 'photos')}</TableCell>
                     <TableCell align="center">{linkCell(p.brochureLink, 'file')}</TableCell>
                     <TableCell><Tooltip title={p.pitch || ''}><Typography variant="caption" noWrap sx={{ maxWidth: 200, display: 'block' }}>{p.pitch || '—'}</Typography></Tooltip></TableCell>
                     <TableCell align="right">
-                      <IconButton size="small" onClick={() => setForm({ ...p })}><EditIcon fontSize="small" /></IconButton>
-                      <IconButton size="small" color="error" onClick={() => del(p.id)}><DeleteIcon fontSize="small" /></IconButton>
+                      <IconButton size="small" onClick={() => openForm({ ...p })}><EditIcon fontSize="small" /></IconButton>
+                      <IconButton size="small" color="error" onClick={() => del(p)}><DeleteIcon fontSize="small" /></IconButton>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -123,16 +145,17 @@ export default function ProjectsPage() {
       <Dialog open={!!form} onClose={() => setForm(null)} maxWidth="sm" fullWidth>
         <DialogTitle>{form?.id ? 'Edit Project' : 'Add Project'}</DialogTitle>
         <DialogContent>
+          {formErr && <Alert severity="error" sx={{ mt: 1 }} onClose={() => setFormErr('')}>{formErr}</Alert>}
           {form && (
             <Stack spacing={2} sx={{ mt: 1 }}>
               <Stack direction="row" spacing={1}>
-                <TextField size="small" label="Project Name *" value={form.name ?? ''} onChange={(e) => setForm({ ...form, name: e.target.value })} fullWidth />
+                <TextField size="small" label="Project Name" required value={form.name ?? ''} onChange={(e) => setForm({ ...form, name: e.target.value })} fullWidth />
                 <TextField size="small" label="Thai Name" value={form.nameTh ?? ''} onChange={(e) => setForm({ ...form, nameTh: e.target.value })} fullWidth />
               </Stack>
               <Stack direction="row" spacing={1}>
                 <TextField size="small" label="Location" value={form.location ?? ''} onChange={(e) => setForm({ ...form, location: e.target.value })} fullWidth />
                 <TextField select size="small" label="Status" value={form.status ?? 'active'} onChange={(e) => setForm({ ...form, status: e.target.value })} sx={{ minWidth: 140 }}>
-                  {STATUS.map((s) => <MenuItem key={s} value={s}>{s.replace('_', ' ')}</MenuItem>)}
+                  {STATUS.map((s) => <MenuItem key={s} value={s}>{statusLabel(s)}</MenuItem>)}
                 </TextField>
               </Stack>
               <TextField size="small" label="Price Range" value={form.priceRange ?? ''} onChange={(e) => setForm({ ...form, priceRange: e.target.value })} fullWidth />
@@ -165,7 +188,7 @@ export default function ProjectsPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setForm(null)}>Cancel</Button>
-          <Button variant="contained" onClick={save} disabled={!form?.name?.trim()}>Save</Button>
+          <Button variant="contained" onClick={save} disabled={!form?.name?.trim() || saving}>Save</Button>
         </DialogActions>
       </Dialog>
     </Box>

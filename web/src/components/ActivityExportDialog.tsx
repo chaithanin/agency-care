@@ -21,7 +21,7 @@ import {
 } from '@mui/material';
 import { openActivityReport, type ActivityReportRow } from '../utils/activityReport';
 import { openSaleActivityReport, type ActivityDetailRow } from '../utils/saleReports';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
 
 type Period = 'day' | 'week' | 'month';
 
@@ -110,7 +110,7 @@ export function ActivityExportDialog({
       if (!ok) { toast.warning('Please allow pop-ups to open the PDF report'); return; }
       onClose();
     } catch (error) {
-      toast.error('Error exporting PDF: ' + error);
+      toast.error(`Couldn't export the PDF. ${errMsg(error)}`);
     } finally {
       setLoading(false);
     }

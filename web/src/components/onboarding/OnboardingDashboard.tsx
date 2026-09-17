@@ -1,31 +1,33 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Autocomplete, Box, Button, Chip, CircularProgress, Dialog, DialogActions,
+  Alert, Autocomplete, Box, Button, Chip, Dialog, DialogActions,
   DialogContent, DialogTitle, Grid, InputAdornment, LinearProgress, MenuItem, Paper,
   Stack, TextField, Typography,
 } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
 import RocketLaunchIcon from '@mui/icons-material/RocketLaunch';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
-import { api } from '../../api/client';
+import { api, errMsg } from '../../api/client';
+import { statusColor, statusLabel } from '../../utils/status';
+import { formatDateTime } from '../../utils/format';
+import EmptyState from '../EmptyState';
+import LoadError from '../LoadError';
+import { CardSkeleton } from '../Skeletons';
 import {
-  OnbListItem, OnbListResponse, STATUS_COLOR, STATUS_LABEL, OnbStatus, daysSince, fmtDateTime,
+  ONB_STATUSES, OnbListItem, OnbListResponse, daysSince, statusBarColor, statusTextColor,
 } from './types';
 
 interface Startable { id: string; code: string; name: string; province: string | null }
 
 const STAT_CARDS: { key: string; label: string; color: string }[] = [
   { key: 'total', label: 'Total', color: 'text.primary' },
-  { key: 'new', label: 'New', color: 'info.main' },
-  { key: 'in_progress', label: 'In Progress', color: 'primary.main' },
-  { key: 'waiting_agency', label: 'Waiting Agency', color: 'secondary.main' },
-  { key: 'need_attention', label: 'Need Attention', color: 'warning.main' },
-  { key: 'completed', label: 'Completed', color: 'success.main' },
+  ...ONB_STATUSES.map((s) => ({ key: s, label: statusLabel(s), color: statusTextColor(s) })),
 ];
 
 export default function OnboardingDashboard({ onOpen }: { onOpen: (agencyId: string) => void }) {
   const [data, setData] = useState<OnbListResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [status, setStatus] = useState('');
   const [phase, setPhase] = useState('');
   const [q, setQ] = useState('');
@@ -37,10 +39,10 @@ export default function OnboardingDashboard({ onOpen }: { onOpen: (agencyId: str
   const [error, setError] = useState('');
 
   const load = () => {
-    setLoading(true);
+    setLoading(true); setLoadError(null);
     api.get<OnbListResponse>('/agency-onboarding', { params: { status: status || undefined, phase: phase || undefined, q: q || undefined } })
       .then((r) => setData(r.data))
-      .catch(() => setData(null))
+      .catch((e) => { setData(null); setLoadError(errMsg(e)); })
       .finally(() => setLoading(false));
   };
   useEffect(load, [status, phase, q]);
@@ -106,8 +108,8 @@ export default function OnboardingDashboard({ onOpen }: { onOpen: (agencyId: str
           />
           <TextField size="small" select label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 170 }}>
             <MenuItem value="">All statuses</MenuItem>
-            {(Object.keys(STATUS_LABEL) as OnbStatus[]).map((k) => (
-              <MenuItem key={k} value={k}>{STATUS_LABEL[k]}</MenuItem>
+            {ONB_STATUSES.map((k) => (
+              <MenuItem key={k} value={k}>{statusLabel(k)}</MenuItem>
             ))}
           </TextField>
           <TextField size="small" select label="Phase" value={phase} onChange={(e) => setPhase(e.target.value)} sx={{ minWidth: 150 }}>
@@ -118,11 +120,19 @@ export default function OnboardingDashboard({ onOpen }: { onOpen: (agencyId: str
       </Paper>
 
       {loading ? (
-        <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box>
+        <CardSkeleton count={4} height={220} />
+      ) : loadError ? (
+        <LoadError what="onboarding records" error={loadError} onRetry={load} />
       ) : items.length === 0 ? (
-        <Paper sx={{ p: 8, textAlign: 'center', color: 'text.secondary', borderRadius: 3 }}>
-          <RocketLaunchIcon sx={{ fontSize: 48, opacity: 0.3 }} />
-          <Typography>No onboarding matches these filters</Typography>
+        <Paper sx={{ borderRadius: 3 }}>
+          {status || phase || q ? (
+            <EmptyState icon={<RocketLaunchIcon />} title="No matching onboarding"
+              message="Try clearing the search, status or phase filter." />
+          ) : (
+            <EmptyState icon={<RocketLaunchIcon />} title="No onboarding yet"
+              message="Start onboarding for a new agency to track it from first meeting to full partnership."
+              onCreate={data?.can.reassign ? openStart : undefined} createLabel="Start Onboarding" />
+          )}
         </Paper>
       ) : (
         <Grid container spacing={2}>
@@ -137,7 +147,7 @@ export default function OnboardingDashboard({ onOpen }: { onOpen: (agencyId: str
           <Autocomplete
             options={candidates} value={picked} onChange={(_, v) => setPicked(v)}
             getOptionLabel={(o) => `${o.name} · ${o.code}`}
-            renderInput={(p) => <TextField {...p} label="Agency" autoFocus sx={{ mt: 1 }} />}
+            renderInput={(p) => <TextField {...p} label="Agency" required autoFocus sx={{ mt: 1 }} />}
           />
           <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>
             Only agencies without an onboarding record are listed.
@@ -167,7 +177,7 @@ function AgencyCard({ row, onOpen }: { row: OnbListItem; onOpen: (id: string) =>
             {row.agencyCode} · Assigned: {row.employeeName || '—'}
           </Typography>
         </Box>
-        <Chip size="small" color={STATUS_COLOR[row.status]} label={STATUS_LABEL[row.status]} />
+        <Chip size="small" color={statusColor(row.status)} label={statusLabel(row.status)} />
       </Stack>
 
       <Box>
@@ -175,10 +185,10 @@ function AgencyCard({ row, onOpen }: { row: OnbListItem; onOpen: (id: string) =>
           <Typography variant="caption" fontWeight={700} color="text.secondary" sx={{ flex: 1 }}>
             Phase {row.phase} of 7 — {row.phaseName}
           </Typography>
-          <Typography variant="body2" fontWeight={800} color={`${STATUS_COLOR[row.status]}.main`}>{row.pct}%</Typography>
+          <Typography variant="body2" fontWeight={800} color={statusTextColor(row.status)}>{row.pct}%</Typography>
         </Stack>
         <LinearProgress
-          variant="determinate" value={row.pct} color={STATUS_COLOR[row.status]}
+          variant="determinate" value={row.pct} color={statusBarColor(row.status)}
           sx={{ height: 8, borderRadius: 4, my: 0.5 }}
         />
         <Typography variant="caption" color="text.secondary">
@@ -201,7 +211,7 @@ function AgencyCard({ row, onOpen }: { row: OnbListItem; onOpen: (id: string) =>
         </Box>
         <Box sx={{ textAlign: 'right' }}>
           <Typography variant="caption" color="text.secondary" fontWeight={700} display="block">Last activity</Typography>
-          <Typography variant="body2">{fmtDateTime(row.lastActivityAt)}</Typography>
+          <Typography variant="body2">{formatDateTime(row.lastActivityAt)}</Typography>
         </Box>
       </Stack>
 

@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Avatar, Box, Button, CircularProgress, Grid, Paper, Stack, Typography } from '@mui/material';
+import { Avatar, Box, Button, Grid, Paper, Stack, Typography } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../../api/client';
+import { api, errMsg } from '../../api/client';
 import MgmtNav from './MgmtNav';
 import AssignTaskWizard from './AssignTaskWizard';
 import { BIG, WORKLOAD } from './mgmt';
+import EmptyState from '../../components/EmptyState';
+import LoadError from '../../components/LoadError';
+import { CardSkeleton } from '../../components/Skeletons';
 
 interface Member {
   employeeId: string; name: string; position: string;
@@ -16,8 +19,10 @@ export default function TeamPage() {
   const [open, setOpen] = useState(false);
   const nav = useNavigate();
 
+  const [loadError, setLoadError] = useState('');
   const load = useCallback(() => {
-    api.get<Member[]>('/management/team').then((r) => setRows(r.data)).catch(() => setRows([]));
+    setLoadError('');
+    api.get<Member[]>('/management/team').then((r) => setRows(r.data)).catch((e) => { setRows([]); setLoadError(errMsg(e)); });
   }, []);
   useEffect(() => { load(); }, [load]);
 
@@ -28,7 +33,12 @@ export default function TeamPage() {
       <Typography sx={{ fontSize: BIG.title, fontWeight: 800, mb: 2 }}>Team</Typography>
       <MgmtNav />
 
-      {!rows ? <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress /></Box> : (
+      {loadError ? <LoadError what="your team" error={loadError} onRetry={load} />
+        : !rows ? (
+        <Grid container spacing={2}>
+          {[0, 1].map((i) => <Grid item xs={12} md={6} key={i}><CardSkeleton /></Grid>)}
+        </Grid>
+      ) : (
         <Grid container spacing={2}>
           {rows.map((m) => {
             const w = WORKLOAD[m.workload] ?? WORKLOAD.normal;
@@ -71,7 +81,7 @@ export default function TeamPage() {
             );
           })}
           {rows.length === 0 && (
-            <Grid item xs={12}><Paper sx={{ p: 4 }}><Typography sx={{ fontSize: BIG.body }} color="text.secondary">No team members found.</Typography></Paper></Grid>
+            <Grid item xs={12}><Paper><EmptyState title="No team members yet" message="People who report to you will appear here." /></Paper></Grid>
           )}
         </Grid>
       )}

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
   Box, Paper, Stack, Typography, Avatar, Table, TableHead, TableRow, TableCell, TableBody,
-  CircularProgress, TextField, InputAdornment, Button, IconButton, Chip, Dialog, DialogTitle,
-  DialogContent, DialogActions, Autocomplete, FormControlLabel, Switch, useMediaQuery,
+  TextField, InputAdornment, Button, IconButton, Chip, Dialog, DialogTitle,
+  DialogContent, DialogActions, Autocomplete, FormControlLabel, Switch, useMediaQuery, Alert,
 } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
 import PhoneIcon from '@mui/icons-material/Phone';
@@ -10,7 +10,12 @@ import SmartphoneIcon from '@mui/icons-material/Smartphone';
 import EmailIcon from '@mui/icons-material/Email';
 import AddIcon from '@mui/icons-material/Add';
 import ContactsIcon from '@mui/icons-material/Contacts';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
 
 interface Contact {
   id: string; customerLeadId: string; name: string; position: string; phone: string; mobile: string;
@@ -36,11 +41,15 @@ export default function ContactPage() {
   const [companies, setCompanies] = useState<Company[]>([]);
   const [form, setForm] = useState<any>({ company: null, name: '', nameEn: '', position: '', birthdate: '', phone: '', mobile: '', email: '', social: '', tags: [], enabled: true });
 
+  const [loadError, setLoadError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const load = () => {
-    setLoading(true);
+    setLoading(true); setLoadError('');
     api.get<Contact[]>('/customer-leads/all-contacts', { params: { search } })
-      .then((r) => setRows(r.data ?? [])).catch(() => {}).finally(() => setLoading(false));
+      .then((r) => setRows(r.data ?? [])).catch((e) => setLoadError(errMsg(e))).finally(() => setLoading(false));
   };
+  const pg = usePagination(rows, 'contacts');
   useEffect(() => { const t = setTimeout(load, 300); return () => clearTimeout(t); /* eslint-disable-next-line */ }, [search]);
 
   const searchCompanies = (q: string) => {
@@ -50,33 +59,46 @@ export default function ContactPage() {
   useEffect(() => { searchCompanies(''); }, []);
 
   const save = async () => {
-    if (!form.company || !form.name.trim()) return;
-    await api.post(`/customer-leads/${form.company.id}/records`, {
-      kind: 'contact',
-      data: { name: form.name, nameEn: form.nameEn, position: form.position, birthdate: form.birthdate, phone: form.phone, mobile: form.mobile, email: form.email, social: form.social, tags: form.tags, enabled: form.enabled },
-    });
-    setFormOpen(false);
-    setForm({ company: null, name: '', nameEn: '', position: '', birthdate: '', phone: '', mobile: '', email: '', social: '', tags: [], enabled: true });
-    load();
+    if (!form.company || !form.name.trim() || saving) return;
+    setSaving(true); setSaveError('');
+    try {
+      await api.post(`/customer-leads/${form.company.id}/records`, {
+        kind: 'contact',
+        data: { name: form.name, nameEn: form.nameEn, position: form.position, birthdate: form.birthdate, phone: form.phone, mobile: form.mobile, email: form.email, social: form.social, tags: form.tags, enabled: form.enabled },
+      });
+      setFormOpen(false);
+      setForm({ company: null, name: '', nameEn: '', position: '', birthdate: '', phone: '', mobile: '', email: '', social: '', tags: [], enabled: true });
+      load();
+    } catch (e) {
+      setSaveError(errMsg(e));
+    } finally {
+      setSaving(false);
+    }
   };
+  const openCreate = () => { setSaveError(''); setFormOpen(true); };
 
   return (
     <Box sx={{ display: 'flex', gap: 2 }}>
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2}>
           <Stack direction="row" alignItems="center" spacing={1}><ContactsIcon color="primary" /><Typography variant="h5" fontWeight={800}>Contact</Typography></Stack>
-          <Button variant="contained" startIcon={<AddIcon />} onClick={() => setFormOpen(true)}>Create Contact</Button>
+          <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>Create Contact</Button>
         </Stack>
         <Paper sx={{ p: 1.5, mb: 2 }}>
           <TextField size="small" placeholder="Search — name/company/phone/email" value={search} onChange={(e) => setSearch(e.target.value)}
             fullWidth InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} />
         </Paper>
         <Paper sx={{ overflowX: 'auto' }}>
-          {loading ? <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box>
-            : rows.length === 0 ? <Box sx={{ p: 8, textAlign: 'center', color: 'text.secondary' }}><ContactsIcon sx={{ fontSize: 48, opacity: 0.3 }} /><Typography>No contacts yet</Typography></Box>
+          {loadError ? <Box sx={{ px: 2, py: 0.5 }}><LoadError what="contacts" error={loadError} onRetry={load} /></Box>
+            : loading ? (isMobile ? <ListSkeleton rows={5} /> : <Table size="small"><TableBody><TableSkeleton cols={5} rows={6} /></TableBody></Table>)
+            : rows.length === 0 ? (
+              search.trim()
+                ? <EmptyState icon={<ContactsIcon />} title="No matching contacts" message="Nothing matches this search. Try a different name, company, phone or email." />
+                : <EmptyState icon={<ContactsIcon />} title="No contacts yet" message="Create a contact and link it to a company." createLabel="Create Contact" onCreate={openCreate} />
+            )
             : isMobile ? (
               <Stack spacing={1} sx={{ p: 1 }}>
-                {rows.map((c) => (
+                {pg.pageRows.map((c) => (
                   <Paper key={c.id} variant="outlined" sx={{ p: 1.5, cursor: 'pointer' }} onClick={() => setSelected(c)}>
                     <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                       <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
@@ -104,14 +126,16 @@ export default function ContactPage() {
                     </Stack>
                   </Paper>
                 ))}
+                <TablePager {...pg.pager} />
               </Stack>
             ) : (
+              <>
               <Table size="small">
                 <TableHead><TableRow sx={{ '& th': { fontWeight: 700, fontSize: 12 } }}>
                   <TableCell>Name</TableCell><TableCell>Contact</TableCell><TableCell>Tags</TableCell><TableCell>Company</TableCell><TableCell>Last Updated</TableCell>
                 </TableRow></TableHead>
                 <TableBody>
-                  {rows.map((c) => (
+                  {pg.pageRows.map((c) => (
                     <TableRow key={c.id} hover sx={{ cursor: 'pointer' }} onClick={() => setSelected(c)}>
                       <TableCell>
                         <Stack direction="row" spacing={1} alignItems="center">
@@ -134,6 +158,8 @@ export default function ContactPage() {
                   ))}
                 </TableBody>
               </Table>
+              <TablePager {...pg.pager} />
+              </>
             )}
         </Paper>
       </Box>
@@ -162,6 +188,7 @@ export default function ContactPage() {
         <DialogTitle>Create Contact</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
+            {saveError && <Alert severity="error">{saveError}</Alert>}
             <Stack direction="row" spacing={1}>
               <TextField size="small" label="Contact Name *" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} fullWidth />
               <TextField size="small" label="Contact Name (EN)" value={form.nameEn} onChange={(e) => setForm({ ...form, nameEn: e.target.value })} fullWidth />
@@ -186,7 +213,7 @@ export default function ContactPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setFormOpen(false)}>Cancel</Button>
-          <Button variant="contained" onClick={save} disabled={!form.company || !form.name.trim()}>Create</Button>
+          <Button variant="contained" onClick={save} disabled={!form.company || !form.name.trim() || saving}>Create</Button>
         </DialogActions>
       </Dialog>
     </Box>

@@ -16,7 +16,12 @@ import { orderTemplates, isTemplateActive, COMING_SOON_LABEL } from '../constant
 import CameraCapture from '../components/CameraCapture';
 import AgencyInfoDialog from '../components/AgencyInfoDialog';
 import AddAgencyDialog from '../components/AddAgencyDialog';
+import { confirmAction } from '../components/confirm';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { ListSkeleton } from '../components/Skeletons';
 import { OFFICE_PURPOSES } from '../constants/purposes';
+import { formatDate, formatDateTime } from '../utils/format';
 
 type ActType = 'plan' | 'call' | 'line' | 'visit' | 'visit_us' | 'bring_customer' | 'event' | 'other';
 const TYPES: ActType[] = ['plan', 'call', 'line', 'visit', 'visit_us', 'bring_customer', 'event', 'other'];
@@ -264,10 +269,12 @@ export default function AgencyMatrixPage() {
         )}
       </Stack>
 
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {error && data && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
       {loading && !data ? (
-        <Box textAlign="center" py={8}><CircularProgress /></Box>
+        <Paper variant="outlined" sx={{ borderRadius: 2 }}><ListSkeleton rows={8} /></Paper>
+      ) : error && !data ? (
+        <LoadError what="the activity matrix" error={error} onRetry={load} />
       ) : data && isMobile && selDay ? (
         <Box className="notranslate" translate="no">
           {/* day selector (horizontal scroll) */}
@@ -336,7 +343,10 @@ export default function AgencyMatrixPage() {
                 </Stack>
               </Paper>
             ))}
-            {data.agencies.length === 0 && <Typography color="text.secondary" textAlign="center" py={4}>No agencies assigned yet</Typography>}
+            {data.agencies.length === 0 && (
+              <EmptyState title="No agencies assigned yet"
+                message={isManager ? 'Choose another sales rep, or assign agencies from the Agency List.' : 'Agencies assigned to you will appear here.'} />
+            )}
           </Stack>
         </Box>
       ) : data && (
@@ -428,7 +438,10 @@ export default function AgencyMatrixPage() {
                 </Box>
               ))}
               {data.agencies.length === 0 && (
-                <Box component="tr"><Box component="td" colSpan={1 + daysSlice.length * TYPES.length} sx={{ p: 4, textAlign: 'center', color: 'text.secondary' }}>No agencies assigned to this sales rep yet</Box></Box>
+                <Box component="tr"><Box component="td" colSpan={1 + daysSlice.length * TYPES.length} sx={{ p: 0 }}>
+                  <EmptyState title="No agencies assigned to this sales rep yet"
+                    message={isManager ? 'Choose another sales rep, or assign agencies from the Agency List.' : 'Agencies assigned to you will appear here.'} />
+                </Box></Box>
               )}
             </tbody>
           </Box>
@@ -479,7 +492,7 @@ function ConversationVersions({ activityId, agencyId, markStatus }: { activityId
 
   const current = versions.find((v) => v.isCurrent) ?? versions[0];
   const shown = versions.find((v) => v.id === viewId) ?? current;
-  const fmt = (d: string) => new Date(d).toLocaleString();
+  const fmt = (d: string) => formatDateTime(d);
 
   const startEdit = () => { setText(current?.conversation ?? ''); setEditing(true); };
   const askNewVersion = () => { if (current) setConfirmOpen(true); else startEdit(); };
@@ -519,7 +532,7 @@ function ConversationVersions({ activityId, agencyId, markStatus }: { activityId
             <TextField select size="small" label="Version" value={shown?.id ?? ''} onChange={(e) => setViewId(e.target.value)} sx={{ minWidth: 200 }}>
               {versions.map((v) => (
                 <MenuItem key={v.id} value={v.id}>
-                  V{v.version} {v.isCurrent ? '(Current)' : ''} · {new Date(v.createdAt).toLocaleDateString()}
+                  V{v.version} {v.isCurrent ? '(Current)' : ''} · {formatDate(v.createdAt)}
                 </MenuItem>
               ))}
             </TextField>
@@ -631,11 +644,14 @@ function CellDialog({
   // NOT filter the template list — Sales explicitly picks the template.
   const isNewPlan = (cell.type === 'plan' || cell.type === 'call') && !existing && !locked;
   const [templates, setTemplates] = useState<{ key: string; label: string }[]>([]);
+  const [templatesError, setTemplatesError] = useState<string | null>(null);
   const [selectedTemplate, setSelectedTemplate] = useState('');
-  useEffect(() => {
+  const loadTemplates = useCallback(() => {
     if (!isNewPlan) return;
-    api.get<{ key: string; label: string }[]>('/visits/workflow-templates').then((r) => setTemplates(r.data)).catch(() => {});
+    setTemplatesError(null);
+    api.get<{ key: string; label: string }[]>('/visits/workflow-templates').then((r) => setTemplates(r.data)).catch((e) => setTemplatesError(errMsg(e)));
   }, [isNewPlan]);
+  useEffect(() => { loadTemplates(); }, [loadTemplates]);
   // #5 — ทุกกิจกรรม (Plan/Call/LINE/Visit) ต้องมีข้อมูล agency ครบก่อน ไม่ใช่แค่ plan
   const needsProfile = !existing && !locked;
   const [step, setStep] = useState<'precheck' | 'form'>(needsPreCheck ? 'precheck' : 'form');
@@ -757,6 +773,11 @@ function CellDialog({
 
   const del = async () => {
     if (!existing) return;
+    if (!(await confirmAction({
+      title: `Delete this ${m.label} record?`,
+      message: `The ${m.label} entry for ${cell.agency.name} on day ${cell.day.dom} will be removed. This can't be undone.`,
+      destructive: true,
+    }))) return;
     setSaving(true);
     try { await api.delete(`/agency-matrix/mark/${existing.id}`); onSaved(); }
     catch (e) { setErr(errMsg(e)); setSaving(false); }
@@ -828,7 +849,9 @@ function CellDialog({
                 Select a workflow template for this visit.
               </Typography>
               <Stack spacing={1}>
-                {templates.length === 0 && <CircularProgress size={22} sx={{ alignSelf: 'center' }} />}
+                {templatesError
+                  ? <LoadError what="workflow templates" error={templatesError} onRetry={loadTemplates} compact />
+                  : templates.length === 0 && <CircularProgress size={22} sx={{ alignSelf: 'center' }} />}
                 {/* #template-availability — active templates (Visit Agency, Call / Text) first and
                     selectable; the other four render below a "Coming Soon" divider, greyed out and
                     non-selectable. The backend still defines/returns all six — this is UI-only. */}
@@ -982,7 +1005,7 @@ function CellDialog({
           </Box>
 
           <TextField size="small" fullWidth multiline minRows={2}
-            label={status === 'done' ? 'Report / Notes *' : 'Report / Notes'} value={note} disabled={locked}
+            label="Report / Notes" required={status === 'done'} value={note} disabled={locked}
             onChange={(e) => setNote(e.target.value)} sx={{ mb: 0.75 }}
             error={status === 'done' && !note.trim()}
             helperText={status === 'done' && !note.trim() ? 'Required — write the report / notes before saving' : undefined} />
@@ -994,7 +1017,7 @@ function CellDialog({
           </Typography>
 
           {status === 'cancelled' && (
-            <TextField size="small" fullWidth label="Reason not done (office closed / unavailable...) *" value={reason} disabled={locked}
+            <TextField size="small" fullWidth label="Reason not done (office closed / unavailable...)" required value={reason} disabled={locked}
               onChange={(e) => setReason(e.target.value)} sx={{ mb: 1.5 }}
               error={!reason.trim()}
               helperText={!reason.trim() ? 'Required — write the reason before saving' : undefined} />
@@ -1055,7 +1078,7 @@ function CellDialog({
           ) : null}
           {existing?.recordedAt && (
             <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
-              🕒 Checked in: {new Date(existing.recordedAt).toLocaleString()}
+              🕒 Checked in: {formatDateTime(existing.recordedAt)}
             </Typography>
           )}
 
@@ -1189,7 +1212,7 @@ function SubstituteDialog({
         <Typography variant="body2" color="text.secondary" mb={1.5}>
           Replacing <b>{from.name}</b> (couldn't make it) — choose another agency to visit instead on the same day
         </Typography>
-        <TextField select size="small" fullWidth label="Backup agency" value={toId} onChange={(e) => setToId(e.target.value)} sx={{ mb: 1.5 }}>
+        <TextField select size="small" fullWidth required label="Backup agency" value={toId} onChange={(e) => setToId(e.target.value)} sx={{ mb: 1.5 }}>
           {agencies.filter((a) => a.id !== from.id).map((a) => (
             <MenuItem key={a.id} value={a.id}>{a.name}{a.phone ? ` · ${a.phone}` : ''}</MenuItem>
           ))}

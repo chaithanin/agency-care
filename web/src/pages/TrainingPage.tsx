@@ -14,6 +14,11 @@ import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import { ddmmyy } from '../utils/exportName';
+import { formatDate } from '../utils/format';
+import { confirmAction } from '../components/confirm';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
 
 interface Attachment { name: string; url: string; type?: string; size?: number }
 interface Training {
@@ -44,6 +49,9 @@ export default function TrainingPage() {
   const [items, setItems] = useState<Training[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [formErr, setFormErr] = useState('');
+  const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState('');
   const [editItem, setEditItem] = useState<FormT | null>(null);
   const [employees, setEmployees] = useState<Emp[]>([]);
@@ -62,7 +70,8 @@ export default function TrainingPage() {
       if (filterEmp) params.set('employeeId', filterEmp);
       const res = await api.get<Training[]>(`/training?${params}`);
       setItems(res.data ?? []);
-    } catch (e) { setError(errMsg(e)); }
+      setLoadErr(null);
+    } catch (e) { setLoadErr(errMsg(e)); }
     setLoading(false);
   };
 
@@ -89,7 +98,12 @@ export default function TrainingPage() {
 
   const save = async () => {
     if (!editItem) return;
-    setError('');
+    if (!editItem.employeeId) { setFormErr('Choose the primary trainee.'); return; }
+    if (!editItem.trainingName.trim()) { setFormErr('Enter the course name.'); return; }
+    if (!editItem.trainingDate) { setFormErr('Enter the training date.'); return; }
+    if (editItem.hours !== '' && Number(editItem.hours) < 0) { setFormErr('Hours can\'t be negative.'); return; }
+    if (editItem.score !== '' && (Number(editItem.score) < 0 || Number(editItem.score) > 100)) { setFormErr('Score must be between 0 and 100.'); return; }
+    setFormErr(''); setSaving(true);
     try {
       const body = {
         ...editItem,
@@ -102,12 +116,13 @@ export default function TrainingPage() {
       setSuccess(editItem.id ? 'Saved successfully' : 'Added successfully');
       setEditItem(null);
       load();
-    } catch (e) { setError(errMsg(e)); }
+    } catch (e) { setFormErr(errMsg(e)); }
+    setSaving(false);
     setTimeout(() => setSuccess(''), 3000);
   };
 
   const remove = async (id: string) => {
-    if (!confirm('Delete this training record?')) return;
+    if (!(await confirmAction({ title: 'Delete this training record?', message: 'The record and its attachment links will be removed. This can\'t be undone.', destructive: true }))) return;
     try { await api.delete(`/training/${id}`); load(); } catch (e) { setError(errMsg(e)); }
   };
 
@@ -123,7 +138,7 @@ export default function TrainingPage() {
         uploaded.push(data);
       }
       setEditItem(f => ({ ...f!, attachments: [...(f!.attachments ?? []), ...uploaded] }));
-    } catch (e) { setError(errMsg(e)); }
+    } catch (e) { setFormErr(errMsg(e)); }
     setUploading(false);
   };
 
@@ -216,7 +231,7 @@ export default function TrainingPage() {
           )}
           <input ref={importRef} type="file" accept=".csv" hidden onChange={e => { if (e.target.files?.[0]) importCsv(e.target.files[0]); e.target.value = ''; }} />
           <ExportPdfButton tableId="training-table" filename="training" title="Training" size="small" variant="outlined" />
-          {isManager && <Button startIcon={<Add />} variant="contained" onClick={() => setEditItem({ ...EMPTY })}>Add Training</Button>}
+          {isManager && <Button startIcon={<Add />} variant="contained" onClick={() => { setFormErr(''); setEditItem({ ...EMPTY }); }}>Add Training</Button>}
         </Box>
       </Box>
 
@@ -267,14 +282,21 @@ export default function TrainingPage() {
       </Paper>
 
       <Paper sx={{ overflowX: 'auto' }}>
-        {loading ? <Box p={6} textAlign="center"><CircularProgress /></Box> : (
+        {loadErr ? <LoadError what="training records" error={loadErr} onRetry={load} /> : (
           <Table id="training-table" size="small">
             <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
               {['Course', 'Employee', 'Trainer', 'Participants', 'Tags', 'Files', 'Date', 'Score', 'Passed', 'Actions'].map(h => <TableCell key={h} sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{h}</TableCell>)}
             </TableRow></TableHead>
             <TableBody>
-              {filteredItems.length === 0 ? (
-                <TableRow><TableCell colSpan={10} align="center" sx={{ py: 6, color: 'text.secondary' }}>{items.length === 0 ? 'No training records found' : 'No matching records found'}</TableCell></TableRow>
+              {loading ? <TableSkeleton rows={6} cols={10} /> : filteredItems.length === 0 ? (
+                <TableRow><TableCell colSpan={10} sx={{ p: 0 }}>
+                  {items.length === 0
+                    ? <EmptyState icon={<School />} title={filterEmp ? 'No training records for this employee' : 'No training records yet'}
+                        message={isManager ? 'Add a training session, or import a CSV of past trainings.' : 'Your completed trainings will be listed here.'}
+                        onCreate={isManager ? () => { setFormErr(''); setEditItem({ ...EMPTY }); } : undefined} createLabel="Add Training"
+                        onImport={isManager ? () => importRef.current?.click() : undefined} importLabel="Import CSV" />
+                    : <EmptyState title="No matching records" message="Nothing matches this search and status. Clear the filters to see every record." />}
+                </TableCell></TableRow>
               ) : filteredItems.map(t => (
                 <TableRow key={t.id} hover>
                   <TableCell>
@@ -301,17 +323,17 @@ export default function TrainingPage() {
                         ))}</Stack>
                       : <Typography variant="caption" color="text.disabled">—</Typography>}
                   </TableCell>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{new Date(t.trainingDate).toLocaleDateString('th-TH')}</TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(t.trainingDate)}</TableCell>
                   <TableCell>{t.score ? `${t.score}%` : '—'}</TableCell>
                   <TableCell><Chip label={t.passed ? 'Passed' : 'Failed'} size="small" color={t.passed ? 'success' : 'error'} /></TableCell>
                   <TableCell>
                     {isManager && (
                       <Box display="flex" gap={0.5}>
-                        <IconButton size="small" onClick={() => setEditItem({
+                        <IconButton size="small" onClick={() => { setFormErr(''); setEditItem({
                           ...EMPTY, ...t, employeeId: t.employee?.id ?? '', hours: String(t.hours ?? ''), score: String(t.score ?? ''),
                           participantIds: t.participantIds ?? [], tags: t.tags ?? [], attachments: t.attachments ?? [],
                           trainerId: t.trainerId ?? '', trainerName: t.trainerName ?? '', id: t.id,
-                        } as FormT)}><Edit fontSize="small" /></IconButton>
+                        } as FormT); }}><Edit fontSize="small" /></IconButton>
                         <IconButton size="small" color="error" onClick={() => remove(t.id)}><Delete fontSize="small" /></IconButton>
                       </Box>
                     )}
@@ -327,9 +349,10 @@ export default function TrainingPage() {
       <Dialog open={!!editItem} onClose={() => setEditItem(null)} maxWidth="md" fullWidth>
         <DialogTitle><School sx={{ mr: 1, verticalAlign: 'middle' }} />{editItem?.id ? 'Edit' : 'Add'} Training</DialogTitle>
         <DialogContent>
+          {formErr && <Alert severity="error" sx={{ mt: 1 }} onClose={() => setFormErr('')}>{formErr}</Alert>}
           <Grid container spacing={2} sx={{ mt: 0.5 }}>
             <Grid item xs={12} sm={6}>
-              <FormControl fullWidth size="small">
+              <FormControl fullWidth size="small" required>
                 <InputLabel>Primary Trainee (Employee)</InputLabel>
                 <Select value={editItem?.employeeId ?? ''} label="Primary Trainee (Employee)" onChange={e => setEditItem(f => ({ ...f!, employeeId: e.target.value }))}>
                   {employees.map(e => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
@@ -345,7 +368,7 @@ export default function TrainingPage() {
               />
             </Grid>
             <Grid item xs={12}>
-              <TextField label="Course Name" fullWidth size="small" value={editItem?.trainingName ?? ''} onChange={e => setEditItem(f => ({ ...f!, trainingName: e.target.value }))} />
+              <TextField label="Course Name" required fullWidth size="small" value={editItem?.trainingName ?? ''} onChange={e => setEditItem(f => ({ ...f!, trainingName: e.target.value }))} />
             </Grid>
             <Grid item xs={12}>
               <Autocomplete
@@ -365,13 +388,13 @@ export default function TrainingPage() {
               />
             </Grid>
             <Grid item xs={12} sm={4}>
-              <TextField label="Training Date" type="date" fullWidth size="small" value={editItem?.trainingDate ?? ''} onChange={e => setEditItem(f => ({ ...f!, trainingDate: e.target.value }))} InputLabelProps={{ shrink: true }} />
+              <TextField label="Training Date" required type="date" fullWidth size="small" value={editItem?.trainingDate ?? ''} onChange={e => setEditItem(f => ({ ...f!, trainingDate: e.target.value }))} InputLabelProps={{ shrink: true }} />
             </Grid>
             <Grid item xs={6} sm={4}>
-              <TextField label="Hours" type="number" fullWidth size="small" value={editItem?.hours ?? ''} onChange={e => setEditItem(f => ({ ...f!, hours: e.target.value }))} />
+              <TextField label="Hours" type="number" inputProps={{ min: 0 }} fullWidth size="small" value={editItem?.hours ?? ''} onChange={e => setEditItem(f => ({ ...f!, hours: e.target.value }))} />
             </Grid>
             <Grid item xs={6} sm={4}>
-              <TextField label="Score (%)" type="number" fullWidth size="small" value={editItem?.score ?? ''} onChange={e => setEditItem(f => ({ ...f!, score: e.target.value }))} />
+              <TextField label="Score (%)" type="number" inputProps={{ min: 0, max: 100 }} fullWidth size="small" value={editItem?.score ?? ''} onChange={e => setEditItem(f => ({ ...f!, score: e.target.value }))} />
             </Grid>
             <Grid item xs={12}>
               <TextField label="Details" multiline rows={2} fullWidth size="small" value={editItem?.description ?? ''} onChange={e => setEditItem(f => ({ ...f!, description: e.target.value }))} />
@@ -404,7 +427,7 @@ export default function TrainingPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setEditItem(null)}>Cancel</Button>
-          <Button variant="contained" onClick={save} disabled={!editItem?.trainingName || !editItem?.trainingDate || !editItem?.employeeId}>Save</Button>
+          <Button variant="contained" onClick={save} disabled={!editItem?.trainingName || !editItem?.trainingDate || !editItem?.employeeId || saving || uploading}>Save</Button>
         </DialogActions>
       </Dialog>
     </Box>

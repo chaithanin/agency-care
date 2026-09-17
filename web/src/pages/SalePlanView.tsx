@@ -13,8 +13,13 @@ import DownloadIcon from '@mui/icons-material/Download';
 import PhoneIcon from '@mui/icons-material/Phone';
 import PlaceIcon from '@mui/icons-material/Place';
 import AddIcon from '@mui/icons-material/Add';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
 import ActivityDetailDialog from '../components/ActivityDetailDialog';
+import { statusColor, statusLabel } from '../utils/status';
+import { formatDate } from '../utils/format';
+import { ListSkeleton } from '../components/Skeletons';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
 import { ddmmyy } from '../utils/exportName';
 
 interface Activity { id: string; employeeId: string | null; agencyId: string | null; date: string; type: string; title: string; keyActivity: string; customerName: string; status: string }
@@ -22,10 +27,8 @@ interface AgencyRef { id: string; name: string; phone?: string; location?: strin
 interface Staff { id: string; name: string; position?: string; agencies?: AgencyRef[] }
 interface Resp { from: string; to: string; days: string[]; staff: Staff[]; activities: Activity[] }
 
-const STATUS_COLOR: Record<string, string> = {
-  pending_plan: '#94a3b8', pending_approval: '#f59e0b', pending_checkin: '#3b82f6',
-  in_progress: '#8b5cf6', done: '#22c55e', pending_report: '#ef4444', pending: '#94a3b8', overdue: '#ef4444',
-};
+// activity status accent (left border) — same meaning as the shared status chips
+const statusBorder = (s: string) => { const c = statusColor(s); return c === 'default' ? 'grey.400' : `${c}.main`; };
 const TYPE_COLOR: Record<string, string> = { activity: '#2563eb', task: '#f59e0b', conversation: '#10b981' };
 const ALL_STATUS = ['pending_plan', 'pending_approval', 'pending_checkin', 'in_progress', 'done', 'pending_report'];
 const ALL_TYPE = ['activity', 'conversation', 'task'];
@@ -67,7 +70,7 @@ function startOfWeek(d: Date) { const x = new Date(d); const day = x.getDay(); x
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const fmtRange = (from: string, to: string) => {
   const f = new Date(from), t = new Date(to);
-  return `${f.getDate()} - ${t.getDate()} ${t.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}`;
+  return `${f.getDate()} - ${t.getDate()} ${formatDate(t, { month: 'long', year: 'numeric' })}`;
 };
 
 export default function SalePlanView() {
@@ -84,6 +87,7 @@ export default function SalePlanView() {
   const [onlyPlanned, setOnlyPlanned] = useState(true);
   const [rangeMode, setRangeMode] = useState<RangeMode>('week');
   const [reloadKey, setReloadKey] = useState(0);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [pickCell, setPickCell] = useState<{ empId: string; empName: string; agencyId: string; agencyName: string; date: string } | null>(null);
 
   const rangeLen = RANGE_DAYS[rangeMode];
@@ -91,9 +95,9 @@ export default function SalePlanView() {
   const to = iso(new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + rangeLen - 1));
 
   useEffect(() => {
-    setLoading(true);
+    setLoading(true); setLoadError(null);
     api.get<Resp>('/scheduling/sale-plan', { params: { from, to } })
-      .then((r) => setData(r.data)).catch(() => {}).finally(() => setLoading(false));
+      .then((r) => setData(r.data)).catch((e) => setLoadError(errMsg(e))).finally(() => setLoading(false));
   }, [from, to, reloadKey]);
 
   const keyOptions = useMemo(() => [...new Set((data?.activities ?? []).map((a) => a.keyActivity).filter(Boolean))].sort(), [data]);
@@ -147,8 +151,8 @@ export default function SalePlanView() {
       const link = document.createElement('a');
       link.href = url; link.download = `sale-plan-${ddmmyy()}.xlsx`; link.click();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
-    } catch {
-      toast.error('Export failed, please try again');
+    } catch (e) {
+      toast.error(`Export failed. ${errMsg(e)}`);
     } finally {
       setExporting(false);
     }
@@ -207,7 +211,15 @@ export default function SalePlanView() {
         </Stack>
       </Paper>
 
-      {loading ? <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box> : (
+      {loading ? <Paper><ListSkeleton /></Paper>
+        : loadError ? <LoadError what="the sale plan" error={loadError} onRetry={() => setReloadKey((k) => k + 1)} />
+        : visibleStaff.length === 0 && unallocated.length === 0 ? (
+          <Paper>
+            {fOwner.size
+              ? <EmptyState title="No matching staff" message="Try clearing the Owner filter." />
+              : <EmptyState title="No sales plans for this period" message="Sales staff and their planned activities will appear here." />}
+          </Paper>
+        ) : (
         <Paper sx={{ overflow: 'auto', maxHeight: 'calc(100vh - 250px)' }}>
           <Box sx={{ minWidth: gridMinWidth }}>
             {/* Header row: days */}
@@ -337,7 +349,7 @@ function PendingPlansDialog({ cell, onClose, onMoved }: { cell: { empId: string;
   useEffect(() => {
     setLoading(true);
     api.get<PendingPlan[]>('/scheduling/pending-plans', { params: { employeeId: cell.empId } })
-      .then((r) => setPlans(r.data)).catch((e) => setErr(e?.response?.data?.message ?? 'Failed to load')).finally(() => setLoading(false));
+      .then((r) => setPlans(r.data)).catch((e) => setErr(`Couldn't load pending plans. ${errMsg(e)}`)).finally(() => setLoading(false));
   }, [cell.empId]);
 
   // sort: same agency as the clicked cell first → overdue → date
@@ -360,7 +372,7 @@ function PendingPlansDialog({ cell, onClose, onMoved }: { cell: { empId: string;
     } catch (e: any) { setErr(e?.response?.data?.message ?? 'Failed to move'); setMoving(null); }
   };
 
-  const dLabel = new Date(cell.date).toLocaleDateString('th-TH', { weekday: 'short', day: 'numeric', month: 'short' });
+  const dLabel = formatDate(cell.date, { weekday: 'short', day: 'numeric', month: 'short' });
 
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="sm">
@@ -371,8 +383,10 @@ function PendingPlansDialog({ cell, onClose, onMoved }: { cell: { empId: string;
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
         <TextField size="small" fullWidth placeholder="Search agency name..." value={q} onChange={(e) => setQ(e.target.value)} sx={{ mb: 1.5 }} />
-        {loading ? <Box textAlign="center" py={4}><CircularProgress /></Box> : sorted.length === 0 ? (
-          <Typography color="text.secondary" textAlign="center" py={4}>No pending plans/activities for this sales rep</Typography>
+        {loading ? <ListSkeleton rows={4} /> : sorted.length === 0 ? (
+          q
+            ? <EmptyState title="No matching pending plans" message="Try clearing the agency search." />
+            : <EmptyState title="No pending plans yet" message="This sales rep has no pending plans or activities to move." />
         ) : (
           <Stack spacing={1}>
             {sorted.map((p) => (
@@ -384,9 +398,9 @@ function PendingPlansDialog({ cell, onClose, onMoved }: { cell: { empId: string;
                     </Typography>
                     <Stack direction="row" spacing={0.7} alignItems="center" flexWrap="wrap">
                       <Chip label={p.actionType} size="small" variant="outlined" sx={{ height: 18, fontSize: 10 }} />
-                      <Chip label={p.status.replace(/_/g, ' ')} size="small" sx={{ height: 18, fontSize: 10 }} />
+                      <Chip label={statusLabel(p.status)} color={statusColor(p.status, 'plan')} size="small" sx={{ height: 18, fontSize: 10 }} />
                       <Typography variant="caption" color={p.overdue ? 'error.main' : 'text.secondary'}>
-                        {p.overdue ? 'Overdue · ' : ''}{p.planDate ?? 'No date'}
+                        {p.overdue ? 'Overdue · ' : ''}{p.planDate ? formatDate(p.planDate) : 'No date'}
                       </Typography>
                     </Stack>
                     {p.note && <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{p.note}</Typography>}
@@ -410,7 +424,7 @@ function PendingPlansDialog({ cell, onClose, onMoved }: { cell: { empId: string;
 function ActivityChip({ a, onClick }: { a: Activity; onClick: () => void }) {
   return (
     <Tooltip title={`${a.title} · ${a.customerName} · ${a.status.replace(/_/g, ' ')}`}>
-      <Box onClick={onClick} sx={{ p: 0.5, mb: 0.5, borderRadius: 1, bgcolor: 'action.hover', borderLeft: `3px solid ${STATUS_COLOR[a.status] ?? '#94a3b8'}`, cursor: 'pointer', '&:hover': { bgcolor: 'action.selected' } }}>
+      <Box onClick={onClick} sx={{ p: 0.5, mb: 0.5, borderRadius: 1, bgcolor: 'action.hover', borderLeft: '3px solid', borderLeftColor: statusBorder(a.status), cursor: 'pointer', '&:hover': { bgcolor: 'action.selected' } }}>
         <Typography variant="caption" fontWeight={600} noWrap sx={{ display: 'block', fontSize: 10 }}>{a.title || a.customerName}</Typography>
         <Stack direction="row" spacing={0.3} alignItems="center">
           <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: TYPE_COLOR[a.type] ?? '#999' }} />

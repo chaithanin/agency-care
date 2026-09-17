@@ -83,7 +83,7 @@ export default function CreateWorkflowDialog({
 
         {tab === 0 && (
           <Stack spacing={2} sx={{ mt: 1 }}>
-            <FormControl fullWidth size="small">
+            <FormControl fullWidth size="small" required>
               <InputLabel>Select Template</InputLabel>
               <Select value={tplId} label="Select Template" onChange={e => setTplId(e.target.value)}>
                 {templates.length === 0 && <MenuItem value="" disabled>No templates yet — create one on the Workflow page</MenuItem>}
@@ -98,7 +98,7 @@ export default function CreateWorkflowDialog({
                 </Stack>
               </Box>
             )}
-            <FormControl fullWidth size="small">
+            <FormControl fullWidth size="small" required>
               <InputLabel>Assign to</InputLabel>
               <Select value={assignee} label="Assign to" onChange={e => setAssignee(e.target.value)}>
                 {employees.map(e => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
@@ -118,7 +118,7 @@ export default function CreateWorkflowDialog({
 
         {tab === 1 && (
           <Stack spacing={2} sx={{ mt: 1 }}>
-            <TextField label="Task name" value={taskTitle} onChange={e => setTaskTitle(e.target.value)} fullWidth autoFocus />
+            <TextField label="Task name" required value={taskTitle} onChange={e => setTaskTitle(e.target.value)} fullWidth autoFocus />
             <Stack direction="row" spacing={1}>
               <FormControl size="small" sx={{ flex: 1 }}>
                 <InputLabel>Type</InputLabel>
@@ -128,7 +128,7 @@ export default function CreateWorkflowDialog({
               </FormControl>
               <TextField size="small" type="date" label="Due date" value={taskDue} onChange={e => setTaskDue(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ flex: 1 }} />
             </Stack>
-            <FormControl fullWidth size="small">
+            <FormControl fullWidth size="small" required>
               <InputLabel>Assign to</InputLabel>
               <Select value={assignee} label="Assign to" onChange={e => setAssignee(e.target.value)}>
                 {employees.map(e => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}

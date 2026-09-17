@@ -5,7 +5,9 @@ import SettingsRoundedIcon from '@mui/icons-material/SettingsRounded';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../api/client';
 import { useRealtime } from '../../realtime/realtime';
-import { PLATFORMS, PLATFORM_META, STATUS_COLOR, statusLabel, Platform } from './platforms';
+import { PLATFORMS, PLATFORM_META, Platform } from './platforms';
+import { statusColor, statusLabel } from '../../utils/status';
+import { formatDateTime } from '../../utils/format';
 
 interface Summary { total: number; byPlatform: Record<string, number>; modes: Record<string, 'live' | 'mock'> }
 
@@ -86,7 +88,7 @@ export default function SocialDashboard({ onCompose, onGo }: { onCompose: () => 
                 <Stack key={p.id} direction="row" alignItems="center" spacing={1}>
                   <Chip size="small" color="info" label="Scheduled" />
                   <Typography variant="body2" noWrap sx={{ flex: 1 }}>{p.body?.slice(0, 60) || '(no text)'}</Typography>
-                  <Typography variant="caption" color="text.secondary">{p.scheduledAt ? new Date(p.scheduledAt).toLocaleString('en-GB') : ''}</Typography>
+                  <Typography variant="caption" color="text.secondary">{p.scheduledAt ? formatDateTime(p.scheduledAt) : ''}</Typography>
                 </Stack>
               ))}
             </Stack>
@@ -99,7 +101,7 @@ export default function SocialDashboard({ onCompose, onGo }: { onCompose: () => 
             <Stack divider={<Divider />} spacing={1}>
               {recent.map((p) => (
                 <Stack key={p.id} direction="row" alignItems="center" spacing={1} sx={{ cursor: 'pointer' }} onClick={() => onGo('posts')}>
-                  <Chip size="small" color={STATUS_COLOR[p.status] ?? 'default'} label={statusLabel(p.status)} />
+                  <Chip size="small" color={statusColor(p.status)} label={statusLabel(p.status)} />
                   <Typography variant="body2" noWrap sx={{ flex: 1 }}>{p.body?.slice(0, 60) || '(no text)'}</Typography>
                   <Stack direction="row" spacing={0.25}>
                     {[...new Set((p.targets ?? []).map((t: any) => t.platform))].map((pl: any) => (

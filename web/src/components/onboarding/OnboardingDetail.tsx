@@ -9,11 +9,15 @@ import UploadFileIcon from '@mui/icons-material/UploadFile';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import LockIcon from '@mui/icons-material/Lock';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
-import { api } from '../../api/client';
+import { api, errMsg } from '../../api/client';
+import { toast } from '../toast';
+import { statusColor, statusLabel } from '../../utils/status';
+import { formatDate as fmtDate, formatDateTime as fmtDateTime, formatMoney } from '../../utils/format';
+import LoadError from '../LoadError';
 import { errText } from './OnboardingDashboard';
 import {
-  ACTIVITY_TYPES, AGREEMENT_STAGES, DOC_STATUS_COLOR, DOC_STATUS_LABEL, OnbActivity,
-  OnbAuditRow, OnbChecklistItem, OnbDetail, STATUS_COLOR, STATUS_LABEL, fmtDate, fmtDateTime,
+  ACTIVITY_TYPES, AGREEMENT_STAGES, OnbActivity,
+  OnbAuditRow, OnbChecklistItem, OnbDetail, statusBarColor, statusTextColor,
 } from './types';
 
 export default function OnboardingDetail({ agencyId, onBack }: { agencyId: string; onBack: () => void }) {
@@ -53,7 +57,9 @@ export default function OnboardingDetail({ agencyId, onBack }: { agencyId: strin
   };
 
   if (loading) return <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box>;
-  if (!d) return <Alert severity="error">{error || 'Onboarding not found'}</Alert>;
+  if (!d) return error
+    ? <LoadError what="this onboarding record" error={error} onRetry={load} />
+    : <Alert severity="error">Onboarding not found</Alert>;
 
   const agencyName = String(d.agency.name ?? '');
   const readiness = d.mandatory;
@@ -68,7 +74,7 @@ export default function OnboardingDetail({ agencyId, onBack }: { agencyId: strin
             {String(d.agency.code ?? '')} · Assigned: {d.seller?.name || '—'} · Last activity {fmtDateTime(d.lastActivityAt)}
           </Typography>
         </Box>
-        <Chip color={STATUS_COLOR[d.status]} label={STATUS_LABEL[d.status]} />
+        <Chip color={statusColor(d.status)} label={statusLabel(d.status)} />
       </Stack>
 
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
@@ -80,9 +86,9 @@ export default function OnboardingDetail({ agencyId, onBack }: { agencyId: strin
 
       <Paper sx={{ p: 2, mb: 2, borderRadius: 3 }}>
         <Stack direction="row" spacing={2} alignItems="center" mb={1.5} flexWrap="wrap" useFlexGap>
-          <Typography variant="h4" fontWeight={800} color={`${STATUS_COLOR[d.status]}.main`}>{readiness.pct}%</Typography>
+          <Typography variant="h4" fontWeight={800} color={statusTextColor(d.status)}>{readiness.pct}%</Typography>
           <Box sx={{ flex: 1, minWidth: 220 }}>
-            <LinearProgress variant="determinate" value={readiness.pct} color={STATUS_COLOR[d.status]} sx={{ height: 8, borderRadius: 4 }} />
+            <LinearProgress variant="determinate" value={readiness.pct} color={statusBarColor(d.status)} sx={{ height: 8, borderRadius: 4 }} />
             <Typography variant="caption" color="text.secondary">
               {readiness.done} / {readiness.total} mandatory items · {readiness.outstanding.length} outstanding
             </Typography>
@@ -248,7 +254,7 @@ function DocumentsPanel({ d, busy, act, agencyId }: {
                   </Typography>
                 </TableCell>
                 <TableCell>
-                  <Chip size="small" color={DOC_STATUS_COLOR[doc.status] ?? 'default'} label={DOC_STATUS_LABEL[doc.status] ?? doc.status} />
+                  <Chip size="small" color={statusColor(doc.status)} label={statusLabel(doc.status)} />
                 </TableCell>
                 <TableCell>
                   {doc.hasFile ? (
@@ -572,6 +578,7 @@ function ActivityForm({ agencyId, disabled, onAdded }: {
   const [busy, setBusy] = useState(false);
 
   const submit = async () => {
+    if (form.value && Number(form.value) < 0) { toast.error('Opportunity Value cannot be negative'); return; }
     setBusy(true);
     try {
       const r = await api.post<OnbActivity[]>(`/agency-onboarding/${agencyId}/activities`, {
@@ -580,7 +587,7 @@ function ActivityForm({ agencyId, disabled, onAdded }: {
       });
       onAdded(r.data ?? []);
       setForm({ type: 'Visit', notes: '', customerName: '', value: '', nextFollowUp: '' });
-    } catch { /* surfaced by the list not changing */ } finally { setBusy(false); }
+    } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
   };
 
   return (
@@ -598,7 +605,7 @@ function ActivityForm({ agencyId, disabled, onAdded }: {
             onChange={(e) => setForm({ ...form, customerName: e.target.value })} />
         </Grid>
         <Grid item xs={6} sm={2}>
-          <TextField fullWidth size="small" label="Opportunity Value" type="number" value={form.value} disabled={disabled}
+          <TextField fullWidth size="small" label="Opportunity Value" type="number" inputProps={{ min: 0 }} value={form.value} disabled={disabled}
             onChange={(e) => setForm({ ...form, value: e.target.value })} />
         </Grid>
         <Grid item xs={6} sm={2}>
@@ -631,7 +638,7 @@ function ActivityList({ rows }: { rows: OnbActivity[] }) {
               <TableCell sx={{ whiteSpace: 'nowrap' }}>{fmtDate(a.createdAt)}</TableCell>
               <TableCell><Chip size="small" label={a.type} /></TableCell>
               <TableCell>{a.customerName || '—'}</TableCell>
-              <TableCell>{a.value ? a.value.toLocaleString() : '—'}</TableCell>
+              <TableCell>{a.value ? formatMoney(a.value) : '—'}</TableCell>
               <TableCell>{a.notes || '—'}</TableCell>
               <TableCell>{a.createdByName || '—'}</TableCell>
             </TableRow>
@@ -683,11 +690,6 @@ function CompletionPanel({ d, busy, act, agencyId }: {
 }
 
 // ── audit + mandatory tabs ─────────────────────────────────────
-const KIND_COLOR: Record<string, 'success' | 'error' | 'info' | 'primary' | 'secondary' | 'default'> = {
-  verified: 'success', completed: 'success', rejected: 'error',
-  uploaded: 'info', changed: 'primary', assigned: 'secondary', started: 'default',
-};
-
 function AuditPanel({ rows }: { rows: OnbAuditRow[] }) {
   return (
     <Paper sx={{ p: 2, borderRadius: 3, overflowX: 'auto' }}>
@@ -711,7 +713,7 @@ function AuditPanel({ rows }: { rows: OnbAuditRow[] }) {
                   <Typography variant="body2" fontWeight={600}>{r.who}</Typography>
                   <Typography variant="caption" color="text.secondary">{r.role.replace(/_/g, ' ')}</Typography>
                 </TableCell>
-                <TableCell><Chip size="small" color={KIND_COLOR[r.kind] ?? 'default'} label={r.kind} /></TableCell>
+                <TableCell><Chip size="small" color={statusColor(r.kind)} label={statusLabel(r.kind)} /></TableCell>
                 <TableCell>{r.field}</TableCell>
                 <TableCell><Typography variant="caption" color="text.secondary">{String(r.before ?? '—')}</Typography></TableCell>
                 <TableCell><Typography variant="body2" fontWeight={600}>{String(r.after ?? '—')}</Typography></TableCell>

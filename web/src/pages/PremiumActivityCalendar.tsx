@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ChevronLeft, ChevronRight, AccessTime, Person, Download, FilterList } from '@mui/icons-material';
 import { PremiumCard, GradientCard, KPICard } from '../components/premium/PremiumCard';
 import { PremiumButton } from '../components/premium/PremiumButton';
+import { formatDate } from '../utils/format';
 
 export default function PremiumActivityCalendar() {
   const [currentMonth, setCurrentMonth] = useState(new Date(2026, 5, 30));
@@ -156,7 +157,7 @@ export default function PremiumActivityCalendar() {
               </button>
               <div className="text-center">
                 <h3 className="text-2xl font-bold text-gray-900">
-                  {currentMonth.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
+                  {formatDate(currentMonth, { month: 'long', year: 'numeric' })}
                 </h3>
               </div>
               <button

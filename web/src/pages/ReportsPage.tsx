@@ -4,7 +4,6 @@ import {
   Box,
   Button,
   Chip,
-  CircularProgress,
   Dialog,
   DialogContent,
   DialogTitle,
@@ -59,6 +58,10 @@ import { openSaleActivitySummary, openMonthlyLogReport, openAgencyPerformanceRep
 import { exportCsv } from '../utils/csvExport';
 import SalesDashboardTab from './SalesDashboardTab';
 import OneReportTab from './OneReportTab';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { CardSkeleton, ListSkeleton, TableSkeleton } from '../components/Skeletons';
+import { formatDate } from '../utils/format';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface AgActivityRow {
@@ -138,8 +141,14 @@ interface AgPerfData { from: string; to: string; rows: AgRow[] }
 const todayStr = () => new Date().toISOString().slice(0, 10);
 const weekAgoStr = () => { const d = new Date(); d.setDate(d.getDate() - 6); return d.toISOString().slice(0, 10); };
 const firstOfMonth = () => todayStr().slice(0, 8) + '01';
-const fmtDate = (d?: string | null) => d ? new Date(d).toLocaleDateString('th-TH', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '-';
-const monthName = (y: number, m: number) => new Date(y, m - 1, 1).toLocaleString('th-TH', { month: 'long', year: 'numeric' });
+const fmtDate = (d?: string | null) => formatDate(d);
+const monthName = (y: number, m: number) => formatDate(new Date(y, m - 1, 1), { month: 'long', year: 'numeric' });
+// Exported PDF subtitles/titles keep their original wording (export paths are out of scope for the UX pass).
+const monthNameExport = (y: number, m: number) => new Date(y, m - 1, 1).toLocaleString('th-TH', { month: 'long', year: 'numeric' });
+/** Loading placeholder for a report tab: a thin bar when refreshing existing data, a skeleton on first load. */
+function ReportLoading({ hasData }: { hasData: boolean }) {
+  return hasData ? <LinearProgress sx={{ mb: 2 }} /> : <Box sx={{ mb: 2 }}><CardSkeleton count={4} height={90} /></Box>;
+}
 
 function RateChip({ value }: { value: number }) {
   const color = value >= 80 ? 'success' : value >= 50 ? 'warning' : 'error';
@@ -224,8 +233,8 @@ function WeeklyTab() {
         </Stack>
       </Paper>
 
-      {loading && <LinearProgress sx={{ mb: 2 }} />}
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {loading && <ReportLoading hasData={!!data} />}
+      {error && !loading && <LoadError what="the weekly activity report" error={error} onRetry={load} />}
 
       {/* Summary KPIs — Agency Closed แยกออกจาก Completed และ Missed เพื่อไม่ให้ KPI บิดเบือน */}
       {grand && (
@@ -443,9 +452,14 @@ function WeeklyTab() {
           )}
         </Paper>
       )}
-      {data && data.rows.length === 0 && !loading && (
-        <Paper sx={{ p: 4, textAlign: 'center', borderRadius: 3 }}>
-          <Typography color="text.secondary">{t('rpt.noDataPeriod')}</Typography>
+      {data && data.rows.length === 0 && !loading && !error && (
+        <Paper sx={{ borderRadius: 3 }}>
+          <EmptyState title="No activity in this period" message={`${t('rpt.noDataPeriod')}. Pick a wider date range and view the report again.`} />
+        </Paper>
+      )}
+      {data && data.rows.length > 0 && filteredRows.length === 0 && !loading && (
+        <Paper sx={{ borderRadius: 3 }}>
+          <EmptyState title="No matching sellers" message="No seller matches that name or code. Clear the search to see everyone." />
         </Paper>
       )}
     </Box>
@@ -480,7 +494,7 @@ function MonthlyTab() {
   };
 
   const YEARS = Array.from({ length: 4 }, (_, i) => now.getFullYear() - i);
-  const MONTHS = Array.from({ length: 12 }, (_, i) => ({ val: i + 1, label: new Date(2000, i, 1).toLocaleString('th-TH', { month: 'long' }) }));
+  const MONTHS = Array.from({ length: 12 }, (_, i) => ({ val: i + 1, label: formatDate(new Date(2000, i, 1), { month: 'long' }) }));
 
   const totalPlanned = data?.rows.reduce((s, r) => s + r.planned, 0) ?? 0;
   const totalCompleted = data?.rows.reduce((s, r) => s + r.completed, 0) ?? 0;
@@ -497,7 +511,7 @@ function MonthlyTab() {
           <FormControl size="small" sx={{ minWidth: 100 }}>
             <InputLabel>{t('rpt.year')}</InputLabel>
             <Select value={year} label={t('rpt.year')} onChange={(e) => setYear(Number(e.target.value))}>
-              {YEARS.map((y) => <MenuItem key={y} value={y}>{y + 543}</MenuItem>)}
+              {YEARS.map((y) => <MenuItem key={y} value={y}>{y}</MenuItem>)}
             </Select>
           </FormControl>
           <FormControl size="small" sx={{ minWidth: 140 }}>
@@ -511,8 +525,8 @@ function MonthlyTab() {
         </Stack>
       </Paper>
 
-      {loading && <LinearProgress sx={{ mb: 2 }} />}
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {loading && <ReportLoading hasData={!!data} />}
+      {error && !loading && <LoadError what="the monthly log" error={error} onRetry={load} />}
 
       {/* Summary KPIs */}
       {data && (
@@ -531,7 +545,7 @@ function MonthlyTab() {
             <Typography fontWeight={700}>{t('svr.monthlyLog')} — {monthName(year, month)}</Typography>
             <Stack direction="row" spacing={1}>
               <Button size="small" startIcon={<Download />} onClick={exportMonthlyCsv}>Export CSV</Button>
-              <Button size="small" variant="contained" startIcon={<Download />} onClick={() => openMonthlyLogReport({ rows: data.rows, subtitle: monthName(year, month) })}>Summary PDF (Venio)</Button>
+              <Button size="small" variant="contained" startIcon={<Download />} onClick={() => openMonthlyLogReport({ rows: data.rows, subtitle: monthNameExport(year, month) })}>Summary PDF (Venio)</Button>
             </Stack>
           </Stack>
           <Box sx={{ overflowX: 'auto' }} id="monthly-table">
@@ -583,9 +597,9 @@ function MonthlyTab() {
           </Box>
         </Paper>
       )}
-      {data && data.rows.length === 0 && !loading && (
-        <Paper sx={{ p: 4, textAlign: 'center', borderRadius: 3 }}>
-          <Typography color="text.secondary">{t('rpt.noDataMonth')}</Typography>
+      {data && data.rows.length === 0 && !loading && !error && (
+        <Paper sx={{ borderRadius: 3 }}>
+          <EmptyState title="No submissions this month" message={`${t('rpt.noDataMonth')}. Pick another month and view the report again.`} />
         </Paper>
       )}
     </Box>
@@ -640,8 +654,8 @@ function AgencyPerfTab() {
         </Stack>
       </Paper>
 
-      {loading && <LinearProgress sx={{ mb: 2 }} />}
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {loading && <ReportLoading hasData={!!data} />}
+      {error && !loading && <LoadError what="agency performance" error={error} onRetry={load} />}
 
       {/* Top 3 Podium */}
       {top3.length > 0 && (
@@ -740,9 +754,9 @@ function AgencyPerfTab() {
           </Box>
         </Paper>
       )}
-      {data && data.rows.length === 0 && !loading && (
-        <Paper sx={{ p: 4, textAlign: 'center', borderRadius: 3 }}>
-          <Typography color="text.secondary">{t('rpt.noDataAgency')}</Typography>
+      {data && data.rows.length === 0 && !loading && !error && (
+        <Paper sx={{ borderRadius: 3 }}>
+          <EmptyState title="No agency activity in this period" message={`${t('rpt.noDataAgency')}. Pick a wider date range and view the report again.`} />
         </Paper>
       )}
     </Box>
@@ -755,15 +769,17 @@ function AgencyDetailDialog({ agency, onClose }: { agency: AgActivityRow | null;
   const navigate = useNavigate();
   const [events, setEvents] = useState<TimelineEvent[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadErr, setLoadErr] = useState('');
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     if (!agency) return;
-    setLoading(true); setEvents([]);
+    setLoading(true); setEvents([]); setLoadErr('');
     api.get(`/agencies/${agency.id}/timeline`)
       .then((r) => setEvents(r.data?.events ?? []))
-      .catch(() => setEvents([]))
+      .catch((e) => { setEvents([]); setLoadErr(errMsg(e)); })
       .finally(() => setLoading(false));
-  }, [agency]);
+  }, [agency, retry]);
 
   const yn = (v?: string) => (v === 'yes' ? 'Yes' : v === 'no' ? 'No' : '-');
   const Info = ({ label, value }: { label: string; value: ReactNode }) => (
@@ -827,7 +843,9 @@ function AgencyDetailDialog({ agency, onClose }: { agency: AgActivityRow | null;
               <Button size="small" startIcon={<OpenInNew />} onClick={() => navigate(`/agencies/${agency.id}/form`)}>Open full profile</Button>
             </Stack>
             {loading ? (
-              <Box sx={{ py: 3, textAlign: 'center' }}><CircularProgress size={22} /></Box>
+              <ListSkeleton rows={4} />
+            ) : loadErr ? (
+              <LoadError what="recent activity" error={loadErr} compact onRetry={() => setRetry((n) => n + 1)} />
             ) : events.length === 0 ? (
               <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>No recorded activity in this agency yet.</Typography>
             ) : (
@@ -864,15 +882,18 @@ function AgencyMiniDialog({ agencyId, name, onClose }: { agencyId: string | null
   const [info, setInfo] = useState<any>(null);
   const [events, setEvents] = useState<TimelineEvent[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadErr, setLoadErr] = useState('');
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     if (!agencyId) return;
-    setLoading(true); setInfo(null); setEvents([]);
+    setLoading(true); setInfo(null); setEvents([]); setLoadErr('');
     Promise.all([
-      api.get(`/agencies/${agencyId}`).then((r) => setInfo(r.data)).catch(() => {}),
+      api.get(`/agencies/${agencyId}`).then((r) => setInfo(r.data)).catch((e) => setLoadErr(errMsg(e))),
+      // timeline is secondary — the profile still shows if it fails
       api.get(`/agencies/${agencyId}/timeline`).then((r) => setEvents(r.data?.events ?? [])).catch(() => {}),
     ]).finally(() => setLoading(false));
-  }, [agencyId]);
+  }, [agencyId, retry]);
 
   const owner = info?.assignments?.map((a: any) => a.employee?.name).filter(Boolean).join(', ')
     || info?.ownerName || info?.managerName || '';
@@ -896,7 +917,9 @@ function AgencyMiniDialog({ agencyId, name, onClose }: { agencyId: string | null
       </DialogTitle>
       <DialogContent dividers>
         {loading && !info ? (
-          <Box sx={{ py: 3, textAlign: 'center' }}><CircularProgress size={22} /></Box>
+          <ListSkeleton rows={4} />
+        ) : loadErr && !info ? (
+          <LoadError what="this agency" error={loadErr} compact onRetry={() => setRetry((n) => n + 1)} />
         ) : (
           <>
             <Grid container spacing={2}>
@@ -1016,8 +1039,8 @@ function AgencyActivityTab() {
         </Stack>
       </Paper>
 
-      {loading && <LinearProgress sx={{ mb: 2 }} />}
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {loading && <ReportLoading hasData={!!data} />}
+      {error && !loading && <LoadError what="the agency activity report" error={error} onRetry={load} />}
 
       {data && rows.length > 0 && (
         <Paper sx={{ borderRadius: 3 }}>
@@ -1119,9 +1142,11 @@ function AgencyActivityTab() {
           </Box>
         </Paper>
       )}
-      {data && rows.length === 0 && !loading && (
-        <Paper sx={{ p: 4, textAlign: 'center', borderRadius: 3 }}>
-          <Typography color="text.secondary">{t('rpt.noDataAgencyShort')}</Typography>
+      {data && rows.length === 0 && !loading && !error && (
+        <Paper sx={{ borderRadius: 3 }}>
+          {search && (data?.rows.length ?? 0) > 0
+            ? <EmptyState title="No matching agencies" message="No agency matches that name or code. Clear the search to see all agencies." />
+            : <EmptyState title="No agency activity in this period" message={`${t('rpt.noDataAgencyShort')}. Pick a wider date range and load the report again.`} />}
         </Paper>
       )}
 
@@ -1146,13 +1171,14 @@ function DailyTrackerTab() {
   const [popData, setPopData] = useState<DayDetail | null>(null);
   const [agencyView, setAgencyView] = useState<{ id: string; name: string } | null>(null);
   const [popLoading, setPopLoading] = useState(false);
+  const [popError, setPopError] = useState('');
 
   const openCell = (e: MouseEvent<HTMLElement>, empId: string, empName: string, ds: string) => {
     setPop({ anchor: e.currentTarget, empName, date: ds });
-    setPopData(null); setPopLoading(true);
+    setPopData(null); setPopLoading(true); setPopError('');
     api.get('/reports/daily-tracker/detail', { params: { employeeId: empId, date: ds } })
       .then((r) => setPopData(r.data))
-      .catch(() => setPopData(null))
+      .catch((err) => { setPopData(null); setPopError(errMsg(err)); })
       .finally(() => setPopLoading(false));
   };
 
@@ -1175,8 +1201,10 @@ function DailyTrackerTab() {
 
   const YEARS = Array.from({ length: 4 }, (_, i) => now.getFullYear() - i);
   const MONTHS = Array.from({ length: 12 }, (_, i) => ({
-    val: i + 1, label: new Date(2000, i, 1).toLocaleString('th-TH', { month: 'short' }),
+    val: i + 1, label: formatDate(new Date(2000, i, 1), { month: 'short' }),
   }));
+  // exported PDF title keeps its original wording (export path)
+  const monthShortExport = (m: number) => new Date(2000, m - 1, 1).toLocaleString('th-TH', { month: 'short' });
 
   const achColor = (total: number, target: number) => {
     if (target === 0) return 'default';
@@ -1205,7 +1233,7 @@ function DailyTrackerTab() {
           <FormControl size="small" sx={{ minWidth: 90 }}>
             <InputLabel>{t('rpt.year')}</InputLabel>
             <Select value={year} label={t('rpt.year')} onChange={(e) => setYear(Number(e.target.value))}>
-              {YEARS.map((y) => <MenuItem key={y} value={y}>{y + 543}</MenuItem>)}
+              {YEARS.map((y) => <MenuItem key={y} value={y}>{y}</MenuItem>)}
             </Select>
           </FormControl>
           <FormControl size="small" sx={{ minWidth: 110 }}>
@@ -1232,8 +1260,8 @@ function DailyTrackerTab() {
         </Stack>
       </Paper>
 
-      {loading && <LinearProgress sx={{ mb: 2 }} />}
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {loading && <ReportLoading hasData={!!data} />}
+      {error && !loading && <LoadError what="the daily visit tracker" error={error} onRetry={load} />}
 
       {/* Legend */}
       <Stack direction="row" spacing={2} mb={2} alignItems="center">
@@ -1254,7 +1282,7 @@ function DailyTrackerTab() {
           <Stack direction="row" justifyContent="space-between" alignItems="center"
             sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
             <Typography fontWeight={700}>
-              {t('svr.dailyTracker')} — {MONTHS.find(m => m.val === data.month)?.label} {data.year + 543}
+              {t('svr.dailyTracker')} — {MONTHS.find(m => m.val === data.month)?.label} {data.year}
               {' '}({data.half === 1 ? t('rpt.halfFirst') : t('rpt.halfSecond')})
             </Typography>
             <Stack direction="row" spacing={1} alignItems="center">
@@ -1262,7 +1290,7 @@ function DailyTrackerTab() {
                 Target {data.dailyTarget} visits/day
               </Typography>
               <Button size="small" startIcon={<Download />} onClick={exportDailyCsv}>Export CSV</Button>
-              <Button size="small" startIcon={<Download />} onClick={() => exportTableToPdf('daily-tracker-table', 'daily-visit-tracker', `Daily Visit Tracker - ${MONTHS.find(m => m.val === data.month)?.label} ${data.year + 543}`)}>Export PDF</Button>
+              <Button size="small" startIcon={<Download />} onClick={() => exportTableToPdf('daily-tracker-table', 'daily-visit-tracker', `Daily Visit Tracker - ${monthShortExport(data.month)} ${data.year + 543}`)}>Export PDF</Button>
             </Stack>
           </Stack>
           <Box sx={{ overflowX: 'auto' }} id="daily-tracker-table">
@@ -1276,7 +1304,7 @@ function DailyTrackerTab() {
                       <Box>
                         <Typography variant="caption" fontWeight={700}>{dayLabel(ds)}</Typography>
                         <Typography variant="caption" color="text.disabled" display="block" fontSize={9}>
-                          {new Date(ds + 'T00:00:00').toLocaleString('th-TH', { weekday: 'short' })}
+                          {formatDate(ds + 'T00:00:00', { weekday: 'short' })}
                         </Typography>
                       </Box>
                     </TableCell>
@@ -1365,9 +1393,9 @@ function DailyTrackerTab() {
           </Box>
         </Paper>
       )}
-      {data && data.rows.length === 0 && !loading && (
-        <Paper sx={{ p: 4, textAlign: 'center', borderRadius: 3 }}>
-          <Typography color="text.secondary">{t('rpt.noDataVisit')}</Typography>
+      {data && data.rows.length === 0 && !loading && !error && (
+        <Paper sx={{ borderRadius: 3 }}>
+          <EmptyState title="No visits in this period" message={`${t('rpt.noDataVisit')}. Pick another month or half and load the report again.`} />
         </Paper>
       )}
 
@@ -1385,7 +1413,9 @@ function DailyTrackerTab() {
             </Typography>
             <Divider sx={{ my: 1 }} />
             {popLoading ? (
-              <Box sx={{ py: 2, textAlign: 'center' }}><CircularProgress size={20} /></Box>
+              <ListSkeleton rows={2} />
+            ) : popError ? (
+              <LoadError what="visit details" error={popError} compact />
             ) : !popData || popData.visits.length === 0 ? (
               <Typography variant="body2" color="text.secondary">No visit details.</Typography>
             ) : (
@@ -1428,17 +1458,23 @@ function DailyComplianceTab() {
   const [rows, setRows] = useState<DPCRow[] | null>(null);
   const [kpi, setKpi] = useState<DPCKpi | null>(null);
   const [err, setErr] = useState('');
-  useEffect(() => {
+  const load = useCallback(() => {
+    setErr('');
     Promise.all([api.get<DPCRow[]>('/daily-compliance/report'), api.get<DPCKpi>('/daily-compliance/kpi')])
       .then(([r, k]) => { setRows(r.data); setKpi(k.data); })
       .catch((e) => setErr(errMsg(e)));
   }, []);
-  if (err) return <Alert severity="error">{err}</Alert>;
-  if (!rows || !kpi) return <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box>;
+  useEffect(() => { load(); }, [load]);
+  if (err) return <LoadError what="daily planning compliance" error={err} onRetry={load} />;
+  if (!rows || !kpi) return (
+    <Paper variant="outlined">
+      <Table size="small"><TableBody><TableSkeleton rows={6} cols={4} /></TableBody></Table>
+    </Paper>
+  );
   return (
     <Box>
       <Typography variant="h6" fontWeight={800} mb={0.5}>Daily Planning Compliance</Typography>
-      <Typography variant="caption" color="text.secondary" display="block" mb={2}>Active plans for today · {kpi.date}</Typography>
+      <Typography variant="caption" color="text.secondary" display="block" mb={2}>Active plans for today · {formatDate(kpi.date)}</Typography>
       <Grid container spacing={1.5} mb={2}>
         {([
           ['Total Users', kpi.totalUsers, '#6366f1'],
@@ -1472,7 +1508,7 @@ function DailyComplianceTab() {
                 </TableCell>
               </TableRow>
             ))}
-            {!rows.length && <TableRow><TableCell colSpan={4}><Typography variant="caption" color="text.secondary" sx={{ py: 2, display: 'block', textAlign: 'center' }}>No active Sales/Closer found.</Typography></TableCell></TableRow>}
+            {!rows.length && <TableRow><TableCell colSpan={4} sx={{ p: 0 }}><EmptyState title="No active salespeople yet" message="No active Sales or Closer accounts were found. Active users appear here with their plans for today." /></TableCell></TableRow>}
           </TableBody>
         </Table>
       </Paper>

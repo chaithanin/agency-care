@@ -15,8 +15,12 @@ import PriorityHighIcon from '@mui/icons-material/PriorityHigh';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import DownloadIcon from '@mui/icons-material/Download';
 import { useAuth } from '../auth/AuthContext';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
 import LocationMap from '../components/LocationMap';
+import { TableSkeleton } from '../components/Skeletons';
+import { formatDateTime } from '../utils/format';
 import {
   agencyLocationApi, AgencyLoc, GeocodeCandidate, DuplicateCluster, LocHistory, SuspiciousResult, STATUS_META,
 } from '../api/agencyLocation';
@@ -51,6 +55,7 @@ export default function AgencyLocationVerificationPage() {
   const [page, setPage] = useState(1);
   const pageSize = 50;
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
@@ -76,14 +81,14 @@ export default function AgencyLocationVerificationPage() {
   const [hist, setHist] = useState<LocHistory[] | null>(null);
 
   const load = useCallback(() => {
-    setLoading(true);
+    setLoading(true); setLoadError(null);
     const params: Record<string, string> = { page: String(page), pageSize: String(pageSize) };
     if (search.trim()) params.search = search.trim();
     if (status) params.status = status;
     if (filter) params.filter = filter;
     agencyLocationApi.list(params)
       .then((d) => { setItems(d.items); setTotal(d.total); })
-      .catch(() => setErr('Failed to load data'))
+      .catch((e) => setLoadError(errMsg(e)))
       .finally(() => setLoading(false));
   }, [page, search, status, filter]);
 
@@ -123,7 +128,7 @@ export default function AgencyLocationVerificationPage() {
     if (!selected || !isAdmin) return;
     setSaving(true);
     try { await agencyLocationApi.update({ id: selected.id, latitude: lat, longitude: lng, remark: 'Manual pin' }); setMsg('Updated coordinates (pin dragged)'); load(); }
-    catch { setErr('Update failed'); }
+    catch (e) { setErr(errMsg(e)); }
     finally { setSaving(false); }
   };
 
@@ -158,9 +163,11 @@ export default function AgencyLocationVerificationPage() {
   const exportCsv = async () => {
     const params: Record<string, string> = {};
     if (status) params.status = status;
-    const r = await api.get(agencyLocationApi.exportUrl(params).replace('/api', ''), { responseType: 'blob' });
-    const url = URL.createObjectURL(r.data as Blob);
-    const a = document.createElement('a'); a.href = url; a.download = 'agency-locations.csv'; a.click(); URL.revokeObjectURL(url);
+    try {
+      const r = await api.get(agencyLocationApi.exportUrl(params).replace('/api', ''), { responseType: 'blob' });
+      const url = URL.createObjectURL(r.data as Blob);
+      const a = document.createElement('a'); a.href = url; a.download = 'agency-locations.csv'; a.click(); URL.revokeObjectURL(url);
+    } catch (e) { setErr(errMsg(e)); }
   };
 
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
@@ -217,7 +224,8 @@ export default function AgencyLocationVerificationPage() {
         {/* LEFT: list */}
         <Paper variant="outlined" sx={{ flex: '1 1 55%', minHeight: { xs: 340, md: 0 }, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
           <Box sx={{ overflow: 'auto', flex: 1 }}>
-            {loading && <LinearProgress />}
+            {loading && items.length > 0 && <LinearProgress />}
+            {loadError ? <Box sx={{ px: 1 }}><LoadError what="agency locations" error={loadError} onRetry={load} /></Box> : (
             <Table size="small" stickyHeader>
               <TableHead>
                 <TableRow>
@@ -230,6 +238,7 @@ export default function AgencyLocationVerificationPage() {
                 </TableRow>
               </TableHead>
               <TableBody>
+                {loading && items.length === 0 && <TableSkeleton cols={isAdmin ? 6 : 4} />}
                 {items.map((a) => (
                   <TableRow key={a.id} hover selected={selected?.id === a.id} sx={{ cursor: 'pointer' }} onClick={() => pickRow(a)}>
                     {isAdmin && <TableCell padding="checkbox" onClick={(e) => e.stopPropagation()}><Checkbox size="small" checked={checked.has(a.id)} onChange={() => toggleCheck(a.id)} /></TableCell>}
@@ -251,9 +260,16 @@ export default function AgencyLocationVerificationPage() {
                     )}
                   </TableRow>
                 ))}
-                {!loading && items.length === 0 && <TableRow><TableCell colSpan={6}><Typography color="text.secondary" textAlign="center" py={3}>No data found</Typography></TableCell></TableRow>}
+                {!loading && items.length === 0 && (
+                  <TableRow><TableCell colSpan={6} sx={{ p: 0 }}>
+                    {search.trim() || status || filter
+                      ? <EmptyState icon={<MyLocationIcon />} title="No matching agencies" message="Try another search or clear the status and filter options." />
+                      : <EmptyState icon={<MyLocationIcon />} title="No agencies yet" message="Agencies appear here once they are added to the Agency List." />}
+                  </TableCell></TableRow>
+                )}
               </TableBody>
             </Table>
+            )}
           </Box>
           <Divider />
           <Stack direction="row" justifyContent="space-between" alignItems="center" p={1}>
@@ -419,7 +435,7 @@ export default function AgencyLocationVerificationPage() {
             <Stack spacing={1}>
               {hist.map((h) => (
                 <Paper key={h.id} variant="outlined" sx={{ p: 1 }}>
-                  <Typography variant="caption" color="text.secondary">{new Date(h.createdAt).toLocaleString('th-TH')} · {h.action} · {h.updatedByName ?? '-'}</Typography>
+                  <Typography variant="caption" color="text.secondary">{formatDateTime(h.createdAt)} · {h.action} · {h.updatedByName ?? '-'}</Typography>
                   <Typography variant="body2">
                     {h.oldLatitude != null ? `${h.oldLatitude.toFixed(5)},${h.oldLongitude?.toFixed(5)}` : '—'} → {h.newLatitude != null ? `${h.newLatitude.toFixed(5)},${h.newLongitude?.toFixed(5)}` : '—'}
                     {h.distanceMeters != null ? ` (${h.distanceMeters} m)` : ''}

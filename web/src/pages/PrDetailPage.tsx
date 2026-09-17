@@ -13,6 +13,10 @@ import {
 import { useT } from '../i18n';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { statusColor, statusLabel, type ChipColor } from '../utils/status';
+import { formatDate, formatMoney } from '../utils/format';
+import LoadError from '../components/LoadError';
+import { toast } from '../components/toast';
 
 type PrStatus = 'draft' | 'submitted' | 'waiting_approval' | 'approved' | 'purchasing' | 'ordered' | 'received' | 'completed' | 'cancelled' | 'rejected';
 
@@ -44,17 +48,22 @@ interface PrDetail {
 
 const STATUS_FLOW: PrStatus[] = ['draft', 'submitted', 'waiting_approval', 'approved', 'purchasing', 'ordered', 'received', 'completed'];
 
-const STATUS_COLORS: Record<string, string> = {
+// Step colours for the progress stepper only (a visual timeline, not a status chip).
+const STEP_COLORS: Record<string, string> = {
   draft: '#94A3B8', submitted: '#60A5FA', waiting_approval: '#FBBF24',
   approved: '#34D399', purchasing: '#818CF8', ordered: '#F472B6',
-  received: '#2DD4BF', completed: '#22C55E', cancelled: '#EF4444',
+  received: '#2DD4BF', completed: '#22C55E',
 };
+
+// 'waiting_approval' is not in utils/status.ts yet — it means the same as pending_approval.
+const prStatusColor = (s: string): ChipColor => (s === 'waiting_approval' ? 'warning' : statusColor(s));
 
 const STATUS_LABELS: Record<string, string> = {
   draft: 'Draft', submitted: 'Submitted', waiting_approval: 'Pending Approval',
   approved: 'Approved', purchasing: 'Purchasing', ordered: 'Ordered',
-  received: 'Received', completed: 'Completed', cancelled: 'Cancelled',
+  received: 'Received', completed: 'Completed', cancelled: 'Cancelled', rejected: 'Rejected',
 };
+const prStatusLabel = (s: string) => STATUS_LABELS[s] ?? statusLabel(s);
 
 const ACTIVITY_LABELS: Record<string, string> = {
   created: '📝 Created PR', status_change: '🔄 Status Changed', edit: '✏️ Edited',
@@ -74,10 +83,7 @@ const NEXT_STATUSES: Record<PrStatus, PrStatus[]> = {
   rejected: ['submitted', 'cancelled'], // a rejected PR is fixed and resubmitted
 };
 
-function fmtBaht(n?: number | null) {
-  if (!n) return '—';
-  return new Intl.NumberFormat('th-TH', { style: 'currency', currency: 'THB', minimumFractionDigits: 0 }).format(n);
-}
+const fmtBaht = (n?: number | null) => (n ? formatMoney(n) : '—');
 
 function timeAgo(d: string) {
   const diff = Date.now() - new Date(d).getTime();
@@ -86,7 +92,7 @@ function timeAgo(d: string) {
   if (mins < 60) return `${mins} min ago`;
   const hrs = Math.floor(mins / 60);
   if (hrs < 24) return `${hrs} hr ago`;
-  return new Date(d).toLocaleDateString('en-GB');
+  return formatDate(d);
 }
 
 export default function PrDetailPage() {
@@ -105,6 +111,7 @@ export default function PrDetailPage() {
   const [newStatus, setNewStatus] = useState<PrStatus>('submitted');
   const [cancelNote, setCancelNote] = useState('');
   const [changingStatus, setChangingStatus] = useState(false);
+  const [statusError, setStatusError] = useState('');
   const [uploading, setUploading] = useState(false);
 
   useEffect(() => { if (id) fetchPr(id); }, [id]);
@@ -126,7 +133,7 @@ export default function PrDetailPage() {
   };
 
   const fetchPr = async (prId: string) => {
-    setLoading(true);
+    setLoading(true); setError('');
     try {
       const res = await api.get<PrDetail>(`/pr/${prId}`);
       setPr(res.data);
@@ -141,29 +148,39 @@ export default function PrDetailPage() {
       await api.post(`/pr/${id}/comments`, { message: comment.trim() });
       setComment('');
       fetchPr(id);
-    } catch { /* ignore */ }
+    } catch (e) { toast.error(errMsg(e)); }
     finally { setSendingComment(false); }
   };
 
   const toggleChecklist = async (checklistId: string, isDone: boolean) => {
     if (!id) return;
-    await api.patch(`/pr/${id}/checklists/${checklistId}`, { isDone });
-    setPr((p) => p ? { ...p, checklists: p.checklists.map((c) => c.id === checklistId ? { ...c, isDone } : c) } : p);
+    try {
+      await api.patch(`/pr/${id}/checklists/${checklistId}`, { isDone });
+      setPr((p) => p ? { ...p, checklists: p.checklists.map((c) => c.id === checklistId ? { ...c, isDone } : c) } : p);
+    } catch (e) { toast.error(errMsg(e)); }
   };
 
   const changeStatus = async () => {
-    if (!id) return;
-    setChangingStatus(true);
+    if (!id || changingStatus) return;
+    setChangingStatus(true); setStatusError('');
     try {
       await api.patch(`/pr/${id}/status`, { status: newStatus, note: (newStatus === 'cancelled' || newStatus === 'rejected') ? cancelNote : undefined });
       setStatusDialog(false);
       fetchPr(id);
-    } catch (e) { setError(errMsg(e)); }
+    } catch (e) { setStatusError(errMsg(e)); }
     finally { setChangingStatus(false); }
   };
 
-  if (loading) return <Box p={6} textAlign="center"><CircularProgress /></Box>;
-  if (!pr) return <Box p={3}><Alert severity="error">{error || 'PR not found'}</Alert></Box>;
+  if (loading && !pr) return <Box p={6} textAlign="center"><CircularProgress /></Box>;
+  if (!pr) {
+    return (
+      <Box p={3}>
+        {error
+          ? <LoadError what="this purchase request" error={error} onRetry={() => id && fetchPr(id)} />
+          : <Alert severity="error">PR not found</Alert>}
+      </Box>
+    );
+  }
 
   const age = Math.floor((Date.now() - new Date(pr.createdAt).getTime()) / 86400000);
   const isOverdue = pr.dueDate && new Date(pr.dueDate) < new Date() && !['completed', 'cancelled'].includes(pr.status);
@@ -183,10 +200,10 @@ export default function PrDetailPage() {
           </Box>
         </Box>
         <Box display="flex" gap={1} flexWrap="wrap" justifyContent="flex-end">
-          <Chip label={STATUS_LABELS[pr.status]} sx={{ bgcolor: STATUS_COLORS[pr.status] ?? '#E2E8F0', color: '#fff', fontWeight: 700 }} />
+          <Chip label={prStatusLabel(pr.status)} color={prStatusColor(pr.status)} sx={{ fontWeight: 700 }} />
           {canEdit && <Button variant="outlined" size="small" startIcon={<Edit />} onClick={() => navigate(`/pr/${pr.id}/edit`)}>Edit</Button>}
           {nextStatuses.length > 0 && (
-            <Button variant="contained" size="small" startIcon={<PlayArrow />} onClick={() => { setNewStatus(nextStatuses[0]); setStatusDialog(true); }}>
+            <Button variant="contained" size="small" startIcon={<PlayArrow />} onClick={() => { setNewStatus(nextStatuses[0]); setStatusError(''); setStatusDialog(true); }}>
               Change Status
             </Button>
           )}
@@ -204,11 +221,11 @@ export default function PrDetailPage() {
               {[
                 { label: t('prt.department'), value: pr.department },
                 { label: t('prt.type'), value: pr.prType },
-                { label: t('prt.priority'), value: <Chip label={{ low: 'Low', medium: 'Medium', high: 'High', urgent: 'Urgent' }[pr.priority] ?? pr.priority} size="small" color={pr.priority === 'urgent' ? 'error' : pr.priority === 'high' ? 'warning' : 'default'} /> },
+                { label: t('prt.priority'), value: <Chip label={{ low: 'Low', medium: 'Medium', high: 'High', urgent: 'Urgent' }[pr.priority] ?? pr.priority} size="small" color={statusColor(pr.priority, 'priority')} /> },
                 { label: t('prt.responsible'), value: pr.responsible?.name ?? '—' },
                 { label: t('prt.approver'), value: pr.approver?.name ?? '—' },
                 { label: t('prt.budget'), value: fmtBaht(pr.budgetTotal) },
-                { label: t('prt.dueDate'), value: pr.dueDate ? <Typography color={isOverdue ? 'error' : 'inherit'} component="span" fontWeight={isOverdue ? 700 : 400}>{new Date(pr.dueDate).toLocaleDateString('en-GB')}{isOverdue ? ' ⚠️' : ''}</Typography> : '—' },
+                { label: t('prt.dueDate'), value: pr.dueDate ? <Typography color={isOverdue ? 'error' : 'inherit'} component="span" fontWeight={isOverdue ? 700 : 400}>{formatDate(pr.dueDate)}{isOverdue ? ' ⚠️' : ''}</Typography> : '—' },
                 { label: `${t('prt.age')}`, value: <Chip label={`${age} days`} size="small" color={age > 14 ? 'error' : age > 7 ? 'warning' : 'default'} /> },
               ].map((row) => (
                 <Grid item xs={6} sm={3} key={row.label}>
@@ -231,10 +248,10 @@ export default function PrDetailPage() {
                 return (
                   <Box key={s} display="flex" alignItems="center">
                     <Box textAlign="center" sx={{ minWidth: 70 }}>
-                      <Box sx={{ width: 28, height: 28, borderRadius: '50%', bgcolor: done ? STATUS_COLORS[s] : '#E2E8F0', display: 'flex', alignItems: 'center', justifyContent: 'center', mx: 'auto', border: current ? `2px solid ${STATUS_COLORS[s]}` : 'none', boxShadow: current ? `0 0 0 3px ${STATUS_COLORS[s]}33` : 'none' }}>
+                      <Box sx={{ width: 28, height: 28, borderRadius: '50%', bgcolor: done ? STEP_COLORS[s] : '#E2E8F0', display: 'flex', alignItems: 'center', justifyContent: 'center', mx: 'auto', border: current ? `2px solid ${STEP_COLORS[s]}` : 'none', boxShadow: current ? `0 0 0 3px ${STEP_COLORS[s]}33` : 'none' }}>
                         {done ? <CheckCircle sx={{ fontSize: 16, color: '#fff' }} /> : <FiberManualRecord sx={{ fontSize: 10, color: '#94A3B8' }} />}
                       </Box>
-                      <Typography variant="caption" sx={{ fontSize: 10, color: done ? STATUS_COLORS[s] : '#94A3B8', fontWeight: current ? 700 : 400 }}>
+                      <Typography variant="caption" sx={{ fontSize: 10, color: done ? STEP_COLORS[s] : '#94A3B8', fontWeight: current ? 700 : 400 }}>
                         {STATUS_LABELS[s]}
                       </Typography>
                     </Box>
@@ -242,8 +259,8 @@ export default function PrDetailPage() {
                   </Box>
                 );
               })}
-              {pr.status === 'cancelled' && (
-                <Chip label="Cancelled" sx={{ bgcolor: '#EF4444', color: '#fff', ml: 1 }} size="small" />
+              {(pr.status === 'cancelled' || pr.status === 'rejected') && (
+                <Chip label={prStatusLabel(pr.status)} color={prStatusColor(pr.status)} sx={{ ml: 1 }} size="small" />
               )}
             </Box>
           </Paper>
@@ -270,7 +287,7 @@ export default function PrDetailPage() {
                         <td style={{ padding: '6px 10px', borderBottom: '1px solid #F1F5F9' }}>{item.unit ?? '—'}</td>
                         <td style={{ padding: '6px 10px', borderBottom: '1px solid #F1F5F9' }}>{fmtBaht(item.budget)}</td>
                         <td style={{ padding: '6px 10px', borderBottom: '1px solid #F1F5F9', fontWeight: 600 }}>{item.budget ? fmtBaht(item.budget * Number(item.qty)) : '—'}</td>
-                        <td style={{ padding: '6px 10px', borderBottom: '1px solid #F1F5F9', color: '#6B7280' }}>{item.neededBy ? new Date(item.neededBy).toLocaleDateString('en-GB') : '—'}</td>
+                        <td style={{ padding: '6px 10px', borderBottom: '1px solid #F1F5F9', color: '#6B7280' }}>{formatDate(item.neededBy)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -371,7 +388,7 @@ export default function PrDetailPage() {
                     <Typography variant="body2">
                       {ACTIVITY_LABELS[a.action] ?? a.action}
                       {a.action === 'status_change' && a.oldValue && a.newValue && (
-                        <> : <Chip label={STATUS_LABELS[a.oldValue]} size="small" sx={{ bgcolor: STATUS_COLORS[a.oldValue], color: '#fff', fontSize: 10, height: 18 }} /> → <Chip label={STATUS_LABELS[a.newValue]} size="small" sx={{ bgcolor: STATUS_COLORS[a.newValue], color: '#fff', fontSize: 10, height: 18 }} /></>
+                        <> : <Chip label={prStatusLabel(a.oldValue)} size="small" color={prStatusColor(a.oldValue)} sx={{ fontSize: 10, height: 18 }} /> → <Chip label={prStatusLabel(a.newValue)} size="small" color={prStatusColor(a.newValue)} sx={{ fontSize: 10, height: 18 }} /></>
                       )}
                     </Typography>
                     {a.note && <Typography variant="caption" color="text.secondary">{a.note.slice(0, 80)}</Typography>}
@@ -387,19 +404,22 @@ export default function PrDetailPage() {
       <Dialog open={statusDialog} onClose={() => setStatusDialog(false)} maxWidth="xs" fullWidth>
         <DialogTitle>{t('prt.changeStatus')}</DialogTitle>
         <DialogContent>
+          {statusError && <Alert severity="error" sx={{ mb: 1 }}>{statusError}</Alert>}
           <FormControl fullWidth sx={{ mt: 1 }}>
             <InputLabel>New Status</InputLabel>
             <Select value={newStatus} label="New Status" onChange={(e) => setNewStatus(e.target.value as PrStatus)}>
               {nextStatuses.map((s) => (
                 <MenuItem key={s} value={s}>
-                  <Chip label={STATUS_LABELS[s]} size="small" sx={{ bgcolor: STATUS_COLORS[s], color: '#fff' }} />
+                  <Chip label={prStatusLabel(s)} size="small" color={prStatusColor(s)} />
                 </MenuItem>
               ))}
             </Select>
           </FormControl>
-          {newStatus === 'cancelled' && (
+          {(newStatus === 'cancelled' || newStatus === 'rejected') && (
             <TextField
-              label={t('prt.cancelReason')} fullWidth multiline rows={2} sx={{ mt: 2 }}
+              label={newStatus === 'rejected' ? 'Reason for rejection' : t('prt.cancelReason')} fullWidth multiline rows={2} sx={{ mt: 2 }}
+              required={newStatus === 'rejected'}
+              helperText={newStatus === 'rejected' && !cancelNote.trim() ? 'Enter why this PR is being rejected' : undefined}
               value={cancelNote} onChange={(e) => setCancelNote(e.target.value)}
             />
           )}

@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Box, Paper, Typography, Stack, Chip, Button, Avatar, Divider, CircularProgress, Alert } from '@mui/material';
+import { Box, Paper, Typography, Stack, Chip, Button, Avatar, Divider, Alert } from '@mui/material';
 import SettingsRoundedIcon from '@mui/icons-material/SettingsRounded';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../../api/client';
+import { api, errMsg } from '../../api/client';
+import { statusColor } from '../../utils/status';
+import LoadError from '../../components/LoadError';
+import { CardSkeleton } from '../../components/Skeletons';
 import { useRealtime } from '../../realtime/realtime';
 import { PLATFORMS, PLATFORM_META, Platform } from './platforms';
 
@@ -12,20 +15,28 @@ interface Account {
 }
 
 // Read-only on /social. Connecting/disconnecting lives in Settings → Integrations → Social Media.
-const ACCOUNT_STATUS: Record<string, { label: string; color: 'success' | 'warning' | 'error' | 'default' }> = {
-  active: { label: '● Connected', color: 'success' },
-  token_expired: { label: '⚠ Token Expired', color: 'warning' },
-  reauth_required: { label: '⚠ Reauthorization Required', color: 'warning' },
-  disconnected: { label: '○ Disconnected', color: 'default' },
-  error: { label: '✕ Error', color: 'error' },
+// Colors come from the shared status map; these are only the account-specific wordings.
+const ACCOUNT_STATUS_LABEL: Record<string, string> = {
+  active: '● Connected',
+  token_expired: '⚠ Token Expired',
+  reauth_required: '⚠ Reauthorization Required',
+  disconnected: '○ Disconnected',
+  error: '✕ Error',
 };
 
 export default function SocialAccounts() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
 
-  const load = () => { setLoading(true); api.get<Account[]>('/social/accounts').then((r) => setAccounts(r.data ?? [])).catch(() => {}).finally(() => setLoading(false)); };
+  const load = () => {
+    setLoading(true);
+    api.get<Account[]>('/social/accounts')
+      .then((r) => { setAccounts(r.data ?? []); setError(null); })
+      .catch((e) => setError(errMsg(e)))
+      .finally(() => setLoading(false));
+  };
   useEffect(load, []);
   useRealtime('social', load);
 
@@ -47,7 +58,8 @@ export default function SocialAccounts() {
         </Alert>
       )}
 
-      {loading ? <CircularProgress /> : PLATFORMS.map((p) => (
+      {error && <LoadError what="social accounts" error={error} onRetry={load} />}
+      {loading && !accounts.length ? <CardSkeleton count={4} height={96} /> : !error && PLATFORMS.map((p) => (
         <Paper key={p} variant="outlined" sx={{ p: 2, mb: 2, borderRadius: 3 }}>
           <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
             <Typography fontWeight={800} sx={{ color: PLATFORM_META[p].color }}>{PLATFORM_META[p].emoji} {PLATFORM_META[p].label}</Typography>
@@ -58,7 +70,7 @@ export default function SocialAccounts() {
             : (
               <Stack divider={<Divider />} spacing={1}>
                 {byPlatform(p).map((a) => {
-                  const s = ACCOUNT_STATUS[a.status] ?? { label: a.status, color: 'default' as const };
+                  const s = { label: ACCOUNT_STATUS_LABEL[a.status] ?? a.status, color: statusColor(a.status) };
                   return (
                     <Stack key={a.id} direction="row" alignItems="center" spacing={1.5}>
                       <Avatar src={a.profileImageUrl || undefined} sx={{ width: 34, height: 34 }}>{a.accountName?.slice(0, 1)}</Avatar>

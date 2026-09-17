@@ -3,13 +3,19 @@ import {
   Box, Typography, Paper, Grid, Card, CardContent, Chip, Table, TableHead,
   TableRow, TableCell, TableBody, Button, TextField, Select, MenuItem,
   FormControl, InputLabel, Dialog, DialogTitle, DialogContent, DialogActions,
-  Alert, IconButton, Tooltip, CircularProgress, Stack, useMediaQuery,
+  Alert, IconButton, Tooltip, Stack, useMediaQuery,
 } from '@mui/material';
 import { Add, Refresh, CheckCircle, Cancel, Receipt, Clear } from '@mui/icons-material';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, Cell } from 'recharts';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
+import { toast } from '../components/toast';
+import { statusColor, statusLabel } from '../utils/status';
+import { formatDate, formatMoney } from '../utils/format';
 
 const CATEGORIES = ['fuel','food','accommodation','other'];
 const CAT_LABELS: Record<string,string> = { fuel:'Fuel', food:'Food', accommodation:'Accommodation', other:'Other' };
@@ -28,6 +34,8 @@ export default function ExpensePage() {
   const [items, setItems] = useState<Expense[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState('');
   const [form, setForm] = useState(EMPTY_FORM);
   const [showForm, setShowForm] = useState(false);
@@ -36,13 +44,13 @@ export default function ExpensePage() {
   const [employees, setEmployees] = useState<{ id: string; name: string; code: string }[]>([]);
 
   const load = async () => {
-    setLoading(true);
+    setLoading(true); setLoadErr(null);
     try {
       const params = new URLSearchParams();
       if (filterStatus) params.set('status', filterStatus);
       const expRes = await api.get<Expense[]>(`/expenses?${params}`);
       setItems(expRes.data ?? []);
-    } catch (e) { setError(errMsg(e)); }
+    } catch (e) { setLoadErr(errMsg(e)); }
     setLoading(false);
   };
 
@@ -52,14 +60,17 @@ export default function ExpensePage() {
   }, [filterStatus]);
 
   const submit = async () => {
-    setError('');
+    if (saving) return;
+    if (!form.date) { setError('Enter the expense date'); return; }
+    if (!form.amount || Number(form.amount) <= 0) { setError('Enter an amount greater than 0'); return; }
+    setError(''); setSaving(true);
     try {
       await api.post('/expenses', { ...form, amount: Number(form.amount) });
       setSuccess('Expense saved successfully');
       setShowForm(false);
       setForm(EMPTY_FORM);
       load();
-    } catch (e) { setError(errMsg(e)); }
+    } catch (e) { setError(errMsg(e)); } finally { setSaving(false); }
     setTimeout(() => setSuccess(''), 3000);
   };
 
@@ -68,7 +79,7 @@ export default function ExpensePage() {
       await api.patch(`/expenses/${id}/approve`, { action });
       setSuccess(action === 'approve' ? 'Approved' : 'Rejected');
       load();
-    } catch (e) { setError(errMsg(e)); }
+    } catch (e) { toast.error(errMsg(e)); }
     setTimeout(() => setSuccess(''), 3000);
   };
 
@@ -115,6 +126,14 @@ export default function ExpensePage() {
     setFilterSearch('');
   };
 
+  const emptyState = hasActiveFilters ? (
+    <EmptyState title="No matching expenses" message="Nothing matches this search or status. Try clearing the filters."
+      onCreate={resetFilters} createLabel="Clear filters" />
+  ) : (
+    <EmptyState title="No expenses yet" message="Add a field expense to submit it for approval."
+      onCreate={() => { setError(''); setShowForm(true); }} createLabel="Add Expense" />
+  );
+
   return (
     <Box p={3}>
       <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
@@ -125,17 +144,17 @@ export default function ExpensePage() {
         <Box display="flex" gap={1}>
           <ExportPdfButton tableId="expenses-table" filename="expenses" title="Expenses" />
           <IconButton onClick={load}><Refresh /></IconButton>
-          <Button startIcon={<Add />} variant="contained" onClick={() => setShowForm(true)}>Add Expense</Button>
+          <Button startIcon={<Add />} variant="contained" onClick={() => { setError(''); setShowForm(true); }}>Add Expense</Button>
         </Box>
       </Box>
 
       {success && <Alert severity="success" sx={{ mb: 2 }}>{success}</Alert>}
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {loadErr && <LoadError what="expenses" error={loadErr} onRetry={load} />}
 
       {/* Summary */}
       <Grid container spacing={2} mb={2}>
         {([
-          ['Total', `THB ${totalAmount.toLocaleString()}`, '#4F46E5'],
+          ['Total', formatMoney(totalAmount), '#4F46E5'],
           ['Pending', pending, '#D97706'],
           ['Approved', filteredItems.filter(e=>e.status==='approved').length, '#16A34A'],
           ['Rejected', filteredItems.filter(e=>e.status==='rejected').length, '#DC2626'],
@@ -201,7 +220,7 @@ export default function ExpensePage() {
             <InputLabel>Status</InputLabel>
             <Select value={filterStatus} label="Status" onChange={e => setFilterStatus(e.target.value)}>
               <MenuItem value="">All</MenuItem>
-              {['pending','approved','rejected'].map(s=><MenuItem key={s} value={s}>{s}</MenuItem>)}
+              {['pending','approved','rejected'].map(s=><MenuItem key={s} value={s}>{statusLabel(s)}</MenuItem>)}
             </Select>
           </FormControl>
           {hasActiveFilters && (
@@ -220,8 +239,8 @@ export default function ExpensePage() {
       {/* Table */}
       {isMobile ? (
         <Box>
-          {loading ? <Box p={6} textAlign="center"><CircularProgress /></Box> : filteredItems.length === 0 ? (
-            <Paper sx={{ p: 6, textAlign: 'center', color: 'text.secondary' }}>{filterSearch || filterStatus ? 'No results match your filters' : 'No data'}</Paper>
+          {loading ? <ListSkeleton rows={5} /> : loadErr ? null : filteredItems.length === 0 ? (
+            <Paper>{emptyState}</Paper>
           ) : (
             <Stack spacing={1}>
               {filteredItems.map(e => (
@@ -231,19 +250,18 @@ export default function ExpensePage() {
                       <Typography variant="body2" fontWeight={700}>{e.employee?.name}</Typography>
                       <Typography variant="caption" color="text.secondary">{e.employee?.code}</Typography>
                     </Box>
-                    <Chip label={e.status==='approved'?'Approved':e.status==='rejected'?'Rejected':'Pending'} size="small"
-                      color={e.status==='approved'?'success':e.status==='rejected'?'error':'warning'} />
+                    <Chip label={statusLabel(e.status)} size="small" color={statusColor(e.status)} />
                   </Stack>
                   <Stack spacing={0.5} mt={1}>
                     <Typography variant="caption" color="text.secondary">
-                      Date: <Typography component="span" variant="caption" color="text.primary">{new Date(e.date).toLocaleDateString('en-GB')}</Typography>
+                      Date: <Typography component="span" variant="caption" color="text.primary">{formatDate(e.date)}</Typography>
                     </Typography>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                       <Typography variant="caption" color="text.secondary">Type:</Typography>
                       <Chip label={CAT_LABELS[e.category]??e.category} size="small" />
                     </Box>
                     <Typography variant="caption" color="text.secondary">
-                      Amount: <Typography component="span" variant="caption" color="text.primary" fontWeight={600}>THB {Number(e.amount).toLocaleString()}</Typography>
+                      Amount: <Typography component="span" variant="caption" color="text.primary" fontWeight={600}>{formatMoney(Number(e.amount))}</Typography>
                     </Typography>
                     <Typography variant="caption" color="text.secondary">
                       Details: <Typography component="span" variant="caption" color="text.primary">{e.description??'—'}</Typography>
@@ -266,27 +284,26 @@ export default function ExpensePage() {
         </Box>
       ) : (
       <Paper sx={{ overflowX: 'auto' }}>
-        {loading ? <Box p={6} textAlign="center"><CircularProgress /></Box> : (
+        {loadErr && !loading ? null : (
           <Table size="small" id="expenses-table">
             <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
               {['Date','Employee','Type','Amount','Details','Status',isManager?'Actions':''].filter(Boolean).map(h=><TableCell key={h} sx={{ fontWeight:700 }}>{h}</TableCell>)}
             </TableRow></TableHead>
             <TableBody>
-              {filteredItems.length === 0 ? (
-                <TableRow><TableCell colSpan={7} align="center" sx={{ py:6, color:'text.secondary' }}>{filterSearch || filterStatus ? 'No results match your filters' : 'No data'}</TableCell></TableRow>
+              {loading ? <TableSkeleton cols={isManager ? 7 : 6} /> : filteredItems.length === 0 ? (
+                <TableRow><TableCell colSpan={7} sx={{ p: 0 }}>{emptyState}</TableCell></TableRow>
               ) : filteredItems.map(e => (
                 <TableRow key={e.id} hover>
-                  <TableCell>{new Date(e.date).toLocaleDateString('en-GB')}</TableCell>
+                  <TableCell>{formatDate(e.date)}</TableCell>
                   <TableCell>
                     <Typography variant="body2">{e.employee?.name}</Typography>
                     <Typography variant="caption" color="text.secondary">{e.employee?.code}</Typography>
                   </TableCell>
                   <TableCell><Chip label={CAT_LABELS[e.category]??e.category} size="small" /></TableCell>
-                  <TableCell><Typography fontWeight={600}>THB {Number(e.amount).toLocaleString()}</Typography></TableCell>
+                  <TableCell><Typography fontWeight={600}>{formatMoney(Number(e.amount))}</Typography></TableCell>
                   <TableCell>{e.description??'—'}</TableCell>
                   <TableCell>
-                    <Chip label={e.status==='approved'?'Approved':e.status==='rejected'?'Rejected':'Pending'} size="small"
-                      color={e.status==='approved'?'success':e.status==='rejected'?'error':'warning'} />
+                    <Chip label={statusLabel(e.status)} size="small" color={statusColor(e.status)} />
                   </TableCell>
                   {isManager && (
                     <TableCell>
@@ -314,6 +331,7 @@ export default function ExpensePage() {
       <Dialog open={showForm} onClose={() => setShowForm(false)} maxWidth="sm" fullWidth>
         <DialogTitle><Receipt sx={{ mr:1, verticalAlign:'middle' }} />Add Expense</DialogTitle>
         <DialogContent>
+          {error && <Alert severity="error" sx={{ mt: 1 }} onClose={() => setError('')}>{error}</Alert>}
           <Grid container spacing={2} sx={{ mt:0.5 }}>
             {isManager && (
               <Grid item xs={12}>
@@ -326,7 +344,7 @@ export default function ExpensePage() {
               </Grid>
             )}
             <Grid item xs={12} sm={6}>
-              <TextField label="Date" type="date" fullWidth size="small" value={form.date} onChange={e => setForm(f=>({...f, date:e.target.value}))} InputLabelProps={{ shrink:true }} />
+              <TextField label="Date" type="date" required fullWidth size="small" value={form.date} onChange={e => setForm(f=>({...f, date:e.target.value}))} InputLabelProps={{ shrink:true }} />
             </Grid>
             <Grid item xs={12} sm={6}>
               <FormControl fullWidth size="small">
@@ -337,7 +355,7 @@ export default function ExpensePage() {
               </FormControl>
             </Grid>
             <Grid item xs={12} sm={6}>
-              <TextField label="Amount (THB)" type="number" fullWidth size="small" value={form.amount} onChange={e => setForm(f=>({...f, amount:e.target.value}))} />
+              <TextField label="Amount (THB)" type="number" required inputProps={{ min: 0 }} fullWidth size="small" value={form.amount} onChange={e => setForm(f=>({...f, amount:e.target.value}))} />
             </Grid>
             <Grid item xs={12}>
               <TextField label="Details" multiline rows={2} fullWidth size="small" value={form.description} onChange={e => setForm(f=>({...f, description:e.target.value}))} />
@@ -346,7 +364,7 @@ export default function ExpensePage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setShowForm(false)}>Cancel</Button>
-          <Button variant="contained" onClick={submit} disabled={!form.date || !form.amount}>Save</Button>
+          <Button variant="contained" onClick={submit} disabled={saving || !form.date || !form.amount}>Save</Button>
         </DialogActions>
       </Dialog>
     </Box>

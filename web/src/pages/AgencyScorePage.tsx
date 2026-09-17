@@ -2,17 +2,20 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Box, Typography, Paper, Grid, Card, CardContent, Chip, Table, TableHead,
   TableRow, TableCell, TableBody, Button, TextField, Select, MenuItem,
-  FormControl, InputLabel, Alert, IconButton, CircularProgress, LinearProgress,
+  FormControl, InputLabel, Alert, IconButton, LinearProgress,
   Tooltip, InputAdornment,
 } from '@mui/material';
 import { Refresh, Stars, TrendingUp, Search, Groups } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
 import AgencyCard from '../components/AgencyCard';
+import EmptyState from '../components/EmptyState';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
 import { useRegisterExport } from '../context/ExportContext';
+import { formatDate, formatMoney } from '../utils/format';
 
 const GRADE_COLOR: Record<string, string> = { A: '#16A34A', B: '#2563EB', C: '#D97706', D: '#DC2626' };
-const MONTH_TH = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 interface Score {
   id: string; month: number; year: number; grade?: string;
@@ -37,6 +40,7 @@ export default function AgencyScorePage() {
   const [loading, setLoading] = useState(true);
   const [calcLoading, setCalcLoading] = useState(false);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [success, setSuccess] = useState('');
   const [month, setMonth] = useState(new Date().getMonth() + 1);
   const [year, setYear] = useState(new Date().getFullYear());
@@ -44,7 +48,7 @@ export default function AgencyScorePage() {
   const [search, setSearch] = useState('');
 
   const load = async () => {
-    setLoading(true);
+    setLoading(true); setLoadError(null);
     try {
       const [rpRes, lbRes, scRes] = await Promise.all([
         api.get<AgencyReport[]>('/agency-scores/report'),
@@ -54,7 +58,7 @@ export default function AgencyScorePage() {
       setReport(rpRes.data ?? []);
       setLeaderboard(lbRes.data ?? []);
       setScores(scRes.data ?? []);
-    } catch (e) { setError(errMsg(e)); }
+    } catch (e) { setLoadError(errMsg(e)); }
     setLoading(false);
   };
 
@@ -98,7 +102,7 @@ export default function AgencyScorePage() {
   }, [filtered]);
 
   const byGrade = (g: string) => leaderboard.filter((s) => s.grade === g).length;
-  const money = (n: number) => n ? `THB ${n.toLocaleString(undefined, { maximumFractionDigits: 0 })}` : '—';
+  const money = (n: number) => n ? formatMoney(n) : '—';
 
   return (
     <Box p={3}>
@@ -168,15 +172,19 @@ export default function AgencyScorePage() {
           </Paper>
 
           <Paper sx={{ overflowX: 'auto' }}>
-            {loading ? <Box p={6} textAlign="center"><CircularProgress /></Box> : (
+            {loadError ? <Box px={2}><LoadError what="the agency report" error={loadError} onRetry={load} /></Box> : (
               <Table id="agency-score-table" size="small">
                 <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                   {['Agency', 'Nationality', 'Seller (Assigned)', 'Agency Manager', 'We Visited', 'They Visited', 'Customers Brought', 'Projects', 'Paid Ads', 'Commission', 'Venio Deals', 'Last Report'].map(h =>
                     <TableCell key={h} sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{h}</TableCell>)}
                 </TableRow></TableHead>
                 <TableBody>
-                  {filtered.length === 0 ? (
-                    <TableRow><TableCell colSpan={12} align="center" sx={{ py: 6, color: 'text.secondary' }}>{report.length === 0 ? 'No agency data yet' : 'No results match your search'}</TableCell></TableRow>
+                  {loading ? <TableSkeleton cols={12} /> : filtered.length === 0 ? (
+                    <TableRow><TableCell colSpan={12} sx={{ p: 0 }}>
+                      {report.length === 0
+                        ? <EmptyState title="No agency data yet" message="The report fills in as agencies are added and visits, reports and deals are recorded." />
+                        : <EmptyState title="No matching agencies" message="Try fewer words or clear the search box." />}
+                    </TableCell></TableRow>
                   ) : filtered.slice(0, 500).map((r) => (
                     <TableRow key={r.id} hover>
                       <TableCell sx={{ maxWidth: 200 }}>
@@ -206,7 +214,7 @@ export default function AgencyScorePage() {
                       </TableCell>
                       <TableCell sx={{ maxWidth: 220 }}>
                         {r.lastReport
-                          ? <Tooltip title={r.lastReport}><Box><Typography variant="caption" noWrap sx={{ display: 'block', maxWidth: 210 }}>{r.lastReport}</Typography>{r.lastReportDate && <Typography variant="caption" color="text.disabled">{new Date(r.lastReportDate).toLocaleDateString('th-TH')}</Typography>}</Box></Tooltip>
+                          ? <Tooltip title={r.lastReport}><Box><Typography variant="caption" noWrap sx={{ display: 'block', maxWidth: 210 }}>{r.lastReport}</Typography>{r.lastReportDate && <Typography variant="caption" color="text.disabled">{formatDate(r.lastReportDate)}</Typography>}</Box></Tooltip>
                           : <Typography variant="caption" color="text.disabled">—</Typography>}
                       </TableCell>
                     </TableRow>
@@ -235,7 +243,7 @@ export default function AgencyScorePage() {
             ))}
           </Grid>
           <Paper sx={{ overflowX: 'auto' }}>
-            {loading ? <Box p={6} textAlign="center"><CircularProgress /></Box> : (
+            {loadError ? <Box px={2}><LoadError what="agency scores" error={loadError} onRetry={load} /></Box> : (
               <Table size="small">
                 <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                   {(tab === 'leaderboard'
@@ -244,14 +252,17 @@ export default function AgencyScorePage() {
                   ).map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}
                 </TableRow></TableHead>
                 <TableBody>
-                  {(tab === 'leaderboard' ? leaderboard : scores).length === 0 ? (
-                    <TableRow><TableCell colSpan={10} align="center" sx={{ py: 6, color: 'text.secondary' }}>No score data — click "AI Calculate"</TableCell></TableRow>
-                  ) : (tab === 'leaderboard' ? leaderboard : scores).map((s, idx) => (
+                  {loading ? <TableSkeleton cols={tab === 'leaderboard' ? 9 : 10} /> : (tab === 'leaderboard' ? leaderboard : scores).length === 0 ? (
+                    <TableRow><TableCell colSpan={10} sx={{ p: 0 }}>
+                      <EmptyState title="No scores for this month yet" message="Run AI Calculate to score every agency for the selected month."
+                        onCreate={calcLoading ? undefined : calcBulk} createLabel="AI Calculate" />
+                    </TableCell></TableRow>
+                  ) :(tab === 'leaderboard' ? leaderboard : scores).map((s, idx) => (
                     <TableRow key={s.id} hover>
                       {tab === 'leaderboard' && <TableCell><Typography fontWeight={700}>#{idx + 1}</Typography></TableCell>}
                       <TableCell><Typography variant="body2" fontWeight={700}>{s.agency.name}</Typography><Typography variant="caption" color="text.secondary">{s.agency.code}</Typography></TableCell>
                       <TableCell><Chip label={s.agency.level ?? '—'} size="small" /></TableCell>
-                      {tab === 'list' && <TableCell>{MONTH_TH[s.month]} {s.year + 543}</TableCell>}
+                      {tab === 'list' && <TableCell>{formatDate(new Date(s.year, s.month - 1, 1), { month: 'short', year: 'numeric' })}</TableCell>}
                       {[s.visitScore, s.salesScore, s.growthScore, s.riskScore].map((v, i) => (
                         <TableCell key={i}>{v != null ? <Box><Typography variant="body2">{v}</Typography><LinearProgress variant="determinate" value={v} sx={{ height: 4, borderRadius: 2 }} /></Box> : '—'}</TableCell>
                       ))}

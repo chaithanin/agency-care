@@ -10,6 +10,13 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import AccountTreeIcon from '@mui/icons-material/AccountTree';
 import { api, errMsg } from '../api/client';
+import { statusColor } from '../utils/status';
+import { formatDate } from '../utils/format';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
 
 interface Step { title: string; tag?: string; offsetDays?: number; description?: string }
 interface Template { id: string; name: string; description?: string; category?: string; steps: Step[] }
@@ -27,6 +34,10 @@ export default function WorkflowsPage() {
   const [instances, setInstances] = useState<Instance[]>([]);
   const [employees, setEmployees] = useState<Emp[]>([]);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [dialogError, setDialogError] = useState('');
 
   // template editor
   const [tplOpen, setTplOpen] = useState(false);
@@ -38,6 +49,7 @@ export default function WorkflowsPage() {
   const [runForm, setRunForm] = useState<{ assignedToId: string; entityType: string; entityId: string; name: string }>({ assignedToId: '', entityType: 'general', entityId: '', name: '' });
 
   const load = async () => {
+    setLoadError('');
     try {
       const [t, i, e] = await Promise.all([
         api.get<Template[]>('/workflows/templates'),
@@ -47,21 +59,28 @@ export default function WorkflowsPage() {
       setTemplates(t.data ?? []);
       setInstances(i.data ?? []);
       setEmployees(e.data ?? []);
-    } catch (err) { setError(errMsg(err)); }
+    } catch (err) { setLoadError(errMsg(err)); }
+    finally { setLoading(false); }
   };
   useEffect(() => { load(); }, []);
+  const instPg = usePagination(instances, 'workflows.instances');
 
   const saveTemplate = async () => {
+    if (saving) return;
+    if (tplForm.steps.some(s => (s.offsetDays ?? 0) < 0)) { setDialogError('Step day offsets cannot be negative'); return; }
+    setSaving(true); setDialogError('');
     try {
       await api.post('/workflows/templates', { ...tplForm, steps: tplForm.steps.filter(s => s.title.trim()) });
       setTplOpen(false);
       setTplForm({ name: '', category: 'general', description: '', steps: [{ title: '', tag: '', offsetDays: 0 }] });
       load();
-    } catch (err) { setError(errMsg(err)); }
+    } catch (err) { setDialogError(errMsg(err)); }
+    finally { setSaving(false); }
   };
 
   const runWorkflow = async () => {
-    if (!runTpl || !runForm.assignedToId) return;
+    if (!runTpl || !runForm.assignedToId || saving) return;
+    setSaving(true); setDialogError('');
     try {
       await api.post('/workflows/instances', {
         templateId: runTpl.id,
@@ -73,7 +92,8 @@ export default function WorkflowsPage() {
       setRunOpen(false);
       setTab(1);
       load();
-    } catch (err) { setError(errMsg(err)); }
+    } catch (err) { setDialogError(errMsg(err)); }
+    finally { setSaving(false); }
   };
 
   const empName = (id?: string) => employees.find(e => e.id === id)?.name ?? '—';
@@ -85,17 +105,24 @@ export default function WorkflowsPage() {
         <Typography variant="h5" fontWeight={800}>Workflow / Task Automation</Typography>
       </Stack>
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
+      {loadError && <LoadError what="workflows" error={loadError} onRetry={load} />}
 
       <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
         <Tab label={`Templates (${templates.length})`} />
         <Tab label={`Active Workflows (${instances.filter(i => i.status === 'active').length})`} />
       </Tabs>
 
-      {tab === 0 && (
+      {tab === 0 && !loadError && (
         <Box>
-          <Button variant="contained" startIcon={<AddIcon />} onClick={() => setTplOpen(true)} sx={{ mb: 2 }}>Create Template</Button>
+          <Button variant="contained" startIcon={<AddIcon />} onClick={() => { setDialogError(''); setTplOpen(true); }} sx={{ mb: 2 }}>Create Template</Button>
           <Stack spacing={1.5}>
-            {templates.length === 0 && <Paper sx={{ p: 4, textAlign: 'center', color: 'text.secondary' }}>No templates yet — create an automated workflow (e.g. Visit → Call → Orientation → Close deal)</Paper>}
+            {loading && <Paper><ListSkeleton rows={3} /></Paper>}
+            {!loading && templates.length === 0 && (
+              <Paper>
+                <EmptyState title="No templates yet" message="Create an automated workflow (e.g. Visit → Call → Orientation → Close deal)."
+                  createLabel="Create Template" onCreate={() => { setDialogError(''); setTplOpen(true); }} />
+              </Paper>
+            )}
             {templates.map(t => (
               <Paper key={t.id} sx={{ p: 2 }}>
                 <Stack direction="row" justifyContent="space-between" alignItems="center">
@@ -113,7 +140,7 @@ export default function WorkflowsPage() {
                       ))}
                     </Stack>
                   </Box>
-                  <Button variant="outlined" startIcon={<PlayArrowIcon />} onClick={() => { setRunTpl(t); setRunForm({ assignedToId: '', entityType: t.category ?? 'general', entityId: '', name: t.name }); setRunOpen(true); }}>Run</Button>
+                  <Button variant="outlined" startIcon={<PlayArrowIcon />} onClick={() => { setRunTpl(t); setRunForm({ assignedToId: '', entityType: t.category ?? 'general', entityId: '', name: t.name }); setDialogError(''); setRunOpen(true); }}>Run</Button>
                 </Stack>
               </Paper>
             ))}
@@ -121,14 +148,19 @@ export default function WorkflowsPage() {
         </Box>
       )}
 
-      {tab === 1 && (isMobile ? (
+      {tab === 1 && !loadError && (isMobile ? (
         <Stack spacing={1}>
-          {instances.length === 0 && <Paper variant="outlined" sx={{ p: 1.5, textAlign: 'center', color: 'text.secondary' }}>No active workflows yet</Paper>}
-          {instances.map(inst => (
+          {loading && <Paper variant="outlined"><ListSkeleton rows={4} /></Paper>}
+          {!loading && instances.length === 0 && (
+            <Paper variant="outlined">
+              <EmptyState title="No active workflows yet" message="Run a template from the Templates tab to start one." />
+            </Paper>
+          )}
+          {instPg.pageRows.map(inst => (
             <Paper key={inst.id} variant="outlined" sx={{ p: 1.5 }}>
               <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                 <Typography fontWeight={700}>{inst.name}</Typography>
-                <Chip size="small" label={inst.status} color={inst.status === 'done' ? 'success' : inst.status === 'active' ? 'primary' : 'default'} />
+                <Chip size="small" label={inst.status} color={statusColor(inst.status)} />
               </Stack>
               <Stack spacing={0.75} sx={{ mt: 1 }}>
                 <Typography variant="caption" color="text.secondary">Assignee: <Box component="span" sx={{ color: 'text.primary' }}>{empName(inst.assignedToId)}</Box></Typography>
@@ -144,9 +176,9 @@ export default function WorkflowsPage() {
                   <Typography variant="caption" color="text.secondary" display="block">Step</Typography>
                   <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
                     {inst.tasks.map(tk => (
-                      <Tooltip key={tk.id} title={tk.dueDate ? `Due ${new Date(tk.dueDate).toLocaleDateString('en-GB')}` : ''}>
+                      <Tooltip key={tk.id} title={tk.dueDate ? `Due ${formatDate(tk.dueDate)}` : ''}>
                         <Chip size="small" label={`${(tk.workflowStep ?? 0) + 1}. ${tk.title}`}
-                          color={tk.status === 'done' ? 'success' : tk.status === 'overdue' ? 'error' : 'default'}
+                          color={statusColor(tk.status)}
                           variant={tk.status === 'done' ? 'filled' : 'outlined'} />
                       </Tooltip>
                     ))}
@@ -155,6 +187,7 @@ export default function WorkflowsPage() {
               </Stack>
             </Paper>
           ))}
+          <TablePager {...instPg.pager} />
         </Stack>
       ) : (
         <Paper sx={{ overflowX: 'auto' }}>
@@ -170,8 +203,13 @@ export default function WorkflowsPage() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {instances.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 5, color: 'text.secondary' }}>No active workflows yet</TableCell></TableRow>}
-              {instances.map(inst => (
+              {loading && <TableSkeleton cols={6} rows={4} />}
+              {!loading && instances.length === 0 && (
+                <TableRow><TableCell colSpan={6} sx={{ p: 0 }}>
+                  <EmptyState title="No active workflows yet" message="Run a template from the Templates tab to start one." />
+                </TableCell></TableRow>
+              )}
+              {instPg.pageRows.map(inst => (
                 <TableRow key={inst.id} hover>
                   <TableCell><Typography fontWeight={600}>{inst.name}</Typography></TableCell>
                   <TableCell>{empName(inst.assignedToId)}</TableCell>
@@ -185,19 +223,20 @@ export default function WorkflowsPage() {
                   <TableCell>
                     <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
                       {inst.tasks.map(tk => (
-                        <Tooltip key={tk.id} title={tk.dueDate ? `Due ${new Date(tk.dueDate).toLocaleDateString('en-GB')}` : ''}>
+                        <Tooltip key={tk.id} title={tk.dueDate ? `Due ${formatDate(tk.dueDate)}` : ''}>
                           <Chip size="small" label={`${(tk.workflowStep ?? 0) + 1}. ${tk.title}`}
-                            color={tk.status === 'done' ? 'success' : tk.status === 'overdue' ? 'error' : 'default'}
+                            color={statusColor(tk.status)}
                             variant={tk.status === 'done' ? 'filled' : 'outlined'} />
                         </Tooltip>
                       ))}
                     </Stack>
                   </TableCell>
-                  <TableCell><Chip size="small" label={inst.status} color={inst.status === 'done' ? 'success' : inst.status === 'active' ? 'primary' : 'default'} /></TableCell>
+                  <TableCell><Chip size="small" label={inst.status} color={statusColor(inst.status)} /></TableCell>
                 </TableRow>
               ))}
             </TableBody>
           </Table>
+          <TablePager {...instPg.pager} />
         </Paper>
       ))}
 
@@ -206,7 +245,8 @@ export default function WorkflowsPage() {
         <DialogTitle>Create Workflow Template</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
-            <TextField label="Template name" value={tplForm.name} onChange={e => setTplForm({ ...tplForm, name: e.target.value })} fullWidth />
+            {dialogError && <Alert severity="error">{dialogError}</Alert>}
+            <TextField label="Template name" required value={tplForm.name} onChange={e => setTplForm({ ...tplForm, name: e.target.value })} fullWidth />
             <FormControl fullWidth size="small">
               <InputLabel>Category</InputLabel>
               <Select value={tplForm.category} label="Category" onChange={e => setTplForm({ ...tplForm, category: e.target.value })}>
@@ -225,7 +265,7 @@ export default function WorkflowsPage() {
                     {TAGS.map(t => <MenuItem key={t} value={t}>{t || '—'}</MenuItem>)}
                   </Select>
                 </FormControl>
-                <TextField size="small" label="+days" type="number" value={s.offsetDays ?? 0} onChange={e => { const st = [...tplForm.steps]; st[i] = { ...st[i], offsetDays: Number(e.target.value) }; setTplForm({ ...tplForm, steps: st }); }} sx={{ width: 80 }} />
+                <TextField size="small" label="+days" type="number" inputProps={{ min: 0 }} value={s.offsetDays ?? 0} onChange={e => { const st = [...tplForm.steps]; st[i] = { ...st[i], offsetDays: Number(e.target.value) }; setTplForm({ ...tplForm, steps: st }); }} sx={{ width: 80 }} />
                 <IconButton size="small" onClick={() => setTplForm({ ...tplForm, steps: tplForm.steps.filter((_, j) => j !== i) })}><DeleteIcon fontSize="small" /></IconButton>
               </Stack>
             ))}
@@ -234,7 +274,7 @@ export default function WorkflowsPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setTplOpen(false)}>Cancel</Button>
-          <Button variant="contained" onClick={saveTemplate} disabled={!tplForm.name.trim() || !tplForm.steps.some(s => s.title.trim())}>Save</Button>
+          <Button variant="contained" onClick={saveTemplate} disabled={saving || !tplForm.name.trim() || !tplForm.steps.some(s => s.title.trim())}>Save</Button>
         </DialogActions>
       </Dialog>
 
@@ -243,8 +283,9 @@ export default function WorkflowsPage() {
         <DialogTitle>Start Workflow: {runTpl?.name}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
+            {dialogError && <Alert severity="error">{dialogError}</Alert>}
             <TextField label="Name (e.g. customer/agency name)" value={runForm.name} onChange={e => setRunForm({ ...runForm, name: e.target.value })} fullWidth />
-            <FormControl fullWidth size="small">
+            <FormControl fullWidth size="small" required>
               <InputLabel>Assign to</InputLabel>
               <Select value={runForm.assignedToId} label="Assign to" onChange={e => setRunForm({ ...runForm, assignedToId: e.target.value })}>
                 {employees.map(e => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
@@ -255,7 +296,7 @@ export default function WorkflowsPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setRunOpen(false)}>Cancel</Button>
-          <Button variant="contained" onClick={runWorkflow} disabled={!runForm.assignedToId}>Start Workflow</Button>
+          <Button variant="contained" onClick={runWorkflow} disabled={!runForm.assignedToId || saving}>Start Workflow</Button>
         </DialogActions>
       </Dialog>
     </Box>

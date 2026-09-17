@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
+  Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
   Grid, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
 import SellIcon from '@mui/icons-material/Sell';
@@ -8,15 +8,18 @@ import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { statusColor, statusLabel } from '../utils/status';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
+import { confirmAction } from '../components/confirm';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
 
 interface Promotion { id: string; title: string; category: string }
 interface QuotaUnit { quotaId: string; unitId: string; project: string; room: string; roomType: string; status: string }
 interface Summary { total: number; available: number; reserved: number; booked: number; sold: number; remaining: number }
 interface Assignable { id: string; project: string; room: string; roomType: string; status: string }
-
-const STATUS_COLOR: Record<string, 'success' | 'warning' | 'info' | 'error' | 'default'> = {
-  available: 'success', reserved: 'warning', booked: 'info', sold: 'error',
-};
 
 /**
  * Promotion Selling Quota (module 5). A quota is a list of real units; the
@@ -32,21 +35,28 @@ export default function SellingQuotaPage() {
   const [loading, setLoading] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [err, setErr] = useState('');
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [promoErr, setPromoErr] = useState<string | null>(null);
 
-  useEffect(() => {
+  const loadPromotions = useCallback(() => {
+    setPromoErr(null);
     api.get<{ items?: Promotion[] } | Promotion[]>('/promotions').then((r) => {
       const list = Array.isArray(r.data) ? r.data : (r.data.items ?? []);
-      setPromotions(list); if (list[0]) setPromotionId(list[0].id);
-    }).catch(() => {});
+      setPromotions(list); if (list[0]) setPromotionId((cur) => cur || list[0].id);
+    }).catch((e) => setPromoErr(errMsg(e)));
   }, []);
+  useEffect(loadPromotions, [loadPromotions]);
 
   const load = useCallback(() => {
     if (!promotionId) return;
-    setLoading(true);
+    setLoading(true); setLoadErr(null);
     api.get<{ summary: Summary; units: QuotaUnit[] }>(`/selling-quota/promotions/${promotionId}`)
-      .then((r) => setData(r.data)).catch(() => setData(null)).finally(() => setLoading(false));
+      .then((r) => setData(r.data)).catch((e) => { setData(null); setLoadErr(errMsg(e)); }).finally(() => setLoading(false));
   }, [promotionId]);
   useEffect(load, [load]);
+
+  const units = data?.units ?? [];
+  const pg = usePagination(units, 'selling-quota-units');
 
   const act = async (fn: () => Promise<unknown>) => {
     setErr('');
@@ -58,7 +68,7 @@ export default function SellingQuotaPage() {
     { label: 'Total', value: s?.total ?? 0, color: 'text.primary' },
     { label: 'Available', value: s?.available ?? 0, color: 'success.main' },
     { label: 'Reserved', value: s?.reserved ?? 0, color: 'warning.main' },
-    { label: 'Sold', value: s?.sold ?? 0, color: 'error.main' },
+    { label: 'Sold', value: s?.sold ?? 0, color: 'text.secondary' },
     { label: 'Remaining', value: s?.remaining ?? 0, color: 'primary.main' },
   ];
 
@@ -74,6 +84,7 @@ export default function SellingQuotaPage() {
       </Stack>
 
       {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
+      {promoErr && <LoadError what="campaigns" error={promoErr} onRetry={loadPromotions} />}
 
       <Grid container spacing={1.5} mb={2}>
         {cards.map((c) => (
@@ -86,7 +97,7 @@ export default function SellingQuotaPage() {
         ))}
       </Grid>
 
-      {loading ? <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box> : (
+      {loadErr && !loading ? <LoadError what="quota units" error={loadErr} onRetry={load} /> : (
         <Paper sx={{ borderRadius: 3, overflowX: 'auto' }}>
           <Table size="small">
             <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}>
@@ -94,16 +105,19 @@ export default function SellingQuotaPage() {
               <TableCell>Status</TableCell>{isManager && <TableCell align="right">Actions</TableCell>}
             </TableRow></TableHead>
             <TableBody>
-              {(data?.units ?? []).map((u) => (
+              {loading ? <TableSkeleton rows={6} cols={isManager ? 5 : 4} /> : pg.pageRows.map((u) => (
                 <TableRow key={u.quotaId}>
                   <TableCell sx={{ fontWeight: 700 }}>{u.room}</TableCell>
                   <TableCell>{u.project}</TableCell>
                   <TableCell>{u.roomType || '—'}</TableCell>
-                  <TableCell><Chip size="small" color={STATUS_COLOR[u.status] ?? 'default'} label={u.status} sx={{ textTransform: 'capitalize' }} /></TableCell>
+                  <TableCell><Chip size="small" color={statusColor(u.status, 'unit')} label={statusLabel(u.status)} sx={{ textTransform: 'capitalize' }} /></TableCell>
                   {isManager && (
                     <TableCell align="right">
                       <Button size="small" color="error" startIcon={<DeleteIcon />} disabled={u.status !== 'available'}
-                        onClick={() => act(() => api.delete(`/selling-quota/promotions/${promotionId}/units/${u.unitId}`))}
+                        onClick={async () => {
+                          if (!(await confirmAction({ title: `Remove unit ${u.room} from this campaign?`, message: 'The unit is taken out of this campaign\'s selling quota.', confirmLabel: 'Remove', destructive: true }))) return;
+                          act(() => api.delete(`/selling-quota/promotions/${promotionId}/units/${u.unitId}`));
+                        }}
                         title={u.status !== 'available' ? 'Only Available units can be removed/moved' : ''}>
                         Remove
                       </Button>
@@ -111,9 +125,20 @@ export default function SellingQuotaPage() {
                   )}
                 </TableRow>
               ))}
-              {(data?.units.length ?? 0) === 0 && <TableRow><TableCell colSpan={isManager ? 5 : 4} align="center" sx={{ py: 4, color: 'text.secondary' }}>No units in this campaign</TableCell></TableRow>}
+              {!loading && units.length === 0 && (
+                <TableRow><TableCell colSpan={isManager ? 5 : 4} sx={{ p: 0 }}>
+                  <EmptyState
+                    icon={<SellIcon />}
+                    title={promotionId ? 'No units in this campaign yet' : 'No campaign selected'}
+                    message={promotionId ? (isManager ? 'Add available units to start tracking this campaign\'s quota.' : 'A manager adds units to a campaign\'s selling quota.') : 'Pick a campaign above to see its selling quota.'}
+                    onCreate={isManager && promotionId ? () => setAddOpen(true) : undefined}
+                    createLabel="Add Units"
+                  />
+                </TableCell></TableRow>
+              )}
             </TableBody>
           </Table>
+          <TablePager {...pg.pager} />
         </Paper>
       )}
       <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>
@@ -157,7 +182,7 @@ function AddUnitsDialog({ promotionId, onClose, onDone }: { promotionId: string;
                 <TableCell padding="checkbox"><input type="checkbox" checked={picked.has(u.id)} readOnly /></TableCell>
                 <TableCell sx={{ fontWeight: 600 }}>{u.room}</TableCell>
                 <TableCell>{u.project}</TableCell>
-                <TableCell><Chip size="small" color={STATUS_COLOR[u.status] ?? 'default'} label={u.status} sx={{ textTransform: 'capitalize' }} /></TableCell>
+                <TableCell><Chip size="small" color={statusColor(u.status, 'unit')} label={statusLabel(u.status)} sx={{ textTransform: 'capitalize' }} /></TableCell>
               </TableRow>
             ))}
             {units.length === 0 && <TableRow><TableCell colSpan={4} align="center" sx={{ py: 3, color: 'text.secondary' }}>No assignable units</TableCell></TableRow>}

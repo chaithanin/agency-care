@@ -9,7 +9,13 @@ import {
   CheckCircle, DoNotDisturbOn, FiberManualRecord,
 } from '@mui/icons-material';
 import { Link } from 'react-router-dom';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { CardSkeleton } from '../components/Skeletons';
+import { toast } from '../components/toast';
+import { statusColor, statusLabel } from '../utils/status';
+import { formatDate, formatMoney } from '../utils/format';
 
 interface OvSeller {
   id: string; name: string; code: string; position: string;
@@ -42,8 +48,8 @@ interface PlanReport {
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
 const addDays = (s: string, n: number) => { const d = new Date(s); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
-const fmtDate = (s: string) => new Date(s).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-const fmtShort = (s: string) => new Date(s).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+const fmtDate = (s: string) => formatDate(s);
+const fmtShort = (s: string) => formatDate(s, { day: '2-digit', month: 'short' });
 
 /** Title whose leading word tracks the selected date range. */
 function rangeTitle(from: string, to: string): string {
@@ -66,11 +72,6 @@ function LivePill() {
   );
 }
 
-const statusColor: Record<string, 'default' | 'success' | 'warning' | 'error' | 'info' | 'primary'> = {
-  pending: 'warning', confirmed: 'primary', done: 'success', cancelled: 'error',
-  rescheduled: 'default', on_route: 'primary',
-};
-
 export default function DashboardPage() {
   // ── Master date-range (single source of truth) + Team/Seller filters ──
   const [from, setFrom] = useState(todayStr());
@@ -83,6 +84,8 @@ export default function DashboardPage() {
   const [ov, setOv] = useState<Overview | null>(null);
   const [dpc, setDpc] = useState<{ totalUsers: number; meetingTarget: number; belowTarget: number; target: number; rows: ComplianceRow[] } | null>(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
 
   // drill state
   const [compDrill, setCompDrill] = useState<{ title: string; rows: ComplianceRow[]; showMet: boolean } | null>(null);
@@ -111,11 +114,13 @@ export default function DashboardPage() {
 
   useEffect(() => {
     setLoading(true);
+    setError('');
     Promise.all([
-      api.get<Overview>(`/dashboard/overview?${q()}`).then((r) => setOv(r.data)).catch(() => {}),
+      api.get<Overview>(`/dashboard/overview?${q()}`).then((r) => setOv(r.data)).catch((e) => { setOv(null); setError(errMsg(e)); }),
+      // compliance panel is secondary — if it fails the panel just stays hidden
       api.get(`/daily-compliance/kpi?${scopeQ()}`).then((r) => setDpc(r.data)).catch(() => {}),
     ]).finally(() => setLoading(false));
-  }, [from, to, team, seller]); // eslint-disable-line
+  }, [from, to, team, seller, reloadKey]); // eslint-disable-line
 
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
   const matchWords = (hay: string) => words.every((w) => hay.toLowerCase().includes(w));
@@ -128,7 +133,7 @@ export default function DashboardPage() {
     catch { setPlanDrill({ title, rows: [] }); }
   };
   const openReport = async (planId: string) => {
-    try { const r = await api.get<PlanReport>(`/dashboard/plan/${planId}/report`); setReport(r.data); } catch { /* ignore */ }
+    try { const r = await api.get<PlanReport>(`/dashboard/plan/${planId}/report`); setReport(r.data); } catch (e) { toast.error(errMsg(e)); }
   };
   const openNewLeads = async () => {
     setNlDrill({ rows: [], loading: true });
@@ -140,7 +145,6 @@ export default function DashboardPage() {
     try { const r = await api.get<HoldingRow[]>(`/dashboard/holding?${scopeQ()}`); setHoldDrill({ rows: r.data ?? [], loading: false }); }
     catch { setHoldDrill({ rows: [], loading: false }); }
   };
-  const money = (n: number | null) => n == null ? '—' : `฿${n.toLocaleString('en-US')}`;
 
   const nl = ov?.newLeads;
   const breakdown = nl ? [
@@ -175,6 +179,9 @@ export default function DashboardPage() {
           {sellerOpts.map((s) => <MenuItem key={s.id} value={s.id}>{s.name} ({s.code})</MenuItem>)}
         </TextField>
       </Stack>
+
+      {error && !loading && <LoadError what="the dashboard overview" error={error} onRetry={() => setReloadKey((k) => k + 1)} />}
+      {loading && !ov && !error && <CardSkeleton count={3} />}
 
       {ov && (
         <Box mb={3}>
@@ -318,7 +325,11 @@ export default function DashboardPage() {
                   </TableRow></TableHead>
                   <TableBody>
                     {sellersFiltered.length === 0 ? (
-                      <TableRow><TableCell colSpan={5} align="center" sx={{ py: 3, color: 'text.secondary' }}>No salespeople found</TableCell></TableRow>
+                      <TableRow><TableCell colSpan={5} sx={{ p: 0 }}>
+                        {words.length
+                          ? <EmptyState title="No matching salespeople" message="Try different search words, or clear the search." />
+                          : <EmptyState title="No salespeople yet" message="Salespeople in the selected team appear here." />}
+                      </TableCell></TableRow>
                     ) : sellersFiltered.map((s) => (
                       <TableRow key={s.id} hover>
                         <TableCell><Typography variant="body2" fontWeight={600}>{s.name}</Typography><Typography variant="caption" color="text.secondary">{s.code}</Typography></TableCell>
@@ -369,12 +380,16 @@ export default function DashboardPage() {
                 </TableRow></TableHead>
                 <TableBody>
                   {apptsFiltered.length === 0 ? (
-                    <TableRow><TableCell colSpan={6} align="center" sx={{ py: 3, color: 'text.secondary' }}>No appointments today</TableCell></TableRow>
+                    <TableRow><TableCell colSpan={6} sx={{ p: 0 }}>
+                      {words.length
+                        ? <EmptyState title="No matching appointments" message="Try different search words, or clear the search." />
+                        : <EmptyState title="No appointments today" message="Appointments booked for today will show here." />}
+                    </TableCell></TableRow>
                   ) : apptsFiltered.map((a) => (
                     <TableRow key={a.id} hover component={Link} to={`/appointments`} sx={{ textDecoration: 'none', cursor: 'pointer' }}>
                       <TableCell>{a.time || '—'}</TableCell><TableCell>{a.seller || '—'}</TableCell><TableCell>{a.agency}</TableCell>
                       <TableCell>{a.contact || '—'}</TableCell><TableCell><Chip size="small" label={a.type} variant="outlined" /></TableCell>
-                      <TableCell><Chip size="small" label={a.status} color={statusColor[a.status] ?? 'default'} /></TableCell>
+                      <TableCell><Chip size="small" label={statusLabel(a.status)} color={statusColor(a.status, 'plan')} /></TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -434,7 +449,7 @@ export default function DashboardPage() {
           {report && (
             <Box>
               <Typography variant="body2" fontWeight={700}>{report.agency?.code} {report.agency?.name}</Typography>
-              <Typography variant="caption" color="text.secondary">{fmtDate(report.planDate)} · {report.employee?.name} · <Chip size="small" label={report.status} color={statusColor[report.status] ?? 'default'} sx={{ height: 18 }} /></Typography>
+              <Typography variant="caption" color="text.secondary">{fmtDate(report.planDate)} · {report.employee?.name} · <Chip size="small" label={statusLabel(report.status)} color={statusColor(report.status, 'plan')} sx={{ height: 18 }} /></Typography>
               {!report.report ? (
                 <Typography variant="body2" color="text.disabled" sx={{ mt: 2 }}>No report was filled in for this plan yet.</Typography>
               ) : (
@@ -511,7 +526,7 @@ export default function DashboardPage() {
                   <TableCell sx={{ fontWeight: 600 }}>{r.customer}</TableCell>
                   <TableCell><Typography variant="caption">{r.agency || '—'}</Typography></TableCell>
                   <TableCell><Typography variant="caption">{r.project || '—'}</Typography></TableCell>
-                  <TableCell align="right"><Typography variant="caption" sx={{ fontVariantNumeric: 'tabular-nums' }}>{money(r.value)}</Typography></TableCell>
+                  <TableCell align="right"><Typography variant="caption" sx={{ fontVariantNumeric: 'tabular-nums' }}>{formatMoney(r.value)}</Typography></TableCell>
                   <TableCell><Typography variant="caption">{r.sales || '—'}</Typography></TableCell>
                 </TableRow>
               ))}
@@ -533,8 +548,8 @@ export default function DashboardPage() {
                 ['Agency', holdInfo.agency],
                 ['Sales / Closer', [holdInfo.sales, holdInfo.closer].filter(Boolean).join(' / ')],
                 ['Project / Unit', [holdInfo.project, holdInfo.unit].filter(Boolean).join(' · ')],
-                ['Selling Price', holdInfo.value != null ? money(holdInfo.value) : ''],
-                ['Booking Fee', holdInfo.bookingFee != null ? money(holdInfo.bookingFee) : ''],
+                ['Selling Price', holdInfo.value != null ? formatMoney(holdInfo.value) : ''],
+                ['Booking Fee', holdInfo.bookingFee != null ? formatMoney(holdInfo.bookingFee) : ''],
                 ['Quota', holdInfo.quota],
                 ['Stage', 'Holding'],
                 ['Booking Date', holdInfo.bookingDate ? fmtDate(holdInfo.bookingDate) : ''],

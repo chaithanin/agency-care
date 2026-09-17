@@ -8,6 +8,7 @@ import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
 import { api, errMsg } from '../api/client';
 import WorkflowTemplateSelector from './WorkflowTemplateSelector';
 import NextActionSection from './NextActionSection';
+import LoadError from './LoadError';
 
 interface Step { key: string; label: string; done: boolean; manual?: boolean }
 interface ChecklistItem { key: string; label: string; done: boolean }
@@ -79,7 +80,8 @@ export default function VisitWorkflowPanel({
   };
 
   if (loading && !wf) return <Paper sx={{ p: 2, mb: 2, textAlign: 'center' }}><CircularProgress size={22} /></Paper>;
-  if (!wf) return null;
+  // the primary load failed — say so instead of silently rendering nothing
+  if (!wf) return err ? <LoadError what="the visit workflow" error={err} onRetry={load} /> : null;
 
   return (
     <Paper sx={{ p: 2, mb: 2 }}>

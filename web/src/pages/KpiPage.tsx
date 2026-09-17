@@ -26,7 +26,6 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
-  CircularProgress,
   useMediaQuery,
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -37,6 +36,13 @@ import { PdfExportButton } from '../utils/pdf';
 import { useT } from '../i18n';
 import { useAuth } from '../auth/AuthContext';
 import { ddmmyy } from '../utils/exportName';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
+import { formatDate, formatMoney } from '../utils/format';
+
+/** "Sep 2026" for a YYYY-MM period. */
+const periodLabel = (p: string) => formatDate(`${p}-01T00:00:00`, { month: 'short', year: 'numeric' });
 
 // ─── Period helpers ───────────────────────────────────────────────────────────
 
@@ -183,7 +189,7 @@ function SalesKpiView({ kpi }: { kpi: EmployeeKpi }) {
           <MetricCard label={t('kpi.followup')} actual={kpi.followupActual} />
         </Grid>
         <Grid item xs={12} sm={6} md={3}>
-          <MetricCard label={t('kpi.sales')} actual={isNaN(salesNum) ? 0 : salesNum} suffix=" THB" />
+          <MetricCard label={t('kpi.sales')} actual={formatMoney(isNaN(salesNum) ? 0 : salesNum)} />
         </Grid>
       </Grid>
       {/* Activity breakdown */}
@@ -235,15 +241,19 @@ function TeamKpiTable({
   const [drill, setDrill] = useState<{ name: string; label: string } | null>(null);
   const [drillRows, setDrillRows] = useState<{ date: string; agency: string; code: string; detail: string; status: string }[]>([]);
   const [drillLoading, setDrillLoading] = useState(false);
+  const [drillError, setDrillError] = useState('');
+  const [drillArgs, setDrillArgs] = useState<{ r: TeamKpiRow; type: string; label: string } | null>(null);
   const openDrill = async (r: TeamKpiRow, type: string, label: string) => {
     if (!r.employeeId || !r.period) return;
-    setDrill({ name: r.employee?.name ?? '', label }); setDrillRows([]); setDrillLoading(true);
+    setDrill({ name: r.employee?.name ?? '', label }); setDrillRows([]); setDrillLoading(true); setDrillError('');
+    setDrillArgs({ r, type, label });
     try {
       const { data } = await api.get<typeof drillRows>(`/kpi/employee/${r.employeeId}/activities`, { params: { period: r.period, type } });
       setDrillRows(data ?? []);
-    } catch { setDrillRows([]); }
+    } catch (e) { setDrillRows([]); setDrillError(errMsg(e)); }
     setDrillLoading(false);
   };
+  const hasFilters = !!(searchQ || dateRangeStart || dateRangeEnd);
   const numCell = (r: TeamKpiRow, val: number, type: string, label: string) => (
     <Typography variant="body2" onClick={() => val > 0 && openDrill(r, type, label)}
       sx={{ cursor: val > 0 ? 'pointer' : 'default', color: val > 0 ? 'primary.main' : 'text.disabled', fontWeight: val > 0 ? 700 : 400, textDecoration: val > 0 ? 'underline' : 'none' }}>
@@ -323,14 +333,16 @@ function TeamKpiTable({
                   {numCell(r, r.followupActual, 'followup', t('kpi.followup'))}
                 </Box>
                 <Typography variant="caption" color="text.secondary">
-                  {t('kpi.sales')}: <Typography component="span" variant="caption" color="text.primary" fontWeight={700}>{isNaN(salesNum) ? 0 : salesNum.toLocaleString()}</Typography>
+                  {t('kpi.sales')}: <Typography component="span" variant="caption" color="text.primary" fontWeight={700}>{formatMoney(isNaN(salesNum) ? 0 : salesNum)}</Typography>
                 </Typography>
               </Stack>
             </Paper>
           );
         })}
         {filtered.length === 0 && (
-          <Typography variant="body2" color="text.secondary" align="center" sx={{ py: 2 }}>—</Typography>
+          hasFilters
+            ? <EmptyState title="No matching sellers" message="Try a different name or month range, or clear the filters." />
+            : <EmptyState title="No seller KPIs yet" message="Seller results for this month will show here." />
         )}
       </Stack>
     ) : (
@@ -380,7 +392,7 @@ function TeamKpiTable({
                 <TableCell align="center">{numCell(r, r.customerCount ?? 0, 'customer', t('kpi.customerCount'))}</TableCell>
                 <TableCell align="center">{numCell(r, r.holdingCount ?? 0, 'followup_hold', t('kpi.holdingCount'))}</TableCell>
                 <TableCell align="center">{numCell(r, r.followupActual, 'followup', t('kpi.followup'))}</TableCell>
-                <TableCell align="right">{isNaN(salesNum) ? 0 : salesNum.toLocaleString()}</TableCell>
+                <TableCell align="right">{formatMoney(isNaN(salesNum) ? 0 : salesNum)}</TableCell>
                 {canSetTarget && (
                   <TableCell align="center">
                     <Button size="small" onClick={() => onSetTarget?.(r)}>Set</Button>
@@ -391,8 +403,10 @@ function TeamKpiTable({
           })}
           {filtered.length === 0 && (
             <TableRow>
-              <TableCell colSpan={9} align="center">
-                <Typography variant="body2" color="text.secondary">—</Typography>
+              <TableCell colSpan={canSetTarget ? 10 : 9} sx={{ p: 0 }}>
+                {hasFilters
+                  ? <EmptyState title="No matching sellers" message="Try a different name or month range, or clear the filters." />
+                  : <EmptyState title="No seller KPIs yet" message="Seller results for this month will show here." />}
               </TableCell>
             </TableRow>
           )}
@@ -404,15 +418,18 @@ function TeamKpiTable({
     <Dialog open={!!drill} onClose={() => setDrill(null)} maxWidth="md" fullWidth>
       <DialogTitle>{drill?.name} — {drill?.label} ({drillRows.length})</DialogTitle>
       <DialogContent dividers>
-        {drillLoading ? <Box p={3} textAlign="center"><CircularProgress /></Box> : drillRows.length === 0 ? (
-          <Typography color="text.secondary" align="center" sx={{ py: 3 }}>No data</Typography>
+        {drillError && !drillLoading ? (
+          <LoadError what="these records" error={drillError} compact onRetry={() => drillArgs && openDrill(drillArgs.r, drillArgs.type, drillArgs.label)} />
+        ) : !drillLoading && drillRows.length === 0 ? (
+          <EmptyState title="No records" message="Nothing was logged for this figure in the selected month." />
         ) : (
           <Table size="small">
             <TableHead><TableRow><TableCell>Date</TableCell><TableCell>Agency</TableCell><TableCell>Details</TableCell></TableRow></TableHead>
             <TableBody>
+              {drillLoading && <TableSkeleton rows={5} cols={3} />}
               {drillRows.map((d, i) => (
                 <TableRow key={i}>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{d.date ? new Date(d.date).toLocaleDateString('th-TH') : '—'}</TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(d.date)}</TableCell>
                   <TableCell>{d.agency} <Typography component="span" variant="caption" color="text.secondary">{d.code}</Typography></TableCell>
                   <TableCell>{d.detail || '—'}</TableCell>
                 </TableRow>
@@ -458,8 +475,7 @@ function OrgSummarySection({ org }: { org: OrgKpi }) {
         <Grid item xs={12} sm={6} md={4}>
           <MetricCard
             label={t('kpi.sales')}
-            actual={isNaN(totalSalesNum) ? 0 : totalSalesNum}
-            suffix={t('kpi.bahtSuffix')}
+            actual={formatMoney(isNaN(totalSalesNum) ? 0 : totalSalesNum)}
           />
         </Grid>
       </Grid>
@@ -521,8 +537,7 @@ export default function KpiPage() {
         setTeamKpi(Array.isArray(teamRes.data) ? teamRes.data : []);
       }
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Failed to load KPI data';
-      setError(msg);
+      setError(errMsg(e));
     } finally {
       setLoading(false);
     }
@@ -555,7 +570,7 @@ export default function KpiPage() {
             >
               {periods.map((p) => (
                 <MenuItem key={p} value={p}>
-                  {p}
+                  {periodLabel(p)}
                 </MenuItem>
               ))}
             </Select>
@@ -573,15 +588,11 @@ export default function KpiPage() {
         </Stack>
       </Stack>
 
-      {/* Loading bar */}
-      {loading && <LinearProgress sx={{ mb: 2 }} />}
+      {/* Loading */}
+      {loading && <CardSkeleton count={3} height={130} />}
 
       {/* Error */}
-      {error && (
-        <Alert severity="error" sx={{ mb: 2 }}>
-          {error}
-        </Alert>
-      )}
+      {error && !loading && <LoadError what="KPI data" error={error} onRetry={loadData} />}
 
       {/* Sales view: 4 personal KPI metric cards */}
       {activeRole === 'sales' && myKpi && !loading && (
@@ -818,9 +829,7 @@ export default function KpiPage() {
 
       {/* Empty state */}
       {!loading && !error && !myKpi && teamKpi.length === 0 && !orgKpi && (
-        <Typography color="text.secondary" sx={{ mt: 2 }}>
-          {t('kpi.noData')}
-        </Typography>
+        <EmptyState title="No KPI data for this month" message="Pick another month, or set KPI targets for your team to start tracking." />
       )}
 
       {targetFor && (
@@ -846,7 +855,10 @@ function SetTargetDialog({ row, period, onClose, onSaved }: {
   const [err, setErr] = useState('');
   const upd = (k: string, v: string) => setF((p) => ({ ...p, [k]: Number(v) }));
 
+  const LABELS: Record<string, string> = { visitTarget: 'Visit target', newAgencyTarget: 'New agency target', followupTarget: 'Follow-up target', salesTarget: 'Sales target' };
   const save = async () => {
+    const bad = Object.entries(f).find(([, v]) => !Number.isFinite(v) || v < 0);
+    if (bad) { setErr(`${LABELS[bad[0]] ?? bad[0]} must be 0 or more.`); return; }
     setBusy(true); setErr('');
     try { await api.post(`/kpi/target/${row.employeeId}`, f, { params: { period } }); onSaved(); }
     catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
@@ -857,12 +869,12 @@ function SetTargetDialog({ row, period, onClose, onSaved }: {
       <DialogTitle>Set KPI Target — {row.employee?.name}</DialogTitle>
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
-        <Typography variant="caption" color="text.secondary" display="block" mb={1.5}>Period: {period}</Typography>
+        <Typography variant="caption" color="text.secondary" display="block" mb={1.5}>Period: {periodLabel(period)}</Typography>
         <Stack spacing={2}>
-          <TextField size="small" fullWidth type="number" label="Visit target" value={f.visitTarget} onChange={(e) => upd('visitTarget', e.target.value)} />
-          <TextField size="small" fullWidth type="number" label="New agency target" value={f.newAgencyTarget} onChange={(e) => upd('newAgencyTarget', e.target.value)} />
-          <TextField size="small" fullWidth type="number" label="Follow-up target" value={f.followupTarget} onChange={(e) => upd('followupTarget', e.target.value)} />
-          <TextField size="small" fullWidth type="number" label="Sales target (THB)" value={f.salesTarget} onChange={(e) => upd('salesTarget', e.target.value)} />
+          <TextField size="small" fullWidth type="number" label="Visit target" value={f.visitTarget} inputProps={{ min: 0 }} onChange={(e) => upd('visitTarget', e.target.value)} />
+          <TextField size="small" fullWidth type="number" label="New agency target" value={f.newAgencyTarget} inputProps={{ min: 0 }} onChange={(e) => upd('newAgencyTarget', e.target.value)} />
+          <TextField size="small" fullWidth type="number" label="Follow-up target" value={f.followupTarget} inputProps={{ min: 0 }} onChange={(e) => upd('followupTarget', e.target.value)} />
+          <TextField size="small" fullWidth type="number" label="Sales target (THB)" value={f.salesTarget} inputProps={{ min: 0 }} onChange={(e) => upd('salesTarget', e.target.value)} />
         </Stack>
       </DialogContent>
       <DialogActions>

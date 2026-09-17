@@ -3,7 +3,7 @@ import {
   Box, Typography, Button, Tab, Tabs, Chip, Dialog, DialogTitle, DialogContent,
   DialogActions, TextField, MenuItem, Grid, Card, CardContent, Stack, IconButton,
   Drawer, Stepper, Step, StepButton, FormControlLabel, Checkbox,
-  Slider, Alert, CircularProgress, Paper, Snackbar,
+  Slider, Alert, Paper, Snackbar,
 } from '@mui/material';
 import { DragDropContext, Droppable, Draggable, DropResult } from 'react-beautiful-dnd';
 import AddIcon from '@mui/icons-material/Add';
@@ -12,8 +12,14 @@ import TrendingUpIcon from '@mui/icons-material/TrendingUp';
 import GroupsIcon from '@mui/icons-material/Groups';
 import HandshakeIcon from '@mui/icons-material/Handshake';
 import StorefrontIcon from '@mui/icons-material/Storefront';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
+import EmptyState from '../components/EmptyState';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import LoadError from '../components/LoadError';
+import { CardSkeleton } from '../components/Skeletons';
+import { toast } from '../components/toast';
+import { formatDate, formatMoney } from '../utils/format';
+import { statusColor, statusLabel } from '../utils/status';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTip,
   FunnelChart, Funnel, LabelList, ResponsiveContainer,
@@ -107,23 +113,8 @@ const STEPS = [
 ];
 const TERMINAL = ['not_qualified', 'rejected'];
 
-const STATUS_COLOR: Record<string, 'default' | 'primary' | 'secondary' | 'success' | 'error' | 'info' | 'warning'> = {
-  new_lead: 'default', assigned: 'info', qualification: 'info',
-  contacted: 'info', appointment: 'primary', site_visit: 'primary',
-  evaluation: 'warning', approval: 'warning', agreement: 'warning',
-  onboarding: 'secondary', training: 'secondary', marketing_support: 'secondary',
-  first_sale: 'success', active_agency: 'success',
-  not_qualified: 'error', rejected: 'error',
-};
-
-const STATUS_LABEL: Record<string, string> = {
-  new_lead: 'New Lead', assigned: 'Assigned', qualification: 'Qualification',
-  contacted: 'Contacted', appointment: 'Appointment', site_visit: 'Site Visit',
-  evaluation: 'Evaluation', approval: 'Approval', agreement: 'Agreement',
-  onboarding: 'Onboarding', training: 'Training', marketing_support: 'Marketing',
-  first_sale: 'First Sale', active_agency: 'Active Agency',
-  not_qualified: 'Not Qualified', rejected: 'Rejected',
-};
+/** Every pipeline status, in order. Colors and labels come from statusColor / statusLabel (UX-009). */
+const ALL_STATUSES = [...STEPS.map((s) => s.key), ...TERMINAL];
 
 const SOURCES = ['Walk-in', 'Referral', 'Facebook', 'Event', 'Website', 'LINE', 'Other'];
 const CONTACT_RESULTS = [
@@ -163,10 +154,7 @@ function stepIdxOf(status: string) {
   return STEPS.find(s => s.key === status)?.stepIdx ?? 0;
 }
 
-function fmtDate(d?: string) {
-  if (!d) return '-';
-  return new Date(d).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' });
-}
+const fmtDate = (d?: string) => formatDate(d);
 
 // ── Pipeline Columns ─────────────────────────────────────────
 const PIPELINE_COLS = [
@@ -184,6 +172,7 @@ export default function AgencyAcquisitionPage() {
   const [tab, setTab] = useState(0);
   const [leads, setLeads] = useState<Lead[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [dash, setDash] = useState<DashData | null>(null);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [search, setSearch] = useState('');
@@ -194,7 +183,7 @@ export default function AgencyAcquisitionPage() {
   const [activeStep, setActiveStep] = useState(0);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    setLoading(true); setLoadError(null);
     try {
       const [leadsRes, dashRes, empRes] = await Promise.all([
         api.get('/acquisition/leads'),
@@ -204,17 +193,19 @@ export default function AgencyAcquisitionPage() {
       setLeads(leadsRes.data);
       setDash(dashRes.data);
       setEmployees(empRes.data);
-    } catch { /* ignore */ }
+    } catch (e) { setLoadError(errMsg(e)); }
     setLoading(false);
   }, []);
 
   useEffect(() => { load(); }, [load]);
 
   const openLead = async (lead: Lead) => {
-    const res = await api.get(`/acquisition/leads/${lead.id}`);
-    setSelected(res.data);
-    setActiveStep(stepIdxOf(res.data.status));
-    setDrawerOpen(true);
+    try {
+      const res = await api.get(`/acquisition/leads/${lead.id}`);
+      setSelected(res.data);
+      setActiveStep(stepIdxOf(res.data.status));
+      setDrawerOpen(true);
+    } catch (e) { toast.error(errMsg(e)); }
   };
 
   const searchWords = search.toLowerCase().split(/\s+/).filter(Boolean);
@@ -249,7 +240,9 @@ export default function AgencyAcquisitionPage() {
       </Tabs>
 
       {loading ? (
-        <Box sx={{ display: 'grid', placeItems: 'center', height: 200 }}><CircularProgress /></Box>
+        <CardSkeleton count={4} />
+      ) : loadError ? (
+        <LoadError what="acquisition leads" error={loadError} onRetry={load} />
       ) : (
         <>
           {/* ── Dashboard Tab ── */}
@@ -272,8 +265,8 @@ export default function AgencyAcquisitionPage() {
               />
               <TextField select size="small" value={filterStatus} onChange={e => setFilterStatus(e.target.value)} sx={{ minWidth: 160 }}>
                 <MenuItem value="all">All Statuses</MenuItem>
-                {Object.entries(STATUS_LABEL).map(([k, v]) => (
-                  <MenuItem key={k} value={k}>{v}</MenuItem>
+                {ALL_STATUSES.map((k) => (
+                  <MenuItem key={k} value={k}>{statusLabel(k)}</MenuItem>
                 ))}
               </TextField>
               <ExportPdfButton
@@ -287,7 +280,9 @@ export default function AgencyAcquisitionPage() {
                 {filteredLeads.length} records
               </Typography>
             </Stack>
-            <ListView leads={filteredLeads} onSelect={openLead} />
+            <ListView leads={filteredLeads} onSelect={openLead}
+              filtered={leads.length > 0} onClear={() => { setSearch(''); setFilterStatus('all'); }}
+              onCreate={() => setCreateOpen(true)} />
           </Box>
         </>
       )}
@@ -401,7 +396,7 @@ function DashboardView({ dash }: { dash: DashData | null }) {
               <Stack spacing={0.75}>
                 {Object.entries(dash.byStatus).filter(([, v]) => v > 0).map(([k, v]) => (
                   <Stack key={k} direction="row" justifyContent="space-between" alignItems="center">
-                    <Chip label={STATUS_LABEL[k] ?? k} size="small" color={STATUS_COLOR[k] ?? 'default'} sx={{ fontSize: 11 }} />
+                    <Chip label={statusLabel(k)} size="small" color={statusColor(k)} sx={{ fontSize: 11 }} />
                     <Typography fontWeight={700}>{v}</Typography>
                   </Stack>
                 ))}
@@ -439,7 +434,7 @@ function PipelineView({ leads, onSelect, onRefresh }: { leads: Lead[]; onSelect:
       setToastMsg(`Moved "${lead.agencyName}" to ${targetCol.label}`);
       onRefresh();
     } catch (err) {
-      setToastMsg(`Failed to update status: ${err}`);
+      setToastMsg(`Failed to update status: ${errMsg(err)}`);
     } finally {
       setDragging(false);
     }
@@ -494,7 +489,7 @@ function PipelineView({ leads, onSelect, onRefresh }: { leads: Lead[]; onSelect:
                                 <Typography fontSize={12} color="text.secondary" noWrap>{lead.contactPerson} · {lead.phone}</Typography>
                                 {lead.province && <Typography fontSize={11} color="text.secondary">{lead.province}</Typography>}
                                 <Stack direction="row" spacing={0.5} mt={0.5} alignItems="center">
-                                  <Chip label={STATUS_LABEL[lead.status]} size="small" color={STATUS_COLOR[lead.status] ?? 'default'} sx={{ fontSize: 10, height: 18 }} />
+                                  <Chip label={statusLabel(lead.status)} size="small" color={statusColor(lead.status)} sx={{ fontSize: 10, height: 18 }} />
                                   {lead.assignedTo && <Typography fontSize={11} color="text.secondary">{lead.assignedTo.name}</Typography>}
                                 </Stack>
                                 <Typography fontSize={11} color="text.disabled" mt={0.25}>{fmtDate(lead.createdAt)}</Typography>
@@ -527,12 +522,21 @@ function PipelineView({ leads, onSelect, onRefresh }: { leads: Lead[]; onSelect:
 }
 
 // ── List View ─────────────────────────────────────────────────
-function ListView({ leads, onSelect }: { leads: Lead[]; onSelect: (l: Lead) => void }) {
+function ListView({ leads, onSelect, filtered, onClear, onCreate }: {
+  leads: Lead[]; onSelect: (l: Lead) => void;
+  /** true when there are leads but the search/status filter hides them all */
+  filtered: boolean; onClear: () => void; onCreate: () => void;
+}) {
   return (
     <Box id="acquisition-table">
-      {leads.length === 0 && (
-        <Typography color="text.secondary" sx={{ textAlign: 'center', py: 6 }}>No data</Typography>
-      )}
+      {leads.length === 0 && (filtered ? (
+        <EmptyState title="No matching leads" message="Try other search words or clear the status filter.">
+          <Button size="small" onClick={onClear}>Clear filters</Button>
+        </EmptyState>
+      ) : (
+        <EmptyState title="No acquisition leads yet" message="Record a new agency lead to start tracking it through the pipeline."
+          onCreate={onCreate} createLabel="New Lead" />
+      ))}
       <Stack spacing={1}>
         {leads.map(lead => (
           <Card
@@ -556,7 +560,7 @@ function ListView({ leads, onSelect }: { leads: Lead[]; onSelect: (l: Lead) => v
                   <Typography variant="body2">{lead.source}</Typography>
                 </Grid>
                 <Grid item xs={6} sm={2}>
-                  <Chip label={STATUS_LABEL[lead.status] ?? lead.status} size="small" color={STATUS_COLOR[lead.status] ?? 'default'} />
+                  <Chip label={statusLabel(lead.status)} size="small" color={statusColor(lead.status)} />
                 </Grid>
                 <Grid item xs={6} sm={2}>
                   <Typography variant="caption" color="text.secondary">Sale</Typography>
@@ -576,17 +580,22 @@ function CreateLeadDialog({ open, onClose, onCreated, employees = [] }: { open: 
   const init = { agencyName: '', contactPerson: '', phone: '', email: '', province: '', facebook: '', website: '', source: 'Walk-in', notes: '', assignedToId: '' };
   const [form, setForm] = useState(init);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
 
   const set = (k: string) => (e: any) => setForm(f => ({ ...f, [k]: e.target.value }));
 
   const submit = async () => {
-    if (!form.agencyName || !form.contactPerson || !form.phone) return;
-    setSaving(true);
+    if (!form.agencyName.trim()) { setError("Enter the agency's name"); return; }
+    if (!form.contactPerson.trim()) { setError('Enter the contact person'); return; }
+    if (!form.phone.trim()) { setError("Enter the agency's phone number"); return; }
+    setSaving(true); setError('');
     try {
       await api.post('/acquisition/leads', form);
       onCreated();
       onClose();
       setForm(init);
+    } catch (e) {
+      setError(errMsg(e));
     } finally { setSaving(false); }
   };
 
@@ -594,10 +603,11 @@ function CreateLeadDialog({ open, onClose, onCreated, employees = [] }: { open: 
     <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
       <DialogTitle>+ New Lead</DialogTitle>
       <DialogContent>
+        {error && <Alert severity="error" sx={{ mt: 1 }} onClose={() => setError('')}>{error}</Alert>}
         <Grid container spacing={2} sx={{ mt: 0.5 }}>
-          <Grid item xs={12}><TextField label="Agency Name *" fullWidth size="small" value={form.agencyName} onChange={set('agencyName')} /></Grid>
-          <Grid item xs={12} sm={6}><TextField label="Contact Person *" fullWidth size="small" value={form.contactPerson} onChange={set('contactPerson')} /></Grid>
-          <Grid item xs={12} sm={6}><TextField label="Phone *" fullWidth size="small" value={form.phone} onChange={set('phone')} /></Grid>
+          <Grid item xs={12}><TextField label="Agency Name" required fullWidth size="small" value={form.agencyName} onChange={set('agencyName')} /></Grid>
+          <Grid item xs={12} sm={6}><TextField label="Contact Person" required fullWidth size="small" value={form.contactPerson} onChange={set('contactPerson')} /></Grid>
+          <Grid item xs={12} sm={6}><TextField label="Phone" required fullWidth size="small" value={form.phone} onChange={set('phone')} /></Grid>
           <Grid item xs={12} sm={6}><TextField label="Email" fullWidth size="small" value={form.email} onChange={set('email')} /></Grid>
           <Grid item xs={12} sm={6}><TextField label="Province" fullWidth size="small" value={form.province} onChange={set('province')} /></Grid>
           <Grid item xs={12} sm={6}><TextField label="Facebook" fullWidth size="small" value={form.facebook} onChange={set('facebook')} /></Grid>
@@ -618,7 +628,7 @@ function CreateLeadDialog({ open, onClose, onCreated, employees = [] }: { open: 
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="contained" onClick={submit} disabled={saving || !form.agencyName || !form.contactPerson || !form.phone}>
+        <Button variant="contained" onClick={submit} disabled={saving}>
           {saving ? 'Saving...' : 'Save'}
         </Button>
       </DialogActions>
@@ -642,7 +652,7 @@ function LeadDetailDrawer({ lead, employees, activeStep, setActiveStep, onClose,
           <Box>
             <Typography variant="h6" fontWeight={700}>{lead.agencyName}</Typography>
             <Stack direction="row" spacing={1} alignItems="center" mt={0.5}>
-              <Chip label={STATUS_LABEL[lead.status] ?? lead.status} size="small" color={STATUS_COLOR[lead.status] ?? 'default'} />
+              <Chip label={statusLabel(lead.status)} size="small" color={statusColor(lead.status)} />
               {lead.isDuplicate && <Chip label="⚠️ Duplicate" size="small" color="warning" />}
               <Typography variant="caption" color="text.secondary">{lead.contactPerson} · {lead.phone}</Typography>
             </Stack>
@@ -723,6 +733,7 @@ function StepLeadInfo({ lead, onRefresh }: { lead: Lead; onRefresh: () => void }
   const save = async () => {
     setSaving(true);
     try { await api.patch(`/acquisition/leads/${lead.id}`, form); onRefresh(); setEdit(false); }
+    catch (e) { toast.error(errMsg(e)); }
     finally { setSaving(false); }
   };
 
@@ -780,6 +791,7 @@ function StepAssign({ lead, employees, onRefresh }: { lead: Lead; employees: Emp
   const save = async () => {
     setSaving(true);
     try { await api.post(`/acquisition/leads/${lead.id}/assign`, { employeeId: empId }); onRefresh(); }
+    catch (e) { toast.error(errMsg(e)); }
     finally { setSaving(false); }
   };
   return (
@@ -810,8 +822,11 @@ function StepQualification({ lead, onRefresh }: { lead: Lead; onRefresh: () => v
   });
   const [saving, setSaving] = useState(false);
   const save = async () => {
+    if (!form.result) { toast.error('Choose the assessment result'); return; }
+    if (form.agentCount !== '' && Number(form.agentCount) < 0) { toast.error('Number of Agents cannot be negative'); return; }
     setSaving(true);
     try { await api.post(`/acquisition/leads/${lead.id}/qualify`, form); onRefresh(); }
+    catch (e) { toast.error(errMsg(e)); }
     finally { setSaving(false); }
   };
   return (
@@ -832,12 +847,12 @@ function StepQualification({ lead, onRefresh }: { lead: Lead; onRefresh: () => v
           ))}
         </Grid>
         <Grid container spacing={1.5}>
-          <Grid item xs={6}><TextField label="Number of Agents" size="small" fullWidth type="number" value={form.agentCount} onChange={e => setForm(p => ({ ...p, agentCount: e.target.value }))} /></Grid>
+          <Grid item xs={6}><TextField label="Number of Agents" size="small" fullWidth type="number" inputProps={{ min: 0 }} value={form.agentCount} onChange={e => setForm(p => ({ ...p, agentCount: e.target.value }))} /></Grid>
           <Grid item xs={6}><TextField label="Property Type" size="small" fullWidth value={form.propertyType} onChange={e => setForm(p => ({ ...p, propertyType: e.target.value }))} /></Grid>
           <Grid item xs={12}><TextField label="Service Area" size="small" fullWidth value={form.serviceArea} onChange={e => setForm(p => ({ ...p, serviceArea: e.target.value }))} /></Grid>
           <Grid item xs={12}><TextField label="Notes" size="small" fullWidth multiline rows={2} value={form.notes} onChange={e => setForm(p => ({ ...p, notes: e.target.value }))} /></Grid>
         </Grid>
-        <TextField select fullWidth size="small" label="Assessment Result *" value={form.result} onChange={e => setForm(p => ({ ...p, result: e.target.value }))}>
+        <TextField select fullWidth size="small" label="Assessment Result" required value={form.result} onChange={e => setForm(p => ({ ...p, result: e.target.value }))}>
           <MenuItem value="qualified">✅ Qualified</MenuItem>
           <MenuItem value="not_qualified">❌ Not Qualified</MenuItem>
           <MenuItem value="need_info">❓ Need More Information</MenuItem>
@@ -853,9 +868,10 @@ function StepContact({ lead, onRefresh }: { lead: Lead; onRefresh: () => void })
   const [form, setForm] = useState({ contactDate: new Date().toISOString().slice(0, 10), result: '', contactedBy: '', notes: '' });
   const [saving, setSaving] = useState(false);
   const save = async () => {
-    if (!form.result) return;
+    if (!form.result) { toast.error('Choose the call result'); return; }
     setSaving(true);
     try { await api.post(`/acquisition/leads/${lead.id}/contacts`, form); onRefresh(); setForm(f => ({ ...f, result: '', notes: '' })); }
+    catch (e) { toast.error(errMsg(e)); }
     finally { setSaving(false); }
   };
   return (
@@ -880,7 +896,7 @@ function StepContact({ lead, onRefresh }: { lead: Lead; onRefresh: () => void })
         <Grid container spacing={1.5}>
           <Grid item xs={12} sm={6}><TextField label="Date" size="small" fullWidth type="date" value={form.contactDate} onChange={e => setForm(f => ({ ...f, contactDate: e.target.value }))} InputLabelProps={{ shrink: true }} /></Grid>
           <Grid item xs={12} sm={6}>
-            <TextField select fullWidth size="small" label="Call Result *" value={form.result} onChange={e => setForm(f => ({ ...f, result: e.target.value }))}>
+            <TextField select fullWidth size="small" label="Call Result" required value={form.result} onChange={e => setForm(f => ({ ...f, result: e.target.value }))}>
               {CONTACT_RESULTS.map(r => <MenuItem key={r.value} value={r.value}>{r.label}</MenuItem>)}
             </TextField>
           </Grid>
@@ -898,9 +914,10 @@ function StepAppointment({ lead, onRefresh }: { lead: Lead; onRefresh: () => voi
   const [form, setForm] = useState({ type: '', apptDate: new Date().toISOString().slice(0, 16), location: '', attendees: '', notes: '' });
   const [saving, setSaving] = useState(false);
   const save = async () => {
-    if (!form.type) return;
+    if (!form.type) { toast.error('Choose the appointment type'); return; }
     setSaving(true);
     try { await api.post(`/acquisition/leads/${lead.id}/appointments`, form); onRefresh(); setForm(f => ({ ...f, type: '', location: '', notes: '' })); }
+    catch (e) { toast.error(errMsg(e)); }
     finally { setSaving(false); }
   };
   return (
@@ -924,7 +941,7 @@ function StepAppointment({ lead, onRefresh }: { lead: Lead; onRefresh: () => voi
       <Section title="Create Appointment">
         <Grid container spacing={1.5}>
           <Grid item xs={12} sm={6}>
-            <TextField select fullWidth size="small" label="Appointment Type *" value={form.type} onChange={e => setForm(f => ({ ...f, type: e.target.value }))}>
+            <TextField select fullWidth size="small" label="Appointment Type" required value={form.type} onChange={e => setForm(f => ({ ...f, type: e.target.value }))}>
               {APPT_TYPES.map(t => <MenuItem key={t.value} value={t.value}>{t.label}</MenuItem>)}
             </TextField>
           </Grid>
@@ -949,6 +966,7 @@ function StepSiteVisit({ lead, onRefresh }: { lead: Lead; onRefresh: () => void 
   const save = async () => {
     setSaving(true);
     try { await api.post(`/acquisition/leads/${lead.id}/site-visits`, form); onRefresh(); }
+    catch (e) { toast.error(errMsg(e)); }
     finally { setSaving(false); }
   };
   return (
@@ -988,6 +1006,7 @@ function StepEvaluation({ lead, onRefresh }: { lead: Lead; onRefresh: () => void
   const save = async () => {
     setSaving(true);
     try { await api.patch(`/acquisition/leads/${lead.id}/evaluation`, { ...scores, notes }); onRefresh(); }
+    catch (e) { toast.error(errMsg(e)); }
     finally { setSaving(false); }
   };
   return (
@@ -1020,16 +1039,17 @@ function StepApproval({ lead, onRefresh }: { lead: Lead; onRefresh: () => void }
   const [form, setForm] = useState({ decision: lead.approvalDecision ?? '', notes: lead.approvalNotes ?? '', rejectReason: lead.rejectReason ?? '' });
   const [saving, setSaving] = useState(false);
   const save = async () => {
-    if (!form.decision) return;
+    if (!form.decision) { toast.error('Choose a decision'); return; }
     setSaving(true);
     try { await api.patch(`/acquisition/leads/${lead.id}/approval`, form); onRefresh(); }
+    catch (e) { toast.error(errMsg(e)); }
     finally { setSaving(false); }
   };
   return (
     <Section title="Approve / Reject">
       {lead.evalTotalScore !== undefined && <Alert severity="info" sx={{ mb: 1.5 }}>Evaluation Score: {lead.evalTotalScore}/70</Alert>}
       <Stack spacing={1.5}>
-        <TextField select fullWidth size="small" label="Decision *" value={form.decision} onChange={e => setForm(f => ({ ...f, decision: e.target.value }))}>
+        <TextField select fullWidth size="small" label="Decision" required value={form.decision} onChange={e => setForm(f => ({ ...f, decision: e.target.value }))}>
           <MenuItem value="approved">✅ Approved (Active Prospect)</MenuItem>
           <MenuItem value="rejected">❌ Rejected</MenuItem>
         </TextField>
@@ -1056,6 +1076,7 @@ function StepAgreement({ lead, onRefresh }: { lead: Lead; onRefresh: () => void 
   const save = async () => {
     setSaving(true);
     try { await api.patch(`/acquisition/leads/${lead.id}/agreement`, form); onRefresh(); }
+    catch (e) { toast.error(errMsg(e)); }
     finally { setSaving(false); }
   };
   return (
@@ -1082,6 +1103,7 @@ function StepOnboarding({ lead, onRefresh }: { lead: Lead; onRefresh: () => void
   const save = async () => {
     setSaving(true);
     try { await api.patch(`/acquisition/leads/${lead.id}/onboarding`, { checklist }); onRefresh(); }
+    catch (e) { toast.error(errMsg(e)); }
     finally { setSaving(false); }
   };
   return (
@@ -1111,8 +1133,10 @@ function StepTraining({ lead, onRefresh }: { lead: Lead; onRefresh: () => void }
   });
   const [saving, setSaving] = useState(false);
   const save = async () => {
+    if (form.score !== '' && (Number(form.score) < 0 || Number(form.score) > 100)) { toast.error('Post-Training Score must be between 0 and 100'); return; }
     setSaving(true);
     try { await api.patch(`/acquisition/leads/${lead.id}/training`, form); onRefresh(); }
+    catch (e) { toast.error(errMsg(e)); }
     finally { setSaving(false); }
   };
   return (
@@ -1121,7 +1145,7 @@ function StepTraining({ lead, onRefresh }: { lead: Lead; onRefresh: () => void }
         <Grid item xs={12} sm={6}><TextField label="Training Date" size="small" fullWidth type="date" value={form.date} onChange={e => setForm(f => ({ ...f, date: e.target.value }))} InputLabelProps={{ shrink: true }} /></Grid>
         <Grid item xs={12} sm={6}><TextField label="Trainer" size="small" fullWidth value={form.trainer} onChange={e => setForm(f => ({ ...f, trainer: e.target.value }))} /></Grid>
         <Grid item xs={12}><TextField label="Training Topics" size="small" fullWidth multiline rows={2} value={form.topics} onChange={e => setForm(f => ({ ...f, topics: e.target.value }))} /></Grid>
-        <Grid item xs={12} sm={6}><TextField label="Post-Training Score (0-100)" size="small" fullWidth type="number" value={form.score} onChange={e => setForm(f => ({ ...f, score: e.target.value }))} /></Grid>
+        <Grid item xs={12} sm={6}><TextField label="Post-Training Score (0-100)" size="small" fullWidth type="number" inputProps={{ min: 0, max: 100 }} value={form.score} onChange={e => setForm(f => ({ ...f, score: e.target.value }))} /></Grid>
         <Grid item xs={12}><FormControlLabel control={<Checkbox checked={form.certified} onChange={e => setForm(f => ({ ...f, certified: e.target.checked }))} />} label="Certificate Issued" /></Grid>
       </Grid>
       <SaveBtn onClick={save} saving={saving} />
@@ -1134,9 +1158,11 @@ function StepMarketing({ lead, onRefresh }: { lead: Lead; onRefresh: () => void 
   const [form, setForm] = useState({ type: '', quantity: '', notes: '', deliveredAt: new Date().toISOString().slice(0, 10) });
   const [saving, setSaving] = useState(false);
   const save = async () => {
-    if (!form.type) return;
+    if (!form.type) { toast.error('Choose the marketing support type'); return; }
+    if (form.quantity !== '' && Number(form.quantity) < 0) { toast.error('Quantity cannot be negative'); return; }
     setSaving(true);
     try { await api.post(`/acquisition/leads/${lead.id}/marketing`, form); onRefresh(); setForm(f => ({ ...f, type: '', quantity: '', notes: '' })); }
+    catch (e) { toast.error(errMsg(e)); }
     finally { setSaving(false); }
   };
   return (
@@ -1160,11 +1186,11 @@ function StepMarketing({ lead, onRefresh }: { lead: Lead; onRefresh: () => void 
       <Section title="Add Marketing Support">
         <Grid container spacing={1.5}>
           <Grid item xs={12} sm={5}>
-            <TextField select fullWidth size="small" label="Type *" value={form.type} onChange={e => setForm(f => ({ ...f, type: e.target.value }))}>
+            <TextField select fullWidth size="small" label="Type" required value={form.type} onChange={e => setForm(f => ({ ...f, type: e.target.value }))}>
               {MARKETING_TYPES.map(t => <MenuItem key={t} value={t}>{t}</MenuItem>)}
             </TextField>
           </Grid>
-          <Grid item xs={6} sm={3}><TextField label="Quantity" size="small" fullWidth type="number" value={form.quantity} onChange={e => setForm(f => ({ ...f, quantity: e.target.value }))} /></Grid>
+          <Grid item xs={6} sm={3}><TextField label="Quantity" size="small" fullWidth type="number" inputProps={{ min: 0 }} value={form.quantity} onChange={e => setForm(f => ({ ...f, quantity: e.target.value }))} /></Grid>
           <Grid item xs={6} sm={4}><TextField label="Delivery Date" size="small" fullWidth type="date" value={form.deliveredAt} onChange={e => setForm(f => ({ ...f, deliveredAt: e.target.value }))} InputLabelProps={{ shrink: true }} /></Grid>
           <Grid item xs={12}><TextField label="Notes" size="small" fullWidth value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} /></Grid>
         </Grid>
@@ -1182,8 +1208,11 @@ function StepFirstSale({ lead, onRefresh }: { lead: Lead; onRefresh: () => void 
   });
   const [saving, setSaving] = useState(false);
   const save = async () => {
+    if (form.units !== '' && Number(form.units) < 0) { toast.error('Number of Units cannot be negative'); return; }
+    if (form.value !== '' && Number(form.value) < 0) { toast.error('Value cannot be negative'); return; }
     setSaving(true);
     try { await api.post(`/acquisition/leads/${lead.id}/first-sale`, form); onRefresh(); }
+    catch (e) { toast.error(errMsg(e)); }
     finally { setSaving(false); }
   };
   if (lead.firstSaleDate) {
@@ -1193,7 +1222,7 @@ function StepFirstSale({ lead, onRefresh }: { lead: Lead; onRefresh: () => void 
           First sale recorded — {fmtDate(lead.firstSaleDate)}
           {lead.firstSaleProject && ` · ${lead.firstSaleProject}`}
           {lead.firstSaleUnits && ` · ${lead.firstSaleUnits} units`}
-          {lead.firstSaleValue && ` · THB ${Number(lead.firstSaleValue).toLocaleString()}`}
+          {lead.firstSaleValue && ` · ${formatMoney(lead.firstSaleValue)}`}
         </Alert>
       </Section>
     );
@@ -1206,8 +1235,8 @@ function StepFirstSale({ lead, onRefresh }: { lead: Lead; onRefresh: () => void 
       <Grid container spacing={1.5}>
         <Grid item xs={12} sm={6}><TextField label="Sale Date" size="small" fullWidth type="date" value={form.date} onChange={e => setForm(f => ({ ...f, date: e.target.value }))} InputLabelProps={{ shrink: true }} /></Grid>
         <Grid item xs={12} sm={6}><TextField label="Project" size="small" fullWidth value={form.project} onChange={e => setForm(f => ({ ...f, project: e.target.value }))} /></Grid>
-        <Grid item xs={6}><TextField label="Number of Units" size="small" fullWidth type="number" value={form.units} onChange={e => setForm(f => ({ ...f, units: e.target.value }))} /></Grid>
-        <Grid item xs={6}><TextField label="Value (THB)" size="small" fullWidth type="number" value={form.value} onChange={e => setForm(f => ({ ...f, value: e.target.value }))} /></Grid>
+        <Grid item xs={6}><TextField label="Number of Units" size="small" fullWidth type="number" inputProps={{ min: 0 }} value={form.units} onChange={e => setForm(f => ({ ...f, units: e.target.value }))} /></Grid>
+        <Grid item xs={6}><TextField label="Value (THB)" size="small" fullWidth type="number" inputProps={{ min: 0 }} value={form.value} onChange={e => setForm(f => ({ ...f, value: e.target.value }))} /></Grid>
       </Grid>
       <SaveBtn onClick={save} saving={saving} />
     </Section>

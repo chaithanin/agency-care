@@ -15,6 +15,10 @@ import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { api, errMsg } from '../api/client';
 import { toast } from '../components/toast';
 import { useAuth } from '../auth/AuthContext';
+import { statusColor } from '../utils/status';
+import { formatDate } from '../utils/format';
+import LoadError from '../components/LoadError';
+import { CardSkeleton } from '../components/Skeletons';
 
 /** ไฟล์แนบ: ของใหม่เก็บเป็น path (private bucket), ของเก่าอาจเป็น url ตรง */
 interface Attach { path?: string; url?: string; name?: string; size?: number; mime?: string }
@@ -46,13 +50,11 @@ const CAT_LABEL: Record<string, string> = {
   bank: 'Bank Campaign', commission: 'Commission Campaign',
   limited_time: 'Limited Time Offer', other: 'Other',
 };
-const STATUS_META: Record<string, { label: string; color: any }> = {
-  draft: { label: 'Draft', color: 'default' },
-  scheduled: { label: 'Upcoming', color: 'info' },
-  active: { label: 'Active', color: 'success' },
-  expired: { label: 'Expired', color: 'error' },
-  cancelled: { label: 'Cancelled', color: 'default' },
+// Promotion-specific wording ("scheduled" reads as "Upcoming" here); colors come from the shared status map.
+const STATUS_LABEL: Record<string, string> = {
+  draft: 'Draft', scheduled: 'Upcoming', active: 'Active', expired: 'Expired', cancelled: 'Cancelled',
 };
+const statusMeta = (s: string) => ({ label: STATUS_LABEL[s] ?? STATUS_LABEL.draft, color: statusColor(STATUS_LABEL[s] ? s : 'draft') });
 const PRIORITY_COLOR: Record<string, string> = { normal: '#0369A1', important: '#F59E0B', urgent: '#EF4444' };
 
 // สีประจำหมวด — ใช้เป็นภาพแทนเมื่อโปรฯ ไม่มีรูปปก (ตอนนี้ส่วนใหญ่ไม่มี การ์ดเลยจืด)
@@ -81,8 +83,8 @@ function periodProgress(start: string, end: string): number {
   return Math.min(100, Math.max(0, ((n - s) / (e - s)) * 100));
 }
 
-const fmt = (d?: string) =>
-  d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '—';
+// Promotion dates are calendar days stored at UTC midnight — format them in UTC so they never shift a day.
+const fmt = (d?: string) => formatDate(d, { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
 export default function PromotionsPage() {
   const { user } = useAuth();
@@ -95,6 +97,7 @@ export default function PromotionsPage() {
   const [dash, setDash] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
+  const [loadErr, setLoadErr] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [editing, setEditing] = useState<Promo | null>(null);
   const [detail, setDetail] = useState<Promo | null>(null);
@@ -129,7 +132,7 @@ export default function PromotionsPage() {
     if (category) params.category = category;
     if (search) params.search = search;
     api.get<Promo[]>('/promotions', { params })
-      .then((r) => setRows(r.data ?? [])).catch((e) => setErr(errMsg(e))).finally(() => setLoading(false));
+      .then((r) => { setRows(r.data ?? []); setLoadErr(null); }).catch((e) => setLoadErr(errMsg(e))).finally(() => setLoading(false));
     api.get('/promotions/dashboard').then((r) => setDash(r.data)).catch(() => {});
   }, [status, category, search]);
   useEffect(() => { load(); }, [load]);
@@ -138,7 +141,7 @@ export default function PromotionsPage() {
   const openId = sp.get('id');
   useEffect(() => {
     if (!openId) return;
-    api.get<Promo>(`/promotions/${openId}`).then((r) => setDetail(r.data)).catch(() => {});
+    api.get<Promo>(`/promotions/${openId}`).then((r) => setDetail(r.data)).catch((e) => setErr(errMsg(e)));
   }, [openId]);
 
   const publish = async (id: string) => {
@@ -214,7 +217,7 @@ export default function PromotionsPage() {
         </Stack>
       </Paper>
 
-      {loading ? <LinearProgress /> : rows.length === 0 ? (
+      {loadErr ? <LoadError what="promotions" error={loadErr} onRetry={load} /> : loading ? <CardSkeleton count={6} height={260} /> : rows.length === 0 ? (
         <Paper variant="outlined" sx={{ p: 6, textAlign: 'center', borderRadius: 2, borderStyle: 'dashed' }}>
           <CampaignIcon sx={{ fontSize: 42, color: 'text.disabled', mb: 1 }} />
           <Typography fontWeight={700} sx={{ mb: 0.5 }}>
@@ -232,7 +235,7 @@ export default function PromotionsPage() {
       ) : (
         <Grid container spacing={2}>
           {rows.map((p) => {
-            const st = STATUS_META[p.status] ?? STATUS_META.draft;
+            const st = statusMeta(p.status);
             const endingSoon = p.status === 'active' && p.daysLeft != null && p.daysLeft <= 7;
             const catColor = CAT_COLOR[p.category] ?? CAT_COLOR.other;
             const benefits = benefitsOf(p.discount);
@@ -374,7 +377,7 @@ export default function PromotionsPage() {
 function PromoDetail({ promo, onClose, onEdit }: { promo: Promo | null; onClose: () => void; onEdit?: (p: Promo) => void }) {
   const [templateOpen, setTemplateOpen] = useState(false);
   if (!promo) return null;
-  const st = STATUS_META[promo.status] ?? STATUS_META.draft;
+  const st = statusMeta(promo.status);
 
   const projectNames = (promo.projects ?? []).map((p) => p.name).join(', ') || 'All projects';
   const period = `${fmt(promo.startDate)} – ${promo.endDate ? fmt(promo.endDate) : 'Until further notice'}`;
@@ -405,7 +408,7 @@ function PromoDetail({ promo, onClose, onEdit }: { promo: Promo | null; onClose:
       const url = URL.createObjectURL(res.data as Blob);
       window.open(url, '_blank');
       setTimeout(() => URL.revokeObjectURL(url), 60000);
-    } catch { /* ignore */ }
+    } catch (e) { toast.error(errMsg(e)); }
   };
   const Block = ({ label, value }: { label: string; value?: any }) =>
     value ? (
@@ -684,7 +687,7 @@ function PromoFormDialog({ open, onClose, onSaved, editing }:
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
         <Stack spacing={2} sx={{ mt: 0.5 }}>
-          <TextField size="small" fullWidth label="Promotion Title *" value={f.title} onChange={(e) => upd('title', e.target.value)} />
+          <TextField size="small" fullWidth label="Promotion Title" required value={f.title} onChange={(e) => upd('title', e.target.value)} />
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
             <TextField size="small" fullWidth label="Promotion Code" value={f.promoCode} onChange={(e) => upd('promoCode', e.target.value)} />
             <TextField select size="small" fullWidth label="Category" value={f.category} onChange={(e) => upd('category', e.target.value)}>
@@ -695,9 +698,9 @@ function PromoFormDialog({ open, onClose, onSaved, editing }:
 
           <Divider><Typography variant="caption" color="text.secondary">Promotion Period — when it can actually be used</Typography></Divider>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-            <TextField size="small" fullWidth type="date" label="Start Date *" value={f.startDate}
+            <TextField size="small" fullWidth type="date" label="Start Date" required value={f.startDate}
               onChange={(e) => upd('startDate', e.target.value)} InputLabelProps={{ shrink: true }} />
-            <TextField size="small" fullWidth type="date" label={f.noEndDate ? 'End Date' : 'End Date *'} value={f.endDate}
+            <TextField size="small" fullWidth type="date" label="End Date" required={!f.noEndDate} value={f.endDate}
               disabled={f.noEndDate}
               onChange={(e) => upd('endDate', e.target.value)} InputLabelProps={{ shrink: true }}
               helperText={f.noEndDate ? 'Until further notice' : undefined} />
@@ -757,11 +760,11 @@ function PromoFormDialog({ open, onClose, onSaved, editing }:
           {f.cashBonusEnabled && (
             <Stack spacing={2} sx={{ pl: 1, borderLeft: '3px solid', borderColor: 'success.light' }}>
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-                <TextField size="small" fullWidth type="number" label="Cash Bonus Amount *" value={f.cashBonusAmount}
+                <TextField size="small" fullWidth type="number" label="Cash Bonus Amount" required inputProps={{ min: 0 }} value={f.cashBonusAmount}
                   onChange={(e) => upd('cashBonusAmount', e.target.value)}
-                  error={f.cashBonusAmount === '' || isNaN(Number(f.cashBonusAmount))}
-                  helperText={f.cashBonusAmount === '' ? 'Required — numeric' : undefined} />
-                <TextField size="small" sx={{ width: { sm: 130 } }} label="Currency *" value={f.cashBonusCurrency}
+                  error={f.cashBonusAmount === '' || isNaN(Number(f.cashBonusAmount)) || Number(f.cashBonusAmount) < 0}
+                  helperText={f.cashBonusAmount === '' ? 'Enter the cash bonus amount' : Number(f.cashBonusAmount) < 0 ? 'The amount can\'t be negative' : undefined} />
+                <TextField size="small" sx={{ width: { sm: 130 } }} label="Currency" required value={f.cashBonusCurrency}
                   onChange={(e) => upd('cashBonusCurrency', e.target.value)} error={!f.cashBonusCurrency.trim()} />
               </Stack>
               <TextField size="small" fullWidth multiline minRows={2} label="Payment Condition"

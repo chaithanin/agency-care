@@ -24,6 +24,14 @@ import CloudSyncIcon from '@mui/icons-material/CloudSync';
 import PeopleAltIcon from '@mui/icons-material/PeopleAlt';
 import { api, errMsg } from '../api/client';
 import { leadRegistration } from '../utils/leadRegistration';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import TablePager from '../components/TablePager';
+import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
+import { toast } from '../components/toast';
+import { usePref } from '../hooks/usePref';
+import { statusColor, statusLabel } from '../utils/status';
+import { formatDate, formatDateTime } from '../utils/format';
 
 interface Row {
   id: string; name: string; companyType?: string; languageTag?: string; primaryType: string; status: string;
@@ -58,7 +66,6 @@ const AGE_SHORTCUTS = [
   { l: '2-5 years', min: '24', max: '60' }, { l: '> 5 years', min: '60', max: '' },
 ];
 const langColor = (t?: string): any => ({ Eng: 'info', Tha: 'success', Rus: 'error', Ind: 'warning', Chi: 'secondary' }[t ?? ''] ?? 'default');
-const statusColor = (s: string): any => (s === 'active' ? 'success' : s === 'closed' ? 'default' : 'warning');
 const LOST_REASONS = ['Lost Price', 'Lost Competitor', 'No Budget', 'Not Interested', 'Duplicate'];
 
 function relTime(d?: string): { text: string; overdue: boolean } {
@@ -121,13 +128,15 @@ export default function CustomerManagementPage() {
   const [closeFor, setCloseFor] = useState<{ id: string; name: string } | null>(null);
   const [closeReason, setCloseReason] = useState('');
   const [closing, setClosing] = useState(false);
+  const [closeErr, setCloseErr] = useState('');
   const doCloseLead = async () => {
-    if (!closeFor || !closeReason) return;
-    setClosing(true);
+    if (!closeFor || closing) return;
+    if (!closeReason) { setCloseErr('Select the reason for closing this lead'); return; }
+    setClosing(true); setCloseErr('');
     try {
       await api.patch(`/customer-leads/${closeFor.id}`, { status: 'closed', lostReason: closeReason });
       setCloseFor(null); setCloseReason(''); load();
-    } catch (e) { setError(errMsg(e)); }
+    } catch (e) { setCloseErr(errMsg(e)); }
     finally { setClosing(false); }
   };
   const [opts, setOpts] = useState<{ types: string[]; sources: string[]; tags: string[]; groups: string[]; classifications: string[]; interestedIn: string[] }>({ types: [], sources: [], tags: [], groups: [], classifications: [], interestedIn: [] });
@@ -161,18 +170,22 @@ export default function CustomerManagementPage() {
   const fAgeMax = sp.get('ageMax') ?? '';
   const sort = sp.get('sort') ?? 'updatedAt';
   const dir = sp.get('dir') ?? 'desc';
+  // Server-side paging (UX-016) — rows beyond the first page used to be unreachable
+  const page = Math.max(0, (Number(sp.get('page')) || 1) - 1);
+  const [pageSize, setPageSize] = usePref<number>('customers.pageSize', 50);
   const [leftOpen, setLeftOpen] = useState(!isMobile);
   const [expanded, setExpanded] = useState<string | null>(null);
 
   const setParam = (k: string, v: string) => {
     const n = new URLSearchParams(sp);
     if (v) n.set(k, v); else n.delete(k);
+    if (k !== 'page') n.delete('page'); // any filter change starts again from the first page
     setSp(n, { replace: true });
   };
 
   const load = () => {
     setLoading(true); setError('');
-    const q: Record<string, string> = { primary, segment, scope, sort, dir };
+    const q: Record<string, string> = { primary, segment, scope, sort, dir, page: String(page + 1), limit: String(pageSize) };
     if (primary !== 'all') q.primaryType = primary;
     if (search) q.search = search;
     if (fType) q.type = fType;
@@ -226,21 +239,21 @@ export default function CustomerManagementPage() {
       const csv = '﻿' + [head.join(','), ...lines].join('\n');
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
       const a = document.createElement('a'); a.href = url; a.download = 'lead-registration.csv'; a.click(); URL.revokeObjectURL(url);
-    } catch (e) { setError(errMsg(e)); } finally { setExporting(false); }
+    } catch (e) { toast.error(errMsg(e)); } finally { setExporting(false); }
   };
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [sp]);
+  useEffect(() => { load(); /* eslint-disable-next-line */ }, [sp, pageSize]);
   useEffect(() => { api.get('/customer-leads/filter-options').then((r) => setOpts(r.data)).catch(() => {}); }, []);
   useEffect(() => { api.get('/employees').then((r) => setEmployees(r.data ?? [])).catch(() => {}); }, []);
 
   const importVenio = async () => {
     setImporting(true);
-    try { const r = await api.post<{ imported: number }>('/customer-leads/import-venio'); load(); setError(`Imported ${r.data.imported} records from Venio`); }
-    catch (e) { setError(errMsg(e)); } finally { setImporting(false); }
+    try { const r = await api.post<{ imported: number }>('/customer-leads/import-venio'); load(); toast.success(`Imported ${r.data.imported} records from Venio`); }
+    catch (e) { toast.error(errMsg(e)); } finally { setImporting(false); }
   };
 
   const toggleSort = (col: string) => {
     if (sort === col) setParam('dir', dir === 'asc' ? 'desc' : 'asc');
-    else { const n = new URLSearchParams(sp); n.set('sort', col); n.set('dir', 'asc'); setSp(n, { replace: true }); }
+    else { const n = new URLSearchParams(sp); n.set('sort', col); n.set('dir', 'asc'); n.delete('page'); setSp(n, { replace: true }); }
   };
 
   const counts = data?.counts ?? {};
@@ -248,6 +261,14 @@ export default function CustomerManagementPage() {
   const rows = (data?.items ?? []).filter(
     (r) => regFilter === 'all' || (!isAgencyRow(r) && !leadRegistration(r).complete),
   );
+  const filtersActive = !!(search || fType || fSource || fStatus || fOwnerTags || fClassification || fGroup || fOwner || fInterested
+    || fFollowup || fRecent || fFrom || fTo || fAgeMin || fAgeMax || primary !== 'all' || segment !== 'all' || regFilter !== 'all');
+  const clearFilters = () => {
+    const n = new URLSearchParams();
+    for (const k of ['scope', 'sort', 'dir', 'tab']) { const v = sp.get(k); if (v) n.set(k, v); }
+    setSp(n, { replace: true }); setRegFilter('all');
+  };
+  const visibleCols = 1 + COLUMNS.filter((c) => show(c.k)).length;
 
   return (
     <Box>
@@ -379,18 +400,22 @@ export default function CustomerManagementPage() {
         </Stack>
       </Paper>
 
-      {error && <Typography variant="body2" color={error.includes('Imported') ? 'success.main' : 'error'} sx={{ mb: 1 }}>{error}</Typography>}
 
       {/* Table — height-limited scroll box: horizontal/vertical scrollbars always reachable + sticky header */}
       <Paper sx={{ overflow: 'auto', maxHeight: { xs: 'none', md: 'calc(100vh - 300px)' } }}>
         {loading ? (
-          <Box sx={{ p: 6, textAlign: 'center' }}><CircularProgress /></Box>
+          isMobile ? <ListSkeleton rows={6} /> : <Table size="small"><TableBody><TableSkeleton cols={visibleCols} /></TableBody></Table>
+        ) : error ? (
+          <Box sx={{ px: 1.5 }}><LoadError what="leads" error={error} onRetry={load} /></Box>
         ) : rows.length === 0 ? (
-          <Box sx={{ p: 8, textAlign: 'center', color: 'text.secondary' }}>
-            <PeopleAltIcon sx={{ fontSize: 56, opacity: 0.3, mb: 1 }} />
-            <Typography variant="h6">No customers yet</Typography>
-            <Typography variant="body2">Try adjusting the filters, or click “Import from Venio” to pull in customer data.</Typography>
-          </Box>
+          filtersActive ? (
+            <EmptyState icon={<PeopleAltIcon />} title="No matching leads" message="Nothing matches these filters or this search. Try clearing some of them."
+              onCreate={clearFilters} createLabel="Clear filters" />
+          ) : (
+            <EmptyState icon={<PeopleAltIcon />} title="No leads yet" message="Register a new lead, or import customer data from Venio."
+              onCreate={canRegisterLead ? () => setFormOpen(true) : undefined} createLabel="Register lead"
+              onImport={importVenio} importLabel="Import from Venio" />
+          )
         ) : isMobile ? (
           /* ── Mobile: card view ── */
           <Stack spacing={1} sx={{ p: 1 }}>
@@ -407,9 +432,9 @@ export default function CustomerManagementPage() {
                       {r.agencyName && <Typography variant="caption" color="text.secondary" display="block" noWrap>{r.agencyName}</Typography>}
                     </Box>
                     <Stack direction="row" spacing={0.5} alignItems="center" flexShrink={0}>
-                      <Chip size="small" label={r.status} color={statusColor(r.status)} sx={{ height: 18, fontSize: 10 }} />
+                      <Chip size="small" label={statusLabel(r.status)} color={statusColor(r.status)} sx={{ height: 18, fontSize: 10 }} />
                       {r.status === 'active' && !isAgencyRow(r) && (
-                        <IconButton size="small" sx={{ p: 0.2 }} onClick={() => { setCloseReason(''); setCloseFor({ id: r.id, name: r.name }); }}>
+                        <IconButton size="small" sx={{ p: 0.2 }} onClick={() => { setCloseReason(''); setCloseErr(''); setCloseFor({ id: r.id, name: r.name }); }}>
                           <CancelIcon sx={{ fontSize: 16 }} color="warning" />
                         </IconButton>
                       )}
@@ -517,20 +542,20 @@ export default function CustomerManagementPage() {
                       {r.nextFollowUpAt ? (
                         <Box>
                           <Typography variant="caption" fontWeight={700} color={fu.overdue ? 'error.main' : 'text.primary'}>{fu.text}</Typography>
-                          <Typography variant="caption" color="text.disabled" sx={{ display: 'block', fontSize: 10 }}>{new Date(r.nextFollowUpAt).toLocaleString('th-TH', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</Typography>
+                          <Typography variant="caption" color="text.disabled" sx={{ display: 'block', fontSize: 10 }}>{formatDateTime(r.nextFollowUpAt)}</Typography>
                         </Box>
                       ) : '-'}
                     </TableCell>}
                     {show('satisfaction') && <TableCell align="center"><Typography variant="caption">{r.satisfactionScore != null ? `⭐${r.satisfactionScore}` : '-'}</Typography></TableCell>}
                     {show('age') && <TableCell><Typography variant="caption" noWrap>{ageStr(r.createdAt)}</Typography></TableCell>}
-                    {show('created') && <TableCell><Typography variant="caption" noWrap>{new Date(r.createdAt).toLocaleDateString('en-GB')}</Typography></TableCell>}
+                    {show('created') && <TableCell><Typography variant="caption" noWrap>{formatDate(r.createdAt)}</Typography></TableCell>}
                     {show('lastUpdated') && <TableCell><Typography variant="caption" noWrap>{relTime(r.updatedAt).text}</Typography></TableCell>}
                     {show('status') && <TableCell onClick={(e) => e.stopPropagation()}>
                       <Stack direction="row" spacing={0.5} alignItems="center">
-                        <Chip size="small" label={r.status} color={statusColor(r.status)} sx={{ height: 18, fontSize: 10 }} />
+                        <Chip size="small" label={statusLabel(r.status)} color={statusColor(r.status)} sx={{ height: 18, fontSize: 10 }} />
                         {r.status === 'active' && !isAgencyRow(r) && (
                           <Tooltip title="Close / Lost (reason required)">
-                            <IconButton size="small" sx={{ p: 0.2 }} onClick={() => { setCloseReason(''); setCloseFor({ id: r.id, name: r.name }); }}>
+                            <IconButton size="small" sx={{ p: 0.2 }} onClick={() => { setCloseReason(''); setCloseErr(''); setCloseFor({ id: r.id, name: r.name }); }}>
                               <CancelIcon sx={{ fontSize: 15 }} color="warning" />
                             </IconButton>
                           </Tooltip>
@@ -550,7 +575,7 @@ export default function CustomerManagementPage() {
                   </TableRow>
                   {!isAgencyRow(r) && (
                   <TableRow>
-                    <TableCell colSpan={1 + COLUMNS.filter((c) => show(c.k)).length} sx={{ py: 0, borderBottom: expanded === r.id ? undefined : 'none' }}>
+                    <TableCell colSpan={visibleCols} sx={{ py: 0, borderBottom: expanded === r.id ? undefined : 'none' }}>
                       <Collapse in={expanded === r.id} unmountOnExit>
                         <SubContacts customerId={r.id} />
                       </Collapse>
@@ -564,8 +589,10 @@ export default function CustomerManagementPage() {
           </Table>
         )}
       </Paper>
-      {data && data.total > (data.items?.length ?? 0) && (
-        <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>Showing {data.items.length} of {data.total} — use filters/search to narrow the results</Typography>
+      {data && !loading && !error && (
+        <TablePager count={data.total ?? 0} page={page} rowsPerPage={pageSize}
+          onPageChange={(_, p) => setParam('page', p > 0 ? String(p + 1) : '')}
+          onRowsPerPageChange={(e) => { setPageSize(parseInt(e.target.value, 10)); setParam('page', ''); }} />
       )}
         </Box>
       </Box>
@@ -582,9 +609,10 @@ export default function CustomerManagementPage() {
       <Dialog open={!!closeFor} onClose={() => setCloseFor(null)} fullWidth maxWidth="xs">
         <DialogTitle>Close Lead / Lost</DialogTitle>
         <DialogContent>
+          {closeErr && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setCloseErr('')}>{closeErr}</Alert>}
           <Typography variant="body2" color="text.secondary" mb={1.5} noWrap>{closeFor?.name}</Typography>
           <Alert severity="warning" sx={{ mb: 1.5 }}>A reason is required before closing (kept for history)</Alert>
-          <FormControl size="small" fullWidth>
+          <FormControl size="small" fullWidth required>
             <InputLabel>Reason (Closed Reason)</InputLabel>
             <Select label="Reason (Closed Reason)" value={closeReason} onChange={(e) => setCloseReason(e.target.value)}>
               {LOST_REASONS.map((r) => <MenuItem key={r} value={r}>{r}</MenuItem>)}

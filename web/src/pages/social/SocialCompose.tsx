@@ -10,7 +10,8 @@ import SendRoundedIcon from '@mui/icons-material/SendRounded';
 import ScheduleRoundedIcon from '@mui/icons-material/ScheduleRounded';
 import SaveRoundedIcon from '@mui/icons-material/SaveRounded';
 import DeleteRoundedIcon from '@mui/icons-material/DeleteOutline';
-import { api } from '../../api/client';
+import { api, errMsg } from '../../api/client';
+import LoadError from '../../components/LoadError';
 import { toast } from '../../components/toast';
 import { PLATFORMS, PLATFORM_META, Platform } from './platforms';
 
@@ -30,10 +31,16 @@ export default function SocialCompose({ onDone }: { onDone: () => void }) {
   const [schedAnchor, setSchedAnchor] = useState<null | HTMLElement>(null);
   const [schedAt, setSchedAt] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+  const [accountsErr, setAccountsErr] = useState<string | null>(null);
 
+  // Only ACTIVE accounts are publishable (change request item 13). Reconnect happens in Settings.
+  const loadAccounts = () => {
+    api.get<Account[]>('/social/accounts?activeOnly=true')
+      .then((r) => { setAccounts(r.data ?? []); setAccountsErr(null); })
+      .catch((e) => setAccountsErr(errMsg(e)));
+  };
   useEffect(() => {
-    // Only ACTIVE accounts are publishable (change request item 13). Reconnect happens in Settings.
-    api.get<Account[]>('/social/accounts?activeOnly=true').then((r) => setAccounts(r.data ?? [])).catch(() => {});
+    loadAccounts();
     api.get<{ aiEnabled: boolean }>('/social/capabilities').then((r) => setAiEnabled(!!r.data?.aiEnabled)).catch(() => {});
   }, []);
 
@@ -56,7 +63,7 @@ export default function SocialCompose({ onDone }: { onDone: () => void }) {
       const fd = new FormData(); fd.append('file', file);
       const { data } = await api.post<Media>('/social/media/upload', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
       setMedia((m) => [...m, data]);
-    } catch (e: any) { toast.error(e?.response?.data?.message ?? 'Upload failed'); } finally { setUploading(false); }
+    } catch (e) { toast.error(errMsg(e)); } finally { setUploading(false); }
   };
 
   const aiAssist = async (action: string) => {
@@ -64,7 +71,7 @@ export default function SocialCompose({ onDone }: { onDone: () => void }) {
       const { data } = await api.post<{ text: string; enabled: boolean }>('/social/ai/assist', { action, text: body });
       if (data.text) setBody(action === 'hashtags' ? `${body}\n\n${data.text}` : data.text);
       else toast.info(data.enabled ? 'AI returned nothing' : 'AI is not configured');
-    } catch { toast.error('AI request failed'); }
+    } catch (e) { toast.error(errMsg(e)); }
   };
 
   const aiAdapt = async () => {
@@ -73,7 +80,7 @@ export default function SocialCompose({ onDone }: { onDone: () => void }) {
       const { data } = await api.post<{ variants: Record<string, string>; enabled: boolean }>('/social/ai/adapt', { text: body, platforms: selectedPlatforms });
       if (data.enabled) { setVariants(data.variants ?? {}); toast.success('Adapted per platform'); }
       else toast.info('AI is not configured — using the same text everywhere');
-    } catch { toast.error('AI adapt failed'); }
+    } catch (e) { toast.error(errMsg(e)); }
   };
 
   const buildPayload = () => ({
@@ -86,20 +93,20 @@ export default function SocialCompose({ onDone }: { onDone: () => void }) {
     return data.id;
   };
 
-  const saveDraft = async () => { setBusy(true); try { await createPost(); toast.success('Draft saved'); onDone(); } catch (e: any) { toast.error(e?.response?.data?.message ?? 'Failed'); } finally { setBusy(false); } };
+  const saveDraft = async () => { setBusy(true); try { await createPost(); toast.success('Draft saved'); onDone(); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); } };
 
   const publishNow = async () => {
     if (!selected.size) { toast.info('Select at least one account'); return; }
     setBusy(true);
     try { const id = await createPost(); await api.post(`/social/posts/${id}/publish`); toast.success('Publishing…'); onDone(); }
-    catch (e: any) { toast.error(e?.response?.data?.message ?? 'Publish failed'); } finally { setBusy(false); }
+    catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
   };
 
   const schedule = async () => {
     if (!schedAt) { toast.info('Pick a date/time'); return; }
     setBusy(true); setSchedAnchor(null);
     try { const id = await createPost(); await api.post(`/social/posts/${id}/schedule`, { at: new Date(schedAt).toISOString() }); toast.success('Scheduled'); onDone(); }
-    catch (e: any) { toast.error(e?.response?.data?.message ?? 'Schedule failed'); } finally { setBusy(false); }
+    catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
   };
 
   return (
@@ -157,7 +164,8 @@ export default function SocialCompose({ onDone }: { onDone: () => void }) {
       <Grid item xs={12} md={5}>
         <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}>
           <Typography variant="subtitle2" fontWeight={700} gutterBottom>Destinations</Typography>
-          {accounts.length === 0 && (
+          {accountsErr && <LoadError compact what="accounts" error={accountsErr} onRetry={loadAccounts} />}
+          {!accountsErr && accounts.length === 0 && (
             <Typography variant="body2" color="text.secondary">
               No active accounts. Connect them in <MuiLink component="button" type="button" onClick={() => navigate('/settings/integrations/social')}>Settings → Integrations → Social Media</MuiLink>.
             </Typography>

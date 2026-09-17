@@ -507,6 +507,15 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       setError(`Some required fields are missing — please fill in: ${missing.join(' · ')}`);
       return;
     }
+    const negative = ([
+      ['lastUnitsSold', 'Last Units Sold (Section 3)'],
+      ['totalUnitsSold', 'Total Units Sold (Section 3)'],
+      ['numSalesAgents', 'Number of Sales Agents (Section 4)'],
+    ] as const).filter(([k]) => form[k] !== '' && Number(form[k]) < 0).map(([, label]) => label);
+    if (negative.length) {
+      setError(`These numbers cannot be negative: ${negative.join(' · ')}`);
+      return;
+    }
     setSaving(true);
     setError('');
 
@@ -681,7 +690,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
               />
 
               <TextField
-                label="Agency Name *"
+                label="Agency Name"
                 value={form.name}
                 onChange={(e) => setStr('name', e.target.value)}
                 onBlur={() => checkDup(form.name, form.phone, form.email)}
@@ -691,7 +700,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
 
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
                 <TextField
-                  label="Contact Person *"
+                  label="Contact Person"
                   value={form.ownerName}
                   onChange={(e) => setStr('ownerName', e.target.value)}
                   required
@@ -699,7 +708,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   sx={{ flex: 1 }}
                 />
                 <TextField
-                  label="Phone *"
+                  label="Phone"
                   value={form.phone}
                   onChange={(e) => setStr('phone', e.target.value)}
                   onBlur={() => checkDup(form.name, form.phone, form.email)}
@@ -758,7 +767,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
               <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
                 <TextField
                   select
-                  label="Status *"
+                  label="Status"
+                  required
                   value={form.status}
                   onChange={(e) => setStr('status', e.target.value)}
                   size="small"
@@ -889,7 +899,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
 
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems="flex-start">
                 <TextField
-                  label={form.isNewAgency ? "Last Sale Date" : "Last Sale Date *"}
+                  label="Last Sale Date"
                   required={!form.isNewAgency}
                   error={!editFor && !form.isNewAgency && form.lastSaleDate === ''}
                   type="date"
@@ -900,7 +910,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   sx={{ flex: 1 }}
                 />
                 <TextField
-                  label={form.isNewAgency ? "Last Units Sold" : "Last Units Sold *"}
+                  label="Last Units Sold"
                   required={!form.isNewAgency}
                   error={!editFor && !form.isNewAgency && form.lastUnitsSold === ''}
                   type="number"
@@ -911,7 +921,7 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   inputProps={{ min: 0 }}
                 />
                 <TextField
-                  label={form.isNewAgency ? "Total Units Sold" : "Total Units Sold *"}
+                  label="Total Units Sold"
                   required={!form.isNewAgency}
                   error={!editFor && !form.isNewAgency && form.totalUnitsSold === ''}
                   type="number"
@@ -940,8 +950,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
             {/* ── SECTION 4: Office Information ── */}
             <Section title="4. Office Information" expanded={!!openMap[4]} onToggle={() => toggleSection(4)}>
               {/* ต้องเลือกประเภทก่อน — Non-Physical Office ใช้ที่อยู่ส่วนตัว ไม่ต้องมี Google Map Link */}
-              <FormControl error={!editFor && !form.officeType}>
-                <FormLabel sx={{ fontSize: 13, fontWeight: 700 }}>Office Type *</FormLabel>
+              <FormControl required error={!editFor && !form.officeType}>
+                <FormLabel sx={{ fontSize: 13, fontWeight: 700 }}>Office Type</FormLabel>
                 <RadioGroup row value={form.officeType}
                   onChange={(e) => {
                     const v = e.target.value;
@@ -958,7 +968,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
               </FormControl>
 
               <TextField
-                label={form.officeType === 'non_physical' ? "Personal Address *" : "Address *"}
+                label={form.officeType === 'non_physical' ? "Personal Address" : "Address"}
+                required
                 error={!editFor && !!form.officeType && form.address.trim() === ''}
                 value={form.address}
                 onChange={(e) => setStr('address', e.target.value)}
@@ -969,7 +980,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
 
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
                 <TextField
-                  label="Province *"
+                  label="Province"
+                  required
                   error={!editFor && !form.province.trim()}
                   value={form.province}
                   onChange={(e) => setStr('province', e.target.value)}
@@ -977,7 +989,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   sx={{ flex: 1 }}
                 />
                 <TextField
-                  label="Zone *"
+                  label="Zone"
+                  required
                   error={!editFor && !form.zone.trim()}
                   value={form.zone}
                   onChange={(e) => setStr('zone', e.target.value)}
@@ -988,7 +1001,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
 
               {/* Google Map Link — stored as the agency's map URL. */}
               <TextField
-                label={form.officeType === 'non_physical' ? "Google Map Link" : "Google Map Link *"}
+                label="Google Map Link"
+                required={form.officeType !== 'non_physical'}
                 error={!editFor && !!form.officeType && form.officeType !== 'non_physical' && !form.locationLink.trim()}
                 value={form.locationLink}
                 onChange={(e) => setStr('locationLink', e.target.value)}
@@ -999,8 +1013,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
 
               {/* Agency Photo — persisted via the existing photos[] array (at least 1 required). */}
               <Box>
-                <FormLabel sx={{ fontSize: 13, fontWeight: 700, display: 'block', mb: 0.5 }}>
-                  Agency Photo *
+                <FormLabel required sx={{ fontSize: 13, fontWeight: 700, display: 'block', mb: 0.5 }}>
+                  Agency Photo
                 </FormLabel>
                 <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
                   <Button size="small" variant={form.photos.length ? 'outlined' : 'contained'}
@@ -1030,7 +1044,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
               </Box>
 
               <TextField
-                label="Number of Sales Agents *"
+                label="Number of Sales Agents"
+                required
                 type="number"
                 value={form.numSalesAgents}
                 onChange={(e) => setStr('numSalesAgents', e.target.value)}
@@ -1065,8 +1080,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
             {/* ── SECTION 6: Social Media ── */}
             <Section title="6. Social Media" expanded={!!openMap[6]} onToggle={() => toggleSection(6)}>
               {/* เลือก Have แล้วต้องกรอกรายละเอียดด้านล่างอย่างน้อย 1 ช่อง */}
-              <FormControl error={!editFor && !form.existingRelationship}>
-                <FormLabel sx={{ fontSize: 13, fontWeight: 700 }}>Existing Project / Relationship *</FormLabel>
+              <FormControl required error={!editFor && !form.existingRelationship}>
+                <FormLabel sx={{ fontSize: 13, fontWeight: 700 }}>Existing Project / Relationship</FormLabel>
                 <RadioGroup row value={form.existingRelationship}
                   onChange={(e) => setStr('existingRelationship', e.target.value)}>
                   <FormControlLabel value="have" control={<Radio size="small" />} label="Have" />

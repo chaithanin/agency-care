@@ -2,12 +2,16 @@ import { useEffect, useState } from 'react';
 import {
   Box, Typography, Paper, Table, TableHead, TableRow, TableCell, TableBody,
   Chip, TextField, Select, MenuItem, FormControl, InputLabel, Grid, Card, CardContent,
-  CircularProgress, Alert, Button, IconButton, Tooltip,
+  Button, IconButton, Tooltip,
 } from '@mui/material';
 import { Search, Download, Refresh, Security, ManageAccounts, Edit, Login } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import { ddmmyy } from '../utils/exportName';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
+import { formatDateTime } from '../utils/format';
 
 const ACTION_LABELS: Record<string, { label: string; color: string }> = {
   create: { label: 'Create', color: '#16A34A' },
@@ -121,8 +125,6 @@ export default function AuditPage() {
         ))}
       </Grid>
 
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-
       {/* Filters */}
       <Paper sx={{ p: 2, mb: 2 }}>
         <Box display="flex" flexWrap="wrap" gap={1.5} alignItems="center">
@@ -154,7 +156,7 @@ export default function AuditPage() {
       </Paper>
 
       <Paper id="audit-table" sx={{ overflowX: 'auto' }}>
-        {loading ? <Box p={6} textAlign="center"><CircularProgress /></Box> : (
+        {error && !loading ? <Box px={2}><LoadError what="the activity log" error={error} onRetry={load} /></Box> : (
           <Table size="small">
             <TableHead>
               <TableRow sx={{ bgcolor: 'action.hover' }}>
@@ -164,16 +166,24 @@ export default function AuditPage() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {logs.length === 0 ? (
+              {loading ? (
+                <TableSkeleton rows={8} cols={6} />
+              ) : logs.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} align="center" sx={{ py: 6, color: 'text.secondary' }}>No activity log data</TableCell>
+                  <TableCell colSpan={6} sx={{ p: 0 }}>
+                    {search || filterAction || filterEntity || dateFrom || dateTo ? (
+                      <EmptyState title="No matching activity" message="Try a different search, or clear the action, entity and date filters." />
+                    ) : (
+                      <EmptyState title="No activity yet" message="Actions such as logins, edits and approvals will be recorded here." />
+                    )}
+                  </TableCell>
                 </TableRow>
               ) : logs.map(log => {
                 const ac = ACTION_LABELS[log.action] ?? { label: log.action, color: '#6B7280' };
                 return (
                   <TableRow key={log.id} hover>
                     <TableCell>
-                      <Typography variant="caption">{new Date(log.createdAt).toLocaleString('en-US')}</Typography>
+                      <Typography variant="caption">{formatDateTime(log.createdAt)}</Typography>
                     </TableCell>
                     <TableCell>
                       <Typography variant="body2">{log.actor?.name ?? '—'}</Typography>

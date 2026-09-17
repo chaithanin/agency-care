@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  Box, Button, Typography, Paper, Stack, Chip, Alert, Divider, CircularProgress, TextField,
+  Box, Button, Typography, Paper, Stack, Chip, Alert, Divider, TextField,
 } from '@mui/material';
 import DownloadIcon from '@mui/icons-material/Download';
 import NotificationsNoneIcon from '@mui/icons-material/NotificationsNone';
@@ -10,6 +10,10 @@ import { useT } from '../i18n';
 import { useNavigate } from 'react-router-dom';
 import { pushSupported, isPushEnabled, enablePush, disablePush, sendTestPush } from '../push';
 import { ddmmyy } from '../utils/exportName';
+import { formatDate } from '../utils/format';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { ListSkeleton } from '../components/Skeletons';
 
 interface Notification {
   id: string;
@@ -36,22 +40,22 @@ function isToday(dateStr: string) {
   return d.getDate() === now.getDate() && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
 }
 
-function timeAgo(dateStr: string, t: (key: string) => string, lang: string) {
+function timeAgo(dateStr: string, t: (key: string) => string) {
   const d = new Date(dateStr);
   const now = new Date();
   const diff = Math.round((now.getTime() - d.getTime()) / 60000);
   if (diff < 1)  return t('ntf.justNow');
   if (diff < 60) return `${diff} ${t('ntf.minsAgo')}`;
   if (diff < 1440) return `${Math.round(diff / 60)} ${t('ntf.hrsAgo')}`;
-  return d.toLocaleDateString(lang === 'en' ? 'en-GB' : 'th-TH', { day: 'numeric', month: 'short' });
+  return formatDate(d, { day: 'numeric', month: 'short' });
 }
 
 export default function NotificationsPage() {
-  const { t, lang } = useT();
+  const { t } = useT();
   const navigate = useNavigate();
   const [items, setItems]   = useState<Notification[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError]   = useState('');
+  const [error, setError]   = useState<string | null>(null);
   const [searchText, setSearchText] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -70,6 +74,7 @@ export default function NotificationsPage() {
     try {
       const { data } = await api.get('/notifications/my?limit=100');
       setItems(data);
+      setError(null);
     } catch (e) { setError(errMsg(e)); }
     finally { setLoading(false); }
   };
@@ -145,14 +150,15 @@ export default function NotificationsPage() {
       </Paper>
 
       {pushMsg && <Alert severity="info" sx={{ mb: 2 }} onClose={() => setPushMsg('')}>{pushMsg}</Alert>}
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-
-      {loading ? (
-        <Box sx={{ display: 'grid', placeItems: 'center', py: 8 }}><CircularProgress /></Box>
+      {error ? (
+        <LoadError what="notifications" error={error} onRetry={load} />
+      ) : loading ? (
+        <Paper><ListSkeleton rows={6} /></Paper>
       ) : filtered.length === 0 ? (
-        <Paper sx={{ p: 6, textAlign: 'center' }}>
-          <NotificationsNoneIcon sx={{ fontSize: 48, color: 'text.disabled', mb: 1 }} />
-          <Typography color="text.secondary">{t('ntf.empty')}</Typography>
+        <Paper>
+          {items.length > 0
+            ? <EmptyState icon={<NotificationsNoneIcon />} title="No matching notifications" message="Nothing matches this search and date range. Clear the filters to see every notification." />
+            : <EmptyState icon={<NotificationsNoneIcon />} title={t('ntf.empty')} message="Reminders, approvals and team updates will show up here." />}
         </Paper>
       ) : (
         <Paper>
@@ -178,7 +184,7 @@ export default function NotificationsPage() {
                         <Chip size="small" label={n.type.replace('_', ' ')} color={typeColor(n.type) as any} variant="outlined" />
                       </Stack>
                       <Typography variant="body2" color="text.secondary" noWrap>{n.body}</Typography>
-                      <Typography variant="caption" color="text.disabled">{timeAgo(n.createdAt, t, lang)}</Typography>
+                      <Typography variant="caption" color="text.disabled">{timeAgo(n.createdAt, t)}</Typography>
                     </Box>
                   </Stack>
                   {i < today.length - 1 && <Divider />}
@@ -210,7 +216,7 @@ export default function NotificationsPage() {
                         <Chip size="small" label={n.type.replace('_', ' ')} color={typeColor(n.type) as any} variant="outlined" />
                       </Stack>
                       <Typography variant="body2" color="text.secondary" noWrap>{n.body}</Typography>
-                      <Typography variant="caption" color="text.disabled">{timeAgo(n.createdAt, t, lang)}</Typography>
+                      <Typography variant="caption" color="text.disabled">{timeAgo(n.createdAt, t)}</Typography>
                     </Box>
                   </Stack>
                   {i < earlier.length - 1 && <Divider />}

@@ -94,10 +94,15 @@ export default function AddEmployeeDialog({ open, onClose, onSaved }:
     ['email', 'Email'], ['password', 'Password'], ['name', 'Full Name'],
     ['code', 'Staff Code'], ['departmentId', 'Department'], ['positionId', 'Position'],
   ] as const;
-  const missingNow = required.filter(([k]) => !String((f as any)[k]).trim()).map(([, l]) => l);
-  const valid = missingNow.length === 0 && f.password.length >= 6;
+  // A linked existing user keeps their password, so the password field is hidden and not required.
+  const missingNow = required
+    .filter(([k]) => !(linked && k === 'password'))
+    .filter(([k]) => !String((f as any)[k]).trim()).map(([, l]) => l);
+  const pwTooShort = !linked && f.password.length > 0 && f.password.length < 6;
+  const valid = missingNow.length === 0 && (linked || f.password.length >= 6);
 
   const save = async () => {
+    if (busy) return;
     setBusy(true); setErr(''); setMissing([]);
     try {
       await api.post('/people/employees', { ...f, permissions: perms });
@@ -144,7 +149,7 @@ export default function AddEmployeeDialog({ open, onClose, onSaved }:
             onChange={(e) => upd('email', e.target.value)} />
           {!linked && (
             <TextField size="small" fullWidth label="Password *" type="password" value={f.password}
-              helperText="At least 6 characters"
+              error={pwTooShort} helperText={pwTooShort ? 'Password must be at least 6 characters' : 'At least 6 characters'}
               onChange={(e) => upd('password', e.target.value)} />
           )}
           {linked && <Typography variant="caption" color="success.main">✓ ใช้บัญชี user เดิม — ไม่ต้องตั้งรหัสผ่านใหม่</Typography>}
@@ -253,6 +258,11 @@ export default function AddEmployeeDialog({ open, onClose, onSaved }:
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>
+        {!valid && missingNow.length > 0 && (
+          <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
+            Still needed: {missingNow.join(', ')}
+          </Typography>
+        )}
         <Button onClick={onClose} disabled={busy}>Cancel</Button>
         <Button variant="contained" onClick={save} disabled={!valid || busy}
           startIcon={busy ? <CircularProgress size={16} /> : undefined}>Save</Button>
