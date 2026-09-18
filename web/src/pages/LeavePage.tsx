@@ -119,9 +119,14 @@ export default function LeavePage() {
   }, [tab]);
 
   const loadSellers = useCallback(() => {
+    // /employees returns a plain array; this used to read `.rows`, so the Schedule tab was always empty
     api.get('/employees', { params: { pageSize: 1000 } })
-      .then((r) => setSellers(r.data?.rows || []))
-      .catch(() => {});
+      .then((r) => {
+        const d = r.data as unknown;
+        const rows = Array.isArray(d) ? d : ((d as { rows?: unknown[]; items?: unknown[] })?.rows ?? (d as { items?: unknown[] })?.items ?? []);
+        setSellers(rows as Array<{ id: string; name: string; code: string }>);
+      })
+      .catch((e) => toast.error(errMsg(e)));
   }, []);
 
   const loadHistory = useCallback(() => {

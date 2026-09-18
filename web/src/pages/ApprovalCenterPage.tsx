@@ -1,4 +1,7 @@
 import { useEffect, useState, useMemo } from 'react';
+import { useRegisterExport } from '../context/ExportContext';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
 import { useNavigate } from 'react-router-dom';
 import {
   Box, Typography, Paper, Grid, Card, CardContent, Chip, Tabs, Tab, Table,
@@ -10,6 +13,7 @@ import { CheckCircle, Cancel, Visibility, Refresh, Close } from '@mui/icons-mate
 import { api, errMsg } from '../api/client';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import { formatDate } from '../utils/format';
+import { statusLabel } from '../utils/status';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
@@ -137,6 +141,15 @@ export default function ApprovalCenterPage() {
     setSaving(false);
   };
 
+  const pg = usePagination(filteredItems, 'approvals');
+
+  // export the whole filtered list, not the page on screen
+  useRegisterExport({
+    title: 'Approval centre',
+    columns: ['Type', 'Title', 'Requested by', 'Requested', 'Status'],
+    rows: filteredItems.map((i) => [i._module, i._label, i.employee?.name ?? i.createdBy?.name ?? '', formatDate(i.createdAt), statusLabel(i.status)]),
+  }, [filteredItems]);
+
   return (
     <Box p={3}>
       <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
@@ -246,6 +259,7 @@ export default function ApprovalCenterPage() {
         </Box>
 
         {!error && (
+          <>
           <Table id="approvals-table" size="small">
             <TableHead>
               <TableRow sx={{ bgcolor: 'action.hover' }}>
@@ -269,7 +283,7 @@ export default function ApprovalCenterPage() {
                     )}
                   </TableCell>
                 </TableRow>
-              ) : filteredItems.map(item => (
+              ) : pg.pageRows.map(item => (
                 <TableRow key={`${item._module}-${item.id}`} hover>
                   <TableCell>
                     <Chip label={MODULE_LABELS[item._module]} size="small" color={MODULE_COLOR[item._module]} />
@@ -301,6 +315,8 @@ export default function ApprovalCenterPage() {
               ))}
             </TableBody>
           </Table>
+          <TablePager {...pg.pager} />
+          </>
         )}
       </Paper>
 

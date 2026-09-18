@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react';
+import { useRegisterExport } from '../context/ExportContext';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
 import {
   Box, Button, Typography, Paper, Table, TableHead, TableRow, TableCell, TableBody,
   Dialog, DialogTitle, DialogContent, DialogActions, TextField, Stack, Chip, Alert,
@@ -187,6 +190,15 @@ export default function UsersPage() {
       .slice(0, 2);
   };
 
+  const pg = usePagination(rows, 'users');
+
+  // the Export button exports every user, not only the page on screen
+  useRegisterExport({
+    title: 'User accounts',
+    columns: ['Name', 'Email', 'Role', 'Linked employee', 'Active'],
+    rows: rows.map((u) => [u.name, u.email, roleLabel[u.role] ?? u.role, u.employee?.name ?? '', u.isActive ? 'Yes' : 'No']),
+  }, [rows]);
+
   return (
     <Box>
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2}>
@@ -230,7 +242,7 @@ export default function UsersPage() {
                 </TableCell>
               </TableRow>
             )}
-            {rows.map((u) => (
+            {pg.pageRows.map((u) => (
               <TableRow key={u.id} sx={{ opacity: u.isActive ? 1 : 0.5 }}>
                 <TableCell align="center">
                   <Badge
@@ -303,6 +315,7 @@ export default function UsersPage() {
             ))}
           </TableBody>
         </Table>
+        <TablePager {...pg.pager} />
       </Paper>
 
       {/* Add user */}

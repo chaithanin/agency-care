@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react';
+import { useRegisterExport } from '../context/ExportContext';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
 import { useNavigate } from 'react-router-dom';
 import {
   Box, Typography, Paper, Button, Chip, Table, TableHead, TableRow, TableCell, TableBody,
@@ -97,6 +100,19 @@ export default function DocsPage() {
   ] : [];
 
 
+  const pg = usePagination(items, 'docs');
+
+  // export the full document list (the button used to copy only the rows on screen)
+  useRegisterExport({
+    title: `Documents ${filterYear}`,
+    columns: ['Doc No.', 'Type', 'Month', 'Employee', 'Employee code', 'Version', 'Status', 'Created'],
+    rows: items.map((d) => [
+      d.docNumber ?? d.id.slice(0, 8), d.docType.toUpperCase(), `${MONTH_TH[d.month]} ${d.year}`,
+      d.employee?.name ?? '', d.employee?.code ?? '', `V${d.version}`,
+      STATUS_LABELS[d.status] ?? d.status, formatDate(d.createdAt),
+    ]),
+  }, [items, filterYear]);
+
   return (
     <Box p={3}>
       <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
@@ -163,6 +179,7 @@ export default function DocsPage() {
         {error ? (
           <Box px={2} py={0.5}><LoadError what="documents" error={error} onRetry={fetchList} /></Box>
         ) : (
+          <>
           <Table id="docs-table" size="small">
             <TableHead>
               <TableRow sx={{ bgcolor: 'action.hover' }}>
@@ -182,7 +199,7 @@ export default function DocsPage() {
                       : <EmptyState title={`No documents for ${filterYear} yet`} message="Create a Visit Assignment, Visit Report or Monthly Performance document with the buttons above." />}
                   </TableCell>
                 </TableRow>
-              ) : items.map((doc) => {
+              ) : pg.pageRows.map((doc) => {
                 const signedTypes = new Set(doc.signatures.map(s => s.signerType));
                 return (
                   <TableRow key={doc.id} hover sx={{ cursor: 'pointer' }} onClick={() => navigate(`/docs/${doc.id}`)}>
@@ -206,6 +223,8 @@ export default function DocsPage() {
               })}
             </TableBody>
           </Table>
+          <TablePager {...pg.pager} />
+          </>
         )}
       </Paper>
     </Box>
