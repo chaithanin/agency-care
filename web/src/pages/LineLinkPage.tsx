@@ -10,6 +10,7 @@ declare global {
       isLoggedIn: () => boolean;
       login: () => void;
       getProfile: () => Promise<{ userId: string; displayName: string; pictureUrl?: string }>;
+      getIDToken: () => string | null;
       closeWindow: () => void;
     };
   }
@@ -65,7 +66,13 @@ export default function LineLinkPage() {
       const res = await fetch('/api/auth/link-line', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token, lineUserId: profile.userId, pictureUrl: profile.pictureUrl }),
+        // the ID token is signed by LINE — the server verifies it instead of trusting this page
+        body: JSON.stringify({
+          token,
+          idToken: window.liff.getIDToken() ?? undefined,
+          lineUserId: profile.userId,
+          pictureUrl: profile.pictureUrl,
+        }),
       });
 
       if (res.ok) {
