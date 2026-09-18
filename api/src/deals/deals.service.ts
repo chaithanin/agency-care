@@ -1244,6 +1244,8 @@ export class DealsService {
     if (before.status === stage) return before;
 
     const lostReason = reason?.trim() || null;
+    // a lost deal must say why — enforced here, not only in the dialog
+    if (target.isLost && !lostReason) throw new BadRequestException('Please give the reason this deal was lost');
     // Kanban → Follow-up/Report Status (reverse of the lead → deal sync), via the canonical mapping.
     const rs = reportStatusForStage(stage);
     const updated = await this.prisma.booking.update({

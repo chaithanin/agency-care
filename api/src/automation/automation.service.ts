@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { leadAssignedTitle, leadCreatedTitle, leadLink, leadNoticeBody, taskAssignedBody, taskLink } from '../notification/notify-templates';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
 
@@ -53,19 +54,34 @@ export class WorkflowService {
 
   // ── WF1: New Lead → timeline + notify sales + notify manager ──
   private async onLeadCreated(leadId: string, payload: Record<string, unknown>, actorId?: string) {
-    const lead = await this.prisma.customerLead.findUnique({ where: { id: leadId }, select: { name: true, ownerIds: true, closerIds: true } });
+    const lead = await this.prisma.customerLead.findUnique({ where: { id: leadId }, select: { name: true, ownerIds: true, closerIds: true, createdAt: true } });
     if (!lead) return;
     await this.addTimeline('lead', leadId, 'lead_created', `Lead created: ${lead.name}`, { actorId, actorName: payload.actorName as string | undefined });
 
+    // who it is for — names go in the notification body so nobody has to open the lead to see it
+    const ownerIds = lead.ownerIds ?? [];
+    const closerIds = (lead as { closerIds?: string[] }).closerIds ?? [];
+    const assignedIds = [...new Set([...ownerIds, ...closerIds])];
+    const people = assignedIds.length
+      ? await this.prisma.employee.findMany({ where: { id: { in: assignedIds } }, select: { id: true, name: true, userId: true } }).catch(() => [])
+      : [];
+    const nameOf = new Map(people.map((p) => [p.id, p.name]));
+    const body = leadNoticeBody({
+      leadName: lead.name,
+      salesNames: ownerIds.map((id) => nameOf.get(id)),
+      closerNames: closerIds.map((id) => nameOf.get(id)),
+      createdAt: lead.createdAt,
+      createdByName: (payload.actorName as string | undefined) ?? null,
+    });
+    const link = leadLink(leadId);
+
     // notify assigned sales + closer
-    const assignedIds = [...new Set([...(lead.ownerIds ?? []), ...((lead as { closerIds?: string[] }).closerIds ?? [])])];
-    if (assignedIds.length) {
-      const emps = await this.prisma.employee.findMany({ where: { id: { in: assignedIds }, userId: { not: null } }, select: { userId: true } });
-      for (const e of emps) if (e.userId) await this.notify.createInApp(e.userId, '🆕 New lead assigned to you', lead.name, 'lead_assigned', `/customers/${leadId}`).catch(() => {});
+    for (const p of people) {
+      if (p.userId) await this.notify.createInApp(p.userId, leadAssignedTitle, body, 'lead_assigned', link).catch(() => {});
     }
     // notify managers
     const mgrs = await this.prisma.user.findMany({ where: { role: { in: ['manager', 'super_admin', 'admin'] as never }, isActive: true }, select: { id: true } });
-    for (const m of mgrs) await this.notify.createInApp(m.id, '🆕 New lead created', lead.name, 'lead_created', `/customers/${leadId}`).catch(() => {});
+    for (const m of mgrs) await this.notify.createInApp(m.id, leadCreatedTitle, body, 'lead_created', link).catch(() => {});
   }
 
   // ── WF2: Deal auto-created → timeline ── + WF3: Day-0 auto task ──
@@ -97,8 +113,15 @@ export class WorkflowService {
     }).catch(() => null);
     if (task) {
       await this.addTimeline('lead', leadId, 'assigned', 'Auto task created: Call customer (High · due today)', { actorId });
-      const emp = await this.prisma.employee.findUnique({ where: { id: ownerEmpId }, select: { userId: true } });
-      if (emp?.userId) await this.notify.createInApp(emp.userId, '📞 Call customer today', lead!.name, 'task_assigned', `/management/tasks/${task.id}`).catch(() => {});
+      const emp = await this.prisma.employee.findUnique({ where: { id: ownerEmpId }, select: { name: true, userId: true } });
+      if (emp?.userId) {
+        const taskBody = taskAssignedBody({
+          title: task.title, description: `Follow up on the new lead ${lead!.name}.`,
+          assignerName: 'Agency Care (automatic)', assigneeNames: [emp.name],
+          assignedAt: task.createdAt, dueDate: task.dueDate,
+        });
+        await this.notify.createInApp(emp.userId, '📞 Call customer today', taskBody, 'task_assigned', taskLink(task.id)).catch(() => {});
+      }
     }
   }
 
