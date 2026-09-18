@@ -30,7 +30,8 @@ interface MenuStatus {
   linkedUsers: number | null;
   problems: string[];
 }
-interface Status { configured: boolean; appUrl: string; menus: MenuStatus[] }
+interface BadRecord { kind: string; name: string; value: string }
+interface Status { configured: boolean; appUrl: string; menus: MenuStatus[]; badRecords?: BadRecord[]; badRecordCount?: number }
 
 const AUDIENCE_COPY: Record<Audience, { title: string; who: string }> = {
   staff: { title: 'Staff', who: 'Employees who linked LINE in Agency Care. Buttons open the app.' },
@@ -138,6 +139,27 @@ export default function LineRichMenuPage() {
       {data && !data.configured && (
         <Alert severity="warning" sx={{ mb: 2 }}>
           This server has no LINE channel access token, so menus can be previewed but not published.
+        </Alert>
+      )}
+
+      {/* records LINE will never accept — they are skipped, so everyone else still gets their menu */}
+      {data && !!data.badRecordCount && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          <Typography variant="body2" fontWeight={700} gutterBottom>
+            {data.badRecordCount} record{data.badRecordCount === 1 ? '' : 's'} have a LINE ID that LINE cannot accept — they are skipped
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            A LINE ID looks like <code>U</code> followed by 32 characters. These were typed in or left blank, so these people won't get a menu until they link LINE themselves from their profile.
+          </Typography>
+          <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+            {(data.badRecords ?? []).map((r, i) => (
+              <li key={i}>
+                <Typography variant="body2">
+                  {r.kind}: <b>{r.name}</b> — {r.value ? <code>{r.value}</code> : 'empty'}
+                </Typography>
+              </li>
+            ))}
+          </Box>
         </Alert>
       )}
 

@@ -29,6 +29,31 @@ export interface MenuDefinition {
   actions: MenuAction[];
 }
 
+/**
+ * A real LINE user id: "U" followed by 32 hex characters.
+ *
+ * LINE validates the WHOLE bulk link/unlink request, so one blank or malformed id makes it
+ * reject every id in that batch ("userIds May not be empty"). Employee/Agency rows can hold a
+ * blank or hand-typed value, so ids are filtered before anything is sent.
+ */
+const LINE_USER_ID = /^U[0-9a-f]{32}$/i;
+
+export function isLineUserId(id: unknown): id is string {
+  return typeof id === 'string' && LINE_USER_ID.test(id.trim());
+}
+
+/** Split ids into the ones LINE will accept and the ones to skip (and report). */
+export function partitionLineUserIds(ids: (string | null | undefined)[]): { valid: string[]; invalid: string[] } {
+  const valid: string[] = [];
+  const invalid: string[] = [];
+  for (const raw of ids) {
+    const id = typeof raw === 'string' ? raw.trim() : '';
+    if (isLineUserId(id)) valid.push(id);
+    else if (raw !== null && raw !== undefined) invalid.push(String(raw));
+  }
+  return { valid: [...new Set(valid)], invalid };
+}
+
 /** Postback actions the webhook understands (data = `action=<key>`). */
 export const POSTBACK = {
   agencyPromotions: 'agency_promotions',

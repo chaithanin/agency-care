@@ -1,7 +1,29 @@
 import {
   AUDIENCES, MENUS, agencyPromotionsText, appUri, audienceFor, availableUnitsText, buildRichMenuBody,
-  gridBounds, planLinks, salesContactText, shouldAlertSeller, validateDefinition,
+  gridBounds, isLineUserId, partitionLineUserIds, planLinks, salesContactText, shouldAlertSeller, validateDefinition,
 } from './rich-menu.definitions';
+
+describe('LINE user ids', () => {
+  const good = 'U1234567890abcdef1234567890abcdef';
+
+  it('accepts a real id and trims surrounding space', () => {
+    expect(isLineUserId(good)).toBe(true);
+    expect(partitionLineUserIds([` ${good} `]).valid).toEqual([good]);
+  });
+
+  it('rejects the values that made LINE refuse the whole batch', () => {
+    for (const bad of ['', '   ', 'U123', 'nope', good.slice(1), `${good}0`, null, undefined, 42]) {
+      expect(isLineUserId(bad)).toBe(false);
+    }
+  });
+
+  it('keeps the good ids, reports the bad ones, and de-duplicates', () => {
+    const other = 'Uffffffffffffffffffffffffffffffff';
+    const r = partitionLineUserIds([good, '', good, other, 'line-id-not-set', null]);
+    expect(r.valid).toEqual([good, other]);
+    expect(r.invalid).toEqual(['', 'line-id-not-set']);
+  });
+});
 
 describe('menu definitions', () => {
   it('all three menus pass LINE limits', () => {
