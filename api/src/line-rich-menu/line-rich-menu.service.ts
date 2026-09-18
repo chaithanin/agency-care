@@ -6,7 +6,8 @@ import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { PrismaService } from '../prisma/prisma.service';
 import {
-  AUDIENCES, Audience, MENUS, audienceFor, buildRichMenuBody, gridBounds, planLinks, validateDefinition,
+  AUDIENCES, Audience, MENUS, audienceFor, buildRichMenuBody, gridBounds, isLineUserId, partitionLineUserIds,
+  planLinks, validateDefinition,
 } from './rich-menu.definitions';
 
 const API = 'https://api.line.me/v2/bot';
@@ -34,17 +35,28 @@ export class LineRichMenuService {
 
   // ── status ───────────────────────────────────────────────────────────────
   async status() {
-    const [published, links, staff, agencies] = await Promise.all([
+    const [published, links, staffRows, agencyRows] = await Promise.all([
       this.published(),
       this.prisma.$queryRawUnsafe<{ audience: string; n: bigint }[]>(`SELECT "audience", COUNT(*) AS n FROM "line_rich_menu_links" GROUP BY "audience"`).catch(() => []),
-      this.prisma.employee.count({ where: { lineUserId: { not: null }, isActive: true } }).catch(() => 0),
-      this.prisma.agency.count({ where: { lineUserId: { not: null } } }).catch(() => 0),
+      this.prisma.employee.findMany({ where: { lineUserId: { not: null }, isActive: true }, select: { name: true, lineUserId: true } }).catch(() => []),
+      this.prisma.agency.findMany({ where: { lineUserId: { not: null } }, select: { name: true, lineUserId: true } }).catch(() => []),
     ]);
     const linked = Object.fromEntries(links.map((l) => [l.audience, Number(l.n)]));
-    const eligible: Record<Audience, number | null> = { staff, agency: agencies, default: null };
+    const staffIds = partitionLineUserIds(staffRows.map((e) => e.lineUserId));
+    const agencyIds = partitionLineUserIds(agencyRows.map((a) => a.lineUserId));
+    const eligible: Record<Audience, number | null> = { staff: staffIds.valid.length, agency: agencyIds.valid.length, default: null };
+
+    // records whose LINE id can never work — LINE refuses them, so name them here for cleanup
+    const badRecords = [
+      ...staffRows.filter((e) => !isLineUserId(e.lineUserId)).map((e) => ({ kind: 'Employee', name: e.name, value: e.lineUserId ?? '' })),
+      ...agencyRows.filter((a) => !isLineUserId(a.lineUserId)).map((a) => ({ kind: 'Agency', name: a.name, value: a.lineUserId ?? '' })),
+    ];
+
     return {
       configured: !!this.token,
       appUrl: this.appUrl,
+      badRecords: badRecords.slice(0, 50),
+      badRecordCount: badRecords.length,
       menus: AUDIENCES.map((audience) => {
         const def = MENUS[audience];
         const row = published.find((p) => p.audience === audience);
@@ -171,10 +183,16 @@ export class LineRichMenuService {
         this.prisma.$queryRawUnsafe<LinkRow[]>(`SELECT "line_user_id","audience","rich_menu_id" FROM "line_rich_menu_links"`),
         this.published(),
       ]);
-      const staffIds = new Set(employees.map((e) => e.lineUserId!));
+      // only ids LINE will accept: a blank or hand-typed value used to make the whole batch fail
+      const staffPart = partitionLineUserIds(employees.map((e) => e.lineUserId));
+      const agencyPart = partitionLineUserIds(agencies.map((a) => a.lineUserId));
+      const skipped = staffPart.invalid.length + agencyPart.invalid.length;
+      if (skipped) this.logger.warn(`rich menu reconcile: skipped ${skipped} record(s) whose LINE id is blank or malformed`);
+
+      const staffIds = new Set(staffPart.valid);
       const desired = new Map<string, Audience>();
       for (const id of staffIds) desired.set(id, 'staff');
-      for (const a of agencies) if (!staffIds.has(a.lineUserId!)) desired.set(a.lineUserId!, audienceFor({ employeeLinked: false, agencyLinked: true }));
+      for (const id of agencyPart.valid) if (!staffIds.has(id)) desired.set(id, audienceFor({ employeeLinked: false, agencyLinked: true }));
 
       const current = new Map(currentRows.map((r) => [r.line_user_id, { audience: r.audience, richMenuId: r.rich_menu_id }]));
       const menuIds = Object.fromEntries(published.map((p) => [p.audience, p.rich_menu_id])) as Partial<Record<Audience, string>>;
@@ -202,7 +220,7 @@ export class LineRichMenuService {
       for (const id of unlinked) await this.prisma.$executeRawUnsafe(`DELETE FROM "line_rich_menu_links" WHERE "line_user_id" = $1`, id);
 
       if (linked || unlinked.length) this.logger.log(`Rich menu reconcile: linked ${linked}, unlinked ${unlinked.length}`);
-      return { linked, unlinked: unlinked.length, planned: { link: plan.link.length, unlink: plan.unlink.length } };
+      return { linked, unlinked: unlinked.length, skipped, planned: { link: plan.link.length, unlink: plan.unlink.length } };
     } finally {
       this.syncing = false;
     }
@@ -214,7 +232,7 @@ export class LineRichMenuService {
    * must not fail the link itself (the 30-minute reconcile will catch up).
    */
   async refreshFor(lineUserId: string | null | undefined): Promise<void> {
-    if (!lineUserId || !this.token) return;
+    if (!this.token || !isLineUserId(lineUserId)) return;
     try {
       const [emp, agency, published, rows] = await Promise.all([
         this.prisma.employee.findFirst({ where: { lineUserId, isActive: true }, select: { id: true } }),
@@ -280,16 +298,33 @@ export class LineRichMenuService {
     return { bytes, sha: info.sha! };
   }
 
-  /** Bulk link/unlink in chunks of 500. Returns the user ids whose chunk LINE accepted. */
+  /**
+   * Bulk link/unlink in chunks of 500. Returns the user ids LINE accepted.
+   *
+   * LINE validates the whole request, so a single bad id used to make the entire batch fail and
+   * nobody got their menu. Ids are filtered first, and if a chunk is still refused each id is
+   * retried on its own so one bad record cannot block everyone else.
+   */
   private async bulk(kind: 'link' | 'unlink', userIds: string[], richMenuId?: string): Promise<string[]> {
+    const { valid, invalid } = partitionLineUserIds(userIds);
+    if (invalid.length) this.logger.warn(`rich menu bulk ${kind}: skipped ${invalid.length} id(s) that LINE cannot accept`);
     const done: string[] = [];
-    for (let i = 0; i < userIds.length; i += BULK) {
-      const chunk = userIds.slice(i, i + BULK);
+    for (let i = 0; i < valid.length; i += BULK) {
+      const chunk = valid.slice(i, i + BULK);
       const res = kind === 'link'
         ? await this.call('POST', `${API}/richmenu/bulk/link`, { richMenuId, userIds: chunk })
         : await this.call('POST', `${API}/richmenu/bulk/unlink`, { userIds: chunk });
-      if (res.ok) done.push(...chunk);
-      else this.logger.warn(`rich menu bulk ${kind} of ${chunk.length} failed: ${res.error}`);
+      if (res.ok) { done.push(...chunk); continue; }
+
+      this.logger.warn(`rich menu bulk ${kind} of ${chunk.length} refused (${res.error}) — retrying one by one`);
+      let failed = 0;
+      for (const id of chunk) {
+        const one = kind === 'link'
+          ? await this.call('POST', `${API}/user/${encodeURIComponent(id)}/richmenu/${richMenuId}`)
+          : await this.call('DELETE', `${API}/user/${encodeURIComponent(id)}/richmenu`);
+        if (one.ok) done.push(id); else failed++;
+      }
+      if (failed) this.logger.warn(`rich menu ${kind}: ${failed}/${chunk.length} still refused by LINE after the retry`);
     }
     return done;
   }
