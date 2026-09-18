@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
+import { taskAssignedBody, taskAssignedTitle, taskLink } from '../notification/notify-templates';
 import { StorageService, UploadFile } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { TaskStatus } from '@prisma/client';
@@ -280,8 +281,13 @@ export class ManagementService {
       },
     });
     if (emp.userId) {
-      await this.notify.createInApp(emp.userId, '📋 New task assigned',
-        `${title}${dto.dueDate ? ` · due ${dto.dueDate}` : ''}`, 'task_assigned', `/management/tasks/${task.id}`).catch(() => {});
+      const assigner = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { name: true } }).catch(() => null);
+      const body = taskAssignedBody({
+        title, description: dto.description ?? null,
+        assignerName: assigner?.name ?? null, assigneeNames: [emp.name],
+        assignedAt: task.createdAt, dueDate: task.dueDate,
+      });
+      await this.notify.createInApp(emp.userId, taskAssignedTitle, body, 'task_assigned', taskLink(task.id)).catch(() => {});
     }
     return task;
   }
@@ -450,8 +456,18 @@ export class ManagementService {
     if (dto.dueDate !== undefined) data.dueDate = dto.dueDate ? new Date(dto.dueDate) : null;
     const updated = await this.prisma.task.update({ where: { id }, data });
     if (dto.assignedToId && dto.assignedToId !== t.assignedToId) {
-      const emp = await this.prisma.employee.findUnique({ where: { id: dto.assignedToId }, select: { userId: true } });
-      if (emp?.userId) await this.notify.createInApp(emp.userId, '📋 Task transferred to you', t.title, 'task_assigned', `/management/tasks/${id}`).catch(() => {});
+      const [emp, assigner] = await Promise.all([
+        this.prisma.employee.findUnique({ where: { id: dto.assignedToId }, select: { name: true, userId: true } }),
+        this.prisma.employee.findFirst({ where: { userId: user.id }, select: { name: true } }).catch(() => null),
+      ]);
+      if (emp?.userId) {
+        const body = taskAssignedBody({
+          title: t.title, description: t.description,
+          assignerName: assigner?.name ?? null, assigneeNames: [emp.name],
+          assignedAt: new Date(), dueDate: updated.dueDate,
+        });
+        await this.notify.createInApp(emp.userId, '📋 Task transferred to you', body, 'task_assigned', taskLink(id)).catch(() => {});
+      }
     }
     return updated;
   }

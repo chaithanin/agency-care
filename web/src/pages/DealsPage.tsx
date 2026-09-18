@@ -1783,24 +1783,32 @@ function LostReasonDialog({ stageLabel, onCancel, onConfirm }: {
   stageLabel: string; onCancel: () => void; onConfirm: (reason: string) => void;
 }) {
   const [reason, setReason] = useState('');
+  const [touched, setTouched] = useState(false);
   return (
     <Dialog open onClose={onCancel} maxWidth="xs" fullWidth>
       <DialogTitle>Move to “{stageLabel}”</DialogTitle>
       <DialogContent dividers>
-        <Typography fontSize={13} color="text.secondary" sx={{ mb: 1.5 }}>Give the reason this deal was lost (helps later analysis)</Typography>
+        <Typography fontSize={13} color="text.secondary" sx={{ mb: 1.5 }}>A lost deal must say why — pick one or write your own.</Typography>
         <Stack direction="row" spacing={0.5} sx={{ mb: 1.5, flexWrap: 'wrap', gap: 0.5 }}>
           {LOST_REASONS.map((r) => (
             <Chip key={r} label={r} size="small" variant={reason === r ? 'filled' : 'outlined'} color={reason === r ? 'primary' : 'default'} onClick={() => setReason(r)} />
           ))}
         </Stack>
         <TextField
-          size="small" fullWidth multiline minRows={2} label="Reason" value={reason}
-          onChange={(e) => setReason(e.target.value)} autoFocus
+          size="small" fullWidth multiline minRows={2} label="Reason" value={reason} required
+          error={touched && !reason.trim()}
+          helperText={touched && !reason.trim() ? 'Enter the reason this deal was lost' : ' '}
+          onChange={(e) => setReason(e.target.value)} onBlur={() => setTouched(true)} autoFocus
         />
       </DialogContent>
       <DialogActions>
         <Button onClick={onCancel}>Cancel</Button>
-        <Button variant="contained" color="warning" onClick={() => onConfirm(reason)}>Confirm move</Button>
+        <Button
+          variant="contained" color="warning" disabled={!reason.trim()}
+          onClick={() => { setTouched(true); if (reason.trim()) onConfirm(reason.trim()); }}
+        >
+          Confirm move
+        </Button>
       </DialogActions>
     </Dialog>
   );

@@ -9,6 +9,7 @@ import { WorkflowService } from '../workflow/workflow.service';
 import { AuditService } from '../audit/audit.service';
 import { MessagingService } from '../notification/messaging.service';
 import { NotificationService } from '../notification/notification.service';
+import { taskAssignedBody, taskAssignedTitle, taskLink } from '../notification/notify-templates';
 
 @Injectable()
 export class TaskService {
@@ -21,6 +22,35 @@ export class TaskService {
     private readonly messaging: MessagingService,
     private readonly notif: NotificationService,
   ) {}
+
+  /**
+   * "Task assigned to you" — the owner's wording: description, who assigned it, who it is for,
+   * the assignment date and the due date. Never notifies the person who did the assigning, and
+   * never fails the task write.
+   */
+  private async notifyAssignment(
+    task: { id: string; title: string; description?: string | null; dueDate?: Date | null; createdAt?: Date },
+    assigneeIds: string[],
+    assignerEmployeeId: string,
+  ) {
+    const ids = [...new Set([...assigneeIds, assignerEmployeeId])].filter(Boolean);
+    if (!ids.length) return;
+    const emps = await this.prisma.employee.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, userId: true } }).catch(() => []);
+    const byId = new Map(emps.map((e) => [e.id, e]));
+    const body = taskAssignedBody({
+      title: task.title,
+      description: task.description,
+      assignerName: byId.get(assignerEmployeeId)?.name ?? null,
+      assigneeNames: assigneeIds.map((id) => byId.get(id)?.name),
+      assignedAt: task.createdAt ?? new Date(),
+      dueDate: task.dueDate ?? null,
+    });
+    for (const id of assigneeIds) {
+      if (id === assignerEmployeeId) continue; // assigning to yourself needs no notification
+      const userId = byId.get(id)?.userId;
+      if (userId) await this.notif.createInApp(userId, taskAssignedTitle, body, 'task_assigned', taskLink(task.id)).catch(() => {});
+    }
+  }
 
   private async callerEmployee(userId: string) {
     const emp = await this.prisma.employee.findUnique({ where: { userId } });
@@ -73,6 +103,7 @@ export class TaskService {
           dueDate: created.dueDate ? created.dueDate.toISOString().slice(0, 10) : undefined,
         },
       });
+      await this.notifyAssignment(created, assigneeIds, callerEmp.id);
       return created;
     }
 
@@ -169,6 +200,14 @@ export class TaskService {
     if (dto.reason !== undefined) data.reason = dto.reason;
     if (dto.customerName !== undefined) data.customerName = dto.customerName;
     const updated = await this.prisma.task.update({ where: { id }, data });
+    // whoever was just added to the task gets the same "assigned to you" notification
+    const before = new Set([task.assignedToId, ...(task.assigneeIds ?? [])].filter(Boolean) as string[]);
+    const after = [updated.assignedToId, ...(updated.assigneeIds ?? [])].filter(Boolean) as string[];
+    const added = after.filter((id) => !before.has(id));
+    if (added.length) {
+      const actorEmp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } }).catch(() => null);
+      await this.notifyAssignment(updated, added, actorEmp?.id ?? '');
+    }
     const changes: Record<string, unknown> = {};
     if (dto.title !== undefined) changes.title = dto.title;
     if (dto.description !== undefined) changes.description = dto.description;
