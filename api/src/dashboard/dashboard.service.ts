@@ -1,8 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { MERGED_STAGE } from '../common/report-status-stage';
 
 // Outcomes where the rep went/attempted but the visit did NOT succeed (kept out of "Visited Successfully").
 const NON_SUCCESS_OUTCOMES = ['agency_closed', 'customer_not_available', 'cancelled_by_agency', 'cannot_contact'];
+
+// Phase 1: Holding is the merged stage plus its sub status. Old rows that were never
+// remapped still answer to status 'holding', so both are matched.
+const HOLDING_WHERE = { OR: [{ status: MERGED_STAGE, subStatus: 'holding' }, { status: 'holding' }] };
 
 @Injectable()
 export class DashboardService {
@@ -143,7 +148,8 @@ export class DashboardService {
         where: { createdAt: { gte: from, lte: to }, dataScope: { not: 'legacy' }, ...(filtered ? { ownerIds: { hasSome: empIds } } : {}) },
         select: { leadType: true, onlineChannel: true },
       }),
-      this.prisma.booking.count({ where: { status: 'holding', ...(filtered ? { saleId: scopeUser } : {}) } }),
+      // after the merge a Holding deal is the merged stage + sub status 'holding'
+      this.prisma.booking.count({ where: { ...HOLDING_WHERE, ...(filtered ? { saleId: scopeUser } : {}) } }),
       this.prisma.visitCheckin.findMany({ where: { checkinAt: { gte: d0, lte: dayEnd }, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { employeeId: true } }),
       this.prisma.callHistory.findMany({ where: { createdAt: { gte: d0, lte: dayEnd }, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { employeeId: true } }),
       this.prisma.officeVisit.findMany({ where: { visitAt: { gte: d0, lte: dayEnd }, deletedAt: null, ...(filtered ? { OR: [{ saleId: scopeUser }, { saleIds: { hasSome: userIds } }] } : {}) }, select: { id: true } }),
@@ -351,7 +357,7 @@ export class DashboardService {
     const { userIds, filtered } = await this.scope(team, seller);
     const scopeUser = filtered ? { in: userIds } : undefined;
     const rows = await this.prisma.booking.findMany({
-      where: { status: 'holding', ...(filtered ? { saleId: scopeUser } : {}) },
+      where: { ...HOLDING_WHERE, ...(filtered ? { saleId: scopeUser } : {}) },
       orderBy: { bookingDate: 'desc' },
       select: {
         id: true, bookingNo: true, dealName: true, customerName: true, customerPhone: true,

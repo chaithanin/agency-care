@@ -146,8 +146,20 @@ export class DealsController {
   }
 
   @Patch(':id/stage')
-  moveStage(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { stage: string; reason?: string }) {
-    return this.service.moveStage(user, id, body.stage, body.reason);
+  moveStage(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { stage: string; reason?: string; subStatus?: string }) {
+    return this.service.moveStage(user, id, body.stage, body.reason, body.subStatus);
+  }
+
+  /** Phase 1 — what the Convert to Sold Deal wizard needs, incl. agents filtered by agency. */
+  @Get(':id/sold-deal-context')
+  soldDealContext(@CurrentUser() user: RequestUser, @Param('id') id: string, @Query('agencyId') agencyId?: string) {
+    return this.service.soldDealContext(user, id, agencyId);
+  }
+
+  /** Phase 1 — create the Sold Deal in one transaction (the only way a sale is created). */
+  @Post(':id/convert-to-sold')
+  convertToSold(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+    return this.service.convertToSoldDeal(user, id, body as never);
   }
 
   @Patch(':id')

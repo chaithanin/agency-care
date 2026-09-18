@@ -5,7 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { VenioService } from '../venio/venio.service';
 import { AuditService } from '../audit/audit.service';
 import { DealsService } from '../deals/deals.service';
-import { RS_TO_STAGE } from '../common/report-status-stage';
+import { RS_TO_STAGE, subStatusForReportStatus } from '../common/report-status-stage';
 import { WorkflowService } from '../automation/automation.service';
 
 const DAY = 86400000;
@@ -736,11 +736,14 @@ export class CustomerLeadService {
     // deal(s) to the matching stage (Holding ↔ 4th Follow Up, etc.) via the existing RS_TO_STAGE
     // mapping. Mirrors the office-visit sync; scoped to this lead's deals (already access-checked).
     if (dto.reportStatus !== undefined) {
-      const stage = RS_TO_STAGE[String(dto.reportStatus ?? '')];
+      const rsValue = String(dto.reportStatus ?? '');
+      const stage = RS_TO_STAGE[rsValue];
       if (stage) {
+        // after the Holding/Reservation merge the stage alone is not enough — carry the sub status
+        const sub = subStatusForReportStatus(rsValue);
         await this.prisma.booking.updateMany({
-          where: { leadId: id, deletedAt: null, status: { not: stage } },
-          data: { status: stage, stageChangedAt: new Date() },
+          where: { leadId: id, deletedAt: null, OR: [{ status: { not: stage } }, ...(sub ? [{ subStatus: { not: sub } }] : [])] },
+          data: { status: stage, funnelStage: stage, subStatus: sub, stageChangedAt: new Date() },
         }).catch(() => null);
       }
     }

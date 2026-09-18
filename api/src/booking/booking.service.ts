@@ -1,12 +1,14 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { MERGED_STAGE } from '../common/report-status-stage';
 import { RequestUser } from '../common/current-user.decorator';
 import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { StorageService, UploadFile } from '../storage/storage.service';
 
 // ลำดับ workflow: reserve → booking → deposit → contract → transfer → completed
-export const BOOKING_STAGES = ['reserve', 'booking', 'deposit', 'contract', 'transfer', 'completed'] as const;
+// Phase 1: 'reserve' merged into 'holding_reservation' (the sub status says which it is).
+export const BOOKING_STAGES = [MERGED_STAGE, 'booking', 'deposit', 'contract', 'transfer', 'completed'] as const;
 
 @Injectable()
 export class BookingService {
@@ -114,7 +116,11 @@ export class BookingService {
     const b = await this.prisma.booking.create({
       data: {
         bookingNo,
-        status: (body.status as string) || 'reserve',
+        // a booking is a Reservation: it lands on the merged stage carrying that sub status,
+        // so it still appears on the board and still counts as Reservation in every report
+        status: (body.status as string) || MERGED_STAGE,
+        funnelStage: (body.status as string) || MERGED_STAGE,
+        subStatus: body.status ? null : 'reservation',
         agencyId: (body.agencyId as string) || null,
         projectId: (body.projectId as string) || null,
         projectName: (body.projectName as string) || null,
@@ -175,7 +181,7 @@ export class BookingService {
     }).catch(() => [] as { key: string }[]);
     // เผื่อ DealStage ว่าง (ยังไม่ seed) — fallback เป็นชุดเดิม
     return stages.length ? stages.map((s) => s.key)
-      : ['reserve', 'booking', 'deposit', 'contract', 'transfer', 'completed'];
+      : [MERGED_STAGE, 'booking', 'deposit', 'contract', 'transfer', 'completed'];
   }
 
   // เลื่อนไปสถานะถัดไปใน workflow

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
-import { bucketForStage, RS_TO_STAGE } from '../common/report-status-stage';
+import { bucketForStage, RS_TO_STAGE, subStatusForReportStatus } from '../common/report-status-stage';
 import { KANBAN_STAGES } from '../common/kanban-stages';
 
 export type Crm360Filters = {
@@ -191,9 +191,9 @@ export class Crm360Service {
     const snapLeadIds = snapLeads.map((l) => l.id);
     const snapBk = snapLeadIds.length ? await this.prisma.booking.findMany({
       where: { leadId: { in: snapLeadIds }, deletedAt: null },
-      select: { leadId: true, status: true, projectName: true, interestedProjects: true, unit: true, sellingPrice: true, discount: true, customerName: true, agentName: true },
+      select: { leadId: true, status: true, subStatus: true, projectName: true, interestedProjects: true, unit: true, sellingPrice: true, discount: true, customerName: true, agentName: true },
       orderBy: { stageChangedAt: 'desc' },
-    }).catch(() => [] as { leadId: string | null; status: string; projectName: string | null; interestedProjects: string[]; unit: string | null; sellingPrice: number | null; discount: number | null; customerName: string | null; agentName: string | null }[]) : [];
+    }).catch(() => [] as { leadId: string | null; status: string; subStatus: string | null; projectName: string | null; interestedProjects: string[]; unit: string | null; sellingPrice: number | null; discount: number | null; customerName: string | null; agentName: string | null }[]) : [];
     const bkByLead = new Map<string, (typeof snapBk)[number]>();
     for (const b of snapBk) { if (b.leadId && !bkByLead.has(b.leadId)) bkByLead.set(b.leadId, b); } // latest deal per lead (orderBy desc)
     const wonKeys = new Set(stages.filter((s) => s.isWon).map((s) => s.key));
@@ -220,8 +220,12 @@ export class Crm360Service {
       };
     };
 
-    const holdingLeads = snapLeads.filter((l) => stageOfLead(l) === 'holding');
-    const reserveLeads = snapLeads.filter((l) => stageOfLead(l) === 'reserve');
+    // Holding and Reservation are one stage now — the sub status (or the lead's report status)
+    // decides which side a lead counts on, so both panels keep their own numbers.
+    const sideOfLead = (l: (typeof snapLeads)[number]) =>
+      bucketForStage(stageOfLead(l), bkByLead.get(l.id)?.subStatus ?? subStatusForReportStatus(l.reportStatus));
+    const holdingLeads = snapLeads.filter((l) => sideOfLead(l) === 'holding');
+    const reserveLeads = snapLeads.filter((l) => sideOfLead(l) === 'reservation');
     const reservationValue = reserveLeads.reduce((n, l) => n + rowOfLead(l).value, 0);
 
     const holdingSplit = { agency: { new: 0, existing: 0 }, direct: { new: 0, existing: 0 } };
@@ -239,7 +243,8 @@ export class Crm360Service {
     const buckets: Record<string, number> = {};
     for (const l of snapLeads) {
       if (l.leadType !== 'online') continue;
-      const bk = bucketForStage(stageOfLead(l));
+      // the merged stage needs the sub status, which a lead carries as its reportStatus
+      const bk = bucketForStage(stageOfLead(l), subStatusForReportStatus(l.reportStatus));
       if (bk) buckets[bk] = (buckets[bk] ?? 0) + 1;
     }
 

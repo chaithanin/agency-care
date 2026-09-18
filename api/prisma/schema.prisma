@@ -2759,7 +2759,9 @@ model Booking {
   bookingNo          String    @unique @map("booking_no")
   // stage: open/register_only/sent_quotation/not_meet_closer/meet_closer/first_follow_up
   //        /reserve/booking/deposit/contract/transfer/completed/cancelled  (ดู DealStage)
-  status             String    @default("reserve")
+  // Phase 1: the default is the merged stage — a deal created without an explicit status must
+  // still land on a live board column ("reserve" was retired). Existing rows are untouched.
+  status             String    @default("holding_reservation")
   agencyId           String?   @map("agency_id")
   projectId          String?   @map("project_id")
   projectName        String?   @map("project_name") // กรณีโครงการ Other
@@ -2812,6 +2814,18 @@ model Booking {
   customerSource     String?   @map("customer_source")
   isRepeat           Boolean   @default(false) @map("is_repeat") // created via "Customer Repeat" (returning customer)
   stageChangedAt     DateTime? @map("stage_changed_at") // ใช้ทำ timeline
+  // ── Phase 1 · Core Sales Architecture (add-only; nothing existing changed meaning) ──
+  // Holding and Reservation are one funnel stage now; subStatus keeps which one it is, so every
+  // report can still show them as two columns. Backfilled before status was remapped.
+  funnelStage        String?   @map("funnel_stage")
+  subStatus          String?   @map("sub_status") // holding | reservation
+  // Sold Deal conversion (the wizard writes these; nothing else does)
+  unitId             String?   @map("unit_id") // links to the Unit master so the deal can set it Sold
+  contractDate       DateTime? @map("contract_date") @db.Date
+  contractNo         String?   @map("contract_no")
+  specialRequest     String?   @map("special_request")
+  contractFileUrl    String?   @map("contract_file_url")
+  soldAt             DateTime? @map("sold_at") // when Create Sold Deal succeeded
   // soft delete — ลบแล้วไม่หายจากฐาน ตรวจย้อนได้ว่าใครลบ และไม่ถูกนับใน board/report
   deletedAt          DateTime? @map("deleted_at")
   deletedById        String?   @map("deleted_by_id")
@@ -4570,6 +4584,26 @@ model StockDistributionFile {
 // ============================================================
 // Integration: Booking (booking.chaithanin.com) — เหตุการณ์จองที่ส่งมาทาง webhook
 // ============================================================
+// ============================================================
+// Phase 1 · Status-change history — INSERT ONLY, a past row is never updated
+// ============================================================
+model LeadStatusHistory {
+  id            String   @id @default(cuid())
+  bookingId     String   @map("booking_id")
+  leadId        String?  @map("lead_id")
+  oldStage      String?  @map("old_stage")
+  oldSubStatus  String?  @map("old_sub_status")
+  newStage      String   @map("new_stage")
+  newSubStatus  String?  @map("new_sub_status")
+  reason        String?
+  changedById   String?  @map("changed_by_id")
+  changedAt     DateTime @default(now()) @map("changed_at")
+
+  @@index([bookingId, changedAt])
+  @@index([leadId])
+  @@map("lead_status_history")
+}
+
 model BookingEvent {
   id          String    @id // event id จาก Booking (idempotent)
   type        String
