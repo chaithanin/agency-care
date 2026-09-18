@@ -18,6 +18,7 @@ import { statusColor } from '../../utils/status';
 import { confirmAction } from '../confirm';
 import EmptyState from '../EmptyState';
 import LoadError from '../LoadError';
+import ReasonDialog from '../ReasonDialog';
 import { TableSkeleton } from '../Skeletons';
 import { usePagination } from '../../hooks/usePagination';
 import TablePager from '../TablePager';
@@ -60,10 +61,10 @@ export default function LineContactsTab({ initialType }: { initialType?: string 
   }, [search, type, status, agencyId]);
   useEffect(() => { const t = setTimeout(load, search ? 300 : 0); return () => clearTimeout(t); }, [load, search]);
 
-  const bulkTag = async () => {
-    const tag = window.prompt('Tag to add to the selected contacts:');
-    if (!tag?.trim()) return;
-    try { await lineContacts.addTag(sel, tag.trim()); toast.success(`Tagged ${sel.length} contact(s)`); setSel([]); load(); }
+  const [tagOpen, setTagOpen] = useState(false);
+  const bulkTag = async (tag: string) => {
+    setTagOpen(false);
+    try { await lineContacts.addTag(sel, tag); toast.success(`Tagged ${sel.length} contact(s)`); setSel([]); load(); }
     catch (e) { toast.error(errMsg(e)); }
   };
 
@@ -102,7 +103,7 @@ export default function LineContactsTab({ initialType }: { initialType?: string 
       {sel.length > 0 && (
         <Stack direction="row" spacing={1} alignItems="center" mb={1.5}>
           <Typography variant="body2">{sel.length} selected</Typography>
-          <Button size="small" variant="outlined" onClick={bulkTag}>Add Tag</Button>
+          <Button size="small" variant="outlined" onClick={() => setTagOpen(true)}>Add Tag</Button>
           <Button size="small" onClick={() => setSel([])}>Clear</Button>
         </Stack>
       )}
@@ -164,6 +165,18 @@ export default function LineContactsTab({ initialType }: { initialType?: string 
       )}
 
       {openId && <ContactDialog id={openId} onClose={() => setOpenId(null)} onChanged={load} />}
+
+      <ReasonDialog
+        open={tagOpen}
+        title="Add a tag"
+        label="Tag"
+        description={`The tag is added to the ${sel.length} selected contact(s).`}
+        required
+        multiline={false}
+        confirmLabel="Add tag"
+        onCancel={() => setTagOpen(false)}
+        onConfirm={bulkTag}
+      />
     </Box>
   );
 }

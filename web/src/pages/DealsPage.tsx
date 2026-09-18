@@ -20,6 +20,7 @@ import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
 import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
 import ProjectMultiSelect from '../components/ProjectMultiSelect';
+import ReasonDialog from '../components/ReasonDialog';
 import { uploadLeadPhoto, createLeadPhotoRecord, validatePhoto, PHOTO_ACCEPT } from '../api/leadPhotos';
 import { COUNTRIES } from '../utils/countries';
 import TaskAltIcon from '@mui/icons-material/TaskAlt';
@@ -1173,11 +1174,10 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
   const f = (k: string) => (e: any) => setForm((s) => ({ ...s, [k]: e.target.value }));
 
   // D5 — remove a card (soft-delete) for a misclick/mistake; distinct from moving to "Cancelled".
-  const removeCard = async () => {
-    const reason = window.prompt('Remove this card? Use this only for a mistake/misclick — for a real lost deal, move it to "Cancelled" instead.\n\nReason:');
-    if (reason == null) return;
-    if (!reason.trim()) { setErr('A reason is required to remove a card.'); return; }
-    try { setSaving(true); await api.delete(`/deals/${id}`, { data: { reason: reason.trim() } }); onSaved(); onClose(); }
+  const [removeOpen, setRemoveOpen] = useState(false);
+  const removeCard = async (reason: string) => {
+    setRemoveOpen(false);
+    try { setSaving(true); await api.delete(`/deals/${id}`, { data: { reason } }); onSaved(); onClose(); }
     catch (e) { setErr(errMsg(e)); } finally { setSaving(false); }
   };
 
@@ -1191,7 +1191,7 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
           </Typography>
           {(isManager || (d && user && (d as any).createdById === user.id)) && (
             <Tooltip title="Remove card (for a misclick/mistake — use the Cancelled stage for a real lost deal)">
-              <IconButton color="error" aria-label="Remove card" onClick={removeCard}><DeleteIcon /></IconButton>
+              <IconButton color="error" aria-label="Remove card" onClick={() => setRemoveOpen(true)}><DeleteIcon /></IconButton>
             </Tooltip>
           )}
           <Tooltip title="Close"><IconButton aria-label="Close" onClick={guard(onClose)}><CloseIcon /></IconButton></Tooltip>
@@ -1586,6 +1586,17 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
         onConfirm={(reason) => { const k = stageLost.key; setStageLost(null); changeStage(k, reason); }}
       />
     )}
+    <ReasonDialog
+      open={removeOpen}
+      title="Remove this card?"
+      label="Reason"
+      description={'Use this only for a mistake or a misclick. For a real lost deal, move the card to "Cancelled" instead.'}
+      required
+      confirmLabel="Remove card"
+      destructive
+      onCancel={() => setRemoveOpen(false)}
+      onConfirm={removeCard}
+    />
     </>
   );
 }

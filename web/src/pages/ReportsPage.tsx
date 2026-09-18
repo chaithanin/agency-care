@@ -244,7 +244,7 @@ function WeeklyTab() {
           {/* #reporting-R2 — additive template lenses (raw workflowTemplate). Do not show internal keys. */}
           <SummaryCard icon={<CheckCircle />} label="Visit Agency" value={data?.kpi?.visitAgency ?? 0} sub="Completed physical visits" />
           <SummaryCard icon={<BarChart />} label="Call / Text" value={data?.kpi?.callText ?? 0} sub="Completed remote contacts" />
-          <SummaryCard icon={<LockOutlined />} label="Agency Closed" value={data?.kpi?.agencyClosed ?? 0} sub="ไปตามแผน แต่ agency ปิด" />
+          <SummaryCard icon={<LockOutlined />} label="Agency Closed" value={data?.kpi?.agencyClosed ?? 0} sub="Went as planned, but the agency was closed" />
           <SummaryCard icon={<ErrorOutline />} label="Missed" value={data?.kpi?.missed ?? 0} />
           <SummaryCard icon={<TrendingUp />} label="Plan Completion" value={`${data?.kpi?.completionPct ?? 0}%`} sub={`${data?.kpi?.completed ?? grand.completed} ÷ ${data?.kpi?.planned ?? grand.total}`} />
           <SummaryCard icon={<BarChart />} label={t('rpt.submitted')} value={grand.withReport} sub={`${grand.completed > 0 ? Math.round((grand.withReport / grand.completed) * 100) : 0}%`} />
@@ -259,7 +259,7 @@ function WeeklyTab() {
           <Box sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
             <Typography fontWeight={700}>Planned vs Actual Activity</Typography>
             <Typography variant="caption" color="text.secondary">
-              เปรียบเทียบสิ่งที่วางแผนกับที่ทำจริง · Completion % = Completed ÷ Planned · Agency Closed นับเป็นทำตามแผน แต่ไม่ใช่ visit สำเร็จ
+              Planned against what actually happened · Completion % = Completed ÷ Planned · Agency Closed counts as following the plan, but not as a successful visit
             </Typography>
           </Box>
           <Box sx={{ overflowX: 'auto' }}>

@@ -32,6 +32,7 @@ import { confirmAction } from '../components/confirm';
 import { TableSkeleton, ListSkeleton } from '../components/Skeletons';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
+import ReasonDialog from '../components/ReasonDialog';
 import ResponsiveFilters from '../components/ResponsiveFilters';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
@@ -249,9 +250,12 @@ export default function AppointmentPage() {
   const [taskEdit, setTaskEdit] = useState<CalendarEvent | null>(null);
 
   // ลบงาน (soft delete) — ระบบเก็บ log ว่าใครลบไว้ และงานจะหายจากทุกหน้า/รายงาน
-  const deleteAppt = async (a: Appointment) => {
-    const reason = window.prompt(`Delete appointment "${a.apptNo}" (${a.agency?.name ?? ''})?\n\nงานจะถูกซ่อนจากทุกหน้าและรายงาน แต่ระบบเก็บบันทึกไว้ว่าคุณเป็นผู้ลบ\n\nระบุเหตุผล (ไม่บังคับ):`);
-    if (reason === null) return;   // กด Cancel
+  const [deleteTarget, setDeleteTarget] = useState<Appointment | null>(null);
+  const deleteAppt = (a: Appointment) => setDeleteTarget(a);
+  const confirmDeleteAppt = async (reason: string) => {
+    const a = deleteTarget;
+    setDeleteTarget(null);
+    if (!a) return;
     try {
       await api.delete(`/appointments/${a.id}`, { params: reason ? { reason } : undefined });
       fetchDashboard(); fetchEvents(); if (view === 'list') fetchList();
@@ -1529,6 +1533,17 @@ export default function AppointmentPage() {
 
       {/* การ์ด agency ตัวเต็ม — ของเดิมโชว์แค่ 4 ฟิลด์จากข้อมูลที่ preload ไว้ */}
       <AgencyCard agencyId={agencyDetailOpen ? selectedAgencyId : null} onClose={() => setAgencyDetailOpen(false)} />
+
+      <ReasonDialog
+        open={!!deleteTarget}
+        title={`Delete appointment ${deleteTarget?.apptNo ?? ''}?`}
+        label="Reason"
+        description={`${deleteTarget?.agency?.name ? `${deleteTarget.agency.name}\n\n` : ''}The appointment is hidden from every page and report, but the system keeps a record that you deleted it.`}
+        confirmLabel="Delete"
+        destructive
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={confirmDeleteAppt}
+      />
 
     </Box>
   );

@@ -60,7 +60,8 @@ export default function DailyComplianceSettingsPage() {
     <Box sx={{ p: 2, maxWidth: 880, mx: 'auto' }}>
       <Typography variant="h5" fontWeight={800} mb={0.5}>Daily Planning Compliance</Typography>
       <Typography variant="body2" color="text.secondary" mb={2}>
-        ตรวจแผนงานของ Sales/Closer ทุกวัน — ถ้าต่ำกว่าเป้า ระบบเตือนผู้ใช้แล้วแจ้ง Manager (LINE + Web) แบบ 3 ระดับ
+        Checks every Sales/Closer plan each day — if it is below target the system alerts the user, then the
+        manager (LINE + Web), in three levels.
       </Typography>
 
       {err && <Alert severity="error" sx={{ mb: 2 }}>{err}</Alert>}
@@ -69,9 +70,9 @@ export default function DailyComplianceSettingsPage() {
       <Paper sx={{ p: 2.5, mb: 2 }}>
         <FormControlLabel
           control={<Switch checked={s.enabled} onChange={(e) => setS({ ...s, enabled: e.target.checked })} />}
-          label={<Typography fontWeight={700}>{s.enabled ? 'Enabled — ระบบจะแจ้งเตือนอัตโนมัติ' : 'Disabled — ยังไม่แจ้งเตือน'}</Typography>}
+          label={<Typography fontWeight={700}>{s.enabled ? 'Enabled — alerts are sent automatically' : 'Disabled — no alerts are sent'}</Typography>}
         />
-        {preview?.killSwitch && <Alert severity="warning" sx={{ mt: 1 }}>ปิดด้วย env DAILY_PLANNING_COMPLIANCE=off — จะไม่ส่งจนกว่าจะเอา env ออก</Alert>}
+        {preview?.killSwitch && <Alert severity="warning" sx={{ mt: 1 }}>Turned off by env DAILY_PLANNING_COMPLIANCE=off — nothing is sent until that env is removed.</Alert>}
 
         <Divider sx={{ my: 2 }} />
         <Typography variant="subtitle2" fontWeight={700} mb={1.5}>Minimum Daily Activities</Typography>
@@ -102,7 +103,7 @@ export default function DailyComplianceSettingsPage() {
 
       {preview && (
         <Paper sx={{ p: 2.5 }}>
-          <Typography variant="subtitle2" fontWeight={700} mb={1.5}>Live Preview (today — dry run, ไม่ส่งจริง)</Typography>
+          <Typography variant="subtitle2" fontWeight={700} mb={1.5}>Live Preview (today — dry run, nothing is sent)</Typography>
           <Grid container spacing={1.5} mb={2}>
             {([
               ['Total Users', preview.totalUsers, '#6366f1'],

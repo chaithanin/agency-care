@@ -145,7 +145,7 @@ export default function AddEmployeeDialog({ open, onClose, onSaved }:
             isOptionEqualToValue={(a, b) => a.id === b.id}
             value={users.find((u) => u.id === f.existingUserId) ?? null}
             onChange={(_, v) => pickUser(v)}
-            renderInput={(p) => <TextField {...p} label="Link existing user (optional)" placeholder="ดึงข้อมูลจาก user ที่มีอยู่" />}
+            renderInput={(p) => <TextField {...p} label="Link existing user (optional)" placeholder="Pull details from an existing user" />}
           />
           <TextField size="small" fullWidth label="Email *" type="email" value={f.email} disabled={linked}
             error={!!f.email === false && missing.includes('Email')}
@@ -155,7 +155,7 @@ export default function AddEmployeeDialog({ open, onClose, onSaved }:
               error={pwTooShort} helperText={pwTooShort ? 'Password must be at least 6 characters' : 'At least 6 characters'}
               onChange={(e) => upd('password', e.target.value)} />
           )}
-          {linked && <Typography variant="caption" color="success.main">✓ ใช้บัญชี user เดิม — ไม่ต้องตั้งรหัสผ่านใหม่</Typography>}
+          {linked && <Typography variant="caption" color="success.main">✓ Using the existing user account — no new password needed</Typography>}
 
           {/* โปรไฟล์พนักงาน */}
           <Divider><Typography variant="caption" color="text.secondary">Staff Profile</Typography></Divider>

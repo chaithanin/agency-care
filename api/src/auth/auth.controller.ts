@@ -40,8 +40,8 @@ export class AuthController {
 
   @Public()
   @Post('link-line')
-  linkLine(@Body() body: { token: string; lineUserId: string; pictureUrl?: string }) {
-    return this.auth.linkLine(body.token, body.lineUserId, body.pictureUrl);
+  linkLine(@Body() body: { token: string; lineUserId?: string; pictureUrl?: string; idToken?: string }) {
+    return this.auth.linkLine(body.token, body.lineUserId, body.pictureUrl, body.idToken);
   }
 
   @Delete('unlink-line')

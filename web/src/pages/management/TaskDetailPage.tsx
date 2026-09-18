@@ -225,7 +225,7 @@ export default function TaskDetailPage() {
                 </Stack>
               </Paper>
               <Button fullWidth variant="contained" sx={bigBtn} disabled={busy || !rptDone} onClick={submitReport}>Send for review</Button>
-              {!rptDone && <Typography variant="caption" color="text.secondary" sx={{ textAlign: 'center' }}>กรอกให้ครบ (Discussion / Feedback / Result / Next Follow-up + ≥1 Tag) ก่อนส่ง</Typography>}
+              {!rptDone && <Typography variant="caption" color="text.secondary" sx={{ textAlign: 'center' }}>Fill in everything (Discussion / Feedback / Result / Next Follow-up + at least 1 Tag) before sending</Typography>}
               {t.status !== 'waiting' && (
                 <Button fullWidth variant="outlined" sx={{ ...bigBtn, borderWidth: 2, '&:hover': { borderWidth: 2 } }} disabled={busy}
                   onClick={() => act('waiting', {}, 'Marked as waiting for information.')}>I am waiting for information</Button>

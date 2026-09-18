@@ -14,6 +14,7 @@ import { toast } from '../toast';
 import { statusColor, statusLabel } from '../../utils/status';
 import { formatDate as fmtDate, formatDateTime as fmtDateTime, formatMoney } from '../../utils/format';
 import LoadError from '../LoadError';
+import ReasonDialog from '../ReasonDialog';
 import { errText } from './OnboardingDashboard';
 import {
   ACTIVITY_TYPES, AGREEMENT_STAGES, OnbActivity,
@@ -225,10 +226,14 @@ function DocumentsPanel({ d, busy, act, agencyId }: {
     act(() => api.post<OnbDetail>(`/agency-onboarding/${agencyId}/documents/${target}`, fd));
   };
 
-  const verify = (docKey: string, status: 'verified' | 'rejected') => {
-    const note = status === 'rejected' ? window.prompt('Reason for rejection (kept in the audit log)') ?? '' : '';
-    if (status === 'rejected' && !note.trim()) return;
+  const [rejectKey, setRejectKey] = useState<string | null>(null);
+  const send = (docKey: string, status: 'verified' | 'rejected', note: string) =>
     act(() => api.patch<OnbDetail>(`/agency-onboarding/${agencyId}/documents/${docKey}/verify`, { status, note }));
+
+  const verify = (docKey: string, status: 'verified' | 'rejected') => {
+    // Rejecting needs a reason; the dialog's Cancel leaves the document as it was.
+    if (status === 'rejected') { setRejectKey(docKey); return; }
+    send(docKey, status, '');
   };
 
   return (
@@ -295,6 +300,18 @@ function DocumentsPanel({ d, busy, act, agencyId }: {
           </TableBody>
         </Table>
       </Box>
+
+      <ReasonDialog
+        open={!!rejectKey}
+        title="Reject this document?"
+        label="Reason for rejection"
+        description="The reason is kept in the audit log."
+        required
+        confirmLabel="Reject"
+        destructive
+        onCancel={() => setRejectKey(null)}
+        onConfirm={(note) => { const key = rejectKey; setRejectKey(null); if (key) send(key, 'rejected', note); }}
+      />
     </Paper>
   );
 }

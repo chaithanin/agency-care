@@ -38,14 +38,14 @@ const META: Record<ActType, { code: string; label: string; color: string }> = {
 };
 // อธิบายความหมายของแต่ละช่องตอน hover (ลำดับงาน: Plan → Call → Visit)
 const TIP: Record<ActType, string> = {
-  plan: 'P = Plan Created — วางแผนเข้าพบ',
+  plan: 'P = Plan Created — a visit to the agency is planned',
   call: 'C = Call / Text — record a call or text with the agency',
-  line: 'L = LINE Completed — คุย/นัดผ่าน LINE แล้ว',
-  visit: 'V = Visit Agency Completed — Sales เข้าเยี่ยม Agency',
-  visit_us: 'U = Visit Us Completed — Agency เข้ามาเยี่ยมโครงการ',
-  bring_customer: 'B = Bring Customer — Agency พาลูกค้ามา',
-  event: 'E = Event — กิจกรรม/อีเวนต์ร่วมกับ Agency',
-  other: 'O = Other — กิจกรรมอื่น',
+  line: 'L = LINE Completed — talked or arranged a meeting over LINE',
+  visit: 'V = Visit Agency Completed — Sales visited the agency',
+  visit_us: 'U = Visit Us Completed — the agency visited the project',
+  bring_customer: 'B = Bring Customer — the agency brought a customer in',
+  event: 'E = Event — an activity or event together with the agency',
+  other: 'O = Other — any other activity',
 };
 const DOW_TH = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 
@@ -826,7 +826,7 @@ function CellDialog({
           {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
           {locked && (
             <Alert severity="warning" icon={<Lock fontSize="small" />} sx={{ mb: 1.5 }}>
-              วันที่ {cell.day.date} ผ่านเที่ยงคืนไปแล้ว — แก้ไขได้เฉพาะภายในวันนั้น หากต้องแก้กรุณาแจ้งผู้จัดการ
+              {cell.day.date} is past midnight — a day can only be edited on the day itself. Ask your manager if it still needs a change.
             </Alert>
           )}
           {profileBlocked ? (
@@ -990,7 +990,7 @@ function CellDialog({
             <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
               {cell.type === 'call' ? 'Purpose of Call' : cell.type === 'line' ? 'Purpose of Texting'
                 : cell.type === 'visit' || cell.type === 'visit_us' || cell.type === 'bring_customer' ? 'Purpose of Visit'
-                : 'Purpose'} <span style={{ opacity: 0.7 }}>— เลือกได้มากกว่า 1</span>
+                : 'Purpose'} <span style={{ opacity: 0.7 }}>— you can choose more than one</span>
             </Typography>
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.6 }}>
               {OFFICE_PURPOSES.map((p) => {

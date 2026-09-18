@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  Logger,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -8,6 +9,7 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
+import { decideIdentity, verifyLineIdToken } from './line-identity';
 import * as argon2 from 'argon2';
 import { UserRole } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -15,6 +17,7 @@ import { JwtPayload } from './jwt.strategy';
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
   constructor(
     private prisma: PrismaService,
     private jwt: JwtService,
@@ -296,7 +299,14 @@ export class AuthService {
     return { ok: true };
   }
 
-  async linkLine(token: string, lineUserId: string, pictureUrl?: string) {
+  /**
+   * Link a LINE account to the employee named in the short-lived link token.
+   *
+   * The LINE user id comes from an ID token LINE itself signed, so a caller cannot bind
+   * someone else's LINE account. While older phones may still post only a user id, that path
+   * is kept (and logged) unless LINE_LINK_REQUIRE_ID_TOKEN=true.
+   */
+  async linkLine(token: string, claimedLineUserId?: string, pictureUrl?: string, idToken?: string) {
     let payload: { sub: string; employeeId: string; purpose: string };
     try {
       payload = await this.jwt.verifyAsync(token, {
@@ -306,6 +316,26 @@ export class AuthService {
       throw new UnauthorizedException('Token expired or invalid; please try again from the app');
     }
     if (payload.purpose !== 'line-link') throw new UnauthorizedException('Invalid token');
+
+    // who LINE says this is — never simply who the page claimed
+    let claims = null;
+    if (idToken) {
+      const channelId = this.config.get<string>('LINE_LOGIN_CHANNEL_ID') ?? '2010519960';
+      const verified = await verifyLineIdToken(idToken, channelId);
+      if (verified.error) throw new UnauthorizedException(`LINE could not verify this account: ${verified.error}`);
+      claims = verified.claims ?? null;
+    }
+    const identity = decideIdentity({
+      idTokenClaims: claims,
+      claimedLineUserId,
+      strict: this.config.get<string>('LINE_LINK_REQUIRE_ID_TOKEN') === 'true',
+    });
+    if (!identity.lineUserId) throw new UnauthorizedException(identity.error ?? 'Could not confirm the LINE account');
+    if (identity.source === 'claimed') {
+      this.logger.warn('LINE link accepted an unverified user id (old LIFF page) — set LINE_LINK_REQUIRE_ID_TOKEN=true once everyone has re-opened it');
+    }
+    const lineUserId = identity.lineUserId;
+    pictureUrl = pictureUrl ?? claims?.picture;
 
     // ถ้า lineUserId นี้ถูก link กับ employee คนอื่นอยู่ → unlink ก่อน
     const existing = await this.prisma.employee.findFirst({ where: { lineUserId } });

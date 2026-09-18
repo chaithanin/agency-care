@@ -771,9 +771,9 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
               {/* #4 P1 — WhatsApp / LINE contact + preferred channel */}
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
                 <TextField label="WhatsApp" value={form.whatsapp} onChange={(e) => setStr('whatsapp', e.target.value)}
-                  size="small" placeholder="เบอร์ WhatsApp" sx={{ flex: 1 }} />
+                  size="small" placeholder="WhatsApp number" sx={{ flex: 1 }} />
                 <TextField label="LINE ID" value={form.lineId} onChange={(e) => setStr('lineId', e.target.value)}
-                  size="small" placeholder="@lineid หรือ ID" sx={{ flex: 1 }} />
+                  size="small" placeholder="@lineid or ID" sx={{ flex: 1 }} />
                 <TextField label="LINE OA" value={form.lineOa} onChange={(e) => setStr('lineOa', e.target.value)}
                   size="small" placeholder="Official Account id" sx={{ flex: 1 }} />
                 <TextField select label="Preferred channel" value={form.communicationPreference}

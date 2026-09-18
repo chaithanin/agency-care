@@ -12,6 +12,7 @@ import { api, errMsg } from '../api/client';
 import { statusColor, statusLabel } from '../utils/status';
 import AddAgencyDialog from './AddAgencyDialog';
 import LoadError from './LoadError';
+import ReasonDialog from './ReasonDialog';
 
 /**
  * ป๊อบอัพข้อมูล agency — เปิดจากชื่อ agency (เช่นในหน้า Matrix)
@@ -24,9 +25,11 @@ export default function AgencyInfoDialog({
   const [err, setErr] = useState('');
   const [editOpen, setEditOpen] = useState(false);
   const [requesting, setRequesting] = useState(false);
-  const requestAgency = async () => {
+  const [askReason, setAskReason] = useState(false);
+  const requestAgency = async (value: string) => {
     if (!agencyId) return;
-    const reason = window.prompt('Why do you want to take over this agency? (optional)') ?? undefined;
+    setAskReason(false);
+    const reason = value || undefined;
     setRequesting(true);
     try {
       await api.post('/agency-transfers', { agencyId, reason, kind: 'transfer' });
@@ -130,10 +133,20 @@ export default function AgencyInfoDialog({
             Edit / add details
           </Button>
           {/* ขอโอน/ดึง agency นี้มาดูแล (Pull Agency) */}
-          <Button disabled={!data || requesting} onClick={requestAgency}>Request agency</Button>
+          <Button disabled={!data || requesting} onClick={() => setAskReason(true)}>Request agency</Button>
           <Button onClick={onClose}>Close</Button>
         </DialogActions>
       </Dialog>
+
+      <ReasonDialog
+        open={askReason}
+        title="Request this agency"
+        label="Reason"
+        description="Why do you want to take over this agency? A manager reviews the request."
+        confirmLabel="Send request"
+        onCancel={() => setAskReason(false)}
+        onConfirm={requestAgency}
+      />
 
       {/* ฟอร์มเต็มตัวเดียวกับหน้า /agencies */}
       <AddAgencyDialog

@@ -6,7 +6,7 @@ if (typeof Node === 'function' && Node.prototype) {
   const originalRemoveChild = Node.prototype.removeChild;
   Node.prototype.removeChild = function <T extends Node>(this: Node, child: T): T {
     if (child.parentNode !== this) {
-      if (typeof console !== 'undefined') console.warn('[translatePatch] skip removeChild — node ไม่ได้อยู่ใต้ parent นี้');
+      if (typeof console !== 'undefined') console.warn('[translatePatch] skip removeChild — node is not under this parent');
       return child;
     }
     return originalRemoveChild.call(this, child) as T;
@@ -15,7 +15,7 @@ if (typeof Node === 'function' && Node.prototype) {
   const originalInsertBefore = Node.prototype.insertBefore;
   Node.prototype.insertBefore = function <T extends Node>(this: Node, newNode: T, referenceNode: Node | null): T {
     if (referenceNode && referenceNode.parentNode !== this) {
-      if (typeof console !== 'undefined') console.warn('[translatePatch] skip insertBefore — reference node ไม่ได้อยู่ใต้ parent นี้');
+      if (typeof console !== 'undefined') console.warn('[translatePatch] skip insertBefore — reference node is not under this parent');
       return newNode;
     }
     return originalInsertBefore.call(this, newNode, referenceNode) as T;

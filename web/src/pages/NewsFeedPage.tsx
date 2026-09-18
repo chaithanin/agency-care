@@ -164,8 +164,8 @@ export default function NewsFeedPage() {
                 <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap alignItems="center" mb={0.5}>
                   {a.isPinned && <PushPinIcon fontSize="small" color="warning" />}
                   {/* ข่าวของตัวเองที่ยังไม่เผยแพร่ — เตือนให้กด Publish */}
-                  {a.status === 'draft' && <Chip size="small" color="warning" label="⚠️ Draft — ยังไม่เผยแพร่" />}
-                  {a.status === 'scheduled' && <Chip size="small" color="info" variant="outlined" label="⏰ ตั้งเวลาเผยแพร่" />}
+                  {a.status === 'draft' && <Chip size="small" color="warning" label="⚠️ Draft — not published" />}
+                  {a.status === 'scheduled' && <Chip size="small" color="info" variant="outlined" label="⏰ Scheduled" />}
                   <Chip size="small" label={CAT_LABEL[a.category] ?? a.category} />
                   {a.priority !== 'normal' && <Chip size="small" color={priorityColor(a.priority)} label={a.priority} />}
                   {a.requireAck && !a.isAcknowledged && <Chip size="small" color="error" variant="outlined" label="Acknowledge required" />}
@@ -180,7 +180,7 @@ export default function NewsFeedPage() {
                 {a.status !== 'published' && (
                   <Alert severity="warning" sx={{ mt: 1, py: 0.2 }}
                     action={<Button size="small" variant="contained" color="warning" onClick={() => publishNow(a)}>🚀 Publish now</Button>}>
-                    ข่าวนี้ยังไม่เผยแพร่ — คนอื่นและ LINE ยังไม่ได้รับ
+                    This post is not published yet — nobody has received it, on the app or on LINE.
                   </Alert>
                 )}
 
@@ -450,7 +450,7 @@ function CreateAnnouncementDialog({ open, onClose, onSaved }: { open: boolean; o
         ) : (
           <Box sx={{ mt: 0.5 }}>
             <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
-              👀 ตัวอย่างก่อนส่ง — ตรวจสอบให้เรียบร้อยแล้วกด Publish
+              👀 Preview before sending — check it over, then press Publish.
             </Typography>
             <Paper variant="outlined" sx={{ overflow: 'hidden', borderRadius: 2 }}>
               {coverImage && <Box component="img" src={coverImage} sx={{ width: '100%', maxHeight: 200, objectFit: 'cover', display: 'block' }} />}
@@ -472,8 +472,8 @@ function CreateAnnouncementDialog({ open, onClose, onSaved }: { open: boolean; o
               </Box>
             </Paper>
             <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
-              📨 ส่งถึง: {audienceType === 'all' ? 'ทุกคน (All Users)' : audienceType === 'role' ? `Roles: ${audienceRoles.map((r) => r.replace(/_/g, ' ')).join(', ') || '(ยังไม่เลือก role)'}` : audienceType}
-              {publishAt ? ` · ⏰ ตั้งเวลา ${publishAt.replace('T', ' ')}` : ' · ส่งทันทีเมื่อกด Publish'}
+              📨 Sent to: {audienceType === 'all' ? 'Everyone (All Users)' : audienceType === 'role' ? `Roles: ${audienceRoles.map((r) => r.replace(/_/g, ' ')).join(', ') || '(no role chosen yet)'}` : audienceType}
+              {publishAt ? ` · ⏰ Scheduled for ${publishAt.replace('T', ' ')}` : ' · Sent as soon as you press Publish'}
             </Typography>
           </Box>
         )}
