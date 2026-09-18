@@ -190,7 +190,7 @@ const A4_H = 297;
 
 export async function exportLetterToPdf(elementId: string, filename: string) {
   const el = document.getElementById(elementId);
-  if (!el) throw new Error('ไม่พบเอกสารที่จะแปลงเป็น PDF');
+  if (!el) throw new Error('Could not find the document to convert to PDF.');
 
   const canvas = await html2canvas(el, {
     scale: 2, useCORS: true, allowTaint: true, logging: false, backgroundColor: '#ffffff',

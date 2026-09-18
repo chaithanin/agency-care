@@ -9,6 +9,7 @@ import { api, errMsg } from '../api/client';
 import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
+import ReasonDialog from '../components/ReasonDialog';
 import { TableSkeleton } from '../components/Skeletons';
 import TablePager from '../components/TablePager';
 import { usePagination } from '../hooks/usePagination';
@@ -48,6 +49,16 @@ export default function AgencyTransfersPage() {
   useEffect(() => { load(); }, [load]);
   useRealtime('agency-transfers', load);
 
+  const [rejectId, setRejectId] = useState<string | null>(null);
+
+  const run = async (id: string, action: 'approve' | 'reject' | 'cancel', note?: string) => {
+    setBusy(id); setErr('');
+    try {
+      await api.patch(`/agency-transfers/${id}/${action}`, { note });
+      load();
+    } catch (e) { setErr(errMsg(e)); } finally { setBusy(null); }
+  };
+
   const decide = async (id: string, action: 'approve' | 'reject' | 'cancel') => {
     if (action === 'cancel' && !(await confirmAction({
       title: 'Cancel this request?',
@@ -56,13 +67,9 @@ export default function AgencyTransfersPage() {
       cancelLabel: 'Keep request',
       destructive: true,
     }))) return;
-    setBusy(id); setErr('');
-    try {
-      let note: string | undefined;
-      if (action === 'reject') { note = window.prompt('Reason for rejecting?') ?? undefined; }
-      await api.patch(`/agency-transfers/${id}/${action}`, { note });
-      load();
-    } catch (e) { setErr(errMsg(e)); } finally { setBusy(null); }
+    // Rejecting asks for a note first; the dialog's Cancel leaves the request untouched.
+    if (action === 'reject') { setRejectId(id); return; }
+    await run(id, action);
   };
 
   return (
@@ -150,6 +157,17 @@ export default function AgencyTransfersPage() {
           <TablePager {...pg.pager} />
         </>)}
       </Paper>
+
+      <ReasonDialog
+        open={!!rejectId}
+        title="Reject this request?"
+        label="Reason for rejecting"
+        description="The requester sees this note next to the decision."
+        confirmLabel="Reject"
+        destructive
+        onCancel={() => setRejectId(null)}
+        onConfirm={(note) => { const id = rejectId; setRejectId(null); if (id) run(id, 'reject', note || undefined); }}
+      />
     </Box>
   );
 }

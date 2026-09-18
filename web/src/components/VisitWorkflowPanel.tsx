@@ -9,6 +9,7 @@ import { api, errMsg } from '../api/client';
 import WorkflowTemplateSelector from './WorkflowTemplateSelector';
 import NextActionSection from './NextActionSection';
 import LoadError from './LoadError';
+import ReasonDialog from './ReasonDialog';
 
 interface Step { key: string; label: string; done: boolean; manual?: boolean }
 interface ChecklistItem { key: string; label: string; done: boolean }
@@ -42,6 +43,7 @@ export default function VisitWorkflowPanel({
   const [wf, setWf] = useState<WorkflowProgress | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
+  const [noteFor, setNoteFor] = useState<string | null>(null);
 
   const apply = useCallback((p: WorkflowProgress) => { setWf(p); onChanged?.(p); }, [onChanged]);
 
@@ -66,17 +68,14 @@ export default function VisitWorkflowPanel({
     try { const { data } = await api.patch<WorkflowProgress>(`/visits/plans/${planId}/workflow/step`, { step, done }); apply(data); }
     catch (e) { setErr(errMsg(e)); }
   };
-  const setOutcome = async (outcome: string) => {
-    // Agency Closed ต้องมีเหตุผล (ฝั่ง API ยังบังคับ GPS check-in + รูปถ่ายด้วย)
-    let note: string | undefined;
-    if (OUTCOMES.find((o) => o.key === outcome)?.needsNote) {
-      const r = window.prompt('เหตุผล / Reason (บังคับ)\nเช่น "Office closed due to holiday"\n\nระบบต้องมี GPS check-in และรูปถ่ายเป็นหลักฐานด้วย');
-      if (r === null) return;                       // กด Cancel
-      if (!r.trim()) { setErr('ต้องระบุเหตุผล'); return; }
-      note = r.trim();
-    }
+  const sendOutcome = async (outcome: string, note?: string) => {
     try { const { data } = await api.patch<WorkflowProgress>(`/visits/plans/${planId}/workflow/outcome`, { outcome, note }); apply(data); }
     catch (e) { setErr(errMsg(e)); }
+  };
+  const setOutcome = async (outcome: string) => {
+    // Agency Closed ต้องมีเหตุผล (ฝั่ง API ยังบังคับ GPS check-in + รูปถ่ายด้วย)
+    if (OUTCOMES.find((o) => o.key === outcome)?.needsNote) { setNoteFor(outcome); return; }
+    await sendOutcome(outcome);
   };
 
   if (loading && !wf) return <Paper sx={{ p: 2, mb: 2, textAlign: 'center' }}><CircularProgress size={22} /></Paper>;
@@ -170,6 +169,17 @@ export default function VisitWorkflowPanel({
       {!wf.canCheckout && (
         <Alert severity="info" sx={{ mt: 2 }}>Conversation is required before you can check out.</Alert>
       )}
+
+      <ReasonDialog
+        open={!!noteFor}
+        title={`Mark as ${OUTCOMES.find((o) => o.key === noteFor)?.label ?? 'this outcome'}`}
+        label="Reason"
+        description={'Say why, for example "Office closed due to holiday".\nA GPS check-in and a photo are still required as evidence.'}
+        required
+        confirmLabel="Save outcome"
+        onCancel={() => setNoteFor(null)}
+        onConfirm={(note) => { const o = noteFor; setNoteFor(null); if (o) sendOutcome(o, note); }}
+      />
     </Paper>
   );
 }

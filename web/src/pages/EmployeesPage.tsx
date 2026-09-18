@@ -202,7 +202,8 @@ const POSITIONS: { value: string; label: string; color: 'warning' | 'info' | 'se
 const posLabel = (p?: string) => POSITIONS.find((x) => x.value === p)?.label ?? 'Sales';
 const posColor = (p?: string) => POSITIONS.find((x) => x.value === p)?.color ?? 'primary';
 
-const DOW_TH = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
+// English-only app: same values as DOW_EN, matching the DOW_TH table in AgencyMatrixPage.
+const DOW_TH = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 const DOW_EN = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 
 export default function EmployeesPage() {
