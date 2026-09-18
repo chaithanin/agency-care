@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useRegisterExport } from '../context/ExportContext';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
 import { useNavigate } from 'react-router-dom';
 import {
   Box, Typography, Paper, Button, Chip, Table, TableHead, TableRow, TableCell,
@@ -148,6 +151,18 @@ export default function PrPage() {
     { label: `${t('prt.avgDays')} (days)`, value: dashboard.avgClosingDays || '—', icon: <TrendingDown />, color: '#7C3AED' },
   ] : [];
 
+  const pg = usePagination(items, 'pr');
+
+  // export every purchase request, not just the page on screen
+  useRegisterExport({
+    title: 'Purchase requests',
+    columns: ['PR No.', 'Title', 'Department', 'Type', 'Priority', 'Status', 'Budget', 'Created'],
+    rows: items.map((pr) => [
+      pr.prNumber, pr.title, pr.department, pr.prType, pr.priority,
+      statusLabel(pr.status), pr.budgetTotal ?? '', formatDate(pr.createdAt),
+    ]),
+  }, [items]);
+
   return (
     <Box p={3}>
       {/* Header */}
@@ -229,6 +244,7 @@ export default function PrPage() {
         {error ? (
           <Box px={2} py={0.5}><LoadError what="purchase requests" error={error} onRetry={fetchList} /></Box>
         ) : (
+          <>
           <Table id="pr-table" size="small">
             <TableHead>
               <TableRow sx={{ bgcolor: 'action.hover' }}>
@@ -258,7 +274,7 @@ export default function PrPage() {
                   </TableCell>
                 </TableRow>
               ) : (
-                items.map((pr) => {
+                pg.pageRows.map((pr) => {
                   const age = daysAgo(pr.createdAt);
                   const isOverdue = pr.dueDate && new Date(pr.dueDate) < new Date() && !['completed','cancelled'].includes(pr.status);
                   return (
@@ -296,6 +312,8 @@ export default function PrPage() {
               )}
             </TableBody>
           </Table>
+          <TablePager {...pg.pager} />
+          </>
         )}
       </Paper>
     </Box>

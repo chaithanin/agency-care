@@ -569,7 +569,7 @@ export default function BroadcastPage() {
                 </CardContent>
                 <Box px={2} pb={2}>
                   <Button size="small" startIcon={<ContentCopy />}
-                    onClick={() => { setForm(f => ({ ...f, type: t.type, content: t.content })); setTab(0); openCreate(); }}>
+                    onClick={() => { openCreate(); setTab(0); applyTemplate(t); }}>
                     Use This Template
                   </Button>
                 </Box>

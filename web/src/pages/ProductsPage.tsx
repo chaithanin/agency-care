@@ -446,6 +446,28 @@ function ProductDetailDialog({ open, onClose, product }: { open: boolean; onClos
 
 const emptyForm = { code: '', name: '', price: '', description: '', projectType: '', unit: '', quota: '', marketingLink: '' };
 
+// Defined at module level: when it lived inside ProductsPage, React remounted it on every
+// keystroke and the input lost focus after one character.
+function ProductForm({ f, onChange, t }: { f: typeof emptyForm; onChange: (v: typeof emptyForm) => void; t: (k: string) => string }) {
+  return (
+    <Stack spacing={2} mt={1}>
+      <Stack direction="row" spacing={2}>
+        <TextField label={t('c.code')} value={f.code} onChange={(e) => onChange({ ...f, code: e.target.value })} required sx={{ flex: 1 }} />
+        <TextField label={t('pr.name')} value={f.name} onChange={(e) => onChange({ ...f, name: e.target.value })} required sx={{ flex: 2 }} />
+      </Stack>
+      <Stack direction="row" spacing={2}>
+        <TextField label={t('pr.price')} type="number" inputProps={{ min: 0 }} value={f.price} onChange={(e) => onChange({ ...f, price: e.target.value })} sx={{ flex: 1 }} />
+        <TextField label={t('pr.unit')} value={f.unit} onChange={(e) => onChange({ ...f, unit: e.target.value })} sx={{ flex: 1 }} />
+        <TextField label={t('pr.quota')} type="number" inputProps={{ min: 0 }} value={f.quota} onChange={(e) => onChange({ ...f, quota: e.target.value })} sx={{ flex: 1 }} />
+      </Stack>
+      <TextField label={t('pr.projectType')} value={f.projectType} onChange={(e) => onChange({ ...f, projectType: e.target.value })} />
+      <TextField label={t('pr.description')} value={f.description} onChange={(e) => onChange({ ...f, description: e.target.value })} multiline minRows={2} />
+      <TextField label={t('pr.marketingLink')} value={f.marketingLink} onChange={(e) => onChange({ ...f, marketingLink: e.target.value })}
+        placeholder="https://..." InputProps={{ startAdornment: <InputAdornment position="start"><LaunchIcon fontSize="small" /></InputAdornment> }} />
+    </Stack>
+  );
+}
+
 export default function ProductsPage() {
   const { t } = useT();
   const [rows, setRows] = useState<Product[]>([]);
@@ -553,24 +575,6 @@ export default function ProductsPage() {
     setDetailOpen(true);
   };
 
-  const ProductForm = ({ f, onChange }: { f: typeof emptyForm; onChange: (v: typeof emptyForm) => void }) => (
-    <Stack spacing={2} mt={1}>
-      <Stack direction="row" spacing={2}>
-        <TextField label={t('c.code')} value={f.code} onChange={(e) => onChange({ ...f, code: e.target.value })} required sx={{ flex: 1 }} />
-        <TextField label={t('pr.name')} value={f.name} onChange={(e) => onChange({ ...f, name: e.target.value })} required sx={{ flex: 2 }} />
-      </Stack>
-      <Stack direction="row" spacing={2}>
-        <TextField label={t('pr.price')} type="number" inputProps={{ min: 0 }} value={f.price} onChange={(e) => onChange({ ...f, price: e.target.value })} sx={{ flex: 1 }} />
-        <TextField label={t('pr.unit')} value={f.unit} onChange={(e) => onChange({ ...f, unit: e.target.value })} sx={{ flex: 1 }} />
-        <TextField label={t('pr.quota')} type="number" inputProps={{ min: 0 }} value={f.quota} onChange={(e) => onChange({ ...f, quota: e.target.value })} sx={{ flex: 1 }} />
-      </Stack>
-      <TextField label={t('pr.projectType')} value={f.projectType} onChange={(e) => onChange({ ...f, projectType: e.target.value })} />
-      <TextField label={t('pr.description')} value={f.description} onChange={(e) => onChange({ ...f, description: e.target.value })} multiline minRows={2} />
-      <TextField label={t('pr.marketingLink')} value={f.marketingLink} onChange={(e) => onChange({ ...f, marketingLink: e.target.value })}
-        placeholder="https://..." InputProps={{ startAdornment: <InputAdornment position="start"><LaunchIcon fontSize="small" /></InputAdornment> }} />
-    </Stack>
-  );
-
   return (
     <Box>
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
@@ -661,7 +665,7 @@ export default function ProductsPage() {
         <DialogTitle>{t('pr.addTitle')}</DialogTitle>
         <DialogContent>
           {formError && <Alert severity="error" sx={{ mb: 1 }}>{formError}</Alert>}
-          <ProductForm f={form} onChange={setForm} />
+          <ProductForm f={form} onChange={setForm} t={t} />
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpen(false)}>{t('common.cancel')}</Button>
@@ -677,7 +681,7 @@ export default function ProductsPage() {
         <DialogTitle>{t('pr.editTitle')}</DialogTitle>
         <DialogContent>
           {editError && <Alert severity="error" sx={{ mb: 1 }}>{editError}</Alert>}
-          <ProductForm f={editForm} onChange={(v) => setEditForm({ ...v, isActive: editForm.isActive })} />
+          <ProductForm f={editForm} onChange={(v) => setEditForm({ ...v, isActive: editForm.isActive })} t={t} />
           <FormControlLabel sx={{ mt: 1 }} control={
             <Switch checked={editForm.isActive} onChange={(e) => setEditForm({ ...editForm, isActive: e.target.checked })} />
           } label={t('pr.active')} />

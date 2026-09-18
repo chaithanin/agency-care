@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useRegisterExport } from '../context/ExportContext';
 import {
   Box,
   Button,
@@ -313,6 +314,18 @@ export default function EmployeesPage() {
       .finally(() => setLoading(false));
   };
   const mobilePg = usePagination(rows, 'employees.mobile');
+  const deskPg = usePagination(rows, 'employees.desktop');
+
+  // Export the WHOLE list, not just the page on screen (the top-bar Export button reads this).
+  useRegisterExport({
+    title: 'Employees',
+    columns: ['Code', 'Name', 'Position', 'Team', 'Zone', 'Login account', 'Agencies managed', 'Active'],
+    rows: rows.map((e) => [
+      e.code, e.name, posLabel(e.position),
+      teams.find((tm) => tm.id === e.teamId)?.name ?? '',
+      e.zone ?? '', e.user?.email ?? '', e._count.assignments, e.isActive ? 'Yes' : 'No',
+    ]),
+  }, [rows, teams]);
   const loadUsers = () => api.get('/users').then((r) => setUsers(r.data)).catch(() => {});
   useEffect(() => {
     load();
@@ -655,7 +668,7 @@ export default function EmployeesPage() {
           </TableHead>
           <TableBody>
             {loading && rows.length === 0 && <TableSkeleton cols={10} />}
-            {rows.map((e) => (
+            {deskPg.pageRows.map((e) => (
               <TableRow key={e.id} sx={{ opacity: e.isActive ? 1 : 0.5, cursor: 'pointer', '&:hover': { bgcolor: 'action.hover' } }} onClick={() => openDetail(e)}>
                 <TableCell><span className="notranslate" translate="no">{e.code}</span></TableCell>
                 <TableCell>
@@ -719,6 +732,7 @@ export default function EmployeesPage() {
             ))}
           </TableBody>
         </Table>
+        <TablePager {...deskPg.pager} />
       </Paper>
       )}
 

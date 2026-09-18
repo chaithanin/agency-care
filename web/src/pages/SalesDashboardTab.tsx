@@ -137,13 +137,18 @@ export default function SalesDashboardTab() {
   const exportSalesCsv = () => {
     if (!data) return;
     const headers = ['Code', 'Seller', 'Visits', 'Visit Target', 'Visit %', 'Office Hours', 'OH Target', 'Calls', 'Call Target', 'Orientation', 'Customer', 'Holding', 'Deals', 'Deal Value', 'Leads', 'Agencies Brought', 'Perf Score', 'Status'];
-    const csvRows = data.sellers.map((s) => [s.code, s.name, s.visits, s.visitTarget, s.visitAch, s.ohCount, s.ohTarget, s.calls, s.callTarget, s.orientation, s.customer, s.holding, s.deals, s.dealValue, s.leads, s.agenciesBrought.join('; '), s.perfScore, s.status]);
+    const csvRows = sellers.map((s) => [s.code, s.name, s.visits, s.visitTarget, s.visitAch, s.ohCount, s.ohTarget, s.calls, s.callTarget, s.orientation, s.customer, s.holding, s.deals, s.dealValue, s.leads, s.agenciesBrought.join('; '), s.perfScore, s.status]);
     exportCsv(headers, csvRows, `sales-dashboard-${data.from}-to-${data.to}.csv`);
   };
 
   if (!data && loading) return <CardSkeleton count={6} height={100} />;
 
-  const sellers = data?.sellers ?? [];
+  // the Seller / Agency dropdowns now actually filter what is shown (they used to do nothing):
+  // one source of truth for the tables, the charts and the CSV export
+  const allSellers = data?.sellers ?? [];
+  const sellers = allSellers.filter((s) => (!filterSeller || s.name === filterSeller)
+    && (!filterAgency || (s.agenciesBrought ?? []).includes(filterAgency)));
+  const filtered = !!filterSeller || !!filterAgency;
   const totals = data?.totals;
 
   // Chart data — dataKey strings are also legend labels in recharts
@@ -182,9 +187,15 @@ export default function SalesDashboardTab() {
   const uniqueAgencies = Array.from(new Set((data?.agenciesWithCustomers ?? []).map((a) => a.agencyName)));
 
   // Calculate statistics
-  const totalAgencyCustomers = data?.totals?.totalAgencyCustomers ?? 0;
-  const totalDealAmount = data?.totals?.totalDealValue ?? 0;
-  const sellersSorted = (data?.sellers ?? []).sort((a, b) => (b.dealValue ?? 0) - (a.dealValue ?? 0));
+  // with a filter on, the headline numbers are recomputed from what is actually shown
+  const agencyRows = (data?.agenciesWithCustomers ?? []).filter((a) => !filterAgency || a.agencyName === filterAgency);
+  const totalAgencyCustomers = filtered
+    ? agencyRows.reduce((n, a) => n + (a.customerCount ?? 0), 0)
+    : data?.totals?.totalAgencyCustomers ?? 0;
+  const totalDealAmount = filtered
+    ? sellers.reduce((n, s) => n + (s.dealValue ?? 0), 0)
+    : data?.totals?.totalDealValue ?? 0;
+  const sellersSorted = [...sellers].sort((a, b) => (b.dealValue ?? 0) - (a.dealValue ?? 0));
 
   return (
     <Box>
