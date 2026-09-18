@@ -77,6 +77,10 @@ agency-care/
 
 ---
 
+### เชื่อมต่อระบบ Booking
+รับ webhook จาก booking.chaithanin.com ทุกครั้งที่มีการจอง/ยกเลิก → อัปเดตยอดขายเอเจนซี่ (`totalUnitsSold`, `lastSaleDate`, คะแนน) อัตโนมัติ
+ตั้ง `BOOKING_WEBHOOK_SECRET` แล้วดู `docs/BOOKING_INTEGRATION.md`
+
 ## เริ่มใช้งาน (dev)
 
 ```bash

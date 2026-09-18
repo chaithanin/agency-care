@@ -16,7 +16,7 @@ function normAgencyTaxId(v?: string | null): string {
   return (v ?? '').replace(/[\s-]/g, '').toUpperCase() || '';
 }
 
-function calcAgencyScore(totalUnits: number): string {
+export function calcAgencyScore(totalUnits: number): string {
   if (totalUnits >= 50) return 'A';
   if (totalUnits >= 20) return 'B';
   if (totalUnits >= 1) return 'C';
