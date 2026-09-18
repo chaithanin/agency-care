@@ -99,6 +99,7 @@ import { UnitRequestModule } from './unit-request/unit-request.module';
 import { DailyComplianceModule } from './daily-compliance/daily-compliance.module';
 import { ManagementModule } from './management/management.module';
 import { LegacyModule } from './legacy/legacy.module';
+import { BookingIntegrationModule } from './integrations/booking/booking-integration.module';
 
 @Module({
   imports: [
@@ -209,6 +210,7 @@ import { LegacyModule } from './legacy/legacy.module';
     AgencyLocationModule,
     InsightsModule,
     UnitRequestModule,
+    BookingIntegrationModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],

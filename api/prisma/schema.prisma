@@ -426,6 +426,7 @@ model Agency {
   activityMarks    AgencyActivityMark[]
 
   agencyPromotions AgencyPromotion[]
+  bookingEvents    BookingEvent[]
 
   @@index([zone])
   @@index([province])
@@ -4564,4 +4565,36 @@ model StockDistributionFile {
 
   @@index([distributionId])
   @@map("stock_distribution_files")
+}
+
+// ============================================================
+// Integration: Booking (booking.chaithanin.com) — เหตุการณ์จองที่ส่งมาทาง webhook
+// ============================================================
+model BookingEvent {
+  id          String    @id // event id จาก Booking (idempotent)
+  type        String
+  reason      String    @default("")
+  occurredAt  DateTime  @map("occurred_at")
+  project     String
+  roomCode    String    @map("room_code")
+  fromStatus  String    @map("from_status")
+  toStatus    String    @map("to_status")
+  quota       String?
+  price       Decimal?  @db.Decimal(14, 2)
+  agencyRef   String?   @map("agency_ref") // ชื่อ/รหัสเอเจนซี่ตามที่ Booking ส่งมา
+  agencyId    String?   @map("agency_id")
+  saleName    String?   @map("sale_name")
+  bookingRef  String?   @map("booking_ref")
+  payload     Json
+  status      String    @default("received") // received | processed | unmatched | ignored | failed
+  note        String?
+  processedAt DateTime? @map("processed_at")
+  receivedAt  DateTime  @default(now()) @map("received_at")
+
+  agency Agency? @relation(fields: [agencyId], references: [id], onDelete: SetNull)
+
+  @@index([agencyId])
+  @@index([status])
+  @@index([occurredAt])
+  @@map("booking_events")
 }

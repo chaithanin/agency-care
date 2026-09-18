@@ -55,6 +55,8 @@ $REQUIRED_SECRETS = [ordered]@{
 $OPTIONAL_SECRETS = [ordered]@{
   "LINE_CHANNEL_SECRET" = @("agency-line-channel-secret", "agency-line-secret", "line-channel-secret")
   "GEMINI_API_KEY"      = @("agency-gemini-key")
+  # Booking integration: without it /api/integrations/booking answers 503 (closed)
+  "BOOKING_WEBHOOK_SECRET" = @("agency-booking-webhook-secret")
 }
 
 function Test-SecretExists([string]$name) {
