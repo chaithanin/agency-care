@@ -195,7 +195,11 @@ export class WorkflowService {
     const leadWhere = (extra: Record<string, unknown> = {}) => ({ status: 'active', ...extra, ...(empId ? { ownerIds: { has: empId } } : {}) });
     // WF14 pipeline funnel — lead lifecycle, role-scoped (managers see all)
     const leadScope: Record<string, unknown> = empId ? { ownerIds: { has: empId } } : {};
-    const bookingScope: Record<string, unknown> = empId ? { OR: [{ saleId: user.id }, { closerId: user.id }, { createdById: user.id }] } : {};
+    // ดีลที่ลบแล้ว + legacy ต้องไม่ถูกนับ ไม่งั้น funnel ไม่ตรงกับบอร์ดและรายงาน Lead Status
+    const bookingBase = { deletedAt: null, dataScope: { not: 'legacy' } };
+    const bookingScope: Record<string, unknown> = empId
+      ? { ...bookingBase, OR: [{ saleId: user.id }, { closerId: user.id }, { createdById: user.id }] }
+      : { ...bookingBase };
     const [todayVisits, completedToday, todayFollowUp, overdueFollowUp, tomorrowFollowUp,
       fLeads, fActive, fContacted, fDeals, fWon, fLost] = await Promise.all([
       this.prisma.visitPlan.count({ where: planWhere({ planDate: { gte: today, lt: tmr } }) as never }),

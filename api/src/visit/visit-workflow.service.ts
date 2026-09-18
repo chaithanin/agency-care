@@ -444,7 +444,9 @@ export class VisitWorkflowService {
       this.prisma.followUpTask.findMany({ where: { createdAt: { gte: start, lte: end } }, select: { status: true, dueDate: true, doneAt: true } }).catch(() => []),
       this.prisma.helpRequest.count({ where: { createdAt: { gte: start, lte: end } } }).catch(() => 0),
       this.prisma.helpRequest.count({ where: { createdAt: { gte: start, lte: end }, escalatedAt: { not: null } } }).catch(() => 0),
-      this.prisma.booking.count({ where: { createdAt: { gte: start, lte: end } } }).catch(() => 0),
+      this.prisma.booking.count({
+        where: { createdAt: { gte: start, lte: end }, deletedAt: null, dataScope: { not: 'legacy' } },
+      }).catch(() => 0),
     ]);
     const convPlanIds = new Set(convs.map((c) => c.visitPlanId));
 

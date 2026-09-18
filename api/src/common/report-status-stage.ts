@@ -12,7 +12,6 @@ export const RS_TO_STAGE: Record<string, string> = {
   third_follow_up: 'third_follow_up',
   fourth_follow_up: 'fourth_follow_up',
   missed: 'missed',
-  closed_deal: 'completed',
   completed: 'completed',
   cancelled: 'cancelled',
 };

@@ -117,7 +117,11 @@ export class HomeService {
 
     // bookings (จองห้อง) — เชื่อมข้อมูลจาก /bookings มาแสดงใน feed
     if (!type || ['booking'].includes(type)) {
-      const bookings = await this.prisma.booking.findMany({ orderBy: { createdAt: 'desc' }, take: 50 });
+      const bookings = await this.prisma.booking.findMany({
+        // ดีลที่ลบแล้ว + ข้อมูล legacy ที่ import เข้ามา ต้องไม่ขึ้น feed (ให้ตรงกับ /deals)
+        where: { deletedAt: null, dataScope: { not: 'legacy' } },
+        orderBy: { createdAt: 'desc' }, take: 50,
+      });
       const agIds = [...new Set(bookings.map((b) => b.agencyId).filter(Boolean) as string[])];
       const saleIds = [...new Set(bookings.map((b) => b.saleId).filter(Boolean) as string[])];
       const [ags, sales] = await Promise.all([

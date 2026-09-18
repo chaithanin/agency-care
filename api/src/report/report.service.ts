@@ -478,6 +478,9 @@ export class ReportService {
     // Bookings (unit reservations recorded by sale) — must appear in the activity report
     const bookings = await this.prisma.booking.findMany({
       where: {
+        // ดีลที่ลบแล้ว + legacy ต้องไม่เข้ารายงาน (ให้ตรงกับ /deals และ crm360)
+        deletedAt: null,
+        dataScope: { not: 'legacy' },
         OR: [
           { bookingDate: { gte: fromD, lte: toD } },
           { AND: [{ bookingDate: null }, { createdAt: { gte: fromD, lte: toD } }] },
