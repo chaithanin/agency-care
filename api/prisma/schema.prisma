@@ -4632,3 +4632,150 @@ model BookingEvent {
   @@index([occurredAt])
   @@map("booking_events")
 }
+
+// ── Phase 2 · Financial ──────────────────────────────────────────────────────
+// Five new tables. Nothing existing is read, written or altered by this phase.
+//
+// These are CUSTOMER payments. AgencyDeposit / DepositTransaction are agency money placed with the
+// company and stay exactly as they are — the two must never be merged or read across.
+//
+// A deliberate exception to the house convention: these tables carry REAL foreign keys BETWEEN
+// THEMSELVES (CODE_AUDIT §1). Nothing else in this schema declares a relation, but an orphaned
+// payment row is worse than an inconsistent convention. Links OUT to existing tables (bookings,
+// projects, users) stay plain id columns, because adding a foreign key to a live table would change
+// how that table deletes — and this phase changes nothing that already exists.
+
+/// A project's payment plan as marketing maintains it. Editing one never reaches a deal: a deal
+/// carries its own snapshot (DealPaymentPlanSnapshot) taken the day the plan was attached.
+model PaymentPlanMaster {
+  id          String   @id @default(cuid())
+  projectId   String   @map("project_id")
+  name        String
+  description String?
+  isActive    Boolean  @default(true) @map("is_active")
+  createdById String?  @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  items PaymentPlanMasterItem[]
+
+  @@unique([projectId, name])
+  @@index([projectId, isActive])
+  @@map("payment_plan_masters")
+}
+
+/// One milestone of a master plan: what it is called, how its amount is worked out (a fixed sum, a
+/// percentage of the contract, or whatever the earlier lines have not claimed) and when it falls due.
+model PaymentPlanMasterItem {
+  id                String    @id @default(cuid())
+  planId            String    @map("plan_id")
+  seq               Int
+  label             String
+  kind              String    @default("installment") // booking|contract|deposit|down_payment|installment|transfer|other
+  amountType        String    @default("fixed") @map("amount_type") // fixed|percent|remaining
+  amount            Float?
+  percent           Float?
+  dueBasis          String    @default("anchor") @map("due_basis") // anchor (contract/booking date) | fixed_date
+  dueOffsetDays     Int       @default(0) @map("due_offset_days")
+  dueOffsetMonths   Int       @default(0) @map("due_offset_months")
+  dueDate           DateTime? @map("due_date") @db.Date // only for dueBasis = fixed_date
+  repeat            Int       @default(1) // "100,000 x 18 monthly" is one line, not eighteen
+  repeatEveryMonths Int       @default(1) @map("repeat_every_months")
+  note              String?
+
+  plan PaymentPlanMaster @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@unique([planId, seq])
+  @@map("payment_plan_master_items")
+}
+
+/// The plan as it stood when it was attached to a deal. Written once, never edited, never deleted —
+/// when marketing changes the master in six months, this customer's contract must not follow it.
+model DealPaymentPlanSnapshot {
+  id          String   @id @default(cuid())
+  bookingId   String   @unique @map("booking_id")
+  planId      String?  @map("plan_id") // the master it came from, for reference only
+  planName    String   @map("plan_name")
+  items       Json // the master items verbatim, plus the contract value and anchor date used
+  createdById String?  @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  schedules DealPaymentSchedule[]
+
+  @@map("deal_payment_plan_snapshots")
+}
+
+/// One payment milestone on one deal. The deposit is a row here like any other — not a record of
+/// its own. `amount` is what is owed; what has been paid is the sum of the transactions below, and
+/// the status is computed from the two (payment.rules.ts). Cancelling sets `cancelledAt`; rows are
+/// never deleted.
+model DealPaymentSchedule {
+  id            String    @id @default(cuid())
+  bookingId     String    @map("booking_id")
+  snapshotId    String?   @map("snapshot_id")
+  seq           Int
+  label         String
+  kind          String    @default("installment")
+  dueDate       DateTime? @map("due_date") @db.Date
+  amount        Float
+  note          String?
+  cancelledAt   DateTime? @map("cancelled_at")
+  cancelledById String?   @map("cancelled_by_id")
+  cancelReason  String?   @map("cancel_reason")
+  createdById   String?   @map("created_by_id")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  snapshot     DealPaymentPlanSnapshot? @relation(fields: [snapshotId], references: [id], onDelete: SetNull)
+  transactions DealPaymentTransaction[]
+  reminders    DealPaymentReminder[]
+
+  @@unique([bookingId, seq])
+  @@index([bookingId])
+  @@index([dueDate])
+  @@map("deal_payment_schedules")
+}
+
+/// Each individual payment, and each reversal of one. INSERT ONLY: a row here is never updated and
+/// never deleted. Money that goes back out is a new row with kind = reversal, carrying its reason.
+model DealPaymentTransaction {
+  id           String   @id @default(cuid())
+  scheduleId   String   @map("schedule_id")
+  bookingId    String   @map("booking_id")
+  kind         String   @default("payment") // payment | reversal
+  amount       Float // always stored positive; `kind` decides the sign (payment.rules.netPaid)
+  paidAt       DateTime @map("paid_at") @db.Date
+  method       String?
+  referenceNo  String?  @map("reference_no")
+  receiptPath  String?  @map("receipt_path") // private bucket object path — never a public URL
+  remark       String?
+  reason       String? // required on a reversal
+  reversalOfId String?  @map("reversal_of_id")
+  createdById  String?  @map("created_by_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  schedule DealPaymentSchedule @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+
+  @@index([bookingId])
+  @@index([scheduleId])
+  @@index([paidAt])
+  @@map("deal_payment_transactions")
+}
+
+/// The record that one reminder has been raised for one row. The unique key is the guarantee that a
+/// reminder cannot fire twice — a check in code could not survive two instances or a restart.
+model DealPaymentReminder {
+  id         String   @id @default(cuid())
+  scheduleId String   @map("schedule_id")
+  bookingId  String   @map("booking_id")
+  kind       String // t7 | t3 | due | overdue1
+  remindOn   DateTime @map("remind_on") @db.Date
+  taskId     String?  @map("task_id") // the row created in `tasks`
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  schedule DealPaymentSchedule @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+
+  @@unique([scheduleId, kind, remindOn])
+  @@index([bookingId])
+  @@map("deal_payment_reminders")
+}

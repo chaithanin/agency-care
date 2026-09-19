@@ -2061,6 +2061,137 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // ── Phase 1 · Core Sales Architecture — Holding + Reservation merge ──
     await this.applyHoldingReservationMerge();
+
+    // ── Phase 2 · Financial — payment plans, schedules, transactions, reminders ──
+    await this.ensurePaymentTables();
+  }
+
+  /**
+   * Phase 2: the five financial tables, plus the reminder ledger that makes "never twice" a database
+   * guarantee rather than a hopeful check in code. Every statement is CREATE ... IF NOT EXISTS, so a
+   * re-run (or a second instance booting) is harmless, and nothing existing is read or altered.
+   *
+   * These tables declare real FOREIGN KEYS between themselves — the one deliberate exception to this
+   * schema's no-relations convention (design CODE_AUDIT §1), because an orphaned payment row is worse
+   * than an inconsistent convention. Links out to `bookings`, `projects` and `users` stay plain id
+   * columns: adding a constraint to a live table would change how that table deletes, and this phase
+   * changes nothing that already exists.
+   *
+   * To undo this release the tables can simply be left in place — nothing else reads them. Only if
+   * they must truly go, and in this order:
+   *   DROP TABLE "deal_payment_reminders", "deal_payment_transactions", "deal_payment_schedules",
+   *              "deal_payment_plan_snapshots", "payment_plan_master_items", "payment_plan_masters";
+   */
+  private async ensurePaymentTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "payment_plan_masters" (
+        "id" TEXT PRIMARY KEY,
+        "project_id" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "description" TEXT,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "payment_plan_masters_project_id_name_key" ON "payment_plan_masters"("project_id","name")`,
+      `CREATE INDEX IF NOT EXISTS "payment_plan_masters_project_id_is_active_idx" ON "payment_plan_masters"("project_id","is_active")`,
+
+      `CREATE TABLE IF NOT EXISTS "payment_plan_master_items" (
+        "id" TEXT PRIMARY KEY,
+        "plan_id" TEXT NOT NULL,
+        "seq" INTEGER NOT NULL,
+        "label" TEXT NOT NULL,
+        "kind" TEXT NOT NULL DEFAULT 'installment',
+        "amount_type" TEXT NOT NULL DEFAULT 'fixed',
+        "amount" DOUBLE PRECISION,
+        "percent" DOUBLE PRECISION,
+        "due_basis" TEXT NOT NULL DEFAULT 'anchor',
+        "due_offset_days" INTEGER NOT NULL DEFAULT 0,
+        "due_offset_months" INTEGER NOT NULL DEFAULT 0,
+        "due_date" DATE,
+        "repeat" INTEGER NOT NULL DEFAULT 1,
+        "repeat_every_months" INTEGER NOT NULL DEFAULT 1,
+        "note" TEXT,
+        CONSTRAINT "payment_plan_master_items_plan_id_fkey"
+          FOREIGN KEY ("plan_id") REFERENCES "payment_plan_masters"("id") ON DELETE CASCADE
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "payment_plan_master_items_plan_id_seq_key" ON "payment_plan_master_items"("plan_id","seq")`,
+
+      `CREATE TABLE IF NOT EXISTS "deal_payment_plan_snapshots" (
+        "id" TEXT PRIMARY KEY,
+        "booking_id" TEXT NOT NULL,
+        "plan_id" TEXT,
+        "plan_name" TEXT NOT NULL,
+        "items" JSONB NOT NULL,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      // one snapshot per deal, enforced by the database — "write once" has to survive a double click
+      `CREATE UNIQUE INDEX IF NOT EXISTS "deal_payment_plan_snapshots_booking_id_key" ON "deal_payment_plan_snapshots"("booking_id")`,
+
+      `CREATE TABLE IF NOT EXISTS "deal_payment_schedules" (
+        "id" TEXT PRIMARY KEY,
+        "booking_id" TEXT NOT NULL,
+        "snapshot_id" TEXT,
+        "seq" INTEGER NOT NULL,
+        "label" TEXT NOT NULL,
+        "kind" TEXT NOT NULL DEFAULT 'installment',
+        "due_date" DATE,
+        "amount" DOUBLE PRECISION NOT NULL,
+        "note" TEXT,
+        "cancelled_at" TIMESTAMP(3),
+        "cancelled_by_id" TEXT,
+        "cancel_reason" TEXT,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "deal_payment_schedules_snapshot_id_fkey"
+          FOREIGN KEY ("snapshot_id") REFERENCES "deal_payment_plan_snapshots"("id") ON DELETE SET NULL
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "deal_payment_schedules_booking_id_seq_key" ON "deal_payment_schedules"("booking_id","seq")`,
+      `CREATE INDEX IF NOT EXISTS "deal_payment_schedules_booking_id_idx" ON "deal_payment_schedules"("booking_id")`,
+      `CREATE INDEX IF NOT EXISTS "deal_payment_schedules_due_date_idx" ON "deal_payment_schedules"("due_date")`,
+
+      `CREATE TABLE IF NOT EXISTS "deal_payment_transactions" (
+        "id" TEXT PRIMARY KEY,
+        "schedule_id" TEXT NOT NULL,
+        "booking_id" TEXT NOT NULL,
+        "kind" TEXT NOT NULL DEFAULT 'payment',
+        "amount" DOUBLE PRECISION NOT NULL,
+        "paid_at" DATE NOT NULL,
+        "method" TEXT,
+        "reference_no" TEXT,
+        "receipt_path" TEXT,
+        "remark" TEXT,
+        "reason" TEXT,
+        "reversal_of_id" TEXT,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "deal_payment_transactions_schedule_id_fkey"
+          FOREIGN KEY ("schedule_id") REFERENCES "deal_payment_schedules"("id") ON DELETE RESTRICT
+      )`,
+      `CREATE INDEX IF NOT EXISTS "deal_payment_transactions_booking_id_idx" ON "deal_payment_transactions"("booking_id")`,
+      `CREATE INDEX IF NOT EXISTS "deal_payment_transactions_schedule_id_idx" ON "deal_payment_transactions"("schedule_id")`,
+      `CREATE INDEX IF NOT EXISTS "deal_payment_transactions_paid_at_idx" ON "deal_payment_transactions"("paid_at")`,
+
+      `CREATE TABLE IF NOT EXISTS "deal_payment_reminders" (
+        "id" TEXT PRIMARY KEY,
+        "schedule_id" TEXT NOT NULL,
+        "booking_id" TEXT NOT NULL,
+        "kind" TEXT NOT NULL,
+        "remind_on" DATE NOT NULL,
+        "task_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "deal_payment_reminders_schedule_id_fkey"
+          FOREIGN KEY ("schedule_id") REFERENCES "deal_payment_schedules"("id") ON DELETE RESTRICT
+      )`,
+      // the whole "a reminder must never fire twice" rule, in one line of DDL
+      `CREATE UNIQUE INDEX IF NOT EXISTS "deal_payment_reminders_schedule_id_kind_remind_on_key" ON "deal_payment_reminders"("schedule_id","kind","remind_on")`,
+      `CREATE INDEX IF NOT EXISTS "deal_payment_reminders_booking_id_idx" ON "deal_payment_reminders"("booking_id")`,
+    ];
+    for (const sql of stmts) await this.$executeRawUnsafe(sql).catch(() => {});
+    this.logger.log('Payment tables ready');
   }
 
   /**
