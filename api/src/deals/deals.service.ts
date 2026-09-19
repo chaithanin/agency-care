@@ -1309,8 +1309,10 @@ export class DealsService {
   async convertToSoldDeal(user: RequestUser, id: string, body: SoldDealInput & { reason?: string }) {
     const before = await this.prisma.booking.findUnique({ where: { id } });
     if (!before || before.deletedAt) throw new NotFoundException('Deal not found');
+    // Deliberately NOT widened to co-sales: creating a sale stays with the deal's own salesperson,
+    // its closer, or a manager (the brief: an authorised approver confirms the sale).
     if (!this.isManager(user) && before.saleId !== user.id && before.closerId !== user.id && before.createdById !== user.id) {
-      throw new BadRequestException('This is not your deal');
+      throw new BadRequestException("Only this deal's salesperson, its closer or a manager can convert it to a Sold Deal.");
     }
     if (before.soldAt) throw new BadRequestException(`This deal was already converted on ${before.soldAt.toISOString().slice(0, 10)}`);
 
@@ -1449,9 +1451,7 @@ export class DealsService {
     }
     const before = await this.prisma.booking.findUnique({ where: { id } });
     if (!before || before.deletedAt) throw new NotFoundException('Deal not found'); // ดีลที่ลบแล้วห้ามย้าย
-    if (!this.isManager(user) && before.saleId !== user.id && before.closerId !== user.id && before.createdById !== user.id) {
-      throw new BadRequestException('This is not your deal');
-    }
+    await this.assertDealAccess(user, before);
     if (before.status === stage && (!needsSubStatus(stage) || before.subStatus === subStatus)) return before;
 
     const lostReason = reason?.trim() || null;
@@ -1615,9 +1615,10 @@ export class DealsService {
   async update(user: RequestUser, id: string, dto: Record<string, unknown>) {
     const before = await this.prisma.booking.findUnique({ where: { id } });
     if (!before || before.deletedAt) throw new NotFoundException('Deal not found');
-    if (!this.isManager(user) && before.saleId !== user.id && before.closerId !== user.id && before.createdById !== user.id) {
-      throw new BadRequestException('This is not your deal');
-    }
+    // One rule, defined once (assertDealAccess): manager, the deal's sale/closer/creator, OR anyone
+    // assigned to the linked lead. The inline copy that used to live here omitted that last clause,
+    // so a co-sale could OPEN a deal (detail() uses the full rule) and then be refused on save.
+    await this.assertDealAccess(user, before);
 
     const num = (v: unknown) => (v === '' || v == null ? null : Number(v));
     const str = (v: unknown) => (v == null ? null : String(v).trim() || null);
