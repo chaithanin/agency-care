@@ -1646,7 +1646,7 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
               <PercentRoundedIcon fontSize="small" color="action" />
               <Typography fontWeight={600} fontSize={14}>Commission</Typography>
             </Stack>
-            <DealCommissionPanel dealId={id} canReview={isManager} canApprove={canSendBooking} />
+            <DealCommissionPanel dealId={id} canReview={canSendBooking} canApprove={canSendBooking} />
 
             <Divider sx={{ my: 2 }} />
             <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 1 }}>

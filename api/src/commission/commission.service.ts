@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { RequestUser } from '../common/current-user.decorator';
+import { assertCanSeeDeal, assertInternal, seesEveryDeal } from '../common/deal-visibility';
 import {
   ACTION_TARGET,
   BasisType,
@@ -89,7 +90,8 @@ export class CommissionService {
    * promotion running for this agency. Each carries the answer recorded on the promotion master —
    * and `null` where nobody has answered yet, which the UI must ask about rather than assume.
    */
-  async promotionContext(dealId: string) {
+  async promotionContext(dealId: string, user?: RequestUser) {
+    if (user) await assertCanSeeDeal(this.prisma, user, dealId);
     const deal = await this.loadDeal(dealId);
     const promos = deal.agencyId
       ? await this.prisma.agencyPromotion.findMany({
@@ -218,7 +220,10 @@ export class CommissionService {
   // ── Entries ───────────────────────────────────────────────────────────────
 
   /** Everything the Commission panel needs: the basis, the entries, the totals and what is missing. */
-  async deal(dealId: string) {
+  async deal(dealId: string, user?: RequestUser) {
+    // On a deal they can see, Sales may read every entry on it — including the agency's and the
+    // closer's amounts — but only read. The cross-deal list below is a different matter.
+    if (user) await assertCanSeeDeal(this.prisma, user, dealId);
     const deal = await this.loadDeal(dealId);
     const entries = await this.prisma.dealCommission.findMany({
       where: { bookingId: dealId },
@@ -254,7 +259,8 @@ export class CommissionService {
   }
 
   /** The recipients this deal actually has, with a starting rate where one is already recorded. */
-  async suggestions(dealId: string) {
+  async suggestions(dealId: string, user?: RequestUser) {
+    if (user) await assertCanSeeDeal(this.prisma, user, dealId);
     const deal = await this.loadDeal(dealId);
     const [agency, sale, closer, agent, existing] = await Promise.all([
       deal.agencyId ? this.prisma.agency.findUnique({ where: { id: deal.agencyId }, select: { id: true, name: true } }) : null,
@@ -597,7 +603,13 @@ export class CommissionService {
    * The Commission page. Deleted deals and legacy imports are filtered OUT from the start
    * (CODE_AUDIT §4) — a total that counts a deleted deal is worse than no total at all.
    */
-  async list(params: { q?: string; status?: string; recipientType?: string; from?: string; to?: string } = {}) {
+  async list(user: RequestUser, params: { q?: string; status?: string; recipientType?: string; from?: string; to?: string } = {}) {
+    // Every recipient's amount across every deal is a management figure, so this page is
+    // manager/admin/super_admin only. A salesperson reads the entries on their own deals instead.
+    assertInternal(user, 'Commission');
+    if (!seesEveryDeal(user)) {
+      throw new ForbiddenException('The Commission list is for managers and administrators. You can see the commission on each of your own deals.');
+    }
     const where: Record<string, unknown> = {};
     if (params.status) where.status = params.status;
     if (params.recipientType) where.recipientType = params.recipientType;

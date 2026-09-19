@@ -64,20 +64,25 @@ export class DealPaymentsController {
     private storage: StorageService,
   ) {}
 
-  /** Every deal that still owes money — the Payments page. */
+  /** Every deal that still owes money — the Payments page, scoped to the deals the reader may see. */
   @Get()
-  outstanding(@Query('q') q?: string, @Query('status') status?: string, @Query('projectId') projectId?: string) {
-    return this.service.outstanding({ q, status, projectId });
+  outstanding(
+    @CurrentUser() user: RequestUser,
+    @Query('q') q?: string,
+    @Query('status') status?: string,
+    @Query('projectId') projectId?: string,
+  ) {
+    return this.service.outstanding(user, { q, status, projectId });
   }
 
   @Get('deal/:dealId')
-  deal(@Param('dealId') dealId: string) {
-    return this.service.deal(dealId);
+  deal(@CurrentUser() user: RequestUser, @Param('dealId') dealId: string) {
+    return this.service.deal(dealId, user);
   }
 
   @Get('deal/:dealId/plan-options')
-  planOptions(@Param('dealId') dealId: string) {
-    return this.service.planOptions(dealId);
+  planOptions(@CurrentUser() user: RequestUser, @Param('dealId') dealId: string) {
+    return this.service.planOptions(dealId, user);
   }
 
   @Post('deal/:dealId/plan')
@@ -123,8 +128,14 @@ export class DealPaymentsController {
 
   /** Receipts are served through the API, auth-gated, after checking the path is really this deal's. */
   @Get('deal/:dealId/receipt')
-  async receipt(@Param('dealId') dealId: string, @Query('path') path: string, @Res() res: Response) {
+  async receipt(
+    @CurrentUser() user: RequestUser,
+    @Param('dealId') dealId: string,
+    @Query('path') path: string,
+    @Res() res: Response,
+  ) {
     if (!path) throw new BadRequestException('Please say which receipt.');
+    await this.service.assertCanSee(user, dealId);
     const ok = await this.service.receiptBelongsToDeal(dealId, path);
     if (!ok) throw new BadRequestException('That receipt is not on this deal.');
     const { buffer, contentType } = await this.storage.getPrivate(path);

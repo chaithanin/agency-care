@@ -225,7 +225,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/closed-deals', label: 'Sold Deals', icon: <SellRoundedIcon /> },
       { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
       { to: '/payments', label: 'Payments', icon: <PaymentsRoundedIcon /> },
-      { to: '/commissions', label: 'Commission', icon: <PercentRoundedIcon /> },
+      { to: '/commissions', label: 'Commission', icon: <PercentRoundedIcon />, adminOnly: true },
       { to: '/deposits', label: 'Deposit Tracking', icon: <AccountBalanceWalletRoundedIcon /> },
     ] },
     { key: 'agencies', label: 'Agency', items: [
@@ -260,7 +260,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       // the five the design asks for, each pointing at a page that already exists
       { to: '/reports', label: 'Sales', icon: <AssessmentRoundedIcon /> },
       { to: '/payments', label: 'Payment', icon: <PaymentsRoundedIcon /> },
-      { to: '/commissions', label: 'Commission', icon: <PercentRoundedIcon /> },
+      { to: '/commissions', label: 'Commission', icon: <PercentRoundedIcon />, adminOnly: true },
       { to: '/agency-matrix', label: 'Agency', icon: <GridViewRoundedIcon /> },
       { to: '/visits', label: 'Visit', icon: <PlaceRoundedIcon /> },
       { to: '/seller-performance', label: 'Seller Insights', icon: <InsightsRoundedIcon /> },

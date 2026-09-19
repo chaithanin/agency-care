@@ -148,11 +148,18 @@ describe('the approval chain', () => {
     expect(db.dealCommission.update.mock.calls[0][0].data).toMatchObject({ status: 'approved', approvedById: 'u1' });
   });
 
-  it('refuses approval by a manager — review and approval are different jobs', async () => {
+  it('lets a manager approve too, and still refuses Sales', async () => {
     const db = prismaMock();
     db.dealCommission.findUnique.mockResolvedValue(entry);
-    const svc = new CommissionService(db, audit, realtime);
-    await expect(svc.act(MANAGER, 'c1', 'approve', {})).rejects.toThrow(/Only an administrator/);
+    db.dealCommission.update.mockResolvedValue({ ...entry, status: 'approved' });
+    db.booking.findFirst.mockResolvedValue(DEAL);
+    await new CommissionService(db, audit, realtime).act(MANAGER, 'c1', 'approve', {});
+    expect(db.dealCommission.update.mock.calls[0][0].data).toMatchObject({ status: 'approved', approvedById: 'u2' });
+
+    const db2 = prismaMock();
+    db2.dealCommission.findUnique.mockResolvedValue(entry);
+    await expect(new CommissionService(db2, audit, realtime).act(SALES, 'c1', 'approve', {}))
+      .rejects.toThrow(/Only a manager or an administrator/);
   });
 
   it('refuses a rejection with no reason', async () => {
@@ -264,10 +271,21 @@ describe('the commission list', () => {
     db.booking.findMany.mockResolvedValue([{ id: 'live', bookingNo: 'SD-1', dealName: null, customerName: 'A', projectName: 'P', sellingPrice: 1 }]);
     const svc = new CommissionService(db, audit, realtime);
 
-    const out = await svc.list({});
+    const out = await svc.list(ADMIN, {});
 
     expect(out.rows.map((r: any) => r.id)).toEqual(['c1']);
     expect(out.totals.total).toBe(105000);
     expect(db.booking.findMany.mock.calls[0][0].where).toMatchObject({ deletedAt: null, dataScope: { not: 'legacy' } });
+  });
+
+  it('is for managers and administrators — a salesperson is told where to look instead', async () => {
+    const svc = new CommissionService(prismaMock(), audit, realtime);
+    await expect(svc.list(SALES, {})).rejects.toThrow(/your own deals/);
+  });
+
+  it('is closed to agency accounts entirely', async () => {
+    const svc = new CommissionService(prismaMock(), audit, realtime);
+    const agencyUser = { id: 'u9', name: 'Agency', role: 'agency_user', activeRole: 'agency_user' } as never;
+    await expect(svc.list(agencyUser, {})).rejects.toThrow(/agency accounts/);
   });
 });

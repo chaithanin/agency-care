@@ -28,6 +28,7 @@ export class VisitRecordsController {
   /** Office visits, with planned visits folded in. Read only — nothing here writes. */
   @Get()
   list(
+    @CurrentUser() user: RequestUser,
     @Query('search') search?: string,
     @Query('visitType') visitType?: string,
     @Query('saleId') saleId?: string,
@@ -38,13 +39,13 @@ export class VisitRecordsController {
     @Query('includePlanned') includePlanned?: string,
     @Query('limit') limit?: string,
   ) {
-    return this.records.list({ search, visitType, saleId, agencyId, projectId, from, to, includePlanned, limit });
+    return this.records.list(user, { search, visitType, saleId, agencyId, projectId, from, to, includePlanned, limit });
   }
 
   /** MAX(office_visits.visit_at, visit_checkins.checkin_at) — computed, never typed in. */
   @Get('agency/:agencyId/last-visit')
-  lastVisit(@Param('agencyId') agencyId: string) {
-    return this.records.lastVisit(agencyId);
+  lastVisit(@CurrentUser() user: RequestUser, @Param('agencyId') agencyId: string) {
+    return this.records.lastVisit(agencyId, user);
   }
 
   /**

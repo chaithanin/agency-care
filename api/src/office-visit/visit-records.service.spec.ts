@@ -2,6 +2,9 @@ import { VisitRecordsService } from './visit-records.service';
 
 const D = (s: string) => new Date(`${s}T00:00:00.000Z`);
 
+const MANAGER = { id: 'm1', name: 'Manager', role: 'manager', activeRole: 'manager' } as never;
+const SALES = { id: 'u1', name: 'John Smith', role: 'sales', activeRole: 'sales', employeeId: 'e1' } as never;
+
 function prismaMock(over: Record<string, any> = {}) {
   const base: any = {
     officeVisit: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn().mockResolvedValue(null) },
@@ -37,7 +40,7 @@ describe('the combined visit list', () => {
     db.employee.findMany.mockResolvedValue([{ id: 'e1', name: 'Sarah Lee' }]);
     db.project.findMany.mockResolvedValue([{ id: 'p1', name: 'Marina Golden Bay' }]);
 
-    const out = await new VisitRecordsService(db).list({});
+    const out = await new VisitRecordsService(db).list(MANAGER, {});
 
     expect(out.rows.map((r) => r.source)).toEqual(['visit_plan', 'office_visit']);
     expect(out.counts).toMatchObject({ total: 2, logged: 1, planned: 1, withPhotos: 1 });
@@ -50,19 +53,38 @@ describe('the combined visit list', () => {
   it('labels a visit written before this phase as "Not set" rather than guessing its type', async () => {
     const db = prismaMock();
     db.officeVisit.findMany.mockResolvedValue([{ ...visit, visitType: null }]);
-    const out = await new VisitRecordsService(db).list({ includePlanned: 'false' });
+    const out = await new VisitRecordsService(db).list(MANAGER, { includePlanned: 'false' });
     expect(out.rows[0].visitTypeLabel).toBe('Not set');
   });
 
   it('never asks visit_plans for a type or project filter it cannot answer', async () => {
     const db = prismaMock();
-    await new VisitRecordsService(db).list({ visitType: 'site_visit' });
+    await new VisitRecordsService(db).list(MANAGER, { visitType: 'site_visit' });
     expect(db.visitPlan.findMany).not.toHaveBeenCalled();
+  });
+
+  it('shows a salesperson only their own visits, and a manager everything', async () => {
+    const db = prismaMock();
+    await new VisitRecordsService(db).list(SALES, {});
+    expect(db.officeVisit.findMany.mock.calls[0][0].where.OR).toEqual([
+      { saleId: 'u1' }, { saleIds: { has: 'u1' } }, { createdById: 'u1' },
+    ]);
+    // their planned visits are their own too
+    expect(db.visitPlan.findMany.mock.calls[0][0].where).toMatchObject({ employeeId: 'e1' });
+
+    const db2 = prismaMock();
+    await new VisitRecordsService(db2).list(MANAGER, {});
+    expect(db2.officeVisit.findMany.mock.calls[0][0].where.OR).toBeUndefined();
+  });
+
+  it('is closed to agency accounts', async () => {
+    const agencyUser = { id: 'a1', name: 'Agency', role: 'agency_user', activeRole: 'agency_user' } as never;
+    await expect(new VisitRecordsService(prismaMock()).list(agencyUser, {})).rejects.toThrow(/agency accounts/);
   });
 
   it('only ever reads — the list writes nothing', async () => {
     const db = prismaMock();
-    await new VisitRecordsService(db).list({});
+    await new VisitRecordsService(db).list(MANAGER, {});
     for (const model of ['officeVisit', 'visitPlan'] as const) {
       expect(Object.keys(db[model])).not.toContain('update');
       expect(Object.keys(db[model])).not.toContain('create');

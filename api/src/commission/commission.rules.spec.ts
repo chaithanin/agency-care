@@ -113,10 +113,11 @@ describe('the workflow', () => {
   const admin = { role: 'admin' };
   const sales = { role: 'sales' };
 
-  it('lets a manager submit for approval but not approve', () => {
+  it('lets a manager submit AND approve — managers and above, as the owner decided', () => {
     expect(actionError('submit', { status: 'calculated' }, manager)).toBeNull();
-    expect(actionError('approve', { status: 'pending_approval' }, manager)).toMatch(/Only an administrator/);
+    expect(actionError('approve', { status: 'pending_approval' }, manager)).toBeNull();
     expect(actionError('approve', { status: 'pending_approval' }, admin)).toBeNull();
+    expect(actionError('pay', { status: 'ready_for_payment' }, manager)).toBeNull();
   });
 
   it('lets nobody in Sales change anything', () => {

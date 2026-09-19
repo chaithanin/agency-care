@@ -15,30 +15,31 @@ export class CommissionController {
   /** Every entry across deals — deleted deals and legacy imports are already excluded. */
   @Get()
   list(
+    @CurrentUser() user: RequestUser,
     @Query('q') q?: string,
     @Query('status') status?: string,
     @Query('recipientType') recipientType?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
   ) {
-    return this.service.list({ q, status, recipientType, from, to });
+    return this.service.list(user, { q, status, recipientType, from, to });
   }
 
   @Get('deal/:dealId')
-  deal(@Param('dealId') dealId: string) {
-    return this.service.deal(dealId);
+  deal(@CurrentUser() user: RequestUser, @Param('dealId') dealId: string) {
+    return this.service.deal(dealId, user);
   }
 
   /** The recipients this deal has that do not have an entry yet, with any rate already recorded. */
   @Get('deal/:dealId/suggestions')
-  suggestions(@Param('dealId') dealId: string) {
-    return this.service.suggestions(dealId);
+  suggestions(@CurrentUser() user: RequestUser, @Param('dealId') dealId: string) {
+    return this.service.suggestions(dealId, user);
   }
 
   /** The promotion lines to ask about, the saved snapshot, and what the basis would become. */
   @Get('deal/:dealId/promotion-value')
-  promotionContext(@Param('dealId') dealId: string) {
-    return this.service.promotionContext(dealId);
+  promotionContext(@CurrentUser() user: RequestUser, @Param('dealId') dealId: string) {
+    return this.service.promotionContext(dealId, user);
   }
 
   /** Save the breakdown — the only way `promotion_value` ever moves. */
