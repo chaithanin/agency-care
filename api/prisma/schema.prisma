@@ -2606,6 +2606,16 @@ model OfficeVisit {
   heardChannels     String[] @default([]) @map("heard_channels") // New Agency Visit only — "how did you hear about us" (multi-select)
   interestedProjects String[] @default([]) @map("interested_projects") // Interested Project multi-select (canonical list, up to 3)
   interestedQuota   String?  @map("interested_quota") // Thai Quota|Thai Company|Foreign Quota|Sap-Ing-Sith|Lease-hold (same list as CRM 360 Demand)
+  // ── Phase 4 · Visit — new columns only; every existing column keeps its meaning ──
+  // `purpose` stays exactly as it is (it carries the office entry-type tokens too). `visitType` is
+  // the Agency / Site / Customer / Other separation the Visit sheet asks for, and the fields a type
+  // hides are CLEARED on write (visit-fields.rules.ts), never merely hidden by the form.
+  visitType      String?   @map("visit_type") // agency_visit|site_visit|customer_visit|other
+  projectId      String?   @map("project_id") // the project actually visited (interestedProjects means something else)
+  unitNo         String?   @map("unit_no") // the unit shown on a site visit
+  agencyStaffId  String?   @map("agency_staff_id") // the agent who was met
+  feedback       String? // the other side's view — `result` is ours
+  bookingId      String?   @map("booking_id") // the deal this visit belongs to
   photos         Json      @default("[]") // [{url,name}] สูงสุด 10 รูป
   deletedAt      DateTime? @map("deleted_at") // soft-delete: excluded from reporting; still shown (marked) in the list
   deleteReason   String?   @map("delete_reason")
@@ -2616,6 +2626,8 @@ model OfficeVisit {
   @@index([saleId, visitAt])
   @@index([agencyId, visitAt])
   @@index([visitAt])
+  @@index([visitType, visitAt])
+  @@index([bookingId])
   @@map("office_visits")
 }
 

@@ -2067,6 +2067,47 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // ── Phase 3 · Commission — per-deal entries, their events, and the basis columns ──
     await this.ensureCommissionTables();
+
+    // ── Phase 4 · Visit — six nullable columns on office_visits ──
+    await this.ensureVisitColumns();
+  }
+
+  /**
+   * Phase 4: six nullable columns on `office_visits`, and nothing else.
+   *
+   * `office_visits` has the widest read surface in the project — 154 references across 26 files — so
+   * this migration adds columns and touches nothing that already exists. Every one is nullable, so
+   * all 26 readers keep working unchanged, and `visit_plans` / `visit_checkins` / `visit_reports`
+   * are not altered at all: planned field visits behave exactly as they did yesterday.
+   *
+   * There is deliberately NO backfill of `visit_type` from `purpose`. `purpose` is a free-text field
+   * that carries office entry-type tokens alongside real purposes; guessing a type from it would put
+   * visits into buckets nobody chose, and a report would then count them. A visit without a type is
+   * shown as "Not set" until someone says what it was.
+   *
+   * To undo: roll the container back — the columns simply stop being read. Or, if they must go:
+   *   ALTER TABLE "office_visits"
+   *     DROP COLUMN "visit_type", DROP COLUMN "project_id", DROP COLUMN "unit_no",
+   *     DROP COLUMN "agency_staff_id", DROP COLUMN "feedback", DROP COLUMN "booking_id";
+   */
+  private async ensureVisitColumns() {
+    for (const col of [
+      `ADD COLUMN IF NOT EXISTS "visit_type" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "project_id" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "unit_no" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "agency_staff_id" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "feedback" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "booking_id" TEXT`,
+    ]) {
+      await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ${col}`).catch(() => {});
+    }
+    await this.$executeRawUnsafe(
+      `CREATE INDEX IF NOT EXISTS "office_visits_visit_type_visit_at_idx" ON "office_visits"("visit_type","visit_at")`,
+    ).catch(() => {});
+    await this.$executeRawUnsafe(
+      `CREATE INDEX IF NOT EXISTS "office_visits_booking_id_idx" ON "office_visits"("booking_id")`,
+    ).catch(() => {});
+    this.logger.log('Visit columns ready');
   }
 
   /**

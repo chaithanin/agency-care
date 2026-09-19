@@ -54,6 +54,7 @@ import PeopleAltRoundedIcon from '@mui/icons-material/PeopleAltRounded';
 import HomeRoundedIcon from '@mui/icons-material/HomeRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import SummarizeRoundedIcon from '@mui/icons-material/SummarizeRounded';
+import PlaceRoundedIcon from '@mui/icons-material/PlaceRounded';
 import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
 import VisibilityRoundedIcon from '@mui/icons-material/VisibilityRounded';
 import SettingsRoundedIcon from '@mui/icons-material/SettingsRounded';
@@ -243,6 +244,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/plans', label: 'Activity Plan', icon: <DirectionsWalkRoundedIcon /> },
       { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
       { to: '/assignments', label: 'Assignments', icon: <EventNoteRoundedIcon /> },
+      { to: '/visits', label: 'Visits', icon: <PlaceRoundedIcon /> },
       { to: '/site-visit-report', label: 'Site Visit Report', icon: <SummarizeRoundedIcon /> },
       { to: '/visit-summary-report', label: 'Visit Summary Report', icon: <AssessmentRoundedIcon /> },
     ] },

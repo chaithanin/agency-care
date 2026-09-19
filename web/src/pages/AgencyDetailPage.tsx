@@ -18,6 +18,8 @@ import AgencyTimeline from '../components/AgencyTimeline';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import AgencyPromotionsTab from '../components/promotion/AgencyPromotionsTab';
+import AgencyVisitsTab from '../components/AgencyVisitsTab';
+import AgencyLastVisitCard from '../components/AgencyLastVisitCard';
 import { formatDate as fmtDate, formatMoney } from '../utils/format';
 import { statusColor, statusLabel } from '../utils/status';
 
@@ -26,7 +28,7 @@ const OFFICE_LABEL: Record<string, string> = {
 };
 const yn = (v?: boolean | null) => (v === true ? 'Yes' : v === false ? 'No' : '—');
 
-const TABS = ['Overview', 'Activity', 'Leads & Deals', 'Staff', 'Commission', 'Promotions', 'Documents'] as const;
+const TABS = ['Overview', 'Visits', 'Activity', 'Leads & Deals', 'Staff', 'Commission', 'Promotions', 'Documents'] as const;
 type TabName = typeof TABS[number];
 
 export default function AgencyDetailPage() {
@@ -116,6 +118,7 @@ export default function AgencyDetailPage() {
               </Grid>
             )}
 
+            {tab === 'Visits' && <AgencyVisitsTab agencyId={String(id)} />}
             {tab === 'Activity' && <AgencyTimeline agencyId={String(id)} />}
             {tab === 'Leads & Deals' && <AgencyLeadsTab agencyId={String(id)} />}
             {tab === 'Staff' && <AgencyStaffTab agencyId={String(id)} />}
@@ -125,8 +128,11 @@ export default function AgencyDetailPage() {
           </Paper>
         </Grid>
 
-        {/* Right — contact panel */}
+        {/* Right — Last Visit (computed) then the contact panel */}
         <Grid item xs={12} md={4}>
+          <Box sx={{ mb: 2 }}>
+            <AgencyLastVisitCard agencyId={String(id)} />
+          </Box>
           <Paper sx={{ p: 2 }}>
             <Typography variant="subtitle2" fontWeight={700} gutterBottom>Agency Details</Typography>
             <Stack direction="row" spacing={1} sx={{ my: 1 }}>
