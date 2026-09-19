@@ -18,9 +18,10 @@ export const KANBAN_STAGES: KanbanStageSeed[] = [
   { key: 'first_follow_up', label: '1st Follow Up', color: '#EC407A', isWon: false, isLost: false },
   { key: 'second_follow_up', label: '2nd Follow Up', color: '#AB47BC', isWon: false, isLost: false },
   { key: 'third_follow_up', label: '3rd Follow Up', color: '#7E57C2', isWon: false, isLost: false },
-  { key: 'holding', label: 'Holding', color: '#78909C', isWon: false, isLost: false },
   { key: 'fourth_follow_up', label: '4th Follow Up', color: '#5C6BC0', isWon: false, isLost: false },
-  { key: 'reserve', label: 'Reservation', color: '#FFA726', isWon: false, isLost: false },
+  // Phase 1: Holding and Reservation are one funnel stage; which one it is lives in Booking.subStatus.
+  // Keeps Reservation's colour and its slot after 4th Follow Up, per the Migration sheet.
+  { key: 'holding_reservation', label: 'Holding / Reservation', color: '#FFA726', isWon: false, isLost: false },
   { key: 'missed', label: 'Missed', color: '#8D6E63', isWon: false, isLost: false },
   { key: 'completed', label: 'Closed Deals', color: '#2E7D32', isWon: true, isLost: false },
   { key: 'cancelled', label: 'Cancelled', color: '#B0593E', isWon: false, isLost: true },

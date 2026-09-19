@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
-import { RS_TO_STAGE } from '../common/report-status-stage';
+import { RS_TO_STAGE, subStatusForReportStatus } from '../common/report-status-stage';
 import { AuditService } from '../audit/audit.service';
 import { WorkflowService } from '../automation/automation.service';
 import { NotificationService } from '../notification/notification.service';
@@ -27,9 +27,11 @@ export class OfficeVisitService {
     if (!leadId || !reportStatus) return;
     const stage = RS_TO_STAGE[String(reportStatus)];
     if (!stage) return;
+    // the merged stage carries its sub status, so the board pill and every report stay right
+    const sub = subStatusForReportStatus(String(reportStatus));
     const res = await this.db.booking.updateMany({
       where: { leadId, deletedAt: null },
-      data: { status: stage, stageChangedAt: new Date() },
+      data: { status: stage, funnelStage: stage, subStatus: sub, stageChangedAt: new Date() },
     }).catch(() => null);
     if (res && res.count > 0) this.realtime.emitChange('deals');
   }

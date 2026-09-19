@@ -1,18 +1,51 @@
 /**
- * Map a Follow-up / Report Status value to its Kanban (DealStage) key, so that updating the
- * status auto-moves the deal card to the matching bucket. Keys must match the seeded stages
- * in PrismaService (note: reservation → 'reserve', closed deal → 'completed').
+ * The hinge between a deal's Kanban stage and the Follow-up / Report Status (the "sub status").
+ *
+ * Phase 1 (Sales CRM Restructure) merges Holding and Reservation into ONE funnel stage while the
+ * two must stay separable in every report:
+ *
+ *     Funnel Stage : holding_reservation
+ *     Sub Status   : holding | reservation
+ *
+ * That is why `bucketForStage` and `reportStatusForStage` now take the sub status as well: the
+ * stage alone can no longer decide which report column a deal belongs in. Passing only the stage
+ * for a merged deal returns null rather than guessing — a guess is how the two get mixed up and the
+ * conversion figures stop meaning anything.
+ *
+ * The old keys `holding` and `reserve` are still understood everywhere (old rows, bookmarked links
+ * like `?status=holding`, and the mobile app), so nothing that worked before stops working.
+ */
+
+/** The merged funnel stage Phase 1 introduces. */
+export const MERGED_STAGE = 'holding_reservation';
+
+/** The two sub statuses that live under the merged stage. */
+export type SubStatus = 'holding' | 'reservation';
+export const SUB_STATUSES: SubStatus[] = ['holding', 'reservation'];
+
+/** Stage keys retired by the merge. Kept resolvable for old rows, links and the mobile app. */
+export const LEGACY_STAGES: Record<string, { stage: string; subStatus: SubStatus }> = {
+  holding: { stage: MERGED_STAGE, subStatus: 'holding' },
+  reserve: { stage: MERGED_STAGE, subStatus: 'reservation' },
+};
+
+export function isSubStatus(v: unknown): v is SubStatus {
+  return v === 'holding' || v === 'reservation';
+}
+
+/**
+ * Map a Follow-up / Report Status value to its Kanban (DealStage) key. Holding and Reservation both
+ * land on the merged stage now; use `subStatusForReportStatus` to keep which one it was.
  */
 export const RS_TO_STAGE: Record<string, string> = {
-  holding: 'holding',
-  reservation: 'reserve',
+  holding: MERGED_STAGE,
+  reservation: MERGED_STAGE,
   open: 'open',
   first_follow_up: 'first_follow_up',
   second_follow_up: 'second_follow_up',
   third_follow_up: 'third_follow_up',
   fourth_follow_up: 'fourth_follow_up',
   missed: 'missed',
-  closed_deal: 'completed',
   completed: 'completed',
   cancelled: 'cancelled',
 };
@@ -22,21 +55,21 @@ export function stageForReportStatus(rs?: string | null): string | null {
   return RS_TO_STAGE[rs] ?? null;
 }
 
-/** Column keys of the Lead Status Quantitative Report, aligned to the active Kanban stages. */
+/** The sub status a report status implies, or null when the stage is not the merged one. */
+export function subStatusForReportStatus(rs?: string | null): SubStatus | null {
+  return isSubStatus(rs) ? rs : null;
+}
+
+/** Column keys of the Lead Status Quantitative Report — holding and reservation stay separate. */
 export type ReportBucket =
   | 'holding' | 'reservation' | 'open'
   | 'followUp1' | 'followUp2' | 'followUp3' | 'followUp4'
   | 'missed' | 'closedDeals' | 'cancelled';
 
-/**
- * Map a current DealStage key (Booking.status) to its Lead Status report bucket. The report
- * classifies each deal by its CURRENT stage — the same source of truth as the Kanban board —
- * instead of a possibly-stale reportStatus, so one deal = one current stage = one report bucket.
- * Keys are the active KANBAN17 stages seeded in PrismaService.
- */
+/** Stages that decide their report column on their own (everything except the merged stage). */
 export const STAGE_TO_BUCKET: Record<string, ReportBucket> = {
-  holding: 'holding',
-  reserve: 'reservation',
+  holding: 'holding', // legacy row, still resolves
+  reserve: 'reservation', // legacy row, still resolves
   open: 'open',
   first_follow_up: 'followUp1',
   second_follow_up: 'followUp2',
@@ -47,21 +80,28 @@ export const STAGE_TO_BUCKET: Record<string, ReportBucket> = {
   cancelled: 'cancelled',
 };
 
-export function bucketForStage(stage?: string | null): ReportBucket | null {
+/**
+ * Which report column a deal belongs in.
+ *
+ * For the merged stage the sub status decides, so the Lead Status report keeps showing Holding and
+ * Reservation as two columns with the same numbers as before. A merged deal with no sub status
+ * returns null (it is counted as a customer, but in no stage column) — the migration backfills
+ * `sub_status` before `status` is changed precisely so this cannot happen for real rows.
+ */
+export function bucketForStage(stage?: string | null, subStatus?: string | null): ReportBucket | null {
   if (!stage) return null;
+  if (stage === MERGED_STAGE) {
+    if (subStatus === 'reservation') return 'reservation';
+    if (subStatus === 'holding') return 'holding';
+    return null;
+  }
   return STAGE_TO_BUCKET[stage] ?? null;
 }
 
-/**
- * Reverse of RS_TO_STAGE: a current DealStage key (Booking.status) → its canonical Follow-up /
- * Report Status value (the value offered in the Report Status dropdowns). Used to keep a linked
- * lead's reportStatus in sync when the deal's Kanban stage changes (e.g. via drag/drop), so the
- * customer/lead side panel reflects the board. Keys are the active Kanban stages; reserve maps back
- * to 'reservation' to mirror RS_TO_STAGE.reservation = 'reserve'.
- */
+/** Reverse of RS_TO_STAGE — a stage (plus sub status when merged) → its Report Status value. */
 export const STAGE_TO_REPORT_STATUS: Record<string, string> = {
-  holding: 'holding',
-  reserve: 'reservation',
+  holding: 'holding', // legacy row
+  reserve: 'reservation', // legacy row
   open: 'open',
   first_follow_up: 'first_follow_up',
   second_follow_up: 'second_follow_up',
@@ -72,7 +112,30 @@ export const STAGE_TO_REPORT_STATUS: Record<string, string> = {
   cancelled: 'cancelled',
 };
 
-export function reportStatusForStage(stage?: string | null): string | null {
+/**
+ * The Report Status that matches a stage. The merged stage needs the sub status; without one this
+ * returns null so the caller asks instead of picking a side (Migration sheet, "a consequence worth
+ * planning for").
+ */
+export function reportStatusForStage(stage?: string | null, subStatus?: string | null): string | null {
   if (!stage) return null;
+  if (stage === MERGED_STAGE) return isSubStatus(subStatus) ? subStatus : null;
   return STAGE_TO_REPORT_STATUS[stage] ?? null;
+}
+
+/**
+ * Translate a stage value that arrived from outside — a bookmarked `?status=holding`, a saved
+ * filter, or the mobile app — into what to match on today. Keep this for at least two months
+ * (Migration sheet, release step 5).
+ */
+export function normaliseStageFilter(value?: string | null): { stage: string; subStatus?: SubStatus } | null {
+  if (!value) return null;
+  const legacy = LEGACY_STAGES[value];
+  if (legacy) return { stage: legacy.stage, subStatus: legacy.subStatus };
+  return { stage: value };
+}
+
+/** True when a stage change into `stage` cannot be completed without being told the sub status. */
+export function needsSubStatus(stage?: string | null): boolean {
+  return stage === MERGED_STAGE;
 }

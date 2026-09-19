@@ -11,6 +11,8 @@ export interface DraftApi<T> {
   saved: T | null;
   /** Remove the stored draft (call after successful submit, or when the user discards). */
   clear: () => void;
+  /** Write the current value now, skipping the debounce — for an explicit "Save as Draft" button. */
+  save: () => void;
 }
 
 /**
@@ -22,6 +24,9 @@ export function useDraft<T>(key: string | null, value: T, enabled = true, deboun
   const storageKey = key ? PREFIX + key : null;
   const [saved, setSaved] = useState<T | null>(null);
   const mounted = useRef(false);
+  // Latest value, so save() can write without waiting for the debounce to come round.
+  const latest = useRef(value);
+  latest.current = value;
 
   // Read any existing draft once, at mount / when the key changes.
   useEffect(() => {
@@ -48,5 +53,11 @@ export function useDraft<T>(key: string | null, value: T, enabled = true, deboun
     setSaved(null);
   };
 
-  return { saved, clear };
+  const save = () => {
+    if (!storageKey) return;
+    mounted.current = true; // an explicit save counts as the first write
+    try { localStorage.setItem(storageKey, JSON.stringify(latest.current)); } catch { /* quota — ignore */ }
+  };
+
+  return { saved, clear, save };
 }

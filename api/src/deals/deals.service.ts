@@ -1,5 +1,12 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { RS_TO_STAGE, bucketForStage, reportStatusForStage } from '../common/report-status-stage';
+import {
+  MERGED_STAGE, RS_TO_STAGE, bucketForStage, isSubStatus, needsSubStatus, normaliseStageFilter,
+  reportStatusForStage, subStatusForReportStatus,
+} from '../common/report-status-stage';
+import {
+  QUOTA_CATEGORIES, SoldDealInput, agentMismatch, clearAgencyWhenDirect, conversionError,
+  missingForSoldDeal, unitBlockedBy,
+} from './sold-deal.rules';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { AuditService } from '../audit/audit.service';
@@ -242,7 +249,7 @@ export class DealsService {
     const activeStageKeys = new Set(
       (await this.prisma.dealStage.findMany({ where: { isActive: true }, select: { key: true } })).map((s) => s.key),
     );
-    const deals = allDeals.filter((d) => activeStageKeys.has(d.status) && bucketForStage(d.status) !== null);
+    const deals = allDeals.filter((d) => activeStageKeys.has(d.status) && bucketForStage(d.status, d.subStatus) !== null);
 
     const leadIds = [...new Set(deals.map((d) => d.leadId).filter(Boolean))] as string[];
 
@@ -309,7 +316,8 @@ export class DealsService {
       r.customerKeys.add(d.leadId || d.customerName || d.id);
       // Classify by the deal's CURRENT stage (same source as the Kanban) — one deal = one bucket.
       // Never uses stale reportStatus. Unmapped/inactive stages fall in no bucket (still counted as a customer).
-      const col = bucketForStage(d.status);
+      // Holding and Reservation stay two columns after the merge — the sub status decides which.
+      const col = bucketForStage(d.status, d.subStatus);
       if (col) r[col]++;
     }
 
@@ -689,7 +697,7 @@ export class DealsService {
     if (s.includes('not meet')) return pick('not_meet_closer');
     if (s.includes('meet')) return pick('meet_closer');
     if (s.includes('follow') || s.includes('holding')) return pick('first_follow_up');
-    if (s.includes('reserv')) return pick('reserve');
+    if (s.includes('reserv')) return pick(MERGED_STAGE);
     if (s.includes('book')) return pick('booking');
     if (s.includes('deposit')) return pick('deposit');
     if (s.includes('contract')) return pick('contract');
@@ -1021,9 +1029,19 @@ export class DealsService {
     }
 
     // stage multi-select (คั่นด้วย comma)
+    // Old values still arrive from bookmarks, saved filters and agency-mobile: 'holding' and
+    // 'reserve' are translated to the merged stage + sub status so those links keep finding data.
     if (f.stages) {
       const list = f.stages.split(',').map((s) => s.trim()).filter(Boolean);
-      if (list.length) where.status = { in: list };
+      if (list.length) {
+        const wanted = list.map((v) => normaliseStageFilter(v)!).filter(Boolean);
+        const plain = wanted.filter((w) => !w.subStatus).map((w) => w.stage);
+        const subs = [...new Set(wanted.filter((w) => w.subStatus).map((w) => w.subStatus!))];
+        const or: any[] = [];
+        if (plain.length) or.push({ status: { in: plain } });
+        if (subs.length) or.push({ status: MERGED_STAGE, subStatus: { in: subs } });
+        where.AND = [...(where.AND ?? []), or.length === 1 ? or[0] : { OR: or }];
+      }
     }
 
     // date range ตามชนิดวันที่ที่เลือก
@@ -1097,6 +1115,7 @@ export class DealsService {
       isRepeat: d.isRepeat ?? false,
       source: sourceOfDeal(d),
       id: d.id, bookingNo: d.bookingNo, dealName: d.dealName, stage: d.status,
+      subStatus: d.subStatus, // Phase 1 — Holding vs Reservation inside the merged column
       customerName: d.customerName, customerPhone: d.customerPhone,
       agencyId: d.agencyId, agencyName: d.agencyId ? aName.get(d.agencyId) ?? null : null,
       agentName: d.agentName ?? null, // เอเจนต์ผู้แนะนำ (จ่ายค่าคอม)
@@ -1199,6 +1218,7 @@ export class DealsService {
     const wonSet = new Set(wonKeys);
     const items = deals.map((d) => ({
       id: d.id, bookingNo: d.bookingNo, dealName: d.dealName, stage: d.status,
+      subStatus: d.subStatus, // Phase 1 — Holding vs Reservation inside the merged column
       outcome: wonSet.has(d.status) ? 'won' : 'lost',
       customerName: d.customerName, customerPhone: d.customerPhone,
       agencyName: d.agencyId ? aName.get(d.agencyId) ?? null : null,
@@ -1232,26 +1252,211 @@ export class DealsService {
     });
   }
 
+
+  // ── Phase 1 · Convert to Sold Deal ─────────────────────────────────────────
+  /**
+   * What the wizard needs to draw itself, and what is still missing on this deal.
+   * Agents come back filtered to the chosen agency — the same filter the server enforces.
+   */
+  async soldDealContext(user: RequestUser, id: string, agencyId?: string) {
+    const deal = await this.prisma.booking.findUnique({ where: { id } });
+    if (!deal || deal.deletedAt) throw new NotFoundException('Deal not found');
+    const [agencies, agents, units] = await Promise.all([
+      this.prisma.agency.findMany({ where: { status: 'active' }, select: { id: true, name: true, code: true }, orderBy: { name: 'asc' } }),
+      agencyId
+        ? this.prisma.agencyStaff.findMany({ where: { agencyId }, select: { id: true, name: true, phone: true, agencyId: true }, orderBy: { name: 'asc' } })
+        : Promise.resolve([]),
+      deal.projectName
+        ? this.prisma.unit.findMany({
+            where: { project: deal.projectName, OR: [{ status: 'available' }, { bookingId: id }] },
+            select: { id: true, room: true, roomType: true, status: true, priceTC: true, bookingId: true },
+            orderBy: { room: 'asc' }, take: 500,
+          })
+        : Promise.resolve([]),
+    ]);
+    return {
+      deal: {
+        id: deal.id, bookingNo: deal.bookingNo, customerName: deal.customerName, projectName: deal.projectName,
+        unit: deal.unit, unitId: deal.unitId, sellingPrice: deal.sellingPrice, saleId: deal.saleId, closerId: deal.closerId,
+        agencyId: deal.agencyId, agencyStaffId: deal.agencyStaffId, quotaCategory: deal.quotaCategory,
+        contractDate: deal.contractDate, contractNo: deal.contractNo, specialRequest: deal.specialRequest,
+        contractFileUrl: deal.contractFileUrl, status: deal.status, subStatus: deal.subStatus, soldAt: deal.soldAt,
+      },
+      quotaCategories: QUOTA_CATEGORIES,
+      agencies,
+      agents,
+      units,
+      missing: missingForSoldDeal({
+        customerName: deal.customerName, unitId: deal.unitId, unitLabel: deal.unit, sellingPrice: deal.sellingPrice,
+        leadSource: deal.agencyId ? 'agency' : null, saleId: deal.saleId, closerId: deal.closerId,
+        agencyId: deal.agencyId, agencyStaffId: deal.agencyStaffId, contractDate: deal.contractDate?.toISOString().slice(0, 10) ?? null,
+        quotaCategory: deal.quotaCategory, confirmed: false,
+      }),
+      // Payment plans arrive in Phase 2 (Financial); step 4 is informational until then.
+      paymentPlans: [] as { id: string; name: string }[],
+    };
+  }
+
+  /**
+   * Create the Sold Deal. Everything in ONE transaction — the deal, the unit, the timeline entry and
+   * the status history. If any part fails the whole thing rolls back, so a half-made sale cannot exist.
+   *
+   * Refusals are specific ("Contract Date — go to step 3"), never "Something went wrong".
+   * The deal number continues the existing bookingNo sequence; no second counter is started.
+   */
+  async convertToSoldDeal(user: RequestUser, id: string, body: SoldDealInput & { reason?: string }) {
+    const before = await this.prisma.booking.findUnique({ where: { id } });
+    if (!before || before.deletedAt) throw new NotFoundException('Deal not found');
+    if (!this.isManager(user) && before.saleId !== user.id && before.closerId !== user.id && before.createdById !== user.id) {
+      throw new BadRequestException('This is not your deal');
+    }
+    if (before.soldAt) throw new BadRequestException(`This deal was already converted on ${before.soldAt.toISOString().slice(0, 10)}`);
+
+    // Direct sale → agency and agent are cleared, not merely hidden in the UI
+    const input = clearAgencyWhenDirect({
+      ...body,
+      customerName: body.customerName ?? before.customerName,
+      unitId: body.unitId ?? before.unitId,
+      unitLabel: body.unitLabel ?? before.unit,
+      sellingPrice: body.sellingPrice ?? before.sellingPrice,
+      saleId: body.saleId ?? before.saleId,
+      closerId: body.closerId ?? before.closerId,
+    });
+
+    const missing = missingForSoldDeal(input);
+    if (missing.length) throw new BadRequestException(conversionError(missing));
+
+    // the agent must belong to the chosen agency — checked here, not by filtering the dropdown
+    if (input.agencyStaffId) {
+      const staff = await this.prisma.agencyStaff.findUnique({ where: { id: input.agencyStaffId }, select: { id: true, agencyId: true } });
+      if (!staff) throw new BadRequestException('That agent no longer exists');
+      const mismatch = agentMismatch(input.agencyId ?? null, staff);
+      if (mismatch) throw new BadRequestException(mismatch);
+    }
+
+    // a unit held by another deal is blocked on the server
+    const unit = input.unitId
+      ? await this.prisma.unit.findUnique({ where: { id: input.unitId }, select: { id: true, status: true, bookingId: true, room: true } })
+      : null;
+    if (input.unitId && !unit) throw new BadRequestException('That unit no longer exists');
+    const blocked = unitBlockedBy(unit, id);
+    if (blocked) throw new BadRequestException(blocked);
+
+    const wonStage = await this.prisma.dealStage.findFirst({ where: { isWon: true, isActive: true }, orderBy: { sortOrder: 'asc' } });
+    const stage = wonStage?.key ?? 'completed';
+    const now = new Date();
+
+    const deal = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.booking.update({
+        where: { id },
+        data: {
+          status: stage,
+          funnelStage: stage,
+          subStatus: null, // the merged stage is behind it now
+          reportStatus: reportStatusForStage(stage) ?? undefined,
+          stageChangedAt: now,
+          soldAt: now,
+          customerName: input.customerName ?? undefined,
+          unitId: input.unitId ?? null,
+          unit: unit?.room ?? input.unitLabel ?? undefined,
+          sellingPrice: input.sellingPrice ?? undefined,
+          saleId: input.saleId ?? undefined,
+          closerId: input.closerId ?? undefined,
+          agencyId: input.agencyId ?? null,
+          agencyStaffId: input.agencyStaffId ?? null,
+          quotaCategory: input.quotaCategory ?? undefined,
+          contractDate: input.contractDate ? new Date(input.contractDate) : undefined,
+          contractNo: input.contractNo?.trim() || null,
+          specialRequest: input.specialRequest?.trim() || null,
+          contractFileUrl: input.contractFileUrl?.trim() || null,
+        },
+      });
+
+      // the unit becomes Sold — no existing path does this from /deals (CODE_AUDIT H3)
+      if (input.unitId) {
+        await tx.unit.update({ where: { id: input.unitId }, data: { status: 'sold', bookingId: id } });
+      }
+
+      await tx.leadStatusHistory.create({
+        data: {
+          bookingId: id, leadId: before.leadId,
+          oldStage: before.status, oldSubStatus: before.subStatus,
+          newStage: stage, newSubStatus: null,
+          reason: body.reason?.trim() || 'Converted to Sold Deal',
+          changedById: user.id,
+        },
+      });
+
+      await tx.dealTimeline.create({
+        data: {
+          entity: 'deal', entityId: id, type: 'status_changed',
+          message: `Sold Deal created — ${updated.bookingNo}`,
+          meta: {
+            unit: unit?.room ?? input.unitLabel ?? null,
+            sellingPrice: input.sellingPrice ?? null,
+            quotaCategory: input.quotaCategory ?? null,
+            leadSource: input.leadSource ?? null,
+          } as never,
+          actorId: user.id,
+        },
+      });
+
+      if (before.leadId) {
+        await tx.customerLead.updateMany({ where: { id: before.leadId, primaryType: { not: 'customer' } }, data: { primaryType: 'customer' } });
+      }
+      return updated;
+    });
+
+    void this.audit.log(user.id, 'update', 'deal', id, {
+      changes: ['soldDeal'],
+      before: { stage: before.status, subStatus: before.subStatus, unitId: before.unitId },
+      after: { stage, unitId: input.unitId ?? null, contractNo: input.contractNo ?? null },
+      remark: `Converted to Sold Deal ${deal.bookingNo}`,
+    });
+    this.realtime.emitChange('deals', { id });
+    this.realtime.emitChange('units');
+    return { id: deal.id, bookingNo: deal.bookingNo, status: deal.status, soldAt: deal.soldAt };
+  }
+
   // ── ลากเปลี่ยน stage ────────────────────────────────────────────────────
-  async moveStage(user: RequestUser, id: string, stage: string, reason?: string) {
+  /**
+   * Move a deal to another stage.
+   *
+   * Phase 1: dropping a card on the merged Holding / Reservation column cannot infer which of the
+   * two it is, so the sub status must be supplied — the board opens the Change Status modal and
+   * asks. Guessing is exactly how the two get mixed up and the conversion figures stop meaning
+   * anything. Old values ('holding' / 'reserve') are still accepted and translated.
+   */
+  async moveStage(user: RequestUser, id: string, stage: string, reason?: string, subStatus?: string) {
+    // a bookmarked or mobile-app call may still send the retired keys
+    const wanted = normaliseStageFilter(stage)!;
+    stage = wanted.stage;
+    if (!subStatus && wanted.subStatus) subStatus = wanted.subStatus;
+
     const target = await this.prisma.dealStage.findUnique({ where: { key: stage } });
     if (!target) throw new BadRequestException(`Unknown stage "${stage}"`);
+    if (needsSubStatus(stage) && !isSubStatus(subStatus)) {
+      throw new BadRequestException('Choose Holding or Reservation for this deal');
+    }
     const before = await this.prisma.booking.findUnique({ where: { id } });
     if (!before || before.deletedAt) throw new NotFoundException('Deal not found'); // ดีลที่ลบแล้วห้ามย้าย
     if (!this.isManager(user) && before.saleId !== user.id && before.closerId !== user.id && before.createdById !== user.id) {
       throw new BadRequestException('This is not your deal');
     }
-    if (before.status === stage) return before;
+    if (before.status === stage && (!needsSubStatus(stage) || before.subStatus === subStatus)) return before;
 
     const lostReason = reason?.trim() || null;
     // a lost deal must say why — enforced here, not only in the dialog
     if (target.isLost && !lostReason) throw new BadRequestException('Please give the reason this deal was lost');
     // Kanban → Follow-up/Report Status (reverse of the lead → deal sync), via the canonical mapping.
-    const rs = reportStatusForStage(stage);
+    const nextSub = needsSubStatus(stage) ? (subStatus as string) : null;
+    const rs = reportStatusForStage(stage, nextSub);
     const updated = await this.prisma.booking.update({
       where: { id },
       data: {
         status: stage,
+        funnelStage: stage,
+        subStatus: nextSub,
         stageChangedAt: new Date(),
         // Keep the deal's own reportStatus consistent with the new stage so the deal drawer shows it
         // (and a later save can't map a stale status back). Only when the stage maps to a report status.
@@ -1274,6 +1479,20 @@ export class DealsService {
         data: { primaryType: 'customer' },
       }).catch(() => null);
     }
+
+    // Phase 1 — status-change history. Insert only; a past row is never updated.
+    await this.prisma.leadStatusHistory.create({
+      data: {
+        bookingId: id,
+        leadId: before.leadId,
+        oldStage: before.status,
+        oldSubStatus: before.subStatus,
+        newStage: stage,
+        newSubStatus: nextSub,
+        reason: lostReason,
+        changedById: user.id,
+      },
+    }).catch(() => null);
 
     // สเปกข้อ 28 — ทุกการเปลี่ยน stage ต้องบันทึกไว้ตรวจย้อนหลัง
     void this.audit.log(user.id, 'update', 'deal', id, {

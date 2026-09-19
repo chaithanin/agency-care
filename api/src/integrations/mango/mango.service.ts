@@ -1,5 +1,6 @@
 import { Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { MERGED_STAGE } from '../../common/report-status-stage';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { MangoClient } from './mango.client';
 
@@ -197,7 +198,8 @@ export class MangoService {
       const externalId = this.str(r.externalId);
       if (!externalId) { skipped++; continue; }
       const data: Record<string, unknown> = {
-        status: (this.str(r.status) ?? 'reserve').toLowerCase(),
+        // an imported row with no status is a Reservation → the merged stage carries that
+        status: (this.str(r.status) ?? MERGED_STAGE).toLowerCase(),
         dealName: this.str(r.dealName), customerName: this.str(r.customerName), customerPhone: this.str(r.customerPhone),
         projectName: this.str(r.projectName), unit: this.str(r.unit), roomType: this.str(r.roomType),
         sellingPrice: this.num(r.sellingPrice), discount: this.num(r.discount),

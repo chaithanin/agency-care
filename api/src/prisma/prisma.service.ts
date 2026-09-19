@@ -2058,6 +2058,96 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // ── LINE OA rich menus (staff / agency / default) ─────────────
     await this.ensureLineRichMenuTables();
+
+    // ── Phase 1 · Core Sales Architecture — Holding + Reservation merge ──
+    await this.applyHoldingReservationMerge();
+  }
+
+  /**
+   * Phase 1: merge the Holding and Reservation funnel stages into `holding_reservation`, keeping
+   * which one each deal was in `sub_status` so every report can still show two columns.
+   *
+   * THE ORDER IS THE WHOLE POINT. `sub_status` must be completely populated BEFORE `status` is
+   * remapped: afterwards there is no way to tell a Holding row from a Reservation row, and no way
+   * to get it back. Every statement is idempotent, so a re-run (or a second instance booting) is
+   * harmless.
+   *
+   * Recovery, if this release has to be undone (also in design DEPLOY_IMPACT.md):
+   *   UPDATE bookings SET status = CASE sub_status WHEN 'reservation' THEN 'reserve' ELSE 'holding' END
+   *    WHERE status = 'holding_reservation';
+   *   UPDATE deal_stages SET is_active = true  WHERE key IN ('holding','reserve');
+   *   UPDATE deal_stages SET is_active = false WHERE key = 'holding_reservation';
+   */
+  private async applyHoldingReservationMerge() {
+    // 1) status-change history — insert only, a past row is never updated
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "lead_status_history" (
+        "id" TEXT PRIMARY KEY,
+        "booking_id" TEXT NOT NULL,
+        "lead_id" TEXT,
+        "old_stage" TEXT,
+        "old_sub_status" TEXT,
+        "new_stage" TEXT NOT NULL,
+        "new_sub_status" TEXT,
+        "reason" TEXT,
+        "changed_by_id" TEXT,
+        "changed_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "lead_status_history_booking_idx" ON "lead_status_history"("booking_id","changed_at")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "lead_status_history_lead_idx" ON "lead_status_history"("lead_id")`).catch(() => {});
+
+    // 2) new columns only — nothing existing is touched
+    for (const col of [
+      `ADD COLUMN IF NOT EXISTS "funnel_stage" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "sub_status" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "unit_id" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "contract_date" DATE`,
+      `ADD COLUMN IF NOT EXISTS "contract_no" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "special_request" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "contract_file_url" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "sold_at" TIMESTAMP(3)`,
+    ]) {
+      await this.$executeRawUnsafe(`ALTER TABLE "bookings" ${col}`).catch(() => {});
+    }
+
+    // 3) fill the new columns from the current status — BEFORE step 4, always
+    await this.$executeRawUnsafe(`
+      UPDATE "bookings" SET "funnel_stage" = 'holding_reservation', "sub_status" = 'holding'
+       WHERE "status" = 'holding' AND "funnel_stage" IS NULL
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`
+      UPDATE "bookings" SET "funnel_stage" = 'holding_reservation', "sub_status" = 'reservation'
+       WHERE "status" = 'reserve' AND "funnel_stage" IS NULL
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`UPDATE "bookings" SET "funnel_stage" = "status" WHERE "funnel_stage" IS NULL`).catch(() => {});
+
+    // 4) only now move status onto the merged stage — and only if step 3 left nothing behind
+    const pending = await this.$queryRawUnsafe<{ n: bigint }[]>(`
+      SELECT COUNT(*)::bigint AS n FROM "bookings"
+       WHERE "status" IN ('holding','reserve') AND ("sub_status" IS NULL OR "sub_status" = '')
+    `).catch(() => [{ n: BigInt(1) }]);
+    if (Number(pending?.[0]?.n ?? 1) > 0) {
+      this.logger.error('Holding/Reservation merge STOPPED: sub_status is not fully populated — status left untouched');
+      return;
+    }
+    await this.$executeRawUnsafe(`
+      UPDATE "bookings" SET "status" = 'holding_reservation' WHERE "status" IN ('holding','reserve')
+    `).catch(() => {});
+
+    // the column default must not point at a retired stage either (raw inserts)
+    await this.$executeRawUnsafe(`ALTER TABLE "bookings" ALTER COLUMN "status" SET DEFAULT 'holding_reservation'`).catch(() => {});
+
+    // 5) retire the old stages — never delete them, old rows still join for the label
+    await this.$executeRawUnsafe(`UPDATE "deal_stages" SET "is_active" = false WHERE "key" IN ('holding','reserve')`).catch(() => {});
+
+    const left = await this.$queryRawUnsafe<{ n: bigint }[]>(`
+      SELECT COUNT(*)::bigint AS n FROM "bookings"
+       WHERE "funnel_stage" = 'holding_reservation' AND ("sub_status" IS NULL OR "sub_status" = '')
+    `).catch(() => []);
+    const orphan = Number(left?.[0]?.n ?? 0);
+    if (orphan > 0) this.logger.error(`Holding/Reservation merge: ${orphan} row(s) have no sub_status`);
+    this.logger.log('Holding/Reservation merge ready');
   }
 
   /**

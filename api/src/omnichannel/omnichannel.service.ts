@@ -1,5 +1,6 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { MERGED_STAGE } from '../common/report-status-stage';
 import { STAGE_TO_BUCKET } from '../common/report-status-stage';
 import {
   CHANNEL_CATALOGUE, CHANNEL_LABEL, NON_LEAD_LIFECYCLES, SLA_BUCKETS, avg,
@@ -82,7 +83,11 @@ export class OmnichannelService {
       this.sumStats(r),
       this.prisma.customerLead.count({ where: { createdAt: { gte: new Date(r.from), lte: endOf(r.to) } } }),
       this.prisma.booking.count({
-        where: { createdAt: { gte: new Date(r.from), lte: endOf(r.to) }, status: 'reserve' },
+        // Reservation is now the merged stage + sub status (old un-remapped rows still match too)
+        where: {
+          createdAt: { gte: new Date(r.from), lte: endOf(r.to) },
+          OR: [{ status: MERGED_STAGE, subStatus: 'reservation' }, { status: 'reserve' }],
+        },
       }),
       this.prisma.booking.count({
         where: { createdAt: { gte: new Date(r.from), lte: endOf(r.to) }, status: 'completed' },

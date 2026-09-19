@@ -56,12 +56,21 @@ import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoneyShort } from '../utils/format';
 import ResponsiveFilters from '../components/ResponsiveFilters';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import SubStatusDialog from '../components/SubStatusDialog';
+import ConvertToSoldDialog from '../components/ConvertToSoldDialog';
+import {
+  MERGED_STAGE, SUB_STATUSES, SUB_STATUS_INITIAL, SUB_STATUS_LABEL, isSubStatus, needsSubStatus,
+  type SubStatus,
+} from '../utils/dealStage';
 
 const QUOTA_CATEGORIES = ['Thai Quota', 'Thai Company', 'Sap-Ing-Sith', 'Lease-hold', 'Foreign Quota'];
 const LANGS = ['Eng', 'Tha', 'Rus', 'Ind', 'Chi']; // system language dropdown (matches CustomerFormDialog)
 
 type Deal = {
   id: string; bookingNo: string | null; dealName: string | null; stage: string;
+  // Phase 1 — which half of the merged "Holding / Reservation" column this deal is.
+  // Null/absent for every other stage (and until the board API sends it).
+  subStatus?: SubStatus | null;
   customerName: string | null; customerPhone: string | null;
   agencyId: string | null; agencyName: string | null; agentName: string | null;
   projects: string[];
@@ -178,6 +187,8 @@ export default function DealsPage() {
   }, [sp, setSp]);
   const [agencies, setAgencies] = useState<AgencyOpt[]>([]);
   const [lostDrag, setLostDrag] = useState<{ dealId: string; stageKey: string; stageLabel: string } | null>(null);
+  // Phase 1 — a card dropped on "Holding / Reservation" can't say which of the two it is, so we ask.
+  const [subDrag, setSubDrag] = useState<{ dealId: string; stageKey: string; stageLabel: string; current: SubStatus | null } | null>(null);
 
   useEffect(() => { localStorage.setItem('deals_view', view); }, [view]);
 
@@ -236,16 +247,22 @@ export default function DealsPage() {
       setLostDrag({ dealId: deal.id, stageKey: target.key, stageLabel: target.label });
       return;
     }
+    // Merged Holding / Reservation → ask which one. Never pick one silently: the server refuses a
+    // move here without a sub status, and a guess is how the two conversion rates stop meaning anything.
+    if (needsSubStatus(target.key)) {
+      setSubDrag({ dealId: deal.id, stageKey: target.key, stageLabel: target.label, current: deal.subStatus ?? null });
+      return;
+    }
     await commitMove(deal, target.key, target.label);
   };
 
-  const commitMove = async (deal: Deal, stageKey: string, stageLabel: string, reason?: string) => {
+  const commitMove = async (deal: Deal, stageKey: string, stageLabel: string, reason?: string, subStatus?: SubStatus) => {
     if (!board) return;
     const prev = board;
-    setBoard(moveLocally(board, deal, stageKey)); // optimistic
+    setBoard(moveLocally(board, deal, stageKey, subStatus)); // optimistic
     try {
-      await api.patch(`/deals/${deal.id}/stage`, { stage: stageKey, reason });
-      setToast(`Moved "${deal.customerName || deal.dealName || deal.bookingNo}" → ${stageLabel}`);
+      await api.patch(`/deals/${deal.id}/stage`, { stage: stageKey, reason, subStatus });
+      setToast(`Moved "${deal.customerName || deal.dealName || deal.bookingNo}" → ${stageLabel}${subStatus ? ` · ${SUB_STATUS_LABEL[subStatus]}` : ''}`);
       load();
     } catch (e) {
       setBoard(prev); // ย้อนกลับเมื่อ API ปฏิเสธ
@@ -265,6 +282,21 @@ export default function DealsPage() {
     setProbability(''); setStageSel([]); setDateFrom(''); setDateTo('');
   };
   const stageOpts = board?.columns ?? [];
+
+  // Phase 1 — Holding / Reservation counts per column, for the two counters in the merged header.
+  // Counted from the cards, so the pills only appear once the board API carries `subStatus`.
+  const subCounts = useMemo(() => {
+    const m = new Map<string, { holding: number; reservation: number; total: number }>();
+    for (const c of board?.columns ?? []) {
+      let holding = 0; let reservation = 0;
+      for (const d of c.deals) {
+        if (d.subStatus === 'holding') holding++;
+        else if (d.subStatus === 'reservation') reservation++;
+      }
+      m.set(c.key, { holding, reservation, total: holding + reservation });
+    }
+    return m;
+  }, [board]);
 
   // Smart filter chips (#4)
   const myOwnerId = (user as { employee?: { id?: string } } | null)?.employee?.id ?? '';
@@ -448,6 +480,18 @@ export default function DealsPage() {
                           <Typography fontWeight={700} fontSize={13} noWrap>{col.label}</Typography>
                           {col.isWon && <Chip size="small" label="Won" sx={{ height: 16, fontSize: 10, bgcolor: 'rgba(255,255,255,.25)', color: '#fff' }} />}
                           {col.isLost && <Chip size="small" label="Lost" sx={{ height: 16, fontSize: 10, bgcolor: 'rgba(255,255,255,.25)', color: '#fff' }} />}
+                          {/* Phase 1 — the merged column still says how many are Holding and how many
+                              are Reservation, in the same white pill Won/Lost use. */}
+                          {col.key === MERGED_STAGE && (subCounts.get(col.key)?.total ?? 0) > 0 && SUB_STATUSES.map((s) => (
+                            <Tooltip key={s} title={`${SUB_STATUS_LABEL[s]}: ${subCounts.get(col.key)?.[s] ?? 0} deals`}>
+                              <Chip
+                                size="small"
+                                label={`${SUB_STATUS_INITIAL[s]} ${subCounts.get(col.key)?.[s] ?? 0}`}
+                                aria-label={`${SUB_STATUS_LABEL[s]} ${subCounts.get(col.key)?.[s] ?? 0}`}
+                                sx={{ height: 16, fontSize: 10, bgcolor: 'rgba(255,255,255,.25)', color: '#fff' }}
+                              />
+                            </Tooltip>
+                          ))}
                         </Stack>
                         <Typography fontSize={11} sx={{ opacity: 0.9 }}>
                           {col.count} deals · {col.units} units · {money(col.value)}
@@ -503,6 +547,16 @@ export default function DealsPage() {
                                       {d.projects.slice(0, 2).map((p) => (
                                         <Chip key={p} size="small" label={p} sx={{ height: 18, fontSize: 10 }} />
                                       ))}
+                                      {/* Phase 1 — the sub status joins the existing chip row: same
+                                          height 18 · fontSize 10, no new row, no change to card height. */}
+                                      {isSubStatus(d.subStatus) && (
+                                        <Chip
+                                          size="small" color="warning"
+                                          variant={d.subStatus === 'reservation' ? 'filled' : 'outlined'}
+                                          label={SUB_STATUS_LABEL[d.subStatus]}
+                                          sx={{ height: 18, fontSize: 10 }}
+                                        />
+                                      )}
                                       {d.labels.slice(0, 2).map((l) => (
                                         <Chip key={l} size="small" color="secondary" variant="outlined" label={l} sx={{ height: 18, fontSize: 10 }} />
                                       ))}
@@ -562,9 +616,22 @@ export default function DealsPage() {
           }}
         />
       )}
+      {subDrag && (
+        <SubStatusDialog
+          open
+          stageLabel={subDrag.stageLabel}
+          current={subDrag.current}
+          onCancel={() => setSubDrag(null)}
+          onConfirm={(subStatus, remark) => {
+            const deal = board?.columns.flatMap((c) => c.deals).find((d) => d.id === subDrag.dealId);
+            if (deal) commitMove(deal, subDrag.stageKey, subDrag.stageLabel, remark || undefined, subStatus);
+            setSubDrag(null);
+          }}
+        />
+      )}
       {openDealId && (
         <DealDetail
-          id={openDealId} isManager={isManager} agencies={agencies}
+          id={openDealId} isManager={isManager} agencies={agencies} owners={meta.owners}
           stages={board?.columns.map((c) => ({ key: c.key, label: c.label, isLost: c.isLost })) ?? []}
           onClose={() => setOpenDealId(null)}
           onSaved={() => { load(); setToast('Saved'); }}
@@ -576,14 +643,15 @@ export default function DealsPage() {
 }
 
 // ย้ายการ์ดในสเตทเพื่อให้ UI ตอบสนองทันที (ตัวเลขหัวคอลัมน์อัปเดตตาม)
-function moveLocally(board: Board, deal: Deal, toKey: string): Board {
+function moveLocally(board: Board, deal: Deal, toKey: string, subStatus?: SubStatus): Board {
   const columns = board.columns.map((c) => {
     if (c.key === deal.stage) {
       const deals = c.deals.filter((d) => d.id !== deal.id);
       return { ...c, deals, count: deals.length, units: sum(deals, 'unitCount'), value: sum(deals, 'value') };
     }
     if (c.key === toKey) {
-      const deals = [{ ...deal, stage: toKey }, ...c.deals];
+      // the sub status only exists under the merged stage — anywhere else it goes back to null
+      const deals = [{ ...deal, stage: toKey, subStatus: needsSubStatus(toKey) ? (subStatus ?? null) : null }, ...c.deals];
       return { ...c, deals, count: deals.length, units: sum(deals, 'unitCount'), value: sum(deals, 'value') };
     }
     return c;
@@ -920,6 +988,9 @@ type DealFull = {
   reportStatus: string | null;
   quotaCategory?: string | null;
   bookingSyncedAt?: string | null;
+  // Phase 1 — Holding / Reservation under the merged funnel stage; null everywhere else.
+  subStatus?: SubStatus | null;
+  soldAt?: string | null;
 };
 type DetailResp = {
   deal: DealFull & { saleId: string | null; closerId: string | null; agencyId: string | null; leadId: string | null; lostReason?: string | null };
@@ -960,8 +1031,10 @@ function fromLocalInput(v: string) {
   return new Date(`${v}:00+07:00`).toISOString();
 }
 
-function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
+function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved }: {
   id: string; isManager: boolean; agencies: AgencyOpt[];
+  /** Seller / Closer options for the Convert to Sold Deal wizard (from /deals/meta). */
+  owners: { id: string; name: string }[];
   stages: { key: string; label: string; isLost: boolean }[];
   onClose: () => void; onSaved: () => void;
 }) {
@@ -976,6 +1049,9 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
   const [linking, setLinking] = useState(false);
   const [changingLink, setChangingLink] = useState(false); // "Change customer" reveal (non-committal until re-picked)
   const [stageLost, setStageLost] = useState<{ key: string; label: string } | null>(null); // Funnel Stage → Lost prompt
+  // Funnel Stage → Holding / Reservation asks which one, exactly as a drop on the board does.
+  const [stageSub, setStageSub] = useState<{ key: string; label: string } | null>(null);
+  const [convertOpen, setConvertOpen] = useState(false);
   // ASSIGN-MULTI: Sales/Closer bind to the linked lead's ownerIds/closerIds (Employee ids, multi)
   const [empOpts, setEmpOpts] = useState<{ id: string; name: string; code?: string }[]>([]);
   useEffect(() => { api.get<{ id: string; name: string; code?: string }[]>('/employees/options').then((r) => setEmpOpts(r.data ?? [])).catch(() => {}); }, []);
@@ -1032,20 +1108,25 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
 
   // Funnel Stage — move the deal to the picked Kanban stage (reuses the drag/move endpoint, which
   // also syncs reportStatus + timeline). A Lost stage prompts for a reason first.
-  const changeStage = async (stageKey: string, reason?: string) => {
-    if (!stageKey || stageKey === data?.deal?.status) return;
+  const changeStage = async (stageKey: string, reason?: string, subStatus?: SubStatus) => {
+    if (!stageKey) return;
+    // Re-picking the same stage is a no-op — except for the merged one, where only the sub status changes.
+    if (stageKey === data?.deal?.status && !subStatus && !needsSubStatus(stageKey)) return;
     const stg = stages.find((s) => s.key === stageKey);
     if (stg?.isLost && !reason) { setStageLost({ key: stageKey, label: stg.label }); return; }
+    // The merged stage can't be inferred — ask, never guess (the server refuses it without one).
+    if (needsSubStatus(stageKey) && !subStatus) { setStageSub({ key: stageKey, label: stg?.label ?? stageKey }); return; }
     try {
-      await api.patch(`/deals/${id}/stage`, { stage: stageKey, reason });
+      await api.patch(`/deals/${id}/stage`, { stage: stageKey, reason, subStatus });
       // update the box + top chip locally (don't full-reload — that would discard other in-progress edits)
-      setData((prev) => (prev ? { ...prev, deal: { ...prev.deal, status: stageKey, stageLabel: stg?.label ?? prev.deal.stageLabel } } : prev));
+      setData((prev) => (prev ? { ...prev, deal: { ...prev.deal, status: stageKey, stageLabel: stg?.label ?? prev.deal.stageLabel, subStatus: subStatus ?? null } } : prev));
       onSaved(); // refresh the board behind the modal
     } catch (e) { setErr(errMsg(e)); }
   };
 
   // ── Conversation minutes (shared with the Customer's Conversation tab) ──
   const { user } = useAuth();
+  const navigate = useNavigate();
   const theme = useTheme();
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
   // "Send to Booking" is Manager/Admin only (excludes Closer/Sales) — stricter than isManager.
@@ -1306,6 +1387,20 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
                   size="small" select label="Funnel Stage"
                   value={stages.some((s) => s.key === data.deal.status) ? data.deal.status : ''}
                   onChange={(e) => changeStage(e.target.value)} fullWidth
+                  helperText={needsSubStatus(data.deal.status) ? (
+                    <>
+                      {isSubStatus(data.deal.subStatus)
+                        ? `Sub status: ${SUB_STATUS_LABEL[data.deal.subStatus]} · `
+                        : 'Sub status not set · '}
+                      <Button
+                        size="small" variant="text"
+                        sx={{ minWidth: 0, p: 0, fontSize: 11, verticalAlign: 'baseline' }}
+                        onClick={() => setStageSub({ key: data.deal.status, label: data.deal.stageLabel })}
+                      >
+                        Change
+                      </Button>
+                    </>
+                  ) : undefined}
                 >
                   {!stages.some((s) => s.key === data.deal.status) && (
                     <MenuItem value=""><em>{data.deal.stageLabel}</em></MenuItem>
@@ -1567,6 +1662,13 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
         {sendMsg && (
           <Typography variant="caption" sx={{ mr: 'auto' }} color={sendMsg.startsWith('✓') ? 'success.main' : 'text.secondary'}>{sendMsg}</Typography>
         )}
+        {/* Phase 1 — a sale is created ONE way only: through the wizard. Never by moving a dropdown
+            from Reservation to Sold. Hidden once the deal has already been converted. */}
+        {d && !d.soldAt && (
+          <Button variant="outlined" color="success" startIcon={<TaskAltIcon fontSize="small" />} onClick={() => setConvertOpen(true)}>
+            Convert to Sold Deal
+          </Button>
+        )}
         {d && canSendBooking && (
           <Button variant="outlined" color="secondary" onClick={sendToBooking} disabled={sending}
             startIcon={sending ? <CircularProgress size={14} /> : <SendIcon fontSize="small" />}>
@@ -1584,6 +1686,24 @@ function DealDetail({ id, isManager, agencies, stages, onClose, onSaved }: {
         stageLabel={stageLost.label}
         onCancel={() => setStageLost(null)}
         onConfirm={(reason) => { const k = stageLost.key; setStageLost(null); changeStage(k, reason); }}
+      />
+    )}
+    {stageSub && (
+      <SubStatusDialog
+        open
+        stageLabel={stageSub.label}
+        current={data?.deal.subStatus ?? null}
+        onCancel={() => setStageSub(null)}
+        onConfirm={(subStatus, remark) => { const k = stageSub.key; setStageSub(null); changeStage(k, remark || undefined, subStatus); }}
+      />
+    )}
+    {convertOpen && (
+      <ConvertToSoldDialog
+        dealId={id}
+        owners={owners}
+        onClose={() => setConvertOpen(false)}
+        onCreated={() => { void load(); onSaved(); }}
+        onViewSoldDeal={() => { setConvertOpen(false); navigate('/closed-deals'); }}
       />
     )}
     <ReasonDialog
