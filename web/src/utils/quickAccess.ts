@@ -58,13 +58,13 @@ export const MANAGER_SHORTCUTS: Shortcut[] = [
   { label: 'All Leads', link: '/customers', icon: '📋' },                       // Lead Registration
   { label: 'Routine Visits & Calls', link: '/plans', icon: '🚶' },              // Activity Plan · Routine Visits, Calls & Text tab
   { label: 'Office Visits Report', link: '/office-visits', icon: '📄' },        // Activity Plan · Office Visits tab
-  { label: 'Lead Status', link: '/deals', icon: '📊' },                         // Lead Status Kanban
+  { label: 'Leads', link: '/deals', icon: '📊' },                                // the lead funnel board (renamed in Phase 5; the path is unchanged)
   { label: 'CRM360', link: '/reports?section=crm360', icon: '📈' },             // CRM 360°
 ];
 // Sales Home ribbon — a sales-appropriate set (sales have no /plans or /reports route).
 export const SALES_SHORTCUTS: Shortcut[] = [
   { label: 'My Day', link: '/my-day', icon: '☀️' },
-  { label: 'Lead Status', link: '/deals', icon: '📊' },
+  { label: 'Leads', link: '/deals', icon: '📊' },
   { label: 'Agency Matrix', link: '/agency-matrix', icon: '🗓️' },
   { label: 'Appointment', link: '/appointments?view=list', icon: '📆' },
 ];

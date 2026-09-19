@@ -31,6 +31,7 @@ const SellingQuotaPage = lazy(() => import('./pages/SellingQuotaPage'));
 const RegulationsPage = lazy(() => import('./pages/RegulationsPage'));
 const AgencyLocationVerificationPage = lazy(() => import('./pages/AgencyLocationVerificationPage'));
 const VisitDetailPage = lazy(() => import('./pages/VisitDetailPage'));
+import FoldedRoute from './components/FoldedRoute';
 const SchedulingPage = lazy(() => import('./pages/SchedulingPage'));
 const MyDayPage = lazy(() => import('./pages/MyDayPage'));
 const SellerPerformancePage = lazy(() => import('./pages/SellerPerformancePage'));
@@ -207,8 +208,34 @@ export default function App() {
             <Route path="/pipeline" element={<PipelinePage />} />
             {['manager', 'super_admin', 'admin'].includes(user.role) && <Route path="/users" element={<UsersPage />} />}
             <Route path="/analytics" element={<Navigate to="/ai-center?section=insight" replace />} />
-            <Route path="/site-visit-report" element={<SiteVisitReportPage />} />
-            <Route path="/visit-summary-report" element={<VisitSummaryReportPage />} />
+            {/* Phase 5 — folded into Visits. The routes STAY: people have them bookmarked and
+                EmployeeFilePage links to one of them. `?legacy=1` still renders the original page,
+                and /…/original keeps it reachable so the numbers can be compared line by line. */}
+            <Route
+              path="/site-visit-report"
+              element={(
+                <FoldedRoute
+                  to="/visits"
+                  preset={{ visitType: 'site_visit' }}
+                  carry={['from', 'to', 'agencyId', 'projectId']}
+                  employeeIdAs="saleId"
+                  legacy={<SiteVisitReportPage />}
+                />
+              )}
+            />
+            <Route path="/site-visit-report/original" element={<SiteVisitReportPage />} />
+            <Route
+              path="/visit-summary-report"
+              element={(
+                <FoldedRoute
+                  to="/visits"
+                  carry={['from', 'to', 'agencyId', 'projectId']}
+                  employeeIdAs="saleId"
+                  legacy={<VisitSummaryReportPage />}
+                />
+              )}
+            />
+            <Route path="/visit-summary-report/original" element={<VisitSummaryReportPage />} />
             <Route path="/reports" element={<ReportsHub />} />
             <Route path="/leave" element={<LeavePage />} />
             <Route path="/settings" element={<SettingsPage />} />
@@ -247,7 +274,15 @@ export default function App() {
             <Route path="/deals-venio" element={<Navigate to="/venio?section=deals" replace />} />
             <Route path="/venio-insights" element={<Navigate to="/venio?section=insights" replace />} />
             <Route path="/broadcast" element={<BroadcastPage />} />
-            <Route path="/workflow-board" element={<WorkflowBoardPage />} />
+            {/* Phase 5 — the Follow-up Board leaves the menu; payment reminders and follow-ups are
+                tasks now. The route stays and hands over to /tasks, with the board itself still
+                reachable. NOTE: @Get('workflow-board') in api visit.controller.ts is an API
+                endpoint that merely shares the name — it is untouched. */}
+            <Route
+              path="/workflow-board"
+              element={<FoldedRoute to="/tasks" legacy={<WorkflowBoardPage />} />}
+            />
+            <Route path="/workflow-board/original" element={<WorkflowBoardPage />} />
           </>
         ) : (
           <>
