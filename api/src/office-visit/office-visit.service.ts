@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { RS_TO_STAGE, subStatusForReportStatus } from '../common/report-status-stage';
@@ -6,6 +6,7 @@ import { AuditService } from '../audit/audit.service';
 import { WorkflowService } from '../automation/automation.service';
 import { NotificationService } from '../notification/notification.service';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
+import { applyTypeRules, isVisitType, missingFieldsError, type VisitType } from './visit-fields.rules';
 
 const ADMIN_ROLES = ['manager', 'super_admin', 'admin'];
 
@@ -14,6 +15,8 @@ export const VISIT_LOCATIONS = ['office', 'project', 'branch'] as const;
 
 @Injectable()
 export class OfficeVisitService {
+  private readonly logger = new Logger(OfficeVisitService.name);
+
   constructor(
     private readonly db: PrismaService,
     private readonly realtime: RealtimeGateway,
@@ -106,6 +109,19 @@ export class OfficeVisitService {
     }));
   }
 
+  /**
+   * Phase 4 — is this stored path really one of this visit's photos? Checked before a private file
+   * is served, so a path from another record cannot be guessed into view. Returns the photo entry
+   * (for its name), or null.
+   */
+  async photoBelongsToVisit(visitId: string, path: string): Promise<{ name?: string } | null> {
+    if (!path) return null;
+    const visit = await this.db.officeVisit.findUnique({ where: { id: visitId }, select: { photos: true } });
+    const photos = Array.isArray(visit?.photos) ? (visit!.photos as Record<string, unknown>[]) : [];
+    const hit = photos.find((p) => p?.path === path || p?.url === path);
+    return hit ? { name: typeof hit.name === 'string' ? hit.name : undefined } : null;
+  }
+
   async create(userId: string, dto: any) {
     // #5 — ถ้าผูกกับ agency ต้องมีข้อมูล agency ครบก่อน (กติกาเดียวกับ Plan/Call/LINE/Visit)
     if (dto.agencyId && process.env.AGENCY_PROFILE_REQUIRED !== 'off') {
@@ -118,6 +134,18 @@ export class OfficeVisitService {
         });
       }
     }
+    // Phase 4 — the fields follow the type: what this type hides is CLEARED, not just hidden by the
+    // form, and what it needs is asked for by name. A visit with no type is still accepted (every
+    // visit written before this phase has none) and simply keeps every field.
+    const visitType: VisitType | null = isVisitType(dto.visitType) ? dto.visitType : null;
+    let typed: ReturnType<typeof applyTypeRules> | null = null;
+    if (visitType) {
+      typed = applyTypeRules(visitType, dto);
+      const problem = missingFieldsError(visitType, typed.missing);
+      if (problem) throw new BadRequestException(problem);
+      for (const field of Object.keys(typed.patch)) (dto as Record<string, unknown>)[field] = null;
+    }
+
     const visitNo = await this.genVisitNo();
     // multi-assignee: saleIds (User ids). Fall back to the single saleId, then the creator.
     const rawSales: unknown[] = Array.isArray(dto.saleIds) && dto.saleIds.length ? dto.saleIds : [dto.saleId || userId];
@@ -150,6 +178,13 @@ export class OfficeVisitService {
         heardChannels: Array.isArray(dto.heardChannels) ? dto.heardChannels.map(String) : [],
         interestedProjects: Array.isArray(dto.interestedProjects) ? dto.interestedProjects.map(String) : [],
         interestedQuota: dto.interestedQuota ? String(dto.interestedQuota) : null,
+        // ── Phase 4 — new columns (all nullable; `purpose` above is untouched) ──
+        visitType,
+        projectId: dto.projectId ? String(dto.projectId) : null,
+        unitNo: dto.unitNo ? String(dto.unitNo) : null,
+        agencyStaffId: dto.agencyStaffId ? String(dto.agencyStaffId) : null,
+        feedback: dto.feedback ? String(dto.feedback) : null,
+        bookingId: dto.bookingId ? String(dto.bookingId) : null,
         photos: (Array.isArray(dto.photos) ? dto.photos : []) as never,
       },
     });
@@ -317,10 +352,27 @@ export class OfficeVisitService {
     const effNote = data.note !== undefined ? data.note : row.note;
     const effResult = data.result !== undefined ? data.result : row.result;
     const derivedStatus = this.reportComplete(effPurpose, effNote, effResult) ? 'completed' : 'checked_in';
+
+    // Phase 4 — switching the type must CLEAR the fields the new type hides, even though the form
+    // has already stopped showing them. Otherwise a Site Visit keeps the agency of the Agency Visit
+    // it used to be: invisible on screen, perfectly visible in every report that groups by agency.
+    const effType = data.visitType !== undefined ? data.visitType : row.visitType;
+    let clearPatch: Record<string, null> = {};
+    let cleared: string[] = [];
+    if (isVisitType(effType)) {
+      const merged = { ...row, ...data } as Record<string, unknown>;
+      const typed = applyTypeRules(effType, merged);
+      const problem = missingFieldsError(effType, typed.missing);
+      if (problem) throw new BadRequestException(problem);
+      clearPatch = typed.patch;
+      cleared = typed.cleared;
+    }
+
     const updated = await this.db.officeVisit.update({
       where: { id },
       data: {
         ...data,
+        ...clearPatch,
         ...(saleIds ? { saleIds, saleId: saleIds[0] ?? null } : {}),
         status: derivedStatus,
         visitAt: data.visitAt ? new Date(data.visitAt) : undefined,
@@ -328,6 +380,10 @@ export class OfficeVisitService {
         photos: data.photos !== undefined ? (Array.isArray(data.photos) ? data.photos : []) : undefined,
       },
     });
+    if (cleared.length) {
+      this.logger.log(`Visit ${updated.visitNo}: ${cleared.join(', ')} cleared by the visit type`);
+    }
+
     // Report Status → เขียนลงที่ lead ที่ผูก (หรือจับคู่ด้วยเบอร์) เหมือนตอนสร้าง
     let reportStatusChanged = false;
     if (reportStatus) {
