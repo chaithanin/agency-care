@@ -1,6 +1,8 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { LastVisitCandidate, VISIT_TYPE_LABEL, VisitType, pickLastVisit } from './visit-fields.rules';
+import { RequestUser } from '../common/current-user.decorator';
+import { assertInternal, seesEveryDeal } from '../common/deal-visibility';
 
 /**
  * Phase 4 · Visit — one record set for the whole system, READ ONLY.
@@ -22,7 +24,7 @@ export class VisitRecordsService {
     return status === 'completed' ? 'Completed' : status === 'cancelled' ? 'Cancelled' : 'Planned';
   }
 
-  async list(q: {
+  async list(user: RequestUser, q: {
     search?: string;
     visitType?: string;
     saleId?: string;
@@ -40,11 +42,19 @@ export class VisitRecordsService {
       throw new BadRequestException('That date range could not be read.');
     }
 
+    assertInternal(user, 'Visits');
     const where: Record<string, unknown> = { deletedAt: null };
+    // A salesperson sees the visits they made or were assigned to; managers see everything. The
+    // same shape the Office Visits list already uses, so the two never disagree.
+    const mine = !seesEveryDeal(user);
+    if (mine) {
+      where.OR = [{ saleId: user.id }, { saleIds: { has: user.id } }, { createdById: user.id }];
+    }
     if (q.visitType) where.visitType = q.visitType;
     if (q.agencyId) where.agencyId = q.agencyId;
     if (q.projectId) where.projectId = q.projectId;
-    if (q.saleId) where.OR = [{ saleId: q.saleId }, { saleIds: { has: q.saleId } }];
+    // the Sales filter narrows within what the reader may already see; it never widens it
+    if (q.saleId && !mine) where.OR = [{ saleId: q.saleId }, { saleIds: { has: q.saleId } }];
     if (from || to) where.visitAt = { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) };
 
     const visits = await this.db.officeVisit.findMany({ where, orderBy: { visitAt: 'desc' }, take });
@@ -55,6 +65,9 @@ export class VisitRecordsService {
       ? await this.db.visitPlan.findMany({
           where: {
             ...(q.agencyId ? { agencyId: q.agencyId } : {}),
+            // a planned visit belongs to the employee it was assigned to
+            ...(mine && user.employeeId ? { employeeId: user.employeeId } : {}),
+            ...(mine && !user.employeeId ? { id: '__none__' } : {}),
             ...(from || to ? { planDate: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
           },
           orderBy: { planDate: 'desc' },
@@ -161,7 +174,9 @@ export class VisitRecordsService {
    * somebody recorded before the system did — so it is offered only when nothing has been logged,
    * and it comes back clearly labelled as that rather than as a visit.
    */
-  async lastVisit(agencyId: string) {
+  async lastVisit(agencyId: string, reader?: RequestUser) {
+    // An agency's Last Visit is an agency fact, not a deal fact — every internal role may read it.
+    if (reader) assertInternal(reader, 'Last Visit');
     const [visit, checkin, agency] = await Promise.all([
       this.db.officeVisit.findFirst({
         where: { agencyId, deletedAt: null },

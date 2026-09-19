@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { RequestUser } from '../common/current-user.decorator';
+import { assertCanSeeDeal, assertInternal, seesEveryDeal, visibleDealOr } from '../common/deal-visibility';
 import {
   BuiltRow,
   PlanItem,
@@ -195,7 +196,10 @@ export class PaymentsService {
   }
 
   /** The Payment tab: the tiles, the schedule with each row's computed status, and its transactions. */
-  async deal(dealId: string) {
+  async deal(dealId: string, user?: RequestUser) {
+    // A deal's money is visible to the people on that deal — its sale, every co-sale, the closer —
+    // and to managers. Passing no user is an internal call from a method that already checked.
+    if (user) await assertCanSeeDeal(this.prisma, user, dealId);
     const deal = await this.loadDeal(dealId);
     const [snapshot, rows] = await Promise.all([
       this.prisma.dealPaymentPlanSnapshot.findUnique({ where: { bookingId: dealId } }),
@@ -280,7 +284,8 @@ export class PaymentsService {
   }
 
   /** The masters a deal can choose from — its own project first, then anything else still active. */
-  async planOptions(dealId: string) {
+  async planOptions(dealId: string, user?: RequestUser) {
+    if (user) await assertCanSeeDeal(this.prisma, user, dealId);
     const deal = await this.loadDeal(dealId);
     const plans = await this.listMasters(undefined, false);
     return {
@@ -503,6 +508,11 @@ export class PaymentsService {
     return this.deal(original!.bookingId);
   }
 
+  /** Refuse a deal this person may not see — used by the receipt proxy before it streams a file. */
+  async assertCanSee(user: RequestUser, dealId: string): Promise<void> {
+    await assertCanSeeDeal(this.prisma, user, dealId);
+  }
+
   /** Confirm a receipt path really belongs to this deal before anything is streamed back. */
   async receiptBelongsToDeal(dealId: string, path: string): Promise<boolean> {
     if (!path) return false;
@@ -527,8 +537,9 @@ export class PaymentsService {
     return { paid, outstanding: round2(Math.max(row.amount - paid, 0)) };
   }
 
-  /** Every deal with money outstanding — the Payments page list. */
-  async outstanding(params: { q?: string; status?: string; projectId?: string } = {}) {
+  /** Every deal with money outstanding — the Payments page list, scoped to what the reader may see. */
+  async outstanding(user: RequestUser, params: { q?: string; status?: string; projectId?: string } = {}) {
+    assertInternal(user, 'Payments');
     const rows = await this.prisma.dealPaymentSchedule.findMany({
       where: { cancelledAt: null },
       include: { transactions: true },
@@ -542,7 +553,13 @@ export class PaymentsService {
     }
     if (!byDeal.size) return [];
     const deals = await this.prisma.booking.findMany({
-      where: { id: { in: [...byDeal.keys()] }, deletedAt: null, ...(params.projectId ? { projectId: params.projectId } : {}) },
+      where: {
+        id: { in: [...byDeal.keys()] },
+        deletedAt: null,
+        ...(params.projectId ? { projectId: params.projectId } : {}),
+        // a salesperson sees their own deals here, exactly the set the board shows them
+        ...(seesEveryDeal(user) ? {} : { OR: await visibleDealOr(this.prisma, user) }),
+      },
       select: { id: true, bookingNo: true, dealName: true, customerName: true, projectName: true, saleId: true, status: true },
     });
     const today = bangkokToday();

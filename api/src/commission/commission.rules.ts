@@ -247,7 +247,9 @@ export function isRecalculable(status: string): boolean {
  * a manager reviews and submits, an administrator approves and pays.
  */
 export const REVIEW_ROLES = ['manager', 'admin', 'super_admin'];
-export const FINANCE_ROLES = ['admin', 'super_admin'];
+// The owner's decision: managers and above approve and record payment. (The design sheet names a
+// separate Finance role; this app has none, and UserRole must not gain values.)
+export const FINANCE_ROLES = ['manager', 'admin', 'super_admin'];
 export const OVERRIDE_ROLES = ['admin', 'super_admin'];
 
 export type CommissionAction =
