@@ -2802,6 +2802,12 @@ model Booking {
   commissionPct      Float?    @map("commission_pct")
   cashback           Float?
   cashBonus          Float?    @map("cash_bonus")
+  // Phase 3 — the commission basis. `promotion` above stays free text and is not touched; the
+  // NUMBER lives here, as a snapshot with its per-line breakdown (which components went into the
+  // basis and which did not). Never recomputed from `cashback` at read time: editing cashback later
+  // re-derives it explicitly, with an audit entry.
+  promotionValue     Float?    @map("promotion_value")
+  promotionValueItems Json?    @map("promotion_value_items")
   // เอเจนต์ (คนของ Agency ที่แนะนำลูกค้ามา) — ใช้ตอนจ่ายค่าคอมให้รู้ว่าจ่ายใคร
   agencyStaffId      String?   @map("agency_staff_id")
   agentName          String?   @map("agent_name") // denormalize เผื่อ staff ถูกลบ/พิมพ์เอง
@@ -3321,6 +3327,9 @@ model Promotion {
   cashBonusValidFrom    DateTime? @map("cash_bonus_valid_from") @db.Date
   cashBonusValidUntil   DateTime? @map("cash_bonus_valid_until") @db.Date
   cashBonusNotes        String?   @map("cash_bonus_notes") @db.Text
+  // Phase 3 — no code can decide from prose, so the answer is a flag beside it.
+  // null means NOBODY HAS DECIDED, not false: an undecided line is excluded and flagged, never assumed.
+  reducesCommissionBasis Boolean? @map("reduces_commission_basis")
 
   startDate DateTime  @map("start_date") @db.Date
   endDate   DateTime? @map("end_date") @db.Date
@@ -3711,6 +3720,9 @@ model AgencyPromotion {
   subtitle        String? // เช่น SPECIAL PROMOTION OFFER
   promotionType   String                @map("promotion_type") // cash_bonus|additional_commission|fixed_commission|cash_back|special_unit|marketing_support|custom
   customType      String?               @map("custom_type") // ใช้เมื่อ promotionType = custom
+  // Phase 3 — does this promotion reduce the commission basis? Seeded from promotionType for the
+  // types that settle it; marketing_support / special_unit / custom stay null until someone answers.
+  reducesCommissionBasis Boolean? @map("reduces_commission_basis")
   startDate       DateTime              @map("start_date") @db.Date
   endDate         DateTime              @map("end_date") @db.Date
   status          AgencyPromotionStatus @default(draft)
@@ -4778,4 +4790,76 @@ model DealPaymentReminder {
   @@unique([scheduleId, kind, remindOn])
   @@index([bookingId])
   @@map("deal_payment_reminders")
+}
+
+// ── Phase 3 · Commission ─────────────────────────────────────────────────────
+// Two new tables plus four nullable columns on existing tables (added below on Booking,
+// Promotion and AgencyPromotion). `agency_commissions` — the monthly total per agency — is NOT
+// touched: it is a different thing and its reports keep working exactly as they do today.
+//
+// Same deliberate exception as Phase 2: real foreign keys BETWEEN the new tables only. Links out to
+// bookings, users, agencies and agency_staff stay plain id columns, because a constraint on a live
+// table would change how that table deletes.
+
+/// One commission entry on one deal. A deal carries several: Agency · Seller · Closer · Agent ·
+/// Referral. The recipient's name is snapshotted beside the id so a historic entry still reads
+/// correctly after someone is renamed or leaves.
+model DealCommission {
+  id             String  @id @default(cuid())
+  bookingId      String  @map("booking_id")
+  recipientType  String  @map("recipient_type") // agency|seller|closer|agent|referral
+  recipientId    String? @map("recipient_id") // User / Agency / AgencyStaff id, by type
+  recipientName  String  @map("recipient_name")
+  basisType      String  @map("basis_type") // sale_price|net_price|agency_commission|custom
+  basisAmount    Float   @map("basis_amount") // snapshot of what the rate was applied to
+  ratePct        Float?  @map("rate_pct")
+  fixedAmount    Float?  @map("fixed_amount") // a flat entry instead of a rate
+  amount         Float // round2(basis × rate), or the fixed amount — per entry, then summed
+  status         String  @default("calculated")
+  note           String?
+  /// The agency entry an agent's percentage runs on, so a recalculation follows the chain.
+  parentId       String? @map("parent_id")
+  /// An adjustment issued because an approved entry could not be edited in place.
+  adjustmentOfId String? @map("adjustment_of_id")
+  isAdjustment   Boolean @default(false) @map("is_adjustment")
+
+  calculatedAt DateTime  @default(now()) @map("calculated_at")
+  submittedAt  DateTime? @map("submitted_at")
+  approvedById String?   @map("approved_by_id")
+  approvedAt   DateTime? @map("approved_at")
+  paidAt       DateTime? @map("paid_at") @db.Date
+  paymentRef   String?   @map("payment_ref")
+  createdById  String?   @map("created_by_id")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  events DealCommissionEvent[]
+
+  @@index([bookingId])
+  @@index([status])
+  @@index([recipientType, recipientId])
+  @@map("deal_commissions")
+}
+
+/// Every move an entry makes — insert only, never updated. `audit_logs` gets the same five facts
+/// (who · when · old · new · reason); this table is what the entry's own history panel reads.
+model DealCommissionEvent {
+  id           String   @id @default(cuid())
+  commissionId String   @map("commission_id")
+  bookingId    String   @map("booking_id")
+  action       String // created|recalculated|edited|submit|approve|reject|hold|release|ready|pay|cancel|reverse|adjusted
+  fromStatus   String?  @map("from_status")
+  toStatus     String?  @map("to_status")
+  oldAmount    Float?   @map("old_amount")
+  newAmount    Float?   @map("new_amount")
+  reason       String?
+  actorId      String?  @map("actor_id")
+  actorName    String?  @map("actor_name")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  commission DealCommission @relation(fields: [commissionId], references: [id], onDelete: Restrict)
+
+  @@index([commissionId, createdAt])
+  @@index([bookingId])
+  @@map("deal_commission_events")
 }

@@ -1,10 +1,11 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { MERGED_STAGE } from '../common/report-status-stage';
 import { RequestUser } from '../common/current-user.decorator';
 import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { StorageService, UploadFile } from '../storage/storage.service';
+import { CommissionService } from '../commission/commission.service';
 
 // ลำดับ workflow: reserve → booking → deposit → contract → transfer → completed
 // Phase 1: 'reserve' merged into 'holding_reservation' (the sub status says which it is).
@@ -12,11 +13,14 @@ export const BOOKING_STAGES = [MERGED_STAGE, 'booking', 'deposit', 'contract', '
 
 @Injectable()
 export class BookingService {
+  private readonly logger = new Logger(BookingService.name);
+
   constructor(
     private prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly realtime: RealtimeGateway,
     private readonly storage: StorageService,
+    private readonly commission: CommissionService,
   ) {}
 
   // ── HR-00047: Price List PDF files (versioned) ──
@@ -166,9 +170,21 @@ export class BookingService {
         data[k] = d && !isNaN(d.getTime()) ? d : null;
       }
     }
+    const before = await this.prisma.booking.findUnique({
+      where: { id }, select: { sellingPrice: true, discount: true },
+    });
     const b = await this.prisma.booking.update({ where: { id }, data: data as never });
     this.syncDeals(id);
     await this.audit.log(userId, 'update', 'booking', id, { changes: Object.keys(data) });
+
+    // Phase 3 — the commission basis moved, so the entries that may still move follow it. Entries at
+    // or past approval are deliberately left alone: they are corrected with an explicit adjustment.
+    const priceMoved = before && (before.sellingPrice !== b.sellingPrice || before.discount !== b.discount);
+    if (priceMoved) {
+      await this.commission
+        .recalculate(id, userId ? ({ id: userId, role: 'system' } as never) : null, 'Sale price or discount changed')
+        .catch((e) => this.logger.warn(`commission recalculation failed for ${id}: ${(e as Error).message}`));
+    }
     return b;
   }
 
