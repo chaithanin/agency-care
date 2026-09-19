@@ -15,6 +15,7 @@ import EventBusyIcon from '@mui/icons-material/EventBusy';
 import CloseIcon from '@mui/icons-material/Close';
 import EditIcon from '@mui/icons-material/Edit';
 import HistoryIcon from '@mui/icons-material/History';
+import PaymentsRoundedIcon from '@mui/icons-material/PaymentsRounded';
 import PercentRoundedIcon from '@mui/icons-material/PercentRounded';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
@@ -58,6 +59,7 @@ import { formatDate, formatMoneyShort } from '../utils/format';
 import ResponsiveFilters from '../components/ResponsiveFilters';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import SubStatusDialog from '../components/SubStatusDialog';
+import DealPaymentsPanel from '../components/DealPaymentsPanel';
 import DealCommissionPanel from '../components/DealCommissionPanel';
 import ConvertToSoldDialog from '../components/ConvertToSoldDialog';
 import {
@@ -1631,6 +1633,13 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
               </>
             )}
 
+            {/* Phase 2 — the customer's payment schedule, the same panel the Payments page shows. */}
+            <Divider sx={{ my: 2 }} />
+            <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 1 }}>
+              <PaymentsRoundedIcon fontSize="small" color="action" />
+              <Typography fontWeight={600} fontSize={14}>Payments</Typography>
+            </Stack>
+            <DealPaymentsPanel dealId={id} canEdit={canSendBooking} />
             {/* Phase 3 — the commission entries on this deal, and the basis they run on. */}
             <Divider sx={{ my: 2 }} />
             <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 1 }}>
