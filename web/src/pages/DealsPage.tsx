@@ -15,6 +15,7 @@ import EventBusyIcon from '@mui/icons-material/EventBusy';
 import CloseIcon from '@mui/icons-material/Close';
 import EditIcon from '@mui/icons-material/Edit';
 import HistoryIcon from '@mui/icons-material/History';
+import PercentRoundedIcon from '@mui/icons-material/PercentRounded';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
@@ -57,6 +58,7 @@ import { formatDate, formatMoneyShort } from '../utils/format';
 import ResponsiveFilters from '../components/ResponsiveFilters';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import SubStatusDialog from '../components/SubStatusDialog';
+import DealCommissionPanel from '../components/DealCommissionPanel';
 import ConvertToSoldDialog from '../components/ConvertToSoldDialog';
 import {
   MERGED_STAGE, SUB_STATUSES, SUB_STATUS_INITIAL, SUB_STATUS_LABEL, isSubStatus, needsSubStatus,
@@ -1628,6 +1630,14 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                 )}
               </>
             )}
+
+            {/* Phase 3 — the commission entries on this deal, and the basis they run on. */}
+            <Divider sx={{ my: 2 }} />
+            <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 1 }}>
+              <PercentRoundedIcon fontSize="small" color="action" />
+              <Typography fontWeight={600} fontSize={14}>Commission</Typography>
+            </Stack>
+            <DealCommissionPanel dealId={id} canReview={isManager} canApprove={canSendBooking} />
 
             <Divider sx={{ my: 2 }} />
             <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 1 }}>
