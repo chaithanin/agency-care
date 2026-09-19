@@ -2065,6 +2065,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // ── Phase 2 · Financial — payment plans, schedules, transactions, reminders ──
     await this.ensurePaymentTables();
 
+    // ── Phase 3 · Commission — per-deal entries, their events, and the basis columns ──
+    await this.ensureCommissionTables();
+
     // ── Phase 4 · Visit — six nullable columns on office_visits ──
     await this.ensureVisitColumns();
   }
@@ -2105,6 +2108,102 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       `CREATE INDEX IF NOT EXISTS "office_visits_booking_id_idx" ON "office_visits"("booking_id")`,
     ).catch(() => {});
     this.logger.log('Visit columns ready');
+  }
+
+  /**
+   * Phase 3: the two commission tables and the four nullable columns the basis needs.
+   *
+   * Additive only. `agency_commissions` — the monthly total per agency — is not touched, and neither
+   * is `bookings.commission_pct`, which stays for compatibility while the real entries move to
+   * `deal_commissions`. Every statement is CREATE/ALTER ... IF NOT EXISTS, so a re-run or a second
+   * instance booting is harmless.
+   *
+   * Two of these statements set data, and both are deliberate:
+   *   · the flag is SEEDED only for the promotion types that settle it. marketing_support,
+   *     special_unit and custom stay NULL, because null means "nobody has decided", not false, and
+   *     reading it as false would quietly inflate every commission basis.
+   *   · every existing deal gets promotion_value = 0 WITH A MARKER LINE saying it was assumed at
+   *     migration and never reviewed — so nobody later reads an old deal as having had no promotion
+   *     when the truth is that nobody checked.
+   *
+   * To undo: the columns can be left in place (nothing else reads them), or
+   *   ALTER TABLE "bookings" DROP COLUMN "promotion_value", DROP COLUMN "promotion_value_items";
+   *   ALTER TABLE "promotions" DROP COLUMN "reduces_commission_basis";
+   *   ALTER TABLE "agency_promotions" DROP COLUMN "reduces_commission_basis";
+   *   DROP TABLE "deal_commission_events", "deal_commissions";
+   */
+  private async ensureCommissionTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "deal_commissions" (
+        "id" TEXT PRIMARY KEY,
+        "booking_id" TEXT NOT NULL,
+        "recipient_type" TEXT NOT NULL,
+        "recipient_id" TEXT,
+        "recipient_name" TEXT NOT NULL,
+        "basis_type" TEXT NOT NULL,
+        "basis_amount" DOUBLE PRECISION NOT NULL,
+        "rate_pct" DOUBLE PRECISION,
+        "fixed_amount" DOUBLE PRECISION,
+        "amount" DOUBLE PRECISION NOT NULL,
+        "status" TEXT NOT NULL DEFAULT 'calculated',
+        "note" TEXT,
+        "parent_id" TEXT,
+        "adjustment_of_id" TEXT,
+        "is_adjustment" BOOLEAN NOT NULL DEFAULT false,
+        "calculated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "submitted_at" TIMESTAMP(3),
+        "approved_by_id" TEXT,
+        "approved_at" TIMESTAMP(3),
+        "paid_at" DATE,
+        "payment_ref" TEXT,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "deal_commissions_booking_id_idx" ON "deal_commissions"("booking_id")`,
+      `CREATE INDEX IF NOT EXISTS "deal_commissions_status_idx" ON "deal_commissions"("status")`,
+      `CREATE INDEX IF NOT EXISTS "deal_commissions_recipient_type_recipient_id_idx" ON "deal_commissions"("recipient_type","recipient_id")`,
+
+      `CREATE TABLE IF NOT EXISTS "deal_commission_events" (
+        "id" TEXT PRIMARY KEY,
+        "commission_id" TEXT NOT NULL,
+        "booking_id" TEXT NOT NULL,
+        "action" TEXT NOT NULL,
+        "from_status" TEXT,
+        "to_status" TEXT,
+        "old_amount" DOUBLE PRECISION,
+        "new_amount" DOUBLE PRECISION,
+        "reason" TEXT,
+        "actor_id" TEXT,
+        "actor_name" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "deal_commission_events_commission_id_fkey"
+          FOREIGN KEY ("commission_id") REFERENCES "deal_commissions"("id") ON DELETE RESTRICT
+      )`,
+      `CREATE INDEX IF NOT EXISTS "deal_commission_events_commission_id_created_at_idx" ON "deal_commission_events"("commission_id","created_at")`,
+      `CREATE INDEX IF NOT EXISTS "deal_commission_events_booking_id_idx" ON "deal_commission_events"("booking_id")`,
+
+      // the four new columns — nothing existing is altered
+      `ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "promotion_value" DOUBLE PRECISION`,
+      `ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "promotion_value_items" JSONB`,
+      `ALTER TABLE "promotions" ADD COLUMN IF NOT EXISTS "reduces_commission_basis" BOOLEAN`,
+      `ALTER TABLE "agency_promotions" ADD COLUMN IF NOT EXISTS "reduces_commission_basis" BOOLEAN`,
+
+      // seed the flag ONLY where the promotion type settles it
+      `UPDATE "agency_promotions" SET "reduces_commission_basis" = true
+        WHERE "promotion_type" IN ('cash_back','cash_bonus') AND "reduces_commission_basis" IS NULL`,
+      `UPDATE "agency_promotions" SET "reduces_commission_basis" = false
+        WHERE "promotion_type" IN ('additional_commission','fixed_commission') AND "reduces_commission_basis" IS NULL`,
+      // marketing_support · special_unit · custom stay NULL on purpose — the wizard asks once
+
+      // existing deals: 0, with a marker so an assumption is never mistaken for a checked figure
+      `UPDATE "bookings"
+          SET "promotion_value" = 0,
+              "promotion_value_items" = '[{"source":"backfill","label":"Assumed at migration","amount":0,"reducesBasis":true,"included":true,"reason":"assumed at migration, never reviewed"}]'::jsonb
+        WHERE "promotion_value" IS NULL`,
+    ];
+    for (const sql of stmts) await this.$executeRawUnsafe(sql).catch(() => {});
+    this.logger.log('Commission tables ready');
   }
 
   /**

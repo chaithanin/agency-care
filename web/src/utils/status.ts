@@ -25,6 +25,7 @@ const GENERAL: Record<string, ChipColor> = {
   new: 'default',
   new_lead: 'default',
   in_stock: 'default',
+  calculated: 'default', // Phase 3 — worked out, but nobody has submitted it yet
   followed_up: 'default',
   rescheduled: 'default',
   postponed: 'default',
@@ -72,6 +73,7 @@ const GENERAL: Record<string, ChipColor> = {
   // needs attention
   pending: 'warning',
   pending_approval: 'warning',
+  on_hold: 'warning', // Phase 3 — a commission entry parked on purpose
   pending_plan: 'warning',
   waiting_approval: 'warning',
   signing: 'warning',
@@ -99,6 +101,7 @@ const GENERAL: Record<string, ChipColor> = {
   active_agency: 'success',
   first_sale: 'success',
   approved: 'success',
+  ready_for_payment: 'info', // Phase 3 — approved and queued for Finance
   verified: 'success',
   done: 'success',
   completed: 'success',
@@ -115,6 +118,7 @@ const GENERAL: Record<string, ChipColor> = {
   valid: 'success',
   // went wrong — ALWAYS distinguishable from neutral
   rejected: 'error',
+  reversed: 'error', // Phase 2/3 — money that went back out
   failed: 'error',
   error: 'error',
   overdue: 'error',

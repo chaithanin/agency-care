@@ -12,6 +12,7 @@ import { RequestUser } from '../common/current-user.decorator';
 import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { NotificationService } from '../notification/notification.service';
+import { CommissionService } from '../commission/commission.service';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
 
 // Google Apps Script Web App ของ CTN Booking (อ่าน/เขียน Google Sheet) — public URL, ตั้ง env override ได้
@@ -30,6 +31,7 @@ export class DealsService {
     private audit: AuditService,
     private realtime: RealtimeGateway,
     private notify: NotificationService,
+    private commission: CommissionService,
   ) {}
 
   private isManager(user: RequestUser) {
@@ -1415,6 +1417,13 @@ export class DealsService {
     });
     this.realtime.emitChange('deals', { id });
     this.realtime.emitChange('units');
+
+    // Phase 3 — a sold deal starts its commission entries. Only what is already stated on the deal
+    // (the agency rate) is created, in `calculated`; nothing advances on its own and nothing here
+    // can fail the conversion, which has already been committed above.
+    await this.commission.onDealSold(id, user).catch((e) =>
+      this.logger.warn(`commission entries not created for ${id}: ${(e as Error).message}`),
+    );
     return { id: deal.id, bookingNo: deal.bookingNo, status: deal.status, soldAt: deal.soldAt };
   }
 
