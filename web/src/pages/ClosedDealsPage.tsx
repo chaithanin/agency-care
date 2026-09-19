@@ -90,7 +90,7 @@ export default function ClosedDealsPage() {
 
   return (
     <Box sx={{ p: { xs: 1.5, md: 3 } }}>
-      <Typography variant="h5" fontWeight={800} sx={{ mb: 2 }}>🏆 Closed Deals</Typography>
+      <Typography variant="h5" fontWeight={800} sx={{ mb: 2 }}>🏆 Sold Deals</Typography>
 
       <Grid container spacing={1.5} sx={{ mb: 2 }}>
         <Stat label="Won deals" value={String(stats.won)} color="#22C55E" />

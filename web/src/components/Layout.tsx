@@ -200,7 +200,14 @@ export default function Layout({ children }: { children: ReactNode }) {
 
   // Manager menu — organized into collapsible groups (duplicate pages merged into hubs)
   const managerGroups = [
-    // ── สันหลัง CRM: Leads → Sales → Agencies → Properties → Team → Reports ──
+    // ── Phase 5 · Cleanup — the four domains of the restructure: Sales · Agency · Activity ·
+    // Reports, with Master Data behind them. **Labels and order only. Every `to:` path is the same
+    // path it was**, so permissions, deep links and bookmarks are untouched and the whole phase
+    // reverts by reverting this file.
+    //
+    // Three entries are GONE FROM THE MENU and nowhere else: Follow-up Board, Site Visit Report and
+    // Visit Summary Report. Their routes still answer (see App.tsx) — they hand over to Tasks and
+    // to Visits, and each original page is still reachable with `?legacy=1`.
     { key: 'overview', label: 'Overview', items: [
       { to: '/home', label: 'Home', icon: <HomeRoundedIcon /> },
       { to: '/dashboard', label: 'Dashboard', icon: <DashboardRoundedIcon /> },
@@ -209,62 +216,67 @@ export default function Layout({ children }: { children: ReactNode }) {
         ? [{ to: '/management', label: 'Management', icon: <AssignmentRoundedIcon /> }]
         : []),
       { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
-      { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
-      { to: '/promotion-messages', label: 'Promotion Messages', icon: <ForumRoundedIcon /> },
-      { to: '/selling-quota', label: 'Selling Quota', icon: <SellRoundedIcon /> },
       { to: '/regulations', label: 'Rules & Regulations', icon: <MenuBookRoundedIcon /> },
     ] },
-    { key: 'sales', label: 'Lead & Sales', items: [
+    { key: 'sales', label: 'Sales', items: [
       { to: '/customers', label: 'Lead Registration', icon: <PeopleAltRoundedIcon /> },
-      { to: '/deals', label: 'Lead Status', icon: <ViewKanbanRoundedIcon /> },
-      { to: '/closed-deals', label: 'Closed Deals', icon: <SellRoundedIcon /> },
+      // renamed: the board is the lead funnel, and a closed deal is a sold deal
+      { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
+      { to: '/closed-deals', label: 'Sold Deals', icon: <SellRoundedIcon /> },
       { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
-      { to: '/deposits', label: 'Deposit Tracking', icon: <AccountBalanceWalletRoundedIcon /> },
       { to: '/payments', label: 'Payments', icon: <PaymentsRoundedIcon /> },
       { to: '/commissions', label: 'Commission', icon: <PercentRoundedIcon /> },
+      { to: '/deposits', label: 'Deposit Tracking', icon: <AccountBalanceWalletRoundedIcon /> },
     ] },
-    { key: 'agencies', label: 'Agencies', items: [
-      { to: '/agencies', label: 'Agency List', icon: <StorefrontRoundedIcon /> },
+    { key: 'agencies', label: 'Agency', items: [
+      { to: '/agencies', label: 'Agencies', icon: <StorefrontRoundedIcon /> },
       { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },
-      { to: '/agency-care/promotions', label: 'Promotions', icon: <LocalOfferRoundedIcon /> },
-      { to: '/agency-care/promotion-templates', label: 'Promotion Templates', icon: <MenuBookRoundedIcon /> },
-    { to: '/agency-transfers', label: 'Agency Transfers', icon: <SwapHorizRoundedIcon /> },
+      { to: '/agency-transfers', label: 'Agency Transfers', icon: <SwapHorizRoundedIcon /> },
       { to: '/agency-location-verification', label: 'Location Verification', icon: <MyLocationRoundedIcon /> },
       { to: '/onboarding', label: 'Onboarding', icon: <RocketLaunchRoundedIcon /> },
+      { to: '/agency-care/promotions', label: 'Agency Promotions', icon: <LocalOfferRoundedIcon /> },
+      { to: '/agency-care/promotion-templates', label: 'Promotion Templates', icon: <MenuBookRoundedIcon /> },
     ] },
-    { key: 'properties', label: 'Properties', items: [
-      { to: '/projects', label: 'Projects', icon: <ApartmentRoundedIcon /> },
-      { to: '/price-list', label: 'Price List', icon: <SellRoundedIcon /> },
-      { to: '/payment-plans', label: 'Payment Plans', icon: <ReceiptLongRoundedIcon /> },
-      { to: '/construction', label: 'Construction', icon: <EngineeringRoundedIcon /> },
-      { to: '/inventory', label: 'Inventory', icon: <Inventory2RoundedIcon /> },
-    ] },
-    { key: 'field', label: 'Field Work', items: [
+    { key: 'activity', label: 'Activity', items: [
+      // Visits is the one record set — Site Visit Report and Visit Summary Report fold into it
+      { to: '/visits', label: 'Visits', icon: <PlaceRoundedIcon /> },
       { to: '/my-day', label: 'My Day', icon: <TodayRoundedIcon /> },
       { to: '/plans', label: 'Activity Plan', icon: <DirectionsWalkRoundedIcon /> },
-      { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
+      { to: '/appointments', label: 'Calendar', icon: <CalendarMonthRoundedIcon /> },
       { to: '/assignments', label: 'Assignments', icon: <EventNoteRoundedIcon /> },
-      { to: '/visits', label: 'Visits', icon: <PlaceRoundedIcon /> },
-      { to: '/site-visit-report', label: 'Site Visit Report', icon: <SummarizeRoundedIcon /> },
-      { to: '/visit-summary-report', label: 'Visit Summary Report', icon: <AssessmentRoundedIcon /> },
+      { to: '/tasks', label: 'Tasks & Reminders', icon: <AssignmentRoundedIcon /> },
+      { to: '/approvals', label: 'Approvals', icon: <HowToVoteRoundedIcon /> },
     ] },
-    { key: 'work', label: 'Tasks & Documents', items: [
-      { to: '/tasks', label: 'Task', icon: <AssignmentRoundedIcon /> },
+    { key: 'work', label: 'Requests & Documents', items: [
       { to: '/help-requests', label: 'Help Requests', icon: <HelpOutlineRoundedIcon /> },
       { to: '/advertising', label: 'Advertising Requests', icon: <CampaignRoundedIcon /> },
       { to: '/workflows', label: 'Workflow', icon: <AccountTreeRoundedIcon /> },
-      { to: '/workflow-board', label: 'Follow-up Board', icon: <ViewKanbanRoundedIcon /> },
-      { to: '/approvals', label: 'Approvals', icon: <HowToVoteRoundedIcon /> },
       { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
       { to: '/pr', label: 'PR Tracking', icon: <ReceiptLongRoundedIcon /> },
       { to: '/docs', label: 'Documents', icon: <FolderSpecialRoundedIcon /> },
       { to: '/expenses', label: 'Expenses', icon: <ReceiptLongRoundedIcon /> },
     ] },
-    { key: 'reports', label: 'Reports & AI', visible: isSupportManagerUp, items: [
-      { to: '/reports', label: 'Reports & KPI', icon: <AssessmentRoundedIcon /> },
+    { key: 'reports', label: 'Reports', visible: isSupportManagerUp, items: [
+      // the five the design asks for, each pointing at a page that already exists
+      { to: '/reports', label: 'Sales', icon: <AssessmentRoundedIcon /> },
+      { to: '/payments', label: 'Payment', icon: <PaymentsRoundedIcon /> },
+      { to: '/commissions', label: 'Commission', icon: <PercentRoundedIcon /> },
+      { to: '/agency-matrix', label: 'Agency', icon: <GridViewRoundedIcon /> },
+      { to: '/visits', label: 'Visit', icon: <PlaceRoundedIcon /> },
       { to: '/seller-performance', label: 'Seller Insights', icon: <InsightsRoundedIcon /> },
       { to: '/evaluations', label: 'Evaluation', icon: <HowToVoteRoundedIcon /> },
       { to: '/ai-center', label: 'AI Center', icon: <PsychologyRoundedIcon /> },
+    ] },
+    { key: 'master', label: 'Master Data', items: [
+      { to: '/projects', label: 'Projects', icon: <ApartmentRoundedIcon /> },
+      { to: '/price-list', label: 'Price List', icon: <SellRoundedIcon /> },
+      { to: '/inventory', label: 'Units', icon: <Inventory2RoundedIcon /> },
+      { to: '/payment-plans', label: 'Payment Plans', icon: <ReceiptLongRoundedIcon /> },
+      { to: '/promotions', label: 'Promotions', icon: <LocalOfferRoundedIcon /> },
+      { to: '/promotion-messages', label: 'Promotion Messages', icon: <ForumRoundedIcon /> },
+      { to: '/selling-quota', label: 'Selling Quota', icon: <SellRoundedIcon /> },
+      { to: '/construction', label: 'Construction', icon: <EngineeringRoundedIcon /> },
+      { to: '/master-data', label: 'Master Data', icon: <StorageRoundedIcon /> },
     ] },
     { key: 'team', label: 'Team', visible: isSupportManagerUp, items: [
       { to: '/employees', label: 'Employees', icon: <GroupsRoundedIcon /> },
@@ -290,7 +302,6 @@ export default function Layout({ children }: { children: ReactNode }) {
     ] },
     { key: 'system', label: 'System', visible: isSupportManagerUp, items: [
       { to: '/blueprint', label: 'Company Blueprint', icon: <HubRoundedIcon /> },
-      { to: '/master-data', label: 'Master Data', icon: <StorageRoundedIcon /> },
       { to: '/training', label: 'Training', icon: <StorageRoundedIcon /> },
       { to: '/training-test', label: 'Training & Test', icon: <SchoolRoundedIcon /> },
       { to: '/audit', label: 'Audit', icon: <ManageSearchRoundedIcon />, adminOnly: true },
@@ -311,8 +322,9 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/agencies', label: 'Agency List', icon: <StorefrontRoundedIcon /> },
     { to: '/agency-matrix', label: 'Agency Matrix', icon: <GridViewRoundedIcon /> },
     { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
-    { to: '/deals', label: 'Lead Status', icon: <ViewKanbanRoundedIcon /> },
-    { to: '/closed-deals', label: 'Closed Deals', icon: <SellRoundedIcon /> },
+    { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
+    { to: '/closed-deals', label: 'Sold Deals', icon: <SellRoundedIcon /> },
+    { to: '/visits', label: 'Visits', icon: <PlaceRoundedIcon /> },
     { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
     { to: '/price-list', label: 'Price List', icon: <ApartmentRoundedIcon /> },
     { to: '/my-day', label: 'My Day', icon: <TodayRoundedIcon /> },
