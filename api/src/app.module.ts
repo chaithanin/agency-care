@@ -59,6 +59,7 @@ import { AgencyOnboardingModule } from './agency-onboarding/agency-onboarding.mo
 import { OmnichannelModule } from './omnichannel/omnichannel.module';
 import { NotificationOutboxModule } from './notification-outbox/outbox.module';
 import { LineRichMenuModule } from './line-rich-menu/line-rich-menu.module';
+import { PaymentsModule } from './payments/payments.module';
 import { TrainingTestModule } from './training-test/training-test.module';
 import { PromotionMessageModule } from './promotion-message/message.module';
 import { QuotaModule } from './selling-quota/quota.module';
@@ -176,6 +177,7 @@ import { BookingIntegrationModule } from './integrations/booking/booking-integra
     OmnichannelModule,
     NotificationOutboxModule,
     LineRichMenuModule,
+    PaymentsModule,
     TrainingTestModule,
     PromotionMessageModule,
     QuotaModule,

@@ -94,6 +94,8 @@ const LineConnectionPage = lazy(() => import('./pages/LineConnectionPage'));
 const BroadcastPage = lazy(() => import('./pages/BroadcastPage'));
 const AppointmentPage = lazy(() => import('./pages/AppointmentPage'));
 const DepositTrackingPage = lazy(() => import('./pages/DepositTrackingPage'));
+const PaymentsPage = lazy(() => import('./pages/PaymentsPage'));
+const PaymentPlansPage = lazy(() => import('./pages/PaymentPlansPage'));
 const AiHub = lazy(() => import('./pages/AiHub'));
 // Onboarding: 7-phase module. The old checklist page (pages/OnboardingPage) and its
 // /onboardings endpoints are untouched and still reachable in code.
@@ -294,6 +296,8 @@ export default function App() {
         <Route path="/bookings" element={<BookingPage />} />
         <Route path="/deals" element={<DealsPage />} />
         <Route path="/closed-deals" element={<ClosedDealsPage />} />
+        <Route path="/payments" element={<PaymentsPage />} />
+        <Route path="/payment-plans" element={<PaymentPlansPage />} />
         <Route path="/calls" element={<CallsPage />} />
         <Route path="/line-checker" element={<LineHealthPage />} />
         <Route path="/line-rich-menu" element={<LineRichMenuPage />} />
