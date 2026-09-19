@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Box, Typography, Paper, Stack, LinearProgress, Grid, Chip } from '@mui/material';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
+import LoadError from '../components/LoadError';
 import { useT } from '../i18n';
 
 interface Pipeline {
@@ -28,12 +30,17 @@ const TIER_ORDER = [
 
 export default function PipelinePage() {
   const { t } = useT();
+  const navigate = useNavigate();
   const [data, setData] = useState<Pipeline | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    api.get('/agencies/pipeline').then((r) => setData(r.data));
-  }, []);
+  const load = () => {
+    setError(null);
+    api.get('/agencies/pipeline').then((r) => setData(r.data)).catch((e) => setError(errMsg(e)));
+  };
+  useEffect(() => { load(); }, []);
 
+  if (error && !data) return <LoadError what="the pipeline" error={error} onRetry={load} />;
   if (!data) return <LinearProgress />;
   const max = Math.max(1, ...STAGE_ORDER.map((s) => data.stages[s.key] ?? 0));
 
@@ -47,7 +54,7 @@ export default function PipelinePage() {
       </Typography>
 
       <Grid container spacing={2} mt={0.5}>
-        {/* funnel ตาม stage */}
+        {/* funnel by stage */}
         <Grid item xs={12} md={7}>
           <Paper sx={{ p: 2 }}>
             <Typography variant="subtitle1" fontWeight={700} mb={2}>
@@ -57,7 +64,9 @@ export default function PipelinePage() {
               {STAGE_ORDER.map((s) => {
                 const n = data.stages[s.key] ?? 0;
                 return (
-                  <Box key={s.key}>
+                  // คลิก stage → ไปหน้า agencies กรอง stage นั้น (ดูรายชื่อ + ค้นหาต่อได้)
+                  <Box key={s.key} onClick={() => n && navigate(`/agencies?stage=${s.key}`)}
+                    sx={{ cursor: n ? 'pointer' : 'default', '&:hover': n ? { opacity: 0.75 } : {} }}>
                     <Stack direction="row" justifyContent="space-between" mb={0.3}>
                       <Typography variant="body2" fontWeight={600}>{t('st.' + s.key)}</Typography>
                       <Typography variant="body2" color="text.secondary">{n.toLocaleString()}</Typography>

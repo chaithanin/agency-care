@@ -1,4 +1,4 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Param, Query } from '@nestjs/common';
 import { DashboardService } from './dashboard.service';
 import { Roles } from '../auth/guards';
 
@@ -15,6 +15,57 @@ export class DashboardController {
   @Get('weekly')
   weekly() {
     return this.service.weekly();
+  }
+
+  @Get('overview')
+  overview(
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('team') team?: string,
+    @Query('seller') seller?: string,
+  ) {
+    return this.service.overview(from, to, team, seller);
+  }
+
+  @Get('filters')
+  filters() {
+    return this.service.filters();
+  }
+
+  // Plan vs Actual drill lists (this week): bucket = planned | visited | unable
+  @Get('plan-list')
+  planList(
+    @Query('bucket') bucket: string,
+    @Query('team') team?: string,
+    @Query('seller') seller?: string,
+  ) {
+    return this.service.planList(bucket, team, seller);
+  }
+
+  // Report summary behind one plan
+  @Get('plan/:id/report')
+  planReport(@Param('id') id: string) {
+    return this.service.planReport(id);
+  }
+
+  // New Lead Registered drill — list of leads behind the box (range + scope)
+  @Get('new-leads')
+  newLeads(
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('team') team?: string,
+    @Query('seller') seller?: string,
+  ) {
+    return this.service.newLeadsList(from, to, team, seller);
+  }
+
+  // Holding drill — list of holding deals behind the box (live + scope)
+  @Get('holding')
+  holding(
+    @Query('team') team?: string,
+    @Query('seller') seller?: string,
+  ) {
+    return this.service.holdingList(team, seller);
   }
 
   @Get('today-plans')

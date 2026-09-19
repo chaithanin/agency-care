@@ -1,21 +1,60 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, TaskType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { CreateTaskDto, UpdateTaskDto } from './dto/task.dto';
+import { WorkflowService } from '../workflow/workflow.service';
+import { AuditService } from '../audit/audit.service';
+import { MessagingService } from '../notification/messaging.service';
+import { NotificationService } from '../notification/notification.service';
+import { taskAssignedBody, taskAssignedTitle, taskLink } from '../notification/notify-templates';
 
 @Injectable()
 export class TaskService {
+  private readonly logger = new Logger(TaskService.name);
   constructor(
     private prisma: PrismaService,
     private config: ConfigService,
+    private workflow: WorkflowService,
+    private readonly audit: AuditService,
+    private readonly messaging: MessagingService,
+    private readonly notif: NotificationService,
   ) {}
+
+  /**
+   * "Task assigned to you" — the owner's wording: description, who assigned it, who it is for,
+   * the assignment date and the due date. Never notifies the person who did the assigning, and
+   * never fails the task write.
+   */
+  private async notifyAssignment(
+    task: { id: string; title: string; description?: string | null; dueDate?: Date | null; createdAt?: Date },
+    assigneeIds: string[],
+    assignerEmployeeId: string,
+  ) {
+    const ids = [...new Set([...assigneeIds, assignerEmployeeId])].filter(Boolean);
+    if (!ids.length) return;
+    const emps = await this.prisma.employee.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, userId: true } }).catch(() => []);
+    const byId = new Map(emps.map((e) => [e.id, e]));
+    const body = taskAssignedBody({
+      title: task.title,
+      description: task.description,
+      assignerName: byId.get(assignerEmployeeId)?.name ?? null,
+      assigneeNames: assigneeIds.map((id) => byId.get(id)?.name),
+      assignedAt: task.createdAt ?? new Date(),
+      dueDate: task.dueDate ?? null,
+    });
+    for (const id of assigneeIds) {
+      if (id === assignerEmployeeId) continue; // assigning to yourself needs no notification
+      const userId = byId.get(id)?.userId;
+      if (userId) await this.notif.createInApp(userId, taskAssignedTitle, body, 'task_assigned', taskLink(task.id)).catch(() => {});
+    }
+  }
 
   private async callerEmployee(userId: string) {
     const emp = await this.prisma.employee.findUnique({ where: { userId } });
-    if (!emp) throw new ForbiddenException('ไม่พบข้อมูลพนักงาน');
+    if (!emp) throw new ForbiddenException('Employee record not found');
     return emp;
   }
 
@@ -25,7 +64,13 @@ export class TaskService {
 
     // closer/sales can only assign to self or their team members
     if (user.activeRole === 'sales' && assignedToId !== callerEmp.id) {
-      throw new ForbiddenException('เซลส์สร้างงานให้ตัวเองเท่านั้น');
+      throw new ForbiddenException('Sales can only create tasks for themselves');
+    }
+
+    // งานชิ้นเดียวหลายคนรับผิดชอบร่วมกัน — assignedToId คือเจ้าของหลัก, assigneeIds รวมทุกคน (มีเจ้าของหลักด้วยเสมอ)
+    const assigneeIds = [...new Set([assignedToId, ...(dto.assigneeIds ?? [])])];
+    if (user.activeRole === 'sales' && assigneeIds.some((id) => id !== callerEmp.id)) {
+      throw new ForbiddenException('Sales can only create tasks for themselves');
     }
 
     const baseData = {
@@ -34,6 +79,7 @@ export class TaskService {
       priority: dto.priority ?? 'medium',
       type: dto.type ?? 'manual',
       assignedToId,
+      assigneeIds,
       agencyId: dto.agencyId,
       visitPlanId: dto.visitPlanId,
       createdById: callerEmp.id,
@@ -45,10 +91,20 @@ export class TaskService {
     };
 
     if (!dto.isRecurring || !dto.recurringFreq || !dto.dueDate || !dto.recurringUntil) {
-      return this.prisma.task.create({
+      const created = await this.prisma.task.create({
         data: { ...baseData, dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined },
         include: { assignedTo: { select: { id: true, name: true } }, agency: { select: { id: true, name: true } } },
       });
+      await this.audit.log(user.id, 'create', 'task', created.id, {
+        after: {
+          title: created.title,
+          tag: created.tag ?? undefined,
+          assignedTo: created.assignedToId,
+          dueDate: created.dueDate ? created.dueDate.toISOString().slice(0, 10) : undefined,
+        },
+      });
+      await this.notifyAssignment(created, assigneeIds, callerEmp.id);
+      return created;
     }
 
     const dates: Date[] = [];
@@ -60,6 +116,15 @@ export class TaskService {
       else cur.setDate(cur.getDate() + 7);
     }
     await this.prisma.task.createMany({ data: dates.map((d) => ({ ...baseData, dueDate: d })) });
+    await this.audit.log(user.id, 'create', 'task', undefined, {
+      after: {
+        title: baseData.title,
+        tag: baseData.tag ?? undefined,
+        assignedTo: assignedToId,
+        dueDate: dates[0] ? dates[0].toISOString().slice(0, 10) : undefined,
+      },
+      recurringCount: dates.length,
+    });
     return { created: dates.length };
   }
 
@@ -69,20 +134,26 @@ export class TaskService {
   }) {
     const where: Prisma.TaskWhereInput = {};
 
-    if (user.activeRole === 'sales') {
+    // งานชิ้นเดียวมีได้หลายผู้รับผิดชอบ — "เกี่ยวข้องกับคนนี้" = เจ้าของหลัก หรืออยู่ใน assigneeIds
+    const involves = (empId: string): Prisma.TaskWhereInput => ({
+      OR: [{ assignedToId: empId }, { assigneeIds: { has: empId } }],
+    });
+    // เก็บเงื่อนไขเป็น AND — ถ้าเขียน where.OR ทับกัน ขอบเขตสิทธิ์จะถูกล้างโดยตัวกรอง
+    const and: Prisma.TaskWhereInput[] = [];
+
+    // RBAC ใช้ role จริง (ไม่ใช่ activeRole) — manager/super_admin/admin เห็นทุก task เสมอ
+    if (user.role === 'sales') {
       const emp = await this.callerEmployee(user.id);
-      where.assignedToId = emp.id;
-    } else if (user.activeRole === 'closer') {
+      and.push(involves(emp.id));
+    } else if (user.role === 'closer') {
       const emp = await this.callerEmployee(user.id);
-      if (emp.teamId) {
-        where.assignedTo = { teamId: emp.teamId };
-      } else {
-        where.assignedToId = emp.id;
-      }
+      if (emp.teamId) where.assignedTo = { teamId: emp.teamId };
+      else and.push(involves(emp.id));
     }
 
     if (params.status) where.status = params.status as any;
-    if (params.assignedToId && user.activeRole !== 'sales') where.assignedToId = params.assignedToId;
+    if (params.assignedToId && user.role !== 'sales') and.push(involves(params.assignedToId));
+    if (and.length) where.AND = and;
     if (params.agencyId) where.agencyId = params.agencyId;
     if (params.tag) where.tag = params.tag;
     if (params.customerName) where.customerName = { contains: params.customerName, mode: 'insensitive' };
@@ -105,10 +176,10 @@ export class TaskService {
 
   async update(user: RequestUser, id: string, dto: UpdateTaskDto) {
     const task = await this.prisma.task.findUnique({ where: { id } });
-    if (!task) throw new NotFoundException('ไม่พบงาน');
+    if (!task) throw new NotFoundException('Task not found');
     if (user.activeRole === 'sales') {
       const emp = await this.callerEmployee(user.id);
-      if (task.assignedToId !== emp.id) throw new ForbiddenException('ไม่ใช่งานของคุณ');
+      if (task.assignedToId !== emp.id && !(task.assigneeIds ?? []).includes(emp.id)) throw new ForbiddenException('This is not your task');
     }
     const data: Prisma.TaskUpdateInput = {};
     if (dto.title !== undefined) data.title = dto.title;
@@ -120,25 +191,56 @@ export class TaskService {
       if (dto.status === 'done') data.doneAt = new Date();
     }
     if (dto.assignedToId !== undefined && user.activeRole !== 'sales') data.assignedTo = { connect: { id: dto.assignedToId } };
+    if (dto.assigneeIds !== undefined && user.activeRole !== 'sales') {
+      // เจ้าของหลักต้องอยู่ในรายชื่อผู้รับผิดชอบเสมอ ไม่งั้นเขาจะมองไม่เห็นงานตัวเอง
+      const owner = dto.assignedToId ?? task.assignedToId;
+      data.assigneeIds = [...new Set([owner, ...dto.assigneeIds])];
+    }
     if (dto.tag !== undefined) data.tag = dto.tag;
+    if (dto.reason !== undefined) data.reason = dto.reason;
     if (dto.customerName !== undefined) data.customerName = dto.customerName;
     const updated = await this.prisma.task.update({ where: { id }, data });
+    // whoever was just added to the task gets the same "assigned to you" notification
+    const before = new Set([task.assignedToId, ...(task.assigneeIds ?? [])].filter(Boolean) as string[]);
+    const after = [updated.assignedToId, ...(updated.assigneeIds ?? [])].filter(Boolean) as string[];
+    const added = after.filter((id) => !before.has(id));
+    if (added.length) {
+      const actorEmp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } }).catch(() => null);
+      await this.notifyAssignment(updated, added, actorEmp?.id ?? '');
+    }
+    const changes: Record<string, unknown> = {};
+    if (dto.title !== undefined) changes.title = dto.title;
+    if (dto.description !== undefined) changes.description = dto.description;
+    if (dto.dueDate !== undefined) changes.dueDate = new Date(dto.dueDate).toISOString().slice(0, 10);
+    if (dto.priority !== undefined) changes.priority = dto.priority;
+    if (dto.status !== undefined) changes.status = dto.status;
+    if (dto.assignedToId !== undefined && user.activeRole !== 'sales') changes.assignedTo = dto.assignedToId;
+    if (dto.tag !== undefined) changes.tag = dto.tag;
+    if (dto.reason !== undefined) changes.reason = dto.reason;
+    if (dto.customerName !== undefined) changes.customerName = dto.customerName;
+    await this.audit.log(user.id, 'update', 'task', id, { changes, before: { title: task.title } });
     // Phase 4.2: trigger auto follow-up when customer/holding task completed
     if (dto.status === 'done' && task.agencyId && ['customer', 'holding', 'agency_brings_client'].includes(task.tag ?? '')) {
       this.autoFollowUpOnCustomerHolding(id, task.agencyId, task.assignedToId).catch(() => {});
+    }
+    // Workflow auto-chain: completing a workflow step spawns the next step's task
+    if (dto.status === 'done' && task.workflowInstanceId != null && task.workflowStep != null) {
+      this.workflow.advanceOnTaskDone(task.workflowInstanceId, task.workflowStep).catch(() => {});
     }
     return updated;
   }
 
   async delete(user: RequestUser, id: string) {
     const task = await this.prisma.task.findUnique({ where: { id } });
-    if (!task) throw new NotFoundException('ไม่พบงาน');
+    if (!task) throw new NotFoundException('Task not found');
     if (user.activeRole === 'sales') {
       const emp = await this.callerEmployee(user.id);
-      if (task.assignedToId !== emp.id) throw new ForbiddenException('ไม่ใช่งานของคุณ');
-      if (task.type !== 'manual') throw new ForbiddenException('ลบได้เฉพาะ Manual Task');
+      if (task.assignedToId !== emp.id && !(task.assigneeIds ?? []).includes(emp.id)) throw new ForbiddenException('This is not your task');
+      if (task.type !== 'manual') throw new ForbiddenException('Only Manual Tasks can be deleted');
     }
-    return this.prisma.task.delete({ where: { id } });
+    const deleted = await this.prisma.task.delete({ where: { id } });
+    await this.audit.log(user.id, 'delete', 'task', id, { before: { title: task.title } });
+    return deleted;
   }
 
   // Dashboard summary by role
@@ -167,7 +269,7 @@ export class TaskService {
     threeDaysLater.setDate(threeDaysLater.getDate() + 3);
     await this.prisma.task.create({
       data: {
-        title: 'ติดตามผลการขาย',
+        title: 'Sales follow-up',
         description: 'ติดตามผลหลังเข้าเยี่ยม ภายใน 3 วัน',
         dueDate: threeDaysLater,
         priority: 'medium',
@@ -192,9 +294,9 @@ export class TaskService {
     const now = new Date();
     const addDays = (d: number) => { const dt = new Date(now); dt.setDate(dt.getDate() + d); return dt; };
     const followups = [
-      { title: `[Auto Follow-up 1] โทรติดตาม ${agency.name}`, dueDate: addDays(3) },
-      { title: `[Auto Follow-up 2] โทรติดตาม ${agency.name}`, dueDate: addDays(7) },
-      { title: `[Auto Follow-up 3] โทรปิดการขาย ${agency.name}`, dueDate: addDays(14) },
+      { title: `[Auto Follow-up 1] Call ${agency.name}`, dueDate: addDays(3) },
+      { title: `[Auto Follow-up 2] Call ${agency.name}`, dueDate: addDays(7) },
+      { title: `[Auto Follow-up 3] Closing call ${agency.name}`, dueDate: addDays(14) },
     ];
     await this.prisma.task.createMany({
       data: followups.map((f) => ({
@@ -251,7 +353,7 @@ export class TaskService {
         if (exists) continue;
         await this.prisma.task.create({
           data: {
-            title: `⚠️ เร่งด่วน: นัดเยี่ยม ${ag.name}`,
+            title: `⚠️ Urgent: schedule a visit ${ag.name}`,
             description: `Agency นี้ไม่ได้ถูกเข้าเยี่ยมมากกว่า 45 วัน แนะนำให้เข้าเยี่ยมภายในสัปดาห์นี้`,
             dueDate: (() => { const d = new Date(); d.setDate(d.getDate() + 7); return d; })(),
             priority: 'high',
@@ -272,19 +374,107 @@ export class TaskService {
     if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
     const now = new Date();
     const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    // Auto roll-over: งานที่ยังไม่เสร็จ (pending/in_progress/overdue) เลยกำหนด → เลื่อนมาวันนี้ + นับวันค้าง (carry_count)
+    // งานที่กำลังทำอยู่คงสถานะ in_progress ไว้
     await this.prisma.task.updateMany({
-      where: {
-        status: { in: ['pending', 'in_progress'] },
-        dueDate: { lt: today },
-      },
-      data: { status: 'overdue' },
+      where: { status: 'in_progress', dueDate: { lt: today } },
+      data: { dueDate: today, carryCount: { increment: 1 } },
+    });
+    await this.prisma.task.updateMany({
+      where: { status: { in: ['pending', 'overdue'] }, dueDate: { lt: today } },
+      data: { dueDate: today, carryCount: { increment: 1 }, status: 'pending' },
     });
   }
 
-  // Cron: weekly AI task generation (every Monday 07:00)
-  @Cron('0 7 * * 1', { timeZone: 'Asia/Bangkok' })
+  // AI auto-assignment DISABLED — no business rule defined yet, and the auto-created tasks confused
+  // users about where they came from. The weekly @Cron is removed so no AI tasks are ever
+  // auto-assigned. (createAiTasksForStaleAgencies remains only for the — now unused — manual endpoint.)
   async aiTaskCron() {
-    if (this.config.get('AI_TASK_ENABLED') !== 'true') return;
-    await this.createAiTasksForStaleAgencies();
+    return; // disabled
+  }
+
+  /** เตือนงานค้างทุกเช้า 09:00 — ย้ำทุกวันจนกว่าจะกดเสร็จ */
+  @Cron('0 9 * * *', { timeZone: 'Asia/Bangkok' })
+  async dailyTaskReminderCron() {
+    if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
+    await this.sendDailyTaskReminders();
+  }
+
+  /**
+   * งานที่ยังไม่เสร็จและถึงกำหนดแล้ว → เตือนผู้รับผิดชอบ "ทุกคน" ของงานนั้น
+   * ต้องยิงตาม assigneeIds ไม่ใช่ assignedToId อย่างเดียว ไม่งั้นคนที่ถูกแชร์งานจะไม่เคยถูกเตือนเลย
+   */
+  async sendDailyTaskReminders(dateStr?: string, preview = false) {
+    const day = dateStr ?? new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
+    const endOfDay = new Date(`${day}T23:59:59.999Z`);
+
+    const tasks = await this.prisma.task.findMany({
+      where: {
+        status: { in: ['pending', 'in_progress', 'overdue'] },
+        dueDate: { lte: endOfDay },
+      },
+      select: {
+        id: true, title: true, priority: true, dueDate: true, carryCount: true,
+        assignedToId: true, assigneeIds: true,
+        agency: { select: { name: true } },
+      },
+      take: 2000,
+    });
+    if (!tasks.length) return { people: 0, tasks: 0 };
+
+    // งานหนึ่งใบอาจมีหลายคนรับผิดชอบ → จัดกลุ่มเป็นรายคน
+    const byEmployee = new Map<string, typeof tasks>();
+    for (const t of tasks) {
+      const people = t.assigneeIds?.length ? t.assigneeIds : [t.assignedToId];
+      for (const empId of new Set(people)) {
+        byEmployee.set(empId, [...(byEmployee.get(empId) ?? []), t]);
+      }
+    }
+
+    const emps = await this.prisma.employee.findMany({
+      where: { id: { in: [...byEmployee.keys()], }, isActive: true },
+      select: { id: true, name: true, userId: true },
+    });
+
+    const RANK: Record<string, number> = { urgent: 0, high: 1, medium: 2, follow_up: 3, low: 4 };
+    const LABEL: Record<string, string> = { urgent: '🔴 Urgent', high: '🟠 Priority', medium: '🔵 Regular', follow_up: '🟣 Follow up', low: '⚪ Low' };
+    let sent = 0;
+    const previewRows: { name: string; tasks: number; sharedTasks: number; topPriority: string }[] = [];
+
+    for (const emp of emps) {
+      const list = (byEmployee.get(emp.id) ?? []).sort(
+        (a, b) => (RANK[a.priority] ?? 9) - (RANK[b.priority] ?? 9),
+      );
+      if (!list.length) continue;
+
+      const lines = list.slice(0, 10).map((t) => {
+        const overdue = t.dueDate && new Date(t.dueDate) < new Date(`${day}T00:00:00.000Z`);
+        const carried = (t.carryCount ?? 0) > 0 ? ` · overdue ${t.carryCount}d` : '';
+        return `${LABEL[t.priority] ?? ''} ${t.title}${t.agency ? ` — ${t.agency.name}` : ''}${overdue ? ' ⚠️ เลยกำหนด' : ''}${carried}`;
+      });
+      const more = list.length > 10 ? `\n…and ${list.length - 10} more` : '';
+      const text = `⏰ งานค้างของคุณ (${list.length})\n${lines.join('\n')}${more}\n👉 ${this.config.get('APP_URL') ?? 'https://agency.chaithanin.com'}/tasks`;
+
+      // preview = ดูว่าใครจะโดนเตือนบ้าง โดยไม่ส่งข้อความจริง (ใช้ตรวจก่อนเปิดใช้งาน)
+      if (preview) {
+        previewRows.push({
+          name: emp.name,
+          tasks: list.length,
+          sharedTasks: list.filter((t) => (t.assigneeIds?.length ?? 0) > 1).length,
+          topPriority: list[0]?.priority ?? '',
+        });
+        sent++;
+        continue;
+      }
+
+      if (emp.userId) {
+        await this.notif.createInApp(emp.userId, `⏰ ${list.length} overdue task(s)`, lines.slice(0, 3).join('\n'), 'task_reminder', '/tasks').catch(() => {});
+      }
+      await this.messaging.notifyEmployee(emp.id, text).catch(() => {});
+      sent++;
+    }
+    if (preview) return { preview: true, day, people: sent, tasks: tasks.length, rows: previewRows };
+    this.logger.log(`Daily task reminder → ${sent} employee(s), ${tasks.length} unfinished task(s)`);
+    return { people: sent, tasks: tasks.length };
   }
 }

@@ -1,16 +1,111 @@
-# deploy.ps1 — deploy Agency Care ขึ้น Google Cloud Run (DB = Cloud SQL)
-# Migration: รันแยกครั้งเดียวผ่าน Cloud SQL Auth Proxy (ดู DEPLOY.md) ไม่ทำใน script นี้
+# deploy.ps1 - deploy Agency Care to Google Cloud Run (DB = Cloud SQL)
+# Migrations run at app boot via PrismaService (CREATE TABLE IF NOT EXISTS), not here.
+#
+# NOTE ON ENCODING: keep this file ASCII-only. Windows PowerShell 5.1 reads a .ps1
+# without a BOM as ANSI, so non-ASCII characters (Thai text, arrows, long dashes)
+# corrupt the parse and the script dies before running a single command.
+#
+# =====================================================================
+#  Two things that have already broken production once. Do not undo them.
+#
+#  1) --set-env-vars and --set-secrets REPLACE the entire set. Anything not on
+#     those lines is dropped from the new revision. This is how GCS_PRIVATE_BUCKET
+#     was lost once before: uploads then went to container disk and were destroyed
+#     for good on the next revision. The preflight below checks every secret exists
+#     and stops before deploying rather than shipping a half-configured revision.
+#
+#  2) This script does NOT switch traffic. It deploys a canary at 0%.
+#     Never use `update-traffic --to-latest` - that is what let the wrong build
+#     take production. Verify the canary, then switch to a pinned revision using
+#     the command printed at the end.
+# =====================================================================
 $ErrorActionPreference = "Stop"
 
-# ===== ค่าคงที่ =====
+# ===== Constants =====
 $PROJECT  = "gtg-crm-499607"
 $REGION   = "asia-east2"
 $SERVICE  = "agency-care"
-$BUCKET   = "agency-care-uploads-$PROJECT"
-$SQL_CONN = "${PROJECT}:${REGION}:agency-care-db"   # Cloud SQL instance connection name
+$BUCKET   = "agency-care-uploads-$PROJECT"        # public bucket (save -> public URL)
+$PRIVATE_BUCKET = "agency-care-private-$PROJECT"  # private bucket (savePrivate -> auth-gated proxy)
+$SQL_CONN = "${PROJECT}:${REGION}:agency-care-db" # Cloud SQL instance connection name
+$TAG      = "canary"
 
-# ===== Deploy ขึ้น Cloud Run (build จาก Dockerfile บน Cloud Build) =====
-Write-Host "==> deploy $SERVICE ไป Cloud Run ($REGION) ..." -ForegroundColor Cyan
+# ===== Secrets that must exist =====
+# If any is missing the deploy stops, so a revision can never come up with pieces gone.
+$REQUIRED_SECRETS = [ordered]@{
+  "DATABASE_URL"              = "agency-database-url"
+  "JWT_ACCESS_SECRET"         = "agency-jwt-access"
+  "JWT_REFRESH_SECRET"        = "agency-jwt-refresh"
+  "GOOGLE_MAPS_API_KEY"       = "agency-maps-key"
+  "CTN_SSO_PRIVATE_KEY"       = "ctn-sso-private-key"
+  "CTN_WEBHOOK_SECRET"        = "ctn-webhook-secret"
+  "SUREMDM_API_KEY"           = "agency-suremdm-apikey"
+  "SUREMDM_USERNAME"          = "agency-suremdm-username"
+  "SUREMDM_PASSWORD"          = "agency-suremdm-password"
+  # These two were missing from the list before. Losing them silently kills the
+  # respond.io sync and every LINE send.
+  "RESPONDIO_API_TOKEN"       = "respondio-api-token"
+  "LINE_CHANNEL_ACCESS_TOKEN" = "agency-line-token"
+}
+
+# ===== Optional secrets: attached if they exist, skipped if not =====
+# Several candidate names are accepted, first match wins.
+# LINE_CHANNEL_SECRET verifies the LINE webhook signature. Without it the webhook
+# is fail-open and accepts unsigned requests. Create the secret and this picks it up.
+$OPTIONAL_SECRETS = [ordered]@{
+  "LINE_CHANNEL_SECRET" = @("agency-line-channel-secret", "agency-line-secret", "line-channel-secret")
+  "GEMINI_API_KEY"      = @("agency-gemini-key")
+  # Booking integration: without it /api/integrations/booking answers 503 (closed)
+  "BOOKING_WEBHOOK_SECRET" = @("agency-booking-webhook-secret")
+}
+
+function Test-SecretExists([string]$name) {
+  $old = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  gcloud secrets describe $name --project $PROJECT --format="value(name)" | Out-Null
+  $ok = ($LASTEXITCODE -eq 0)
+  $ErrorActionPreference = $old
+  return $ok
+}
+
+Write-Host "==> preflight: checking secrets before deploying ..." -ForegroundColor Cyan
+$pairs   = @()
+$missing = @()
+foreach ($envName in $REQUIRED_SECRETS.Keys) {
+  $secret = $REQUIRED_SECRETS[$envName]
+  if (Test-SecretExists $secret) {
+    $pairs += "$envName=${secret}:latest"
+    Write-Host ("    ok      {0,-26} -> {1}" -f $envName, $secret) -ForegroundColor DarkGray
+  } else {
+    $missing += "$envName ($secret)"
+    Write-Host ("    MISSING {0,-26} -> {1}" -f $envName, $secret) -ForegroundColor Red
+  }
+}
+foreach ($envName in $OPTIONAL_SECRETS.Keys) {
+  $found = $null
+  foreach ($cand in $OPTIONAL_SECRETS[$envName]) {
+    if (Test-SecretExists $cand) { $found = $cand; break }
+  }
+  if ($found) {
+    $pairs += "$envName=${found}:latest"
+    Write-Host ("    ok      {0,-26} -> {1}" -f $envName, $found) -ForegroundColor DarkGray
+  } else {
+    Write-Host ("    skip    {0,-26} (secret not created yet)" -f $envName) -ForegroundColor Yellow
+  }
+}
+
+if ($missing.Count -gt 0) {
+  Write-Host ""
+  Write-Host "Stopping before deploy - $($missing.Count) required secret(s) missing:" -ForegroundColor Red
+  $missing | ForEach-Object { Write-Host "  - $_" -ForegroundColor Red }
+  Write-Host "Deploying now would produce a revision without them (these flags replace the whole set)." -ForegroundColor Red
+  exit 1
+}
+$SECRETS = ($pairs -join ",")
+
+# ===== Deploy as a 0% canary (built from the Dockerfile on Cloud Build) =====
+Write-Host ""
+Write-Host "==> deploying $SERVICE to Cloud Run ($REGION) as a 0% canary ..." -ForegroundColor Cyan
 gcloud run deploy $SERVICE `
   --source . `
   --project $PROJECT `
@@ -18,12 +113,38 @@ gcloud run deploy $SERVICE `
   --allow-unauthenticated `
   --memory 512Mi `
   --cpu 1 `
-  --min-instances 0 `
+  --min-instances 1 `
   --add-cloudsql-instances $SQL_CONN `
-  --set-env-vars "GCS_BUCKET=$BUCKET,ANALYTICS_PROVIDER=gemini,CORS_ORIGIN=*,JWT_ACCESS_TTL=15m,JWT_REFRESH_TTL=7d" `
-  --set-secrets "DATABASE_URL=agency-database-url:latest,JWT_ACCESS_SECRET=agency-jwt-access:latest,JWT_REFRESH_SECRET=agency-jwt-refresh:latest,GOOGLE_MAPS_API_KEY=agency-maps-key:latest"
-  # --- secret ตัวเลือกเพิ่มเติม (สร้าง secret ก่อน แล้วต่อท้ายบรรทัดบนด้วย ,) ---
-  # ,GEMINI_API_KEY=agency-gemini-key:latest,LINE_CHANNEL_ACCESS_TOKEN=agency-line-token:latest
-  # ,BOOKING_WEBHOOK_SECRET=agency-booking-webhook-secret:latest   # รับ webhook จากระบบ Booking (docs/BOOKING_INTEGRATION.md)
+  --no-traffic `
+  --tag $TAG `
+  --set-env-vars "GCS_BUCKET=$BUCKET,GCS_PRIVATE_BUCKET=$PRIVATE_BUCKET,ANALYTICS_PROVIDER=gemini,CORS_ORIGIN=*,JWT_ACCESS_TTL=15m,JWT_REFRESH_TTL=7d,CTN_WEBHOOK_URL=https://ctn-booking-mzapico4uq-as.a.run.app/api/v1/webhooks/agency-care,CTN_SSO_ISSUER=https://agency-care.chaithanin.com,CTN_SSO_AUDIENCE=ctn-bookingnow,CTN_APP_URL=https://booking.chaithanin.com,SUREMDM_BASE_URL=https://chaithanin.in.suremdm.io" `
+  --set-secrets $SECRETS
 
-Write-Host "==> เสร็จ! ดู URL ด้านบน (https://$SERVICE-xxxx.a.run.app)" -ForegroundColor Green
+# A failed build still leaves the previous revision as the newest one, so without
+# this check the script cheerfully reports the OLD revision as a fresh canary and
+# tells you to cut traffic over to it. Stop here instead.
+if ($LASTEXITCODE -ne 0) {
+  Write-Host ""
+  Write-Host "Deploy failed - no new revision was created and traffic is untouched." -ForegroundColor Red
+  Write-Host "Check the build log:" -ForegroundColor Red
+  Write-Host "   gcloud builds list --project $PROJECT --region $REGION --limit 1"
+  exit 1
+}
+
+$REV = gcloud run revisions list --service $SERVICE --project $PROJECT --region $REGION `
+  --format="value(metadata.name)" --sort-by="~metadata.creationTimestamp" --limit 1
+
+Write-Host ""
+Write-Host "==> canary is up: $REV (still receiving 0% of traffic)" -ForegroundColor Green
+Write-Host ""
+Write-Host "1) Warm it first - migrations finish in the background after startup," -ForegroundColor Cyan
+Write-Host "   so an idle 0% revision never gets there. Hit it about 40 times:" -ForegroundColor Cyan
+Write-Host "   https://$TAG---$SERVICE-oohrdxzlwq-df.a.run.app/api/health"
+Write-Host ""
+Write-Host "2) Confirm the migrations ran:" -ForegroundColor Cyan
+Write-Host "   gcloud run services logs read $SERVICE --project $PROJECT --region $REGION | Select-String 'tables ready'"
+Write-Host ""
+Write-Host "3) Only then switch traffic, pinned to that revision (never --to-latest):" -ForegroundColor Cyan
+Write-Host "   gcloud run services update-traffic $SERVICE --project $PROJECT --region $REGION --to-revisions $REV=100 --remove-tags $TAG"
+Write-Host ""
+Write-Host "To roll back: the same command with the previous revision name." -ForegroundColor DarkGray

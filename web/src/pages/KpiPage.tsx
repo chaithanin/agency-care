@@ -22,13 +22,27 @@ import {
   Chip,
   Alert,
   TextField,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
+  useMediaQuery,
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
-import { api } from '../api/client';
+import DownloadIcon from '@mui/icons-material/Download';
+import { openKpiReport } from '../utils/saleReports';
+import { api, errMsg } from '../api/client';
 import { PdfExportButton } from '../utils/pdf';
-import { ExportPdfButton } from '../components/ExportPdfButton';
 import { useT } from '../i18n';
 import { useAuth } from '../auth/AuthContext';
+import { ddmmyy } from '../utils/exportName';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
+import { formatDate, formatMoney } from '../utils/format';
+
+/** "Sep 2026" for a YYYY-MM period. */
+const periodLabel = (p: string) => formatDate(`${p}-01T00:00:00`, { month: 'short', year: 'numeric' });
 
 // ─── Period helpers ───────────────────────────────────────────────────────────
 
@@ -57,6 +71,10 @@ interface EmployeeKpi {
   customerCount?: number;
   holdingCount?: number;
   followupCustomerCount?: number;
+  // #reporting-R2 — additive metrics. `visitActual` ("Visited") is now physical-visit-only
+  // (Call/Text carved out, legacy null preserved); these two are separate, additive figures.
+  callTextActual?: number;        // done AND workflowTemplate='call_appointment'
+  completedActivityActual?: number; // any done VisitPlan (umbrella)
   employee?: { name: string; code: string; position: string };
   // closer-specific fields
   completionRate?: number;
@@ -153,7 +171,16 @@ function SalesKpiView({ kpi }: { kpi: EmployeeKpi }) {
     <Stack spacing={2}>
       <Grid container spacing={2}>
         <Grid item xs={12} sm={6} md={3}>
+          {/* #reporting-R2 — "Visited" is physical-visit-only (Call/Text excluded, legacy preserved). */}
           <MetricCard label={t('kpi.visited')} actual={kpi.visitActual} target={kpi.visitTarget} pct={kpi.visitRate} />
+        </Grid>
+        <Grid item xs={12} sm={6} md={3}>
+          {/* #reporting-R2 — separate Call/Text metric (not merged into the Task-based Calls KPI). */}
+          <MetricCard label="Call / Text" actual={kpi.callTextActual ?? 0} />
+        </Grid>
+        <Grid item xs={12} sm={6} md={3}>
+          {/* #reporting-R2 — generic Completed Activities umbrella (any done VisitPlan). */}
+          <MetricCard label="Completed Activities" actual={kpi.completedActivityActual ?? 0} />
         </Grid>
         <Grid item xs={12} sm={6} md={3}>
           <MetricCard label={t('c.agency')} actual={kpi.newAgencyActual} target={kpi.newAgencyTarget} pct={kpi.newAgencyRate} />
@@ -162,7 +189,7 @@ function SalesKpiView({ kpi }: { kpi: EmployeeKpi }) {
           <MetricCard label={t('kpi.followup')} actual={kpi.followupActual} />
         </Grid>
         <Grid item xs={12} sm={6} md={3}>
-          <MetricCard label={t('kpi.sales')} actual={isNaN(salesNum) ? 0 : salesNum} suffix=" THB" />
+          <MetricCard label={t('kpi.sales')} actual={formatMoney(isNaN(salesNum) ? 0 : salesNum)} />
         </Grid>
       </Grid>
       {/* Activity breakdown */}
@@ -198,13 +225,41 @@ function TeamKpiTable({
   searchQ,
   dateRangeStart,
   dateRangeEnd,
+  canSetTarget,
+  onSetTarget,
 }: {
   rows: TeamKpiRow[];
   searchQ: string;
   dateRangeStart?: string;
   dateRangeEnd?: string;
+  canSetTarget?: boolean;
+  onSetTarget?: (r: TeamKpiRow) => void;
 }) {
   const { t } = useT();
+  const isMobile = useMediaQuery('(max-width:600px)');
+  // Drill-down modal (click a number → view the actual records)
+  const [drill, setDrill] = useState<{ name: string; label: string } | null>(null);
+  const [drillRows, setDrillRows] = useState<{ date: string; agency: string; code: string; detail: string; status: string }[]>([]);
+  const [drillLoading, setDrillLoading] = useState(false);
+  const [drillError, setDrillError] = useState('');
+  const [drillArgs, setDrillArgs] = useState<{ r: TeamKpiRow; type: string; label: string } | null>(null);
+  const openDrill = async (r: TeamKpiRow, type: string, label: string) => {
+    if (!r.employeeId || !r.period) return;
+    setDrill({ name: r.employee?.name ?? '', label }); setDrillRows([]); setDrillLoading(true); setDrillError('');
+    setDrillArgs({ r, type, label });
+    try {
+      const { data } = await api.get<typeof drillRows>(`/kpi/employee/${r.employeeId}/activities`, { params: { period: r.period, type } });
+      setDrillRows(data ?? []);
+    } catch (e) { setDrillRows([]); setDrillError(errMsg(e)); }
+    setDrillLoading(false);
+  };
+  const hasFilters = !!(searchQ || dateRangeStart || dateRangeEnd);
+  const numCell = (r: TeamKpiRow, val: number, type: string, label: string) => (
+    <Typography variant="body2" onClick={() => val > 0 && openDrill(r, type, label)}
+      sx={{ cursor: val > 0 ? 'pointer' : 'default', color: val > 0 ? 'primary.main' : 'text.disabled', fontWeight: val > 0 ? 700 : 400, textDecoration: val > 0 ? 'underline' : 'none' }}>
+      {val}
+    </Typography>
+  );
   const filtered = useMemo(() => {
     let result = rows;
 
@@ -230,6 +285,67 @@ function TeamKpiTable({
   }, [rows, searchQ, dateRangeStart, dateRangeEnd]);
 
   return (
+    <>
+    {isMobile ? (
+      <Stack spacing={1}>
+        {filtered.map((r, idx) => {
+          const visitColor = progressColor(r.visitRate);
+          const agColor = progressColor(r.newAgencyRate);
+          const salesNum = typeof r.salesActual === 'string' ? parseFloat(r.salesActual) : r.salesActual;
+          return (
+            <Paper key={r.employeeId ?? idx} variant="outlined" sx={{ p: 1.5 }}>
+              <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
+                <Box>
+                  <Typography variant="body2" fontWeight={700}>{r.employee?.name ?? '—'}</Typography>
+                  <Typography variant="caption" color="text.secondary">{r.employee?.code ?? ''}</Typography>
+                </Box>
+                <Chip size="small" label={`${r.visitRate}%`} color={visitColor} />
+              </Stack>
+              <Stack spacing={0.5} mt={1}>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  <Typography variant="caption" color="text.secondary">{t('kpi.visited')}:</Typography>
+                  <Typography variant="caption" color="text.primary">{r.visitActual}/{r.visitTarget}</Typography>
+                  <Chip size="small" label={`${r.visitRate}%`} color={visitColor} />
+                </Box>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  <Typography variant="caption" color="text.secondary">{t('c.agency')}:</Typography>
+                  <Typography variant="caption" color="text.primary">{r.newAgencyActual}/{r.newAgencyTarget}</Typography>
+                  <Chip size="small" label={`${r.newAgencyRate}%`} color={agColor} />
+                </Box>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  <Typography variant="caption" color="text.secondary">{t('kpi.callCount')}:</Typography>
+                  {numCell(r, r.callCount ?? 0, 'call', t('kpi.callCount'))}
+                </Box>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  <Typography variant="caption" color="text.secondary">{t('kpi.orientationCount')}:</Typography>
+                  {numCell(r, r.orientationCount ?? 0, 'orientation', t('kpi.orientationCount'))}
+                </Box>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  <Typography variant="caption" color="text.secondary">{t('kpi.customerCount')}:</Typography>
+                  {numCell(r, r.customerCount ?? 0, 'customer', t('kpi.customerCount'))}
+                </Box>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  <Typography variant="caption" color="text.secondary">{t('kpi.holdingCount')}:</Typography>
+                  {numCell(r, r.holdingCount ?? 0, 'followup_hold', t('kpi.holdingCount'))}
+                </Box>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  <Typography variant="caption" color="text.secondary">{t('kpi.followup')}:</Typography>
+                  {numCell(r, r.followupActual, 'followup', t('kpi.followup'))}
+                </Box>
+                <Typography variant="caption" color="text.secondary">
+                  {t('kpi.sales')}: <Typography component="span" variant="caption" color="text.primary" fontWeight={700}>{formatMoney(isNaN(salesNum) ? 0 : salesNum)}</Typography>
+                </Typography>
+              </Stack>
+            </Paper>
+          );
+        })}
+        {filtered.length === 0 && (
+          hasFilters
+            ? <EmptyState title="No matching sellers" message="Try a different name or month range, or clear the filters." />
+            : <EmptyState title="No seller KPIs yet" message="Seller results for this month will show here." />
+        )}
+      </Stack>
+    ) : (
     <Paper id="kpi-table" variant="outlined" sx={{ overflowX: 'auto' }}>
       <Table size="small">
         <TableHead>
@@ -243,6 +359,7 @@ function TeamKpiTable({
             <TableCell align="center">{t('kpi.holdingCount')}</TableCell>
             <TableCell align="center">{t('kpi.followup')}</TableCell>
             <TableCell align="right">{t('kpi.sales')}</TableCell>
+            {canSetTarget && <TableCell align="center">Target</TableCell>}
           </TableRow>
         </TableHead>
         <TableBody>
@@ -270,25 +387,59 @@ function TeamKpiTable({
                     <Chip size="small" label={`${r.newAgencyRate}%`} color={agColor} />
                   </Stack>
                 </TableCell>
-                <TableCell align="center">{r.callCount ?? 0}</TableCell>
-                <TableCell align="center">{r.orientationCount ?? 0}</TableCell>
-                <TableCell align="center">{r.customerCount ?? 0}</TableCell>
-                <TableCell align="center">{r.holdingCount ?? 0}</TableCell>
-                <TableCell align="center">{r.followupActual}</TableCell>
-                <TableCell align="right">{isNaN(salesNum) ? 0 : salesNum.toLocaleString()}</TableCell>
+                <TableCell align="center">{numCell(r, r.callCount ?? 0, 'call', t('kpi.callCount'))}</TableCell>
+                <TableCell align="center">{numCell(r, r.orientationCount ?? 0, 'orientation', t('kpi.orientationCount'))}</TableCell>
+                <TableCell align="center">{numCell(r, r.customerCount ?? 0, 'customer', t('kpi.customerCount'))}</TableCell>
+                <TableCell align="center">{numCell(r, r.holdingCount ?? 0, 'followup_hold', t('kpi.holdingCount'))}</TableCell>
+                <TableCell align="center">{numCell(r, r.followupActual, 'followup', t('kpi.followup'))}</TableCell>
+                <TableCell align="right">{formatMoney(isNaN(salesNum) ? 0 : salesNum)}</TableCell>
+                {canSetTarget && (
+                  <TableCell align="center">
+                    <Button size="small" onClick={() => onSetTarget?.(r)}>Set</Button>
+                  </TableCell>
+                )}
               </TableRow>
             );
           })}
           {filtered.length === 0 && (
             <TableRow>
-              <TableCell colSpan={9} align="center">
-                <Typography variant="body2" color="text.secondary">—</Typography>
+              <TableCell colSpan={canSetTarget ? 10 : 9} sx={{ p: 0 }}>
+                {hasFilters
+                  ? <EmptyState title="No matching sellers" message="Try a different name or month range, or clear the filters." />
+                  : <EmptyState title="No seller KPIs yet" message="Seller results for this month will show here." />}
               </TableCell>
             </TableRow>
           )}
         </TableBody>
       </Table>
     </Paper>
+    )}
+
+    <Dialog open={!!drill} onClose={() => setDrill(null)} maxWidth="md" fullWidth>
+      <DialogTitle>{drill?.name} — {drill?.label} ({drillRows.length})</DialogTitle>
+      <DialogContent dividers>
+        {drillError && !drillLoading ? (
+          <LoadError what="these records" error={drillError} compact onRetry={() => drillArgs && openDrill(drillArgs.r, drillArgs.type, drillArgs.label)} />
+        ) : !drillLoading && drillRows.length === 0 ? (
+          <EmptyState title="No records" message="Nothing was logged for this figure in the selected month." />
+        ) : (
+          <Table size="small">
+            <TableHead><TableRow><TableCell>Date</TableCell><TableCell>Agency</TableCell><TableCell>Details</TableCell></TableRow></TableHead>
+            <TableBody>
+              {drillLoading && <TableSkeleton rows={5} cols={3} />}
+              {drillRows.map((d, i) => (
+                <TableRow key={i}>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(d.date)}</TableCell>
+                  <TableCell>{d.agency} <Typography component="span" variant="caption" color="text.secondary">{d.code}</Typography></TableCell>
+                  <TableCell>{d.detail || '—'}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </DialogContent>
+    </Dialog>
+    </>
   );
 }
 
@@ -324,8 +475,7 @@ function OrgSummarySection({ org }: { org: OrgKpi }) {
         <Grid item xs={12} sm={6} md={4}>
           <MetricCard
             label={t('kpi.sales')}
-            actual={isNaN(totalSalesNum) ? 0 : totalSalesNum}
-            suffix={t('kpi.bahtSuffix')}
+            actual={formatMoney(isNaN(totalSalesNum) ? 0 : totalSalesNum)}
           />
         </Grid>
       </Grid>
@@ -356,6 +506,8 @@ export default function KpiPage() {
   const [dateRangeEnd, setDateRangeEnd] = useState<string>('');
 
   const activeRole = user?.activeRole;
+  const canSetTarget = ['admin', 'super_admin', 'manager', 'closer'].includes(activeRole ?? '');
+  const [targetFor, setTargetFor] = useState<TeamKpiRow | null>(null);
   const employeeId = user?.employee?.id ?? '';
 
   const loadData = useCallback(async () => {
@@ -385,8 +537,7 @@ export default function KpiPage() {
         setTeamKpi(Array.isArray(teamRes.data) ? teamRes.data : []);
       }
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Failed to load KPI data';
-      setError(msg);
+      setError(errMsg(e));
     } finally {
       setLoading(false);
     }
@@ -419,7 +570,7 @@ export default function KpiPage() {
             >
               {periods.map((p) => (
                 <MenuItem key={p} value={p}>
-                  {p}
+                  {periodLabel(p)}
                 </MenuItem>
               ))}
             </Select>
@@ -437,15 +588,11 @@ export default function KpiPage() {
         </Stack>
       </Stack>
 
-      {/* Loading bar */}
-      {loading && <LinearProgress sx={{ mb: 2 }} />}
+      {/* Loading */}
+      {loading && <CardSkeleton count={3} height={130} />}
 
       {/* Error */}
-      {error && (
-        <Alert severity="error" sx={{ mb: 2 }}>
-          {error}
-        </Alert>
-      )}
+      {error && !loading && <LoadError what="KPI data" error={error} onRetry={loadData} />}
 
       {/* Sales view: 4 personal KPI metric cards */}
       {activeRole === 'sales' && myKpi && !loading && (
@@ -649,20 +796,21 @@ export default function KpiPage() {
                       const url = URL.createObjectURL(blob);
                       const a = document.createElement('a');
                       a.href = url;
-                      a.download = `kpi-team-${period}.csv`;
+                      a.download = `kpi-team-${period}-${ddmmyy()}.csv`;
                       a.click();
                       URL.revokeObjectURL(url);
                     }}
                   >
                     Export CSV
                   </Button>
-                  <ExportPdfButton
-                    tableId="kpi-table"
-                    filename={`kpi-team-${period}.pdf`}
-                    title="KPI Report"
+                  <Button
                     size="small"
-                    variant="outlined"
-                  />
+                    variant="contained"
+                    startIcon={<DownloadIcon />}
+                    onClick={() => openKpiReport({ rows: teamKpi, subtitle: `Period: ${period}` })}
+                  >
+                    Export PDF (landscape)
+                  </Button>
                 </Stack>
 
                 <TeamKpiTable
@@ -670,6 +818,8 @@ export default function KpiPage() {
                   searchQ={sellerSearch}
                   dateRangeStart={dateRangeStart}
                   dateRangeEnd={dateRangeEnd}
+                  canSetTarget={canSetTarget}
+                  onSetTarget={(r) => setTargetFor(r)}
                 />
               </Box>
             </>
@@ -679,10 +829,58 @@ export default function KpiPage() {
 
       {/* Empty state */}
       {!loading && !error && !myKpi && teamKpi.length === 0 && !orgKpi && (
-        <Typography color="text.secondary" sx={{ mt: 2 }}>
-          {t('kpi.noData')}
-        </Typography>
+        <EmptyState title="No KPI data for this month" message="Pick another month, or set KPI targets for your team to start tracking." />
+      )}
+
+      {targetFor && (
+        <SetTargetDialog row={targetFor} period={period}
+          onClose={() => setTargetFor(null)}
+          onSaved={() => { setTargetFor(null); loadData(); }} />
       )}
     </Box>
+  );
+}
+
+/** ตั้งเป้า KPI ให้ seller — visit / new agency / follow-up / ยอดขาย */
+function SetTargetDialog({ row, period, onClose, onSaved }: {
+  row: TeamKpiRow; period: string; onClose: () => void; onSaved: () => void;
+}) {
+  const [f, setF] = useState({
+    visitTarget: row.visitTarget ?? 0,
+    newAgencyTarget: row.newAgencyTarget ?? 0,
+    followupTarget: (row as any).followupTarget ?? 0,
+    salesTarget: (row as any).salesTarget ?? 0,
+  });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const upd = (k: string, v: string) => setF((p) => ({ ...p, [k]: Number(v) }));
+
+  const LABELS: Record<string, string> = { visitTarget: 'Visit target', newAgencyTarget: 'New agency target', followupTarget: 'Follow-up target', salesTarget: 'Sales target' };
+  const save = async () => {
+    const bad = Object.entries(f).find(([, v]) => !Number.isFinite(v) || v < 0);
+    if (bad) { setErr(`${LABELS[bad[0]] ?? bad[0]} must be 0 or more.`); return; }
+    setBusy(true); setErr('');
+    try { await api.post(`/kpi/target/${row.employeeId}`, f, { params: { period } }); onSaved(); }
+    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
+      <DialogTitle>Set KPI Target — {row.employee?.name}</DialogTitle>
+      <DialogContent dividers>
+        {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
+        <Typography variant="caption" color="text.secondary" display="block" mb={1.5}>Period: {periodLabel(period)}</Typography>
+        <Stack spacing={2}>
+          <TextField size="small" fullWidth type="number" label="Visit target" value={f.visitTarget} inputProps={{ min: 0 }} onChange={(e) => upd('visitTarget', e.target.value)} />
+          <TextField size="small" fullWidth type="number" label="New agency target" value={f.newAgencyTarget} inputProps={{ min: 0 }} onChange={(e) => upd('newAgencyTarget', e.target.value)} />
+          <TextField size="small" fullWidth type="number" label="Follow-up target" value={f.followupTarget} inputProps={{ min: 0 }} onChange={(e) => upd('followupTarget', e.target.value)} />
+          <TextField size="small" fullWidth type="number" label="Sales target (THB)" value={f.salesTarget} inputProps={{ min: 0 }} onChange={(e) => upd('salesTarget', e.target.value)} />
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button variant="contained" onClick={save} disabled={busy}>Save</Button>
+      </DialogActions>
+    </Dialog>
   );
 }

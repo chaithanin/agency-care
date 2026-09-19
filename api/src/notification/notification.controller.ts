@@ -1,7 +1,9 @@
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { IsOptional, IsString, IsBoolean } from 'class-validator';
 import { NotificationService } from './notification.service';
 import { SmartNotificationService } from './smart-notification.service';
+import { PlanEscalationService } from './plan-escalation.service';
+import { LineService } from './line.service';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 
@@ -11,27 +13,60 @@ class RunDto {
   date?: string;
 }
 
+// แคตตาล็อกการแจ้งเตือนอัตโนมัติ (scheduled) ทั้งหมดในระบบ — สำหรับแสดงในหน้า Notification Center
+const SCHEDULED_CATALOG = [
+  // Smart digests (ตั้งค่าเปิด/ปิดได้ในการ์ดด้านบน)
+  { key: 'daily_brief', category: 'Daily Digest', label: 'Morning Brief', time: '08:00', days: 'Mon–Sat', channels: ['In-App', 'LINE'], to: 'Sales · Closer · Manager', description: "Today's tasks & overdue summary", control: 'Editable', sample: '📋 Good morning, John!\nToday you have 5 tasks (2 overdue).\n👉 Open My Day' },
+  { key: 'midday', category: 'Daily Digest', label: 'Midday Update', time: '12:00', days: 'Mon–Sat', channels: ['LINE'], to: 'Sales · Closer · Manager', description: 'Pending tasks at midday', control: 'Editable', sample: '☀️ Midday check-in\nYou still have 3 tasks pending. Keep it up!' },
+  { key: 'afternoon', category: 'Daily Digest', label: 'Afternoon Update', time: '16:00', days: 'Mon–Sat', channels: ['LINE'], to: 'Sales · Closer · Manager', description: 'Remaining tasks before end of day', control: 'Editable', sample: '🌤️ Afternoon update\n2 tasks left before end of day.' },
+  { key: 'evening', category: 'Daily Digest', label: 'Evening Summary', time: '18:00', days: 'Mon–Sat', channels: ['LINE'], to: 'Sales · Closer · Manager', description: 'End-of-day performance summary', control: 'Editable', sample: '🌙 Evening summary\nCompleted 4/5 tasks · 1 overdue. Great work today!' },
+  // Daily Planning Compliance
+  { key: 'dpc_l1', category: 'Planning Compliance', label: 'Daily Planning · L1 Notify Sales', time: '07:30', days: 'Daily', channels: ['In-App', 'LINE'], to: 'Sales · Closer', description: 'Below minimum activities today → remind the user', control: 'Editable', sample: '⚠ Daily Planning Reminder\nYou currently have only 1 planned activity for today.\nMinimum required: 3\nManagement has been notified.' },
+  { key: 'dpc_l2', category: 'Planning Compliance', label: 'Daily Planning · L2 Notify Manager', time: '07:45', days: 'Daily', channels: ['In-App', 'LINE'], to: 'Manager', description: 'List of users below target', control: 'Editable', sample: '⚠ Daily Activity Alert\nUsers below target today:\n• John (1 Activity)\n• David (2 Activities)\n• Joy (0 Activities)\nPlease review and follow up.' },
+  { key: 'dpc_l3', category: 'Planning Compliance', label: 'Daily Planning · L3 Re-alert', time: '08:00', days: 'Daily', channels: ['In-App', 'LINE'], to: 'Manager', description: 'Still below target → re-alert', control: 'Editable', sample: '🔴 Daily Activity Alert (Escalation)\nStill below target:\n• John (1 Activity)\nPlease review and follow up.' },
+  // Visit compliance
+  { key: 'visit_no_plan', category: 'Visit Compliance', label: 'No Plan Reminder', time: '09:00', days: 'Daily', channels: ['In-App'], to: 'Sales', description: 'Sales has no visit plan today', control: 'Editable', sample: "📋 No plan created today\nYou have not created today's plan. Please create your visit plan." },
+  { key: 'visit_escalate', category: 'Visit Compliance', label: 'Escalate No Plan', time: '10:00', days: 'Daily', channels: ['In-App'], to: 'Manager', description: 'Escalate sales with no plan', control: 'Editable', sample: "⚠️ Sales has no plan today\nJohn has not created today's plan." },
+  { key: 'visit_sla', category: 'Visit Compliance', label: 'Pending Reports (SLA)', time: '14:00', days: 'Daily', channels: ['In-App'], to: 'Manager', description: 'Reports pending over SLA', control: 'Editable', sample: '🔴 Reports over SLA\nJohn still has 2 pending report(s).' },
+  // Deals
+  { key: 'deal_digest', category: 'Deals', label: 'Deals to Follow Up', time: '08:05', days: 'Daily', channels: ['In-App'], to: 'Deal owner', description: 'Overdue & stale deals per owner', control: 'Editable', sample: '📊 Deals to follow up today\noverdue 3 · stale >14d 5' },
+  // Plan adherence
+  { key: 'plan_reminder', category: 'Plan Adherence', label: 'Plan Reminder', time: '17:00', days: 'Daily', channels: ['In-App', 'LINE'], to: 'Sales', description: 'Planned visit not executed yet', control: 'Editable', sample: '🔔 Plan Reminder\nYou planned to visit ABC Agency today but have not checked in yet.' },
+  { key: 'plan_escalation', category: 'Plan Adherence', label: 'Plan Escalation', time: '17:30', days: 'Daily', channels: ['In-App', 'LINE'], to: 'Manager', description: 'Escalate unexecuted plans', control: 'Editable', sample: '🔴 Plan Escalation\nJohn has 2 unexecuted visit plans today.' },
+  // Reminders
+  { key: 'contract_expiry', category: 'Reminders', label: 'Contract Expiry Alert', time: '08:15', days: 'Daily', channels: ['In-App'], to: 'Owner · Manager', description: 'Agency agreement expiring soon', control: 'Editable', sample: '⚠️ Contract expiring soon!\nContract for ABC Agency expires in 7 day(s).' },
+  { key: 'daily_reminders', category: 'Reminders', label: 'Daily Reminders (No visit / No sales)', time: '08:00', days: 'Daily', channels: ['In-App'], to: 'Owner', description: 'No visit 30d / no sales 60d / no follow-up', control: 'Editable', sample: '📍 No visit in 30 days\nABC Agency has not been visited in 30 days.\n💰 No sales in 60 days\nXYZ Realty has had no sales in 60 days.' },
+  { key: 'pr_morning', category: 'Reminders', label: 'PR Morning Alert', time: '08:30', days: 'Daily', channels: ['In-App', 'LINE'], to: 'PR owner', description: 'Open/overdue PRs each morning', control: 'Editable', sample: '📋 PR Tracking summary — 21 Jul\n🔓 Open PRs: 4\n⚠️ Overdue: 1\n📌 Pending: PR-0012 (5d)' },
+  { key: 'confirm_appointment', category: 'Reminders', label: 'Confirm Appointment (T-1d/2h/30m)', time: 'every 15 min', days: 'Daily', channels: ['In-App', 'LINE'], to: 'Sales', description: 'Confirm upcoming appointment', control: 'Editable', sample: '📞 Confirmation call needed\nConfirm appointment with ABC Agency (092-988-3686).' },
+  // Daily push
+  { key: 'notif_daily', category: 'Daily Push', label: 'Daily Schedule Push', time: '08:00', days: 'Daily', channels: ['LINE', 'In-App'], to: 'Sales', description: "Today's plan pushed to LINE", control: 'Editable', sample: '🔔 Today\'s schedule\nJohn, you have 3 agency visits today:\n1. ABC Agency\n2. XYZ Realty\n3. Best Homes' },
+  { key: 'notif_summary', category: 'Daily Push', label: 'Evening Summary', time: '18:00', days: 'Daily', channels: ['LINE', 'In-App'], to: 'Sales · Manager', description: 'End-of-day org summary', control: 'Editable', sample: '🌙 Daily Summary 21 Jul: Visits 4/5\nMissing Check-in 1 · Overdue 2' },
+  { key: 'notif_tomorrow', category: 'Daily Push', label: "Tomorrow's Plans", time: '19:00', days: 'Daily', channels: ['LINE', 'In-App'], to: 'Sales', description: 'Preview tomorrow plans', control: 'Editable', sample: '🔔 Advance Reminder — Tomorrow (22 Jul)\nYou have 3 agency visits scheduled\n1. ABC Agency\n2. XYZ Realty\n3. Best Homes' },
+  { key: 'notif_underplanned', category: 'Daily Push', label: 'Underplanned Warning (<3)', time: '19:30', days: 'Daily', channels: ['LINE', 'In-App'], to: 'Sales', description: 'Fewer than 3 plans for tomorrow', control: 'Editable', sample: '⚠️ Schedule reminder for tomorrow (22 Jul)\nJohn — currently has 1/3 plans\nPlease schedule at least 3 plans/day 🙏' },
+];
+
 class BindLineDto {
   @IsString()
   lineUserId!: string;
 }
 
 class SettingPatchDto {
-  @IsOptional()
-  @IsBoolean()
-  isEnabled?: boolean;
+  @IsOptional() @IsBoolean() isEnabled?: boolean;
+  @IsOptional() @IsBoolean() channelInApp?: boolean;
+  @IsOptional() @IsBoolean() channelPush?: boolean;
+  @IsOptional() @IsBoolean() channelLine?: boolean;
+  @IsOptional() @IsBoolean() channelEmail?: boolean;
+  @IsOptional() @IsBoolean() channelSms?: boolean;
+  @IsOptional() @IsString() cronTime?: string;
+}
 
-  @IsOptional()
-  @IsBoolean()
-  channelLine?: boolean;
-
-  @IsOptional()
-  @IsBoolean()
-  channelEmail?: boolean;
-
-  @IsOptional()
-  @IsString()
-  cronTime?: string;
+class TemplateDto {
+  @IsOptional() @IsString() name?: string;
+  @IsOptional() @IsString() event?: string;
+  @IsOptional() channels?: string[];
+  @IsOptional() @IsString() subject?: string;
+  @IsOptional() @IsString() body?: string;
+  @IsOptional() @IsBoolean() isActive?: boolean;
 }
 
 @Controller('notifications')
@@ -39,7 +74,57 @@ export class NotificationController {
   constructor(
     private service: NotificationService,
     private smart: SmartNotificationService,
+    private escalation: PlanEscalationService,
+    private line: LineService,
   ) {}
+
+  /** โควตา LINE OA ที่เหลือ — ใช้เช็คเวลาแจ้งเตือนไม่เข้า (push ได้ 429) */
+  @Roles('admin', 'manager', 'super_admin')
+  @Get('line-quota')
+  lineQuota() {
+    return this.line.quota();
+  }
+
+  /** LINE Checker — one-shot health of every condition a LINE report must pass. */
+  @Roles('admin', 'manager', 'super_admin', 'closer')
+  @Get('line-health')
+  lineHealth() {
+    return this.smart.lineHealth();
+  }
+
+  /** LINE message-sending report (for the LINE Checker export to PDF/Excel). */
+  @Roles('admin', 'manager', 'super_admin', 'closer')
+  @Get('line-report')
+  lineReport(@Query('from') from?: string, @Query('to') to?: string, @Query('limit') limit?: string) {
+    return this.smart.lineReport({ from, to, limit: limit ? Number(limit) : undefined });
+  }
+
+  /** Send a test LINE message to the current user's own linked account (end-to-end proof). */
+  @Post('line-test-self')
+  lineTestSelf(@CurrentUser() user: RequestUser) {
+    return this.smart.lineTestSelf(user.employeeId);
+  }
+
+  /** Send a test LINE message to a chosen linked staff member (for admins without an employee record). */
+  @Roles('admin', 'manager', 'super_admin', 'closer')
+  @Post('line-test')
+  lineTest(@Body('employeeId') employeeId: string) {
+    return this.smart.lineTest(employeeId ?? '');
+  }
+
+  // ---- Plan adherence: manager report (off-plan activities + notification history) ----
+  @Roles('admin', 'closer', 'manager', 'super_admin')
+  @Get('plan-adherence')
+  planAdherence(@Query('from') from?: string, @Query('to') to?: string) {
+    return this.escalation.adherenceReport(from, to);
+  }
+
+  // ---- Manual trigger (admin) — L1 reminder / L2+L3 escalation ----
+  @Roles('admin', 'manager', 'super_admin')
+  @Post('plan-escalation/run')
+  runPlanEscalation(@Query('level') level?: string) {
+    return level === '2' ? this.escalation.runEscalations() : this.escalation.runReminders();
+  }
 
   // ---- In-App (all roles) ----
   @Get('my')
@@ -81,6 +166,12 @@ export class NotificationController {
     return this.service.notifyTomorrowSchedule(dto.date);
   }
 
+  @Roles('admin', 'closer', 'manager', 'super_admin')
+  @Post('underplanned')
+  underplanned(@Body() dto: RunDto) {
+    return this.service.notifyUnderplanned(dto.date, 3);
+  }
+
   @Roles('admin', 'closer')
   @Post('team-no-checkin')
   teamNoCheckin(@Body() dto: RunDto) {
@@ -106,10 +197,48 @@ export class NotificationController {
     return this.smart.getSettings();
   }
 
+  // แคตตาล็อกการแจ้งเตือนอัตโนมัติทั้งหมดในระบบ (read-only) — แสดงในหน้า Notification Center
+  @Get('scheduled-catalog')
+  scheduledCatalog() {
+    return SCHEDULED_CATALOG;
+  }
+
   @Roles('admin')
   @Patch('smart/settings/:notifType')
   updateSetting(@Param('notifType') notifType: string, @Body() dto: SettingPatchDto) {
     return this.smart.updateSetting(notifType, dto);
+  }
+
+  // ---- Notification Templates ----
+  @Roles('admin', 'closer')
+  @Get('templates')
+  listTemplates() {
+    return this.smart.listTemplates();
+  }
+
+  @Roles('admin')
+  @Post('templates')
+  createTemplate(@Body() dto: TemplateDto) {
+    return this.smart.createTemplate({
+      name: dto.name ?? 'Untitled',
+      event: dto.event ?? 'daily_brief',
+      channels: dto.channels ?? [],
+      subject: dto.subject,
+      body: dto.body ?? '',
+      isActive: dto.isActive,
+    });
+  }
+
+  @Roles('admin')
+  @Patch('templates/:id')
+  updateTemplate(@Param('id') id: string, @Body() dto: TemplateDto) {
+    return this.smart.updateTemplate(id, dto);
+  }
+
+  @Roles('admin')
+  @Delete('templates/:id')
+  deleteTemplate(@Param('id') id: string) {
+    return this.smart.deleteTemplate(id);
   }
 
   // ---- Smart Notification Center: Logs ----
@@ -140,14 +269,14 @@ export class NotificationController {
   // ---- LINE Account Binding ----
   @Post('bind-line')
   async bindLine(@CurrentUser() user: RequestUser, @Body() dto: BindLineDto) {
-    if (!user.employeeId) return { ok: false, message: 'ไม่พบข้อมูลพนักงาน' };
-    await this.service.createInApp(user.id, 'ผูก LINE สำเร็จ', 'คุณจะได้รับการแจ้งเตือนผ่าน LINE OA แล้ว', 'line_bind', '/profile');
+    if (!user.employeeId) return { ok: false, message: 'Employee record not found' };
+    await this.service.createInApp(user.id, 'LINE linked successfully', 'You will now receive notifications via LINE OA.', 'line_bind', '/profile');
     return this.smart.bindLine(user.employeeId, dto.lineUserId);
   }
 
   @Patch('unbind-line')
   unbindLine(@CurrentUser() user: RequestUser) {
-    if (!user.employeeId) return { ok: false, message: 'ไม่พบข้อมูลพนักงาน' };
+    if (!user.employeeId) return { ok: false, message: 'Employee record not found' };
     return this.smart.unbindLine(user.employeeId);
   }
 }

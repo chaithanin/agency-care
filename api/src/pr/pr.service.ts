@@ -1,9 +1,13 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { InventoryService } from '../inventory/inventory.service';
+import { checkReject, isEditable, planReceipts, shouldPostStock } from './pr-workflow';
+import { OutboxService } from '../notification-outbox/outbox.service';
+import { prStatusEvent, recipients, refKey } from '../notification-outbox/emit.rules';
 
 export type PrStatus =
   | 'draft' | 'submitted' | 'waiting_approval' | 'approved'
-  | 'purchasing' | 'ordered' | 'received' | 'completed' | 'cancelled';
+  | 'purchasing' | 'ordered' | 'received' | 'completed' | 'cancelled' | 'rejected';
 
 export type PrPriority = 'low' | 'medium' | 'high' | 'urgent';
 
@@ -21,7 +25,7 @@ export interface CreatePrDto {
   dueDate?: string;
   responsibleId?: string;
   approverId?: string;
-  items?: { name: string; detail?: string; qty: number; unit?: string; budget?: number; neededBy?: string }[];
+  items?: { name: string; detail?: string; qty: number; unit?: string; budget?: number; neededBy?: string; stockLocationId?: string }[];
   checklistLabels?: string[];
 }
 
@@ -40,7 +44,7 @@ export interface UpdatePrDto {
 
 @Injectable()
 export class PrService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private inventory: InventoryService, private outbox: OutboxService) {}
 
   // ============================================================
   // PR Number generation
@@ -88,7 +92,7 @@ export class PrService {
         responsibleId: dto.responsibleId ?? null,
         approverId: dto.approverId ?? null,
         items: dto.items?.length
-          ? { create: dto.items.map((i) => ({ name: i.name, detail: i.detail, qty: i.qty, unit: i.unit, budget: i.budget, neededBy: i.neededBy ? new Date(i.neededBy) : undefined })) }
+          ? { create: dto.items.map((i) => ({ name: i.name, detail: i.detail, qty: i.qty, unit: i.unit, budget: i.budget, neededBy: i.neededBy ? new Date(i.neededBy) : undefined, stockLocationId: i.stockLocationId ?? null })) }
           : undefined,
         checklists: {
           create: checklistLabels.map((label, i) => ({ label, sortOrder: i })),
@@ -175,11 +179,11 @@ export class PrService {
       where: { id },
       include: this._include(),
     });
-    if (!pr) throw new NotFoundException('PR ไม่พบ');
+    if (!pr) throw new NotFoundException('PR not found');
     if (userRole === 'sales') {
       const isOwner = pr.createdById === userId;
       const isResp = pr.responsible?.userId === userId;
-      if (!isOwner && !isResp) throw new ForbiddenException('ไม่มีสิทธิ์ดู PR นี้');
+      if (!isOwner && !isResp) throw new ForbiddenException('You do not have permission to view this PR');
     }
     return pr;
   }
@@ -187,8 +191,9 @@ export class PrService {
   async update(id: string, userId: string, userRole: string, dto: UpdatePrDto) {
     const pr = await this.prisma.purchaseRequest.findUniqueOrThrow({ where: { id } });
     if (userRole === 'sales') {
-      if (pr.createdById !== userId) throw new ForbiddenException('ไม่มีสิทธิ์แก้ไข');
-      if (!['draft', 'submitted'].includes(pr.status)) throw new ForbiddenException('ไม่สามารถแก้ไข PR ที่อนุมัติแล้ว');
+      if (pr.createdById !== userId) throw new ForbiddenException('You do not have permission to edit');
+      // a rejected PR is editable again so it can be fixed and resubmitted (module 2)
+      if (!isEditable(pr.status)) throw new ForbiddenException('Cannot edit an approved PR');
     }
     const updated = await this.prisma.purchaseRequest.update({
       where: { id },
@@ -204,17 +209,24 @@ export class PrService {
   }
 
   async changeStatus(id: string, userId: string, userRole: string, newStatus: PrStatus, note?: string) {
-    const pr = await this.prisma.purchaseRequest.findUniqueOrThrow({ where: { id } });
+    const pr = await this.prisma.purchaseRequest.findUniqueOrThrow({ where: { id }, include: { items: true } });
 
     // Validate role for status change
     if (newStatus === 'waiting_approval' || newStatus === 'submitted') {
       if (userRole === 'sales' && pr.createdById !== userId) throw new ForbiddenException();
     }
-    if (['approved', 'cancelled'].includes(newStatus)) {
-      if (!['manager', 'super_admin', 'admin', 'closer'].includes(userRole)) throw new ForbiddenException('เฉพาะหัวหน้าหรือ Admin เท่านั้น');
+    // Manager is the approver — approve / reject / cancel are manager+ only (server-side)
+    if (['approved', 'rejected', 'cancelled'].includes(newStatus)) {
+      if (!['manager', 'super_admin', 'admin', 'closer'].includes(userRole)) throw new ForbiddenException('Managers or Admin only');
+    }
+    // Reject requires a reason — enforced here, not just in the form
+    if (newStatus === 'rejected') {
+      const check = checkReject(note);
+      if (!check.ok) throw new BadRequestException(check.error);
     }
 
     const isClosing = CLOSED_STATUSES.includes(newStatus);
+    const postStock = shouldPostStock(pr.status, newStatus, pr.receivedAt);
     const updated = await this.prisma.purchaseRequest.update({
       where: { id },
       data: {
@@ -222,13 +234,82 @@ export class PrService {
         approvedAt: newStatus === 'approved' ? new Date() : undefined,
         closedAt: isClosing ? new Date() : undefined,
         cancelReason: newStatus === 'cancelled' ? note : undefined,
+        rejectReason: newStatus === 'rejected' ? (note ?? null) : undefined,
+        rejectedAt: newStatus === 'rejected' ? new Date() : undefined,
+        receivedAt: postStock ? new Date() : undefined,
         activities: {
           create: { userId, action: 'status_change', oldValue: pr.status, newValue: newStatus, note },
         },
       },
       include: this._include(),
     });
+
+    // On receipt: post a `receive` stock transaction for each item into its location.
+    // The system computes the stock movement — no one edits balances by hand.
+    if (postStock) await this.postReceipts(pr.id, userId, userRole, pr.items).catch((e) => {
+      // never lose the status change if a receipt line is malformed — log it as an activity
+      this.prisma.prActivity.create({ data: { prId: pr.id, userId, action: 'edit', note: `Stock receipt warning: ${(e as Error).message.slice(0, 160)}` } }).catch(() => {});
+    });
+
+    await this.notifyStatusChange(pr, newStatus, userId, note, postStock);
     return updated;
+  }
+
+  /**
+   * Module 8 events for a PR status change: submitted → the approver (managers if none),
+   * approved / rejected / received → the requester and the responsible person.
+   * The ref carries the PR's previous updatedAt, so a double-click is one notification
+   * while a genuine resubmission after a rejection is a new one.
+   */
+  private async notifyStatusChange(
+    pr: { id: string; prNumber: string; title: string; status: string; createdById: string; responsibleId: string | null; approverId: string | null; updatedAt: Date },
+    newStatus: PrStatus, actorUserId: string, note: string | undefined, postedStock: boolean,
+  ) {
+    const link = `/pr/${pr.id}`;
+    const occurrence = refKey(pr.id, newStatus, pr.updatedAt.getTime());
+    const event = prStatusEvent(pr.status, newStatus);
+    const owners = async () => recipients([pr.createdById, ...(await this.outbox.userIdsForEmployees([pr.responsibleId]))], actorUserId);
+
+    if (event === 'pr_submitted') {
+      const approvers = pr.approverId ? [pr.approverId] : await this.outbox.managerUserIds();
+      await this.outbox.emit(event, recipients(approvers, actorUserId), {
+        refId: occurrence, link, title: `PR ${pr.prNumber} submitted`, body: `${pr.title} is waiting for approval.`,
+      });
+    } else if (event === 'pr_approved') {
+      await this.outbox.emit(event, await owners(), {
+        refId: occurrence, link, title: `PR ${pr.prNumber} approved`, body: pr.title,
+      });
+    } else if (event === 'pr_rejected') {
+      await this.outbox.emit(event, await owners(), {
+        refId: occurrence, link, title: `PR ${pr.prNumber} rejected`, body: `${pr.title}\nReason: ${note ?? ''}`,
+      });
+    }
+    if (postedStock) {
+      await this.outbox.emit('stock_received', await owners(), {
+        refId: refKey(pr.id, 'received'), link, title: `PR ${pr.prNumber} received into stock`, body: pr.title,
+      });
+    }
+  }
+
+  /** Turn each PR line with a location into a receive transaction through the inventory ledger. */
+  private async postReceipts(prId: string, userId: string, userRole: string, items: { id: string; stockLocationId: string | null; qty: unknown; name: string }[]) {
+    const plan = planReceipts(items.map((i) => ({ itemId: i.id, stockLocationId: i.stockLocationId, qty: Number(i.qty) })));
+    const actor = await this.inventory.actorOf({ id: userId, role: userRole });
+    for (const line of plan.postable) {
+      const item = items.find((i) => i.id === line.prItemId)!;
+      // PrItem.name is free text; map to a PosmItem only if a code/name matches, else skip cleanly
+      const posm = await this.prisma.posmItem.findFirst({ where: { OR: [{ code: item.name }, { name: item.name }] }, select: { id: true } });
+      if (!posm) { plan.skipped.push({ prItemId: line.prItemId, reason: 'no matching stock item' }); continue; }
+      await this.inventory.post(actor, {
+        itemId: posm.id, locationId: line.stockLocationId, type: 'receive', qty: line.qty,
+        refType: 'pr', refId: prId, note: `Received from ${prId}`,
+      }, { skipPermission: true });
+    }
+    if (plan.skipped.length) {
+      await this.prisma.prActivity.create({
+        data: { prId, userId, action: 'edit', note: `${plan.skipped.length} line(s) not added to stock (no location / no matching item / qty)` },
+      }).catch(() => {});
+    }
   }
 
   async addComment(prId: string, userId: string, message: string) {
@@ -251,7 +332,7 @@ export class PrService {
     });
   }
 
-  async addItem(prId: string, userId: string, data: { name: string; detail?: string; qty: number; unit?: string; budget?: number; neededBy?: string }) {
+  async addItem(prId: string, userId: string, data: { name: string; detail?: string; qty: number; unit?: string; budget?: number; neededBy?: string; stockLocationId?: string }) {
     const [item] = await Promise.all([
       this.prisma.prItem.create({ data: { prId, ...data, neededBy: data.neededBy ? new Date(data.neededBy) : undefined } }),
       this.prisma.prActivity.create({ data: { prId, userId, action: 'edit', note: `เพิ่มรายการ: ${data.name}` } }),

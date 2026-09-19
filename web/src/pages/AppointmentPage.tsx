@@ -1,20 +1,41 @@
 import { useState, useEffect, useCallback } from 'react';
+import { toast } from '../components/toast';
 import {
   Box, Typography, Paper, Grid, Card, CardContent, Tabs, Tab, Button, IconButton,
   Dialog, DialogTitle, DialogContent, DialogActions, TextField, Select, MenuItem,
   FormControl, InputLabel, Chip, CircularProgress, Alert, Stack, Divider,
   Table, TableHead, TableBody, TableRow, TableCell, Tooltip,
-  ToggleButton, ToggleButtonGroup, Autocomplete, Rating,
+  ToggleButton, ToggleButtonGroup, Autocomplete, Rating, useMediaQuery,
 } from '@mui/material';
 import {
   Add, CalendarMonth, ViewList, Dashboard as DashboardIcon,
   ChevronLeft, ChevronRight, Close, Business, Schedule, Person,
-  MeetingRoom, Login as LoginIcon, Assignment, Edit, Refresh,
+  MeetingRoom, Login as LoginIcon, Assignment, Edit, Refresh, AccountTree,
 } from '@mui/icons-material';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
+import { useRealtime } from '../realtime/realtime';
 import { useAuth } from '../auth/AuthContext';
 import { ActivityExportDialog } from '../components/ActivityExportDialog';
-import { Download } from '@mui/icons-material';
+import { openStyledReport } from '../utils/saleReports';
+import CreateWorkflowDialog from '../components/CreateWorkflowDialog';
+import AgencyCard from '../components/AgencyCard';
+import SalePlanView from './SalePlanView';
+import AgencyMatrixPage from './AgencyMatrixPage';
+import MeetingLogView from './MeetingLogView';
+import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
+import { useSearchParams, useNavigate } from 'react-router-dom';
+import { Download, DeleteOutline } from '@mui/icons-material';
+import { officeVisitsApi, OfficeVisit, purposeEmoji, purposeLabel } from '../api/officeVisits';
+import { statusLabel } from '../utils/status';
+import { formatDate, formatDateTime } from '../utils/format';
+import { confirmAction } from '../components/confirm';
+import { TableSkeleton, ListSkeleton } from '../components/Skeletons';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import ReasonDialog from '../components/ReasonDialog';
+import ResponsiveFilters from '../components/ResponsiveFilters';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useDraft } from '../hooks/useDraft';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -26,22 +47,63 @@ const MEETING_TYPES = [
   { key: 'marketing', label: 'Marketing', color: '#7C3AED' },
   { key: 'campaign', label: 'Campaign', color: '#9333EA' },
   { key: 'complaint', label: 'Complaint', color: '#BE123C' },
+  { key: 'orientation', label: 'Orientation', color: '#0891B2' },
+  { key: 'make_payment', label: 'Make a Payment', color: '#059669' },
+  { key: 'sign_reservation', label: 'Sign Reservation', color: '#0D9488' },
+  { key: 'sign_contract', label: 'Sign Contract', color: '#B91C1C' },
+  { key: 'submit_document', label: 'Submit Document', color: '#4F46E5' },
+  { key: 'getting_information', label: 'Getting Information', color: '#0284C7' },
+  // ── Same items as /plans (Add a plan → Job Type) so selections match ──
+  { key: 'AG Bring Customer', label: 'AG Bring Customer', color: '#475569' },
+  { key: 'Agency Sign VIP', label: 'Agency Sign VIP', color: '#475569' },
+  { key: 'Call Agency', label: 'Call Agency', color: '#475569' },
+  { key: 'Call for NEW PROJECT', label: 'Call for NEW PROJECT', color: '#475569' },
+  { key: 'Come Open house', label: 'Come Open house', color: '#475569' },
+  { key: 'Come to Party', label: 'Come to Party', color: '#475569' },
+  { key: 'Customer Registration by Agency Record', label: 'Customer Registration by Agency Record', color: '#475569' },
+  { key: 'Follow-up Deposit', label: 'Follow-up Deposit', color: '#475569' },
+  { key: 'Follow-up Holding Unit', label: 'Follow-up Holding Unit', color: '#475569' },
+  { key: 'Follow-up Reservation', label: 'Follow-up Reservation', color: '#475569' },
+  { key: 'Found New Agency', label: 'Found New Agency', color: '#475569' },
+  { key: 'Impress Villa', label: 'Impress Villa', color: '#475569' },
+  { key: 'Internal Training', label: 'Internal Training', color: '#475569' },
+  { key: 'Invitation to opening house', label: 'Invitation to opening house', color: '#475569' },
+  { key: 'Invitation to Party', label: 'Invitation to Party', color: '#475569' },
+  { key: 'Make Photo&VDO', label: 'Make Photo&VDO', color: '#475569' },
+  { key: 'Managment Internal Meeting', label: 'Managment Internal Meeting', color: '#475569' },
+  { key: 'Meet Management', label: 'Meet Management', color: '#475569' },
+  { key: 'Meeting for new Projects', label: 'Meeting for new Projects', color: '#475569' },
+  { key: 'Old Customer', label: 'Old Customer', color: '#475569' },
+  { key: 'Online Customer', label: 'Online Customer', color: '#475569' },
+  { key: 'Orientation New Agency Only', label: 'Orientation New Agency Only', color: '#475569' },
+  { key: 'Pick up-Drop Customer', label: 'Pick up-Drop Customer', color: '#475569' },
+  { key: 'Repeat Customer', label: 'Repeat Customer', color: '#475569' },
+  { key: 'Sale Support - Admin', label: 'Sale Support - Admin', color: '#475569' },
+  { key: 'Sales Team Morning Meetings Points', label: 'Sales Team Morning Meetings Points', color: '#475569' },
+  { key: 'Show units', label: 'Show units', color: '#475569' },
+  { key: 'Sign Agency Agreement', label: 'Sign Agency Agreement', color: '#475569' },
+  { key: 'VDO Call / Meeting', label: 'VDO Call / Meeting', color: '#475569' },
+  { key: 'Visit Agency Office', label: 'Visit Agency Office', color: '#475569' },
+  { key: 'Visit Booth', label: 'Visit Booth', color: '#475569' },
+  { key: 'Walk In Agency', label: 'Walk In Agency', color: '#475569' },
+  { key: 'Walk In Customer', label: 'Walk In Customer', color: '#475569' },
   { key: 'other', label: 'Other', color: '#64748B' },
 ];
 
-const MEETING_ROOMS = ['Meeting Room A', 'Meeting Room B', 'Showroom 1', 'Showroom 2', 'Showroom Area'];
+const MEETING_ROOMS = ['Meeting Room A', 'Meeting Room B', 'Meeting Room C', 'Showroom 1', 'Showroom 2', 'Showroom Area', 'Theater', 'Lobby Marina', 'Showroom LoveIt'];
 
+// Appointment status badge (custom look). Meaning follows utils/status 'plan' domain:
+// pending = needs attention, confirmed = committed step, completed = good end, cancelled = neutral stop.
 const STATUS: Record<string, { label: string; color: string; bg: string }> = {
   pending:    { label: 'Pending',    color: '#D97706', bg: '#FEF3C7' },
   confirmed:  { label: 'Confirmed',  color: '#2563EB', bg: '#EFF6FF' },
   checked_in: { label: 'Checked In', color: '#7C3AED', bg: '#F5F3FF' },
   completed:  { label: 'Completed',  color: '#16A34A', bg: '#ECFDF5' },
-  cancelled:  { label: 'Cancelled',  color: '#DC2626', bg: '#FEF2F2' },
+  cancelled:  { label: 'Cancelled',  color: '#475569', bg: '#F1F5F9' },
   no_show:    { label: 'No Show',    color: '#6B7280', bg: '#F9FAFB' },
 };
 
 const DAY_ABBR = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const MONTHS_TH = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const SLOT_HEIGHT = 40;
 const TIME_SLOTS = Array.from({ length: 28 }, (_, i) => {
   const h = Math.floor(i / 2) + 7;
@@ -50,21 +112,37 @@ const TIME_SLOTS = Array.from({ length: 28 }, (_, i) => {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-function fmtDate(d: Date) {
-  return `${d.getDate()} ${MONTHS_TH[d.getMonth()]} ${d.getFullYear()}`;
-}
 function fmtTime(isoStr?: string) {
   if (!isoStr) return '';
-  try { return new Date(isoStr).toLocaleTimeString('th-TH', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hour12: false }); } catch { return ''; }
+  try { return new Date(isoStr).toLocaleTimeString('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hour12: false }); } catch { return ''; }
 }
 function toBKKDate(d: Date) {
   return d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
 }
+// #all-appointments — management Category = workflow family (canonical: VisitPlan.workflowTemplate).
+const CATEGORY_OPTIONS = [
+  { key: 'routine_visit', label: 'Visit Agency' },
+  { key: 'call_appointment', label: 'Call / Text' },
+];
+const APPT_LIST_PAGE_SIZE = 50;
+function categoryLabel(a: { workflowTemplate?: string | null; meetingType?: string }) {
+  if (a.workflowTemplate === 'routine_visit') return 'Visit Agency';
+  if (a.workflowTemplate === 'call_appointment') return 'Call / Text';
+  return MEETING_TYPES.find(m => m.key === a.meetingType)?.label ?? a.meetingType ?? '—';
+}
+// #all-appointments-report — presentation labels for the management PDF (structured values → readable text).
+const APPT_STATUS_LABELS: Record<string, string> = {
+  pending: 'Pending', waiting_confirmation: 'Waiting Confirmation', confirmed: 'Confirmed', rescheduled: 'Rescheduled',
+  checked_in: 'Checked In', completed: 'Completed', no_show: 'No Show', cancelled: 'Cancelled',
+};
 function makeBKK(date: string, time: string) {
   return `${date}T${time}:00+07:00`;
 }
 function getColor(apptType: string, meetingType?: string) {
+  // สีตรงกับ Matrix (V เขียว · C ม่วง · B ชมพู)
   if (apptType === 'site_visit') return '#16A34A';
+  if (apptType === 'call') return '#7030A0';
+  if (apptType === 'bring_customer') return '#E91E63';
   return MEETING_TYPES.find(m => m.key === meetingType)?.color ?? '#2563EB';
 }
 function getMonthGrid(year: number, month: number): Date[] {
@@ -85,14 +163,16 @@ function getWeekDays(date: Date): Date[] {
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface CalendarEvent {
-  id: string; sourceType: 'appointment' | 'site_visit';
+  id: string; sourceType: 'appointment' | 'site_visit' | 'office_visit' | 'task';
   title: string; date: string; startTime?: string; endTime?: string;
   status: string; apptType: string; meetingType?: string;
   agencyId: string; agencyName: string; saleId?: string; saleName?: string;
   color: string; apptNo?: string; meetingRoom?: string;
+  purpose?: string; customerName?: string; photoCount?: number;
 }
 interface Appointment {
-  id: string; apptNo: string; status: string; apptType: string; meetingType: string;
+  id: string; sourceType?: string; apptNo: string; status: string; apptType: string; meetingType: string;
+  workflowTemplate?: string | null; // #all-appointments — Category discriminator (routine_visit / call_appointment)
   apptDate: string; startTime: string; endTime: string;
   agency: { id: string; name: string; code: string; phone?: string };
   sale?: { id: string; name: string };
@@ -102,13 +182,18 @@ interface Appointment {
   purpose?: string; participantIds?: string[]; notes?: string;
   checkInAt?: string; checkOutAt?: string; cancelReason?: string;
   receptionName?: string; meetingRoomActual?: string;
-  report?: { topics?: string; promotions?: string; projects?: string; newLeads?: number; salesOpportunity?: string; interestScore?: number; nextApptDate?: string; remarks?: string };
+  report?: { purpose?: string; attendees?: string; result?: string; nextAction?: string; topics?: string; promotions?: string; projects?: string; newLeads?: number; salesOpportunity?: string; interestScore?: number; nextApptDate?: string; remarks?: string };
 }
 interface DashboardData {
   total: number; confirmed: number; pending: number; cancelled: number;
   completed: number; noShow: number; todayItems: Appointment[];
 }
-interface AgencyOpt { id: string; name: string; code: string; phone?: string; managerName?: string; }
+interface AgencyOpt { id: string; name: string; code: string; phone?: string; managerName?: string; assignments?: { employee?: { name?: string } | null }[]; }
+const agencySeller = (o?: AgencyOpt | string | null) => {
+  if (!o || typeof o === 'string') return '';
+  const names = (o.assignments ?? []).map(a => a.employee?.name).filter(Boolean);
+  return names.length ? ` — ${names.join(', ')}` : '';
+};
 interface UserOpt { id: string; name: string; role: string; }
 
 const blankForm = () => ({
@@ -117,6 +202,7 @@ const blankForm = () => ({
   apptType: 'showroom', meetingType: 'project_presentation',
   meetingRoom: '', apptDate: toBKKDate(new Date()),
   startTime: '09:00', endTime: '10:00', purpose: '', notes: '',
+  projectId: '', projectName: '', customerName: '',
 });
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -124,9 +210,21 @@ const blankForm = () => ({
 export default function AppointmentPage() {
   const { user } = useAuth();
   const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? '');
+  // ลบงานได้เฉพาะ Agency Support Manager ขึ้นไป — เช็คจาก role ถาวร (ไม่ใช่ activeRole) เหมือนฝั่ง API
+  const canDeleteAppt = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '')
+    || ['agency_support_manager', 'businessman'].includes(user?.employee?.position ?? '');
   const isCloser = ['manager', 'super_admin', 'admin', 'closer'].includes(user?.activeRole ?? '');
 
-  const [view, setView] = useState<'dashboard' | 'calendar' | 'list'>('dashboard');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialView = (['dashboard', 'calendar', 'list', 'saleplan', 'meetinglog'].includes(searchParams.get('view') ?? '')
+    ? searchParams.get('view')
+    : 'dashboard') as 'dashboard' | 'calendar' | 'list' | 'saleplan' | 'matrix' | 'meetinglog';
+  const [view, setView] = useState<'dashboard' | 'calendar' | 'list' | 'saleplan' | 'matrix' | 'meetinglog'>(initialView);
+  const isMobile = useMediaQuery('(max-width:600px)');
+  const changeView = (v: 'dashboard' | 'calendar' | 'list' | 'saleplan' | 'matrix' | 'meetinglog') => {
+    setView(v);
+    setSearchParams((p) => { p.set('view', v); return p; }, { replace: true });
+  };
   const [calMode, setCalMode] = useState<'month' | 'week' | 'day'>('month');
   const [curDate, setCurDate] = useState(new Date());
 
@@ -138,9 +236,34 @@ export default function AppointmentPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
+  const routerNav = useNavigate();
+  // Rows can be real appointments or site-visit plans (from "+ Add Plan") — open the right screen
+  const openRow = (a: { id: string; sourceType?: string }) => {
+    if (a.sourceType === 'site_visit') { routerNav(`/visits/${a.id}`); return; }
+    setDetailId(a.id); setDetail(null);
+  };
   const [detail, setDetail] = useState<Appointment | null>(null);
+  const [ovDetail, setOvDetail] = useState<OfficeVisit | null>(null);
+  const openOfficeVisit = (id: string) => { officeVisitsApi.get(id).then(setOvDetail).catch((e) => toast.error(errMsg(e))); };
+  // แก้ site-visit plan ในปฏิทินโดยตรง (สถานะ / เลื่อนวัน) — docx 114
+  const [planEditId, setPlanEditId] = useState<string | null>(null);
+  const [taskEdit, setTaskEdit] = useState<CalendarEvent | null>(null);
+
+  // ลบงาน (soft delete) — ระบบเก็บ log ว่าใครลบไว้ และงานจะหายจากทุกหน้า/รายงาน
+  const [deleteTarget, setDeleteTarget] = useState<Appointment | null>(null);
+  const deleteAppt = (a: Appointment) => setDeleteTarget(a);
+  const confirmDeleteAppt = async (reason: string) => {
+    const a = deleteTarget;
+    setDeleteTarget(null);
+    if (!a) return;
+    try {
+      await api.delete(`/appointments/${a.id}`, { params: reason ? { reason } : undefined });
+      fetchDashboard(); fetchEvents(); if (view === 'list') fetchList();
+    } catch (e) { toast.error(errMsg(e)); }
+  };
   const [checkinOpen, setCheckinOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const [workflowOpen, setWorkflowOpen] = useState(false);
   const [dayDetailOpen, setDayDetailOpen] = useState(false);
   const [dayDetailDate, setDayDetailDate] = useState<string | null>(null);
   const [dayDetailEvents, setDayDetailEvents] = useState<CalendarEvent[]>([]);
@@ -148,27 +271,55 @@ export default function AppointmentPage() {
   const [selectedAgencyId, setSelectedAgencyId] = useState<string | null>(null);
 
   const [form, setForm] = useState(blankForm());
+  const [formInitial, setFormInitial] = useState(form);
   const [checkinForm, setCheckinForm] = useState({ receptionName: '', meetingRoomActual: '', notes: '' });
-  const [reportForm, setReportForm] = useState({ topics: '', promotions: '', projects: '', newLeads: 0, salesOpportunity: '', interestScore: 3, nextApptDate: '', remarks: '' });
+  const [reportForm, setReportForm] = useState({ purpose: '', attendees: '', result: '', nextAction: '', topics: '', promotions: '', projects: '', newLeads: 0, salesOpportunity: '', interestScore: 3, nextApptDate: '', remarks: '' });
+  const [reportInitial, setReportInitial] = useState(reportForm);
+  // Unsaved-changes guards for the long appointment + meeting-notes forms
+  const formDirty = (addOpen || editOpen) && JSON.stringify(form) !== JSON.stringify(formInitial);
+  const guardForm = useUnsavedGuard(formDirty);
+  const guardReport = useUnsavedGuard(reportOpen && JSON.stringify(reportForm) !== JSON.stringify(reportInitial));
+  // Draft only for a new appointment
+  const apptDraft = useDraft<ReturnType<typeof blankForm>>('appointment-new', form, addOpen && formDirty);
+  const [apptDraftHandled, setApptDraftHandled] = useState(false);
+  const openCreate = () => { const b = blankForm(); setForm(b); setFormInitial(b); setError(''); setAddOpen(true); };
+  const openReportForm = (next: typeof reportForm) => { setReportForm(next); setReportInitial(next); setReportOpen(true); };
 
   const [filterStatus, setFilterStatus] = useState('');
   const [filterSearch, setFilterSearch] = useState('');
-  const [filterFrom, setFilterFrom] = useState('');
-  const [filterTo, setFilterTo] = useState('');
+  // Default = today (Thai timezone) so the page doesn't show everything on open
+  const [filterFrom, setFilterFrom] = useState(() => toBKKDate(new Date()));
+  const [filterTo, setFilterTo] = useState(() => toBKKDate(new Date()));
   const [filterSeller, setFilterSeller] = useState('');
   const [filterAgency, setFilterAgency] = useState('');
   const [filterCategory, setFilterCategory] = useState('');
+  const [listPage, setListPage] = useState(0); // #all-appointments — 0-based page for server pagination
 
   const [agencyOpts, setAgencyOpts] = useState<AgencyOpt[]>([]);
   const [userOpts, setUserOpts] = useState<UserOpt[]>([]);
+  // Phase 2: Location master (#8) + Projects (#7)
+  const [locations, setLocations] = useState<{ id: string; name: string; type: string }[]>([]);
+  const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
+  const [locDlgOpen, setLocDlgOpen] = useState(false);
+  const [newLocName, setNewLocName] = useState('');
+  const reloadLocations = () => api.get('/locations').then((r) => setLocations(r.data)).catch(() => {});
+  useEffect(() => {
+    reloadLocations();
+    api.get('/projects').then((r) => setProjects(r.data)).catch(() => {});
+  }, []);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
+  const [dashError, setDashError] = useState<string | null>(null);
+  const [eventsError, setEventsError] = useState<string | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
 
   const fetchDashboard = useCallback(async () => {
-    try { const r = await api.get<DashboardData>('/appointments/dashboard'); setDashboard(r.data); } catch { /* ignore */ }
+    setDashError(null);
+    try { const r = await api.get<DashboardData>('/appointments/dashboard'); setDashboard(r.data); } catch (e) { setDashError(errMsg(e)); }
   }, []);
 
   const fetchEvents = useCallback(async () => {
@@ -180,60 +331,120 @@ export default function AppointmentPage() {
       const p = new URLSearchParams({ from: toBKKDate(from), to: toBKKDate(to) });
       if (filterSearch) p.set('search', filterSearch);
       if (filterSeller) p.set('saleId', filterSeller);
-      if (filterCategory) p.set('meetingType', filterCategory);
+      // #all-appointments — Category now means workflow family (list-only); the calendar does not filter by it.
       const r = await api.get<CalendarEvent[]>(`/appointments/calendar?${p}`);
       setEvents(r.data);
-    } catch { /* ignore */ }
-  }, [calMode, curDate, filterSearch, filterSeller, filterCategory]);
+      setEventsError(null);
+    } catch (e) { setEventsError(errMsg(e)); }
+  }, [calMode, curDate, filterSearch, filterSeller]);
 
   const fetchList = useCallback(async () => {
     setLoading(true);
-    setError('');
+    setListError(null);
     try {
-      const p = new URLSearchParams({ limit: '50', offset: '0' });
+      const p = new URLSearchParams({ limit: String(APPT_LIST_PAGE_SIZE), offset: String(listPage * APPT_LIST_PAGE_SIZE) });
       if (filterStatus) p.set('status', filterStatus);
       if (filterSearch) p.set('search', filterSearch);
       if (filterFrom) p.set('from', filterFrom);
       if (filterTo) p.set('to', filterTo);
       if (filterSeller) p.set('saleId', filterSeller);
       if (filterAgency) p.set('agencyId', filterAgency);
-      if (filterCategory) p.set('meetingType', filterCategory);
+      // #all-appointments — Category → workflow family (backend keys on VisitPlan.workflowTemplate).
+      if (filterCategory) p.set('category', filterCategory);
       const r = await api.get<{ total: number; items: Appointment[] }>(`/appointments?${p}`);
       setAppts(r.data.items);
       setApptTotal(r.data.total);
-    } catch { setError('Failed to load data'); }
+    } catch (e) { setListError(errMsg(e)); }
     finally { setLoading(false); }
-  }, [filterStatus, filterSearch, filterFrom, filterTo, filterSeller, filterAgency, filterCategory]);
+  }, [filterStatus, filterSearch, filterFrom, filterTo, filterSeller, filterAgency, filterCategory, listPage]);
+
+  // #all-appointments-report (Phase 2) — management PDF from the SAME filtered dataset as the list,
+  // guided workflows only (Visit Agency / Call/Text). Requires a From/To range of at most 3 months.
+  // #acal1 — All Appointments exports actual appointments now (routine visits & calls export from
+  // Activity Plan → Routine Visits, Calls & Text). Same styled look, appointment-relevant columns.
+  const exportAppointmentReport = async () => {
+    if (!filterFrom || !filterTo) { setError('Select a From and To date (max 3 months) to export the report.'); return; }
+    const f = new Date(`${filterFrom}T00:00:00.000Z`), t = new Date(`${filterTo}T00:00:00.000Z`);
+    if (t < f) { setError('The To date is before the From date.'); return; }
+    const maxT = new Date(f); maxT.setUTCMonth(maxT.getUTCMonth() + 3);
+    if (t > maxT) { setError('The export date range cannot exceed 3 months.'); return; }
+    try {
+      const p = new URLSearchParams({ from: filterFrom, to: filterTo });
+      if (filterStatus) p.set('status', filterStatus);
+      if (filterSearch) p.set('search', filterSearch);
+      if (filterSeller) p.set('saleId', filterSeller);
+      if (filterAgency) p.set('agencyId', filterAgency);
+      const r = await api.get<{ from: string; to: string; rows: any[] }>(`/appointments/appointment-export?${p}`);
+      const rows = r.data.rows ?? [];
+      const dstr = (v?: string | null) => (v ? new Date(v).toLocaleDateString('en-GB') : '—');
+      const timeStr = (x: any) => (x.startTime ? `${fmtTime(x.startTime)}–${fmtTime(x.endTime)}` : '—');
+      openStyledReport({
+        title: 'Appointments Report',
+        subtitle: `${filterFrom} — ${filterTo}`,
+        note: `Total ${rows.length}`,
+        columns: [
+          { label: 'Date', get: (x) => dstr(x.date) },
+          { label: 'Time', get: (x) => timeStr(x) },
+          { label: 'Salesperson', get: (x) => x.salesperson ?? '—' },
+          { label: 'Closer', get: (x) => x.closer ?? '—' },
+          { label: 'Agency', get: (x) => (x.agency ? `${x.agency.name}${x.agency.code ? ` (${x.agency.code})` : ''}` : '—') },
+          { label: 'Contact', get: (x) => [x.contactPerson, x.contactPhone].filter(Boolean).join(' · ') || '—' },
+          { label: 'Category', get: (x) => categoryLabel(x) },
+          { label: 'Location / Room', get: (x) => x.location ?? '—' },
+          { label: 'Customer', get: (x) => x.customer ?? '—' },
+          { label: 'Purpose', get: (x) => x.purpose ?? '—' },
+          { label: 'Status', get: (x) => (APPT_STATUS_LABELS[x.status] ?? x.status ?? '—') },
+        ],
+        rows,
+      });
+    } catch (e: unknown) {
+      const msg = (e as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setError(msg ?? 'Failed to export report.');
+    }
+  };
 
   const fetchDetail = useCallback(async (id: string) => {
-    try { const r = await api.get<Appointment>(`/appointments/${id}`); setDetail(r.data); } catch { /* ignore */ }
+    setDetailError(null);
+    try { const r = await api.get<Appointment>(`/appointments/${id}`); setDetail(r.data); } catch (e) { setDetailError(errMsg(e)); }
   }, []);
 
   useEffect(() => { fetchDashboard(); }, [fetchDashboard]);
-  useEffect(() => { if (view === 'calendar') fetchEvents(); }, [view, fetchEvents]);
+  useEffect(() => { if (view === 'calendar' || exportDialogOpen) fetchEvents(); }, [view, exportDialogOpen, fetchEvents]);
   useEffect(() => { if (view === 'list') fetchList(); }, [view, fetchList]);
+  // #all-appointments — any filter change returns to the first page (avoids landing on an out-of-range offset).
+  useEffect(() => { setListPage(0); }, [filterStatus, filterSearch, filterFrom, filterTo, filterSeller, filterAgency, filterCategory]);
   useEffect(() => { if (detailId) fetchDetail(detailId); }, [detailId, fetchDetail]);
+  // real-time: refetch the current view + dashboard when data changes from another device
+  useRealtime(['appointments', 'plans', 'visits', 'matrix'], () => {
+    fetchDashboard();
+    if (view === 'calendar') fetchEvents();
+    if (view === 'list') fetchList();
+    if (detailId) fetchDetail(detailId);
+  });
 
   const searchAgencies = useCallback(async (q: string) => {
-    if (q.length < 1) return;
     try {
-      const r = await api.get<{ items: AgencyOpt[] }>(`/agencies?search=${encodeURIComponent(q)}&limit=10`);
-      setAgencyOpts(r.data.items);
+      const r = await api.get<AgencyOpt[] | { items: AgencyOpt[] }>(`/agencies?q=${encodeURIComponent(q)}&limit=30`);
+      const data = r.data as any;
+      setAgencyOpts(Array.isArray(data) ? data : (data?.items ?? []));
     } catch { /* ignore */ }
   }, []);
 
   const loadUsers = useCallback(async () => {
     try {
-      const r = await api.get<{ users: UserOpt[] }>('/users?limit=200');
-      setUserOpts(r.data.users);
+      const r = await api.get<UserOpt[] | { users: UserOpt[] }>('/users?limit=200&active=true');
+      const data = r.data as any;
+      setUserOpts(Array.isArray(data) ? data : (data?.users ?? []));
     } catch { /* ignore */ }
   }, []);
 
-  useEffect(() => { if (addOpen || editOpen) loadUsers(); }, [addOpen, editOpen, loadUsers]);
+  // Load the initial Sales + Agency lists on page entry (so filters/dropdowns have data immediately without opening a dialog)
+  useEffect(() => { loadUsers(); searchAgencies(''); }, [loadUsers, searchAgencies]);
 
   const handleCreate = async () => {
-    if (!form.agencyId || !form.apptDate) return;
-    setSaving(true);
+    if (!form.agencyId) { setError('Choose the agency for this appointment'); return; }
+    if (!form.apptDate) { setError('Choose the appointment date'); return; }
+    setSaving(true); setError('');
     try {
       await api.post('/appointments', {
         ...form,
@@ -242,14 +453,15 @@ export default function AppointmentPage() {
       });
       setAddOpen(false);
       setForm(blankForm());
+      apptDraft.clear();
       fetchDashboard(); fetchEvents(); if (view === 'list') fetchList();
-    } catch (e: any) { setError(e.response?.data?.message ?? 'Failed to create appointment'); }
+    } catch (e) { setError(errMsg(e)); }
     finally { setSaving(false); }
   };
 
   const handleUpdate = async () => {
     if (!detail) return;
-    setSaving(true);
+    setSaving(true); setError('');
     try {
       await api.patch(`/appointments/${detail.id}`, {
         ...form,
@@ -258,7 +470,7 @@ export default function AppointmentPage() {
       });
       setEditOpen(false);
       fetchDetail(detail.id); fetchDashboard(); fetchEvents();
-    } catch { setError('Failed to save'); }
+    } catch (e) { setError(errMsg(e)); }
     finally { setSaving(false); }
   };
 
@@ -268,7 +480,7 @@ export default function AppointmentPage() {
     try {
       await api.post(`/appointments/${detail.id}/${action}`, data ?? {});
       fetchDetail(detail.id); fetchDashboard(); fetchEvents();
-    } catch { setError('Action failed'); }
+    } catch (e) { setError(errMsg(e)); }
     finally { setSaving(false); }
   };
 
@@ -276,7 +488,7 @@ export default function AppointmentPage() {
 
   const handleReport = async () => {
     if (!detail) return;
-    setSaving(true);
+    setSaving(true); setError('');
     try {
       await api.post(`/appointments/${detail.id}/report`, {
         ...reportForm,
@@ -284,24 +496,28 @@ export default function AppointmentPage() {
       });
       setReportOpen(false);
       fetchDetail(detail.id);
-    } catch { setError('Failed to save report'); }
+    } catch (e) { setError(errMsg(e)); }
     finally { setSaving(false); }
   };
 
   const openEdit = () => {
     if (!detail) return;
-    setForm({
-      agencyId: detail.agency.id, agencyName: detail.agency.name,
+    const next = {
+      agencyId: detail.agency?.id ?? '', agencyName: detail.agency?.name ?? '',
       contactPerson: detail.contactPerson ?? '', contactPhone: detail.contactPhone ?? '',
       saleId: detail.sale?.id ?? '', saleName: detail.sale?.name ?? '',
       closerId: detail.closer?.id ?? '', closerName: detail.closer?.name ?? '',
       apptType: detail.apptType, meetingType: detail.meetingType,
       meetingRoom: detail.meetingRoom ?? '',
+      projectId: (detail as { projectId?: string }).projectId ?? '',
+      projectName: (detail as { projectName?: string }).projectName ?? '',
+      customerName: (detail as { customerName?: string }).customerName ?? '',
       apptDate: new Date(detail.startTime).toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' }),
       startTime: fmtTime(detail.startTime),
       endTime: fmtTime(detail.endTime),
       purpose: detail.purpose ?? '', notes: detail.notes ?? '',
-    });
+    };
+    setForm(next); setFormInitial(next); setError('');
     setEditOpen(true);
   };
 
@@ -314,6 +530,10 @@ export default function AppointmentPage() {
   };
 
   const eventsOnDate = (dateStr: string) => events.filter(e => e.date === dateStr);
+
+  const listEmpty = (filterStatus || filterSearch || filterSeller || filterAgency || filterCategory)
+    ? <EmptyState title="No matching appointments" message="Try clearing the status, search, seller, agency or category filters." />
+    : <EmptyState title="No appointments in this date range" message="Try a wider date range, or create a new appointment." onCreate={openCreate} createLabel="New Appointment" />;
 
   const StatusChip = ({ s }: { s: string }) => {
     const st = STATUS[s] ?? { label: s, color: '#6B7280', bg: '#F9FAFB' };
@@ -328,44 +548,65 @@ export default function AppointmentPage() {
       }}
     >
       {ev.startTime && <span>{ev.startTime}</span>}
-      <span onClick={e => { e.stopPropagation(); if (ev.sourceType === 'appointment') { setDetailId(ev.id); setDetail(null); } }} style={{ cursor: 'pointer', flex: 1, minWidth: 0, textOverflow: 'ellipsis', overflow: 'hidden' }} title={ev.title}>
+      <span onClick={e => { e.stopPropagation(); if (ev.sourceType === 'appointment') { setDetailId(ev.id); setDetail(null); } else if (ev.sourceType === 'office_visit') { openOfficeVisit(ev.id); } else if (ev.sourceType === 'site_visit') { setPlanEditId(ev.id); } else if (ev.sourceType === 'task') { setTaskEdit(ev); } }} style={{ cursor: 'pointer', flex: 1, minWidth: 0, textOverflow: 'ellipsis', overflow: 'hidden' }} title={ev.title}>
         {ev.title}
       </span>
-      {ev.agencyId && <span onClick={e => { e.stopPropagation(); setSelectedAgencyId(ev.agencyId); setAgencyDetailOpen(true); }} style={{ cursor: 'pointer', whiteSpace: 'nowrap' }} title="Agency details">📌</span>}
+      {!!ev.photoCount && <span style={{ whiteSpace: 'nowrap' }} title={`${ev.photoCount} photos`}>📷{ev.photoCount}</span>}
+      {ev.agencyId && <span onClick={e => { e.stopPropagation(); setSelectedAgencyId(ev.agencyId); setAgencyDetailOpen(true); }} style={{ cursor: 'pointer', whiteSpace: 'nowrap' }} title="Agency details" role="button" aria-label="Agency details">📌</span>}
     </Box>
   );
 
-  const FormDialog = ({ open, title, onClose, onSave }: { open: boolean; title: string; onClose: () => void; onSave: () => void }) => (
-    <Dialog open={open} maxWidth="md" fullWidth onClose={onClose}>
+  const FormDialog = ({ open, title, onClose, onSave, isNew }: { open: boolean; title: string; onClose: () => void; onSave: () => void; isNew?: boolean }) => (
+    <Dialog open={open} maxWidth="md" fullWidth onClose={guardForm(onClose)}>
       <DialogTitle>
         <Box display="flex" justifyContent="space-between" alignItems="center">
           <Typography fontWeight={700}>{title}</Typography>
-          <IconButton onClick={onClose}><Close /></IconButton>
+          <IconButton aria-label="Close" onClick={guardForm(onClose)}><Close /></IconButton>
         </Box>
       </DialogTitle>
       <DialogContent dividers>
+        {isNew && !apptDraftHandled && !!apptDraft.saved && (
+          <Alert severity="info" sx={{ mb: 2 }}
+            action={<>
+              <Button color="inherit" size="small" onClick={() => { if (apptDraft.saved) setForm(apptDraft.saved); setApptDraftHandled(true); }}>Restore</Button>
+              <Button color="inherit" size="small" onClick={() => { apptDraft.clear(); setApptDraftHandled(true); }}>Discard</Button>
+            </>}>
+            You have an unsaved appointment draft from before.
+          </Alert>
+        )}
+        {error && <Alert severity="error" onClose={() => setError('')} sx={{ mb: 2 }}>{error}</Alert>}
         <Grid container spacing={2} mt={0}>
           <Grid item xs={12} sm={8}>
-            <Autocomplete
-              freeSolo options={agencyOpts}
-              getOptionLabel={o => typeof o === 'string' ? o : `${o.name} (${o.code})`}
-              inputValue={form.agencyName}
-              onInputChange={(_, v) => { setForm(f => ({ ...f, agencyName: v })); searchAgencies(v); }}
-              onChange={(_, v) => {
-                if (v && typeof v !== 'string') {
-                  setForm(f => ({ ...f, agencyId: v.id, agencyName: v.name, contactPerson: v.managerName ?? f.contactPerson, contactPhone: v.phone ?? f.contactPhone }));
-                }
-              }}
-              renderInput={p => <TextField {...p} label="Agency *" size="small" fullWidth />}
-
-            />
+            <Stack direction="row" spacing={0.5} alignItems="center">
+              <Autocomplete
+                sx={{ flex: 1 }}
+                freeSolo options={agencyOpts}
+                getOptionLabel={o => typeof o === 'string' ? o : `${o.name} (${o.code})${agencySeller(o)}`}
+                inputValue={form.agencyName}
+                onInputChange={(_, v) => { setForm(f => ({ ...f, agencyName: v })); searchAgencies(v); }}
+                onChange={(_, v) => {
+                  if (v && typeof v !== 'string') {
+                    setForm(f => ({ ...f, agencyId: v.id, agencyName: v.name, contactPerson: v.managerName ?? f.contactPerson, contactPhone: v.phone ?? f.contactPhone }));
+                  }
+                }}
+                renderInput={p => <TextField {...p} label="Agency *" size="small" fullWidth />}
+              />
+              {/* แว่นขยาย — ดูข้อมูล agency ที่เลือก */}
+              <IconButton size="small" color="primary" aria-label="View agency details" disabled={!form.agencyId} title="View agency details"
+                onClick={() => { if (form.agencyId) { setSelectedAgencyId(form.agencyId); setAgencyDetailOpen(true); } }}>
+                <SearchRoundedIcon />
+              </IconButton>
+            </Stack>
           </Grid>
           <Grid item xs={12} sm={4}>
             <FormControl size="small" fullWidth>
               <InputLabel>Appointment Type</InputLabel>
               <Select value={form.apptType} label="Appointment Type" onChange={e => setForm(f => ({ ...f, apptType: e.target.value }))}>
-                <MenuItem value="showroom">🏢 Showroom Visit</MenuItem>
-                <MenuItem value="site_visit">🚗 Field Visit</MenuItem>
+                {/* ใช้ชื่อ/โค้ดเดียวกับ Matrix (P·C·V·U·B) เพื่อให้เลือกแล้วรู้ว่าจะไปลงช่องไหน */}
+                <MenuItem value="site_visit">🚗 V · Visit Agency — we visit the Agency</MenuItem>
+                <MenuItem value="showroom">🏢 U · Visit Us — the Agency comes to us</MenuItem>
+                <MenuItem value="call">📞 C · Call / LINE — appointment by phone/LINE</MenuItem>
+                <MenuItem value="bring_customer">💗 B · Bring Customer — the Agency brings a customer</MenuItem>
               </Select>
             </FormControl>
           </Grid>
@@ -394,12 +635,35 @@ export default function AppointmentPage() {
           </Grid>
           <Grid item xs={12} sm={6}>
             <FormControl size="small" fullWidth>
-              <InputLabel>Meeting Room</InputLabel>
-              <Select value={form.meetingRoom} label="Meeting Room" onChange={e => setForm(f => ({ ...f, meetingRoom: e.target.value }))}>
+              <InputLabel>Location / Showroom</InputLabel>
+              <Select value={form.meetingRoom} label="Location / Showroom"
+                onChange={e => { if (e.target.value === '__manage__') { setLocDlgOpen(true); return; } setForm(f => ({ ...f, meetingRoom: e.target.value })); }}>
                 <MenuItem value="">—</MenuItem>
-                {MEETING_ROOMS.map(r => <MenuItem key={r} value={r}>{r}</MenuItem>)}
+                {(locations.length ? locations.map(l => l.name) : MEETING_ROOMS).map(r => <MenuItem key={r} value={r}>{r}</MenuItem>)}
+                <MenuItem value="__manage__" sx={{ color: 'primary.main', fontStyle: 'italic' }}>+ Manage locations…</MenuItem>
               </Select>
             </FormControl>
+          </Grid>
+          <Grid item xs={12} sm={6}>
+            <FormControl size="small" fullWidth>
+              <InputLabel>Project</InputLabel>
+              <Select value={form.projectId || (form.projectName ? '__other__' : '')} label="Project"
+                onChange={e => { const v = e.target.value; if (v === '__other__') setForm(f => ({ ...f, projectId: '', projectName: f.projectName || ' ' })); else setForm(f => ({ ...f, projectId: v, projectName: '' })); }}>
+                <MenuItem value="">—</MenuItem>
+                {projects.map(p => <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>)}
+                <MenuItem value="__other__">Other (type manually)…</MenuItem>
+              </Select>
+            </FormControl>
+          </Grid>
+          {(form.projectName || (!form.projectId && form.projectName === ' ')) && (
+            <Grid item xs={12} sm={6}>
+              <TextField size="small" fullWidth autoFocus label="Project Name (Other)" value={form.projectName.trim() === '' ? '' : form.projectName}
+                onChange={e => setForm(f => ({ ...f, projectName: e.target.value }))} />
+            </Grid>
+          )}
+          <Grid item xs={12} sm={6}>
+            <TextField size="small" fullWidth label="Customer Name (brought by agency)" value={form.customerName}
+              onChange={e => setForm(f => ({ ...f, customerName: e.target.value }))} />
           </Grid>
           <Grid item xs={12} sm={6}>
             <Autocomplete
@@ -426,7 +690,7 @@ export default function AppointmentPage() {
         </Grid>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button onClick={guardForm(onClose)}>Cancel</Button>
         <Button variant="contained" onClick={onSave} disabled={saving || !form.agencyId}>
           {saving ? <CircularProgress size={20} /> : 'Save'}
         </Button>
@@ -442,17 +706,19 @@ export default function AppointmentPage() {
           <Typography variant="h5" fontWeight={700}>Activity Calendar</Typography>
           <Typography variant="body2" color="text.secondary">Combined Calendar · Showroom Appointments · Field Visits</Typography>
         </Box>
-        <Button variant="contained" startIcon={<Add />} onClick={() => { setForm(blankForm()); setAddOpen(true); }}>New Appointment</Button>
+        <Button variant="contained" startIcon={<Add />} onClick={openCreate}>New Appointment</Button>
       </Box>
 
       {error && <Alert severity="error" onClose={() => setError('')} sx={{ mb: 2 }}>{error}</Alert>}
 
       {/* Tabs */}
       <Paper sx={{ mb: 2 }}>
-        <Tabs value={view} onChange={(_, v) => setView(v)} sx={{ borderBottom: '1px solid #E2E8F0', px: 2 }}>
+        <Tabs value={view} onChange={(_, v) => changeView(v)} variant="scrollable" scrollButtons="auto" sx={{ borderBottom: '1px solid #E2E8F0', px: 2 }}>
           <Tab value="dashboard" label="Overview" icon={<DashboardIcon />} iconPosition="start" />
           <Tab value="calendar" label="Calendar" icon={<CalendarMonth />} iconPosition="start" />
           <Tab value="list" label="All Appointments" icon={<ViewList />} iconPosition="start" />
+          <Tab value="saleplan" label="Sale Plan" icon={<CalendarMonth />} iconPosition="start" />
+          <Tab value="meetinglog" label="Meeting Log" icon={<ViewList />} iconPosition="start" />
         </Tabs>
       </Paper>
 
@@ -483,17 +749,17 @@ export default function AppointmentPage() {
 
               <Paper variant="outlined" sx={{ p: 2 }}>
                 <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
-                  <Typography variant="subtitle1" fontWeight={700}>📅 Today — {fmtDate(new Date())}</Typography>
-                  <IconButton size="small" onClick={fetchDashboard}><Refresh /></IconButton>
+                  <Typography variant="subtitle1" fontWeight={700}>📅 Today — {formatDate(new Date())}</Typography>
+                  <Tooltip title="Refresh"><IconButton size="small" aria-label="Refresh today's appointments" onClick={fetchDashboard}><Refresh /></IconButton></Tooltip>
                 </Box>
                 {dashboard.todayItems.length === 0 ? (
-                  <Typography color="text.secondary">No appointments today</Typography>
+                  <EmptyState title="No appointments today" message="Appointments booked for today will appear here." onCreate={openCreate} createLabel="New Appointment" />
                 ) : (
                   <Stack spacing={1.5}>
                     {dashboard.todayItems.map(a => (
                       <Box key={a.id} display="flex" gap={2} alignItems="flex-start"
-                        sx={{ p: 1.5, border: '1px solid #E2E8F0', borderRadius: 1, cursor: 'pointer', '&:hover': { bgcolor: '#F8FAFC' } }}
-                        onClick={() => { setDetailId(a.id); setDetail(null); }}>
+                        sx={{ p: 1.5, border: '1px solid #E2E8F0', borderRadius: 1, cursor: 'pointer', '&:hover': { bgcolor: 'action.hover' } }}
+                        onClick={() => openRow(a)}>
                         <Box sx={{ bgcolor: getColor(a.apptType, a.meetingType), color: '#fff', borderRadius: 1, px: 1.5, py: 0.75, minWidth: 90, textAlign: 'center', flexShrink: 0 }}>
                           <Typography variant="body2" fontWeight={700}>{fmtTime(a.startTime)}</Typography>
                           <Typography variant="caption">{fmtTime(a.endTime)}</Typography>
@@ -507,12 +773,22 @@ export default function AppointmentPage() {
                           {a.sale && <Typography variant="caption" color="text.secondary">Sales: {a.sale.name}{a.closer && ` · Closer: ${a.closer.name}`}</Typography>}
                         </Box>
                         <StatusChip s={a.status} />
+                        {canDeleteAppt && a.sourceType !== 'site_visit' && (
+                          <Tooltip title="Delete appointment">
+                            <IconButton size="small" color="error" aria-label="Delete appointment"
+                              onClick={(e) => { e.stopPropagation(); deleteAppt(a); }}>
+                              <DeleteOutline fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        )}
                       </Box>
                     ))}
                   </Stack>
                 )}
               </Paper>
             </>
+          ) : dashError ? (
+            <LoadError what="today's appointments" error={dashError} onRetry={fetchDashboard} />
           ) : (
             <Box textAlign="center" py={8}><CircularProgress /></Box>
           )}
@@ -523,15 +799,15 @@ export default function AppointmentPage() {
       {view === 'calendar' && (
         <Box>
           {/* Nav */}
-          <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
+          <Box display="flex" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
             <Box display="flex" alignItems="center" gap={1}>
-              <IconButton onClick={() => navigate(-1)}><ChevronLeft /></IconButton>
-              <Typography variant="h6" fontWeight={700} minWidth={240} textAlign="center">
-                {calMode === 'month' && `${MONTHS_TH[curDate.getMonth()]} ${curDate.getFullYear()}`}
-                {calMode === 'week' && (() => { const w = getWeekDays(curDate); return `${fmtDate(w[0])} — ${fmtDate(w[6])}`; })()}
-                {calMode === 'day' && fmtDate(curDate)}
+              <Tooltip title={`Previous ${calMode}`}><IconButton aria-label={`Previous ${calMode}`} onClick={() => navigate(-1)}><ChevronLeft /></IconButton></Tooltip>
+              <Typography variant="h6" fontWeight={700} sx={{ minWidth: { xs: 130, sm: 240 } }} textAlign="center">
+                {calMode === 'month' && formatDate(curDate, { month: 'short', year: 'numeric' })}
+                {calMode === 'week' && (() => { const w = getWeekDays(curDate); return `${formatDate(w[0])} — ${formatDate(w[6])}`; })()}
+                {calMode === 'day' && formatDate(curDate)}
               </Typography>
-              <IconButton onClick={() => navigate(1)}><ChevronRight /></IconButton>
+              <Tooltip title={`Next ${calMode}`}><IconButton aria-label={`Next ${calMode}`} onClick={() => navigate(1)}><ChevronRight /></IconButton></Tooltip>
               <Button size="small" variant="outlined" onClick={() => setCurDate(new Date())}>Today</Button>
             </Box>
             <Box display="flex" gap={1} alignItems="center">
@@ -540,15 +816,19 @@ export default function AppointmentPage() {
                 <ToggleButton value="week">Week</ToggleButton>
                 <ToggleButton value="day">Day</ToggleButton>
               </ToggleButtonGroup>
-              <IconButton size="small" onClick={fetchEvents}><Refresh /></IconButton>
+              <Tooltip title="Refresh"><IconButton size="small" aria-label="Refresh calendar" onClick={fetchEvents}><Refresh /></IconButton></Tooltip>
               <Button size="small" variant="outlined" startIcon={<Download />} onClick={() => setExportDialogOpen(true)}>Export</Button>
             </Box>
           </Box>
 
           {/* Filters & Legend */}
-          <Paper sx={{ p: 1.5, mb: 1.5, bgcolor: '#F8FAFC' }}>
+          <Paper sx={{ p: 1.5, mb: 1.5, bgcolor: 'action.hover' }}>
             <Stack spacing={1.5}>
               {/* Filter Controls */}
+              <ResponsiveFilters
+                activeCount={[filterSearch, filterFrom, filterTo, filterSeller, filterCategory].filter(Boolean).length}
+                onClear={() => { setFilterSearch(''); setFilterFrom(''); setFilterTo(''); setFilterSeller(''); setFilterCategory(''); }}
+              >
               <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
                 <TextField
                   size="small" label="Search" placeholder="Agency, person..."
@@ -571,14 +851,14 @@ export default function AppointmentPage() {
                   <InputLabel>Sales</InputLabel>
                   <Select value={filterSeller} label="Sales" onChange={e => setFilterSeller(e.target.value)}>
                     <MenuItem value="">All Sales</MenuItem>
-                    {userOpts.filter(u => u.role === 'sales').map(u => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
+                    {userOpts.filter(u => u.role === 'sales' || u.role === 'closer').map(u => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
                   </Select>
                 </FormControl>
                 <FormControl size="small" sx={{ minWidth: 140 }}>
                   <InputLabel>Category</InputLabel>
                   <Select value={filterCategory} label="Category" onChange={e => setFilterCategory(e.target.value)}>
                     <MenuItem value="">All</MenuItem>
-                    {MEETING_TYPES.map(m => <MenuItem key={m.key} value={m.key}>{m.label}</MenuItem>)}
+                    {CATEGORY_OPTIONS.map(m => <MenuItem key={m.key} value={m.key}>{m.label}</MenuItem>)}
                   </Select>
                 </FormControl>
                 <Button size="small" variant="contained" onClick={fetchEvents}>Search</Button>
@@ -588,6 +868,7 @@ export default function AppointmentPage() {
                   }}>Clear</Button>
                 )}
               </Stack>
+              </ResponsiveFilters>
 
               {/* Clickable Legend */}
               <Stack direction="row" spacing={0.5} flexWrap="wrap">
@@ -604,11 +885,13 @@ export default function AppointmentPage() {
             </Stack>
           </Paper>
 
+          {eventsError && <LoadError what="calendar events" error={eventsError} onRetry={fetchEvents} />}
+
           {/* Month View */}
           {calMode === 'month' && (
             <Paper variant="outlined" sx={{ overflow: 'hidden' }}>
               <Box display="grid" gridTemplateColumns="repeat(7, 1fr)" sx={{ borderBottom: '1px solid #E2E8F0' }}>
-                {DAY_ABBR.map(d => <Box key={d} sx={{ p: 1, textAlign: 'center', fontWeight: 700, fontSize: 12, bgcolor: '#F8FAFC' }}>{d}</Box>)}
+                {DAY_ABBR.map(d => <Box key={d} sx={{ p: 1, textAlign: 'center', fontWeight: 700, fontSize: 12, bgcolor: 'action.hover' }}>{d}</Box>)}
               </Box>
               <Box display="grid" gridTemplateColumns="repeat(7, 1fr)">
                 {getMonthGrid(curDate.getFullYear(), curDate.getMonth()).map((day, i) => {
@@ -621,7 +904,7 @@ export default function AppointmentPage() {
                       key={i}
                       onClick={() => { setDayDetailDate(ds); setDayDetailEvents(dayEvts); setDayDetailOpen(true); }}
                       sx={{
-                        minHeight: 90, p: 0.5, borderRight: '1px solid #E2E8F0', borderBottom: '1px solid #E2E8F0',
+                        minHeight: { xs: 62, sm: 90 }, p: 0.5, borderRight: '1px solid #E2E8F0', borderBottom: '1px solid #E2E8F0',
                         bgcolor: isToday ? '#EFF6FF' : 'transparent', opacity: isCur ? 1 : 0.4,
                         cursor: 'pointer', '&:hover': { bgcolor: isToday ? '#DEE9F7' : '#F1F5F9' }
                       }}>
@@ -643,6 +926,9 @@ export default function AppointmentPage() {
               <Box display="flex" minWidth={700}>
                 <Box sx={{ width: 56, flexShrink: 0, borderRight: '1px solid #E2E8F0' }}>
                   <Box sx={{ height: 52, borderBottom: '1px solid #E2E8F0' }} />
+                  <Box sx={{ height: 64, borderBottom: '2px solid #E2E8F0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <Typography sx={{ fontSize: 9 }} color="text.secondary">All day</Typography>
+                  </Box>
                   {TIME_SLOTS.map(ts => (
                     <Box key={ts} sx={{ height: SLOT_HEIGHT, borderBottom: '1px solid #F1F5F9', px: 0.5, display: 'flex', alignItems: 'flex-start', pt: 0.25 }}>
                       {ts.endsWith('00') && <Typography sx={{ fontSize: 10 }} color="text.secondary">{ts}</Typography>}
@@ -652,12 +938,16 @@ export default function AppointmentPage() {
                 {getWeekDays(curDate).map((day, di) => {
                   const ds = toBKKDate(day);
                   const dayEvts = eventsOnDate(ds).filter(e => e.startTime);
+                  const allDayEvts = eventsOnDate(ds).filter(e => !e.startTime);
                   const isToday = ds === toBKKDate(new Date());
                   return (
                     <Box key={di} sx={{ flex: 1, borderRight: '1px solid #E2E8F0', minWidth: 90 }}>
                       <Box sx={{ height: 52, borderBottom: '1px solid #E2E8F0', textAlign: 'center', p: 0.5, bgcolor: isToday ? '#EFF6FF' : '#F8FAFC' }}>
                         <Typography variant="caption" display="block">{DAY_ABBR[di]}</Typography>
                         <Typography fontWeight={isToday ? 700 : 400} color={isToday ? 'primary' : 'text.primary'} sx={{ fontSize: 15 }}>{day.getDate()}</Typography>
+                      </Box>
+                      <Box sx={{ height: 64, overflowY: 'auto', borderBottom: '2px solid #E2E8F0', p: 0.25, bgcolor: '#FAFCFF' }}>
+                        {allDayEvts.map(ev => <EventChip key={ev.id} ev={ev} />)}
                       </Box>
                       <Box sx={{ position: 'relative', height: TIME_SLOTS.length * SLOT_HEIGHT }}>
                         {TIME_SLOTS.map((_, si) => <Box key={si} sx={{ height: SLOT_HEIGHT, borderBottom: '1px solid #F1F5F9' }} />)}
@@ -667,7 +957,7 @@ export default function AppointmentPage() {
                           const topPx = ((sh - 7) * 2 + (sm >= 30 ? 1 : 0)) * SLOT_HEIGHT;
                           const hPx = Math.max(((eh - 7) * 2 + (em >= 30 ? 1 : 0) - ((sh - 7) * 2 + (sm >= 30 ? 1 : 0))) * SLOT_HEIGHT, SLOT_HEIGHT);
                           return (
-                            <Box key={ev.id} onClick={() => { if (ev.sourceType === 'appointment') { setDetailId(ev.id); setDetail(null); } }}
+                            <Box key={ev.id} onClick={() => { if (ev.sourceType === 'appointment') { setDetailId(ev.id); setDetail(null); } else if (ev.sourceType === 'office_visit') { openOfficeVisit(ev.id); } }}
                               sx={{ position: 'absolute', top: topPx, left: 2, right: 2, height: hPx, bgcolor: ev.color, color: '#fff', borderRadius: 0.5, p: 0.5, fontSize: 11, fontWeight: 600, overflow: 'hidden', cursor: 'pointer', '&:hover': { opacity: 0.85 }, zIndex: 1 }}>
                               {ev.startTime} {ev.title}
                             </Box>
@@ -687,6 +977,9 @@ export default function AppointmentPage() {
               <Box display="flex" minWidth={320}>
                 <Box sx={{ width: 56, flexShrink: 0, borderRight: '1px solid #E2E8F0' }}>
                   <Box sx={{ height: 52, borderBottom: '1px solid #E2E8F0' }} />
+                  <Box sx={{ height: 72, borderBottom: '2px solid #E2E8F0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <Typography sx={{ fontSize: 9 }} color="text.secondary">All day</Typography>
+                  </Box>
                   {TIME_SLOTS.map(ts => (
                     <Box key={ts} sx={{ height: SLOT_HEIGHT, borderBottom: '1px solid #F1F5F9', px: 0.5, display: 'flex', alignItems: 'flex-start', pt: 0.25 }}>
                       {ts.endsWith('00') && <Typography sx={{ fontSize: 10 }} color="text.secondary">{ts}</Typography>}
@@ -695,7 +988,10 @@ export default function AppointmentPage() {
                 </Box>
                 <Box flex={1}>
                   <Box sx={{ height: 52, borderBottom: '1px solid #E2E8F0', p: 1, textAlign: 'center', bgcolor: '#EFF6FF' }}>
-                    <Typography fontWeight={700}>{fmtDate(curDate)}</Typography>
+                    <Typography fontWeight={700}>{formatDate(curDate)}</Typography>
+                  </Box>
+                  <Box sx={{ height: 72, overflowY: 'auto', borderBottom: '2px solid #E2E8F0', p: 0.5, bgcolor: '#FAFCFF' }}>
+                    {eventsOnDate(toBKKDate(curDate)).filter(e => !e.startTime).map(ev => <EventChip key={ev.id} ev={ev} />)}
                   </Box>
                   <Box sx={{ position: 'relative', height: TIME_SLOTS.length * SLOT_HEIGHT }}>
                     {TIME_SLOTS.map((_, si) => <Box key={si} sx={{ height: SLOT_HEIGHT, borderBottom: '1px solid #F1F5F9' }} />)}
@@ -705,7 +1001,7 @@ export default function AppointmentPage() {
                       const topPx = ((sh - 7) * 2 + (sm >= 30 ? 1 : 0)) * SLOT_HEIGHT;
                       const hPx = Math.max(((eh - 7) * 2 + (em >= 30 ? 1 : 0) - ((sh - 7) * 2 + (sm >= 30 ? 1 : 0))) * SLOT_HEIGHT, SLOT_HEIGHT);
                       return (
-                        <Box key={ev.id} onClick={() => { if (ev.sourceType === 'appointment') { setDetailId(ev.id); setDetail(null); } }}
+                        <Box key={ev.id} onClick={() => { if (ev.sourceType === 'appointment') { setDetailId(ev.id); setDetail(null); } else if (ev.sourceType === 'office_visit') { openOfficeVisit(ev.id); } }}
                           sx={{ position: 'absolute', top: topPx, left: 4, right: 4, height: hPx, bgcolor: ev.color, color: '#fff', borderRadius: 0.5, p: 1, cursor: 'pointer', '&:hover': { opacity: 0.85 }, zIndex: 1 }}>
                           <Typography variant="body2" fontWeight={700}>{ev.title}</Typography>
                           <Typography variant="caption">{ev.startTime}–{ev.endTime}{ev.meetingRoom && ` · ${ev.meetingRoom}`}</Typography>
@@ -721,9 +1017,19 @@ export default function AppointmentPage() {
       )}
 
       {/* ── LIST ── */}
+      {view === 'saleplan' && <Box sx={{ p: 2 }}><SalePlanView /></Box>}
+
+      {view === 'matrix' && <AgencyMatrixPage />}
+
+      {view === 'meetinglog' && <MeetingLogView />}
+
       {view === 'list' && (
         <Box>
           <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
+            <ResponsiveFilters
+              activeCount={[filterStatus, filterSearch, filterFrom, filterTo, filterSeller, filterAgency, filterCategory].filter(Boolean).length}
+              onClear={() => { setFilterStatus(''); setFilterSearch(''); setFilterFrom(''); setFilterTo(''); setFilterSeller(''); setFilterAgency(''); setFilterCategory(''); }}
+            >
             <Stack spacing={1.5}>
               {/* First Row: Search and Status */}
               <Box display="flex" gap={1.5} flexWrap="wrap" alignItems="flex-end">
@@ -734,7 +1040,8 @@ export default function AppointmentPage() {
                   <InputLabel>Status</InputLabel>
                   <Select value={filterStatus} label="Status" onChange={e => setFilterStatus(e.target.value)}>
                     <MenuItem value="">All</MenuItem>
-                    {Object.entries(STATUS).map(([k, v]) => <MenuItem key={k} value={k}>{v.label}</MenuItem>)}
+                    {/* Management dropdown: only these business statuses (Checked In / No Show intentionally omitted). STATUS map left intact for row chips. */}
+                    {['pending', 'confirmed', 'completed', 'cancelled'].map(k => <MenuItem key={k} value={k}>{STATUS[k].label}</MenuItem>)}
                   </Select>
                 </FormControl>
                 <TextField size="small" label="From" type="date" value={filterFrom}
@@ -764,14 +1071,14 @@ export default function AppointmentPage() {
                   <InputLabel>Category</InputLabel>
                   <Select value={filterCategory} label="Category" onChange={e => setFilterCategory(e.target.value)}>
                     <MenuItem value="">All</MenuItem>
-                    {MEETING_TYPES.map(m => <MenuItem key={m.key} value={m.key}>{m.label}</MenuItem>)}
+                    {CATEGORY_OPTIONS.map(m => <MenuItem key={m.key} value={m.key}>{m.label}</MenuItem>)}
                   </Select>
                 </FormControl>
 
                 {/* Action Buttons */}
                 <Button variant="contained" size="small" onClick={fetchList}>Search</Button>
-                <IconButton size="small" onClick={fetchList} title="Refresh"><Refresh /></IconButton>
-                <Button size="small" variant="outlined" startIcon={<Download />} onClick={() => setExportDialogOpen(true)}>Export PDF</Button>
+                <IconButton size="small" aria-label="Refresh appointments" onClick={fetchList} title="Refresh"><Refresh /></IconButton>
+                <Button size="small" variant="outlined" startIcon={<Download />} onClick={exportAppointmentReport}>Export PDF</Button>
 
                 {/* Clear/Reset Button - Show if any filters are active */}
                 {(filterStatus || filterSearch || filterFrom || filterTo || filterSeller || filterAgency || filterCategory) && (
@@ -789,43 +1096,77 @@ export default function AppointmentPage() {
                 )}
               </Box>
             </Stack>
+            </ResponsiveFilters>
           </Paper>
-          <Paper>
-            {loading ? <Box p={6} textAlign="center"><CircularProgress /></Box> : (
+          <Paper sx={{ overflowX: 'auto' }}>
+            {listError && !loading ? <Box px={2}><LoadError what="appointments" error={listError} onRetry={fetchList} /></Box>
+            : loading ? (isMobile ? <ListSkeleton /> : <Table size="small"><TableBody><TableSkeleton cols={7} /></TableBody></Table>) : (
               <>
-                <Box px={2} py={1}><Typography variant="caption" color="text.secondary">Total {apptTotal} records</Typography></Box>
-                <Table id="appointments-table" size="small">
+                <Stack direction="row" alignItems="center" justifyContent="space-between" px={2} py={1} flexWrap="wrap" gap={1}>
+                  <Typography variant="caption" color="text.secondary">
+                    Total {apptTotal} records{apptTotal > 0 ? ` · showing ${listPage * APPT_LIST_PAGE_SIZE + 1}–${Math.min((listPage + 1) * APPT_LIST_PAGE_SIZE, apptTotal)}` : ''}
+                  </Typography>
+                  <Stack direction="row" spacing={0.5} alignItems="center">
+                    <Button size="small" disabled={listPage === 0} onClick={() => setListPage(p => Math.max(0, p - 1))}>Prev</Button>
+                    <Typography variant="caption" color="text.secondary">Page {listPage + 1} / {Math.max(1, Math.ceil(apptTotal / APPT_LIST_PAGE_SIZE))}</Typography>
+                    <Button size="small" disabled={(listPage + 1) * APPT_LIST_PAGE_SIZE >= apptTotal} onClick={() => setListPage(p => p + 1)}>Next</Button>
+                  </Stack>
+                </Stack>
+                {isMobile ? (
+                  /* ── Mobile: card view ── */
+                  <Stack spacing={1} sx={{ p: 1.5 }}>
+                    {appts.length === 0 ? listEmpty : appts.map(a => (
+                      <Paper key={a.id} variant="outlined" sx={{ p: 1.5, cursor: 'pointer' }} onClick={() => openRow(a)}>
+                        <Stack direction="row" justifyContent="space-between" alignItems="flex-start" mb={0.5}>
+                          <Typography variant="body2" fontWeight={700} color="primary">{a.apptNo}</Typography>
+                          <StatusChip s={a.status} />
+                        </Stack>
+                        <Typography variant="subtitle2" fontWeight={700} noWrap>{a.agency?.name}</Typography>
+                        <Typography variant="caption" color="text.secondary" display="block">{a.agency?.code}</Typography>
+                        <Typography variant="body2" sx={{ mt: 0.5 }}>
+                          {formatDate(a.apptDate)} · {fmtTime(a.startTime)}–{fmtTime(a.endTime)}
+                        </Typography>
+                        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap mt={0.75}>
+                          <Chip label={categoryLabel(a)}
+                            size="small" sx={{ bgcolor: getColor(a.apptType, a.meetingType), color: '#fff', fontWeight: 600 }} />
+                          {a.meetingRoom && <Typography variant="caption" color="text.secondary">🚪 {a.meetingRoom}</Typography>}
+                          {a.sale?.name && <Typography variant="caption" color="text.secondary">👤 {a.sale.name}</Typography>}
+                        </Stack>
+                      </Paper>
+                    ))}
+                  </Stack>
+                ) : (
+                <Table id="appointments-table" size="small" sx={{ minWidth: 680 }}>
                   <TableHead>
-                    <TableRow sx={{ bgcolor: '#F8FAFC' }}>
-                      {['No.','Date','Time','Agency','Type','Room','Sales','Status',''].map(h => (
+                    <TableRow sx={{ bgcolor: 'action.hover' }}>
+                      {['Date','Time','Salesperson','Agency','Category','Status','Report'].map(h => (
                         <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>
                       ))}
                     </TableRow>
                   </TableHead>
                   <TableBody>
                     {appts.length === 0 ? (
-                      <TableRow><TableCell colSpan={9} align="center" sx={{ py: 6, color: 'text.secondary' }}>No appointments</TableCell></TableRow>
+                      <TableRow><TableCell colSpan={7}>{listEmpty}</TableCell></TableRow>
                     ) : appts.map(a => (
-                      <TableRow key={a.id} hover sx={{ cursor: 'pointer' }} onClick={() => { setDetailId(a.id); setDetail(null); }}>
-                        <TableCell><Typography variant="body2" fontWeight={700} color="primary">{a.apptNo}</Typography></TableCell>
-                        <TableCell><Typography variant="body2">{new Date(a.apptDate).toLocaleDateString('en-GB')}</Typography></TableCell>
-                        <TableCell><Typography variant="body2">{fmtTime(a.startTime)}–{fmtTime(a.endTime)}</Typography></TableCell>
+                      <TableRow key={a.id} hover sx={{ cursor: 'pointer' }} onClick={() => openRow(a)}>
+                        <TableCell><Typography variant="body2">{formatDate(a.apptDate)}</Typography></TableCell>
+                        <TableCell><Typography variant="body2">{a.startTime ? `${fmtTime(a.startTime)}–${fmtTime(a.endTime)}` : '—'}</Typography></TableCell>
+                        <TableCell><Typography variant="body2">{a.sale?.name ?? '—'}</Typography></TableCell>
                         <TableCell>
                           <Typography variant="body2" fontWeight={600}>{a.agency?.name}</Typography>
                           <Typography variant="caption" color="text.secondary">{a.agency?.code}</Typography>
                         </TableCell>
                         <TableCell>
-                          <Chip label={MEETING_TYPES.find(m => m.key === a.meetingType)?.label ?? a.meetingType}
+                          <Chip label={categoryLabel(a)}
                             size="small" sx={{ bgcolor: getColor(a.apptType, a.meetingType), color: '#fff', fontWeight: 600 }} />
                         </TableCell>
-                        <TableCell><Typography variant="body2">{a.meetingRoom ?? '—'}</Typography></TableCell>
-                        <TableCell><Typography variant="body2">{a.sale?.name ?? '—'}</Typography></TableCell>
                         <TableCell><StatusChip s={a.status} /></TableCell>
-                        <TableCell><Tooltip title="Details"><IconButton size="small"><Assignment /></IconButton></Tooltip></TableCell>
+                        <TableCell><Tooltip title="Report"><IconButton size="small" aria-label={`Open ${a.apptNo}`}><Assignment /></IconButton></Tooltip></TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
                 </Table>
+                )}
               </>
             )}
           </Paper>
@@ -833,8 +1174,92 @@ export default function AppointmentPage() {
       )}
 
       {/* ── ADD/EDIT DIALOGS ── */}
-      <FormDialog open={addOpen} title="Create New Appointment" onClose={() => setAddOpen(false)} onSave={handleCreate} />
-      <FormDialog open={editOpen} title="Edit Appointment" onClose={() => setEditOpen(false)} onSave={handleUpdate} />
+      {/* Called as a function (inline JSX) instead of <FormDialog/> to avoid remount + broken transitions */}
+      {FormDialog({ open: addOpen, title: 'Create New Appointment', onClose: () => setAddOpen(false), onSave: handleCreate, isNew: true })}
+      {FormDialog({ open: editOpen, title: 'Edit Appointment', onClose: () => setEditOpen(false), onSave: handleUpdate })}
+
+      {/* #8 Manage locations / Showroom */}
+      <Dialog open={locDlgOpen} onClose={() => setLocDlgOpen(false)} fullWidth maxWidth="xs">
+        <DialogTitle>Manage Locations / Showroom</DialogTitle>
+        <DialogContent dividers>
+          <Stack direction="row" spacing={1} mb={2}>
+            <TextField size="small" fullWidth label="Location name (e.g. Marina, Aree, Showroom 1)" value={newLocName}
+              onChange={(e) => setNewLocName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && newLocName.trim()) { api.post('/locations', { name: newLocName.trim() }).then(() => { setNewLocName(''); reloadLocations(); }).catch((err) => toast.error(errMsg(err))); } }} />
+            <Button variant="contained" disabled={!newLocName.trim()} onClick={() => api.post('/locations', { name: newLocName.trim() }).then(() => { setNewLocName(''); reloadLocations(); }).catch((err) => toast.error(errMsg(err)))}>Add</Button>
+          </Stack>
+          <Stack spacing={0.5}>
+            {locations.length === 0 && <Typography variant="body2" color="text.disabled">No locations yet (using defaults)</Typography>}
+            {locations.map((l) => (
+              <Stack key={l.id} direction="row" alignItems="center" spacing={1} sx={{ p: 0.5, borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } }}>
+                <Typography variant="body2" flex={1}>{l.name}</Typography>
+                <Tooltip title="Delete location"><IconButton size="small" color="error" aria-label={`Delete location ${l.name}`}
+                  onClick={async () => {
+                    if (!(await confirmAction({ title: `Delete location "${l.name}"?`, message: "It will no longer be offered as an appointment location. This can't be undone.", destructive: true }))) return;
+                    api.delete(`/locations/${l.id}`).then(reloadLocations).catch((err) => toast.error(errMsg(err)));
+                  }}><DeleteOutline fontSize="small" /></IconButton></Tooltip>
+              </Stack>
+            ))}
+          </Stack>
+        </DialogContent>
+        <DialogActions><Button onClick={() => setLocDlgOpen(false)}>Close</Button></DialogActions>
+      </Dialog>
+
+      {/* ── OFFICE VISIT DETAIL (Walk-in / customer visits office) ── */}
+      <Dialog open={!!ovDetail} maxWidth="sm" fullWidth onClose={() => setOvDetail(null)}>
+        {ovDetail && (
+          <>
+            <DialogTitle sx={{ pr: 6 }}>
+              {purposeEmoji(ovDetail.purpose)} {ovDetail.customerName}
+              <Chip size="small" label={purposeLabel(ovDetail.purpose)} sx={{ ml: 1 }} variant="outlined" />
+              <IconButton aria-label="Close" onClick={() => setOvDetail(null)} sx={{ position: 'absolute', right: 8, top: 8 }}><Close /></IconButton>
+            </DialogTitle>
+            <DialogContent dividers>
+              <Stack spacing={1}>
+                <Typography variant="body2" color="text.secondary">{ovDetail.visitNo} · {formatDateTime(ovDetail.visitAt)}</Typography>
+                {ovDetail.agencyName && <Typography variant="body2">🏢 {ovDetail.agencyName}</Typography>}
+                {ovDetail.saleName && <Typography variant="body2">👤 Sales: {ovDetail.saleName}</Typography>}
+                {ovDetail.customerPhone && <Typography variant="body2">📞 {ovDetail.customerPhone}</Typography>}
+                {ovDetail.note && <Typography variant="body2">📝 {ovDetail.note}</Typography>}
+                {ovDetail.result && <Typography variant="body2">✅ Result: {ovDetail.result}</Typography>}
+                {ovDetail.nextAction && <Typography variant="body2">➡️ Next appointment: {ovDetail.nextAction}</Typography>}
+                <Typography variant="body2" color="text.secondary">Recorded by: {ovDetail.createdByName ?? '-'} · {ovDetail.status === 'completed' ? 'Completed' : 'Checked In'}</Typography>
+                {ovDetail.photos?.length > 0 && (
+                  <>
+                    <Divider sx={{ my: 1 }} />
+                    <Typography variant="subtitle2">📷 Photos ({ovDetail.photos.length})</Typography>
+                    <Grid container spacing={1}>
+                      {ovDetail.photos.map((ph, i) => (
+                        <Grid item xs={6} sm={4} key={i}>
+                          <Box component="a" href={ph.url} target="_blank" rel="noreferrer"
+                            sx={{ display: 'block', position: 'relative', pt: '100%', borderRadius: 1, overflow: 'hidden', border: '1px solid', borderColor: 'divider' }}>
+                            <Box component="img" src={ph.url} alt={ph.name}
+                              sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+                          </Box>
+                        </Grid>
+                      ))}
+                    </Grid>
+                  </>
+                )}
+              </Stack>
+            </DialogContent>
+            <DialogActions><Button onClick={() => setOvDetail(null)}>Close</Button></DialogActions>
+          </>
+        )}
+      </Dialog>
+
+      {/* ── PLAN QUICK-EDIT (site-visit plan clicked in calendar) ── */}
+      {planEditId && (
+        <PlanQuickEditDialog planId={planEditId}
+          onClose={() => setPlanEditId(null)}
+          onSaved={() => { setPlanEditId(null); fetchEvents(); fetchDashboard(); }} />
+      )}
+
+      {/* ── TASK QUICK-EDIT (task clicked in calendar) — docx 114 ── */}
+      {taskEdit && (
+        <TaskQuickEditDialog task={taskEdit}
+          onClose={() => setTaskEdit(null)}
+          onSaved={() => { setTaskEdit(null); fetchEvents(); fetchDashboard(); }} />
+      )}
 
       {/* ── DETAIL DIALOG ── */}
       {detailId && (
@@ -845,15 +1270,20 @@ export default function AppointmentPage() {
                 <Typography fontWeight={700}>{detail?.apptNo ?? '...'}</Typography>
                 {detail && <StatusChip s={detail.status} />}
               </Box>
-              <IconButton onClick={() => { setDetailId(null); setDetail(null); }}><Close /></IconButton>
+              <IconButton aria-label="Close" onClick={() => { setDetailId(null); setDetail(null); }}><Close /></IconButton>
             </Box>
           </DialogTitle>
           {!detail ? (
-            <DialogContent><Box p={4} textAlign="center"><CircularProgress /></Box></DialogContent>
+            <DialogContent>
+              {detailError
+                ? <LoadError compact what="this appointment" error={detailError} onRetry={() => fetchDetail(detailId)} />
+                : <Box p={4} textAlign="center"><CircularProgress /></Box>}
+            </DialogContent>
           ) : (
             <>
               <DialogContent dividers>
                 <Stack spacing={1.5}>
+                  {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
                   <Box display="flex" gap={1} alignItems="center">
                     <Business sx={{ color: 'text.secondary', fontSize: 20 }} />
                     <Box>
@@ -864,7 +1294,7 @@ export default function AppointmentPage() {
                   <Box display="flex" gap={1} alignItems="center">
                     <Schedule sx={{ color: 'text.secondary', fontSize: 20 }} />
                     <Typography variant="body2">
-                      {new Date(detail.apptDate).toLocaleDateString('en-GB', { dateStyle: 'long', timeZone: 'Asia/Bangkok' })} · {fmtTime(detail.startTime)} – {fmtTime(detail.endTime)}
+                      {formatDate(detail.apptDate, { dateStyle: 'long', timeZone: 'Asia/Bangkok' })} · {fmtTime(detail.startTime)} – {fmtTime(detail.endTime)}
                     </Typography>
                   </Box>
                   {detail.meetingRoom && (
@@ -889,7 +1319,7 @@ export default function AppointmentPage() {
                   {detail.purpose && <Typography variant="body2"><strong>Purpose:</strong> {detail.purpose}</Typography>}
                   {detail.checkInAt && (
                     <Alert severity="success" sx={{ py: 0.5 }}>
-                      Check-in: {new Date(detail.checkInAt).toLocaleString('en-GB', { timeZone: 'Asia/Bangkok' })}
+                      Check-in: {formatDate(detail.checkInAt, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' })}
                       {detail.receptionName && ` · Received by: ${detail.receptionName}`}
                       {detail.meetingRoomActual && ` · ${detail.meetingRoomActual}`}
                     </Alert>
@@ -922,23 +1352,26 @@ export default function AppointmentPage() {
                   <>
                     <Button size="small" variant="contained" color="success" onClick={() => handleAction('complete')} disabled={saving}>✅ Complete</Button>
                     <Button size="small" variant="outlined" startIcon={<Assignment />}
-                      onClick={() => { setReportForm({ topics: detail.report?.topics ?? '', promotions: detail.report?.promotions ?? '', projects: detail.report?.projects ?? '', newLeads: detail.report?.newLeads ?? 0, salesOpportunity: detail.report?.salesOpportunity ?? '', interestScore: detail.report?.interestScore ?? 3, nextApptDate: '', remarks: detail.report?.remarks ?? '' }); setReportOpen(true); }}>
+                      onClick={() => openReportForm({ purpose: detail.report?.purpose ?? '', attendees: detail.report?.attendees ?? '', result: detail.report?.result ?? '', nextAction: detail.report?.nextAction ?? '', topics: detail.report?.topics ?? '', promotions: detail.report?.promotions ?? '', projects: detail.report?.projects ?? '', newLeads: detail.report?.newLeads ?? 0, salesOpportunity: detail.report?.salesOpportunity ?? '', interestScore: detail.report?.interestScore ?? 3, nextApptDate: '', remarks: detail.report?.remarks ?? '' })}>
                       Save Meeting Notes
                     </Button>
                   </>
                 )}
                 {detail.status === 'completed' && (
                   <Button size="small" variant="outlined" startIcon={<Assignment />}
-                    onClick={() => { setReportForm({ topics: detail.report?.topics ?? '', promotions: detail.report?.promotions ?? '', projects: detail.report?.projects ?? '', newLeads: detail.report?.newLeads ?? 0, salesOpportunity: detail.report?.salesOpportunity ?? '', interestScore: detail.report?.interestScore ?? 3, nextApptDate: '', remarks: detail.report?.remarks ?? '' }); setReportOpen(true); }}>
+                    onClick={() => openReportForm({ purpose: detail.report?.purpose ?? '', attendees: detail.report?.attendees ?? '', result: detail.report?.result ?? '', nextAction: detail.report?.nextAction ?? '', topics: detail.report?.topics ?? '', promotions: detail.report?.promotions ?? '', projects: detail.report?.projects ?? '', newLeads: detail.report?.newLeads ?? 0, salesOpportunity: detail.report?.salesOpportunity ?? '', interestScore: detail.report?.interestScore ?? 3, nextApptDate: '', remarks: detail.report?.remarks ?? '' })}>
                     {detail.report ? 'Edit Report' : 'Save Meeting Notes'}
                   </Button>
                 )}
                 {isCloser && ['pending', 'confirmed', 'checked_in'].includes(detail.status) && (
-                  <Button size="small" color="error" onClick={() => { if (window.confirm('Confirm cancellation?')) handleAction('cancel', { reason: '' }); }}>Cancel Appointment</Button>
+                  <Button size="small" color="error" onClick={async () => {
+                    if (await confirmAction({ title: 'Cancel this appointment?', message: 'The appointment will be marked Cancelled.', confirmLabel: 'Cancel appointment', cancelLabel: 'Keep appointment', destructive: true })) handleAction('cancel', { reason: '' });
+                  }}>Cancel Appointment</Button>
                 )}
                 {isAdmin && (
                   <Button size="small" startIcon={<Edit />} onClick={openEdit}>Edit</Button>
                 )}
+                <Button size="small" startIcon={<AccountTree />} onClick={() => setWorkflowOpen(true)}>Create Task/Workflow</Button>
               </DialogActions>
             </>
           )}
@@ -950,11 +1383,12 @@ export default function AppointmentPage() {
         <DialogTitle>
           <Box display="flex" justifyContent="space-between">
             <Typography fontWeight={700}>Agency Check-In</Typography>
-            <IconButton onClick={() => setCheckinOpen(false)}><Close /></IconButton>
+            <IconButton aria-label="Close" onClick={() => setCheckinOpen(false)}><Close /></IconButton>
           </Box>
         </DialogTitle>
         <DialogContent dividers>
           <Stack spacing={2} mt={0.5}>
+            {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
             <TextField size="small" fullWidth label="Receptionist Name" value={checkinForm.receptionName}
               onChange={e => setCheckinForm(f => ({ ...f, receptionName: e.target.value }))} />
             <FormControl size="small" fullWidth>
@@ -976,15 +1410,41 @@ export default function AppointmentPage() {
       </Dialog>
 
       {/* ── MEETING REPORT DIALOG ── */}
-      <Dialog open={reportOpen} maxWidth="sm" fullWidth onClose={() => setReportOpen(false)}>
+      {workflowOpen && detail && (
+        <CreateWorkflowDialog
+          entityType="appointment"
+          entityId={detail.id}
+          entityName={detail.agency?.name ?? 'Appointment'}
+          agencyId={detail.agency?.id}
+          onClose={() => setWorkflowOpen(false)}
+        />
+      )}
+      <Dialog open={reportOpen} maxWidth="sm" fullWidth onClose={guardReport(() => setReportOpen(false))}>
         <DialogTitle>
           <Box display="flex" justifyContent="space-between">
             <Typography fontWeight={700}>Meeting Notes</Typography>
-            <IconButton onClick={() => setReportOpen(false)}><Close /></IconButton>
+            <IconButton aria-label="Close" onClick={guardReport(() => setReportOpen(false))}><Close /></IconButton>
           </Box>
         </DialogTitle>
         <DialogContent dividers>
+          {error && <Alert severity="error" onClose={() => setError('')} sx={{ mb: 2 }}>{error}</Alert>}
           <Grid container spacing={2} mt={0}>
+            <Grid item xs={12}>
+              <TextField size="small" fullWidth label="Purpose" value={reportForm.purpose}
+                onChange={e => setReportForm(f => ({ ...f, purpose: e.target.value }))} multiline rows={2} placeholder="This meeting is for..." />
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <TextField size="small" fullWidth label="Attendees" value={reportForm.attendees}
+                onChange={e => setReportForm(f => ({ ...f, attendees: e.target.value }))} placeholder="Attendee names (comma-separated)" />
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <TextField size="small" fullWidth label="Next Action" value={reportForm.nextAction}
+                onChange={e => setReportForm(f => ({ ...f, nextAction: e.target.value }))} />
+            </Grid>
+            <Grid item xs={12}>
+              <TextField size="small" fullWidth label="Result" value={reportForm.result}
+                onChange={e => setReportForm(f => ({ ...f, result: e.target.value }))} multiline rows={2} />
+            </Grid>
             <Grid item xs={12}>
               <TextField size="small" fullWidth label="Topics Discussed" value={reportForm.topics}
                 onChange={e => setReportForm(f => ({ ...f, topics: e.target.value }))} multiline rows={2} />
@@ -1022,7 +1482,7 @@ export default function AppointmentPage() {
           </Grid>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setReportOpen(false)}>Cancel</Button>
+          <Button onClick={guardReport(() => setReportOpen(false))}>Cancel</Button>
           <Button variant="contained" onClick={handleReport} disabled={saving}>
             {saving ? <CircularProgress size={20} /> : 'Save'}
           </Button>
@@ -1033,33 +1493,33 @@ export default function AppointmentPage() {
         open={exportDialogOpen}
         onClose={() => setExportDialogOpen(false)}
         employees={userOpts.map(u => ({ id: u.id, name: u.name }))}
-        tableId="appointments-table"
-        filename="activity-calendar"
+        activities={events}
+        defaultDate={toBKKDate(curDate)}
       />
 
       {/* Day Detail Modal */}
       <Dialog open={dayDetailOpen} maxWidth="sm" fullWidth onClose={() => setDayDetailOpen(false)}>
         <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Typography fontWeight={700}>Tasks for {dayDetailDate ? new Date(dayDetailDate).toLocaleDateString('th-TH', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) : ''}</Typography>
-          <IconButton onClick={() => setDayDetailOpen(false)} size="small"><Close /></IconButton>
+          <Typography fontWeight={700}>Tasks for {dayDetailDate ? formatDate(dayDetailDate, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) : ''}</Typography>
+          <IconButton aria-label="Close" onClick={() => setDayDetailOpen(false)} size="small"><Close /></IconButton>
         </DialogTitle>
         <DialogContent>
           {dayDetailEvents.length === 0 ? (
-            <Typography color="text.secondary" textAlign="center" py={3}>No appointments for this day</Typography>
+            <EmptyState title="No appointments for this day" message="Pick another day on the calendar." />
           ) : (
             <Stack spacing={1.5}>
               {dayDetailEvents.map(ev => (
-                <Paper key={ev.id} sx={{ p: 1.5, bgcolor: '#F8FAFC', borderLeft: `4px solid ${ev.color}` }}>
+                <Paper key={ev.id} sx={{ p: 1.5, bgcolor: 'action.hover', borderLeft: `4px solid ${ev.color}` }}>
                   <Box display="flex" justifyContent="space-between" alignItems="start" gap={1}>
                     <Box flex={1}>
-                      <Typography variant="subtitle2" fontWeight={700}>{ev.agencyName}</Typography>
-                      <Typography variant="caption" color="text.secondary">{ev.startTime} • {ev.title}</Typography>
+                      <Typography variant="subtitle2" fontWeight={700}>{ev.sourceType === 'office_visit' ? `🏢 ${ev.customerName || ev.title}` : ev.agencyName}</Typography>
+                      <Typography variant="caption" color="text.secondary">{ev.startTime} • {ev.title}{ev.photoCount ? ` • 📷 ${ev.photoCount}` : ''}</Typography>
                       {ev.saleName && <Typography variant="caption" display="block" color="text.secondary">👤 {ev.saleName}</Typography>}
                     </Box>
                     <Button
                       size="small"
                       variant="outlined"
-                      onClick={() => { setDetailId(ev.id); setDayDetailOpen(false); setDetail(null); }}
+                      onClick={() => { if (ev.sourceType === 'office_visit') { openOfficeVisit(ev.id); setDayDetailOpen(false); } else { setDetailId(ev.id); setDayDetailOpen(false); setDetail(null); } }}
                     >
                       View
                     </Button>
@@ -1071,45 +1531,122 @@ export default function AppointmentPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Agency Detail Modal */}
-      <Dialog open={agencyDetailOpen} maxWidth="sm" fullWidth onClose={() => setAgencyDetailOpen(false)}>
-        <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Typography fontWeight={700}>Agency Details</Typography>
-          <IconButton onClick={() => setAgencyDetailOpen(false)} size="small"><Close /></IconButton>
-        </DialogTitle>
-        <DialogContent>
-          {selectedAgencyId ? (
-            <Stack spacing={1.5}>
-              {agencyOpts.find(a => a.id === selectedAgencyId) && (
-                <>
-                  <Box>
-                    <Typography variant="caption" color="text.secondary" display="block">Agency Name</Typography>
-                    <Typography fontWeight={700}>{agencyOpts.find(a => a.id === selectedAgencyId)?.name}</Typography>
-                  </Box>
-                  <Box>
-                    <Typography variant="caption" color="text.secondary" display="block">Agency Code</Typography>
-                    <Typography>{agencyOpts.find(a => a.id === selectedAgencyId)?.code}</Typography>
-                  </Box>
-                  {agencyOpts.find(a => a.id === selectedAgencyId)?.phone && (
-                    <Box>
-                      <Typography variant="caption" color="text.secondary" display="block">Phone</Typography>
-                      <Typography>{agencyOpts.find(a => a.id === selectedAgencyId)?.phone}</Typography>
-                    </Box>
-                  )}
-                  {agencyOpts.find(a => a.id === selectedAgencyId)?.managerName && (
-                    <Box>
-                      <Typography variant="caption" color="text.secondary" display="block">Manager</Typography>
-                      <Typography>{agencyOpts.find(a => a.id === selectedAgencyId)?.managerName}</Typography>
-                    </Box>
-                  )}
-                </>
-              )}
-            </Stack>
-          ) : (
-            <Typography color="text.secondary">Loading...</Typography>
-          )}
-        </DialogContent>
-      </Dialog>
+      {/* การ์ด agency ตัวเต็ม — ของเดิมโชว์แค่ 4 ฟิลด์จากข้อมูลที่ preload ไว้ */}
+      <AgencyCard agencyId={agencyDetailOpen ? selectedAgencyId : null} onClose={() => setAgencyDetailOpen(false)} />
+
+      <ReasonDialog
+        open={!!deleteTarget}
+        title={`Delete appointment ${deleteTarget?.apptNo ?? ''}?`}
+        label="Reason"
+        description={`${deleteTarget?.agency?.name ? `${deleteTarget.agency.name}\n\n` : ''}The appointment is hidden from every page and report, but the system keeps a record that you deleted it.`}
+        confirmLabel="Delete"
+        destructive
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={confirmDeleteAppt}
+      />
+
     </Box>
+  );
+}
+
+// แก้ site-visit plan จากปฏิทินโดยตรง — อัปเดตสถานะ + เลื่อนวัน (docx 114)
+const PLAN_STATUSES = ['pending', 'waiting_confirmation', 'confirmed', 'on_route', 'done', 'rescheduled', 'cancelled'];
+function PlanQuickEditDialog({ planId, onClose, onSaved }: { planId: string; onClose: () => void; onSaved: () => void }) {
+  const [plan, setPlan] = useState<any>(null);
+  const [status, setStatus] = useState('');
+  const [newDate, setNewDate] = useState('');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  useEffect(() => {
+    api.get(`/visits/plans/${planId}`).then((r) => {
+      setPlan(r.data);
+      setStatus(r.data?.status ?? 'pending');
+      setNewDate(r.data?.planDate ? String(r.data.planDate).slice(0, 10) : '');
+    }).catch((e) => setErr(e?.response?.data?.message ?? 'Load failed'));
+  }, [planId]);
+
+  const saveStatus = async () => {
+    setBusy(true); setErr('');
+    try { await api.patch(`/visits/plans/${planId}/status`, { status }); onSaved(); }
+    catch (e: any) { setErr(e?.response?.data?.message ?? 'Save failed'); setBusy(false); }
+  };
+  const reschedule = async () => {
+    if (!newDate) return;
+    setBusy(true); setErr('');
+    try { await api.post(`/visits/plans/${planId}/reschedule`, { reason: reason || 'Rescheduled from calendar', newDate: new Date(newDate).toISOString() }); onSaved(); }
+    catch (e: any) { setErr(e?.response?.data?.message ?? 'Reschedule failed'); setBusy(false); }
+  };
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
+      <DialogTitle>Edit plan{plan?.agency?.name ? ` — ${plan.agency.name}` : ''}</DialogTitle>
+      <DialogContent dividers>
+        {!plan && !err && <Typography variant="body2" color="text.secondary">Loading…</Typography>}
+        {plan && (
+          <Stack spacing={2} sx={{ mt: 0.5 }}>
+            <Typography variant="caption" color="text.secondary">
+              {plan.planDate ? formatDate(plan.planDate) : ''}{plan.note ? ` · ${plan.note}` : ''}
+            </Typography>
+            <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} fullWidth>
+              {PLAN_STATUSES.map((s) => <MenuItem key={s} value={s}>{statusLabel(s)}</MenuItem>)}
+            </TextField>
+            <Button variant="contained" size="small" disabled={busy || status === plan.status} onClick={saveStatus}>Update status</Button>
+            <Divider>reschedule</Divider>
+            <TextField type="date" size="small" label="New date" InputLabelProps={{ shrink: true }} value={newDate} onChange={(e) => setNewDate(e.target.value)} fullWidth />
+            <TextField size="small" label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} fullWidth />
+            <Button variant="outlined" size="small" disabled={busy || !newDate} onClick={reschedule}>Move date</Button>
+            {err && <Typography variant="caption" color="error">{err}</Typography>}
+          </Stack>
+        )}
+      </DialogContent>
+      <DialogActions><Button onClick={onClose}>Close</Button></DialogActions>
+    </Dialog>
+  );
+}
+
+// แก้ task จากปฏิทินโดยตรง — อัปเดตสถานะ + เลื่อนวัน (docx 114)
+const TASK_STATUSES = ['pending', 'in_progress', 'done', 'cancelled'];
+function TaskQuickEditDialog({ task, onClose, onSaved }: { task: { id: string; title: string; status: string; date: string }; onClose: () => void; onSaved: () => void }) {
+  const [status, setStatus] = useState(task.status || 'pending');
+  const [dueDate, setDueDate] = useState(task.date || '');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  const save = async () => {
+    setBusy(true); setErr('');
+    try {
+      await api.patch(`/tasks/${task.id}`, { status, dueDate: dueDate || undefined });
+      onSaved();
+    } catch (e: any) { setErr(e?.response?.data?.message ?? 'Save failed'); setBusy(false); }
+  };
+  const markDone = async () => {
+    setBusy(true); setErr('');
+    try { await api.patch(`/tasks/${task.id}`, { status: 'done' }); onSaved(); }
+    catch (e: any) { setErr(e?.response?.data?.message ?? 'Save failed'); setBusy(false); }
+  };
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
+      <DialogTitle sx={{ pr: 6 }}>Edit task
+        <IconButton aria-label="Close" onClick={onClose} sx={{ position: 'absolute', right: 8, top: 8 }}><Close /></IconButton>
+      </DialogTitle>
+      <DialogContent dividers>
+        <Stack spacing={2} sx={{ mt: 0.5 }}>
+          <Typography variant="body2" fontWeight={600}>{task.title.replace(/^📋\s*/, '')}</Typography>
+          <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} fullWidth>
+            {TASK_STATUSES.map((s) => <MenuItem key={s} value={s}>{statusLabel(s)}</MenuItem>)}
+          </TextField>
+          <TextField type="date" size="small" label="Due date" InputLabelProps={{ shrink: true }} value={dueDate} onChange={(e) => setDueDate(e.target.value)} fullWidth />
+          {err && <Typography variant="caption" color="error">{err}</Typography>}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Close</Button>
+        <Button color="success" disabled={busy} onClick={markDone}>Mark done</Button>
+        <Button variant="contained" disabled={busy} onClick={save}>Save</Button>
+      </DialogActions>
+    </Dialog>
   );
 }

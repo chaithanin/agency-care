@@ -32,6 +32,13 @@ export class TaskController {
     return this.service.summary(user);
   }
 
+  /** ดูว่าการเตือนงานค้าง 09:00 จะส่งหาใครบ้าง — ไม่ส่งข้อความจริง */
+  @Roles('admin', 'manager', 'super_admin')
+  @Get('reminder-preview')
+  reminderPreview(@Query('date') date?: string) {
+    return this.service.sendDailyTaskReminders(date, true);
+  }
+
   @Patch(':id')
   update(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: UpdateTaskDto) {
     return this.service.update(user, id, dto);

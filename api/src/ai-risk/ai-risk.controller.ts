@@ -165,22 +165,22 @@ export class AiRiskController {
       const riskLevel = calcRiskLevel(riskScore);
 
       const factors = [
-        { name: 'ยอดขาย', detail: dsSale < 9999 ? `${dsSale} วันที่แล้ว` : 'ไม่มีข้อมูล', score: f1, weight: 25 },
-        { name: 'เข้าเยี่ยม', detail: dsVisit < 9999 ? `${dsVisit} วันที่แล้ว` : 'ไม่มีข้อมูล', score: f2, weight: 20 },
-        { name: 'โทร Follow-up', detail: dsCall < 9999 ? `${dsCall} วันที่แล้ว` : 'ไม่มีข้อมูล', score: f3, weight: 15 },
-        { name: 'สัญญา', detail: a.agreementExpiry ? (duContract < 0 ? 'หมดแล้ว' : `เหลือ ${duContract} วัน`) : 'ไม่มีสัญญา', score: Math.min(15, f4), weight: 15 },
-        { name: 'ความถี่เยี่ยม', detail: `${doneMonth}/${expected} ครั้งเดือนนี้`, score: f5, weight: 10 },
-        { name: 'คะแนน Agency', detail: avgScore !== null ? `${Math.round(avgScore)}/100${scoreTrend < -5 ? ' ↓' : scoreTrend > 5 ? ' ↑' : ''}` : 'ไม่มีข้อมูล', score: Math.min(15, f6), weight: 15 },
+        { name: 'Sales', detail: dsSale < 9999 ? `${dsSale} days ago` : 'No data', score: f1, weight: 25 },
+        { name: 'Visits', detail: dsVisit < 9999 ? `${dsVisit} days ago` : 'No data', score: f2, weight: 20 },
+        { name: 'Follow-up call', detail: dsCall < 9999 ? `${dsCall} days ago` : 'No data', score: f3, weight: 15 },
+        { name: 'Contract', detail: a.agreementExpiry ? (duContract < 0 ? 'Expired' : `${duContract} days left`) : 'No contract', score: Math.min(15, f4), weight: 15 },
+        { name: 'Visit frequency', detail: `${doneMonth}/${expected} this month`, score: f5, weight: 10 },
+        { name: 'Agency score', detail: avgScore !== null ? `${Math.round(avgScore)}/100${scoreTrend < -5 ? ' ↓' : scoreTrend > 5 ? ' ↑' : ''}` : 'No data', score: Math.min(15, f6), weight: 15 },
       ];
 
       const recommendations: string[] = [];
-      if (f1 >= 15) recommendations.push('เสนอ Promotion พิเศษ');
-      if (f2 >= 12) recommendations.push('เข้าเยี่ยมภายใน 7 วัน');
-      if (f3 >= 8) recommendations.push('โทร Follow-up ด่วน');
-      if (Math.min(15, f4) >= 10) recommendations.push('ติดต่อต่อสัญญา');
-      if (f5 >= 7) recommendations.push('เพิ่มความถี่ Site Visit');
-      if (riskLevel === 'critical' || riskLevel === 'high') recommendations.push('นัด Training');
-      if (!recommendations.length) recommendations.push('ติดตามสถานการณ์');
+      if (f1 >= 15) recommendations.push('Offer a special promotion');
+      if (f2 >= 12) recommendations.push('Visit within 7 days');
+      if (f3 >= 8) recommendations.push('Urgent follow-up call');
+      if (Math.min(15, f4) >= 10) recommendations.push('Contact for renewal');
+      if (f5 >= 7) recommendations.push('Increase site visit frequency');
+      if (riskLevel === 'critical' || riskLevel === 'high') recommendations.push('Schedule Training');
+      if (!recommendations.length) recommendations.push('Monitor the situation');
 
       return {
         id: a.id, name: a.name, code: a.code,
@@ -310,20 +310,20 @@ export class AiRiskController {
       const riskLevel = calcRiskLevel(riskScore);
 
       const issues: string[] = [];
-      if (overdueCount > 10) issues.push(`Task ค้าง ${overdueCount} งาน`);
-      if (visitRate < 0.7) issues.push(`Site Visit ทำได้ ${Math.round(visitRate * 100)}%`);
-      if (confirmRate < 0.6) issues.push(`Call Confirm ต่ำ ${Math.round(confirmRate * 100)}%`);
-      if (checkinRate < 0.5 && done > 0) issues.push('Check-in GPS ต่ำ');
+      if (overdueCount > 10) issues.push(`${overdueCount} overdue task(s)`);
+      if (visitRate < 0.7) issues.push(`Site Visit ${Math.round(visitRate * 100)}%`);
+      if (confirmRate < 0.6) issues.push(`Low Call Confirm ${Math.round(confirmRate * 100)}%`);
+      if (checkinRate < 0.5 && done > 0) issues.push('Low GPS check-in rate');
       if (kpiVisitRate !== null && kpiVisitRate < 0.7) issues.push(`KPI Visit ${Math.round(kpiVisitRate * 100)}%`);
-      if (!issues.length) issues.push('อยู่ในเกณฑ์ดี');
+      if (!issues.length) issues.push('In good standing');
 
       const recommendations: string[] = [];
-      if (f1 >= 20) recommendations.push('จัดลำดับ Task ใหม่');
-      if (f2 >= 15) recommendations.push('ลดพื้นที่รับผิดชอบชั่วคราว');
-      if (f3 >= 12) recommendations.push('เพิ่ม Training การโทร');
-      if (riskLevel === 'critical') recommendations.push('Closer Coaching ด่วน');
-      if (riskLevel === 'high') recommendations.push('ประชุม 1-on-1');
-      if (!recommendations.length) recommendations.push('ติดตามปกติ');
+      if (f1 >= 20) recommendations.push('Re-prioritize tasks');
+      if (f2 >= 15) recommendations.push('Temporarily reduce coverage area');
+      if (f3 >= 12) recommendations.push('Add calling training');
+      if (riskLevel === 'critical') recommendations.push('Urgent Closer Coaching');
+      if (riskLevel === 'high') recommendations.push('1-on-1 meeting');
+      if (!recommendations.length) recommendations.push('Normal monitoring');
 
       return {
         employeeId: emp.id,
@@ -333,11 +333,11 @@ export class AiRiskController {
         zone: emp.zone,
         performanceScore, riskScore, riskLevel,
         factors: [
-          { name: 'Task ค้าง', detail: `${overdueCount} งาน`, score: f1, weight: 30 },
+          { name: 'Overdue tasks', detail: `${overdueCount} task(s)`, score: f1, weight: 30 },
           { name: 'Site Visit', detail: `${done}/${planned} (${Math.round(visitRate * 100)}%)`, score: f2, weight: 25 },
           { name: 'Call Confirm', detail: `${Math.round(confirmRate * 100)}%`, score: f3, weight: 20 },
           { name: 'GPS Check-in', detail: `${Math.round(checkinRate * 100)}%`, score: f4, weight: 15 },
-          { name: 'KPI', detail: kpiVisitRate !== null ? `${Math.round(kpiVisitRate * 100)}%` : 'ไม่มีข้อมูล', score: f5, weight: 10 },
+          { name: 'KPI', detail: kpiVisitRate !== null ? `${Math.round(kpiVisitRate * 100)}%` : 'No data', score: f5, weight: 10 },
         ],
         issues, recommendations,
         stats: { planned, done, confirmed, overdueCount, totalOpen, checkins },
@@ -371,19 +371,19 @@ export class AiRiskController {
     const recommendations: string[] = [];
     const criticalAgencies = agencyResult.items.filter(a => a.riskLevel === 'critical');
     if (criticalAgencies.length) {
-      recommendations.push(`Agency ${criticalAgencies.length} ราย อยู่ในสถานะ Critical — ต้องการความสนใจทันที`);
+      recommendations.push(`${criticalAgencies.length} agencies are Critical — need immediate attention`);
     }
     const noVisit45 = agencyResult.items.filter(a => (a.daysSinceLastVisit ?? 0) > 45);
     if (noVisit45.length) {
-      recommendations.push(`Agency VIP ${noVisit45.length} ราย ไม่ได้รับการเยี่ยมเกิน 45 วัน ควรเพิ่ม Priority`);
+      recommendations.push(`${noVisit45.length} VIP agencies not visited in 45+ days — raise Priority`);
     }
     const heavyTask = saleResult.items.filter(s => s.stats.overdueCount > 20);
     if (heavyTask.length) {
-      recommendations.push(`Sale ${heavyTask.length} คน มีงานค้างเกิน 20 งาน ควรปรับตารางงานใหม่`);
+      recommendations.push(`${heavyTask.length} sales have 20+ overdue tasks — rebalance workload`);
     }
     const lowKpi = saleResult.items.filter(s => s.kpi && (s.kpi.visitTarget ?? 0) > 0 && (s.kpi.visitActual ?? 0) / (s.kpi.visitTarget ?? 1) < 0.6);
     if (lowKpi.length) {
-      recommendations.push(`Sale ${lowKpi.length} คน KPI Site Visit ต่ำกว่า 60% ควรเร่งวางแผน`);
+      recommendations.push(`${lowKpi.length} sales below 60% Site Visit KPI — accelerate planning`);
     }
 
     return {

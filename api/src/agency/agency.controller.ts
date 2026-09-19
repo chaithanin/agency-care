@@ -1,25 +1,117 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Res, UseInterceptors, UploadedFile, BadRequestException } from '@nestjs/common';
+import { Response } from 'express';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
 import { AgencyService } from './agency.service';
 import { AgencyScoreService } from './agency-score.service';
 import { CreateAgencyDto, UpdateAgencyDto } from './dto/agency.dto';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
+import { StorageService } from '../storage/storage.service';
 
 @Controller('agencies')
 export class AgencyController {
   constructor(
     private service: AgencyService,
     private agencyScoreService: AgencyScoreService,
+    private storage: StorageService,
   ) {}
 
-  // อ่านได้ทุก role (เซลส์ต้องเห็น agency ที่ตัวเองดูแล)
+  // อัพโหลดเอกสารสัญญาของ agency → เก็บใน private bucket (คืน object path ไม่ใช่ public URL)
+  @Post(':id/agreement-file')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } }))
+  async uploadAgreementFile(@Param('id') id: string, @UploadedFile() file: Express.Multer.File) {
+    if (!file) throw new BadRequestException('Please attach a file');
+    const { path } = await this.storage.savePrivate(file, 'agreements');
+    return this.service.addAgreementFile(id, { name: file.originalname, path, type: file.mimetype, size: file.size });
+  }
+
+  // ดาวน์โหลดเอกสารสัญญา — proxy ผ่าน backend (auth-gated, ไม่เปิด public)
+  @Get(':id/agreement-file/download')
+  async downloadAgreementFile(@CurrentUser() user: RequestUser, @Param('id') id: string, @Query('path') path: string, @Res() res: Response) {
+    if (!path) throw new BadRequestException('missing path');
+    // ยืนยันว่า path เป็นของ agency นี้จริง (กันเดา path) + สิทธิ์เข้าถึง agency
+    const ok = await this.service.agencyHasFile(id, path, user);
+    if (!ok) throw new BadRequestException('File not found');
+    const { buffer, contentType } = await this.storage.getPrivate(path);
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', 'inline');
+    res.send(buffer);
+  }
+
+  @Delete(':id/agreement-file')
+  removeAgreementFile(@Param('id') id: string, @Body() body: { path: string }) {
+    return this.service.removeAgreementFile(id, body.path);
+  }
+
+  /**
+   * รูป agency — อัปโหลดได้หลายรูป (JPG/JPEG/PNG/WEBP)
+   * คืน { url, name } ให้ฟอร์มถือไว้ แล้วบันทึกพร้อมตัว agency
+   */
+  @Post('photos/upload')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: 10 * 1024 * 1024 },
+      fileFilter: (_req, file, cb) =>
+        cb(null, /^image\/(jpe?g|png|webp)$/i.test(file.mimetype)),
+    }),
+  )
+  async uploadAgencyPhoto(@UploadedFile() file?: Express.Multer.File) {
+    if (!file) throw new BadRequestException('Please attach a JPG, JPEG, PNG or WEBP image');
+    const url = await this.storage.save(file, 'agency-photos');
+    return { url, name: file.originalname };
+  }
+
+  /** หัวข้อ 3-6 ครบหรือยัง — Matrix ใช้ตรวจก่อนให้วางแผน */
+  @Get(':id/profile-status')
+  profileStatus(@Param('id') id: string) {
+    return this.service.profileStatus(id);
+  }
+
+  // Original message attachment (register contact) — 1 ไฟล์/agency
+  @Post(':id/original-message-file')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } }))
+  async uploadOriginalMessageFile(@Param('id') id: string, @UploadedFile() file: Express.Multer.File) {
+    if (!file) throw new BadRequestException('Please attach a file');
+    const { path } = await this.storage.savePrivate(file, 'original-messages');
+    return this.service.setOriginalMessageFile(id, { path, name: file.originalname });
+  }
+
+  @Get(':id/original-message-file/download')
+  async downloadOriginalMessageFile(@CurrentUser() user: RequestUser, @Param('id') id: string, @Res() res: Response) {
+    const path = await this.service.getOriginalMessageFilePath(id, user);
+    if (!path) throw new BadRequestException('File not found');
+    const { buffer, contentType } = await this.storage.getPrivate(path);
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', 'inline');
+    res.send(buffer);
+  }
+
+  // อ่านได้ทุก role — sales เห็นเฉพาะ agency ที่ตัวเองดูแล, closer เห็นของทีม, manager เห็นทั้งหมด
   @Get()
   list(
+    @CurrentUser() user: RequestUser,
     @Query('zone') zone?: string,
     @Query('status') status?: string,
     @Query('q') q?: string,
+    @Query('search') search?: string,
+    @Query('limit') limit?: string,
   ) {
-    return this.service.list({ zone, status, q });
+    // รองรับทั้ง q และ search (alias) — บางหน้าเรียกด้วย search
+    return this.service.list(user, { zone, status, q: q ?? search, limit: limit ? Number(limit) : undefined });
+  }
+
+  // Focus list — agency เป้าหมาย (ต้องอยู่ก่อน :id)
+  @Get('focus-list')
+  focusList() {
+    return this.service.focusList();
+  }
+
+  @Roles('admin', 'closer')
+  @Patch(':id/focus')
+  toggleFocus(@Param('id') id: string, @Body('isFocus') isFocus: boolean) {
+    return this.service.setFocus(id, isFocus);
   }
 
   // Phase 7: สรุป pipeline (ต้องอยู่ก่อน :id)
@@ -36,9 +128,10 @@ export class AgencyController {
     @Query('name') name: string,
     @Query('phone') phone?: string,
     @Query('email') email?: string,
+    @Query('taxId') taxId?: string,
     @Query('excludeId') excludeId?: string,
   ) {
-    return this.service.checkDuplicate(name, phone, email, excludeId);
+    return this.service.checkDuplicate(name, phone, email, taxId, excludeId);
   }
 
   @Roles('admin', 'closer')
@@ -54,13 +147,50 @@ export class AgencyController {
   }
 
   @Get(':id')
-  get(@Param('id') id: string) {
-    return this.service.get(id);
+  get(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.get(id, user);
   }
 
   @Get(':id/timeline')
-  getTimeline(@Param('id') id: string) {
-    return this.service.getTimeline(id);
+  getTimeline(
+    @CurrentUser() user: RequestUser,
+    @Param('id') id: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('type') type?: string,
+    @Query('employeeId') employeeId?: string,
+  ) {
+    return this.service.getTimeline(id, { from, to, type, employeeId }, user);
+  }
+
+  // HR-00046 — log WhatsApp / LINE chat opened
+  @Post(':id/log-communication')
+  logComm(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { channel: string }) {
+    return this.service.logCommunication(user, id, body?.channel ?? 'other');
+  }
+
+  // ── พนักงานในออฟฟิศของ agency ────────────────────────────────────────────
+  @Get(':id/staff')
+  listStaff(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.listStaff(id, user);
+  }
+
+  @Roles('admin', 'closer')
+  @Post(':id/staff')
+  addStaff(@Param('id') id: string, @Body() body: any) {
+    return this.service.addStaff(id, body);
+  }
+
+  @Roles('admin', 'closer')
+  @Patch('staff/:staffId')
+  updateStaff(@Param('staffId') staffId: string, @Body() body: any) {
+    return this.service.updateStaff(staffId, body);
+  }
+
+  @Roles('admin', 'closer')
+  @Delete('staff/:staffId')
+  removeStaff(@Param('staffId') staffId: string) {
+    return this.service.removeStaff(staffId);
   }
 
   // เติมพิกัดอัตโนมัติเป็นชุด (ทีละ limit ร้าน)
@@ -70,10 +200,23 @@ export class AgencyController {
     return this.service.geocodeMissing(limit ? Number(limit) : 50);
   }
 
+  // ดึงพิกัดจากลิงก์ Google Maps (รองรับลิงก์ย่อ maps.app.goo.gl ที่ต้อง follow redirect)
+  @Post('resolve-link')
+  resolveLink(@Body() body: { url?: string }) {
+    return this.service.resolveMapLink(body?.url ?? '');
+  }
+
   @Roles('admin', 'closer')
   @Post('bulk-import')
   bulkImport(@Body() body: { rows: any[] }) {
     return this.service.bulkImport(body.rows ?? []);
+  }
+
+  // Venio master import — name-based (safe: fill empty only + create new)
+  @Post('import-master')
+  @Roles('admin', 'manager', 'super_admin')
+  importMaster(@Body() body: { rows: any[] }) {
+    return this.service.importMaster(body.rows ?? []);
   }
 
   @Roles('admin', 'closer')
@@ -82,17 +225,24 @@ export class AgencyController {
     return this.service.create(dto, user.id);
   }
 
-  @Roles('admin', 'closer')
+  @Roles('manager', 'super_admin', 'admin')
+  @Delete(':id')
+  removeAgency(@Param('id') id: string) {
+    return this.service.remove(id);
+  }
+
+  // Sales แก้ได้เฉพาะ agency ที่ตัวเองดูแล — ตรวจระดับ record ใน service
+  @Roles('admin', 'super_admin', 'manager', 'closer', 'sales', 'staff')
   @Patch(':id')
   update(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: UpdateAgencyDto) {
-    return this.service.update(id, dto, user.id);
+    return this.service.update(id, dto, user.id, user);
   }
 
   // ─── Commission / Bonus ────────────────────────────────────────────────────
 
   @Get(':id/commissions')
-  listCommissions(@Param('id') id: string) {
-    return this.service.listCommissions(id);
+  listCommissions(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.listCommissions(id, user);
   }
 
   @Roles('admin', 'closer', 'super_admin')
@@ -141,5 +291,19 @@ export class AgencyController {
   @Roles('admin', 'closer')
   toggleAutomation(@Param('id') id: string) {
     return this.service.toggleAutomation(id);
+  }
+
+  // สร้างโค้ดผูก LINE ให้ agency (agency ส่งโค้ดนี้ให้ bot เพื่อรับ price list/promo)
+  @Post(':id/line-bind-code')
+  @Roles('admin', 'closer', 'super_admin', 'manager', 'sales')
+  lineBindCode(@Param('id') id: string) {
+    return this.service.generateLineBindCode(id);
+  }
+
+  // ยกเลิกการผูก LINE ของ agency
+  @Delete(':id/line')
+  @Roles('admin', 'closer', 'super_admin', 'manager')
+  unlinkLine(@Param('id') id: string) {
+    return this.service.unlinkLine(id);
   }
 }

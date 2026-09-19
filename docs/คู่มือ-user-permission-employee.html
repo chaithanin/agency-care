@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>คู่มือจัดการผู้ใช้ สิทธิ์ และพนักงาน — Agency Care</title>
+<style>
+:root{
+  --ink:#1f2733; --ink-soft:#4b5563; --paper:#f7f5f1; --card:#ffffff;
+  --line:#e4e0d7; --line-strong:#cfc9bb;
+  --accent:#1f7a8c; --accent-soft:#e4f1f3;
+  --manager:#7c4dff; --closer:#e08a00; --sales:#1f7a8c; --superadmin:#c0392b;
+  --danger:#c0392b; --danger-soft:#fbeae8; --ok:#2e7d52; --warn:#b7791f; --warn-soft:#fbf3e2;
+  --code-bg:#f0ece3;
+  --shadow:0 1px 2px rgba(31,39,51,.06),0 6px 20px rgba(31,39,51,.05);
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --ink:#e7e9ee; --ink-soft:#a4adba; --paper:#12151a; --card:#1a1f27;
+    --line:#2a313c; --line-strong:#3a434f;
+    --accent:#5bc0d4; --accent-soft:#16323a;
+    --manager:#b39dff; --closer:#f0b048; --sales:#5bc0d4; --superadmin:#ef7a6c;
+    --danger:#ef7a6c; --danger-soft:#3a201d; --ok:#66bb8a; --warn:#e0b062; --warn-soft:#332a17;
+    --code-bg:#222833;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 6px 22px rgba(0,0,0,.35);
+  }
+}
+:root[data-theme="dark"]{
+  --ink:#e7e9ee; --ink-soft:#a4adba; --paper:#12151a; --card:#1a1f27;
+  --line:#2a313c; --line-strong:#3a434f; --accent:#5bc0d4; --accent-soft:#16323a;
+  --manager:#b39dff; --closer:#f0b048; --sales:#5bc0d4; --superadmin:#ef7a6c;
+  --danger:#ef7a6c; --danger-soft:#3a201d; --ok:#66bb8a; --warn:#e0b062; --warn-soft:#332a17;
+  --code-bg:#222833; --shadow:0 1px 2px rgba(0,0,0,.4),0 6px 22px rgba(0,0,0,.35);
+}
+:root[data-theme="light"]{
+  --ink:#1f2733; --ink-soft:#4b5563; --paper:#f7f5f1; --card:#ffffff;
+  --line:#e4e0d7; --line-strong:#cfc9bb; --accent:#1f7a8c; --accent-soft:#e4f1f3;
+  --manager:#7c4dff; --closer:#e08a00; --sales:#1f7a8c; --superadmin:#c0392b;
+  --danger:#c0392b; --danger-soft:#fbeae8; --ok:#2e7d52; --warn:#b7791f; --warn-soft:#fbf3e2;
+  --code-bg:#f0ece3; --shadow:0 1px 2px rgba(31,39,51,.06),0 6px 20px rgba(31,39,51,.05);
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0; background:var(--paper); color:var(--ink);
+  font-family:"Segoe UI","Sukhumvit Set","Noto Sans Thai",Tahoma,system-ui,-apple-system,sans-serif;
+  font-size:16px; line-height:1.65; letter-spacing:.1px;
+}
+.wrap{max-width:940px; margin:0 auto; padding:0 22px}
+a{color:var(--accent)}
+code,.mono{font-family:"SFMono-Regular",Consolas,"JetBrains Mono",Menlo,monospace; font-size:.86em}
+code{background:var(--code-bg); padding:.12em .42em; border-radius:5px; white-space:nowrap}
+
+/* header */
+header.top{
+  background:linear-gradient(180deg,var(--accent-soft),transparent);
+  border-bottom:1px solid var(--line); padding:44px 0 28px;
+}
+.eyebrow{font-size:12.5px; font-weight:700; letter-spacing:.16em; text-transform:uppercase; color:var(--accent); margin:0 0 10px}
+h1{font-size:clamp(26px,4.4vw,38px); line-height:1.18; margin:0 0 12px; text-wrap:balance; font-weight:800}
+.lede{font-size:17px; color:var(--ink-soft); max-width:64ch; margin:0}
+.meta-row{display:flex; flex-wrap:wrap; gap:8px 16px; margin-top:18px; font-size:13px; color:var(--ink-soft)}
+.meta-row b{color:var(--ink); font-weight:700}
+
+/* nav */
+nav.toc{position:sticky; top:0; z-index:5; background:var(--paper); border-bottom:1px solid var(--line); padding:11px 0}
+nav.toc .wrap{display:flex; flex-wrap:wrap; gap:6px}
+nav.toc a{font-size:13px; text-decoration:none; color:var(--ink-soft); padding:4px 11px; border:1px solid var(--line); border-radius:999px; white-space:nowrap}
+nav.toc a:hover{border-color:var(--accent); color:var(--accent)}
+
+section{padding:36px 0 6px; border-bottom:1px solid var(--line)}
+h2{font-size:23px; font-weight:800; margin:0 0 6px; scroll-margin-top:64px; display:flex; align-items:baseline; gap:12px}
+h2 .num{font-size:14px; color:var(--accent); font-weight:800; font-variant-numeric:tabular-nums}
+h3{font-size:17px; font-weight:700; margin:26px 0 8px}
+p{margin:10px 0}
+.section-sub{color:var(--ink-soft); margin:0 0 8px; max-width:66ch}
+
+/* cards */
+.card{background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px 20px; box-shadow:var(--shadow); margin:16px 0}
+.card.tight{padding:14px 16px}
+
+/* role chips */
+.chip{display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:700; padding:2px 10px; border-radius:999px; border:1px solid; white-space:nowrap; line-height:1.7}
+.chip::before{content:""; width:7px; height:7px; border-radius:50%; background:currentColor}
+.c-manager{color:var(--manager); border-color:var(--manager); background:color-mix(in srgb,var(--manager) 12%,transparent)}
+.c-super{color:var(--superadmin); border-color:var(--superadmin); background:color-mix(in srgb,var(--superadmin) 12%,transparent)}
+.c-closer{color:var(--closer); border-color:var(--closer); background:color-mix(in srgb,var(--closer) 12%,transparent)}
+.c-sales{color:var(--sales); border-color:var(--sales); background:color-mix(in srgb,var(--sales) 12%,transparent)}
+
+/* tables */
+.tbl-scroll{overflow-x:auto; margin:14px 0; border:1px solid var(--line); border-radius:12px}
+table{border-collapse:collapse; width:100%; font-size:14px; min-width:520px}
+th,td{text-align:left; padding:10px 13px; border-bottom:1px solid var(--line); vertical-align:top}
+thead th{background:var(--code-bg); font-weight:700; font-size:12.5px; letter-spacing:.03em; position:sticky; top:0}
+tbody tr:last-child td{border-bottom:none}
+td.center,th.center{text-align:center}
+.yes{color:var(--ok); font-weight:800}
+.no{color:var(--ink-soft); opacity:.5}
+.partial{color:var(--warn); font-weight:700}
+.mtd{color:var(--ink-soft); font-size:13px}
+
+/* method pills */
+.m{font-family:monospace; font-size:11.5px; font-weight:700; padding:1px 7px; border-radius:5px; letter-spacing:.03em}
+.m.get{background:color-mix(in srgb,var(--sales) 18%,transparent); color:var(--sales)}
+.m.post{background:color-mix(in srgb,var(--ok) 20%,transparent); color:var(--ok)}
+.m.patch{background:color-mix(in srgb,var(--closer) 20%,transparent); color:var(--closer)}
+.m.del{background:var(--danger-soft); color:var(--danger)}
+
+/* step list */
+ol.steps{counter-reset:s; list-style:none; padding:0; margin:12px 0}
+ol.steps>li{counter-increment:s; position:relative; padding:6px 0 6px 40px; margin:0}
+ol.steps>li::before{content:counter(s); position:absolute; left:0; top:5px; width:26px; height:26px; border-radius:50%; background:var(--accent); color:#fff; font-size:13px; font-weight:800; display:grid; place-items:center}
+ul.tick{list-style:none; padding:0; margin:10px 0}
+ul.tick li{padding:3px 0 3px 26px; position:relative}
+ul.tick li::before{content:"›"; position:absolute; left:6px; top:2px; color:var(--accent); font-weight:800}
+
+/* callouts */
+.note{border-left:3px solid var(--accent); background:var(--accent-soft); padding:12px 16px; border-radius:0 10px 10px 0; margin:14px 0; font-size:14.5px}
+.warnbox{border-left:3px solid var(--warn); background:var(--warn-soft); padding:12px 16px; border-radius:0 10px 10px 0; margin:14px 0; font-size:14.5px}
+.danger{border-left:3px solid var(--danger); background:var(--danger-soft); padding:12px 16px; border-radius:0 10px 10px 0; margin:14px 0; font-size:14.5px}
+.note b,.warnbox b,.danger b{font-weight:800}
+
+.grid2{display:grid; grid-template-columns:1fr 1fr; gap:16px}
+@media(max-width:680px){.grid2{grid-template-columns:1fr}}
+.kv{display:grid; grid-template-columns:auto 1fr; gap:2px 14px; font-size:14px; margin:8px 0}
+.kv dt{color:var(--ink-soft)}
+.kv dd{margin:0; font-weight:600}
+
+footer{padding:30px 0 60px; color:var(--ink-soft); font-size:13px}
+.pathline{font-size:13px; color:var(--ink-soft); margin:2px 0 0}
+.pathline b{color:var(--ink)}
+
+@media print{
+  nav.toc{display:none} header.top{background:none}
+  body{font-size:12px} .card,section{break-inside:avoid} .tbl-scroll{overflow:visible}
+  a{color:var(--ink)}
+}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <p class="eyebrow">Agency Care · คู่มือผู้ดูแลระบบ</p>
+    <h1>จัดการผู้ใช้ สิทธิ์ และพนักงาน</h1>
+    <p class="lede">คู่มืออ้างอิงทุกการทำงาน — เพิ่ม ลบ แก้ไข ตรวจสอบ และเปลี่ยนแปลง — สำหรับบัญชีผู้ใช้ (Users), สิทธิ์การเข้าถึง (Roles &amp; Permissions) และข้อมูลพนักงาน (Employees) ครบทุกระดับสิทธิ์</p>
+    <div class="meta-row">
+      <span><b>ผู้อ่าน:</b> Manager · Super Admin · Team Leader (Closer)</span>
+      <span><b>เข้าถึงเมนู:</b> ตั้งค่า → ผู้ใช้ / พนักงาน</span>
+      <span><b>ปรับปรุง:</b> 09/07/2026</span>
+    </div>
+  </div>
+</header>
+
+<nav class="toc">
+  <div class="wrap">
+    <a href="#concept">1 · แนวคิดหลัก</a>
+    <a href="#roles">2 · บทบาท 4 ระดับ</a>
+    <a href="#switch">3 · สลับบทบาท / สวมสิทธิ์</a>
+    <a href="#users">4 · จัดการผู้ใช้</a>
+    <a href="#employees">5 · จัดการพนักงาน</a>
+    <a href="#scoping">6 · ขอบเขตการเห็นข้อมูล</a>
+    <a href="#matrix">7 · ตารางสิทธิ์</a>
+    <a href="#recipes">8 · งานที่พบบ่อย</a>
+    <a href="#trouble">9 · แก้ปัญหา</a>
+  </div>
+</nav>
+
+<main class="wrap">
+
+<!-- 1 -->
+<section id="concept">
+  <h2><span class="num">01</span> แนวคิดหลัก: User ≠ Employee</h2>
+  <p class="section-sub">ระบบแยก “บัญชีเข้าใช้งาน” ออกจาก “ระเบียนพนักงาน” เป็นคนละสิ่ง แล้วผูกกันแบบ 1‑ต่อ‑1 การเข้าใจจุดนี้คือกุญแจของทุกอย่างในคู่มือนี้</p>
+  <div class="grid2">
+    <div class="card">
+      <h3 style="margin-top:0">👤 User — บัญชีเข้าใช้งาน</h3>
+      <p class="mtd" style="margin-top:0">ใช้ล็อกอิน ถือ <b>สิทธิ์ (role)</b> ของระบบ</p>
+      <dl class="kv">
+        <dt>email</dt><dd>ชื่อผู้ใช้ (ถ้าไม่มี <code>@</code> ระบบเติม <code>@agencycare.local</code>)</dd>
+        <dt>password</dt><dd>อย่างน้อย 6 ตัวอักษร (เก็บแบบเข้ารหัส argon2)</dd>
+        <dt>role</dt><dd>สิทธิ์หลัก — คุมว่าเข้าเมนู/ทำ action ใดได้</dd>
+        <dt>isActive</dt><dd>เปิด/ปิดการใช้งานบัญชี</dd>
+      </dl>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">🧑‍💼 Employee — ระเบียนพนักงาน</h3>
+      <p class="mtd" style="margin-top:0">ตัวตนภาคสนาม ถือ <b>ตำแหน่ง (position)</b>, ทีม, และ agency ที่ดูแล</p>
+      <dl class="kv">
+        <dt>code</dt><dd>รหัสพนักงาน (ห้ามซ้ำ เช่น <code>SALE-Taisa</code>)</dd>
+        <dt>position</dt><dd>ตำแหน่งงาน (ดูข้อ 2) — คนละอย่างกับ role</dd>
+        <dt>teamId</dt><dd>สังกัดทีม (ใช้กำหนดขอบเขตของ Closer)</dd>
+        <dt>userId</dt><dd>ผูกกับ User — เชื่อมพนักงานเข้ากับบัญชีล็อกอิน</dd>
+      </dl>
+    </div>
+  </div>
+  <div class="note"><b>ทำไมต้องผูก userId?</b> ระบบกำหนด “เห็นข้อมูลของใคร” จาก Employee ของผู้ล็อกอิน โดยค้นหาผ่าน <code>employee.userId = user.id</code> ถ้าเซลมีบัญชีแต่<b>ไม่ได้</b>ผูกกับ Employee ระบบจะไม่รู้ว่าเขาดูแล agency ใด → เห็นข้อมูลว่างเปล่า จึงต้องผูกทุกครั้งที่สร้างเซลใหม่</div>
+  <p><b>position ≠ role:</b> <code>position</code> คือหน้าที่งาน (จัดกลุ่ม จัดสายงาน) ส่วน <code>role</code> คือสิทธิ์ระบบ (เข้าถึงเมนู/ปุ่ม) พนักงาน position=sales อาจถูกตั้ง role=closer ให้เห็นทั้งทีมก็ได้ — ทั้งสองไม่ผูกกันอัตโนมัติ</p>
+</section>
+
+<!-- 2 -->
+<section id="roles">
+  <h2><span class="num">02</span> บทบาท (Roles) 4 ระดับ</h2>
+  <p class="section-sub">ระบบมี 4 บทบาท เรียงตามอำนาจจากมากไปน้อย <b>Manager</b> และ <b>Super Admin</b> ข้ามการตรวจสิทธิ์ทุกจุด (bypass) ส่วน Closer และ Sales ถูกจำกัดตามที่ระบุไว้แต่ละเมนู</p>
+  <div class="tbl-scroll">
+  <table>
+    <thead><tr><th>บทบาท</th><th>คำอธิบาย</th><th>ขอบเขตข้อมูล</th><th>จัดการผู้ใช้/พนักงาน</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><span class="chip c-manager">manager</span></td>
+        <td>ผู้จัดการ — สิทธิ์สูงสุด เข้าถึงได้ทุกอย่าง</td>
+        <td>เห็นทั้งบริษัท</td>
+        <td class="yes">ได้ทั้งหมด</td>
+      </tr>
+      <tr>
+        <td><span class="chip c-super">super_admin</span></td>
+        <td>ผู้ดูแลระบบ — เทียบเท่า manager (bypass ทุกสิทธิ์)</td>
+        <td>เห็นทั้งบริษัท</td>
+        <td class="yes">ได้ทั้งหมด</td>
+      </tr>
+      <tr>
+        <td><span class="chip c-closer">closer</span></td>
+        <td>หัวหน้าทีม — ปิดการขาย ดูแลคุณภาพงานทีม</td>
+        <td>เห็นเฉพาะ<b>ทีมตัวเอง</b></td>
+        <td class="partial">พนักงานได้ · ผู้ใช้ไม่ได้</td>
+      </tr>
+      <tr>
+        <td><span class="chip c-sales">sales</span></td>
+        <td>เซลส์ภาคสนาม — ดูแล agency, เข้าเยี่ยม, หาลูกค้า</td>
+        <td>เห็นเฉพาะ<b>ของตัวเอง</b></td>
+        <td class="no">ไม่ได้</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="warnbox"><b>ข้อควรรู้เรื่องคำว่า “admin”:</b> ในโค้ดบางจุดเขียน <code>@Roles('admin')</code> แต่ระบบ<b>ไม่มี</b>บทบาทชื่อ admin จริง ผลลัพธ์คือเมนูนั้นเปิดให้เฉพาะ manager/super_admin (ผ่านการ bypass) การจะให้ใครจัดการผู้ใช้ได้ ต้องตั้ง role เป็น <b>manager</b> หรือ <b>super_admin</b> เท่านั้น</div>
+
+  <h3>ตำแหน่งงาน (Employee Position) — คนละชุดกับ role</h3>
+  <div class="tbl-scroll">
+  <table>
+    <thead><tr><th>position</th><th>ความหมาย</th></tr></thead>
+    <tbody>
+      <tr><td><code>sales</code></td><td>เซลส์ — ดูแล agency, เข้าเยี่ยม, หาลูกค้าใหม่, ทำยอดขาย</td></tr>
+      <tr><td><code>closer</code></td><td>Closer — ปิดการขาย, ตามผลงาน, ดูแลคุณภาพงาน</td></tr>
+      <tr><td><code>agency_support</code></td><td>Agency Support — สนับสนุนงาน agency</td></tr>
+      <tr><td><code>agency_support_manager</code></td><td>หัวหน้าฝ่ายสนับสนุน (ระดับ management)</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<!-- 3 -->
+<section id="switch">
+  <h2><span class="num">03</span> บทบาทเสริม · สลับบทบาท · สวมสิทธิ์</h2>
+
+  <h3>Additional Roles &amp; การสลับบทบาทใน session</h3>
+  <p class="section-sub">ผู้ใช้หนึ่งคนตั้ง <b>บทบาทเสริม (additionalRoles)</b> ได้หลายอัน เพื่อให้เขา “สลับมุมมอง” ระหว่างใช้งานได้ เช่นหัวหน้าที่อยากดูหน้าจอแบบเซล</p>
+  <div class="danger"><b>สำคัญ — สลับบทบาทไม่ได้เพิ่มสิทธิ์จริง:</b> การสลับเปลี่ยนแค่ <code>activeRole</code> ซึ่งใช้กับ<b>การแสดงผล/ขอบเขตข้อมูลบนหน้าจอ</b>เท่านั้น การตรวจสิทธิ์ฝั่งเซิร์ฟเวอร์ยังยึด <code>role</code> จริงเสมอ ดังนั้นเซลที่สลับไปโหมด manager จะไม่ได้สิทธิ์ manager — จะเห็นเมนูแต่ทำ action ที่หวงห้ามไม่ได้</div>
+  <ul class="tick">
+    <li>ตั้งบทบาทเสริม: หน้า <b>ผู้ใช้</b> → แก้ไขผู้ใช้ → เลือก “บทบาทเสริม (สลับได้ใน session)”</li>
+    <li>สลับใช้งาน: ผู้ใช้กดสลับบทบาทจากแถบเมนูด้านบน (Layout header)</li>
+    <li>เปลี่ยน role หลัก → ระบบล้าง additionalRoles และ sync <code>activeRole</code> ให้เท่ากับ role ใหม่อัตโนมัติ</li>
+  </ul>
+
+  <h3>Impersonate — สวมสิทธิ์ผู้ใช้อื่น</h3>
+  <p class="section-sub">เฉพาะ manager/super_admin ใช้ดูระบบ “เสมือนเป็นผู้ใช้คนนั้น” เพื่อตรวจสอบว่าเซลเห็นอะไร มีปัญหาสิทธิ์ตรงไหน</p>
+  <ul class="tick">
+    <li>เริ่ม: หน้า <b>ผู้ใช้</b> → ปุ่มสวมสิทธิ์ (ใช้ได้เมื่อยังไม่ได้สวมสิทธิ์ใครอยู่)</li>
+    <li>ออก: กด “หยุดสวมสิทธิ์ (stop impersonation)” ที่แถบเมนูด้านบน เพื่อกลับเป็นตัวเอง</li>
+  </ul>
+</section>
+
+<!-- 4 -->
+<section id="users">
+  <h2><span class="num">04</span> จัดการผู้ใช้ (Users)</h2>
+  <p class="pathline"><b>เมนู:</b> ตั้งค่า → ผู้ใช้ &nbsp;·&nbsp; <b>เส้นทาง:</b> <code>/users</code> &nbsp;·&nbsp; <b>ผู้เข้าถึง:</b> <span class="chip c-manager">manager</span> <span class="chip c-super">super_admin</span></p>
+
+  <h3>4.1 เพิ่มผู้ใช้ใหม่ <span class="m post">POST</span> <code>/users</code></h3>
+  <ol class="steps">
+    <li>กดปุ่ม “เพิ่มผู้ใช้” มุมขวาบนของหน้า</li>
+    <li>กรอก <b>อีเมล/ชื่อผู้ใช้</b> (ถ้าพิมพ์แค่ชื่อไม่มี <code>@</code> ระบบต่อ <code>@agencycare.local</code> ให้)</li>
+    <li>กรอก <b>ชื่อ</b> และ <b>รหัสผ่าน</b> (≥ 6 ตัว)</li>
+    <li>เลือก <b>บทบาท</b> (ค่าเริ่มต้น = sales) — ระบบตั้ง <code>activeRole</code> เท่ากับ role อัตโนมัติ</li>
+    <li>บันทึก — ถ้าอีเมลซ้ำจะขึ้นเตือน “ผู้ใช้ … ถูกใช้แล้ว”</li>
+  </ol>
+  <div class="note">สร้างบัญชีนี้แล้ว<b>ยังไม่ผูกกับพนักงาน</b> ถ้าเป็นเซลภาคสนามให้ไปผูกที่หน้าพนักงาน (ข้อ 5) หรือสร้างพนักงานพร้อมบัญชีในขั้นตอนเดียว (ข้อ 5.1)</div>
+
+  <h3>4.2 แก้ไขผู้ใช้ <span class="m patch">PATCH</span> <code>/users/:id</code></h3>
+  <ul class="tick">
+    <li><b>ชื่อ</b> — แก้ชื่อที่แสดง</li>
+    <li><b>บทบาท (role)</b> — เปลี่ยนสิทธิ์หลัก (ระบบ sync <code>activeRole</code> ให้ และล้างบทบาทเสริม)</li>
+    <li><b>บทบาทเสริม (additionalRoles)</b> — ติ๊กบทบาทที่อนุญาตให้สลับได้ใน session</li>
+    <li><b>สถานะ (isActive)</b> — เปิด/ปิดบัญชี (ปิดแล้วล็อกอินไม่ได้ แต่ข้อมูลยังอยู่)</li>
+  </ul>
+  <p class="mtd">แก้อีเมลของบัญชีที่ผูกพนักงาน ทำที่<b>หน้าพนักงาน</b> (ช่อง email) ไม่ใช่หน้านี้</p>
+
+  <h3>4.3 รีเซ็ตรหัสผ่าน <span class="m post">POST</span> <code>/users/:id/reset-password</code></h3>
+  <p>ปุ่มรีเซ็ตรหัสในแถวผู้ใช้ → ตั้งรหัสใหม่ (≥ 6 ตัว) ระบบเข้ารหัสและบันทึกทันที ไม่ต้องรู้รหัสเดิม</p>
+
+  <h3>4.4 เปิด/ปิดใช้งาน</h3>
+  <p>ใช้ช่อง <b>สถานะ</b> ในหน้าแก้ไข — แนะนำให้ <b>ปิดใช้งาน</b> แทนการลบ สำหรับพนักงานที่ลาพัก/พักงานชั่วคราว เพื่อคงประวัติงานไว้</p>
+
+  <h3>4.5 ลบผู้ใช้ <span class="m del">DELETE</span> <code>/users/:id</code></h3>
+  <div class="danger"><b>ลบถาวร กู้คืนไม่ได้</b> ก่อนลบ ตรวจว่าบัญชีนี้<b>ไม่ได้ผูกกับพนักงานที่ยังใช้งาน</b> — ถ้าผูกอยู่ ให้ไปปลดการเชื่อม (ตั้ง userId ว่าง) ที่หน้าพนักงานก่อน มิฉะนั้นพนักงานคนนั้นจะล็อกอินไม่ได้ กรณีที่ปลอดภัยคือ “บัญชีซ้ำ/ค้าง ที่ไม่ผูกกับพนักงานใด”</div>
+  <ol class="steps">
+    <li>กดไอคอนถังขยะในแถวผู้ใช้</li>
+    <li>ยืนยันในกล่องยืนยัน</li>
+    <li>ระบบแจ้ง “<i>ชื่อ (อีเมล)</i> ลบแล้ว”</li>
+  </ol>
+</section>
+
+<!-- 5 -->
+<section id="employees">
+  <h2><span class="num">05</span> จัดการพนักงาน (Employees)</h2>
+  <p class="pathline"><b>เมนู:</b> พนักงาน &nbsp;·&nbsp; <b>เส้นทาง:</b> <code>/employees</code> &nbsp;·&nbsp; <b>ผู้เข้าถึง:</b> <span class="chip c-manager">manager</span> <span class="chip c-super">super_admin</span> <span class="chip c-closer">closer</span></p>
+
+  <h3>5.1 เพิ่มพนักงาน <span class="m post">POST</span> <code>/employees</code></h3>
+  <p class="section-sub">มี 3 แบบให้เลือกตอนสร้าง ขึ้นกับว่าจะให้ล็อกอินได้หรือไม่</p>
+  <div class="tbl-scroll">
+  <table>
+    <thead><tr><th>รูปแบบ</th><th>กรอกอะไร</th><th>ผลลัพธ์</th></tr></thead>
+    <tbody>
+      <tr><td><b>พนักงาน + สร้างบัญชีใหม่</b></td><td>code, name … + <b>email + password</b></td><td>สร้าง Employee และ User (role=sales) ผูกให้เสร็จในขั้นเดียว</td></tr>
+      <tr><td><b>พนักงาน + ผูกบัญชีเดิม</b></td><td>code, name … + <b>userId</b></td><td>ผูกกับ User ที่มีอยู่ (บัญชีนั้นต้องยังไม่ถูกผูกกับพนักงานอื่น)</td></tr>
+      <tr><td><b>พนักงานอย่างเดียว</b></td><td>code, name … (ไม่ใส่ email/userId)</td><td>ระเบียนพนักงานที่ยังล็อกอินไม่ได้ (เช่นพนักงานภาคสนามที่ยังไม่ต้องใช้ระบบ)</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p><b>ฟิลด์:</b> <code>code</code> (จำเป็น, ห้ามซ้ำ) · <code>name</code> · <code>phone</code> · <code>zone</code> (โซนพื้นที่) · <code>lineUserId</code> · <code>position</code> (ดูข้อ 2)</p>
+
+  <h3>5.2 แก้ไขพนักงาน <span class="m patch">PATCH</span> <code>/employees/:id</code></h3>
+  <ul class="tick">
+    <li><b>ข้อมูลทั่วไป</b> — code (กันซ้ำอัตโนมัติ), name, phone, zone, lineUserId, position</li>
+    <li><b>ย้ายทีม (teamId)</b> — เปลี่ยนสังกัดทีม มีผลต่อขอบเขตที่ Closer ของทีมนั้นมองเห็น</li>
+    <li><b>สถานะฝึกงาน (inTraining)</b> — ทำเครื่องหมายพนักงานที่กำลังเทรน</li>
+    <li><b>อีเมลของบัญชีล็อกอิน (email)</b> — แก้อีเมลของ User ที่ผูกอยู่ (พนักงานต้องมีบัญชีก่อน มิฉะนั้นเตือน “ยังไม่มีบัญชี login”)</li>
+    <li><b>เปิด/ปิดใช้งาน (isActive)</b> — ดูข้อ 5.4</li>
+  </ul>
+
+  <h3>5.3 ผูก / ปลดการเชื่อมบัญชี (userId)</h3>
+  <ul class="tick">
+    <li><b>ผูก:</b> ใส่ <code>userId</code> ของบัญชีที่ต้องการ — บัญชีนั้นต้องยังไม่ถูกผูกกับพนักงานคนอื่น (ไม่งั้นเตือน “User นี้ถูกเชื่อมกับพนักงาน … แล้ว”)</li>
+    <li><b>ปลด:</b> ตั้งค่า <code>userId</code> เป็นค่าว่าง (<code>''</code>) — พนักงานยังอยู่ แต่บัญชีนั้นเลิกผูก</li>
+  </ul>
+
+  <h3>5.4 เปิด/ปิดใช้งาน <span class="m patch">PATCH</span> <code>/employees/:id/active</code></h3>
+  <p>สลับสถานะใช้งานของพนักงาน ระบบ<b>บันทึกว่าใครเป็นคนทำ</b> (audit) — ใช้กับกรณีพักงานชั่วคราว โดยยังเก็บประวัติงานไว้</p>
+
+  <h3>5.5 ปลด Agency ที่ดูแล <span class="m post">POST</span> <code>/employees/:id/release-agencies</code></h3>
+  <p>คืน agency ทั้งหมดที่พนักงานคนนี้ดูแลกลับสู่ส่วนกลาง (unassign) <b>ควรทำก่อน</b>ย้ายทีม/ให้ออก เพื่อไม่ให้ agency ค้างไม่มีผู้ดูแล จากนั้นค่อยมอบหมายใหม่ที่หน้า Assignment</p>
+
+  <h3>5.6 ลบพนักงาน <span class="m del">DELETE</span> <code>/employees/:id</code></h3>
+  <div class="danger"><b>ลบถาวร</b> ระบบบันทึกผู้ลบไว้ ก่อนลบควร (1) ปลด agency ที่ดูแล (ข้อ 5.5) และ (2) พิจารณาปลด/ลบบัญชีล็อกอินที่ผูกอยู่ กรณีทั่วไปแนะนำ <b>ปิดใช้งาน</b> (ข้อ 5.4) แทนการลบ เพื่อคงประวัติแผน/การเข้าเยี่ยม</div>
+</section>
+
+<!-- 6 -->
+<section id="scoping">
+  <h2><span class="num">06</span> ขอบเขตการเห็นข้อมูล (Data Scoping)</h2>
+  <p class="section-sub">นอกจากคุมว่าเข้าเมนูไหนได้ ระบบยังคุม “เห็นข้อมูลของใคร” ตามบทบาท โดยบังคับที่ฝั่งเซิร์ฟเวอร์ ผู้ใช้ปลอมค่าจาก client มาข้ามสิทธิ์ไม่ได้</p>
+  <div class="tbl-scroll">
+  <table>
+    <thead><tr><th>บทบาท</th><th>รายการลูกค้า/Leads (Customers)</th><th>อ้างอิงจาก</th></tr></thead>
+    <tbody>
+      <tr><td><span class="chip c-manager">manager</span> <span class="chip c-super">super_admin</span></td><td class="yes">เห็นทั้งหมด (เลือกกรองเองได้)</td><td class="mtd">—</td></tr>
+      <tr><td><span class="chip c-closer">closer</span></td><td>เห็นเฉพาะ<b>ทีมตัวเอง</b></td><td class="mtd"><code>employee.teamId</code></td></tr>
+      <tr><td><span class="chip c-sales">sales</span></td><td>เห็นเฉพาะ<b>ที่ตัวเองเป็นเจ้าของ</b></td><td class="mtd"><code>ownerIds</code> (employee id)</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="note"><b>ต้องผูก userId ให้ครบ:</b> การกำหนดขอบเขตใช้ Employee ของผู้ล็อกอิน หากเซล/หัวหน้าทีมไม่มี Employee ผูกอยู่ ระบบจะถือว่า “ไม่มีสิทธิ์เห็นของใคร” และแสดงรายการว่าง (ออกแบบให้ปลอดภัยไว้ก่อน ดีกว่าเผลอเห็นของทั้งบริษัท)</div>
+</section>
+
+<!-- 7 -->
+<section id="matrix">
+  <h2><span class="num">07</span> ตารางสิทธิ์ (Permission Matrix)</h2>
+  <p class="section-sub">สรุปว่าใครทำอะไรได้ — ✔ ทำได้ · ◐ ได้บางส่วน · — ทำไม่ได้</p>
+  <div class="tbl-scroll">
+  <table>
+    <thead><tr>
+      <th>การทำงาน</th>
+      <th class="center">manager</th><th class="center">super_admin</th><th class="center">closer</th><th class="center">sales</th>
+    </tr></thead>
+    <tbody>
+      <tr><td>ดู/สร้าง/แก้/ลบ <b>ผู้ใช้</b></td><td class="center yes">✔</td><td class="center yes">✔</td><td class="center no">—</td><td class="center no">—</td></tr>
+      <tr><td>รีเซ็ตรหัสผ่าน / สวมสิทธิ์</td><td class="center yes">✔</td><td class="center yes">✔</td><td class="center no">—</td><td class="center no">—</td></tr>
+      <tr><td>ดู/สร้าง/แก้/ลบ <b>พนักงาน</b></td><td class="center yes">✔</td><td class="center yes">✔</td><td class="center yes">✔</td><td class="center no">—</td></tr>
+      <tr><td>ผูก/ปลดบัญชีล็อกอินให้พนักงาน</td><td class="center yes">✔</td><td class="center yes">✔</td><td class="center yes">✔</td><td class="center no">—</td></tr>
+      <tr><td>ปลด agency / ย้ายทีม</td><td class="center yes">✔</td><td class="center yes">✔</td><td class="center yes">✔</td><td class="center no">—</td></tr>
+      <tr><td>เห็นข้อมูลลูกค้า/แผน</td><td class="center yes">ทั้งหมด</td><td class="center yes">ทั้งหมด</td><td class="center partial">ทีม</td><td class="center partial">ของตัวเอง</td></tr>
+      <tr><td>สลับบทบาท (ตามที่ได้รับสิทธิ์เสริม)</td><td class="center yes">✔</td><td class="center yes">✔</td><td class="center partial">◐</td><td class="center partial">◐</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="mtd">ที่มา: กฎ RolesGuard — <code>manager</code>/<code>super_admin</code> ข้ามการตรวจสิทธิ์ทุกจุด · เมนูพนักงานเปิดถึง <code>closer</code> · เมนูผู้ใช้จำกัดที่ manager/super_admin</p>
+</section>
+
+<!-- 8 -->
+<section id="recipes">
+  <h2><span class="num">08</span> ขั้นตอนงานที่พบบ่อย</h2>
+
+  <div class="card">
+    <h3 style="margin-top:0">➕ รับเซลใหม่เข้าระบบ (ครบวงจร)</h3>
+    <ol class="steps">
+      <li>หน้า <b>พนักงาน</b> → เพิ่มพนักงาน กรอก code (เช่น <code>SALE-Nid</code>), name, phone, zone, position=sales</li>
+      <li>กรอก <b>email + password</b> ในฟอร์มเดียวกัน → ระบบสร้างบัญชีล็อกอิน (role=sales) และผูกให้อัตโนมัติ</li>
+      <li>ตั้ง <b>ทีม (teamId)</b> ให้ถูก เพื่อให้หัวหน้าทีมเห็นงานของเขา</li>
+      <li>ไปหน้า <b>Assignment</b> มอบหมาย agency ที่รับผิดชอบ</li>
+      <li>ตรวจด้วยการ <b>สวมสิทธิ์</b> ว่าเซลเห็น agency/แผนของตัวเองถูกต้อง</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0">🔁 ย้ายเซลข้ามทีม</h3>
+    <ol class="steps">
+      <li>(ถ้าต้องการ) ปลด agency เดิมด้วย <b>release-agencies</b></li>
+      <li>แก้ไขพนักงาน → เปลี่ยน <b>teamId</b> เป็นทีมใหม่</li>
+      <li>มอบหมาย agency ใหม่ที่หน้า Assignment · หัวหน้าทีมเดิมจะเลิกเห็น หัวหน้าทีมใหม่จะเริ่มเห็น</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0">👋 พนักงานลาออก</h3>
+    <ol class="steps">
+      <li>ปลด agency ที่ดูแล (<b>release-agencies</b>) แล้วมอบหมายผู้ดูแลใหม่</li>
+      <li><b>ปิดใช้งาน</b> พนักงาน (isActive=false) — คงประวัติแผน/การเยี่ยมไว้</li>
+      <li><b>ปิดใช้งาน</b> หรือปลดการเชื่อมบัญชีล็อกอิน เพื่อกันล็อกอิน</li>
+      <li>ลบถาวรเฉพาะเมื่อแน่ใจว่าไม่ต้องใช้ประวัติแล้ว</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0">🧹 ลบบัญชีซ้ำ/ค้าง</h3>
+    <ol class="steps">
+      <li>ตรวจว่าบัญชี “ไม่ได้ผูกกับพนักงานใด” (คอลัมน์พนักงาน = ว่าง)</li>
+      <li>ลบผู้ใช้ได้ทันที (<b>DELETE /users/:id</b>) — ไม่กระทบข้อมูลงาน</li>
+      <li>ถ้าผูกอยู่ ให้ปลดการเชื่อม (userId ว่าง) ที่หน้าพนักงานก่อนเสมอ</li>
+    </ol>
+  </div>
+</section>
+
+<!-- 9 -->
+<section id="trouble">
+  <h2><span class="num">09</span> แก้ปัญหาที่พบบ่อย</h2>
+  <div class="tbl-scroll">
+  <table>
+    <thead><tr><th>อาการ</th><th>สาเหตุ</th><th>วิธีแก้</th></tr></thead>
+    <tbody>
+      <tr><td>เซลเข้าระบบแล้วเห็นข้อมูล<b>ว่าง</b> ทั้งที่มี agency</td><td>บัญชีไม่ได้ผูกกับ Employee (userId)</td><td>หน้าพนักงาน → ผูก userId ให้ถูกคน</td></tr>
+      <tr><td>สลับเป็น manager แล้ว<b>ยังทำ action หวงห้ามไม่ได้</b></td><td>สลับบทบาทเปลี่ยนแค่มุมมอง ไม่ใช่สิทธิ์จริง</td><td>ต้องแก้ <b>role หลัก</b> ที่หน้าผู้ใช้</td></tr>
+      <tr><td>แก้อีเมลพนักงานไม่ได้ “ยังไม่มีบัญชี login”</td><td>พนักงานยังไม่ถูกผูกกับ User</td><td>สร้าง/ผูกบัญชีก่อน แล้วค่อยแก้อีเมล</td></tr>
+      <tr><td>ผูก userId ไม่ได้ “ถูกเชื่อมกับพนักงาน … แล้ว”</td><td>บัญชีนั้นผูกกับพนักงานอื่นอยู่</td><td>ปลดการเชื่อมจากพนักงานเดิมก่อน</td></tr>
+      <tr><td>สร้าง code ซ้ำ “รหัสพนักงาน … ถูกใช้แล้ว”</td><td>code เป็น unique</td><td>เปลี่ยน code ให้ไม่ซ้ำ</td></tr>
+      <tr><td>ลบพนักงานแล้ว agency ค้างไม่มีผู้ดูแล</td><td>ไม่ได้ปลด agency ก่อนลบ</td><td>ใช้ release-agencies + มอบหมายใหม่</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+</main>
+
+<footer class="wrap">
+  <p>Agency Care — คู่มือจัดการผู้ใช้ สิทธิ์ และพนักงาน · จัดทำสำหรับผู้ดูแลระบบภายใน · อ้างอิงจากสิทธิ์และ API ที่ใช้งานจริง ณ 09/07/2026</p>
+</footer>
+
+<script>
+// ให้ปุ่มสลับธีมของผู้ชม (ถ้ามี) ทำงานผ่าน data-theme ได้ทั้งสองทาง — สคริปต์นี้ไม่บังคับธีม ปล่อยตาม OS เป็นค่าเริ่มต้น
+document.querySelectorAll('nav.toc a').forEach(function(a){
+  a.addEventListener('click',function(e){
+    var id=a.getAttribute('href'); if(id&&id[0]==='#'){var el=document.querySelector(id);
+      if(el){e.preventDefault(); el.scrollIntoView({behavior:'smooth',block:'start'});}}
+  });
+});
+</script>
+</body>
+</html>

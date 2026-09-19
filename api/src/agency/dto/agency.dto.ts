@@ -15,11 +15,16 @@ import {
 import { AgencyLevel, AgencyStatus } from '@prisma/client';
 
 export class CreateAgencyDto {
+  @IsOptional()
   @IsString()
-  code!: string;
+  code?: string; // ว่างได้ — service จะ gen ให้อัตโนมัติ
 
   @IsString()
   name!: string;
+
+  @IsOptional()
+  @IsString()
+  status?: string; // active / inactive
 
   @IsOptional()
   @IsString()
@@ -55,7 +60,23 @@ export class CreateAgencyDto {
 
   @IsOptional()
   @IsString()
+  taxId?: string; // เลขผู้เสียภาษี/บัตรประชาชน — ต้องไม่ซ้ำ
+
+  @IsOptional()
+  @IsString()
   lineId?: string;
+
+  @IsOptional()
+  @IsString()
+  whatsapp?: string;
+
+  @IsOptional()
+  @IsString()
+  lineOa?: string;
+
+  @IsOptional()
+  @IsString()
+  communicationPreference?: string;
 
   @IsOptional()
   @IsString()
@@ -83,7 +104,15 @@ export class CreateAgencyDto {
 
   @IsOptional()
   @IsString()
+  locationLink?: string;
+
+  @IsOptional()
+  @IsString()
   remark?: string;
+
+  @IsOptional()
+  @IsString()
+  originalMessage?: string;
 
   @IsOptional()
   profileData?: Record<string, unknown>;
@@ -184,6 +213,18 @@ export class CreateAgencyDto {
   @IsString()
   otherSocial?: string;
 
+  @IsOptional()
+  @IsString()
+  marketingMaterials?: string;
+
+  @IsOptional()
+  @IsString()
+  promotions?: string;
+
+  @IsOptional()
+  @IsString()
+  groupChatLink?: string;
+
   // Specialisation
   @IsOptional()
   @IsArray()
@@ -209,6 +250,23 @@ export class CreateAgencyDto {
   @IsOptional()
   @IsString()
   approvalStatus?: string;
+
+  // ── หัวข้อ 3-6 ที่บังคับตอนสร้างใหม่ ──
+  @IsOptional()
+  @IsBoolean()
+  isNewAgency?: boolean;
+
+  @IsOptional()
+  @IsString()
+  officeType?: string; // physical_office | booth | non_physical
+
+  @IsOptional()
+  @IsArray()
+  photos?: { url: string; name?: string }[];
+
+  @IsOptional()
+  @IsString()
+  existingRelationship?: string; // have | no_have
 }
 
 export class UpdateAgencyDto extends CreateAgencyDto {

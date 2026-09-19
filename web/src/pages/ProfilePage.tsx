@@ -10,6 +10,9 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import PersonIcon from '@mui/icons-material/Person';
 import { useAuth } from '../auth/AuthContext';
 import { api, errMsg } from '../api/client';
+import { LINE_OA_ADD_FRIEND_URL } from '../config/lineOa';
+import LoadError from '../components/LoadError';
+import { confirmAction } from '../components/confirm';
 
 interface MeData {
   id: string; name: string; email: string; role: string; activeRole: string;
@@ -23,13 +26,14 @@ export default function ProfilePage() {
   const [linking, setLinking] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+  const [loadError, setLoadError] = useState('');
 
   const load = async () => {
-    setLoading(true);
+    setLoading(true); setLoadError('');
     try {
       const r = await api.get<MeData>('/auth/me');
       setMe(r.data);
-    } catch (e) { setErr(errMsg(e)); }
+    } catch (e) { setLoadError(errMsg(e)); }
     setLoading(false);
   };
 
@@ -39,10 +43,10 @@ export default function ProfilePage() {
     setLinking(true); setErr(''); setMsg('');
     try {
       const r = await api.get<{ liffUrl: string; alreadyLinked: boolean }>('/auth/line-link-token');
-      // เปิด LIFF URL ในแท็บใหม่ / LINE in-app browser
+      // Open the LIFF URL in a new tab / LINE in-app browser
       window.open(r.data.liffUrl, '_blank');
       setMsg('LINE opened. Please return to this app after linking is complete.');
-      // poll ทุก 2 วินาทีเป็นเวลา 5 นาที เพื่อ detect เมื่อ link สำเร็จ
+      // Poll every 2 seconds for 5 minutes to detect when linking succeeds
       let tries = 0;
       const timer = setInterval(async () => {
         tries++;
@@ -71,7 +75,7 @@ export default function ProfilePage() {
   };
 
   const handleUnlinkLine = async () => {
-    if (!confirm('Unlink LINE account?')) return;
+    if (!(await confirmAction({ title: 'Unlink your LINE account?', message: "You'll stop receiving Agency Care notifications on LINE until you link it again.", confirmLabel: 'Unlink', destructive: true }))) return;
     setErr(''); setMsg('');
     try {
       await api.delete('/auth/unlink-line');
@@ -81,6 +85,14 @@ export default function ProfilePage() {
   };
 
   if (loading) return <Box p={6} textAlign="center"><CircularProgress /></Box>;
+  if (loadError && !me) {
+    return (
+      <Box p={3} maxWidth={600} mx="auto">
+        <Typography variant="h5" fontWeight={700} mb={3}>Profile</Typography>
+        <LoadError what="your profile" error={loadError} onRetry={load} />
+      </Box>
+    );
+  }
 
   const roleLabel: Record<string, string> = {
     manager: 'Manager', super_admin: 'Super Admin', admin: 'Admin', closer: 'Closer', sales: 'Sales',
@@ -98,7 +110,7 @@ export default function ProfilePage() {
       {/* User Info Card */}
       <Paper sx={{ p: 3, mb: 2, borderRadius: 3 }}>
         <Stack direction="row" spacing={2} alignItems="center" mb={2}>
-          <Avatar sx={{ width: 64, height: 64, bgcolor: '#4F46E5', fontSize: 26 }}>
+          <Avatar src={(me as any)?.photoUrl || (user as any)?.photoUrl || undefined} sx={{ width: 64, height: 64, bgcolor: '#4F46E5', fontSize: 26 }}>
             {(me?.name ?? user?.name ?? 'U')[0].toUpperCase()}
           </Avatar>
           <Box>
@@ -161,17 +173,17 @@ export default function ProfilePage() {
                 Change LINE Account
               </Button>
               <Tooltip title="Refresh Status">
-                <IconButton color="primary" onClick={handleRefreshLineStatus} size="small">
+                <IconButton color="primary" aria-label="Refresh LINE status" onClick={handleRefreshLineStatus} size="small">
                   <RefreshIcon />
                 </IconButton>
               </Tooltip>
               <Tooltip title="Unlink LINE">
-                <IconButton color="error" onClick={handleUnlinkLine}><LinkOffIcon /></IconButton>
+                <IconButton color="error" aria-label="Unlink LINE" onClick={handleUnlinkLine}><LinkOffIcon /></IconButton>
               </Tooltip>
             </>
           )}
           <Tooltip title="Open LINE OA">
-            <IconButton onClick={() => window.open('https://lin.ee/agency-care', '_blank')}>
+            <IconButton aria-label="Open LINE OA" onClick={() => window.open(LINE_OA_ADD_FRIEND_URL, '_blank')}>
               <OpenInNewIcon fontSize="small" />
             </IconButton>
           </Tooltip>

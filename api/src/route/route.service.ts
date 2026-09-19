@@ -31,7 +31,7 @@ export class RouteService {
     let employeeId = params.employeeId;
     if (user.activeRole === 'sales') {
       const emp = await this.prisma.employee.findUnique({ where: { userId: user.id } });
-      if (!emp) throw new ForbiddenException('บัญชีนี้ไม่ได้ผูกกับเซลส์');
+      if (!emp) throw new ForbiddenException('This account is not linked to a sales rep');
       employeeId = emp.id;
     }
 

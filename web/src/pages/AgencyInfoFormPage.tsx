@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import AgencyTimeline from '../components/AgencyTimeline';
 import { useT } from '../i18n';
 import {
   Alert, Box, Button, Card, CardContent, Checkbox, Chip,
@@ -11,6 +12,9 @@ import {
   ArrowBack, CheckBox, CheckBoxOutlineBlank, Print, Save,
 } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
+import LoadError from '../components/LoadError';
+import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface ProfileData {
@@ -147,6 +151,15 @@ export default function AgencyInfoFormPage() {
   // profile data
   const [p, setP] = useState<ProfileData>(DEFAULT_PROFILE);
 
+  // UX-017 — warn before leaving with unsaved edits (full-page form: also on tab close / reload)
+  const snapshot = JSON.stringify({ phone, email, contactPerson, p });
+  const [savedSnapshot, setSavedSnapshot] = useState('');
+  const guard = useUnsavedGuard(!!savedSnapshot && snapshot !== savedSnapshot, { page: true });
+  useEffect(() => {
+    // take the baseline once the loaded values have been applied to the form
+    if (agency && !savedSnapshot) setSavedSnapshot(snapshot);
+  }, [agency, savedSnapshot, snapshot]);
+
   const load = useCallback(() => {
     if (!id) return;
     setLoading(true);
@@ -168,6 +181,7 @@ export default function AgencyInfoFormPage() {
 
   const save = async () => {
     if (!id) return;
+    if (p.staffCount !== '' && Number(p.staffCount) < 0) { setErr('Number of staff in office cannot be negative'); return; }
     setSaving(true); setSaved(false); setErr('');
     try {
       await api.patch(`/agencies/${id}`, {
@@ -178,6 +192,7 @@ export default function AgencyInfoFormPage() {
         profileData: p,
       });
       setSaved(true);
+      setSavedSnapshot(snapshot);
       setTimeout(() => setSaved(false), 3000);
     } catch (e) { setErr(errMsg(e)); }
     finally { setSaving(false); }
@@ -186,13 +201,20 @@ export default function AgencyInfoFormPage() {
   const handlePrint = () => window.print();
 
   if (loading) return <Box display="flex" justifyContent="center" mt={8}><CircularProgress /></Box>;
-  if (err && !agency) return <Alert severity="error">{err}</Alert>;
+  if (err && !agency) return <LoadError what="this agency" error={err} onRetry={load} />;
 
   return (
     <Box ref={printRef}>
+      <Box sx={{ '@media print': { display: 'none' } }}>
+        <PageBreadcrumbs items={[
+          { label: 'Agency List', to: '/agencies' },
+          { label: agency?.name ?? 'Agency', to: `/agencies/${id}` },
+          { label: 'Information Form' },
+        ]} />
+      </Box>
       {/* Header — hidden on print */}
       <Stack direction="row" alignItems="center" spacing={2} mb={3} sx={{ '@media print': { display: 'none' } }}>
-        <Button startIcon={<ArrowBack />} onClick={() => navigate('/agencies')} size="small">{t('aif.back')}</Button>
+        <Button startIcon={<ArrowBack />} onClick={guard(() => navigate('/agencies'))} size="small">{t('aif.back')}</Button>
         <Typography variant="h5" fontWeight={800} flex={1}>Agency Information Form</Typography>
         <Button startIcon={<Print />} onClick={handlePrint} variant="outlined">{t('aif.print')}</Button>
         <Button startIcon={<Save />} onClick={save} variant="contained" disabled={saving}>
@@ -403,7 +425,7 @@ export default function AgencyInfoFormPage() {
             Agency Staff
           </FormLabel>
           <TextField size="small" label="Number of staff in office"
-            type="number" value={p.staffCount}
+            type="number" inputProps={{ min: 0 }} value={p.staffCount}
             onChange={(e) => setP({ ...p, staffCount: e.target.value })}
             sx={{ width: 220 }} />
         </FieldRow>
@@ -471,6 +493,13 @@ export default function AgencyInfoFormPage() {
           {saving ? t('aif.saving') : t('aif.saveData')}
         </Button>
       </Box>
+
+      {/* Agency History / Timeline — auto-recorded activity (hidden on print) */}
+      {id && (
+        <Box sx={{ mt: 3, '@media print': { display: 'none' } }}>
+          <AgencyTimeline agencyId={id} />
+        </Box>
+      )}
 
       {/* Print styles */}
       <style>{`

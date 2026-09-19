@@ -1,11 +1,24 @@
-import { Controller, Get, Post, Patch, Body, Param, HttpException, HttpStatus } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Body, Param, HttpException, HttpStatus, UploadedFile, UseInterceptors, BadRequestException } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
 import { DepositsService } from './deposits.service';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { Roles } from '../auth/guards';
+import { StorageService } from '../storage/storage.service';
 
 @Controller('deposits')
 export class DepositsController {
-  constructor(private svc: DepositsService) {}
+  constructor(private svc: DepositsService, private storage: StorageService) {}
+
+  // อัปโหลดไฟล์/รูปแนบ → เก็บใน GCS คืน url (ใช้ตอนสร้าง/แก้เงินจอง)
+  @Roles('admin', 'closer', 'sales')
+  @Post('upload')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } }))
+  async uploadAttachment(@UploadedFile() file: Express.Multer.File) {
+    if (!file) throw new BadRequestException('Please attach a file');
+    const url = await this.storage.save({ buffer: file.buffer, originalname: file.originalname, mimetype: file.mimetype }, 'deposits');
+    return { url, name: file.originalname, type: file.mimetype, size: file.size };
+  }
 
   @Roles('admin', 'closer', 'sales')
   @Post('leads/:leadId')
@@ -44,9 +57,21 @@ export class DepositsController {
     return this.svc.getDashboard();
   }
 
+  @Roles('admin', 'closer')
+  @Get()
+  list() {
+    return this.svc.listDeposits();
+  }
+
   @Roles('admin', 'closer', 'sales')
   @Get(':id/risk')
   getRiskAnalysis(@Param('id') id: string) {
     return this.svc.getRiskAnalysis(id);
+  }
+
+  @Roles('admin', 'closer', 'sales')
+  @Post(':id/followup')
+  sendFollowup(@Param('id') id: string) {
+    return this.svc.sendFollowup(id);
   }
 }

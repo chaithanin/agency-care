@@ -2,11 +2,16 @@ import { useEffect, useState } from 'react';
 import {
   Box, Typography, Paper, Table, TableHead, TableRow, TableCell, TableBody,
   Chip, TextField, Select, MenuItem, FormControl, InputLabel, Grid, Card, CardContent,
-  CircularProgress, Alert, Button, IconButton, Tooltip,
+  Button, IconButton, Tooltip,
 } from '@mui/material';
 import { Search, Download, Refresh, Security, ManageAccounts, Edit, Login } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import { ddmmyy } from '../utils/exportName';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
+import { formatDateTime } from '../utils/format';
 
 const ACTION_LABELS: Record<string, { label: string; color: string }> = {
   create: { label: 'Create', color: '#16A34A' },
@@ -33,6 +38,8 @@ export default function AuditPage() {
   const [search, setSearch] = useState('');
   const [filterAction, setFilterAction] = useState('');
   const [filterEntity, setFilterEntity] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
   const LIMIT = 50;
@@ -45,6 +52,8 @@ export default function AuditPage() {
       if (search) params.set('search', search);
       if (filterAction) params.set('action', filterAction);
       if (filterEntity) params.set('entity', filterEntity);
+      if (dateFrom) params.set('from', dateFrom);
+      if (dateTo) params.set('to', dateTo);
       const res = await api.get<{ logs: AuditLog[]; total: number }>(`/audit-logs?${params}`);
       setLogs(res.data.logs ?? []);
       setTotal(res.data.total ?? 0);
@@ -60,7 +69,7 @@ export default function AuditPage() {
     setLoading(false);
   };
 
-  useEffect(() => { load(); }, [page, filterAction, filterEntity]);
+  useEffect(() => { load(); }, [page, filterAction, filterEntity, dateFrom, dateTo]);
 
   const exportCsv = () => {
     const headers = ['Date/Time', 'Actor', 'Action', 'Entity Type', 'ID', 'Details', 'IP'];
@@ -76,7 +85,7 @@ export default function AuditPage() {
     const csv = '﻿' + [headers, ...rows].map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url; a.download = 'audit-log.csv'; a.click();
+    const a = document.createElement('a'); a.href = url; a.download = `audit-log-${ddmmyy()}.csv`; a.click();
     URL.revokeObjectURL(url);
   };
 
@@ -90,7 +99,7 @@ export default function AuditPage() {
         <Box display="flex" gap={1}>
           <ExportPdfButton tableId="audit-table" filename="audit-log" title="Audit" size="small" />
           <Button startIcon={<Download />} variant="outlined" size="small" onClick={exportCsv}>Export CSV</Button>
-          <IconButton onClick={load}><Refresh /></IconButton>
+          <Tooltip title="Refresh"><IconButton onClick={load} aria-label="Refresh"><Refresh /></IconButton></Tooltip>
         </Box>
       </Box>
 
@@ -116,16 +125,16 @@ export default function AuditPage() {
         ))}
       </Grid>
 
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-
       {/* Filters */}
       <Paper sx={{ p: 2, mb: 2 }}>
         <Box display="flex" flexWrap="wrap" gap={1.5} alignItems="center">
-          <TextField size="small" placeholder="Search..." value={search}
+          <TextField size="small" placeholder="Search user / activity / entity..." value={search}
             onChange={e => setSearch(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && load()}
             InputProps={{ startAdornment: <Search sx={{ mr: 0.5, fontSize: 18, color: 'text.secondary' }} /> }}
-            sx={{ minWidth: 200 }} />
+            sx={{ minWidth: 240 }} />
+          <TextField size="small" type="date" label="From" value={dateFrom} onChange={e => setDateFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
+          <TextField size="small" type="date" label="To" value={dateTo} onChange={e => setDateTo(e.target.value)} InputLabelProps={{ shrink: true }} />
           <FormControl size="small" sx={{ minWidth: 140 }}>
             <InputLabel>Action</InputLabel>
             <Select value={filterAction} label="Action" onChange={e => setFilterAction(e.target.value)}>
@@ -142,31 +151,39 @@ export default function AuditPage() {
               ))}
             </Select>
           </FormControl>
-          <Button size="small" variant="contained" onClick={load}><Search /></Button>
+          <Tooltip title="Search"><Button size="small" variant="contained" onClick={load} aria-label="Search"><Search /></Button></Tooltip>
         </Box>
       </Paper>
 
-      <Paper id="audit-table">
-        {loading ? <Box p={6} textAlign="center"><CircularProgress /></Box> : (
+      <Paper id="audit-table" sx={{ overflowX: 'auto' }}>
+        {error && !loading ? <Box px={2}><LoadError what="the activity log" error={error} onRetry={load} /></Box> : (
           <Table size="small">
             <TableHead>
-              <TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Date/Time', 'Actor', 'Action', 'Entity Type', 'Details', 'IP'].map(h => (
                   <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>
                 ))}
               </TableRow>
             </TableHead>
             <TableBody>
-              {logs.length === 0 ? (
+              {loading ? (
+                <TableSkeleton rows={8} cols={6} />
+              ) : logs.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} align="center" sx={{ py: 6, color: 'text.secondary' }}>No activity log data</TableCell>
+                  <TableCell colSpan={6} sx={{ p: 0 }}>
+                    {search || filterAction || filterEntity || dateFrom || dateTo ? (
+                      <EmptyState title="No matching activity" message="Try a different search, or clear the action, entity and date filters." />
+                    ) : (
+                      <EmptyState title="No activity yet" message="Actions such as logins, edits and approvals will be recorded here." />
+                    )}
+                  </TableCell>
                 </TableRow>
               ) : logs.map(log => {
                 const ac = ACTION_LABELS[log.action] ?? { label: log.action, color: '#6B7280' };
                 return (
                   <TableRow key={log.id} hover>
                     <TableCell>
-                      <Typography variant="caption">{new Date(log.createdAt).toLocaleString('en-US')}</Typography>
+                      <Typography variant="caption">{formatDateTime(log.createdAt)}</Typography>
                     </TableCell>
                     <TableCell>
                       <Typography variant="body2">{log.actor?.name ?? '—'}</Typography>

@@ -8,3 +8,6 @@ dist
 !.env.example
 api/uploads
 api/prisma/data
+docs
+*.log
+deploy.log

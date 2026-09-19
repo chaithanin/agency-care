@@ -3,11 +3,14 @@ import {
   Box, Typography, Paper, Grid, Tabs, Tab, Table, TableHead, TableRow, TableCell,
   TableBody, Button, TextField, Switch, FormControlLabel, Dialog, DialogTitle,
   DialogContent, DialogActions, Chip, IconButton, CircularProgress, Alert, Select,
-  MenuItem, FormControl, InputLabel, Stack,
+  MenuItem, FormControl, InputLabel, Stack, Tooltip,
 } from '@mui/material';
 import { Add, Edit, Delete, Save } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { confirmAction } from '../components/confirm';
 
 const CATEGORIES = [
   { key: 'visit_type', label: 'Visit Type' },
@@ -22,8 +25,14 @@ interface Branch { id: string; code: string; name: string; regionId?: string; is
 interface Department { id: string; code: string; name: string; isActive: boolean }
 interface MasterItem { id: string; category: string; code: string; nameEn: string; nameTh: string; sortOrder: number; isActive: boolean }
 
-function EmptyRow({ cols }: { cols: number }) {
-  return <TableRow><TableCell colSpan={cols} align="center" sx={{ py: 4, color: 'text.secondary' }}>No data</TableCell></TableRow>;
+function EmptyRow({ cols, what, onCreate }: { cols: number; what: string; onCreate: () => void }) {
+  return (
+    <TableRow>
+      <TableCell colSpan={cols} sx={{ p: 0 }}>
+        <EmptyState title={`No ${what} yet`} message={`Add the first ${what.replace(/s$/, '')} to use it across the system.`} createLabel="Add" onCreate={onCreate} />
+      </TableCell>
+    </TableRow>
+  );
 }
 
 export default function MasterDataPage() {
@@ -35,6 +44,8 @@ export default function MasterDataPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [dialogError, setDialogError] = useState('');
 
   // Form dialogs
   const [editItem, setEditItem] = useState<Record<string, unknown> | null>(null);
@@ -43,7 +54,7 @@ export default function MasterDataPage() {
   const [saving, setSaving] = useState(false);
 
   const loadAll = async () => {
-    setLoading(true);
+    setLoading(true); setLoadError('');
     try {
       const [rRes, bRes, dRes, mRes] = await Promise.all([
         api.get<Region[]>('/master-data/regions'),
@@ -55,23 +66,25 @@ export default function MasterDataPage() {
       setBranches(bRes.data ?? []);
       setDepartments(dRes.data ?? []);
       setMasterItems(mRes.data ?? []);
-    } catch (e) { setError(errMsg(e)); }
+    } catch (e) { setLoadError(errMsg(e)); }
     setLoading(false);
   };
 
   useEffect(() => { loadAll(); }, []);
 
   const openAdd = (type: string) => {
-    setEditType(type);
+    setEditType(type); setDialogError('');
     setEditItem({ code: '', name: '', nameEn: '', nameTh: '', isActive: true, sortOrder: 0, category: selectedCategory });
   };
-  const openEdit = (type: string, item: Record<string, unknown>) => { setEditType(type); setEditItem({ ...item }); };
+  const openEdit = (type: string, item: Record<string, unknown>) => { setEditType(type); setDialogError(''); setEditItem({ ...item }); };
   const closeDialog = () => { setEditItem(null); setEditType(''); };
 
   const saveItem = async () => {
-    if (!editItem) return;
+    if (!editItem || saving) return;
+    if (!String(editItem.nameTh ?? editItem.name ?? '').trim()) { setDialogError('Enter a name'); return; }
+    if (editType === 'item' && Number(editItem.sortOrder ?? 0) < 0) { setDialogError('Order cannot be negative'); return; }
     setSaving(true);
-    setError('');
+    setDialogError('');
     try {
       const isNew = !editItem.id;
       const endpoint = editType === 'region' ? '/master-data/regions' :
@@ -82,13 +95,15 @@ export default function MasterDataPage() {
       setSuccess(isNew ? 'Added successfully' : 'Saved successfully');
       closeDialog();
       loadAll();
-    } catch (e) { setError(errMsg(e)); }
+    } catch (e) { setDialogError(errMsg(e)); }
     setSaving(false);
     setTimeout(() => setSuccess(''), 3000);
   };
 
   const deleteItem = async (type: string, id: string) => {
-    if (!confirm('Confirm delete?')) return;
+    const noun = type === 'region' ? 'region' : type === 'branch' ? 'branch' : type === 'department' ? 'department' : 'item';
+    if (!(await confirmAction({ title: `Delete this ${noun}?`, message: "This can't be undone.", confirmLabel: 'Delete', destructive: true }))) return;
+    setError('');
     const endpoint = type === 'region' ? '/master-data/regions' :
       type === 'branch' ? '/master-data/branches' :
       type === 'department' ? '/master-data/departments' : '/master-data/items';
@@ -103,6 +118,14 @@ export default function MasterDataPage() {
   const filteredItems = masterItems.filter(m => m.category === selectedCategory);
 
   if (loading) return <Box p={6} textAlign="center"><CircularProgress /></Box>;
+  if (loadError) {
+    return (
+      <Box p={3}>
+        <Typography variant="h5" fontWeight={700} mb={1}>Master Data</Typography>
+        <LoadError what="master data" error={loadError} onRetry={loadAll} />
+      </Box>
+    );
+  }
 
   return (
     <Box p={3}>
@@ -119,7 +142,7 @@ export default function MasterDataPage() {
 
         {/* Regions */}
         {tab === 0 && (
-          <Box p={2}>
+          <Box p={2} sx={{ overflowX: 'auto' }}>
             <Box display="flex" justifyContent="flex-end" mb={2}>
               <Stack direction="row" spacing={1}>
                 <ExportPdfButton tableId="regions-table" filename="regions" title="Regions" size="small" variant="outlined" />
@@ -127,19 +150,19 @@ export default function MasterDataPage() {
               </Stack>
             </Box>
             <Table size="small" id="regions-table">
-              <TableHead><TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Code', 'Name', 'Branches', 'Status', 'Actions'].map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}
               </TableRow></TableHead>
               <TableBody>
-                {regions.length === 0 ? <EmptyRow cols={5} /> : regions.map(r => (
+                {regions.length === 0 ? <EmptyRow cols={5} what="regions" onCreate={() => openAdd('region')} /> : regions.map(r => (
                   <TableRow key={r.id} hover>
                     <TableCell><Chip label={r.code} size="small" /></TableCell>
                     <TableCell>{r.name}</TableCell>
                     <TableCell>{r.branches?.length ?? 0} branches</TableCell>
                     <TableCell><Chip label={r.isActive ? 'Active' : 'Inactive'} size="small" color={r.isActive ? 'success' : 'default'} /></TableCell>
                     <TableCell>
-                      <IconButton size="small" onClick={() => openEdit('region', r as unknown as Record<string,unknown>)}><Edit fontSize="small" /></IconButton>
-                      <IconButton size="small" color="error" onClick={() => deleteItem('region', r.id)}><Delete fontSize="small" /></IconButton>
+                      <Tooltip title="Edit region"><IconButton size="small" aria-label="Edit region" onClick={() => openEdit('region', r as unknown as Record<string,unknown>)}><Edit fontSize="small" /></IconButton></Tooltip>
+                      <Tooltip title="Delete region"><IconButton size="small" color="error" aria-label="Delete region" onClick={() => deleteItem('region', r.id)}><Delete fontSize="small" /></IconButton></Tooltip>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -150,7 +173,7 @@ export default function MasterDataPage() {
 
         {/* Branches */}
         {tab === 1 && (
-          <Box p={2}>
+          <Box p={2} sx={{ overflowX: 'auto' }}>
             <Box display="flex" justifyContent="flex-end" mb={2}>
               <Stack direction="row" spacing={1}>
                 <ExportPdfButton tableId="branches-table" filename="branches" title="Branches" size="small" variant="outlined" />
@@ -158,19 +181,19 @@ export default function MasterDataPage() {
               </Stack>
             </Box>
             <Table size="small" id="branches-table">
-              <TableHead><TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Code', 'Name', 'Region', 'Status', 'Actions'].map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}
               </TableRow></TableHead>
               <TableBody>
-                {branches.length === 0 ? <EmptyRow cols={5} /> : branches.map(b => (
+                {branches.length === 0 ? <EmptyRow cols={5} what="branches" onCreate={() => openAdd('branch')} /> : branches.map(b => (
                   <TableRow key={b.id} hover>
                     <TableCell><Chip label={b.code} size="small" /></TableCell>
                     <TableCell>{b.name}</TableCell>
                     <TableCell>{b.region?.name ?? '—'}</TableCell>
                     <TableCell><Chip label={b.isActive ? 'Active' : 'Inactive'} size="small" color={b.isActive ? 'success' : 'default'} /></TableCell>
                     <TableCell>
-                      <IconButton size="small" onClick={() => openEdit('branch', b as unknown as Record<string,unknown>)}><Edit fontSize="small" /></IconButton>
-                      <IconButton size="small" color="error" onClick={() => deleteItem('branch', b.id)}><Delete fontSize="small" /></IconButton>
+                      <Tooltip title="Edit branch"><IconButton size="small" aria-label="Edit branch" onClick={() => openEdit('branch', b as unknown as Record<string,unknown>)}><Edit fontSize="small" /></IconButton></Tooltip>
+                      <Tooltip title="Delete branch"><IconButton size="small" color="error" aria-label="Delete branch" onClick={() => deleteItem('branch', b.id)}><Delete fontSize="small" /></IconButton></Tooltip>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -181,7 +204,7 @@ export default function MasterDataPage() {
 
         {/* Departments */}
         {tab === 2 && (
-          <Box p={2}>
+          <Box p={2} sx={{ overflowX: 'auto' }}>
             <Box display="flex" justifyContent="flex-end" mb={2}>
               <Stack direction="row" spacing={1}>
                 <ExportPdfButton tableId="departments-table" filename="departments" title="Departments" size="small" variant="outlined" />
@@ -189,18 +212,18 @@ export default function MasterDataPage() {
               </Stack>
             </Box>
             <Table size="small" id="departments-table">
-              <TableHead><TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Code', 'Name', 'Status', 'Actions'].map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}
               </TableRow></TableHead>
               <TableBody>
-                {departments.length === 0 ? <EmptyRow cols={4} /> : departments.map(d => (
+                {departments.length === 0 ? <EmptyRow cols={4} what="departments" onCreate={() => openAdd('department')} /> : departments.map(d => (
                   <TableRow key={d.id} hover>
                     <TableCell><Chip label={d.code} size="small" /></TableCell>
                     <TableCell>{d.name}</TableCell>
                     <TableCell><Chip label={d.isActive ? 'Active' : 'Inactive'} size="small" color={d.isActive ? 'success' : 'default'} /></TableCell>
                     <TableCell>
-                      <IconButton size="small" onClick={() => openEdit('department', d as unknown as Record<string,unknown>)}><Edit fontSize="small" /></IconButton>
-                      <IconButton size="small" color="error" onClick={() => deleteItem('department', d.id)}><Delete fontSize="small" /></IconButton>
+                      <Tooltip title="Edit department"><IconButton size="small" aria-label="Edit department" onClick={() => openEdit('department', d as unknown as Record<string,unknown>)}><Edit fontSize="small" /></IconButton></Tooltip>
+                      <Tooltip title="Delete department"><IconButton size="small" color="error" aria-label="Delete department" onClick={() => deleteItem('department', d.id)}><Delete fontSize="small" /></IconButton></Tooltip>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -211,7 +234,7 @@ export default function MasterDataPage() {
 
         {/* Master Items */}
         {tab === 3 && (
-          <Box p={2}>
+          <Box p={2} sx={{ overflowX: 'auto' }}>
             <Box display="flex" justifyContent="space-between" mb={2}>
               <FormControl size="small" sx={{ minWidth: 200 }}>
                 <InputLabel>Category</InputLabel>
@@ -225,11 +248,11 @@ export default function MasterDataPage() {
               </Stack>
             </Box>
             <Table size="small" id="master-data-table">
-              <TableHead><TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Code', 'Name (TH)', 'Name (EN)', 'Order', 'Status', 'Actions'].map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}
               </TableRow></TableHead>
               <TableBody>
-                {filteredItems.length === 0 ? <EmptyRow cols={6} /> : filteredItems.map(m => (
+                {filteredItems.length === 0 ? <EmptyRow cols={6} what="items in this category" onCreate={() => openAdd('item')} /> : filteredItems.map(m => (
                   <TableRow key={m.id} hover>
                     <TableCell><Chip label={m.code} size="small" /></TableCell>
                     <TableCell>{m.nameTh}</TableCell>
@@ -237,8 +260,8 @@ export default function MasterDataPage() {
                     <TableCell>{m.sortOrder}</TableCell>
                     <TableCell><Chip label={m.isActive ? 'Active' : 'Inactive'} size="small" color={m.isActive ? 'success' : 'default'} /></TableCell>
                     <TableCell>
-                      <IconButton size="small" onClick={() => openEdit('item', m as unknown as Record<string,unknown>)}><Edit fontSize="small" /></IconButton>
-                      <IconButton size="small" color="error" onClick={() => deleteItem('item', m.id)}><Delete fontSize="small" /></IconButton>
+                      <Tooltip title="Edit item"><IconButton size="small" aria-label="Edit item" onClick={() => openEdit('item', m as unknown as Record<string,unknown>)}><Edit fontSize="small" /></IconButton></Tooltip>
+                      <Tooltip title="Delete item"><IconButton size="small" color="error" aria-label="Delete item" onClick={() => deleteItem('item', m.id)}><Delete fontSize="small" /></IconButton></Tooltip>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -252,12 +275,13 @@ export default function MasterDataPage() {
       <Dialog open={!!editItem} onClose={closeDialog} maxWidth="sm" fullWidth>
         <DialogTitle>{editItem?.id ? 'Edit' : 'Add'} {editType === 'region' ? 'Region' : editType === 'branch' ? 'Branch' : editType === 'department' ? 'Department' : 'Item'}</DialogTitle>
         <DialogContent>
+          {dialogError && <Alert severity="error" sx={{ mt: 1 }}>{dialogError}</Alert>}
           <Grid container spacing={2} sx={{ mt: 0.5 }}>
             <Grid item xs={12} sm={6}>
               <TextField label="Code" fullWidth size="small" value={editItem?.code as string ?? ''} onChange={e => setEditItem(p => ({ ...p!, code: e.target.value }))} />
             </Grid>
             <Grid item xs={12} sm={6}>
-              <TextField label="Name (TH)" fullWidth size="small" value={(editItem?.nameTh ?? editItem?.name) as string ?? ''} onChange={e => setEditItem(p => ({ ...p!, name: e.target.value, nameTh: e.target.value }))} />
+              <TextField label="Name (TH)" required fullWidth size="small" value={(editItem?.nameTh ?? editItem?.name) as string ?? ''} onChange={e => setEditItem(p => ({ ...p!, name: e.target.value, nameTh: e.target.value }))} />
             </Grid>
             {(editType === 'item') && (
               <>
@@ -265,7 +289,7 @@ export default function MasterDataPage() {
                   <TextField label="Name (EN)" fullWidth size="small" value={editItem?.nameEn as string ?? ''} onChange={e => setEditItem(p => ({ ...p!, nameEn: e.target.value }))} />
                 </Grid>
                 <Grid item xs={12} sm={6}>
-                  <TextField label="Order" type="number" fullWidth size="small" value={editItem?.sortOrder as number ?? 0} onChange={e => setEditItem(p => ({ ...p!, sortOrder: Number(e.target.value) }))} />
+                  <TextField label="Order" type="number" inputProps={{ min: 0 }} fullWidth size="small" value={editItem?.sortOrder as number ?? 0} onChange={e => setEditItem(p => ({ ...p!, sortOrder: Number(e.target.value) }))} />
                 </Grid>
               </>
             )}

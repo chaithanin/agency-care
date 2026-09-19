@@ -19,6 +19,18 @@ export class ReportController {
   }
 
   @Roles('admin', 'closer', 'sales')
+  @Get('activity-detail')
+  activityDetail(
+    @CurrentUser() user: RequestUser,
+    @Query('from') from: string,
+    @Query('to') to: string,
+    @Query('employeeId') employeeId?: string,
+  ) {
+    const today = new Date().toISOString().slice(0, 10);
+    return this.service.activityDetail(user, from ?? today, to ?? today, employeeId);
+  }
+
+  @Roles('admin', 'closer', 'sales')
   @Get('monthly-submission')
   monthlySubmission(
     @CurrentUser() user: RequestUser,
@@ -57,6 +69,15 @@ export class ReportController {
     const m = month ? Number(month) : now.getMonth() + 1;
     const h = (half === '2' ? 2 : 1) as 1 | 2;
     return this.service.dailyTracker(y, m, h);
+  }
+
+  @Roles('admin', 'closer', 'sales')
+  @Get('daily-tracker/detail')
+  dailyTrackerDetail(
+    @Query('employeeId') employeeId: string,
+    @Query('date') date: string,
+  ) {
+    return this.service.dailyTrackerDetail(employeeId, date);
   }
 
   @Roles('admin', 'closer')

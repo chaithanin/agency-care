@@ -1,11 +1,12 @@
 import { useState, type RefObject } from 'react';
+import { toast } from '../components/toast';
 import { Button, CircularProgress } from '@mui/material';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
 import { useT } from '../i18n';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 
-// แปลง DOM element เป็น PDF (capture เป็นรูป — รองรับฟอนต์ไทย) แล้วดาวน์โหลด
+// Convert a DOM element to a PDF (capture as an image — supports Thai fonts) then download
 export async function exportElementToPdf(el: HTMLElement, filename: string) {
   const canvas = await html2canvas(el, {
     scale: 2,
@@ -49,7 +50,7 @@ export function PdfExportButton({
       await exportElementToPdf(targetRef.current, filename);
     } catch (e) {
       // eslint-disable-next-line no-alert
-      alert(t('pdf.exportError') + (e as Error).message);
+      toast.error(t('pdf.exportError') + (e as Error).message);
     } finally {
       setBusy(false);
     }

@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { stripSystemFields } from '../common/sanitize';
 
 const STEP_ORDER = [
   'new_lead', 'assigned', 'qualification', 'contacted', 'appointment',
@@ -76,7 +77,9 @@ export class AcquisitionService {
 
   async update(id: string, dto: any) {
     await this.findOne(id);
-    return this.prisma.agencyLead.update({ where: { id }, data: dto });
+    // Mass-assignment guard: strip system-managed + ownership fields a client must not set.
+    const data = stripSystemFields(dto, ['recordedById', 'assignedAt', 'assignedToId']);
+    return this.prisma.agencyLead.update({ where: { id }, data });
   }
 
   async assign(id: string, employeeId: string) {

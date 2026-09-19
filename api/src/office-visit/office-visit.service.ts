@@ -1,0 +1,461 @@
+import { Injectable, Logger, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { RS_TO_STAGE, subStatusForReportStatus } from '../common/report-status-stage';
+import { AuditService } from '../audit/audit.service';
+import { WorkflowService } from '../automation/automation.service';
+import { NotificationService } from '../notification/notification.service';
+import { missingAgencyProfile } from '../agency/agency-profile.util';
+import { applyTypeRules, isVisitType, missingFieldsError, type VisitType } from './visit-fields.rules';
+
+const ADMIN_ROLES = ['manager', 'super_admin', 'admin'];
+
+export const VISIT_PURPOSES = ['walk_in', 'appointment', 'payment', 'document', 'inspection', 'other'] as const;
+export const VISIT_LOCATIONS = ['office', 'project', 'branch'] as const;
+
+@Injectable()
+export class OfficeVisitService {
+  private readonly logger = new Logger(OfficeVisitService.name);
+
+  constructor(
+    private readonly db: PrismaService,
+    private readonly realtime: RealtimeGateway,
+    private readonly audit: AuditService,
+    private readonly wf: WorkflowService,
+    private readonly notify: NotificationService,
+  ) {}
+
+  /** When a visit sets the lead's Follow-up/Report Status, move its Kanban card to the matching bucket. */
+  private async moveLinkedDealByReportStatus(leadId: string | null, reportStatus: unknown) {
+    if (!leadId || !reportStatus) return;
+    const stage = RS_TO_STAGE[String(reportStatus)];
+    if (!stage) return;
+    // the merged stage carries its sub status, so the board pill and every report stay right
+    const sub = subStatusForReportStatus(String(reportStatus));
+    const res = await this.db.booking.updateMany({
+      where: { leadId, deletedAt: null },
+      data: { status: stage, funnelStage: stage, subStatus: sub, stageChangedAt: new Date() },
+    }).catch(() => null);
+    if (res && res.count > 0) this.realtime.emitChange('deals');
+  }
+
+  private async genVisitNo(): Promise<string> {
+    const d = new Date();
+    const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+    const prefix = `OV-${ymd}-`;
+    const count = await this.db.officeVisit.count({ where: { visitNo: { startsWith: prefix } } });
+    return `${prefix}${String(count + 1).padStart(3, '0')}`;
+  }
+
+  // resolve ชื่อ agency + sale ให้ชุด record (ไม่มี FK จึง query แยก)
+  // Entry-type tokens live in the `purpose` string alongside the actual purposes; exclude them.
+  private static readonly ENTRY_KEYS = ['old_customer', 'agency_appointment', 'agency_no_appointment', 'new_agency', 'online', 'walk_in', 'repeat_customer', 'agency_brings', 'agency'];
+
+  /**
+   * A visit's report is COMPLETE only when the salesperson has filled all mandatory report fields:
+   * ≥1 Purpose of Visit + Discussion Topics + Result. (Interested Project/Quota + Next Appointment
+   * are optional.) Status is derived from this — not from which button was clicked — so Agency Support
+   * can save a header-only assignment (→ pending) without being blocked, and a full report auto-completes.
+   */
+  private reportComplete(purpose?: string | null, note?: string | null, result?: string | null): boolean {
+    const purposes = String(purpose ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+      .filter((t) => !OfficeVisitService.ENTRY_KEYS.includes(t));
+    return purposes.length >= 1 && !!String(note ?? '').trim() && !!String(result ?? '').trim();
+  }
+
+  // Edit-history log for one office visit (create + each update), newest first — shown in the dialog
+  async history(id: string) {
+    const logs = await this.db.auditLog.findMany({
+      where: { entity: 'office_visit', entityId: id },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    }).catch(() => [] as { userId: string | null; action: string; metadata: unknown; createdAt: Date }[]);
+    const uids = [...new Set(logs.map((l) => l.userId).filter(Boolean))] as string[];
+    const users = uids.length ? await this.db.user.findMany({ where: { id: { in: uids } }, select: { id: true, name: true } }) : [];
+    const uName = new Map(users.map((u) => [u.id, u.name]));
+    return logs.map((l) => ({
+      at: l.createdAt.toISOString(),
+      action: l.action,
+      by: l.userId ? uName.get(l.userId) ?? 'Unknown' : 'System',
+      changes: ((l.metadata as { changes?: string[] } | null)?.changes) ?? [],
+    }));
+  }
+
+  private async decorate(rows: any[]) {
+    const agIds = [...new Set(rows.map((r) => r.agencyId).filter(Boolean) as string[])];
+    const saleIds = [...new Set([
+      ...rows.map((r) => r.saleId).filter(Boolean),
+      ...rows.flatMap((r) => (Array.isArray(r.saleIds) ? r.saleIds : [])).filter(Boolean),
+      ...rows.map((r) => r.createdById).filter(Boolean),
+      ...rows.map((r) => r.deletedById).filter(Boolean),
+    ] as string[])];
+    const [ags, users] = await Promise.all([
+      agIds.length ? this.db.agency.findMany({ where: { id: { in: agIds } }, select: { id: true, name: true, code: true } }) : [],
+      saleIds.length ? this.db.user.findMany({ where: { id: { in: saleIds } }, select: { id: true, name: true } }) : [],
+    ]);
+    const agMap = new Map(ags.map((a) => [a.id, a]));
+    const uMap = new Map(users.map((u) => [u.id, u.name]));
+    return rows.map((r) => ({
+      ...r,
+      photos: Array.isArray(r.photos) ? r.photos : [],
+      photoCount: Array.isArray(r.photos) ? r.photos.length : 0,
+      agencyName: r.agencyId ? agMap.get(r.agencyId)?.name ?? null : null,
+      agencyCode: r.agencyId ? agMap.get(r.agencyId)?.code ?? null : null,
+      saleName: r.saleId ? uMap.get(r.saleId) ?? null : null,
+      saleNames: (Array.isArray(r.saleIds) && r.saleIds.length ? r.saleIds : (r.saleId ? [r.saleId] : []))
+        .map((id: string) => uMap.get(id)).filter(Boolean),
+      createdByName: r.createdById ? uMap.get(r.createdById) ?? null : null,
+      deletedByName: r.deletedById ? uMap.get(r.deletedById) ?? null : null,
+    }));
+  }
+
+  /**
+   * Phase 4 — is this stored path really one of this visit's photos? Checked before a private file
+   * is served, so a path from another record cannot be guessed into view. Returns the photo entry
+   * (for its name), or null.
+   */
+  async photoBelongsToVisit(visitId: string, path: string): Promise<{ name?: string } | null> {
+    if (!path) return null;
+    const visit = await this.db.officeVisit.findUnique({ where: { id: visitId }, select: { photos: true } });
+    const photos = Array.isArray(visit?.photos) ? (visit!.photos as Record<string, unknown>[]) : [];
+    const hit = photos.find((p) => p?.path === path || p?.url === path);
+    return hit ? { name: typeof hit.name === 'string' ? hit.name : undefined } : null;
+  }
+
+  async create(userId: string, dto: any) {
+    // #5 — ถ้าผูกกับ agency ต้องมีข้อมูล agency ครบก่อน (กติกาเดียวกับ Plan/Call/LINE/Visit)
+    if (dto.agencyId && process.env.AGENCY_PROFILE_REQUIRED !== 'off') {
+      const ag = await this.db.agency.findUnique({ where: { id: String(dto.agencyId) } });
+      const missing = ag ? missingAgencyProfile(ag as never) : [];
+      if (missing.length) {
+        throw new BadRequestException({
+          message: `Please complete Agency Information before creating activities — missing: ${missing.join(', ')}`,
+          code: 'AGENCY_PROFILE_INCOMPLETE', agencyId: dto.agencyId, missing,
+        });
+      }
+    }
+    // Phase 4 — the fields follow the type: what this type hides is CLEARED, not just hidden by the
+    // form, and what it needs is asked for by name. A visit with no type is still accepted (every
+    // visit written before this phase has none) and simply keeps every field.
+    const visitType: VisitType | null = isVisitType(dto.visitType) ? dto.visitType : null;
+    let typed: ReturnType<typeof applyTypeRules> | null = null;
+    if (visitType) {
+      typed = applyTypeRules(visitType, dto);
+      const problem = missingFieldsError(visitType, typed.missing);
+      if (problem) throw new BadRequestException(problem);
+      for (const field of Object.keys(typed.patch)) (dto as Record<string, unknown>)[field] = null;
+    }
+
+    const visitNo = await this.genVisitNo();
+    // multi-assignee: saleIds (User ids). Fall back to the single saleId, then the creator.
+    const rawSales: unknown[] = Array.isArray(dto.saleIds) && dto.saleIds.length ? dto.saleIds : [dto.saleId || userId];
+    const saleIds: string[] = [...new Set(rawSales.map((x) => String(x)).filter(Boolean))];
+    const created = await this.db.officeVisit.create({
+      data: {
+        visitNo,
+        visitAt: dto.visitAt ? new Date(dto.visitAt) : new Date(),
+        customerName: dto.customerName || 'ลูกค้า Walk-in',
+        customerPhone: dto.customerPhone || null,
+        leadId: dto.leadId || null,
+        agencyId: dto.agencyId || null,
+        saleId: saleIds[0] || null,
+        saleIds,
+        createdById: userId,
+        purpose: dto.purpose || 'walk_in', // free string — เก็บได้หลายหัวข้อ (comma) จากลิสต์ Office
+        location: VISIT_LOCATIONS.includes(dto.location) ? dto.location : 'office',
+        locationDetail: dto.locationDetail || null,
+        note: dto.note || null,
+        result: dto.result || null,
+        nextAction: dto.nextAction || null,
+        nextVisitDate: dto.nextVisitDate ? new Date(dto.nextVisitDate) : null,
+        status: this.reportComplete(dto.purpose, dto.note, dto.result) ? 'completed' : 'checked_in',
+        discussionTopics: Array.isArray(dto.discussionTopics) ? dto.discussionTopics.map(String) : [],
+        customerKind: dto.customerKind ? String(dto.customerKind) : null,
+        appointmentStatus: dto.appointmentStatus ? String(dto.appointmentStatus) : null,
+        broughtCustomer: dto.broughtCustomer ? String(dto.broughtCustomer) : null,
+        onlineChannel: dto.onlineChannel ? String(dto.onlineChannel) : null,
+        newAgencyName: dto.newAgencyName ? String(dto.newAgencyName) : null,
+        heardChannels: Array.isArray(dto.heardChannels) ? dto.heardChannels.map(String) : [],
+        interestedProjects: Array.isArray(dto.interestedProjects) ? dto.interestedProjects.map(String) : [],
+        interestedQuota: dto.interestedQuota ? String(dto.interestedQuota) : null,
+        // ── Phase 4 — new columns (all nullable; `purpose` above is untouched) ──
+        visitType,
+        projectId: dto.projectId ? String(dto.projectId) : null,
+        unitNo: dto.unitNo ? String(dto.unitNo) : null,
+        agencyStaffId: dto.agencyStaffId ? String(dto.agencyStaffId) : null,
+        feedback: dto.feedback ? String(dto.feedback) : null,
+        bookingId: dto.bookingId ? String(dto.bookingId) : null,
+        photos: (Array.isArray(dto.photos) ? dto.photos : []) as never,
+      },
+    });
+
+    // Office Visit Type "Old Customer" → auto create/update a Lead in Lead Status, assigned to the Sales owner.
+    const entryType = String(created.purpose ?? '').split(',')[0]?.trim();
+    if (entryType === 'old_customer') {
+      const saleEmp = created.saleId
+        ? await this.db.employee.findFirst({ where: { userId: created.saleId }, select: { id: true } }).catch(() => null)
+        : null;
+      let leadId = created.leadId ?? null;
+      if (!leadId) {
+        // Match an EXISTING lead by phone OR name — but never CREATE one here. Sales do not register leads
+        // (Agency Support does); silently creating a lead per walk-in was the source of duplicates.
+        const digits = String(created.customerPhone ?? '').replace(/\D/g, '');
+        const tail = digits.length >= 6 ? digits.slice(-8) : null;
+        const nameNorm = String(created.customerName ?? '').trim();
+        const or: Record<string, unknown>[] = [];
+        if (tail) or.push({ phone: { contains: tail } }, { mobile: { contains: tail } });
+        if (nameNorm) or.push({ name: { equals: nameNorm, mode: 'insensitive' } });
+        if (or.length) {
+          const lead = await this.db.customerLead.findFirst({
+            where: { OR: or },
+            select: { id: true }, orderBy: { createdAt: 'desc' },
+          }).catch(() => null);
+          leadId = lead?.id ?? null;
+        }
+      }
+      if (leadId) {
+        // existing lead → (re)assign to this sales owner for follow-up
+        if (saleEmp) await this.db.customerLead.update({ where: { id: leadId }, data: { ownerIds: [saleEmp.id], lastContactedAt: new Date() } }).catch(() => {});
+      }
+      // No match → the Office Visit is saved standalone (keeps the visitor name/phone on the record).
+      if (leadId && leadId !== created.leadId) {
+        await this.db.officeVisit.update({ where: { id: created.id }, data: { leadId } }).catch(() => {});
+        created.leadId = leadId;
+        await this.wf.addTimeline('lead', leadId, 'visit', `Old customer office visit: ${created.customerName}`, { actorId: userId }).catch(() => {});
+      }
+    }
+    // Sales รายงานสถานะลูกค้า (Follow-up/Report Status) ตอนบันทึก visit → เขียนลงที่ lead
+    // ใช้ leadId ที่ผูกไว้ ถ้าไม่มีก็จับคู่จากเบอร์ (8 ตัวท้าย) — feed Deal Activity Report
+    if (dto.reportStatus) {
+      let leadId: string | null = created.leadId;
+      if (!leadId) {
+        const digits = String(dto.customerPhone ?? '').replace(/\D/g, '');
+        if (digits.length >= 6) {
+          const tail = digits.slice(-8);
+          const lead = await this.db.customerLead.findFirst({
+            where: { OR: [{ phone: { contains: tail } }, { mobile: { contains: tail } }] },
+            select: { id: true }, orderBy: { createdAt: 'desc' },
+          }).catch(() => null);
+          leadId = lead?.id ?? null;
+        }
+      }
+      if (leadId) {
+        await this.db.customerLead.update({ where: { id: leadId }, data: { reportStatus: String(dto.reportStatus) } }).catch(() => {});
+        await this.moveLinkedDealByReportStatus(leadId, dto.reportStatus);
+      }
+    }
+
+    // Convert from Lead → Customer Visit: timeline + อัปเดต last contacted (WF10)
+    if (created.leadId) {
+      await this.wf.addTimeline('lead', created.leadId, 'visit', `Customer Visit: ${created.customerName}`, { actorId: userId }).catch(() => {});
+      await this.db.customerLead.update({ where: { id: created.leadId }, data: { lastContactedAt: new Date() } }).catch(() => {});
+    }
+
+    // Office Visit assignment → the report surfaces on each assigned salesperson's My Day
+    // ("Office Visit Reports" section) while status is not yet 'completed'. No separate Task is
+    // created (superseded by My Day). Notify every assignee except the creator, linking to My Day.
+    if (created.status !== 'completed') {
+      for (const uid of saleIds) {
+        if (uid === userId) continue;
+        await this.notify.createInApp(uid, '🏢 Office visit assigned to you',
+          `${created.customerName} — please complete your report on My Day`, 'task_assigned', '/my-day').catch(() => {});
+      }
+    }
+
+    this.realtime.emitChange('appointments', { agencyId: created.agencyId ?? undefined });
+    void this.audit.log(userId, 'create', 'office_visit', created.id, {
+      visitNo: created.visitNo,
+      purpose: created.purpose,
+      agencyId: created.agencyId,
+      customerName: created.customerName,
+    });
+    return (await this.decorate([created]))[0];
+  }
+
+  async list(
+    userId: string,
+    role: string,
+    q: { from?: string; to?: string; saleId?: string; agencyId?: string; purpose?: string; status?: string; search?: string; limit?: string; leadId?: string },
+  ) {
+    const isAdmin = ADMIN_ROLES.includes(role);
+    const where: any = {};
+    if (q.leadId) {
+      // Customer 360 "Office Visit Reports" tab — lead-level visibility: anyone who can view the lead
+      // sees ALL its visit reports regardless of who logged them (not the My-Day owner scope).
+      where.leadId = q.leadId;
+    } else if (!isAdmin) {
+      // Non-admins see only their own: primary sale, a multi-assignee sale, or the creator.
+      where.OR = [{ saleId: userId }, { saleIds: { has: userId } }, { createdById: userId }];
+    } else if (q.saleId) {
+      where.saleId = q.saleId;
+    }
+    if (q.agencyId) where.agencyId = q.agencyId;
+    // Type filter = Visit Type (entry token), which is the FIRST token of the stored purpose string.
+    if (q.purpose) where.purpose = { startsWith: q.purpose };
+    if (q.status) where.status = q.status;
+    if (q.from || q.to) {
+      where.visitAt = {};
+      if (q.from) where.visitAt.gte = new Date(q.from + 'T00:00:00+07:00');
+      if (q.to) where.visitAt.lte = new Date(q.to + 'T23:59:59+07:00');
+    }
+    if (q.search) {
+      where.AND = [{ OR: [
+        { customerName: { contains: q.search, mode: 'insensitive' } },
+        { visitNo: { contains: q.search, mode: 'insensitive' } },
+        { note: { contains: q.search, mode: 'insensitive' } },
+      ] }];
+    }
+    const take = Math.min(parseInt(q.limit || '200') || 200, 500);
+    const rows = await this.db.officeVisit.findMany({ where, orderBy: { visitAt: 'desc' }, take });
+    return this.decorate(rows);
+  }
+
+  /**
+   * สิทธิ์เข้าถึง office visit ระดับ record:
+   *   manager/super_admin/admin → ทั้งหมด
+   *   เจ้าของ (saleId / createdById) → ของตัวเอง
+   *   Agency Support Manager / Businessman (ตาม position) → ของใครก็ได้
+   */
+  private async assertOfficeVisitAccess(row: { createdById?: string | null; saleId?: string | null; saleIds?: string[] | null }, userId: string, role: string) {
+    if (ADMIN_ROLES.includes(role)) return;
+    // Any assigned salesperson (primary saleId OR one of the multi-assignee saleIds) or the creator.
+    if (row.createdById === userId || row.saleId === userId || (Array.isArray(row.saleIds) && row.saleIds.includes(userId))) return;
+    const emp = await this.db.employee.findFirst({ where: { userId }, select: { position: true } }).catch(() => null);
+    const isManagerUp = emp && ['agency_support_manager', 'businessman'].includes(emp.position as string);
+    if (!isManagerUp) throw new ForbiddenException('You can only access your own office visits');
+  }
+
+  async findOne(id: string, userId?: string, role?: string) {
+    const row = await this.db.officeVisit.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException('Office visit not found');
+    if (userId) await this.assertOfficeVisitAccess(row, userId, role ?? '');
+    return (await this.decorate([row]))[0];
+  }
+
+  async update(id: string, userId: string, role: string, dto: any) {
+    const row = await this.db.officeVisit.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException();
+    if (row.deletedAt) throw new BadRequestException('This office visit was deleted and can no longer be edited');
+    await this.assertOfficeVisitAccess(row, userId, role);
+    const {
+      id: _id, visitNo: _vn, createdById: _cb, createdAt: _ca, updatedAt: _ua,
+      agencyName: _an, saleName: _sn, createdByName: _cbn, photoCount: _pc,
+      reportStatus, // ไม่ใช่คอลัมน์ของ visit — เขียนลงที่ lead แทน
+      ...data
+    } = dto;
+    // keep the primary saleId in sync with the multi-assignee saleIds when reassigned
+    const saleIds = Array.isArray(data.saleIds)
+      ? [...new Set(data.saleIds.map(String).filter(Boolean))] as string[]
+      : undefined;
+    // derive status from the effective report fields (grandfather: only recomputed on save)
+    const effPurpose = data.purpose !== undefined ? data.purpose : row.purpose;
+    const effNote = data.note !== undefined ? data.note : row.note;
+    const effResult = data.result !== undefined ? data.result : row.result;
+    const derivedStatus = this.reportComplete(effPurpose, effNote, effResult) ? 'completed' : 'checked_in';
+
+    // Phase 4 — switching the type must CLEAR the fields the new type hides, even though the form
+    // has already stopped showing them. Otherwise a Site Visit keeps the agency of the Agency Visit
+    // it used to be: invisible on screen, perfectly visible in every report that groups by agency.
+    const effType = data.visitType !== undefined ? data.visitType : row.visitType;
+    let clearPatch: Record<string, null> = {};
+    let cleared: string[] = [];
+    if (isVisitType(effType)) {
+      const merged = { ...row, ...data } as Record<string, unknown>;
+      const typed = applyTypeRules(effType, merged);
+      const problem = missingFieldsError(effType, typed.missing);
+      if (problem) throw new BadRequestException(problem);
+      clearPatch = typed.patch;
+      cleared = typed.cleared;
+    }
+
+    const updated = await this.db.officeVisit.update({
+      where: { id },
+      data: {
+        ...data,
+        ...clearPatch,
+        ...(saleIds ? { saleIds, saleId: saleIds[0] ?? null } : {}),
+        status: derivedStatus,
+        visitAt: data.visitAt ? new Date(data.visitAt) : undefined,
+        nextVisitDate: data.nextVisitDate ? new Date(data.nextVisitDate) : undefined,
+        photos: data.photos !== undefined ? (Array.isArray(data.photos) ? data.photos : []) : undefined,
+      },
+    });
+    if (cleared.length) {
+      this.logger.log(`Visit ${updated.visitNo}: ${cleared.join(', ')} cleared by the visit type`);
+    }
+
+    // Report Status → เขียนลงที่ lead ที่ผูก (หรือจับคู่ด้วยเบอร์) เหมือนตอนสร้าง
+    let reportStatusChanged = false;
+    if (reportStatus) {
+      let leadId: string | null = updated.leadId;
+      if (!leadId) {
+        const digits = String(updated.customerPhone ?? '').replace(/\D/g, '');
+        if (digits.length >= 6) {
+          const lead = await this.db.customerLead.findFirst({
+            where: { OR: [{ phone: { contains: digits.slice(-8) } }, { mobile: { contains: digits.slice(-8) } }] },
+            select: { id: true }, orderBy: { createdAt: 'desc' },
+          }).catch(() => null);
+          leadId = lead?.id ?? null;
+        }
+      }
+      if (leadId) {
+        // compare against the lead's current reportStatus so we only log a real change
+        const prevLead = await this.db.customerLead.findUnique({ where: { id: leadId }, select: { reportStatus: true } }).catch(() => null);
+        reportStatusChanged = String(prevLead?.reportStatus ?? '') !== String(reportStatus);
+        await this.db.customerLead.update({ where: { id: leadId }, data: { reportStatus: String(reportStatus) } }).catch(() => {});
+        await this.moveLinkedDealByReportStatus(leadId, reportStatus);
+      }
+    }
+    this.realtime.emitChange('appointments', { agencyId: updated.agencyId ?? undefined });
+    // Edit history: log ONLY the fields whose value actually changed (not the whole submitted form).
+    // Normalize so dates compare by time, arrays/objects by content, and ''/null/undefined all read empty.
+    const norm = (v: unknown): string =>
+      v === undefined || v === null || v === '' ? ''
+        : v instanceof Date ? v.toISOString()
+        : typeof v === 'object' ? JSON.stringify(v)
+        : String(v);
+    const dateKeys = new Set(['visitAt', 'nextVisitDate']);
+    const changed = Object.keys(data).filter((k) => {
+      if (k === 'status') return false; // derived, not a user edit
+      if (dateKeys.has(k)) {
+        const a = (data as any)[k] ? new Date((data as any)[k]).toISOString() : '';
+        const b = (row as any)[k] ? new Date((row as any)[k]).toISOString() : '';
+        return a !== b;
+      }
+      return norm((data as any)[k]) !== norm((row as any)[k]);
+    });
+    // Report Status is stored on the lead, not the visit — tracked separately above.
+    if (reportStatusChanged) changed.push('reportStatus');
+    void this.audit.log(userId, 'update', 'office_visit', id, { changes: changed });
+    return (await this.decorate([updated]))[0];
+  }
+
+  async complete(id: string, userId: string, role?: string) {
+    const row = await this.db.officeVisit.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException('Office visit not found');
+    if (row.deletedAt) throw new BadRequestException('This office visit was deleted');
+    await this.assertOfficeVisitAccess(row, userId, role ?? '');
+    const updated = await this.db.officeVisit.update({ where: { id }, data: { status: 'completed' } });
+    this.realtime.emitChange('appointments', { agencyId: updated.agencyId ?? undefined });
+    void this.audit.log(userId, 'update', 'office_visit', id, { changes: ['status'], status: 'completed' });
+    return (await this.decorate([updated]))[0];
+  }
+
+  async remove(id: string, userId: string, role: string, reason: string) {
+    const row = await this.db.officeVisit.findUnique({ where: { id }, select: { id: true, createdById: true, agencyId: true, deletedAt: true } });
+    if (!row) throw new NotFoundException('Office visit not found');
+    if (row.deletedAt) return { ok: true }; // already deleted — idempotent
+    // Permission: admin/manager, Agency Support Manager, or the CREATOR (an assigned sale alone can't delete).
+    let allowed = ADMIN_ROLES.includes(role) || row.createdById === userId;
+    if (!allowed) {
+      const emp = await this.db.employee.findFirst({ where: { userId }, select: { position: true } }).catch(() => null);
+      allowed = !!emp && ['agency_support_manager', 'businessman'].includes(emp.position as string);
+    }
+    if (!allowed) throw new ForbiddenException('You do not have permission to delete this office visit');
+    if (!reason || !reason.trim()) throw new BadRequestException('A deletion reason is required');
+    await this.db.officeVisit.update({ where: { id }, data: { deletedAt: new Date(), deleteReason: reason.trim(), deletedById: userId } });
+    void this.audit.log(userId, 'delete', 'office_visit', id, { reason: reason.trim() });
+    this.realtime.emitChange('appointments', { agencyId: row.agencyId ?? undefined });
+    return { ok: true };
+  }
+}

@@ -20,3 +20,8 @@ railway.json
 GTG-CMR/
 GTGcustomer/
 agency-care/
+# Anchor these to the repo root with a leading slash. An unanchored
+# 'booking/' also matches api/src/booking/, which is a real module -
+# excluding it broke the build with 'Cannot find module ./booking/booking.module'.
+/booking/
+/*.zip

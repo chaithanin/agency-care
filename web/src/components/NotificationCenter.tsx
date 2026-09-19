@@ -1,0 +1,151 @@
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  IconButton, Badge, Popover, Box, Typography, List, ListItemButton,
+  ListItemText, Divider, Button, Tooltip, Stack, Chip,
+} from '@mui/material';
+import NotificationsRoundedIcon from '@mui/icons-material/NotificationsRounded';
+import NotificationsNoneRoundedIcon from '@mui/icons-material/NotificationsNoneRounded';
+import DoneAllRoundedIcon from '@mui/icons-material/DoneAllRounded';
+import { api, errMsg } from '../api/client';
+import { subscribeRealtime } from '../realtime/realtime';
+import { formatDate } from '../utils/format';
+import LoadError from './LoadError';
+import { ListSkeleton } from './Skeletons';
+
+interface Notif { id: string; title: string; body: string; type: string; read: boolean; link?: string; createdAt: string; }
+
+const typeColor = (type: string): 'error' | 'info' | 'warning' | 'success' | 'default' => {
+  if (type === 'overdue_checkin') return 'error';
+  if (type === 'visit_reminder') return 'info';
+  if (type === 'task_due') return 'warning';
+  if (type === 'org_summary') return 'success';
+  if (type === 'team_summary') return 'warning';
+  return 'default';
+};
+
+function timeAgo(dateStr: string): string {
+  const diff = Math.round((Date.now() - new Date(dateStr).getTime()) / 60000);
+  if (diff < 1) return 'just now';
+  if (diff < 60) return `${diff}m ago`;
+  if (diff < 1440) return `${Math.round(diff / 60)}h ago`;
+  return formatDate(dateStr, { day: 'numeric', month: 'short' });
+}
+
+/** Bell dropdown preview backed by /notifications/my — mark read inline, no full-page nav needed (#17). */
+export default function NotificationCenter() {
+  const navigate = useNavigate();
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [items, setItems] = useState<Notif[]>([]);
+  const [unread, setUnread] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadCount = useCallback(() => {
+    api.get('/notifications/my/unread-count').then((r) => setUnread(r.data?.count ?? 0)).catch(() => {});
+  }, []);
+
+  const loadItems = useCallback(() => {
+    setLoading(true); setError(null);
+    api.get<Notif[]>('/notifications/my?limit=20')
+      .then((r) => setItems(r.data ?? []))
+      .catch((e) => { setItems([]); setError(errMsg(e)); })
+      .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    loadCount();
+    const unsub = subscribeRealtime('@notify', () => loadCount()); // bump badge on live push
+    const iv = setInterval(loadCount, 60000);
+    return () => { unsub(); clearInterval(iv); };
+  }, [loadCount]);
+
+  const onOpen = (e: React.MouseEvent<HTMLElement>) => { setAnchor(e.currentTarget); loadItems(); };
+  const onClose = () => setAnchor(null);
+
+  const markAllRead = async () => {
+    await api.patch('/notifications/my/read-all').catch(() => {});
+    setItems((prev) => prev.map((n) => ({ ...n, read: true })));
+    setUnread(0);
+  };
+
+  const onItem = async (n: Notif) => {
+    if (!n.read) {
+      await api.patch(`/notifications/my/${n.id}/read`).catch(() => {});
+      setItems((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: true } : x)));
+      setUnread((u) => Math.max(0, u - 1));
+    }
+    onClose();
+    if (n.link) navigate(n.link);
+  };
+
+  const open = Boolean(anchor);
+
+  return (
+    <>
+      <Tooltip title="Notifications">
+        <IconButton onClick={onOpen} aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
+          sx={{ color: 'text.secondary', border: '1px solid', borderColor: 'divider', borderRadius: 2.5, px: 1 }}>
+          <Badge badgeContent={unread > 0 ? unread : undefined} color="error" max={99}>
+            <NotificationsRoundedIcon fontSize="small" />
+          </Badge>
+        </IconButton>
+      </Tooltip>
+
+      <Popover
+        open={open} anchorEl={anchor} onClose={onClose}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+        PaperProps={{ sx: { width: 380, maxWidth: '92vw', borderRadius: 3, mt: 0.5 } }}
+      >
+        <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 2, py: 1.25 }}>
+          <Typography variant="subtitle2" fontWeight={800}>
+            Notifications{unread > 0 && <Chip size="small" color="error" label={unread} sx={{ ml: 1, height: 18 }} />}
+          </Typography>
+          {items.some((n) => !n.read) && (
+            <Button size="small" startIcon={<DoneAllRoundedIcon />} onClick={markAllRead}>Mark all read</Button>
+          )}
+        </Stack>
+        <Divider />
+
+        {loading ? (
+          <ListSkeleton rows={3} />
+        ) : error ? (
+          <Box sx={{ px: 1.5 }}><LoadError compact what="notifications" error={error} onRetry={loadItems} /></Box>
+        ) : items.length === 0 ? (
+          <Box sx={{ p: 4, textAlign: 'center', color: 'text.secondary' }}>
+            <NotificationsNoneRoundedIcon sx={{ fontSize: 40, opacity: 0.35 }} />
+            <Typography variant="body2" sx={{ mt: 1 }}>You&apos;re all caught up.</Typography>
+          </Box>
+        ) : (
+          <List dense disablePadding sx={{ maxHeight: '60vh', overflowY: 'auto' }}>
+            {items.map((n) => (
+              <ListItemButton key={n.id} onClick={() => onItem(n)}
+                sx={{ px: 2, alignItems: 'flex-start', bgcolor: n.read ? 'transparent' : 'action.hover' }}>
+                <Box sx={{ width: 8, display: 'flex', justifyContent: 'center', pt: 0.9, mr: 1 }}>
+                  {!n.read && <Box role="img" aria-label="Unread" title="Unread" sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: 'primary.main' }} />}
+                </Box>
+                <ListItemText
+                  primary={<Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
+                    <Typography component="span" sx={{ fontWeight: n.read ? 500 : 700, fontSize: 14, flex: 1, minWidth: 0 }} noWrap>{n.title}</Typography>
+                    {typeColor(n.type) !== 'default' && <Chip size="small" color={typeColor(n.type)} label={n.type.replace(/_/g, ' ')} sx={{ height: 16, fontSize: 9 }} />}
+                  </Stack>}
+                  secondary={<>
+                    {n.body && <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{n.body}</Typography>}
+                    <Typography variant="caption" color="text.disabled">{timeAgo(n.createdAt)}</Typography>
+                  </>}
+                />
+              </ListItemButton>
+            ))}
+          </List>
+        )}
+
+        <Divider />
+        <Button fullWidth size="small" sx={{ py: 1, borderRadius: 0 }}
+          onClick={() => { onClose(); navigate('/notifications'); }}>
+          View all notifications
+        </Button>
+      </Popover>
+    </>
+  );
+}

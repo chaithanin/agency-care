@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common'
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common'
 import { PrismaService } from '../prisma/prisma.service'
+import { physicalVisitWhere, callTextWhere, completedActivityWhere } from '../common/reporting-metrics'
 
 @Injectable()
 export class KpiService {
@@ -19,10 +20,20 @@ export class KpiService {
 
     // Calculate actuals from real data
     const taskWhere = { assignedToId: employeeId, status: 'done' as const, doneAt: { gte: startDate, lte: endDate } };
-    const [visitActual, followupActual, salesActual, callCount, orientationCount, customerCount, holdingCount, followupCustomerCount] = await Promise.all([
-      // Completed visits this period
+    const [visitActual, callTextActual, completedActivityActual, followupActual, salesActual, callCount, orientationCount, customerCount, holdingCount, followupCustomerCount] = await Promise.all([
+      // #reporting-R2 — "Visited" = physical visit, history-preserving: done AND NOT Call/Text, with
+      // legacy workflowTemplate=NULL STILL counted. Call/Text (call_appointment) is carved out so a
+      // completed remote contact never inflates the physical Visited number.
       this.prisma.visitPlan.count({
-        where: { employeeId, status: 'done', planDate: { gte: startDate, lte: endDate } },
+        where: { employeeId, planDate: { gte: startDate, lte: endDate }, ...physicalVisitWhere() },
+      }),
+      // #reporting-R2 — separate Call/Text metric: done AND workflowTemplate='call_appointment'.
+      this.prisma.visitPlan.count({
+        where: { employeeId, planDate: { gte: startDate, lte: endDate }, ...callTextWhere() },
+      }),
+      // #reporting-R2 — generic "Completed Activities" umbrella: any done VisitPlan (incl. legacy null).
+      this.prisma.visitPlan.count({
+        where: { employeeId, planDate: { gte: startDate, lte: endDate }, ...completedActivityWhere() },
       }),
       // Completed tasks this period
       this.prisma.task.count({ where: taskWhere }),
@@ -79,16 +90,44 @@ export class KpiService {
     return {
       ...kpi,
       visitActual, newAgencyActual, salesActual, followupActual,
+      // #reporting-R2 — additive metrics; do NOT replace visitActual ("Visited").
+      callTextActual, completedActivityActual,
       callCount, orientationCount, customerCount, holdingCount, followupCustomerCount,
       visitRate, newAgencyRate: newAgRate,
       overallRate: Math.round((visitRate + newAgRate) / 2),
     }
   }
 
+  /** ตั้งเป้า KPI ให้ seller — period = "YYYY-MM". actual คำนวณเองตอนอ่าน จึงตั้งแค่ target */
+  async setTarget(employeeId: string, period: string, dto: {
+    visitTarget?: number; newAgencyTarget?: number; salesTarget?: number; followupTarget?: number;
+  }) {
+    if (!/^\d{4}-\d{2}$/.test(period)) throw new BadRequestException('period must be in YYYY-MM format');
+    const emp = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { id: true } });
+    if (!emp) throw new NotFoundException('Employee not found');
+    const data: any = {};
+    for (const k of ['visitTarget', 'newAgencyTarget', 'salesTarget', 'followupTarget'] as const) {
+      if (dto[k] !== undefined) data[k] = dto[k] === null ? null : Number(dto[k]);
+    }
+    return this.prisma.kpiTarget.upsert({
+      where: { employeeId_period: { employeeId, period } },
+      create: { employeeId, period, ...data },
+      update: data,
+    });
+  }
+
+  /** ตั้งเป้าให้หลายคนพร้อมกัน (สเปก: for each seller or few sellers) */
+  async setTargetBulk(employeeIds: string[], period: string, dto: any) {
+    let n = 0;
+    for (const id of employeeIds) { await this.setTarget(id, period, dto).catch(() => {}); n++; }
+    return { updated: n };
+  }
+
   // Get KPI for all employees in a period (team summary)
   async getTeamKpi(period: string, teamId?: string) {
     const employees = await this.prisma.employee.findMany({
-      where: { isActive: true, position: 'sales', ...(teamId ? { teamId } : {}) },
+      // include closers too — they do field visits and belong to the team summary
+      where: { isActive: true, position: { in: ['sales', 'closer'] }, ...(teamId ? { teamId } : {}) },
       select: { id: true, name: true, code: true, teamId: true },
     })
 
@@ -112,11 +151,14 @@ export class KpiService {
     const endDate = new Date(year, month, 0)
 
     const [totalAssigned, completed, newAgencies] = await Promise.all([
+      // Denominator unchanged (R2 §F — no completion-rate/denominator change).
       this.prisma.visitPlan.count({
         where: { employeeId: { in: teamIds }, planDate: { gte: startDate, lte: endDate } },
       }),
+      // #reporting-R2 — visit-oriented "completed" carves out Call/Text (history-preserving; legacy
+      // null still counts). Denominator (totalAssigned) intentionally left unchanged.
       this.prisma.visitPlan.count({
-        where: { employeeId: { in: teamIds }, status: 'done', planDate: { gte: startDate, lte: endDate } },
+        where: { employeeId: { in: teamIds }, planDate: { gte: startDate, lte: endDate }, ...physicalVisitWhere() },
       }),
       this.prisma.agency.count({
         where: { addedById: { in: teamIds }, createdAt: { gte: startDate, lte: endDate } },
@@ -169,8 +211,10 @@ export class KpiService {
     const endDate = new Date(year, month, 0)
 
     const [totalVisits, completedVisits, totalAgencies, activeAgencies, totalSales] = await Promise.all([
+      // Denominator unchanged (R2 §F).
       this.prisma.visitPlan.count({ where: { planDate: { gte: startDate, lte: endDate } } }),
-      this.prisma.visitPlan.count({ where: { status: 'done', planDate: { gte: startDate, lte: endDate } } }),
+      // #reporting-R2 — visit-oriented "completed" carves out Call/Text (legacy null still counts).
+      this.prisma.visitPlan.count({ where: { planDate: { gte: startDate, lte: endDate }, ...physicalVisitWhere() } }),
       this.prisma.agency.count(),
       this.prisma.agency.count({ where: { status: 'active' } }),
       this.prisma.salesActivity.aggregate({
@@ -187,5 +231,50 @@ export class KpiService {
       coverageRate: totalAgencies ? Math.round((activeAgencies / totalAgencies) * 100) : 0,
       totalSales,
     }
+  }
+
+  // Drill-down: รายการกิจกรรมจริงเบื้องหลังตัวเลข KPI (คลิกตัวเลข → ดู records)
+  async getActivities(employeeId: string, period: string, type: string) {
+    const [year, month] = period.split('-').map(Number)
+    const startDate = new Date(year, month - 1, 1)
+    const endDate = new Date(year, month, 0)
+    endDate.setHours(23, 59, 59, 999)
+
+    if (type === 'visit') {
+      // #reporting-R2 — the "Visited" drill lists physical visits only (Call/Text carved out; legacy
+      // null preserved), matching the carved Visited count above.
+      const rows = await this.prisma.visitPlan.findMany({
+        where: { employeeId, planDate: { gte: startDate, lte: endDate }, ...physicalVisitWhere() },
+        include: { agency: { select: { code: true, name: true } }, report: { select: { summary: true } } },
+        orderBy: { planDate: 'desc' }, take: 500,
+      })
+      return rows.map(r => ({ date: r.planDate, agency: r.agency?.name ?? '', code: r.agency?.code ?? '', detail: r.report?.summary ?? r.note ?? '', status: r.status }))
+    }
+    if (type === 'newAgency') {
+      const rows = await this.prisma.agency.findMany({
+        where: { addedById: employeeId, createdAt: { gte: startDate, lte: endDate } },
+        select: { code: true, name: true, createdAt: true, province: true }, orderBy: { createdAt: 'desc' }, take: 500,
+      })
+      return rows.map(r => ({ date: r.createdAt, agency: r.name, code: r.code, detail: r.province ?? '', status: 'new' }))
+    }
+    if (type === 'sales') {
+      const rows = await this.prisma.salesActivity.findMany({
+        where: { visitPlan: { employeeId, planDate: { gte: startDate, lte: endDate } } },
+        include: { visitPlan: { include: { agency: { select: { code: true, name: true } } } }, product: { select: { name: true } } },
+        orderBy: { createdAt: 'desc' }, take: 500,
+      })
+      return rows.map(r => ({ date: r.createdAt, agency: r.visitPlan?.agency?.name ?? '', code: r.visitPlan?.agency?.code ?? '', detail: `${r.product?.name ?? ''} x${r.qtySold} = ${r.amount}`, status: 'sale' }))
+    }
+    // task tags: call / orientation / customer / followup_hold / followup
+    const tag = ['call', 'orientation', 'customer', 'followup_hold', 'followup'].includes(type) ? type : null
+    if (tag) {
+      const rows = await this.prisma.task.findMany({
+        where: { assignedToId: employeeId, status: 'done', doneAt: { gte: startDate, lte: endDate }, tag },
+        include: { agency: { select: { code: true, name: true } } },
+        orderBy: { doneAt: 'desc' }, take: 500,
+      })
+      return rows.map(r => ({ date: r.doneAt, agency: r.agency?.name ?? '', code: r.agency?.code ?? '', detail: r.title, status: 'done' }))
+    }
+    return []
   }
 }

@@ -1,0 +1,123 @@
+import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
+import { BookingService } from './booking.service';
+import { Roles } from '../auth/guards';
+import { CurrentUser, RequestUser } from '../common/current-user.decorator';
+
+// HR-00047 manage roles: Admin / Marketing (+ manager/super_admin). Agency Support Manager (a position)
+// gets access via their manager/admin role; the RolesGuard keys off UserRole, not job position.
+const PRICE_LIST_ROLES = ['admin', 'super_admin', 'manager', 'marketing'] as const;
+
+@Controller('bookings')
+export class BookingController {
+  constructor(private service: BookingService) {}
+
+  // ── HR-00047: Price List PDF files ──
+  @Get('price-list-files')
+  priceListFiles(@Query('project') project?: string) { return this.service.listPriceListFiles(project); }
+
+  @Post('price-list-files')
+  @Roles(...PRICE_LIST_ROLES)
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 30 * 1024 * 1024 } }))
+  uploadPriceListFile(@UploadedFile() file: Express.Multer.File, @Body() body: Record<string, unknown>, @CurrentUser('id') userId?: string) {
+    if (!file) throw new BadRequestException('A PDF file is required');
+    return this.service.addPriceListFile({ buffer: file.buffer, originalname: file.originalname, mimetype: file.mimetype }, body ?? {}, userId);
+  }
+
+  @Patch('price-list-files/:id/active')
+  @Roles(...PRICE_LIST_ROLES)
+  setPriceListFileActive(@Param('id') id: string, @Body() body: { isActive: boolean }) {
+    return this.service.setPriceListFileActive(id, !!body.isActive);
+  }
+
+  @Delete('price-list-files/:id')
+  @Roles(...PRICE_LIST_ROLES)
+  deletePriceListFile(@Param('id') id: string, @CurrentUser('id') userId?: string) {
+    return this.service.deletePriceListFile(id, userId);
+  }
+
+  @Get()
+  list(@CurrentUser() user: RequestUser, @Query('status') status?: string) {
+    return this.service.list(user, { status });
+  }
+
+  @Get('summary')
+  summary(@CurrentUser() user: RequestUser) {
+    return this.service.summary(user);
+  }
+
+  // ── Units (ห้อง) ──
+  @Get('unit-projects')
+  unitProjects() {
+    return this.service.unitProjects();
+  }
+
+  @Get('units')
+  units(
+    @Query('project') project?: string, @Query('status') status?: string, @Query('q') q?: string,
+    @Query('type') type?: string, @Query('promo') promo?: string,
+    @Query('minPrice') minPrice?: string, @Query('maxPrice') maxPrice?: string,
+  ) {
+    return this.service.listUnits({ project, status, q, type, promo, minPrice, maxPrice });
+  }
+
+  // สรุป price list ต่อโครงการ (จำนวน/ว่าง/จอง/promo/ช่วงราคา)
+  @Get('price-list-stats')
+  priceListStats() {
+    return this.service.priceListStats();
+  }
+
+  @Get('units/:id/price-history')
+  unitPriceHistory(@Param('id') id: string) {
+    return this.service.unitPriceHistory(id);
+  }
+
+  @Patch('units/:id/promo')
+  setUnitPromo(@Param('id') id: string, @Body() body: { isPromo: boolean; promoNote?: string }) {
+    return this.service.setUnitPromo(id, !!body.isPromo, body.promoNote);
+  }
+
+  // #3 — edit / delete unit (Price List management). Manage = admin / super_admin / manager / marketing
+  @Patch('units/:id')
+  @Roles('admin', 'super_admin', 'manager', 'marketing')
+  updateUnit(@Param('id') id: string, @Body() body: Record<string, unknown>, @CurrentUser('id') userId?: string) {
+    return this.service.updateUnit(id, body ?? {}, userId);
+  }
+
+  @Delete('units/:id')
+  @Roles('admin', 'super_admin', 'manager', 'marketing')
+  deleteUnit(@Param('id') id: string) {
+    return this.service.deleteUnit(id);
+  }
+
+  @Post('units/import')
+  importUnits(@Body() body: { rows: Record<string, unknown>[] }, @CurrentUser('id') userId?: string) {
+    return this.service.bulkImportUnits(body.rows ?? [], userId);
+  }
+
+  @Post()
+  create(@CurrentUser() user: RequestUser, @Body() body: Record<string, unknown>) {
+    return this.service.create(user, body);
+  }
+
+  @Patch(':id')
+  update(@Param('id') id: string, @Body() body: Record<string, unknown>, @CurrentUser('id') userId?: string) {
+    return this.service.update(id, body, userId);
+  }
+
+  @Post(':id/advance')
+  advance(@Param('id') id: string, @CurrentUser('id') userId?: string) {
+    return this.service.advance(id, userId);
+  }
+
+  @Post(':id/revert')
+  revert(@Param('id') id: string, @CurrentUser('id') userId?: string) {
+    return this.service.revert(id, userId);
+  }
+
+  @Post(':id/cancel')
+  cancel(@Param('id') id: string, @Body() body: { lostReason?: string }, @CurrentUser('id') userId?: string) {
+    return this.service.cancel(id, body?.lostReason, userId);
+  }
+}

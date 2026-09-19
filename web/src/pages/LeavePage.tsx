@@ -3,7 +3,7 @@ import {
   Box, Typography, Paper, Table, TableHead, TableRow, TableCell, TableBody,
   Button, Stack, Chip, Dialog, DialogTitle, DialogContent, DialogActions,
   TextField, MenuItem, Select, FormControl, InputLabel, Alert,
-  Tabs, Tab, Card, CardContent, Grid,
+  Tabs, Tab, Card, CardContent, Grid, useMediaQuery,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
@@ -14,6 +14,15 @@ import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useT } from '../i18n';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import { statusColor } from '../utils/status';
+import { formatDate } from '../utils/format';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
+import { confirmAction } from '../components/confirm';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
+import { toast } from '../components/toast';
 
 interface LeaveRequest {
   id: string;
@@ -43,6 +52,7 @@ interface HistoryRecord {
 export default function LeavePage() {
   const { t } = useT();
   const { user } = useAuth();
+  const isMobile = useMediaQuery('(max-width:600px)');
   const isManager = ['manager', 'super_admin', 'admin', 'closer'].includes(user?.activeRole ?? '');
 
   const LEAVE_TYPES = [
@@ -51,14 +61,6 @@ export default function LeavePage() {
     { value: 'personal', label: t('leave.typePersonal') },
     { value: 'other', label: t('leave.typeOther') },
   ];
-
-  function statusColor(s: string): 'default' | 'warning' | 'success' | 'error' | 'info' {
-    if (s === 'pending') return 'warning';
-    if (s === 'approved') return 'success';
-    if (s === 'rejected') return 'error';
-    if (s === 'cancelled') return 'default';
-    return 'info';
-  }
 
   function statusLabel(s: string) {
     const m: Record<string, string> = {
@@ -81,6 +83,11 @@ export default function LeavePage() {
   const [rejectReason, setRejectReason] = useState('');
   const [err, setErr] = useState('');
   const [saving, setSaving] = useState(false);
+  const [leavesLoading, setLeavesLoading] = useState(true);
+  const [leavesError, setLeavesError] = useState('');
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+  const [dateError, setDateError] = useState('');
 
   const [leaveType, setLeaveType] = useState('sick');
   const [startDate, setStartDate] = useState('');
@@ -104,13 +111,22 @@ export default function LeavePage() {
   const loadLeaves = useCallback(() => {
     if (tab === 'schedule' || tab === 'history') return;
     const status = tab === 'all' ? undefined : tab;
-    api.get('/leave', { params: { status } }).then((r) => setRows(r.data)).catch(() => {});
+    setLeavesLoading(true); setLeavesError('');
+    api.get('/leave', { params: { status } })
+      .then((r) => setRows(r.data))
+      .catch((e) => setLeavesError(errMsg(e)))
+      .finally(() => setLeavesLoading(false));
   }, [tab]);
 
   const loadSellers = useCallback(() => {
+    // /employees returns a plain array; this used to read `.rows`, so the Schedule tab was always empty
     api.get('/employees', { params: { pageSize: 1000 } })
-      .then((r) => setSellers(r.data?.rows || []))
-      .catch(() => {});
+      .then((r) => {
+        const d = r.data as unknown;
+        const rows = Array.isArray(d) ? d : ((d as { rows?: unknown[]; items?: unknown[] })?.rows ?? (d as { items?: unknown[] })?.items ?? []);
+        setSellers(rows as Array<{ id: string; name: string; code: string }>);
+      })
+      .catch((e) => toast.error(errMsg(e)));
   }, []);
 
   const loadHistory = useCallback(() => {
@@ -120,6 +136,7 @@ export default function LeavePage() {
     if (filterDateTo) params.dateTo = filterDateTo;
     if (filterLeaveType) params.leaveType = filterLeaveType;
 
+    setHistoryLoading(true); setHistoryError('');
     api.get('/leave/history', { params })
       .then((r) => {
         setHistoryRows(r.data?.rows || []);
@@ -129,7 +146,8 @@ export default function LeavePage() {
           warningsCount: r.data?.summary?.warningsCount || 0,
         });
       })
-      .catch(() => {});
+      .catch((e) => setHistoryError(errMsg(e)))
+      .finally(() => setHistoryLoading(false));
   }, [filterSeller, filterDateFrom, filterDateTo, filterLeaveType]);
 
   const loadSchedule = useCallback(() => {
@@ -153,7 +171,10 @@ export default function LeavePage() {
   };
 
   const handleSubmit = async () => {
+    if (saving) return;
     if (!startDate || !endDate) { setErr(t('leave.dateRequired')); return; }
+    if (endDate < startDate) { setDateError("The end date can't be before the start date"); setErr(''); return; }
+    setDateError('');
     setSaving(true); setErr('');
     try {
       await api.post('/leave', { leaveType, startDate, endDate, days: calcDays(), reason });
@@ -165,22 +186,34 @@ export default function LeavePage() {
   };
 
   const handleApprove = async (id: string) => {
-    await api.patch(`/leave/${id}/approve`).catch(() => {});
+    try { await api.patch(`/leave/${id}/approve`); }
+    catch (e) { toast.error(errMsg(e)); }
     loadLeaves();
   };
 
   const handleReject = async () => {
-    if (!rejectId) return;
-    await api.patch(`/leave/${rejectId}/reject`, { reason: rejectReason }).catch(() => {});
-    setRejectId(null); setRejectReason(''); loadLeaves();
+    if (!rejectId || saving) return;
+    setSaving(true);
+    try {
+      await api.patch(`/leave/${rejectId}/reject`, { reason: rejectReason });
+      setRejectId(null); setRejectReason('');
+    } catch (e) { toast.error(errMsg(e)); }
+    finally { setSaving(false); }
+    loadLeaves();
   };
 
   const handleCancel = async (id: string) => {
-    await api.patch(`/leave/${id}/cancel`).catch(() => {});
+    if (!(await confirmAction({ title: 'Cancel this leave request?', message: 'The request will be withdrawn. Submit a new one if you still need the time off.', confirmLabel: 'Cancel request', cancelLabel: 'Keep request', destructive: true }))) return;
+    try { await api.patch(`/leave/${id}/cancel`); }
+    catch (e) { toast.error(errMsg(e)); }
     loadLeaves();
   };
 
   const filtered = tab === 'all' ? rows : rows.filter((r) => r.status === tab);
+  const mobilePg = usePagination(filtered, 'leave.mobile');
+  const leaveEmpty = tab === 'all'
+    ? <EmptyState title="No leave requests yet" message="Submit a leave request and it will be tracked here." createLabel={t('leave.submit')} onCreate={() => { setOpenAdd(true); setErr(''); }} />
+    : <EmptyState title={`No ${tab} leave requests`} message="Nothing in this tab right now. Check the All tab for every request." />;
 
   // Helper: Get seller off days in a month
   const getSellerOffDays = (sellerId: string, dateStr: string) => {
@@ -367,7 +400,52 @@ export default function LeavePage() {
       <Stack direction="row" spacing={1} mb={2} justifyContent="flex-end">
         <ExportPdfButton tableId="history-table" filename="leave-history" title="Leave History" size="small" variant="outlined" />
       </Stack>
-      <Paper variant="outlined">
+      {historyError ? (
+        <LoadError what="leave history" error={historyError} onRetry={loadHistory} />
+      ) : isMobile ? (
+        <Stack spacing={1}>
+          {historyLoading && historyRows.length === 0 && <Paper variant="outlined"><ListSkeleton rows={4} /></Paper>}
+          {historyRows.map((r) => (
+            <Paper key={r.id} variant="outlined" sx={{ p: 1.5 }}>
+              <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
+                <Box>
+                  <Typography variant="body2" fontWeight={700}>{r.employee.name}</Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {r.employee.code}
+                  </Typography>
+                </Box>
+                <Chip size="small" label={leaveTypeLabel(r.leaveType)} />
+              </Stack>
+              <Stack spacing={0.5} mt={1}>
+                <Typography variant="caption" color="text.secondary">
+                  Date: <Typography component="span" variant="caption" color="text.primary">{formatDate(r.date)}</Typography>
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  Count: <Typography component="span" variant="caption" color="text.primary">{r.count}</Typography>
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  Late Arrivals: <Typography component="span" variant="caption" color="text.primary">{r.lateArrivalCount || 0}</Typography>
+                </Typography>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  <Typography variant="caption" color="text.secondary">Warnings:</Typography>
+                  {r.warningCount || 0 > 0 ? (
+                    <Chip size="small" color="error" label={`${r.warningCount}`} variant="outlined" />
+                  ) : (
+                    <Typography variant="caption" color="text.primary">—</Typography>
+                  )}
+                </Box>
+                <Typography variant="caption" color="text.secondary">
+                  Reason: <Typography component="span" variant="caption" color="text.primary">{r.reason || '—'}</Typography>
+                </Typography>
+              </Stack>
+            </Paper>
+          ))}
+          {!historyLoading && historyRows.length === 0 && (
+            <EmptyState title="No matching leave history" message="Nothing matches these filters. Widen the dates or clear the filters." />
+          )}
+        </Stack>
+      ) : (
+      <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
         <Table size="small" id="history-table">
           <TableHead>
             <TableRow>
@@ -381,6 +459,7 @@ export default function LeavePage() {
             </TableRow>
           </TableHead>
           <TableBody>
+            {historyLoading && historyRows.length === 0 && <TableSkeleton cols={7} rows={5} />}
             {historyRows.map((r) => (
               <TableRow key={r.id} hover>
                 <TableCell>
@@ -390,7 +469,7 @@ export default function LeavePage() {
                   </Typography>
                 </TableCell>
                 <TableCell>{leaveTypeLabel(r.leaveType)}</TableCell>
-                <TableCell>{r.date?.slice(0, 10)}</TableCell>
+                <TableCell>{formatDate(r.date)}</TableCell>
                 <TableCell align="center">{r.count}</TableCell>
                 <TableCell align="center">{r.lateArrivalCount || 0}</TableCell>
                 <TableCell align="center">
@@ -409,18 +488,17 @@ export default function LeavePage() {
                 </TableCell>
               </TableRow>
             ))}
-            {historyRows.length === 0 && (
+            {!historyLoading && historyRows.length === 0 && (
               <TableRow>
-                <TableCell colSpan={7} align="center">
-                  <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>
-                    {t('leave.noData')}
-                  </Typography>
+                <TableCell colSpan={7} sx={{ p: 0 }}>
+                  <EmptyState title="No matching leave history" message="Nothing matches these filters. Widen the dates or clear the filters." />
                 </TableCell>
               </TableRow>
             )}
           </TableBody>
         </Table>
       </Paper>
+      )}
     </Box>
   );
 
@@ -452,7 +530,78 @@ export default function LeavePage() {
           <Stack direction="row" spacing={1} mb={2} justifyContent="flex-end">
             <ExportPdfButton tableId="leave-table" filename="leave-requests" title="Leave" size="small" variant="outlined" />
           </Stack>
-          <Paper variant="outlined">
+          {leavesError ? (
+            <LoadError what="leave requests" error={leavesError} onRetry={loadLeaves} />
+          ) : isMobile ? (
+          <Stack spacing={1}>
+            {leavesLoading && filtered.length === 0 && <Paper variant="outlined"><ListSkeleton rows={4} /></Paper>}
+            {mobilePg.pageRows.map((r) => (
+              <Paper key={r.id} variant="outlined" sx={{ p: 1.5 }}>
+                <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
+                  <Box>
+                    {isManager && (
+                      <>
+                        <Typography variant="body2" fontWeight={700}>{r.employee.name}</Typography>
+                        <Typography variant="caption" color="text.secondary">{r.employee.code}</Typography>
+                      </>
+                    )}
+                    <Typography variant={isManager ? 'caption' : 'body2'} fontWeight={isManager ? 400 : 700}
+                      color={isManager ? 'text.secondary' : 'text.primary'} display="block">
+                      {leaveTypeLabel(r.leaveType)}
+                    </Typography>
+                  </Box>
+                  <Chip size="small" color={statusColor(r.status)} label={statusLabel(r.status)} />
+                </Stack>
+                <Stack spacing={0.5} mt={1}>
+                  <Typography variant="caption" color="text.secondary">
+                    {t('leave.colStart')}: <Typography component="span" variant="caption" color="text.primary">{formatDate(r.startDate)}</Typography>
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {t('leave.colEnd')}: <Typography component="span" variant="caption" color="text.primary">{formatDate(r.endDate)}</Typography>
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {t('leave.colDays')}: <Typography component="span" variant="caption" color="text.primary">{r.days}</Typography>
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {t('leave.colReason')}: <Typography component="span" variant="caption" color="text.primary">{r.reason || '—'}</Typography>
+                  </Typography>
+                  {r.rejectedReason && (
+                    <Typography variant="caption" color="error" display="block">
+                      {t('leave.rejectedPrefix')}{r.rejectedReason}
+                    </Typography>
+                  )}
+                </Stack>
+                <Stack direction="row" spacing={0.5} mt={1} alignItems="center" flexWrap="wrap">
+                  {isManager && r.status === 'pending' && (
+                    <>
+                      <Button size="small" color="success" startIcon={<CheckCircleIcon />}
+                        onClick={() => handleApprove(r.id)}>
+                        {t('leave.approve')}
+                      </Button>
+                      <Button size="small" color="error" startIcon={<CancelIcon />}
+                        onClick={() => { setRejectId(r.id); setRejectReason(''); }}>
+                        {t('leave.reject')}
+                      </Button>
+                    </>
+                  )}
+                  {!isManager && r.status === 'pending' && (
+                    <Button size="small" color="error" onClick={() => handleCancel(r.id)}>
+                      {t('leave.cancel')}
+                    </Button>
+                  )}
+                  {r.approvedBy && (
+                    <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center' }}>
+                      {t('leave.approvedBy')} {r.approvedBy.name}
+                    </Typography>
+                  )}
+                </Stack>
+              </Paper>
+            ))}
+            {!leavesLoading && filtered.length === 0 && leaveEmpty}
+            <TablePager {...mobilePg.pager} />
+          </Stack>
+          ) : (
+          <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
             <Table size="small" id="leave-table">
               <TableHead>
                 <TableRow>
@@ -467,6 +616,7 @@ export default function LeavePage() {
                 </TableRow>
               </TableHead>
               <TableBody>
+                {leavesLoading && filtered.length === 0 && <TableSkeleton cols={isManager ? 8 : 7} rows={5} />}
                 {filtered.map((r) => (
                   <TableRow key={r.id} hover>
                     {isManager && (
@@ -476,8 +626,8 @@ export default function LeavePage() {
                       </TableCell>
                     )}
                     <TableCell>{leaveTypeLabel(r.leaveType)}</TableCell>
-                    <TableCell>{r.startDate?.slice(0, 10)}</TableCell>
-                    <TableCell>{r.endDate?.slice(0, 10)}</TableCell>
+                    <TableCell>{formatDate(r.startDate)}</TableCell>
+                    <TableCell>{formatDate(r.endDate)}</TableCell>
                     <TableCell align="center">{r.days}</TableCell>
                     <TableCell>
                       <Typography variant="caption">{r.reason || '—'}</Typography>
@@ -518,18 +668,15 @@ export default function LeavePage() {
                     </TableCell>
                   </TableRow>
                 ))}
-                {filtered.length === 0 && (
+                {!leavesLoading && filtered.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={isManager ? 8 : 7} align="center">
-                      <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>
-                        {t('leave.noData')}
-                      </Typography>
-                    </TableCell>
+                    <TableCell colSpan={isManager ? 8 : 7} sx={{ p: 0 }}>{leaveEmpty}</TableCell>
                   </TableRow>
                 )}
               </TableBody>
             </Table>
           </Paper>
+          )}
         </>
       )}
 
@@ -548,10 +695,11 @@ export default function LeavePage() {
               </Select>
             </FormControl>
             <Stack direction="row" spacing={2}>
-              <TextField fullWidth size="small" type="date" label={t('leave.colStart')} InputLabelProps={{ shrink: true }}
-                value={startDate} onChange={(e) => setStartDate(e.target.value)} />
-              <TextField fullWidth size="small" type="date" label={t('leave.colEnd')} InputLabelProps={{ shrink: true }}
-                value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+              <TextField fullWidth size="small" type="date" required label={t('leave.colStart')} InputLabelProps={{ shrink: true }}
+                value={startDate} onChange={(e) => { setStartDate(e.target.value); setDateError(''); }} />
+              <TextField fullWidth size="small" type="date" required label={t('leave.colEnd')} InputLabelProps={{ shrink: true }}
+                value={endDate} onChange={(e) => { setEndDate(e.target.value); setDateError(''); }}
+                inputProps={{ min: startDate || undefined }} error={!!dateError} helperText={dateError || undefined} />
             </Stack>
             {startDate && endDate && (
               <Typography variant="body2" color="text.secondary">
@@ -579,7 +727,7 @@ export default function LeavePage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setRejectId(null)}>{t('common.cancel')}</Button>
-          <Button color="error" variant="contained" onClick={handleReject}>{t('leave.reject')}</Button>
+          <Button color="error" variant="contained" onClick={handleReject} disabled={saving}>{t('leave.reject')}</Button>
         </DialogActions>
       </Dialog>
     </Box>

@@ -1,63 +1,125 @@
+import { lazy, Suspense } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { CircularProgress, Box } from '@mui/material';
 import { useAuth } from './auth/AuthContext';
 import { AppThemeProvider } from './theme/ThemeContext';
+import { ExportProvider } from './context/ExportContext';
 import Layout from './components/Layout';
+import PermissionGate from './components/PermissionGate';
+// Eager: pre-auth / public entry points — load instantly, no code-split.
 import LoginPage from './pages/LoginPage';
-import DashboardPage from './pages/DashboardPage';
-import AgenciesPage from './pages/AgenciesPage';
-import EmployeesPage from './pages/EmployeesPage';
-import PlansPage from './pages/PlansPage';
-import PosmPage from './pages/PosmPage';
-import ProductsPage from './pages/ProductsPage';
-import KpiPage from './pages/KpiPage';
-import ModelsPage from './pages/ModelsPage';
-import RoutePage from './pages/RoutePage';
-import AssignmentManagementPage from './pages/AssignmentManagementPage';
-import AnalyticsPage from './pages/AnalyticsPage';
-import MyVisitsPage from './pages/MyVisitsPage';
-import VisitDetailPage from './pages/VisitDetailPage';
-import SchedulingPage from './pages/SchedulingPage';
-import MyDayPage from './pages/MyDayPage';
-import SellerPerformancePage from './pages/SellerPerformancePage';
-import PipelinePage from './pages/PipelinePage';
-import UsersPage from './pages/UsersPage';
-import CalendarPage from './pages/CalendarPage';
-import PremiumActivityCalendar from './pages/PremiumActivityCalendar';
-import ModernDashboard from './pages/ModernDashboard';
-import TasksPage from './pages/TasksPage';
-import NotificationsPage from './pages/NotificationsPage';
-import SiteVisitReportPage from './pages/SiteVisitReportPage';
-import ReportsPage from './pages/ReportsPage';
-import AgencyInfoFormPage from './pages/AgencyInfoFormPage';
-import SettingsPage from './pages/SettingsPage';
-import LeavePage from './pages/LeavePage';
-import NotificationCenterPage from './pages/NotificationCenterPage';
-import PrPage from './pages/PrPage';
-import PrFormPage from './pages/PrFormPage';
-import PrDetailPage from './pages/PrDetailPage';
-import DocsPage from './pages/DocsPage';
-import DocCreatePage from './pages/DocCreatePage';
-import DocDetailPage from './pages/DocDetailPage';
-import DocPrintPage from './pages/DocPrintPage';
-import EmployeeFilePage from './pages/EmployeeFilePage';
-import ApprovalCenterPage from './pages/ApprovalCenterPage';
-import AuditPage from './pages/AuditPage';
-import MasterDataPage from './pages/MasterDataPage';
-import AiCenterPage from './pages/AiCenterPage';
-import ExpensePage from './pages/ExpensePage';
-import TrainingPage from './pages/TrainingPage';
-import AgencyScorePage from './pages/AgencyScorePage';
-import EvaluationPage from './pages/EvaluationPage';
-import ProfilePage from './pages/ProfilePage';
 import LineLinkPage from './pages/LineLinkPage';
-import LineConnectionPage from './pages/LineConnectionPage';
-import BroadcastPage from './pages/BroadcastPage';
-import AppointmentPagePremium from './pages/AppointmentPagePremium';
-import AiRiskPage from './pages/AiRiskPage';
-import AiForecastPage from './pages/AiForecastPage';
-import AiHealthPage from './pages/AiHealthPage';
-import AgencyAcquisitionPage from './pages/AgencyAcquisitionPage';
+
+// Route-level code-splitting (#20): every page below loads on demand, so the initial
+// bundle no longer ships all ~85 pages. Each becomes its own async chunk.
+const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+const EmployeesPage = lazy(() => import('./pages/EmployeesPage'));
+const ActivityPlanPage = lazy(() => import('./pages/ActivityPlanPage'));
+const AdvertisingRequestsPage = lazy(() => import('./pages/AdvertisingRequestsPage'));
+const PosmPage = lazy(() => import('./pages/PosmPage'));
+const InventoryPage = lazy(() => import('./pages/InventoryPage'));
+const ProductsPage = lazy(() => import('./pages/ProductsPage'));
+const ModelsPage = lazy(() => import('./pages/ModelsPage'));
+const RoutePage = lazy(() => import('./pages/RoutePage'));
+const AssignmentManagementPage = lazy(() => import('./pages/AssignmentManagementPage'));
+const OfficeVisitsPage = lazy(() => import('./pages/OfficeVisitsPage'));
+const HelpRequestsPage = lazy(() => import('./pages/HelpRequestsPage'));
+const NewsFeedPage = lazy(() => import('./pages/NewsFeedPage'));
+const PromotionsPage = lazy(() => import('./pages/PromotionsPage'));
+const PromotionMessagesPage = lazy(() => import('./pages/PromotionMessagesPage'));
+const SellingQuotaPage = lazy(() => import('./pages/SellingQuotaPage'));
+const RegulationsPage = lazy(() => import('./pages/RegulationsPage'));
+const AgencyLocationVerificationPage = lazy(() => import('./pages/AgencyLocationVerificationPage'));
+const VisitDetailPage = lazy(() => import('./pages/VisitDetailPage'));
+const VisitsPage = lazy(() => import('./pages/VisitsPage'));
+import FoldedRoute from './components/FoldedRoute';
+const SchedulingPage = lazy(() => import('./pages/SchedulingPage'));
+const MyDayPage = lazy(() => import('./pages/MyDayPage'));
+const SellerPerformancePage = lazy(() => import('./pages/SellerPerformancePage'));
+const PipelinePage = lazy(() => import('./pages/PipelinePage'));
+const UsersPage = lazy(() => import('./pages/UsersPage'));
+const PeopleMasterPage = lazy(() => import('./pages/PeopleMasterPage'));
+const RolesPage = lazy(() => import('./pages/RolesPage'));
+const AgencyTransfersPage = lazy(() => import('./pages/AgencyTransfersPage'));
+const CalendarPage = lazy(() => import('./pages/CalendarPage'));
+const PremiumActivityCalendar = lazy(() => import('./pages/PremiumActivityCalendar'));
+const ModernDashboard = lazy(() => import('./pages/ModernDashboard'));
+const TasksPage = lazy(() => import('./pages/TasksPage'));
+const WorkflowsPage = lazy(() => import('./pages/WorkflowsPage'));
+const WorkflowBoardPage = lazy(() => import('./pages/WorkflowBoardPage'));
+const CustomerManagementPage = lazy(() => import('./pages/CustomerManagementPage'));
+const CustomerDetailPage = lazy(() => import('./pages/CustomerDetailPage'));
+const HomePage = lazy(() => import('./pages/HomePage'));
+const TeamPage = lazy(() => import('./pages/TeamPage'));
+const ContactPage = lazy(() => import('./pages/ContactPage'));
+const NotificationsPage = lazy(() => import('./pages/NotificationsPage'));
+const SiteVisitReportPage = lazy(() => import('./pages/SiteVisitReportPage'));
+const VisitSummaryReportPage = lazy(() => import('./pages/VisitSummaryReportPage'));
+const AgencyInfoFormPage = lazy(() => import('./pages/AgencyInfoFormPage'));
+const AgencyDetailPage = lazy(() => import('./pages/AgencyDetailPage'));
+const AgencyPromotionsPage = lazy(() => import('./pages/AgencyPromotionsPage'));
+const AgencyPromotionFormPage = lazy(() => import('./pages/AgencyPromotionFormPage'));
+const AgencyPromotionDetailPage = lazy(() => import('./pages/AgencyPromotionDetailPage'));
+const AgencyPromotionPrintPage = lazy(() => import('./pages/AgencyPromotionPrintPage'));
+const AgencyPromotionTemplatesPage = lazy(() => import('./pages/AgencyPromotionTemplatesPage'));
+const LeadsRegistrationReportPage = lazy(() => import('./pages/LeadsRegistrationReportPage'));
+const StaffCalendarPage = lazy(() => import('./pages/StaffCalendarPage'));
+const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+const NotificationSettingsPage = lazy(() => import('./pages/NotificationSettingsPage'));
+const ConversationsPage = lazy(() => import('./pages/ConversationsPage'));
+const RespondIoSettingsPage = lazy(() => import('./pages/RespondIoSettingsPage'));
+const DailyComplianceSettingsPage = lazy(() => import('./pages/DailyComplianceSettingsPage'));
+const ManagementDashboard = lazy(() => import('./pages/management/ManagementDashboard'));
+const ManagementTasks = lazy(() => import('./pages/management/ManagementTasks'));
+const TaskDetailPage = lazy(() => import('./pages/management/TaskDetailPage'));
+const MyTasksPage = lazy(() => import('./pages/management/MyTasksPage'));
+const MgmtTeamPage = lazy(() => import('./pages/management/TeamPage'));
+const LeavePage = lazy(() => import('./pages/LeavePage'));
+const NotificationCenterPage = lazy(() => import('./pages/NotificationCenterPage'));
+const PrPage = lazy(() => import('./pages/PrPage'));
+const PrFormPage = lazy(() => import('./pages/PrFormPage'));
+const PrDetailPage = lazy(() => import('./pages/PrDetailPage'));
+const DocsPage = lazy(() => import('./pages/DocsPage'));
+const DocCreatePage = lazy(() => import('./pages/DocCreatePage'));
+const DocDetailPage = lazy(() => import('./pages/DocDetailPage'));
+const DocPrintPage = lazy(() => import('./pages/DocPrintPage'));
+const EmployeeFilePage = lazy(() => import('./pages/EmployeeFilePage'));
+const ApprovalCenterPage = lazy(() => import('./pages/ApprovalCenterPage'));
+const AuditPage = lazy(() => import('./pages/AuditPage'));
+const MasterDataPage = lazy(() => import('./pages/MasterDataPage'));
+const ExpensePage = lazy(() => import('./pages/ExpensePage'));
+const TrainingPage = lazy(() => import('./pages/TrainingPage'));
+const TrainingTestPage = lazy(() => import('./pages/TrainingTestPage'));
+const EvaluationPage = lazy(() => import('./pages/EvaluationPage'));
+const ProfilePage = lazy(() => import('./pages/ProfilePage'));
+const LineConnectionPage = lazy(() => import('./pages/LineConnectionPage'));
+const BroadcastPage = lazy(() => import('./pages/BroadcastPage'));
+const AppointmentPage = lazy(() => import('./pages/AppointmentPage'));
+const DepositTrackingPage = lazy(() => import('./pages/DepositTrackingPage'));
+const PaymentsPage = lazy(() => import('./pages/PaymentsPage'));
+const PaymentPlansPage = lazy(() => import('./pages/PaymentPlansPage'));
+const CommissionsPage = lazy(() => import('./pages/CommissionsPage'));
+const AiHub = lazy(() => import('./pages/AiHub'));
+// Onboarding: 7-phase module. The old checklist page (pages/OnboardingPage) and its
+// /onboardings endpoints are untouched and still reachable in code.
+const OnboardingPage = lazy(() => import('./pages/AgencyOnboardingPage'));
+const ProjectsPage = lazy(() => import('./pages/ProjectsPage'));
+const ConstructionPage = lazy(() => import('./pages/ConstructionPage'));
+const BlueprintPage = lazy(() => import('./pages/BlueprintPage'));
+const AgencyMatrixPage = lazy(() => import('./pages/AgencyMatrixPage'));
+const BookingPage = lazy(() => import('./pages/BookingPage'));
+const DealsPage = lazy(() => import('./pages/DealsPage'));
+const ClosedDealsPage = lazy(() => import('./pages/ClosedDealsPage'));
+const CallsPage = lazy(() => import('./pages/CallsPage'));
+const LineHealthPage = lazy(() => import('./pages/LineHealthPage'));
+const LineRichMenuPage = lazy(() => import('./pages/LineRichMenuPage'));
+const PriceListPage = lazy(() => import('./pages/PriceListPage'));
+const VenioHub = lazy(() => import('./pages/VenioHub'));
+const AgencyHub = lazy(() => import('./pages/AgencyHub'));
+const SalesAgencyListPage = lazy(() => import('./pages/SalesAgencyListPage'));
+const ReportsHub = lazy(() => import('./pages/ReportsHub'));
+const SocialHub = lazy(() => import('./pages/social/SocialHub'));
+const SocialSettingsPage = lazy(() => import('./pages/social/SocialSettingsPage'));
 
 function Splash() {
   return (
@@ -71,9 +133,15 @@ export default function App() {
   const { user, loading } = useAuth();
   if (loading) return <Splash />;
 
-  // /line-link เป็น public page สำหรับ LIFF — ไม่ต้อง auth
-  if (window.location.pathname === '/line-link') {
-    return <Routes><Route path="/line-link" element={<LineLinkPage />} /></Routes>;
+  // Public LIFF page (no auth). Accept /line too — the LIFF Endpoint URL is configured as /line,
+  // so both paths must resolve to the account-linking page.
+  if (['/line-link', '/line'].includes(window.location.pathname)) {
+    return (
+      <Routes>
+        <Route path="/line-link" element={<LineLinkPage />} />
+        <Route path="/line" element={<LineLinkPage />} />
+      </Routes>
+    );
   }
 
   if (!user) {
@@ -91,19 +159,46 @@ export default function App() {
 
   return (
     <AppThemeProvider>
+      <PermissionGate>
+      <ExportProvider>
       <Layout>
+      <Suspense fallback={<Splash />}>
       <Routes>
         {isManager ? (
           <>
-            <Route path="/" element={<DashboardPage />} />
-            <Route path="/agencies" element={<AgenciesPage />} />
+            <Route path="/" element={<Navigate to="/home" replace />} />
+            <Route path="/dashboard" element={<DashboardPage />} />
+            <Route path="/agencies" element={<AgencyHub />} />
+            <Route path="/agency-transfers" element={<AgencyTransfersPage />} />
             <Route path="/agencies/:id/form" element={<AgencyInfoFormPage />} />
+            <Route path="/agencies/:id" element={<AgencyDetailPage />} />
+            <Route path="/agency-care/promotions" element={<AgencyPromotionsPage />} />
+            <Route path="/agency-care/promotions/create" element={<AgencyPromotionFormPage />} />
+            <Route path="/agency-care/promotion-templates" element={<AgencyPromotionTemplatesPage />} />
+            <Route path="/agency-care/promotions/:id" element={<AgencyPromotionDetailPage />} />
+            <Route path="/agency-care/promotions/:id/edit" element={<AgencyPromotionFormPage />} />
+            <Route path="/agency-care/promotions/:id/print" element={<AgencyPromotionPrintPage />} />
+            <Route path="/agency-location-verification" element={<AgencyLocationVerificationPage />} />
+            <Route path="/office-visits" element={<Navigate to="/plans?tab=office" replace />} />
+            <Route path="/help-requests" element={<HelpRequestsPage />} />
+            <Route path="/news" element={<NewsFeedPage />} />
+            <Route path="/promotions" element={<PromotionsPage />} />
+            <Route path="/promotion-messages" element={<PromotionMessagesPage />} />
+            <Route path="/selling-quota" element={<SellingQuotaPage />} />
+            <Route path="/regulations" element={<RegulationsPage />} />
             <Route path="/employees" element={<EmployeesPage />} />
-            <Route path="/plans" element={<PlansPage />} />
+            <Route path="/staff-calendar" element={<StaffCalendarPage />} />
+            <Route path="/people/master" element={<PeopleMasterPage />} />
+            <Route path="/people/roles" element={<RolesPage />} />
+            <Route path="/plans" element={<ActivityPlanPage />} />
+            <Route path="/my-day" element={<MyDayPage />} />
+            <Route path="/advertising" element={<AdvertisingRequestsPage />} />
+            <Route path="/advertising/:id" element={<AdvertisingRequestsPage />} />
             <Route path="/posm" element={<PosmPage />} />
+            <Route path="/inventory" element={<InventoryPage />} />
             <Route path="/products" element={<ProductsPage />} />
             <Route path="/models" element={<ModelsPage />} />
-            <Route path="/kpi" element={<KpiPage />} />
+            <Route path="/kpi" element={<Navigate to="/reports?section=kpi" replace />} />
             <Route path="/assignments" element={<AssignmentManagementPage />} />
             <Route path="/assignment-planner" element={<Navigate to="/assignments" replace />} />
             <Route path="/auto-assign" element={<Navigate to="/assignments?tab=1" replace />} />
@@ -113,38 +208,116 @@ export default function App() {
             <Route path="/seller-performance" element={<SellerPerformancePage />} />
             <Route path="/pipeline" element={<PipelinePage />} />
             {['manager', 'super_admin', 'admin'].includes(user.role) && <Route path="/users" element={<UsersPage />} />}
-            <Route path="/analytics" element={<AnalyticsPage />} />
-            <Route path="/site-visit-report" element={<SiteVisitReportPage />} />
-            <Route path="/reports" element={<ReportsPage />} />
+            <Route path="/analytics" element={<Navigate to="/ai-center?section=insight" replace />} />
+            {/* Phase 5 — folded into Visits. The routes STAY: people have them bookmarked and
+                EmployeeFilePage links to one of them. `?legacy=1` still renders the original page,
+                and /…/original keeps it reachable so the numbers can be compared line by line. */}
+            <Route
+              path="/site-visit-report"
+              element={(
+                <FoldedRoute
+                  to="/visits"
+                  preset={{ visitType: 'site_visit' }}
+                  carry={['from', 'to', 'agencyId', 'projectId']}
+                  employeeIdAs="saleId"
+                  legacy={<SiteVisitReportPage />}
+                />
+              )}
+            />
+            <Route path="/site-visit-report/original" element={<SiteVisitReportPage />} />
+            <Route
+              path="/visit-summary-report"
+              element={(
+                <FoldedRoute
+                  to="/visits"
+                  carry={['from', 'to', 'agencyId', 'projectId']}
+                  employeeIdAs="saleId"
+                  legacy={<VisitSummaryReportPage />}
+                />
+              )}
+            />
+            <Route path="/visit-summary-report/original" element={<VisitSummaryReportPage />} />
+            <Route path="/reports" element={<ReportsHub />} />
             <Route path="/leave" element={<LeavePage />} />
             <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/notification-settings" element={<NotificationSettingsPage />} />
+            <Route path="/conversations" element={<ConversationsPage />} />
+            <Route path="/settings/respondio" element={<RespondIoSettingsPage />} />
+            <Route path="/daily-compliance-settings" element={<DailyComplianceSettingsPage />} />
+            <Route path="/management" element={<ManagementDashboard />} />
+            <Route path="/management/tasks" element={<ManagementTasks />} />
+            <Route path="/management/tasks/:id" element={<TaskDetailPage />} />
+            <Route path="/management/team" element={<MgmtTeamPage />} />
+            <Route path="/management/my-tasks" element={<MyTasksPage />} />
             <Route path="/notification-center" element={<NotificationCenterPage />} />
             <Route path="/approvals" element={<ApprovalCenterPage />} />
-            <Route path="/ai-center" element={<AiCenterPage />} />
+            <Route path="/ai-center" element={<AiHub />} />
             <Route path="/audit" element={<AuditPage />} />
             <Route path="/master-data" element={<MasterDataPage />} />
             <Route path="/employees/:id/file" element={<EmployeeFilePage />} />
             <Route path="/expenses" element={<ExpensePage />} />
             <Route path="/training" element={<TrainingPage />} />
-            <Route path="/agency-scores" element={<AgencyScorePage />} />
+            <Route path="/training-test" element={<TrainingTestPage />} />
+            <Route path="/agency-scores" element={<Navigate to="/agencies?section=scores" replace />} />
             <Route path="/evaluations" element={<EvaluationPage />} />
-            <Route path="/appointments" element={<AppointmentPagePremium />} />
-            <Route path="/ai-risk" element={<AiRiskPage />} />
-            <Route path="/ai-forecast" element={<AiForecastPage />} />
-            <Route path="/ai-health" element={<AiHealthPage />} />
-            <Route path="/agency-acquisition" element={<AgencyAcquisitionPage />} />
+            <Route path="/appointments" element={<AppointmentPage />} />
+            <Route path="/ai-risk" element={<Navigate to="/ai-center?section=risk" replace />} />
+            <Route path="/ai-forecast" element={<Navigate to="/ai-center?section=forecast" replace />} />
+            <Route path="/ai-health" element={<Navigate to="/ai-center?section=health" replace />} />
+            <Route path="/agency-acquisition" element={<Navigate to="/agencies?section=acquisition" replace />} />
+            <Route path="/deposits" element={<DepositTrackingPage />} />
+            <Route path="/onboarding" element={<OnboardingPage />} />
+            <Route path="/projects" element={<ProjectsPage />} />
+            <Route path="/construction" element={<ConstructionPage />} />
+            <Route path="/price-list" element={<PriceListPage />} />
+            <Route path="/venio" element={<VenioHub />} />
+            <Route path="/expenses-venio" element={<Navigate to="/venio?section=expense" replace />} />
+            <Route path="/deals-venio" element={<Navigate to="/venio?section=deals" replace />} />
+            <Route path="/venio-insights" element={<Navigate to="/venio?section=insights" replace />} />
+            <Route path="/broadcast" element={<BroadcastPage />} />
+            {/* Phase 5 — the Follow-up Board leaves the menu; payment reminders and follow-ups are
+                tasks now. The route stays and hands over to /tasks, with the board itself still
+                reachable. NOTE: @Get('workflow-board') in api visit.controller.ts is an API
+                endpoint that merely shares the name — it is untouched. */}
+            <Route
+              path="/workflow-board"
+              element={<FoldedRoute to="/tasks" legacy={<WorkflowBoardPage />} />}
+            />
+            <Route path="/workflow-board/original" element={<WorkflowBoardPage />} />
           </>
         ) : (
           <>
-            <Route path="/" element={<MyVisitsPage />} />
+            <Route path="/" element={<Navigate to="/agency-matrix" replace />} />
+            {/* Salesperson Agency List — trimmed, scoped to the caller's assigned agencies (backend-enforced).
+                Manager/admin /agencies (AgencyHub) is served in the isManager branch above and is untouched. */}
+            <Route path="/agencies" element={<SalesAgencyListPage />} />
+            <Route path="/my-visits" element={<OfficeVisitsPage summary />} />
+            <Route path="/management/my-tasks" element={<MyTasksPage />} />
+            <Route path="/management/tasks/:id" element={<TaskDetailPage />} />
+            <Route path="/office-visits" element={<OfficeVisitsPage />} />
+            <Route path="/help-requests" element={<HelpRequestsPage />} />
+            <Route path="/news" element={<NewsFeedPage />} />
+            <Route path="/promotions" element={<PromotionsPage />} />
+            <Route path="/promotion-messages" element={<PromotionMessagesPage />} />
+            <Route path="/regulations" element={<RegulationsPage />} />
+            <Route path="/agency-location-verification" element={<AgencyLocationVerificationPage />} />
+            <Route path="/price-list" element={<PriceListPage />} />
             <Route path="/my-day" element={<MyDayPage />} />
             <Route path="/calendar" element={<CalendarPage />} />
             <Route path="/activity-calendar" element={<PremiumActivityCalendar />} />
+            <Route path="/appointments" element={<AppointmentPage />} />
           </>
         )}
         <Route path="/modern-dashboard" element={<ModernDashboard />} />
         <Route path="/route" element={<RoutePage />} />
         <Route path="/tasks" element={<TasksPage />} />
+        <Route path="/workflows" element={<WorkflowsPage />} />
+        <Route path="/home" element={<HomePage />} />
+        <Route path="/team" element={<TeamPage />} />
+        <Route path="/contacts" element={<ContactPage />} />
+        <Route path="/customers" element={<CustomerManagementPage />} />
+        <Route path="/leads-registration" element={<LeadsRegistrationReportPage />} />
+        <Route path="/customers/:id" element={<CustomerDetailPage />} />
         <Route path="/leave" element={<LeavePage />} />
         <Route path="/pr" element={<PrPage />} />
         <Route path="/pr/create" element={<PrFormPage />} />
@@ -155,14 +328,30 @@ export default function App() {
         <Route path="/docs/:id" element={<DocDetailPage />} />
         <Route path="/docs/:id/edit" element={<DocCreatePage />} />
         <Route path="/docs/:id/print" element={<DocPrintPage />} />
+        <Route path="/blueprint" element={<BlueprintPage />} />
+        <Route path="/agency-matrix" element={<AgencyMatrixPage />} />
+        <Route path="/bookings" element={<BookingPage />} />
+        <Route path="/deals" element={<DealsPage />} />
+        <Route path="/closed-deals" element={<ClosedDealsPage />} />
+        <Route path="/payments" element={<PaymentsPage />} />
+        <Route path="/payment-plans" element={<PaymentPlansPage />} />
+        <Route path="/commissions" element={<CommissionsPage />} />
+        <Route path="/calls" element={<CallsPage />} />
+        <Route path="/line-checker" element={<LineHealthPage />} />
+        <Route path="/line-rich-menu" element={<LineRichMenuPage />} />
+        <Route path="/social" element={<SocialHub />} />
+        <Route path="/settings/integrations/social" element={<SocialSettingsPage />} />
         <Route path="/notifications" element={<NotificationsPage />} />
+        <Route path="/visits" element={<VisitsPage />} />
         <Route path="/visits/:id" element={<VisitDetailPage />} />
         <Route path="/profile" element={<ProfilePage />} />
         <Route path="/line-connection" element={<LineConnectionPage />} />
-        <Route path="/broadcast" element={<BroadcastPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      </Suspense>
     </Layout>
+      </ExportProvider>
+      </PermissionGate>
     </AppThemeProvider>
   );
 }

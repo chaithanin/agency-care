@@ -1,0 +1,127 @@
+import { useEffect, useState } from 'react';
+import {
+  Drawer, Box, Typography, Avatar, Chip, Stack, Divider, IconButton, CircularProgress, Paper, Button, TextField,
+} from '@mui/material';
+import CloseIcon from '@mui/icons-material/Close';
+import PlaceIcon from '@mui/icons-material/Place';
+import EventIcon from '@mui/icons-material/Event';
+import LoginIcon from '@mui/icons-material/Login';
+import LogoutIcon from '@mui/icons-material/Logout';
+import { api, errMsg } from '../api/client';
+import { statusColor, statusLabel } from '../utils/status';
+import { formatDateTime } from '../utils/format';
+import LoadError from './LoadError';
+
+// "pending" on an activity means the plan hasn't been made yet — keep that wording.
+const activityStatusLabel = (s: string) => (s === 'pending' ? 'Pending Plan' : s === 'pending_checkin' ? 'Pending Check-in' : statusLabel(s));
+
+export default function ActivityDetailDialog({ activityId, onClose }: { activityId: string | null; onClose: () => void }) {
+  const [data, setData] = useState<any>(null);
+  const [loading, setLoading] = useState(false);
+  const [kind, setKind] = useState<'visit' | 'task' | 'appointment' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    if (!activityId) { setData(null); return; }
+    const [prefix, ...rest] = activityId.split('-');
+    const realId = rest.join('-');
+    setLoading(true); setData(null); setError(null);
+    const req = prefix === 'vp' ? { url: `/visits/plans/${realId}`, k: 'visit' as const }
+      : prefix === 'ap' ? { url: `/appointments/${realId}`, k: 'appointment' as const }
+      : { url: `/tasks/${realId}`, k: 'task' as const };
+    setKind(req.k);
+    api.get(req.url).then((r) => setData(r.data)).catch((e) => setError(errMsg(e))).finally(() => setLoading(false));
+  }, [activityId, reload]);
+
+  const open = !!activityId;
+  const agency = data?.agency ?? {};
+  const checkin = data?.checkin ?? {};
+  const status = data?.status ?? '';
+
+  return (
+    <Drawer anchor="right" open={open} onClose={onClose} PaperProps={{ sx: { width: { xs: '100%', sm: 380 } } }}>
+      <Box sx={{ p: 2 }}>
+        <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
+          <Typography variant="h6" fontWeight={800}>{data?.actionType || data?.title || 'Activity'}</Typography>
+          <IconButton size="small" aria-label="Close" onClick={onClose}><CloseIcon /></IconButton>
+        </Stack>
+        {loading ? <Box sx={{ py: 6, textAlign: 'center' }}><CircularProgress /></Box> : error ? (
+          <LoadError compact what="activity details" error={error} onRetry={() => setReload((n) => n + 1)} />
+        ) : data && (
+          <>
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.5 }}>
+              <Typography variant="body2" color="text.secondary">{agency.name ?? data.agencyName ?? ''}</Typography>
+              {agency.code && <Typography variant="caption" color="primary">{agency.code}</Typography>}
+            </Stack>
+            {status && <Chip size="small" color={statusColor(status)} label={activityStatusLabel(status)} sx={{ mt: 1 }} />}
+
+            {/* Staff */}
+            {(data.employee?.name || data.assignedTo?.name) && (
+              <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 2 }}>
+                <Avatar sx={{ width: 36, height: 36 }}>{(data.employee?.name ?? data.assignedTo?.name ?? '').slice(0, 2).toUpperCase()}</Avatar>
+                <Box><Typography variant="body2" fontWeight={700}>{data.employee?.name ?? data.assignedTo?.name}</Typography>
+                  <Typography variant="caption" color="text.secondary">{data.employee?.position ?? 'Staff'}</Typography></Box>
+              </Stack>
+            )}
+
+            {/* Description */}
+            {(data.note || data.description) && (
+              <Box sx={{ mt: 2 }}>
+                <Typography variant="subtitle2" fontWeight={700}>Description</Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'pre-wrap' }}>{data.note ?? data.description}</Typography>
+              </Box>
+            )}
+            {checkin.contactName && <Typography variant="body2" sx={{ mt: 1 }}>👤 {checkin.contactName}</Typography>}
+
+            {/* Activity Summary timeline */}
+            {kind === 'visit' && (
+              <Paper variant="outlined" sx={{ mt: 2, p: 1.5, bgcolor: 'action.hover' }}>
+                <Typography variant="subtitle2" fontWeight={700} gutterBottom>Activity Summary</Typography>
+                <Stack spacing={1}>
+                  <Stack direction="row" spacing={1} alignItems="center"><EventIcon fontSize="small" color="primary" /><Box><Typography variant="caption" fontWeight={600}>Appointment</Typography><Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{formatDateTime(data.planDate)}</Typography></Box></Stack>
+                  <Stack direction="row" spacing={1} alignItems="center"><LoginIcon fontSize="small" color={checkin.checkInAt ? 'success' : 'disabled'} /><Box><Typography variant="caption" fontWeight={600}>Check-in</Typography><Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{formatDateTime(checkin.checkInAt)}</Typography></Box></Stack>
+                  <Stack direction="row" spacing={1} alignItems="center"><LogoutIcon fontSize="small" color={checkin.checkOutAt ? 'success' : 'disabled'} /><Box><Typography variant="caption" fontWeight={600}>Check-out</Typography><Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{formatDateTime(checkin.checkOutAt)}</Typography></Box></Stack>
+                </Stack>
+                {agency.name && <Stack direction="row" spacing={0.5} alignItems="center" sx={{ mt: 1 }}><PlaceIcon fontSize="small" color="error" /><Typography variant="caption">{agency.name}</Typography></Stack>}
+              </Paper>
+            )}
+
+            {/* Related Information */}
+            <Box sx={{ mt: 2 }}>
+              <Typography variant="subtitle2" fontWeight={700}>Related Information</Typography>
+              <Stack spacing={1} sx={{ mt: 0.5 }}>
+                <Paper variant="outlined" sx={{ p: 1.5, textAlign: 'center', color: 'text.secondary', cursor: 'pointer' }}>+ Link Deal</Paper>
+                <Paper variant="outlined" sx={{ p: 1.5, textAlign: 'center', color: 'text.secondary', cursor: 'pointer' }}>+ Link Conversation</Paper>
+              </Stack>
+            </Box>
+
+            {/* Attachment */}
+            <Box sx={{ mt: 2 }}>
+              <Typography variant="subtitle2" fontWeight={700}>Attachment</Typography>
+              {(checkin.photos ?? []).length > 0 ? (
+                <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
+                  {checkin.photos.map((p: any) => <a key={p.id} href={p.url} target="_blank" rel="noreferrer"><img src={p.url} alt="" style={{ width: 60, height: 60, objectFit: 'cover', borderRadius: 6 }} /></a>)}
+                </Stack>
+              ) : <Paper variant="outlined" sx={{ p: 2, textAlign: 'center', color: 'text.disabled', mt: 0.5 }}>No attachments</Paper>}
+            </Box>
+
+            {/* Timeline / comment */}
+            <Box sx={{ mt: 2 }}>
+              <Typography variant="subtitle2" fontWeight={700} color="warning.main">Timeline</Typography>
+              <TextField size="small" fullWidth placeholder="Write a comment..." sx={{ mt: 1 }} disabled />
+              <Stack direction="row" justifyContent="flex-end" sx={{ mt: 1 }}><Button size="small" variant="contained" disabled>Comment</Button></Stack>
+              <Divider sx={{ my: 1 }} />
+              <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
+                <Avatar sx={{ width: 28, height: 28, fontSize: 11 }}>{(data.employee?.name ?? '').slice(0, 2).toUpperCase()}</Avatar>
+                <Box><Typography variant="caption" fontWeight={700}>{data.employee?.name ?? data.assignedTo?.name ?? 'Staff'}</Typography>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>Created a new plan</Typography>
+                  <Typography variant="body2">{data.note ?? data.description ?? ''}</Typography></Box>
+              </Stack>
+            </Box>
+          </>
+        )}
+      </Box>
+    </Drawer>
+  );
+}

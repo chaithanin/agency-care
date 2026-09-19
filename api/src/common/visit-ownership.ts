@@ -10,10 +10,10 @@ export async function assertVisitAccess(
   visitPlanId: string,
 ) {
   const plan = await prisma.visitPlan.findUnique({ where: { id: visitPlanId } });
-  if (!plan) throw new NotFoundException('ไม่พบแผนการเยี่ยม');
+  if (!plan) throw new NotFoundException('Visit plan not found');
   if (user.activeRole === 'sales') {
     const emp = await prisma.employee.findUnique({ where: { userId: user.id } });
-    if (!emp || plan.employeeId !== emp.id) throw new ForbiddenException('ไม่ใช่งานของคุณ');
+    if (!emp || plan.employeeId !== emp.id) throw new ForbiddenException('This is not your task');
   }
   return plan;
 }

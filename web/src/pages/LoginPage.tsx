@@ -15,7 +15,7 @@ import { useT } from '../i18n';
 export default function LoginPage() {
   const { login } = useAuth();
   const { t, lang, setLang } = useT();
-  const [email, setEmail] = useState('admin@example.com');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -41,32 +41,41 @@ export default function LoginPage() {
             {t('login.langToggle')}
           </Button>
         </Box>
+        <Box component="img" src="/logo.png" alt="Agency Care" sx={{ display: 'block', mx: 'auto', width: '100%', maxWidth: 220, height: 'auto', mb: 2, borderRadius: 2 }} />
         <Typography variant="h5" fontWeight={700} textAlign="center" mb={1}>
           {t('login.title')}
         </Typography>
         <Typography variant="body2" color="text.secondary" textAlign="center" mb={3}>
           {t('login.subtitle')}
         </Typography>
-        <form onSubmit={submit}>
+        <form onSubmit={submit} aria-busy={busy}>
           <Stack spacing={2}>
-            {error && <Alert severity="error">{error}</Alert>}
+            {error && <Alert severity="error" role="alert" id="login-error">{error}</Alert>}
             <TextField
               label={t('login.email')}
               type="email"
+              name="email"
+              autoComplete="username"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
+              error={!!error}
+              inputProps={{ 'aria-describedby': error ? 'login-error' : undefined }}
               fullWidth
               required
             />
             <TextField
               label={t('login.password')}
               type="password"
+              name="password"
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              error={!!error}
+              inputProps={{ 'aria-describedby': error ? 'login-error' : undefined }}
               fullWidth
               required
             />
-            <Button type="submit" variant="contained" size="large" disabled={busy}>
+            <Button type="submit" variant="contained" size="large" disabled={busy} aria-label={busy ? 'Signing in' : undefined}>
               {busy ? '…' : t('login.submit')}
             </Button>
           </Stack>

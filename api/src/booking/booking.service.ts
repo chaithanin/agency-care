@@ -1,0 +1,372 @@
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { MERGED_STAGE } from '../common/report-status-stage';
+import { RequestUser } from '../common/current-user.decorator';
+import { AuditService } from '../audit/audit.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { StorageService, UploadFile } from '../storage/storage.service';
+import { CommissionService } from '../commission/commission.service';
+
+// ลำดับ workflow: reserve → booking → deposit → contract → transfer → completed
+// Phase 1: 'reserve' merged into 'holding_reservation' (the sub status says which it is).
+export const BOOKING_STAGES = [MERGED_STAGE, 'booking', 'deposit', 'contract', 'transfer', 'completed'] as const;
+
+@Injectable()
+export class BookingService {
+  private readonly logger = new Logger(BookingService.name);
+
+  constructor(
+    private prisma: PrismaService,
+    private readonly audit: AuditService,
+    private readonly realtime: RealtimeGateway,
+    private readonly storage: StorageService,
+    private readonly commission: CommissionService,
+  ) {}
+
+  // ── HR-00047: Price List PDF files (versioned) ──
+  async listPriceListFiles(project?: string) {
+    return this.prisma.priceListFile.findMany({
+      where: project ? { project } : {},
+      orderBy: [{ project: 'asc' }, { version: 'desc' }, { createdAt: 'desc' }], take: 500,
+    });
+  }
+
+  async addPriceListFile(file: UploadFile, dto: Record<string, unknown>, userId?: string) {
+    const fileUrl = await this.storage.save(file, 'price-lists');
+    const project = dto.project ? String(dto.project).trim() : null;
+    const last = await this.prisma.priceListFile.findFirst({ where: { project }, orderBy: { version: 'desc' }, select: { version: true } });
+    // ตั้ง version ก่อนหน้าเป็น inactive (ล่าสุดเป็นตัวใช้งาน)
+    if (project !== undefined) await this.prisma.priceListFile.updateMany({ where: { project }, data: { isActive: false } }).catch(() => {});
+    const created = await this.prisma.priceListFile.create({
+      data: {
+        project, fileUrl, fileName: file.originalname,
+        effectiveDate: dto.effectiveDate ? new Date(String(dto.effectiveDate)) : null,
+        expiryDate: dto.expiryDate ? new Date(String(dto.expiryDate)) : null,
+        version: (last?.version ?? 0) + 1, note: dto.note ? String(dto.note) : null,
+        isActive: true, uploadedById: userId ?? null,
+      },
+    });
+    await this.audit.log(userId, 'create', 'price_list_file', created.id, { after: { project, fileName: file.originalname, version: created.version } }).catch(() => {});
+    return created;
+  }
+
+  async setPriceListFileActive(id: string, isActive: boolean) {
+    return this.prisma.priceListFile.update({ where: { id }, data: { isActive } });
+  }
+
+  async deletePriceListFile(id: string, userId?: string) {
+    const f = await this.prisma.priceListFile.delete({ where: { id } });
+    await this.audit.log(userId, 'delete', 'price_list_file', id, { before: { fileName: f.fileName } }).catch(() => {});
+    return f;
+  }
+
+  /** Booking = Deal ตารางเดียวกัน — แจ้ง channel 'deals' ให้ทั้งสองหน้า refresh */
+  private syncDeals(id?: string) { this.realtime.emitChange('deals', id ? { id } : {}); }
+
+  private isManager(user: RequestUser) {
+    const roles = ['manager', 'super_admin', 'admin', 'closer'];
+    return roles.includes(user.role) || roles.includes(user.activeRole);
+  }
+
+  private async genBookingNo() {
+    const d = new Date();
+    const p = (n: number) => String(n).padStart(2, '0');
+    const prefix = `BK-${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}`;
+    const count = await this.prisma.booking.count({ where: { bookingNo: { startsWith: prefix } } });
+    return `${prefix}-${p(count + 1)}`;
+  }
+
+  async list(user: RequestUser, params: { status?: string }) {
+    // Booking กับ Deal คือตารางเดียวกัน — ต้อง sync ตัวกรองให้ตรงกับหน้า Deals
+    // ไม่งั้น /bookings โชว์ legacy/ที่ถูกลบ/ก่อนวันเริ่ม ในขณะที่ /deals ไม่โชว์
+    const where: Record<string, unknown> = {
+      deletedAt: null,                    // ดีลที่ลบแล้วไม่โชว์ (เหมือน /deals)
+      dataScope: { not: 'legacy' },       // ข้อมูล import อยู่ที่ /venio
+    };
+    if (params.status) where.status = params.status;
+    // RBAC: sales เห็นเฉพาะของตัวเอง
+    if (!this.isManager(user)) where.OR = [{ saleId: user.id }, { createdById: user.id }];
+    // วันเริ่มต้นเดียวกับ Deals (ตั้งใน Deals → Stage Settings)
+    const setting = await this.prisma.dealsSetting.findUnique({ where: { id: 'singleton' } }).catch(() => null);
+    if (setting?.startDate) {
+      const d = new Date(`${setting.startDate}T00:00:00.000Z`);
+      if (!isNaN(d.getTime())) where.createdAt = { gte: d };
+    }
+    const rows = await this.prisma.booking.findMany({ where, orderBy: { createdAt: 'desc' }, take: 500 });
+
+    // resolve ชื่อ agency / project / sale (ไม่มี relation ตรง — join เอง)
+    const agencyIds = [...new Set(rows.map((r) => r.agencyId).filter(Boolean) as string[])];
+    const projectIds = [...new Set(rows.map((r) => r.projectId).filter(Boolean) as string[])];
+    const saleIds = [...new Set(rows.map((r) => r.saleId).filter(Boolean) as string[])];
+    const [agencies, projects, sales] = await Promise.all([
+      agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
+      projectIds.length ? this.prisma.project.findMany({ where: { id: { in: projectIds } }, select: { id: true, name: true } }) : [],
+      saleIds.length ? this.prisma.user.findMany({ where: { id: { in: saleIds } }, select: { id: true, name: true } }) : [],
+    ]);
+    const aMap = new Map(agencies.map((a) => [a.id, a.name]));
+    const pMap = new Map(projects.map((p) => [p.id, p.name]));
+    const sMap = new Map(sales.map((s) => [s.id, s.name]));
+    return rows.map((r) => ({
+      ...r,
+      agencyName: r.agencyId ? aMap.get(r.agencyId) ?? null : null,
+      projectDisplay: r.projectId ? pMap.get(r.projectId) ?? null : r.projectName,
+      saleName: r.saleId ? sMap.get(r.saleId) ?? null : null,
+    }));
+  }
+
+  async create(user: RequestUser, body: Record<string, unknown>) {
+    const bookingNo = await this.genBookingNo();
+    const num = (v: unknown) => (v === '' || v == null ? null : Number(v));
+    const b = await this.prisma.booking.create({
+      data: {
+        bookingNo,
+        // a booking is a Reservation: it lands on the merged stage carrying that sub status,
+        // so it still appears on the board and still counts as Reservation in every report
+        status: (body.status as string) || MERGED_STAGE,
+        funnelStage: (body.status as string) || MERGED_STAGE,
+        subStatus: body.status ? null : 'reservation',
+        agencyId: (body.agencyId as string) || null,
+        projectId: (body.projectId as string) || null,
+        projectName: (body.projectName as string) || null,
+        building: (body.building as string) || null,
+        floor: (body.floor as string) || null,
+        unit: (body.unit as string) || null,
+        roomType: (body.roomType as string) || null,
+        sellingPrice: num(body.sellingPrice),
+        discount: num(body.discount),
+        promotion: (body.promotion as string) || null,
+        customerName: (body.customerName as string) || null,
+        agentName: (body.agentName as string) || null, // เอเจนต์ผู้แนะนำ (จ่ายค่าคอม)
+        saleId: (body.saleId as string) || user.id,
+        bookingFee: num(body.bookingFee),
+        deposit: num(body.deposit),
+        paymentMethod: (body.paymentMethod as string) || null,
+        bookingDate: body.bookingDate ? new Date(body.bookingDate as string) : null,
+        expireDate: body.expireDate ? new Date(body.expireDate as string) : null,
+        note: (body.note as string) || null,
+        createdById: user.id,
+      },
+    });
+    // ผูก + มาร์คห้องเป็น booked (ถ้าเลือกห้องจาก master)
+    if (body.unitId) {
+      await this.prisma.unit.update({ where: { id: body.unitId as string }, data: { status: 'booked', bookingId: b.id } }).catch(() => {});
+    }
+    await this.audit.log(user.id, 'create', 'booking', b.id, {
+      after: { agency: b.agencyId, project: b.projectId ?? b.projectName, stage: b.status },
+    });
+    this.syncDeals(b.id);
+    return b;
+  }
+
+  async update(id: string, body: Record<string, unknown>, userId?: string) {
+    const data: Record<string, unknown> = { ...body };
+    delete data.id; delete data.bookingNo; delete data.createdAt; delete data.updatedAt; delete data.createdById;
+    delete data.agencyName; delete data.projectDisplay; delete data.saleName;
+    for (const k of ['sellingPrice', 'discount', 'bookingFee', 'deposit']) if (k in data) data[k] = data[k] === '' || data[k] == null ? null : Number(data[k]);
+    // "" ต้องกลายเป็น null ไม่ใช่ปล่อยเป็นสตริงว่าง (Prisma จะ error: Expected ISO-8601 DateTime)
+    for (const k of ['bookingDate', 'expireDate']) {
+      if (k in data) {
+        const d = data[k] ? new Date(data[k] as string) : null;
+        data[k] = d && !isNaN(d.getTime()) ? d : null;
+      }
+    }
+    const before = await this.prisma.booking.findUnique({
+      where: { id }, select: { sellingPrice: true, discount: true },
+    });
+    const b = await this.prisma.booking.update({ where: { id }, data: data as never });
+    this.syncDeals(id);
+    await this.audit.log(userId, 'update', 'booking', id, { changes: Object.keys(data) });
+
+    // Phase 3 — the commission basis moved, so the entries that may still move follow it. Entries at
+    // or past approval are deliberately left alone: they are corrected with an explicit adjustment.
+    const priceMoved = before && (before.sellingPrice !== b.sellingPrice || before.discount !== b.discount);
+    if (priceMoved) {
+      await this.commission
+        .recalculate(id, userId ? ({ id: userId, role: 'system' } as never) : null, 'Sale price or discount changed')
+        .catch((e) => this.logger.warn(`commission recalculation failed for ${id}: ${(e as Error).message}`));
+    }
+    return b;
+  }
+
+  /** ลำดับ stage เดียวกับหน้า Deals — ดึงจาก DealStage (ไม่รวม lost/cancelled) */
+  private async pipelineStages(): Promise<string[]> {
+    const stages = await this.prisma.dealStage.findMany({
+      where: { isActive: true, isLost: false },
+      orderBy: { sortOrder: 'asc' },
+      select: { key: true },
+    }).catch(() => [] as { key: string }[]);
+    // เผื่อ DealStage ว่าง (ยังไม่ seed) — fallback เป็นชุดเดิม
+    return stages.length ? stages.map((s) => s.key)
+      : [MERGED_STAGE, 'booking', 'deposit', 'contract', 'transfer', 'completed'];
+  }
+
+  // เลื่อนไปสถานะถัดไปใน workflow
+  async advance(id: string, userId?: string) {
+    const b = await this.prisma.booking.findUnique({ where: { id }, select: { status: true } });
+    if (!b) throw new NotFoundException('Booking not found');
+    const STAGES = await this.pipelineStages();
+    let idx = STAGES.indexOf(b.status);
+    if (idx < 0) idx = 0; // อยู่ stage นอกลำดับ (เช่น cancelled) → เริ่มจากต้น
+    if (idx >= STAGES.length - 1) throw new BadRequestException('Already at the final stage');
+    const nextStage = STAGES[idx + 1];
+    const updated = await this.prisma.booking.update({ where: { id }, data: { status: nextStage } });
+    this.syncDeals(id);
+    await this.audit.log(userId, 'update', 'booking', id, { changes: ['stage'], stage: nextStage });
+    return updated;
+  }
+
+  // ถอยกลับไปสถานะก่อนหน้า (เช่น Booking → Reserve) — กรณีติ๊กผิด/ลูกค้าขอกลับขั้นเดิม
+  async revert(id: string, userId?: string) {
+    const b = await this.prisma.booking.findUnique({ where: { id }, select: { status: true } });
+    if (!b) throw new NotFoundException('Booking not found');
+    if (b.status === 'cancelled') throw new BadRequestException('This booking is cancelled — reopen it first');
+    const STAGES = await this.pipelineStages();
+    const idx = STAGES.indexOf(b.status);
+    if (idx <= 0) throw new BadRequestException('Already at the first stage');
+    const prevStage = STAGES[idx - 1];
+    const updated = await this.prisma.booking.update({ where: { id }, data: { status: prevStage } });
+    this.syncDeals(id);
+    await this.audit.log(userId, 'update', 'booking', id, { changes: ['stage'], stage: prevStage, direction: 'back' });
+    return updated;
+  }
+
+  async cancel(id: string, lostReason?: string, userId?: string) {
+    // คืนห้องเป็น available
+    await this.prisma.unit.updateMany({ where: { bookingId: id }, data: { status: 'available', bookingId: null } }).catch(() => {});
+    const b = await this.prisma.booking.update({ where: { id }, data: { status: 'cancelled', lostReason: lostReason || null } });
+    this.syncDeals(id);
+    // soft-cancel → action 'update'
+    await this.audit.log(userId, 'update', 'booking', id, { status: 'cancelled', lostReason: lostReason || null });
+    return b;
+  }
+
+  // ── Units (ห้อง) ──
+  async unitProjects() {
+    const rows = await this.prisma.unit.findMany({ select: { project: true }, distinct: ['project'], orderBy: { project: 'asc' } });
+    return rows.map((r) => r.project);
+  }
+
+  async listUnits(params: { project?: string; status?: string; q?: string; type?: string; promo?: string; minPrice?: string; maxPrice?: string }) {
+    const where: Record<string, unknown> = {};
+    if (params.project) where.project = params.project;
+    if (params.status) where.status = params.status;
+    if (params.type) where.roomType = params.type;
+    if (params.promo === 'true') where.isPromo = true;
+    if (params.q) {
+      where.OR = [
+        { room: { contains: params.q, mode: 'insensitive' } },
+        { view: { contains: params.q, mode: 'insensitive' } },
+        { roomType: { contains: params.q, mode: 'insensitive' } },
+      ];
+    }
+    // ช่วงราคา — เทียบกับ priceFQ (ราคาอ้างอิงหลัก)
+    const min = params.minPrice ? Number(params.minPrice) : undefined;
+    const max = params.maxPrice ? Number(params.maxPrice) : undefined;
+    if (min != null || max != null) {
+      where.priceFQ = { ...(min != null ? { gte: min } : {}), ...(max != null ? { lte: max } : {}) };
+    }
+    return this.prisma.unit.findMany({ where, orderBy: [{ building: 'asc' }, { floor: 'asc' }, { room: 'asc' }], take: 3000 });
+  }
+
+  // สรุป price list ต่อโครงการ — จำนวนยูนิต/ว่าง/จอง/promo + ช่วงราคา (สำหรับหน้า Price List)
+  async priceListStats() {
+    const grouped = await this.prisma.unit.groupBy({ by: ['project', 'status'], _count: { _all: true } });
+    const promo = await this.prisma.unit.groupBy({ by: ['project'], where: { isPromo: true }, _count: { _all: true } });
+    const price = await this.prisma.unit.groupBy({ by: ['project'], _min: { priceFQ: true }, _max: { priceFQ: true } });
+    const promoMap = new Map(promo.map((p) => [p.project, p._count._all]));
+    const priceMap = new Map(price.map((p) => [p.project, { min: p._min.priceFQ, max: p._max.priceFQ }]));
+    const byProject: Record<string, { project: string; total: number; available: number; booked: number; other: number; promo: number; minPrice: number | null; maxPrice: number | null }> = {};
+    for (const g of grouped) {
+      const p = (byProject[g.project] ??= { project: g.project, total: 0, available: 0, booked: 0, other: 0, promo: promoMap.get(g.project) ?? 0, minPrice: priceMap.get(g.project)?.min ?? null, maxPrice: priceMap.get(g.project)?.max ?? null });
+      const n = g._count._all;
+      p.total += n;
+      if (g.status === 'available') p.available += n;
+      else if (g.status === 'booked') p.booked += n;
+      else p.other += n;
+    }
+    return Object.values(byProject).sort((a, b) => b.total - a.total);
+  }
+
+  // ตั้ง/ยกเลิก promo (hot deal) ให้ยูนิต
+  async setUnitPromo(id: string, isPromo: boolean, promoNote?: string) {
+    return this.prisma.unit.update({ where: { id }, data: { isPromo, promoNote: promoNote ?? null } });
+  }
+
+  // #3 — แก้ไขข้อมูลยูนิต (Price List management). ราคาที่เปลี่ยนบันทึกลง version history
+  async updateUnit(id: string, dto: Record<string, unknown>, changedBy?: string) {
+    const cur = await this.prisma.unit.findUnique({ where: { id } });
+    if (!cur) throw new NotFoundException('Unit not found');
+    const num = (v: unknown) => (v === '' || v == null ? null : Number(String(v).replace(/[,\s]/g, '')) || null);
+    const allow = ['building', 'floor', 'roomType', 'status', 'size', 'view', 'furniture', 'note', 'promoNote'] as const;
+    const data: Record<string, unknown> = {};
+    for (const k of allow) if (dto[k] !== undefined) data[k] = dto[k] === '' ? null : dto[k];
+    for (const k of ['priceTC', 'priceFQ', 'priceTQ'] as const) if (dto[k] !== undefined) data[k] = num(dto[k]);
+    if (typeof dto.isPromo === 'boolean') data.isPromo = dto.isPromo;
+    const priceChanged = ('priceTC' in data && data.priceTC !== cur.priceTC) || ('priceFQ' in data && data.priceFQ !== cur.priceFQ) || ('priceTQ' in data && data.priceTQ !== cur.priceTQ);
+    const updated = await this.prisma.unit.update({ where: { id }, data });
+    if (priceChanged) {
+      await this.prisma.unitPriceHistory.create({ data: { unitId: id, priceTC: updated.priceTC, priceFQ: updated.priceFQ, priceTQ: updated.priceTQ, changedBy: changedBy ?? null, source: 'edit' } }).catch(() => {});
+    }
+    return updated;
+  }
+
+  async deleteUnit(id: string) {
+    await this.prisma.unitPriceHistory.deleteMany({ where: { unitId: id } }).catch(() => {});
+    return this.prisma.unit.delete({ where: { id } });
+  }
+
+  async unitPriceHistory(id: string) {
+    return this.prisma.unitPriceHistory.findMany({ where: { unitId: id }, orderBy: { createdAt: 'desc' }, take: 100 });
+  }
+
+  async bulkImportUnits(rows: Record<string, unknown>[], changedBy?: string) {
+    let created = 0, updated = 0, priceChanges = 0;
+    const num = (v: unknown) => {
+      if (v == null || v === '' || v === '-') return null;
+      const n = Number(String(v).replace(/[,\s]/g, ''));   // "2,574,000.00" → 2574000
+      return Number.isFinite(n) ? n : null;
+    };
+    for (const r of rows) {
+      const project = String(r.project || '').trim();
+      const room = String(r.room || '').trim();
+      if (!project || !room) continue;
+      const data = {
+        building: (r.building as string) || null, floor: (r.floor as string) ? String(r.floor) : null,
+        roomType: (r.roomType as string) || null,
+        status: String(r.status || 'available').trim().toLowerCase(),
+        size: r.size != null ? String(r.size) : null, view: (r.view as string) || null,
+        priceTC: num(r.priceTC), priceFQ: num(r.priceFQ), priceTQ: num(r.priceTQ),
+        furniture: (r.furniture as string) || null,
+        note: (r.note as string) || null,
+      };
+      const ex = await this.prisma.unit.findUnique({ where: { project_room: { project, room } } });
+      if (ex) {
+        const priceChanged = ex.priceTC !== data.priceTC || ex.priceFQ !== data.priceFQ || ex.priceTQ !== data.priceTQ;
+        await this.prisma.unit.update({ where: { id: ex.id }, data });
+        if (priceChanged) {
+          await this.prisma.unitPriceHistory.create({
+            data: { unitId: ex.id, priceTC: data.priceTC, priceFQ: data.priceFQ, priceTQ: data.priceTQ, changedBy: changedBy ?? null, source: 'import' },
+          }).catch(() => {});
+          priceChanges++;
+        }
+        updated++;
+      } else {
+        const u = await this.prisma.unit.create({ data: { project, room, ...data } });
+        await this.prisma.unitPriceHistory.create({
+          data: { unitId: u.id, priceTC: data.priceTC, priceFQ: data.priceFQ, priceTQ: data.priceTQ, changedBy: changedBy ?? null, source: 'import' },
+        }).catch(() => {});
+        created++;
+      }
+    }
+    return { created, updated, priceChanges };
+  }
+
+  async summary(user: RequestUser) {
+    const where: Record<string, unknown> = {};
+    if (!this.isManager(user)) where.OR = [{ saleId: user.id }, { createdById: user.id }];
+    const grouped = await this.prisma.booking.groupBy({ by: ['status'], where, _count: { _all: true } });
+    const map: Record<string, number> = {};
+    for (const g of grouped) map[g.status] = g._count._all;
+    return map;
+  }
+}

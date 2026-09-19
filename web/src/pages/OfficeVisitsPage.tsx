@@ -1,0 +1,344 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Box, Typography, Stack, TextField, MenuItem, Button, Paper, Chip,
+  Table, TableHead, TableBody, TableRow, TableCell, Dialog, DialogTitle, DialogContent,
+  DialogActions, IconButton, Grid, Autocomplete, Divider, Tooltip, useMediaQuery,
+} from '@mui/material';
+import AddBusinessRoundedIcon from '@mui/icons-material/AddBusinessRounded';
+import PhotoCameraRoundedIcon from '@mui/icons-material/PhotoCameraRounded';
+import CloseRoundedIcon from '@mui/icons-material/Close';
+import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
+import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded';
+import { useSearchParams } from 'react-router-dom';
+import { api, errMsg } from '../api/client';
+import { statusColor } from '../utils/status';
+import { formatDate, formatDateTime } from '../utils/format';
+import { TableSkeleton, ListSkeleton } from '../components/Skeletons';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { toast } from '../components/toast';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
+import ResponsiveFilters from '../components/ResponsiveFilters';
+import AgencyCard from '../components/AgencyCard';
+import { useAuth } from '../auth/AuthContext';
+import { exportOfficeVisitsPdf } from '../utils/exportOfficeVisitsPdf';
+import OfficeVisitDialog from '../components/OfficeVisitDialog';
+import { officeVisitsApi, OfficeVisit, ENTRY_TYPES, purposeEmoji, purposeLabel, channelLabel } from '../api/officeVisits';
+
+const today = () => new Date().toISOString().slice(0, 10);
+const daysAgo = (n: number) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+
+interface UserOpt { id: string; name: string }
+
+export default function OfficeVisitsPage({ summary = false }: { summary?: boolean } = {}) {
+  // summary mode = Sales/Closer "Office Visits Summary": own reports only (server-scoped),
+  // read-only chrome (no Create button, no delete column), but the report is still editable.
+  const [searchParams] = useSearchParams();
+  const [cardFor, setCardFor] = useState<string | null>(null);
+  const { user } = useAuth();
+  const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '');
+  // แก้ Office Visit ได้: Agency Support Manager ขึ้นไป (หรือเจ้าของ/ผู้บันทึก visit นั้น)
+  const canEditVisits = isAdmin || ['agency_support_manager', 'businessman'].includes(user?.employee?.position ?? '');
+  const isMobile = useMediaQuery('(max-width:600px)');
+
+  const [from, setFrom] = useState(searchParams.get('from') || daysAgo(2)); // default: today + the past 2 days (or ?from=)
+  const [to, setTo] = useState(searchParams.get('to') || today());
+  const [purpose, setPurpose] = useState('');
+  const [search, setSearch] = useState('');
+  const [saleId, setSaleId] = useState<UserOpt | null>(null);
+  const [userOpts, setUserOpts] = useState<UserOpt[]>([]);
+
+  const [rows, setRows] = useState<OfficeVisit[] | null>(null);
+  const [walkInOpen, setWalkInOpen] = useState(false);
+  const [detail, setDetail] = useState<OfficeVisit | null>(null);
+  const [editFor, setEditFor] = useState<OfficeVisit | null>(null);
+  const [deleteFor, setDeleteFor] = useState<OfficeVisit | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const pg = usePagination(rows ?? [], 'office-visits');
+
+  // Delete = admin/manager, Agency Support Manager, or the visit's creator (mirrors the backend rule).
+  const canDelete = (r: OfficeVisit) => isAdmin
+    || ['agency_support_manager', 'businessman'].includes(user?.employee?.position ?? '')
+    || r.createdById === user?.id;
+  const doDelete = async () => {
+    if (!deleteFor || !deleteReason.trim()) return;
+    setDeleting(true);
+    try { await officeVisitsApi.remove(deleteFor.id, deleteReason.trim()); setDeleteFor(null); setDeleteReason(''); load(); }
+    catch (e) { toast.error(errMsg(e)); } finally { setDeleting(false); }
+  };
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    api.get<UserOpt[] | { users: UserOpt[] }>('/users?limit=200&active=true')
+      .then((r) => { const d = r.data as any; setUserOpts(Array.isArray(d) ? d : d?.users ?? []); })
+      .catch(() => {});
+  }, [isAdmin]);
+
+  const load = useCallback(() => {
+    setRows(null); setLoadError(null);
+    const params: Record<string, string> = { from, to };
+    if (purpose) params.purpose = purpose;
+    if (search.trim()) params.search = search.trim();
+    if (isAdmin && saleId) params.saleId = saleId.id;
+    officeVisitsApi.list(params).then(setRows).catch((e) => { setRows([]); setLoadError(errMsg(e)); });
+  }, [from, to, purpose, search, saleId, isAdmin]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const totalPhotos = rows?.reduce((s, r) => s + (r.photoCount ?? r.photos?.length ?? 0), 0) ?? 0;
+
+  const handleExportPdf = () => {
+    if (!rows?.length) return;
+    exportOfficeVisitsPdf(
+      rows.map((r) => ({
+        date: new Date(r.visitAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' }),
+        customer: r.customerName ?? '-',
+        type: [purposeLabel(r.purpose), r.onlineChannel ? channelLabel(r.onlineChannel) : '', r.location === 'project' && r.locationDetail ? r.locationDetail : '']
+          .filter(Boolean).join(' · ') || '-',
+        discussion: r.note || '-',
+        result: r.result || '-',
+        agency: r.agencyName ?? '-',
+        sales: r.saleNames?.length ? r.saleNames.join(', ') : (r.saleName ?? '-'),
+        photos: String(r.photoCount ?? r.photos?.length ?? 0),
+        status: r.deletedAt ? 'Deleted' : (r.status === 'completed' ? 'Completed' : 'Pending'),
+      })),
+      summary ? 'office-visits-summary' : 'office-visits',
+      summary ? 'Office Visits Summary' : 'Office Visits Report',
+    );
+  };
+
+  return (
+    <Box>
+      <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
+        <Typography variant="h5" fontWeight={700}>🏢 {summary ? 'Office Visits Summary' : 'Office Visits'}</Typography>
+        <Stack direction="row" spacing={1}>
+          {!summary && (
+            <Button variant="contained" color="secondary" startIcon={<AddBusinessRoundedIcon />} onClick={() => setWalkInOpen(true)}>
+              Create
+            </Button>
+          )}
+          <Button variant="outlined" startIcon={<DownloadRoundedIcon />} disabled={!rows?.length} onClick={handleExportPdf}>Export PDF</Button>
+        </Stack>
+      </Stack>
+
+      {/* Filters — one row, proportionate widths (wraps on small screens) */}
+      <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
+        <ResponsiveFilters
+          activeCount={[purpose, search.trim(), saleId].filter(Boolean).length}
+          onClear={() => { setPurpose(''); setSearch(''); setSaleId(null); }}
+        >
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'center' }}>
+          <TextField label="From" type="date" size="small" value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 155 }} />
+          <TextField label="To" type="date" size="small" value={to} onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 155 }} />
+          <TextField label="Type" select size="small" value={purpose} onChange={(e) => setPurpose(e.target.value)} sx={{ width: 210 }}>
+            <MenuItem value="">All types</MenuItem>
+            {ENTRY_TYPES.map((t) => <MenuItem key={t.key} value={t.key}>{t.emoji} {t.label}</MenuItem>)}
+          </TextField>
+          <TextField label="Search (customer/number/note)" size="small" value={search} onChange={(e) => setSearch(e.target.value)} sx={{ flex: 1, minWidth: 220 }} />
+          {isAdmin && (
+            <Autocomplete
+              options={userOpts} value={saleId} onChange={(_, v) => setSaleId(v)}
+              getOptionLabel={(o) => o.name} isOptionEqualToValue={(o, v) => o.id === v.id}
+              sx={{ width: 220 }}
+              renderInput={(p) => <TextField {...p} label="Sales" size="small" />}
+            />
+          )}
+        </Box>
+        </ResponsiveFilters>
+      </Paper>
+
+      {/* Summary */}
+      <Stack direction="row" spacing={1} mb={2} flexWrap="wrap">
+        <Chip color="primary" label={`Total ${rows?.length ?? 0} records`} />
+        <Chip variant="outlined" icon={<PhotoCameraRoundedIcon />} label={`${totalPhotos} photos`} />
+      </Stack>
+
+      {rows === null && (isMobile ? <ListSkeleton /> : (
+        <Paper variant="outlined"><Table size="small"><TableBody><TableSkeleton cols={summary ? 9 : 10} /></TableBody></Table></Paper>
+      ))}
+      {loadError && <LoadError what="office visits" error={loadError} onRetry={load} />}
+      {!loadError && rows?.length === 0 && (
+        <Paper variant="outlined">
+          {purpose || search.trim() || saleId
+            ? <EmptyState title="No matching office visits" message="Try clearing the type, search or Sales filters, or widening the date range." />
+            : <EmptyState title="No office visits in this period" message="Try a wider date range, or log a new office visit." onCreate={summary ? undefined : () => setWalkInOpen(true)} />}
+        </Paper>
+      )}
+
+      {!!rows?.length && (isMobile ? (
+        <Stack spacing={1}>
+          {pg.pageRows.map((r) => (
+            <Paper key={r.id} variant="outlined" sx={{ p: 1.5, cursor: 'pointer', opacity: r.deletedAt ? 0.6 : 1 }} onClick={() => setDetail(r)}>
+              <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
+                <Typography variant="body2" fontWeight={700} sx={{ textDecoration: r.deletedAt ? 'line-through' : 'none' }}>{r.customerName}</Typography>
+                {r.deletedAt ? (
+                  <Chip size="small" variant="filled" color="default" label="🗑 Deleted" sx={{ fontWeight: 700 }} />
+                ) : (
+                  <Chip size="small" variant="filled" color={statusColor(r.status === 'completed' ? 'completed' : 'pending')}
+                    label={r.status === 'completed' ? '✓ Completed' : '● Pending'} sx={{ fontWeight: 700 }} />
+                )}
+              </Stack>
+              <Stack spacing={0.5} mt={1}>
+                <Typography variant="caption" color="text.secondary">Date/Time: {formatDateTime(r.visitAt)}</Typography>
+                <Typography variant="caption" color="text.secondary">Type: {purposeEmoji(r.purpose)} {purposeLabel(r.purpose)}{r.onlineChannel ? ` · ${channelLabel(r.onlineChannel)}` : ''}{r.location === 'project' && r.locationDetail ? ` · 📍 ${r.locationDetail}` : ''}</Typography>
+                <Typography variant="caption" color="text.secondary">Agency: {r.agencyName ?? '-'}</Typography>
+                <Typography variant="caption" color="text.secondary">Sales: {r.saleName ?? '-'}</Typography>
+                <Typography variant="caption" color="text.secondary">Photos: {(r.photoCount ?? r.photos?.length ?? 0) > 0 ? `📷 ${r.photoCount ?? r.photos.length}` : '-'}</Typography>
+              </Stack>
+            </Paper>
+          ))}
+          <TablePager {...pg.pager} />
+        </Stack>
+      ) : (
+        <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
+          <Table id="office-visits-table" size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell>Date/Time</TableCell>
+                <TableCell>Customer</TableCell>
+                <TableCell>Type</TableCell>
+                <TableCell>Discussion Topics</TableCell>
+                <TableCell>Result</TableCell>
+                <TableCell>Agency</TableCell>
+                <TableCell>Sales</TableCell>
+                <TableCell align="center">Photos</TableCell>
+                <TableCell>Status</TableCell>
+                {!summary && <TableCell align="right" className="pdf-hide" />}
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {pg.pageRows.map((r) => {
+                const deleted = !!r.deletedAt;
+                return (
+                <TableRow key={r.id} hover sx={{ cursor: 'pointer', opacity: deleted ? 0.55 : 1 }} onClick={() => setDetail(r)}>
+                  <TableCell sx={{ whiteSpace: 'nowrap', textDecoration: deleted ? 'line-through' : 'none' }}>{formatDateTime(r.visitAt)}</TableCell>
+                  <TableCell sx={{ textDecoration: deleted ? 'line-through' : 'none' }}>{r.customerName}</TableCell>
+                  <TableCell>{purposeEmoji(r.purpose)} {purposeLabel(r.purpose)}{r.onlineChannel ? ` · ${channelLabel(r.onlineChannel)}` : ''}{r.location === 'project' && r.locationDetail ? ` · 📍 ${r.locationDetail}` : ''}</TableCell>
+                  <TableCell sx={{ maxWidth: 240, whiteSpace: 'pre-wrap' }}>{r.note || '-'}</TableCell>
+                  <TableCell sx={{ maxWidth: 240, whiteSpace: 'pre-wrap' }}>{r.result || '-'}</TableCell>
+                  <TableCell>
+                    {r.agencyName && (r as any).agencyId ? (
+                      <Typography variant="body2" onClick={(e) => { e.stopPropagation(); setCardFor((r as any).agencyId); }}
+                        sx={{ cursor: 'pointer', color: 'primary.main', '&:hover': { textDecoration: 'underline' } }}>
+                        {r.agencyName}
+                      </Typography>
+                    ) : (r.agencyName ?? '-')}
+                  </TableCell>
+                  <TableCell>{r.saleNames?.length ? r.saleNames.join(', ') : (r.saleName ?? '-')}</TableCell>
+                  <TableCell align="center">{(r.photoCount ?? r.photos?.length ?? 0) > 0 ? `📷 ${r.photoCount ?? r.photos.length}` : '-'}</TableCell>
+                  <TableCell>
+                    {/* On screen: the coloured Chip. In the PDF export: the `.pdf-only` word (html2canvas
+                        can't reliably paint a Chip label, so the pill printed empty — see exportPdf.ts). */}
+                    {deleted ? (
+                      <>
+                        <Tooltip title={`${r.deleteReason ?? ''}${r.deletedByName ? ` — by ${r.deletedByName}` : ''}`}>
+                          <Chip className="pdf-hide" size="small" variant="filled" color="default" label="🗑 Deleted" sx={{ fontWeight: 700 }} />
+                        </Tooltip>
+                        <span className="pdf-only pdf-st-muted">🗑 Deleted</span>
+                      </>
+                    ) : (
+                      <>
+                        <Chip className="pdf-hide" size="small" variant="filled" color={statusColor(r.status === 'completed' ? 'completed' : 'pending')}
+                          label={r.status === 'completed' ? '✓ Completed' : '● Pending'} sx={{ fontWeight: 700 }} />
+                        <span className={`pdf-only ${r.status === 'completed' ? 'pdf-st-ok' : 'pdf-st-warn'}`}>
+                          {r.status === 'completed' ? '✓ Completed' : '● Pending'}
+                        </span>
+                      </>
+                    )}
+                  </TableCell>
+                  {!summary && (
+                    <TableCell align="right" className="pdf-hide">
+                      {!deleted && canDelete(r) && (
+                        <Tooltip title="Delete office visit">
+                          <IconButton size="small" color="error" aria-label="Delete office visit" onClick={(e) => { e.stopPropagation(); setDeleteReason(''); setDeleteFor(r); }}>
+                            <DeleteOutlineRoundedIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                      )}
+                    </TableCell>
+                  )}
+                </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+          <TablePager {...pg.pager} />
+        </Paper>
+      ))}
+
+      <OfficeVisitDialog open={walkInOpen} onClose={() => setWalkInOpen(false)} onSaved={load} />
+      <OfficeVisitDialog open={!!editFor} editFor={editFor} onClose={() => setEditFor(null)} onSaved={() => { setEditFor(null); load(); }} />
+
+      {/* Delete — soft-delete with a required reason */}
+      <Dialog open={!!deleteFor} onClose={() => !deleting && setDeleteFor(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>Delete office visit?</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+            {deleteFor?.customerName} · {formatDate(deleteFor?.visitAt ?? Date.now())}. It will be removed from reporting but kept (marked "Deleted") for the record. A reason is required.
+          </Typography>
+          <TextField label="Reason for deletion *" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)}
+            fullWidth multiline minRows={2} autoFocus />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDeleteFor(null)} disabled={deleting}>Cancel</Button>
+          <Button variant="contained" color="error" onClick={doDelete} disabled={deleting || !deleteReason.trim()}>Delete</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Detail */}
+      <Dialog open={!!detail} onClose={() => setDetail(null)} maxWidth="sm" fullWidth>
+        {detail && (
+          <>
+            <DialogTitle sx={{ pr: 6 }}>
+              {purposeEmoji(detail.purpose)} {detail.customerName}
+              <Chip size="small" label={purposeLabel(detail.purpose)} sx={{ ml: 1 }} variant="outlined" />
+              {detail.onlineChannel && <Chip size="small" color="primary" label={channelLabel(detail.onlineChannel)} sx={{ ml: 0.5 }} variant="outlined" />}
+              {detail.location === 'project' && detail.locationDetail && <Chip size="small" color="secondary" label={`📍 ${detail.locationDetail}`} sx={{ ml: 0.5 }} variant="outlined" />}
+              <IconButton aria-label="Close" onClick={() => setDetail(null)} sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton>
+            </DialogTitle>
+            <DialogContent dividers>
+              <Stack spacing={1}>
+                <Typography variant="body2" color="text.secondary">{detail.visitNo} · {formatDateTime(detail.visitAt)}</Typography>
+                {detail.agencyName && <Typography variant="body2">🏢 {detail.agencyName}</Typography>}
+                {detail.saleName && <Typography variant="body2">👤 Sales: {detail.saleName}</Typography>}
+                {detail.customerPhone && <Typography variant="body2">📞 {detail.customerPhone}</Typography>}
+                {detail.note && <Typography variant="body2">📝 {detail.note}</Typography>}
+                {detail.result && <Typography variant="body2">✅ Result: {detail.result}</Typography>}
+                {detail.nextAction && <Typography variant="body2">➡️ Next appointment: {detail.nextAction}</Typography>}
+                <Typography variant="body2" color="text.secondary">Recorded by: {detail.createdByName ?? '-'}</Typography>
+                {detail.photos?.length > 0 && (
+                  <>
+                    <Divider sx={{ my: 1 }} />
+                    <Typography variant="subtitle2">📷 Photos ({detail.photos.length})</Typography>
+                    <Grid container spacing={1}>
+                      {detail.photos.map((ph, i) => (
+                        <Grid item xs={6} sm={4} key={i}>
+                          <Box component="a" href={ph.url} target="_blank" rel="noreferrer"
+                            sx={{ display: 'block', position: 'relative', pt: '100%', borderRadius: 1, overflow: 'hidden', border: '1px solid', borderColor: 'divider' }}>
+                            <Box component="img" src={ph.url} alt={ph.name}
+                              sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+                          </Box>
+                        </Grid>
+                      ))}
+                    </Grid>
+                  </>
+                )}
+              </Stack>
+            </DialogContent>
+            <DialogActions>
+              {(canEditVisits || detail.createdById === user?.id || detail.saleId === user?.id || (detail.saleIds?.includes(user?.id ?? '') ?? false)) && (
+                <Button variant="contained" onClick={() => { setEditFor(detail); setDetail(null); }}>Edit</Button>
+              )}
+              <Button onClick={() => setDetail(null)}>Close</Button>
+            </DialogActions>
+          </>
+        )}
+      </Dialog>
+
+      <AgencyCard agencyId={cardFor} onClose={() => setCardFor(null)} />
+    </Box>
+  );
+}

@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Agency & Customer CRM — Automation Plan</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --paper:#F7F5F0;--surface:#FFFFFF;--surface-2:#F1EEE7;--line:#E4E0D7;
+    --text:#1C2229;--muted:#566069;
+    --brass:#A6741F;--brass-soft:#E8C77E;--brass-bg:#FBF3E2;
+    --mint:#1C7A62;--mint-soft:#9AD9C6;--mint-bg:#E7F4EF;
+    --blue:#2D6CA2;--blue-bg:#E9F1F8;
+    --rose:#B0593E;--rose-bg:#FBEDE7;
+    --display:'Space Grotesk',sans-serif;--body:'Inter',sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{background:var(--paper);color:var(--text);font-family:var(--body);line-height:1.6;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:760px;margin:0 auto;padding:0 20px}
+
+  header{padding:50px 0 14px}
+  .kick{font-family:var(--display);font-size:12.5px;font-weight:600;letter-spacing:.08em;color:var(--brass);text-transform:uppercase}
+  h1{font-family:var(--display);font-weight:600;font-size:clamp(28px,6vw,42px);line-height:1.1;letter-spacing:-.02em;margin:12px 0 0;color:#13181E}
+  .sub{color:var(--muted);font-size:clamp(15px,2.6vw,17px);margin-top:14px;max-width:600px}
+  .built{margin-top:16px;display:flex;flex-wrap:wrap;gap:7px}
+  .built span{font-family:var(--display);font-size:12px;font-weight:600;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:5px 12px;color:#33404C}
+  .built span b{color:var(--brass)}
+
+  /* idea band */
+  .idea{background:var(--brass-bg);border:1px solid var(--brass-soft);border-radius:16px;padding:20px 22px;margin-top:26px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:center;text-align:center}
+  .idea .chip{font-family:var(--display);font-weight:700;font-size:15px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:9px 15px;color:#13181E}
+  .idea .ar{color:var(--brass);font-weight:700;font-size:18px}
+
+  h2{font-family:var(--display);font-weight:600;font-size:clamp(21px,4vw,28px);letter-spacing:-.015em;color:#13181E}
+  .sec{padding:42px 0 8px;border-top:1px solid var(--line);margin-top:34px}
+  .sec.first{border-top:none;margin-top:18px}
+  .sn{font-family:var(--display);font-size:13px;font-weight:700;color:var(--brass);letter-spacing:.04em}
+  .lead{color:var(--muted);font-size:14.5px;margin:8px 0 22px;max-width:620px}
+
+  /* pipeline */
+  .pipe{display:flex;flex-direction:column;gap:10px}
+  .pstage{background:var(--surface);border:1px solid var(--line);border-radius:13px;padding:15px 17px;display:grid;grid-template-columns:30px 1fr;gap:14px;align-items:start;position:relative}
+  .pstage .pn{width:30px;height:30px;border-radius:50%;background:var(--brass);color:#fff;font-family:var(--display);font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center}
+  .pstage.s4 .pn{background:var(--mint)}
+  .pstage.s5 .pn{background:#C99A2E}
+  .pstage.s6 .pn{background:var(--rose)}
+  .pstage h3{font-family:var(--display);font-size:16px;font-weight:600;color:#13181E}
+  .pstage p{font-size:13.5px;color:var(--muted);margin-top:3px}
+  .pstage .adv{font-size:12.5px;color:var(--brass);font-weight:600;margin-top:6px}
+
+  /* automation cards */
+  .auto{background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-bottom:13px;box-shadow:0 1px 3px rgba(20,30,40,.04)}
+  .when{background:var(--surface-2);border-bottom:1px solid var(--line);padding:13px 17px;font-family:var(--display);font-weight:600;font-size:15px;color:#13181E;display:flex;gap:9px;align-items:baseline}
+  .when .w{font-size:11px;font-weight:700;color:var(--brass);letter-spacing:.08em;flex-shrink:0}
+  .arow{display:grid;grid-template-columns:74px 1fr;gap:13px;padding:11px 17px;border-bottom:1px solid var(--surface-2);font-size:14px}
+  .arow:last-child{border-bottom:none}
+  .arow .tag{font-family:var(--display);font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding-top:3px}
+  .arow.do .tag{color:var(--blue)}
+  .arow.rem .tag{color:var(--brass)}
+  .arow.rec .tag{color:var(--mint)}
+  .arow .v{color:#37424D}
+  .arow .v b{color:#13181E;font-weight:600}
+
+  /* mini callout under a section */
+  .note{background:var(--blue-bg);border:1px solid #Bcdcef;border-left:4px solid var(--blue);border-radius:11px;padding:13px 16px;font-size:13.5px;color:#274B66;margin-top:6px}
+  .note b{color:#13181E}
+
+  /* data capture table */
+  .cap{background:var(--surface);border:1px solid var(--line);border-radius:13px;overflow:hidden}
+  .caprow{display:grid;grid-template-columns:1fr 96px;gap:10px;padding:12px 16px;border-bottom:1px solid var(--surface-2);font-size:13.8px;align-items:center}
+  .caprow:last-child{border-bottom:none}
+  .caprow .lbl{color:#37424D}
+  .caprow .lbl b{color:#13181E;font-weight:600}
+  .pill{font-family:var(--display);font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;border-radius:6px;padding:4px 8px;text-align:center}
+  .pill.a{background:var(--mint-bg);color:var(--mint)}
+  .pill.m{background:var(--brass-bg);color:var(--brass)}
+
+  /* daily flow */
+  .day{position:relative;padding-left:26px}
+  .day::before{content:"";position:absolute;left:7px;top:8px;bottom:8px;width:2px;background:var(--brass-soft)}
+  .slot{position:relative;margin-bottom:14px}
+  .slot::before{content:"";position:absolute;left:-23px;top:6px;width:12px;height:12px;border-radius:50%;background:var(--brass);border:3px solid var(--paper)}
+  .slot .t{font-family:var(--display);font-weight:700;font-size:13px;color:var(--brass)}
+  .slot .c{background:var(--surface);border:1px solid var(--line);border-radius:11px;padding:13px 15px;margin-top:6px;font-size:14px;color:#37424D}
+  .slot .c b{color:#13181E;font-weight:600}
+
+  footer{padding:34px 0 56px;border-top:1px solid var(--line);margin-top:38px;color:#8C949C;font-size:12.5px}
+
+  @media(max-width:560px){
+    .arow{grid-template-columns:1fr;gap:3px}
+    .arow .tag{padding-top:0}
+    .idea{flex-direction:column}
+    .idea .ar{transform:rotate(90deg)}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="kick">GTG · Agency &amp; Customer CRM</div>
+    <h1>The automation plan</h1>
+    <p class="sub">Your own sales &amp; agency SOPs, turned into automatic actions. The system follows your team through every step, reminds them on time, and records everything by itself.</p>
+    <div class="built">
+      <span>Built around <b>Venio</b> (CRM)</span>
+      <span><b>Mango</b> (inventory &amp; PR)</span>
+      <span><b>LINE</b> / WhatsApp groups</span>
+      <span>Email</span>
+    </div>
+  </header>
+
+  <div class="idea">
+    <div class="chip">WHEN something happens</div>
+    <div class="ar">→</div>
+    <div class="chip">the system ACTS</div>
+    <div class="ar">→</div>
+    <div class="chip">REMINDS the staff</div>
+    <div class="ar">→</div>
+    <div class="chip">RECORDS it</div>
+  </div>
+
+  <!-- A. PIPELINE -->
+  <div class="sec first">
+    <div class="sn">A</div>
+    <h2>The agency relationship pipeline</h2>
+    <p class="lead">Every agency sits in one of six stages. The system knows the stage and runs the right automations for it — so no agency is forgotten and Grade A partners get the most care.</p>
+
+    <div class="pipe">
+      <div class="pstage s1"><div class="pn">1</div><div><h3>New / Prospect</h3><p>A new agency you've met or want to work with. Background and documents being collected.</p><div class="adv">Advances when: agreement process starts →</div></div></div>
+      <div class="pstage s2"><div class="pn">2</div><div><h3>Onboarding</h3><p>Documents collected, LINE group created, seller assigned, agreement being signed.</p><div class="adv">Advances when: agency agreement is signed →</div></div></div>
+      <div class="pstage s3"><div class="pn">3</div><div><h3>Active</h3><p>Signed and selling. Gets full weekly/monthly care and all marketing materials.</p><div class="adv">Advances when: first unit is sold →</div></div></div>
+      <div class="pstage s4"><div class="pn">4</div><div><h3>Grade A</h3><p>Has already sold for us (your 15–18 top agencies). Highest priority — VIP offers and events.</p><div class="adv">Stays active with monthly performance tracking</div></div></div>
+      <div class="pstage s5"><div class="pn">5</div><div><h3>At-risk</h3><p>No visit or contact recently. System flags it before the agency goes cold.</p><div class="adv">Triggers: re-engagement reminders →</div></div></div>
+      <div class="pstage s6"><div class="pn">6</div><div><h3>Inactive</h3><p>Still no result. The 6-step investigation runs automatically before the list is cleared.</p><div class="adv">Ends in: re-activate or remove from list</div></div></div>
+    </div>
+  </div>
+
+  <!-- B. ONBOARDING -->
+  <div class="sec">
+    <div class="sn">B</div>
+    <h2>Onboarding a new agency</h2>
+    <p class="lead">Your 7-phase checklist becomes an automatic task list the moment a new agency starts. Nothing gets skipped.</p>
+
+    <div class="auto">
+      <div class="when"><span class="w">WHEN</span> A new agency is added (Prospect)</div>
+      <div class="arow do"><div class="tag">Auto</div><div class="v">Creates the <b>full onboarding checklist</b> in Venio — background info, documents (DBD, ID, bank book), contacts, social links — and assigns the seller as account manager.</div></div>
+      <div class="arow rem"><div class="tag">Reminds</div><div class="v">Seller gets each missing item as a task until all boxes are ticked.</div></div>
+      <div class="arow rec"><div class="tag">Records</div><div class="v">Every document and detail saved to the agency profile automatically.</div></div>
+    </div>
+
+    <div class="auto">
+      <div class="when"><span class="w">WHEN</span> All documents are collected</div>
+      <div class="arow do"><div class="tag">Auto</div><div class="v">Notifies <b>Agency Support</b> to prepare the agency agreement and creates the LINE group task (add owner, sales team, support, marketing, manager).</div></div>
+      <div class="arow rem"><div class="tag">Reminds</div><div class="v">Support team reminded until agreement is prepared and second meeting is booked.</div></div>
+      <div class="arow rec"><div class="tag">Records</div><div class="v">Agreement draft and LINE group link saved to the profile.</div></div>
+    </div>
+
+    <div class="auto">
+      <div class="when"><span class="w">WHEN</span> The agency agreement is signed</div>
+      <div class="arow do"><div class="tag">Auto</div><div class="v">Moves agency to <b>Active</b>, sends the welcome package in the LINE group (project photos, videos, links, price list, Drive folder), and <b>unlocks marketing materials &amp; advertising support</b> (only valid-agreement agencies qualify).</div></div>
+      <div class="arow rem"><div class="tag">Reminds</div><div class="v">Starts the care schedule: weekly call + 2 visits/month. Sets the agreement expiry reminder.</div></div>
+      <div class="arow rec"><div class="tag">Records</div><div class="v">Signed agreement uploaded to Venio &amp; Drive, expiry date logged, monthly goals saved.</div></div>
+    </div>
+  </div>
+
+  <!-- C. FOLLOW AGENCY -->
+  <div class="sec">
+    <div class="sn">C</div>
+    <h2>Following &amp; caring for agencies</h2>
+    <p class="lead">The visit rhythm, thank-you messages, and the inactive-agency rescue — all run on their own.</p>
+
+    <div class="auto">
+      <div class="when"><span class="w">WHEN</span> A seller finishes an agency visit</div>
+      <div class="arow do"><div class="tag">Auto</div><div class="v">Sends the <b>“Thank you” message</b> in the LINE group with photos/videos, promotions and price list, and opens the <b>Agency Report</b> template to fill.</div></div>
+      <div class="arow rem"><div class="tag">Reminds</div><div class="v">Books the next visit (keeps each agency at 2×/month) and follows up any request the agency made until it's done.</div></div>
+      <div class="arow rec"><div class="tag">Records</div><div class="v">Visit, photos, discussion and offers logged to the agency history.</div></div>
+    </div>
+
+    <div class="auto">
+      <div class="when"><span class="w">WHEN</span> An agency goes quiet (no contact in set days)</div>
+      <div class="arow do"><div class="tag">Auto</div><div class="v">Moves the agency to <b>At-risk</b> and starts the <b>6-step investigation</b>: check list → phone → LINE → website/social → office visit → manager joins.</div></div>
+      <div class="arow rem"><div class="tag">Reminds</div><div class="v">Seller gets each step in order; if all fail, it asks the manager to decide to clear or keep.</div></div>
+      <div class="arow rec"><div class="tag">Records</div><div class="v">Each attempt logged, so management sees the full rescue history.</div></div>
+    </div>
+
+    <div class="auto">
+      <div class="when"><span class="w">WHEN</span> It's the weekly / monthly care cycle</div>
+      <div class="arow do"><div class="tag">Auto</div><div class="v">Builds the seller's daily plan (your <b>6 plans/day</b>) balanced across their 30–65 agencies, with Grade A prioritised.</div></div>
+      <div class="arow rem"><div class="tag">Reminds</div><div class="v">Weekly call reminder + the 2×/month visit reminder per agency.</div></div>
+      <div class="arow rec"><div class="tag">Records</div><div class="v">Calls, visits and post-activities counted toward each seller's targets.</div></div>
+    </div>
+  </div>
+
+  <!-- D. CUSTOMERS -->
+  <div class="sec">
+    <div class="sn">D</div>
+    <h2>Following customers to the close</h2>
+    <p class="lead">Your 1st–2nd–3rd follow-up rule and same-day recovery, made automatic.</p>
+
+    <div class="auto">
+      <div class="when"><span class="w">WHEN</span> A customer visits (or an agency brings one)</div>
+      <div class="arow do"><div class="tag">Auto</div><div class="v">Creates a <b>Customer Deal</b> in Venio, opens the <b>Customer Activity Report</b> (nationality, budget, project, offer, next step), and sends a thank-you with photos after the meeting.</div></div>
+      <div class="arow rem"><div class="tag">Reminds</div><div class="v">Schedules <b>follow-up 1, 2 and 3</b> until the deal closes.</div></div>
+      <div class="arow rec"><div class="tag">Records</div><div class="v">Customer profile and “customer plan” updated daily; linked to the agency who brought them.</div></div>
+    </div>
+
+    <div class="auto">
+      <div class="when"><span class="w">WHEN</span> A customer does not book today</div>
+      <div class="arow do"><div class="tag">Auto</div><div class="v">Creates a <b>same-day task to call the agency</b> with a special bonus/motivation to bring the customer back.</div></div>
+      <div class="arow rem"><div class="tag">Reminds</div><div class="v">Reminds the seller next day to thank and follow up, keeping the agency in the loop.</div></div>
+      <div class="arow rec"><div class="tag">Records</div><div class="v">Reason for no-booking saved for the forecast and manager review.</div></div>
+    </div>
+  </div>
+
+  <!-- E. INQUIRIES -->
+  <div class="sec">
+    <div class="sn">E</div>
+    <h2>Answering agencies fast</h2>
+    <p class="lead">Your 10-minute response rule, enforced by the system.</p>
+
+    <div class="auto">
+      <div class="when"><span class="w">WHEN</span> An agency messages in a LINE / WhatsApp group</div>
+      <div class="arow do"><div class="tag">Auto</div><div class="v">Alerts the assigned seller and Agency Support instantly, and suggests the right answer or material (price list, rental list, construction update).</div></div>
+      <div class="arow rem"><div class="tag">Reminds</div><div class="v">Starts a <b>10-minute timer</b>; if unanswered, it escalates to the manager.</div></div>
+      <div class="arow rec"><div class="tag">Records</div><div class="v">Inquiry and response time logged for the daily agency-response report.</div></div>
+    </div>
+    <div class="note"><b>Smart helper:</b> an AI assistant can draft the reply and pull the latest approved price list automatically, so the seller just checks and sends — easily inside 10 minutes, even at night or on weekends.</div>
+  </div>
+
+  <!-- F. MARKETING SEND -->
+  <div class="sec">
+    <div class="sn">F</div>
+    <h2>Sending marketing materials &amp; updates</h2>
+    <p class="lead">Your fixed monthly calendar, sent automatically — but only after approval.</p>
+
+    <div class="auto">
+      <div class="when"><span class="w">WHEN</span> It's the scheduled send date</div>
+      <div class="arow do"><div class="tag">Auto</div><div class="v">Prepares and sends to all agency groups + email: <b>price list &amp; matrix (1st)</b>, <b>construction update (1st &amp; 28th)</b>, <b>promotions (monthly)</b>.</div></div>
+      <div class="arow rem"><div class="tag">Reminds</div><div class="v">First routes to Management for <b>design &amp; content approval (MEMO)</b> — nothing sends without it.</div></div>
+      <div class="arow rec"><div class="tag">Records</div><div class="v">Logs what was sent, to which agencies, and when.</div></div>
+    </div>
+
+    <div class="auto">
+      <div class="when"><span class="w">WHEN</span> An agency requests printed materials or ads support</div>
+      <div class="arow do"><div class="tag">Auto</div><div class="v">Checks the <b>agreement is valid</b>, gathers the required info, prepares the MEMO and design request to Marketing, then the PR in Mango.</div></div>
+      <div class="arow rem"><div class="tag">Reminds</div><div class="v">Walks the request through approval → artwork → agency confirm → production → install → tax MEMO.</div></div>
+      <div class="arow rec"><div class="tag">Records</div><div class="v">Whole request history saved on the agency profile.</div></div>
+    </div>
+  </div>
+
+  <!-- G. INVENTORY -->
+  <div class="sec">
+    <div class="sn">G</div>
+    <h2>Materials given → inventory updates itself</h2>
+    <p class="lead">Exactly what you asked: give materials, and stock, records and reminders update automatically.</p>
+
+    <div class="auto">
+      <div class="when"><span class="w">WHEN</span> Materials are given to an agency or seller</div>
+      <div class="arow do"><div class="tag">Auto</div><div class="v">Subtracts the items from <b>Mango inventory</b> and links them to that agency (with the visit photo as proof).</div></div>
+      <div class="arow rem"><div class="tag">Reminds</div><div class="v">If any item drops to <b>50% stock</b>, it raises a reorder reminder + PR for approval.</div></div>
+      <div class="arow rec"><div class="tag">Records</div><div class="v">Who took what, when, for which agency — straight into the daily/weekly/monthly inventory report.</div></div>
+    </div>
+    <div class="note"><b>Result:</b> no more separate logbook + Excel + Mango double-entry. One action updates all three.</div>
+  </div>
+
+  <!-- H. REPORTS -->
+  <div class="sec">
+    <div class="sn">H</div>
+    <h2>Reports that write themselves</h2>
+    <p class="lead">All your daily reports, built from what's already logged during the day.</p>
+
+    <div class="auto">
+      <div class="when"><span class="w">WHEN</span> It's 17:30 (daily report time)</div>
+      <div class="arow do"><div class="tag">Auto</div><div class="v">Compiles the <b>Daily Sales Activity report for CEO Yigal</b>: agencies visited, agencies to office, units sold/holding/deposit, customers to office, and issues raised.</div></div>
+      <div class="arow rem"><div class="tag">Reminds</div><div class="v">Sends it to the management LINE group and flags anything unresolved.</div></div>
+      <div class="arow rec"><div class="tag">Records</div><div class="v">Target vs. actual tracked over time for performance review.</div></div>
+    </div>
+
+    <div class="auto">
+      <div class="when"><span class="w">WHEN</span> It's Monday / the 1st of the month</div>
+      <div class="arow do"><div class="tag">Auto</div><div class="v">Builds the <b>weekly &amp; monthly summaries</b> and the <b>Agency List report</b> (active / inactive / deal / agreement status).</div></div>
+      <div class="arow rem"><div class="tag">Reminds</div><div class="v">Alerts on agreements expiring soon so renewals start early.</div></div>
+      <div class="arow rec"><div class="tag">Records</div><div class="v">All summaries archived automatically — no manual Excel building.</div></div>
+    </div>
+  </div>
+
+  <!-- I. DATA CAPTURE -->
+  <div class="sec">
+    <div class="sn">I</div>
+    <h2>How information gets recorded</h2>
+    <p class="lead">The rule: enter it once, the system reuses it everywhere. <span style="color:var(--mint);font-weight:600">AUTO</span> = captured by the system, <span style="color:var(--brass);font-weight:600">STAFF</span> = quick entry by the team.</p>
+
+    <div class="cap">
+      <div class="caprow"><div class="lbl"><b>Agency profile</b> — name, owner, address, contacts, social links, bank, agreement</div><div class="pill m">Staff once</div></div>
+      <div class="caprow"><div class="lbl"><b>Agreement status &amp; expiry</b></div><div class="pill a">Auto</div></div>
+      <div class="caprow"><div class="lbl"><b>Stage in pipeline</b> (Prospect → Grade A → Inactive)</div><div class="pill a">Auto</div></div>
+      <div class="caprow"><div class="lbl"><b>Visits, calls, messages</b> — counted toward targets</div><div class="pill a">Auto</div></div>
+      <div class="caprow"><div class="lbl"><b>Agency &amp; Customer reports</b> — from visit templates</div><div class="pill m">Staff fills</div></div>
+      <div class="caprow"><div class="lbl"><b>Customers referred</b> + nationality, linked to agency</div><div class="pill a">Auto</div></div>
+      <div class="caprow"><div class="lbl"><b>Materials given</b> + inventory level</div><div class="pill a">Auto</div></div>
+      <div class="caprow"><div class="lbl"><b>What was sent &amp; when</b> (price lists, updates, promos)</div><div class="pill a">Auto</div></div>
+    </div>
+  </div>
+
+  <!-- J. DAILY FLOW -->
+  <div class="sec">
+    <div class="sn">J</div>
+    <h2>How it follows the staff each day</h2>
+    <p class="lead">The system nudges every role through your daily rhythm.</p>
+
+    <div class="day">
+      <div class="slot"><div class="t">09:15 · Morning meeting</div><div class="c">Each seller opens with their <b>auto-built plan</b> (6 agencies, Grade A first) and yesterday's results already summarised.</div></div>
+      <div class="slot"><div class="t">10:00–18:00 · Operations</div><div class="c">Visit and inquiry reminders fire through the day. After each visit, the <b>thank-you message + report</b> are prompted automatically.</div></div>
+      <div class="slot"><div class="t">Any time · Agency message</div><div class="c">10-minute response timer starts; the assigned seller is alerted with a <b>suggested reply and materials</b> ready.</div></div>
+      <div class="slot"><div class="t">17:00 · Evening report</div><div class="c">Sellers' and closers' day activity is <b>already compiled</b> — they just review and confirm.</div></div>
+      <div class="slot"><div class="t">17:30 · Management report</div><div class="c">The <b>Daily Sales Activity report</b> is generated and sent to management / CEO automatically.</div></div>
+    </div>
+  </div>
+
+  <footer>
+    GTG · Agency &amp; Customer CRM automation plan · based on your Sales &amp; Agency Support SOPs and onboarding checklist.<br>
+    Built around your existing Venio + Mango + LINE/WhatsApp, with a small automation layer connecting them.
+  </footer>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,1778 @@
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  MERGED_STAGE, RS_TO_STAGE, bucketForStage, isSubStatus, needsSubStatus, normaliseStageFilter,
+  reportStatusForStage, subStatusForReportStatus,
+} from '../common/report-status-stage';
+import {
+  QUOTA_CATEGORIES, SoldDealInput, agentMismatch, clearAgencyWhenDirect, conversionError,
+  missingForSoldDeal, unitBlockedBy,
+} from './sold-deal.rules';
+import { PrismaService } from '../prisma/prisma.service';
+import { RequestUser } from '../common/current-user.decorator';
+import { AuditService } from '../audit/audit.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { NotificationService } from '../notification/notification.service';
+import { CommissionService } from '../commission/commission.service';
+import { missingAgencyProfile } from '../agency/agency-profile.util';
+
+// Google Apps Script Web App ของ CTN Booking (อ่าน/เขียน Google Sheet) — public URL, ตั้ง env override ได้
+const CTN_BOOKING_URL_DEFAULT = 'https://script.google.com/macros/s/AKfycbwkAp7rFodvPxKoQrmU6FREcxfMKU2x2hg0a_65Cr1_4IlVir86j5D1w7tpL7rQ0q6vww/exec';
+
+/**
+ * Deals = Booking ที่ขยายให้ครอบคลุมต้นน้ำ (Open → … → Completed)
+ * ใช้ `Booking.status` เป็น stage ตัวเดียว ไม่มีฟิลด์ stage ซ้ำ → ไม่ต้อง sync
+ */
+@Injectable()
+export class DealsService {
+  private readonly logger = new Logger(DealsService.name);
+
+  constructor(
+    private prisma: PrismaService,
+    private audit: AuditService,
+    private realtime: RealtimeGateway,
+    private notify: NotificationService,
+    private commission: CommissionService,
+  ) {}
+
+  private isManager(user: RequestUser) {
+    const roles = ['manager', 'super_admin', 'admin', 'closer'];
+    return roles.includes(user.role) || roles.includes(user.activeRole);
+  }
+
+  // ── Multiple-assignee support ──────────────────────────────────────────
+  // A lead can be assigned to several Sales/Closers (CustomerLead.ownerIds/closerIds,
+  // which hold Employee ids). A deal is linked to a lead (leadId), so it must be
+  // visible to EVERY assignee, not just the deal's single saleId/closerId.
+  private async myAssignedLeadIds(userId: string): Promise<string[]> {
+    const emp = await this.prisma.employee.findFirst({ where: { userId }, select: { id: true } }).catch(() => null);
+    // Match on BOTH the employee id and the user id — ownerIds/closerIds store Employee ids,
+    // but this stays correct even if any assignment stored a User id by mistake.
+    const ids = emp ? [emp.id, userId] : [userId];
+    const leads = await this.prisma.customerLead.findMany({
+      where: { OR: [{ ownerIds: { hasSome: ids } }, { closerIds: { hasSome: ids } }] },
+      select: { id: true },
+    }).catch(() => []);
+    this.logger.warn(`[HR59] myAssignedLeadIds user=${userId} emp=${emp?.id ?? 'NO-EMP-LINK'} matchedLeads=${leads.length}`);
+    return leads.map((l) => l.id);
+  }
+
+  /** OR-clause for "deals I can see": my sale/closer/creator, OR any lead I'm assigned to. */
+  private async visibleOr(userId: string): Promise<any[]> {
+    const or: any[] = [{ saleId: userId }, { closerId: userId }, { createdById: userId }];
+    const leadIds = await this.myAssignedLeadIds(userId);
+    if (leadIds.length) or.push({ leadId: { in: leadIds } });
+    return or;
+  }
+
+  /**
+   * OR-clause for the "Owner" filter (managers filtering the board by a person).
+   * ownerId is a User id. Matches deals where they are the sale/closer, OR any lead where
+   * they are an assigned owner/closer (so a lead assigned to several people shows under each).
+   */
+  private async ownerOr(ownerId: string): Promise<any[]> {
+    const or: any[] = [{ saleId: ownerId }, { closerId: ownerId }];
+    const leadIds = await this.myAssignedLeadIds(ownerId);
+    if (leadIds.length) or.push({ leadId: { in: leadIds } });
+    this.logger.warn(`[HR59] ownerOr owner=${ownerId} extraLeadDeals=${leadIds.length}`);
+    return or;
+  }
+
+  /**
+   * Lead ids where the user is a SALES assignee — CustomerLead.ownerIds only (NOT closerIds).
+   * ownerIds hold Employee ids; also match the User id defensively (mirrors myAssignedLeadIds).
+   */
+  private async salesLeadIds(userId: string): Promise<string[]> {
+    const emp = await this.prisma.employee.findFirst({ where: { userId }, select: { id: true } }).catch(() => null);
+    const ids = emp ? [emp.id, userId] : [userId];
+    const leads = await this.prisma.customerLead.findMany({
+      where: { ownerIds: { hasSome: ids } },
+      select: { id: true },
+    }).catch(() => [] as { id: string }[]);
+    return leads.map((l) => l.id);
+  }
+
+  /**
+   * OR-clause for the Lead Status Quantitative Report "Salesperson" filter (Item 3):
+   * the deal's primary Sales (Booking.saleId) OR a co-salesperson via the linked lead's ownerIds.
+   * Being a Closer only (Booking.closerId / lead.closerIds) MUST NOT match. Kept separate from
+   * ownerOr() (sale-OR-closer), which the board/other views still use.
+   */
+  private async salespersonOr(userId: string): Promise<any[]> {
+    const or: any[] = [{ saleId: userId }];
+    const leadIds = await this.salesLeadIds(userId);
+    if (leadIds.length) or.push({ leadId: { in: leadIds } });
+    return or;
+  }
+
+  /** Lead ids where the user is a CLOSER assignee — CustomerLead.closerIds only (Employee ids + User id). */
+  private async closerLeadIds(userId: string): Promise<string[]> {
+    const emp = await this.prisma.employee.findFirst({ where: { userId }, select: { id: true } }).catch(() => null);
+    const ids = emp ? [emp.id, userId] : [userId];
+    const leads = await this.prisma.customerLead.findMany({
+      where: { closerIds: { hasSome: ids } },
+      select: { id: true },
+    }).catch(() => [] as { id: string }[]);
+    return leads.map((l) => l.id);
+  }
+
+  /**
+   * OR-clause for the Lead Status Quantitative Report "Closer" filter: the deal's primary Closer
+   * (Booking.closerId) OR a co-closer via the linked lead's closerIds. Independent of the Salesperson
+   * filter (salespersonOr), so the two compose as AND when both are selected.
+   */
+  private async closerOr(userId: string): Promise<any[]> {
+    const or: any[] = [{ closerId: userId }];
+    const leadIds = await this.closerLeadIds(userId);
+    if (leadIds.length) or.push({ leadId: { in: leadIds } });
+    return or;
+  }
+
+  private async isLeadAssignee(userId: string, leadId: string | null): Promise<boolean> {
+    if (!leadId) return false;
+    const emp = await this.prisma.employee.findFirst({ where: { userId }, select: { id: true } }).catch(() => null);
+    if (!emp) return false;
+    const lead = await this.prisma.customerLead.findUnique({ where: { id: leadId }, select: { ownerIds: true, closerIds: true } }).catch(() => null);
+    if (!lead) return false;
+    return (lead.ownerIds ?? []).includes(emp.id) || (lead.closerIds ?? []).includes(emp.id);
+  }
+
+  /** Deny unless manager, the deal's sale/closer/creator, or an assignee of the linked lead. */
+  private async assertDealAccess(user: RequestUser, d: { saleId: string | null; closerId: string | null; createdById: string | null; leadId: string | null }) {
+    if (this.isManager(user)) return;
+    if (d.saleId === user.id || d.closerId === user.id || d.createdById === user.id) return;
+    if (await this.isLeadAssignee(user.id, d.leadId)) return;
+    throw new BadRequestException('This is not your deal');
+  }
+
+  // ── Stages (ปรับเองได้) ────────────────────────────────────────────────
+  listStages() {
+    return this.prisma.dealStage.findMany({ orderBy: { sortOrder: 'asc' } });
+  }
+
+  async createStage(userId: string, dto: { key?: string; label: string; color?: string; sortOrder?: number; isWon?: boolean; isLost?: boolean }) {
+    if (!dto.label?.trim()) throw new BadRequestException('Stage name is required');
+    const key = (dto.key || dto.label).trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    if (!key) throw new BadRequestException('Invalid stage name');
+    const exists = await this.prisma.dealStage.findUnique({ where: { key } });
+    if (exists) throw new BadRequestException(`Stage "${key}" already exists`);
+    const last = await this.prisma.dealStage.findFirst({ orderBy: { sortOrder: 'desc' }, select: { sortOrder: true } });
+    const created = await this.prisma.dealStage.create({
+      data: {
+        key, label: dto.label.trim(), color: dto.color || '#64748B',
+        sortOrder: dto.sortOrder ?? (last?.sortOrder ?? 0) + 10,
+        isWon: !!dto.isWon, isLost: !!dto.isLost,
+      },
+    });
+    void this.audit.log(userId, 'create', 'deal_stage', created.id, { after: { key, label: created.label } });
+    return created;
+  }
+
+  async updateStage(userId: string, id: string, dto: any) {
+    const before = await this.prisma.dealStage.findUnique({ where: { id } });
+    if (!before) throw new NotFoundException('Stage not found');
+    const data: any = {};
+    for (const k of ['label', 'color', 'sortOrder', 'isWon', 'isLost', 'isActive'] as const) {
+      if (dto[k] !== undefined) data[k] = dto[k];
+    }
+    const updated = await this.prisma.dealStage.update({ where: { id }, data });
+    void this.audit.log(userId, 'update', 'deal_stage', id, { before: { label: before.label }, after: data });
+    return updated;
+  }
+
+  async removeStage(userId: string, id: string) {
+    const stage = await this.prisma.dealStage.findUnique({ where: { id } });
+    if (!stage) throw new NotFoundException('Stage not found');
+    // มีดีลค้างอยู่ → ห้ามลบ ไม่งั้นดีลจะหลุดจากบอร์ด
+    const used = await this.prisma.booking.count({ where: { status: stage.key, deletedAt: null } });
+    if (used > 0) throw new BadRequestException(`Cannot delete — ${used} deal(s) in this stage; move them out first`);
+    await this.prisma.dealStage.delete({ where: { id } });
+    void this.audit.log(userId, 'delete', 'deal_stage', id, { before: { key: stage.key, label: stage.label } });
+    return { ok: true };
+  }
+
+  // ── รายงานกิจกรรมดีล (funnel + win rate + pipeline ถ่วงน้ำหนัก + per-owner) ──
+  /**
+   * Deal Activity Report — ตารางต่อ "คนขาย × closer" ตามฟอร์มที่ตกลงกัน
+   * คอลัมน์: No. of Customer / Holding(reserve+booking) / Reservation / Open /
+   *          1st-2nd-3rd Follow Up (นับจำนวนครั้งที่ติดตาม/คุยในดีล) / Missed(not_meet_closer+cancelled)
+   */
+  async report(user: RequestUser, f: { period?: string; owner?: string; closer?: string; dateField?: string; dateFrom?: string; dateTo?: string }) {
+    const where: any = { deletedAt: null };
+    const and: any[] = [];
+    if (!this.isManager(user)) and.push({ OR: await this.visibleOr(user.id) });
+    // Salesperson filter (Item 3): primary Sales OR co-sales (lead.ownerIds) — closer-only never matches.
+    // owner/closer may be a comma-separated list (multi-select) → match ANY of the selected people.
+    const ownerIds = (f.owner ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (ownerIds.length) {
+      const ors = (await Promise.all(ownerIds.map((id) => this.salespersonOr(id)))).flat();
+      if (ors.length) and.push({ OR: ors });
+    }
+    // Closer filter (independent): primary closer OR co-closer (lead.closerIds). Both filters push
+    // separate OR-clauses into `and`, so Salesperson + Closer (+ date) compose as AND.
+    const closerIds = (f.closer ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (closerIds.length) {
+      const ors = (await Promise.all(closerIds.map((id) => this.closerOr(id)))).flat();
+      if (ors.length) and.push({ OR: ors });
+    }
+    if (and.length) where.AND = and;
+
+    // Date range — SAME semantics as the Kanban board, so the report matches the filtered Lead Status view.
+    if (f.dateFrom || f.dateTo) {
+      const range: any = {};
+      if (f.dateFrom) range.gte = new Date(f.dateFrom);
+      if (f.dateTo) range.lte = new Date(`${f.dateTo}T23:59:59`);
+      const dateField = f.dateField ?? 'created';
+      if (dateField === 'created') {
+        // "Created" = the linked Lead's created_at (deal without a lead falls back to its own createdAt).
+        const dLeadIds = (await this.prisma.customerLead.findMany({ where: { createdAt: range }, select: { id: true } })).map((l) => l.id);
+        (where.AND = where.AND ?? []).push({
+          OR: [
+            ...(dLeadIds.length ? [{ leadId: { in: dLeadIds } }] : []),
+            { AND: [{ leadId: null }, { createdAt: range }] },
+          ],
+        });
+      } else {
+        const field = ({ deal: 'bookingDate', expected: 'expireDate', stage: 'stageChangedAt' } as Record<string, string>)[dateField] ?? 'createdAt';
+        where[field] = range;
+      }
+    }
+
+    // แสดงเฉพาะดีลที่ใช้งานจริง — ดีลที่ import (legacy) อยู่ที่หน้า /venio
+    (where as any).dataScope = { not: 'legacy' };
+    const reportFloor = await this.startDateWhere();
+    if (reportFloor) (where.AND = where.AND ?? []).push(reportFloor);
+    const allDeals = await this.prisma.booking.findMany({ where, take: 5000 });
+    // Count only deals shown as CARDS on the Kanban board — i.e. deals in an ACTIVE stage. The board
+    // renders one column per active DealStage and pushes deals in a DISABLED stage into an "orphans"
+    // warning (not a card); its headline total still includes them. Counting orphans here would make
+    // the report total exceed the board's visible card count and leave stage columns that don't
+    // reconcile. Matching the board's active stages keeps: report total === sum(stage columns) ===
+    // board cards. (bucketForStage is also required so every counted deal maps to a report column.)
+    const activeStageKeys = new Set(
+      (await this.prisma.dealStage.findMany({ where: { isActive: true }, select: { key: true } })).map((s) => s.key),
+    );
+    const deals = allDeals.filter((d) => activeStageKeys.has(d.status) && bucketForStage(d.status, d.subStatus) !== null);
+
+    const leadIds = [...new Set(deals.map((d) => d.leadId).filter(Boolean))] as string[];
+
+    // Full Sales/Closer team per lead — ownerIds/closerIds (Employee ids) are the source of truth
+    // for multi-assignee, so a co-salesperson is represented (Issue #3).
+    const teamByLead = new Map<string, { ownerIds: string[]; closerIds: string[] }>();
+    if (leadIds.length) {
+      const leadRows = await this.prisma.customerLead.findMany({
+        where: { id: { in: leadIds } },
+        select: { id: true, ownerIds: true, closerIds: true },
+      }).catch(() => [] as { id: string; ownerIds: string[]; closerIds: string[] }[]);
+      for (const l of leadRows) teamByLead.set(l.id, { ownerIds: l.ownerIds ?? [], closerIds: l.closerIds ?? [] });
+    }
+
+    // team ids are Employee ids (lead.ownerIds/closerIds); the primary saleId/closerId fallback are User ids.
+    const empIds = [...new Set([...teamByLead.values()].flatMap((t) => [...t.ownerIds, ...t.closerIds]))];
+    const userIds = [...new Set(deals.flatMap((d) => [d.saleId, d.closerId]).filter(Boolean))] as string[];
+    const [emps, users] = await Promise.all([
+      empIds.length ? this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, name: true, userId: true } }) : [],
+      userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [],
+    ]);
+    // Canonical identity so the SAME person groups into ONE row whether a deal references them by
+    // Employee id (lead.ownerIds/closerIds) or by User id (deal.saleId/closerId). Canonical = the
+    // linked User id when the employee has an account, else the Employee id.
+    const empToCanon = new Map(emps.map((e) => [e.id, e.userId ?? e.id]));
+    const nameByCanon = new Map<string, string>();
+    for (const e of emps) nameByCanon.set(e.userId ?? e.id, e.name);
+    for (const u of users) if (!nameByCanon.has(u.id)) nameByCanon.set(u.id, u.name);
+    const canon = (id: string) => empToCanon.get(id) ?? id; // Employee id -> User id; a User id stays as-is
+    const nameOf = (id: string) => nameByCanon.get(id) ?? '—';
+
+    // หนึ่งแถวต่อทีม (Sales team × Closer team) — ดีลหนึ่งเข้าได้แค่แถวเดียว (ไม่นับซ้ำ)
+    interface Row {
+      saleId: string | null; salesName: string; closerId: string | null; closerName: string;
+      customerKeys: Set<string>; holding: number; reservation: number; open: number;
+      followUp1: number; followUp2: number; followUp3: number; followUp4: number; missed: number;
+      closedDeals: number; cancelled: number;
+    }
+    const rows = new Map<string, Row>();
+    for (const d of deals) {
+      const team = d.leadId ? teamByLead.get(d.leadId) : undefined;
+      // Canonicalize every member so ownerIds (Employee ids) and the saleId fallback (User id) collapse
+      // to one identity — a person referenced both ways no longer splits into two rows. De-dup within a team.
+      // Sales/Closer team = the UNION of the lead's owner/closer lists AND the deal's own primary
+      // saleId/closerId — same definition the report's Salesperson/Closer filter matches on. Preferring
+      // ownerIds alone dropped a deal whose primary saleId differs from the lead owner, so a deal matched
+      // by saleId=X could land in a row that didn't contain X. Canonicalize so employee-id/user-id
+      // references to the same person collapse into one identity.
+      const salesTeam = [...new Set([...(team?.ownerIds ?? []), ...(d.saleId ? [d.saleId] : [])].map(canon))];
+      const closerTeam = [...new Set([...(team?.closerIds ?? []), ...(d.closerId ? [d.closerId] : [])].map(canon))];
+      const key = `${[...salesTeam].sort().join(',')}|${[...closerTeam].sort().join(',')}`;
+      let r = rows.get(key);
+      if (!r) {
+        r = {
+          saleId: salesTeam[0] ?? null,
+          salesName: salesTeam.length ? salesTeam.map(nameOf).join(' · ') : 'Unassigned',
+          closerId: closerTeam[0] ?? null,
+          closerName: closerTeam.length ? closerTeam.map(nameOf).join(' · ') : '—',
+          customerKeys: new Set(), holding: 0, reservation: 0, open: 0,
+          followUp1: 0, followUp2: 0, followUp3: 0, followUp4: 0, missed: 0, closedDeals: 0, cancelled: 0,
+        };
+        rows.set(key, r);
+      }
+      r.customerKeys.add(d.leadId || d.customerName || d.id);
+      // Classify by the deal's CURRENT stage (same source as the Kanban) — one deal = one bucket.
+      // Never uses stale reportStatus. Unmapped/inactive stages fall in no bucket (still counted as a customer).
+      // Holding and Reservation stay two columns after the merge — the sub status decides which.
+      const col = bucketForStage(d.status, d.subStatus);
+      if (col) r[col]++;
+    }
+
+    const salesRows = [...rows.values()]
+      .map((r) => ({
+        saleId: r.saleId, salesName: r.salesName, closerId: r.closerId, closerName: r.closerName,
+        customers: r.customerKeys.size, holding: r.holding, reservation: r.reservation, open: r.open,
+        followUp1: r.followUp1, followUp2: r.followUp2, followUp3: r.followUp3, followUp4: r.followUp4, missed: r.missed,
+        closedDeals: r.closedDeals, cancelled: r.cancelled,
+      }))
+      .sort((a, b) => b.customers - a.customers || a.salesName.localeCompare(b.salesName));
+
+    // Totals are keyed access (order-independent); kept in the final report column order for consistency.
+    const COLS = ['customers', 'open', 'followUp1', 'followUp2', 'followUp3', 'holding', 'followUp4', 'reservation', 'missed', 'closedDeals', 'cancelled'] as const;
+    const totals = Object.fromEntries(
+      COLS.map((c) => [c, salesRows.reduce((n, r) => n + (r[c] as number), 0)]),
+    ) as Record<(typeof COLS)[number], number>;
+
+    return { salesRows, totals, dealCount: deals.length };
+  }
+
+  /**
+   * ส่ง deal นี้เข้า CTN Booking system (Google Sheet ผ่าน Apps Script Web App)
+   * map ฟิลด์ให้ตรงคอลัมน์ที่ CTN Booking อ่าน
+   */
+  async sendToBookingSystem(user: RequestUser, id: string) {
+    const d = await this.prisma.booking.findUnique({ where: { id } });
+    if (!d || d.deletedAt) throw new NotFoundException('Deal not found');
+    await this.assertDealAccess(user, d);
+    const [sale, agency] = await Promise.all([
+      d.saleId ? this.prisma.user.findUnique({ where: { id: d.saleId }, select: { name: true } }).catch(() => null) : null,
+      d.agencyId ? this.prisma.agency.findUnique({ where: { id: d.agencyId }, select: { name: true } }).catch(() => null) : null,
+    ]);
+    // คีย์ตรงกับหัวคอลัมน์จริงของ Google Sheet (ดูจาก doGet): BookingID/Project/Room/Type/Customer/...
+    const row: Record<string, unknown> = {
+      BookingID: d.bookingNo,
+      Project: d.projectName ?? '',
+      Room: d.unit ?? '',
+      Type: d.roomType ?? '',
+      Status: 'Booked',
+      Note: d.dealName ?? d.note ?? '',
+      Customer: d.customerName ?? '',
+      Mobile: d.customerPhone ?? '',
+      Sale: sale?.name ?? '',
+      Agency: agency?.name ?? d.agentName ?? '',
+      Payment: d.paymentMethod ?? '',
+      // เผื่อ doPost อ่านคีย์แบบอื่น
+      'Booking ID': d.bookingNo, booking_id: d.bookingNo, customer: d.customerName ?? '', mobile: d.customerPhone ?? '',
+    };
+    const url = process.env.CTN_BOOKING_SCRIPT_URL || CTN_BOOKING_URL_DEFAULT;
+    let ok = false; let status = 0; let responseText = '';
+    try {
+      const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(row) });
+      ok = res.ok; status = res.status;
+      responseText = (await res.text().catch(() => '')).slice(0, 300);
+    } catch (e: any) {
+      throw new BadRequestException(`Could not reach CTN Booking system: ${String(e?.message ?? e).slice(0, 150)}`);
+    }
+    if (ok) {
+      await this.prisma.booking.update({ where: { id }, data: { bookingSyncedAt: new Date() } }).catch(() => {});
+      this.realtime.emitChange('deals', { id });
+    }
+    void this.audit.log(user.id, 'update', 'deal', id, { action: 'send_to_booking', bookingNo: d.bookingNo, ok, status });
+    return { ok, status, response: responseText, bookingNo: d.bookingNo };
+  }
+
+  // ── ตัวเลือกฟิลเตอร์ (เฉพาะที่มีจริงบนบอร์ด) ──────────────────────────────
+  async meta(user: RequestUser) {
+    const where: any = { deletedAt: null };
+    if (!this.isManager(user)) where.OR = await this.visibleOr(user.id);
+    const deals = await this.prisma.booking.findMany({
+      where,
+      select: { saleId: true, closerId: true, agencyId: true, projectName: true, interestedProjects: true, labels: true },
+      take: 2000,
+    });
+
+    const userIds = [...new Set(deals.flatMap((d) => [d.saleId, d.closerId]).filter(Boolean))] as string[];
+    const agencyIds = [...new Set(deals.map((d) => d.agencyId).filter(Boolean))] as string[];
+    const projects = new Set<string>();
+    const labels = new Set<string>();
+    for (const d of deals) {
+      if (d.projectName) projects.add(d.projectName);
+      for (const p of d.interestedProjects ?? []) projects.add(p);
+      for (const l of d.labels ?? []) labels.add(l);
+    }
+    const [users, agencies] = await Promise.all([
+      userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true, role: true } }) : [],
+      agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
+    ]);
+    return {
+      owners: users.sort((a, b) => a.name.localeCompare(b.name)),
+      agencies: agencies.sort((a, b) => a.name.localeCompare(b.name)),
+      projects: [...projects].sort(),
+      labels: [...labels].sort(),
+    };
+  }
+
+  // ── Created new dealจากบอร์ด ────────────────────────────────────────────────
+  private async genBookingNo() {
+    const d = new Date();
+    const p = (n: number) => String(n).padStart(2, '0');
+    const prefix = `BK-${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}`;
+    const count = await this.prisma.booking.count({ where: { bookingNo: { startsWith: prefix } } });
+    return `${prefix}-${p(count + 1)}`;
+  }
+
+
+  /**
+   * แปลง Lead → Deal (กฎข้อ 1 — mandatory)
+   * ไม่คัดลอกข้อมูลทั้งหมด: อ้างอิงด้วย leadId + snapshot เฉพาะที่ต้องเก็บประวัติ
+   * (ลูกค้า/ชื่อ/เบอร์/agency/เจ้าของ) ที่เหลือดึงจาก Lead แบบ real-time ตอนเปิดดีล
+   */
+
+  // ── เฟส 2: จับคู่ Lead ↔ Deal อัตโนมัติ (ให้คนกดยืนยัน) ──────────────────
+  private digits(v?: string | null) { return (v ?? '').replace(/\D/g, ''); }
+
+  /**
+   * หา Lead ที่น่าจะเป็นลูกค้าของดีลนี้ — จับจากเบอร์ (ตรงเป๊ะ) หรือชื่อ (คล้าย)
+   * ไม่ผูกให้เอง คืนรายการให้คนเลือกยืนยัน
+   */
+  async leadSuggestions(user: RequestUser, dealId: string) {
+    const d = await this.prisma.booking.findUnique({ where: { id: dealId } });
+    if (!d || d.deletedAt) throw new NotFoundException('Deal not found');
+    await this.assertDealAccess(user, d);
+    if (d.leadId) return { alreadyLinked: true, suggestions: [] };
+
+    const phone = this.digits(d.customerPhone);
+    const name = (d.customerName ?? '').trim();
+    if (!phone && name.length < 2) return { alreadyLinked: false, suggestions: [] };
+
+    // ดึงผู้สมัครแบบกว้าง ๆ แล้วให้คะแนนในโค้ด (เบอร์เก็บหลายรูปแบบ เทียบ digit-only ใน DB ตรง ๆ ไม่ได้)
+    const cands = await this.prisma.customerLead.findMany({
+      where: {
+        dataScope: { not: 'legacy' },
+        OR: [
+          name.length >= 2 ? { name: { contains: name.split(/\s+/)[0], mode: 'insensitive' } } : {},
+          d.agencyId ? { agencyId: d.agencyId } : {},
+        ].filter((x) => Object.keys(x).length) as never,
+      },
+      select: { id: true, name: true, phone: true, primaryType: true, status: true, agencyId: true, agencyName: true },
+      take: 200,
+    });
+
+    const scored = cands.map((c) => {
+      const reasons: string[] = [];
+      let score = 0;
+      const cPhone = this.digits(c.phone);
+      if (phone && cPhone && (cPhone === phone || cPhone.endsWith(phone.slice(-9)) || phone.endsWith(cPhone.slice(-9)))) {
+        score += 60; reasons.push('Phone matches');
+      }
+      const cn = (c.name ?? '').trim().toLowerCase();
+      const dn = name.toLowerCase();
+      if (cn && dn) {
+        if (cn === dn) { score += 40; reasons.push('Same name'); }
+        else if (cn.includes(dn) || dn.includes(cn)) { score += 25; reasons.push('Similar name'); }
+      }
+      if (d.agencyId && c.agencyId === d.agencyId) { score += 10; reasons.push('Same agency'); }
+      return { ...c, score, reasons };
+    }).filter((c) => c.score >= 25)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 5);
+
+    return { alreadyLinked: false, suggestions: scored };
+  }
+
+  /** กิจกรรมของ Lead (CustomerRecord) → รูปแบบ timeline เดียวกับดีล */
+  private async leadActivity(leadId: string) {
+    const recs = await this.prisma.customerRecord.findMany({
+      where: { customerLeadId: leadId },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    }).catch(() => [] as any[]);
+    const KIND_LABEL: Record<string, string> = {
+      contact: 'Contact', task: 'Task', conversation: 'Conversation', event: 'Appointment',
+      quotation: 'Quotation', file: 'Document', note: 'Note', case: 'Case',
+    };
+    return recs.map((r) => {
+      const data: any = r.data ?? {};
+      const summary = data.note || data.title || data.subject || data.detail || data.message
+        || data.name || r.status || '';
+      return {
+        id: 'lr-' + r.id,
+        source: 'lead' as const,
+        kind: r.kind,
+        label: KIND_LABEL[r.kind] ?? r.kind,
+        at: r.createdAt,
+        status: r.status ?? null,
+        summary: String(summary).slice(0, 200),
+      };
+    });
+  }
+
+  /** record ของ lead แยกกลุ่มให้ deal เอาไปโชว์เป็น panel (Tasks/Notes/Documents/Appointments) */
+  private async leadRecordsGrouped(leadId: string) {
+    const recs = await this.prisma.customerRecord.findMany({
+      where: { customerLeadId: leadId }, orderBy: { createdAt: 'desc' }, take: 300,
+    }).catch(() => [] as any[]);
+    const uids = [...new Set(recs.flatMap((r) => [r.createdById, r.editedById]).filter(Boolean))] as string[];
+    const users = uids.length ? await this.prisma.user.findMany({ where: { id: { in: uids } }, select: { id: true, name: true } }) : [];
+    const uName = new Map(users.map((u) => [u.id, u.name]));
+    const pick = (kinds: string[]) => recs.filter((r) => kinds.includes(r.kind)).map((r) => {
+      const d: any = r.data ?? {};
+      return {
+        id: r.id, kind: r.kind, status: r.status ?? null,
+        dueDate: r.dueDate ?? null, createdAt: r.createdAt,
+        title: d.title || d.subject || d.name || null,
+        text: d.note || d.detail || d.message || d.text || null,
+        url: d.url || d.fileUrl || d.link || null,
+        channel: d.channel || d.type || null,
+        imported: d.imported === true,
+        createdById: r.createdById ?? null,
+        createdByName: r.createdById ? uName.get(r.createdById) ?? null : null,
+        editedById: r.editedById ?? null,
+        editedByName: r.editedById ? uName.get(r.editedById) ?? null : null,
+        editedAt: r.editedAt ?? null,
+      };
+    });
+    return {
+      tasks: pick(['task']),
+      notes: pick(['note', 'contact']),
+      documents: pick(['file', 'quotation', 'contract']),
+      appointments: pick(['event']),
+      conversations: pick(['conversation']),
+    };
+  }
+
+  async convertLeadToDeal(user: RequestUser, leadId: string, dto: Record<string, unknown> = {}) {
+    const lead = await this.prisma.customerLead.findUnique({ where: { id: leadId } });
+    if (!lead) throw new NotFoundException('Lead not found');
+
+    // 1 Lead = 1 Active Deal — มีดีลที่ยังเปิดอยู่แล้วไม่สร้างซ้ำ (เว้นแต่สั่ง force)
+    if (!dto.force) {
+      const openStages = await this.prisma.dealStage.findMany({
+        where: { isWon: false, isLost: false }, select: { key: true },
+      });
+      const existing = await this.prisma.booking.findFirst({
+        where: { leadId, deletedAt: null, status: { in: openStages.map((s) => s.key) } },
+        select: { id: true, bookingNo: true },
+      });
+      if (existing) {
+        throw new BadRequestException({
+          message: `This lead already has an open deal (${existing.bookingNo ?? existing.id}).`,
+          code: 'LEAD_HAS_OPEN_DEAL',
+          dealId: existing.id,
+        });
+      }
+    }
+
+    // owner: Lead Owner → Deal Owner (เปลี่ยนได้ภายหลัง)
+    const ownerId = (lead.ownerIds && lead.ownerIds[0]) || null;
+    const ownerUser = ownerId
+      ? await this.prisma.employee.findUnique({ where: { id: ownerId }, select: { userId: true } }).catch(() => null)
+      : null;
+
+    const repeat = dto.isRepeat === true || dto.isRepeat === 'true';
+    const repeatProjects = Array.isArray(dto.interestedProjects) && dto.interestedProjects.length
+      ? (dto.interestedProjects as unknown[]).map(String)
+      : (Array.isArray((lead as any).interestedProjects) ? (lead as any).interestedProjects : []);
+    const created = await this.create(user, {
+      dealName: (dto.dealName as string) || null, // blank by default — Sales enters a unique deal name
+      customerName: lead.name,
+      customerPhone: lead.phone ?? undefined,
+      agencyId: lead.agencyId ?? undefined,
+      projectName: (dto.projectName as string) ?? repeatProjects[0],
+      interestedProjects: repeatProjects,
+      leadId: lead.id, // ── การอ้างอิง (reference) ──
+      saleId: (dto.saleId as string) || ownerUser?.userId || undefined,
+      closerId: (dto.closerId as string) || undefined,
+      // Customer Repeat: this cycle's source/quota/note live on the DEAL (never overwrite the lead's original)
+      customerSource: (dto.customerSource as string) || undefined,
+      quotaCategory: (dto.quotaCategory as string) || undefined,
+      isRepeat: repeat,
+      sellingPrice: dto.sellingPrice ?? (lead as any).dealValue ?? undefined,
+      stage: (dto.stage as string) || 'open',
+    });
+
+    // General Note (this cycle) → append to the shared per-lead note thread, don't overwrite anything
+    const note = typeof dto.note === 'string' ? dto.note.trim() : '';
+    if (note) {
+      await this.prisma.customerRecord.create({
+        data: { customerLeadId: lead.id, kind: 'conversation', data: { note }, createdById: user.id, updatedAt: new Date() },
+      }).catch(() => {});
+    }
+
+    // Lead status: a fresh lead advances to prospect; never downgrade an existing customer on a repeat.
+    if (lead.primaryType === 'lead') {
+      await this.prisma.customerLead.update({ where: { id: lead.id }, data: { primaryType: 'prospect' } }).catch(() => {});
+    }
+
+    void this.audit.log(user.id, 'create', 'deal', created.id, {
+      after: { fromLead: lead.id, leadName: lead.name, repeat },
+      remark: repeat ? 'Customer Repeat — new cycle' : 'Converted from lead',
+    });
+    return { dealId: created.id, bookingNo: created.bookingNo };
+  }
+
+  async create(user: RequestUser, dto: Record<string, unknown>) {
+    // #5 — ต้องมีข้อมูล agency ครบก่อนสร้าง Booking (กติกาเดียวกับ Plan/Call/LINE/Visit)
+    // _system: auto lead→deal linkage from Lead Registration must NOT be blocked by the agency gate
+    if (dto.agencyId && !dto._system && process.env.AGENCY_PROFILE_REQUIRED !== 'off') {
+      const ag = await this.prisma.agency.findUnique({ where: { id: String(dto.agencyId) } });
+      const missing = ag ? missingAgencyProfile(ag as never) : [];
+      if (missing.length) {
+        throw new BadRequestException({
+          message: `Please complete Agency Information before creating activities — missing: ${missing.join(', ')}`,
+          code: 'AGENCY_PROFILE_INCOMPLETE', agencyId: dto.agencyId, missing,
+        });
+      }
+    }
+    const num = (v: unknown) => (v === '' || v == null ? null : Number(v));
+    const str = (v: unknown) => (v == null ? null : String(v).trim() || null);
+    const stageKey = str(dto.stage) || 'open';
+    const stage = await this.prisma.dealStage.findUnique({ where: { key: stageKey } });
+    if (!stage) throw new BadRequestException(`Unknown stage "${stageKey}"`);
+
+    const bookingNo = await this.genBookingNo();
+    const created = await this.prisma.booking.create({
+      data: {
+        bookingNo,
+        status: stageKey,
+        stageChangedAt: new Date(),
+        reportStatus: str(dto.reportStatus),
+        dealName: str(dto.dealName),
+        customerName: str(dto.customerName),
+        customerPhone: str(dto.customerPhone),
+        agencyId: str(dto.agencyId),
+        projectName: str(dto.projectName),
+        leadId: str(dto.leadId),
+        saleId: str(dto.saleId) || user.id, // ไม่ระบุ → ผู้สร้างเป็นเซลส์
+        closerId: str(dto.closerId),
+        agencyStaffId: str(dto.agencyStaffId),
+        agentName: str(dto.agentName),
+        sellingPrice: num(dto.sellingPrice),
+        discount: num(dto.discount),
+        unitCount: dto.unitCount == null ? 1 : Math.max(1, Number(dto.unitCount) || 1),
+        // per-deal customer source / interest / quota + repeat marker (Customer Repeat)
+        customerSource: str(dto.customerSource),
+        isRepeat: dto.isRepeat === true || dto.isRepeat === 'true',
+        interestedProjects: Array.isArray(dto.interestedProjects) ? dto.interestedProjects.map(String) : undefined,
+        quotaCategory: str(dto.quotaCategory),
+        note: str(dto.note),
+        createdById: user.id,
+      },
+    });
+    void this.audit.log(user.id, 'create', 'deal', created.id, {
+      after: { stage: stageKey, customerName: created.customerName, bookingNo },
+      remark: 'Created new deal',
+    });
+    this.realtime.emitChange('deals', { id: created.id });
+    return created;
+  }
+
+  // ── resolve ชื่อพนักงาน → User (จับด้วย first-token เช่น "Anna Sale" → "Anna") ──
+  private async userFirstTokenMap(): Promise<Map<string, string>> {
+    const users = await this.prisma.user.findMany({ select: { id: true, name: true } });
+    const m = new Map<string, string>();
+    for (const u of users) {
+      const k = (u.name ?? '').trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+      if (k && !m.has(k)) m.set(k, u.id);
+    }
+    return m;
+  }
+  private resolveUserId(map: Map<string, string>, name?: string): string | null {
+    const k = (name ?? '').trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+    return k ? map.get(k) ?? null : null;
+  }
+
+  // ── Imported deals from Venio (จาก VenioDeal ที่ sync ไว้แล้ว → Booking) ──────────
+  // เทียบ stage Venio → stage เรา; กันซ้ำด้วย venioDealNo (idempotent, re-run ได้)
+  private mapVenioStage(raw: string | null, keys: Set<string>): string {
+    const s = (raw ?? '').toLowerCase();
+    const pick = (k: string, fb = 'open') => (keys.has(k) ? k : fb);
+    if (s.includes('won')) return pick('completed');
+    if (s.includes('cancel') || s.includes('missed') || s.includes('lost') || s.includes('reject')) return pick('cancelled');
+    if (s.includes('register')) return pick('register_only');
+    if (s.includes('quot')) return pick('sent_quotation');
+    if (s.includes('not meet')) return pick('not_meet_closer');
+    if (s.includes('meet')) return pick('meet_closer');
+    if (s.includes('follow') || s.includes('holding')) return pick('first_follow_up');
+    if (s.includes('reserv')) return pick(MERGED_STAGE);
+    if (s.includes('book')) return pick('booking');
+    if (s.includes('deposit')) return pick('deposit');
+    if (s.includes('contract')) return pick('contract');
+    if (s.includes('transfer')) return pick('transfer');
+    return 'open';
+  }
+
+  async importFromVenio(user: RequestUser, opts: { scope?: string }) {
+    const activeOnly = opts.scope === 'active';
+    const stageRows = await this.prisma.dealStage.findMany({ select: { key: true } });
+    const keys = new Set(stageRows.map((s) => s.key));
+
+    const venioDeals = await this.prisma.venioDeal.findMany({ take: 5000 });
+    if (!venioDeals.length) {
+      throw new BadRequestException('No Venio data yet — sync from the Venio menu first (import-deals)');
+    }
+    const userMap = await this.userFirstTokenMap(); // seller = พนักงานเรา → saleId
+
+    // ดีลที่เคย import แล้ว (กันซ้ำ)
+    const existing = await this.prisma.booking.findMany({
+      where: { venioDealNo: { in: venioDeals.map((v) => v.dealNo) } },
+      select: { id: true, venioDealNo: true, status: true, deletedAt: true },
+    });
+    const byNo = new Map(existing.map((b) => [b.venioDealNo!, b]));
+
+    const toCreate: any[] = [];
+    let updated = 0, skipped = 0, unlinked = 0;
+    const now = new Date();
+    const batch = await this.prisma.importBatch.create({
+      data: { entity: 'booking', source: 'venio_import', importedByUserId: user.id, totalCount: venioDeals.length },
+    }).catch(() => null);
+    // ข้อมูล import = legacy, ไม่นับใน report, เห็นเฉพาะผู้ import
+    const legacyTag = {
+      dataSource: 'venio_import', dataScope: 'legacy', reportEligible: false,
+      importedByUserId: user.id, importBatchId: batch?.id ?? null, importedAt: now,
+    };
+
+    for (const v of venioDeals) {
+      const status = this.mapVenioStage(v.stage, keys);
+      // ข้ามดีลปิดถ้าเลือกเฉพาะ active
+      const stageMeta = null; // (won/lost เช็คจาก mapped key)
+      void stageMeta;
+      if (activeOnly && (status === 'completed' || status === 'cancelled')) { skipped++; continue; }
+      if (!v.agencyId) unlinked++;
+
+      const prev = byNo.get(v.dealNo);
+      if (prev) {
+        if (prev.deletedAt) { skipped++; continue; } // ดีลที่ถูกลบ อย่าปลุกคืน
+        // re-import: Venio เป็นแหล่งจริง → อัปเดต value/probability/stage/agency/sale; คงฟิลด์ที่แก้ในระบบ
+        await this.prisma.booking.update({
+          where: { id: prev.id },
+          data: {
+            dealName: v.name, customerName: v.name, sellingPrice: v.value, probability: v.probability,
+            agencyId: v.agencyId ?? undefined, saleId: this.resolveUserId(userMap, v.seller ?? undefined),
+            agentName: null, // ล้างชื่อพนักงานที่เคยตั้งผิดใน agentName (สงวนไว้ให้เอเจนต์ค่าคอม)
+            status, stageChangedAt: prev.status !== status ? now : undefined,
+          },
+        });
+        updated++;
+      } else {
+        toCreate.push({
+          bookingNo: `VEN-${v.dealNo}`, venioDealNo: v.dealNo, source: 'venio',
+          status, stageChangedAt: now,
+          dealName: v.name, customerName: v.name, sellingPrice: v.value, probability: v.probability,
+          agencyId: v.agencyId, saleId: this.resolveUserId(userMap, v.seller ?? undefined),
+          note: `Imported from Venio — stage: ${v.stage ?? '-'}, seller: ${v.seller ?? '-'}`,
+          createdById: user.id,
+          ...legacyTag,
+        });
+      }
+    }
+
+    if (toCreate.length) {
+      await this.prisma.booking.createMany({ data: toCreate, skipDuplicates: true });
+    }
+    if (batch) await this.prisma.importBatch.update({ where: { id: batch.id }, data: { createdCount: toCreate.length, updatedCount: updated, skippedCount: skipped } }).catch(() => {});
+    void this.audit.log(user.id, 'create', 'deal', undefined, {
+      remark: `Imported deals from Venio (${opts.scope ?? 'all'})`,
+      after: { created: toCreate.length, updated, skipped, unlinked },
+    });
+    this.realtime.emitChange('deals', {});
+    return { totalVenio: venioDeals.length, created: toCreate.length, updated, skipped, unlinked };
+  }
+
+  // ── นำเข้าดีลจากไฟล์ DealSummary (Venio export) — ข้อมูลละเอียด resolve ครบ ──
+  async importRows(user: RequestUser, rows: any[]) {
+    if (!Array.isArray(rows) || !rows.length) throw new BadRequestException('No data to import');
+
+    const stageRows = await this.prisma.dealStage.findMany({ select: { key: true } });
+    const keys = new Set(stageRows.map((s) => s.key));
+
+    // ดัชนี resolve: agency by code, user by first-token ของชื่อ
+    const codes = [...new Set(rows.map((r) => (r.agencyCode ?? '').trim()).filter(Boolean))];
+    const agencies = codes.length
+      ? await this.prisma.agency.findMany({ where: { code: { in: codes } }, select: { id: true, code: true } })
+      : [];
+    const codeToAgency = new Map(agencies.map((a) => [a.code!, a.id]));
+
+    const userMap = await this.userFirstTokenMap();
+    const resolveUser = (name?: string) => this.resolveUserId(userMap, name);
+
+    const dealNos = rows.map((r) => (r.dealNo ?? '').trim()).filter(Boolean);
+    const existing = await this.prisma.booking.findMany({
+      where: { venioDealNo: { in: dealNos } },
+      select: { id: true, venioDealNo: true, status: true, deletedAt: true },
+    });
+    const byNo = new Map(existing.map((b) => [b.venioDealNo!, b]));
+
+    const now = new Date();
+    const parseDate = (v: any): Date | null => {
+      if (!v || v === '-') return null;
+      const d = new Date(v);
+      return isNaN(d.getTime()) ? null : d;
+    };
+    const clean = (v: any): string | null => {
+      const s = (v ?? '').toString().trim();
+      return s && s !== '-' ? s : null;
+    };
+
+    const toCreate: any[] = [];
+    let updated = 0, skipped = 0;
+    const unresolvedAgencies = new Set<string>();
+    const unresolvedEmployees = new Set<string>();
+    const batch = await this.prisma.importBatch.create({
+      data: { entity: 'booking', source: 'excel_import', importedByUserId: user.id, totalCount: rows.length },
+    }).catch(() => null);
+    // legacy tag เฉพาะแถวที่สร้างใหม่ (ไม่แตะ update — กันทับ activate)
+    const legacyTag = {
+      dataSource: 'excel_import', dataScope: 'legacy', reportEligible: false,
+      importedByUserId: user.id, importBatchId: batch?.id ?? null, importedAt: now,
+    };
+
+    for (const r of rows) {
+      const dealNo = (r.dealNo ?? '').trim();
+      if (!dealNo) { skipped++; continue; }
+      const status = this.mapVenioStage(r.stage, keys);
+      const agencyId = codeToAgency.get((r.agencyCode ?? '').trim()) ?? null;
+      if (!agencyId && clean(r.agencyName) && !/walk\s*in|online/i.test(r.agencyName)) unresolvedAgencies.add(`${r.agencyCode}=${r.agencyName}`);
+      const saleId = resolveUser(r.employeeName);
+      if (!saleId && clean(r.employeeName)) unresolvedEmployees.add(r.employeeName);
+      // closer = participant คนแรกที่ resolve ได้และไม่ใช่ตัว sale
+      const participants: string[] = Array.isArray(r.participants) ? r.participants : [];
+      let closerId: string | null = null;
+      for (const p of participants) { const id = resolveUser(p); if (id && id !== saleId) { closerId = id; break; } }
+
+      const projects = (clean(r.interest) ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+      const labels = (clean(r.labels) ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+      const isLost = status === 'cancelled';
+      const lostReason = isLost ? [clean(r.missedCategory), clean(r.missedReason)].filter(Boolean).join(' — ') || null : null;
+      const note = `Venio DealSummary — emp: ${clean(r.employeeName) ?? '-'}${clean(r.latestUpdate) ? ` · ${clean(r.latestUpdate)}` : ''}`;
+
+      const common = {
+        dealName: clean(r.buyerName), customerName: clean(r.buyerName),
+        sellingPrice: r.value != null && r.value !== '' ? Number(r.value) || 0 : null,
+        unitCount: r.quantity != null && Number(r.quantity) > 0 ? Number(r.quantity) : 1,
+        // saleId = พนักงานของเรา (Venio employee); resolve ไม่ได้ = null (ไม่โยนให้ importer)
+        saleId: saleId ?? null,
+        closerId: closerId ?? null,
+        // agentName = เอเจนต์ของ agency (จ่ายค่าคอม) — ไฟล์นี้ไม่มี จึงไม่ตั้ง; ชื่อพนักงานอยู่ใน note แล้ว
+        agentName: null,
+        projectName: projects[0] ?? null,
+        interestedProjects: projects,
+        unit: clean(r.unitNo),
+        probability: r.prob != null && r.prob !== '' ? Number(r.prob) || 0 : null,
+        labels,
+        lostReason,
+        // วันจริงจาก Venio → filter Date range ใช้งานได้จริง
+        createdAt: parseDate(r.createdDate) ?? undefined,   // Created Date
+        bookingDate: parseDate(r.dealDate),                 // Deal Date
+        expireDate: parseDate(r.expectedCloseDate),         // Expected Close Date
+        // Stage Changed ใช้ Close/Effective/Deal date (ดีลปิดเมื่อไหร่)
+        stageChangedAt: parseDate(r.closeDate) ?? parseDate(r.effectiveDate) ?? parseDate(r.dealDate) ?? now,
+        note,
+      };
+
+      const prev = byNo.get(dealNo);
+      if (prev) {
+        if (prev.deletedAt) { skipped++; continue; }
+        await this.prisma.booking.update({
+          where: { id: prev.id },
+          data: { ...common, agencyId: agencyId ?? undefined, status },
+        });
+        updated++;
+      } else {
+        toCreate.push({
+          bookingNo: `VEN-${dealNo}`, venioDealNo: dealNo, source: 'venio',
+          status, createdById: user.id,
+          ...common,
+          agencyId, // createMany ต้องเป็นค่า ไม่ใช่ undefined
+          ...legacyTag,
+        });
+      }
+    }
+
+    if (toCreate.length) await this.prisma.booking.createMany({ data: toCreate, skipDuplicates: true });
+    if (batch) await this.prisma.importBatch.update({ where: { id: batch.id }, data: { createdCount: toCreate.length, updatedCount: updated, skippedCount: skipped } }).catch(() => {});
+    void this.audit.log(user.id, 'create', 'deal', undefined, {
+      remark: 'Imported deals from Venio DealSummary file',
+      after: { created: toCreate.length, updated, skipped },
+    });
+    this.realtime.emitChange('deals', {});
+    return {
+      total: rows.length, created: toCreate.length, updated, skipped,
+      unresolvedAgencies: [...unresolvedAgencies].slice(0, 50),
+      unresolvedEmployees: [...unresolvedEmployees],
+    };
+  }
+
+  // ── ค้นลูกค้า (CustomerLead) เพื่อผูกกับดีล ────────────────────────────────
+  async leadSearch(q: string) {
+    const term = (q ?? '').trim();
+    if (term.length < 2) return [];
+    const rows = await this.prisma.customerLead.findMany({
+      where: {
+        OR: [
+          { name: { contains: term, mode: 'insensitive' } },
+          { firstName: { contains: term, mode: 'insensitive' } },
+          { lastName: { contains: term, mode: 'insensitive' } },
+          { phone: { contains: term } },
+        ],
+      },
+      select: { id: true, name: true, firstName: true, lastName: true, phone: true, primaryType: true },
+      take: 15,
+    });
+    return rows;
+  }
+
+  /** อ่าน/สร้างค่าตั้งต้นของหน้า Deals */
+  async getSettings() {
+    const row = await this.prisma.dealsSetting.findUnique({ where: { id: 'singleton' } }).catch(() => null);
+    return { startDate: row?.startDate ?? null, updatedAt: row?.updatedAt ?? null };
+  }
+
+  async updateSettings(user: RequestUser, body: { startDate?: string | null }) {
+    const raw = (body?.startDate ?? '').trim();
+    if (raw && !/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+      throw new BadRequestException('Start date must be in YYYY-MM-DD format');
+    }
+    const startDate = raw || null;
+    const saved = await this.prisma.dealsSetting.upsert({
+      where: { id: 'singleton' },
+      create: { id: 'singleton', startDate },
+      update: { startDate },
+    });
+    void this.audit.log(user.id, 'update', 'deals_settings', 'singleton', { after: { startDate } });
+    return { startDate: saved.startDate, updatedAt: saved.updatedAt };
+  }
+
+  /**
+   * ดีลที่เก่ากว่าวันเริ่มต้นไม่ต้องขึ้นบอร์ด/รายงาน — ข้อมูลยังอยู่ ไม่ได้ลบ
+   * นับจาก createdAt (วันที่ข้อมูลเข้าระบบ) ตรงกับตัวกรอง Date=Created บนหน้าจอ
+   */
+  private async startDateFilter(): Promise<{ gte: Date } | undefined> {
+    const { startDate } = await this.getSettings();
+    if (!startDate) return undefined;
+    const d = new Date(`${startDate}T00:00:00.000Z`);
+    return isNaN(d.getTime()) ? undefined : { gte: d };
+  }
+
+  /**
+   * Start-floor as a booking WHERE clause with the SAME "Created" semantics as the explicit
+   * Date=Created filter: the linked LEAD's created_at decides (fallback: the deal's own createdAt
+   * when it has no lead). Flooring on booking.createdAt alone let deals of PRE-floor customers
+   * leak in (booking row created after the floor from an old lead) — they landed in Open and made
+   * the default board/report disagree with an explicit From=<floor> filter.
+   */
+  private async startDateWhere(): Promise<Record<string, unknown> | undefined> {
+    const floor = await this.startDateFilter();
+    if (!floor) return undefined;
+    const leadIds = (await this.prisma.customerLead.findMany({ where: { createdAt: floor }, select: { id: true } })).map((l) => l.id);
+    return {
+      OR: [
+        ...(leadIds.length ? [{ leadId: { in: leadIds } }] : []),
+        { AND: [{ leadId: null }, { createdAt: floor }] },
+      ],
+    };
+  }
+
+  // ── Kanban board ───────────────────────────────────────────────────────
+  async board(user: RequestUser, f: {
+    owner?: string; saleId?: string; closerId?: string; agencyId?: string; project?: string;
+    q?: string; label?: string; nextAction?: string;
+    probability?: string; stages?: string; dateField?: string; dateFrom?: string; dateTo?: string;
+  }) {
+    const stages = await this.prisma.dealStage.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } });
+
+    const where: any = { deletedAt: null }; // ดีลที่ถูกลบไม่ขึ้นบอร์ดและไม่ถูกนับในยอด
+    const and: any[] = [];
+    // multi-assignee: a deal shows on every assigned Sales/Closer's board (via the linked lead's owner/closer lists)
+    if (!this.isManager(user)) and.push({ OR: await this.visibleOr(user.id) });
+    if (f.owner) and.push({ OR: await this.ownerOr(f.owner) }); // owner = sale หรือ closer
+    if (f.saleId) where.saleId = f.saleId;
+    if (f.closerId) where.closerId = f.closerId;
+    if (f.agencyId) where.agencyId = f.agencyId;
+    if (and.length) where.AND = and; // RBAC + owner filter (ประกอบกับ project/q ด้านล่าง)
+    if (f.label) where.labels = { has: f.label };
+    if (f.project) {
+      where.AND = [...(where.AND ?? []), { OR: [{ projectName: { contains: f.project, mode: 'insensitive' } }, { interestedProjects: { has: f.project } }] }];
+    }
+    if (f.q) {
+      // ค้นได้ทั้งชื่อลูกค้า / ชื่อดีล / เลขดีล / เบอร์ (สเปกข้อ 13)
+      const terms = f.q.toLowerCase().split(/\s+/).filter(Boolean);
+      where.AND = [
+        ...(where.AND ?? []),
+        ...terms.map((t) => ({
+          OR: [
+            { customerName: { contains: t, mode: 'insensitive' } },
+            { dealName: { contains: t, mode: 'insensitive' } },
+            { bookingNo: { contains: t, mode: 'insensitive' } },
+            { customerPhone: { contains: t } },
+            { projectName: { contains: t, mode: 'insensitive' } },
+          ],
+        })),
+      ];
+    }
+    const now = new Date();
+    if (f.nextAction === 'overdue') where.nextFollowUpAt = { lt: now };
+    else if (f.nextAction === 'upcoming') where.nextFollowUpAt = { gte: now };
+    else if (f.nextAction === 'none') where.nextFollowUpAt = null;
+
+    // label = 'none' → ดีลที่ไม่มี label เลย
+    if (f.label === '__none__') where.labels = { isEmpty: true };
+
+    // probability bucket (Very Low … Very High)
+    const PROB: Record<string, [number, number]> = { vlow: [0, 20], low: [21, 40], med: [41, 60], high: [61, 80], vhigh: [81, 100] };
+    if (f.probability && PROB[f.probability]) {
+      const [lo, hi] = PROB[f.probability];
+      where.probability = { gte: lo, lte: hi };
+    }
+
+    // stage multi-select (คั่นด้วย comma)
+    // Old values still arrive from bookmarks, saved filters and agency-mobile: 'holding' and
+    // 'reserve' are translated to the merged stage + sub status so those links keep finding data.
+    if (f.stages) {
+      const list = f.stages.split(',').map((s) => s.trim()).filter(Boolean);
+      if (list.length) {
+        const wanted = list.map((v) => normaliseStageFilter(v)!).filter(Boolean);
+        const plain = wanted.filter((w) => !w.subStatus).map((w) => w.stage);
+        const subs = [...new Set(wanted.filter((w) => w.subStatus).map((w) => w.subStatus!))];
+        const or: any[] = [];
+        if (plain.length) or.push({ status: { in: plain } });
+        if (subs.length) or.push({ status: MERGED_STAGE, subStatus: { in: subs } });
+        where.AND = [...(where.AND ?? []), or.length === 1 ? or[0] : { OR: or }];
+      }
+    }
+
+    // date range ตามชนิดวันที่ที่เลือก
+    if (f.dateFrom || f.dateTo) {
+      const range: any = {};
+      if (f.dateFrom) range.gte = new Date(f.dateFrom);
+      if (f.dateTo) range.lte = new Date(`${f.dateTo}T23:59:59`);
+      const dateField = f.dateField ?? 'created';
+      if (dateField === 'created') {
+        // #9 — "Created" ต้องนับจากวันสร้าง Lead จริง (lead.created_at) ไม่ใช่ createdAt ของ deal
+        // Booking ไม่มี relation ไป CustomerLead (มีแค่ leadId) → หา leadId ในช่วงก่อน แล้ว fallback
+        // สำหรับ deal ที่ไม่มี lead ให้ใช้ createdAt ของ deal เอง (deal import เก็บวันสร้างจากชีต)
+        const leadIds = (await this.prisma.customerLead.findMany({ where: { createdAt: range }, select: { id: true } })).map((l) => l.id);
+        (where.AND = where.AND ?? []).push({
+          OR: [
+            ...(leadIds.length ? [{ leadId: { in: leadIds } }] : []),
+            { AND: [{ leadId: null }, { createdAt: range }] },
+          ],
+        });
+      } else {
+        const field = ({ deal: 'bookingDate', expected: 'expireDate', stage: 'stageChangedAt' } as Record<string, string>)[dateField] ?? 'createdAt';
+        where[field] = range;
+      }
+    }
+
+    (where as any).dataScope = { not: 'legacy' };
+    // ตัดข้อมูลเก่าออกตามวันเริ่มต้นที่ตั้งไว้ (ใช้ AND กันชนกับตัวกรองวันที่ของผู้ใช้)
+    const startFloor = await this.startDateWhere();
+    if (startFloor) (where.AND = where.AND ?? []).push(startFloor);
+    const deals = await this.prisma.booking.findMany({ where, orderBy: { updatedAt: 'desc' }, take: 2000 });
+
+    // ชื่อ sale/closer/agency
+    const userIds = [...new Set(deals.flatMap((d) => [d.saleId, d.closerId]).filter(Boolean))] as string[];
+    const agencyIds = [...new Set(deals.map((d) => d.agencyId).filter(Boolean))] as string[];
+    // ลูกค้า (Lead) ที่ผูกกับดีล — เอาสถานะมาโชว์บนการ์ด ไม่งั้นสองฝั่งไม่เชื่อมกันเลย
+    const leadIds = [...new Set(deals.map((d) => d.leadId).filter(Boolean))] as string[];
+    const [users, agencies, leads] = await Promise.all([
+      userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [],
+      agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
+      leadIds.length ? this.prisma.customerLead.findMany({
+        where: { id: { in: leadIds } },
+        select: { id: true, name: true, status: true, dealStages: true, quotationStatus: true, ownerIds: true, closerIds: true, leadType: true },
+      }) : [],
+    ]);
+    const leadMap = new Map(leads.map((l) => [l.id, l]));
+    const uName = new Map(users.map((u) => [u.id, u.name]));
+    const aName = new Map(agencies.map((a) => [a.id, a.name]));
+    // All assigned Sales/Closers come from the LEAD's owner/closer lists (Employee ids) → resolve names
+    const empIds = [...new Set(leads.flatMap((l) => [...(l.ownerIds ?? []), ...(l.closerIds ?? [])]))] as string[];
+    const emps = empIds.length ? await this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, name: true } }) : [];
+    const empName = new Map(emps.map((e) => [e.id, e.name]));
+
+    // New vs Existing customer (D4): a deal's lead is "existing" if it has a WON booking OTHER than this deal.
+    const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })).map((s) => s.key);
+    const wonBk = leadIds.length && wonKeys.length
+      ? await this.prisma.booking.findMany({ where: { leadId: { in: leadIds }, deletedAt: null, status: { in: wonKeys } }, select: { id: true, leadId: true } })
+      : [];
+    const wonByLead = new Map<string, string[]>();
+    for (const b of wonBk) { if (!b.leadId) continue; const arr = wonByLead.get(b.leadId) ?? []; arr.push(b.id); wonByLead.set(b.leadId, arr); }
+    const customerKindOf = (d: (typeof deals)[number]): 'new' | 'existing' =>
+      (d.leadId ? wonByLead.get(d.leadId) ?? [] : []).some((wid) => wid !== d.id) ? 'existing' : 'new';
+
+    // Lead source for THIS deal: agency (has agency) → agency; else the deal's own source or the lead's leadType.
+    const sourceOfDeal = (d: (typeof deals)[number]): 'agency' | 'online' | 'walk_in' | 'other' => {
+      if (d.agencyId) return 'agency';
+      const raw = d.customerSource || (d.leadId ? leadMap.get(d.leadId)?.leadType ?? null : null);
+      return raw === 'online' ? 'online' : raw === 'agency' ? 'agency' : raw === 'walk_in' ? 'walk_in' : 'other';
+    };
+    const card = (d: (typeof deals)[number]) => ({
+      customerKind: customerKindOf(d),
+      isRepeat: d.isRepeat ?? false,
+      source: sourceOfDeal(d),
+      id: d.id, bookingNo: d.bookingNo, dealName: d.dealName, stage: d.status,
+      subStatus: d.subStatus, // Phase 1 — Holding vs Reservation inside the merged column
+      customerName: d.customerName, customerPhone: d.customerPhone,
+      agencyId: d.agencyId, agencyName: d.agencyId ? aName.get(d.agencyId) ?? null : null,
+      agentName: d.agentName ?? null, // เอเจนต์ผู้แนะนำ (จ่ายค่าคอม)
+      projects: [...new Set([...(d.interestedProjects ?? []), ...(d.projectName ? [d.projectName] : [])])],
+      saleId: d.saleId, saleName: d.saleId ? uName.get(d.saleId) ?? null : null,
+      closerId: d.closerId, closerName: d.closerId ? uName.get(d.closerId) ?? null : null,
+      // ── ALL assigned Sales/Closers (multi-assignee) — from the lead's owner/closer lists ──
+      assignedSales: (() => {
+        const l = d.leadId ? leadMap.get(d.leadId) : null;
+        if (l?.ownerIds?.length) return l.ownerIds.map((id) => ({ id, name: empName.get(id) ?? '—' }));
+        return d.saleId ? [{ id: d.saleId, name: uName.get(d.saleId) ?? '—' }] : [];
+      })(),
+      assignedClosers: (() => {
+        const l = d.leadId ? leadMap.get(d.leadId) : null;
+        if (l?.closerIds?.length) return l.closerIds.map((id) => ({ id, name: empName.get(id) ?? '—' }));
+        return d.closerId ? [{ id: d.closerId, name: uName.get(d.closerId) ?? '—' }] : [];
+      })(),
+      unitCount: d.unitCount ?? 1,
+      value: (d.sellingPrice ?? 0) - (d.discount ?? 0),
+      labels: d.labels ?? [],
+      probability: d.probability,
+      nextFollowUpAt: d.nextFollowUpAt,
+      overdue: !!d.nextFollowUpAt && d.nextFollowUpAt < now,
+      updatedAt: d.updatedAt,
+      // ── เชื่อมกับ Leads ──
+      leadId: d.leadId ?? null,
+      lead: d.leadId && leadMap.get(d.leadId)
+        ? {
+            id: d.leadId,
+            name: leadMap.get(d.leadId)!.name,
+            status: leadMap.get(d.leadId)!.status,
+            stages: leadMap.get(d.leadId)!.dealStages ?? [],
+            quotationStatus: leadMap.get(d.leadId)!.quotationStatus,
+          }
+        : null,
+    });
+
+    const byStage = new Map<string, ReturnType<typeof card>[]>();
+    for (const d of deals) {
+      if (!byStage.has(d.status)) byStage.set(d.status, []);
+      byStage.get(d.status)!.push(card(d));
+    }
+
+    const columns = stages.map((s) => {
+      const list = byStage.get(s.key) ?? [];
+      return {
+        ...s,
+        deals: list,
+        count: list.length,                                        // จำนวน deal
+        units: list.reduce((n, d) => n + (d.unitCount || 0), 0),   // จำนวน unit
+        value: list.reduce((n, d) => n + (d.value || 0), 0),       // มูลค่ารวม
+      };
+    });
+    // ดีลที่ stage ไม่ตรงกับ column ไหนเลย (เช่น stage ถูกปิดใช้งาน) — อย่าให้หายเงียบ
+    const known = new Set(stages.map((s) => s.key));
+    const orphans = deals.filter((d) => !known.has(d.status)).map(card);
+
+    return {
+      columns,
+      orphans,
+      totals: {
+        count: deals.length,
+        units: deals.reduce((n, d) => n + (d.unitCount || 0), 0),
+        value: deals.reduce((n, d) => n + ((d.sellingPrice ?? 0) - (d.discount ?? 0)), 0),
+      },
+    };
+  }
+
+  // #10 — Closed Deals module: ดีลที่ปิดแล้ว (won) แยกออกจาก Kanban + search/filter/stats
+  async closedDeals(user: RequestUser, f: { q?: string; owner?: string; agencyId?: string; from?: string; to?: string; status?: string }) {
+    const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })).map((s) => s.key);
+    const lostKeys = (await this.prisma.dealStage.findMany({ where: { isLost: true }, select: { key: true } })).map((s) => s.key);
+    const statusKeys = f.status === 'lost' ? lostKeys : f.status === 'all' ? [...wonKeys, ...lostKeys] : wonKeys;
+    const where: any = { deletedAt: null, status: { in: statusKeys.length ? statusKeys : ['completed'] } };
+    const and: any[] = [];
+    if (!this.isManager(user)) and.push({ OR: await this.visibleOr(user.id) });
+    if (f.owner) and.push({ OR: await this.ownerOr(f.owner) });
+    if (f.agencyId) where.agencyId = f.agencyId;
+    if (f.q) {
+      const terms = f.q.toLowerCase().split(/\s+/).filter(Boolean);
+      and.push({ AND: terms.map((t) => ({ OR: [{ dealName: { contains: t, mode: 'insensitive' } }, { customerName: { contains: t, mode: 'insensitive' } }, { bookingNo: { contains: t, mode: 'insensitive' } }] })) });
+    }
+    if (f.from || f.to) {
+      const range: any = {};
+      if (f.from) range.gte = new Date(f.from);
+      if (f.to) range.lte = new Date(`${f.to}T23:59:59`);
+      where.stageChangedAt = range; // วันที่ปิดดีล
+    }
+    if (and.length) where.AND = and;
+
+    const deals = await this.prisma.booking.findMany({ where, orderBy: { stageChangedAt: 'desc' }, take: 3000 });
+    const userIds = [...new Set(deals.flatMap((d) => [d.saleId, d.closerId]).filter(Boolean))] as string[];
+    const agencyIds = [...new Set(deals.map((d) => d.agencyId).filter(Boolean))] as string[];
+    const [users, agencies] = await Promise.all([
+      userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [],
+      agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
+    ]);
+    const uName = new Map(users.map((u) => [u.id, u.name]));
+    const aName = new Map(agencies.map((a) => [a.id, a.name]));
+    const wonSet = new Set(wonKeys);
+    const items = deals.map((d) => ({
+      id: d.id, bookingNo: d.bookingNo, dealName: d.dealName, stage: d.status,
+      subStatus: d.subStatus, // Phase 1 — Holding vs Reservation inside the merged column
+      outcome: wonSet.has(d.status) ? 'won' : 'lost',
+      customerName: d.customerName, customerPhone: d.customerPhone,
+      agencyName: d.agencyId ? aName.get(d.agencyId) ?? null : null,
+      saleName: d.saleId ? uName.get(d.saleId) ?? null : null,
+      closerName: d.closerId ? uName.get(d.closerId) ?? null : null,
+      projectName: d.projectName ?? null,
+      units: d.unitCount ?? 1,
+      value: (d.sellingPrice ?? 0) - (d.discount ?? 0),
+      reason: d.lostReason ?? null,
+      closedAt: d.stageChangedAt, createdAt: d.createdAt,
+    }));
+    const won = items.filter((i) => i.outcome === 'won');
+    const stats = {
+      total: items.length,
+      won: won.length,
+      lost: items.length - won.length,
+      value: won.reduce((n, i) => n + (i.value || 0), 0),
+      units: won.reduce((n, i) => n + (i.units || 0), 0),
+    };
+    return { items, stats };
+  }
+
+  // #10 / HR-00040 — restore a closed deal back into the pipeline (managers only)
+  async restoreDeal(user: RequestUser, id: string) {
+    if (!this.isManager(user)) throw new NotFoundException('Only Management can restore deals');
+    const deal = await this.prisma.booking.findUnique({ where: { id }, select: { id: true } });
+    if (!deal) throw new NotFoundException('Deal not found');
+    return this.prisma.booking.update({
+      where: { id },
+      data: { status: 'open', stageChangedAt: new Date(), lostReason: null },
+    });
+  }
+
+
+  // ── Phase 1 · Convert to Sold Deal ─────────────────────────────────────────
+  /**
+   * What the wizard needs to draw itself, and what is still missing on this deal.
+   * Agents come back filtered to the chosen agency — the same filter the server enforces.
+   */
+  async soldDealContext(user: RequestUser, id: string, agencyId?: string) {
+    const deal = await this.prisma.booking.findUnique({ where: { id } });
+    if (!deal || deal.deletedAt) throw new NotFoundException('Deal not found');
+    const [agencies, agents, units] = await Promise.all([
+      this.prisma.agency.findMany({ where: { status: 'active' }, select: { id: true, name: true, code: true }, orderBy: { name: 'asc' } }),
+      agencyId
+        ? this.prisma.agencyStaff.findMany({ where: { agencyId }, select: { id: true, name: true, phone: true, agencyId: true }, orderBy: { name: 'asc' } })
+        : Promise.resolve([]),
+      deal.projectName
+        ? this.prisma.unit.findMany({
+            where: { project: deal.projectName, OR: [{ status: 'available' }, { bookingId: id }] },
+            select: { id: true, room: true, roomType: true, status: true, priceTC: true, bookingId: true },
+            orderBy: { room: 'asc' }, take: 500,
+          })
+        : Promise.resolve([]),
+    ]);
+    return {
+      deal: {
+        id: deal.id, bookingNo: deal.bookingNo, customerName: deal.customerName, projectName: deal.projectName,
+        unit: deal.unit, unitId: deal.unitId, sellingPrice: deal.sellingPrice, saleId: deal.saleId, closerId: deal.closerId,
+        agencyId: deal.agencyId, agencyStaffId: deal.agencyStaffId, quotaCategory: deal.quotaCategory,
+        contractDate: deal.contractDate, contractNo: deal.contractNo, specialRequest: deal.specialRequest,
+        contractFileUrl: deal.contractFileUrl, status: deal.status, subStatus: deal.subStatus, soldAt: deal.soldAt,
+      },
+      quotaCategories: QUOTA_CATEGORIES,
+      agencies,
+      agents,
+      units,
+      missing: missingForSoldDeal({
+        customerName: deal.customerName, unitId: deal.unitId, unitLabel: deal.unit, sellingPrice: deal.sellingPrice,
+        leadSource: deal.agencyId ? 'agency' : null, saleId: deal.saleId, closerId: deal.closerId,
+        agencyId: deal.agencyId, agencyStaffId: deal.agencyStaffId, contractDate: deal.contractDate?.toISOString().slice(0, 10) ?? null,
+        quotaCategory: deal.quotaCategory, confirmed: false,
+      }),
+      // Payment plans arrive in Phase 2 (Financial); step 4 is informational until then.
+      paymentPlans: [] as { id: string; name: string }[],
+    };
+  }
+
+  /**
+   * Create the Sold Deal. Everything in ONE transaction — the deal, the unit, the timeline entry and
+   * the status history. If any part fails the whole thing rolls back, so a half-made sale cannot exist.
+   *
+   * Refusals are specific ("Contract Date — go to step 3"), never "Something went wrong".
+   * The deal number continues the existing bookingNo sequence; no second counter is started.
+   */
+  async convertToSoldDeal(user: RequestUser, id: string, body: SoldDealInput & { reason?: string }) {
+    const before = await this.prisma.booking.findUnique({ where: { id } });
+    if (!before || before.deletedAt) throw new NotFoundException('Deal not found');
+    if (!this.isManager(user) && before.saleId !== user.id && before.closerId !== user.id && before.createdById !== user.id) {
+      throw new BadRequestException('This is not your deal');
+    }
+    if (before.soldAt) throw new BadRequestException(`This deal was already converted on ${before.soldAt.toISOString().slice(0, 10)}`);
+
+    // Direct sale → agency and agent are cleared, not merely hidden in the UI
+    const input = clearAgencyWhenDirect({
+      ...body,
+      customerName: body.customerName ?? before.customerName,
+      unitId: body.unitId ?? before.unitId,
+      unitLabel: body.unitLabel ?? before.unit,
+      sellingPrice: body.sellingPrice ?? before.sellingPrice,
+      saleId: body.saleId ?? before.saleId,
+      closerId: body.closerId ?? before.closerId,
+    });
+
+    const missing = missingForSoldDeal(input);
+    if (missing.length) throw new BadRequestException(conversionError(missing));
+
+    // the agent must belong to the chosen agency — checked here, not by filtering the dropdown
+    if (input.agencyStaffId) {
+      const staff = await this.prisma.agencyStaff.findUnique({ where: { id: input.agencyStaffId }, select: { id: true, agencyId: true } });
+      if (!staff) throw new BadRequestException('That agent no longer exists');
+      const mismatch = agentMismatch(input.agencyId ?? null, staff);
+      if (mismatch) throw new BadRequestException(mismatch);
+    }
+
+    // a unit held by another deal is blocked on the server
+    const unit = input.unitId
+      ? await this.prisma.unit.findUnique({ where: { id: input.unitId }, select: { id: true, status: true, bookingId: true, room: true } })
+      : null;
+    if (input.unitId && !unit) throw new BadRequestException('That unit no longer exists');
+    const blocked = unitBlockedBy(unit, id);
+    if (blocked) throw new BadRequestException(blocked);
+
+    const wonStage = await this.prisma.dealStage.findFirst({ where: { isWon: true, isActive: true }, orderBy: { sortOrder: 'asc' } });
+    const stage = wonStage?.key ?? 'completed';
+    const now = new Date();
+
+    const deal = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.booking.update({
+        where: { id },
+        data: {
+          status: stage,
+          funnelStage: stage,
+          subStatus: null, // the merged stage is behind it now
+          reportStatus: reportStatusForStage(stage) ?? undefined,
+          stageChangedAt: now,
+          soldAt: now,
+          customerName: input.customerName ?? undefined,
+          unitId: input.unitId ?? null,
+          unit: unit?.room ?? input.unitLabel ?? undefined,
+          sellingPrice: input.sellingPrice ?? undefined,
+          saleId: input.saleId ?? undefined,
+          closerId: input.closerId ?? undefined,
+          agencyId: input.agencyId ?? null,
+          agencyStaffId: input.agencyStaffId ?? null,
+          quotaCategory: input.quotaCategory ?? undefined,
+          contractDate: input.contractDate ? new Date(input.contractDate) : undefined,
+          contractNo: input.contractNo?.trim() || null,
+          specialRequest: input.specialRequest?.trim() || null,
+          contractFileUrl: input.contractFileUrl?.trim() || null,
+        },
+      });
+
+      // the unit becomes Sold — no existing path does this from /deals (CODE_AUDIT H3)
+      if (input.unitId) {
+        await tx.unit.update({ where: { id: input.unitId }, data: { status: 'sold', bookingId: id } });
+      }
+
+      await tx.leadStatusHistory.create({
+        data: {
+          bookingId: id, leadId: before.leadId,
+          oldStage: before.status, oldSubStatus: before.subStatus,
+          newStage: stage, newSubStatus: null,
+          reason: body.reason?.trim() || 'Converted to Sold Deal',
+          changedById: user.id,
+        },
+      });
+
+      await tx.dealTimeline.create({
+        data: {
+          entity: 'deal', entityId: id, type: 'status_changed',
+          message: `Sold Deal created — ${updated.bookingNo}`,
+          meta: {
+            unit: unit?.room ?? input.unitLabel ?? null,
+            sellingPrice: input.sellingPrice ?? null,
+            quotaCategory: input.quotaCategory ?? null,
+            leadSource: input.leadSource ?? null,
+          } as never,
+          actorId: user.id,
+        },
+      });
+
+      if (before.leadId) {
+        await tx.customerLead.updateMany({ where: { id: before.leadId, primaryType: { not: 'customer' } }, data: { primaryType: 'customer' } });
+      }
+      return updated;
+    });
+
+    void this.audit.log(user.id, 'update', 'deal', id, {
+      changes: ['soldDeal'],
+      before: { stage: before.status, subStatus: before.subStatus, unitId: before.unitId },
+      after: { stage, unitId: input.unitId ?? null, contractNo: input.contractNo ?? null },
+      remark: `Converted to Sold Deal ${deal.bookingNo}`,
+    });
+    this.realtime.emitChange('deals', { id });
+    this.realtime.emitChange('units');
+
+    // Phase 3 — a sold deal starts its commission entries. Only what is already stated on the deal
+    // (the agency rate) is created, in `calculated`; nothing advances on its own and nothing here
+    // can fail the conversion, which has already been committed above.
+    await this.commission.onDealSold(id, user).catch((e) =>
+      this.logger.warn(`commission entries not created for ${id}: ${(e as Error).message}`),
+    );
+    return { id: deal.id, bookingNo: deal.bookingNo, status: deal.status, soldAt: deal.soldAt };
+  }
+
+  // ── ลากเปลี่ยน stage ────────────────────────────────────────────────────
+  /**
+   * Move a deal to another stage.
+   *
+   * Phase 1: dropping a card on the merged Holding / Reservation column cannot infer which of the
+   * two it is, so the sub status must be supplied — the board opens the Change Status modal and
+   * asks. Guessing is exactly how the two get mixed up and the conversion figures stop meaning
+   * anything. Old values ('holding' / 'reserve') are still accepted and translated.
+   */
+  async moveStage(user: RequestUser, id: string, stage: string, reason?: string, subStatus?: string) {
+    // a bookmarked or mobile-app call may still send the retired keys
+    const wanted = normaliseStageFilter(stage)!;
+    stage = wanted.stage;
+    if (!subStatus && wanted.subStatus) subStatus = wanted.subStatus;
+
+    const target = await this.prisma.dealStage.findUnique({ where: { key: stage } });
+    if (!target) throw new BadRequestException(`Unknown stage "${stage}"`);
+    if (needsSubStatus(stage) && !isSubStatus(subStatus)) {
+      throw new BadRequestException('Choose Holding or Reservation for this deal');
+    }
+    const before = await this.prisma.booking.findUnique({ where: { id } });
+    if (!before || before.deletedAt) throw new NotFoundException('Deal not found'); // ดีลที่ลบแล้วห้ามย้าย
+    if (!this.isManager(user) && before.saleId !== user.id && before.closerId !== user.id && before.createdById !== user.id) {
+      throw new BadRequestException('This is not your deal');
+    }
+    if (before.status === stage && (!needsSubStatus(stage) || before.subStatus === subStatus)) return before;
+
+    const lostReason = reason?.trim() || null;
+    // a lost deal must say why — enforced here, not only in the dialog
+    if (target.isLost && !lostReason) throw new BadRequestException('Please give the reason this deal was lost');
+    // Kanban → Follow-up/Report Status (reverse of the lead → deal sync), via the canonical mapping.
+    const nextSub = needsSubStatus(stage) ? (subStatus as string) : null;
+    const rs = reportStatusForStage(stage, nextSub);
+    const updated = await this.prisma.booking.update({
+      where: { id },
+      data: {
+        status: stage,
+        funnelStage: stage,
+        subStatus: nextSub,
+        stageChangedAt: new Date(),
+        // Keep the deal's own reportStatus consistent with the new stage so the deal drawer shows it
+        // (and a later save can't map a stale status back). Only when the stage maps to a report status.
+        ...(rs ? { reportStatus: rs } : {}),
+        // เก็บเหตุผลตอนแพ้; ออกจาก lost แล้วล้างทิ้ง
+        lostReason: target.isLost ? lostReason : null,
+      },
+    });
+    // Also reflect the new stage on the linked customer/lead so its side panel matches the board.
+    if (before.leadId && rs) {
+      await this.prisma.customerLead.updateMany({
+        where: { id: before.leadId, reportStatus: { not: rs } },
+        data: { reportStatus: rs },
+      }).catch(() => null);
+    }
+    // Won deal → promote the linked lead to "customer" (drives the Customer Repeat button for returning buyers).
+    if (before.leadId && target.isWon) {
+      await this.prisma.customerLead.updateMany({
+        where: { id: before.leadId, primaryType: { not: 'customer' } },
+        data: { primaryType: 'customer' },
+      }).catch(() => null);
+    }
+
+    // Phase 1 — status-change history. Insert only; a past row is never updated.
+    await this.prisma.leadStatusHistory.create({
+      data: {
+        bookingId: id,
+        leadId: before.leadId,
+        oldStage: before.status,
+        oldSubStatus: before.subStatus,
+        newStage: stage,
+        newSubStatus: nextSub,
+        reason: lostReason,
+        changedById: user.id,
+      },
+    }).catch(() => null);
+
+    // สเปกข้อ 28 — ทุกการเปลี่ยน stage ต้องบันทึกไว้ตรวจย้อนหลัง
+    void this.audit.log(user.id, 'update', 'deal', id, {
+      changes: ['stage'],
+      before: { stage: before.status },
+      after: { stage, ...(target.isLost && lostReason ? { lostReason } : {}) },
+      remark: `Moved stage: ${before.status} → ${stage}` + (target.isLost && lostReason ? ` (reason: ${lostReason})` : ''),
+    });
+    this.realtime.emitChange('deals', { id });
+
+    // แจ้งเตือนเมื่อดีลเข้า stage ปิด (won/lost) — ส่ง in-app ให้เจ้าของดีลเท่านั้น
+    // (เจ้าของ = sale/closer ของดีลนั้น ไม่ใช่ broadcast หาสตาฟทั้งteam)
+    if (target.isWon || target.isLost) {
+      const owners = [...new Set([before.saleId, before.closerId].filter((x) => x && x !== user.id))] as string[];
+      const name = before.customerName || before.dealName || before.bookingNo || 'deal';
+      const title = target.isWon ? `🎉 Deal won: ${name}` : `❌ Deal lost: ${name}`;
+      const body = `Moved to stage "${target.label}" by ${user.name ?? 'team'}`;
+      for (const uid of owners) {
+        void this.notify.createInApp(uid, title, body, 'deal_stage', '/deals').catch(() => {});
+      }
+    }
+    return updated;
+  }
+
+  // ── Deal detail + timeline ──────────────────────────────────────────────
+  async detail(user: RequestUser, id: string) {
+    const d = await this.prisma.booking.findUnique({ where: { id } });
+    if (!d || d.deletedAt) throw new NotFoundException('Deal not found');
+    await this.assertDealAccess(user, d);
+
+    const userIds = [d.saleId, d.closerId, d.createdById, d.deletedById].filter(Boolean) as string[];
+    const [stage, users, agency, tasks, logs, lead] = await Promise.all([
+      this.prisma.dealStage.findUnique({ where: { key: d.status } }),
+      userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [],
+      d.agencyId ? this.prisma.agency.findUnique({ where: { id: d.agencyId }, select: { id: true, name: true, code: true } }) : null,
+      // งานที่ผูกกับดีลนี้ (รวม Next Follow-up ที่ระบบสร้างให้)
+      this.prisma.task.findMany({ where: { dealId: id }, orderBy: { dueDate: 'asc' } }),
+      // timeline = audit log ของดีล (สร้าง/ย้าย stage/แก้ไข/ลบ)
+      this.prisma.auditLog.findMany({
+        where: { entity: 'deal', entityId: id },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+        include: { user: { select: { id: true, name: true } } },
+      }),
+      // ลูกค้าที่ผูกไว้ (leadId) — โชว์ชื่อ/เบอร์/ประวัติติดต่อล่าสุด
+      d.leadId
+        ? this.prisma.customerLead.findUnique({
+            where: { id: d.leadId },
+            select: { id: true, name: true, firstName: true, lastName: true, phone: true, mobile: true, email: true,
+              primaryType: true, status: true, source: true, tags: true, ownerIds: true, closerIds: true,
+              languageTag: true, nationality: true,
+              lastContactedAt: true, nextFollowUpAt: true, createdAt: true },
+          })
+        : null,
+    ]);
+    // เฟส 2 — Timeline เดียว: กิจกรรมของ Lead มารวมกับของ Deal
+    const leadActs = d.leadId ? await this.leadActivity(d.leadId) : [];
+    // Sales/Closer reassignments on the linked lead → show in the shared timeline (before → after, names)
+    const leadReassigns = d.leadId
+      ? await this.prisma.auditLog.findMany({
+          where: { entity: 'customer_lead', entityId: d.leadId, action: 'assign' },
+          orderBy: { createdAt: 'desc' }, take: 30,
+          include: { user: { select: { name: true } } },
+        }).catch(() => [] as any[])
+      : [];
+    const leadRecords = d.leadId ? await this.leadRecordsGrouped(d.leadId) : null;
+    const uName = new Map(users.map((u) => [u.id, u.name]));
+
+    return {
+      deal: {
+        ...d,
+        value: (d.sellingPrice ?? 0) - (d.discount ?? 0),
+        stageLabel: stage?.label ?? d.status,
+        saleName: d.saleId ? uName.get(d.saleId) ?? null : null,
+        closerName: d.closerId ? uName.get(d.closerId) ?? null : null,
+        agency,
+      },
+      lead, // ลูกค้าที่ผูกไว้ (null ถ้ายังไม่ผูก)
+      tasks,
+      timeline: [
+        ...logs.map((l) => ({
+          id: l.id, source: 'deal' as const, kind: l.action, label: l.action,
+          at: l.createdAt, by: l.user?.name ?? null,
+          detail: (l.metadata ?? null) as Record<string, unknown> | null,
+          summary: null as string | null, status: null as string | null,
+        })),
+        ...leadActs.map((a) => ({
+          id: a.id, source: a.source, kind: a.kind, label: a.label,
+          at: a.at, by: null as string | null, detail: null as Record<string, unknown> | null,
+          summary: a.summary, status: a.status,
+        })),
+        ...leadReassigns.map((l) => {
+          const m = (l.metadata ?? {}) as { sales?: string; closer?: string };
+          const parts = [m.sales ? `Sales: ${m.sales}` : '', m.closer ? `Closer: ${m.closer}` : ''].filter(Boolean).join(' · ');
+          return {
+            id: 'ra-' + l.id, source: 'lead' as const, kind: 'reassign', label: 'Reassigned',
+            at: l.createdAt, by: l.user?.name ?? null, detail: null as Record<string, unknown> | null,
+            summary: parts, status: null as string | null,
+          };
+        }),
+      ].sort((x, y) => new Date(y.at).getTime() - new Date(x.at).getTime()),
+      // นับกิจกรรมของ lead แยกตามชนิด (ให้ deal เห็นว่ามี task/doc/quotation ค้างมาจาก lead)
+      leadActivityCount: leadActs.reduce((m: Record<string, number>, a) => {
+        m[a.kind] = (m[a.kind] ?? 0) + 1; return m;
+      }, {}),
+      leadRecords, // Tasks/Notes/Documents/Appointments ที่แชร์จาก lead
+    };
+  }
+
+  // ── แก้ไขข้อมูลดีล (objection, next follow-up, commission ฯลฯ) ──────────────
+  async update(user: RequestUser, id: string, dto: Record<string, unknown>) {
+    const before = await this.prisma.booking.findUnique({ where: { id } });
+    if (!before || before.deletedAt) throw new NotFoundException('Deal not found');
+    if (!this.isManager(user) && before.saleId !== user.id && before.closerId !== user.id && before.createdById !== user.id) {
+      throw new BadRequestException('This is not your deal');
+    }
+
+    const num = (v: unknown) => (v === '' || v == null ? null : Number(v));
+    const str = (v: unknown) => (v == null ? null : String(v).trim() || null);
+    const data: Record<string, unknown> = {};
+    const changes: string[] = [];
+    const set = (k: string, v: unknown) => {
+      if (dto[k] === undefined) return;
+      data[k] = v;
+      if ((before as any)[k] !== v) changes.push(k);
+    };
+    set('dealName', str(dto.dealName));
+    set('quotaCategory', str(dto.quotaCategory)); // CRM 360 Demand — Thai Quota / Thai Company / Sap-Ing-Sith / Lease-hold / Foreign Quota
+    set('reportStatus', str(dto.reportStatus)); // Follow-up / Report Status ที่ Sales เลือก
+    // Auto-move the card to the matching Kanban bucket when Follow-up/Report Status changes
+    if (dto.reportStatus !== undefined) {
+      const stage = RS_TO_STAGE[str(dto.reportStatus) ?? ''];
+      if (stage && stage !== before.status) {
+        data.status = stage;
+        data.stageChangedAt = new Date();
+        if (!changes.includes('status')) changes.push('status');
+      }
+    }
+    set('objection', str(dto.objection));
+    set('probabilityNote', str(dto.probabilityNote));
+    set('customerPhone', str(dto.customerPhone));
+    set('closerId', str(dto.closerId));
+    set('leadId', str(dto.leadId)); // ผูก/ยกเลิกผูกลูกค้า
+    set('agencyStaffId', str(dto.agencyStaffId)); // เอเจนต์ผู้แนะนำ (จ่ายค่าคอม)
+    set('agentName', str(dto.agentName));
+    set('agentPhone', str(dto.agentPhone)); // Agency Salesperson contact
+    set('probability', num(dto.probability));
+    set('commissionPct', num(dto.commissionPct));
+    set('cashback', num(dto.cashback));
+    set('cashBonus', num(dto.cashBonus));
+    set('unitCount', dto.unitCount === undefined ? undefined : Math.max(1, Number(dto.unitCount) || 1));
+    if (dto.labels !== undefined) set('labels', Array.isArray(dto.labels) ? dto.labels.map(String) : []);
+    if (dto.interestedProjects !== undefined) set('interestedProjects', Array.isArray(dto.interestedProjects) ? dto.interestedProjects.map(String) : []);
+    if (dto.nextFollowUpAt !== undefined) set('nextFollowUpAt', dto.nextFollowUpAt ? new Date(dto.nextFollowUpAt as string) : null);
+    // โอน/เปลี่ยนผู้รับผิดชอบ (เซลส์) และย้าย agency — เฉพาะ manager+ (เป็นการโอนกรรมสิทธิ์ดีล)
+    if (this.isManager(user)) {
+      set('saleId', str(dto.saleId));
+      set('agencyId', str(dto.agencyId));
+    }
+
+    // Nationality + Language live on the linked customer (edited here in the deal dialog). Write them
+    // straight to the CustomerLead — independently of the deal-column changes above, so a nationality/
+    // language-only edit still persists (and shows on the customer's Overview).
+    if (before.leadId && (dto.nationality !== undefined || dto.languageTag !== undefined)) {
+      const leadData: Record<string, unknown> = {};
+      if (dto.nationality !== undefined) leadData.nationality = str(dto.nationality);
+      if (dto.languageTag !== undefined) leadData.languageTag = str(dto.languageTag);
+      if (Object.keys(leadData).length) {
+        await this.prisma.customerLead.update({ where: { id: before.leadId }, data: leadData }).catch(() => {});
+      }
+    }
+
+    if (!changes.length) return this.detail(user, id);
+
+    const updated = await this.prisma.booking.update({ where: { id }, data });
+
+    // DEAL-PHONE-SYNC: push a non-empty customer-phone edit back to the linked customer, keeping the two
+    // in sync. A blank does NOT wipe the customer's saved number (last non-empty edit wins).
+    if (changes.includes('customerPhone') && updated.leadId && updated.customerPhone) {
+      await this.prisma.customerLead.update({ where: { id: updated.leadId }, data: { phone: updated.customerPhone } }).catch(() => {});
+    }
+
+    // Next Follow-up → สร้าง/อัปเดต Task อัตโนมัติ (สเปกข้อ 8)
+    if (changes.includes('nextFollowUpAt')) {
+      await this.syncFollowUpTask(user, updated).catch((e) =>
+        this.logger.warn(`syncFollowUpTask(${id}) failed: ${(e as Error).message}`),
+      );
+    }
+
+    void this.audit.log(user.id, 'update', 'deal', id, {
+      changes,
+      before: Object.fromEntries(changes.map((k) => [k, (before as any)[k]])),
+      after: Object.fromEntries(changes.map((k) => [k, (data as any)[k]])),
+    });
+    this.realtime.emitChange('deals', { id });
+    return this.detail(user, id);
+  }
+
+  /**
+   * ผูก Next Follow-up ของดีลกับ Task 1 ใบ (ต่อดีล)
+   * - เจ้าของงาน = Employee ของ sale (ถ้าไม่มี ใช้ของผู้แก้ไข) — ถ้าไม่มี Employee เลย ข้าม
+   * - ล้างวันนัด → cancel Task ที่ค้าง
+   */
+  private async syncFollowUpTask(user: RequestUser, deal: { id: string; nextFollowUpAt: Date | null; saleId: string | null; agencyId: string | null; customerName: string | null; bookingNo: string | null }) {
+    const existing = await this.prisma.task.findFirst({
+      where: { dealId: deal.id, type: 'auto', status: { notIn: ['done', 'cancelled'] } },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!deal.nextFollowUpAt) {
+      if (existing) await this.prisma.task.update({ where: { id: existing.id }, data: { status: 'cancelled', reason: 'Cancelled deal follow-up' } });
+      return;
+    }
+
+    // หา Employee เจ้าของงาน: sale ก่อน แล้วค่อยผู้แก้ไข
+    const ownerUserIds = [deal.saleId, user.id].filter(Boolean) as string[];
+    const emp = ownerUserIds.length
+      ? await this.prisma.employee.findFirst({ where: { userId: { in: ownerUserIds } }, select: { id: true, userId: true } })
+      : null;
+    if (!emp) return; // ไม่มี Employee ผูก → สร้าง Task ไม่ได้ (ดีลยังบันทึกวันนัดไว้ปกติ)
+
+    const title = `Follow up deal: ${deal.customerName || deal.bookingNo || 'no name'}`;
+    if (existing) {
+      await this.prisma.task.update({
+        where: { id: existing.id },
+        data: { dueDate: deal.nextFollowUpAt, title, assignedToId: emp.id, assigneeIds: [emp.id] },
+      });
+    } else {
+      await this.prisma.task.create({
+        data: {
+          title, type: 'auto', tag: 'followup', status: 'pending',
+          dueDate: deal.nextFollowUpAt, assignedToId: emp.id, assigneeIds: [emp.id],
+          agencyId: deal.agencyId, customerName: deal.customerName, dealId: deal.id,
+          createdById: user.id,
+        },
+      });
+    }
+  }
+
+  /**
+   * Deleted deal — soft delete เท่านั้น (manager ขึ้นไป)
+   * แถวยังอยู่ในฐานเพื่อตรวจย้อนหลังได้ว่าใครลบและลบอะไรไป แต่ไม่ขึ้น board/report
+   */
+  async remove(user: RequestUser, id: string, reason?: string) {
+    const before = await this.prisma.booking.findUnique({ where: { id } });
+    if (!before) throw new NotFoundException('Deal not found');
+    if (before.deletedAt) return { ok: true, alreadyDeleted: true };
+    // D5 — manager/admin OR the card's creator may remove it.
+    const isAdmin = ['manager', 'super_admin', 'admin'].includes(user.role);
+    if (!isAdmin && before.createdById !== user.id) {
+      throw new ForbiddenException('Only a manager or the card creator can remove this deal.');
+    }
+    await this.prisma.booking.update({
+      where: { id },
+      data: { deletedAt: new Date(), deletedById: user.id },
+    });
+    // Deleted dealแล้ว → ยกเลิก follow-up task ที่ค้าง ไม่งั้นเหลือ task เตือนดีลที่ไม่มีอยู่แล้ว
+    await this.prisma.task
+      .updateMany({
+        where: { dealId: id, status: { notIn: ['done', 'cancelled'] } },
+        data: { status: 'cancelled', reason: 'Deal deleted' },
+      })
+      .catch(() => {});
+    void this.audit.log(user.id, 'delete', 'deal', id, {
+      before: {
+        stage: before.status, bookingNo: before.bookingNo,
+        customerName: before.customerName, value: (before.sellingPrice ?? 0) - (before.discount ?? 0),
+      },
+      remark: reason ? `Deleted deal: ${reason}` : 'Deleted deal',
+    });
+    this.realtime.emitChange('deals', { id });
+    return { ok: true };
+  }
+}

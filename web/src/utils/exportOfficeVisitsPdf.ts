@@ -1,0 +1,55 @@
+import { jsPDF } from 'jspdf';
+import autoTable from 'jspdf-autotable';
+import { ddmmyy } from './exportName';
+
+// Data-driven Office Visit report PDF (jspdf-autotable). Replaces the html2canvas screenshot export,
+// which froze the browser on long date ranges (it rasterised the whole table DOM on the main thread).
+// This builds the PDF from the row data — O(rows), no giant canvas — so any range exports quickly.
+export interface OfficeVisitPdfRow {
+  date: string;
+  customer: string;
+  type: string;
+  discussion: string;
+  result: string;
+  agency: string;
+  sales: string;
+  photos: string;
+  status: string; // 'Completed' | 'Pending' | 'Deleted'
+}
+
+export function exportOfficeVisitsPdf(rows: OfficeVisitPdfRow[], filename: string, title: string) {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+
+  doc.setFontSize(14);
+  doc.text(title, 10, 12);
+  doc.setFontSize(9);
+  doc.setTextColor(107, 114, 128);
+  doc.text(`${rows.length} record${rows.length === 1 ? '' : 's'} · ${new Date().toLocaleDateString('en-GB')}`, 10, 17.5);
+  doc.setTextColor(0, 0, 0);
+
+  const STATUS_IDX = 8;
+  autoTable(doc, {
+    startY: 21,
+    head: [['Date/Time', 'Customer', 'Type', 'Discussion Topics', 'Result', 'Agency', 'Sales', 'Photos', 'Status']],
+    body: rows.map((r) => [r.date, r.customer, r.type, r.discussion, r.result, r.agency, r.sales, r.photos, r.status]),
+    margin: { left: 10, right: 10 },
+    // widths sum to ~277 (A4 landscape usable = 297 − 2×10 margin)
+    columnStyles: {
+      0: { cellWidth: 22 }, 1: { cellWidth: 30 }, 2: { cellWidth: 34 }, 3: { cellWidth: 55 },
+      4: { cellWidth: 45 }, 5: { cellWidth: 30 }, 6: { cellWidth: 26 },
+      7: { cellWidth: 13, halign: 'center' }, 8: { cellWidth: 20 },
+    },
+    styles: { fontSize: 7, cellPadding: 1.4, overflow: 'linebreak', valign: 'top', lineColor: [225, 228, 232], lineWidth: 0.1 },
+    headStyles: { fillColor: [30, 58, 95], textColor: 255, fontStyle: 'bold', fontSize: 7 },
+    alternateRowStyles: { fillColor: [247, 249, 251] },
+    didParseCell: (data) => {
+      if (data.section === 'body' && data.column.index === STATUS_IDX) {
+        const v = String(data.cell.raw ?? '');
+        data.cell.styles.textColor = v === 'Completed' ? [21, 128, 61] : v === 'Deleted' ? [107, 114, 128] : [180, 83, 9];
+        data.cell.styles.fontStyle = 'bold';
+      }
+    },
+  });
+
+  doc.save(`${filename}-${ddmmyy()}.pdf`);
+}

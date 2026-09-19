@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { toast } from './toast';
 import {
   Dialog,
   DialogTitle,
@@ -13,72 +14,103 @@ import {
   FormControlLabel,
   Radio,
   Stack,
+  TextField,
   Typography,
   CircularProgress,
   Alert,
 } from '@mui/material';
-import { exportTableToPdf } from '../utils/exportPdf';
+import { openActivityReport, type ActivityReportRow } from '../utils/activityReport';
+import { openSaleActivityReport, type ActivityDetailRow } from '../utils/saleReports';
+import { api, errMsg } from '../api/client';
+
+type Period = 'day' | 'week' | 'month';
 
 interface ActivityExportDialogProps {
   open: boolean;
   onClose: () => void;
   employees?: Array<{ id: string; name: string }>;
-  tableId: string;
-  filename: string;
+  activities: ActivityReportRow[];
+  from?: string;
+  to?: string;
+  defaultDate?: string; // default reference date (yyyy-mm-dd)
+  periodLabel?: string;
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+const toISO = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const todayISO = () => toISO(new Date());
+
+function computeRange(period: Period, ref: string): { from: string; to: string } {
+  const d = new Date(`${ref}T00:00:00`);
+  if (isNaN(d.getTime())) return { from: ref, to: ref };
+  if (period === 'day') return { from: toISO(d), to: toISO(d) };
+  if (period === 'week') {
+    // สัปดาห์เริ่มนับจากวันที่เลือก (reference) ไป 7 วัน เช่น 13 → 13–19
+    const s = new Date(d);
+    const e = new Date(s); e.setDate(s.getDate() + 6);
+    return { from: toISO(s), to: toISO(e) };
+  }
+  const s = new Date(d.getFullYear(), d.getMonth(), 1);
+  const e = new Date(d.getFullYear(), d.getMonth() + 1, 0);
+  return { from: toISO(s), to: toISO(e) };
+}
+
+function rangeLabel(period: Period, range: { from: string; to: string }): string {
+  const f = new Date(`${range.from}T00:00:00`);
+  if (period === 'day') return f.toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' });
+  if (period === 'month') return f.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+  const t = new Date(`${range.to}T00:00:00`);
+  return `${f.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })} – ${t.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}`;
 }
 
 export function ActivityExportDialog({
   open,
   onClose,
   employees = [],
-  tableId,
-  filename,
+  activities,
+  from,
+  defaultDate,
 }: ActivityExportDialogProps) {
   const [exportType, setExportType] = useState<'all' | 'individual'>('all');
   const [selectedEmployee, setSelectedEmployee] = useState('');
+  const [reportFormat, setReportFormat] = useState<'detailed' | 'simple'>('detailed');
+  const [period, setPeriod] = useState<Period>('month');
+  const [refDate, setRefDate] = useState<string>(defaultDate ?? from ?? todayISO());
   const [loading, setLoading] = useState(false);
+
+  const range = computeRange(period, refDate);
+  const label = rangeLabel(period, range);
 
   const handleExport = async () => {
     setLoading(true);
     try {
-      const element = document.getElementById(tableId);
-      if (!element) {
-        alert('Table not found for export');
-        return;
-      }
+      const emp = employees.find(e => e.id === selectedEmployee);
+      const who = exportType === 'individual' && emp ? emp.name : 'All';
+      const subtitle = `Period: ${label} | Sale: ${who}`;
 
-      let title = 'Activity Report';
-      let exportFilename = filename;
-
-      if (exportType === 'individual' && selectedEmployee) {
-        const emp = employees.find(e => e.id === selectedEmployee);
-        if (emp) {
-          title = `Activity Report - ${emp.name}`;
-          exportFilename = `${filename}-${emp.name.replace(/\s+/g, '-')}`;
-
-          // Filter table to show only selected employee
-          const originalRows = element.querySelectorAll('tbody tr');
-          originalRows.forEach(row => {
-            const employeeCell = row.querySelector('td:first-child');
-            if (employeeCell && !employeeCell.textContent?.includes(emp.name)) {
-              (row as HTMLElement).style.display = 'none';
-            }
-          });
+      let ok = true;
+      if (reportFormat === 'detailed') {
+        // Fetch detailed data from the backend for the selected range (day/week/month)
+        const { data } = await api.get<{ rows: ActivityDetailRow[] }>('/reports/activity-detail', {
+          params: { from: range.from, to: range.to },
+        });
+        let rows = data.rows ?? [];
+        if (exportType === 'individual' && emp) {
+          rows = rows.filter(r => (r.employeeName ?? '') === emp.name);
         }
+        // "Export All" → one page per person
+        ok = openSaleActivityReport(rows, { subtitle, groupByEmployee: exportType === 'all' });
+      } else {
+        let rows = activities;
+        if (exportType === 'individual' && selectedEmployee) {
+          rows = activities.filter(a => a.saleId === selectedEmployee || (a.saleName ?? '') === emp?.name);
+        }
+        ok = openActivityReport(rows, { subtitle: `Period: <strong>${label}</strong> &nbsp;|&nbsp; Sale: <strong>${who}</strong>` });
       }
-
-      // Export PDF
-      await exportTableToPdf(tableId, exportFilename, title);
-
-      // Restore all rows visibility
-      const allRows = element.querySelectorAll('tbody tr');
-      allRows.forEach(row => {
-        (row as HTMLElement).style.display = '';
-      });
-
+      if (!ok) { toast.warning('Please allow pop-ups to open the PDF report'); return; }
       onClose();
     } catch (error) {
-      alert('Error exporting PDF: ' + error);
+      toast.error(`Couldn't export the PDF. ${errMsg(error)}`);
     } finally {
       setLoading(false);
     }
@@ -91,6 +123,35 @@ export function ActivityExportDialog({
       <DialogTitle>Export Activity Report as PDF</DialogTitle>
       <DialogContent>
         <Stack spacing={3} sx={{ mt: 2 }}>
+          <div>
+            <Typography variant="subtitle2" fontWeight={600} mb={1}>Period</Typography>
+            <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap" useFlexGap>
+              <RadioGroup row value={period} onChange={(e) => setPeriod(e.target.value as Period)}>
+                <FormControlLabel value="day" control={<Radio />} label="Day" />
+                <FormControlLabel value="week" control={<Radio />} label="Week" />
+                <FormControlLabel value="month" control={<Radio />} label="Month" />
+              </RadioGroup>
+              <TextField
+                size="small"
+                type="date"
+                label="Reference Date"
+                value={refDate}
+                onChange={(e) => setRefDate(e.target.value)}
+                InputLabelProps={{ shrink: true }}
+                sx={{ width: 170 }}
+              />
+            </Stack>
+            <Typography variant="caption" color="text.secondary">Export period: {label}</Typography>
+          </div>
+
+          <div>
+            <Typography variant="subtitle2" fontWeight={600} mb={1}>Report Format</Typography>
+            <RadioGroup row value={reportFormat} onChange={(e) => setReportFormat(e.target.value as 'detailed' | 'simple')}>
+              <FormControlLabel value="detailed" control={<Radio />} label="Sale Activity Report (Detailed)" />
+              <FormControlLabel value="simple" control={<Radio />} label="Summary" />
+            </RadioGroup>
+          </div>
+
           <div>
             <Typography variant="subtitle2" fontWeight={600} mb={1}>Export Type</Typography>
             <RadioGroup

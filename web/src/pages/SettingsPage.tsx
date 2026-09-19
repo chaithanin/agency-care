@@ -8,6 +8,7 @@ import {
   Stack,
 } from '@mui/material';
 import SettingsRoundedIcon from '@mui/icons-material/SettingsRounded';
+import FactCheckRoundedIcon from '@mui/icons-material/FactCheckRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import ManageAccountsRoundedIcon from '@mui/icons-material/ManageAccountsRounded';
 import Inventory2RoundedIcon from '@mui/icons-material/Inventory2Rounded';
@@ -123,6 +124,26 @@ export default function SettingsPage() {
         </Box>
       )}
 
+      {/* GROUP: Integrations */}
+      {isAdmin && (
+        <Box mb={4}>
+          <Typography variant="overline" color="text.secondary" mb={1.5} display="block">
+            Integrations
+          </Typography>
+          <Grid container spacing={2}>
+            <Grid item xs={12} sm={6} md={4}>
+              <SettingCard
+                icon={<CampaignRoundedIcon />}
+                iconBg="#1877F2"
+                title="Social Media Connections"
+                desc="Connect Facebook, Instagram, TikTok & X accounts for publishing"
+                href="/settings/integrations/social"
+              />
+            </Grid>
+          </Grid>
+        </Box>
+      )}
+
       {/* GROUP 2: Master Data */}
       {(isAdmin || isCloser) && (
         <Box mb={4}>
@@ -167,6 +188,17 @@ export default function SettingsPage() {
           Planning Tools
         </Typography>
         <Grid container spacing={2}>
+          {isAdmin && (
+            <Grid item xs={12} sm={6} md={4}>
+              <SettingCard
+                icon={<FactCheckRoundedIcon />}
+                iconBg="#0891b2"
+                title="Daily Planning Compliance"
+                desc="Min activities/day, escalation times, and alerts"
+                href="/daily-compliance-settings"
+              />
+            </Grid>
+          )}
           <Grid item xs={12} sm={6} md={4}>
             <SettingCard
               icon={<CalendarMonthRoundedIcon />}

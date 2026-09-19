@@ -1,11 +1,42 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
+import { LineService } from '../notification/line.service';
+
+// สถานะที่ถือว่า "ยังไม่ปิด" — ต้องติดตาม
+const OPEN_STATUSES = ['pending', 'partial'];
 
 @Injectable()
 export class DepositsService {
   private logger = new Logger(DepositsService.name);
 
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private line: LineService,
+  ) {}
+
+  // รายการเงินจองทั้งหมด (สำหรับหน้า Tracking) — เรียงตามความเสี่ยงมาก→น้อย
+  async listDeposits() {
+    const deposits = await this.prisma.agencyDeposit.findMany({
+      include: {
+        lead: {
+          select: {
+            id: true, agencyName: true, contactPerson: true, phone: true,
+            status: true,
+            assignedTo: { select: { id: true, name: true } },
+          },
+        },
+        transactions: { orderBy: { transactionDate: 'desc' }, take: 1 },
+      },
+      orderBy: [{ aiRiskScore: 'desc' }, { createdAt: 'asc' }],
+    });
+    return deposits.map((d) => {
+      const daysOld = Math.floor(
+        (Date.now() - new Date(d.createdAt).getTime()) / 86_400_000,
+      );
+      return { ...d, daysPending: daysOld };
+    });
+  }
 
   async createDeposit(leadId: string, dto: any) {
     return this.prisma.agencyDeposit.create({
@@ -18,6 +49,7 @@ export class DepositsService {
         paymentMethod: dto.paymentMethod,
         bankAccount: dto.bankAccount,
         transferReference: dto.transferReference,
+        attachments: (Array.isArray(dto.attachments) ? dto.attachments : []) as never,
       },
       include: { transactions: true },
     });
@@ -170,5 +202,71 @@ export class DepositsService {
     }
 
     return Math.min(score, 100);
+  }
+
+  // ─── ส่งแจ้งเตือนติดตามเงินจองผ่าน LINE + อัปเดต risk/lastFollowupDate ──────
+  async sendFollowup(depositId: string) {
+    const deposit = await this.prisma.agencyDeposit.findUnique({
+      where: { id: depositId },
+      include: { lead: { include: { assignedTo: true } } },
+    });
+    if (!deposit) throw new Error('Deposit not found');
+
+    const riskScore = this.calculateRiskScore({}, deposit);
+    const daysOld = Math.floor(
+      (Date.now() - new Date(deposit.createdAt).getTime()) / 86_400_000,
+    );
+    let recommendation = 'Monitor';
+    if (riskScore >= 70) recommendation = '📞 Call now! Consider getting a closer to help';
+    else if (riskScore >= 40) recommendation = '⏰ Contact within 2 days';
+
+    const lead = deposit.lead;
+    const lineUserId = lead?.assignedTo?.lineUserId;
+    const depositDate = deposit.depositDate
+      ? new Date(deposit.depositDate).toLocaleDateString('th-TH')
+      : '—';
+
+    const msg =
+      `📌 ติดตามเงินจอง (Deposit Follow-up)\n` +
+      `🏢 Agency: ${lead?.agencyName ?? '—'}\n` +
+      `👤 ผู้ติดต่อ: ${lead?.contactPerson ?? '—'}\n` +
+      `💰 เงินจอง: ${Number(deposit.depositAmount).toLocaleString()} ${deposit.depositCurrency}\n` +
+      `📅 วันที่จอง: ${depositDate}\n` +
+      `⏳ ค้างมาแล้ว: ${daysOld} วัน\n` +
+      `⚠️ ความเสี่ยง: ${riskScore}/100\n` +
+      `👉 ${recommendation}`;
+
+    let sent = false;
+    if (lineUserId) {
+      sent = await this.line.pushText(lineUserId, msg);
+    }
+
+    await this.prisma.agencyDeposit.update({
+      where: { id: depositId },
+      data: { aiRiskScore: riskScore, lastFollowupDate: new Date() },
+    });
+
+    return { sent, riskScore, recommendation, lineTargeted: !!lineUserId, message: msg };
+  }
+
+  // ─── งานประจำวัน 08:00 (Asia/Bangkok) — แจ้งเตือนติดตามเงินจองที่ยังไม่ปิด ──
+  @Cron('0 8 * * *', { timeZone: 'Asia/Bangkok' })
+  async runDailyDepositFollowup() {
+    const openDeposits = await this.prisma.agencyDeposit.findMany({
+      where: { depositStatus: { in: OPEN_STATUSES } },
+      select: { id: true },
+    });
+    if (!openDeposits.length) return;
+    this.logger.log(`Deposit follow-up: processing ${openDeposits.length} open deposits`);
+    let sentCount = 0;
+    for (const d of openDeposits) {
+      try {
+        const r = await this.sendFollowup(d.id);
+        if (r.sent) sentCount++;
+      } catch (err) {
+        this.logger.warn(`Deposit follow-up failed for ${d.id}: ${String(err).slice(0, 120)}`);
+      }
+    }
+    this.logger.log(`Deposit follow-up: LINE sent ${sentCount}/${openDeposits.length}`);
   }
 }

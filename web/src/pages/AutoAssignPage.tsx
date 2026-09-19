@@ -23,6 +23,13 @@ import {
   InputLabel,
 } from '@mui/material';
 import { api, errMsg } from '../api/client';
+import { confirmAction } from '../components/confirm';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
+import TablePager from '../components/TablePager';
+import { usePagination } from '../hooks/usePagination';
+import { formatDate } from '../utils/format';
 import { PdfExportButton } from '../utils/pdf';
 import { useT } from '../i18n';
 
@@ -57,18 +64,19 @@ interface UnassignedAgency {
 const MAX_PER_SALES_KEY = 'autoAssign.maxPerSales';
 
 export default function AutoAssignPage() {
-  const { t, lang } = useT();
+  const { t } = useT();
   const [activeTab, setActiveTab] = useState(0);
   const [proposal, setProposal] = useState<ProposalRow[] | null>(null);
   const [summary, setSummary] = useState<SummaryRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState('');
-  const [filterEmp, setFilterEmp] = useState<string | null>(null); // คลิกชื่อเพื่อฟิลเตอร์
-  const [maxPerSales, setMaxPerSales] = useState(() => localStorage.getItem(MAX_PER_SALES_KEY) ?? '30'); // Phase 5: จำกัด/คน
+  const [filterEmp, setFilterEmp] = useState<string | null>(null); // click a name to filter
+  const [maxPerSales, setMaxPerSales] = useState(() => localStorage.getItem(MAX_PER_SALES_KEY) ?? '30'); // Phase 5: limit per person
   const [unassignedAgencies, setUnassignedAgencies] = useState<UnassignedAgency[]>([]);
   const [showUnassigned, setShowUnassigned] = useState(false);
   const [history, setHistory] = useState<AssignmentHistory[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [historySearch, setHistorySearch] = useState('');
   const [yearlyYear, setYearlyYear] = useState(() => String(new Date().getFullYear() + 1));
   const [yearlyLoading, setYearlyLoading] = useState(false);
@@ -79,9 +87,10 @@ export default function AutoAssignPage() {
   const pdfRef = useRef<HTMLDivElement>(null);
 
   const loadHistory = () => {
-    setHistoryLoading(true);
+    setHistoryLoading(true); setHistoryError(null);
     api.get('/auto-assign/history', { params: { limit: 300 } })
       .then((r) => setHistory(r.data.assignments ?? []))
+      .catch((e) => setHistoryError(errMsg(e)))
       .finally(() => setHistoryLoading(false));
   };
 
@@ -126,7 +135,20 @@ export default function AutoAssignPage() {
     });
   }, [proposal, filterEmp, proposalSearch, proposalStatusFilter]);
 
+  const filteredHistory = useMemo(() => history.filter((h) => {
+    if (!historySearch) return true;
+    const q = historySearch.toLowerCase();
+    return (
+      h.agency.name.toLowerCase().includes(q) ||
+      h.agency.code.toLowerCase().includes(q) ||
+      h.employee.name.toLowerCase().includes(q) ||
+      (h.agency.zone ?? '').toLowerCase().includes(q)
+    );
+  }), [history, historySearch]);
+  const historyPg = usePagination(filteredHistory, 'auto-assign-history');
+
   const propose = async () => {
+    if (maxPerSales && Number(maxPerSales) < 0) { setMsg('The limit per person cannot be negative'); return; }
     setLoading(true);
     setMsg('');
     try {
@@ -150,18 +172,18 @@ export default function AutoAssignPage() {
 
   const apply = async () => {
     if (!proposal) return;
-    const confirmed = window.confirm(
-      lang === 'th'
-        ? `ยืนยันการแบ่ง Agency ${proposal.filter((p) => p.employeeId).length} ร้านให้เซลส์? การกระทำนี้จะเปลี่ยน Assignment ที่มีอยู่`
-        : `Apply assignment for ${proposal.filter((p) => p.employeeId).length} agencies? This will replace existing assignments.`
-    );
-    if (!confirmed) return;
+    if (!(await confirmAction({
+      title: `Apply assignment for ${proposal.filter((p) => p.employeeId).length} agencies?`,
+      message: 'This will replace the existing assignments for these agencies.',
+      confirmLabel: 'Apply',
+      destructive: true,
+    }))) return;
     setLoading(true);
     setMsg('');
     try {
       const assignments = proposal.map((p) => ({ agencyId: p.agencyId, employeeId: p.employeeId }));
       const { data } = await api.post('/auto-assign/apply', { assignments });
-      setMsg(lang === 'th' ? `ยืนยันการแบ่งแล้ว ${data.applied} ร้าน` : `Applied to ${data.applied} agencies`);
+      setMsg(`Applied to ${data.applied} agencies`);
       setProposal(null);
     } catch (e) {
       setMsg(errMsg(e));
@@ -183,6 +205,7 @@ export default function AutoAssignPage() {
               type="number"
               size="small"
               value={maxPerSales}
+              inputProps={{ min: 0 }}
               onChange={(e) => {
                 setMaxPerSales(e.target.value);
                 localStorage.setItem(MAX_PER_SALES_KEY, e.target.value);
@@ -197,7 +220,7 @@ export default function AutoAssignPage() {
                 {t('aa.apply')}
               </Button>
             )}
-            {summary.length > 0 && <PdfExportButton targetRef={pdfRef} filename="จัดทีม-AI.pdf" />}
+            {summary.length > 0 && <PdfExportButton targetRef={pdfRef} filename="team-assignment-AI.pdf" />}
           </Stack>
         )}
       </Stack>
@@ -211,9 +234,7 @@ export default function AutoAssignPage() {
       {activeTab === 0 && (
         <>
           <Typography variant="body2" color="text.secondary" mb={2}>
-            {lang === 'th'
-              ? <>แบ่ง Agency ให้เฉพาะ <b>Sales</b> (ไม่รวม Closer) บาลานซ์ตามโซน — จำกัด {maxPerSales || '∞'} ร้าน/คน ตามกฎ Phase 5</>
-              : <>Distribute agencies to <b>Sales</b> only (no Closers), balanced by zone — limit {maxPerSales || '∞'}/person (Phase 5)</>}
+            Distribute agencies to <b>Sales</b> only (no Closers), balanced by zone — limit {maxPerSales || '∞'}/person (Phase 5)
           </Typography>
 
           {loading && <LinearProgress sx={{ mb: 2 }} />}
@@ -257,7 +278,7 @@ export default function AutoAssignPage() {
 
           {unassignedAgencies.length > 0 && (
             <Collapse in={showUnassigned}>
-              <Paper sx={{ p: 2, mb: 2, border: '1px solid', borderColor: 'warning.main' }}>
+              <Paper sx={{ p: 2, mb: 2, border: '1px solid', borderColor: 'warning.main', overflowX: 'auto' }}>
                 <Typography variant="subtitle2" fontWeight={700} color="warning.dark" mb={1}>
                   {t('aa.unassignedAgencies')} ({unassignedAgencies.length})
                 </Typography>
@@ -329,7 +350,7 @@ export default function AutoAssignPage() {
                 </Stack>
               </Paper>
 
-              <Paper>
+              <Paper sx={{ overflowX: 'auto' }}>
                 <Table size="small">
                   <TableHead>
                     <TableRow>
@@ -358,8 +379,8 @@ export default function AutoAssignPage() {
                     ))}
                     {filteredProposal.length === 0 && proposal.length > 0 && (
                       <TableRow>
-                        <TableCell colSpan={4} align="center" sx={{ color: 'text.secondary', py: 3 }}>
-                          No records match the selected filters
+                        <TableCell colSpan={4} sx={{ p: 0 }}>
+                          <EmptyState title="No matching agencies" message="Try another search or clear the filters." />
                         </TableCell>
                       </TableRow>
                     )}
@@ -381,8 +402,9 @@ export default function AutoAssignPage() {
               {history.length} records
             </Typography>
           </Stack>
-          {historyLoading && <LinearProgress sx={{ mb: 1 }} />}
-          <Paper>
+          {historyLoading && history.length > 0 && <LinearProgress sx={{ mb: 1 }} />}
+          {historyError ? <LoadError what="assignment history" error={historyError} onRetry={loadHistory} /> : (
+          <Paper sx={{ overflowX: 'auto' }}>
             <Table size="small">
               <TableHead>
                 <TableRow>
@@ -394,21 +416,12 @@ export default function AutoAssignPage() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {history
-                  .filter((h) => {
-                    if (!historySearch) return true;
-                    const q = historySearch.toLowerCase();
-                    return (
-                      h.agency.name.toLowerCase().includes(q) ||
-                      h.agency.code.toLowerCase().includes(q) ||
-                      h.employee.name.toLowerCase().includes(q) ||
-                      (h.agency.zone ?? '').toLowerCase().includes(q)
-                    );
-                  })
+                {historyLoading && history.length === 0 && <TableSkeleton cols={5} />}
+                {historyPg.pageRows
                   .map((h) => (
                     <TableRow key={h.id} hover>
                       <TableCell>
-                        <Typography variant="caption">{new Date(h.assignedAt).toLocaleDateString('en-GB')}</Typography>
+                        <Typography variant="caption">{formatDate(h.assignedAt)}</Typography>
                       </TableCell>
                       <TableCell>{h.agency.code} {h.agency.name}</TableCell>
                       <TableCell>{h.agency.zone || '-'}</TableCell>
@@ -420,12 +433,23 @@ export default function AutoAssignPage() {
                   ))}
                 {history.length === 0 && !historyLoading && (
                   <TableRow>
-                    <TableCell colSpan={5} align="center" sx={{ color: 'text.secondary' }}>No history found</TableCell>
+                    <TableCell colSpan={5} sx={{ p: 0 }}>
+                      <EmptyState title="No assignment history yet" message="Assignments appear here after you apply a proposal." />
+                    </TableCell>
+                  </TableRow>
+                )}
+                {history.length > 0 && filteredHistory.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={5} sx={{ p: 0 }}>
+                      <EmptyState title="No matching history" message="Try another search or clear the search box." />
+                    </TableCell>
                   </TableRow>
                 )}
               </TableBody>
             </Table>
+            <TablePager {...historyPg.pager} />
           </Paper>
+          )}
         </Box>
       )}
 

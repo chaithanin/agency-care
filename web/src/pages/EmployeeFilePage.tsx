@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   Box, Typography, Paper, Grid, Card, Chip, Tabs, Tab, Table,
@@ -9,11 +9,15 @@ import {
   ArrowBack, Assignment, DirectionsWalk, School, Assessment, Description,
   BeachAccess, ReceiptLong, EmojiEvents,
 } from '@mui/icons-material';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import { statusColor } from '../utils/status';
+import { formatDate, formatMoney } from '../utils/format';
+import LoadError from '../components/LoadError';
+import PageBreadcrumbs from '../components/PageBreadcrumbs';
 
 const GRADE_COLOR: Record<string, string> = { A: '#16A34A', B: '#2563EB', C: '#D97706', D: '#DC2626' };
-const MONTH_TH = ['','ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
+const MONTH_TH = ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
 interface Employee {
   id: string; code: string; name: string; phone?: string; zone?: string;
@@ -39,9 +43,11 @@ export default function EmployeeFilePage() {
   const [expenses, setExpenses] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState(0);
+  const [loadError, setLoadError] = useState('');
 
-  useEffect(() => {
+  const load = useCallback(() => {
     if (!id) return;
+    setLoading(true); setLoadError('');
     Promise.all([
       api.get<Employee>(`/employees/${id}`),
       api.get<any[]>(`/evaluations?employeeId=${id}`),
@@ -52,10 +58,12 @@ export default function EmployeeFilePage() {
       setEvaluations(evalR.data ?? []);
       setTrainings(trainR.data ?? []);
       setExpenses(expR.data ?? []);
-    }).catch(() => {}).finally(() => setLoading(false));
+    }).catch((e) => setLoadError(errMsg(e))).finally(() => setLoading(false));
   }, [id]);
+  useEffect(() => { load(); }, [load]);
 
   if (loading) return <Box p={6} textAlign="center"><CircularProgress /></Box>;
+  if (loadError) return <Box p={3}><LoadError what="this employee's file" error={loadError} onRetry={load} /></Box>;
   if (!emp) return <Alert severity="error" sx={{ m: 3 }}>Employee not found</Alert>;
 
   const latestKpi = emp.kpiTargets?.[0];
@@ -66,6 +74,7 @@ export default function EmployeeFilePage() {
   return (
     <Box p={3}>
       {/* Header */}
+      <PageBreadcrumbs items={[{ label: 'Employees', to: '/employees' }, { label: emp.name }]} />
       <Box display="flex" alignItems="center" gap={1} mb={3}>
         <Button startIcon={<ArrowBack />} onClick={() => navigate('/employees')}>Back</Button>
         <Typography variant="h5" fontWeight={700} flex={1}>{emp.name}</Typography>
@@ -76,7 +85,7 @@ export default function EmployeeFilePage() {
       <Paper sx={{ p: 3, mb: 3 }}>
         <Grid container spacing={3}>
           <Grid item xs="auto">
-            <Avatar sx={{ width: 80, height: 80, bgcolor: '#1e3a5f', fontSize: 32 }}>{emp.name[0]}</Avatar>
+            <Avatar src={(emp as any)?.user?.photoUrl || undefined} sx={{ width: 80, height: 80, bgcolor: '#1e3a5f', fontSize: 32 }}>{emp.name[0]}</Avatar>
           </Grid>
           <Grid item xs>
             <Typography variant="h5" fontWeight={700}>{emp.name}</Typography>
@@ -99,7 +108,7 @@ export default function EmployeeFilePage() {
         {latestKpi && (
           <Box mt={2}>
             <Divider sx={{ mb: 2 }} />
-            <Typography variant="subtitle2" color="text.secondary" mb={1}>KPI Target {MONTH_TH[latestKpi.month]} {latestKpi.year + 543}</Typography>
+            <Typography variant="subtitle2" color="text.secondary" mb={1}>KPI Target {MONTH_TH[latestKpi.month]} {latestKpi.year}</Typography>
             <Grid container spacing={2}>
               {[
                 ['Site Visit', latestKpi.siteVisit],
@@ -137,21 +146,21 @@ export default function EmployeeFilePage() {
 
         {/* Tasks */}
         <TabPanel value={tab} index={0}>
-          <Box p={2}>
+          <Box p={2} sx={{ overflowX: 'auto' }}>
             <Stack direction="row" gap={1} mb={2} justifyContent="flex-end">
               <ExportPdfButton tableId="tasks-table" filename="employee-tasks" title={`Tasks - ${emp.name}`} size="small" />
             </Stack>
             <Table size="small" id="tasks-table">
-              <TableHead><TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Task','Priority','Due Date','Status'].map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}
               </TableRow></TableHead>
               <TableBody>
                 {(emp.tasks ?? []).slice(0, 20).map(t => (
                   <TableRow key={t.id} hover>
                     <TableCell>{t.title}</TableCell>
-                    <TableCell><Chip label={t.priority} size="small" color={t.priority === 'urgent' ? 'error' : t.priority === 'high' ? 'warning' : 'default'} /></TableCell>
-                    <TableCell>{t.dueDate ? new Date(t.dueDate).toLocaleDateString('th-TH') : '—'}</TableCell>
-                    <TableCell><Chip label={t.status} size="small" color={t.status === 'done' ? 'success' : 'default'} /></TableCell>
+                    <TableCell><Chip label={t.priority} size="small" color={statusColor(t.priority, 'priority')} /></TableCell>
+                    <TableCell>{formatDate(t.dueDate)}</TableCell>
+                    <TableCell><Chip label={t.status} size="small" color={statusColor(t.status)} /></TableCell>
                   </TableRow>
                 ))}
                 {!emp.tasks?.length && <TableRow><TableCell colSpan={4} align="center" sx={{ py: 4, color: 'text.secondary' }}>No tasks</TableCell></TableRow>}
@@ -172,19 +181,19 @@ export default function EmployeeFilePage() {
 
         {/* Training */}
         <TabPanel value={tab} index={2}>
-          <Box p={2}>
+          <Box p={2} sx={{ overflowX: 'auto' }}>
             <Stack direction="row" gap={1} mb={2} justifyContent="flex-end">
               <ExportPdfButton tableId="training-table" filename="employee-training" title={`Training - ${emp.name}`} size="small" />
             </Stack>
             <Table size="small" id="training-table">
-              <TableHead><TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Course','Date','Hours','Score','Result'].map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}
               </TableRow></TableHead>
               <TableBody>
                 {trainings.map(t => (
                   <TableRow key={t.id} hover>
                     <TableCell>{t.trainingName}</TableCell>
-                    <TableCell>{new Date(t.trainingDate).toLocaleDateString('th-TH')}</TableCell>
+                    <TableCell>{formatDate(t.trainingDate)}</TableCell>
                     <TableCell>{t.hours ?? '—'}</TableCell>
                     <TableCell>{t.score ?? '—'}</TableCell>
                     <TableCell><Chip label={t.passed ? 'Passed' : 'Failed'} size="small" color={t.passed ? 'success' : 'error'} /></TableCell>
@@ -198,18 +207,18 @@ export default function EmployeeFilePage() {
 
         {/* Evaluations */}
         <TabPanel value={tab} index={3}>
-          <Box p={2}>
+          <Box p={2} sx={{ overflowX: 'auto' }}>
             <Stack direction="row" gap={1} mb={2} justifyContent="flex-end">
               <ExportPdfButton tableId="evaluations-table" filename="employee-evaluations" title={`Evaluations - ${emp.name}`} size="small" />
             </Stack>
             <Table size="small" id="evaluations-table">
-              <TableHead><TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Month','KPI','Behavior','Total','Grade','Evaluated By'].map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}
               </TableRow></TableHead>
               <TableBody>
                 {evaluations.map(e => (
                   <TableRow key={e.id} hover>
-                    <TableCell>{MONTH_TH[e.month]} {e.year + 543}</TableCell>
+                    <TableCell>{MONTH_TH[e.month]} {e.year}</TableCell>
                     <TableCell>
                       <Box display="flex" alignItems="center" gap={1}>
                         <LinearProgress variant="determinate" value={e.kpiScore ?? 0} sx={{ width: 60, height: 6, borderRadius: 3 }} />
@@ -232,12 +241,12 @@ export default function EmployeeFilePage() {
 
         {/* Documents */}
         <TabPanel value={tab} index={4}>
-          <Box p={2}>
+          <Box p={2} sx={{ overflowX: 'auto' }}>
             <Stack direction="row" gap={1} mb={2} justifyContent="flex-end">
               <ExportPdfButton tableId="documents-table" filename="employee-documents" title={`Documents - ${emp.name}`} size="small" />
             </Stack>
             <Table size="small" id="documents-table">
-              <TableHead><TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Number','Type','Month','Status'].map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}
               </TableRow></TableHead>
               <TableBody>
@@ -245,8 +254,8 @@ export default function EmployeeFilePage() {
                   <TableRow key={d.id} hover sx={{ cursor: 'pointer' }} onClick={() => navigate(`/docs/${d.id}`)}>
                     <TableCell>{d.docNumber ?? d.id.slice(0,8)}</TableCell>
                     <TableCell><Chip label={d.docType.toUpperCase()} size="small" variant="outlined" /></TableCell>
-                    <TableCell>{MONTH_TH[d.month]} {d.year + 543}</TableCell>
-                    <TableCell><Chip label={d.status} size="small" /></TableCell>
+                    <TableCell>{MONTH_TH[d.month]} {d.year}</TableCell>
+                    <TableCell><Chip label={d.status} size="small" color={statusColor(d.status)} /></TableCell>
                   </TableRow>
                 ))}
                 {!emp.documents?.length && <TableRow><TableCell colSpan={4} align="center" sx={{ py: 4, color: 'text.secondary' }}>No documents</TableCell></TableRow>}
@@ -257,22 +266,22 @@ export default function EmployeeFilePage() {
 
         {/* Leave */}
         <TabPanel value={tab} index={5}>
-          <Box p={2}>
+          <Box p={2} sx={{ overflowX: 'auto' }}>
             <Stack direction="row" gap={1} mb={2} justifyContent="flex-end">
               <ExportPdfButton tableId="leave-table" filename="employee-leave" title={`Leave Requests - ${emp.name}`} size="small" />
             </Stack>
             <Table size="small" id="leave-table">
-              <TableHead><TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Type','Start Date','End Date','Days','Status'].map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}
               </TableRow></TableHead>
               <TableBody>
                 {(emp.leaveRequests ?? []).map(l => (
                   <TableRow key={l.id} hover>
                     <TableCell>{l.leaveType}</TableCell>
-                    <TableCell>{new Date(l.startDate).toLocaleDateString('th-TH')}</TableCell>
-                    <TableCell>{new Date(l.endDate).toLocaleDateString('th-TH')}</TableCell>
+                    <TableCell>{formatDate(l.startDate)}</TableCell>
+                    <TableCell>{formatDate(l.endDate)}</TableCell>
                     <TableCell>{l.days} days</TableCell>
-                    <TableCell><Chip label={l.status} size="small" color={l.status === 'approved' ? 'success' : l.status === 'rejected' ? 'error' : 'default'} /></TableCell>
+                    <TableCell><Chip label={l.status} size="small" color={statusColor(l.status)} /></TableCell>
                   </TableRow>
                 ))}
                 {!emp.leaveRequests?.length && <TableRow><TableCell colSpan={5} align="center" sx={{ py: 4, color: 'text.secondary' }}>No leave requests</TableCell></TableRow>}
@@ -283,22 +292,22 @@ export default function EmployeeFilePage() {
 
         {/* Expenses */}
         <TabPanel value={tab} index={6}>
-          <Box p={2}>
+          <Box p={2} sx={{ overflowX: 'auto' }}>
             <Stack direction="row" gap={1} mb={2} justifyContent="flex-end">
               <ExportPdfButton tableId="expenses-table" filename="employee-expenses" title={`Expenses - ${emp.name}`} size="small" />
             </Stack>
             <Table size="small" id="expenses-table">
-              <TableHead><TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Date','Type','Amount','Details','Status'].map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}
               </TableRow></TableHead>
               <TableBody>
                 {expenses.map(e => (
                   <TableRow key={e.id} hover>
-                    <TableCell>{new Date(e.date).toLocaleDateString('th-TH')}</TableCell>
+                    <TableCell>{formatDate(e.date)}</TableCell>
                     <TableCell>{e.category}</TableCell>
-                    <TableCell>฿{Number(e.amount).toLocaleString()}</TableCell>
+                    <TableCell>{formatMoney(e.amount)}</TableCell>
                     <TableCell>{e.description ?? '—'}</TableCell>
-                    <TableCell><Chip label={e.status} size="small" color={e.status === 'approved' ? 'success' : e.status === 'rejected' ? 'error' : 'default'} /></TableCell>
+                    <TableCell><Chip label={e.status} size="small" color={statusColor(e.status)} /></TableCell>
                   </TableRow>
                 ))}
                 {!expenses.length && <TableRow><TableCell colSpan={5} align="center" sx={{ py: 4, color: 'text.secondary' }}>No expenses</TableCell></TableRow>}

@@ -1,0 +1,175 @@
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { DealsService } from './deals.service';
+import { CurrentUser, RequestUser } from '../common/current-user.decorator';
+import { Roles } from '../auth/guards';
+
+@Controller('deals')
+export class DealsController {
+  constructor(private service: DealsService) {}
+
+  @Get('board')
+  board(
+    @CurrentUser() user: RequestUser,
+    @Query('owner') owner?: string,
+    @Query('saleId') saleId?: string,
+    @Query('closerId') closerId?: string,
+    @Query('agencyId') agencyId?: string,
+    @Query('project') project?: string,
+    @Query('label') label?: string,
+    @Query('nextAction') nextAction?: string,
+    @Query('q') q?: string,
+    @Query('probability') probability?: string,
+    @Query('stages') stages?: string,
+    @Query('dateField') dateField?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+  ) {
+    return this.service.board(user, { owner, saleId, closerId, agencyId, project, label, nextAction, q, probability, stages, dateField, dateFrom, dateTo });
+  }
+
+  // #10 — Closed Deals module
+  @Get('closed')
+  closed(
+    @CurrentUser() user: RequestUser,
+    @Query('q') q?: string,
+    @Query('owner') owner?: string,
+    @Query('agencyId') agencyId?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('status') status?: string,
+  ) {
+    return this.service.closedDeals(user, { q, owner, agencyId, from, to, status });
+  }
+
+  @Post('closed/:id/restore')
+  restore(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.restoreDeal(user, id);
+  }
+
+  // แปลง Lead → Deal (กฎข้อ 1)
+  @Post('from-lead/:leadId')
+  fromLead(@CurrentUser() user: RequestUser, @Param('leadId') leadId: string, @Body() body: Record<string, unknown>) {
+    return this.service.convertLeadToDeal(user, leadId, body ?? {});
+  }
+
+  @Post()
+  create(@CurrentUser() user: RequestUser, @Body() body: Record<string, unknown>) {
+    return this.service.create(user, body);
+  }
+
+  @Get('lead-search')
+  leadSearch(@Query('q') q?: string) {
+    return this.service.leadSearch(q ?? '');
+  }
+
+  @Post('import-venio')
+  @Roles('manager', 'super_admin', 'admin')
+  importVenio(@CurrentUser() user: RequestUser, @Body() body?: { scope?: string }) {
+    return this.service.importFromVenio(user, { scope: body?.scope });
+  }
+
+  @Post('import-rows')
+  @Roles('manager', 'super_admin', 'admin')
+  importRows(@CurrentUser() user: RequestUser, @Body() body: { rows: any[] }) {
+    return this.service.importRows(user, body?.rows ?? []);
+  }
+
+  @Get('stages')
+  stages() {
+    return this.service.listStages();
+  }
+
+  @Get('meta')
+  meta(@CurrentUser() user: RequestUser) {
+    return this.service.meta(user);
+  }
+
+  // วันเริ่มต้นของข้อมูลที่แสดงบนบอร์ด — อ่านได้ทุกคน แก้ได้เฉพาะ manager ขึ้นไป
+  @Get('settings')
+  getSettings() {
+    return this.service.getSettings();
+  }
+
+  @Roles('manager', 'super_admin', 'admin')
+  @Patch('settings')
+  updateSettings(@CurrentUser() user: RequestUser, @Body() body: { startDate?: string | null }) {
+    return this.service.updateSettings(user, body);
+  }
+
+  @Get('report')
+  report(
+    @CurrentUser() user: RequestUser,
+    @Query('period') period?: string,
+    @Query('owner') owner?: string,
+    @Query('closer') closer?: string,
+    @Query('dateField') dateField?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+  ) {
+    return this.service.report(user, { period, owner, closer, dateField, dateFrom, dateTo });
+  }
+
+  // ส่ง deal เข้า CTN Booking system (Google Sheet) — Manager/Admin only (ไม่รวม closer/sales)
+  @Post(':id/send-to-booking')
+  @Roles('manager', 'super_admin', 'admin')
+  sendToBooking(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.sendToBookingSystem(user, id);
+  }
+
+  @Post('stages')
+  @Roles('manager', 'super_admin', 'admin')
+  createStage(@CurrentUser() user: RequestUser, @Body() body: any) {
+    return this.service.createStage(user.id, body);
+  }
+
+  @Patch('stages/:id')
+  @Roles('manager', 'super_admin', 'admin')
+  updateStage(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: any) {
+    return this.service.updateStage(user.id, id, body);
+  }
+
+  @Delete('stages/:id')
+  @Roles('manager', 'super_admin', 'admin')
+  removeStage(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.removeStage(user.id, id);
+  }
+
+  // เฟส 2 — เสนอ Lead ที่น่าจะเป็นลูกค้าของดีลนี้ (จับจากชื่อ/เบอร์)
+  @Get(':id/lead-suggestions')
+  leadSuggestions(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.leadSuggestions(user, id);
+  }
+
+  @Get(':id')
+  detail(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.detail(user, id);
+  }
+
+  @Patch(':id/stage')
+  moveStage(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { stage: string; reason?: string; subStatus?: string }) {
+    return this.service.moveStage(user, id, body.stage, body.reason, body.subStatus);
+  }
+
+  /** Phase 1 — what the Convert to Sold Deal wizard needs, incl. agents filtered by agency. */
+  @Get(':id/sold-deal-context')
+  soldDealContext(@CurrentUser() user: RequestUser, @Param('id') id: string, @Query('agencyId') agencyId?: string) {
+    return this.service.soldDealContext(user, id, agencyId);
+  }
+
+  /** Phase 1 — create the Sold Deal in one transaction (the only way a sale is created). */
+  @Post(':id/convert-to-sold')
+  convertToSold(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+    return this.service.convertToSoldDeal(user, id, body as never);
+  }
+
+  @Patch(':id')
+  update(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+    return this.service.update(user, id, body);
+  }
+
+  @Delete(':id')
+  // Permission is enforced in the service: manager/admin OR the deal's creator (D5).
+  remove(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body?: { reason?: string }) {
+    return this.service.remove(user, id, body?.reason);
+  }
+}

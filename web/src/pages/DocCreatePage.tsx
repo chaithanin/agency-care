@@ -1,16 +1,22 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Box, Typography, Paper, Button, TextField, Select, MenuItem, FormControl, InputLabel,
   Grid, Table, TableHead, TableRow, TableCell, TableBody, IconButton, Alert, CircularProgress,
-  Divider, Chip, Accordion, AccordionSummary, AccordionDetails,
+  Divider, Chip, Accordion, AccordionSummary, AccordionDetails, FormHelperText, Tooltip,
 } from '@mui/material';
+import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useDraft } from '../hooks/useDraft';
 import { ArrowBack, Add, Delete, AutoAwesome, ExpandMore, Save } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import LoadError from '../components/LoadError';
 
-const MONTH_TH = ['','มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน',
-  'กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'];
+type FieldErrors = Partial<Record<'employeeId' | 'month' | 'year' | 'kpi', string>>;
+
+const MONTH_TH = ['','January','February','March','April','May','June',
+  'July','August','September','October','November','December'];
 
 const DOC_TITLE: Record<string, string> = {
   sva: 'Site Visit Assignment', svr: 'Site Visit Completion Report', mpa: 'Monthly Performance Acknowledgement',
@@ -42,6 +48,8 @@ export default function DocCreatePage() {
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [agencies, setAgencies] = useState<Agency[]>([]);
@@ -51,10 +59,10 @@ export default function DocCreatePage() {
   const [form, setForm] = useState({
     employeeId: '', supervisorId: '', closerId: '',
     month: new Date().getMonth() + 1, year: new Date().getFullYear(),
-    companyName: 'บริษัท ทีทีจี โฮลดิ้ง จำกัด',
+    companyName: 'TTG Holding Co., Ltd.',
     kpiSiteVisit: '', kpiFollowup: '', kpiNewAgency: '', kpiTraining: '', kpiSales: '',
     notes: '',
-    declaration: 'ข้าพเจ้ารับทราบแผนการปฏิบัติงาน Site Visit และจะดำเนินงานตามแผนที่ได้รับมอบหมาย',
+    declaration: 'I acknowledge the Site Visit work plan and will carry out the assigned plan.',
   });
 
   // SVA schedule rows
@@ -65,6 +73,17 @@ export default function DocCreatePage() {
   // AI generate: selected agencies with levels
   const [selectedAgencies, setSelectedAgencies] = useState<Array<{ id?: string; name: string; province: string; level: string; contactPerson: string }>>([]);
   const [docId, setDocId] = useState<string | null>(null);
+
+  // Unsaved-changes guard (UX-017): snapshot the form when opened / after an existing doc loads.
+  const [initial, setInitial] = useState<string | null>(null);
+  const current = JSON.stringify({ form, rows });
+  useEffect(() => { if (initial === null) setInitial(current); }, [initial, current]);
+  const dirty = initial !== null && current !== initial;
+  const guard = useUnsavedGuard(dirty && !saving, { page: true });
+  const draftValue = useMemo(() => ({ form, rows }), [form, rows]);
+  const draft = useDraft<{ form: typeof form; rows: ScheduleRow[] }>(isEdit ? null : `new-doc-${docType}`, draftValue, !isEdit && dirty);
+  const [draftHandled, setDraftHandled] = useState(false);
+  const showRestore = !isEdit && !draftHandled && !!draft.saved && !dirty;
 
   useEffect(() => {
     fetchEmployees();
@@ -83,6 +102,7 @@ export default function DocCreatePage() {
     try { const r = await api.get<{ items: Agency[] }>('/agencies?limit=500&status=active'); setAgencies(r.data.items ?? []); } catch { /* ignore */ }
   };
   const fetchDoc = async (docId: string) => {
+    setLoadError('');
     try {
       const r = await api.get<{ employeeId: string; supervisorId?: string; closerId?: string; month: number; year: number; companyName: string; kpiSiteVisit?: number; kpiFollowup?: number; kpiNewAgency?: number; kpiTraining?: number; kpiSales?: number; notes?: string; declaration?: string; rows: ScheduleRow[] }>(`/docs/${docId}`);
       const d = r.data;
@@ -94,17 +114,32 @@ export default function DocCreatePage() {
         kpiSales: d.kpiSales?.toString() ?? '', notes: d.notes ?? '', declaration: d.declaration ?? '',
       });
       if (d.rows?.length) setRows(d.rows as ScheduleRow[]);
-    } catch { setError('Failed to load data'); }
+      setInitial(null); // re-snapshot the loaded document as the clean state
+    } catch (e) { setLoadError(errMsg(e)); }
   };
 
-  const setF = (k: string, v: string | number) => setForm(p => ({ ...p, [k]: v }));
+  const setF = (k: string, v: string | number) => {
+    setForm(p => ({ ...p, [k]: v }));
+    const fk = (k.startsWith('kpi') ? 'kpi' : k) as keyof FieldErrors;
+    if (fieldErrors[fk]) setFieldErrors(fe => ({ ...fe, [fk]: undefined }));
+  };
 
   const addRow = () => setRows(p => [...p, { visitDate: '', visitTime: '09:00', agencyName: '', contactPerson: '', province: '', visitType: 'site_visit', priority: 'medium', note: '' }]);
   const removeRow = (i: number) => setRows(p => p.filter((_, idx) => idx !== i));
   const setRow = (i: number, k: string, v: string) => setRows(p => p.map((r, idx) => idx === i ? { ...r, [k]: v } : r));
 
   const handleSubmit = async () => {
-    if (!form.employeeId || !form.month || !form.year) { setError('Please fill in all required fields'); return; }
+    if (saving) return;
+    const fe: FieldErrors = {};
+    if (!form.employeeId) fe.employeeId = 'Choose the employee this document is for';
+    if (!form.month) fe.month = 'Choose the month';
+    const yr = Number(form.year);
+    if (!form.year || !Number.isInteger(yr) || yr < 2000 || yr > 2100) fe.year = 'Enter a 4-digit year (e.g. 2026)';
+    if ([form.kpiSiteVisit, form.kpiFollowup, form.kpiNewAgency, form.kpiTraining, form.kpiSales].some(v => v !== '' && Number(v) < 0)) {
+      fe.kpi = 'KPI targets cannot be negative';
+    }
+    setFieldErrors(fe);
+    if (Object.keys(fe).length) { setError(''); return; }
     setSaving(true); setError('');
     try {
       const payload = {
@@ -125,6 +160,7 @@ export default function DocCreatePage() {
       } else {
         const r = await api.post<{ id: string }>('/docs', payload);
         newId = r.data.id;
+        draft.clear();
         setDocId(newId);
         // Add SVA schedule rows
         if (docType === 'sva') {
@@ -158,14 +194,27 @@ export default function DocCreatePage() {
 
   return (
     <Box p={3} maxWidth={960} mx="auto">
+      <PageBreadcrumbs items={[{ label: 'Documents', to: '/docs' }, { label: isEdit ? `Edit ${DOC_TITLE[docType]}` : `New ${DOC_TITLE[docType]}` }]} />
       <Box display="flex" alignItems="center" gap={1} mb={3}>
-        <IconButton onClick={() => navigate('/docs')}><ArrowBack /></IconButton>
+        <Tooltip title="Back to Documents">
+          <IconButton aria-label="Back to Documents" onClick={guard(() => navigate('/docs'))}><ArrowBack /></IconButton>
+        </Tooltip>
         <Box>
           <Typography variant="h5" fontWeight={700}>{isEdit ? 'Edit' : 'Create'} {DOC_TITLE[docType]}</Typography>
           <Chip label={docType.toUpperCase()} size="small" variant="outlined" sx={{ mt: 0.5 }} />
         </Box>
       </Box>
 
+      {showRestore && (
+        <Alert severity="info" sx={{ mb: 2 }}
+          action={<>
+            <Button color="inherit" size="small" onClick={() => { if (draft.saved) { setForm((f) => ({ ...f, ...draft.saved!.form })); if (draft.saved.rows?.length) setRows(draft.saved.rows); } setDraftHandled(true); }}>Restore</Button>
+            <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
+          </>}>
+          You have an unsaved document draft from before.
+        </Alert>
+      )}
+      {loadError && id && <LoadError what="this document" error={loadError} onRetry={() => fetchDoc(id)} />}
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
       {/* Basic Info */}
@@ -176,22 +225,25 @@ export default function DocCreatePage() {
             <TextField label="Company" value={form.companyName} onChange={e => setF('companyName', e.target.value)} fullWidth />
           </Grid>
           <Grid item xs={6} sm={3}>
-            <FormControl fullWidth required>
+            <FormControl fullWidth required error={!!fieldErrors.month}>
               <InputLabel>Month</InputLabel>
               <Select value={form.month} label="Month" onChange={e => setF('month', e.target.value as number)}>
                 {MONTH_TH.slice(1).map((m, i) => <MenuItem key={i + 1} value={i + 1}>{m}</MenuItem>)}
               </Select>
+              {fieldErrors.month && <FormHelperText>{fieldErrors.month}</FormHelperText>}
             </FormControl>
           </Grid>
           <Grid item xs={6} sm={3}>
-            <TextField label="Year" type="number" value={form.year} onChange={e => setF('year', e.target.value)} fullWidth required />
+            <TextField label="Year" type="number" value={form.year} onChange={e => setF('year', e.target.value)} fullWidth required
+              inputProps={{ min: 2000, max: 2100 }} error={!!fieldErrors.year} helperText={fieldErrors.year} />
           </Grid>
           <Grid item xs={12} sm={4}>
-            <FormControl fullWidth required>
+            <FormControl fullWidth required error={!!fieldErrors.employeeId}>
               <InputLabel>Employee</InputLabel>
               <Select value={form.employeeId} label="Employee" onChange={e => setF('employeeId', e.target.value as string)}>
                 {employees.map(e => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
               </Select>
+              {fieldErrors.employeeId && <FormHelperText>{fieldErrors.employeeId}</FormHelperText>}
             </FormControl>
           </Grid>
           <Grid item xs={12} sm={4}>
@@ -220,12 +272,14 @@ export default function DocCreatePage() {
         <Typography variant="subtitle1" fontWeight={700} mb={2}>Monthly KPI</Typography>
         <Grid container spacing={2}>
           {[['kpiSiteVisit','Site Visit (times)'],['kpiFollowup','Follow-up (times)'],
-            ['kpiNewAgency','New Agency (count)'],['kpiTraining','Training (times)'],['kpiSales','Sales Target (฿)']].map(([k,l]) => (
+            ['kpiNewAgency','New Agency (count)'],['kpiTraining','Training (times)'],['kpiSales','Sales Target (THB)']].map(([k,l]) => (
             <Grid item xs={6} sm={4} md={2.4} key={k}>
-              <TextField label={l} type="number" value={(form as Record<string,unknown>)[k] as string} onChange={e => setF(k, e.target.value)} fullWidth size="small" />
+              <TextField label={l} type="number" value={(form as Record<string,unknown>)[k] as string} onChange={e => setF(k, e.target.value)} fullWidth size="small"
+                inputProps={{ min: 0 }} error={!!fieldErrors.kpi && Number((form as Record<string,unknown>)[k]) < 0} />
             </Grid>
           ))}
         </Grid>
+        {fieldErrors.kpi && <FormHelperText error sx={{ mt: 1 }}>{fieldErrors.kpi}</FormHelperText>}
       </Paper>
 
       {/* SVA: Schedule */}
@@ -240,7 +294,7 @@ export default function DocCreatePage() {
           <Box sx={{ overflowX: 'auto' }}>
             <Table size="small">
               <TableHead>
-                <TableRow sx={{ bgcolor: '#F8FAFC' }}>
+                <TableRow sx={{ bgcolor: 'action.hover' }}>
                   {['Date','Time','Agency','Contact Person','Province','Type','Priority','Notes',''].map(h => (
                     <TableCell key={h} sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{h}</TableCell>
                   ))}
@@ -265,7 +319,7 @@ export default function DocCreatePage() {
                       </Select>
                     </TableCell>
                     <TableCell><TextField size="small" value={row.note} onChange={e => setRow(i,'note',e.target.value)} sx={{ width: 120 }} /></TableCell>
-                    <TableCell><IconButton size="small" onClick={() => removeRow(i)} disabled={rows.length === 1}><Delete fontSize="small" /></IconButton></TableCell>
+                    <TableCell><IconButton size="small" aria-label={`Remove schedule row ${i + 1}`} title="Remove row" onClick={() => removeRow(i)} disabled={rows.length === 1}><Delete fontSize="small" /></IconButton></TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -302,7 +356,9 @@ export default function DocCreatePage() {
                           {LEVELS.map(l => <MenuItem key={l} value={l}>{l}</MenuItem>)}
                         </Select>
                         <TextField size="small" placeholder="Province" value={ag.province} onChange={e => setSelectedAgencies(p => p.map((a, idx) => idx === i ? { ...a, province: e.target.value } : a))} sx={{ width: 120 }} />
-                        <IconButton size="small" onClick={() => setSelectedAgencies(p => p.filter((_, idx) => idx !== i))}><Delete fontSize="small" /></IconButton>
+                        <Tooltip title={`Remove ${ag.name}`}>
+                          <IconButton size="small" aria-label={`Remove ${ag.name}`} onClick={() => setSelectedAgencies(p => p.filter((_, idx) => idx !== i))}><Delete fontSize="small" /></IconButton>
+                        </Tooltip>
                       </Box>
                     ))}
                   </Box>
@@ -333,7 +389,7 @@ export default function DocCreatePage() {
 
       {/* Actions */}
       <Box display="flex" gap={2} justifyContent="flex-end">
-        <Button variant="outlined" onClick={() => navigate('/docs')}>Cancel</Button>
+        <Button variant="outlined" onClick={guard(() => navigate('/docs'))}>Cancel</Button>
         <Button variant="contained" startIcon={saving ? <CircularProgress size={16} color="inherit" /> : <Save />} onClick={handleSubmit} disabled={saving}>
           {saving ? 'Saving...' : 'Save'}
         </Button>

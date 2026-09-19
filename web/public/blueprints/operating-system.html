@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GTG Company Operating System — Master Plan</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --paper:#F7F5F0;--surface:#FFFFFF;--surface-2:#F1EEE7;--line:#E4E0D7;
+    --text:#1C2229;--muted:#566069;
+    --brass:#A6741F;--brass-soft:#E8C77E;--brass-bg:#FBF3E2;
+    --mint:#1C7A62;--mint-soft:#9AD9C6;--mint-bg:#E7F4EF;
+    --blue:#2D6CA2;--blue-bg:#E9F1F8;
+    --rose:#B0593E;--rose-bg:#FBEDE7;
+    --violet:#6A5099;--violet-bg:#EEEAF6;
+    --display:'Space Grotesk',sans-serif;--body:'Inter',sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{background:var(--paper);color:var(--text);font-family:var(--body);line-height:1.6;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:860px;margin:0 auto;padding:0 18px}
+
+  /* sticky nav */
+  .nav{position:sticky;top:0;z-index:50;background:rgba(247,245,240,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+  .nav .inner{max-width:860px;margin:0 auto;display:flex;gap:7px;overflow-x:auto;padding:11px 16px;scrollbar-width:none}
+  .nav .inner::-webkit-scrollbar{display:none}
+  .nav a{font-family:var(--display);font-size:12px;font-weight:600;color:var(--muted);text-decoration:none;white-space:nowrap;padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:var(--surface)}
+  .nav a:hover{color:var(--brass);border-color:var(--brass-soft)}
+
+  header{padding:46px 0 14px}
+  .kick{font-family:var(--display);font-size:12.5px;font-weight:600;letter-spacing:.08em;color:var(--brass);text-transform:uppercase}
+  h1{font-family:var(--display);font-weight:700;font-size:clamp(30px,6.4vw,50px);line-height:1.05;letter-spacing:-.025em;margin:12px 0 0;color:#13181E}
+  .sub{color:var(--muted);font-size:clamp(15px,2.6vw,18px);margin-top:16px;max-width:640px}
+  .toc{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:26px}
+  .toc a{display:flex;gap:11px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:11px;padding:13px 15px;text-decoration:none;color:#13181E}
+  .toc a:hover{border-color:var(--brass-soft)}
+  .toc .tn{font-family:var(--display);font-weight:700;font-size:14px;color:#fff;background:var(--brass);width:28px;height:28px;border-radius:8px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+  .toc .tt{font-family:var(--display);font-weight:600;font-size:14px;line-height:1.2}
+
+  h2{font-family:var(--display);font-weight:600;font-size:clamp(22px,4.4vw,30px);letter-spacing:-.015em;color:#13181E}
+  .sec{padding:46px 0 8px;border-top:1px solid var(--line);margin-top:18px;scroll-margin-top:60px}
+  .sn{font-family:var(--display);font-size:13px;font-weight:700;color:var(--brass);letter-spacing:.05em}
+  .lead{color:var(--muted);font-size:14.5px;margin:8px 0 22px;max-width:660px}
+  .demo{font-family:var(--display);font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--blue);background:var(--blue-bg);border:1px solid #bcdcef;border-radius:6px;padding:4px 9px;display:inline-block;margin-bottom:14px}
+  .new{font-family:var(--display);font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#fff;background:var(--mint);border-radius:6px;padding:3px 8px;margin-left:8px;vertical-align:middle}
+
+  /* stage cards (build plan) */
+  .stages{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+  .stg{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:15px}
+  .stg .sg{font-family:var(--display);font-weight:700;font-size:22px;color:var(--brass)}
+  .stg h4{font-family:var(--display);font-size:14px;font-weight:600;margin:6px 0 4px;color:#13181E}
+  .stg p{font-size:12.5px;color:var(--muted)}
+  .stg .tm{font-size:11px;color:var(--brass);font-weight:600;margin-top:7px}
+
+  /* module list */
+  .mods{display:flex;flex-direction:column;gap:8px}
+  .mod{display:grid;grid-template-columns:46px 1fr;gap:13px;background:var(--surface);border:1px solid var(--line);border-radius:11px;padding:13px 15px;align-items:center}
+  .mod .mc{font-family:var(--display);font-weight:700;font-size:12px;color:#fff;background:var(--brass);border-radius:7px;padding:6px 0;text-align:center}
+  .mod .mt{font-family:var(--display);font-weight:600;font-size:14px;color:#13181E}
+  .mod .md{font-size:12.5px;color:var(--muted)}
+
+  /* layers */
+  .layer{display:grid;grid-template-columns:38px 1fr;gap:12px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:11px 14px;margin-bottom:6px;align-items:center}
+  .layer .ly{font-family:var(--display);font-weight:700;font-size:12px;color:var(--brass)}
+  .layer .lt{font-size:13px;color:#37424D}
+  .layer .lt b{color:#13181E;font-weight:600}
+
+  /* automation cards */
+  .auto{background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-bottom:12px;box-shadow:0 1px 3px rgba(20,30,40,.04)}
+  .when{background:var(--surface-2);border-bottom:1px solid var(--line);padding:13px 17px;font-family:var(--display);font-weight:600;font-size:15px;color:#13181E;display:flex;gap:9px;align-items:baseline}
+  .when .w{font-size:11px;font-weight:700;color:var(--brass);letter-spacing:.08em;flex-shrink:0}
+  .arow{display:grid;grid-template-columns:74px 1fr;gap:13px;padding:11px 17px;border-bottom:1px solid var(--surface-2);font-size:14px}
+  .arow:last-child{border-bottom:none}
+  .arow .tag{font-family:var(--display);font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding-top:3px}
+  .arow.do .tag{color:var(--blue)}.arow.rem .tag{color:var(--brass)}.arow.rec .tag{color:var(--mint)}
+  .arow .v{color:#37424D}.arow .v b{color:#13181E;font-weight:600}
+
+  /* ===== dashboard ===== */
+  .board{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:18px;box-shadow:0 4px 16px rgba(20,30,40,.06)}
+  .bhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:13px;flex-wrap:wrap;gap:8px}
+  .bhead .ttl{font-family:var(--display);font-weight:700;font-size:16px;color:#13181E}
+  .live{font-family:var(--display);font-size:11px;font-weight:700;color:var(--mint);display:flex;align-items:center;gap:6px}
+  .live::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--mint);animation:pulse 1.8s infinite}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(28,122,98,.45)}70%{box-shadow:0 0 0 7px rgba(28,122,98,0)}100%{box-shadow:0 0 0 0 rgba(28,122,98,0)}}
+
+  /* date search bar */
+  .search{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--surface-2);border:1px solid var(--line);border-radius:11px;padding:10px 12px;margin-bottom:13px}
+  .search .fld{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted)}
+  .search .inp{font-family:var(--display);font-weight:600;font-size:12.5px;color:#13181E;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:6px 11px}
+  .search .go{font-family:var(--display);font-weight:700;font-size:12.5px;color:#fff;background:var(--brass);border-radius:8px;padding:7px 15px;margin-left:auto}
+  .quick{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+  .quick span{font-family:var(--display);font-size:11.5px;font-weight:600;padding:5px 11px;border-radius:999px;border:1px solid var(--line);color:var(--muted);background:var(--surface)}
+  .quick span.on{background:var(--brass-bg);border-color:var(--brass-soft);color:var(--brass)}
+
+  .kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:9px;margin-bottom:14px}
+  .kpi{background:var(--surface-2);border:1px solid var(--line);border-radius:11px;padding:12px 8px;text-align:center;cursor:pointer;position:relative}
+  .kpi:hover{border-color:var(--brass);background:var(--brass-bg)}
+  .kpi .n{font-family:var(--display);font-weight:700;font-size:clamp(17px,3vw,23px);color:#13181E;line-height:1}
+  .kpi .l{font-size:10px;color:var(--muted);margin-top:5px;line-height:1.2}
+  .kpi .tap{font-size:8.5px;color:var(--brass);font-weight:700;margin-top:4px;letter-spacing:.04em}
+  .kpi.g .n{color:var(--mint)}.kpi.b .n{color:var(--blue)}
+
+  .panes{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .pane{background:var(--surface-2);border:1px solid var(--line);border-radius:13px;padding:15px}
+  .pane .ph{font-family:var(--display);font-weight:600;font-size:13px;color:#13181E;margin-bottom:13px;display:flex;justify-content:space-between}
+  .pane .ph .clk{font-size:10px;color:var(--brass);font-weight:700}
+  .hbar{margin-bottom:10px}.hbar:last-child{margin-bottom:0}
+  .hbar .hl{display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px}
+  .hbar .hl b{color:#13181E;font-weight:600}.hbar .hl span{color:var(--muted)}
+  .track{height:9px;background:#E7E2D8;border-radius:6px;overflow:hidden}
+  .fill{height:100%;border-radius:6px}
+  .fill.c1{background:var(--blue)}.fill.c2{background:var(--mint)}.fill.c3{background:var(--brass)}.fill.c4{background:var(--violet)}
+  .full{grid-column:1/-1}
+
+  /* drill-down report */
+  .drill{background:var(--surface);border:1px dashed var(--brass);border-radius:14px;overflow:hidden;margin-top:14px}
+  .drill .dh{background:var(--brass-bg);padding:12px 16px;font-family:var(--display);font-weight:700;font-size:13px;color:#13181E;display:flex;align-items:center;gap:8px}
+  .drill .dh .back{font-size:11px;color:var(--brass);font-weight:600}
+  .drow{display:grid;grid-template-columns:1.3fr 1fr .9fr auto;gap:9px;padding:11px 16px;border-top:1px solid var(--surface-2);font-size:13px;align-items:center}
+  .drow .ag{color:#13181E;font-weight:600}
+  .drow .who{color:var(--muted)}
+  .drow .dt{color:var(--muted);font-size:12px}
+  .drow .view{font-family:var(--display);font-size:10.5px;font-weight:700;color:var(--blue);background:var(--blue-bg);border:1px solid #bcdcef;border-radius:6px;padding:4px 9px}
+  .rpt{background:var(--surface-2);border-top:1px solid var(--line);padding:14px 16px}
+  .rpt .rt{font-family:var(--display);font-weight:700;font-size:12px;color:var(--brass);text-transform:uppercase;letter-spacing:.05em;margin-bottom:9px}
+  .rpt .rl{display:grid;grid-template-columns:130px 1fr;gap:8px;font-size:13px;padding:4px 0}
+  .rpt .rl .k{color:var(--muted)}.rpt .rl .v{color:#13181E}
+
+  /* meeting agenda */
+  .agenda{background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-bottom:13px}
+  .ag-h{background:var(--surface-2);border-bottom:1px solid var(--line);padding:13px 17px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px}
+  .ag-h .tm{font-family:var(--display);font-weight:700;font-size:13px;color:var(--brass)}
+  .ag-h .nm{font-family:var(--display);font-weight:600;font-size:15px;color:#13181E}
+  .ag-h .who{font-size:11.5px;color:var(--muted)}
+  .ag-b{padding:6px 17px 14px}
+  .ag-b .ai{display:grid;grid-template-columns:20px 1fr;gap:11px;padding:9px 0;border-bottom:1px solid var(--surface-2);font-size:14px;align-items:start}
+  .ag-b .ai:last-child{border-bottom:none}
+  .ag-b .ai .d{width:7px;height:7px;background:var(--brass-soft);border-radius:2px;transform:rotate(45deg);margin-top:7px}
+  .ag-b .ai .v{color:#37424D}.ag-b .ai .v b{color:#13181E;font-weight:600}
+  .ag-b .ai .auto-tag{font-family:var(--display);font-size:9px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--mint);background:var(--mint-bg);border-radius:5px;padding:2px 6px;margin-left:6px;white-space:nowrap}
+
+  /* task board */
+  .tasks{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .tcol{background:var(--surface-2);border:1px solid var(--line);border-radius:13px;padding:14px}
+  .tcol .tch{font-family:var(--display);font-weight:700;font-size:13px;margin-bottom:11px;display:flex;align-items:center;gap:8px}
+  .tcol.pend .tch{color:var(--rose)}.tcol.res .tch{color:var(--mint)}
+  .tcol .cnt{font-size:11px;color:#fff;border-radius:999px;padding:1px 8px}
+  .tcol.pend .cnt{background:var(--rose)}.tcol.res .cnt{background:var(--mint)}
+  .task{background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:10px 12px;margin-bottom:7px;font-size:13px;color:#37424D}
+  .task:last-child{margin-bottom:0}
+  .task b{color:#13181E;font-weight:600}
+  .task .mta{font-size:11px;color:var(--muted);margin-top:3px}
+
+  /* marketing routing flow */
+  .route{display:flex;flex-direction:column;gap:10px}
+  .rstart{background:var(--brass-bg);border:1px solid var(--brass-soft);border-radius:12px;padding:14px 16px;text-align:center;font-family:var(--display);font-weight:600;font-size:14px;color:#13181E}
+  .rarrow{text-align:center;color:var(--brass);font-weight:700}
+  .rchannels{display:grid;grid-template-columns:repeat(4,1fr);gap:9px}
+  .rch{background:var(--surface);border:1px solid var(--line);border-radius:11px;padding:13px 10px;text-align:center}
+  .rch .ri{width:34px;height:34px;border-radius:9px;margin:0 auto 8px;display:flex;align-items:center;justify-content:center;font-family:var(--display);font-weight:700;font-size:13px;color:#fff}
+  .rch.m .ri{background:var(--violet)}.rch.d .ri{background:var(--blue)}.rch.p .ri{background:var(--mint)}.rch.o .ri{background:var(--brass)}
+  .rch .rn{font-family:var(--display);font-weight:600;font-size:13px;color:#13181E}
+  .rch .rd{font-size:11px;color:var(--muted);margin-top:3px}
+
+  footer{padding:34px 0 56px;border-top:1px solid var(--line);margin-top:38px;color:#8C949C;font-size:12.5px}
+
+  @media(max-width:680px){
+    .toc,.tasks{grid-template-columns:1fr}
+    .stages{grid-template-columns:1fr}
+    .kpis{grid-template-columns:repeat(3,1fr)}
+    .panes{grid-template-columns:1fr}
+    .rchannels{grid-template-columns:1fr 1fr}
+    .arow{grid-template-columns:1fr;gap:3px}.arow .tag{padding-top:0}
+    .drow{grid-template-columns:1fr auto}.drow .who,.drow .dt{display:none}
+    .rpt .rl{grid-template-columns:1fr}
+  }
+</style>
+</head>
+<body>
+
+<div class="nav"><div class="inner">
+  <a href="#plan">Build plan</a>
+  <a href="#blueprint">Blueprint</a>
+  <a href="#build">IT build</a>
+  <a href="#auto">Automations</a>
+  <a href="#dash">Dashboard</a>
+  <a href="#meet">Meetings</a>
+  <a href="#mkt">Marketing</a>
+</div></div>
+
+<div class="wrap">
+
+  <header>
+    <div class="kick">GTG · Global Top Group</div>
+    <h1>Company operating system</h1>
+    <p class="sub">Everything in one place — the plan to build it, how it works, the automations, the live dashboard, the daily meeting agendas, and how requests flow. Built on your Venio, Mango, booking app and LINE / WhatsApp / Telegram.</p>
+
+    <div class="toc">
+      <a href="#plan"><span class="tn">1</span><span class="tt">The build plan</span></a>
+      <a href="#blueprint"><span class="tn">2</span><span class="tt">System blueprint</span></a>
+      <a href="#build"><span class="tn">3</span><span class="tt">How IT builds it</span></a>
+      <a href="#auto"><span class="tn">4</span><span class="tt">Automations</span></a>
+      <a href="#dash"><span class="tn">5</span><span class="tt">Live dashboard + drill-down</span></a>
+      <a href="#meet"><span class="tn">6</span><span class="tt">Daily meetings & tasks</span></a>
+      <a href="#mkt"><span class="tn">7</span><span class="tt">Marketing request routing</span></a>
+    </div>
+  </header>
+
+  <!-- 1. BUILD PLAN -->
+  <section class="sec" id="plan">
+    <div class="sn">SECTION 1</div>
+    <h2>The build plan</h2>
+    <p class="lead">Six stages, in order. You can use the system from stage 3 — about 3–4 months in. Everything finished in 10–14 months.</p>
+    <div class="stages">
+      <div class="stg"><div class="sg">1</div><h4>Plan &amp; get ready</h4><p>Decide tools, open accounts, write down the data.</p><div class="tm">1–2 months</div></div>
+      <div class="stg"><div class="sg">2</div><h4>Build the foundation</h4><p>One central place; connect your apps.</p><div class="tm">1–2 months</div></div>
+      <div class="stg"><div class="sg">3</div><h4>Launch sales first</h4><p>Inbox, pipeline &amp; AI helpers go live.</p><div class="tm">1–2 months</div></div>
+      <div class="stg"><div class="sg">4</div><h4>Add the rest</h4><p>Agencies, after-sales, rentals, marketing.</p><div class="tm">6–9 months</div></div>
+      <div class="stg"><div class="sg">5</div><h4>Reports &amp; dashboards</h4><p>The daily picture of everything.</p><div class="tm">~1 month</div></div>
+      <div class="stg"><div class="sg">6</div><h4>Polish &amp; hand over</h4><p>Make it safe; train the team.</p><div class="tm">~1 month</div></div>
+    </div>
+  </section>
+
+  <!-- 2. BLUEPRINT -->
+  <section class="sec" id="blueprint">
+    <div class="sn">SECTION 2</div>
+    <h2>System blueprint</h2>
+    <p class="lead">Seven modules, all sharing one data core, with AI agents doing the chasing and reporting in the background.</p>
+    <div class="mods">
+      <div class="mod"><div class="mc">M01</div><div><div class="mt">Online Sales</div><div class="md">All social chats in one inbox, AI chatbot, lead pipeline.</div></div></div>
+      <div class="mod"><div class="mc">M02</div><div><div class="mt">Agency B2B Portal &amp; CRM</div><div class="md">Agency profiles, the LINE app, design-approval workflow.</div></div></div>
+      <div class="mod"><div class="mc">M03</div><div><div class="mt">Sales Pipeline</div><div class="md">B2B + B2C forecast, 3-touch follow-up, target vs. actual.</div></div></div>
+      <div class="mod"><div class="mc">M04</div><div><div class="mt">After-Sales &amp; Juristic</div><div class="md">Booking link, payment follow-up, building care.</div></div></div>
+      <div class="mod"><div class="mc">M05</div><div><div class="mt">Rental PMS &amp; Housekeeping</div><div class="md">Availability, owner units (10%), cleaning &amp; inventory.</div></div></div>
+      <div class="mod"><div class="mc">M06</div><div><div class="mt">Marketing Engine</div><div class="md">Content calendar, SEO/research, construction updates.</div></div></div>
+      <div class="mod"><div class="mc">M07</div><div><div class="mt">Research &amp; Reporting</div><div class="md">The daily executive digest and ranking tracker.</div></div></div>
+    </div>
+  </section>
+
+  <!-- 3. IT BUILD -->
+  <section class="sec" id="build">
+    <div class="sn">SECTION 3</div>
+    <h2>How IT builds it</h2>
+    <p class="lead">Assemble, don't reinvent — configure Venio, Mango &amp; the tools you own; build custom only for the gaps (agency app, PMS, AI agents, the glue).</p>
+    <div class="layer"><div class="ly">L1</div><div class="lt"><b>Channels</b> — Facebook, Instagram, LINE, WhatsApp, Telegram, website, email</div></div>
+    <div class="layer"><div class="ly">L2</div><div class="lt"><b>Capture</b> — one inbox + AI chatbot (Respond.io)</div></div>
+    <div class="layer"><div class="ly">L3</div><div class="lt"><b>Glue</b> — the automation hub that connects everything</div></div>
+    <div class="layer"><div class="ly">L4</div><div class="lt"><b>Data core</b> — Venio (customers, agencies) + Mango (inventory) + database for PMS</div></div>
+    <div class="layer"><div class="ly">L5</div><div class="lt"><b>AI layer</b> — agents that read the data and act</div></div>
+    <div class="layer"><div class="ly">L6</div><div class="lt"><b>App</b> — web app + agency app, role-based access</div></div>
+    <div class="layer"><div class="ly">L7</div><div class="lt"><b>Reporting</b> — the live dashboard + daily digest</div></div>
+  </section>
+
+  <!-- 4. AUTOMATIONS -->
+  <section class="sec" id="auto">
+    <div class="sn">SECTION 4</div>
+    <h2>The core automations</h2>
+    <p class="lead">Your SOPs as automatic rules: <b>when</b> something happens → the system <b>acts</b>, <b>reminds</b> the staff, and <b>records</b> it.</p>
+
+    <div class="auto">
+      <div class="when"><span class="w">WHEN</span> A new agency signs the agreement</div>
+      <div class="arow do"><div class="tag">Auto</div><div class="v">Moves to Active, sends the welcome package, unlocks materials &amp; ads support, starts the care schedule.</div></div>
+      <div class="arow rem"><div class="tag">Reminds</div><div class="v">Weekly call + 2 visits/month; sets the agreement-expiry reminder.</div></div>
+      <div class="arow rec"><div class="tag">Records</div><div class="v">Agreement to Venio &amp; Drive, expiry &amp; goals saved.</div></div>
+    </div>
+
+    <div class="auto">
+      <div class="when"><span class="w">WHEN</span> An agency goes quiet</div>
+      <div class="arow do"><div class="tag">Auto</div><div class="v">Flags At-risk and starts the 6-step investigation (list → phone → LINE → social → visit → manager).</div></div>
+      <div class="arow rem"><div class="tag">Reminds</div><div class="v">Each step in order; asks the manager to decide if all fail.</div></div>
+      <div class="arow rec"><div class="tag">Records</div><div class="v">Every attempt logged.</div></div>
+    </div>
+
+    <div class="auto">
+      <div class="when"><span class="w">WHEN</span> Materials are given to an agency</div>
+      <div class="arow do"><div class="tag">Auto</div><div class="v">Subtracts from Mango inventory, links to the agency with photo proof.</div></div>
+      <div class="arow rem"><div class="tag">Reminds</div><div class="v">Reorder reminder + PR when stock hits 50%.</div></div>
+      <div class="arow rec"><div class="tag">Records</div><div class="v">Who took what, when, for which agency.</div></div>
+    </div>
+
+    <p class="lead" style="margin-top:6px">Full set in the automation documents: onboarding, agency &amp; customer follow-up, 10-minute inquiry response, scheduled price-list/construction/promotion sends, and self-writing reports.</p>
+  </section>
+
+  <!-- 5. DASHBOARD -->
+  <section class="sec" id="dash">
+    <div class="sn">SECTION 5</div>
+    <h2>Live dashboard <span class="new">+ drill-down &amp; search</span></h2>
+    <p class="lead">One screen, updating live. Pick any date range, click any figure to open the real agencies/customers behind it, and read the meeting report there.</p>
+    <span class="demo">Example data — shows the layout</span>
+
+    <div class="board">
+      <div class="bhead"><div class="ttl">Sales &amp; Agency Activity</div><div class="live">LIVE</div></div>
+
+      <!-- date search -->
+      <div class="search">
+        <div class="fld">From <span class="inp">01 Jun 2026</span></div>
+        <div class="fld">To <span class="inp">21 Jun 2026</span></div>
+        <span class="go">Show report →</span>
+      </div>
+      <div class="quick"><span>Today</span><span class="on">This week</span><span>This month</span><span>This year</span><span>Custom range</span></div>
+
+      <!-- KPIs clickable -->
+      <div class="kpis">
+        <div class="kpi"><div class="n">42</div><div class="l">Agency visits</div><div class="tap">Tap ↗</div></div>
+        <div class="kpi b"><div class="n">9</div><div class="l">Visited us</div><div class="tap">Tap ↗</div></div>
+        <div class="kpi b"><div class="n">14</div><div class="l">Customers in</div><div class="tap">Tap ↗</div></div>
+        <div class="kpi g"><div class="n">6</div><div class="l">Sold</div><div class="tap">Tap ↗</div></div>
+        <div class="kpi"><div class="n">4</div><div class="l">Holding</div><div class="tap">Tap ↗</div></div>
+        <div class="kpi"><div class="n">3</div><div class="l">Rented</div><div class="tap">Tap ↗</div></div>
+      </div>
+
+      <div class="panes">
+        <div class="pane">
+          <div class="ph"><span>Agencies visited (this week)</span><span class="clk">click a bar ↗</span></div>
+          <div class="hbar"><div class="hl"><b>Sunrise Property</b><span>4×</span></div><div class="track"><div class="fill c3" style="width:100%"></div></div></div>
+          <div class="hbar"><div class="hl"><b>Blue Sea Agency</b><span>3×</span></div><div class="track"><div class="fill c3" style="width:75%"></div></div></div>
+          <div class="hbar"><div class="hl"><b>City Invest</b><span>2×</span></div><div class="track"><div class="fill c3" style="width:50%"></div></div></div>
+          <div class="hbar"><div class="hl"><b>Pattaya Estate</b><span>2×</span></div><div class="track"><div class="fill c3" style="width:50%"></div></div></div>
+        </div>
+        <div class="pane">
+          <div class="ph"><span>Agencies called (this week)</span><span class="clk">click a bar ↗</span></div>
+          <div class="hbar"><div class="hl"><b>Golden Key</b><span>6×</span></div><div class="track"><div class="fill c2" style="width:100%"></div></div></div>
+          <div class="hbar"><div class="hl"><b>Sunrise Property</b><span>5×</span></div><div class="track"><div class="fill c2" style="width:83%"></div></div></div>
+          <div class="hbar"><div class="hl"><b>Asia Homes</b><span>3×</span></div><div class="track"><div class="fill c2" style="width:50%"></div></div></div>
+          <div class="hbar"><div class="hl"><b>City Invest</b><span>2×</span></div><div class="track"><div class="fill c2" style="width:33%"></div></div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- drill down -->
+    <span class="demo" style="margin-top:18px">What happens when you click “Agency visits · 42”</span>
+    <div class="drill">
+      <div class="dh"><span class="back">← Dashboard</span> · Agency visits · This week · 42 results</div>
+      <div class="drow"><div class="ag">Sunrise Property</div><div class="who">Seller: K.Boy</div><div class="dt">Thu 19 Jun</div><div><span class="view">View report</span></div></div>
+      <div class="drow"><div class="ag">Blue Sea Agency</div><div class="who">Seller: K.Mint</div><div class="dt">Thu 19 Jun</div><div><span class="view">View report</span></div></div>
+      <div class="drow"><div class="ag">City Invest</div><div class="who">Seller: K.Aof</div><div class="dt">Wed 18 Jun</div><div><span class="view">View report</span></div></div>
+
+      <div class="rpt">
+        <div class="rt">Meeting report — Sunrise Property</div>
+        <div class="rl"><div class="k">Met with</div><div class="v">Owner + 2 sales staff</div></div>
+        <div class="rl"><div class="k">Discussed</div><div class="v">New Tower B promotion, rental matrix</div></div>
+        <div class="rl"><div class="k">Offer made</div><div class="v">Extra 1% cashback for 3 closings this month</div></div>
+        <div class="rl"><div class="k">Their needs</div><div class="v">Window stickers + updated rental list</div></div>
+        <div class="rl"><div class="k">Customers</div><div class="v">2 Russian buyers, budget 4–5M ฿</div></div>
+        <div class="rl"><div class="k">Next step</div><div class="v">Send rental list today · revisit 26 Jun</div></div>
+      </div>
+    </div>
+    <p class="lead" style="margin-top:14px">Every figure works this way — click <b>“Customers in”</b> to see each customer, who cared for them, their nationality, budget and the meeting report; click <b>“Sold”</b> to open the unit in the booking app.</p>
+  </section>
+
+  <!-- 6. MEETINGS -->
+  <section class="sec" id="meet">
+    <div class="sn">SECTION 6</div>
+    <h2>Daily meeting agendas <span class="new">new</span></h2>
+    <p class="lead">The system builds each meeting's agenda from what was logged — with yesterday's results, today's plan, and the live pending/resolved task list ready to open.</p>
+
+    <div class="agenda">
+      <div class="ag-h"><div><span class="nm">Sales morning meeting</span> <span class="who">Manager · Closers · Sellers</span></div><div class="tm">09:15–10:00</div></div>
+      <div class="ag-b">
+        <div class="ai"><div class="d"></div><div class="v"><b>Yesterday's results</b> — visits, closings, follow-ups <span class="auto-tag">auto-filled</span></div></div>
+        <div class="ai"><div class="d"></div><div class="v"><b>Today's plan</b> — each seller's 6 agency plans (Grade A first) <span class="auto-tag">auto-built</span></div></div>
+        <div class="ai"><div class="d"></div><div class="v"><b>Pending cases &amp; issues</b> — opens the task board (below)</div></div>
+        <div class="ai"><div class="d"></div><div class="v"><b>Targets</b> — target vs. actual for the team</div></div>
+      </div>
+    </div>
+
+    <div class="agenda">
+      <div class="ag-h"><div><span class="nm">Management meeting</span> <span class="who">Manager · Closers</span></div><div class="tm">10:00–10:15</div></div>
+      <div class="ag-b">
+        <div class="ai"><div class="d"></div><div class="v"><b>Major issues</b> to clear before operations — agency, sales, inventory</div></div>
+        <div class="ai"><div class="d"></div><div class="v"><b>Agency requests</b> needing decisions (materials, ads, VIP) <span class="auto-tag">from request tracker</span></div></div>
+        <div class="ai"><div class="d"></div><div class="v"><b>Coordinate</b> with related departments</div></div>
+      </div>
+    </div>
+
+    <div class="agenda">
+      <div class="ag-h"><div><span class="nm">Evening report meeting</span> <span class="who">Closers · Sales Manager</span></div><div class="tm">17:00–17:30</div></div>
+      <div class="ag-b">
+        <div class="ai"><div class="d"></div><div class="v"><b>Day activity</b> — already compiled per seller <span class="auto-tag">auto</span></div></div>
+        <div class="ai"><div class="d"></div><div class="v"><b>Unresolved items</b> carried to tomorrow's plan</div></div>
+      </div>
+    </div>
+
+    <div class="agenda">
+      <div class="ag-h"><div><span class="nm">Management report to CEO</span> <span class="who">Manager → CEO Yigal</span></div><div class="tm">17:30–18:00</div></div>
+      <div class="ag-b">
+        <div class="ai"><div class="d"></div><div class="v"><b>Daily Sales Activity report</b> — visits, units sold/holding/deposit, customers in, issues <span class="auto-tag">auto-generated</span></div></div>
+        <div class="ai"><div class="d"></div><div class="v">Each item marked <b>Resolved</b> or <b>Not resolved</b></div></div>
+      </div>
+    </div>
+
+    <!-- task board -->
+    <h2 style="font-size:20px;margin-top:26px">Daily task plan — pending vs. resolved</h2>
+    <p class="lead">Every action logged today appears here. Open it from any meeting agenda.</p>
+    <span class="demo">Example</span>
+    <div class="tasks">
+      <div class="tcol pend">
+        <div class="tch">Pending <span class="cnt">5</span></div>
+        <div class="task"><b>Send rental list</b> — Sunrise Property<div class="mta">K.Boy · due today</div></div>
+        <div class="task"><b>Commission dispute</b> — Golden Key<div class="mta">Manager · open 2 days</div></div>
+        <div class="task"><b>Window sticker design</b> — Blue Sea<div class="mta">Agency Support · with Marketing</div></div>
+        <div class="task"><b>Renew agreement</b> — Asia Homes<div class="mta">Expires in 9 days</div></div>
+        <div class="task"><b>Follow-up #2</b> — customer R. Ivanov<div class="mta">K.Mint · not closed</div></div>
+      </div>
+      <div class="tcol res">
+        <div class="tch">Resolved <span class="cnt">8</span></div>
+        <div class="task"><b>Floor plan sent</b> — City Invest<div class="mta">Done · 11:20</div></div>
+        <div class="task"><b>Construction photos</b> — Pattaya Estate<div class="mta">Done · 13:05</div></div>
+        <div class="task"><b>Unit B-1204 sold</b> — via Sunrise<div class="mta">Done · booking app updated</div></div>
+        <div class="task"><b>Brochures delivered</b> — Golden Key<div class="mta">Done · inventory updated</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 7. MARKETING ROUTING -->
+  <section class="sec" id="mkt">
+    <div class="sn">SECTION 7</div>
+    <h2>Marketing request routing <span class="new">new</span></h2>
+    <p class="lead">When a marketing request is raised (e.g. an agency needs a sticker, ad, or new artwork), the system sends it down the right channels and follows the design through to delivery.</p>
+
+    <div class="route">
+      <div class="rstart">Marketing request raised — by sales / agency support</div>
+      <div class="rarrow">↓ routes automatically to ↓</div>
+      <div class="rchannels">
+        <div class="rch m"><div class="ri">M</div><div class="rn">Marketing</div><div class="rd">Design &amp; artwork</div></div>
+        <div class="rch o"><div class="ri">PO</div><div class="rn">Purchasing</div><div class="rd">PO &amp; supplier</div></div>
+        <div class="rch p"><div class="ri">PR</div><div class="rn">PR (Mango)</div><div class="rd">Production request</div></div>
+        <div class="rch d"><div class="ri">D</div><div class="rn">Delivery</div><div class="rd">Install / deliver</div></div>
+      </div>
+    </div>
+
+    <div class="auto" style="margin-top:18px">
+      <div class="when"><span class="w">WHEN</span> A marketing request is submitted</div>
+      <div class="arow do"><div class="tag">Auto</div><div class="v">Checks the agreement is valid, prepares the MEMO, and <b>sends it to Marketing, PR, PO and Delivery</b> in one flow.</div></div>
+      <div class="arow rem"><div class="tag">Reminds</div><div class="v">Follows the <b>design</b> through approval → artwork → agency confirm → production → install → tax MEMO, nudging each owner.</div></div>
+      <div class="arow rec"><div class="tag">Records</div><div class="v">Whole request logged on the agency profile and the request tracker (Pending → Done).</div></div>
+    </div>
+  </section>
+
+  <footer>
+    GTG · Company Operating System — master plan.<br>
+    Combines the build plan, blueprint, IT build map, automations, live dashboard, meeting agendas and marketing routing. Detailed module specs (M02, etc.) remain as separate reference documents. Dashboard numbers are examples to show layout.
+  </footer>
+
+</div>
+</body>
+</html>

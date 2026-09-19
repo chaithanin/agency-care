@@ -1,0 +1,177 @@
+import { api } from './client';
+
+/** Phase 3 · Commission — per-deal entries, their basis, and the approval chain. */
+
+export type CommissionStatus =
+  | 'calculated' | 'pending_approval' | 'approved' | 'ready_for_payment' | 'paid'
+  | 'rejected' | 'on_hold' | 'cancelled' | 'reversed';
+
+export type BasisType = 'sale_price' | 'net_price' | 'agency_commission' | 'custom';
+export type RecipientType = 'agency' | 'seller' | 'closer' | 'agent' | 'referral';
+
+export const BASIS_LABEL: Record<BasisType, string> = {
+  sale_price: 'Sale Price',
+  net_price: 'Net Price',
+  agency_commission: 'Agency Commission',
+  custom: 'Custom amount',
+};
+
+export const RECIPIENT_LABEL: Record<RecipientType, string> = {
+  agency: 'Agency',
+  seller: 'Seller',
+  closer: 'Closer',
+  agent: 'Agent',
+  referral: 'Referral',
+};
+
+/** What each action does, and who the server will let do it — mirrored for the UI's labels only. */
+export const ACTIONS = {
+  submit: 'Submit for approval',
+  approve: 'Approve',
+  reject: 'Reject',
+  hold: 'Put on hold',
+  release: 'Take off hold',
+  ready: 'Ready for payment',
+  pay: 'Record payment',
+  cancel: 'Cancel',
+  reverse: 'Reverse',
+} as const;
+export type CommissionAction = keyof typeof ACTIONS;
+
+/** Actions the server refuses without a written reason. */
+export const REASON_REQUIRED: CommissionAction[] = ['reject', 'hold', 'cancel', 'reverse'];
+
+export interface PromotionLine {
+  source: string;
+  label: string;
+  amount: number;
+  reducesBasis: boolean | null;
+  included: boolean;
+  reason: string;
+  promotionId?: string | null;
+  promotionType?: string | null;
+}
+
+export interface CommissionEntry {
+  id: string;
+  bookingId: string;
+  recipientType: RecipientType | string;
+  recipientId?: string | null;
+  recipientName: string;
+  basisType: BasisType | string;
+  basisAmount: number;
+  ratePct?: number | null;
+  fixedAmount?: number | null;
+  amount: number;
+  status: CommissionStatus | string;
+  note?: string | null;
+  parentId?: string | null;
+  adjustmentOfId?: string | null;
+  isAdjustment: boolean;
+  calculatedAt: string;
+  approvedAt?: string | null;
+  paidAt?: string | null;
+  paymentRef?: string | null;
+}
+
+export interface CommissionTotals {
+  total: number;
+  approved: number;
+  pending: number;
+  onHold: number;
+  paid: number;
+  byStatus: Record<string, number>;
+}
+
+export interface DealCommissions {
+  deal: {
+    id: string;
+    bookingNo: string;
+    dealName?: string | null;
+    customerName?: string | null;
+    projectName?: string | null;
+    stage: string;
+    soldAt?: string | null;
+    commissionPct?: number | null;
+  };
+  basis: {
+    salePrice: number;
+    discount: number;
+    promotionValue: number | null;
+    promotionValueAssumed: boolean;
+    promotionItems: PromotionLine[];
+    promotionUndecided: PromotionLine[];
+    promotionStale: boolean;
+    netPrice: number;
+  };
+  entries: CommissionEntry[];
+  totals: CommissionTotals;
+}
+
+export interface PromotionContext {
+  deal: { id: string; bookingNo: string; customerName?: string | null; sellingPrice: number; discount: number; promotion?: string | null };
+  saved: { promotionValue: number | null; items: PromotionLine[]; isStale: boolean; neverReviewed: boolean };
+  preview: { items: PromotionLine[]; total: number; undecided: PromotionLine[] };
+  netPriceIfSaved: number;
+}
+
+export interface CommissionEvent {
+  id: string;
+  action: string;
+  fromStatus?: string | null;
+  toStatus?: string | null;
+  oldAmount?: number | null;
+  newAmount?: number | null;
+  reason?: string | null;
+  actorName?: string | null;
+  createdAt: string;
+}
+
+export interface CommissionListRow extends CommissionEntry {
+  bookingNo: string;
+  dealName?: string | null;
+  customerName?: string | null;
+  projectName?: string | null;
+}
+
+export const commissionApi = {
+  list: (params: { q?: string; status?: string; recipientType?: string; from?: string; to?: string } = {}) =>
+    api.get<{ rows: CommissionListRow[]; totals: CommissionTotals }>('/deal-commissions', { params }).then((r) => r.data),
+
+  deal: (dealId: string) => api.get<DealCommissions>(`/deal-commissions/deal/${dealId}`).then((r) => r.data),
+
+  suggestions: (dealId: string) =>
+    api
+      .get<{ recipientType: RecipientType; recipientId: string; recipientName: string; basisType: BasisType; ratePct: number | null }[]>(
+        `/deal-commissions/deal/${dealId}/suggestions`,
+      )
+      .then((r) => r.data),
+
+  promotionContext: (dealId: string) =>
+    api.get<PromotionContext>(`/deal-commissions/deal/${dealId}/promotion-value`).then((r) => r.data),
+
+  savePromotionValue: (dealId: string, items: Partial<PromotionLine>[], reason?: string) =>
+    api
+      .post<{ promotionValue: number; undecided: number; recalculated: number }>(
+        `/deal-commissions/deal/${dealId}/promotion-value`, { items, reason },
+      )
+      .then((r) => r.data),
+
+  addEntries: (dealId: string, entries: Partial<CommissionEntry>[]) =>
+    api.post<DealCommissions>(`/deal-commissions/deal/${dealId}/entries`, { entries }).then((r) => r.data),
+
+  updateEntry: (entryId: string, body: Partial<CommissionEntry> & { reason?: string }) =>
+    api.patch<DealCommissions>(`/deal-commissions/entries/${entryId}`, body).then((r) => r.data),
+
+  act: (entryId: string, action: CommissionAction, body: { reason?: string; paidAt?: string; paymentRef?: string } = {}) =>
+    api.post<DealCommissions>(`/deal-commissions/entries/${entryId}/${action}`, body).then((r) => r.data),
+
+  adjust: (entryId: string, body: { newAmount?: number; amount?: number; reason: string }) =>
+    api.post<DealCommissions>(`/deal-commissions/entries/${entryId}/adjust`, body).then((r) => r.data),
+
+  history: (entryId: string) =>
+    api.get<CommissionEvent[]>(`/deal-commissions/entries/${entryId}/history`).then((r) => r.data),
+
+  recalculate: (dealId: string, reason?: string) =>
+    api.post<DealCommissions & { changed: number }>(`/deal-commissions/deal/${dealId}/recalculate`, { reason }).then((r) => r.data),
+};

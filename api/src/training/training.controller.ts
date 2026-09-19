@@ -1,13 +1,32 @@
-import { Controller, Get, Post, Patch, Delete, Body, Param, Query, Req, UseGuards } from '@nestjs/common';
-import { JwtAuthGuard } from '../auth/guards';
+import {
+  Controller, Get, Post, Patch, Delete, Body, Param, Query, Req, UseGuards,
+  UseInterceptors, UploadedFile, BadRequestException,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
+import { JwtAuthGuard, Roles } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
+import { StorageService } from '../storage/storage.service';
 
 interface ReqUser { user: { id: string; activeRole?: string; role?: string; employeeId?: string } }
 
+interface TrainingDto {
+  employeeId: string; trainingName: string; description?: string;
+  trainingDate: string; hours?: number; score?: number; passed?: boolean;
+  certificate?: string; notes?: string;
+  trainerId?: string; trainerName?: string;
+  participantIds?: string[]; tags?: string[];
+  attachments?: Array<{ name: string; url: string; type?: string; size?: number }>;
+}
+
 @Controller('training')
 @UseGuards(JwtAuthGuard)
+@Roles('admin', 'closer') // ข้อมูลอบรม = เฉพาะ admin/closer (+ manager/super_admin)
 export class TrainingController {
-  constructor(private readonly db: PrismaService) {}
+  constructor(
+    private readonly db: PrismaService,
+    private readonly storage: StorageService,
+  ) {}
 
   @Get()
   findAll(@Query('employeeId') employeeId?: string, @Query('year') year?: string) {
@@ -22,14 +41,23 @@ export class TrainingController {
   }
 
   @Post()
-  create(@Req() req: ReqUser, @Body() dto: {
-    employeeId: string; trainingName: string; description?: string;
-    trainingDate: string; hours?: number; score?: number; passed?: boolean; certificate?: string; notes?: string;
-  }) {
+  create(@Req() req: ReqUser, @Body() dto: TrainingDto) {
     return this.db.trainingRecord.create({
       data: {
-        ...dto,
+        employeeId: dto.employeeId,
+        trainingName: dto.trainingName,
+        description: dto.description,
         trainingDate: new Date(dto.trainingDate),
+        hours: dto.hours,
+        score: dto.score,
+        passed: dto.passed ?? false,
+        certificate: dto.certificate,
+        notes: dto.notes,
+        trainerId: dto.trainerId || null,
+        trainerName: dto.trainerName || null,
+        participantIds: dto.participantIds ?? [],
+        tags: dto.tags ?? [],
+        attachments: (dto.attachments ?? []) as object,
         createdById: req.user.id,
       },
     });
@@ -45,6 +73,50 @@ export class TrainingController {
   @Delete(':id')
   remove(@Param('id') id: string) {
     return this.db.trainingRecord.delete({ where: { id } });
+  }
+
+  // ── อัปโหลดไฟล์/รูปแนบการอบรม ──
+  @Post('upload')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: 15 * 1024 * 1024 },
+    }),
+  )
+  async upload(@UploadedFile() file: Express.Multer.File) {
+    if (!file) throw new BadRequestException('Please attach a file');
+    const url = await this.storage.save(file, 'training');
+    return { name: file.originalname, url, type: file.mimetype, size: file.size };
+  }
+
+  // ── นำเข้าหลายรายการพร้อมกัน (จาก CSV) ──
+  @Post('import')
+  async importBulk(@Req() req: ReqUser, @Body() body: { rows: TrainingDto[] }) {
+    const rows = body?.rows ?? [];
+    let created = 0;
+    for (const r of rows) {
+      if (!r.employeeId || !r.trainingName || !r.trainingDate) continue;
+      try {
+        await this.db.trainingRecord.create({
+          data: {
+            employeeId: r.employeeId,
+            trainingName: r.trainingName,
+            description: r.description,
+            trainingDate: new Date(r.trainingDate),
+            hours: r.hours != null ? Number(r.hours) : null,
+            score: r.score != null ? Number(r.score) : null,
+            passed: r.passed ?? false,
+            notes: r.notes,
+            trainerName: r.trainerName || null,
+            tags: r.tags ?? [],
+            participantIds: r.participantIds ?? [],
+            createdById: req.user.id,
+          },
+        });
+        created++;
+      } catch { /* ข้ามแถวที่ผิด */ }
+    }
+    return { created, total: rows.length };
   }
 
   @Get('summary/:employeeId')

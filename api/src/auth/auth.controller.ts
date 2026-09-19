@@ -40,13 +40,43 @@ export class AuthController {
 
   @Public()
   @Post('link-line')
-  linkLine(@Body() body: { token: string; lineUserId: string }) {
-    return this.auth.linkLine(body.token, body.lineUserId);
+  linkLine(@Body() body: { token: string; lineUserId?: string; pictureUrl?: string; idToken?: string }) {
+    return this.auth.linkLine(body.token, body.lineUserId, body.pictureUrl, body.idToken);
   }
 
   @Delete('unlink-line')
   unlinkLine(@CurrentUser('id') userId: string) {
     return this.auth.unlinkLine(userId);
+  }
+
+  @Get('telegram-link-token')
+  getTelegramLinkToken(@CurrentUser('id') userId: string) {
+    return this.auth.generateTelegramLinkToken(userId);
+  }
+
+  @Delete('unlink-telegram')
+  unlinkTelegram(@CurrentUser('id') userId: string) {
+    return this.auth.unlinkTelegram(userId);
+  }
+
+  @Get('whatsapp-link-token')
+  getWhatsAppLinkToken(@CurrentUser('id') userId: string) {
+    return this.auth.generateWhatsAppLinkToken(userId);
+  }
+
+  @Delete('unlink-whatsapp')
+  unlinkWhatsApp(@CurrentUser('id') userId: string) {
+    return this.auth.unlinkWhatsApp(userId);
+  }
+
+  @Get('wecom-link-url')
+  getWeComLinkUrl(@CurrentUser('id') userId: string) {
+    return this.auth.generateWeComLinkUrl(userId);
+  }
+
+  @Delete('unlink-wecom')
+  unlinkWeCom(@CurrentUser('id') userId: string) {
+    return this.auth.unlinkWeCom(userId);
   }
 
   @Post('impersonate/:targetId')

@@ -1,0 +1,358 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
+  Grid, MenuItem, Paper, Stack, TextField, Typography,
+} from '@mui/material';
+import { useNavigate, useParams } from 'react-router-dom';
+import { api, errMsg } from '../../api/client';
+import { useAuth } from '../../auth/AuthContext';
+import MgmtNav from './MgmtNav';
+import { BIG, PRIORITY, dueText, shownStatus } from './mgmt';
+import { formatDate, formatDateTime } from '../../utils/format';
+import LoadError from '../../components/LoadError';
+import PageBreadcrumbs from '../../components/PageBreadcrumbs';
+
+interface Detail {
+  id: string; title: string; status: string; priority: string; assignee?: string | null;
+  dueDate?: string | null; overdueDays: number; projectName?: string | null; unitNo?: string | null;
+  customerName?: string | null; description?: string | null; rejectReason?: string | null;
+  checklist: { text: string; done: boolean }[]; startedAt?: string | null; approvedAt?: string | null;
+  createdAt?: string | null; submittedAt?: string | null; assigneePosition?: string | null;
+  assignedBy?: string | null; assignedByPosition?: string | null;
+  report?: Rpt | null;
+}
+interface Photo { url: string; name?: string }
+interface Rpt { discussionSummary?: string; customerFeedback?: string; visitResult?: string; nextFollowUpDate?: string; tags?: string[]; managerComment?: string; photos?: Photo[] }
+const REPORT_TAGS = ['Interested', 'Not Interested', 'Follow Up', 'Booking Soon', 'Negotiation', 'No Response', 'VIP', 'Call Back'];
+const STATUS_TEXT: Record<string, string> = { pending: 'Assigned', in_progress: 'In Progress', waiting: 'Waiting', submitted: 'Pending Approval', done: 'Completed', cancelled: 'Cancelled' };
+
+const REJECT_REASONS = [
+  'Documents are incomplete',
+  'The information is not correct',
+  'Please contact the customer again',
+  'Please update the details in the notes',
+];
+
+export default function TaskDetailPage() {
+  const { id } = useParams();
+  const nav = useNavigate();
+  const { user } = useAuth();
+  const isManager = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? user?.role ?? '');
+  const [t, setT] = useState<Detail | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [ok, setOk] = useState('');
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [team, setTeam] = useState<{ employeeId: string; name: string; position?: string }[]>([]);
+  const [reassignTo, setReassignTo] = useState('');
+  const [rpt, setRpt] = useState<Rpt>({});
+  const [uploading, setUploading] = useState(false);
+  useEffect(() => { if (t?.report) setRpt(t.report); }, [t?.report]);
+  const uploadPhotos = async (files: FileList | null) => {
+    if (!files?.length) return;
+    setUploading(true); setErr('');
+    try {
+      const added: Photo[] = [];
+      for (const file of Array.from(files)) {
+        const fd = new FormData(); fd.append('file', file);
+        const { data } = await api.post<Photo>('/management/tasks/upload', fd);
+        added.push(data);
+      }
+      setRpt((r) => ({ ...r, photos: [...(r.photos ?? []), ...added] }));
+    } catch (e) { setErr(errMsg(e)); } finally { setUploading(false); }
+  };
+  const rptDone = !!(rpt.discussionSummary?.trim() && rpt.customerFeedback?.trim() && rpt.visitResult?.trim() && rpt.nextFollowUpDate && (rpt.tags?.length ?? 0) > 0);
+  const submitReport = async () => {
+    setBusy(true); setErr('');
+    try { await api.patch(`/management/tasks/${id}/report`, rpt); await api.post(`/management/tasks/${id}/submit`, {}); setOk('Sent for review.'); load(); }
+    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+
+  const [loadError, setLoadError] = useState('');
+  const load = useCallback(() => {
+    setLoadError('');
+    api.get<Detail>(`/management/tasks/${id}`).then((r) => setT(r.data)).catch((e) => setLoadError(errMsg(e)));
+  }, [id]);
+  useEffect(() => { load(); }, [load]);
+  // รายชื่อสำหรับมอบหมายต่อ — Management เท่านั้น (backend /management/team กรองให้แล้ว)
+  useEffect(() => { if (isManager) api.get<typeof team>('/management/team').then((r) => setTeam(r.data)).catch(() => {}); }, [isManager]);
+
+  const reassign = async () => {
+    if (!reassignTo) return;
+    setBusy(true); setErr(''); setOk('');
+    try {
+      await api.patch(`/management/tasks/${id}/reassign`, { assignedToId: reassignTo });
+      setOk('Task reassigned.'); setReassignTo(''); load();
+    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+
+  const act = async (path: string, body?: unknown, msg?: string) => {
+    setBusy(true); setErr(''); setOk('');
+    try { await api.post(`/management/tasks/${id}/${path}`, body ?? {}); if (msg) setOk(msg); load(); }
+    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+  const toggle = async (index: number) => {
+    try { await api.patch(`/management/tasks/${id}/checklist`, { index }); load(); } catch (e) { setErr(errMsg(e)); }
+  };
+
+  const bigBtn = { minHeight: 56, fontSize: 19, fontWeight: 800, textTransform: 'none' as const, borderRadius: 2 };
+
+  if (!t && loadError) {
+    return (
+      <Box sx={{ p: { xs: 2, md: 3 }, maxWidth: 980, mx: 'auto' }}>
+        <Button onClick={() => nav('/management/tasks')} sx={{ ...bigBtn, mb: 2 }}>← Back to all tasks</Button>
+        <LoadError what="this task" error={loadError} onRetry={load} />
+      </Box>
+    );
+  }
+  if (!t) return <Box sx={{ display: 'flex', justifyContent: 'center', py: 10 }}><CircularProgress /></Box>;
+  const st = shownStatus(t);
+  const done = t.checklist.filter((c) => c.done).length;
+
+  return (
+    <Box sx={{ p: { xs: 2, md: 3 }, maxWidth: 980, mx: 'auto' }}>
+      <PageBreadcrumbs items={isManager
+        ? [{ label: 'Management', to: '/management' }, { label: 'All tasks', to: '/management/tasks' }, { label: t.title }]
+        : [{ label: 'My Tasks', to: '/management/my-tasks' }, { label: t.title }]} />
+      <Button onClick={() => nav('/management/tasks')} sx={{ ...bigBtn, mb: 2 }}>← Back to all tasks</Button>
+      <MgmtNav />
+
+      {err && <Alert severity="error" sx={{ mb: 2, fontSize: BIG.body }}>{err}</Alert>}
+      {loadError && <Alert severity="error" sx={{ mb: 2, fontSize: BIG.body }}>Couldn't refresh this task. {loadError}</Alert>}
+      {ok && <Alert severity="success" sx={{ mb: 2, fontSize: BIG.body }} onClose={() => setOk('')}>{ok}</Alert>}
+
+      {/* ส่งกลับให้แก้ไข — ต้องเห็นชัดด้านบนสุด */}
+      {t.rejectReason && (
+        <Alert severity="warning" sx={{ mb: 2, fontSize: BIG.body, fontWeight: 700 }}>
+          Sent back for revision: {t.rejectReason}
+        </Alert>
+      )}
+
+      {/* หัวเรื่อง — ตอบได้ทันทีว่างานอะไร ใคร เมื่อไร */}
+      <Paper sx={{ p: 3, borderLeft: `10px solid ${st.bg}`, borderRadius: 2, mb: 3 }}>
+        <Typography sx={{ fontSize: BIG.title, fontWeight: 900, mb: 1.5 }}>{t.title}</Typography>
+        <Box sx={{ display: 'inline-block', px: 2, py: 0.7, borderRadius: 2, bgcolor: st.bg, color: st.color, mb: 2 }}>
+          <Typography sx={{ fontSize: 18, fontWeight: 800 }}>
+            {STATUS_TEXT[t.status] ?? st.label}{t.overdueDays > 0 ? ` — ${t.overdueDays} day${t.overdueDays > 1 ? 's' : ''}` : ''}
+          </Typography>
+        </Box>
+        <Grid container spacing={1.5}>
+          {[
+            ['Responsible', t.assignee ? `${t.assignee}${t.assigneePosition ? ` (${t.assigneePosition})` : ''}` : '—'],
+            ['Assigned by', t.assignedBy ? `${t.assignedBy}${t.assignedByPosition ? ` (${t.assignedByPosition})` : ''}` : '—'],
+            ['Due', dueText(t.dueDate, t.overdueDays)],
+            ['Priority', PRIORITY[t.priority]?.label ?? 'Normal'],
+            ['Project', t.projectName ?? '—'],
+            ['Unit / Room', t.unitNo ?? '—'],
+            ['Customer', t.customerName ?? '—'],
+          ].map(([k, v]) => (
+            <Grid item xs={12} sm={6} key={k}>
+              <Stack direction="row" spacing={1.5}>
+                <Typography sx={{ fontSize: BIG.body, color: 'text.secondary', width: 130 }}>{k}</Typography>
+                <Typography sx={{ fontSize: BIG.body, fontWeight: 700 }}>{v}</Typography>
+              </Stack>
+            </Grid>
+          ))}
+        </Grid>
+      </Paper>
+
+      {/* สิ่งที่ต้องทำ */}
+      {t.checklist.length > 0 && (
+        <Paper sx={{ p: 3, borderRadius: 2, mb: 3 }}>
+          <Typography sx={{ fontSize: BIG.sub, fontWeight: 800, mb: 1 }}>
+            What to do ({done} of {t.checklist.length} finished)
+          </Typography>
+          <Stack>
+            {t.checklist.map((c, i) => (
+              <Stack key={i} direction="row" alignItems="center" spacing={1}
+                onClick={() => toggle(i)}
+                sx={{ py: 1, cursor: 'pointer', borderRadius: 1.5, '&:hover': { bgcolor: 'action.hover' } }}>
+                <Checkbox checked={c.done} sx={{ '& .MuiSvgIcon-root': { fontSize: 32 } }} />
+                <Typography sx={{ fontSize: BIG.body, textDecoration: c.done ? 'line-through' : 'none', color: c.done ? 'text.disabled' : 'text.primary' }}>
+                  {c.text}
+                </Typography>
+              </Stack>
+            ))}
+          </Stack>
+        </Paper>
+      )}
+
+      {/* ปุ่มคำสั่งหลัก — ใหญ่ อยู่ด้านล่าง ปุ่มเดียวชัดเจน */}
+      <Paper sx={{ p: 3, borderRadius: 2 }}>
+        <Typography sx={{ fontSize: BIG.sub, fontWeight: 800, mb: 2 }}>What do you want to do?</Typography>
+        <Stack spacing={1.5}>
+          {t.status === 'pending' && (
+            <Button fullWidth variant="contained" sx={bigBtn} disabled={busy}
+              onClick={() => act('start', {}, 'Work started. Good luck!')}>Start working</Button>
+          )}
+          {(t.status === 'in_progress' || t.status === 'waiting') && (
+            <>
+              {/* Step 3 — Sales รายงานผล (บังคับก่อน submit) */}
+              <Paper variant="outlined" sx={{ p: 2 }}>
+                <Typography fontWeight={800} sx={{ mb: 1.5 }}>Report (required before submit)</Typography>
+                <Stack spacing={1.5}>
+                  <TextField label="Discussion Summary *" value={rpt.discussionSummary ?? ''} onChange={(e) => setRpt((r) => ({ ...r, discussionSummary: e.target.value }))} multiline minRows={2} fullWidth />
+                  <TextField label="Customer Feedback *" value={rpt.customerFeedback ?? ''} onChange={(e) => setRpt((r) => ({ ...r, customerFeedback: e.target.value }))} multiline minRows={2} fullWidth />
+                  <TextField label="Visit Result *" value={rpt.visitResult ?? ''} onChange={(e) => setRpt((r) => ({ ...r, visitResult: e.target.value }))} fullWidth />
+                  <TextField label="Next Follow-up Date *" type="date" InputLabelProps={{ shrink: true }} value={rpt.nextFollowUpDate ?? ''} onChange={(e) => setRpt((r) => ({ ...r, nextFollowUpDate: e.target.value }))} fullWidth />
+                  <Box>
+                    <Typography variant="caption" color="text.secondary">Tags * (≥1)</Typography>
+                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 0.5 }}>
+                      {REPORT_TAGS.map((tag) => {
+                        const on = (rpt.tags ?? []).includes(tag);
+                        return <Chip key={tag} label={tag} size="small" color={on ? 'secondary' : 'default'} variant={on ? 'filled' : 'outlined'}
+                          onClick={() => setRpt((r) => ({ ...r, tags: on ? (r.tags ?? []).filter((x) => x !== tag) : [...(r.tags ?? []), tag] }))} />;
+                      })}
+                    </Box>
+                  </Box>
+                  <Box>
+                    <Typography variant="caption" color="text.secondary">Photos (optional)</Typography>
+                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mt: 0.5, alignItems: 'center' }}>
+                      {(rpt.photos ?? []).map((ph, i) => (
+                        <Box key={i} sx={{ position: 'relative' }}>
+                          <Box component="img" src={ph.url} alt={ph.name} sx={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 1, border: '1px solid', borderColor: 'divider' }} />
+                          <Chip label="✕" size="small" aria-label={`Remove photo ${i + 1}`} title="Remove photo" onClick={() => setRpt((r) => ({ ...r, photos: (r.photos ?? []).filter((_, j) => j !== i) }))}
+                            sx={{ position: 'absolute', top: -8, right: -8, height: 22, minWidth: 22, cursor: 'pointer', bgcolor: 'error.main', color: '#fff', '& .MuiChip-label': { px: 0.6 } }} />
+                        </Box>
+                      ))}
+                      <Button component="label" variant="outlined" size="small" disabled={uploading} aria-label="Add photos" title="Add photos" sx={{ width: 72, height: 72, minWidth: 72, borderStyle: 'dashed' }}>
+                        {uploading ? <CircularProgress size={20} /> : '＋'}
+                        <input hidden type="file" accept="image/*" multiple onChange={(e) => { void uploadPhotos(e.target.files); e.currentTarget.value = ''; }} />
+                      </Button>
+                    </Box>
+                  </Box>
+                </Stack>
+              </Paper>
+              <Button fullWidth variant="contained" sx={bigBtn} disabled={busy || !rptDone} onClick={submitReport}>Send for review</Button>
+              {!rptDone && <Typography variant="caption" color="text.secondary" sx={{ textAlign: 'center' }}>Fill in everything (Discussion / Feedback / Result / Next Follow-up + at least 1 Tag) before sending</Typography>}
+              {t.status !== 'waiting' && (
+                <Button fullWidth variant="outlined" sx={{ ...bigBtn, borderWidth: 2, '&:hover': { borderWidth: 2 } }} disabled={busy}
+                  onClick={() => act('waiting', {}, 'Marked as waiting for information.')}>I am waiting for information</Button>
+              )}
+            </>
+          )}
+          {/* Manager/others — read-only report เมื่อส่งตรวจแล้ว */}
+          {(t.status === 'submitted' || t.status === 'done') && t.report && (
+            <Paper variant="outlined" sx={{ p: 2 }}>
+              <Typography fontWeight={800} sx={{ mb: 1 }}>Submitted Report</Typography>
+              <Stack spacing={0.5} sx={{ fontSize: 14 }}>
+                <div><b>Discussion:</b> {t.report.discussionSummary ?? '—'}</div>
+                <div><b>Feedback:</b> {t.report.customerFeedback ?? '—'}</div>
+                <div><b>Result:</b> {t.report.visitResult ?? '—'}</div>
+                <div><b>Next Follow-up:</b> {formatDate(t.report.nextFollowUpDate)}</div>
+                <div><b>Tags:</b> {(t.report.tags ?? []).join(', ') || '—'}</div>
+              </Stack>
+              {(t.report.photos?.length ?? 0) > 0 && (
+                <Box sx={{ mt: 1.5 }}>
+                  <Typography variant="caption" color="text.secondary">Photos ({t.report.photos!.length})</Typography>
+                  <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mt: 0.5 }}>
+                    {t.report.photos!.map((ph, i) => (
+                      <a key={i} href={ph.url} target="_blank" rel="noreferrer">
+                        <Box component="img" src={ph.url} alt={ph.name} sx={{ width: 96, height: 96, objectFit: 'cover', borderRadius: 1, border: '1px solid', borderColor: 'divider' }} />
+                      </a>
+                    ))}
+                  </Box>
+                </Box>
+              )}
+            </Paper>
+          )}
+          {t.status === 'submitted' && isManager && (
+            <>
+              <Button fullWidth variant="contained" color="success" sx={bigBtn} disabled={busy}
+                onClick={() => act('approve', {}, 'Task approved and closed.')}>Approve and close</Button>
+              <Button fullWidth variant="outlined" color="warning" sx={{ ...bigBtn, borderWidth: 2, '&:hover': { borderWidth: 2 } }}
+                disabled={busy} onClick={() => { setReason(''); setRejectOpen(true); }}>Send back for revision</Button>
+            </>
+          )}
+          {t.status === 'submitted' && !isManager && (
+            <Alert severity="info" sx={{ fontSize: BIG.body }}>This task is waiting for Management to review it.</Alert>
+          )}
+          {t.status === 'done' && (
+            <Alert severity="success" sx={{ fontSize: BIG.body, fontWeight: 700 }}>This task is finished and approved.</Alert>
+          )}
+        </Stack>
+      </Paper>
+
+      {/* Audit trail — lifecycle of this task from the timestamps we record */}
+      {(() => {
+        const steps = [
+          { label: 'Created / Assigned', at: t.createdAt, who: t.assignedBy, done: true },
+          { label: 'Started', at: t.startedAt, done: !!t.startedAt },
+          { label: 'Sent for review', at: t.submittedAt, done: !!t.submittedAt },
+          t.rejectReason
+            ? { label: 'Sent back for revision', at: null as string | null | undefined, who: t.rejectReason, done: true, warn: true }
+            : { label: 'Approved & closed', at: t.approvedAt, done: !!t.approvedAt },
+        ];
+        const fmt = (d?: string | null) => (d ? formatDateTime(d) : '');
+        return (
+          <Paper sx={{ p: 3, borderRadius: 2, mt: 2 }}>
+            <Typography sx={{ fontSize: BIG.sub, fontWeight: 800, mb: 2 }}>Activity history</Typography>
+            <Stack spacing={0}>
+              {steps.map((s, i) => (
+                <Stack key={i} direction="row" spacing={1.5} alignItems="flex-start">
+                  <Stack alignItems="center" sx={{ minWidth: 24 }}>
+                    <Box role="img" aria-label={s.done ? ((s as { warn?: boolean }).warn ? 'Needs attention' : 'Done') : 'Not yet'}
+                      sx={{ width: 14, height: 14, borderRadius: '50%', mt: 0.6,
+                      bgcolor: s.done ? ((s as { warn?: boolean }).warn ? 'warning.main' : 'success.main') : 'action.disabledBackground',
+                      border: '2px solid', borderColor: s.done ? 'transparent' : 'divider' }} />
+                    {i < steps.length - 1 && <Box sx={{ width: 2, flex: 1, minHeight: 26, bgcolor: 'divider' }} />}
+                  </Stack>
+                  <Box sx={{ pb: 2 }}>
+                    <Typography sx={{ fontSize: BIG.body, fontWeight: 700, color: s.done ? 'text.primary' : 'text.disabled' }}>{s.label}</Typography>
+                    {s.who && <Typography sx={{ fontSize: 14 }} color="text.secondary">{s.who}</Typography>}
+                    {s.at && <Typography sx={{ fontSize: 13 }} color="text.secondary">{fmt(s.at)}</Typography>}
+                  </Box>
+                </Stack>
+              ))}
+            </Stack>
+          </Paper>
+        );
+      })()}
+
+      {/* มอบหมายต่อ (Reassign) — Management เปลี่ยนผู้รับผิดชอบได้ตอนแก้ไข */}
+      {isManager && t.status !== 'done' && t.status !== 'cancelled' && (
+        <Paper sx={{ p: 3, borderRadius: 2, mt: 2 }}>
+          <Typography sx={{ fontSize: BIG.sub, fontWeight: 800, mb: 0.5 }}>Reassign this task</Typography>
+          <Typography sx={{ fontSize: 15, mb: 2 }} color="text.secondary">Currently responsible: {t.assignee ?? '—'}</Typography>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+            <TextField select fullWidth label="Assign to (Management)" value={reassignTo}
+              onChange={(e) => setReassignTo(e.target.value)}>
+              {team.length === 0 && <MenuItem value="" disabled>No management members found</MenuItem>}
+              {team.map((m) => (
+                <MenuItem key={m.employeeId} value={m.employeeId}>
+                  {m.name}{m.position ? ` — ${m.position.replace(/_/g, ' ')}` : ''}
+                </MenuItem>
+              ))}
+            </TextField>
+            <Button variant="contained" sx={{ ...bigBtn, minWidth: 170 }} disabled={busy || !reassignTo} onClick={reassign}>
+              Reassign
+            </Button>
+          </Stack>
+        </Paper>
+      )}
+
+      {/* ส่งกลับให้แก้ไข — ต้องมีเหตุผล */}
+      <Dialog open={rejectOpen} onClose={() => setRejectOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle sx={{ fontSize: BIG.sub, fontWeight: 800 }}>Why are you sending it back?</DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={1.5} sx={{ mb: 2 }}>
+            {REJECT_REASONS.map((r) => (
+              <Button key={r} fullWidth variant={reason === r ? 'contained' : 'outlined'} onClick={() => setReason(r)}
+                sx={{ ...bigBtn, borderWidth: 2, '&:hover': { borderWidth: 2 }, justifyContent: 'flex-start', px: 2.5 }}>{r}</Button>
+            ))}
+          </Stack>
+          <TextField fullWidth multiline minRows={2} label="Or write your own reason" value={reason}
+            onChange={(e) => setReason(e.target.value)} sx={{ '& textarea': { fontSize: BIG.body } }} />
+        </DialogContent>
+        <DialogActions sx={{ p: 2.5, gap: 1.5 }}>
+          <Button onClick={() => setRejectOpen(false)} sx={bigBtn}>Cancel</Button>
+          <Button variant="contained" color="warning" sx={bigBtn} disabled={!reason.trim() || busy}
+            onClick={async () => { await act('reject', { reason }, 'Sent back to the team with your reason.'); setRejectOpen(false); }}>
+            Send back
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
+  );
+}

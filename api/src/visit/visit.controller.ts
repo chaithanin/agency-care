@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Headers,
   Ip,
@@ -16,13 +17,21 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { PhotoPhase } from '@prisma/client';
 import { VisitService } from './visit.service';
+import { VisitWorkflowService } from './visit-workflow.service';
+import { ComplianceReminderService } from './compliance-reminder.service';
 import {
   CallConfirmDto,
+  CallTextNextActionDto,
+  CallTextUnableDto,
+  CancelPlanDto,
   CheckinDto,
   CreatePlanDto,
   FollowUpDto,
   ReportDto,
   RescheduleDto,
+  SetCommunicationDto,
+  UnableToCheckinDto,
+  UpdatePlanInfoDto,
   UpdatePlanStatusDto,
 } from './dto/visit.dto';
 import { Roles } from '../auth/guards';
@@ -38,19 +47,55 @@ export class VisitController {
     private taskService: TaskService,
     private line: LineService,
     private prisma: PrismaService,
+    private workflowSvc: VisitWorkflowService,
+    private complianceReminder: ComplianceReminderService,
   ) {}
 
   // ---- Plans ----
-  @Roles('admin', 'closer')
+  // Sales added (#PHASE1-my-day): self-scope to their own employeeId is enforced inside
+  // VisitService.createPlan() — never trust dto.employeeId for this role. Bulk stays admin/closer only.
+  @Roles('admin', 'closer', 'sales')
   @Post('plans')
-  createPlan(@Body() dto: CreatePlanDto) {
-    return this.service.createPlan(dto);
+  createPlan(@CurrentUser() user: RequestUser, @Body() dto: CreatePlanDto) {
+    return this.service.createPlan(dto, user);
+  }
+
+  // ลบแผน — เฉพาะ Agency Support Manager ขึ้นไป (manager/super_admin/admin หรือ position=agency_support_manager)
+  // ลบได้ทั้งแผนของ closer และ sales (permission เช็คใน service ตาม role + position)
+  @Delete('plans/:id')
+  deletePlan(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.deletePlan(user, id);
+  }
+
+  // ⚠️ Admin only — reset "Day 1": ลบ VisitPlan ทั้งหมด (cascade checkin/photo/report/work-photo/POSM/model txn)
+  // scope=field → ลบกิจกรรมภาคสนามทั้งหมดเพิ่ม: Agency Matrix marks + Office/Walk-in visits + Follow-up tasks
+  // (ไม่แตะ Agency, Customer/Lead, Booking, Deposit). ต้องส่ง ?confirm=RESET_ALL กันยิงพลาด
+  @Roles('admin', 'manager', 'super_admin')
+  @Post('plans/reset-all')
+  async resetAllPlans(@Query('confirm') confirm?: string, @Query('scope') scope?: string) {
+    if (confirm !== 'RESET_ALL') {
+      throw new BadRequestException('Send ?confirm=RESET_ALL to confirm deleting all VisitPlans + site visits');
+    }
+    const result: Record<string, number | string | boolean> = { ok: true, scope: scope ?? 'plans' };
+    result.plansBefore = await this.prisma.visitPlan.count();
+
+    if (scope === 'field') {
+      // Extra field-activity tables (no FK to VisitPlan) — clear before plans
+      result.deletedFollowUps = (await this.prisma.followUpTask.deleteMany({}).catch(() => ({ count: 0 }))).count;
+      result.deletedMatrixMarks = (await this.prisma.agencyActivityMark.deleteMany({}).catch(() => ({ count: 0 }))).count;
+      result.deletedOfficeVisits = (await this.prisma.officeVisit.deleteMany({}).catch(() => ({ count: 0 }))).count;
+      // Appointments (showroom/site-visit) — MeetingReport cascades on delete
+      result.deletedAppointments = (await this.prisma.appointment.deleteMany({}).catch(() => ({ count: 0 }))).count;
+    }
+
+    result.deletedPlans = (await this.prisma.visitPlan.deleteMany({})).count;
+    return result;
   }
 
   @Roles('admin', 'closer')
   @Post('plans/bulk')
-  bulkCreatePlans(@Body() dto: { agencyIds: string[]; employeeId: string; planDate: string; actionType?: string; requestDetails?: string; priority?: string; note?: string }) {
-    return this.service.bulkCreate(dto);
+  bulkCreatePlans(@CurrentUser('id') userId: string, @Body() dto: { agencyIds: string[]; employeeId: string; planDate: string; actionType?: string; requestDetails?: string; priority?: string; note?: string }) {
+    return this.service.bulkCreate(dto, userId);
   }
 
   @Get('plans')
@@ -71,6 +116,12 @@ export class VisitController {
     return this.service.getPlan(user, id);
   }
 
+  // #routine-visit-redesign — Plan stage: edit Purpose/Planning Notes on an existing plan.
+  @Patch('plans/:id/plan-info')
+  updatePlanInfo(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: UpdatePlanInfoDto) {
+    return this.service.updatePlanInfo(user, id, dto);
+  }
+
   @Patch('plans/:id/status')
   updateStatus(
     @CurrentUser() user: RequestUser,
@@ -78,6 +129,35 @@ export class VisitController {
     @Body() dto: UpdatePlanStatusDto,
   ) {
     return this.service.updateStatus(user, id, dto);
+  }
+
+  // #routine-visit-redesign — Unable to Check-in: mandatory-reason branch, routes to Next Action.
+  @Post('plans/:id/unable-to-checkin')
+  unableToCheckin(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: UnableToCheckinDto) {
+    return this.workflowSvc.unableToCheckin(user, id, dto.reason);
+  }
+
+  // #visit-agency-redesign — Cancel Plan: mandatory-reason cancellation before check-in (preserves
+  // the record, marks the Matrix Plan cell ✕). Replaces silent deletion of a planned Visit Agency.
+  @Post('plans/:id/cancel-plan')
+  cancelPlan(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: CancelPlanDto) {
+    return this.service.cancelPlan(user, id, dto.reason);
+  }
+
+  // #call-text-redesign — Call / Text workflow actions (all ownership-checked inside the service).
+  @Post('plans/:id/communication')
+  setCommunication(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: SetCommunicationDto) {
+    return this.service.setCommunication(user, id, dto);
+  }
+
+  @Post('plans/:id/call-text-unable')
+  callTextUnable(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: CallTextUnableDto) {
+    return this.service.callTextUnable(user, id, dto.reason);
+  }
+
+  @Post('plans/:id/call-text-next-action')
+  callTextNextAction(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: CallTextNextActionDto) {
+    return this.service.callTextNextAction(user, id, dto.type, dto.at);
   }
 
   // ---- Check-in ----
@@ -119,16 +199,72 @@ export class VisitController {
     @Body('latitude') latitude?: string,
     @Body('longitude') longitude?: string,
   ) {
-    if (!file) throw new BadRequestException('กรุณาแนบรูปภาพ');
+    if (!file) throw new BadRequestException('Please attach an image');
     return this.service.addWorkPhoto(user, id, file, caption, {
       latitude: latitude ? Number(latitude) : undefined,
       longitude: longitude ? Number(longitude) : undefined,
     });
   }
 
+  // ---- Guided workflow (stepper / checklist / outcome / next action) ----
+  // #PHASE3A — top-level path (not nested under plans/) so it can never collide with plans/:id or
+  // plans/:id/workflow route matching; same top-level convention as workflow-board/workflow-kpi below.
+  @Get('workflow-templates')
+  listWorkflowTemplates() {
+    return this.workflowSvc.listTemplates();
+  }
+
+  @Get('plans/:id/workflow')
+  workflow(@Param('id') id: string) {
+    return this.workflowSvc.progress(id);
+  }
+
+  @Patch('plans/:id/workflow/checklist')
+  setChecklist(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: Record<string, boolean>) {
+    return this.workflowSvc.setChecklist(user, id, body ?? {});
+  }
+
+  @Patch('plans/:id/workflow/outcome')
+  setOutcome(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { outcome: string; note?: string }) {
+    return this.workflowSvc.setOutcome(user, id, body?.outcome, body?.note);
+  }
+
+  @Patch('plans/:id/workflow/next-action')
+  setNextAction(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { type: string; at?: string }) {
+    return this.workflowSvc.setNextAction(user, id, body?.type, body?.at);
+  }
+
+  /** เลือก workflow template (routine_visit | onboarding | call_followup | bring_customer | training) */
+  @Patch('plans/:id/workflow/template')
+  setTemplate(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { template: string }) {
+    return this.workflowSvc.setTemplate(user, id, body?.template);
+  }
+
+  /** ติ๊ก step ที่ต้องทำเอง (Agreement / Unit Viewing / Certificate ...) */
+  @Patch('plans/:id/workflow/step')
+  toggleStep(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { step: string; done: boolean }) {
+    return this.workflowSvc.toggleStep(user, id, body?.step, !!body?.done);
+  }
+
+  /** Manager board — who is on which step today */
+  @Roles('admin', 'manager', 'super_admin', 'closer')
+  @Get('workflow-board')
+  workflowBoard(@Query('date') date?: string) {
+    return this.workflowSvc.managerBoard(date);
+  }
+
+  /** KPI dashboard — 8 ตัวชี้วัด */
+  @Roles('admin', 'manager', 'super_admin', 'closer')
+  @Get('workflow-kpi')
+  workflowKpi(@Query('from') from?: string, @Query('to') to?: string) {
+    return this.workflowSvc.kpi(from, to);
+  }
+
   // ---- Check-out ----
   @Post('checkins/:checkinId/checkout')
   async checkout(@CurrentUser() user: RequestUser, @Param('checkinId') checkinId: string) {
+    // Gate เต็ม (Mandatory Report — เฟส 1) อยู่ใน service.checkout() แล้ว
+    // ครอบคลุม Conversation + Summary/Result/Next Action/Photo/GPS พร้อม missing list
     const result = await this.service.checkout(user, checkinId);
     if (result.visitPlanId) {
       this.service.getPlanById(result.visitPlanId).then(async (plan) => {
@@ -165,8 +301,9 @@ export class VisitController {
     @Query('agencyLevel') agencyLevel?: string,
     @Query('agencyType') agencyType?: string,
     @Query('closerId') closerId?: string,
+    @Query('workflowTemplate') workflowTemplate?: string,
   ) {
-    return this.service.getReportList(user, { from, to, date, employeeId, agencyId, status, province, agencyLevel, agencyType, closerId });
+    return this.service.getReportList(user, { from, to, date, employeeId, agencyId, status, province, agencyLevel, agencyType, closerId, workflowTemplate });
   }
 
   // ---- AI Insight ----
@@ -244,7 +381,7 @@ export class VisitController {
     @Body('latitude') latitude?: string,
     @Body('longitude') longitude?: string,
   ) {
-    if (!file) throw new BadRequestException('กรุณาแนบรูปภาพ');
+    if (!file) throw new BadRequestException('Please attach an image');
     const valid = ['before', 'during', 'after', 'office', 'activity', 'material', 'selfie'];
     const ph: PhotoPhase = (valid.includes(phase as string) ? phase : 'during') as PhotoPhase;
     return this.service.addPhoto(user, checkinId, file, ph, {
@@ -261,5 +398,48 @@ export class VisitController {
     @Body() dto: ReportDto,
   ) {
     return this.service.submitReport(user, id, dto);
+  }
+
+  // สถานะความครบของ report (mandatory gate) — UI ใช้โชว์ว่าขาดอะไร + ปิดปุ่ม Complete
+  @Get('plans/:id/report-status')
+  reportStatus(@Param('id') id: string) {
+    return this.service.reportStatus(id);
+  }
+
+  // ── Compliance (เฟส 2) ──
+  @Get('compliance')
+  compliance(@CurrentUser() user: RequestUser, @Query('employeeId') employeeId?: string) {
+    return this.service.complianceForUser(user, employeeId);
+  }
+
+  @Get('pending-reports')
+  pendingReports(@CurrentUser() user: RequestUser, @Query('employeeId') employeeId?: string) {
+    return this.service.pendingReportsForUser(user, employeeId);
+  }
+
+  // Dry-run ของ notification rules (เฟส 3) — ดูว่าจะแจ้งใครบ้างโดยไม่ส่งจริง
+  @Get('compliance-preview')
+  @Roles('manager', 'super_admin', 'admin')
+  compliancePreview() {
+    return this.complianceReminder.preview();
+  }
+
+  // ── เฟส 4 — Visit Summary Report + Dashboard KPI ──
+  @Get('summary-report')
+  summaryReport(
+    @CurrentUser() user: RequestUser,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('employeeId') employeeId?: string,
+    @Query('agencyId') agencyId?: string,
+    @Query('result') result?: string,
+    @Query('q') q?: string,
+  ) {
+    return this.service.summaryReport(user, { from, to, employeeId, agencyId, result, q });
+  }
+
+  @Get('compliance-kpi')
+  complianceKpi(@CurrentUser() user: RequestUser, @Query('date') date?: string) {
+    return this.service.complianceKpi(user, date);
   }
 }

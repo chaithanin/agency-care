@@ -1,10 +1,20 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { missingAgencyProfile } from './agency-profile.util';
 import { NotificationService } from '../notification/notification.service';
 import { LineService } from '../notification/line.service';
 import { CreateAgencyDto, UpdateAgencyDto } from './dto/agency.dto';
+import { RequestUser } from '../common/current-user.decorator';
+import { CtnOutboxService } from '../integration/ctn-outbox.service';
+import { toCtnAgencyData, isSuspendedStatus } from '../integration/ctn-mapping';
+
+// เลขผู้เสียภาษี/บัตรประชาชน → เก็บ/เทียบแบบไม่มีขีดหรือเว้นวรรค
+function normAgencyTaxId(v?: string | null): string {
+  return (v ?? '').replace(/[\s-]/g, '').toUpperCase() || '';
+}
 
 export function calcAgencyScore(totalUnits: number): string {
   if (totalUnits >= 50) return 'A';
@@ -20,9 +30,34 @@ export class AgencyService {
     private config: ConfigService,
     private notif: NotificationService,
     private line: LineService,
+    private ctnOutbox: CtnOutboxService,
+    private richMenu: LineRichMenuService,
   ) {}
 
-  async list(params: { zone?: string; status?: string; q?: string }) {
+  /**
+   * Tells CTN Booking an agency changed.
+   *
+   * A suspended (or otherwise non-active) agency maps to `agency.suspended` so a
+   * booking cannot be raised against it there. Best-effort: enqueuing is durable
+   * and the agency write has already committed, so this never throws back into
+   * the caller.
+   */
+  private notifyCtn(
+    kind: 'agency.created' | 'agency.updated',
+    agency: {
+      code: string;
+      name: string;
+      status: string;
+      level?: string | null;
+      tier?: string | null;
+      agreementExpiry?: Date | null;
+    },
+  ): void {
+    const type = isSuspendedStatus(agency.status) ? 'agency.suspended' : kind;
+    void this.ctnOutbox.enqueueAgencyEvent(type, toCtnAgencyData(agency));
+  }
+
+  async list(user: RequestUser, params: { zone?: string; status?: string; q?: string; limit?: number }) {
     const where: Prisma.AgencyWhereInput = {};
     if (params.zone) where.zone = params.zone;
     if (params.status === 'active' || params.status === 'inactive') where.status = params.status;
@@ -32,9 +67,27 @@ export class AgencyService {
         { code: { contains: params.q, mode: 'insensitive' } },
       ];
     }
+
+    // RBAC: sales → เฉพาะ agency ที่ตัวเองดูแล (assignment), closer → ของทีม, manager/super_admin/admin → ทั้งหมด
+    const role = user.role as string;
+    if (role !== 'manager' && role !== 'super_admin' && role !== 'admin') {
+      const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true, teamId: true } });
+      if (role === 'closer' && emp?.teamId) {
+        where.assignments = { some: { isActive: true, employee: { teamId: emp.teamId } } };
+      } else {
+        // sales หรือ closer ไม่มีทีม → เฉพาะที่ผูกกับตัวเอง ('__none__' กันกรณีไม่มี employee = เห็นว่าง)
+        where.assignments = { some: { isActive: true, employeeId: emp?.id ?? '__none__' } };
+      }
+    }
+    // Closer เห็นของทั้งทีม — ต้องแยกได้ว่าอันไหนของตัวเอง อันไหนของลูกทีม
+    const meEmp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
+    const myEmployeeId = meEmp?.id ?? null;
+
+    const take = params.limit && params.limit > 0 ? Math.min(params.limit, 500) : undefined;
     const agencies = await this.prisma.agency.findMany({
       where,
       orderBy: { code: 'asc' },
+      ...(take ? { take } : {}),
       include: {
         assignments: {
           where: { isActive: true },
@@ -65,8 +118,12 @@ export class AgencyService {
       const totalBonus = a.commissions
         .filter((c) => c.type === 'bonus')
         .reduce((s, c) => s + Number(c.amount), 0);
+      const owners = a.assignments.map((x) => x.employeeId);
       return {
         ...a,
+        // 'mine' = ตัวเองดูแล, 'team' = คนอื่นในทีมดูแล (ใช้แยกรายการฝั่ง closer)
+        ownership: myEmployeeId && owners.includes(myEmployeeId) ? 'mine' : 'team',
+        ownerNames: a.assignments.map((x) => x.employee?.name).filter(Boolean),
         lastVisitDate: a.visitPlans[0]?.planDate?.toISOString().slice(0, 10) ?? null,
         completedVisits: a._count.visitPlans,
         callCount: a._count.tasks,
@@ -79,7 +136,28 @@ export class AgencyService {
     });
   }
 
-  async get(id: string) {
+  /** ลบ agency — เฉพาะที่ไม่มีข้อมูลผูกอยู่ (กันลบของจริงพลาด) */
+  async remove(id: string) {
+    const ag = await this.prisma.agency.findUnique({ where: { id }, select: { id: true, name: true } });
+    if (!ag) throw new NotFoundException('Agency not found');
+    const [assigns, bookings, leads] = await Promise.all([
+      this.prisma.agencyAssignment.count({ where: { agencyId: id } }),
+      this.prisma.booking.count({ where: { agencyId: id } }),
+      this.prisma.customerLead.count({ where: { agencyId: id } }),
+    ]);
+    const blockers: string[] = [];
+    if (assigns) blockers.push(`${assigns} assignment(s)`);
+    if (bookings) blockers.push(`${bookings} deal/booking(s)`);
+    if (leads) blockers.push(`${leads} lead(s)`);
+    if (blockers.length) {
+      throw new BadRequestException(`Cannot delete "${ag.name}" — it still has ${blockers.join(', ')}. Reassign or remove those first.`);
+    }
+    await this.prisma.agency.delete({ where: { id } });
+    return { ok: true, deleted: ag.name };
+  }
+
+  async get(id: string, user?: RequestUser) {
+    await this.assertAgencyAccess(id, user);
     const agency = await this.prisma.agency.findUnique({
       where: { id },
       include: {
@@ -89,8 +167,50 @@ export class AgencyService {
         },
       },
     });
-    if (!agency) throw new NotFoundException('ไม่พบ Agency');
+    if (!agency) throw new NotFoundException('Agency not found');
     return agency;
+  }
+
+  // ── พนักงานในออฟฟิศของ agency ────────────────────────────────────────────
+  /** คนที่ยังทำงานอยู่ก่อน แล้วต่อด้วย ex-staff — ทั้งคู่ยังหาเจอใต้ agency นี้ */
+  async listStaff(agencyId: string, user?: RequestUser) {
+    await this.assertAgencyAccess(agencyId, user);
+    return this.prisma.agencyStaff.findMany({
+      where: { agencyId },
+      orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
+    });
+  }
+
+  async addStaff(agencyId: string, dto: any) {
+    const agency = await this.prisma.agency.findUnique({ where: { id: agencyId }, select: { id: true } });
+    if (!agency) throw new NotFoundException('Agency not found');
+    return this.prisma.agencyStaff.create({
+      data: {
+        agencyId,
+        name: String(dto.name ?? '').trim(),
+        position: dto.position ?? null, phone: dto.phone ?? null, email: dto.email ?? null,
+        lineId: dto.lineId ?? null, photoUrl: dto.photoUrl ?? null,
+        soldForUs: !!dto.soldForUs, note: dto.note ?? null,
+      },
+    });
+  }
+
+  async updateStaff(staffId: string, dto: any) {
+    const data: any = {};
+    for (const k of ['name', 'position', 'phone', 'email', 'lineId', 'photoUrl', 'soldForUs', 'note'] as const) {
+      if (dto[k] !== undefined) data[k] = dto[k];
+    }
+    // mark ว่าลาออก — เก็บวันที่ไว้ ไม่ลบทิ้ง กลายเป็น ex-staff ที่ยังหาเจอ
+    if (dto.isActive !== undefined) {
+      data.isActive = !!dto.isActive;
+      data.leftAt = dto.isActive ? null : new Date();
+    }
+    return this.prisma.agencyStaff.update({ where: { id: staffId }, data });
+  }
+
+  async removeStaff(staffId: string) {
+    await this.prisma.agencyStaff.delete({ where: { id: staffId } });
+    return { ok: true };
   }
 
   // Phase 7: สรุป pipeline (จำนวนต่อ stage + tier)
@@ -107,33 +227,143 @@ export class AgencyService {
     };
   }
 
-  // ตรวจ duplicate ก่อนสร้าง — คืน array ของรายการที่น่าสงสัย
-  async checkDuplicate(name: string, phone?: string, email?: string, excludeId?: string) {
-    const where: Prisma.AgencyWhereInput = {
-      AND: [
-        excludeId ? { id: { not: excludeId } } : {},
-        {
-          OR: [
-            { name: { contains: name.trim(), mode: 'insensitive' } },
-            ...(phone ? [{ phone: { equals: phone.trim() } }] : []),
-            ...(email ? [{ email: { equals: email.trim(), mode: 'insensitive' as Prisma.QueryMode } }] : []),
-          ],
-        },
-      ],
-    };
-    return this.prisma.agency.findMany({
-      where,
-      select: { id: true, code: true, name: true, phone: true, email: true, status: true, addedById: true },
-      take: 5,
+  // ── Focus list ── agency เป้าหมายที่ manager เลือก + เกรด A ที่ยังไม่ได้เลือก
+  async setFocus(id: string, isFocus: boolean) {
+    return this.prisma.agency.update({ where: { id }, data: { isFocus: !!isFocus } });
+  }
+
+  async focusList() {
+    const rows = await this.prisma.agency.findMany({
+      where: {
+        status: 'active',
+        OR: [{ isFocus: true }, { gradeRelationship: { in: ['A', 'A+'] } }],
+      },
+      select: {
+        id: true, code: true, name: true, zone: true, tier: true, isFocus: true,
+        gradeRelationship: true, lastVisitAt: true, phone: true,
+        assignments: { where: { isActive: true }, select: { employee: { select: { id: true, name: true } } } },
+        visitPlans: { where: { status: 'done' }, orderBy: { planDate: 'desc' }, take: 1, select: { planDate: true } },
+      },
+      orderBy: [{ isFocus: 'desc' }, { gradeRelationship: 'asc' }, { name: 'asc' }],
+      take: 500,
+    });
+    const now = Date.now();
+    return rows.map((a) => {
+      const last = a.visitPlans[0]?.planDate ?? a.lastVisitAt ?? null;
+      const daysSince = last ? Math.floor((now - new Date(last).getTime()) / 86400000) : null;
+      return {
+        id: a.id, code: a.code, name: a.name, zone: a.zone, tier: a.tier,
+        grade: a.gradeRelationship, isFocus: a.isFocus, phone: a.phone,
+        sellers: a.assignments.map((x) => x.employee.name),
+        lastContact: last, daysSince,
+        overdue: daysSince == null || daysSince > 30, // ไม่ติดต่อ >30 วัน = ค้าง
+      };
     });
   }
 
+  // ตรวจ duplicate ก่อนสร้าง — คืน array ของรายการที่น่าสงสัย
+  async checkDuplicate(name: string, phone?: string, email?: string, taxId?: string, excludeId?: string) {
+    const notSelf = excludeId ? { id: { not: excludeId } } : {};
+    const duplicates = (name?.trim() || phone || email)
+      ? await this.prisma.agency.findMany({
+          where: {
+            AND: [
+              notSelf,
+              {
+                OR: [
+                  ...(name?.trim() ? [{ name: { contains: name.trim(), mode: 'insensitive' as Prisma.QueryMode } }] : []),
+                  ...(phone ? [{ phone: { equals: phone.trim() } }] : []),
+                  ...(email ? [{ email: { equals: email.trim(), mode: 'insensitive' as Prisma.QueryMode } }] : []),
+                ],
+              },
+            ],
+          },
+          select: { id: true, code: true, name: true, phone: true, email: true, status: true, addedById: true },
+          take: 5,
+        })
+      : [];
+
+    // เลขผู้เสียภาษี/บัตรประชาชนซ้ำ → บล็อก
+    const tid = normAgencyTaxId(taxId);
+    let taxIdTaken: { id: string; code: string; name: string } | null = null;
+    if (tid) {
+      const hit = await this.prisma.agency.findFirst({
+        where: { taxId: tid, ...notSelf }, select: { id: true, code: true, name: true },
+      }).catch(() => null);
+      if (hit) taxIdTaken = hit;
+    }
+
+    // เบอร์โทรซ้ำ → เตือน (ไม่บล็อก)
+    const ph = (phone ?? '').replace(/\D/g, '');
+    const phoneDuplicates = ph.length >= 6
+      ? await this.prisma.agency.findMany({
+          where: { phone: { equals: phone!.trim() }, ...notSelf },
+          select: { id: true, code: true, name: true, phone: true }, take: 5,
+        }).catch(() => [] as any[])
+      : [];
+
+    return { duplicates, taxIdTaken, phoneDuplicates };
+  }
+
+  /**
+   * ฟอร์มส่งวันที่มาเป็น "YYYY-MM-DD" แต่ Prisma ต้องการ ISO-8601 DateTime
+   * ไม่แปลงจะ 500: Invalid value ... Expected ISO-8601 DateTime
+   */
+  private coerceDates<T extends Record<string, any>>(obj: T): T {
+    const DATE_FIELDS = ['agreementStartDate', 'agreementExpiry', 'lastSaleDate', 'lastVisitAt', 'lastVerifiedAt'];
+    for (const f of DATE_FIELDS) {
+      const v = (obj as any)[f];
+      if (typeof v === 'string' && v.trim()) {
+        const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(v.trim()) ? `${v.trim()}T00:00:00.000Z` : v);
+        (obj as any)[f] = isNaN(d.getTime()) ? undefined : d;
+      } else if (v === '') {
+        (obj as any)[f] = undefined;
+      }
+    }
+    return obj;
+  }
+
+  /** หัวข้อ 3-6 ครบหรือยัง (ใช้ทั้งใน Matrix และหน้า agency) */
+  async profileStatus(id: string) {
+    const a = await this.prisma.agency.findUnique({ where: { id } });
+    if (!a) throw new NotFoundException('Agency not found');
+    const missing = missingAgencyProfile(a as never);
+    return { agencyId: id, name: a.name, complete: missing.length === 0, missing };
+  }
+
   async create(dto: CreateAgencyDto, userId?: string) {
-    const dup = await this.prisma.agency.findUnique({ where: { code: dto.code } });
-    if (dup) throw new BadRequestException(`รหัส Agency ${dto.code} ถูกใช้แล้ว`);
-    const { profileData: pd, ...rest } = dto;
+    // code ว่างได้ → gen ให้อัตโนมัติ (ไม่ชนกับ code เดิม)
+    const code = dto.code?.trim() || `AG${Date.now().toString().slice(-8)}`;
+    const dup = await this.prisma.agency.findUnique({ where: { code } });
+    if (dup) throw new BadRequestException(`Agency code ${code} is already in use`);
+    const { profileData: pd, code: _c, ...rest } = dto;
+    this.coerceDates(rest);
+
+    // เลขผู้เสียภาษี/บัตรประชาชน: ต้องไม่ซ้ำ (บล็อกเสมอ)
+    const tid = normAgencyTaxId(rest.taxId);
+    if (tid) {
+      rest.taxId = tid;
+      const taken = await this.prisma.agency.findFirst({ where: { taxId: tid }, select: { name: true } });
+      if (taken) throw new ConflictException({ message: `This Tax ID / National ID is already registered (${taken.name})`, code: 'DUPLICATE_TAX_ID' });
+    } else {
+      rest.taxId = undefined;
+    }
+
+    // หัวข้อ 3-6 ต้องครบตอนสร้างใหม่ (แก้ไขภายหลังไม่บังคับ เพื่อไม่ล็อกข้อมูลเก่าที่ import มา)
+    // ปิดได้ด้วย AGENCY_PROFILE_REQUIRED=off
+    if (process.env.AGENCY_PROFILE_REQUIRED !== 'off') {
+      const missing = missingAgencyProfile(rest as never);
+      if (missing.length) {
+        throw new BadRequestException({
+          message: `Please complete the agency information — missing: ${missing.join(', ')}`,
+          code: 'AGENCY_PROFILE_INCOMPLETE',
+          missing,
+        });
+      }
+    }
+
     const agency = await this.prisma.agency.create({
-      data: { ...rest, ...(pd !== undefined ? { profileData: pd as Prisma.InputJsonValue } : {}) },
+      data: { ...rest, code, ...(pd !== undefined ? { profileData: pd as Prisma.InputJsonValue } : {}) } as Prisma.AgencyUncheckedCreateInput,
     });
     await this.prisma.auditLog.create({
       data: { userId, action: 'create', entity: 'agency', entityId: agency.id,
@@ -143,15 +373,166 @@ export class AgencyService {
     if (score !== 'D') {
       await this.prisma.agency.update({ where: { id: agency.id }, data: { agencyScore: score } });
     }
+    this.notifyCtn('agency.created', agency);
     return agency;
   }
 
-  async update(id: string, dto: UpdateAgencyDto, userId?: string) {
+  // Name-based Venio master import — จับคู่ด้วยชื่อ, เติมเฉพาะช่องว่าง (ไม่ทับของเดิม), สร้างใหม่ถ้าไม่มี
+  async importMaster(rows: any[]): Promise<{ created: number; updated: number; skipped: number; errors: string[] }> {
+    let created = 0, updated = 0, skipped = 0;
+    const errors: string[] = [];
+    // text fields ที่เติมได้ (เฉพาะตอนของเดิมว่าง)
+    const TEXT = ['phone', 'email', 'website', 'tiktok', 'youtube', 'facebook', 'instagram', 'taxId', 'customerAlias',
+      'classification', 'source', 'gradeQuality', 'gradeRelationship', 'language', 'interestedIn', 'tags', 'remark',
+      'type', 'address', 'province', 'zone', 'contactName', 'contactPosition', 'geocodeSource'];
+
+    const DATE = ['lastSaleDate', 'agreementStartDate', 'agreementExpiry'];
+    const NUM = ['totalUnitsSold', 'lastUnitsSold'];
+    const BOOL = ['sellsOurProjects', 'agreementActive'];
+    const applyExtra = (data: any, cur: any, row: any) => {
+      for (const f of DATE) if (row[f] && cur[f] == null) data[f] = new Date(row[f]);
+      for (const f of NUM) if (row[f] != null && cur[f] == null) data[f] = Number(row[f]);
+      for (const f of BOOL) if (row[f] != null && cur[f] == null) data[f] = Boolean(row[f]);
+    };
+
+    for (const row of rows) {
+      const name = String(row.name || '').trim();
+      const vcode = String(row.venioCode || '').trim();
+      if ((!name || name === '-' || name === '- -' || name.replace(/[-\s]/g, '') === '') && !vcode) { skipped++; continue; }
+      try {
+        // จับคู่ด้วย venioCode ก่อน (ถ้ามี) แล้วค่อยด้วยชื่อ
+        const existing = (vcode ? await this.prisma.agency.findFirst({ where: { venioCode: vcode } }) : null)
+          || (name ? await this.prisma.agency.findFirst({ where: { name: { equals: name, mode: 'insensitive' } } }) : null);
+        if (existing) {
+          const data: any = {};
+          const cur = existing as any;
+          for (const f of TEXT) {
+            const v = row[f];
+            if (v != null && String(v).trim() !== '' && (cur[f] == null || String(cur[f]).trim() === '')) data[f] = String(v).trim();
+          }
+          if (cur.venioCode == null && row.venioCode) data.venioCode = String(row.venioCode);
+          if (cur.latitude == null && row.latitude != null) data.latitude = Number(row.latitude);
+          if (cur.longitude == null && row.longitude != null) data.longitude = Number(row.longitude);
+          if (cur.advertisesOurProjects == null && row.advertisesOurProjects != null) data.advertisesOurProjects = Boolean(row.advertisesOurProjects);
+          applyExtra(data, cur, row);
+          if (Object.keys(data).length) { await this.prisma.agency.update({ where: { id: existing.id }, data }); updated++; }
+          else skipped++;
+        } else {
+          if (!name || name === '-' || name === '- -') { skipped++; continue; }
+          const code = vcode || `VEN${Date.now().toString(36)}${created}`;
+          if (await this.prisma.agency.findUnique({ where: { code } })) { skipped++; continue; }
+          const data: any = { code, name, venioCode: row.venioCode ? String(row.venioCode) : null };
+          for (const f of TEXT) if (row[f] != null && String(row[f]).trim() !== '') data[f] = String(row[f]).trim();
+          if (row.latitude != null) data.latitude = Number(row.latitude);
+          if (row.longitude != null) data.longitude = Number(row.longitude);
+          if (row.advertisesOurProjects != null) data.advertisesOurProjects = Boolean(row.advertisesOurProjects);
+          if (row.status) data.status = row.status;
+          applyExtra(data, {}, row);
+          await this.prisma.agency.create({ data });
+          created++;
+        }
+      } catch (e: any) {
+        errors.push(`${name}: ${e.message}`);
+        if (errors.length >= 30) break;
+      }
+    }
+    return { created, updated, skipped, errors };
+  }
+
+  async setOriginalMessageFile(id: string, file: { path: string; name: string }) {
+    await this.prisma.agency.update({
+      where: { id },
+      data: { originalMessageFile: file.path, originalMessageFileName: file.name },
+    });
+    return { originalMessageFile: file.path, originalMessageFileName: file.name };
+  }
+
+  async getOriginalMessageFilePath(id: string, user?: RequestUser): Promise<string | null> {
+    await this.assertAgencyAccess(id, user);
+    const ag = await this.prisma.agency.findUnique({ where: { id }, select: { originalMessageFile: true } });
+    return ag?.originalMessageFile ?? null;
+  }
+
+  async addAgreementFile(id: string, file: { name: string; path: string; type: string; size: number }) {
+    const ag = await this.prisma.agency.findUnique({ where: { id }, select: { agreementFiles: true } });
+    const files = Array.isArray(ag?.agreementFiles) ? (ag!.agreementFiles as any[]) : [];
+    files.push({ ...file, uploadedAt: new Date().toISOString() });
+    await this.prisma.agency.update({ where: { id }, data: { agreementFiles: files as Prisma.InputJsonValue } });
+    return { agreementFiles: files };
+  }
+
+  async removeAgreementFile(id: string, path: string) {
+    const ag = await this.prisma.agency.findUnique({ where: { id }, select: { agreementFiles: true } });
+    const files = (Array.isArray(ag?.agreementFiles) ? (ag!.agreementFiles as any[]) : []).filter((f) => f.path !== path);
+    await this.prisma.agency.update({ where: { id }, data: { agreementFiles: files as Prisma.InputJsonValue } });
+    return { agreementFiles: files };
+  }
+
+  async agencyHasFile(id: string, path: string, user?: RequestUser): Promise<boolean> {
+    await this.assertAgencyAccess(id, user);
+    const ag = await this.prisma.agency.findUnique({ where: { id }, select: { agreementFiles: true } });
+    const files = Array.isArray(ag?.agreementFiles) ? (ag!.agreementFiles as any[]) : [];
+    return files.some((f) => f.path === path);
+  }
+
+  /** sales/staff แก้ได้เฉพาะ agency ที่ถูก assign ให้ตัวเอง — manager ขึ้นไปแก้ได้ทุกตัว */
+  private async assertCanEditAgency(agencyId: string, user?: RequestUser) {
+    if (!user) return;
+    const role = (user.role ?? '') as string;
+    if (['manager', 'super_admin', 'admin', 'closer'].includes(role)) return;
+    const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
+    const mine = emp && await this.prisma.agencyAssignment.findFirst({
+      where: { agencyId, employeeId: emp.id, isActive: true }, select: { id: true },
+    });
+    if (!mine) {
+      throw new BadRequestException('You can only edit agencies assigned to you');
+    }
+  }
+
+  // HR-00046 — log a communication action (WhatsApp / LINE opened) → shows in the agency timeline
+  async logCommunication(user: RequestUser, id: string, channel: string) {
+    const ch = ['whatsapp', 'line', 'line_oa', 'phone', 'email'].includes(channel) ? channel : 'other';
+    const label: Record<string, string> = { whatsapp: 'WhatsApp', line: 'LINE', line_oa: 'LINE OA', phone: 'Phone', email: 'Email' };
+    await this.prisma.auditLog.create({
+      data: { userId: user?.id ?? null, action: 'communication', entity: 'agency', entityId: id, metadata: { channel: ch, note: `Opened ${label[ch] ?? ch} chat` } },
+    }).catch(() => {});
+    return { ok: true, channel: ch };
+  }
+
+  /**
+   * สิทธิ์เข้าถึง agency ระดับ record (ดูรายละเอียด/timeline/staff/commission/ไฟล์):
+   *   manager/super_admin/admin/closer → เข้าถึงได้ทั้งหมด
+   *   sales/staff → เฉพาะ agency ที่ถูก assign ให้ตัวเอง (active assignment)
+   * no-op เมื่อไม่ผูก user (internal callers) — controller ต้องส่ง user เข้ามาเสมอ
+   */
+  private async assertAgencyAccess(agencyId: string, user?: RequestUser) {
+    if (!user) return;
+    const role = (user.role ?? '') as string;
+    if (['manager', 'super_admin', 'admin', 'closer'].includes(role)) return;
+    const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
+    const mine = emp && await this.prisma.agencyAssignment.findFirst({
+      where: { agencyId, employeeId: emp.id, isActive: true }, select: { id: true },
+    });
+    if (!mine) throw new ForbiddenException('You can only access agencies assigned to you');
+  }
+
+  async update(id: string, dto: UpdateAgencyDto, userId?: string, user?: RequestUser) {
+    await this.assertCanEditAgency(id, user);
     const before = await this.get(id);
     if (dto.totalUnitsSold !== undefined) {
       dto.agencyScore = calcAgencyScore(dto.totalUnitsSold);
     }
+    // เลขผู้เสียภาษี/บัตรประชาชน: แก้แล้วต้องไม่ซ้ำ agency อื่น
+    if (dto.taxId !== undefined) {
+      const tid = normAgencyTaxId(dto.taxId);
+      dto.taxId = tid || undefined;
+      if (tid) {
+        const taken = await this.prisma.agency.findFirst({ where: { taxId: tid, id: { not: id } }, select: { name: true } });
+        if (taken) throw new ConflictException({ message: `This Tax ID / National ID is already registered (${taken.name})`, code: 'DUPLICATE_TAX_ID' });
+      }
+    }
     const { profileData: pd, ...rest } = dto;
+    this.coerceDates(rest);
     const data: Prisma.AgencyUpdateInput = {
       ...rest,
       ...(pd !== undefined ? { profileData: pd as Prisma.InputJsonValue } : {}),
@@ -170,6 +551,7 @@ export class AgencyService {
           metadata: { before: beforeSnap, after: afterSnap, changes } },
       });
     }
+    this.notifyCtn('agency.updated', after);
     return after;
   }
 
@@ -195,8 +577,9 @@ export class AgencyService {
   }
 
   // ── Agency Timeline ────────────────────────────────────────────────────────
-  async getTimeline(agencyId: string) {
-    const [agency, visits, auditEntries, assignments] = await Promise.all([
+  async getTimeline(agencyId: string, filters?: { from?: string; to?: string; type?: string; employeeId?: string }, user?: RequestUser) {
+    await this.assertAgencyAccess(agencyId, user);
+    const [agency, visits, auditEntries, assignments, bookings, officeVisits] = await Promise.all([
       this.prisma.agency.findUnique({ where: { id: agencyId }, select: { name: true, createdAt: true } }),
       this.prisma.visitPlan.findMany({
         where: { agencyId },
@@ -219,9 +602,21 @@ export class AgencyService {
         include: { employee: { select: { name: true, code: true } } },
         orderBy: { assignedAt: 'desc' },
       }),
+      this.prisma.booking.findMany({
+        where: { agencyId }, orderBy: { createdAt: 'desc' }, take: 50,
+      }),
+      this.prisma.officeVisit.findMany({
+        where: { deletedAt: null, agencyId }, orderBy: { visitAt: 'desc' }, take: 50,
+      }).catch(() => [] as any[]),
     ]);
 
-    if (!agency) throw new NotFoundException('ไม่พบ Agency');
+    if (!agency) throw new NotFoundException('Agency not found');
+
+    // เงินจอง (Deposit) — link ผ่าน AgencyLead.agencyName = ชื่อ agency (ไม่มี FK ตรง)
+    const deposits = await this.prisma.agencyDeposit.findMany({
+      where: { lead: { agencyName: agency.name } },
+      orderBy: { createdAt: 'desc' }, take: 50,
+    }).catch(() => [] as never[]);
 
     type TimelineEvent = {
       type: string; date: string; actor?: string;
@@ -235,13 +630,13 @@ export class AgencyService {
       if (a.action === 'create') {
         events.push({ type: 'created', date: a.createdAt.toISOString(),
           actor: a.user?.name ?? 'System', icon: 'create',
-          description: 'เพิ่ม Agency เข้าระบบ' });
+          description: 'Added agency to the system' });
       } else if (a.action === 'update') {
         const meta = a.metadata as any;
         const changed: string[] = meta?.changes ?? [];
         events.push({ type: 'updated', date: a.createdAt.toISOString(),
           actor: a.user?.name ?? 'System', icon: 'edit',
-          description: `แก้ไขข้อมูล${changed.length ? ': ' + changed.join(', ') : ''}`,
+          description: `Updated${changed.length ? ': ' + changed.join(', ') : ''}`,
           metadata: meta });
       }
     }
@@ -250,16 +645,16 @@ export class AgencyService {
     for (const asg of assignments) {
       events.push({ type: 'assigned', date: asg.assignedAt.toISOString(),
         actor: 'System', icon: 'person',
-        description: `มอบหมายให้ ${asg.employee.name} (${asg.employee.code})${asg.isActive ? '' : ' [ยกเลิกแล้ว]'}` });
+        description: `Assigned to ${asg.employee.name} (${asg.employee.code})${asg.isActive ? '' : ' [removed]'}` });
     }
 
     // Visit events
     for (const v of visits) {
       const statusLabel: Record<string, string> = {
-        done: '✅ เสร็จสิ้น', cancelled: '❌ ยกเลิก', pending: '📅 รอ',
-        on_route: '🚗 กำลังเดินทาง', waiting_confirmation: '⏳ รอยืนยัน', postponed: '📌 เลื่อน',
+        done: '✅ Done', cancelled: '❌ Cancelled', pending: '📅 Pending',
+        on_route: '🚗 On route', waiting_confirmation: '⏳ Awaiting confirmation', postponed: '📌 Postponed',
       };
-      const typeLabel = v.report?.visitType === 'agency_brings_client' ? 'AG พา Client มา' : 'ไปเยี่ยม Agency';
+      const typeLabel = v.report?.visitType === 'agency_brings_client' ? 'Agency brings client' : 'Visit agency';
       events.push({
         type: 'visit', date: v.planDate.toISOString(),
         actor: v.employee.name, icon: 'visit',
@@ -278,9 +673,128 @@ export class AgencyService {
       });
     }
 
-    events.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    // Booking events
+    for (const b of bookings) {
+      events.push({
+        type: 'booking', date: b.createdAt.toISOString(), icon: 'booking',
+        description: `📄 Booking [${b.status}]${b.projectName ? ' · ' + b.projectName : ''}${b.unit ? ' · Unit ' + b.unit : ''}${b.customerName ? ' · Customer ' + b.customerName : ''}`,
+        metadata: { status: b.status, project: b.projectName, unit: b.unit, customer: b.customerName },
+      });
+    }
 
-    return { agencyId, agencyName: agency.name, events };
+    // Deposit events
+    for (const d of deposits) {
+      events.push({
+        type: 'deposit', date: d.createdAt.toISOString(), icon: 'deposit',
+        description: `💰 Deposit ฿${Number(d.depositAmount).toLocaleString()} [${d.depositStatus}]${d.paymentMethod ? ' · ' + d.paymentMethod : ''}`,
+        metadata: { amount: Number(d.depositAmount), status: d.depositStatus, method: d.paymentMethod },
+      });
+    }
+
+    // Office Visit events (ลูกค้าเข้ามาที่ออฟฟิศ)
+    if (officeVisits.length) {
+      const ovSaleIds = [...new Set(officeVisits.map((o: any) => o.saleId).filter(Boolean) as string[])];
+      const ovSales = ovSaleIds.length
+        ? await this.prisma.user.findMany({ where: { id: { in: ovSaleIds } }, select: { id: true, name: true } })
+        : [];
+      const ovSaleMap = new Map(ovSales.map((u) => [u.id, u.name]));
+      const purposeLabel: Record<string, string> = {
+        walk_in: 'Walk-in', appointment: 'Appointment', payment: 'Payment',
+        document: 'Document signing', inspection: 'Follow-up', other: 'Other',
+      };
+      for (const o of officeVisits as any[]) {
+        const photoCount = Array.isArray(o.photos) ? o.photos.length : 0;
+        events.push({
+          type: 'office_visit', date: new Date(o.visitAt).toISOString(),
+          actor: o.saleId ? ovSaleMap.get(o.saleId) : undefined, icon: 'office_visit',
+          description: `🏢 Customer office visit · ${purposeLabel[o.purpose] ?? o.purpose} · ${o.customerName}${photoCount ? ` · 📷 ${photoCount} photos` : ''}${o.status === 'completed' ? ' ✅' : ''}`,
+          metadata: {
+            visitId: o.id, purpose: o.purpose, customerName: o.customerName,
+            note: o.note, result: o.result, status: o.status, photoCount, photos: o.photos,
+          },
+        });
+      }
+    }
+
+    // ── Additional sources: appointments, follow-ups, tasks, conversation logs, leads ──
+    const visitIds = visits.map((v) => v.id);
+    const [appts, followUps, tasks, convLogs, leads] = await Promise.all([
+      this.prisma.appointment.findMany({
+        where: { agencyId, deletedAt: null }, include: { sale: { select: { name: true } } }, orderBy: { apptDate: 'desc' }, take: 50,
+      }).catch(() => [] as any[]),
+      this.prisma.followUpTask.findMany({
+        where: { agencyId }, orderBy: { createdAt: 'desc' }, take: 50,
+      }).catch(() => [] as any[]),
+      this.prisma.task.findMany({
+        where: { agencyId }, include: { assignedTo: { select: { name: true } } }, orderBy: { createdAt: 'desc' }, take: 50,
+      }).catch(() => [] as any[]),
+      this.prisma.conversationLog.findMany({
+        where: { OR: [{ agencyId }, { visitPlanId: { in: visitIds.length ? visitIds : ['_'] } }] },
+        orderBy: { createdAt: 'desc' }, take: 50,
+      }).catch(() => [] as any[]),
+      this.prisma.customerLead.findMany({
+        where: { agencyId }, select: { id: true, name: true, primaryType: true, leadType: true, phone: true, createdAt: true, dealStages: true }, orderBy: { createdAt: 'desc' }, take: 50,
+      }).catch(() => [] as any[]),
+    ]);
+
+    const convAuthorIds = [...new Set((convLogs as any[]).map((c) => c.authorId).filter(Boolean))];
+    const convAuthors = convAuthorIds.length ? await this.prisma.user.findMany({ where: { id: { in: convAuthorIds } }, select: { id: true, name: true } }) : [];
+    const convAuthorMap = new Map(convAuthors.map((u) => [u.id, u.name]));
+    // resolve follow-up assignee names (loose column, no relation)
+    const fuEmpIds = [...new Set((followUps as any[]).map((f) => f.assigneeId).filter(Boolean))];
+    const fuEmps = fuEmpIds.length ? await this.prisma.employee.findMany({ where: { id: { in: fuEmpIds } }, select: { id: true, name: true } }) : [];
+    const fuEmpMap = new Map(fuEmps.map((e) => [e.id, e.name]));
+
+    for (const a of appts as any[]) {
+      events.push({
+        type: 'appointment', date: new Date(a.apptDate).toISOString(), actor: a.sale?.name, icon: 'appointment',
+        description: `📅 Appointment [${a.status}]${a.apptType ? ' · ' + a.apptType : ''}${a.meetingRoom ? ' @' + a.meetingRoom : ''}`,
+        metadata: { status: a.status, apptType: a.apptType, purpose: a.purpose, customerName: a.customerName },
+      });
+    }
+    for (const f of followUps as any[]) {
+      events.push({
+        type: 'followup', date: (f.doneAt ?? f.createdAt).toISOString(), actor: f.assigneeId ? fuEmpMap.get(f.assigneeId) : undefined, icon: 'followup',
+        description: `📌 Follow-up [${f.status}] · ${f.title}`,
+        metadata: { status: f.status, title: f.title, dueDate: f.dueDate, detail: f.detail },
+      });
+    }
+    for (const t of tasks as any[]) {
+      events.push({
+        type: 'task', date: (t.doneAt ?? t.createdAt).toISOString(), actor: t.assignedTo?.name, icon: 'task',
+        description: `🗒️ Task [${t.status}] · ${t.title}`,
+        metadata: { status: t.status, title: t.title, dueDate: t.dueDate, tag: t.tag },
+      });
+    }
+    for (const c of convLogs as any[]) {
+      events.push({
+        type: 'conversation', date: c.createdAt.toISOString(), actor: c.authorId ? convAuthorMap.get(c.authorId) : undefined, icon: 'conversation',
+        description: `💬 Conversation${c.topic ? ' · ' + c.topic : ''}${c.editCount ? ` (edited ${c.editCount}×)` : ''}`,
+        metadata: { id: c.id, topic: c.topic, result: c.result, nextAction: c.nextAction, editCount: c.editCount },
+      });
+    }
+    for (const l of leads as any[]) {
+      events.push({
+        type: 'lead', date: l.createdAt.toISOString(), icon: 'lead',
+        description: `🎯 Lead · ${l.name}${l.leadType ? ` (${l.leadType})` : ''} [${l.primaryType}]${l.dealStages?.length ? ' · ' + l.dealStages.join(', ') : ''}`,
+        metadata: { leadId: l.id, name: l.name, primaryType: l.primaryType, leadType: l.leadType, phone: l.phone, dealStages: l.dealStages },
+      });
+    }
+
+    // ── Filters (date range / type / responsible) ──
+    let out = events;
+    if (filters?.from) { const f = new Date(filters.from).getTime(); out = out.filter((e) => new Date(e.date).getTime() >= f); }
+    if (filters?.to) { const t = new Date(filters.to).getTime() + 86400000; out = out.filter((e) => new Date(e.date).getTime() < t); }
+    if (filters?.type) { const types = filters.type.split(',').filter(Boolean); if (types.length) out = out.filter((e) => types.includes(e.type)); }
+    if (filters?.employeeId) {
+      const emp = await this.prisma.employee.findUnique({ where: { id: filters.employeeId }, select: { name: true } }).catch(() => null);
+      const name = emp?.name;
+      if (name) out = out.filter((e) => e.actor === name);
+    }
+
+    out.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
+    return { agencyId, agencyName: agency.name, events: out };
   }
 
   // ── Bulk Import (Venio CRM / Excel) ──────────────────────────────────────
@@ -346,10 +860,54 @@ export class AgencyService {
   }
 
   // เติมพิกัดอัตโนมัติให้ agency ที่ยังไม่มี ผ่าน Google Geocoding API
+  // ── ดึงพิกัดจากลิงก์ Google Maps (รองรับลิงก์ย่อที่ต้อง follow redirect) ──────
+  private static extractLatLng(text: string): { lat: number; lng: number } | null {
+    const pats = [
+      /@(-?\d{1,2}\.\d+),(-?\d{2,3}\.\d+)/,
+      /!3d(-?\d{1,2}\.\d+)!4d(-?\d{2,3}\.\d+)/,
+      /[?&](?:q|ll|sll|daddr|destination|center)=(-?\d{1,2}\.\d+),\s*(-?\d{2,3}\.\d+)/,
+      /(-?\d{1,2}\.\d{4,}),\s*(-?\d{2,3}\.\d{4,})/,
+    ];
+    for (const p of pats) {
+      const m = text.match(p);
+      if (m) {
+        const lat = Number(m[1]);
+        const lng = Number(m[2]);
+        if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return { lat, lng };
+      }
+    }
+    return null;
+  }
+
+  async resolveMapLink(url: string): Promise<{ latitude: number; longitude: number }> {
+    const raw = (url || '').trim();
+    if (!raw) throw new BadRequestException('Please paste a Google Maps link');
+    // 1) ลองอ่านจากลิงก์ตรง ๆ ก่อน
+    let hit = AgencyService.extractLatLng(raw);
+    // 2) ถ้าไม่เจอ (เช่นลิงก์ย่อ) → follow redirect เอา URL ปลายทาง + body มาอ่าน
+    if (!hit) {
+      try {
+        const res = await fetch(raw, {
+          redirect: 'follow',
+          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; AgencyCareBot/1.0)' },
+        });
+        hit = AgencyService.extractLatLng(res.url || '');
+        if (!hit) {
+          const body = await res.text();
+          hit = AgencyService.extractLatLng(body);
+        }
+      } catch (e) {
+        throw new BadRequestException('Failed to open the link — check that it is a valid Google Maps link');
+      }
+    }
+    if (!hit) throw new BadRequestException('No coordinates found in this link — try the full Google Maps link (with @lat,long)');
+    return { latitude: hit.lat, longitude: hit.lng };
+  }
+
   async geocodeMissing(limit = 50) {
     const key = this.config.get<string>('GOOGLE_MAPS_API_KEY');
     if (!key) {
-      throw new BadRequestException('ยังไม่ได้ตั้ง GOOGLE_MAPS_API_KEY ใน .env');
+      throw new BadRequestException('GOOGLE_MAPS_API_KEY is not set in .env');
     }
     const targets = await this.prisma.agency.findMany({
       where: { latitude: null },
@@ -435,10 +993,10 @@ export class AgencyService {
       const now = new Date();
       const addDays = (d: number) => { const dt = new Date(now); dt.setDate(dt.getDate() + d); return dt; };
       const onboardingTasks = [
-        { title: `[Onboarding] เข้าเยี่ยมแนะนำตัวครั้งแรก — ${agency.name}`, tag: 'visit', dueDate: addDays(7), priority: 'high' as const },
-        { title: `[Onboarding] ส่งสื่อโครงการ/แคตตาล็อก — ${agency.name}`, tag: 'delivery', dueDate: addDays(3), priority: 'medium' as const },
-        { title: `[Onboarding] โทรติดตาม 1 สัปดาห์หลัง Approve — ${agency.name}`, tag: 'call', dueDate: addDays(14), priority: 'medium' as const },
-        { title: `[Onboarding] นัด Orientation ลูกค้า — ${agency.name}`, tag: 'orientation', dueDate: addDays(21), priority: 'medium' as const },
+        { title: `[Onboarding] First introductory visit — ${agency.name}`, tag: 'visit', dueDate: addDays(7), priority: 'high' as const },
+        { title: `[Onboarding] Send project materials/catalog — ${agency.name}`, tag: 'delivery', dueDate: addDays(3), priority: 'medium' as const },
+        { title: `[Onboarding] Follow-up call 1 week after Approve — ${agency.name}`, tag: 'call', dueDate: addDays(14), priority: 'medium' as const },
+        { title: `[Onboarding] Schedule customer Orientation — ${agency.name}`, tag: 'orientation', dueDate: addDays(21), priority: 'medium' as const },
       ];
       await Promise.all(
         onboardingTasks.map((task) =>
@@ -517,7 +1075,8 @@ export class AgencyService {
 
   // ─── Commission / Bonus ─────────────────────────────────────────────────────
 
-  async listCommissions(agencyId: string) {
+  async listCommissions(agencyId: string, user?: RequestUser) {
+    await this.assertAgencyAccess(agencyId, user);
     return this.prisma.agencyCommission.findMany({
       where: { agencyId },
       orderBy: { periodDate: 'desc' },
@@ -553,7 +1112,31 @@ export class AgencyService {
     if (!agency) throw new NotFoundException('Agency not found');
     const next = !agency.automationPaused;
     await this.prisma.agency.update({ where: { id }, data: { automationPaused: next } });
-    return { id, automationPaused: next, message: next ? `หยุด Automation สำหรับ ${agency.name} แล้ว` : `เปิด Automation สำหรับ ${agency.name} แล้ว` };
+    return { id, automationPaused: next, message: next ? `Automation paused for ${agency.name}` : `Automation enabled for ${agency.name}` };
+  }
+
+  // สร้างโค้ดผูก LINE (agency ส่งโค้ดให้ bot → webhook ผูก lineUserId)
+  async generateLineBindCode(id: string) {
+    const agency = await this.prisma.agency.findUnique({ where: { id }, select: { id: true, name: true, lineUserId: true } });
+    if (!agency) throw new NotFoundException('Agency not found');
+    // โค้ด AG-XXXXXX (ตัดตัวที่สับสน 0/O/1/I ออก)
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let code = 'AG-';
+    for (let i = 0; i < 6; i++) code += alphabet[Math.floor(Math.random() * alphabet.length)];
+    await this.prisma.agency.update({ where: { id }, data: { lineBindCode: code } });
+    const botId = process.env.LINE_BOT_BASIC_ID ?? '';
+    return {
+      code,
+      alreadyLinked: !!agency.lineUserId,
+      instructions: `1) Add our LINE Official Account${botId ? ` (${botId})` : ''}\n2) Send this code in the chat: ${code}`,
+    };
+  }
+
+  async unlinkLine(id: string) {
+    const before = await this.prisma.agency.findUnique({ where: { id }, select: { lineUserId: true } });
+    await this.prisma.agency.update({ where: { id }, data: { lineUserId: null, lineBindCode: null } });
+    await this.richMenu.refreshFor(before?.lineUserId); // back to the default menu
+    return { id, unlinked: true };
   }
 
   // ── Send Welcome Email (called from approveAgency) ────────────────────────
@@ -561,22 +1144,22 @@ export class AgencyService {
     if (!agency.email) return false;
     const appUrl = process.env.APP_URL ?? 'https://agency.chaithanin.com';
     const html = `
-<h2>ยินดีต้อนรับสู่ Chaithanin Agency Network!</h2>
-<p>เรียน ทีมงาน ${agency.name},</p>
-<p>ยินดีต้อนรับสู่โครงการ Chaithanin! ทางทีมของเราได้อนุมัติการเป็น Agency Partner เรียบร้อยแล้ว</p>
-<h3>ข้อมูลสำหรับเข้าระบบ</h3>
+<h2>Welcome to the Chaithanin Agency Network!</h2>
+<p>Dear ${agency.name} team,</p>
+<p>Welcome to Chaithanin! Your Agency Partner application has been approved.</p>
+<h3>Login details</h3>
 <ul>
-  <li><b>รหัส Agency:</b> ${agency.code}</li>
-  <li><b>ลิงก์ดู Price List & ขอใบเสนอราคา:</b> <a href="${appUrl}/products">${appUrl}/products</a></li>
+  <li><b>Agency code:</b> ${agency.code}</li>
+  <li><b>Price List & quote request link:</b> <a href="${appUrl}/products">${appUrl}/products</a></li>
 </ul>
-<h3>ขั้นตอนถัดไป</h3>
+<h3>Next steps</h3>
 <ol>
-  <li>ดาวน์โหลดแคตตาล็อกและข้อมูลโครงการได้ที่ลิงก์ด้านบน</li>
-  <li>ทีม Seller ของเราจะติดต่อนัดหมาย Orientation ภายใน 7 วัน</li>
-  <li>รับสื่อการตลาด (POSM) พร้อมเริ่มแนะนำลูกค้า</li>
+  <li>Download the catalog and project information from the link above</li>
+  <li>Our Seller team will contact you to schedule an Orientation within 7 days</li>
+  <li>Receive marketing materials (POSM) and start referring customers</li>
 </ol>
-<p>หากมีข้อสงสัยติดต่อ Seller ของท่าน: <b>${assigneeName}</b></p>
-<p>ขอบคุณที่ร่วมเป็นส่วนหนึ่งของครอบครัว Chaithanin 🙏</p>`;
-    return this.notif.sendEmail(agency.email, `ยินดีต้อนรับ ${agency.name} สู่ Chaithanin Agency Network!`, html);
+<p>For questions, contact your Seller: <b>${assigneeName}</b></p>
+<p>Thank you for being part of the Chaithanin family 🙏</p>`;
+    return this.notif.sendEmail(agency.email, `Welcome ${agency.name} to the Chaithanin Agency Network!`, html);
   }
 }

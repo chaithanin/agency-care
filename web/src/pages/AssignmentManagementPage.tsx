@@ -46,6 +46,13 @@ import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { PdfExportButton } from '../utils/pdf';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import CapacityMatrixView from './CapacityMatrixView';
+import { statusColor } from '../utils/status';
+import { formatDate, formatDateTime } from '../utils/format';
+import { confirmAction } from '../components/confirm';
+import { ListSkeleton } from '../components/Skeletons';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type PlanStatus = 'draft' | 'pending_approval' | 'approved' | 'published' | 'active' | 'closed';
@@ -116,14 +123,6 @@ const STATUS_KEY: Record<PlanStatus, string> = {
   active: 'aa.statusActive',
   closed: 'aa.statusClosed',
 };
-const STATUS_COLOR: Record<PlanStatus, 'default' | 'warning' | 'info' | 'success' | 'primary' | 'error'> = {
-  draft: 'default',
-  pending_approval: 'warning',
-  approved: 'info',
-  published: 'success',
-  active: 'primary',
-  closed: 'error',
-};
 
 const MAX_PER_SALES_KEY = 'autoAssign.maxPerSales';
 
@@ -138,6 +137,8 @@ function GenerateDialog({ open, onClose, onDone }: { open: boolean; onClose: () 
   const [err, setErr] = useState('');
 
   const run = async () => {
+    if (!/^\d{4}-\d{2}$/.test(period.trim())) { setErr('Enter the plan month as YYYY-MM, e.g. 2026-08'); return; }
+    if (maxPerSales && !(parseInt(maxPerSales) >= 1)) { setErr('Enter a max agencies per sales rep of at least 1'); return; }
     setLoading(true);
     setErr('');
     try {
@@ -162,6 +163,7 @@ function GenerateDialog({ open, onClose, onDone }: { open: boolean; onClose: () 
           {err && <Alert severity="error">{err}</Alert>}
           <TextField
             label={t('aa.monthLabel')}
+            required
             value={period}
             onChange={(e) => setPeriod(e.target.value)}
             placeholder="2026-08"
@@ -173,6 +175,7 @@ function GenerateDialog({ open, onClose, onDone }: { open: boolean; onClose: () 
             type="number"
             value={maxPerSales}
             onChange={(e) => setMaxPerSales(e.target.value)}
+            inputProps={{ min: 1 }}
             size="small"
             fullWidth
           />
@@ -332,12 +335,17 @@ function PlanDetailPanel({
     setPrintOpen(false);
   };
 
-  const act = async (method: 'patch' | 'post', path: string, body?: object) => {
+  const act = async (method: 'patch' | 'post' | 'delete', path: string, body?: object) => {
     setLoading(true);
     setErr('');
     setMsg('');
     try {
-      await api[method](`/assignment-plans/${plan.id}/${path}`, body ?? {});
+      const url = `/assignment-plans/${plan.id}/${path}`;
+      if (method === 'delete') {
+        await api.delete(url);
+      } else {
+        await api[method](url, body ?? {});
+      }
       setMsg(t('aa.success'));
       onRefresh();
     } catch (e) {
@@ -422,6 +430,36 @@ function PlanDetailPanel({
             {t('aa.publishBtn')}
           </Button>
         )}
+        {plan.status === 'published' && isAdmin && (
+          <>
+            <Button
+              variant="contained"
+              color="warning"
+              startIcon={<Publish />}
+              onClick={() => act('post', 'create-tasks')}
+              disabled={loading}
+            >
+              Republish & Create Tasks
+            </Button>
+            <Button
+              variant="outlined"
+              color="error"
+              startIcon={<DeleteIcon />}
+              onClick={async () => {
+                if (await confirmAction({
+                  title: 'Delete tasks from this plan?',
+                  message: "Every task created from this assignment plan will be deleted. This can't be undone.",
+                  destructive: true,
+                })) {
+                  act('delete', 'delete-tasks');
+                }
+              }}
+              disabled={loading}
+            >
+              Delete Tasks
+            </Button>
+          </>
+        )}
       </Stack>
 
       <Tabs value={activeTab} onChange={(_, v) => setActiveTab(v)} sx={{ mb: 1 }}>
@@ -430,7 +468,7 @@ function PlanDetailPanel({
       </Tabs>
 
       {activeTab === 0 && (
-        <Paper variant="outlined">
+        <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
           <Table size="small" id="plan-items-table">
             <TableHead>
               <TableRow sx={{ bgcolor: 'action.hover' }}>
@@ -463,8 +501,8 @@ function PlanDetailPanel({
               ))}
               {items.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={4} align="center" sx={{ color: 'text.secondary', py: 4 }}>
-                    {t('aa.noItems')}
+                  <TableCell colSpan={4}>
+                    <EmptyState title={t('aa.noItems')} message="This plan version has no agency assignments yet." />
                   </TableCell>
                 </TableRow>
               )}
@@ -510,7 +548,7 @@ function PlanDetailPanel({
       </Dialog>
 
       {activeTab === 1 && (
-        <Paper variant="outlined">
+        <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
           <Table size="small">
             <TableHead>
               <TableRow sx={{ bgcolor: 'action.hover' }}>
@@ -538,13 +576,13 @@ function PlanDetailPanel({
                   </TableCell>
                   <TableCell>
                     <Typography variant="caption">
-                      {new Date(v.createdAt).toLocaleDateString('th-TH', { day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                      {formatDateTime(v.createdAt)}
                     </Typography>
                   </TableCell>
                   <TableCell align="center">
                     {!v.isCurrent && ['draft', 'pending_approval'].includes(plan.status) && (
                       <Tooltip title={`${t('aa.rollbackTo')} v${v.versionNo}`}>
-                        <IconButton size="small" onClick={() => rollback(v.id)} disabled={loading}>
+                        <IconButton size="small" aria-label={`${t('aa.rollbackTo')} v${v.versionNo}`} onClick={() => rollback(v.id)} disabled={loading}>
                           <Undo fontSize="small" />
                         </IconButton>
                       </Tooltip>
@@ -563,7 +601,7 @@ function PlanDetailPanel({
 // ─── Main Page ─────────────────────────────────────────────────────────────────
 export default function AssignmentManagementPage() {
   const { user } = useAuth();
-  const { t, lang } = useT();
+  const { t } = useT();
   const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '');
 
   // Main tab state
@@ -601,6 +639,7 @@ export default function AssignmentManagementPage() {
   const [history, setHistory] = useState<AssignmentHistory[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historySearch, setHistorySearch] = useState('');
+  const [historyError, setHistoryError] = useState<string | null>(null);
 
   // ─── Tab 4: Yearly Plans (from AutoAssignPage) ──────────────────────────────────
   const [yearlyYear, setYearlyYear] = useState(() => String(new Date().getFullYear() + 1));
@@ -664,9 +703,10 @@ export default function AssignmentManagementPage() {
 
   // ─── Functions for Tab 2: Quick Auto-Assign ───────────────────────────────────
   const loadHistory = () => {
-    setHistoryLoading(true);
+    setHistoryLoading(true); setHistoryError(null);
     api.get('/auto-assign/history', { params: { limit: 300 } })
       .then((r) => setHistory(r.data.assignments ?? []))
+      .catch((e) => setHistoryError(errMsg(e)))
       .finally(() => setHistoryLoading(false));
   };
 
@@ -694,18 +734,19 @@ export default function AssignmentManagementPage() {
 
   const apply = async () => {
     if (!proposal) return;
-    const confirmed = window.confirm(
-      lang === 'th'
-        ? `ยืนยันการแบ่ง Agency ${proposal.filter((p) => p.employeeId).length} ร้านให้เซลส์? การกระทำนี้จะเปลี่ยน Assignment ที่มีอยู่`
-        : `Apply assignment for ${proposal.filter((p) => p.employeeId).length} agencies? This will replace existing assignments.`
-    );
+    const confirmed = await confirmAction({
+      title: `Apply assignment for ${proposal.filter((p) => p.employeeId).length} agencies?`,
+      message: 'This replaces the existing agency assignments for these sales reps.',
+      confirmLabel: 'Apply',
+      destructive: true,
+    });
     if (!confirmed) return;
     setAutoLoading(true);
     setAutoMsg('');
     try {
       const assignments = proposal.map((p) => ({ agencyId: p.agencyId, employeeId: p.employeeId }));
       const { data } = await api.post('/auto-assign/apply', { assignments });
-      setAutoMsg(lang === 'th' ? `ยืนยันการแบ่งแล้ว ${data.applied} ร้าน` : `Applied to ${data.applied} agencies`);
+      setAutoMsg(`Applied to ${data.applied} agencies`);
       setProposal(null);
     } catch (e) {
       setAutoMsg(errMsg(e));
@@ -715,6 +756,7 @@ export default function AssignmentManagementPage() {
   };
 
   const generateYearly = async () => {
+    if (!/^\d{4}$/.test(yearlyYear.trim())) { setYearlyErr('Enter the plan year as four digits, e.g. 2027'); return; }
     setYearlyLoading(true); setYearlyMsg(''); setYearlyErr('');
     try {
       const { data } = await api.post('/auto-assign/yearly-plans', { year: Number(yearlyYear) });
@@ -750,6 +792,16 @@ export default function AssignmentManagementPage() {
       return true;
     });
   }, [proposal, filterEmp, proposalSearch, proposalStatusFilter]);
+
+  const filteredHistory = useMemo(() => {
+    // Search multiple terms/names at once (every term must match)
+    const words = historySearch.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return history;
+    return history.filter((h) => {
+      const hay = [h.agency.name, h.agency.code, h.employee.name, h.agency.zone, (h.agency as { province?: string }).province].filter(Boolean).join(' ').toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
+  }, [history, historySearch]);
 
   // ─── Effects ──────────────────────────────────────────────────────────────────
   useEffect(() => { loadPlans(); }, []);
@@ -788,6 +840,7 @@ export default function AssignmentManagementPage() {
               label={t('aa.limit')}
               type="number"
               size="small"
+              inputProps={{ min: 1 }}
               value={maxPerSales}
               onChange={(e) => {
                 setMaxPerSales(e.target.value);
@@ -803,7 +856,7 @@ export default function AssignmentManagementPage() {
                 {t('aa.apply')}
               </Button>
             )}
-            {summary.length > 0 && <PdfExportButton targetRef={pdfRef} filename="จัดทีม-AI.pdf" />}
+            {summary.length > 0 && <PdfExportButton targetRef={pdfRef} filename="team-assignment-AI.pdf" />}
           </Stack>
         )}
       </Stack>
@@ -814,14 +867,21 @@ export default function AssignmentManagementPage() {
         <Tab label="Quick Auto-Assign" />
         <Tab label="Assignment History" />
         <Tab label="Yearly Plans" />
+        <Tab label="Capacity Matrix" />
       </Tabs>
+
+      <Box hidden={mainTab !== 4}>
+        {mainTab === 4 && <CapacityMatrixView />}
+      </Box>
 
       {/* ═══════════════════════════════════════════════════════════════════════════
           TAB 0: Assignment Plans (from AssignmentPlannerPage)
           ═══════════════════════════════════════════════════════════════════════════ */}
       <Box hidden={mainTab !== 0}>
-        {err && <Alert severity="error" onClose={() => setErr('')} sx={{ mb: 2 }}>{err}</Alert>}
-        {loading && <LinearProgress sx={{ mb: 2 }} />}
+        {err && (plans.length
+          ? <Alert severity="error" onClose={() => setErr('')} sx={{ mb: 2 }}>{err}</Alert>
+          : <LoadError what="assignment plans" error={err} onRetry={loadPlans} />)}
+        {loading && plans.length > 0 && <LinearProgress sx={{ mb: 2 }} />}
 
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems="flex-start">
           {/* Plan list */}
@@ -830,10 +890,9 @@ export default function AssignmentManagementPage() {
               {t('aa.allPlans')} ({plans.length})
             </Typography>
             <Divider />
-            {plans.length === 0 && !loading && (
-              <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
-                {t('aa.noPlan')}
-              </Typography>
+            {loading && plans.length === 0 && <ListSkeleton rows={4} />}
+            {plans.length === 0 && !loading && !err && (
+              <EmptyState title={t('aa.noPlan')} message="Generate an assignment plan for a month to get started." onCreate={() => setGenerateOpen(true)} createLabel={t('aa.createNewPlan')} />
             )}
             {plans.map((p) => (
               <Box
@@ -855,7 +914,7 @@ export default function AssignmentManagementPage() {
                 <Box flex={1} onClick={() => setSelectedId(p.id)}>
                   <Stack direction="row" justifyContent="space-between" alignItems="center">
                     <Typography variant="body1" fontWeight={600}>{p.period}</Typography>
-                    <Chip size="small" label={t(STATUS_KEY[p.status])} color={STATUS_COLOR[p.status]} />
+                    <Chip size="small" label={t(STATUS_KEY[p.status])} color={statusColor(p.status)} />
                   </Stack>
                   <Typography variant="caption" color="text.secondary">
                     {p.totalAgencies} Agency · {p.totalSales} {t('c.seller')} · v{p.versions.length}
@@ -865,9 +924,10 @@ export default function AssignmentManagementPage() {
                   </Typography>
                 </Box>
                 <Stack direction="row" spacing={0.5}>
-                  <Tooltip title="ลบ">
+                  <Tooltip title="Delete">
                     <IconButton
                       size="small"
+                      aria-label={`Delete plan ${p.period}`}
                       onClick={(e) => {
                         e.stopPropagation();
                         handleDeletePlan(p.id);
@@ -896,7 +956,7 @@ export default function AssignmentManagementPage() {
                   <Box>
                     <Typography variant="h6" fontWeight={700}>{detail.period} — {detail.title}</Typography>
                     <Stack direction="row" spacing={1} mt={0.5}>
-                      <Chip size="small" label={t(STATUS_KEY[detail.status])} color={STATUS_COLOR[detail.status]} />
+                      <Chip size="small" label={t(STATUS_KEY[detail.status])} color={statusColor(detail.status)} />
                       <Chip size="small" label={`${detail.totalAgencies} Agency`} variant="outlined" />
                       <Chip size="small" label={`${detail.totalSales} ${t('c.seller')}`} variant="outlined" />
                       <Chip size="small" label={`v${detail.versions.length}`} variant="outlined" />
@@ -927,9 +987,7 @@ export default function AssignmentManagementPage() {
           ═══════════════════════════════════════════════════════════════════════════ */}
       <Box hidden={mainTab !== 1}>
         <Typography variant="body2" color="text.secondary" mb={2}>
-          {lang === 'th'
-            ? <>แบ่ง Agency ให้เฉพาะ <b>Sales</b> (ไม่รวม Closer) บาลานซ์ตามโซน — จำกัด {maxPerSales || '∞'} ร้าน/คน ตามกฎ Phase 5</>
-            : <>Distribute agencies to <b>Sales</b> only (no Closers), balanced by zone — limit {maxPerSales || '∞'}/person (Phase 5)</>}
+          Distribute agencies to <b>Sales</b> only (no Closers), balanced by zone — limit {maxPerSales || '∞'}/person (Phase 5)
         </Typography>
 
         {autoLoading && <LinearProgress sx={{ mb: 2 }} />}
@@ -973,7 +1031,7 @@ export default function AssignmentManagementPage() {
 
         {unassignedAgencies.length > 0 && (
           <Collapse in={showUnassigned}>
-            <Paper sx={{ p: 2, mb: 2, border: '1px solid', borderColor: 'warning.main' }}>
+            <Paper sx={{ p: 2, mb: 2, border: '1px solid', borderColor: 'warning.main', overflowX: 'auto' }}>
               <Typography variant="subtitle2" fontWeight={700} color="warning.dark" mb={1}>
                 {t('aa.unassignedAgencies')} ({unassignedAgencies.length})
               </Typography>
@@ -1057,7 +1115,7 @@ export default function AssignmentManagementPage() {
               </Stack>
             </Paper>
 
-            <Paper>
+            <Paper sx={{ overflowX: 'auto' }}>
               <Table size="small" id="proposal-table">
                 <TableHead>
                   <TableRow>
@@ -1086,8 +1144,8 @@ export default function AssignmentManagementPage() {
                   ))}
                   {filteredProposal.length === 0 && proposal.length > 0 && (
                     <TableRow>
-                      <TableCell colSpan={4} align="center" sx={{ color: 'text.secondary', py: 3 }}>
-                        No records match the selected filters
+                      <TableCell colSpan={4}>
+                        <EmptyState title="No matching agencies" message="Try clearing the search, zone-match or sales rep filters." />
                       </TableCell>
                     </TableRow>
                   )}
@@ -1104,8 +1162,8 @@ export default function AssignmentManagementPage() {
       <Box hidden={mainTab !== 2}>
         <Stack direction="row" spacing={1} mb={2} alignItems="center" justifyContent="space-between">
           <Stack direction="row" spacing={1} alignItems="center" flex={1}>
-            <TextField size="small" label="Search Agency / Sales / Zone" value={historySearch}
-              onChange={(e) => setHistorySearch(e.target.value)} sx={{ minWidth: 280 }} />
+            <TextField size="small" label="Search multiple terms — Agency / Sales / Zone / Province" value={historySearch}
+              onChange={(e) => setHistorySearch(e.target.value)} sx={{ minWidth: 340 }} />
             <Typography variant="caption" color="text.secondary">
               {history.length} records
             </Typography>
@@ -1120,7 +1178,8 @@ export default function AssignmentManagementPage() {
           )}
         </Stack>
         {historyLoading && <LinearProgress sx={{ mb: 1 }} />}
-        <Paper>
+        {historyError && <LoadError what="assignment history" error={historyError} onRetry={loadHistory} />}
+        <Paper sx={{ overflowX: 'auto' }}>
           <Table size="small" id="assignment-history-table">
             <TableHead>
               <TableRow>
@@ -1132,21 +1191,11 @@ export default function AssignmentManagementPage() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {history
-                .filter((h) => {
-                  if (!historySearch) return true;
-                  const q = historySearch.toLowerCase();
-                  return (
-                    h.agency.name.toLowerCase().includes(q) ||
-                    h.agency.code.toLowerCase().includes(q) ||
-                    h.employee.name.toLowerCase().includes(q) ||
-                    (h.agency.zone ?? '').toLowerCase().includes(q)
-                  );
-                })
+              {filteredHistory
                 .map((h) => (
                   <TableRow key={h.id} hover>
                     <TableCell>
-                      <Typography variant="caption">{new Date(h.assignedAt).toLocaleDateString('en-GB')}</Typography>
+                      <Typography variant="caption">{formatDate(h.assignedAt)}</Typography>
                     </TableCell>
                     <TableCell>{h.agency.code} {h.agency.name}</TableCell>
                     <TableCell>{h.agency.zone || '-'}</TableCell>
@@ -1156,9 +1205,13 @@ export default function AssignmentManagementPage() {
                     </TableCell>
                   </TableRow>
                 ))}
-              {history.length === 0 && !historyLoading && (
+              {filteredHistory.length === 0 && !historyLoading && !historyError && (
                 <TableRow>
-                  <TableCell colSpan={5} align="center" sx={{ color: 'text.secondary' }}>No history found</TableCell>
+                  <TableCell colSpan={5}>
+                    {history.length
+                      ? <EmptyState title="No matching assignments" message="Try fewer or different search terms." />
+                      : <EmptyState title="No assignment history yet" message="Agency assignments applied from a plan or Quick Auto-Assign will appear here." />}
+                  </TableCell>
                 </TableRow>
               )}
             </TableBody>
@@ -1178,6 +1231,8 @@ export default function AssignmentManagementPage() {
           <TextField
             label="Year (AD)"
             type="number"
+            required
+            inputProps={{ min: 2000, max: 2100 }}
             size="small"
             value={yearlyYear}
             onChange={(e) => setYearlyYear(e.target.value)}
@@ -1195,21 +1250,21 @@ export default function AssignmentManagementPage() {
           Delete Confirmation Dialog
           ═══════════════════════════════════════════════════════════════════════════ */}
       <Dialog open={deleteOpen} onClose={() => !actionLoading && setDeleteOpen(false)} maxWidth="xs" fullWidth>
-        <DialogTitle>ลบแผน</DialogTitle>
+        <DialogTitle>Delete Plan</DialogTitle>
         <DialogContent>
           <Stack spacing={2} mt={1}>
             {actionErr && <Alert severity="error">{actionErr}</Alert>}
             <Typography>
-              คุณแน่ใจหรือว่าต้องการลบแผน <strong>{deletePlanId ? plans.find(p => p.id === deletePlanId)?.period : ''}</strong> นี้?
+              Are you sure you want to delete plan <strong>{deletePlanId ? plans.find(p => p.id === deletePlanId)?.period : ''}</strong>?
             </Typography>
             <Typography variant="caption" color="text.secondary">
-              การกระทำนี้ไม่สามารถยกเลิกได้
+              This action cannot be undone
             </Typography>
           </Stack>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setDeleteOpen(false)} disabled={actionLoading}>
-            ยกเลิก
+            Cancel
           </Button>
           <Button
             variant="contained"
@@ -1218,7 +1273,7 @@ export default function AssignmentManagementPage() {
             disabled={actionLoading}
             startIcon={actionLoading ? <CircularProgress size={16} /> : <DeleteIcon />}
           >
-            {actionLoading ? 'กำลังลบ...' : 'ลบแผน'}
+            {actionLoading ? 'Deleting...' : 'Delete Plan'}
           </Button>
         </DialogActions>
       </Dialog>

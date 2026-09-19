@@ -4,7 +4,10 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { LineService } from './line.service';
+import { LineContactService } from '../line-contact/line-contact.service';
 import { Public } from '../auth/guards';
+import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
+import { AgencyLineBotService } from './agency-line-bot.service';
 
 interface LineEvent {
   type: string;
@@ -27,6 +30,9 @@ export class LineWebhookController {
     private readonly config: ConfigService,
     private readonly db: PrismaService,
     private readonly line: LineService,
+    private readonly lineContacts: LineContactService,
+    private readonly richMenu: LineRichMenuService,
+    private readonly agencyBot: AgencyLineBotService,
   ) {}
 
   /** LINE Webhook endpoint — ลงทะเบียนที่ LINE Developers Console */
@@ -76,7 +82,13 @@ export class LineWebhookController {
     // Follow event — user adds the bot
     if (event.type === 'follow') {
       this.logger.log(`New follower: ${lineUserId}`);
-      await this.replyText(event.replyToken, '👋 สวัสดีครับ! Agency Care พร้อมแจ้งเตือนคุณแล้ว\n\nส่ง "ผูก" เพื่อผูกบัญชีกับระบบ');
+      // Record the follower as a LINE contact. Rule 1: always Unclassified (no roles) unless the
+      // lineUserId is already bound to an Employee/Agency — the service decides, never this handler.
+      await this.lineContacts.onFollow(lineUserId).catch((e) =>
+        this.logger.warn(`onFollow contact upsert failed: ${(e as Error).message}`));
+      await this.replyText(event.replyToken, '👋 Welcome! Agency Care is ready to notify you.\n\nSend "bind" (or "ผูก") to link your account with the system.');
+      // a returning follower who is already linked gets their staff/agency menu back
+      await this.richMenu.refreshFor(lineUserId);
       return;
     }
 
@@ -84,12 +96,30 @@ export class LineWebhookController {
     if (event.type === 'unfollow') {
       // Remove lineUserId from employee
       await this.db.employee.updateMany({ where: { lineUserId }, data: { lineUserId: null } });
+      // Rule 5: never delete the contact — mark inactive so send history still resolves.
+      await this.lineContacts.onUnfollow(lineUserId).catch(() => {});
       return;
     }
 
     // Text message
     if (event.type === 'message' && event.message?.type === 'text') {
-      const text = (event.message.text ?? '').trim().toLowerCase();
+      const raw = (event.message.text ?? '').trim();
+      const text = raw.toLowerCase();
+
+      // Agency LINE binding — agency ส่งโค้ด "AG-XXXXXX" ที่ได้จากเซลส์ → ผูก lineUserId
+      if (/^ag-[a-z0-9]{4,8}$/i.test(raw)) {
+        const code = raw.toUpperCase();
+        const agency = await this.db.agency.findFirst({ where: { lineBindCode: code } });
+        if (agency) {
+          await this.db.agency.update({ where: { id: agency.id }, data: { lineUserId, lineBindCode: null } });
+          // switch this chat to the agency menu right away
+          await this.richMenu.refreshFor(lineUserId);
+          await this.replyText(event.replyToken, `✅ Linked to ${agency.name}. You'll now receive our price lists and promotions here.`);
+        } else {
+          await this.replyText(event.replyToken, '❌ Invalid or expired code. Please ask your GTG sales contact for a new link code.');
+        }
+        return;
+      }
 
       if (text === 'ผูก' || text === 'bind' || text === 'link') {
         await this.replyText(event.replyToken, '🔗 Sign in to Agency Care and click "Link LINE" in your Profile page.');
@@ -127,7 +157,7 @@ export class LineWebhookController {
       }
 
       // Default
-      await this.replyText(event.replyToken, '🤖 พิมพ์ "help" เพื่อดูคำสั่งที่ใช้ได้ครับ');
+      await this.replyText(event.replyToken, '🤖 Type "help" to see available commands.');
     }
 
     // Postback (from Flex Message buttons)
@@ -135,10 +165,20 @@ export class LineWebhookController {
       const data = new URLSearchParams(event.postback.data);
       const action = data.get('action');
 
+      // rich menu buttons for agencies / not-yet-linked users — answered inside LINE
+      if (this.agencyBot.handles(action)) {
+        const text = await this.agencyBot.reply(action!, lineUserId).catch((e) => {
+          this.logger.warn(`agency menu reply failed: ${(e as Error).message.slice(0, 120)}`);
+          return 'Sorry, something went wrong. Please try again in a moment.';
+        });
+        await this.replyText(event.replyToken, text);
+        return;
+      }
+
       if (action === 'status') {
         const emp = await this.db.employee.findFirst({ where: { lineUserId } });
         if (emp) {
-          await this.replyText(event.replyToken, `📊 เปิดแอปเพื่อดูรายละเอียด: ${this.config.get('APP_URL') ?? 'https://agency-care-1027220843311.asia-east2.run.app'}`);
+          await this.replyText(event.replyToken, `📊 Open the app to view details: ${this.config.get('APP_URL') ?? 'https://agency-care-1027220843311.asia-east2.run.app'}`);
         }
       }
     }

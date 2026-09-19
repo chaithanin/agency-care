@@ -1,0 +1,149 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { NotificationService } from '../notification/notification.service';
+import { RequestUser } from '../common/current-user.decorator';
+
+/**
+ * ขอโอน/ดึง agency จากคนอื่น (Pull Agency) — Sales ขอ, Manager อนุมัติ
+ * approve แล้วจึงย้าย assignment จริง (deactivate เจ้าของเดิม + assign คนใหม่)
+ */
+@Injectable()
+export class AgencyTransferService {
+  constructor(
+    private prisma: PrismaService,
+    private audit: AuditService,
+    private realtime: RealtimeGateway,
+    private notify: NotificationService,
+  ) {}
+
+  private isManager(user: RequestUser) {
+    const roles = ['manager', 'super_admin', 'admin'];
+    return roles.includes(user.role) || roles.includes(user.activeRole);
+  }
+
+  private async myEmployeeId(user: RequestUser): Promise<string | null> {
+    const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } }).catch(() => null);
+    return emp?.id ?? null;
+  }
+
+  /** ขอโอน/ขอใช้ร่วม agency */
+  async request(user: RequestUser, dto: { agencyId: string; toEmployeeId?: string; reason?: string; kind?: string }) {
+    const agency = await this.prisma.agency.findUnique({
+      where: { id: dto.agencyId },
+      select: { id: true, name: true, assignments: { where: { isActive: true }, select: { employeeId: true } } },
+    });
+    if (!agency) throw new NotFoundException('Agency not found');
+
+    // ปลายทาง = คนที่ระบุ หรือ ตัวผู้ขอเอง
+    const toEmployeeId = dto.toEmployeeId || (await this.myEmployeeId(user));
+    if (!toEmployeeId) throw new BadRequestException('No target seller — this account has no linked employee');
+
+    const currentOwner = agency.assignments[0]?.employeeId ?? null;
+    if (currentOwner === toEmployeeId) throw new BadRequestException('That seller already owns this agency');
+
+    // กันขอซ้ำที่ยังค้าง
+    const dup = await this.prisma.agencyTransferRequest.findFirst({
+      where: { agencyId: dto.agencyId, toEmployeeId, status: 'pending' }, select: { id: true },
+    });
+    if (dup) throw new BadRequestException('There is already a pending request for this agency');
+
+    const req = await this.prisma.agencyTransferRequest.create({
+      data: {
+        agencyId: dto.agencyId, fromEmployeeId: currentOwner, toEmployeeId,
+        requestedById: user.id, reason: dto.reason ?? null,
+        kind: dto.kind === 'share' ? 'share' : 'transfer',
+      },
+    });
+    await this.audit.log(user.id, 'create', 'agency_transfer', req.id, {
+      agency: agency.name, from: currentOwner, to: toEmployeeId, kind: req.kind,
+    }).catch(() => {});
+    // แจ้ง manager (ผ่าน channel + in-app) — ไม่ระบุปลายทางบุคคลตรง ๆ ใช้ channel รวม
+    this.realtime.emitChange('agency-transfers', { id: req.id });
+    return req;
+  }
+
+  /** รายการคำขอ — manager เห็นทั้งหมด, คนอื่นเห็นเฉพาะที่ตัวเองเกี่ยว */
+  async list(user: RequestUser, status?: string) {
+    const where: any = {};
+    if (status) where.status = status;
+    if (!this.isManager(user)) {
+      const emp = await this.myEmployeeId(user);
+      where.OR = [{ requestedById: user.id }, { toEmployeeId: emp ?? '__none__' }, { fromEmployeeId: emp ?? '__none__' }];
+    }
+    const rows = await this.prisma.agencyTransferRequest.findMany({
+      where, orderBy: { createdAt: 'desc' }, take: 200,
+      include: { agency: { select: { id: true, name: true, code: true } } },
+    });
+    // resolve ชื่อ employee/user
+    const empIds = [...new Set(rows.flatMap((r) => [r.fromEmployeeId, r.toEmployeeId]).filter(Boolean))] as string[];
+    const userIds = [...new Set(rows.flatMap((r) => [r.requestedById, r.decidedById]).filter(Boolean))] as string[];
+    const [emps, users] = await Promise.all([
+      empIds.length ? this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, name: true } }) : [],
+      userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [],
+    ]);
+    const eName = new Map(emps.map((e) => [e.id, e.name]));
+    const uName = new Map(users.map((u) => [u.id, u.name]));
+    return rows.map((r) => ({
+      id: r.id, status: r.status, kind: r.kind, reason: r.reason, createdAt: r.createdAt,
+      decidedAt: r.decidedAt, decisionNote: r.decisionNote,
+      agency: r.agency,
+      fromName: r.fromEmployeeId ? eName.get(r.fromEmployeeId) ?? '—' : 'Unassigned',
+      toName: eName.get(r.toEmployeeId) ?? '—',
+      requestedByName: uName.get(r.requestedById) ?? '—',
+      decidedByName: r.decidedById ? uName.get(r.decidedById) ?? '—' : null,
+    }));
+  }
+
+  /** manager อนุมัติ → ย้าย assignment จริง */
+  async approve(user: RequestUser, id: string, note?: string) {
+    if (!this.isManager(user)) throw new BadRequestException('Only a manager can approve');
+    const req = await this.prisma.agencyTransferRequest.findUnique({ where: { id } });
+    if (!req) throw new NotFoundException('Request not found');
+    if (req.status !== 'pending') throw new BadRequestException('This request is already decided');
+
+    await this.prisma.$transaction(async (tx) => {
+      if (req.kind === 'transfer') {
+        // ย้ายขาด: ปิดของเจ้าของเดิมทั้งหมด แล้ว assign คนใหม่
+        await tx.agencyAssignment.updateMany({ where: { agencyId: req.agencyId, isActive: true }, data: { isActive: false } });
+      }
+      await tx.agencyAssignment.upsert({
+        where: { agencyId_employeeId: { agencyId: req.agencyId, employeeId: req.toEmployeeId } },
+        create: { agencyId: req.agencyId, employeeId: req.toEmployeeId, isActive: true },
+        update: { isActive: true },
+      });
+      await tx.agencyTransferRequest.update({
+        where: { id }, data: { status: 'approved', decidedById: user.id, decidedAt: new Date(), decisionNote: note ?? null },
+      });
+    });
+    await this.audit.log(user.id, 'update', 'agency_transfer', id, { decision: 'approved', kind: req.kind }).catch(() => {});
+    this.realtime.emitChange('agency-transfers', { id });
+    this.realtime.emitChange('agencies', {});
+    return { ok: true };
+  }
+
+  async reject(user: RequestUser, id: string, note?: string) {
+    if (!this.isManager(user)) throw new BadRequestException('Only a manager can reject');
+    const req = await this.prisma.agencyTransferRequest.findUnique({ where: { id } });
+    if (!req) throw new NotFoundException('Request not found');
+    if (req.status !== 'pending') throw new BadRequestException('This request is already decided');
+    await this.prisma.agencyTransferRequest.update({
+      where: { id }, data: { status: 'rejected', decidedById: user.id, decidedAt: new Date(), decisionNote: note ?? null },
+    });
+    await this.audit.log(user.id, 'update', 'agency_transfer', id, { decision: 'rejected' }).catch(() => {});
+    this.realtime.emitChange('agency-transfers', { id });
+    return { ok: true };
+  }
+
+  /** ผู้ขอยกเลิกคำขอของตัวเอง */
+  async cancel(user: RequestUser, id: string) {
+    const req = await this.prisma.agencyTransferRequest.findUnique({ where: { id } });
+    if (!req) throw new NotFoundException('Request not found');
+    if (req.requestedById !== user.id && !this.isManager(user)) throw new BadRequestException('Not your request');
+    if (req.status !== 'pending') throw new BadRequestException('This request is already decided');
+    await this.prisma.agencyTransferRequest.update({ where: { id }, data: { status: 'cancelled' } });
+    this.realtime.emitChange('agency-transfers', { id });
+    return { ok: true };
+  }
+}

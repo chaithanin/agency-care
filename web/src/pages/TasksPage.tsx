@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions,
+  Alert, Box, Button, Chip, Dialog, DialogActions,
   DialogContent, DialogTitle, Divider, FormControl, FormControlLabel, IconButton,
   InputLabel, LinearProgress, MenuItem, Paper, Select, Stack, Switch, Tab, Table,
   TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Tooltip, Typography,
+  useMediaQuery,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
@@ -15,19 +16,34 @@ import PersonIcon from '@mui/icons-material/Person';
 import EditIcon from '@mui/icons-material/Edit';
 import SearchIcon from '@mui/icons-material/Search';
 import RepeatIcon from '@mui/icons-material/Repeat';
+import EventRepeatIcon from '@mui/icons-material/EventRepeat';
+import CancelIcon from '@mui/icons-material/Cancel';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useT } from '../i18n';
+import { statusColor } from '../utils/status';
+import { formatDate } from '../utils/format';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
+import { confirmAction } from '../components/confirm';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useDraft } from '../hooks/useDraft';
 
 interface Task {
   id: string;
   title: string;
   description?: string;
   dueDate?: string;
-  priority: 'high' | 'medium' | 'low';
-  status: 'pending' | 'in_progress' | 'done' | 'overdue';
+  priority: string;
+  assigneeIds?: string[];
+  status: 'pending' | 'in_progress' | 'done' | 'overdue' | 'cancelled';
   type: 'manual' | 'auto' | 'ai';
   tag?: string | null;
+  reason?: string | null;
+  carryCount?: number;
   customerName?: string | null;
   isRecurring?: boolean;
   assignedTo: { id: string; name: string; code: string };
@@ -43,15 +59,33 @@ interface FollowUp {
 interface Opt { id: string; code: string; name: string; }
 interface Summary { pending: number; inProgress: number; done: number; overdue: number; total: number }
 
-const priorityColor = (p: string) => p === 'high' ? 'error' : p === 'medium' ? 'warning' : 'default';
-const statusColor = (s: string) => s === 'done' ? 'success' : s === 'overdue' ? 'error' : s === 'in_progress' ? 'info' : 'default';
+/** 4 ระดับตามที่ทีมใช้จริง — high/medium คือค่าเดิมในฐานข้อมูล แค่เปลี่ยนป้ายที่แสดง */
+const PRIORITY_OPTIONS = [
+  { v: 'urgent', label: 'Urgent' },
+  { v: 'high', label: 'Priority' },
+  { v: 'medium', label: 'Regular' },
+  { v: 'follow_up', label: 'Follow up' },
+  { v: 'low', label: 'Low' },
+] as const;
+const priorityLabel = (p: string) => PRIORITY_OPTIONS.find((o) => o.v === p)?.label ?? p;
+// Color by number of days carried over (roll-over): green → yellow → orange → red
+const agingColor = (d: number) => d >= 6 ? '#B04A38' : d >= 4 ? '#E4762B' : d >= 2 ? '#B87A15' : '#157A5B';
 const typeIcon = (tp: string) => tp === 'ai' ? <SmartToyIcon fontSize="small" /> : tp === 'auto' ? <AutoAwesomeIcon fontSize="small" /> : <PersonIcon fontSize="small" />;
 
-const TASK_TAGS = ['call', 'visit', 'orientation', 'customer', 'followup', 'delivery', 'event', 'other'];
+const EMPTY_TASK_FORM = {
+  title: '', description: '', dueDate: '', priority: 'medium',
+  tag: '', customerName: '', agencyId: '', assignedToId: '', assigneeIds: [] as string[],
+  isRecurring: false, recurringFreq: 'weekly', recurringUntil: '',
+};
+type TaskForm = typeof EMPTY_TASK_FORM;
+type EditTaskForm = { title: string; description: string; dueDate: string; priority: string; tag: string; customerName: string; assignedToId: string };
+
+const TASK_TAGS = ['call', 'visit', 'orientation', 'customer', 'followup', 'followup_hold', 'delivery', 'event', 'meeting', 'training', 'internal', 'other'];
 
 export default function TasksPage() {
   const { user } = useAuth();
   const { t } = useT();
+  const isMobile = useMediaQuery('(max-width:600px)');
   const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? '');
   const isCloser = user?.activeRole === 'closer';
   const isManager = isAdmin || isCloser;
@@ -61,6 +95,8 @@ export default function TasksPage() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [employees, setEmployees] = useState<Opt[]>([]);
   const [msg, setMsg] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   // ─── Filters ─────────────────────────────────────────────────────────────
   const [filterStatus, setFilterStatus] = useState('');
@@ -73,22 +109,28 @@ export default function TasksPage() {
 
   // ─── Create dialog ────────────────────────────────────────────────────────
   const [createOpen, setCreateOpen] = useState(false);
-  const [form, setForm] = useState({
-    title: '', description: '', dueDate: '', priority: 'medium',
-    tag: '', customerName: '', agencyId: '', assignedToId: '',
-    isRecurring: false, recurringFreq: 'weekly', recurringUntil: '',
-  });
+  const [form, setForm] = useState<TaskForm>({ ...EMPTY_TASK_FORM });
   const [createError, setCreateError] = useState('');
+  const [saving, setSaving] = useState(false);
+  // No close guard on this dialog: its form state survives closing, so nothing is lost on Cancel.
+  // The draft covers the real loss case (refresh / navigating away).
+  const createDirty = JSON.stringify(form) !== JSON.stringify(EMPTY_TASK_FORM);
+  const taskDraft = useDraft<TaskForm>('new-task', form, createOpen);
+  const [draftHandled, setDraftHandled] = useState(false);
+  const showRestore = createOpen && !draftHandled && !!taskDraft.saved && !createDirty;
 
   // ─── Edit dialog ──────────────────────────────────────────────────────────
   const [editOpen, setEditOpen] = useState(false);
   const [editTask, setEditTask] = useState<Task | null>(null);
-  const [editForm, setEditForm] = useState({ title: '', description: '', dueDate: '', priority: 'medium', tag: '', customerName: '', assignedToId: '' });
+  const [editForm, setEditForm] = useState<EditTaskForm>({ title: '', description: '', dueDate: '', priority: 'medium', tag: '', customerName: '', assignedToId: '' });
+  const [editInitial, setEditInitial] = useState<EditTaskForm | null>(null);
   const [editError, setEditError] = useState('');
+  const guardEdit = useUnsavedGuard(editOpen && !!editInitial && JSON.stringify(editForm) !== JSON.stringify(editInitial));
 
-  const [aiLoading, setAiLoading] = useState(false);
   const [followups, setFollowups] = useState<FollowUp[]>([]);
   const [followupMsg, setFollowupMsg] = useState('');
+  const [followupsLoading, setFollowupsLoading] = useState(false);
+  const [followupsError, setFollowupsError] = useState('');
 
   const load = useCallback(async () => {
     const params: Record<string, string> = {};
@@ -98,22 +140,29 @@ export default function TasksPage() {
     if (filterCustomer) params.customerName = filterCustomer;
     if (filterFrom) params.from = filterFrom;
     if (filterTo) params.to = filterTo;
-    const [tk, s] = await Promise.all([
-      api.get('/tasks', { params }),
-      api.get('/tasks/summary'),
-    ]);
-    setTasks(tk.data);
-    setSummary(s.data);
+    // UX-001: surface load failures + track loading so the list doesn't flash a false "No tasks".
+    setLoading(true); setLoadError('');
+    try {
+      const [tk, s] = await Promise.all([
+        api.get('/tasks', { params }),
+        api.get('/tasks/summary'),
+      ]);
+      setTasks(tk.data);
+      setSummary(s.data);
+    } catch (e) { setLoadError(errMsg(e)); }
+    finally { setLoading(false); }
   }, [filterStatus, filterEmployee, filterTag, filterCustomer, filterFrom, filterTo]);
 
   const loadFollowups = async () => {
+    setFollowupsLoading(true); setFollowupsError('');
     try { const res = await api.get('/followups'); setFollowups(res.data); }
-    catch (e) { setFollowupMsg(errMsg(e)); }
+    catch (e) { setFollowupsError(errMsg(e)); }
+    finally { setFollowupsLoading(false); }
   };
 
   useEffect(() => {
     load();
-    if (isManager) api.get('/employees').then((r) => setEmployees(r.data));
+    if (isManager) api.get('/employees').then((r) => setEmployees(r.data)).catch(() => {});
   }, [load, isManager]);
 
   useEffect(() => { if (tab === 1) loadFollowups(); }, [tab]);
@@ -123,9 +172,18 @@ export default function TasksPage() {
     if (filterAgency && !tk.agency?.name.toLowerCase().includes(filterAgency.toLowerCase())) return false;
     return true;
   });
+  const hasFilters = !!(filterAgency || filterCustomer || filterEmployee || filterTag || filterFrom || filterTo || filterStatus);
+  const clearFilters = () => {
+    setFilterAgency(''); setFilterCustomer(''); setFilterEmployee('');
+    setFilterTag(''); setFilterFrom(''); setFilterTo(''); setFilterStatus('');
+  };
+  const taskPg = usePagination(filtered, 'tasks.list');
+  const followupPg = usePagination(followups, 'tasks.followups');
 
   const create = async () => {
+    if (saving) return;
     setCreateError('');
+    setSaving(true);
     try {
       await api.post('/tasks', {
         title: form.title,
@@ -136,30 +194,36 @@ export default function TasksPage() {
         customerName: form.customerName || undefined,
         agencyId: form.agencyId || undefined,
         assignedToId: form.assignedToId || undefined,
+        assigneeIds: form.assigneeIds.length ? form.assigneeIds : undefined,
         isRecurring: form.isRecurring,
         recurringFreq: form.isRecurring ? form.recurringFreq : undefined,
         recurringUntil: form.isRecurring ? form.recurringUntil : undefined,
       });
       setCreateOpen(false);
-      setForm({ title: '', description: '', dueDate: '', priority: 'medium', tag: '', customerName: '', agencyId: '', assignedToId: '', isRecurring: false, recurringFreq: 'weekly', recurringUntil: '' });
+      setForm({ ...EMPTY_TASK_FORM });
+      taskDraft.clear();
       load();
     } catch (e) { setCreateError(errMsg(e)); }
+    finally { setSaving(false); }
   };
 
   const openEdit = (tk: Task) => {
     setEditTask(tk);
-    setEditForm({
+    const initial: EditTaskForm = {
       title: tk.title, description: tk.description ?? '',
       dueDate: tk.dueDate ? tk.dueDate.slice(0, 10) : '',
       priority: tk.priority, tag: tk.tag ?? '', customerName: tk.customerName ?? '',
       assignedToId: tk.assignedTo?.id ?? '',
-    });
+    };
+    setEditForm(initial);
+    setEditInitial(initial);
     setEditError(''); setEditOpen(true);
   };
 
   const saveEdit = async () => {
-    if (!editTask) return;
+    if (!editTask || saving) return;
     setEditError('');
+    setSaving(true);
     try {
       await api.patch(`/tasks/${editTask.id}`, {
         title: editForm.title, description: editForm.description || undefined,
@@ -169,6 +233,7 @@ export default function TasksPage() {
       });
       setEditOpen(false); setEditTask(null); load();
     } catch (e) { setEditError(errMsg(e)); }
+    finally { setSaving(false); }
   };
 
   const setStatus = async (id: string, status: string) => {
@@ -176,18 +241,28 @@ export default function TasksPage() {
     catch (e) { setMsg(errMsg(e)); }
   };
 
-  const remove = async (id: string) => {
-    try { await api.delete(`/tasks/${id}`); load(); }
+  // Cancel task + record reason (can't do → Keep Log)
+  const [cancelFor, setCancelFor] = useState<Task | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const doCancel = async () => {
+    if (!cancelFor) return;
+    try {
+      await api.patch(`/tasks/${cancelFor.id}`, { status: 'cancelled', reason: cancelReason });
+      setCancelFor(null); setCancelReason(''); load();
+    } catch (e) { setMsg(errMsg(e)); }
+  };
+
+  // Move to next day (manual roll-over)
+  const moveTomorrow = async (id: string) => {
+    const tmr = new Date(); tmr.setDate(tmr.getDate() + 1);
+    try { await api.patch(`/tasks/${id}`, { dueDate: tmr.toISOString().slice(0, 10) }); load(); }
     catch (e) { setMsg(errMsg(e)); }
   };
 
-  const generateAiTasks = async () => {
-    setAiLoading(true); setMsg('');
-    try {
-      const res = await api.post('/tasks/ai-generate');
-      setMsg(`Generated ${res.data?.created ?? 0} AI tasks`);
-      load();
-    } catch (e) { setMsg(errMsg(e)); } finally { setAiLoading(false); }
+  const remove = async (id: string) => {
+    if (!(await confirmAction({ title: 'Delete this task?', message: "This can't be undone.", confirmLabel: 'Delete', destructive: true }))) return;
+    try { await api.delete(`/tasks/${id}`); load(); }
+    catch (e) { setMsg(errMsg(e)); }
   };
 
   const markFollowupDone = async (id: string) => {
@@ -200,13 +275,6 @@ export default function TasksPage() {
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2}>
         <Typography variant="h5" fontWeight={700}>{t('tk.title')}</Typography>
         <Stack direction="row" spacing={1}>
-          {isManager && (
-            <Button variant="outlined"
-              startIcon={aiLoading ? <CircularProgress size={16} /> : <SmartToyIcon />}
-              onClick={generateAiTasks} disabled={aiLoading}>
-              {t('tk.generateAi')}
-            </Button>
-          )}
           <Button variant="contained" startIcon={<AddIcon />} onClick={() => { setCreateError(''); setCreateOpen(true); }}>
             {t('tk.add')}
           </Button>
@@ -270,11 +338,8 @@ export default function TasksPage() {
                 onChange={(e) => setFilterFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
               <TextField size="small" type="date" label={t('pl.dateTo')} value={filterTo}
                 onChange={(e) => setFilterTo(e.target.value)} InputLabelProps={{ shrink: true }} />
-              {(filterAgency || filterCustomer || filterEmployee || filterTag || filterFrom || filterTo || filterStatus) && (
-                <Button size="small" onClick={() => {
-                  setFilterAgency(''); setFilterCustomer(''); setFilterEmployee('');
-                  setFilterTag(''); setFilterFrom(''); setFilterTo(''); setFilterStatus('');
-                }}>
+              {hasFilters && (
+                <Button size="small" onClick={clearFilters}>
                   {t('task.clearFilters')}
                 </Button>
               )}
@@ -283,12 +348,21 @@ export default function TasksPage() {
 
           {/* Task list */}
           <Stack spacing={1.5}>
-            {filtered.length === 0 && (
-              <Paper sx={{ p: 4, textAlign: 'center' }}>
-                <Typography color="text.secondary">{t('tk.noTask')}</Typography>
+            {loadError && <LoadError what="tasks" error={loadError} onRetry={load} />}
+            {loading && filtered.length === 0 && !loadError && (
+              <Paper><ListSkeleton rows={5} /></Paper>
+            )}
+            {!loading && !loadError && filtered.length === 0 && (
+              <Paper>
+                {hasFilters ? (
+                  <EmptyState title="No matching tasks" message="Try clearing the filters to see all tasks." />
+                ) : (
+                  <EmptyState title="No tasks yet" message="Add a task to start tracking your work." createLabel="Add Task"
+                    onCreate={() => { setCreateError(''); setCreateOpen(true); }} />
+                )}
               </Paper>
             )}
-            {filtered.map((tk) => (
+            {!loadError && taskPg.pageRows.map((tk) => (
               <Paper key={tk.id} sx={{ p: 2, opacity: tk.status === 'done' ? 0.6 : 1 }}>
                 <Stack direction="row" alignItems="flex-start" spacing={1.5}>
                   <Box sx={{ color: 'text.secondary', mt: 0.3 }}>{typeIcon(tk.type)}</Box>
@@ -297,41 +371,61 @@ export default function TasksPage() {
                       <Typography fontWeight={600} sx={{ textDecoration: tk.status === 'done' ? 'line-through' : 'none' }}>
                         {tk.title}
                       </Typography>
-                      {tk.isRecurring && <Tooltip title={t('task.recurring')}><RepeatIcon fontSize="small" color="action" /></Tooltip>}
-                      <Chip size="small" label={t(`tk.${tk.priority}`)} color={priorityColor(tk.priority) as any} />
-                      <Chip size="small" label={t(`tk.${tk.status}`)} color={statusColor(tk.status) as any} variant="outlined" />
+                      {tk.isRecurring && <Tooltip title={t('task.recurring')}><RepeatIcon fontSize="small" color="action" titleAccess={t('task.recurring')} /></Tooltip>}
+                      <Chip size="small" label={priorityLabel(tk.priority)} color={statusColor(tk.priority, 'priority')} />
+                      <Chip size="small" label={t(`tk.${tk.status}`)} color={statusColor(tk.status)} variant="outlined" />
                       <Chip size="small" label={t(`tk.${tk.type}`)} variant="outlined" />
                       {tk.tag && <Chip size="small" label={tk.tag} variant="outlined" color="info" />}
+                      {!!tk.carryCount && tk.carryCount > 0 && tk.status !== 'done' && tk.status !== 'cancelled' && (
+                        <Chip size="small" label={`${tk.carryCount} days overdue`} sx={{ bgcolor: agingColor(tk.carryCount), color: '#fff', fontWeight: 700 }} />
+                      )}
                     </Stack>
+                    {tk.status === 'cancelled' && tk.reason && (
+                      <Typography variant="caption" sx={{ color: 'error.main', display: 'block', mt: 0.5 }}>✖ Reason: {tk.reason}</Typography>
+                    )}
                     {tk.description && <Typography variant="body2" color="text.secondary" mt={0.5}>{tk.description}</Typography>}
                     <Stack direction="row" spacing={2} mt={0.5} flexWrap="wrap">
-                      <Typography variant="caption" color="text.secondary">{t('tk.assignTo')}: {tk.assignedTo.name}</Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {t('tk.assignTo')}: {tk.assignedTo.name}
+                        {/* งานที่แชร์กัน — บอกให้รู้ว่าไม่ได้รับผิดชอบคนเดียว */}
+                        {(tk.assigneeIds?.length ?? 0) > 1 && ` +${tk.assigneeIds!.length - 1} more`}
+                      </Typography>
                       {tk.agency && <Typography variant="caption" color="text.secondary">🏪 {tk.agency.name}</Typography>}
                       {tk.customerName && <Typography variant="caption" color="text.secondary">👤 {tk.customerName}</Typography>}
                       {tk.dueDate && (
                         <Typography variant="caption" color={tk.status === 'overdue' ? 'error' : 'text.secondary'}>
-                          📅 {tk.dueDate.slice(0, 10)}
+                          📅 {formatDate(tk.dueDate)}
                         </Typography>
                       )}
                     </Stack>
                   </Box>
                   <Stack direction="row" spacing={0.5}>
                     <Tooltip title={t('tk.editTooltip')}>
-                      <IconButton size="small" onClick={() => openEdit(tk)}><EditIcon fontSize="small" /></IconButton>
+                      <IconButton size="small" aria-label={t('tk.editTooltip')} onClick={() => openEdit(tk)}><EditIcon fontSize="small" /></IconButton>
                     </Tooltip>
                     {tk.status === 'pending' && (
                       <Tooltip title={t('tk.in_progress')}>
-                        <IconButton size="small" onClick={() => setStatus(tk.id, 'in_progress')}><PlayArrowIcon fontSize="small" /></IconButton>
+                        <IconButton size="small" aria-label={t('tk.in_progress')} onClick={() => setStatus(tk.id, 'in_progress')}><PlayArrowIcon fontSize="small" /></IconButton>
                       </Tooltip>
                     )}
-                    {tk.status !== 'done' && (
+                    {tk.status !== 'done' && tk.status !== 'cancelled' && (
                       <Tooltip title={t('tk.done')}>
-                        <IconButton size="small" color="success" onClick={() => setStatus(tk.id, 'done')}><CheckCircleOutlineIcon fontSize="small" /></IconButton>
+                        <IconButton size="small" color="success" aria-label={t('tk.done')} onClick={() => setStatus(tk.id, 'done')}><CheckCircleOutlineIcon fontSize="small" /></IconButton>
+                      </Tooltip>
+                    )}
+                    {tk.status !== 'done' && tk.status !== 'cancelled' && (
+                      <Tooltip title="Move to tomorrow">
+                        <IconButton size="small" aria-label="Move to tomorrow" onClick={() => moveTomorrow(tk.id)}><EventRepeatIcon fontSize="small" /></IconButton>
+                      </Tooltip>
+                    )}
+                    {tk.status !== 'done' && tk.status !== 'cancelled' && (
+                      <Tooltip title="Can't do / Cancel (record reason)">
+                        <IconButton size="small" color="warning" aria-label="Can't do / Cancel (record reason)" onClick={() => { setCancelReason(''); setCancelFor(tk); }}><CancelIcon fontSize="small" /></IconButton>
                       </Tooltip>
                     )}
                     {(tk.type === 'manual' || isAdmin) && (
                       <Tooltip title={t('tk.delete')}>
-                        <IconButton size="small" color="error" onClick={() => remove(tk.id)}><DeleteOutlineIcon fontSize="small" /></IconButton>
+                        <IconButton size="small" color="error" aria-label={t('tk.delete')} onClick={() => remove(tk.id)}><DeleteOutlineIcon fontSize="small" /></IconButton>
                       </Tooltip>
                     )}
                   </Stack>
@@ -339,6 +433,7 @@ export default function TasksPage() {
                 {tk.status === 'in_progress' && <LinearProgress sx={{ mt: 1, borderRadius: 4, height: 4 }} />}
               </Paper>
             ))}
+            {!loadError && <TablePager {...taskPg.pager} />}
           </Stack>
         </>
       )}
@@ -347,8 +442,43 @@ export default function TasksPage() {
       {tab === 1 && (
         <>
           {followupMsg && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setFollowupMsg('')}>{followupMsg}</Alert>}
-          <Paper>
-            <Table size="small">
+          {followupsError ? (
+            <LoadError what="follow-up tasks" error={followupsError} onRetry={loadFollowups} />
+          ) : isMobile ? (
+            /* ── Mobile: card view ── */
+            <Stack spacing={1}>
+              {followupsLoading && followups.length === 0 && <Paper variant="outlined"><ListSkeleton rows={4} /></Paper>}
+              {!followupsLoading && followups.length === 0 && (
+                <EmptyState title="No follow-up tasks yet" message="Follow-ups created from visits and calls will appear here." />
+              )}
+              {followupPg.pageRows.map((fu) => (
+                <Paper key={fu.id} variant="outlined" sx={{ p: 1.5, opacity: fu.status === 'done' ? 0.55 : 1 }}>
+                  <Stack direction="row" justifyContent="space-between" alignItems="flex-start" mb={0.5}>
+                    <Typography variant="body2" fontWeight={600} sx={{ textDecoration: fu.status === 'done' ? 'line-through' : 'none', flex: 1, pr: 1 }}>
+                      {fu.title}
+                    </Typography>
+                    {fu.status !== 'done' && (
+                      <Tooltip title={t('tk.markDone')}>
+                        <IconButton size="small" color="success" aria-label={t('tk.markDone')} onClick={() => markFollowupDone(fu.id)}>
+                          <CheckCircleOutlineIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                    )}
+                  </Stack>
+                  {fu.detail && <Typography variant="caption" color="text.secondary" display="block">{fu.detail}</Typography>}
+                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap mt={0.75} alignItems="center">
+                    <Chip size="small" label={fu.status} color={statusColor(fu.status)} variant="outlined" />
+                    <Typography variant="caption" color="text.secondary">📅 {formatDate(fu.dueDate)}</Typography>
+                    {fu.agencyName && <Typography variant="caption" color="text.secondary">🏢 {fu.agencyName}</Typography>}
+                    {fu.assigneeName && <Typography variant="caption" color="text.secondary">👤 {fu.assigneeName}</Typography>}
+                  </Stack>
+                </Paper>
+              ))}
+              <TablePager {...followupPg.pager} />
+            </Stack>
+          ) : (
+          <Paper sx={{ overflowX: 'auto' }}>
+            <Table size="small" sx={{ minWidth: 640 }}>
               <TableHead>
                 <TableRow>
                   <TableCell>{t('tk.followupDueDate')}</TableCell>
@@ -360,16 +490,17 @@ export default function TasksPage() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {followups.length === 0 && (
+                {followupsLoading && followups.length === 0 && <TableSkeleton cols={6} rows={5} />}
+                {!followupsLoading && followups.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={6} align="center">
-                      <Typography color="text.secondary" py={2}>{t('tk.noFollowup')}</Typography>
+                    <TableCell colSpan={6} sx={{ p: 0, borderBottom: 0 }}>
+                      <EmptyState title="No follow-up tasks yet" message="Follow-ups created from visits and calls will appear here." />
                     </TableCell>
                   </TableRow>
                 )}
-                {followups.map((fu) => (
+                {followupPg.pageRows.map((fu) => (
                   <TableRow key={fu.id} sx={{ opacity: fu.status === 'done' ? 0.5 : 1 }}>
-                    <TableCell>{fu.dueDate ? fu.dueDate.slice(0, 10) : '—'}</TableCell>
+                    <TableCell>{formatDate(fu.dueDate)}</TableCell>
                     <TableCell>
                       <Typography variant="body2" fontWeight={600} sx={{ textDecoration: fu.status === 'done' ? 'line-through' : 'none' }}>
                         {fu.title}
@@ -379,12 +510,12 @@ export default function TasksPage() {
                     <TableCell>{fu.agencyName ?? '—'}</TableCell>
                     <TableCell>{fu.assigneeName ?? '—'}</TableCell>
                     <TableCell>
-                      <Chip size="small" label={fu.status} color={fu.status === 'done' ? 'success' : 'default'} variant="outlined" />
+                      <Chip size="small" label={fu.status} color={statusColor(fu.status)} variant="outlined" />
                     </TableCell>
                     <TableCell align="right">
                       {fu.status !== 'done' && (
                         <Tooltip title={t('tk.markDone')}>
-                          <IconButton size="small" color="success" onClick={() => markFollowupDone(fu.id)}>
+                          <IconButton size="small" color="success" aria-label={t('tk.markDone')} onClick={() => markFollowupDone(fu.id)}>
                             <CheckCircleOutlineIcon fontSize="small" />
                           </IconButton>
                         </Tooltip>
@@ -394,7 +525,9 @@ export default function TasksPage() {
                 ))}
               </TableBody>
             </Table>
+            <TablePager {...followupPg.pager} />
           </Paper>
+          )}
         </>
       )}
 
@@ -403,6 +536,15 @@ export default function TasksPage() {
         <DialogTitle>{t('tk.addTitle')}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} mt={1}>
+            {showRestore && (
+              <Alert severity="info"
+                action={<>
+                  <Button color="inherit" size="small" onClick={() => { if (taskDraft.saved) setForm({ ...EMPTY_TASK_FORM, ...taskDraft.saved }); setDraftHandled(true); }}>Restore</Button>
+                  <Button color="inherit" size="small" onClick={() => { taskDraft.clear(); setDraftHandled(true); }}>Discard</Button>
+                </>}>
+                You have an unsaved task draft from before.
+              </Alert>
+            )}
             {createError && <Alert severity="error">{createError}</Alert>}
             <TextField label={t('tk.taskName')} value={form.title}
               onChange={(e) => setForm({ ...form, title: e.target.value })} required autoFocus size="small" />
@@ -414,9 +556,7 @@ export default function TasksPage() {
                 InputLabelProps={{ shrink: true }} size="small" fullWidth />
               <TextField select label={t('tk.priority')} value={form.priority}
                 onChange={(e) => setForm({ ...form, priority: e.target.value })} size="small" fullWidth>
-                <MenuItem value="high">{t('tk.high')}</MenuItem>
-                <MenuItem value="medium">{t('tk.medium')}</MenuItem>
-                <MenuItem value="low">{t('tk.low')}</MenuItem>
+                {PRIORITY_OPTIONS.map((o) => <MenuItem key={o.v} value={o.v}>{o.label}</MenuItem>)}
               </TextField>
             </Stack>
             <Stack direction="row" spacing={2}>
@@ -443,6 +583,32 @@ export default function TasksPage() {
               </FormControl>
             )}
 
+            {/* งานชิ้นเดียวกัน หลายคนรับผิดชอบร่วม — ใครกดเสร็จก็จบทั้งใบ */}
+            {isManager && employees.length > 0 && (
+              <FormControl size="small" fullWidth>
+                <InputLabel>Share with (optional)</InputLabel>
+                <Select
+                  multiple
+                  value={form.assigneeIds}
+                  label="Share with (optional)"
+                  onChange={(e) => setForm({ ...form, assigneeIds: e.target.value as string[] })}
+                  renderValue={(sel) => (
+                    <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                      {(sel as string[]).map((id) => (
+                        <Chip key={id} size="small" label={employees.find((e) => e.id === id)?.name ?? id} />
+                      ))}
+                    </Stack>
+                  )}>
+                  {employees
+                    .filter((e) => e.id !== form.assignedToId)
+                    .map((e) => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
+                </Select>
+                <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5 }}>
+                  One shared task — everyone selected sees it, anyone can complete it.
+                </Typography>
+              </FormControl>
+            )}
+
             <Divider />
             <FormControlLabel
               control={<Switch checked={form.isRecurring} onChange={(e) => setForm({ ...form, isRecurring: e.target.checked })} />}
@@ -464,12 +630,12 @@ export default function TasksPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setCreateOpen(false)}>{t('common.cancel')}</Button>
-          <Button variant="contained" onClick={create} disabled={!form.title}>{t('common.save')}</Button>
+          <Button variant="contained" onClick={create} disabled={!form.title || saving}>{t('common.save')}</Button>
         </DialogActions>
       </Dialog>
 
       {/* ─── Edit dialog ─── */}
-      <Dialog open={editOpen} onClose={() => setEditOpen(false)} fullWidth maxWidth="sm">
+      <Dialog open={editOpen} onClose={guardEdit(() => setEditOpen(false))} fullWidth maxWidth="sm">
         <DialogTitle>{t('tk.editTitle')}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} mt={1}>
@@ -484,9 +650,7 @@ export default function TasksPage() {
                 InputLabelProps={{ shrink: true }} size="small" fullWidth />
               <TextField select label={t('tk.priority')} value={editForm.priority}
                 onChange={(e) => setEditForm({ ...editForm, priority: e.target.value })} size="small" fullWidth>
-                <MenuItem value="high">{t('tk.high')}</MenuItem>
-                <MenuItem value="medium">{t('tk.medium')}</MenuItem>
-                <MenuItem value="low">{t('tk.low')}</MenuItem>
+                {PRIORITY_OPTIONS.map((o) => <MenuItem key={o.v} value={o.v}>{o.label}</MenuItem>)}
               </TextField>
             </Stack>
             <Stack direction="row" spacing={2}>
@@ -514,8 +678,22 @@ export default function TasksPage() {
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setEditOpen(false)}>{t('common.cancel')}</Button>
-          <Button variant="contained" onClick={saveEdit} disabled={!editForm.title}>{t('common.save')}</Button>
+          <Button onClick={guardEdit(() => setEditOpen(false))}>{t('common.cancel')}</Button>
+          <Button variant="contained" onClick={saveEdit} disabled={!editForm.title || saving}>{t('common.save')}</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Cancel task + record reason */}
+      <Dialog open={!!cancelFor} onClose={() => setCancelFor(null)} fullWidth maxWidth="xs">
+        <DialogTitle>Can't Do / Cancel Task</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" mb={1.5} noWrap>{cancelFor?.title}</Typography>
+          <TextField autoFocus fullWidth multiline minRows={2} label="Reason (saved as a Log)"
+            value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setCancelFor(null)}>Close</Button>
+          <Button variant="contained" color="warning" onClick={doCancel} disabled={!cancelReason.trim()}>Confirm Cancel</Button>
         </DialogActions>
       </Dialog>
     </Box>

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ChevronLeft, ChevronRight, AccessTime, Person, Download, FilterList } from '@mui/icons-material';
 import { PremiumCard, GradientCard, KPICard } from '../components/premium/PremiumCard';
 import { PremiumButton } from '../components/premium/PremiumButton';
+import { formatDate } from '../utils/format';
 
 export default function PremiumActivityCalendar() {
   const [currentMonth, setCurrentMonth] = useState(new Date(2026, 5, 30));
@@ -150,17 +151,21 @@ export default function PremiumActivityCalendar() {
             <div className="flex items-center justify-between mb-6">
               <button
                 onClick={handlePrevMonth}
+                aria-label="Previous month"
+                title="Previous month"
                 className="p-2 hover:bg-purple-100 rounded-lg transition-colors"
               >
                 <ChevronLeft sx={{ fontSize: 24, color: '#9333EA' }} />
               </button>
               <div className="text-center">
                 <h3 className="text-2xl font-bold text-gray-900">
-                  {currentMonth.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
+                  {formatDate(currentMonth, { month: 'long', year: 'numeric' })}
                 </h3>
               </div>
               <button
                 onClick={handleNextMonth}
+                aria-label="Next month"
+                title="Next month"
                 className="p-2 hover:bg-purple-100 rounded-lg transition-colors"
               >
                 <ChevronRight sx={{ fontSize: 24, color: '#9333EA' }} />

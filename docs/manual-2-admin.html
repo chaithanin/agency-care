@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agency Care — คู่มือเล่มที่ 2 สำหรับ Admin (ผู้ดูแลระบบ)</title>
+<style>
+:root{--ink:#1f2733;--ink-soft:#4b5563;--paper:#f7f5f1;--card:#fff;--line:#e4e0d7;--accent:#1f7a8c;--accent-soft:#e4f1f3;--manager:#7c4dff;--closer:#e08a00;--sales:#1f7a8c;--superadmin:#c0392b;--admin:#0b7285;--danger:#c0392b;--danger-soft:#fbeae8;--ok:#2e7d52;--warn:#b7791f;--warn-soft:#fbf3e2;--code-bg:#f0ece3;--shadow:0 1px 2px rgba(31,39,51,.06),0 6px 20px rgba(31,39,51,.05)}
+@media(prefers-color-scheme:dark){:root{--ink:#e7e9ee;--ink-soft:#a4adba;--paper:#12151a;--card:#1a1f27;--line:#2a313c;--accent:#5bc0d4;--accent-soft:#16323a;--manager:#b39dff;--closer:#f0b048;--sales:#5bc0d4;--superadmin:#ef7a6c;--admin:#5bc0d4;--danger:#ef7a6c;--danger-soft:#3a201d;--ok:#66bb8a;--warn:#e0b062;--warn-soft:#332a17;--code-bg:#222833;--shadow:0 1px 2px rgba(0,0,0,.4),0 6px 22px rgba(0,0,0,.35)}}
+:root[data-theme="dark"]{--ink:#e7e9ee;--ink-soft:#a4adba;--paper:#12151a;--card:#1a1f27;--line:#2a313c;--accent:#5bc0d4;--accent-soft:#16323a;--manager:#b39dff;--closer:#f0b048;--sales:#5bc0d4;--superadmin:#ef7a6c;--admin:#5bc0d4;--danger:#ef7a6c;--danger-soft:#3a201d;--ok:#66bb8a;--warn:#e0b062;--warn-soft:#332a17;--code-bg:#222833}
+:root[data-theme="light"]{--ink:#1f2733;--ink-soft:#4b5563;--paper:#f7f5f1;--card:#fff;--line:#e4e0d7;--accent:#1f7a8c;--accent-soft:#e4f1f3;--manager:#7c4dff;--closer:#e08a00;--sales:#1f7a8c;--superadmin:#c0392b;--admin:#0b7285;--danger:#c0392b;--danger-soft:#fbeae8;--ok:#2e7d52;--warn:#b7791f;--warn-soft:#fbf3e2;--code-bg:#f0ece3}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font-family:"Segoe UI","Sukhumvit Set","Noto Sans Thai",Tahoma,system-ui,sans-serif;font-size:16px;line-height:1.65}
+.wrap{max-width:940px;margin:0 auto;padding:0 22px}a{color:var(--accent)}
+code{background:var(--code-bg);padding:.12em .42em;border-radius:5px;font-family:Consolas,monospace;font-size:.86em;white-space:nowrap}
+header.top{background:linear-gradient(180deg,var(--accent-soft),transparent);border-bottom:1px solid var(--line);padding:44px 0 28px}
+.eyebrow{font-size:12.5px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);margin:0 0 10px}
+h1{font-size:clamp(26px,4.4vw,38px);line-height:1.18;margin:0 0 12px;text-wrap:balance;font-weight:800}
+.lede{font-size:17px;color:var(--ink-soft);max-width:66ch;margin:0}
+.meta-row{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:18px;font-size:13px;color:var(--ink-soft)}.meta-row b{color:var(--ink)}
+nav.toc{position:sticky;top:0;z-index:5;background:var(--paper);border-bottom:1px solid var(--line);padding:11px 0}
+nav.toc .wrap{display:flex;flex-wrap:wrap;gap:6px}
+nav.toc a{font-size:13px;text-decoration:none;color:var(--ink-soft);padding:4px 11px;border:1px solid var(--line);border-radius:999px;white-space:nowrap}
+nav.toc a:hover{border-color:var(--accent);color:var(--accent)}
+section{padding:36px 0 6px;border-bottom:1px solid var(--line)}
+h2{font-size:23px;font-weight:800;margin:0 0 6px;scroll-margin-top:64px;display:flex;align-items:baseline;gap:12px}
+h2 .num{font-size:14px;color:var(--accent);font-weight:800}
+h3{font-size:17px;font-weight:700;margin:24px 0 8px}
+p{margin:10px 0}.section-sub{color:var(--ink-soft);margin:0 0 8px;max-width:68ch}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;box-shadow:var(--shadow);margin:16px 0}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:680px){.grid2{grid-template-columns:1fr}}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;padding:2px 10px;border-radius:999px;border:1px solid;white-space:nowrap;line-height:1.7}
+.chip::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.c-manager{color:var(--manager);border-color:var(--manager);background:color-mix(in srgb,var(--manager) 12%,transparent)}
+.c-super{color:var(--superadmin);border-color:var(--superadmin);background:color-mix(in srgb,var(--superadmin) 12%,transparent)}
+.c-admin{color:var(--admin);border-color:var(--admin);background:color-mix(in srgb,var(--admin) 12%,transparent)}
+.c-closer{color:var(--closer);border-color:var(--closer);background:color-mix(in srgb,var(--closer) 12%,transparent)}
+.c-sales{color:var(--sales);border-color:var(--sales);background:color-mix(in srgb,var(--sales) 12%,transparent)}
+.tbl-scroll{overflow-x:auto;margin:14px 0;border:1px solid var(--line);border-radius:12px}
+table{border-collapse:collapse;width:100%;font-size:14px;min-width:520px}
+th,td{text-align:left;padding:10px 13px;border-bottom:1px solid var(--line);vertical-align:top}
+thead th{background:var(--code-bg);font-weight:700;font-size:12.5px;position:sticky;top:0}
+tbody tr:last-child td{border-bottom:none}td.center,th.center{text-align:center}
+.note{border-left:3px solid var(--accent);background:var(--accent-soft);padding:12px 16px;border-radius:0 10px 10px 0;margin:14px 0;font-size:14.5px}
+.warnbox{border-left:3px solid var(--warn);background:var(--warn-soft);padding:12px 16px;border-radius:0 10px 10px 0;margin:14px 0;font-size:14.5px}
+.danger{border-left:3px solid var(--danger);background:var(--danger-soft);padding:12px 16px;border-radius:0 10px 10px 0;margin:14px 0;font-size:14.5px}
+.note b,.warnbox b,.danger b{font-weight:800}
+ol.steps{counter-reset:s;list-style:none;padding:0;margin:12px 0}
+ol.steps>li{counter-increment:s;position:relative;padding:6px 0 6px 40px}
+ol.steps>li::before{content:counter(s);position:absolute;left:0;top:5px;width:26px;height:26px;border-radius:50%;background:var(--accent);color:#fff;font-size:13px;font-weight:800;display:grid;place-items:center}
+ul.tick{list-style:none;padding:0;margin:10px 0}ul.tick li{padding:3px 0 3px 26px;position:relative}
+ul.tick li::before{content:"›";position:absolute;left:6px;top:2px;color:var(--accent);font-weight:800}
+.badge{display:inline-block;font-size:11px;font-weight:700;padding:1px 7px;border-radius:5px;background:var(--code-bg);color:var(--ink-soft)}
+footer{padding:30px 0 60px;color:var(--ink-soft);font-size:13px}
+@media print{nav.toc{display:none}header.top{background:none}body{font-size:12px}.card,section{break-inside:avoid}.tbl-scroll{overflow:visible}a{color:var(--ink)}}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <p class="eyebrow">Agency Care · คู่มือการใช้งาน</p>
+    <h1>เล่มที่ 2 — สำหรับ Admin (ผู้ดูแลระบบ)</h1>
+    <p class="lede">คู่มือสำหรับผู้ดูแลระบบ เน้นงานตั้งค่าระบบ จัดการผู้ใช้และพนักงาน กำหนดสิทธิ์ มอบหมาย Agency ให้เซล จัดทีม และดูแลระบบให้ทำงานต่อเนื่อง</p>
+    <div class="meta-row">
+      <span>กลุ่มผู้อ่าน: <b><span class="chip c-admin">admin</span> <span class="chip c-super">super_admin</span> <span class="chip c-manager">manager</span></b></span>
+      <span>ระบบ: <b>Agency Care</b></span>
+      <span>Stack: <b>NestJS + React + PostgreSQL บน Cloud Run</b></span>
+      <span>เวอร์ชันเอกสาร: <b>2.0</b></span>
+    </div>
+  </div>
+</header>
+
+<nav class="toc">
+  <div class="wrap">
+    <a href="#s1">01 ภาพรวมหน้าที่ Admin</a>
+    <a href="#s2">02 จัดการผู้ใช้</a>
+    <a href="#s3">03 จัดการพนักงาน</a>
+    <a href="#s4">04 บทบาท &amp; RBAC</a>
+    <a href="#s5">05 มอบหมาย Agency</a>
+    <a href="#s6">06 ทีม &amp; หัวหน้าทีม</a>
+    <a href="#s7">07 Master Data &amp; Settings</a>
+    <a href="#s8">08 การดูแลระบบ</a>
+    <a href="#s9">09 งานที่พบบ่อย</a>
+    <a href="#s10">10 แก้ปัญหา</a>
+  </div>
+</nav>
+
+<main class="wrap">
+
+<!-- 01 -->
+<section id="s1">
+  <h2><span class="num">01</span> หน้าที่ของ Admin &amp; สิ่งที่ทำได้ (ภาพรวม)</h2>
+  <p class="section-sub">Admin คือผู้ดูแลระบบที่คอยเปิดทางให้ทีมภาคสนามทำงานได้ราบรื่น ตั้งแต่การรับพนักงานใหม่ กำหนดสิทธิ์การเห็นข้อมูล ไปจนถึงการมอบหมาย Agency และดูแลระบบให้เสถียร</p>
+
+  <div class="card">
+    <h3>สิ่งที่ Admin รับผิดชอบ</h3>
+    <ul class="tick">
+      <li><b>จัดการผู้ใช้ (Users)</b> — เปิด/ปิดบัญชี, ตั้งบทบาท, รีเซ็ตรหัสผ่าน, สวมสิทธิ์ตรวจสอบ</li>
+      <li><b>จัดการพนักงาน (Employees)</b> — สร้างข้อมูลพนักงาน ผูกกับบัญชี login ย้ายทีม ปลด Agency</li>
+      <li><b>กำหนดสิทธิ์ (RBAC)</b> — ให้แต่ละคนเห็นข้อมูลถูกต้องตามบทบาท</li>
+      <li><b>มอบหมาย Agency ให้เซล</b> — เดี่ยว / นำเข้าเป็นชุด / จัดสมดุลด้วย Capacity Matrix</li>
+      <li><b>จัดทีมและตั้งหัวหน้าทีม</b> — ให้ closer เห็นงานทั้งทีม</li>
+      <li><b>ตั้งค่า Master Data &amp; Settings</b> — Location/Showroom, Projects, Units, ค่าระบบ</li>
+      <li><b>ดูแลระบบ</b> — ติดตาม deploy, migration, Audit log, ข้อจำกัด Real-time</li>
+    </ul>
+  </div>
+
+  <h3>ระดับสิทธิ์ที่เกี่ยวข้อง</h3>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th>บทบาท</th><th>ขอบเขต</th><th>ทำงาน Admin ได้ไหม</th></tr></thead>
+      <tbody>
+        <tr><td><span class="chip c-manager">manager</span></td><td>สูงสุด เห็นทุกอย่าง bypass ทุกสิทธิ์</td><td>ได้ทั้งหมด + สิ่งที่ล็อกให้คนอื่น</td></tr>
+        <tr><td><span class="chip c-super">super_admin</span></td><td>เทียบเท่า manager</td><td>ได้ทั้งหมด</td></tr>
+        <tr><td><span class="chip c-admin">admin</span></td><td>จัดการระบบ/ผู้ใช้</td><td>ได้เกือบทั้งหมด (งานตั้งค่า/ผู้ใช้/มอบหมาย)</td></tr>
+        <tr><td><span class="chip c-closer">closer</span></td><td>เห็นทั้งทีมที่เป็นหัวหน้า</td><td>ไม่ (เป็นหัวหน้าทีมภาคสนาม)</td></tr>
+        <tr><td><span class="chip c-sales">sales</span></td><td>เห็นเฉพาะ Agency/งานของตัวเอง</td><td>ไม่</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="note">เมนูงานระบบทั้งหมดอยู่ในกลุ่ม <b>ระบบ</b> ของแถบนำทาง: <code>Company Blueprint</code>, <code>Master Data</code>, <code>Training</code>, <code>Audit</code>, <code>Settings</code> และ <code>Users</code> (เมนู Users เห็นเฉพาะ manager / super_admin / admin)</div>
+</section>
+
+<!-- 02 -->
+<section id="s2">
+  <h2><span class="num">02</span> จัดการผู้ใช้ (Users)</h2>
+  <p class="section-sub">เมนู <code>Users</code> คือศูนย์กลางบัญชี login ทุกคนในระบบ — เพิ่ม/แก้/ลบ, รีเซ็ตรหัสผ่าน, กำหนดบทบาท, เปิด-ปิดใช้งาน, อัปโหลดรูปโปรไฟล์ และสวมสิทธิ์ตรวจสอบ (impersonate)</p>
+
+  <div class="note">มีคู่มือละเอียดแยกต่างหากสำหรับงานผู้ใช้/สิทธิ์/พนักงาน ที่ <code>docs/คู่มือ-user-permission-employee.html</code> — เล่มนี้สรุปเฉพาะขั้นตอนหลัก หากต้องการรายละเอียดเชิงลึกให้เปิดคู่มือเล่มนั้นประกอบ</div>
+
+  <h3>เพิ่มผู้ใช้ใหม่</h3>
+  <ol class="steps">
+    <li>เข้าเมนู <code>Users</code> → กด <b>เพิ่มผู้ใช้ (Add User)</b></li>
+    <li>กรอกอีเมล ชื่อ-นามสกุล และรหัสผ่านตั้งต้น</li>
+    <li>เลือก <b>บทบาท (Role)</b> ให้ตรงหน้าที่จริง — ดูตารางในหัวข้อ 04 ก่อนเลือก</li>
+    <li>ตั้ง <b>บทบาทเสริม (activeRole)</b> ถ้าจำเป็น (ใช้สลับมุมมอง UI เท่านั้น ไม่ใช่สิทธิ์จริง)</li>
+    <li>กด <b>บันทึก</b> — ระบบสร้างบัญชีสถานะ <span class="badge">Active</span></li>
+    <li>ถ้าผู้ใช้คนนี้ต้องเป็นเซล/หัวหน้าทีมด้วย ให้ไปผูกกับพนักงาน (Employee) ต่อในหัวข้อ 03</li>
+  </ol>
+
+  <h3>แก้ไข / เปิด-ปิด / รีเซ็ตรหัสผ่าน</h3>
+  <ol class="steps">
+    <li>เข้า <code>Users</code> → คลิกชื่อผู้ใช้ที่ต้องการ</li>
+    <li>แก้ข้อมูล เช่น ชื่อ อีเมล บทบาท แล้วกด <b>บันทึก</b></li>
+    <li><b>รีเซ็ตรหัสผ่าน</b>: กดปุ่ม Reset Password → ตั้งรหัสใหม่ → แจ้งผู้ใช้ผ่านช่องทางที่ปลอดภัย</li>
+    <li><b>เปิด-ปิดใช้งาน</b>: สลับสถานะ Active/Inactive — บัญชีที่ปิดจะ login ไม่ได้แต่ข้อมูลยังอยู่</li>
+    <li><b>อัปโหลดรูปโปรไฟล์</b>: กดที่รูป avatar → เลือกไฟล์ → บันทึก</li>
+  </ol>
+
+  <h3>สวมสิทธิ์ (Impersonate)</h3>
+  <p class="section-sub">ใช้เพื่อ "มองระบบด้วยตาของผู้ใช้คนนั้น" เวลาตรวจสอบว่าเซลเห็นข้อมูลถูกต้องไหม โดยไม่ต้องรู้รหัสผ่านเขา</p>
+  <ol class="steps">
+    <li>เข้า <code>Users</code> → เปิดผู้ใช้เป้าหมาย → กด <b>สวมสิทธิ์ (Impersonate)</b></li>
+    <li>ระบบออก token ชั่วคราวและสลับมุมมองเป็นผู้ใช้คนนั้น (สถานะจะขึ้นว่ากำลัง impersonate)</li>
+    <li>ตรวจสอบสิ่งที่ต้องการ เช่น รายการ Agency / งานที่เขาเห็น</li>
+    <li>กด <b>ออกจากการสวมสิทธิ์</b> เพื่อกลับเป็นบัญชีตัวเอง</li>
+  </ol>
+  <div class="warnbox">การ impersonate ถูกบันทึกลง <b>Audit log</b> ทุกครั้ง (action <code>impersonate</code>) และไม่สามารถสวมสิทธิ์ตัวเองได้ ใช้เฉพาะงานตรวจสอบเท่านั้น</div>
+
+  <h3>Endpoint ที่เกี่ยวข้อง</h3>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th>งาน</th><th>Endpoint</th><th>สิทธิ์</th></tr></thead>
+      <tbody>
+        <tr><td>รายชื่อ / เพิ่ม / แก้ ผู้ใช้</td><td><code>/users</code></td><td>admin ขึ้นไป</td></tr>
+        <tr><td>สวมสิทธิ์</td><td><code>POST /auth/impersonate/:targetId</code></td><td>admin ขึ้นไป</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- 03 -->
+<section id="s3">
+  <h2><span class="num">03</span> จัดการพนักงาน (Employees)</h2>
+  <p class="section-sub">พนักงาน (Employee) คือ "คนทำงานภาคสนาม" ที่ถือ Agency ทำ Site Visit และมีอยู่ในทีม ต่างจากผู้ใช้ (User) ที่เป็นเพียงบัญชี login</p>
+
+  <div class="note"><b>แนวคิดสำคัญ: User ≠ Employee.</b> User คือบัญชีเข้าระบบ · Employee คือระเบียนพนักงานภาคสนาม · ทั้งสองผูกกันด้วย <code>userId</code> พนักงานที่ยังไม่ผูก user จะยังไม่มีบัญชี login และ user ที่ไม่ผูก employee จะ <b>เห็นข้อมูลภาคสนามเป็นว่างเปล่า</b></div>
+
+  <h3>สร้างพนักงานใหม่</h3>
+  <ol class="steps">
+    <li>เข้าเมนูจัดการพนักงาน (Team / Employees)</li>
+    <li>กด <b>เพิ่มพนักงาน</b> → กรอกชื่อ ตำแหน่ง (Position: <code>sales</code> / <code>closer</code> / <code>agency_support</code> / <code>agency_support_manager</code>) และทีม</li>
+    <li>เลือกวิธีสร้าง:
+      <ul class="tick">
+        <li><b>พร้อมบัญชี login</b> — ผูก userId ที่มีอยู่ หรือสร้าง user ใหม่ควบคู่กัน</li>
+        <li><b>ไม่พร้อมบัญชี</b> — สร้างเฉพาะระเบียนพนักงาน (ยังไม่ให้ login) แล้วค่อยผูกภายหลัง</li>
+      </ul>
+    </li>
+    <li>ตั้ง <b>capacity</b> (โควตา Agency ที่ถือได้ ค่าเริ่มต้น 100) ถ้าต้องการ</li>
+    <li>กด <b>บันทึก</b></li>
+  </ol>
+
+  <h3>ผูก / ปลด user, ย้ายทีม, เปิด-ปิด, ปลด Agency, ลบ</h3>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th>งาน</th><th>ทำอย่างไร</th><th>ผลที่เกิด</th></tr></thead>
+      <tbody>
+        <tr><td>ผูก user</td><td>เปิดพนักงาน → เลือกบัญชี user → บันทึก</td><td>พนักงานล็อกอินได้ และเริ่มเห็นข้อมูลของตัวเอง</td></tr>
+        <tr><td>ปลด user</td><td>ลบการผูก userId</td><td>ระเบียนพนักงานยังอยู่ แต่ไม่มีบัญชี login</td></tr>
+        <tr><td>ย้ายทีม</td><td>แก้ฟิลด์ทีม → บันทึก</td><td>หัวหน้าทีมใหม่เห็นงานของเขา (RBAC ตามทีม)</td></tr>
+        <tr><td>เปิด-ปิด</td><td>สลับสถานะ active</td><td>พนักงานที่ปิดไม่ถูกมอบหมายงานใหม่</td></tr>
+        <tr><td>ปลด Agency</td><td><code>POST /employees/:id/release-agencies</code></td><td>คืน Agency ที่ถือทั้งหมดกลับ pool</td></tr>
+        <tr><td>ลบพนักงาน</td><td>ปุ่มลบ (ควรปลด Agency ก่อน)</td><td>ลบระเบียนถาวร ใช้กับข้อมูลซ้ำ/ผิดเท่านั้น</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="warnbox">ก่อน <b>ลบ</b> หรือ <b>ปิด</b> พนักงานที่ลาออก ให้ <b>ปลด Agency (release-agencies)</b> ก่อนเสมอ เพื่อคืน Agency เข้า pool ให้มอบหมายต่อได้ ไม่งั้น Agency จะค้างไม่มีคนดูแล</div>
+</section>
+
+<!-- 04 -->
+<section id="s4">
+  <h2><span class="num">04</span> บทบาท &amp; RBAC (การเห็นข้อมูล)</h2>
+  <p class="section-sub">RBAC คือกฎ "ใครเห็นอะไร" ที่บังคับจริงในทุกรายการข้อมูล การตั้ง Role ให้ถูกจึงเป็นงานที่สำคัญที่สุดของ Admin</p>
+
+  <h3>ขอบเขตการเห็นข้อมูลตามบทบาท</h3>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th>บทบาท</th><th>ขอบเขตข้อมูล</th><th>ตัวอย่างรายการที่ถูกกรอง</th></tr></thead>
+      <tbody>
+        <tr><td><span class="chip c-sales">sales</span></td><td>เฉพาะของตัวเอง (ownerIds / assignment ตัวเอง)</td><td>Customers/Leads, Agencies, Bookings, Tasks</td></tr>
+        <tr><td><span class="chip c-closer">closer</span></td><td>ทั้งทีมที่ตัวเองเป็นหัวหน้า</td><td>เห็นงานของสมาชิกในทีมทุกคน</td></tr>
+        <tr><td><span class="chip c-admin">admin</span></td><td>ทั้งหมด</td><td>เห็นทุกรายการทั้งระบบ</td></tr>
+        <tr><td><span class="chip c-super">super_admin</span></td><td>ทั้งหมด (bypass)</td><td>เห็นทุกอย่าง</td></tr>
+        <tr><td><span class="chip c-manager">manager</span></td><td>ทั้งหมด (bypass)</td><td>เห็นทุกอย่าง + แก้รายการที่คนอื่นถูกล็อก</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="note">เซลจะ <b>ไม่เห็นข้อมูลของเซลคนอื่นเด็ดขาด</b> (ทดสอบยืนยันแล้ว) การกรองบังคับจริงทุก list — ไม่ใช่แค่ซ่อนใน UI</div>
+
+  <h3>role กับ activeRole ต่างกันอย่างไร</h3>
+  <div class="grid2">
+    <div class="card">
+      <h3 style="margin-top:0">role (บทบาทจริง)</h3>
+      <p>คือสิทธิ์ที่ backend ใช้ตัดสินว่าเห็น/ทำอะไรได้ — <b>นี่คือค่าที่ใช้จริง</b></p>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">activeRole (บทบาทเสริม)</h3>
+      <p>คือ role switcher สำหรับสลับ <b>มุมมอง UI</b> เท่านั้น ไม่เปลี่ยนสิทธิ์จริง</p>
+    </div>
+  </div>
+  <div class="danger"><b>ข้อควรระวังใหญ่:</b> การให้สิทธิ์ต้องแก้ที่ <b>role</b> เท่านั้น การเปลี่ยน activeRole ไม่ได้เพิ่มสิทธิ์จริง เช่น admin ที่ตั้ง activeRole=sales จะยังมองเห็นทุกอย่างเพราะ role จริงคือ admin — อย่าเข้าใจผิดว่าเป็นการจำกัดสิทธิ์</div>
+  <div class="warnbox"><b>manager / super_admin bypass:</b> สองบทบาทนี้ผ่านทุกด่านสิทธิ์และแก้รายการที่ถูกล็อก (เช่นมาร์ค Matrix ที่ done/cancelled) ได้ ใช้อย่างระมัดระวัง</div>
+</section>
+
+<!-- 05 -->
+<section id="s5">
+  <h2><span class="num">05</span> มอบหมาย Agency ให้เซล (Assignments)</h2>
+  <p class="section-sub">การมอบหมายคือการกำหนดว่า Agency ใดให้เซลคนไหนดูแล — มีผลตรงต่อ RBAC (เซลเห็นเฉพาะ Agency ที่ถูกมอบหมาย) มี 3 วิธีให้เลือกตามปริมาณงาน</p>
+
+  <h3>3 วิธีมอบหมาย</h3>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th>วิธี</th><th>เหมาะกับ</th><th>ทำที่ไหน</th></tr></thead>
+      <tbody>
+        <tr><td><b>1. เดี่ยว</b></td><td>ปรับทีละ Agency</td><td>หน้า Assignment หรือแก้ฟิลด์เซลในหน้า Agency</td></tr>
+        <tr><td><b>2. Import CSV</b></td><td>มอบหมายเป็นชุดจากไฟล์ CSV</td><td>ปุ่ม Import ในหน้า Assignments</td></tr>
+        <tr><td><b>3. นำเข้าจาก Excel</b></td><td>มอบหมายจากไฟล์ Excel ที่ทีมเตรียมไว้</td><td>ปุ่มนำเข้า Excel ในหน้า Assignments</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>มอบหมายแบบเดี่ยว</h3>
+  <ol class="steps">
+    <li>เข้าหน้า <code>Assignments</code> หรือเปิด Agency ที่ต้องการ</li>
+    <li>เลือกเซลผู้รับผิดชอบ (owner)</li>
+    <li>กด <b>บันทึก</b> — เซลคนนั้นจะเห็น Agency นี้ทันที (real-time)</li>
+  </ol>
+
+  <h3>Capacity Matrix — จัดสมดุลภาระงาน</h3>
+  <p class="section-sub">Capacity Matrix แสดงต่อคน: <b>Assigned</b> (จำนวนที่ถืออยู่), <b>Remaining</b> (เหลือรับได้) และ <b>%</b> เทียบกับ capacity (ค่าเริ่มต้น 100) ใช้ดูก่อนมอบหมายเพื่อไม่ให้ใครเกินโควตา</p>
+  <ul class="tick">
+    <li>ดู % ของแต่ละคนก่อนมอบหมายชุดใหญ่</li>
+    <li>ปรับ capacity รายคนได้ถ้าบางคนรับได้มาก/น้อยกว่าปกติ</li>
+    <li>หลีกเลี่ยงการมอบหมายให้คนที่ % ใกล้เต็มแล้ว</li>
+  </ul>
+
+  <h3>คืน Agency กลับ pool (release-agencies)</h3>
+  <p>เมื่อเซลลาออกหรือย้ายงาน ใช้ <code>POST /employees/:id/release-agencies</code> เพื่อปลด Agency ทั้งหมดของเขาคืนสู่ pool แล้วค่อยมอบหมายให้คนใหม่</p>
+
+  <h3>Endpoint ที่เกี่ยวข้อง</h3>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th>งาน</th><th>Endpoint</th></tr></thead>
+      <tbody>
+        <tr><td>มอบหมายเดี่ยว</td><td><code>POST /assignments</code></td></tr>
+        <tr><td>มอบหมายเป็นชุด (bulk / import)</td><td><code>POST /assignments/bulk</code></td></tr>
+        <tr><td>ยกเลิกมอบหมาย</td><td><code>DELETE /assignments</code></td></tr>
+        <tr><td>Capacity Matrix</td><td><code>GET /assignments/capacity</code> · <code>POST /assignments/capacity/:employeeId</code></td></tr>
+        <tr><td>Agency ต่อพนักงาน</td><td><code>GET /assignments/employee/:employeeId</code></td></tr>
+        <tr><td>คืน Agency กลับ pool</td><td><code>POST /employees/:id/release-agencies</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- 06 -->
+<section id="s6">
+  <h2><span class="num">06</span> จัดการทีม &amp; หัวหน้าทีม (Team Leader)</h2>
+  <p class="section-sub">การตั้งหัวหน้าทีมคือกลไกที่ทำให้ closer เห็นงานของทั้งทีม — เมื่อกำหนดถูก RBAC จะเปิดมุมมองทั้งทีมให้อัตโนมัติ</p>
+
+  <ol class="steps">
+    <li>เข้าเมนู <code>Team</code></li>
+    <li>สร้าง/เลือกทีม แล้วเพิ่มสมาชิก (พนักงาน) เข้าทีม</li>
+    <li>ตั้ง <b>หัวหน้าทีม (Team Leader)</b> — ควรเป็นคนที่มี role <span class="chip c-closer">closer</span></li>
+    <li>บันทึก — closer คนนั้นจะเห็นงาน/Agency/Task ของสมาชิกในทีมทุกคน</li>
+  </ol>
+
+  <div class="note"><b>สรุปสายงาน:</b> ตั้ง leader → closer เห็นทั้งทีม · sales เห็นเฉพาะของตัวเอง · การย้ายพนักงานเข้า/ออกทีมจะเปลี่ยนขอบเขตที่ closer มองเห็นทันที</div>
+  <div class="warnbox">ถ้าตั้งหัวหน้าทีมแล้วแต่ยังเห็นไม่ครบ ให้ตรวจว่า (1) role ของหัวหน้าเป็น closer จริง และ (2) สมาชิกถูกผูกอยู่ในทีมเดียวกัน (ดูหัวข้อ 10)</div>
+</section>
+
+<!-- 07 -->
+<section id="s7">
+  <h2><span class="num">07</span> Master Data &amp; Settings</h2>
+  <p class="section-sub">Master Data คือข้อมูลตั้งต้นที่โมดูลอื่นดึงไปใช้ ตั้งให้ครบและถูกต้องตั้งแต่แรกจะลดปัญหาปลายทาง</p>
+
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th>รายการ</th><th>ใช้ที่ไหน</th><th>หมายเหตุ</th></tr></thead>
+      <tbody>
+        <tr><td><b>Location / Showroom</b></td><td>จัดนัดโชว์รูมใน Activity Calendar, เช็คอิน GPS</td><td>ต้องมีพิกัดถูกต้องเพื่อคำนวณรัศมีเช็คอิน</td></tr>
+        <tr><td><b>Projects &amp; Assets</b></td><td>Booking, จัดนัด, เอกสาร</td><td>ผูกโครงการกับ Unit</td></tr>
+        <tr><td><b>Units</b></td><td>Booking (Unit master ~1,100 ห้อง)</td><td>นำเข้าเป็นชุดได้จาก CSV</td></tr>
+        <tr><td><b>ค่าระบบ (Settings)</b></td><td>ทั้งระบบ</td><td>โควตาเยี่ยม/วัน, escalation, ค่าเริ่มต้นต่างๆ</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <ul class="tick">
+    <li><b>Master Data</b> — เมนูในกลุ่ม "ระบบ" รวมข้อมูลตั้งต้น (Location, Project, Unit ฯลฯ)</li>
+    <li><b>Settings</b> — ค่าระบบรวม เช่น พารามิเตอร์การแจ้งเตือน/โควตา</li>
+    <li><b>Company Blueprint</b> — โครงสร้างองค์กร/ทีมภาพรวม</li>
+    <li>ไฟล์ export ทุกไฟล์ตั้งชื่อลงท้ายด้วย <code>DDMMYY</code> (มีทั้ง PDF และ CSV)</li>
+  </ul>
+  <div class="warnbox">ก่อนให้เซลเริ่มเช็คอิน ตรวจว่า Location/Showroom มี <b>พิกัด GPS</b> ครบทุกจุด ไม่งั้นระบบจะคำนวณระยะเช็คอินผิด (ในรัศมี/ใกล้/นอกเขต)</div>
+</section>
+
+<!-- 08 -->
+<section id="s8">
+  <h2><span class="num">08</span> การดูแลระบบ (Maintenance)</h2>
+  <p class="section-sub">Agency Care ทำงานบน Google Cloud Run ส่วนใหญ่ดูแลตัวเองอัตโนมัติ แต่มีจุดที่ Admin ควรเข้าใจเพื่อวางแผนและแก้ปัญหา</p>
+
+  <h3>Deploy &amp; Migration</h3>
+  <ul class="tick">
+    <li><b>Deploy บน Cloud Run</b> — URL: <code>https://agency-care-1027220843311.asia-east2.run.app</code></li>
+    <li><b>Migration อัตโนมัติ</b> — รันตอนแอปบูตผ่าน NestJS <code>onModuleInit</code> (inline SQL) ไม่ใช่ <code>prisma migrate</code> ทุกครั้งที่ deploy โครงสร้าง DB จะถูกอัปเดตให้เอง</li>
+  </ul>
+  <div class="danger"><b>ข้อจำกัดชื่อไฟล์ตอน deploy:</b> ห้ามมีไฟล์ชื่อภาษาไทย/non-ASCII ใน build context เพราะทำให้ Cloud Run ขึ้น <code>ContainerImageImportFailed</code> — เอกสาร (docs) ถูกใส่ไว้ใน <code>.dockerignore</code> แล้ว อย่านำไฟล์ชื่อไทยเข้า build context</div>
+
+  <h3>ข้อจำกัด Real-time (สำคัญ)</h3>
+  <p>ระบบ sync แบบ real-time ผ่าน WebSocket (เช็คอิน/สร้างแผน เห็นทันทีข้ามเครื่อง) แต่ปัจจุบันตั้ง <code>max-instances=1</code></p>
+  <div class="warnbox"><b>ถ้าจะ scale เกิน 1 instance ต้องเพิ่ม Redis ก่อน</b> — เพราะ WebSocket ต้องมี adapter กลาง (Redis) เพื่อกระจาย event ข้าม instance ไม่งั้น real-time จะทำงานไม่ครบทุกเครื่อง</div>
+
+  <h3>Audit log</h3>
+  <ul class="tick">
+    <li>เมนู <code>Audit</code> เก็บประวัติการกระทำสำคัญ เช่น <code>impersonate</code>, การมอบหมาย, การแก้ข้อมูล</li>
+    <li>ใช้ตรวจสอบย้อนหลังว่าใครทำอะไรเมื่อไร</li>
+  </ul>
+
+  <h3>Backup (แนวคิด)</h3>
+  <ul class="tick">
+    <li>ฐานข้อมูลเป็น PostgreSQL — ควรตั้ง backup/snapshot ตามรอบที่ผู้ให้บริการ DB รองรับ</li>
+    <li>ก่อนงานเปลี่ยนแปลงใหญ่ (import ชุดใหญ่ / ลบข้อมูล) ควรมี snapshot ล่าสุดไว้ก่อน</li>
+  </ul>
+</section>
+
+<!-- 09 -->
+<section id="s9">
+  <h2><span class="num">09</span> งานที่พบบ่อย (Recipes)</h2>
+  <p class="section-sub">ขั้นตอนสำเร็จรูปสำหรับสถานการณ์ประจำ ทำตามลำดับเพื่อไม่ให้ตกหล่น</p>
+
+  <h3>รับเซลใหม่ครบวงจร</h3>
+  <ol class="steps">
+    <li>สร้าง <b>User</b> (บทบาท <span class="chip c-sales">sales</span>) — หัวข้อ 02</li>
+    <li>สร้าง <b>Employee</b> (Position: sales) แล้ว <b>ผูก userId</b> — หัวข้อ 03</li>
+    <li>เพิ่มเข้า <b>ทีม</b> ที่ถูกต้อง — หัวข้อ 06</li>
+    <li><b>มอบหมาย Agency</b> ให้ (ดู Capacity Matrix ก่อน) — หัวข้อ 05</li>
+    <li>ให้เซล <b>ผูก LINE</b> เพื่อรับแจ้งเตือนงานใหม่แบบ real-time</li>
+    <li>ตรวจด้วย <b>Impersonate</b> ว่าเขาเห็น Agency/งานถูกต้อง — หัวข้อ 02</li>
+  </ol>
+
+  <h3>ย้ายเซลข้ามทีม</h3>
+  <ol class="steps">
+    <li>เปิด Employee → เปลี่ยนฟิลด์ทีม → บันทึก</li>
+    <li>ตรวจว่าหัวหน้าทีมเดิม/ใหม่เห็นขอบเขตถูกต้อง</li>
+    <li>ถ้าต้องเปลี่ยนความรับผิดชอบ Agency ด้วย ให้ปรับ Assignment ตาม</li>
+  </ol>
+
+  <h3>เซลลาออก</h3>
+  <ol class="steps">
+    <li><b>ปลด Agency</b> ก่อน: <code>POST /employees/:id/release-agencies</code> (คืนเข้า pool)</li>
+    <li><b>ปิดใช้งาน Employee</b> (active = off)</li>
+    <li><b>ปิดใช้งาน User</b> (Inactive) เพื่อกัน login</li>
+    <li>มอบหมาย Agency ที่คืน pool ให้เซลคนอื่นต่อ</li>
+  </ol>
+
+  <h3>ลบบัญชีซ้ำ</h3>
+  <ol class="steps">
+    <li>ยืนยันว่าเป็นบัญชี/พนักงานที่ซ้ำจริง (เทียบชื่อ อีเมล userId)</li>
+    <li>ถ้ามี Agency ค้าง ให้ปลดออกก่อน (release-agencies)</li>
+    <li>ลบ Employee ที่ซ้ำ แล้วจึงลบ/ปิด User ที่ซ้ำ</li>
+    <li>ตรวจ Audit log ว่าการลบถูกบันทึก</li>
+  </ol>
+</section>
+
+<!-- 10 -->
+<section id="s10">
+  <h2><span class="num">10</span> แก้ปัญหา (Troubleshooting)</h2>
+  <p class="section-sub">อาการที่พบบ่อยและวิธีไล่หาสาเหตุ</p>
+
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr><th>อาการ</th><th>สาเหตุที่พบบ่อย</th><th>วิธีแก้</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>เซลล็อกอินได้แต่ <b>เห็นข้อมูลว่างเปล่า</b></td>
+          <td>User ยังไม่ผูกกับ Employee (ไม่มี userId ผูกกัน)</td>
+          <td>เปิด Employee ของคนนั้น → ผูก userId ให้ตรง → ให้ล็อกอินใหม่ (หัวข้อ 03)</td>
+        </tr>
+        <tr>
+          <td><b>สลับ role แล้วยังไม่ได้สิทธิ์จริง</b></td>
+          <td>เปลี่ยนที่ activeRole (UI) ไม่ใช่ role จริง</td>
+          <td>แก้ที่ฟิลด์ <b>role</b> ในหน้า User — activeRole เป็นแค่มุมมอง (หัวข้อ 04)</td>
+        </tr>
+        <tr>
+          <td>closer <b>เห็นไม่ครบทั้งทีม</b></td>
+          <td>role ไม่ใช่ closer หรือสมาชิกไม่อยู่ในทีมเดียวกัน</td>
+          <td>ตรวจ role = closer และการผูกทีม/หัวหน้าทีม (หัวข้อ 06)</td>
+        </tr>
+        <tr>
+          <td><b>ชื่อคน/รหัสเพี้ยน</b> ในหน้าเว็บ</td>
+          <td>เปิดหน้าเป็น English + Google Translate แปลชื่อ</td>
+          <td>ปิด Google Translate — ระบบใส่ <code>notranslate</code> ให้ชื่อในตารางแล้ว</td>
+        </tr>
+        <tr>
+          <td>Real-time ไม่ sync ข้ามเครื่องหลัง scale</td>
+          <td>เพิ่ม instance เกิน 1 โดยไม่มี Redis</td>
+          <td>คงไว้ที่ <code>max-instances=1</code> หรือเพิ่ม Redis adapter ก่อน scale (หัวข้อ 08)</td>
+        </tr>
+        <tr>
+          <td>Deploy ล้ม <code>ContainerImageImportFailed</code></td>
+          <td>มีไฟล์ชื่อไทย/non-ASCII ใน build context</td>
+          <td>ย้ายไฟล์เข้า <code>.dockerignore</code> / เปลี่ยนชื่อเป็น ASCII (หัวข้อ 08)</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="note"><b>ตัวอย่างการตรวจ:</b> หากเซล <span class="notranslate" translate="no">Somchai (S-102)</span> แจ้งว่าเห็น Agency <span class="notranslate" translate="no">AG-Bangkok-01</span> ไม่ครบ ให้ใช้ Impersonate สวมเป็นเขา แล้วเทียบกับ Assignment ที่มอบหมายไว้ — ถ้าไม่เห็นทั้งที่มอบหมายแล้ว มักเป็นปัญหาการผูก Employee (แถวแรกของตาราง)</div>
+
+  <div class="warnbox">เมื่อสงสัยเรื่องสิทธิ์หรือการมองเห็นข้อมูล ให้เปิดคู่มือละเอียดที่ <code>docs/คู่มือ-user-permission-employee.html</code> ประกอบเสมอ</div>
+</section>
+
+</main>
+
+<footer class="wrap">
+  <p>Agency Care — คู่มือเล่มที่ 2 สำหรับ Admin (ผู้ดูแลระบบ) · เอกสารภายในสำหรับทีมผู้ดูแลระบบ</p>
+  <p>เอกสารชุดนี้ประกอบด้วยหลายเล่ม โปรดอ้างอิงเล่มที่ตรงกับบทบาทของผู้อ่าน · สำหรับงานผู้ใช้/สิทธิ์/พนักงานเชิงลึก ดู <code>docs/คู่มือ-user-permission-employee.html</code></p>
+</footer>
+
+<script>document.querySelectorAll('nav.toc a').forEach(a=>a.addEventListener('click',e=>{const el=document.querySelector(a.getAttribute('href'));if(el){e.preventDefault();el.scrollIntoView({behavior:'smooth',block:'start'})}}))</script>
+</body>
+</html>

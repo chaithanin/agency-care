@@ -79,7 +79,7 @@ export function SignaturePad({ onSave, onCancel, label = 'Sign here' }: Props) {
   return (
     <Box>
       <Typography variant="caption" color="text.secondary" mb={0.5} display="block">{label}</Typography>
-      <Box sx={{ border: '1.5px dashed #94A3B8', borderRadius: 1, bgcolor: '#fff', position: 'relative', touchAction: 'none' }}>
+      <Box sx={{ border: '1.5px dashed #94A3B8', borderRadius: 1, bgcolor: 'background.paper', position: 'relative', touchAction: 'none' }}>
         <canvas
           ref={canvasRef}
           width={400}

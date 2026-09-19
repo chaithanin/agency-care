@@ -1,20 +1,28 @@
 import { useEffect, useState, useMemo } from 'react';
+import { useRegisterExport } from '../context/ExportContext';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
 import { useNavigate } from 'react-router-dom';
 import {
   Box, Typography, Paper, Grid, Card, CardContent, Chip, Tabs, Tab, Table,
-  TableHead, TableRow, TableCell, TableBody, Button, CircularProgress, Alert,
+  TableHead, TableRow, TableCell, TableBody, Button, Alert, Stack,
   Dialog, DialogTitle, DialogContent, DialogActions, TextField, Tooltip, IconButton,
   Select, MenuItem, FormControl, InputLabel,
 } from '@mui/material';
 import { CheckCircle, Cancel, Visibility, Refresh, Close } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import { formatDate } from '../utils/format';
+import { statusLabel } from '../utils/status';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
 
 const MODULE_LABELS: Record<string, string> = {
-  leave: 'Leave', pr: 'PR', document: 'Document', expense: 'Expense', agency: 'Agency',
+  leave: 'Leave', pr: 'PR', document: 'Document', expense: 'Expense', agency: 'Agency', request: 'Request',
 };
 const MODULE_COLOR: Record<string, 'primary'|'secondary'|'success'|'warning'|'error'> = {
-  leave: 'secondary', pr: 'primary', document: 'success', expense: 'warning', agency: 'error',
+  leave: 'secondary', pr: 'primary', document: 'success', expense: 'warning', agency: 'error', request: 'primary',
 };
 
 interface QueueItem {
@@ -37,12 +45,16 @@ export default function ApprovalCenterPage() {
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [createOpen, setCreateOpen] = useState(false);
 
   // Filter state
   const [searchText, setSearchText] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
 
-  const modules = ['', 'leave', 'pr', 'document', 'expense', 'agency'];
+  const modules = ['', 'request', 'leave', 'pr', 'document', 'expense', 'agency'];
   const selectedModule = modules[tab];
 
   const load = async () => {
@@ -65,15 +77,22 @@ export default function ApprovalCenterPage() {
   const filteredItems = useMemo(() => {
     let result = items;
 
-    // Apply search filter (across label, employee name, employee code, created by name)
-    if (searchText.trim()) {
-      const query = searchText.toLowerCase().trim();
+    // Search multiple terms at once (every term must match)
+    const words = searchText.toLowerCase().split(/\s+/).filter(Boolean);
+    if (words.length) {
       result = result.filter(item => {
-        const label = item._label?.toLowerCase() || '';
-        const employeeName = item.employee?.name?.toLowerCase() || '';
-        const employeeCode = item.employee?.code?.toLowerCase() || '';
-        const createdByName = item.createdBy?.name?.toLowerCase() || '';
-        return label.includes(query) || employeeName.includes(query) || employeeCode.includes(query) || createdByName.includes(query);
+        const hay = [item._label, item.employee?.name, item.employee?.code, item.createdBy?.name, item.status].filter(Boolean).join(' ').toLowerCase();
+        return words.every(w => hay.includes(w));
+      });
+    }
+
+    // Date range (createdAt)
+    if (dateFrom || dateTo) {
+      result = result.filter(item => {
+        const d = (item as { createdAt?: string }).createdAt?.slice(0, 10) ?? '';
+        if (dateFrom && d < dateFrom) return false;
+        if (dateTo && d > dateTo) return false;
+        return true;
       });
     }
 
@@ -83,14 +102,16 @@ export default function ApprovalCenterPage() {
     }
 
     return result;
-  }, [items, searchText, statusFilter]);
+  }, [items, searchText, statusFilter, dateFrom, dateTo]);
 
   // Check if any filters are active
-  const hasActiveFilters = searchText.trim() !== '' || statusFilter !== 'all';
+  const hasActiveFilters = searchText.trim() !== '' || statusFilter !== 'all' || !!dateFrom || !!dateTo;
 
   const clearFilters = () => {
     setSearchText('');
     setStatusFilter('all');
+    setDateFrom('');
+    setDateTo('');
   };
 
   const viewItem = (item: QueueItem) => {
@@ -104,20 +125,30 @@ export default function ApprovalCenterPage() {
     setActionItem(item);
     setActionType(type);
     setNote('');
+    setActionError('');
   };
 
   const doAction = async () => {
-    if (!actionItem) return;
-    setSaving(true);
+    if (!actionItem || saving) return;
+    setSaving(true); setActionError('');
     try {
       await api.patch(`/approvals/${actionItem._module}/${actionItem.id}/action`, { action: actionType, note });
       setSuccess(`${actionType === 'approve' ? 'Approved' : 'Rejected'} successfully`);
       setActionItem(null);
       load();
-    } catch (e) { setError(errMsg(e)); }
+      setTimeout(() => setSuccess(''), 3000);
+    } catch (e) { setActionError(errMsg(e)); }
     setSaving(false);
-    setTimeout(() => setSuccess(''), 3000);
   };
+
+  const pg = usePagination(filteredItems, 'approvals');
+
+  // export the whole filtered list, not the page on screen
+  useRegisterExport({
+    title: 'Approval centre',
+    columns: ['Type', 'Title', 'Requested by', 'Requested', 'Status'],
+    rows: filteredItems.map((i) => [i._module, i._label, i.employee?.name ?? i.createdBy?.name ?? '', formatDate(i.createdAt), statusLabel(i.status)]),
+  }, [filteredItems]);
 
   return (
     <Box p={3}>
@@ -126,11 +157,11 @@ export default function ApprovalCenterPage() {
           <Typography variant="h5" fontWeight={700}>Approval Center</Typography>
           <Typography variant="body2" color="text.secondary">All pending approval items</Typography>
         </Box>
-        <IconButton onClick={load}><Refresh /></IconButton>
+        <Box display="flex" gap={1} alignItems="center"><Button variant="contained" size="small" onClick={() => setCreateOpen(true)}>+ New Request</Button><Tooltip title="Refresh"><IconButton aria-label="Refresh approval queue" onClick={load}><Refresh /></IconButton></Tooltip></Box>
       </Box>
 
       {success && <Alert severity="success" sx={{ mb: 2 }}>{success}</Alert>}
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {error && <LoadError what="the approval queue" error={error} onRetry={load} />}
 
       {/* Stats */}
       {stats && (
@@ -156,25 +187,31 @@ export default function ApprovalCenterPage() {
       )}
 
       {/* Tabs */}
-      <Paper>
+      <Paper sx={{ overflowX: 'auto' }}>
         <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ borderBottom: '1px solid #E2E8F0', px: 2 }}>
-          {['All','Leave','PR','Document','Expense','Agency'].map((t, i) => (
+          {['All','Request','Leave','PR','Document','Expense','Agency'].map((t, i) => (
             <Tab key={i} label={t} />
           ))}
         </Tabs>
 
         {/* Filters Section */}
-        <Box sx={{ p: 2, borderBottom: '1px solid #E2E8F0', bgcolor: '#FAFBFC' }}>
+        <Box sx={{ p: 2, borderBottom: '1px solid #E2E8F0', bgcolor: 'action.hover' }}>
           <Grid container spacing={2} alignItems="flex-end">
             <Grid item xs={12} sm={6} md={4}>
               <TextField
                 fullWidth
                 size="small"
-                placeholder="Search by item, employee name, code..."
+                placeholder="Search multiple terms — item / name / code / status"
                 value={searchText}
                 onChange={(e) => setSearchText(e.target.value)}
                 variant="outlined"
               />
+            </Grid>
+            <Grid item xs={6} sm={3} md={2}>
+              <TextField fullWidth size="small" type="date" label="From" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
+            </Grid>
+            <Grid item xs={6} sm={3} md={2}>
+              <TextField fullWidth size="small" type="date" label="To" value={dateTo} onChange={(e) => setDateTo(e.target.value)} InputLabelProps={{ shrink: true }} />
             </Grid>
             <Grid item xs={12} sm={6} md={4}>
               <FormControl fullWidth size="small">
@@ -221,26 +258,32 @@ export default function ApprovalCenterPage() {
           )}
         </Box>
 
-        {loading ? (
-          <Box p={6} textAlign="center"><CircularProgress /></Box>
-        ) : (
+        {!error && (
+          <>
           <Table id="approvals-table" size="small">
             <TableHead>
-              <TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Module','Item','Employee / Created By','Date','Actions'].map(h => (
                   <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>
                 ))}
               </TableRow>
             </TableHead>
             <TableBody>
-              {filteredItems.length === 0 ? (
+              {loading ? (
+                <TableSkeleton cols={5} />
+              ) : filteredItems.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} align="center" sx={{ py: 8, color: 'text.secondary' }}>
-                    <CheckCircle sx={{ fontSize: 48, color: '#16A34A', mb: 1, display: 'block', mx: 'auto' }} />
-                    {hasActiveFilters ? 'No approvals match your filters' : 'No pending approvals'}
+                  <TableCell colSpan={5} sx={{ p: 0 }}>
+                    {hasActiveFilters ? (
+                      <EmptyState title="No matching approvals" message="Nothing matches these filters. Clear them to see the whole queue.">
+                        <Button size="small" startIcon={<Close />} sx={{ mt: 1 }} onClick={clearFilters}>Clear Filters</Button>
+                      </EmptyState>
+                    ) : (
+                      <EmptyState icon={<CheckCircle sx={{ color: '#16A34A' }} />} title="No pending approvals" message="You're all caught up. New requests that need your decision will appear here." />
+                    )}
                   </TableCell>
                 </TableRow>
-              ) : filteredItems.map(item => (
+              ) : pg.pageRows.map(item => (
                 <TableRow key={`${item._module}-${item.id}`} hover>
                   <TableCell>
                     <Chip label={MODULE_LABELS[item._module]} size="small" color={MODULE_COLOR[item._module]} />
@@ -253,18 +296,18 @@ export default function ApprovalCenterPage() {
                     {item.employee && <Typography variant="caption" color="text.secondary">{item.employee.code}</Typography>}
                   </TableCell>
                   <TableCell>
-                    <Typography variant="caption" color="text.secondary">{new Date(item.createdAt).toLocaleDateString('th-TH')}</Typography>
+                    <Typography variant="caption" color="text.secondary">{formatDate(item.createdAt)}</Typography>
                   </TableCell>
                   <TableCell>
                     <Box display="flex" gap={0.5}>
                       <Tooltip title="View Details">
-                        <IconButton size="small" onClick={() => viewItem(item)}><Visibility fontSize="small" /></IconButton>
+                        <IconButton size="small" aria-label="View details" onClick={() => viewItem(item)}><Visibility fontSize="small" /></IconButton>
                       </Tooltip>
                       <Tooltip title="Approve">
-                        <IconButton size="small" color="success" onClick={() => openAction(item, 'approve')}><CheckCircle fontSize="small" /></IconButton>
+                        <IconButton size="small" color="success" aria-label="Approve" onClick={() => openAction(item, 'approve')}><CheckCircle fontSize="small" /></IconButton>
                       </Tooltip>
                       <Tooltip title="Reject">
-                        <IconButton size="small" color="error" onClick={() => openAction(item, 'reject')}><Cancel fontSize="small" /></IconButton>
+                        <IconButton size="small" color="error" aria-label="Reject" onClick={() => openAction(item, 'reject')}><Cancel fontSize="small" /></IconButton>
                       </Tooltip>
                     </Box>
                   </TableCell>
@@ -272,6 +315,8 @@ export default function ApprovalCenterPage() {
               ))}
             </TableBody>
           </Table>
+          <TablePager {...pg.pager} />
+          </>
         )}
       </Paper>
 
@@ -279,6 +324,7 @@ export default function ApprovalCenterPage() {
       <Dialog open={!!actionItem} onClose={() => setActionItem(null)} maxWidth="sm" fullWidth>
         <DialogTitle>{actionType === 'approve' ? 'Confirm Approval' : 'Confirm Rejection'}</DialogTitle>
         <DialogContent>
+          {actionError && <Alert severity="error" sx={{ mb: 2 }}>{actionError}</Alert>}
           {actionItem && (
             <Box mb={2}>
               <Typography variant="body2" gutterBottom><strong>Item:</strong> {actionItem._label}</Typography>
@@ -303,6 +349,56 @@ export default function ApprovalCenterPage() {
           </Button>
         </DialogActions>
       </Dialog>
+
+      {createOpen && <CreateRequestDialog onClose={() => setCreateOpen(false)} onSaved={() => { setCreateOpen(false); load(); }} />}
     </Box>
+  );
+}
+
+/** สร้างคำขออนุมัติ + tag ผู้อนุมัติ */
+function CreateRequestDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+  const [f, setF] = useState({ title: '', detail: '', category: 'other', approverId: '' });
+  const [approvers, setApprovers] = useState<{ id: string; name: string }[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  useEffect(() => {
+    // ผู้อนุมัติ = manager/admin — ดึงจาก users
+    api.get('/users').then((r) => {
+      const list = (r.data ?? []).filter((u: any) => ['manager', 'super_admin', 'admin', 'closer'].includes(u.role));
+      setApprovers(list.map((u: any) => ({ id: u.id, name: u.name })));
+    }).catch(() => {});
+  }, []);
+
+  const save = async () => {
+    setBusy(true); setErr('');
+    try { await api.post('/approvals/requests', f); onSaved(); }
+    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle>New Approval Request</DialogTitle>
+      <DialogContent dividers>
+        {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
+        <Stack spacing={2} sx={{ mt: 0.5 }}>
+          <TextField size="small" fullWidth label="Title *" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
+          <TextField size="small" fullWidth select label="Category" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>
+            {['budget', 'discount', 'leave_special', 'policy_exception', 'other'].map((c) => <MenuItem key={c} value={c}>{c.replace(/_/g, ' ')}</MenuItem>)}
+          </TextField>
+          <TextField size="small" fullWidth multiline minRows={3} label="Detail" value={f.detail} onChange={(e) => setF({ ...f, detail: e.target.value })} />
+          <TextField size="small" fullWidth select label="Send to (approver) *" value={f.approverId} onChange={(e) => setF({ ...f, approverId: e.target.value })}>
+            {approvers.map((a) => <MenuItem key={a.id} value={a.id}>{a.name}</MenuItem>)}
+          </TextField>
+          <Typography variant="caption" color="text.secondary">
+            The approver gets a notification and it appears in their approval queue until they decide.
+          </Typography>
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button variant="contained" onClick={save} disabled={!f.title.trim() || !f.approverId || busy}>Send Request</Button>
+      </DialogActions>
+    </Dialog>
   );
 }

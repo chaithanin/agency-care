@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
+import { useRegisterExport } from '../context/ExportContext';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
 import {
   Box, Button, Typography, Paper, Table, TableHead, TableRow, TableCell, TableBody,
   Dialog, DialogTitle, DialogContent, DialogActions, TextField, Stack, Chip, Alert,
   MenuItem, FormControlLabel, Checkbox, IconButton, Tooltip,
-  FormGroup, Avatar, Badge, Input,
+  FormGroup, Avatar, Badge, Input, CircularProgress,
 } from '@mui/material';
 import EditIcon from '@mui/icons-material/Edit';
 import KeyIcon from '@mui/icons-material/Key';
@@ -15,6 +18,10 @@ import { api, errMsg } from '../api/client';
 import { useT } from '../i18n';
 import { useAuth, type Role } from '../auth/AuthContext';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 
 interface User {
   id: string;
@@ -29,12 +36,14 @@ interface User {
   assignedAgencies?: string[];
 }
 
-const ROLES: Role[] = ['manager', 'super_admin', 'admin', 'closer', 'sales'];
+const ROLES: Role[] = ['manager', 'super_admin', 'admin', 'closer', 'sales', 'hr', 'marketing', 'agency_user'];
 const roleColor = (r: string) =>
-  r === 'manager' ? 'success' : r === 'super_admin' ? 'secondary' : r === 'admin' ? 'error' : r === 'closer' ? 'warning' : 'primary';
+  r === 'manager' ? 'success' : r === 'super_admin' ? 'secondary' : r === 'admin' ? 'error'
+    : r === 'closer' ? 'warning' : r === 'hr' ? 'info' : r === 'marketing' ? 'secondary' : 'primary';
 
 const roleLabel: Record<string, string> = {
-  manager: 'Manager', super_admin: 'Super Admin', admin: 'Admin', closer: 'Closer', sales: 'Sales',
+  manager: 'Manager', super_admin: 'IT / Super Admin', admin: 'Admin', closer: 'Closer', sales: 'Sales',
+  hr: 'HR', marketing: 'Marketing', agency_user: 'Agency',
 };
 
 const emptyCreate = { email: '', name: '', password: '', role: 'sales', photoUrl: '' };
@@ -52,60 +61,91 @@ export default function UsersPage() {
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
   const [photoPreview, setPhotoPreview] = useState<string>('');
+  const [syncing, setSyncing] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [editInitial, setEditInitial] = useState('');
+  const guardEdit = useUnsavedGuard(!!edit && !!editInitial && JSON.stringify(edit) !== editInitial);
 
   const canImpersonate = me && ['manager', 'super_admin', 'admin'].includes(me.role) && !me.isImpersonated;
 
-  const load = () => api.get('/users').then((r) => setRows(r.data));
+  const load = () => {
+    setLoading(true); setLoadError('');
+    return api.get('/users')
+      .then((r) => setRows(Array.isArray(r.data) ? r.data : []))
+      .catch((e) => setLoadError(errMsg(e)))
+      .finally(() => setLoading(false));
+  };
+  // Wraps a dialog save: blocks double submits and keeps the button disabled meanwhile.
+  const withSaving = async (fn: () => Promise<void>) => {
+    if (saving) return;
+    setSaving(true);
+    try { await fn(); } finally { setSaving(false); }
+  };
+
+  const syncLinePhotos = async () => {
+    setError(''); setMsg(''); setSyncing(true);
+    try {
+      const r = await api.post('/users/sync-line-photos');
+      const d = r.data as { total: number; updated: number; skipped: number; noProfile: number };
+      setMsg(`Fetched photos from LINE — updated ${d.updated} users (with lineID ${d.total} · skipped ${d.skipped} · no photo / not a bot friend ${d.noProfile})`);
+      load();
+    } catch (e) { setError(errMsg(e)); }
+    finally { setSyncing(false); }
+  };
   useEffect(() => { load(); }, []);
 
-  const create = async () => {
+  const create = () => withSaving(async () => {
     setError('');
+    if (!form.email.trim()) { setError("Enter the user's email"); return; }
+    if (!form.name.trim()) { setError("Enter the user's full name"); return; }
+    if (form.password.length < 6) { setError('Enter a password of at least 6 characters'); return; }
     try {
       await api.post('/users', {
         email: form.email,
         name: form.name,
         password: form.password,
         role: form.role,
-        photoUrl: form.photoUrl,
+        photoUrl: form.photoUrl || undefined,
       });
       setCreateOpen(false); setForm({ ...emptyCreate }); setPhotoPreview(''); load();
     } catch (e) { setError(errMsg(e)); }
-  };
+  });
 
-  const saveEdit = async () => {
+  const saveEdit = () => withSaving(async () => {
     if (!edit) return;
     setError('');
     try {
       await api.patch(`/users/${edit.id}`, {
         name: edit.name,
+        email: edit.email,
         role: edit.role,
         additionalRoles: edit.additionalRoles,
         isActive: edit.isActive,
-        photoUrl: edit.photoUrl,
-        hasLimitedAccess: edit.hasLimitedAccess,
-        assignedAgencies: edit.assignedAgencies,
+        photoUrl: edit.photoUrl || undefined,
       });
       setEdit(null); setPhotoPreview(''); load();
     } catch (e) { setError(errMsg(e)); }
-  };
+  });
 
-  const resetPw = async () => {
+  const resetPw = () => withSaving(async () => {
     if (!pwFor) return;
     setError('');
     try {
       await api.post(`/users/${pwFor.id}/reset-password`, { password: pw });
       setMsg(`${t('usr.resetTitle')} ${pwFor.email} ${t('usr.done')}`); setPwFor(null); setPw('');
     } catch (e) { setError(errMsg(e)); }
-  };
+  });
 
-  const deleteUser = async () => {
+  const deleteUser = () => withSaving(async () => {
     if (!deleteFor) return;
     setError('');
     try {
       await api.delete(`/users/${deleteFor.id}`);
-      setMsg(`${deleteFor.name} (${deleteFor.email}) ลบแล้ว`); setDeleteFor(null); load();
+      setMsg(`${deleteFor.name} (${deleteFor.email}) deleted`); setDeleteFor(null); load();
     } catch (e) { setError(errMsg(e)); }
-  };
+  });
 
   const handleImpersonate = async (u: User) => {
     setError('');
@@ -122,25 +162,26 @@ export default function UsersPage() {
     setEdit({ ...edit, additionalRoles: updated });
   };
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>, isEdit: boolean = false) => {
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>, isEdit: boolean = false) => {
     const input = e.target as HTMLInputElement;
     const file = input.files?.[0];
     if (!file) return;
-
+    // Preview immediately
     const reader = new FileReader();
-    reader.onload = (event) => {
-      const base64 = event.target?.result as string;
-      setPhotoPreview(base64);
-      if (isEdit && edit) {
-        setEdit({ ...edit, photoUrl: base64 });
-      } else {
-        setForm({ ...form, photoUrl: base64 });
-      }
-    };
+    reader.onload = (event) => setPhotoPreview(event.target?.result as string);
     reader.readAsDataURL(file);
+    // Upload to storage (GCS) → save as url
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const { data } = await api.post('/users/photo', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+      if (isEdit) setEdit((prev) => (prev ? { ...prev, photoUrl: data.url } : prev));
+      else setForm((prev) => ({ ...prev, photoUrl: data.url }));
+    } catch (err) { setError(errMsg(err)); }
   };
 
-  const getInitials = (name: string): string => {
+  const getInitials = (name?: string | null): string => {
+    if (!name) return '?';
     return name
       .split(' ')
       .map((n) => n[0])
@@ -149,11 +190,25 @@ export default function UsersPage() {
       .slice(0, 2);
   };
 
+  const pg = usePagination(rows, 'users');
+
+  // the Export button exports every user, not only the page on screen
+  useRegisterExport({
+    title: 'User accounts',
+    columns: ['Name', 'Email', 'Role', 'Linked employee', 'Active'],
+    rows: rows.map((u) => [u.name, u.email, roleLabel[u.role] ?? u.role, u.employee?.name ?? '', u.isActive ? 'Yes' : 'No']),
+  }, [rows]);
+
   return (
     <Box>
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2}>
         <Typography variant="h5" fontWeight={700}>{t('nav.users')}</Typography>
         <Stack direction="row" spacing={1}>
+          <Button variant="outlined" color="success" disabled={syncing}
+            startIcon={syncing ? <CircularProgress size={16} /> : undefined}
+            onClick={syncLinePhotos}>
+            {syncing ? 'Fetching photos...' : 'Fetch photos from LINE'}
+          </Button>
           <ExportPdfButton tableId="users-table" filename="users" title="Users" size="small" variant="outlined" />
           <Button variant="contained" onClick={() => { setError(''); setCreateOpen(true); }}>{t('usr.add')}</Button>
         </Stack>
@@ -162,22 +217,32 @@ export default function UsersPage() {
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
       {msg && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setMsg('')}>{msg}</Alert>}
 
-      <Paper id="users-table">
+      {loadError && <LoadError what="users" error={loadError} onRetry={load} />}
+      <Paper id="users-table" sx={{ overflowX: 'auto', display: loadError ? 'none' : undefined }}>
         <Table size="small">
-          <TableHead>
-            <TableRow>
-              <TableCell align="center">Photo</TableCell>
-              <TableCell>{t('usr.email')}</TableCell>
-              <TableCell>{t('c.name')}</TableCell>
-              <TableCell>{t('usr.role')}</TableCell>
-              <TableCell>{t('usr.additionalRoles')}</TableCell>
-              <TableCell>{t('usr.staff')}</TableCell>
-              <TableCell align="center">{t('c.status')}</TableCell>
-              <TableCell align="center">{t('c.manage')}</TableCell>
+          <TableHead className="notranslate" translate="no">
+            <TableRow className="notranslate" translate="no">
+              <TableCell align="center" className="notranslate" translate="no">Photo</TableCell>
+              <TableCell className="notranslate" translate="no">{t('usr.email')}</TableCell>
+              <TableCell className="notranslate" translate="no">{t('c.name')}</TableCell>
+              <TableCell className="notranslate" translate="no">{t('usr.role')}</TableCell>
+              <TableCell className="notranslate" translate="no">{t('usr.additionalRoles')}</TableCell>
+              <TableCell className="notranslate" translate="no">{t('usr.staff')}</TableCell>
+              <TableCell align="center" className="notranslate" translate="no">{t('c.status')}</TableCell>
+              <TableCell align="center" className="notranslate" translate="no">{t('c.manage')}</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
-            {rows.map((u) => (
+            {loading && rows.length === 0 && <TableSkeleton cols={8} />}
+            {!loading && rows.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={8} sx={{ p: 0 }}>
+                  <EmptyState title="No users yet" message="Add a user account so someone can sign in." createLabel={t('usr.add')}
+                    onCreate={() => { setError(''); setCreateOpen(true); }} />
+                </TableCell>
+              </TableRow>
+            )}
+            {pg.pageRows.map((u) => (
               <TableRow key={u.id} sx={{ opacity: u.isActive ? 1 : 0.5 }}>
                 <TableCell align="center">
                   <Badge
@@ -196,14 +261,14 @@ export default function UsersPage() {
                     </Avatar>
                   </Badge>
                 </TableCell>
-                <TableCell>{u.email}</TableCell>
-                <TableCell>{u.name}</TableCell>
+                <TableCell><span className="notranslate" translate="no">{u.email}</span></TableCell>
+                <TableCell><span className="notranslate" translate="no">{u.name}</span></TableCell>
                 <TableCell>
                   <Stack direction="row" spacing={0.5} alignItems="center">
                     <Chip size="small" color={roleColor(u.role) as any} label={roleLabel[u.role] ?? u.role} />
                     {u.hasLimitedAccess && (
                       <Tooltip title="Seller has limited access to assigned agencies only">
-                        <LockIcon fontSize="small" color="warning" sx={{ display: 'flex' }} />
+                        <LockIcon fontSize="small" color="warning" titleAccess="Limited access" sx={{ display: 'flex' }} />
                       </Tooltip>
                     )}
                   </Stack>
@@ -223,30 +288,37 @@ export default function UsersPage() {
                   <Chip size="small" label={u.isActive ? t('usr.active') : t('usr.off')} color={u.isActive ? 'success' : 'default'} />
                 </TableCell>
                 <TableCell align="center">
-                  <IconButton size="small" title={t('common.edit')} onClick={() => { setError(''); setEdit({ ...u, additionalRoles: u.additionalRoles ?? [] }); setPhotoPreview(u.photoUrl ?? ''); }}>
-                    <EditIcon fontSize="small" />
-                  </IconButton>
-                  <IconButton size="small" title={t('usr.resetTitle')} onClick={() => { setError(''); setPwFor(u); setPw(''); }}>
-                    <KeyIcon fontSize="small" />
-                  </IconButton>
+                  <Tooltip title={t('common.edit')}>
+                    <IconButton size="small" aria-label={`${t('common.edit')} ${u.name}`} onClick={() => { setError(''); setEdit({ ...u, additionalRoles: u.additionalRoles ?? [] }); setEditInitial(JSON.stringify({ ...u, additionalRoles: u.additionalRoles ?? [] })); setPhotoPreview(u.photoUrl ?? ''); }}>
+                      <EditIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
+                  <Tooltip title={t('usr.resetTitle')}>
+                    <IconButton size="small" aria-label={`${t('usr.resetTitle')}: ${u.name}`} onClick={() => { setError(''); setPwFor(u); setPw(''); }}>
+                      <KeyIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
                   {canImpersonate && u.id !== me?.id && (
                     <Tooltip title={t('usr.viewAsUser')}>
-                      <IconButton size="small" color="warning" onClick={() => handleImpersonate(u)}>
+                      <IconButton size="small" color="warning" aria-label={`${t('usr.viewAsUser')}: ${u.name}`} onClick={() => handleImpersonate(u)}>
                         <VisibilityRoundedIcon fontSize="small" />
                       </IconButton>
                     </Tooltip>
                   )}
-                  <IconButton size="small" color="error" title="Delete user" onClick={() => { setError(''); setDeleteFor(u); }}>
-                    <DeleteIcon fontSize="small" />
-                  </IconButton>
+                  <Tooltip title="Delete user">
+                    <IconButton size="small" color="error" aria-label={`Delete user ${u.name}`} onClick={() => { setError(''); setDeleteFor(u); }}>
+                      <DeleteIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
                 </TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
+        <TablePager {...pg.pager} />
       </Paper>
 
-      {/* เพิ่มผู้ใช้ */}
+      {/* Add user */}
       <Dialog open={createOpen} onClose={() => setCreateOpen(false)} fullWidth maxWidth="sm">
         <DialogTitle>{t('usr.addTitle')}</DialogTitle>
         <DialogContent>
@@ -291,12 +363,12 @@ export default function UsersPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => { setCreateOpen(false); setPhotoPreview(''); }}>{t('common.cancel')}</Button>
-          <Button variant="contained" onClick={create}>{t('common.save')}</Button>
+          <Button variant="contained" onClick={create} disabled={saving}>{t('common.save')}</Button>
         </DialogActions>
       </Dialog>
 
-      {/* แก้ไขผู้ใช้ */}
-      <Dialog open={!!edit} onClose={() => setEdit(null)} fullWidth maxWidth="sm">
+      {/* Edit user */}
+      <Dialog open={!!edit} onClose={guardEdit(() => { setEdit(null); setPhotoPreview(''); })} fullWidth maxWidth="sm">
         <DialogTitle>{t('common.edit')}: {edit?.email}</DialogTitle>
         <DialogContent>
           {edit && (
@@ -332,6 +404,8 @@ export default function UsersPage() {
                 </Box>
                 <Stack spacing={2} flex={1}>
                   <TextField label={t('d.fullName')} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} fullWidth />
+                  <TextField label="Email / Username" value={edit.email} onChange={(e) => setEdit({ ...edit, email: e.target.value })} fullWidth
+                    helperText={edit.employee ? `Linked to employee ${edit.employee.code} — editing the name/email here syncs to the employee automatically` : 'Not linked to an employee yet'} />
                   <TextField select label={t('usr.role')} value={edit.role} onChange={(e) => setEdit({ ...edit, role: e.target.value, additionalRoles: [] })} fullWidth>
                     {ROLES.map((r) => <MenuItem key={r} value={r}>{roleLabel[r]}</MenuItem>)}
                   </TextField>
@@ -397,12 +471,12 @@ export default function UsersPage() {
           )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => { setEdit(null); setPhotoPreview(''); }}>{t('common.cancel')}</Button>
-          <Button variant="contained" onClick={saveEdit}>{t('common.save')}</Button>
+          <Button onClick={guardEdit(() => { setEdit(null); setPhotoPreview(''); })}>{t('common.cancel')}</Button>
+          <Button variant="contained" onClick={saveEdit} disabled={saving}>{t('common.save')}</Button>
         </DialogActions>
       </Dialog>
 
-      {/* รีเซ็ตรหัสผ่าน */}
+      {/* Reset password */}
       <Dialog open={!!pwFor} onClose={() => setPwFor(null)} fullWidth maxWidth="xs">
         <DialogTitle>{t('usr.resetTitle')}: {pwFor?.email}</DialogTitle>
         <DialogContent>
@@ -413,7 +487,7 @@ export default function UsersPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setPwFor(null)}>{t('common.cancel')}</Button>
-          <Button variant="contained" color="warning" onClick={resetPw} disabled={pw.length < 6}>{t('usr.reset')}</Button>
+          <Button variant="contained" color="warning" onClick={resetPw} disabled={pw.length < 6 || saving}>{t('usr.reset')}</Button>
         </DialogActions>
       </Dialog>
 
@@ -429,7 +503,7 @@ export default function UsersPage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setDeleteFor(null)}>{t('common.cancel')}</Button>
-          <Button variant="contained" color="error" onClick={deleteUser}>Delete</Button>
+          <Button variant="contained" color="error" onClick={deleteUser} disabled={saving}>Delete</Button>
         </DialogActions>
       </Dialog>
     </Box>

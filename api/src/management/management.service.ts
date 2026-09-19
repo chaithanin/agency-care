@@ -1,0 +1,476 @@
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { NotificationService } from '../notification/notification.service';
+import { taskAssignedBody, taskAssignedTitle, taskLink } from '../notification/notify-templates';
+import { StorageService, UploadFile } from '../storage/storage.service';
+import { RequestUser } from '../common/current-user.decorator';
+import { TaskStatus } from '@prisma/client';
+
+/** ประเภทงาน + หัวข้อ/checklist อัตโนมัติ (สเปกขั้นตอนที่ 1) */
+export const TASK_CATEGORIES = [
+  { key: 'follow_up_customer', label: 'Follow up customer', title: 'Follow up customer',
+    checklist: ['Call the customer', 'Record the result', 'Set the next follow-up date'] },
+  { key: 'schedule_visit', label: 'Schedule a project visit', title: 'Schedule a project visit',
+    checklist: ['Contact the customer', 'Agree on date and time', 'Confirm the appointment'] },
+  { key: 'verify_payment', label: 'Verify payment', title: 'Verify payment',
+    checklist: ['Check the sender name', 'Check the amount', 'Confirm with Accounting', 'Update the payment status'] },
+  { key: 'prepare_quotation', label: 'Prepare a quotation', title: 'Prepare a quotation',
+    checklist: ['Check the unit and price', 'Apply the discount', 'Send the quotation to the customer'] },
+  { key: 'check_documents', label: 'Check documents', title: 'Check documents',
+    checklist: ['Check the ID / passport', 'Check the address proof', 'Request any missing documents'] },
+  { key: 'prepare_contract', label: 'Prepare a contract', title: 'Prepare a contract',
+    checklist: ['Fill in the customer details', 'Check the contract terms', 'Send it for signature'] },
+  { key: 'approve_discount', label: 'Approve a discount', title: 'Approve a discount',
+    checklist: ['Check the requested discount', 'Compare with the price list', 'Record the decision'] },
+  { key: 'follow_up_agency', label: 'Follow up an agency', title: 'Follow up an agency',
+    checklist: ['Contact the agency', 'Record the conversation', 'Set the next step'] },
+  { key: 'general', label: 'General task', title: 'General task', checklist: [] },
+];
+
+const OPEN: TaskStatus[] = ['pending', 'in_progress', 'waiting', 'submitted'] as TaskStatus[];
+
+// Option A — the Management board shows ONLY tasks assigned through this module: the manager-assign
+// category tags plus the auto-spawned follow-up chain ('followup'). System-generated tasks created by
+// other modules (auto_call, office_visit, …) are EXCLUDED so the KPIs, "Needs your attention" list and
+// task list reflect real manager-assigned work — not the company-wide Sales-automation backlog.
+const MGMT_TAGS: string[] = [...TASK_CATEGORIES.map((c) => c.key), 'followup'];
+const MGMT_TAG_FILTER = { tag: { in: MGMT_TAGS } } as const;
+
+@Injectable()
+export class ManagementService {
+  constructor(private prisma: PrismaService, private notify: NotificationService, private storage: StorageService) {}
+
+  /** Upload a report photo/attachment → { url, name } (Sales attaches evidence to a task report). */
+  async uploadAttachment(file: UploadFile) {
+    const url = await this.storage.save(file, 'tasks');
+    return { url, name: file.originalname };
+  }
+
+  private today(): Date {
+    return new Date(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }));
+  }
+  private addDays(d: Date, n: number) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
+
+  private isManager(user: RequestUser) {
+    return ['manager', 'super_admin', 'admin'].includes(user.role ?? user.activeRole ?? '');
+  }
+  private async myEmployeeId(user: RequestUser) {
+    const e = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
+    return e?.id ?? null;
+  }
+
+  // ── 1. Dashboard ─────────────────────────────────────────────────────────
+  async dashboard() {
+    const today = this.today();
+    const in2 = this.addDays(today, 2);
+    const notClosed = { status: { in: OPEN } };
+
+    const [todayCount, dueSoon, overdue, awaiting] = await Promise.all([
+      this.prisma.task.count({ where: { ...MGMT_TAG_FILTER, ...notClosed, dueDate: today } }),
+      this.prisma.task.count({ where: { ...MGMT_TAG_FILTER, ...notClosed, dueDate: { gt: today, lte: in2 } } }),
+      this.prisma.task.count({ where: { ...MGMT_TAG_FILTER, ...notClosed, dueDate: { lt: today } } }),
+      this.prisma.task.count({ where: { ...MGMT_TAG_FILTER, status: 'submitted' } }),
+    ]);
+
+    // งานที่ต้องจัดการด่วน = เกินกำหนด + รออนุมัติ
+    const urgentRaw = await this.prisma.task.findMany({
+      where: { ...MGMT_TAG_FILTER, OR: [{ ...notClosed, dueDate: { lt: today } }, { status: 'submitted' }] },
+      include: { assignedTo: { select: { name: true } } },
+      orderBy: [{ dueDate: 'asc' }],
+      take: 12,
+    });
+    const urgent = urgentRaw.map((t) => this.shape(t, today));
+
+    return { date: today.toISOString().slice(0, 10), kpi: { today: todayCount, dueSoon, overdue, awaiting }, urgent, team: await this.team() };
+  }
+
+  private shape(t: any, today: Date, creators?: { name: Map<string, string>; pos: Map<string, string> }) {
+    const overdueDays = t.dueDate && t.status !== 'done' && t.status !== 'cancelled'
+      ? Math.floor((today.getTime() - new Date(t.dueDate).getTime()) / 86400000) : 0;
+    return {
+      id: t.id, title: t.title, status: t.status, priority: t.priority,
+      assignee: t.assignedTo?.name ?? null,
+      assigneePosition: t.assignedTo?.jobPosition?.name ?? this.posLabel(t.assignedTo?.position) ?? null,
+      // ใครเป็นคน assign งานนี้ (createdById → user + ตำแหน่ง)
+      assignedBy: t.createdById ? (creators?.name.get(t.createdById) ?? null) : null,
+      assignedByPosition: t.createdById ? (creators?.pos.get(t.createdById) ?? null) : null,
+      dueDate: t.dueDate,
+      projectName: t.projectName, unitNo: t.unitNo, customerName: t.customerName,
+      overdueDays: overdueDays > 0 ? overdueDays : 0,
+      submittedAt: t.submittedAt,
+    };
+  }
+
+  private posLabel(p?: string | null): string | null {
+    if (!p) return null;
+    return String(p).replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+
+  // ดึงชื่อ + ตำแหน่ง ของผู้ assign (createdById = user id) แบบ batch
+  private async loadCreators(createdByIds: (string | null | undefined)[]) {
+    const ids = [...new Set(createdByIds.filter(Boolean))] as string[];
+    const name = new Map<string, string>();
+    const pos = new Map<string, string>();
+    if (!ids.length) return { name, pos };
+    const [users, emps] = await Promise.all([
+      this.prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
+      this.prisma.employee.findMany({ where: { userId: { in: ids } }, select: { userId: true, position: true, jobPosition: { select: { name: true } } } }),
+    ]);
+    for (const u of users) name.set(u.id, u.name);
+    for (const e of emps) if (e.userId) pos.set(e.userId, e.jobPosition?.name ?? this.posLabel(e.position) ?? '');
+    return { name, pos };
+  }
+
+  // ── 2. Team workload ─────────────────────────────────────────────────────
+  async team() {
+    const today = this.today();
+    // Management board = คนจากแผนก Management เท่านั้น (ไม่รวมทีม Sales)
+    // departmentId ยังไม่ถูกตั้งในข้อมูลเดิม → รองรับทั้ง department=Management และตำแหน่งระดับบริหาร
+    const mgmtDept = await this.prisma.department
+      .findFirst({ where: { code: 'MANAGEMENT' }, select: { id: true } })
+      .catch(() => null);
+    const emps = await this.prisma.employee.findMany({
+      where: {
+        isActive: true,
+        OR: [
+          ...(mgmtDept ? [{ departmentId: mgmtDept.id }] : []),
+          { position: { in: ['businessman', 'agency_support_manager'] as never } },
+        ],
+      },
+      select: { id: true, name: true, position: true, userId: true, photoUrl: true,
+        user: { select: { photoUrl: true } } },
+      orderBy: { name: 'asc' },
+    });
+    if (!emps.length) return [];
+    const ids = emps.map((e) => e.id);
+    const [tasks, leaves] = await Promise.all([
+      this.prisma.task.findMany({
+        where: { ...MGMT_TAG_FILTER, assignedToId: { in: ids }, status: { in: OPEN } },
+        select: { assignedToId: true, status: true, dueDate: true },
+      }),
+      this.prisma.leaveRequest.findMany({
+        where: { employeeId: { in: ids }, status: 'approved', startDate: { lte: today }, endDate: { gte: today } },
+        select: { employeeId: true },
+      }).catch(() => [] as { employeeId: string }[]),
+    ]);
+    const onLeave = new Set(leaves.map((l) => l.employeeId));
+    return emps.map((e) => {
+      const mine = tasks.filter((t) => t.assignedToId === e.id);
+      const active = mine.length;
+      const todayCount = mine.filter((t) => t.dueDate && new Date(t.dueDate).getTime() === today.getTime()).length;
+      const overdue = mine.filter((t) => t.dueDate && new Date(t.dueDate) < today).length;
+      const waiting = mine.filter((t) => t.status === 'waiting').length;
+      const workload = onLeave.has(e.id) ? 'on_leave'
+        : active === 0 ? 'available' : active <= 3 ? 'normal' : active <= 6 ? 'busy' : 'overloaded';
+      return { employeeId: e.id, name: e.name, position: e.position ?? '', userId: e.userId,
+        // รูปเก็บอยู่ที่ User เป็นหลัก Employee.photoUrl ยังว่าง
+        photoUrl: e.photoUrl || e.user?.photoUrl || null,
+        active, today: todayCount, overdue, waiting, workload };
+    });
+  }
+
+  // ── 3. Task list ─────────────────────────────────────────────────────────
+  async list(user: RequestUser, filter = 'all', search = '') {
+    const today = this.today();
+    // Option A — the Management task list is scoped to manager-assigned tasks (see MGMT_TAGS).
+    const where: any = { ...MGMT_TAG_FILTER };
+    if (!this.isManager(user)) {
+      const empId = await this.myEmployeeId(user);
+      where.assignedToId = empId ?? '__none__';
+    }
+    if (filter === 'today') { where.status = { in: OPEN }; where.dueDate = today; }
+    else if (filter === 'overdue') { where.status = { in: OPEN }; where.dueDate = { lt: today }; }
+    else if (filter === 'awaiting') where.status = 'submitted';
+    else if (filter === 'done') where.status = 'done';
+    else where.status = { notIn: ['cancelled'] };
+
+    if (search.trim()) {
+      const q = search.trim();
+      where.OR = [
+        { title: { contains: q, mode: 'insensitive' } },
+        { customerName: { contains: q, mode: 'insensitive' } },
+        { projectName: { contains: q, mode: 'insensitive' } },
+        { unitNo: { contains: q, mode: 'insensitive' } },
+        { assignedTo: { name: { contains: q, mode: 'insensitive' } } },
+      ];
+    }
+    const rows = await this.prisma.task.findMany({
+      where, include: { assignedTo: { select: { name: true, position: true, jobPosition: { select: { name: true } } } } },
+      orderBy: [{ dueDate: 'asc' }, { createdAt: 'desc' }], take: 300,
+    });
+    const creators = await this.loadCreators(rows.map((r) => r.createdById));
+    return rows.map((t) => this.shape(t, today, creators));
+  }
+
+  /** งานของฉัน — เรียงตามสเปก: เกินกำหนด → เร่งด่วน → วันนี้ → พรุ่งนี้ → อื่น ๆ */
+  async myTasks(user: RequestUser) {
+    const empId = await this.myEmployeeId(user);
+    if (!empId) return [];
+    const today = this.today();
+    const rows = await this.prisma.task.findMany({
+      where: { assignedToId: empId, status: { in: OPEN } },
+      include: { assignedTo: { select: { name: true, position: true, jobPosition: { select: { name: true } } } } },
+      take: 300,
+    });
+    const creators = await this.loadCreators(rows.map((r) => r.createdById));
+    const rank = (t: any) => {
+      if (t.dueDate && new Date(t.dueDate) < today) return 0;              // เกินกำหนด
+      if (t.priority === 'urgent') return 1;                               // เร่งด่วน
+      if (t.dueDate && new Date(t.dueDate).getTime() === today.getTime()) return 2; // วันนี้
+      if (t.dueDate && new Date(t.dueDate).getTime() === this.addDays(today, 1).getTime()) return 3;
+      return 4;
+    };
+    return rows.sort((a, b) => rank(a) - rank(b) || (new Date(a.dueDate ?? 0).getTime() - new Date(b.dueDate ?? 0).getTime()))
+      .map((t) => this.shape(t, today, creators));
+  }
+
+  async get(user: RequestUser, id: string) {
+    const t = await this.prisma.task.findUnique({
+      where: { id },
+      include: {
+        assignedTo: { select: { id: true, name: true, position: true, jobPosition: { select: { name: true } } } },
+        agency: { select: { name: true } },
+      },
+    });
+    if (!t) throw new NotFoundException('Task not found');
+    await this.assertTaskAccess(user, t, 'view');
+    const today = this.today();
+    const creators = await this.loadCreators([t.createdById]);
+    return {
+      ...this.shape(t, today, creators),
+      description: t.description, checklist: (t.checklist as any) ?? [], report: (t.report as any) ?? null, agencyName: t.agency?.name ?? null,
+      assigneeId: t.assignedTo?.id,
+      assigneePosition: t.assignedTo?.jobPosition?.name ?? this.posLabel(t.assignedTo?.position),
+      rejectReason: t.rejectReason, startedAt: t.startedAt, approvedAt: t.approvedAt,
+      createdAt: t.createdAt, tag: t.tag,
+    };
+  }
+
+  // ── 4. Assign ────────────────────────────────────────────────────────────
+  async assign(user: RequestUser, dto: {
+    category?: string; title?: string; assignedToId: string; dueDate?: string;
+    priority?: string; projectName?: string; unitNo?: string; customerName?: string;
+    description?: string; agencyId?: string; checklist?: string[];
+  }) {
+    if (!this.isManager(user) && (user.role ?? user.activeRole) !== 'closer') {
+      // Agency Support / Agency Support Manager (ตาม position) สร้าง & มอบหมายงานได้
+      const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { position: true } }).catch(() => null);
+      if (!['agency_support', 'agency_support_manager'].includes(emp?.position ?? '')) {
+        throw new ForbiddenException('Only Management, Team Leader, or Agency Support can assign tasks');
+      }
+    }
+    if (!dto.assignedToId) throw new BadRequestException('Please choose who is responsible');
+    const cat = TASK_CATEGORIES.find((c) => c.key === dto.category) ?? TASK_CATEGORIES[TASK_CATEGORIES.length - 1];
+    const title = (dto.title || cat.title).trim();
+    if (!title) throw new BadRequestException('Please enter the task title');
+
+    const emp = await this.prisma.employee.findUnique({ where: { id: dto.assignedToId }, select: { id: true, name: true, userId: true } });
+    if (!emp) throw new NotFoundException('Employee not found');
+
+    const checklist = (dto.checklist?.length ? dto.checklist : cat.checklist).map((text) => ({ text, done: false }));
+    const task = await this.prisma.task.create({
+      data: {
+        title, description: dto.description ?? null,
+        assignedToId: dto.assignedToId, assigneeIds: [dto.assignedToId],
+        dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
+        priority: (['urgent', 'high', 'medium'].includes(dto.priority ?? '') ? dto.priority : 'medium') as never,
+        status: 'pending', type: 'manual', tag: cat.key,
+        projectName: dto.projectName ?? null, unitNo: dto.unitNo ?? null, customerName: dto.customerName ?? null,
+        agencyId: dto.agencyId ?? null, createdById: user.id,
+        checklist: checklist as never,
+      },
+    });
+    if (emp.userId) {
+      const assigner = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { name: true } }).catch(() => null);
+      const body = taskAssignedBody({
+        title, description: dto.description ?? null,
+        assignerName: assigner?.name ?? null, assigneeNames: [emp.name],
+        assignedAt: task.createdAt, dueDate: task.dueDate,
+      });
+      await this.notify.createInApp(emp.userId, taskAssignedTitle, body, 'task_assigned', taskLink(task.id)).catch(() => {});
+    }
+    return task;
+  }
+
+  // ── 5. Work flow ─────────────────────────────────────────────────────────
+  private async load(id: string) {
+    const t = await this.prisma.task.findUnique({ where: { id } });
+    if (!t) throw new NotFoundException('Task not found');
+    return t;
+  }
+
+  /**
+   * สิทธิ์เข้าถึง Task ระดับ record:
+   *   - Management (manager/super_admin/admin) → ทำได้ทุกอย่าง
+   *   - ผู้รับผิดชอบงาน (assignee) → เริ่ม/พัก/ส่ง/ติ๊ก checklist/ดู ได้
+   *   - ผู้สร้างงาน → ดูได้ (view เท่านั้น)
+   *   - อื่น ๆ → Forbidden
+   */
+  private async assertTaskAccess(
+    user: RequestUser,
+    task: { assignedToId?: string | null; assigneeIds?: string[] | null; createdById?: string | null },
+    action: 'view' | 'act',
+  ) {
+    if (this.isManager(user)) return;
+    const empId = await this.myEmployeeId(user);
+    const assignees = ((task.assigneeIds && task.assigneeIds.length ? task.assigneeIds : [task.assignedToId]) ?? [])
+      .filter(Boolean) as string[];
+    if (empId && assignees.includes(empId)) return;
+    if (action === 'view' && task.createdById && task.createdById === user.id) return;
+    throw new ForbiddenException(
+      action === 'view' ? 'You do not have access to this task' : 'You can only act on tasks assigned to you',
+    );
+  }
+
+  async start(user: RequestUser, id: string) {
+    const t = await this.load(id);
+    await this.assertTaskAccess(user, t, 'act');
+    return this.prisma.task.update({ where: { id }, data: { status: 'in_progress', startedAt: new Date(), rejectReason: null } });
+  }
+
+  async setWaiting(user: RequestUser, id: string, reason?: string) {
+    const t = await this.load(id);
+    await this.assertTaskAccess(user, t, 'act');
+    return this.prisma.task.update({ where: { id }, data: { status: 'waiting', reason: reason ?? null } });
+  }
+
+  /** Sales บันทึกรายงานการทำงาน (ก่อน submit) */
+  async saveReport(user: RequestUser, id: string, report: Record<string, unknown>) {
+    const t = await this.load(id);
+    await this.assertTaskAccess(user, t, 'act');
+    const cur = (t.report as Record<string, unknown>) ?? {};
+    return this.prisma.task.update({ where: { id }, data: { report: { ...cur, ...report } as never } });
+  }
+
+  async submit(user: RequestUser, id: string) {
+    const t = await this.load(id);
+    await this.assertTaskAccess(user, t, 'act');
+    // Step 3 — บังคับข้อมูลก่อนส่งตรวจ (คุณภาพงาน)
+    const r = (t.report as Record<string, any>) ?? {};
+    const missing: string[] = [];
+    if (!String(r.discussionSummary ?? '').trim()) missing.push('Discussion Summary');
+    if (!String(r.customerFeedback ?? '').trim()) missing.push('Customer Feedback');
+    if (!String(r.visitResult ?? '').trim()) missing.push('Visit Result');
+    if (!r.nextFollowUpDate) missing.push('Next Follow-up Date');
+    if (!(Array.isArray(r.tags) && r.tags.length)) missing.push('at least 1 Tag');
+    if (missing.length) throw new BadRequestException(`Please complete before submitting: ${missing.join(', ')}`);
+    const updated = await this.prisma.task.update({ where: { id }, data: { status: 'submitted', submittedAt: new Date() } });
+    // แจ้ง Management ว่ามีงานรออนุมัติ
+    const mgrs = await this.prisma.user.findMany({ where: { role: { in: ['manager', 'super_admin', 'admin'] as never }, isActive: true }, select: { id: true } });
+    const who = await this.prisma.employee.findUnique({ where: { id: t.assignedToId }, select: { name: true } });
+    for (const m of mgrs) {
+      await this.notify.createInApp(m.id, '🟣 Task waiting for approval',
+        `${who?.name ?? ''} submitted: ${t.title}`, 'task_submitted', `/management/tasks/${id}`).catch(() => {});
+    }
+    return updated;
+  }
+
+  async approve(user: RequestUser, id: string) {
+    if (!this.isManager(user)) throw new ForbiddenException('Only Management can approve');
+    const t = await this.load(id);
+    const updated = await this.prisma.task.update({
+      where: { id }, data: { status: 'done', doneAt: new Date(), approvedAt: new Date(), approvedById: user.id, rejectReason: null },
+    });
+    const emp = await this.prisma.employee.findUnique({ where: { id: t.assignedToId }, select: { userId: true } });
+    if (emp?.userId) {
+      await this.notify.createInApp(emp.userId, '✅ Task approved', `${t.title} — approved and closed`, 'task_approved', `/management/tasks/${id}`).catch(() => {});
+    }
+    // Auto-create the next follow-up activity from the approved report (if a date was set).
+    await this.spawnNextFollowUp(t, user).catch(() => {});
+    return updated;
+  }
+
+  /**
+   * On approval, if the report carried a Next Follow-up Date, open a follow-up Task
+   * for the same assignee carrying the customer/deal/agency context. Idempotent per
+   * (assignee + dueDate + source task) so re-approval never duplicates.
+   */
+  private async spawnNextFollowUp(t: any, approver: RequestUser) {
+    const r = (t.report as Record<string, any>) ?? {};
+    const raw = r.nextFollowUpDate;
+    if (!raw) return;
+    const due = new Date(raw);
+    if (isNaN(due.getTime())) return;
+    const title = `Follow-up: ${t.customerName || t.title}`;
+    const existing = await this.prisma.task.findFirst({
+      where: { assignedToId: t.assignedToId, tag: 'followup', dueDate: due, title, status: { in: ['pending', 'in_progress', 'waiting'] } },
+      select: { id: true },
+    });
+    if (existing) return;
+    const created = await this.prisma.task.create({
+      data: {
+        title,
+        description: r.visitResult ? `Continue from: ${String(r.visitResult).slice(0, 300)}` : null,
+        dueDate: due,
+        priority: 'medium',
+        status: 'pending',
+        type: 'manual',
+        tag: 'followup',
+        assignedToId: t.assignedToId,
+        assigneeIds: [t.assignedToId],
+        agencyId: t.agencyId ?? null,
+        dealId: t.dealId ?? null,
+        customerName: t.customerName ?? null,
+        projectName: t.projectName ?? null,
+        unitNo: t.unitNo ?? null,
+        createdById: approver.id,
+      },
+    });
+    const emp = await this.prisma.employee.findUnique({ where: { id: t.assignedToId }, select: { userId: true } });
+    if (emp?.userId) {
+      await this.notify.createInApp(emp.userId, '🔁 Next follow-up scheduled',
+        `${title} — due ${due.toISOString().slice(0, 10)}`, 'task_followup', `/management/tasks/${created.id}`).catch(() => {});
+    }
+    return created;
+  }
+
+  async reject(user: RequestUser, id: string, reason: string) {
+    if (!this.isManager(user)) throw new ForbiddenException('Only Management can send a task back');
+    if (!reason?.trim()) throw new BadRequestException('Please give a reason so the team knows what to fix');
+    const t = await this.load(id);
+    const updated = await this.prisma.task.update({
+      where: { id }, data: { status: 'in_progress', rejectReason: reason.trim(), submittedAt: null },
+    });
+    const emp = await this.prisma.employee.findUnique({ where: { id: t.assignedToId }, select: { userId: true } });
+    if (emp?.userId) {
+      await this.notify.createInApp(emp.userId, '↩️ Task sent back for revision', `${t.title} — ${reason.trim()}`, 'task_rejected', `/management/tasks/${id}`).catch(() => {});
+    }
+    return updated;
+  }
+
+  async toggleChecklist(user: RequestUser, id: string, index: number) {
+    const t = await this.load(id);
+    await this.assertTaskAccess(user, t, 'act');
+    const list = Array.isArray(t.checklist) ? [...(t.checklist as any[])] : [];
+    if (!list[index]) throw new BadRequestException('Checklist item not found');
+    list[index] = { ...list[index], done: !list[index].done };
+    return this.prisma.task.update({ where: { id }, data: { checklist: list as never } });
+  }
+
+  /** เปลี่ยนผู้รับผิดชอบ / วันกำหนดเสร็จ (Management) */
+  async reassign(user: RequestUser, id: string, dto: { assignedToId?: string; dueDate?: string }) {
+    if (!this.isManager(user)) throw new ForbiddenException('Only Management can change this');
+    const t = await this.load(id);
+    const data: any = {};
+    if (dto.assignedToId) { data.assignedToId = dto.assignedToId; data.assigneeIds = [dto.assignedToId]; }
+    if (dto.dueDate !== undefined) data.dueDate = dto.dueDate ? new Date(dto.dueDate) : null;
+    const updated = await this.prisma.task.update({ where: { id }, data });
+    if (dto.assignedToId && dto.assignedToId !== t.assignedToId) {
+      const [emp, assigner] = await Promise.all([
+        this.prisma.employee.findUnique({ where: { id: dto.assignedToId }, select: { name: true, userId: true } }),
+        this.prisma.employee.findFirst({ where: { userId: user.id }, select: { name: true } }).catch(() => null),
+      ]);
+      if (emp?.userId) {
+        const body = taskAssignedBody({
+          title: t.title, description: t.description,
+          assignerName: assigner?.name ?? null, assigneeNames: [emp.name],
+          assignedAt: new Date(), dueDate: updated.dueDate,
+        });
+        await this.notify.createInApp(emp.userId, '📋 Task transferred to you', body, 'task_assigned', taskLink(id)).catch(() => {});
+      }
+    }
+    return updated;
+  }
+
+  categories() { return TASK_CATEGORIES.map(({ key, label, checklist }) => ({ key, label, checklist })); }
+}

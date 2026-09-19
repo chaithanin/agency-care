@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>User, Permission &amp; Employee Management Guide — Agency Care</title>
+<style>
+:root{
+  --ink:#1f2733; --ink-soft:#4b5563; --paper:#f7f5f1; --card:#ffffff;
+  --line:#e4e0d7; --line-strong:#cfc9bb;
+  --accent:#1f7a8c; --accent-soft:#e4f1f3;
+  --manager:#7c4dff; --closer:#e08a00; --sales:#1f7a8c; --superadmin:#c0392b;
+  --danger:#c0392b; --danger-soft:#fbeae8; --ok:#2e7d52; --warn:#b7791f; --warn-soft:#fbf3e2;
+  --code-bg:#f0ece3;
+  --shadow:0 1px 2px rgba(31,39,51,.06),0 6px 20px rgba(31,39,51,.05);
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --ink:#e7e9ee; --ink-soft:#a4adba; --paper:#12151a; --card:#1a1f27;
+    --line:#2a313c; --line-strong:#3a434f;
+    --accent:#5bc0d4; --accent-soft:#16323a;
+    --manager:#b39dff; --closer:#f0b048; --sales:#5bc0d4; --superadmin:#ef7a6c;
+    --danger:#ef7a6c; --danger-soft:#3a201d; --ok:#66bb8a; --warn:#e0b062; --warn-soft:#332a17;
+    --code-bg:#222833;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 6px 22px rgba(0,0,0,.35);
+  }
+}
+:root[data-theme="dark"]{
+  --ink:#e7e9ee; --ink-soft:#a4adba; --paper:#12151a; --card:#1a1f27;
+  --line:#2a313c; --line-strong:#3a434f; --accent:#5bc0d4; --accent-soft:#16323a;
+  --manager:#b39dff; --closer:#f0b048; --sales:#5bc0d4; --superadmin:#ef7a6c;
+  --danger:#ef7a6c; --danger-soft:#3a201d; --ok:#66bb8a; --warn:#e0b062; --warn-soft:#332a17;
+  --code-bg:#222833; --shadow:0 1px 2px rgba(0,0,0,.4),0 6px 22px rgba(0,0,0,.35);
+}
+:root[data-theme="light"]{
+  --ink:#1f2733; --ink-soft:#4b5563; --paper:#f7f5f1; --card:#ffffff;
+  --line:#e4e0d7; --line-strong:#cfc9bb; --accent:#1f7a8c; --accent-soft:#e4f1f3;
+  --manager:#7c4dff; --closer:#e08a00; --sales:#1f7a8c; --superadmin:#c0392b;
+  --danger:#c0392b; --danger-soft:#fbeae8; --ok:#2e7d52; --warn:#b7791f; --warn-soft:#fbf3e2;
+  --code-bg:#f0ece3; --shadow:0 1px 2px rgba(31,39,51,.06),0 6px 20px rgba(31,39,51,.05);
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0; background:var(--paper); color:var(--ink);
+  font-family:"Segoe UI","Inter","Noto Sans",system-ui,-apple-system,sans-serif;
+  font-size:16px; line-height:1.62; letter-spacing:.1px;
+}
+.wrap{max-width:940px; margin:0 auto; padding:0 22px}
+a{color:var(--accent)}
+code,.mono{font-family:"SFMono-Regular",Consolas,"JetBrains Mono",Menlo,monospace; font-size:.86em}
+code{background:var(--code-bg); padding:.12em .42em; border-radius:5px; white-space:nowrap}
+
+header.top{
+  background:linear-gradient(180deg,var(--accent-soft),transparent);
+  border-bottom:1px solid var(--line); padding:44px 0 28px;
+}
+.eyebrow{font-size:12.5px; font-weight:700; letter-spacing:.16em; text-transform:uppercase; color:var(--accent); margin:0 0 10px}
+h1{font-size:clamp(26px,4.4vw,38px); line-height:1.16; margin:0 0 12px; text-wrap:balance; font-weight:800}
+.lede{font-size:17px; color:var(--ink-soft); max-width:66ch; margin:0}
+.meta-row{display:flex; flex-wrap:wrap; gap:8px 16px; margin-top:18px; font-size:13px; color:var(--ink-soft)}
+.meta-row b{color:var(--ink); font-weight:700}
+
+nav.toc{position:sticky; top:0; z-index:5; background:var(--paper); border-bottom:1px solid var(--line); padding:11px 0}
+nav.toc .wrap{display:flex; flex-wrap:wrap; gap:6px}
+nav.toc a{font-size:13px; text-decoration:none; color:var(--ink-soft); padding:4px 11px; border:1px solid var(--line); border-radius:999px; white-space:nowrap}
+nav.toc a:hover{border-color:var(--accent); color:var(--accent)}
+
+section{padding:36px 0 6px; border-bottom:1px solid var(--line)}
+h2{font-size:23px; font-weight:800; margin:0 0 6px; scroll-margin-top:64px; display:flex; align-items:baseline; gap:12px}
+h2 .num{font-size:14px; color:var(--accent); font-weight:800; font-variant-numeric:tabular-nums}
+h3{font-size:17px; font-weight:700; margin:26px 0 8px}
+p{margin:10px 0}
+.section-sub{color:var(--ink-soft); margin:0 0 8px; max-width:70ch}
+
+.card{background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px 20px; box-shadow:var(--shadow); margin:16px 0}
+
+.chip{display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:700; padding:2px 10px; border-radius:999px; border:1px solid; white-space:nowrap; line-height:1.7}
+.chip::before{content:""; width:7px; height:7px; border-radius:50%; background:currentColor}
+.c-manager{color:var(--manager); border-color:var(--manager); background:color-mix(in srgb,var(--manager) 12%,transparent)}
+.c-super{color:var(--superadmin); border-color:var(--superadmin); background:color-mix(in srgb,var(--superadmin) 12%,transparent)}
+.c-closer{color:var(--closer); border-color:var(--closer); background:color-mix(in srgb,var(--closer) 12%,transparent)}
+.c-sales{color:var(--sales); border-color:var(--sales); background:color-mix(in srgb,var(--sales) 12%,transparent)}
+
+.tbl-scroll{overflow-x:auto; margin:14px 0; border:1px solid var(--line); border-radius:12px}
+table{border-collapse:collapse; width:100%; font-size:14px; min-width:520px}
+th,td{text-align:left; padding:10px 13px; border-bottom:1px solid var(--line); vertical-align:top}
+thead th{background:var(--code-bg); font-weight:700; font-size:12.5px; letter-spacing:.03em; position:sticky; top:0}
+tbody tr:last-child td{border-bottom:none}
+td.center,th.center{text-align:center}
+.yes{color:var(--ok); font-weight:800}
+.no{color:var(--ink-soft); opacity:.5}
+.partial{color:var(--warn); font-weight:700}
+.mtd{color:var(--ink-soft); font-size:13px}
+
+.m{font-family:monospace; font-size:11.5px; font-weight:700; padding:1px 7px; border-radius:5px; letter-spacing:.03em}
+.m.get{background:color-mix(in srgb,var(--sales) 18%,transparent); color:var(--sales)}
+.m.post{background:color-mix(in srgb,var(--ok) 20%,transparent); color:var(--ok)}
+.m.patch{background:color-mix(in srgb,var(--closer) 20%,transparent); color:var(--closer)}
+.m.del{background:var(--danger-soft); color:var(--danger)}
+
+ol.steps{counter-reset:s; list-style:none; padding:0; margin:12px 0}
+ol.steps>li{counter-increment:s; position:relative; padding:6px 0 6px 40px; margin:0}
+ol.steps>li::before{content:counter(s); position:absolute; left:0; top:5px; width:26px; height:26px; border-radius:50%; background:var(--accent); color:#fff; font-size:13px; font-weight:800; display:grid; place-items:center}
+ul.tick{list-style:none; padding:0; margin:10px 0}
+ul.tick li{padding:3px 0 3px 26px; position:relative}
+ul.tick li::before{content:"›"; position:absolute; left:6px; top:2px; color:var(--accent); font-weight:800}
+
+.note{border-left:3px solid var(--accent); background:var(--accent-soft); padding:12px 16px; border-radius:0 10px 10px 0; margin:14px 0; font-size:14.5px}
+.warnbox{border-left:3px solid var(--warn); background:var(--warn-soft); padding:12px 16px; border-radius:0 10px 10px 0; margin:14px 0; font-size:14.5px}
+.danger{border-left:3px solid var(--danger); background:var(--danger-soft); padding:12px 16px; border-radius:0 10px 10px 0; margin:14px 0; font-size:14.5px}
+.note b,.warnbox b,.danger b{font-weight:800}
+
+.grid2{display:grid; grid-template-columns:1fr 1fr; gap:16px}
+@media(max-width:680px){.grid2{grid-template-columns:1fr}}
+.kv{display:grid; grid-template-columns:auto 1fr; gap:2px 14px; font-size:14px; margin:8px 0}
+.kv dt{color:var(--ink-soft)}
+.kv dd{margin:0; font-weight:600}
+
+footer{padding:30px 0 60px; color:var(--ink-soft); font-size:13px}
+.pathline{font-size:13px; color:var(--ink-soft); margin:2px 0 0}
+.pathline b{color:var(--ink)}
+
+@media print{
+  nav.toc{display:none} header.top{background:none}
+  body{font-size:12px} .card,section{break-inside:avoid} .tbl-scroll{overflow:visible}
+  a{color:var(--ink)}
+}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <p class="eyebrow">Agency Care · Administrator Guide</p>
+    <h1>Managing Users, Permissions &amp; Employees</h1>
+    <p class="lede">A reference for every operation — create, delete, edit, review, and change — across user accounts (Users), access control (Roles &amp; Permissions), and employee records (Employees), at every permission level.</p>
+    <div class="meta-row">
+      <span><b>Audience:</b> Manager · Super Admin · Team Leader (Closer)</span>
+      <span><b>Where:</b> Settings → Users / Employees</span>
+      <span><b>Updated:</b> 09 Jul 2026</span>
+    </div>
+  </div>
+</header>
+
+<nav class="toc">
+  <div class="wrap">
+    <a href="#concept">1 · Core Concept</a>
+    <a href="#roles">2 · The 4 Roles</a>
+    <a href="#switch">3 · Role Switch / Impersonate</a>
+    <a href="#users">4 · Managing Users</a>
+    <a href="#employees">5 · Managing Employees</a>
+    <a href="#scoping">6 · Data Visibility</a>
+    <a href="#matrix">7 · Permission Matrix</a>
+    <a href="#recipes">8 · Common Tasks</a>
+    <a href="#trouble">9 · Troubleshooting</a>
+  </div>
+</nav>
+
+<main class="wrap">
+
+<!-- 1 -->
+<section id="concept">
+  <h2><span class="num">01</span> Core Concept: User ≠ Employee</h2>
+  <p class="section-sub">The system separates the “login account” from the “employee record” — they are two different things, linked one‑to‑one. Understanding this is the key to everything in this guide.</p>
+  <div class="grid2">
+    <div class="card">
+      <h3 style="margin-top:0">👤 User — the login account</h3>
+      <p class="mtd" style="margin-top:0">Used to sign in; holds the system <b>role</b></p>
+      <dl class="kv">
+        <dt>email</dt><dd>Username (if it has no <code>@</code>, the system appends <code>@agencycare.local</code>)</dd>
+        <dt>password</dt><dd>At least 6 characters (stored hashed with argon2)</dd>
+        <dt>role</dt><dd>Primary role — controls which menus/actions are allowed</dd>
+        <dt>isActive</dt><dd>Enable/disable the account</dd>
+      </dl>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">🧑‍💼 Employee — the staff record</h3>
+      <p class="mtd" style="margin-top:0">The field identity; holds <b>position</b>, team, and the agencies they manage</p>
+      <dl class="kv">
+        <dt>code</dt><dd>Employee code (unique, e.g. <code>SALE-Taisa</code>)</dd>
+        <dt>position</dt><dd>Job position (see §2) — not the same as role</dd>
+        <dt>teamId</dt><dd>Team membership (defines a Closer’s scope)</dd>
+        <dt>userId</dt><dd>Links to a User — connects the employee to a login account</dd>
+      </dl>
+    </div>
+  </div>
+  <div class="note"><b>Why link userId?</b> The system decides “whose data you can see” from the Employee of the signed‑in user, resolved via <code>employee.userId = user.id</code>. If a salesperson has an account but is <b>not</b> linked to an Employee, the system won’t know which agencies they manage → they see empty data. Always link when creating a new salesperson.</div>
+  <p><b>position ≠ role:</b> <code>position</code> is the job function (grouping, reporting line); <code>role</code> is the system permission (menu/button access). An employee with position=sales can be given role=closer to see the whole team — the two are not linked automatically.</p>
+</section>
+
+<!-- 2 -->
+<section id="roles">
+  <h2><span class="num">02</span> The Four Roles</h2>
+  <p class="section-sub">There are four roles, ranked from highest to lowest authority. <b>Manager</b> and <b>Super Admin</b> bypass every permission check, while Closer and Sales are restricted as specified per menu.</p>
+  <div class="tbl-scroll">
+  <table>
+    <thead><tr><th>Role</th><th>Description</th><th>Data scope</th><th>Manage users/employees</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><span class="chip c-manager">manager</span></td>
+        <td>Manager — highest authority, access to everything</td>
+        <td>Whole company</td>
+        <td class="yes">Full access</td>
+      </tr>
+      <tr>
+        <td><span class="chip c-super">super_admin</span></td>
+        <td>System administrator — equivalent to manager (bypasses all checks)</td>
+        <td>Whole company</td>
+        <td class="yes">Full access</td>
+      </tr>
+      <tr>
+        <td><span class="chip c-closer">closer</span></td>
+        <td>Team leader — closes deals, oversees the team’s work quality</td>
+        <td>Own <b>team</b> only</td>
+        <td class="partial">Employees yes · Users no</td>
+      </tr>
+      <tr>
+        <td><span class="chip c-sales">sales</span></td>
+        <td>Field sales — manages agencies, visits, finds new customers</td>
+        <td><b>Own records</b> only</td>
+        <td class="no">No</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="warnbox"><b>About the word “admin”:</b> some code uses <code>@Roles('admin')</code>, but there is <b>no</b> actual role named admin. The effect is that such menus open only to manager/super_admin (via bypass). To let someone manage users, set their role to <b>manager</b> or <b>super_admin</b>.</div>
+
+  <h3>Employee Position — a separate set from role</h3>
+  <div class="tbl-scroll">
+  <table>
+    <thead><tr><th>position</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code>sales</code></td><td>Sales — manages agencies, visits, finds new customers, drives sales</td></tr>
+      <tr><td><code>closer</code></td><td>Closer — closes deals, tracks performance, oversees quality</td></tr>
+      <tr><td><code>agency_support</code></td><td>Agency Support — supports agency operations</td></tr>
+      <tr><td><code>agency_support_manager</code></td><td>Head of support (management level)</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<!-- 3 -->
+<section id="switch">
+  <h2><span class="num">03</span> Additional Roles · Role Switch · Impersonate</h2>
+
+  <h3>Additional roles &amp; switching within a session</h3>
+  <p class="section-sub">A single user can be given several <b>additional roles</b> so they can “switch views” while working — e.g. a leader who wants to see the salesperson’s screen.</p>
+  <div class="danger"><b>Important — switching does NOT grant real permissions:</b> a switch only changes <code>activeRole</code>, which affects <b>on‑screen display / data scope</b> only. Server‑side permission checks always use the real <code>role</code>. So a salesperson who switches to “manager” view does not gain manager rights — they will see the menus but cannot perform restricted actions.</div>
+  <ul class="tick">
+    <li>Grant additional roles: <b>Users</b> page → edit user → tick “Additional roles (switchable in session)”</li>
+    <li>Switch while working: the user switches role from the top navigation bar</li>
+    <li>Change the primary role → the system clears additionalRoles and syncs <code>activeRole</code> to the new role automatically</li>
+  </ul>
+
+  <h3>Impersonate — act as another user</h3>
+  <p class="section-sub">Manager/super_admin only. Used to view the system “as that user” to verify what a salesperson sees or diagnose permission issues.</p>
+  <ul class="tick">
+    <li>Start: <b>Users</b> page → impersonate button (available when not already impersonating)</li>
+    <li>Exit: click “Stop impersonation” in the top navigation bar to return to yourself</li>
+  </ul>
+</section>
+
+<!-- 4 -->
+<section id="users">
+  <h2><span class="num">04</span> Managing Users</h2>
+  <p class="pathline"><b>Menu:</b> Settings → Users &nbsp;·&nbsp; <b>Route:</b> <code>/users</code> &nbsp;·&nbsp; <b>Access:</b> <span class="chip c-manager">manager</span> <span class="chip c-super">super_admin</span></p>
+
+  <h3>4.1 Create a user <span class="m post">POST</span> <code>/users</code></h3>
+  <ol class="steps">
+    <li>Click “Add user” at the top‑right of the page</li>
+    <li>Enter the <b>email / username</b> (if you type a name with no <code>@</code>, the system appends <code>@agencycare.local</code>)</li>
+    <li>Enter the <b>name</b> and <b>password</b> (≥ 6 characters)</li>
+    <li>Choose a <b>role</b> (default = sales) — the system sets <code>activeRole</code> equal to role automatically</li>
+    <li>Save — if the email already exists you’ll see “user … already taken”</li>
+  </ol>
+  <div class="note">This account is <b>not yet linked to an employee</b>. For a field salesperson, link it on the Employees page (§5) or create the employee together with the account in one step (§5.1).</div>
+
+  <h3>4.2 Edit a user <span class="m patch">PATCH</span> <code>/users/:id</code></h3>
+  <ul class="tick">
+    <li><b>Name</b> — edit the display name (also synced to the linked employee)</li>
+    <li><b>Email / username</b> — edit the login email (normalized and checked for duplicates; also updates the linked employee’s email)</li>
+    <li><b>Role</b> — change the primary role (the system syncs <code>activeRole</code> and clears additional roles)</li>
+    <li><b>Additional roles</b> — tick the roles the user may switch to within a session</li>
+    <li><b>Status (isActive)</b> — enable/disable the account (disabled can’t log in but data is kept)</li>
+  </ul>
+  <div class="note"><b>Two‑way sync:</b> editing the name or email here updates both the User and the linked Employee. Editing the same fields on the Employees page syncs back to the User — the two records always match.</div>
+
+  <h3>4.3 Reset password <span class="m post">POST</span> <code>/users/:id/reset-password</code></h3>
+  <p>Click the reset‑password button on the user’s row → set a new password (≥ 6 characters). The system hashes and saves it immediately; the old password isn’t required.</p>
+
+  <h3>4.4 Enable / disable</h3>
+  <p>Use the <b>Status</b> field in the edit dialog. Prefer <b>disabling</b> over deleting for staff on temporary leave/suspension, to preserve their work history.</p>
+
+  <h3>4.5 Delete a user <span class="m del">DELETE</span> <code>/users/:id</code></h3>
+  <div class="danger"><b>Permanent, cannot be undone.</b> Before deleting, make sure the account is <b>not linked to an active employee</b> — if it is, unlink it first (set userId empty) on the Employees page, otherwise that employee can no longer log in. The safe case is a “duplicate/orphan account not linked to any employee”.</div>
+  <ol class="steps">
+    <li>Click the trash icon on the user’s row</li>
+    <li>Confirm in the confirmation dialog</li>
+    <li>The system reports “<i>name (email)</i> deleted”</li>
+  </ol>
+</section>
+
+<!-- 5 -->
+<section id="employees">
+  <h2><span class="num">05</span> Managing Employees</h2>
+  <p class="pathline"><b>Menu:</b> Employees &nbsp;·&nbsp; <b>Route:</b> <code>/employees</code> &nbsp;·&nbsp; <b>Access:</b> <span class="chip c-manager">manager</span> <span class="chip c-super">super_admin</span> <span class="chip c-closer">closer</span></p>
+
+  <h3>5.1 Create an employee <span class="m post">POST</span> <code>/employees</code></h3>
+  <p class="section-sub">There are three ways to create, depending on whether login should be enabled.</p>
+  <div class="tbl-scroll">
+  <table>
+    <thead><tr><th>Mode</th><th>What you fill in</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr><td><b>Employee + new account</b></td><td>code, name … + <b>email + password</b></td><td>Creates the Employee and a User (role=sales), linked, in one step</td></tr>
+      <tr><td><b>Employee + link existing account</b></td><td>code, name … + <b>userId</b></td><td>Links to an existing User (that account must not already be linked to another employee)</td></tr>
+      <tr><td><b>Employee only</b></td><td>code, name … (no email/userId)</td><td>An employee record that can’t log in yet (e.g. field staff not using the system yet)</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p><b>Fields:</b> <code>code</code> (required, unique) · <code>name</code> · <code>phone</code> · <code>zone</code> (area zone) · <code>lineUserId</code> · <code>position</code> (see §2)</p>
+
+  <h3>5.2 Edit an employee <span class="m patch">PATCH</span> <code>/employees/:id</code></h3>
+  <ul class="tick">
+    <li><b>General info</b> — code (auto duplicate check), name, phone, zone, lineUserId, position</li>
+    <li><b>Move team (teamId)</b> — change team membership; affects what that team’s Closer can see</li>
+    <li><b>Training status (inTraining)</b> — flag employees currently in training</li>
+    <li><b>Login email (email)</b> — updates the linked User’s email (the employee must already have an account, otherwise “no login account yet”)</li>
+    <li><b>Name</b> — also synced to the linked User (so /users stays consistent)</li>
+    <li><b>Enable/disable (isActive)</b> — see §5.4</li>
+  </ul>
+
+  <h3>5.3 Link / unlink an account (userId)</h3>
+  <ul class="tick">
+    <li><b>Link:</b> enter the <code>userId</code> of the desired account — it must not already be linked to another employee (otherwise “this user is already linked to employee …”)</li>
+    <li><b>Unlink:</b> set <code>userId</code> to empty (<code>''</code>) — the employee stays, but the account is detached</li>
+  </ul>
+
+  <h3>5.4 Enable / disable <span class="m patch">PATCH</span> <code>/employees/:id/active</code></h3>
+  <p>Toggles the employee’s active status. The system <b>records who did it</b> (audit). Use for temporary suspension while keeping work history.</p>
+
+  <h3>5.5 Release managed agencies <span class="m post">POST</span> <code>/employees/:id/release-agencies</code></h3>
+  <p>Returns all agencies this employee manages back to the central pool (unassign). <b>Do this first</b> before moving teams / offboarding, so no agency is left unmanaged, then reassign on the Assignment page.</p>
+
+  <h3>5.6 Delete an employee <span class="m del">DELETE</span> <code>/employees/:id</code></h3>
+  <div class="danger"><b>Permanent.</b> The system records who deleted it. Before deleting, (1) release managed agencies (§5.5) and (2) consider unlinking/deleting the linked login account. In general, prefer <b>disabling</b> (§5.4) over deleting, to preserve plan/visit history.</div>
+</section>
+
+<!-- 6 -->
+<section id="scoping">
+  <h2><span class="num">06</span> Data Visibility (Scoping)</h2>
+  <p class="section-sub">Beyond menu access, the system also controls “whose data you can see” by role, enforced on the server — clients cannot bypass it by forging values.</p>
+  <div class="tbl-scroll">
+  <table>
+    <thead><tr><th>Role</th><th>Customers / Leads list</th><th>Based on</th></tr></thead>
+    <tbody>
+      <tr><td><span class="chip c-manager">manager</span> <span class="chip c-super">super_admin</span></td><td class="yes">See everything (can filter freely)</td><td class="mtd">—</td></tr>
+      <tr><td><span class="chip c-closer">closer</span></td><td>See own <b>team</b> only</td><td class="mtd"><code>employee.teamId</code></td></tr>
+      <tr><td><span class="chip c-sales">sales</span></td><td>See only records they <b>own</b></td><td class="mtd"><code>ownerIds</code> (employee id)</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="note"><b>Link userId completely:</b> scoping uses the signed‑in user’s Employee. If a salesperson/team leader has no linked Employee, the system treats them as “no permission to see anyone” and shows an empty list (fail‑safe by design — better than accidentally exposing the whole company).</div>
+</section>
+
+<!-- 7 -->
+<section id="matrix">
+  <h2><span class="num">07</span> Permission Matrix</h2>
+  <p class="section-sub">Who can do what — ✔ allowed · ◐ partial · — not allowed</p>
+  <div class="tbl-scroll">
+  <table>
+    <thead><tr>
+      <th>Action</th>
+      <th class="center">manager</th><th class="center">super_admin</th><th class="center">closer</th><th class="center">sales</th>
+    </tr></thead>
+    <tbody>
+      <tr><td>View/create/edit/delete <b>users</b></td><td class="center yes">✔</td><td class="center yes">✔</td><td class="center no">—</td><td class="center no">—</td></tr>
+      <tr><td>Reset password / impersonate</td><td class="center yes">✔</td><td class="center yes">✔</td><td class="center no">—</td><td class="center no">—</td></tr>
+      <tr><td>View/create/edit/delete <b>employees</b></td><td class="center yes">✔</td><td class="center yes">✔</td><td class="center yes">✔</td><td class="center no">—</td></tr>
+      <tr><td>Link/unlink login accounts</td><td class="center yes">✔</td><td class="center yes">✔</td><td class="center yes">✔</td><td class="center no">—</td></tr>
+      <tr><td>Release agencies / move teams</td><td class="center yes">✔</td><td class="center yes">✔</td><td class="center yes">✔</td><td class="center no">—</td></tr>
+      <tr><td>See customer / plan data</td><td class="center yes">All</td><td class="center yes">All</td><td class="center partial">Team</td><td class="center partial">Own</td></tr>
+      <tr><td>Switch role (per granted additional roles)</td><td class="center yes">✔</td><td class="center yes">✔</td><td class="center partial">◐</td><td class="center partial">◐</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="mtd">Source: the RolesGuard rule — <code>manager</code>/<code>super_admin</code> bypass all checks · the Employees menu extends to <code>closer</code> · the Users menu is limited to manager/super_admin.</p>
+</section>
+
+<!-- 8 -->
+<section id="recipes">
+  <h2><span class="num">08</span> Common Tasks</h2>
+
+  <div class="card">
+    <h3 style="margin-top:0">➕ Onboard a new salesperson (end to end)</h3>
+    <ol class="steps">
+      <li><b>Employees</b> page → add employee; fill code (e.g. <code>SALE-Nid</code>), name, phone, zone, position=sales</li>
+      <li>Fill <b>email + password</b> in the same form → the system creates a login account (role=sales) and links it automatically</li>
+      <li>Set the correct <b>team (teamId)</b> so their leader can see their work</li>
+      <li>Go to the <b>Assignment</b> page and assign the agencies they’ll manage</li>
+      <li>Verify by <b>impersonating</b> that the salesperson sees the right agencies/plans</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0">🔁 Move a salesperson to another team</h3>
+    <ol class="steps">
+      <li>(If needed) release the old agencies with <b>release-agencies</b></li>
+      <li>Edit the employee → change <b>teamId</b> to the new team</li>
+      <li>Reassign agencies on the Assignment page · the old leader stops seeing them, the new leader starts seeing them</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0">👋 Offboard a salesperson</h3>
+    <ol class="steps">
+      <li>Release managed agencies (<b>release-agencies</b>), then assign a new owner</li>
+      <li><b>Disable</b> the employee (isActive=false) — keep plan/visit history</li>
+      <li><b>Disable</b> or unlink the login account to prevent sign‑in</li>
+      <li>Delete permanently only when you’re sure the history is no longer needed</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0">🧹 Delete a duplicate/orphan account</h3>
+    <ol class="steps">
+      <li>Confirm the account is “not linked to any employee” (Employee column = empty)</li>
+      <li>Delete the user right away (<b>DELETE /users/:id</b>) — no work data is affected</li>
+      <li>If it is linked, always unlink first (set userId empty) on the Employees page</li>
+    </ol>
+  </div>
+</section>
+
+<!-- 9 -->
+<section id="trouble">
+  <h2><span class="num">09</span> Troubleshooting</h2>
+  <div class="tbl-scroll">
+  <table>
+    <thead><tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr></thead>
+    <tbody>
+      <tr><td>A salesperson logs in and sees <b>empty</b> data despite having agencies</td><td>Account not linked to an Employee (userId)</td><td>Employees page → link the correct userId</td></tr>
+      <tr><td>Switched to manager but <b>still can’t perform restricted actions</b></td><td>Switching changes the view, not real permissions</td><td>Change the <b>primary role</b> on the Users page</td></tr>
+      <tr><td>Can’t edit employee email — “no login account yet”</td><td>Employee not linked to a User</td><td>Create/link an account first, then edit the email</td></tr>
+      <tr><td>Can’t link userId — “already linked to employee …”</td><td>That account is linked to another employee</td><td>Unlink it from the previous employee first</td></tr>
+      <tr><td>Duplicate code — “employee code … already taken”</td><td>code is unique</td><td>Use a non‑duplicate code</td></tr>
+      <tr><td>After deleting an employee, agencies are left unmanaged</td><td>Agencies weren’t released before deleting</td><td>Use release-agencies + reassign</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+</main>
+
+<footer class="wrap">
+  <p>Agency Care — User, Permission &amp; Employee Management Guide · Prepared for internal administrators · Based on the roles and API in production as of 09 Jul 2026</p>
+</footer>
+
+<script>
+document.querySelectorAll('nav.toc a').forEach(function(a){
+  a.addEventListener('click',function(e){
+    var id=a.getAttribute('href'); if(id&&id[0]==='#'){var el=document.querySelector(id);
+      if(el){e.preventDefault(); el.scrollIntoView({behavior:'smooth',block:'start'});}}
+  });
+});
+</script>
+</body>
+</html>

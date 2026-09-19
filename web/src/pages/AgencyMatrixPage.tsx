@@ -1,0 +1,1302 @@
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Box, Typography, Paper, Stack, TextField, MenuItem, Button, IconButton, Chip,
+  Dialog, DialogTitle, DialogContent, DialogActions, CircularProgress, Alert,
+  ToggleButtonGroup, ToggleButton, Divider, useMediaQuery, Tooltip,
+  Table, TableHead, TableBody, TableRow, TableCell, TableContainer, Checkbox, FormControlLabel,
+} from '@mui/material';
+import {
+  Refresh, MyLocation, CameraAlt, UploadFile, Delete, SwapHoriz, Phone, Check, Close, EventRepeat as EventRepeatIcon, Lock, Search,
+} from '@mui/icons-material';
+import { useNavigate } from 'react-router-dom';
+import { api, errMsg } from '../api/client';
+import { useRealtime } from '../realtime/realtime';
+import { useAuth } from '../auth/AuthContext';
+import { orderTemplates, isTemplateActive, COMING_SOON_LABEL } from '../constants/templates';
+import CameraCapture from '../components/CameraCapture';
+import AgencyInfoDialog from '../components/AgencyInfoDialog';
+import AddAgencyDialog from '../components/AddAgencyDialog';
+import { confirmAction } from '../components/confirm';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { ListSkeleton } from '../components/Skeletons';
+import { OFFICE_PURPOSES } from '../constants/purposes';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { formatDate, formatDateTime } from '../utils/format';
+
+type ActType = 'plan' | 'call' | 'line' | 'visit' | 'visit_us' | 'bring_customer' | 'event' | 'other';
+const TYPES: ActType[] = ['plan', 'call', 'line', 'visit', 'visit_us', 'bring_customer', 'event', 'other'];
+const META: Record<ActType, { code: string; label: string; color: string }> = {
+  plan:           { code: 'P', label: 'Plan',           color: '#4472C4' },
+  call:           { code: 'C', label: 'Call / Text',    color: '#7030A0' }, // #call-text-redesign — display only; symbol stays 'C'
+  line:           { code: 'L', label: 'LINE',           color: '#06C755' },
+  visit:          { code: 'V', label: 'Visit Agency',   color: '#70AD47' },
+  visit_us:       { code: 'U', label: 'Visit Us',       color: '#FFC000' },
+  bring_customer: { code: 'B', label: 'Bring Customer', color: '#E91E63' },
+  event:          { code: 'E', label: 'Event',          color: '#FF7043' },
+  other:          { code: 'O', label: 'Other',          color: '#8892A0' },
+};
+// อธิบายความหมายของแต่ละช่องตอน hover (ลำดับงาน: Plan → Call → Visit)
+const TIP: Record<ActType, string> = {
+  plan: 'P = Plan Created — a visit to the agency is planned',
+  call: 'C = Call / Text — record a call or text with the agency',
+  line: 'L = LINE Completed — talked or arranged a meeting over LINE',
+  visit: 'V = Visit Agency Completed — Sales visited the agency',
+  visit_us: 'U = Visit Us Completed — the agency visited the project',
+  bring_customer: 'B = Bring Customer — the agency brought a customer in',
+  event: 'E = Event — an activity or event together with the agency',
+  other: 'O = Other — any other activity',
+};
+const DOW_TH = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+
+interface Agency { id: string; code: string; name: string; phone: string | null; latitude: number | null; longitude: number | null; isFocus?: boolean; gradeRelationship?: string | null; officeType?: string | null }
+
+// ประเภทสำนักงานของ agency — โชว์ต่อท้ายเบอร์ + สรุปรวมบนหัวตาราง
+const OFFICE_META: Record<string, { label: string; color: string }> = {
+  physical_office: { label: 'Office', color: '#16A34A' },
+  booth: { label: 'Booth', color: '#D97706' },
+  non_physical: { label: 'Non-office', color: '#64748B' },
+  none: { label: 'n/a', color: '#CBD5E1' },
+};
+const officeKey = (t?: string | null) => (t && OFFICE_META[t] ? t : 'none');
+interface Day { date: string; dow: number; dom: number }
+interface PreCheckItemSaved {
+  done: boolean; photoUrl: string | null;
+  forOurProject?: boolean | null; note?: string | null; placeType?: string | null;
+}
+interface PreCheckSaved { [k: string]: PreCheckItemSaved | string | null }
+interface Mark {
+  id: string; agencyId: string; date: string; activityType: ActType; status: string;
+  note?: string | null; reason?: string | null; purpose?: string | null; customerName?: string | null;
+  tags?: string[]; recordedAt?: string | null;
+  hasPhoto?: boolean; photoUrl?: string | null; latitude?: number | null; longitude?: number | null; substituteForId?: string | null;
+  preCheck?: PreCheckSaved | null;
+  visitPlanId?: string | null; // #visit-agency-redesign — set for Plan/Visit cells → open the workflow
+}
+
+// #12 — ONE shared master Purpose list (17 items) used across Plan / Call / LINE / Visit Agency,
+// AND (routine-visit-redesign) the Routine Visit workflow's Plan stage — see constants/purposes.ts.
+// Customer-transaction purposes (Buy condo, Sign contract, ...) live in the Office Visit flow (officeVisits.PURPOSES).
+
+// ตรวจ 3 ข้อก่อนวางแผน (P) — แต่ละข้อมีเงื่อนไขไม่เหมือนกัน
+const PRE_CHECK_LABELS: Record<string, string> = { ads: 'Ads', promotion: 'Promotion', openClose: 'Open / Close' };
+const PROMO_NOTE_MAX = 500;
+type PreState = {
+  ads: { answer: boolean | null; forOurProject: boolean | null; file: File | null };
+  promotion: { answer: boolean | null; note: string; file: File | null };
+  openClose: { answer: boolean | null; placeType: 'office' | 'booths' | null; file: File | null };
+};
+const EMPTY_PRE: PreState = {
+  ads: { answer: null, forOurProject: null, file: null },
+  promotion: { answer: null, note: '', file: null },
+  openClose: { answer: null, placeType: null, file: null },
+};
+
+/** ตอบ Yes/No แบบ checkbox 2 ช่อง — กดซ้ำที่ช่องเดิม = ล้างคำตอบ */
+function YesNo({ value, onChange }: { value: boolean | null; onChange: (v: boolean | null) => void }) {
+  return (
+    <Stack direction="row" spacing={2} alignItems="center" sx={{ mt: 0.25 }}>
+      <FormControlLabel label="Yes"
+        control={<Checkbox size="small" checked={value === true}
+          onChange={() => onChange(value === true ? null : true)} />} />
+      <FormControlLabel label="No"
+        control={<Checkbox size="small" checked={value === false}
+          onChange={() => onChange(value === false ? null : false)} />} />
+    </Stack>
+  );
+}
+
+/** ปุ่มแนบรูป + พรีวิว */
+function PhotoPick({ file, onPick, label, required }:
+  { file: File | null; onPick: (f: File | null) => void; label: string; required?: boolean }) {
+  return (
+    <>
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.75 }}>
+        <Button size="small" component="label" startIcon={<CameraAlt />}
+          variant={file ? 'outlined' : required ? 'contained' : 'outlined'}
+          color={file ? 'inherit' : required ? 'warning' : 'primary'}>
+          {file ? 'Change photo' : label}
+          <input type="file" accept="image/*" hidden
+            onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onPick(f); }} />
+        </Button>
+        {file && (
+          <>
+            <Typography variant="caption" color="success.main">✓ attached</Typography>
+            <Button size="small" color="inherit" onClick={() => onPick(null)}>Remove</Button>
+          </>
+        )}
+      </Stack>
+      {file && (
+        <Box component="img" src={URL.createObjectURL(file)}
+          sx={{ mt: 1, width: '100%', maxHeight: 140, objectFit: 'cover', borderRadius: 1 }} />
+      )}
+    </>
+  );
+}
+
+// Follow-up flag tags shown under Evidence
+const TAG_OPTIONS: { key: string; label: string; color: 'error' | 'warning' | 'info' }[] = [
+  { key: 'need_answer', label: 'NEED ANS', color: 'error' },
+  { key: 'need_contract', label: 'NEED CONTRACT', color: 'warning' },
+  { key: 'report', label: 'REPORT', color: 'info' },
+];
+interface MatrixResp { employee: { id: string; name: string; code: string }; days: Day[]; agencies: Agency[]; marks: Mark[] }
+interface Emp { id: string; name: string; code: string; position?: string }
+
+// "วันนี้" ตามเวลาไทย (GMT+7) — ต้องไม่ใช้ toISOString() ซึ่งเป็น UTC ไม่งั้นวันจะตัดตอน 7 โมงเช้า
+function todayStr() { return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' }); }
+
+function getGps(): Promise<{ latitude: number; longitude: number } | null> {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) return resolve(null);
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ latitude: p.coords.latitude, longitude: p.coords.longitude }),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 },
+    );
+  });
+}
+
+export default function AgencyMatrixPage() {
+  const { user } = useAuth();
+  const mgrRoles = ['manager', 'super_admin', 'admin', 'closer'];
+  const isManager = mgrRoles.includes(user?.role ?? '') || mgrRoles.includes(user?.activeRole ?? '');
+
+  const [employees, setEmployees] = useState<Emp[]>([]);
+  const [employeeId, setEmployeeId] = useState('');
+  const [start, setStart] = useState(todayStr());
+  const [half, setHalf] = useState(0); // 0 = days 1-10, 1 = days 11-20
+  const [data, setData] = useState<MatrixResp | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  // load seller list by permission (manager=everyone, closer=team) — RBAC from backend
+  useEffect(() => {
+    if (!isManager) return;
+    api.get<Emp[]>('/agency-matrix/sellers').then((r) => setEmployees(r.data)).catch(() => {});
+  }, [isManager]);
+
+  const load = useCallback(() => {
+    setLoading(true); setError('');
+    const params: Record<string, string | number> = { start, days: 20 };
+    if (isManager && employeeId) params.employeeId = employeeId;
+    api.get<MatrixResp>('/agency-matrix', { params })
+      .then((r) => { setData(r.data); if (isManager && !employeeId) setEmployeeId(r.data.employee.id); })
+      .catch((e) => setError(errMsg(e)))
+      .finally(() => setLoading(false));
+  }, [start, employeeId, isManager]);
+
+  useEffect(() => { load(); }, [load]);
+  // real-time: refetch when mark/plan/visit changes from another device
+  useRealtime(['matrix', 'plans', 'visits', 'appointments'], load);
+
+  // mark lookup: key agencyId|date|type
+  const markMap = useMemo(() => {
+    const m = new Map<string, Mark>();
+    for (const mk of data?.marks ?? []) m.set(`${mk.agencyId}|${mk.date}|${mk.activityType}`, mk);
+    return m;
+  }, [data]);
+
+  const daysSlice = useMemo(() => (data?.days ?? []).slice(half * 10, half * 10 + 10), [data, half]);
+
+  // สรุปว่า agency ในตารางนี้เป็นสำนักงานแบบไหนบ้าง — โชว์ในช่องว่างใต้หัว "Agency"
+  const officeSummary = useMemo(() => {
+    const c: Record<string, number> = { physical_office: 0, booth: 0, non_physical: 0, none: 0 };
+    for (const a of data?.agencies ?? []) c[officeKey(a.officeType)] += 1;
+    return c;
+  }, [data]);
+
+  // ─── mobile view: pick a day → agency list ───
+  const isMobile = useMediaQuery('(max-width:600px)');
+  const [mobileDay, setMobileDay] = useState('');
+  const selDay = useMemo(() => {
+    const days = data?.days ?? [];
+    return days.find((d) => d.date === mobileDay) ?? days.find((d) => d.date === todayStr()) ?? days[0];
+  }, [data, mobileDay]);
+
+  // ─── cell dialog ───
+  const [cell, setCell] = useState<{ agency: Agency; day: Day; type: ActType } | null>(null);
+  const [infoAgencyId, setInfoAgencyId] = useState<string | null>(null);
+  const nav = useNavigate();
+
+  // #visit-agency-redesign — click routing: an existing, non-cancelled Plan/Visit cell OPENS the
+  // existing VisitPlan workflow (never a duplicate); everything else opens the cell dialog (empty
+  // Plan → template selection; cancelled cell → reason view; other activity types → record dialog).
+  const openCell = (agency: Agency, day: Day, type: ActType, mk?: Mark) => {
+    // #call-text-redesign — a 'call' cell is navigable only when it's backed by a Call/Text workflow
+    // plan (the backend attaches visitPlanId only in that case; direct call_followup cells stay null).
+    if (mk?.visitPlanId && mk.status !== 'cancelled' && (type === 'plan' || type === 'visit' || type === 'call')) {
+      nav(`/visits/${mk.visitPlanId}`);
+      return;
+    }
+    setCell({ agency, day, type });
+  };
+
+  return (
+    <Box sx={{ p: { xs: 1, md: 2.5 } }}>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" gap={1} mb={1.5}>
+        <Box>
+          <Typography variant="h5" fontWeight={800}>Agency Activity Matrix</Typography>
+          <Typography variant="body2" color="text.secondary">
+            20-working-day activity calendar — click a cell to log a report with GPS/photo
+          </Typography>
+        </Box>
+        <Stack direction="row" spacing={1} flexWrap="wrap" alignItems="center">
+          {isManager && (
+            <TextField select size="small" value={employeeId}
+              label={<span className="notranslate" translate="no">Sale</span>}
+              onChange={(e) => setEmployeeId(e.target.value)} sx={{ minWidth: 160 }}>
+              {employees.map((e) => <MenuItem key={e.id} value={e.id}><span className="notranslate" translate="no">{e.name}</span></MenuItem>)}
+            </TextField>
+          )}
+          <TextField size="small" type="date" label="Start date" value={start}
+            onChange={(e) => setStart(e.target.value)} InputLabelProps={{ shrink: true }} />
+          <Tooltip title="Refresh">
+            <span><IconButton onClick={load} disabled={loading} aria-label="Refresh"><Refresh /></IconButton></span>
+          </Tooltip>
+        </Stack>
+      </Stack>
+
+      {/* legend + half toggle */}
+      <Stack direction="row" spacing={1} flexWrap="wrap" alignItems="center" mb={1.5}>
+        {TYPES.map((t) => (
+          <Chip key={t} size="small" className="notranslate" translate="no" label={`${META[t].code} · ${META[t].label}`}
+            sx={{ bgcolor: META[t].color, color: t === 'visit_us' ? '#000' : '#fff', fontWeight: 700 }} />
+        ))}
+        <Box flex={1} />
+        {!isMobile && (
+          <ToggleButtonGroup size="small" exclusive value={half} onChange={(_, v) => v != null && setHalf(v)}>
+            <ToggleButton value={0}>Days 1-10</ToggleButton>
+            <ToggleButton value={1}>Days 11-20</ToggleButton>
+          </ToggleButtonGroup>
+        )}
+      </Stack>
+
+      {error && data && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+      {loading && !data ? (
+        <Paper variant="outlined" sx={{ borderRadius: 2 }}><ListSkeleton rows={8} /></Paper>
+      ) : error && !data ? (
+        <LoadError what="the activity matrix" error={error} onRetry={load} />
+      ) : data && isMobile && selDay ? (
+        <Box className="notranslate" translate="no">
+          {/* day selector (horizontal scroll) */}
+          <Box sx={{ display: 'flex', gap: 0.6, overflowX: 'auto', pb: 1, mb: 1.5, '&::-webkit-scrollbar': { display: 'none' } }}>
+            {data.days.map((d) => {
+              const sel = d.date === selDay.date;
+              const wknd = d.dow === 0 || d.dow === 6;
+              return (
+                <Box key={d.date} onClick={() => setMobileDay(d.date)}
+                  sx={{ flexShrink: 0, minWidth: 46, textAlign: 'center', py: 0.7, borderRadius: 2, cursor: 'pointer',
+                    border: '1px solid', borderColor: sel ? 'primary.main' : 'divider',
+                    bgcolor: sel ? 'primary.main' : wknd ? 'action.hover' : 'background.paper',
+                    color: sel ? '#fff' : 'text.primary' }}>
+                  <Box sx={{ fontWeight: 800, fontSize: 16, lineHeight: 1 }}>{d.dom}</Box>
+                  <Box sx={{ fontSize: 10, opacity: 0.75 }}>{DOW_TH[d.dow]}</Box>
+                </Box>
+              );
+            })}
+          </Box>
+
+          {/* สรุปประเภทสำนักงาน — บนมือถือไม่มีหัวตาราง จึงวางไว้เหนือรายการ */}
+          <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mb: 1 }}>
+            {(['physical_office', 'booth', 'non_physical', 'none'] as const).map((k) => (
+              <Box key={k} sx={{
+                display: 'flex', alignItems: 'center', gap: 0.4,
+                px: 0.8, py: 0.3, borderRadius: 1,
+                border: '1px solid', borderColor: 'divider',
+                opacity: officeSummary[k] ? 1 : 0.5,
+              }}>
+                <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: OFFICE_META[k].color }} />
+                <Typography variant="caption" color="text.secondary" fontWeight={700}>{OFFICE_META[k].label}</Typography>
+                <Typography variant="caption" fontWeight={800}>{officeSummary[k]}</Typography>
+              </Box>
+            ))}
+          </Stack>
+
+          {/* agency list for the selected day */}
+          <Stack spacing={1}>
+            {data.agencies.map((ag, ri) => (
+              <Paper key={ag.id} variant="outlined" sx={{ p: 1.2, borderRadius: 2 }}>
+                <Box minWidth={0} mb={0.9}>
+                  <Typography variant="body2" fontWeight={700} noWrap sx={{ cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
+                    onClick={() => setInfoAgencyId(ag.id)}>{ri + 1}. {ag.name}{ag.isFocus ? ' ⭐' : ''}</Typography>
+                  <Stack direction="row" alignItems="center" spacing={0.75}>
+                    {ag.phone && <Typography component="a" href={`tel:${ag.phone}`} variant="caption" color="primary" sx={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 0.3 }}><Phone sx={{ fontSize: 12 }} />{ag.phone}</Typography>}
+                    <Box component="span" sx={{
+                      px: 0.6, py: '1px', borderRadius: 0.7, fontSize: 10, fontWeight: 800,
+                      color: '#fff', bgcolor: OFFICE_META[officeKey(ag.officeType)].color,
+                    }}>
+                      {OFFICE_META[officeKey(ag.officeType)].label}
+                    </Box>
+                  </Stack>
+                </Box>
+                <Stack direction="row" spacing={0.6}>
+                  {TYPES.map((t) => {
+                    const mk = markMap.get(`${ag.id}|${selDay.date}|${t}`);
+                    return (
+                      <Box key={t} onClick={() => openCell(ag, selDay, t, mk)}
+                        role="button" aria-label={`${META[t].label}: ${mk ? mk.status : 'no record'}${mk?.hasPhoto ? ', with photo' : ''}`}
+                        sx={{ flex: 1, textAlign: 'center', py: 1, borderRadius: 1.5, cursor: 'pointer', fontWeight: 800, fontSize: 14,
+                          border: '1px solid', borderColor: 'divider',
+                          ...(mk ? cellStyle(mk, t) : { color: META[t].color }) }}>
+                        {mk ? (mk.status === 'cancelled' ? '✕' : mk.hasPhoto ? '📷' : mk.status === 'done' ? '✓' : META[t].code) : META[t].code}
+                      </Box>
+                    );
+                  })}
+                </Stack>
+              </Paper>
+            ))}
+            {data.agencies.length === 0 && (
+              <EmptyState title="No agencies assigned yet"
+                message={isManager ? 'Choose another sales rep, or assign agencies from the Agency List.' : 'Agencies assigned to you will appear here.'} />
+            )}
+          </Stack>
+        </Box>
+      ) : data && (
+        <Paper variant="outlined" sx={{ overflow: 'auto', borderRadius: 2 }}>
+          <Box component="table" className="notranslate" translate="no" sx={{ borderCollapse: 'separate', borderSpacing: 0, width: 'max-content', minWidth: '100%' }}>
+            <thead>
+              {/* day header row */}
+              <Box component="tr">
+                <Box component="th" sx={{ ...stickyHead, left: 0, zIndex: 5, minWidth: 210, textAlign: 'left', px: 1.5 }}>
+                  Agency <span style={{ color: '#888', fontWeight: 400 }}>({data.agencies.length})</span>
+                </Box>
+                {daysSlice.map((d) => {
+                  const wknd = d.dow === 0 || d.dow === 6;
+                  return (
+                    <Box component="th" key={d.date} colSpan={TYPES.length}
+                      sx={{ ...stickyHead, top: 0, borderLeft: '2px solid', borderLeftColor: 'divider', bgcolor: wknd ? 'action.hover' : 'background.paper' }}>
+                      <div style={{ fontWeight: 800 }}>{d.dom}</div>
+                      <div style={{ fontSize: 10, color: '#888' }}>{DOW_TH[d.dow]}</div>
+                    </Box>
+                  );
+                })}
+              </Box>
+              {/* P C V U B sub-header */}
+              <Box component="tr">
+                <Box component="th" sx={{ ...stickyHead, left: 0, zIndex: 5, top: 44, px: 1, py: 0.5, textAlign: 'left' }}>
+                  <Stack direction="row" spacing={0.4} flexWrap="wrap" useFlexGap>
+                    {(['physical_office', 'booth', 'non_physical', 'none'] as const).map((k) => (
+                      <Tooltip key={k} title={`${OFFICE_META[k].label}: ${officeSummary[k]} agency(s)`}>
+                        <Box sx={{
+                          display: 'flex', alignItems: 'center', gap: 0.35,
+                          px: 0.6, py: '1px', borderRadius: 0.7,
+                          border: '1px solid', borderColor: 'divider',
+                          opacity: officeSummary[k] ? 1 : 0.45,
+                        }}>
+                          <Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: OFFICE_META[k].color }} />
+                          <Box component="span" sx={{ fontSize: 9.5, fontWeight: 700, color: 'text.secondary' }}>
+                            {OFFICE_META[k].label}
+                          </Box>
+                          <Box component="span" sx={{ fontSize: 10, fontWeight: 800 }}>{officeSummary[k]}</Box>
+                        </Box>
+                      </Tooltip>
+                    ))}
+                  </Stack>
+                </Box>
+                {daysSlice.map((d) => TYPES.map((t, i) => (
+                  <Box component="th" key={d.date + t}
+                    sx={{ ...stickyHeadSub, top: 44, borderLeft: i === 0 ? '2px solid' : '1px solid', borderLeftColor: 'divider', color: META[t].color }}>
+                    <Tooltip title={TIP[t]} arrow><span>{META[t].code}</span></Tooltip>
+                  </Box>
+                )))}
+              </Box>
+            </thead>
+            <tbody>
+              {data.agencies.map((ag, ri) => (
+                <Box component="tr" key={ag.id} sx={{ '&:hover td': { bgcolor: 'action.hover' } }}>
+                  <Box component="td" sx={{ ...stickyCell, left: 0 }}>
+                    {/* คลิกชื่อ = เปิดข้อมูล agency (ดู/แก้ไข) — ไม่ไปชนกับการคลิกช่องในตาราง */}
+                    <Typography variant="body2" fontWeight={600} noWrap sx={{ maxWidth: 200, cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
+                      onClick={() => setInfoAgencyId(ag.id)}>
+                      {ri + 1}. {ag.name}{ag.isFocus ? ' ⭐' : ''}
+                    </Typography>
+                    <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mt: 0.1 }}>
+                      {ag.phone && (
+                        <Typography variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', gap: 0.3 }}>
+                          <Phone sx={{ fontSize: 11 }} />{ag.phone}
+                        </Typography>
+                      )}
+                      <Box component="span" sx={{
+                        px: 0.6, py: '1px', borderRadius: 0.7, fontSize: 9.5, fontWeight: 800, whiteSpace: 'nowrap',
+                        color: '#fff', bgcolor: OFFICE_META[officeKey(ag.officeType)].color,
+                      }}>
+                        {OFFICE_META[officeKey(ag.officeType)].label}
+                      </Box>
+                    </Stack>
+                  </Box>
+                  {daysSlice.map((d) => TYPES.map((t, i) => {
+                    const mk = markMap.get(`${ag.id}|${d.date}|${t}`);
+                    return (
+                      <Box component="td" key={d.date + t}
+                        onClick={() => openCell(ag, d, t, mk)}
+                        aria-label={`${ag.name}, day ${d.dom}, ${META[t].label}: ${mk ? mk.status : 'no record'}${mk?.tags?.length ? ', has follow-up tags' : ''}`}
+                        sx={{ ...cellBase, position: 'relative', borderLeft: i === 0 ? '2px solid' : '1px solid', borderLeftColor: 'divider', ...cellStyle(mk, t) }}>
+                        {mk && (mk.status === 'cancelled' ? <Close sx={{ fontSize: 13 }} /> : mk.hasPhoto ? '📷' : mk.status === 'done' ? <Check sx={{ fontSize: 13 }} /> : META[t].code)}
+                        {mk?.tags && mk.tags.length > 0 && (
+                          <Box title="Has follow-up tags" sx={{ position: 'absolute', top: 1, right: 1, width: 6, height: 6, borderRadius: '50%', bgcolor: 'error.main' }} />
+                        )}
+                      </Box>
+                    );
+                  }))}
+                </Box>
+              ))}
+              {data.agencies.length === 0 && (
+                <Box component="tr"><Box component="td" colSpan={1 + daysSlice.length * TYPES.length} sx={{ p: 0 }}>
+                  <EmptyState title="No agencies assigned to this sales rep yet"
+                    message={isManager ? 'Choose another sales rep, or assign agencies from the Agency List.' : 'Agencies assigned to you will appear here.'} />
+                </Box></Box>
+              )}
+            </tbody>
+          </Box>
+        </Paper>
+      )}
+
+      {cell && (
+        <CellDialog
+          cell={cell}
+          existing={markMap.get(`${cell.agency.id}|${cell.day.date}|${cell.type}`) ?? null}
+          agencies={data?.agencies ?? []}
+          employeeId={isManager ? employeeId : undefined}
+          isManager={isManager}
+          onClose={() => setCell(null)}
+          onSaved={() => { setCell(null); load(); }}
+        />
+      )}
+
+      <AgencyInfoDialog agencyId={infoAgencyId} onClose={() => setInfoAgencyId(null)} onSaved={load} />
+    </Box>
+  );
+}
+
+// ─────────── conversation version control (V1, V2, V3…) ───────────
+interface ConvVersion {
+  id: string; version: number; parentVersion: number | null; conversation: string;
+  status: string | null; isCurrent: boolean; createdByName: string; createdAt: string;
+}
+
+function ConversationVersions({ activityId, agencyId, markStatus }: { activityId: string; agencyId: string; markStatus: string }) {
+  const [versions, setVersions] = useState<ConvVersion[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [viewId, setViewId] = useState<string | null>(null); // which version is shown
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [err, setErr] = useState('');
+
+  const load = useCallback(() => {
+    setLoading(true);
+    api.get<{ current: ConvVersion | null; versions: ConvVersion[] }>('/activity-conversations', { params: { activityId } })
+      .then((r) => { setVersions(r.data.versions ?? []); setViewId(r.data.current?.id ?? null); })
+      .catch((e) => setErr(errMsg(e))).finally(() => setLoading(false));
+  }, [activityId]);
+  useEffect(() => { load(); }, [load]);
+
+  const current = versions.find((v) => v.isCurrent) ?? versions[0];
+  const shown = versions.find((v) => v.id === viewId) ?? current;
+  const fmt = (d: string) => formatDateTime(d);
+
+  const startEdit = () => { setText(current?.conversation ?? ''); setEditing(true); };
+  const askNewVersion = () => { if (current) setConfirmOpen(true); else startEdit(); };
+
+  const save = async () => {
+    if (!text.trim()) { setErr('Please enter the conversation'); return; }
+    setSaving(true); setErr('');
+    try {
+      await api.post('/activity-conversations', { activityId, agencyId, conversation: text, status: markStatus });
+      setEditing(false); setText(''); load();
+    } catch (e) { setErr(errMsg(e)); } finally { setSaving(false); }
+  };
+
+  return (
+    <Box sx={{ mt: 1 }}>
+      <Divider sx={{ my: 1 }}><Typography variant="caption" color="text.secondary">Conversation (Version Control)</Typography></Divider>
+      {err && <Alert severity="error" sx={{ mb: 1 }} onClose={() => setErr('')}>{err}</Alert>}
+
+      {loading ? (
+        <Box sx={{ py: 1, textAlign: 'center' }}><CircularProgress size={18} /></Box>
+      ) : editing ? (
+        <Stack spacing={1}>
+          <Typography variant="caption" color="text.secondary">
+            {current ? `New version V${current.version + 1} (copied from V${current.version})` : 'New conversation V1'}
+          </Typography>
+          <TextField multiline minRows={3} fullWidth size="small" value={text} onChange={(e) => setText(e.target.value)} autoFocus />
+          <Stack direction="row" spacing={1} justifyContent="flex-end">
+            <Button size="small" onClick={() => setEditing(false)} disabled={saving}>Cancel</Button>
+            <Button size="small" variant="contained" onClick={save} disabled={saving || !text.trim()}>{saving ? 'Saving…' : 'Save'}</Button>
+          </Stack>
+        </Stack>
+      ) : versions.length === 0 ? (
+        <Button size="small" variant="outlined" onClick={startEdit}>Add Conversation</Button>
+      ) : (
+        <Stack spacing={1}>
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+            <TextField select size="small" label="Version" value={shown?.id ?? ''} onChange={(e) => setViewId(e.target.value)} sx={{ minWidth: 200 }}>
+              {versions.map((v) => (
+                <MenuItem key={v.id} value={v.id}>
+                  V{v.version} {v.isCurrent ? '(Current)' : ''} · {formatDate(v.createdAt)}
+                </MenuItem>
+              ))}
+            </TextField>
+            <Button size="small" onClick={() => setHistoryOpen(true)}>View History</Button>
+          </Stack>
+          {shown && (
+            <Paper variant="outlined" sx={{ p: 1.25, bgcolor: shown.isCurrent ? 'transparent' : 'action.hover' }}>
+              <Stack direction="row" spacing={1} alignItems="center" mb={0.5}>
+                <Chip size="small" color={shown.isCurrent ? 'success' : 'default'} label={`V${shown.version} ${shown.isCurrent ? '(Current)' : '(Archived · read-only)'}`} />
+                <Typography variant="caption" color="text.secondary">{fmt(shown.createdAt)} · {shown.createdByName || 'Unknown'}</Typography>
+              </Stack>
+              <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{shown.conversation}</Typography>
+            </Paper>
+          )}
+          <Button size="small" variant="contained" onClick={askNewVersion}>Edit → New Version</Button>
+        </Stack>
+      )}
+
+      {/* Confirm: create new version */}
+      <Dialog open={confirmOpen} onClose={() => setConfirmOpen(false)} maxWidth="xs">
+        <DialogTitle>Previous Version Found</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2">Current Version: <strong>V{current?.version}</strong></Typography>
+          <Typography variant="body2" color="text.secondary" mt={1}>Create a new version? The current text will be copied for you to edit. Old versions stay read-only.</Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirmOpen(false)}>Cancel</Button>
+          <Button variant="contained" onClick={() => { setConfirmOpen(false); startEdit(); }}>Yes, create new version</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* View history */}
+      <Dialog open={historyOpen} onClose={() => setHistoryOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>Conversation History</DialogTitle>
+        <DialogContent dividers>
+          <TableContainer sx={{ overflowX: 'auto' }}>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell>Version</TableCell><TableCell>Date</TableCell><TableCell>User</TableCell><TableCell>Status</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {versions.map((v) => (
+                <TableRow key={v.id} hover selected={v.id === viewId} sx={{ cursor: 'pointer' }} onClick={() => { setViewId(v.id); setHistoryOpen(false); }}>
+                  <TableCell><strong>V{v.version}</strong></TableCell>
+                  <TableCell>{fmt(v.createdAt)}</TableCell>
+                  <TableCell>{v.createdByName || '—'}</TableCell>
+                  <TableCell>{v.isCurrent ? <Chip size="small" color="success" label="Current" /> : <Chip size="small" label="Archived" />}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          </TableContainer>
+        </DialogContent>
+        <DialogActions><Button onClick={() => setHistoryOpen(false)}>Close</Button></DialogActions>
+      </Dialog>
+    </Box>
+  );
+}
+
+// ─────────── cell dialog ───────────
+function CellDialog({
+  cell, existing, agencies, employeeId, isManager, onClose, onSaved,
+}: {
+  cell: { agency: Agency; day: Day; type: ActType };
+  existing: Mark | null;
+  agencies: Agency[];
+  employeeId?: string;
+  isManager?: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const m = META[cell.type];
+  // ล็อกตามวัน (เวลาไทย GMT+7) ให้ตรงกับฝั่ง API: แก้สถานะได้ตลอดวันนั้น พอข้ามเที่ยงคืนแล้วล็อก
+  // (วันในอนาคต = วางแผนล่วงหน้า ยังแก้ได้; manager แก้ย้อนหลังได้)
+  const locked = cell.day.date < todayStr() && !isManager;
+  const [status, setStatus] = useState(existing?.status ?? (cell.type === 'plan' ? 'planned' : 'done'));
+  const [note, setNote] = useState(existing?.note ?? '');
+  const [reason, setReason] = useState(existing?.reason ?? '');
+  const [purpose, setPurpose] = useState(existing?.purpose ?? '');
+  const [customerName, setCustomerName] = useState(existing?.customerName ?? '');
+  const [gps, setGps] = useState<{ latitude: number; longitude: number } | null>(
+    existing?.latitude != null && existing?.longitude != null ? { latitude: existing.latitude, longitude: existing.longitude } : null,
+  );
+  const [gpsLoading, setGpsLoading] = useState(false);
+  const [photoBlob, setPhotoBlob] = useState<Blob | null>(null);
+  const [camOpen, setCamOpen] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const onPickFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (f) setPhotoBlob(f);
+  };
+  const [saving, setSaving] = useState(false);
+  const [subOpen, setSubOpen] = useState(false);
+  const [rsOpen, setRsOpen] = useState(false);
+  const [err, setErr] = useState('');
+  const [tags, setTags] = useState<string[]>(existing?.tags ?? []);
+  const [savingTags, setSavingTags] = useState(false);
+  // UX-017 — this dialog collects a report, reason, purpose, evidence and tags; closing asks before losing them
+  const [initialEntry] = useState(() => JSON.stringify({ status, note, reason, purpose, customerName, gps, tags }));
+  const entryDirty = !!photoBlob || JSON.stringify({ status, note, reason, purpose, customerName, gps, tags }) !== initialEntry;
+  const guard = useUnsavedGuard(entryDirty);
+
+  // #visit-agency-redesign — the old 3-item pre-check has been removed from the Matrix Plan flow.
+  // A new Plan cell now opens template selection (see the `isNewPlan` branch below); the pre-check
+  // wizard is no longer reachable. `needsPreCheck` is kept as `false` so the (now-dead) pre-check
+  // JSX/vars still compile without churning the whole shared dialog used by the other 7 types.
+  const needsPreCheck = false;
+  const nav = useNavigate();
+  // A brand-new Plan or Call/Text (C) cell (agency profile valid) → choose a workflow template, then
+  // enter its Plan stage. #call-text-redesign — the empty C cell now opens template selection too
+  // (the old direct/quick Call recording dialog is no longer the Call/Text entry). The category does
+  // NOT filter the template list — Sales explicitly picks the template.
+  const isNewPlan = (cell.type === 'plan' || cell.type === 'call') && !existing && !locked;
+  const [templates, setTemplates] = useState<{ key: string; label: string }[]>([]);
+  const [templatesError, setTemplatesError] = useState<string | null>(null);
+  const [selectedTemplate, setSelectedTemplate] = useState('');
+  const loadTemplates = useCallback(() => {
+    if (!isNewPlan) return;
+    setTemplatesError(null);
+    api.get<{ key: string; label: string }[]>('/visits/workflow-templates').then((r) => setTemplates(r.data)).catch((e) => setTemplatesError(errMsg(e)));
+  }, [isNewPlan]);
+  useEffect(() => { loadTemplates(); }, [loadTemplates]);
+  // #5 — ทุกกิจกรรม (Plan/Call/LINE/Visit) ต้องมีข้อมูล agency ครบก่อน ไม่ใช่แค่ plan
+  const needsProfile = !existing && !locked;
+  const [step, setStep] = useState<'precheck' | 'form'>(needsPreCheck ? 'precheck' : 'form');
+  const [pre, setPre] = useState<PreState>(EMPTY_PRE);
+
+  // ต้องมีข้อมูล agency หัวข้อ 3-6 ครบก่อน ถึงจะวางแผนได้
+  const [profile, setProfile] = useState<{ complete: boolean; missing: string[] } | null>(null);
+  const [fixAgency, setFixAgency] = useState<any | null>(null);
+  const [agencyInfo, setAgencyInfo] = useState<string | null>(null);
+  const loadProfile = useCallback(() => {
+    if (!needsProfile) return;
+    api.get<{ complete: boolean; missing: string[] }>(`/agencies/${cell.agency.id}/profile-status`)
+      .then((r) => setProfile(r.data))
+      .catch(() => setProfile({ complete: true, missing: [] })); // อ่านไม่ได้ = ไม่บล็อกหน้างาน
+  }, [needsProfile, cell.agency.id]);
+  useEffect(() => { loadProfile(); }, [loadProfile]);
+  const profileBlocked = needsProfile && !!profile && !profile.complete;
+
+  const openFixAgency = async () => {
+    try {
+      const { data } = await api.get(`/agencies/${cell.agency.id}`);
+      setFixAgency(data);
+    } catch (e) { setErr(errMsg(e)); }
+  };
+  const setAds = (patch: Partial<PreState['ads']>) => setPre((p) => ({ ...p, ads: { ...p.ads, ...patch } }));
+  const setPromo = (patch: Partial<PreState['promotion']>) => setPre((p) => ({ ...p, promotion: { ...p.promotion, ...patch } }));
+  const setOpen = (patch: Partial<PreState['openClose']>) => setPre((p) => ({ ...p, openClose: { ...p.openClose, ...patch } }));
+
+  // เงื่อนไขผ่านของแต่ละข้อ — ต่างกันตามที่ Management กำหนด
+  //  1 Ads      : ตอบ Yes/No; ถ้า Yes ต้องระบุว่าเป็นโครงการเราไหม (รูปแนบหรือไม่ก็ได้)
+  //  2 Promotion: ตอบ Yes/No; ถ้า Yes ต้องมี note หรือรูป อย่างน้อยหนึ่งอย่าง
+  //  3 Open/Close: ตอบ Yes/No + เลือก Office/Booths + บังคับแนบรูปเสมอ
+  const adsOk = pre.ads.answer !== null && (!pre.ads.answer || pre.ads.forOurProject !== null);
+  const promoOk = pre.promotion.answer !== null
+    && (!pre.promotion.answer || !!pre.promotion.note.trim() || !!pre.promotion.file);
+  const openOk = pre.openClose.answer !== null && !!pre.openClose.placeType && !!pre.openClose.file;
+  const preComplete = adsOk && promoOk && openOk;
+
+  // Lock Save until the staff documents the activity (applies to all types P/C/L/V/U/B/E/O):
+  //   Done      → must write Report / Notes
+  //   Cancelled → must write the Reason
+  //   Planned   → scheduling ahead, no report required yet
+  // #visit-agency-redesign — plan cells no longer collect Report/Notes in the Matrix, so a plan
+  // never gates Save on a note. Other activity types keep the original note/reason requirement.
+  const reportOk = cell.type === 'plan' ? true
+    : status === 'done' ? !!note.trim()
+      : status === 'cancelled' ? !!reason.trim()
+        : true;
+
+  const toggleTag = (k: string) => setTags((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
+
+  // Tags are follow-up flags — editable even after the mark is locked (done/cancelled).
+  const saveTags = async () => {
+    if (!existing) return;
+    setSavingTags(true); setErr('');
+    try { await api.patch(`/agency-matrix/mark/${existing.id}/tags`, { tags }); onSaved(); }
+    catch (e) { setErr(errMsg(e)); setSavingTags(false); }
+  };
+
+  const captureGps = async () => {
+    setGpsLoading(true);
+    const g = await getGps();
+    setGpsLoading(false);
+    if (g) setGps(g); else setErr('Could not get location — enable GPS / grant location permission');
+  };
+
+  const save = async () => {
+    if (locked) return;
+    setSaving(true); setErr('');
+    try {
+      const fd = new FormData();
+      fd.append('agencyId', cell.agency.id);
+      if (employeeId) fd.append('employeeId', employeeId);
+      fd.append('date', cell.day.date);
+      fd.append('activityType', cell.type);
+      fd.append('status', status);
+      if (note) fd.append('note', note);
+      if (reason) fd.append('reason', reason);
+      if (purpose) fd.append('purpose', purpose);
+      if (customerName) fd.append('customerName', customerName);
+      fd.append('tags', tags.join(','));
+      if (gps) { fd.append('latitude', String(gps.latitude)); fd.append('longitude', String(gps.longitude)); }
+      if (photoBlob) fd.append('photo', photoBlob, 'proof.jpg');
+      if (needsPreCheck) {
+        fd.append('preCheck', JSON.stringify({
+          ads: { done: !!pre.ads.answer, forOurProject: pre.ads.answer ? !!pre.ads.forOurProject : null },
+          promotion: { done: !!pre.promotion.answer, note: pre.promotion.note.trim() || null },
+          openClose: { done: !!pre.openClose.answer, placeType: pre.openClose.placeType },
+        }));
+        if (pre.ads.file) fd.append('adsPhoto', pre.ads.file);
+        if (pre.promotion.file) fd.append('promotionPhoto', pre.promotion.file);
+        if (pre.openClose.file) fd.append('openClosePhoto', pre.openClose.file);
+      }
+      await api.post('/agency-matrix/mark', fd);
+      onSaved();
+    } catch (e) { setErr(errMsg(e)); setSaving(false); }
+  };
+
+  // #visit-agency-redesign — create the plan with the chosen template and jump straight into the
+  // workflow's Plan stage. No Purpose/Notes/pre-check here — those are owned by the Plan stage now.
+  const createPlanWithTemplate = async () => {
+    if (!selectedTemplate) { setErr('Please select a template'); return; }
+    // #template-availability — only the currently-active templates can be launched from the Matrix.
+    if (!isTemplateActive(selectedTemplate)) { setErr('This template is not available yet'); return; }
+    setSaving(true); setErr('');
+    try {
+      const fd = new FormData();
+      fd.append('agencyId', cell.agency.id);
+      if (employeeId) fd.append('employeeId', employeeId);
+      fd.append('date', cell.day.date);
+      fd.append('activityType', 'plan');
+      fd.append('status', 'planned');
+      fd.append('workflowTemplate', selectedTemplate);
+      const { data } = await api.post<{ visitPlanId?: string | null }>('/agency-matrix/mark', fd);
+      onSaved();
+      if (data?.visitPlanId) nav(`/visits/${data.visitPlanId}`);
+    } catch (e) { setErr(errMsg(e)); setSaving(false); }
+  };
+
+  const del = async () => {
+    if (!existing) return;
+    if (!(await confirmAction({
+      title: `Delete this ${m.label} record?`,
+      message: `The ${m.label} entry for ${cell.agency.name} on day ${cell.day.dom} will be removed. This can't be undone.`,
+      destructive: true,
+    }))) return;
+    setSaving(true);
+    try { await api.delete(`/agency-matrix/mark/${existing.id}`); onSaved(); }
+    catch (e) { setErr(errMsg(e)); setSaving(false); }
+  };
+
+  return (
+    <>
+      <Dialog open onClose={guard(onClose)} fullWidth maxWidth="xs">
+        <DialogTitle sx={{ pb: 0.5 }}>
+          <Stack direction="row" alignItems="center" spacing={1}>
+            <Box sx={{ width: 26, height: 26, borderRadius: 1, bgcolor: m.color, color: cell.type === 'visit_us' ? '#000' : '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 14 }}>{m.code}</Box>
+            {/* #call-text-redesign — for a new Plan/Call-Text (C) entry the dialog is template selection,
+                which is NOT filtered by the clicked category; use a generic title so the category can't
+                be read as choosing the template. Existing/recorded cells keep the category label. */}
+            <span>{isNewPlan ? 'Select Visit Template' : m.label}</span>
+          </Stack>
+          {/* ชื่อ agency ในกล่อง Plan — กดแว่นขยายดู/แก้ข้อมูล agency ได้ทันที */}
+          <Stack direction="row" alignItems="center" spacing={0.5} mt={0.5}>
+            <Typography variant="body2" color="text.secondary" sx={{ minWidth: 0 }} noWrap>
+              {cell.agency.name}{cell.agency.phone ? ` · ${cell.agency.phone}` : ''} · Day {cell.day.dom}
+            </Typography>
+            <Tooltip title="View / edit agency details">
+              <IconButton size="small" sx={{ p: 0.3 }} aria-label="View / edit agency details" onClick={() => setAgencyInfo(cell.agency.id)}>
+                <Search sx={{ fontSize: 16 }} />
+              </IconButton>
+            </Tooltip>
+          </Stack>
+          {needsPreCheck && (
+            <Typography variant="caption" color="primary" fontWeight={700} display="block" mt={0.5}>
+              {step === 'precheck' ? 'Step 1 of 2 — Check before planning' : 'Step 2 of 2 — Plan details'}
+            </Typography>
+          )}
+        </DialogTitle>
+        <DialogContent sx={{ pt: 1.5 }}>
+          {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
+          {locked && (
+            <Alert severity="warning" icon={<Lock fontSize="small" />} sx={{ mb: 1.5 }}>
+              {cell.day.date} is past midnight — a day can only be edited on the day itself. Ask your manager if it still needs a change.
+            </Alert>
+          )}
+          {profileBlocked ? (
+            /* ข้อมูล agency ยังไม่ครบ — เติมให้ครบก่อนถึงจะวางแผนได้ */
+            <Box>
+              <Alert severity="warning" sx={{ mb: 1.5 }}>
+                Please complete Agency Information before creating activities.
+                Add the missing details below to continue.
+              </Alert>
+              <Typography variant="caption" color="text.secondary" fontWeight={700} display="block" sx={{ mb: 0.5 }}>
+                Still missing ({profile?.missing.length})
+              </Typography>
+              <Stack spacing={0.5} sx={{ mb: 2 }}>
+                {profile?.missing.map((m) => (
+                  <Stack key={m} direction="row" spacing={1} alignItems="center">
+                    <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: 'warning.main', flexShrink: 0 }} />
+                    <Typography variant="body2">{m}</Typography>
+                  </Stack>
+                ))}
+              </Stack>
+              <Button fullWidth variant="contained" onClick={openFixAgency}>
+                Add the missing information
+              </Button>
+            </Box>
+          ) : isNewPlan ? (
+            /* #visit-agency-redesign — Template selection. The Matrix category does NOT filter the
+               list; Sales explicitly picks the workflow. Picking one creates the plan and enters
+               that template's Plan stage (/visits/:id). */
+            <Box>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                Select a workflow template for this visit.
+              </Typography>
+              <Stack spacing={1}>
+                {templatesError
+                  ? <LoadError what="workflow templates" error={templatesError} onRetry={loadTemplates} compact />
+                  : templates.length === 0 && <CircularProgress size={22} sx={{ alignSelf: 'center' }} />}
+                {/* #template-availability — active templates (Visit Agency, Call / Text) first and
+                    selectable; the other four render below a "Coming Soon" divider, greyed out and
+                    non-selectable. The backend still defines/returns all six — this is UI-only. */}
+                {orderTemplates(templates).map((tpl, idx, arr) => {
+                  const firstDisabled = !tpl.active && (idx === 0 || arr[idx - 1].active);
+                  return (
+                    <Fragment key={tpl.key}>
+                      {firstDisabled && (
+                        <Divider textAlign="left" sx={{ my: 0.5 }}>
+                          <Typography variant="caption" color="text.secondary">{COMING_SOON_LABEL}</Typography>
+                        </Divider>
+                      )}
+                      <Paper variant="outlined" aria-disabled={!tpl.active}
+                        sx={{ p: 1.5,
+                          cursor: tpl.active ? 'pointer' : 'not-allowed',
+                          opacity: tpl.active ? 1 : 0.55,
+                          borderColor: selectedTemplate === tpl.key ? 'primary.main' : undefined,
+                          borderWidth: selectedTemplate === tpl.key && tpl.active ? 2 : 1,
+                          bgcolor: selectedTemplate === tpl.key && tpl.active ? 'action.selected' : undefined }}
+                        onClick={tpl.active ? () => setSelectedTemplate(tpl.key) : undefined}>
+                        <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                          <Typography variant="subtitle2" fontWeight={700}>{tpl.label}</Typography>
+                          {!tpl.active && <Chip size="small" variant="outlined" label={COMING_SOON_LABEL} />}
+                        </Stack>
+                      </Paper>
+                    </Fragment>
+                  );
+                })}
+              </Stack>
+            </Box>
+          ) : step === 'precheck' ? (
+            <Box>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                Please do this before creating a meeting plan with the Agent.
+              </Typography>
+              <Stack spacing={1.5}>
+                {/* ── 1. Ads ─────────────────────────────────────────────── */}
+                <Paper variant="outlined" sx={{ p: 1.5, borderColor: adsOk ? undefined : 'warning.main' }}>
+                  <Typography variant="subtitle2" fontWeight={700}>1. Ads</Typography>
+                  <Typography variant="caption" color="text.secondary" display="block">
+                    Has a new ad been posted from this agency?
+                  </Typography>
+                  <YesNo value={pre.ads.answer}
+                    onChange={(v) => setAds({ answer: v, ...(v ? {} : { forOurProject: null }) })} />
+
+                  {pre.ads.answer === true && (
+                    <Box sx={{ mt: 0.5, pl: 1, borderLeft: '3px solid', borderColor: 'divider' }}>
+                      <Typography variant="caption" color="text.secondary" display="block">For our project?</Typography>
+                      <YesNo value={pre.ads.forOurProject} onChange={(v) => setAds({ forOurProject: v })} />
+                      <PhotoPick file={pre.ads.file} onPick={(f) => setAds({ file: f })} label="Attach photo" />
+                    </Box>
+                  )}
+                </Paper>
+
+                {/* ── 2. Promotion ───────────────────────────────────────── */}
+                <Paper variant="outlined" sx={{ p: 1.5, borderColor: promoOk ? undefined : 'warning.main' }}>
+                  <Typography variant="subtitle2" fontWeight={700}>2. Promotion</Typography>
+                  <Typography variant="caption" color="text.secondary" display="block">
+                    Has the current promotion been sent to this agency?
+                  </Typography>
+                  <YesNo value={pre.promotion.answer}
+                    onChange={(v) => setPromo({ answer: v, ...(v ? {} : { note: '', file: null }) })} />
+
+                  {pre.promotion.answer === true && (
+                    <Box sx={{ mt: 0.5, pl: 1, borderLeft: '3px solid', borderColor: 'divider' }}>
+                      <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 0.5 }}>
+                        Add a note, a photo, or both.
+                      </Typography>
+                      <TextField size="small" fullWidth multiline minRows={2} label="Note"
+                        value={pre.promotion.note}
+                        onChange={(e) => setPromo({ note: e.target.value.slice(0, PROMO_NOTE_MAX) })}
+                        helperText={`${pre.promotion.note.length} / ${PROMO_NOTE_MAX}`} />
+                      <PhotoPick file={pre.promotion.file} onPick={(f) => setPromo({ file: f })} label="Attach photo" />
+                    </Box>
+                  )}
+                </Paper>
+
+                {/* ── 3. Open / Close ────────────────────────────────────── */}
+                <Paper variant="outlined" sx={{ p: 1.5, borderColor: openOk ? undefined : 'warning.main' }}>
+                  <Typography variant="subtitle2" fontWeight={700}>3. Open / Close</Typography>
+                  <Typography variant="caption" color="text.secondary" display="block">
+                    Is the agent office open?
+                  </Typography>
+                  <YesNo value={pre.openClose.answer} onChange={(v) => setOpen({ answer: v })} />
+
+                  <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
+                    What did you check?
+                  </Typography>
+                  <ToggleButtonGroup size="small" exclusive value={pre.openClose.placeType}
+                    onChange={(_, v) => v && setOpen({ placeType: v })} sx={{ mt: 0.3 }}>
+                    <ToggleButton value="office" sx={{ px: 2 }}>Office</ToggleButton>
+                    <ToggleButton value="booths" sx={{ px: 2 }}>Booths</ToggleButton>
+                  </ToggleButtonGroup>
+
+                  <PhotoPick file={pre.openClose.file} onPick={(f) => setOpen({ file: f })}
+                    label="Attach photo *" required />
+                </Paper>
+              </Stack>
+              {!preComplete && (
+                <Alert severity="info" sx={{ mt: 1.5 }}>
+                  Answer all three questions before you can proceed to the next step.
+                </Alert>
+              )}
+            </Box>
+          ) : (
+          <>
+          <TextField select size="small" fullWidth label="Status" value={status} disabled={locked}
+            onChange={(e) => setStatus(e.target.value)} sx={{ mb: 1.5 }}
+            helperText={cell.type === 'plan' && !locked ? 'Record today\'s Call or Visit — the plan (P) will be auto-closed to Done' : undefined}>
+            <MenuItem value="planned">Planned</MenuItem>
+            <MenuItem value="done">Done</MenuItem>
+            <MenuItem value="cancelled">Cancelled</MenuItem>
+          </TextField>
+
+          {cell.type === 'bring_customer' && (
+            <TextField size="small" fullWidth label="Customer brought" value={customerName} disabled={locked}
+              onChange={(e) => setCustomerName(e.target.value)} sx={{ mb: 1.5 }} />
+          )}
+
+          {/* #13 — Purpose label ตามชนิดกิจกรรม (Call → Purpose of Call, LINE → Purpose of Texting) */}
+          {/* #visit-agency-redesign — Purpose & Notes are no longer collected on the Plan cell; the
+              Visit Agency Plan stage owns them. Every other activity type keeps them here. */}
+          {cell.type !== 'plan' && (<>
+          <Box sx={{ mb: 0.75 }}>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
+              {cell.type === 'call' ? 'Purpose of Call' : cell.type === 'line' ? 'Purpose of Texting'
+                : cell.type === 'visit' || cell.type === 'visit_us' || cell.type === 'bring_customer' ? 'Purpose of Visit'
+                : 'Purpose'} <span style={{ opacity: 0.7 }}>— you can choose more than one</span>
+            </Typography>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.6 }}>
+              {OFFICE_PURPOSES.map((p) => {
+                const list = purpose ? purpose.split(',').map((x) => x.trim()).filter(Boolean) : [];
+                const on = list.includes(p);
+                return (
+                  <Chip
+                    key={p}
+                    label={p}
+                    size="small"
+                    color={on ? 'primary' : 'default'}
+                    variant={on ? 'filled' : 'outlined'}
+                    disabled={locked}
+                    onClick={() => {
+                      const next = on ? list.filter((x) => x !== p) : [...list, p];
+                      setPurpose(next.join(', '));
+                    }}
+                    sx={{ fontWeight: on ? 700 : 400 }}
+                  />
+                );
+              })}
+            </Box>
+          </Box>
+
+          <TextField size="small" fullWidth multiline minRows={2}
+            label="Report / Notes" required={status === 'done'} value={note} disabled={locked}
+            onChange={(e) => setNote(e.target.value)} sx={{ mb: 0.75 }}
+            error={status === 'done' && !note.trim()}
+            helperText={status === 'done' && !note.trim() ? 'Required — write the report / notes before saving' : undefined} />
+          </>)}
+
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
+            Type: <b>{m.code} · {m.label}</b>
+            {existing?.recordedAt && <> · Created: <b>{new Date(existing.recordedAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' })}</b></>}
+          </Typography>
+
+          {status === 'cancelled' && (
+            <TextField size="small" fullWidth label="Reason not done (office closed / unavailable...)" required value={reason} disabled={locked}
+              onChange={(e) => setReason(e.target.value)} sx={{ mb: 1.5 }}
+              error={!reason.trim()}
+              helperText={!reason.trim() ? 'Required — write the reason before saving' : undefined} />
+          )}
+
+          {existing?.preCheck && (
+            <>
+              <Divider sx={{ my: 1 }}>
+                <Typography variant="caption" color="text.secondary">Checked before planning</Typography>
+              </Divider>
+              <Stack spacing={0.5} sx={{ mb: 1 }}>
+                {Object.keys(PRE_CHECK_LABELS).map((key) => {
+                  const v = existing.preCheck?.[key] as PreCheckItemSaved | undefined;
+                  if (!v || typeof v.done !== 'boolean') return null;
+                  // รายละเอียดเสริมของแต่ละข้อ (ต่างกันตามข้อ)
+                  const extra = [
+                    v.forOurProject === true ? 'for our project' : v.forOurProject === false ? 'not our project' : null,
+                    v.placeType ? (v.placeType === 'booths' ? 'Booths' : 'Office') : null,
+                  ].filter(Boolean).join(' · ');
+                  return (
+                    <Stack key={key} direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                      <Chip size="small" label={`${PRE_CHECK_LABELS[key]}: ${v.done ? 'Yes' : 'No'}${extra ? ` (${extra})` : ''}`}
+                        color={v.done ? 'success' : 'default'} variant={v.done ? 'filled' : 'outlined'} />
+                      {v.note && (
+                        <Typography variant="caption" color="text.secondary" sx={{ flexBasis: '100%' }}>{v.note}</Typography>
+                      )}
+                      {v.photoUrl && (
+                        <Button size="small" component="a" href={v.photoUrl} target="_blank">View photo</Button>
+                      )}
+                    </Stack>
+                  );
+                })}
+              </Stack>
+            </>
+          )}
+
+          <Divider sx={{ my: 1 }}><Typography variant="caption" color="text.secondary">Evidence</Typography></Divider>
+          <Stack direction="row" spacing={1} mb={1}>
+            <Button size="small" variant="outlined" disabled={locked} startIcon={gpsLoading ? <CircularProgress size={14} /> : <MyLocation />} onClick={captureGps}>
+              {gps ? 'Location set ✓' : 'Get location'}
+            </Button>
+            {cell.type === 'call' ? (
+              <Button size="small" variant="outlined" disabled={locked} startIcon={<UploadFile />} onClick={() => fileRef.current?.click()}>
+                {photoBlob ? 'Change photo' : 'Upload photo'}
+              </Button>
+            ) : (
+              <Button size="small" variant="outlined" disabled={locked} startIcon={<CameraAlt />} onClick={() => setCamOpen(true)}>
+                {photoBlob ? 'Retake' : 'Take photo'}
+              </Button>
+            )}
+            <input ref={fileRef} type="file" accept="image/*" hidden onChange={onPickFile} />
+          </Stack>
+          {gps && <Typography variant="caption" color="text.secondary" display="block">📍 {gps.latitude.toFixed(5)}, {gps.longitude.toFixed(5)}</Typography>}
+          {photoBlob ? (
+            <Box component="img" src={URL.createObjectURL(photoBlob)} sx={{ mt: 1, width: '100%', maxHeight: 180, objectFit: 'cover', borderRadius: 1 }} />
+          ) : existing?.photoUrl ? (
+            <Box component="img" src={existing.photoUrl} sx={{ mt: 1, width: '100%', maxHeight: 180, objectFit: 'cover', borderRadius: 1 }} />
+          ) : null}
+          {existing?.recordedAt && (
+            <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
+              🕒 Checked in: {formatDateTime(existing.recordedAt)}
+            </Typography>
+          )}
+
+          {/* Follow-up tags — editable even after the record is locked */}
+          <Divider sx={{ my: 1 }}><Typography variant="caption" color="text.secondary">Tags</Typography></Divider>
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            {TAG_OPTIONS.map((tg) => {
+              const on = tags.includes(tg.key);
+              return (
+                <Chip key={tg.key} label={tg.label} size="small"
+                  color={on ? tg.color : 'default'} variant={on ? 'filled' : 'outlined'}
+                  onClick={() => toggleTag(tg.key)} />
+              );
+            })}
+          </Stack>
+          {locked && existing && (
+            <Button size="small" variant="text" sx={{ mt: 0.5 }} disabled={savingTags}
+              startIcon={savingTags ? <CircularProgress size={13} /> : undefined}
+              onClick={saveTags}>
+              Update tags
+            </Button>
+          )}
+
+          {/* Conversation version control — only for a saved mark (not synthetic vp:/ap:) */}
+          {existing && !existing.id.startsWith('vp:') && !existing.id.startsWith('ap:') && (
+            <ConversationVersions activityId={existing.id} agencyId={cell.agency.id} markStatus={status} />
+          )}
+
+          {existing && cell.type === 'plan' && existing.status === 'planned' && (
+            <>
+              <Button fullWidth size="small" color="primary" variant="text" startIcon={<EventRepeatIcon />} sx={{ mt: 1.5 }}
+                onClick={() => setRsOpen(true)}>
+                Reschedule to another day (this month)
+              </Button>
+              <Button fullWidth size="small" color="warning" variant="text" startIcon={<SwapHoriz />}
+                onClick={() => setSubOpen(true)}>
+                Can't make it → book a backup appointment with another agency
+              </Button>
+            </>
+          )}
+          </>
+          )}
+        </DialogContent>
+        <DialogActions sx={{ justifyContent: 'space-between', px: 3, pb: 2 }}>
+          {/* #visit-agency-redesign — no silent Delete for Plan/Visit cells: a planned Visit Agency
+              must be cancelled (with a reason, preserving the record) via the workflow's Cancel Plan,
+              not erased here. Other activity types keep the existing Delete. */}
+          {!profileBlocked && !isNewPlan && step === 'form' && existing && cell.type !== 'plan' && cell.type !== 'visit' && (!locked || isManager)
+            ? <Button color="error" startIcon={<Delete />} onClick={del} disabled={saving}>Delete</Button>
+            : <span />}
+          <Box>
+            {!profileBlocked && !isNewPlan && step === 'form' && needsPreCheck && (
+              <Button onClick={() => setStep('precheck')} disabled={saving}>Back</Button>
+            )}
+            <Button onClick={guard(onClose)} disabled={saving}>{locked ? 'Close' : 'Cancel'}</Button>
+            {profileBlocked ? null : isNewPlan ? (
+              <Button variant="contained" onClick={createPlanWithTemplate} disabled={saving || !selectedTemplate} startIcon={saving ? <CircularProgress size={16} /> : undefined}>Proceed</Button>
+            ) : step === 'precheck' ? (
+              <Button variant="contained" onClick={() => setStep('form')} disabled={!preComplete}>Next</Button>
+            ) : (
+              !locked && <Button variant="contained" onClick={save} disabled={saving || !reportOk} startIcon={saving ? <CircularProgress size={16} /> : undefined}>Save</Button>
+            )}
+          </Box>
+        </DialogActions>
+      </Dialog>
+
+      <CameraCapture open={camOpen} onClose={() => setCamOpen(false)} onCapture={(b) => setPhotoBlob(b)} />
+
+      <AgencyInfoDialog agencyId={agencyInfo} onClose={() => setAgencyInfo(null)} onSaved={loadProfile} />
+
+      {/* เติมข้อมูล agency ที่ขาด — ใช้ฟอร์มเดียวกับหน้า /agencies */}
+      <AddAgencyDialog
+        open={!!fixAgency}
+        editFor={fixAgency}
+        onClose={() => setFixAgency(null)}
+        onSaved={() => { setFixAgency(null); loadProfile(); }}
+      />
+
+      {subOpen && (
+        <SubstituteDialog
+          from={cell.agency}
+          date={cell.day}
+          agencies={agencies}
+          employeeId={employeeId}
+          onClose={() => setSubOpen(false)}
+          onDone={onSaved}
+        />
+      )}
+
+      {rsOpen && (
+        <RescheduleDialog
+          agency={cell.agency}
+          date={cell.day.date}
+          employeeId={employeeId}
+          onClose={() => setRsOpen(false)}
+          onDone={onSaved}
+        />
+      )}
+    </>
+  );
+}
+
+// ─────────── substitute dialog ───────────
+function SubstituteDialog({
+  from, date, agencies, employeeId, onClose, onDone,
+}: {
+  from: Agency; date: Day; agencies: Agency[]; employeeId?: string; onClose: () => void; onDone: () => void;
+}) {
+  const [toId, setToId] = useState('');
+  const [reason, setReason] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+
+  const save = async () => {
+    if (!toId) { setErr('Select a backup agency'); return; }
+    setSaving(true); setErr('');
+    try {
+      await api.post('/agency-matrix/substitute', {
+        ...(employeeId ? { employeeId } : {}),
+        date: date.date, fromAgencyId: from.id, toAgencyId: toId, reason,
+      });
+      onDone();
+    } catch (e) { setErr(errMsg(e)); setSaving(false); }
+  };
+
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="xs">
+      <DialogTitle>Book backup appointment (Day {date.dom})</DialogTitle>
+      <DialogContent>
+        {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
+        <Typography variant="body2" color="text.secondary" mb={1.5}>
+          Replacing <b>{from.name}</b> (couldn't make it) — choose another agency to visit instead on the same day
+        </Typography>
+        <TextField select size="small" fullWidth required label="Backup agency" value={toId} onChange={(e) => setToId(e.target.value)} sx={{ mb: 1.5 }}>
+          {agencies.filter((a) => a.id !== from.id).map((a) => (
+            <MenuItem key={a.id} value={a.id}>{a.name}{a.phone ? ` · ${a.phone}` : ''}</MenuItem>
+          ))}
+        </TextField>
+        <TextField size="small" fullWidth label="Reason (office closed / unavailable...)" value={reason} onChange={(e) => setReason(e.target.value)} />
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={saving}>Cancel</Button>
+        <Button variant="contained" onClick={save} disabled={saving}>Confirm backup</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+// ─────────── reschedule dialog (reschedule within the month) ───────────
+function RescheduleDialog({
+  agency, date, employeeId, onClose, onDone,
+}: { agency: Agency; date: string; employeeId?: string; onClose: () => void; onDone: () => void }) {
+  const minDate = (() => { const d = new Date(date); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); })();
+  const maxDate = (() => { const d = new Date(date); return new Date(d.getFullYear(), d.getMonth() + 1, 0).toISOString().slice(0, 10); })();
+  const [toDate, setToDate] = useState(minDate);
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+  const save = async () => {
+    setSaving(true); setErr('');
+    try {
+      await api.post('/agency-matrix/reschedule', { ...(employeeId ? { employeeId } : {}), agencyId: agency.id, date, toDate });
+      onDone();
+    } catch (e) { setErr(errMsg(e)); setSaving(false); }
+  };
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="xs">
+      <DialogTitle>Reschedule — {agency.name}</DialogTitle>
+      <DialogContent>
+        {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
+        <Typography variant="body2" color="text.secondary" mb={1.5}>Reschedule from {date} to a new day (within this month only)</Typography>
+        <TextField type="date" size="small" fullWidth label="New day" value={toDate}
+          onChange={(e) => setToDate(e.target.value)} InputLabelProps={{ shrink: true }}
+          inputProps={{ min: minDate, max: maxDate }} />
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={saving}>Cancel</Button>
+        <Button variant="contained" onClick={save} disabled={saving || !toDate}>Confirm reschedule</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+// ─────────── styles ───────────
+const stickyHead = {
+  position: 'sticky' as const, top: 0, bgcolor: 'background.paper', zIndex: 3,
+  borderBottom: '1px solid', borderColor: 'divider', p: 0.5, fontSize: 12, height: 44,
+};
+const stickyHeadSub = {
+  position: 'sticky' as const, bgcolor: 'background.paper', zIndex: 3,
+  borderBottom: '2px solid', borderColor: 'divider', fontWeight: 800, fontSize: 11,
+  width: 26, minWidth: 26, textAlign: 'center' as const, p: 0,
+};
+const stickyCell = {
+  position: 'sticky' as const, bgcolor: 'background.paper', zIndex: 2,
+  borderBottom: '1px solid', borderColor: 'divider', px: 1.5, py: 0.5, minWidth: 210,
+};
+const cellBase = {
+  width: 26, minWidth: 26, height: 34, textAlign: 'center' as const, cursor: 'pointer',
+  borderBottom: '1px solid', borderColor: 'divider', fontSize: 12, fontWeight: 700,
+  userSelect: 'none' as const, p: 0,
+};
+
+function cellStyle(mk: Mark | undefined, t: ActType) {
+  if (!mk) return {};
+  const c = META[t].color;
+  if (mk.status === 'cancelled') return { bgcolor: '#EEE', color: '#B0593E' };
+  if (mk.status === 'done') return { bgcolor: c, color: t === 'visit_us' ? '#000' : '#fff' };
+  // planned
+  return { bgcolor: `${c}22`, color: c, outline: `1px solid ${c}` };
+}

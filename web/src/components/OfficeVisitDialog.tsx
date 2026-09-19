@@ -1,0 +1,509 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Dialog, DialogTitle, DialogContent, DialogActions, Button, TextField, Stack,
+  Autocomplete, ToggleButton, ToggleButtonGroup, Box, Typography, IconButton,
+  CircularProgress, Alert, Chip, Grid, Divider, MenuItem,
+  Accordion, AccordionSummary, AccordionDetails,
+} from '@mui/material';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
+
+import PhotoCameraRoundedIcon from '@mui/icons-material/PhotoCameraRounded';
+import PhotoLibraryRoundedIcon from '@mui/icons-material/PhotoLibraryRounded';
+import CloseRoundedIcon from '@mui/icons-material/Close';
+import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
+import { api } from '../api/client';
+import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, OfficeVisitHistory, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, LOCATIONS, CUSTOMER_KINDS, BROUGHT_CUSTOMER, INTERESTED_QUOTA, ONLINE_CHANNELS, ONLINE_CHANNEL_KEYS, HEARD_CHANNELS } from '../api/officeVisits';
+import { useAuth } from '../auth/AuthContext';
+import { formatDateTime } from '../utils/format';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useDraft } from '../hooks/useDraft';
+import ProjectMultiSelect from './ProjectMultiSelect';
+import { PROJECTS } from '../api/projects';
+
+interface AgencyOpt { id: string; name: string; code?: string }
+interface UserOpt { id: string; name: string }
+
+const MAX_PHOTOS = 10;
+
+export interface OfficeVisitPrefill {
+  leadId?: string; customerName?: string; customerPhone?: string;
+  agencyId?: string; agencyName?: string; agencyCode?: string;
+  saleId?: string; saleName?: string;
+  sales?: { id: string; name: string }[]; // the lead's assigned Sales (User ids) — carried onto the visit
+  interestedProjects?: string[];
+  leadType?: string;        // when 'online' → the visit is prefilled as an Online visit
+  onlineChannel?: string;   // the lead's contact platform, carried onto the visit
+}
+export default function OfficeVisitDialog({
+  open, onClose, onSaved, presetAgencyId, editFor, prefill,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onSaved?: () => void;
+  presetAgencyId?: string;
+  editFor?: OfficeVisit | null;
+  prefill?: OfficeVisitPrefill | null;
+}) {
+  const { user } = useAuth();
+  const [agencyOpts, setAgencyOpts] = useState<AgencyOpt[]>([]);
+  const [userOpts, setUserOpts] = useState<UserOpt[]>([]);
+  const [agency, setAgency] = useState<AgencyOpt | null>(null);
+  const [sales, setSales] = useState<UserOpt[]>([]); // multi-assignee Sales owners
+
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [entryType, setEntryType] = useState(''); // walk_in | agency_brings | repeat_customer | agency — ต้องเลือกก่อน
+  const [purposes, setPurposes] = useState<string[]>([]);
+  const [location, setLocation] = useState('office');
+  const [locationDetail, setLocationDetail] = useState(''); // when location = project → the selected project
+  const [note, setNote] = useState(''); // "Discussion Topics" free-text (stored in OfficeVisit.note)
+  const [result, setResult] = useState('');
+  const [nextVisitDate, setNextVisitDate] = useState(''); // "Next Appointment" — date (yyyy-mm-dd)
+  const [customerKind, setCustomerKind] = useState(''); // Customer visit → new | existing
+  const [broughtCustomer, setBroughtCustomer] = useState(''); // Agency visit → yes | no
+  const [onlineChannel, setOnlineChannel] = useState('');       // Online visit → contact platform (canonical key or 'other')
+  const [onlineChannelOther, setOnlineChannelOther] = useState(''); // free text when 'other'
+  const [newAgencyName, setNewAgencyName] = useState('');       // New Agency visit → prospective agency name (free text)
+  const [heardChannels, setHeardChannels] = useState<string[]>([]); // New Agency visit → how did you hear about us (multi)
+  const [interestedProjects, setInterestedProjects] = useState<string[]>([]);
+  const [interestedQuota, setInterestedQuota] = useState('');
+  const [history, setHistory] = useState<OfficeVisitHistory[]>([]);
+  const [photos, setPhotos] = useState<OfficeVisitPhoto[]>([]);
+  const [leadId, setLeadId] = useState<string | undefined>(undefined);
+
+  const [uploading, setUploading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const cameraRef = useRef<HTMLInputElement>(null);
+  const galleryRef = useRef<HTMLInputElement>(null);
+
+  // Unsaved-changes guard: snapshot of every input, compared with the values the form opened with.
+  const formValue = {
+    customerName, customerPhone, entryType, purposes, location, locationDetail, note, result, nextVisitDate,
+    customerKind, broughtCustomer, onlineChannel, onlineChannelOther, newAgencyName, heardChannels,
+    interestedProjects, interestedQuota, photos, agency, sales,
+  };
+  const formSnap = JSON.stringify(formValue);
+  const [resetTick, setResetTick] = useState(0);
+  const [baseline, setBaseline] = useState<{ tick: number; snap: string } | null>(null);
+  // capture the baseline on the render AFTER the open-reset has applied its values
+  useEffect(() => {
+    if (open && resetTick > 0 && baseline?.tick !== resetTick) setBaseline({ tick: resetTick, snap: formSnap });
+  }, [open, resetTick, formSnap, baseline]);
+  const dirty = !!baseline && baseline.tick === resetTick && baseline.snap !== formSnap;
+  const guard = useUnsavedGuard(open && dirty);
+  // Draft only for a brand-new visit (not edits, not a lead conversion that carries its own prefill)
+  const draftable = !editFor && !prefill;
+  const draft = useDraft<typeof formValue>(draftable ? 'office-visit-new' : null, formValue, open && draftable && dirty);
+  const [draftHandled, setDraftHandled] = useState(false);
+  const showRestore = open && draftable && !draftHandled && !!draft.saved;
+  const restoreDraft = (d: typeof formValue) => {
+    setCustomerName(d.customerName ?? ''); setCustomerPhone(d.customerPhone ?? ''); setEntryType(d.entryType ?? '');
+    setPurposes(d.purposes ?? []); setLocation(d.location ?? 'office'); setLocationDetail(d.locationDetail ?? '');
+    setNote(d.note ?? ''); setResult(d.result ?? ''); setNextVisitDate(d.nextVisitDate ?? '');
+    setCustomerKind(d.customerKind ?? ''); setBroughtCustomer(d.broughtCustomer ?? '');
+    setOnlineChannel(d.onlineChannel ?? ''); setOnlineChannelOther(d.onlineChannelOther ?? '');
+    setNewAgencyName(d.newAgencyName ?? ''); setHeardChannels(d.heardChannels ?? []);
+    setInterestedProjects(d.interestedProjects ?? []); setInterestedQuota(d.interestedQuota ?? '');
+    setPhotos(d.photos ?? []); setAgency(d.agency ?? null); setSales(d.sales ?? []);
+  };
+
+  const searchAgencies = useCallback(async (q: string) => {
+    try {
+      const r = await api.get<AgencyOpt[] | { items: AgencyOpt[] }>(`/agencies?q=${encodeURIComponent(q)}&limit=30`);
+      const data = r.data as any;
+      setAgencyOpts(Array.isArray(data) ? data : data?.items ?? []);
+    } catch { /* ignore */ }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    searchAgencies('');
+    api.get<UserOpt[] | { users: UserOpt[] }>('/users?limit=200&active=true')
+      .then((r) => { const d = r.data as any; setUserOpts(Array.isArray(d) ? d : d?.users ?? []); })
+      .catch(() => {});
+  }, [open, searchAgencies]);
+
+  // reset + preset on open (แก้ไข → เติมค่าจาก editFor)
+  useEffect(() => {
+    if (!open) return;
+    setError('');
+    if (editFor) {
+      setCustomerName(editFor.customerName ?? ''); setCustomerPhone(editFor.customerPhone ?? '');
+      const parts = (editFor.purpose ?? '').split(',').map((x: string) => x.trim()).filter(Boolean);
+      setEntryType(parts.find((p) => ENTRY_KEYS.includes(p)) ?? '');
+      setPurposes(parts.filter((p) => !ENTRY_KEYS.includes(p))); setLocation(editFor.location ?? 'office');
+      setLocationDetail(editFor.locationDetail ?? '');
+      setNote(editFor.note ?? ''); setResult(editFor.result ?? '');
+      setNextVisitDate(editFor.nextVisitDate ? String(editFor.nextVisitDate).slice(0, 10) : '');
+      setCustomerKind(editFor.customerKind ?? ''); setBroughtCustomer(editFor.broughtCustomer ?? '');
+      // Online channel: known key → dropdown; any other stored value → free-text "Other"
+      setOnlineChannel(editFor.onlineChannel ? (ONLINE_CHANNEL_KEYS.has(editFor.onlineChannel) ? editFor.onlineChannel : 'other') : '');
+      setOnlineChannelOther(editFor.onlineChannel && !ONLINE_CHANNEL_KEYS.has(editFor.onlineChannel) ? editFor.onlineChannel : '');
+      setNewAgencyName(editFor.newAgencyName ?? '');
+      setHeardChannels(Array.isArray(editFor.heardChannels) ? editFor.heardChannels : []);
+      setInterestedProjects(Array.isArray(editFor.interestedProjects) ? editFor.interestedProjects : []);
+      setInterestedQuota(editFor.interestedQuota ?? '');
+      officeVisitsApi.history(editFor.id).then(setHistory).catch(() => setHistory([]));
+      setPhotos(Array.isArray(editFor.photos) ? editFor.photos : []);
+      setAgency(editFor.agencyId ? { id: editFor.agencyId, name: editFor.agencyName ?? '', code: editFor.agencyCode ?? undefined } : null);
+      setSales(
+        Array.isArray(editFor.saleIds) && editFor.saleIds.length
+          ? editFor.saleIds.map((id, i) => ({ id, name: editFor.saleNames?.[i] ?? '' }))
+          : (editFor.saleId ? [{ id: editFor.saleId, name: editFor.saleName ?? '' }] : []),
+      );
+      setLeadId(editFor.leadId ?? undefined);
+    } else {
+      // Convert from Lead → เติมข้อมูลอัตโนมัติ (prefill) ไม่งั้นเป็นฟอร์มเปล่า
+      setCustomerName(prefill?.customerName ?? ''); setCustomerPhone(prefill?.customerPhone ?? '');
+      // Convert of an ONLINE lead → prefill Visit Type = Online and carry the lead's platform (editable)
+      const fromOnlineLead = prefill?.leadType === 'online';
+      setEntryType(fromOnlineLead ? 'online' : ''); setPurposes([]); setLocation('office'); setLocationDetail('');
+      setNote(''); setResult(''); setNextVisitDate('');
+      setCustomerKind(''); setBroughtCustomer(''); setPhotos([]);
+      setOnlineChannel(fromOnlineLead && prefill?.onlineChannel ? (ONLINE_CHANNEL_KEYS.has(prefill.onlineChannel) ? prefill.onlineChannel : 'other') : '');
+      setOnlineChannelOther(fromOnlineLead && prefill?.onlineChannel && !ONLINE_CHANNEL_KEYS.has(prefill.onlineChannel) ? prefill.onlineChannel : '');
+      setNewAgencyName(''); setHeardChannels([]);
+      setInterestedProjects(Array.isArray(prefill?.interestedProjects) ? prefill.interestedProjects : []);
+      setInterestedQuota(''); setHistory([]);
+      setAgency(prefill?.agencyId ? { id: prefill.agencyId, name: prefill.agencyName ?? '', code: prefill.agencyCode } : null);
+      // Sales: carry the lead's assigned owners (all of them); only fall back to the current user if the lead has none.
+      setSales(
+        prefill?.sales?.length ? prefill.sales
+        : prefill?.saleId ? [{ id: prefill.saleId, name: prefill.saleName ?? '' }]
+        : (user ? [{ id: user.id, name: user.name }] : []),
+      );
+      setLeadId(prefill?.leadId ?? undefined);
+    }
+    setResetTick((n) => n + 1);
+  }, [open, user, editFor]);
+
+  useEffect(() => {
+    if (open && presetAgencyId && agencyOpts.length) {
+      const found = agencyOpts.find((a) => a.id === presetAgencyId);
+      if (found) setAgency(found);
+    }
+  }, [open, presetAgencyId, agencyOpts]);
+
+  const handleFiles = async (files: FileList | null) => {
+    if (!files || !files.length) return;
+    const room = MAX_PHOTOS - photos.length;
+    if (room <= 0) { setError(`You can attach up to ${MAX_PHOTOS} photos`); return; }
+    setUploading(true); setError('');
+    try {
+      const pick = Array.from(files).slice(0, room);
+      const uploaded = await Promise.all(pick.map((f) => officeVisitsApi.uploadPhoto(f)));
+      setPhotos((prev) => [...prev, ...uploaded]);
+    } catch {
+      setError('Failed to upload photos');
+    } finally {
+      setUploading(false);
+      if (cameraRef.current) cameraRef.current.value = '';
+      if (galleryRef.current) galleryRef.current.value = '';
+    }
+  };
+
+  const removePhoto = (i: number) => setPhotos((prev) => prev.filter((_, idx) => idx !== i));
+
+  // Report completion = ≥1 Purpose + Discussion Topics + Result (Interested Project/Quota + Next Appt optional).
+  // Drives the live hint; the server derives the actual Pending/Completed status from the same fields.
+  const reportMissing = ([
+    !purposes.length && 'Purpose of Visit',
+    !note.trim() && 'Discussion Topics',
+    !result.trim() && 'Result',
+  ].filter(Boolean)) as string[];
+  const reportDone = reportMissing.length === 0;
+
+  const save = async () => {
+    if (!entryType) { setError('Please choose the Visit Type first (Walk-in Customer / Agency with Appointment / Agency without Appointment / New Agency Visit / Online)'); return; }
+    if (!customerName.trim()) { setError('Please enter the visitor name'); return; }
+    if (entryType === 'new_agency' && !newAgencyName.trim()) { setError('Please enter the new agency name'); return; }
+    // Visit-Type sub-choice is mandatory (feeds the CRM 360 breakdowns): Walk-in → New/Old,
+    // Agency with/without appointment → Bring/Not-bring customer.
+    if (entryType === 'old_customer' && !customerKind) { setError('Please select New Customer or Old Customer'); return; }
+    if ((entryType === 'agency_appointment' || entryType === 'agency_no_appointment') && !broughtCustomer) {
+      setError('Please select whether the agency brought a customer'); return;
+    }
+    if (entryType === 'online' && !(onlineChannel === 'other' ? onlineChannelOther.trim() : onlineChannel)) {
+      setError('Please select the online channel (platform)'); return;
+    }
+    if (location === 'project' && !locationDetail) { setError('Please select a project for the Project location'); return; }
+    setSaving(true); setError('');
+    try {
+      const payload = {
+        customerName: customerName.trim(),
+        customerPhone: customerPhone.trim() || undefined,
+        // A New Agency Visit is a prospective agency not yet in the master list → no agencyId link
+        agencyId: entryType === 'new_agency' ? undefined : agency?.id,
+        saleIds: sales.map((s) => s.id),
+        purpose: [entryType, ...purposes].join(','), location,
+        locationDetail: location === 'project' ? (locationDetail || undefined) : null,
+        leadId: leadId || undefined,
+        note: note.trim() || undefined,
+        result: result.trim() || undefined,
+        nextVisitDate: nextVisitDate || undefined,
+        // sub-choice belongs to the chosen Visit Type: new/old for a Customer visit, bring/not-bring for an Agency visit
+        customerKind: entryType === 'old_customer' ? (customerKind || undefined) : undefined,
+        broughtCustomer: (entryType === 'agency_appointment' || entryType === 'agency_no_appointment') ? (broughtCustomer || undefined) : undefined,
+        onlineChannel: entryType === 'online'
+          ? (onlineChannel === 'other' ? (onlineChannelOther.trim() || undefined) : (onlineChannel || undefined))
+          : null,
+        newAgencyName: entryType === 'new_agency' ? (newAgencyName.trim() || undefined) : undefined,
+        heardChannels: entryType === 'new_agency' ? heardChannels : undefined,
+        interestedProjects,
+        interestedQuota: interestedQuota || undefined,
+        photos,
+        // status is DERIVED on the server from the report fields (≥1 Purpose + Discussion Topics + Result),
+        // not sent by the client — Agency Support can save a header-only assignment without being blocked.
+      };
+      if (editFor) await officeVisitsApi.update(editFor.id, payload);
+      else { await officeVisitsApi.create(payload); if (draftable) draft.clear(); }
+      onSaved?.();
+      onClose();
+    } catch (e: any) {
+      setError(e.response?.data?.message ?? 'Failed to save');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onClose={saving ? undefined : guard(onClose)} fullWidth maxWidth={false} PaperProps={{ sx: { width: '100%', maxWidth: 780 } }}>
+      <DialogTitle sx={{ pr: 6 }}>
+        {editFor ? '🏢 Edit Office Visit' : '🏢 Office Visit'}
+        <IconButton aria-label="Close" onClick={guard(onClose)} sx={{ position: 'absolute', right: 8, top: 8 }} disabled={saving}>
+          <CloseRoundedIcon />
+        </IconButton>
+      </DialogTitle>
+      <DialogContent dividers>
+        <Stack spacing={2.2} mt={0.5}>
+          {showRestore && (
+            <Alert severity="info"
+              action={<>
+                <Button color="inherit" size="small" onClick={() => { if (draft.saved) restoreDraft(draft.saved); setDraftHandled(true); }}>Restore</Button>
+                <Button color="inherit" size="small" onClick={() => { draft.clear(); setDraftHandled(true); }}>Discard</Button>
+              </>}>
+              You have an unsaved office visit draft from before.
+            </Alert>
+          )}
+          {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
+
+          {/* Visit type — how the customer arrived (exactly one, required) */}
+          <Box>
+            <Typography variant="subtitle2" gutterBottom>Visit Type <Typography component="span" variant="caption" color="text.secondary">(select one)</Typography></Typography>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+              {ENTRY_TYPES.map((p) => {
+                const on = entryType === p.key;
+                return (
+                  <Chip
+                    key={p.key}
+                    label={`${p.emoji} ${p.label}`}
+                    color={on ? 'primary' : 'default'}
+                    variant={on ? 'filled' : 'outlined'}
+                    onClick={() => { setEntryType(on ? '' : p.key); setCustomerKind(''); setBroughtCustomer(''); setOnlineChannel(''); setOnlineChannelOther(''); setNewAgencyName(''); setHeardChannels([]); }}
+                    sx={{ fontWeight: on ? 700 : 400 }}
+                  />
+                );
+              })}
+            </Box>
+            {/* Visit-Type sub-choice: Customer → new/old · Agency (with/without appt) → bring/not-bring · Online → none */}
+            {entryType === 'old_customer' && (
+              <Box sx={{ mt: 1.5 }}>
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>New or old customer?</Typography>
+                <ToggleButtonGroup size="small" exclusive value={customerKind} onChange={(_, v) => setCustomerKind(v ?? '')}>
+                  {CUSTOMER_KINDS.map((c) => <ToggleButton key={c.key} value={c.key}>{c.label}</ToggleButton>)}
+                </ToggleButtonGroup>
+              </Box>
+            )}
+            {(entryType === 'agency_appointment' || entryType === 'agency_no_appointment') && (
+              <Box sx={{ mt: 1.5 }}>
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>Did the agency bring a customer?</Typography>
+                <ToggleButtonGroup size="small" exclusive value={broughtCustomer} onChange={(_, v) => setBroughtCustomer(v ?? '')}>
+                  {BROUGHT_CUSTOMER.map((b) => <ToggleButton key={b.key} value={b.key}>{b.label}</ToggleButton>)}
+                </ToggleButtonGroup>
+              </Box>
+            )}
+            {/* Online visit → which platform the customer contacted from (same list as Lead Registration; mandatory) */}
+            {entryType === 'online' && (
+              <Box sx={{ mt: 1.5 }}>
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>Online channel (platform)?</Typography>
+                <TextField select size="small" fullWidth value={onlineChannel}
+                  onChange={(e) => { const v = e.target.value; setOnlineChannel(v); if (v !== 'other') setOnlineChannelOther(''); }}>
+                  <MenuItem value=""><em>— Select platform —</em></MenuItem>
+                  {ONLINE_CHANNELS.map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
+                </TextField>
+                {onlineChannel === 'other' && (
+                  <TextField size="small" fullWidth sx={{ mt: 1 }} label="Specify platform *" value={onlineChannelOther}
+                    onChange={(e) => setOnlineChannelOther(e.target.value)} placeholder="Which platform did the customer contact from?" />
+                )}
+              </Box>
+            )}
+          </Box>
+
+          <TextField label="Visitor Name *" value={customerName} onChange={(e) => setCustomerName(e.target.value)} fullWidth size="small" />
+          <TextField label="Phone" value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} fullWidth size="small" />
+
+          {/* New Agency Visit: a prospective agency (not in the master list) → free-text name + how they heard.
+              Every other type keeps the master-agency picker. */}
+          {entryType === 'new_agency' ? (
+            <>
+              <TextField label="New Agency Name *" value={newAgencyName} onChange={(e) => setNewAgencyName(e.target.value)}
+                fullWidth size="small" placeholder="Name of the agency visiting for the first time" />
+              <Autocomplete
+                multiple
+                options={HEARD_CHANNELS}
+                value={heardChannels}
+                onChange={(_, v) => setHeardChannels(v)}
+                renderInput={(p) => <TextField {...p} label="How did you hear about us?" size="small" />}
+              />
+            </>
+          ) : (
+            <Autocomplete
+              options={agencyOpts}
+              value={agency}
+              onChange={(_, v) => setAgency(v)}
+              onInputChange={(_, v) => searchAgencies(v)}
+              getOptionLabel={(o) => o.code ? `${o.name} (${o.code})` : o.name}
+              isOptionEqualToValue={(o, v) => o.id === v.id}
+              renderInput={(p) => <TextField {...p} label="Agency" size="small" />}
+            />
+          )}
+
+          <Autocomplete
+            multiple
+            options={userOpts}
+            value={sales}
+            onChange={(_, v) => setSales(v)}
+            getOptionLabel={(o) => o.name}
+            isOptionEqualToValue={(o, v) => o.id === v.id}
+            renderInput={(p) => <TextField {...p} label="Sales (owner) — assign one or more" size="small" />}
+          />
+
+          {/* Location — Branch retired; choosing Project requires picking one project */}
+          <Box>
+            <Typography variant="subtitle2" gutterBottom>Location</Typography>
+            <ToggleButtonGroup size="small" exclusive value={location}
+              onChange={(_, v) => { if (!v) return; setLocation(v); if (v !== 'project') setLocationDetail(''); }}>
+              {LOCATIONS.filter((l) => l.key !== 'branch').map((l) => <ToggleButton key={l.key} value={l.key}>{l.label}</ToggleButton>)}
+            </ToggleButtonGroup>
+            {location === 'project' && (
+              <TextField select label="Project *" size="small" fullWidth sx={{ mt: 1.5 }}
+                value={locationDetail} onChange={(e) => setLocationDetail(e.target.value)}>
+                <MenuItem value=""><em>— Select project —</em></MenuItem>
+                {PROJECTS.map((p) => <MenuItem key={p} value={p}>{p}</MenuItem>)}
+              </TextField>
+            )}
+          </Box>
+
+          {/* Photos */}
+          <Box>
+            <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
+              <Typography variant="subtitle2">Photos ({photos.length}/{MAX_PHOTOS})</Typography>
+              <Stack direction="row" spacing={1}>
+                <Button size="small" variant="contained" startIcon={uploading ? <CircularProgress size={16} color="inherit" /> : <PhotoCameraRoundedIcon />}
+                  onClick={() => cameraRef.current?.click()} disabled={uploading || photos.length >= MAX_PHOTOS}>
+                  Take Photo
+                </Button>
+                <Button size="small" variant="outlined" startIcon={<PhotoLibraryRoundedIcon />}
+                  onClick={() => galleryRef.current?.click()} disabled={uploading || photos.length >= MAX_PHOTOS}>
+                  Upload
+                </Button>
+              </Stack>
+            </Stack>
+            {/* Mobile camera: capture=environment opens the rear camera directly */}
+            <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => handleFiles(e.target.files)} />
+            <input ref={galleryRef} type="file" accept="image/*" multiple hidden onChange={(e) => handleFiles(e.target.files)} />
+            {photos.length > 0 && (
+              <Grid container spacing={1}>
+                {photos.map((ph, i) => (
+                  <Grid item xs={4} sm={3} key={i}>
+                    <Box sx={{ position: 'relative', pt: '100%', borderRadius: 1, overflow: 'hidden', border: '1px solid', borderColor: 'divider' }}>
+                      <Box component="img" src={ph.url} alt={ph.name}
+                        sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+                      <IconButton size="small" aria-label={`Remove photo ${i + 1}`} onClick={() => removePhoto(i)}
+                        sx={{ position: 'absolute', top: 2, right: 2, bgcolor: 'rgba(0,0,0,0.55)', color: '#fff', '&:hover': { bgcolor: 'rgba(0,0,0,0.75)' } }}>
+                        <DeleteOutlineRoundedIcon fontSize="small" />
+                      </IconButton>
+                    </Box>
+                  </Grid>
+                ))}
+              </Grid>
+            )}
+          </Box>
+
+          {/* ── divider: everything below is the salesperson's post-visit report ── */}
+          <Divider sx={{ mt: 1 }} />
+          <Typography variant="subtitle2">Salesperson to input report below</Typography>
+
+          {/* Purpose of Visit — the categorised purposes (select more than one) */}
+          <Box>
+            <Typography variant="subtitle2" gutterBottom>Purpose of Visit <Typography component="span" variant="caption" color="text.secondary">(can select more than one)</Typography></Typography>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+              {PURPOSES.map((p) => {
+                const on = purposes.includes(p.key);
+                return (
+                  <Chip
+                    key={p.key}
+                    label={`${p.emoji} ${p.label}`}
+                    color={on ? 'primary' : 'default'}
+                    variant={on ? 'filled' : 'outlined'}
+                    onClick={() => setPurposes((cur) => on ? cur.filter((x) => x !== p.key) : [...cur, p.key])}
+                    sx={{ fontWeight: on ? 700 : 400 }}
+                  />
+                );
+              })}
+            </Box>
+          </Box>
+
+          <ProjectMultiSelect value={interestedProjects} onChange={setInterestedProjects} />
+          <TextField select label="Interested Quota" value={interestedQuota} onChange={(e) => setInterestedQuota(e.target.value)} fullWidth size="small">
+            <MenuItem value=""><em>— Not set —</em></MenuItem>
+            {INTERESTED_QUOTA.map((q) => <MenuItem key={q} value={q}>{q}</MenuItem>)}
+          </TextField>
+
+          <TextField label="Discussion Topics" value={note} onChange={(e) => setNote(e.target.value)} fullWidth size="small" multiline minRows={2} />
+          <TextField label="Result" value={result} onChange={(e) => setResult(e.target.value)} fullWidth size="small" />
+          <TextField label="Next Appointment" type="date" value={nextVisitDate} onChange={(e) => setNextVisitDate(e.target.value)} fullWidth size="small" InputLabelProps={{ shrink: true }} />
+
+          {/* Live report-status hint — the report auto-completes once these are filled */}
+          <Alert severity={reportDone ? 'success' : 'info'} sx={{ py: 0.5 }}>
+            {reportDone
+              ? 'Report complete — this will save as ✓ Completed'
+              : `Report status: Pending — still needs: ${reportMissing.join(', ')}`}
+          </Alert>
+
+          {/* Edit history — who created/edited this report and when (from the audit trail) */}
+          {editFor && history.length > 0 && (
+            <Accordion disableGutters sx={{ mt: 1 }}>
+              <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+                <Typography variant="subtitle2">Edit history ({history.length})</Typography>
+              </AccordionSummary>
+              <AccordionDetails>
+                <Stack spacing={1}>
+                  {history.map((h, i) => (
+                    <Box key={i} sx={{ borderLeft: '2px solid', borderColor: 'divider', pl: 1.5 }}>
+                      <Typography variant="caption" color="text.secondary">
+                        {formatDateTime(h.at)} · <b>{h.by}</b> · {h.action}
+                      </Typography>
+                      {h.changes?.length > 0 && (
+                        <Typography variant="caption" sx={{ display: 'block' }}>Changed: {h.changes.join(', ')}</Typography>
+                      )}
+                    </Box>
+                  ))}
+                </Stack>
+              </AccordionDetails>
+            </Accordion>
+          )}
+        </Stack>
+      </DialogContent>
+      <DialogActions sx={{ px: 3, py: 2 }}>
+        <Button onClick={guard(onClose)} disabled={saving}>Cancel</Button>
+        {/* single Save — status (Pending / Completed) is derived from the report fields, not the button */}
+        <Button variant="contained" onClick={save} disabled={saving || uploading}
+          startIcon={saving ? <CircularProgress size={16} color="inherit" /> : undefined}>
+          Save
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}

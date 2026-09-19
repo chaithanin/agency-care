@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, CircularProgress, Grid, Paper, Stack, TextField, Typography,
+  Box, Button, Grid, Paper, Stack, TextField, Typography,
 } from '@mui/material';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, Legend,
@@ -8,6 +8,12 @@ import {
 } from 'recharts';
 import { Assessment, Refresh } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
+import { ExportPdfButton } from '../components/ExportPdfButton';
+import DateRangeFilter from '../components/DateRangeFilter';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { CardSkeleton } from '../components/Skeletons';
+import { formatDate, formatMoneyShort } from '../utils/format';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -39,6 +45,7 @@ const firstOfMonth = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
 };
+// chart axis ticks / bar labels only — on-screen KPI values use formatMoneyShort
 const fmtBaht = (n: number) =>
   n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M`
   : n >= 1_000 ? `${(n / 1_000).toFixed(0)}K`
@@ -47,8 +54,7 @@ const shortName = (s: string) => s.replace(/\s+GTG$/i, '').trim();
 
 const monthLabel = (from: string) => {
   if (!from) return '';
-  const d = new Date(from + 'T00:00:00');
-  return d.toLocaleString('th-TH', { month: 'long', year: 'numeric' });
+  return formatDate(new Date(from + 'T00:00:00'), { month: 'long', year: 'numeric' });
 };
 
 const BAR_COLORS = ['#1565c0', '#42a5f5', '#2e7d32', '#66bb6a', '#e65100', '#ffb74d', '#7b1fa2', '#ab47bc'];
@@ -82,7 +88,7 @@ function ChartTooltip({ active, payload, label }: any) {
       <Typography variant="caption" fontWeight={700} display="block" mb={0.5}>{label}</Typography>
       {payload.map((p: any) => (
         <Typography key={p.name} variant="caption" display="block" sx={{ color: p.color ?? p.fill }}>
-          {p.name}: <b>{typeof p.value === 'number' && String(p.name).includes('%') ? `${p.value}%` : typeof p.value === 'number' && p.value >= 1000 ? p.value.toLocaleString('th-TH') : p.value}</b>
+          {p.name}: <b>{typeof p.value === 'number' && String(p.name).includes('%') ? `${p.value}%` : typeof p.value === 'number' && p.value >= 1000 ? p.value.toLocaleString('en-US') : p.value}</b>
         </Typography>
       ))}
     </Paper>
@@ -133,8 +139,8 @@ export default function OneReportTab() {
 
   const ohData = sellers.map((s) => ({
     name: shortName(s.name),
-    'Actual OH': s.ohCount,
-    'OH Target': s.ohTarget,
+    'Actual Open House': s.ohCount,
+    'Open House Target': s.ohTarget,
   }));
 
   const customerData = sellers.map((s) => ({
@@ -158,31 +164,30 @@ export default function OneReportTab() {
       {/* Filter */}
       <Paper sx={{ p: 2, mb: 3, borderRadius: 2 }}>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} flexWrap="wrap" useFlexGap alignItems="center">
-          <TextField size="small" type="date" label="From" value={from}
-            onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
-          <TextField size="small" type="date" label="To" value={to}
-            onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
-          <TextField size="small" label="Visit Target/Person" type="number" value={visitTarget}
+          <DateRangeFilter value={{ from, to }} onChange={(r) => { setFrom(r.from); setTo(r.to); }} />
+          <TextField size="small" label="Visit Target/Person" type="number" value={visitTarget} inputProps={{ min: 0 }}
             onChange={(e) => setVisitTarget(e.target.value)} sx={{ width: 140 }} />
-          <TextField size="small" label="OH Target/Person" type="number" value={ohTarget}
+          <TextField size="small" label="Open House Target/Person" type="number" value={ohTarget} inputProps={{ min: 0 }}
             onChange={(e) => setOhTarget(e.target.value)} sx={{ width: 130 }} />
-          <TextField size="small" label="Call Target/Person" type="number" value={callTarget}
+          <TextField size="small" label="Call Target/Person" type="number" value={callTarget} inputProps={{ min: 0 }}
             onChange={(e) => setCallTarget(e.target.value)} sx={{ width: 130 }} />
           <Button variant="contained" startIcon={<Refresh />} onClick={load} disabled={loading}>
             Refresh
           </Button>
+          <ExportPdfButton tableId="onereport-report" filename="OneReport" title="One Report — Summary Dashboard" />
         </Stack>
       </Paper>
 
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {error && <LoadError what="the summary dashboard" error={error} onRetry={load} />}
 
+      <Box id="onereport-report">
       {/* Title */}
       <Typography variant="h5" fontWeight={900} align="center" mb={3} letterSpacing={1}>
         Summary Dashboard
       </Typography>
 
       {loading && !data && (
-        <Box display="flex" justifyContent="center" py={8}><CircularProgress /></Box>
+        <CardSkeleton count={4} height={260} />
       )}
 
       {/* ── KPI Cards ── */}
@@ -191,7 +196,7 @@ export default function OneReportTab() {
           <KpiBox label="Total Sales" value={sellers.length} color="#1565c0" />
           <KpiBox
             label="Total Deals (Value)"
-            value={`${totals.totalDeals.toLocaleString('th-TH')} (${fmtBaht(totals.totalDealValue)})`}
+            value={`${totals.totalDeals.toLocaleString('en-US')} (${formatMoneyShort(totals.totalDealValue)})`}
             color="#e65100"
           />
           <KpiBox label="Total Agencies" value={totals.totalAgencies} color="#2e7d32" />
@@ -249,11 +254,11 @@ export default function OneReportTab() {
                   <YAxis allowDecimals={false} />
                   <ReTooltip content={<ChartTooltip />} />
                   <Legend />
-                  <Bar dataKey="Actual OH" fill="#1565c0" radius={[4, 4, 0, 0]}>
+                  <Bar dataKey="Actual Open House" fill="#1565c0" radius={[4, 4, 0, 0]}>
                     {ohData.map((_, i) => <Cell key={i} fill={BAR_COLORS[i % BAR_COLORS.length]} />)}
-                    <LabelList dataKey="Actual OH" position="top" style={{ fontSize: 12, fontWeight: 700 }} />
+                    <LabelList dataKey="Actual Open House" position="top" style={{ fontSize: 12, fontWeight: 700 }} />
                   </Bar>
-                  <Bar dataKey="OH Target" fill="#b0bec5" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="Open House Target" fill="#b0bec5" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ChartCard>
             </Grid>
@@ -321,12 +326,13 @@ export default function OneReportTab() {
         </>
       )}
 
-      {!loading && sellers.length === 0 && (
-        <Paper sx={{ p: 6, textAlign: 'center', borderRadius: 2 }}>
-          <Assessment sx={{ fontSize: 56, color: 'text.disabled', mb: 1 }} />
-          <Typography color="text.secondary">No data available for the selected period</Typography>
+      {!loading && !error && sellers.length === 0 && (
+        <Paper sx={{ borderRadius: 2 }}>
+          <EmptyState icon={<Assessment />} title="No sales activity in this period"
+            message="Pick a wider date range, or check that sellers have logged visits and deals." />
         </Paper>
       )}
+      </Box>
     </Box>
   );
 }

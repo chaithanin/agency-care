@@ -9,5 +9,10 @@ else
   export DATABASE_URL="${DATABASE_URL}?connection_limit=1&pool_timeout=15"
 fi
 
-echo "[startup] Starting server (migrations run inside NestJS onModuleInit)..."
-exec node dist/main.js
+echo "[startup] Database URL configured"
+echo "[startup] NODE_ENV: $NODE_ENV"
+echo "[startup] Starting server on port ${PORT:-3000}..."
+echo "[startup] Migrations will run inside NestJS onModuleInit..."
+
+# Run with better error handling
+exec node dist/main.js 2>&1

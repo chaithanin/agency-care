@@ -1,0 +1,478 @@
+import { Injectable } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { RequestUser } from '../common/current-user.decorator';
+import { bucketForStage, RS_TO_STAGE, subStatusForReportStatus } from '../common/report-status-stage';
+import { KANBAN_STAGES } from '../common/kanban-stages';
+
+export type Crm360Filters = {
+  dateFrom?: string;
+  dateTo?: string;
+  project?: string;
+  teamId?: string;
+  ownerId?: string;
+  agencyId?: string;
+  source?: string;
+  all?: string; // '1' when the "All time" preset is selected → no date bound
+};
+
+/**
+ * CRM 360° daily dashboard aggregation (Phase 3a — read-only, existing data only).
+ * Sources: OfficeVisit (visitor flow / KPIs) + Booking (room status / lead stages / pipeline).
+ * Panels with no backing field yet (discussion topics, quota category, online-vs-walkin,
+ * new-vs-existing, appointment cancel/no-show) are returned as null and the UI keeps its sample
+ * placeholder for those — they are wired in Phase 3b once the fields exist.
+ */
+@Injectable()
+export class Crm360Service {
+  constructor(private prisma: PrismaService) {}
+
+  private topN<T>(entries: [string, number][], n: number): [string, number][] {
+    return [...entries].sort((a, b) => b[1] - a[1]).slice(0, n);
+  }
+
+  async daily(user: RequestUser, f: Crm360Filters) {
+    void user; // manager-level dashboard; RBAC scoping can be added with the report endpoints later
+    const iso = (d: Date) => d.toISOString().slice(0, 10);
+    // "All time" (explicit preset) → unbounded window over all history. Otherwise default to today.
+    const allTime = f.all === '1' || f.all === 'true';
+    const fromStr = allTime ? '' : (f.dateFrom || iso(new Date()));
+    const toStr = allTime ? '' : (f.dateTo || fromStr);
+    const range = allTime
+      ? { gte: new Date('2000-01-01T00:00:00'), lte: new Date(`${iso(new Date())}T23:59:59`) }
+      : { gte: new Date(`${fromStr}T00:00:00`), lte: new Date(`${toStr}T23:59:59`) };
+
+    // team filter → resolve the set of User ids in that team (bookings/visits store User ids in saleId)
+    let teamUserIds: Set<string> | null = null;
+    if (f.teamId) {
+      const emps = await this.prisma.employee.findMany({ where: { teamId: f.teamId }, select: { userId: true } }).catch(() => [] as { userId: string | null }[]);
+      teamUserIds = new Set(emps.map((e) => e.userId).filter(Boolean) as string[]);
+    }
+
+    // ── office visits in range ──────────────────────────────────────────────
+    const ovWhere: Record<string, unknown> = { visitAt: range, deletedAt: null };
+    if (f.agencyId) ovWhere.agencyId = f.agencyId;
+    if (f.ownerId) ovWhere.saleId = f.ownerId;
+    let visits = await this.prisma.officeVisit.findMany({
+      where: ovWhere,
+      select: { id: true, agencyId: true, saleId: true, saleIds: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true, onlineChannel: true, newAgencyName: true, visitAt: true, status: true, interestedProjects: true, interestedQuota: true },
+      take: 5000,
+    }).catch(() => [] as { id: string; agencyId: string | null; saleId: string | null; saleIds: string[]; purpose: string | null; customerName: string | null; customerKind: string | null; broughtCustomer: string | null; onlineChannel: string | null; newAgencyName: string | null; visitAt: Date; status: string; interestedProjects: string[]; interestedQuota: string | null }[]);
+
+    // resolve names for every assignee (primary saleId + all multi-assignee saleIds) so the Agency Branch
+    // PIC column can list co-sales, not just the primary handler.
+    const saleIds = [...new Set(visits.flatMap((v) => [v.saleId, ...(v.saleIds ?? [])]).filter(Boolean))] as string[];
+    const agencyIds = [...new Set(visits.map((v) => v.agencyId).filter(Boolean))] as string[];
+    const [users, agencies, emps] = await Promise.all([
+      saleIds.length ? this.prisma.user.findMany({ where: { id: { in: saleIds } }, select: { id: true, name: true } }) : [],
+      agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
+      saleIds.length ? this.prisma.employee.findMany({ where: { userId: { in: saleIds } }, select: { userId: true, teamId: true } }) : [],
+    ]);
+    const uName = new Map(users.map((u) => [u.id, u.name]));
+    const aName = new Map(agencies.map((a) => [a.id, a.name]));
+    const userTeam = new Map(emps.map((e) => [e.userId as string, e.teamId]));
+    const teamIds = [...new Set([...userTeam.values()].filter(Boolean))] as string[];
+    const teamRows = teamIds.length ? await this.prisma.team.findMany({ where: { id: { in: teamIds } }, select: { id: true, name: true } }) : [];
+    const tName = new Map(teamRows.map((t) => [t.id, t.name]));
+    if (teamUserIds) visits = visits.filter((v) => v.saleId && teamUserIds!.has(v.saleId));
+
+    // New Agency Visits (prospective agencies, no master agencyId) are tracked in their OWN table and are
+    // deliberately kept OUT of the hero counters and every other visitor-flow branch. Capture them first,
+    // then strip them from `visits` so all downstream aggregations exclude them.
+    const isNewAgencyEntry = (v: (typeof visits)[number]) => String(v.purpose ?? '').split(',')[0]?.trim() === 'new_agency';
+    const newAgencyVisits = visits.filter(isNewAgencyEntry);
+    visits = visits.filter((v) => !isNewAgencyEntry(v));
+
+    const totalVisitors = visits.length;
+    const agencyVisitors = visits.filter((v) => v.agencyId).length;
+
+    const tally = (getKey: (v: (typeof visits)[number]) => string | null | undefined): [string, number][] => {
+      const m = new Map<string, number>();
+      for (const v of visits) { const k = getKey(v); if (k) m.set(k, (m.get(k) ?? 0) + 1); }
+      return [...m.entries()];
+    };
+    const topAgency = this.topN(tally((v) => (v.agencyId ? aName.get(v.agencyId) : null)), 1)[0];
+    const topOwner = this.topN(tally((v) => (v.saleId ? uName.get(v.saleId) : null)), 1)[0];
+    const topTeam = this.topN(tally((v) => { const t = v.saleId ? userTeam.get(v.saleId) : null; return t ? tName.get(t) : null; }), 1)[0];
+
+    // purpose (free comma string) → counts + top + purpose×PIC matrix
+    const purposeCount = new Map<string, number>();
+    const picCount = new Map<string, number>();
+    const purposePicMap = new Map<string, Map<string, number>>();
+    for (const v of visits) {
+      const pic = v.saleId ? uName.get(v.saleId) ?? '—' : '—';
+      if (v.saleId) picCount.set(pic, (picCount.get(pic) ?? 0) + 1);
+      for (const raw of String(v.purpose ?? '').split(',').map((s) => s.trim()).filter(Boolean)) {
+        purposeCount.set(raw, (purposeCount.get(raw) ?? 0) + 1);
+        if (!purposePicMap.has(raw)) purposePicMap.set(raw, new Map());
+        const inner = purposePicMap.get(raw)!;
+        inner.set(pic, (inner.get(pic) ?? 0) + 1);
+      }
+    }
+    const topPurpose = this.topN([...purposeCount.entries()], 1)[0];
+    const totalPurposeHits = [...purposeCount.values()].reduce((s, n) => s + n, 0) || 1;
+    const topPics = this.topN([...picCount.entries()], 3).map(([name]) => name);
+    const topPurposes = this.topN([...purposeCount.entries()], 4).map(([name]) => name);
+    const purposePic = topPics.length
+      ? {
+          pics: topPics,
+          rows: topPurposes.map((p) => ({ name: p, values: topPics.map((pic) => purposePicMap.get(p)?.get(pic) ?? 0) })),
+        }
+      : null;
+
+    // agency visits by name (brought-customer vs not) — strictly the explicit "Did the agency bring a
+    // customer?" field. Blanks are NOT inferred (the visitor name is mandatory, so it can't be a proxy);
+    // an unanswered visit is counted in neither column. Keeps this table reconciled with the branch donuts.
+    const avMap = new Map<string, { withCustomer: number; withoutCustomer: number }>();
+    for (const v of visits) {
+      if (!v.agencyId) continue;
+      const name = aName.get(v.agencyId) ?? '—';
+      const row = avMap.get(name) ?? { withCustomer: 0, withoutCustomer: 0 };
+      if (v.broughtCustomer === 'yes') row.withCustomer++;
+      else if (v.broughtCustomer === 'no') row.withoutCustomer++;
+      avMap.set(name, row);
+    }
+    const agencyVisits = [...avMap.entries()]
+      .map(([name, r]) => ({ name, ...r }))
+      .sort((a, b) => (b.withCustomer + b.withoutCustomer) - (a.withCustomer + a.withoutCustomer))
+      .slice(0, 8);
+
+    // ── bookings (deals) in range ───────────────────────────────────────────
+    const and: Record<string, unknown>[] = [{ OR: [{ bookingDate: range }, { stageChangedAt: range }] }];
+    if (f.project) and.push({ OR: [{ projectName: f.project }, { interestedProjects: { has: f.project } }] });
+    const bWhere: Record<string, unknown> = { deletedAt: null, dataScope: { not: 'legacy' }, AND: and };
+    if (f.agencyId) bWhere.agencyId = f.agencyId;
+    if (f.ownerId) bWhere.saleId = f.ownerId;
+    if (teamUserIds) bWhere.saleId = { in: [...teamUserIds] };
+    let bookings = await this.prisma.booking.findMany({
+      where: bWhere,
+      select: {
+        id: true, status: true, agencyId: true, agentName: true, customerName: true,
+        projectName: true, interestedProjects: true, unit: true, sellingPrice: true, discount: true,
+        saleId: true, unitCount: true, quotaCategory: true, leadId: true, customerSource: true,
+      },
+      take: 5000,
+    }).catch(() => [] as {
+      id: string; status: string; agencyId: string | null; agentName: string | null; customerName: string | null;
+      projectName: string | null; interestedProjects: string[]; unit: string | null; sellingPrice: number | null; discount: number | null;
+      saleId: string | null; unitCount: number | null; quotaCategory: string | null; leadId: string | null; customerSource: string | null;
+    }[]);
+    void bookings; // (typed above; reassigned only if further narrowing is added)
+
+    const stages = await this.prisma.dealStage.findMany({ select: { key: true, isWon: true, isLost: true } }).catch(() => [] as { key: string; isWon: boolean; isLost: boolean }[]);
+    const openKeys = new Set(stages.filter((s) => !s.isWon && !s.isLost).map((s) => s.key));
+
+    const value = (b: (typeof bookings)[number]) => (b.sellingPrice ?? 0) - (b.discount ?? 0);
+
+    // pipeline $ stays booking-based (it's a value metric); holding/reservation/online-lead-stage below
+    // are LIVE SNAPSHOTS sourced from each lead's current stage (not date-filtered).
+    const pipelineValue = bookings.filter((b) => openKeys.has(b.status)).reduce((n, b) => n + value(b), 0);
+
+    // ── Live snapshot of leads by their CURRENT stage ──────────────────────────
+    //  current stage = the lead's linked deal Booking.status if it has one (matches the Lead Status
+    //  Kanban), else its own reportStatus/dealStages — so imported/booking-less leads are still counted.
+    const leadWhere: Record<string, unknown> = { status: 'active', dataScope: { not: 'legacy' } };
+    if (f.agencyId) leadWhere.agencyId = f.agencyId;
+    const scopeEmpIds: string[] = [];
+    if (f.ownerId) {
+      const oe = await this.prisma.employee.findFirst({ where: { userId: f.ownerId }, select: { id: true } }).catch(() => null);
+      scopeEmpIds.push(...(oe ? [oe.id, f.ownerId] : [f.ownerId]));
+    }
+    if (f.teamId) {
+      const te = await this.prisma.employee.findMany({ where: { teamId: f.teamId }, select: { id: true } }).catch(() => [] as { id: string }[]);
+      scopeEmpIds.push(...te.map((e) => e.id));
+    }
+    if (scopeEmpIds.length) leadWhere.ownerIds = { hasSome: scopeEmpIds };
+
+    const snapLeads = await this.prisma.customerLead.findMany({
+      where: leadWhere,
+      select: { id: true, name: true, agencyId: true, agencyName: true, leadType: true, reportStatus: true, dealStages: true, dealValue: true },
+      take: 20000,
+    }).catch(() => [] as { id: string; name: string; agencyId: string | null; agencyName: string | null; leadType: string | null; reportStatus: string | null; dealStages: string[]; dealValue: number | null }[]);
+    const snapLeadIds = snapLeads.map((l) => l.id);
+    const snapBk = snapLeadIds.length ? await this.prisma.booking.findMany({
+      where: { leadId: { in: snapLeadIds }, deletedAt: null },
+      select: { leadId: true, status: true, subStatus: true, projectName: true, interestedProjects: true, unit: true, sellingPrice: true, discount: true, customerName: true, agentName: true },
+      orderBy: { stageChangedAt: 'desc' },
+    }).catch(() => [] as { leadId: string | null; status: string; subStatus: string | null; projectName: string | null; interestedProjects: string[]; unit: string | null; sellingPrice: number | null; discount: number | null; customerName: string | null; agentName: string | null }[]) : [];
+    const bkByLead = new Map<string, (typeof snapBk)[number]>();
+    for (const b of snapBk) { if (b.leadId && !bkByLead.has(b.leadId)) bkByLead.set(b.leadId, b); } // latest deal per lead (orderBy desc)
+    const wonKeys = new Set(stages.filter((s) => s.isWon).map((s) => s.key));
+    const wonLeadSet = new Set(snapBk.filter((b) => wonKeys.has(b.status)).map((b) => b.leadId).filter(Boolean) as string[]);
+
+    const LABEL_TO_KEY = new Map(KANBAN_STAGES.map((s) => [s.label, s.key]));
+    const stageOfLead = (l: (typeof snapLeads)[number]): string | null => {
+      const bk = bkByLead.get(l.id);
+      if (bk) return bk.status;
+      if (l.reportStatus && RS_TO_STAGE[l.reportStatus]) return RS_TO_STAGE[l.reportStatus];
+      const lbl = (l.dealStages ?? [])[0];
+      return lbl ? (LABEL_TO_KEY.get(lbl) ?? null) : null;
+    };
+    const sourceOfLead = (l: (typeof snapLeads)[number]): 'agency' | 'walkin' | 'online' =>
+      l.agencyId ? 'agency' : (l.leadType === 'online' ? 'online' : 'walkin');
+    const rowOfLead = (l: (typeof snapLeads)[number]) => {
+      const bk = bkByLead.get(l.id);
+      return {
+        agency: l.agencyId ? (l.agencyName ?? '—') : (bk?.agentName || '—'),
+        customer: bk?.customerName || l.name || '—',
+        project: bk?.projectName || bk?.interestedProjects?.[0] || '—',
+        room: bk?.unit || '—',
+        value: bk ? ((bk.sellingPrice ?? 0) - (bk.discount ?? 0)) : (l.dealValue ?? 0),
+      };
+    };
+
+    // Holding and Reservation are one stage now — the sub status (or the lead's report status)
+    // decides which side a lead counts on, so both panels keep their own numbers.
+    const sideOfLead = (l: (typeof snapLeads)[number]) =>
+      bucketForStage(stageOfLead(l), bkByLead.get(l.id)?.subStatus ?? subStatusForReportStatus(l.reportStatus));
+    const holdingLeads = snapLeads.filter((l) => sideOfLead(l) === 'holding');
+    const reserveLeads = snapLeads.filter((l) => sideOfLead(l) === 'reservation');
+    const reservationValue = reserveLeads.reduce((n, l) => n + rowOfLead(l).value, 0);
+
+    const holdingSplit = { agency: { new: 0, existing: 0 }, direct: { new: 0, existing: 0 } };
+    for (const l of holdingLeads) {
+      const lane = l.agencyId ? 'agency' : 'direct';
+      if (wonLeadSet.has(l.id)) holdingSplit[lane].existing++; else holdingSplit[lane].new++;
+    }
+    const reservationSplit = { kind: { new: 0, existing: 0 }, source: { agency: 0, walkin: 0, online: 0 } };
+    for (const l of reserveLeads) {
+      if (wonLeadSet.has(l.id)) reservationSplit.kind.existing++; else reservationSplit.kind.new++;
+      reservationSplit.source[sourceOfLead(l)]++;
+    }
+
+    // Online Lead Stage — ONLINE leads only, by current stage bucket (live snapshot)
+    const buckets: Record<string, number> = {};
+    for (const l of snapLeads) {
+      if (l.leadType !== 'online') continue;
+      // the merged stage needs the sub status, which a lead carries as its reportStatus
+      const bk = bucketForStage(stageOfLead(l), subStatusForReportStatus(l.reportStatus));
+      if (bk) buckets[bk] = (buckets[bk] ?? 0) + 1;
+    }
+
+    // demand — interested project × quota category, sourced from OFFICE VISITS (where Sales actually
+    // record "Interested Project" + "Interested Quota"), not bookings whose quotaCategory is rarely set.
+    // Same 5 quota categories as the visit dialog's INTERESTED_QUOTA.
+    const QUOTA_CATS = ['Thai Quota', 'Thai Company', 'Sap-Ing-Sith', 'Lease-hold', 'Foreign Quota'];
+    const projTotal = new Map<string, number>();
+    const projQuota = new Map<string, number[]>();
+    for (const v of visits) {
+      const projs = [...new Set(v.interestedProjects ?? [])];
+      const qi = v.interestedQuota ? QUOTA_CATS.indexOf(v.interestedQuota) : -1;
+      for (const p of projs) {
+        projTotal.set(p, (projTotal.get(p) ?? 0) + 1);
+        if (!projQuota.has(p)) projQuota.set(p, [0, 0, 0, 0, 0]);
+        if (qi >= 0) projQuota.get(p)![qi] += 1;
+      }
+    }
+    const demand = {
+      categories: QUOTA_CATS,
+      projects: this.topN([...projTotal.entries()], 6).map(([name]) => ({ name, total: projTotal.get(name) ?? 0, bars: projQuota.get(name) ?? [0, 0, 0, 0, 0] })),
+    };
+
+    // discussion insight — the categorised Purpose-of-Visit chips actually selected (label counts)
+    const PURPOSE_LABELS: Record<string, string> = {
+      buy_condo: 'Buy condo', payment_condo: 'Payment for condo', buy_villa: 'Buy villa', payment_villa: 'Payment for villa',
+      video_call: 'Video call with Customer', orientation: 'Project Orientation', request_materials: 'Request for Marketing Materials',
+      request_advertising: 'Request for Advertising Support', sign_agreement: 'Sign agency agreement', sign_vip: 'Sign VIP Offer',
+      sign_reservation: 'Sign Reservation', sign_contract: 'Sign Contract', sign_transfer: 'Sign documents for Transfer Ownership',
+      sign_other: 'Sign other Documents', collect_docs: 'Collect Signed Documents', meet_management: 'Meet Management',
+      collect_cheque: 'Collect Cheque', submit_commission_docs: 'Submit Documents for Commission',
+      make_media_project: 'Make Photo/Video for Project', collect_receipt: 'Collect Receipt',
+    };
+    const purposeChipCount = new Map<string, number>();
+    for (const v of visits) {
+      for (const t of String(v.purpose ?? '').split(',').map((s) => s.trim()).filter(Boolean)) {
+        const label = PURPOSE_LABELS[t];
+        if (label) purposeChipCount.set(label, (purposeChipCount.get(label) ?? 0) + 1);
+      }
+    }
+    const discussion: [string, number][] | null = purposeChipCount.size ? this.topN([...purposeChipCount.entries()], 10) : null;
+
+    // visitor flow — driven by the restructured Visit-Type sub-choices:
+    //   entry type (first purpose token) → online vs walk-in, and agency with vs without appointment
+    //   broughtCustomer (agency) → brought vs not brought · customerKind (Customer visit) → new vs old
+    const entryOf = (v: (typeof visits)[number]) => String(v.purpose ?? '').split(',')[0]?.trim() ?? '';
+    const isOnline = (e: string) => e === 'online';
+    const isAgencyAppt = (e: string) => e === 'agency_appointment' || e === 'agency_brings';
+    const vf = {
+      appt: { withAppt: 0, withoutAppt: 0 },
+      agencyBrought: { yes: 0, no: 0 },
+      customers: { walkin: 0, online: 0 },
+      walkinKind: { old: 0, new: 0 },
+    };
+    for (const v of visits) {
+      const e = entryOf(v);
+      if (v.agencyId) {
+        if (isAgencyAppt(e)) vf.appt.withAppt++;
+        else vf.appt.withoutAppt++;
+        if (v.broughtCustomer === 'yes') vf.agencyBrought.yes++;
+        else if (v.broughtCustomer === 'no') vf.agencyBrought.no++;
+      } else {
+        if (isOnline(e)) vf.customers.online++;
+        else {
+          vf.customers.walkin++;
+          // Old/New strictly from the manual customerKind (Decision 1a). Unanswered walk-ins are
+          // left uncounted rather than inferred — consistent with the Agency table's blank rule.
+          if (v.customerKind === 'new') vf.walkinKind.new++;
+          else if (v.customerKind === 'existing') vf.walkinKind.old++;
+        }
+      }
+    }
+    // Always return the real figures (even all-zero) so the UI shows honest data / empty states —
+    // no more null → frontend sample-placeholder fallback.
+    const visitorFlow = vf;
+
+    // ── Agency Branch detail: appointment status × brought-customer, plus PIC·purpose scoped per lane ──
+    //    Appt status from the visit-type entry token; brought/not strictly from broughtCustomer (blanks
+    //    excluded from the donuts). PIC·purpose lists every agency visit (customer = yes/no/null) so no
+    //    handler/purpose is dropped; purposes use the friendly labels (entry tokens excluded).
+    const AGENCY_APPT_ENTRIES = new Set(['agency_appointment', 'agency_brings']);
+    // per-row drill-down: the visits behind each PIC·Purpose row (for the CRM 360 report modal)
+    type PicVisit = { id: string; date: Date; customer: string | null; status: string };
+    type ABRow = { pic: string; customer: 'yes' | 'no' | null; purpose: string; count: number; visits: PicVisit[] };
+    const abAppt = { with: 0, without: 0 };
+    // yes/no counted in the donut; blank = "not recorded" (shown as a note, not a slice)
+    const abBrought = { with: { yes: 0, no: 0, blank: 0 }, without: { yes: 0, no: 0, blank: 0 } };
+    const abPP: { with: Map<string, ABRow>; without: Map<string, ABRow> } = { with: new Map(), without: new Map() };
+    for (const v of visits) {
+      if (!v.agencyId) continue;
+      const lane: 'with' | 'without' = AGENCY_APPT_ENTRIES.has(entryOf(v)) ? 'with' : 'without';
+      abAppt[lane]++;
+      const customer: 'yes' | 'no' | null = v.broughtCustomer === 'yes' ? 'yes' : v.broughtCustomer === 'no' ? 'no' : null;
+      if (customer === 'yes') abBrought[lane].yes++;
+      else if (customer === 'no') abBrought[lane].no++;
+      else abBrought[lane].blank++;
+      // list every assigned salesperson (multi-assignee), not just the primary
+      const assignees = (v.saleIds?.length ? v.saleIds : (v.saleId ? [v.saleId] : []));
+      const names = assignees.map((id) => uName.get(id)).filter(Boolean) as string[];
+      const pic = names.length ? names.join(', ') : '—';
+      const labels = String(v.purpose ?? '').split(',').map((s) => s.trim())
+        .map((t) => PURPOSE_LABELS[t]).filter(Boolean);
+      // one row per visit, keyed by the whole purpose-SET (sorted) so QTYs reconcile with the donut
+      const purposeList = [labels.length ? [...new Set(labels)].sort().join(', ') : '—'];
+      for (const purpose of purposeList) {
+        const key = `${pic}${customer ?? ''}${purpose}`;
+        const row = abPP[lane].get(key) ?? { pic, customer, purpose, count: 0, visits: [] as PicVisit[] };
+        row.count++;
+        row.visits.push({ id: v.id, date: v.visitAt, customer: v.customerName, status: v.status });
+        abPP[lane].set(key, row);
+      }
+    }
+    const abRows = (m: Map<string, ABRow>) => [...m.values()].sort((a, b) => b.count - a.count);
+    const agencyBranch = {
+      appt: abAppt,
+      brought: abBrought,
+      picPurpose: { with: abRows(abPP.with), without: abRows(abPP.without) },
+    };
+
+    // ── Customer Branch: PIC·Purpose scoped to walk-in vs online customer visits (labels, all PICs) ──
+    type CPRow = { pic: string; purpose: string; count: number; visits: PicVisit[] };
+    const cpp: { walkin: Map<string, CPRow>; online: Map<string, CPRow> } = { walkin: new Map(), online: new Map() };
+    for (const v of visits) {
+      if (v.agencyId) continue; // customer branch = came without an agency
+      const lane: 'walkin' | 'online' = isOnline(entryOf(v)) ? 'online' : 'walkin';
+      const assignees = (v.saleIds?.length ? v.saleIds : (v.saleId ? [v.saleId] : []));
+      const names = assignees.map((id) => uName.get(id)).filter(Boolean) as string[];
+      const pic = names.length ? names.join(', ') : '—';
+      const labels = String(v.purpose ?? '').split(',').map((s) => s.trim())
+        .map((t) => PURPOSE_LABELS[t]).filter(Boolean);
+      // one row per visit, keyed by the whole purpose-SET (sorted) so QTYs reconcile with the donut
+      const purposeList = [labels.length ? [...new Set(labels)].sort().join(', ') : '—'];
+      for (const purpose of purposeList) {
+        const key = `${pic}${purpose}`;
+        const row = cpp[lane].get(key) ?? { pic, purpose, count: 0, visits: [] as PicVisit[] };
+        row.count++;
+        row.visits.push({ id: v.id, date: v.visitAt, customer: v.customerName, status: v.status });
+        cpp[lane].set(key, row);
+      }
+    }
+    const cpRows = (m: Map<string, CPRow>) => [...m.values()].sort((a, b) => b.count - a.count);
+    const customerBranch = { picPurpose: { walkin: cpRows(cpp.walkin), online: cpRows(cpp.online) } };
+
+    // ── New Agency Branch: PIC · New Agency · Purpose · Qty (pending/completed via visit.status) ──
+    //    Prospective agencies visiting for the first time — its own table under "Agency visits by name".
+    type NARow = { pic: string; agency: string; purpose: string; count: number; visits: PicVisit[] };
+    const naMap = new Map<string, NARow>();
+    for (const v of newAgencyVisits) {
+      const assignees = (v.saleIds?.length ? v.saleIds : (v.saleId ? [v.saleId] : []));
+      const names = assignees.map((id) => uName.get(id)).filter(Boolean) as string[];
+      const pic = names.length ? names.join(', ') : '—';
+      const agency = (v.newAgencyName ?? '').trim() || '—';
+      const labels = String(v.purpose ?? '').split(',').map((s) => s.trim())
+        .map((t) => PURPOSE_LABELS[t]).filter(Boolean);
+      const purpose = labels.length ? [...new Set(labels)].sort().join(', ') : '—';
+      const key = `${pic}|${agency}|${purpose}`;
+      const row = naMap.get(key) ?? { pic, agency, purpose, count: 0, visits: [] as PicVisit[] };
+      row.count++;
+      row.visits.push({ id: v.id, date: v.visitAt, customer: v.customerName, status: v.status });
+      naMap.set(key, row);
+    }
+    const newAgencyBranch = { picPurpose: [...naMap.values()].sort((a, b) => b.count - a.count) };
+
+    // ── Online Lead Channels — online CUSTOMER VISITS (not registrations), by the platform captured
+    //    on the visit. Same population as the "Online" slice of the Direct Customers donut: office
+    //    visits with no agency and Visit Type = Online. Unknown/legacy → "Other"; missing → "Not specified".
+    const CH_KNOWN: [string, string][] = [
+      ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['google_ads', 'Google Ads (Website)'],
+      ['direct_call', 'Direct Call'], ['whatsapp', 'WhatsApp'], ['line', 'LINE'],
+      ['line_official', 'LINE Official'], ['tiktok', 'Tiktok'], ['telegram', 'Telegram'],
+    ];
+    const CH_KEYS = new Set(CH_KNOWN.map(([k]) => k));
+    const chCount = new Map<string, number>([...CH_KNOWN.map(([k]) => [k, 0] as [string, number]), ['other', 0], ['unspecified', 0]]);
+    for (const v of visits) {
+      if (v.agencyId || !isOnline(entryOf(v))) continue; // online customer visits only
+      const raw = (v.onlineChannel ?? '').trim();
+      const key = !raw ? 'unspecified' : CH_KEYS.has(raw) ? raw : 'other';
+      chCount.set(key, (chCount.get(key) ?? 0) + 1);
+    }
+    const labelOf = (k: string) =>
+      k === 'other' ? 'Other' : k === 'unspecified' ? 'Not specified' : (CH_KNOWN.find(([kk]) => kk === k)?.[1] ?? k);
+    // Known channels first (by count desc), then Other, then Not specified — so the tail buckets read last.
+    const known = [...chCount.entries()].filter(([k]) => CH_KEYS.has(k)).sort((a, b) => b[1] - a[1]);
+    const tail = (['other', 'unspecified'] as const).map((k) => [k, chCount.get(k) ?? 0] as [string, number]);
+    const chItems = [...known, ...tail]
+      .filter(([, v]) => v > 0)
+      .map(([k, v]) => ({ key: k, label: labelOf(k), count: v }));
+    const chTotal = chItems.reduce((s, i) => s + i.count, 0);
+    const onlineChannels = chTotal > 0 ? { total: chTotal, items: chItems } : null;
+
+    return {
+      range: { from: fromStr, to: toStr, all: allTime },
+      kpis: {
+        totalVisitors,
+        agencyVisitors,
+        topAgency: topAgency?.[0] ?? null,
+        topAgencyCount: topAgency?.[1] ?? 0,
+        topSalesOwner: topOwner?.[0] ?? null,
+        topTeam: topTeam?.[0] ?? null,
+        topTeamCount: topTeam?.[1] ?? 0,
+        topPurpose: topPurpose?.[0] ?? null,
+        topPurposePct: topPurpose ? Math.round((topPurpose[1] / totalPurposeHits) * 100) : 0,
+        reservations: reserveLeads.length,
+        pipelineValue,
+      },
+      visitorSplit: { agency: agencyVisitors, customer: Math.max(0, totalVisitors - agencyVisitors), total: totalVisitors },
+      agencyVisits,
+      purposePic,
+      onlineLeadStage: buckets,
+      roomStatus: {
+        holdingTotal: holdingLeads.length,
+        holdingAgency: holdingLeads.filter((l) => l.agencyId).length,
+        holdingDirect: holdingLeads.filter((l) => !l.agencyId).length,
+        reservationCount: reserveLeads.length,
+        reservationValue,
+        pipelineValue,
+        holdingSplit,
+        reservationSplit,
+        holdingRows: holdingLeads.slice(0, 12).map(rowOfLead),
+        reservationRows: reserveLeads.slice(0, 12).map(rowOfLead),
+      },
+      demand,
+      discussion,
+      visitorFlow,
+      agencyBranch,
+      customerBranch,
+      newAgencyBranch,
+      onlineChannels,
+    };
+  }
+}

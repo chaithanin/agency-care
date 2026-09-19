@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Param, Post, Query } from '@nestjs/commo
 import { IsString } from 'class-validator';
 import { AssignmentService } from './assignment.service';
 import { Roles } from '../auth/guards';
+import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 
 class AssignDto {
   @IsString()
@@ -17,13 +18,36 @@ export class AssignmentController {
   constructor(private service: AssignmentService) {}
 
   @Post()
-  assign(@Body() dto: AssignDto) {
-    return this.service.assign(dto.agencyId, dto.employeeId);
+  assign(@CurrentUser() user: RequestUser, @Body() dto: AssignDto) {
+    return this.service.assign(dto.agencyId, dto.employeeId, user.id);
+  }
+
+  /** ประวัติการมอบหมายของ agency นี้ — ใครเคยดูแล */
+  @Get('history/:agencyId')
+  history(@Param('agencyId') agencyId: string) {
+    return this.service.history(agencyId);
+  }
+
+  // bulk import owner mapping (จาก Excel) — assign หลาย agency→seller พร้อม set CustomerLead owner
+  @Post('bulk')
+  bulkAssign(@Body() body: { items: { agencyId: string; employeeId: string }[] }) {
+    return this.service.bulkAssign(body.items ?? []);
   }
 
   @Delete()
-  unassign(@Body() dto: AssignDto) {
-    return this.service.unassign(dto.agencyId, dto.employeeId);
+  unassign(@CurrentUser() user: RequestUser, @Body() dto: AssignDto) {
+    return this.service.unassign(dto.agencyId, dto.employeeId, user.id);
+  }
+
+  // Capacity Matrix — Agent / Capacity / Assigned / Remaining
+  @Get('capacity')
+  capacity() {
+    return this.service.capacityMatrix();
+  }
+
+  @Post('capacity/:employeeId')
+  setCapacity(@Param('employeeId') employeeId: string, @Body() body: { capacity: number }) {
+    return this.service.setCapacity(employeeId, Number(body.capacity));
   }
 
   @Get('employee/:employeeId')

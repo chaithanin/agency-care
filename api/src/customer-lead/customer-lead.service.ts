@@ -1,0 +1,1044 @@
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { VenioService } from '../venio/venio.service';
+import { AuditService } from '../audit/audit.service';
+import { DealsService } from '../deals/deals.service';
+import { RS_TO_STAGE, subStatusForReportStatus } from '../common/report-status-stage';
+import { WorkflowService } from '../automation/automation.service';
+
+const DAY = 86400000;
+
+// ผู้ใช้ที่ส่งมาจาก controller เพื่อเช็คสิทธิ์แก้ไข
+export interface EditUser { id: string; role?: string; activeRole?: string }
+
+// ── Customer duplicate protection ────────────────────────────────────────────
+// เกณฑ์ชนสิทธิ์ (ตกลงกับธุรกิจ): ชื่อ + นามสกุล + เบอร์ 4 ตัวท้าย ต้องตรง "ครบทั้งสาม"
+// ผู้ที่ลงทะเบียนก่อนถือสิทธิ์ 6 เดือน — พ้นกำหนดแล้ว agency อื่นเคลมได้
+export const CLAIM_MONTHS = 6;
+const norm = (s?: string | null) => (s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+const last4 = (p?: string | null) => {
+  const digits = (p ?? '').replace(/\D/g, '');
+  return digits.length >= 4 ? digits.slice(-4) : '';
+};
+// National ID / Tax ID → เก็บ/เทียบแบบไม่มีขีดหรือเว้นวรรค (รองรับ passport = ตัวอักษรด้วย)
+export const normId = (v?: string | null) => (v ?? '').replace(/[\s-]/g, '').toUpperCase() || '';
+// เบอร์โทร → digits only เพื่อเทียบซ้ำ
+const normPhone = (p?: string | null) => (p ?? '').replace(/\D/g, '');
+export function buildMatchKey(firstName?: string | null, lastName?: string | null, phone?: string | null) {
+  return `${norm(firstName)}|${norm(lastName)}|${last4(phone)}`;
+}
+// วันหมดสิทธิ์ = วันที่ลงทะเบียน + 6 เดือน
+function claimExpiry(claimedAt: Date) {
+  const d = new Date(claimedAt);
+  d.setMonth(d.getMonth() + CLAIM_MONTHS);
+  return d;
+}
+
+export type Segment =
+  | 'all' | 'unassigned' | 'open_deals' | 'upcoming_followup' | 'pending_update'
+  | 'ongoing' | 'not_recently_contacted' | 'incomplete_qso';
+
+// Predicate for each smart segment (computed views, not user tags)
+function segmentPredicate(seg: Segment, now: number, notContactedDays: number) {
+  switch (seg) {
+    case 'unassigned':
+      return (c: any) => !(c.ownerIds?.length) && !c.ownerName;
+    case 'open_deals':
+      return (c: any) => c.status === 'active' && (c.dealStages?.length ?? 0) > 0
+        && !c.dealStages.some((s: string) => /won|lost|closed|cancel/i.test(s));
+    case 'upcoming_followup':
+      return (c: any) => c.nextFollowUpAt && new Date(c.nextFollowUpAt).getTime() > now;
+    case 'pending_update':
+      return (c: any) => c.nextFollowUpAt && new Date(c.nextFollowUpAt).getTime() <= now && c.status === 'active';
+    case 'ongoing':
+      return (c: any) => (c.ongoingAppointments ?? 0) > 0 || (c.ongoingDealsClosed ?? 0) > 0;
+    case 'not_recently_contacted':
+      return (c: any) => !c.lastContactedAt || (now - new Date(c.lastContactedAt).getTime()) > notContactedDays * DAY;
+    case 'incomplete_qso':
+      return (c: any) => c.quotationStatus === 'incomplete' || c.salesOrderStatus === 'incomplete';
+    default:
+      return () => true;
+  }
+}
+
+@Injectable()
+export class CustomerLeadService {
+  private readonly logger = new Logger(CustomerLeadService.name);
+  constructor(
+    private prisma: PrismaService,
+    private venio: VenioService,
+    private readonly audit: AuditService,
+    private readonly deals: DealsService,
+    private readonly wf: WorkflowService,
+  ) {}
+
+  // Auto-sync from Venio daily at 03:00 Bangkok (deals → CustomerLead, idempotent upsert)
+  @Cron('0 3 * * *', { timeZone: 'Asia/Bangkok' })
+  async autoSyncVenio() {
+    try {
+      const r = await this.importFromVenio();
+      this.logger.log(`Venio auto-sync: imported/updated ${r.imported ?? 0} customers`);
+    } catch (e) {
+      this.logger.warn(`Venio auto-sync failed: ${(e as Error).message}`);
+    }
+  }
+
+  async list(params: {
+    primaryType?: string; segment?: Segment; scope?: string; employeeId?: string; teamId?: string;
+    search?: string; type?: string; source?: string; owner?: string; classification?: string;
+    group?: string; interestedIn?: string; status?: string; tags?: string;
+    followup?: string; recent?: string; ageMin?: string; ageMax?: string;
+    from?: string; to?: string; // ช่วงวันที่เพิ่มเข้าระบบ
+    sort?: string; dir?: string; page?: string; limit?: string;
+    agencyId?: string;
+  }) {
+    const where: Prisma.CustomerLeadWhereInput = {};
+    if (params.primaryType && params.primaryType !== 'all') where.primaryType = params.primaryType;
+    if (params.agencyId) where.agencyId = params.agencyId;
+
+    // scope: me / team / company
+    if (params.scope === 'me' && params.employeeId) where.ownerIds = { has: params.employeeId };
+    else if (params.scope === 'team' && params.teamId) where.teamId = params.teamId;
+
+    // multi-select filters (comma separated → in)
+    const inList = (v?: string) => (v ? v.split(',').filter(Boolean) : undefined);
+    const st = inList(params.status);
+    if (st?.length) where.status = { in: st };
+    const types = inList(params.type);
+    if (types?.length) where.companyType = { in: types };
+    const sources = inList(params.source);
+    if (sources?.length) where.source = { in: sources };
+    const groups = inList(params.group);
+    if (groups?.length) where.group = { in: groups };
+    // Venio "Classification" filter = language/nationality → maps to languageTag
+    const classes = inList(params.classification);
+    if (classes?.length) where.languageTag = { in: classes };
+    const owners = inList(params.owner);
+    if (owners?.length) where.ownerIds = { hasSome: owners };
+    const tags = inList(params.tags);
+    if (tags?.length) where.tags = { hasSome: tags };
+    const ints = inList(params.interestedIn);
+    if (ints?.length === 1) where.interestedIn = { contains: ints[0], mode: 'insensitive' };
+    else if (ints && ints.length > 1) where.interestedIn = { in: ints };
+    if (params.search) {
+      const q = params.search;
+      where.OR = [
+        { name: { contains: q, mode: 'insensitive' } },
+        { email: { contains: q, mode: 'insensitive' } },
+        { phone: { contains: q } },
+        { mobile: { contains: q } },
+        { agencyName: { contains: q, mode: 'insensitive' } },
+        { interestedIn: { contains: q, mode: 'insensitive' } },
+      ];
+    }
+
+    // Age (relationship length in months) → createdAt range
+    const now = Date.now();
+    const MONTH = 30 * 86400000;
+    if (params.ageMin || params.ageMax) {
+      const gte = params.ageMax ? new Date(now - Number(params.ageMax) * MONTH) : undefined;
+      const lte = params.ageMin ? new Date(now - Number(params.ageMin) * MONTH) : undefined;
+      where.createdAt = { ...(gte ? { gte } : {}), ...(lte ? { lte } : {}) };
+    }
+
+    // ช่วงวันที่ที่เพิ่มเข้าระบบ — ต้อง merge กับ createdAt ของ age filter ข้างบน ไม่ใช่เขียนทับ
+    // ไม่งั้นใช้ทั้งสองพร้อมกันแล้วอันหนึ่งจะหายเงียบ ๆ
+    const fromDate = params.from ? new Date(`${params.from}T00:00:00.000Z`) : undefined;
+    const toDate = params.to ? new Date(`${params.to}T23:59:59.999Z`) : undefined;
+    if (fromDate || toDate) {
+      where.createdAt = {
+        ...((where.createdAt as object) ?? {}),
+        ...(fromDate ? { gte: fromDate } : {}),
+        ...(toDate ? { lte: toDate } : {}),
+      };
+    }
+
+    // แสดงเฉพาะข้อมูลใช้งานจริง — ข้อมูล import (legacy) อยู่ที่หน้า /venio
+    (where as any).dataScope = { not: 'legacy' };
+    let rows: any[] = await this.prisma.customerLead.findMany({ where, take: 3000 });
+
+    // resolve owner name จาก ownerIds → ชื่อพนักงาน (lead ที่ assign ผ่าน ownerIds จะได้โชว์ owner)
+    const leadOwnerIds = [...new Set(rows.flatMap((r) => (r.ownerIds ?? []) as string[]))];
+    if (leadOwnerIds.length) {
+      const emps = await this.prisma.employee.findMany({ where: { id: { in: leadOwnerIds } }, select: { id: true, name: true } });
+      const empName = new Map(emps.map((e) => [e.id, e.name]));
+      for (const r of rows) {
+        const names = ((r.ownerIds ?? []) as string[]).map((id) => empName.get(id)).filter(Boolean);
+        if (names.length) r.ownerName = names.join(', '); // ชื่อจาก ownerIds ชนะ free-text เดิม
+      }
+    }
+
+    // ── Merge Agencies as customer rows (sync with the Agency Activity Report) ──
+    // Agencies without an active seller assignment become "unassigned" here, so /customers
+    // and /reports show the same set. Only when the primary tab is All or Agency.
+    const includeAgencies = !params.primaryType || params.primaryType === 'all' || params.primaryType === 'agency';
+    if (includeAgencies && params.scope !== 'me' && params.scope !== 'team') {
+      const seenAgencyIds = new Set(rows.map((r) => r.agencyId).filter(Boolean));
+      const seenNames = new Set(rows.map((r) => (r.name ?? '').trim().toLowerCase()).filter(Boolean));
+      const agencies = await this.prisma.agency.findMany({
+        // agency ถูกดึงมาคนละ query กับ customerLead — ต้องกรองวันที่ด้วย
+        // ไม่งั้นผู้ใช้กรองช่วงวันแล้ว agency ยังโผล่มาครบ ตัวเลขจะไม่ตรงกับที่กรอง
+        where: {
+          status: 'active',
+          dataScope: { not: 'legacy' },
+          ...(fromDate || toDate
+            ? { createdAt: { ...(fromDate ? { gte: fromDate } : {}), ...(toDate ? { lte: toDate } : {}) } }
+            : {}),
+        },
+        select: {
+          id: true, name: true, phone: true, status: true, zone: true,
+          gradeRelationship: true, lastVisitAt: true, createdAt: true, updatedAt: true,
+          assignments: { where: { isActive: true }, select: { employee: { select: { id: true, name: true } } } },
+        },
+        take: 3000,
+      });
+      const q = params.search?.toLowerCase();
+      for (const a of agencies) {
+        if (seenAgencyIds.has(a.id)) continue;
+        if (seenNames.has((a.name ?? '').trim().toLowerCase())) continue;
+        if (q && !(a.name?.toLowerCase().includes(q) || a.phone?.includes(params.search ?? ''))) continue;
+        const ownerIds = a.assignments.map((x) => x.employee.id);
+        const ownerName = a.assignments.map((x) => x.employee.name).join(', ') || null;
+        rows.push({
+          id: `ag:${a.id}`, name: a.name, companyType: null, languageTag: null,
+          primaryType: 'agency', status: a.status === 'active' ? 'active' : (a.status ?? 'active'),
+          ownerIds, ownerName, dealStages: [], interestedIn: null, source: 'Agency',
+          group: null, classification: null, tags: a.gradeRelationship ? [`Grade ${a.gradeRelationship}`] : [],
+          phone: a.phone ?? null, mobile: null, email: null, latitude: null, longitude: null,
+          satisfactionScore: null, nextFollowUpAt: null, lastContactedAt: a.lastVisitAt ?? null,
+          lostReason: null, closedAt: null, ongoingAppointments: 0, ongoingDealsClosed: 0,
+          conversationsThisYear: 0, appointmentsThisYear: 0, quotationStatus: 'none', salesOrderStatus: 'none',
+          dealValue: null, agencyId: a.id, agencyName: a.name, venioDealNo: null, teamId: null,
+          createdAt: a.createdAt, updatedAt: a.updatedAt,
+        });
+      }
+    }
+
+    // Customer Follow-up filter — days since last contact (or 'none' = no next follow-up)
+    if (params.followup && params.followup !== 'all') {
+      if (params.followup === 'none') rows = rows.filter((r) => !r.nextFollowUpAt);
+      else {
+        const d = Number(params.followup);
+        rows = rows.filter((r) => !r.lastContactedAt || (now - new Date(r.lastContactedAt).getTime()) > d * 86400000);
+      }
+    }
+    // Customer Filter — recent activity
+    if (params.recent && params.recent !== 'all') {
+      const within = (t?: Date | null) => t && (now - new Date(t).getTime()) < 14 * 86400000;
+      if (params.recent === 'created') rows = rows.filter((r) => within(r.createdAt));
+      else if (params.recent === 'modified') rows = rows.filter((r) => within(r.updatedAt));
+      else if (params.recent === 'never_visited') rows = rows.filter((r) => !r.lastContactedAt);
+      else {
+        // recently_<kind>: has a customer_record of that kind created in last 14 days
+        const kind = params.recent.replace('recently_', '');
+        const recs = await this.prisma.customerRecord.findMany({
+          where: { kind, createdAt: { gte: new Date(now - 14 * 86400000) } },
+          select: { customerLeadId: true },
+        });
+        const ids = new Set(recs.map((r) => r.customerLeadId));
+        rows = rows.filter((r) => ids.has(r.id));
+      }
+    }
+
+    const notContactedDays = 30;
+
+    // segment counts over the filtered base set
+    const SEGMENTS: Segment[] = ['all', 'unassigned', 'open_deals', 'upcoming_followup', 'pending_update', 'ongoing', 'not_recently_contacted', 'incomplete_qso'];
+    const counts: Record<string, number> = {};
+    for (const s of SEGMENTS) counts[s] = rows.filter(segmentPredicate(s, now, notContactedDays)).length;
+
+    // apply active segment
+    const seg = (params.segment ?? 'all') as Segment;
+    let filtered = rows.filter(segmentPredicate(seg, now, notContactedDays));
+
+    // sort
+    const dir = params.dir === 'asc' ? 1 : -1;
+    const sort = params.sort ?? 'updatedAt';
+    filtered.sort((a: any, b: any) => {
+      let av: any = a[sort]; let bv: any = b[sort];
+      if (sort === 'nextFollowUpAt' || sort === 'updatedAt' || sort === 'createdAt' || sort === 'lastContactedAt') {
+        av = av ? new Date(av).getTime() : 0; bv = bv ? new Date(bv).getTime() : 0;
+      } else if (sort === 'name') {
+        // case-insensitive, locale-aware A–Z / Z–A on the display name
+        return String(av ?? '').localeCompare(String(bv ?? ''), undefined, { sensitivity: 'base', numeric: true }) * dir;
+      }
+      if (av == null) av = ''; if (bv == null) bv = '';
+      return av < bv ? -dir : av > bv ? dir : 0;
+    });
+
+    const page = Math.max(1, Number(params.page ?? 1));
+    const limit = Math.min(200, Number(params.limit ?? 50));
+    const total = filtered.length;
+    const items = filtered.slice((page - 1) * limit, page * limit);
+
+    return { total, page, limit, counts, items };
+  }
+
+  async get(id: string, user?: EditUser) {
+    await this.assertLeadAccess(id, user);
+    const lead = await this.prisma.customerLead.findUnique({ where: { id } });
+    if (!lead) throw new NotFoundException('Lead not found');
+    // resolve ชื่อ Sales (ownerIds) / Closer (closerIds) + agency เพื่อให้หน้า detail โชว์ชื่อ + ลิงก์ได้
+    const empIds = [...new Set([...(lead.ownerIds ?? []), ...((lead as any).closerIds ?? [])])] as string[];
+    const emps = empIds.length
+      ? await this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, name: true, userId: true } })
+      : [];
+    const nameOf = new Map(emps.map((e) => [e.id, e.name]));
+    const userOf = new Map(emps.map((e) => [e.id, e.userId]));
+    const ownerName = (lead.ownerIds ?? []).map((i) => nameOf.get(i)).filter(Boolean).join(', ') || lead.ownerName || null;
+    // Owners resolved to User ids (Office Visit's Sales field uses User ids, not Employee ids) — for Convert prefill
+    const owners = (lead.ownerIds ?? [])
+      .map((eid) => ({ userId: userOf.get(eid) ?? null, name: nameOf.get(eid) ?? null }))
+      .filter((o): o is { userId: string; name: string | null } => !!o.userId);
+    const closerName = ((lead as any).closerIds ?? []).map((i: string) => nameOf.get(i)).filter(Boolean).join(', ') || null;
+    let agency: { id: string; name: string; code: string | null } | null = null;
+    if (lead.agencyId) {
+      agency = await this.prisma.agency.findUnique({ where: { id: lead.agencyId }, select: { id: true, name: true, code: true } }).catch(() => null);
+    }
+    // hasWonDeal → drives the "Customer Repeat" button (an existing customer who has already purchased)
+    const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } }).catch(() => [])).map((s) => s.key);
+    const hasWonDeal = wonKeys.length
+      ? !!(await this.prisma.booking.findFirst({ where: { leadId: id, deletedAt: null, status: { in: wonKeys } }, select: { id: true } }).catch(() => null))
+      : false;
+    return { ...lead, ownerName, closerName, owners, agency, agencyName: agency?.name ?? lead.agencyName ?? null, hasWonDeal };
+  }
+
+  /**
+   * เช็คว่าลูกค้าคนนี้ถูก agency อื่น (หรือ walk-in ของเรา) ลงทะเบียนไว้แล้วหรือยัง
+   *
+   * ตรวจจากข้อมูลจริงที่มีอยู่ ไม่ใช้ตารางทะเบียนแยก — ลูกค้าเก่าทั้งหมดจึงถูกคุ้มครองทันที
+   * โดยไม่ต้อง backfill ข้อมูล
+   *
+   * แรง (บล็อกได้)  : CustomerLead, OfficeVisit (walk-in) — มีเบอร์ให้เทียบ 4 ตัวท้าย
+   * อ่อน (เตือนเฉยๆ): Booking, UnitRequest — เก็บแต่ชื่อ ไม่มีเบอร์ เทียบครบเกณฑ์ไม่ได้
+   */
+  async checkDuplicate(params: {
+    firstName?: string; lastName?: string; phone?: string; mobile?: string; nationalId?: string; excludeId?: string;
+  }) {
+    const fn = norm(params.firstName);
+    const ln = norm(params.lastName);
+    const full = [fn, ln].filter(Boolean).join(' ');
+    const keys = [last4(params.phone), last4(params.mobile)].filter(Boolean);
+
+    // ── National ID / Tax ID: ต้องไม่ซ้ำ (บล็อก) — เทียบอิสระจากชื่อ ──
+    const nid = normId(params.nationalId);
+    let nationalIdTaken: { name: string; owner: string } | null = null;
+    if (nid) {
+      const hit = await this.prisma.customerLead.findFirst({
+        where: { nationalId: nid, ...(params.excludeId ? { id: { not: params.excludeId } } : {}) },
+        select: { name: true, ownerName: true, ownerIds: true, agencyName: true },
+      }).catch(() => null);
+      if (hit) {
+        const owners = [...(hit.ownerIds ?? []), hit.ownerName].filter(Boolean);
+        const empNames = hit.ownerIds?.length
+          ? await this.prisma.employee.findMany({ where: { id: { in: hit.ownerIds } }, select: { name: true } }).then((e) => e.map((x) => x.name)).catch(() => [])
+          : [];
+        nationalIdTaken = { name: hit.name, owner: [...empNames, hit.agencyName, hit.ownerName].filter(Boolean).join(', ') || '—' };
+      }
+    }
+
+    // ── เบอร์โทรซ้ำ: เตือนเท่านั้น ไม่บล็อก — เทียบทั้งเบอร์เต็ม (digits) ──
+    const phones = [normPhone(params.phone), normPhone(params.mobile)].filter((p) => p.length >= 6);
+    let phoneDuplicates: { id: string; name: string; phone: string }[] = [];
+    if (phones.length) {
+      const rows = await this.prisma.customerLead.findMany({
+        where: {
+          ...(params.excludeId ? { id: { not: params.excludeId } } : {}),
+          OR: [{ phone: { in: phones } }, { mobile: { in: phones } }],
+        },
+        select: { id: true, name: true, phone: true, mobile: true }, take: 10,
+      }).catch(() => [] as any[]);
+      phoneDuplicates = rows.map((r) => ({ id: r.id, name: r.name, phone: r.phone || r.mobile || '' }));
+    }
+
+    const extra = { nationalIdTaken, phoneDuplicates };
+
+    // ต้องมีชื่อ + อย่างน้อย 1 เบอร์ จึงจะเทียบตามเกณฑ์ได้
+    if (!full) return { checked: false, blocked: false, matchKey: null as string | null, matches: [], expiredMatches: [], weakMatches: [], reason: 'ต้องมีชื่อ', ...extra };
+
+    const nameWhere: Prisma.CustomerLeadWhereInput = {
+      OR: [
+        ...(fn && ln ? [{ AND: [
+          { firstName: { equals: fn, mode: 'insensitive' as const } },
+          { lastName: { equals: ln, mode: 'insensitive' as const } },
+        ] }] : []),
+        // ข้อมูลเก่าเก็บชื่อเต็มไว้ที่ name (ไม่มี firstName/lastName)
+        { name: { equals: full, mode: 'insensitive' as const } },
+      ],
+    };
+
+    const [leads, walkIns, bookings, unitReqs] = await Promise.all([
+      this.prisma.customerLead.findMany({
+        where: { ...nameWhere, ...(params.excludeId ? { id: { not: params.excludeId } } : {}) },
+        select: {
+          id: true, name: true, firstName: true, lastName: true, phone: true, mobile: true,
+          agencyId: true, agencyName: true, ownerIds: true, ownerName: true, createdAt: true,
+        },
+        take: 50,
+      }),
+      this.prisma.officeVisit.findMany({
+        where: { deletedAt: null, customerName: { equals: full, mode: 'insensitive' } },
+        select: { id: true, customerName: true, customerPhone: true, agencyId: true, saleId: true, visitAt: true },
+        take: 50,
+      }).catch(() => [] as any[]),
+      this.prisma.booking.findMany({
+        where: { deletedAt: null, customerName: { equals: full, mode: 'insensitive' } },
+        select: { id: true, customerName: true, agencyId: true, saleId: true, createdAt: true },
+        take: 20,
+      }).catch(() => [] as any[]),
+      this.prisma.unitRequest.findMany({
+        where: { customerName: { equals: full, mode: 'insensitive' } },
+        select: { id: true, customerName: true, agencyId: true, agencyName: true, requestedById: true, closerId: true, createdAt: true },
+        take: 20,
+      }).catch(() => [] as any[]),
+    ]);
+
+    // ชื่อ agency ของ walk-in/booking ที่เก็บแค่ id
+    const agIds = [...new Set([...walkIns, ...bookings, ...unitReqs].map((x: any) => x.agencyId).filter(Boolean))] as string[];
+    const ags = agIds.length ? await this.prisma.agency.findMany({ where: { id: { in: agIds } }, select: { id: true, name: true } }) : [];
+    const agName = new Map(ags.map((a) => [a.id, a.name]));
+
+    // ชื่อเจ้าของ (sale/closer) — CustomerLead ใช้ Employee id, ตัวอื่นใช้ User id
+    const empIds = [...new Set(leads.flatMap((l) => l.ownerIds ?? []))];
+    const userIds = [...new Set([
+      ...walkIns.map((w: any) => w.saleId), ...bookings.map((b: any) => b.saleId),
+      ...unitReqs.flatMap((u: any) => [u.requestedById, u.closerId]),
+    ].filter(Boolean))] as string[];
+    const [emps, users] = await Promise.all([
+      empIds.length ? this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, name: true } }) : [],
+      userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [],
+    ]);
+    const empName = new Map(emps.map((e) => [e.id, e.name]));
+    const userName = new Map(users.map((u) => [u.id, u.name]));
+
+    const now = Date.now();
+    const shape = (o: {
+      source: string; id: string; displayName: string; agencyId?: string | null; agencyName?: string | null;
+      owners: string[]; claimedAt: Date; strong: boolean;
+    }) => {
+      const expiresAt = claimExpiry(o.claimedAt);
+      return {
+        source: o.source, id: o.id, displayName: o.displayName,
+        // ไม่มี agency = ลูกค้า walk-in ของเราเอง
+        owner: o.agencyName || (o.agencyId ? agName.get(o.agencyId) ?? 'Agency' : 'Walk-in (ของเราเอง)'),
+        isWalkIn: !o.agencyId && !o.agencyName,
+        agencyId: o.agencyId ?? null,
+        owners: o.owners.filter(Boolean),
+        claimedAt: o.claimedAt, expiresAt,
+        active: expiresAt.getTime() > now,   // ยังอยู่ในสิทธิ์คุ้มครอง 6 เดือน
+        strong: o.strong,
+      };
+    };
+
+    // เทียบ 4 ตัวท้ายใน JS — เบอร์เก็บได้หลายรูปแบบ (มีขีด/เว้นวรรค/รหัสประเทศ)
+    const phoneHit = (...phones: (string | null | undefined)[]) =>
+      keys.length > 0 && phones.some((p) => { const l = last4(p); return l && keys.includes(l); });
+
+    const matches = [
+      ...leads.filter((l) => phoneHit(l.phone, l.mobile)).map((l) => shape({
+        source: 'customer_lead', id: l.id, displayName: l.name,
+        agencyId: l.agencyId, agencyName: l.agencyName,
+        owners: [...(l.ownerIds ?? []).map((id) => empName.get(id) ?? '').filter(Boolean), ...(l.ownerName ? [l.ownerName] : [])],
+        claimedAt: l.createdAt, strong: true,
+      })),
+      ...walkIns.filter((w: any) => phoneHit(w.customerPhone)).map((w: any) => shape({
+        source: 'walk_in', id: w.id, displayName: w.customerName,
+        agencyId: w.agencyId, agencyName: null,
+        owners: [w.saleId ? userName.get(w.saleId) ?? '' : ''],
+        claimedAt: w.visitAt, strong: true,
+      })),
+    ];
+
+    // ชื่อตรงแต่เทียบเบอร์ไม่ได้ (ไม่มีเบอร์เก็บไว้) → เตือน ไม่บล็อก
+    const weakMatches = [
+      ...leads.filter((l) => !phoneHit(l.phone, l.mobile)).map((l) => shape({
+        source: 'customer_lead', id: l.id, displayName: l.name, agencyId: l.agencyId, agencyName: l.agencyName,
+        owners: (l.ownerIds ?? []).map((id) => empName.get(id) ?? '').filter(Boolean),
+        claimedAt: l.createdAt, strong: false,
+      })),
+      ...bookings.map((b: any) => shape({
+        source: 'booking', id: b.id, displayName: b.customerName, agencyId: b.agencyId, agencyName: null,
+        owners: [b.saleId ? userName.get(b.saleId) ?? '' : ''], claimedAt: b.createdAt, strong: false,
+      })),
+      ...unitReqs.map((u: any) => shape({
+        source: 'unit_request', id: u.id, displayName: u.customerName, agencyId: u.agencyId, agencyName: u.agencyName,
+        owners: [u.requestedById ? userName.get(u.requestedById) ?? '' : '', u.closerId ? userName.get(u.closerId) ?? '' : ''],
+        claimedAt: u.createdAt, strong: false,
+      })),
+    ];
+
+    const blockers = matches.filter((m) => m.active);
+    return {
+      checked: keys.length > 0,
+      blocked: blockers.length > 0,
+      matchKey: keys.length ? buildMatchKey(params.firstName, params.lastName, params.phone || params.mobile) : null,
+      matches: blockers,
+      expiredMatches: matches.filter((m) => !m.active),   // เคยเป็นของใคร แต่พ้น 6 เดือนแล้ว → เคลมได้
+      weakMatches,
+      reason: keys.length ? undefined : 'ไม่มีเบอร์โทร — เทียบเกณฑ์ 4 ตัวท้ายไม่ได้ (เตือนจากชื่อเท่านั้น)',
+      ...extra,
+    };
+  }
+
+  // ── Override: ขออนุมัติ manager เพื่อลงทะเบียนลูกค้าที่ชนสิทธิ์ ────────────
+  async requestOverride(userId: string, dto: {
+    firstName?: string; lastName?: string; phone?: string; mobile?: string;
+    reason?: string; approverId?: string;
+  }) {
+    const dup = await this.checkDuplicate(dto);
+    if (!dup.blocked || !dup.matchKey) throw new BadRequestException('This customer does not conflict with anyone — you can register');
+    if (!dto.reason?.trim()) throw new BadRequestException('Please provide a reason for re-registering');
+
+    const conflictWith = dup.matches
+      .map((m) => `${m.owner}${m.owners.length ? ` (${m.owners.join(', ')})` : ''} — ลงเมื่อ ${m.claimedAt.toISOString().slice(0, 10)}`)
+      .join(' · ');
+
+    return this.prisma.customerDuplicateOverride.create({
+      data: {
+        matchKey: dup.matchKey,
+        firstName: dto.firstName?.trim() || null,
+        lastName: dto.lastName?.trim() || null,
+        phoneLast4: dup.matchKey.split('|')[2] || null,
+        conflictWith,
+        reason: dto.reason.trim(),
+        requestedById: userId,
+        approverId: dto.approverId || null,
+      },
+    });
+  }
+
+  async listOverrides(params: { status?: string; requestedById?: string }) {
+    const rows = await this.prisma.customerDuplicateOverride.findMany({
+      where: { ...(params.status ? { status: params.status } : {}), ...(params.requestedById ? { requestedById: params.requestedById } : {}) },
+      orderBy: { createdAt: 'desc' }, take: 200,
+    });
+    const ids = [...new Set(rows.flatMap((r) => [r.requestedById, r.approverId]).filter(Boolean))] as string[];
+    const users = ids.length ? await this.prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [];
+    const nameById = new Map(users.map((u) => [u.id, u.name]));
+    return rows.map((r) => ({
+      ...r,
+      requestedByName: nameById.get(r.requestedById) ?? '',
+      approverName: r.approverId ? nameById.get(r.approverId) ?? '' : '',
+    }));
+  }
+
+  async decideOverride(userId: string, id: string, approve: boolean, note?: string) {
+    const row = await this.prisma.customerDuplicateOverride.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException('Request not found');
+    if (row.status !== 'pending') throw new BadRequestException(`This request was already ${row.status === 'used' ? 'used' : 'resolved'}`);
+    return this.prisma.customerDuplicateOverride.update({
+      where: { id },
+      data: {
+        status: approve ? 'approved' : 'rejected',
+        approverId: userId, decisionNote: note ?? null, decidedAt: new Date(),
+      },
+    });
+  }
+
+  // Venio master import (non-agency customers) → CustomerLead, จับคู่ด้วยชื่อ, เติมช่องว่าง
+  async importMaster(rows: any[], userId?: string): Promise<{ created: number; updated: number; skipped: number }> {
+    let created = 0, updated = 0, skipped = 0;
+    const batch = await this.prisma.importBatch.create({
+      data: { entity: 'customer_lead', source: 'excel_import', importedByUserId: userId ?? null, totalCount: rows.length },
+    }).catch(() => null);
+    const legacyTag = {
+      dataSource: 'excel_import', dataScope: 'legacy', reportEligible: false,
+      importedByUserId: userId ?? null, importBatchId: batch?.id ?? null, importedAt: new Date(),
+    };
+    const FILL = ['phone', 'mobile', 'email', 'classification', 'source', 'group', 'note', 'interestedIn', 'primaryType', 'languageTag'];
+    for (const row of rows) {
+      const name = String(row.name || '').trim();
+      if (!name || name === '-' || name === '- -' || name.replace(/[-\s]/g, '') === '') { skipped++; continue; }
+      if (!row.phone && !row.mobile && !row.email) { skipped++; continue; }
+      try {
+        const existing = await this.prisma.customerLead.findFirst({ where: { name: { equals: name, mode: 'insensitive' } } });
+        if (existing) {
+          const data: any = {}; const cur = existing as any;
+          for (const f of FILL) if (row[f] != null && String(row[f]).trim() !== '' && (cur[f] == null || String(cur[f]).trim() === '')) data[f] = String(row[f]).trim();
+          if (row.tags?.length && !(cur.tags?.length)) data.tags = row.tags;
+          if (Object.keys(data).length) { await this.prisma.customerLead.update({ where: { id: existing.id }, data }); updated++; } else skipped++;
+        } else {
+          const data: any = { name, primaryType: row.primaryType || 'lead', ...legacyTag };
+          for (const f of FILL) if (row[f] != null && String(row[f]).trim() !== '' && f !== 'primaryType') data[f] = String(row[f]).trim();
+          if (Array.isArray(row.tags)) data.tags = row.tags;
+          await this.prisma.customerLead.create({ data });
+          created++;
+        }
+      } catch { skipped++; }
+    }
+    if (batch) await this.prisma.importBatch.update({ where: { id: batch.id }, data: { createdCount: created, updatedCount: updated, skippedCount: skipped } }).catch(() => {});
+    return { created, updated, skipped };
+  }
+
+  async create(dto: any, userId?: string) {
+    const d = this.clean(dto);
+    // Company is optional — a Lead can be an individual. Derive the display name.
+    const fullName = [d.firstName, d.lastName].map((x) => (x ?? '').trim()).filter(Boolean).join(' ');
+    if (!d.name || !String(d.name).trim()) d.name = fullName || d.companyName || '';
+    if (!d.name) throw new BadRequestException('First name or company name is required');
+    // Phone/email are optional (not mandatory) — only a name is required.
+
+    // ── National ID / Tax ID: ต้องไม่ซ้ำ (บล็อกเสมอ) ──
+    d.nationalId = normId(d.nationalId) || null;
+    if (d.nationalId) {
+      const taken = await this.prisma.customerLead.findFirst({ where: { nationalId: d.nationalId }, select: { id: true, name: true } });
+      if (taken) {
+        throw new ConflictException({
+          message: `This National ID / Tax ID is already registered (${taken.name})`,
+          code: 'DUPLICATE_NATIONAL_ID',
+        });
+      }
+    }
+
+    // ── กันลูกค้าซ้ำ: ถ้าชนสิทธิ์ agency อื่น/walk-in ที่ยังไม่หมด 6 เดือน → บล็อก
+    //    เว้นแต่ manager อนุมัติ override ให้แล้ว (ใช้ได้ครั้งเดียว)
+    const dup = await this.checkDuplicate({
+      firstName: d.firstName, lastName: d.lastName, phone: d.phone, mobile: d.mobile,
+    });
+    if (dup.blocked) {
+      const override = dup.matchKey
+        ? await this.prisma.customerDuplicateOverride.findFirst({
+            where: { matchKey: dup.matchKey, status: 'approved', ...(userId ? { requestedById: userId } : {}) },
+            orderBy: { decidedAt: 'desc' },
+          }).catch(() => null)
+        : null;
+      if (!override) {
+        throw new ConflictException({
+          message: 'This customer is already registered — get manager approval before re-registering',
+          code: 'DUPLICATE_CUSTOMER',
+          matchKey: dup.matchKey,
+          matches: dup.matches,
+        });
+      }
+      // ใช้สิทธิ์ override แล้ว ปิดไม่ให้ใช้ซ้ำ
+      await this.prisma.customerDuplicateOverride.update({
+        where: { id: override.id }, data: { status: 'used', usedAt: new Date() },
+      }).catch(() => {});
+    }
+
+    // ถ้าไม่ได้เลือก Owner → ผูกให้คนที่สร้าง (sales) อัตโนมัติ ลูกค้าจะ "วิ่งเข้าไปที่ sale" ทันที
+    if ((!Array.isArray(d.ownerIds) || !d.ownerIds.length) && userId) {
+      const emp = await this.prisma.employee.findFirst({ where: { userId }, select: { id: true } }).catch(() => null);
+      if (emp) d.ownerIds = [emp.id];
+    }
+
+    const created = await this.prisma.customerLead.create({ data: d });
+    void this.audit.log(userId, 'create', 'customer_lead', created.id, {
+      after: { name: created.name, primaryType: created.primaryType },
+    });
+    // สร้าง Lead ใน Lead Registration → สร้าง Deal ใน Lead Status ให้อัตโนมัติ (ติดตามสถานะต่อได้เลย)
+    // best-effort: ถ้าพลาดต้องไม่ทำให้การสร้าง lead ล้ม
+    await this.autoCreateDeal(created, userId).catch((e) =>
+      this.logger.warn(`auto-create deal for lead ${created.id} failed: ${String(e).slice(0, 200)}`),
+    );
+    // Workflow Engine — WF1: New Lead (timeline + notify sales/manager)
+    void this.wf.emit('lead.created', 'lead', created.id, { name: created.name }, userId);
+    return created;
+  }
+
+  /**
+   * สร้าง Deal (Lead Status) จาก lead ที่เพิ่งสร้างใน Lead Registration
+   * lead ใหม่ยังไม่มี deal จึงกันซ้ำแบบเบา ๆ; saleId = เจ้าของ lead ถ้ามี ไม่งั้นผู้สร้าง
+   */
+  private async autoCreateDeal(
+    lead: { id: string; name: string; phone: string | null; mobile: string | null; agencyId: string | null; ownerIds: string[] },
+    userId?: string,
+  ): Promise<void> {
+    if (!userId) return; // import/internal ไม่ผูก user → ข้าม
+    const existing = await this.prisma.booking.findFirst({ where: { leadId: lead.id, deletedAt: null }, select: { id: true } });
+    if (existing) return;
+    let saleId = userId;
+    const ownerEmpId = lead.ownerIds?.[0];
+    if (ownerEmpId) {
+      const emp = await this.prisma.employee.findUnique({ where: { id: ownerEmpId }, select: { userId: true } }).catch(() => null);
+      if (emp?.userId) saleId = emp.userId;
+    }
+    const deal = await this.deals.create({ id: userId } as never, {
+      dealName: undefined, // blank by default — Sales enters a unique deal name (card still shows customer)
+      customerName: lead.name,
+      customerPhone: lead.phone ?? lead.mobile ?? undefined,
+      agencyId: lead.agencyId ?? undefined,
+      leadId: lead.id,
+      saleId,
+      stage: 'open',
+      _system: true, // bypass agency-completeness gate — a registered lead must always reach Lead Status
+    });
+    // Workflow Engine — WF2: Deal auto-created → timeline
+    if (deal && (deal as { id?: string }).id) {
+      void this.wf.emit('deal.created', 'deal', (deal as { id: string }).id, { dealName: lead.name, customerName: lead.name, leadId: lead.id }, userId);
+    }
+  }
+
+  /**
+   * สิทธิ์เข้าถึง lead (อ่าน/แก้/ลบ + sub-records): เจ้าของ + คนในทีมเดียวกัน + manager ขึ้นไป
+   * ใช้ทั้งตอนดูรายละเอียดและแก้ไข เพื่อกันการเข้าถึงข้ามทีมด้วยการเดา ID
+   */
+  private async assertLeadAccess(id: string, user?: EditUser) {
+    if (!user) return; // internal callers (import ฯลฯ) ไม่ผูก user
+    const role = user.role ?? user.activeRole ?? '';
+    if (['manager', 'super_admin', 'admin'].includes(role)) return;
+    const lead = await this.prisma.customerLead.findUnique({
+      where: { id }, select: { ownerIds: true, teamId: true },
+    });
+    if (!lead) throw new NotFoundException('Lead not found');
+    const emp = await this.prisma.employee.findFirst({
+      where: { userId: user.id }, select: { id: true, teamId: true },
+    }).catch(() => null);
+    const ownerIds = (lead.ownerIds ?? []) as string[];
+    // เจ้าของโดยตรง
+    if (emp?.id && ownerIds.includes(emp.id)) return;
+    // ทีมเดียวกัน — เทียบทั้ง team ของ lead และ team ของเจ้าของ
+    if (emp?.teamId) {
+      if (lead.teamId && lead.teamId === emp.teamId) return;
+      const ownerTeams = ownerIds.length
+        ? await this.prisma.employee.findMany({ where: { id: { in: ownerIds } }, select: { teamId: true } })
+        : [];
+      if (ownerTeams.some((o) => o.teamId && o.teamId === emp.teamId)) return;
+    }
+    throw new ForbiddenException('You can only edit leads owned by you or your team');
+  }
+
+  async update(id: string, dto: any, user?: EditUser) {
+    await this.assertLeadAccess(id, user);
+    const userId = user?.id;
+    // Reassignment tracking — capture the Sales/Closer assignment before the update so we can log
+    // a clean before→after (with names) if it changes.
+    const trackAssign = dto.ownerIds !== undefined || dto.closerIds !== undefined;
+    const beforeAssign = trackAssign
+      ? await this.prisma.customerLead.findUnique({ where: { id }, select: { ownerIds: true, closerIds: true } })
+      : null;
+    // National ID / Tax ID: ถ้ามีการแก้ ต้องไม่ซ้ำกับ lead อื่น
+    if (dto.nationalId !== undefined) {
+      dto.nationalId = normId(dto.nationalId) || null;
+      if (dto.nationalId) {
+        const taken = await this.prisma.customerLead.findFirst({
+          where: { nationalId: dto.nationalId, id: { not: id } }, select: { id: true, name: true },
+        });
+        if (taken) throw new ConflictException({ message: `This National ID / Tax ID is already registered (${taken.name})`, code: 'DUPLICATE_NATIONAL_ID' });
+      }
+    }
+    // #5 ปิด Lead → ต้องมีเหตุผล (Closed Reason) + บันทึกเวลา
+    const CLOSED_STATES = ['closed', 'ended', 'lost'];
+    const isClosing = dto.status && CLOSED_STATES.includes(dto.status);
+    // capture the previous state once — needed for WF7 (close) / WF8 (reopen) transition detection
+    const prev = (dto.status !== undefined || isClosing)
+      ? await this.prisma.customerLead.findUnique({ where: { id }, select: { status: true, closedAt: true, lostReason: true, name: true } })
+      : null;
+    if (isClosing) {
+      if (!dto.lostReason && !prev?.lostReason) throw new BadRequestException('Please provide a Closed Reason');
+      if (!dto.closedAt) dto.closedAt = new Date();
+    }
+    const updated = await this.prisma.customerLead.update({ where: { id }, data: this.clean(dto) });
+
+    // Follow-up / Report Status → Kanban: when the lead's reportStatus changes, move its linked
+    // deal(s) to the matching stage (Holding ↔ 4th Follow Up, etc.) via the existing RS_TO_STAGE
+    // mapping. Mirrors the office-visit sync; scoped to this lead's deals (already access-checked).
+    if (dto.reportStatus !== undefined) {
+      const rsValue = String(dto.reportStatus ?? '');
+      const stage = RS_TO_STAGE[rsValue];
+      if (stage) {
+        // after the Holding/Reservation merge the stage alone is not enough — carry the sub status
+        const sub = subStatusForReportStatus(rsValue);
+        await this.prisma.booking.updateMany({
+          where: { leadId: id, deletedAt: null, OR: [{ status: { not: stage } }, ...(sub ? [{ subStatus: { not: sub } }] : [])] },
+          data: { status: stage, funnelStage: stage, subStatus: sub, stageChangedAt: new Date() },
+        }).catch(() => null);
+      }
+    }
+
+    // WF7 — Close/Lost: fire once on the transition into a closed state
+    if (isClosing && prev && !CLOSED_STATES.includes(prev.status ?? '')) {
+      void this.wf.emit('lead.closed', 'lead', id, {
+        name: prev.name, status: updated.status,
+        reason: dto.lostReason ?? prev.lostReason ?? null,
+      }, userId);
+    }
+    // WF8 — Reopen: transition from a closed state back to active
+    if (dto.status === 'active' && prev && CLOSED_STATES.includes(prev.status ?? '')) {
+      const days = prev.closedAt ? Math.floor((Date.now() - new Date(prev.closedAt).getTime()) / 86400000) : null;
+      void this.wf.emit('lead.reopened', 'lead', id, {
+        name: prev.name, closedAt: prev.closedAt?.toISOString() ?? null,
+        daysSinceClose: days, within90: days !== null && days <= 90,
+      }, userId);
+    }
+    const changes: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(dto)) {
+      changes[k] = v instanceof Date ? v.toISOString() : v;
+    }
+    void this.audit.log(userId, 'update', 'customer_lead', id, {
+      changes,
+      ...(isClosing
+        ? { closed: true, status: updated.status, lostReason: dto.lostReason ?? updated.lostReason }
+        : {}),
+    });
+    // Reassignment tracking — if Sales/Closer actually changed, log a dedicated, readable audit
+    // entry with names (before → after). Surfaced in the deal timeline.
+    if (trackAssign && beforeAssign) {
+      const bOwn = beforeAssign.ownerIds ?? [];
+      const aOwn = dto.ownerIds !== undefined ? (updated.ownerIds ?? []) : bOwn;
+      const bClo = beforeAssign.closerIds ?? [];
+      const aClo = dto.closerIds !== undefined ? (updated.closerIds ?? []) : bClo;
+      const same = (x: string[], y: string[]) => JSON.stringify([...x].sort()) === JSON.stringify([...y].sort());
+      const salesChanged = dto.ownerIds !== undefined && !same(bOwn, aOwn);
+      const closerChanged = dto.closerIds !== undefined && !same(bClo, aClo);
+      if (salesChanged || closerChanged) {
+        const ids = [...new Set([...bOwn, ...aOwn, ...bClo, ...aClo])];
+        const emps = ids.length
+          ? await this.prisma.employee.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, userId: true } }).catch(() => [])
+          : [];
+        const nm = new Map(emps.map((e) => [e.id, e.name]));
+        const uid = new Map(emps.map((e) => [e.id, e.userId]));
+        const names = (arr: string[]) => arr.map((i) => nm.get(i) ?? i).join(', ') || '—';
+        const meta: Record<string, unknown> = {};
+        if (salesChanged) meta.sales = `${names(bOwn)} → ${names(aOwn)}`;
+        if (closerChanged) meta.closer = `${names(bClo)} → ${names(aClo)}`;
+        void this.audit.log(userId, 'assign', 'customer_lead', id, meta);
+        // ASSIGN-MULTI: keep the linked deals' single primary saleId/closerId in sync (= first assignee's User id).
+        const dealData: Record<string, unknown> = {};
+        if (salesChanged) dealData.saleId = aOwn[0] ? (uid.get(aOwn[0]) ?? null) : null;
+        if (closerChanged) dealData.closerId = aClo[0] ? (uid.get(aClo[0]) ?? null) : null;
+        if (Object.keys(dealData).length) {
+          await this.prisma.booking.updateMany({ where: { leadId: id, deletedAt: null }, data: dealData }).catch(() => {});
+        }
+      }
+    }
+    return updated;
+  }
+
+  async delete(id: string, user?: EditUser) {
+    await this.assertLeadAccess(id, user);
+    const userId = user?.id;
+    const before = await this.prisma.customerLead.findUnique({ where: { id }, select: { name: true } });
+    const deleted = await this.prisma.customerLead.delete({ where: { id } });
+    void this.audit.log(userId, 'delete', 'customer_lead', id, {
+      before: { name: before?.name },
+    });
+    return deleted;
+  }
+
+  // ── per-customer sub-records (contact/address/task/conversation/deal/...) ──
+  async listRecords(customerLeadId: string, kind?: string, user?: EditUser) {
+    await this.assertLeadAccess(customerLeadId, user);
+    const rows = await this.prisma.customerRecord.findMany({
+      where: { customerLeadId, ...(kind ? { kind } : {}) },
+      orderBy: { createdAt: 'desc' },
+    });
+    // Resolve who created / last-edited each record → names for display (General Note author, etc.)
+    const uids = [...new Set(rows.flatMap((r) => [r.createdById, r.editedById]).filter(Boolean))] as string[];
+    const users = uids.length
+      ? await this.prisma.user.findMany({ where: { id: { in: uids } }, select: { id: true, name: true } })
+      : [];
+    const nm = new Map(users.map((u) => [u.id, u.name]));
+    return rows.map((r) => ({
+      ...r,
+      createdByName: r.createdById ? nm.get(r.createdById) ?? null : null,
+      editedByName: r.editedById ? nm.get(r.editedById) ?? null : null,
+    }));
+  }
+
+  // หา lead แม่ของ record เพื่อเช็คสิทธิ์ (record มีแต่ recordId)
+  private async assertRecordAccess(recordId: string, user?: EditUser) {
+    const rec = await this.prisma.customerRecord.findUnique({ where: { id: recordId }, select: { customerLeadId: true } });
+    if (!rec) throw new NotFoundException('Record not found');
+    await this.assertLeadAccess(rec.customerLeadId, user);
+  }
+
+  /** Access-checked fetch of a photo-evidence record → returns its stored { path, type }. */
+  async getPhotoRecord(recordId: string, user?: EditUser): Promise<{ path: string; type?: string }> {
+    await this.assertRecordAccess(recordId, user);
+    const rec = await this.prisma.customerRecord.findUnique({ where: { id: recordId }, select: { kind: true, data: true } });
+    if (!rec || rec.kind !== 'photo') throw new NotFoundException('Photo not found');
+    const data = (rec.data ?? {}) as { path?: string; type?: string };
+    if (!data.path) throw new NotFoundException('Photo file missing');
+    return { path: data.path, type: data.type };
+  }
+
+  async createRecord(customerLeadId: string, userId: string, dto: { kind: string; data?: any; status?: string; dueDate?: string }, user?: EditUser) {
+    await this.assertLeadAccess(customerLeadId, user);
+    if (dto.kind === 'conversation') await this.assertCanModifyRecord(user);
+    // Follow-up date is optional for conversation minutes (free-text). If present, it feeds the lead.
+    const followUp = dto.data?.followUpDate || dto.dueDate;
+    const rec = await this.prisma.customerRecord.create({
+      data: {
+        customerLeadId, kind: dto.kind, data: dto.data ?? {}, status: dto.status,
+        dueDate: dto.dueDate ? new Date(dto.dueDate) : (followUp ? new Date(followUp) : undefined), createdById: userId,
+      },
+    });
+    // WF4 — activity → timeline + update lead follow-up (append-only via engine)
+    if (dto.kind === 'conversation') {
+      void this.wf.emit('activity.logged', 'lead', customerLeadId, {
+        channel: dto.data?.conversationType ?? 'Other',
+        outcome: dto.data?.callOutcome ?? dto.data?.nextStep,
+        followUpDate: followUp,
+      }, userId);
+    }
+    return rec;
+  }
+
+  /** Management + Sales/Closer can edit/delete conversation notes; Agency Support is view-only. */
+  private async assertCanModifyRecord(user?: EditUser) {
+    if (!user) return; // internal callers (workflow/import)
+    const role = user.role ?? user.activeRole ?? '';
+    if (['manager', 'super_admin', 'admin'].includes(role)) return; // Management
+    const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { position: true } }).catch(() => null);
+    if (emp?.position === 'agency_support') {
+      throw new ForbiddenException('Agency Support has view-only access to conversation notes');
+    }
+  }
+
+  async updateRecord(recordId: string, dto: { data?: any; status?: string; dueDate?: string }, user?: EditUser) {
+    await this.assertRecordAccess(recordId, user);
+    await this.assertCanModifyRecord(user);
+    const updated = await this.prisma.customerRecord.update({
+      where: { id: recordId },
+      data: {
+        ...(dto.data !== undefined ? { data: dto.data } : {}),
+        ...(dto.status !== undefined ? { status: dto.status } : {}),
+        ...(dto.dueDate !== undefined ? { dueDate: dto.dueDate ? new Date(dto.dueDate) : null } : {}),
+        editedById: user?.id ?? null,
+        editedAt: new Date(),
+      },
+    });
+    void this.audit.log(user?.id ?? undefined, 'update', 'customer_record', recordId, { after: { kind: updated.kind } });
+    return updated;
+  }
+
+  async deleteRecord(recordId: string, user?: EditUser) {
+    await this.assertRecordAccess(recordId, user);
+    await this.assertCanModifyRecord(user);
+    const rec = await this.prisma.customerRecord.findUnique({ where: { id: recordId }, select: { kind: true, customerLeadId: true } });
+    const res = await this.prisma.customerRecord.delete({ where: { id: recordId } });
+    void this.audit.log(user?.id ?? undefined, 'delete', 'customer_record', recordId, { before: { kind: rec?.kind, leadId: rec?.customerLeadId } });
+    return res;
+  }
+
+  // Global contacts list (all customer_records of kind 'contact', joined with company name)
+  async allContacts(params: { search?: string; owner?: string }) {
+    // 1) ผู้ติดต่อรายบุคคล (CustomerRecord kind='contact' — สร้างเอง/import จาก Venio)
+    const recs = await this.prisma.customerRecord.findMany({
+      where: { kind: 'contact' }, orderBy: { updatedAt: 'desc' }, take: 2000,
+    });
+    const leadIds = [...new Set(recs.map((r) => r.customerLeadId))];
+    const leads = await this.prisma.customerLead.findMany({ where: { id: { in: leadIds } }, select: { id: true, name: true, ownerIds: true } });
+    const leadMap = new Map(leads.map((l) => [l.id, l]));
+    const personRows = recs.map((r) => {
+      const d: any = r.data ?? {};
+      const lead = leadMap.get(r.customerLeadId);
+      return {
+        id: r.id, customerLeadId: r.customerLeadId, agencyId: null as string | null,
+        name: d.name ?? '', position: d.position ?? '', phone: d.phone ?? '', mobile: d.mobile ?? '',
+        email: d.email ?? '', birthdate: d.birthdate ?? '', tags: d.tags ?? [],
+        company: lead?.name ?? '', ownerIds: lead?.ownerIds ?? [], updatedAt: r.updatedAt as Date | null,
+      };
+    });
+
+    // 2) ผู้ติดต่อจาก Agency (ร้านที่มีเบอร์/อีเมล/ผู้จัดการ) — ข้อมูลติดต่อหลักของแต่ละร้าน
+    const agencies = await this.prisma.agency.findMany({
+      where: { status: 'active', OR: [{ phone: { not: null } }, { email: { not: null } }, { managerName: { not: null } }] },
+      select: {
+        id: true, name: true, code: true, managerName: true, ownerName: true, phone: true, email: true, lineId: true, updatedAt: true,
+        assignments: { where: { isActive: true }, select: { employeeId: true } },
+      },
+      orderBy: { name: 'asc' }, take: 3000,
+    });
+    const agencyRows = agencies.map((a) => ({
+      id: `ag-${a.id}`, customerLeadId: '', agencyId: a.id,
+      name: a.managerName ?? a.ownerName ?? a.name, position: a.managerName ? 'Store manager' : 'Store contact (Agency)',
+      phone: a.phone ?? '', mobile: '', email: a.email ?? '', birthdate: '',
+      tags: [a.code, ...(a.lineId ? ['LINE'] : [])].filter(Boolean) as string[],
+      company: a.name, ownerIds: a.assignments.map((x) => x.employeeId), updatedAt: a.updatedAt as Date | null,
+    }));
+
+    let rows: any[] = [...personRows, ...agencyRows];
+    if (params.search) {
+      const q = params.search.toLowerCase();
+      rows = rows.filter((r) => [r.name, r.company, r.phone, r.mobile, r.email, r.position].some((v) => String(v).toLowerCase().includes(q)));
+    }
+    if (params.owner) rows = rows.filter((r) => r.ownerIds.includes(params.owner!));
+    return rows;
+  }
+
+  // counts per kind (for tab badges on the detail page)
+  async recordCounts(customerLeadId: string, user?: EditUser) {
+    await this.assertLeadAccess(customerLeadId, user);
+    const grouped = await this.prisma.customerRecord.groupBy({
+      by: ['kind'], where: { customerLeadId }, _count: { _all: true },
+    });
+    return Object.fromEntries(grouped.map((g) => [g.kind, g._count._all]));
+  }
+
+  // quick "log contact" — bumps lastContactedAt and optionally sets next follow-up
+  async logContact(id: string, nextFollowUpAt?: string, user?: EditUser) {
+    await this.assertLeadAccess(id, user);
+    return this.prisma.customerLead.update({
+      where: { id },
+      data: { lastContactedAt: new Date(), ...(nextFollowUpAt ? { nextFollowUpAt: new Date(nextFollowUpAt) } : {}) },
+    });
+  }
+
+  // ฟิลด์ภายในที่ client ห้ามเซ็ตเอง (mass-assignment) — id/timestamps + legacy/import/activation
+  private static readonly PROTECTED_FIELDS = [
+    'id', 'createdAt', 'updatedAt',
+    'dataSource', 'dataScope', 'reportEligible', 'importBatchId', 'importedByUserId', 'importedAt',
+    'originalCreatedAt', 'externalRecordId', 'activatedAt', 'activatedByUserId', 'venioDealNo',
+  ];
+  private clean(dto: any) {
+    const d: any = { ...dto };
+    for (const k of CustomerLeadService.PROTECTED_FIELDS) delete d[k];
+    for (const k of ['nextFollowUpAt', 'lastContactedAt']) if (d[k]) d[k] = new Date(d[k]);
+    return d;
+  }
+
+  // Seed / refresh CustomerLeads from Venio deals (each deal = a buyer under an agency)
+  async importFromVenio(userId?: string) {
+    let deals: any[] = [];
+    try { const r = await this.venio.fetchDeals(); deals = r.deals ?? []; } catch { return { imported: 0, error: 'venio unavailable' }; }
+    // map agency code → agency id/name
+    const agencies = await this.prisma.agency.findMany({ select: { id: true, code: true, name: true } });
+    const byCode = new Map(agencies.map((a) => [a.code, a]));
+    // บันทึก batch เพื่อรู้ว่าใคร import + คุมการมองเห็น/rollback
+    const batch = await this.prisma.importBatch.create({
+      data: { entity: 'customer_lead', source: 'venio_import', importedByUserId: userId ?? null, totalCount: deals.length },
+    }).catch(() => null);
+    // ข้อมูล import = legacy, ไม่นับใน report, เห็นเฉพาะผู้ import
+    const legacyTag = {
+      dataSource: 'venio_import', dataScope: 'legacy', reportEligible: false,
+      importedByUserId: userId ?? null, importBatchId: batch?.id ?? null, importedAt: new Date(),
+    };
+    let imported = 0;
+    for (const d of deals) {
+      if (!d.no) continue;
+      const ag = d.customerCode ? byCode.get(d.customerCode) : undefined;
+      const stage = d.stage ? [d.stage] : [];
+      const primaryType = d.probability >= 50 ? 'customer' : d.probability > 0 ? 'prospect' : 'lead';
+      await this.prisma.customerLead.upsert({
+        where: { venioDealNo: d.no },
+        create: {
+          name: d.name || d.customerName || d.no,
+          venioDealNo: d.no,
+          primaryType,
+          status: 'active',
+          dealStages: stage,
+          ownerName: d.seller || undefined,
+          dealValue: d.value || undefined,
+          agencyId: ag?.id, agencyName: ag?.name ?? d.customerName,
+          nextFollowUpAt: d.expectedCloseDate ? new Date(d.expectedCloseDate) : undefined,
+          source: 'venio',
+          ...legacyTag,
+        },
+        // re-import: อัปเดตข้อมูลดีล แต่ไม่แตะ dataScope/reportEligible (กันทับค่าที่ activate แล้ว)
+        update: {
+          dealStages: stage,
+          dealValue: d.value || undefined,
+          ownerName: d.seller || undefined,
+          agencyId: ag?.id, agencyName: ag?.name ?? d.customerName,
+          primaryType,
+        },
+      }).then(() => { imported++; }).catch(() => {});
+    }
+    if (batch) await this.prisma.importBatch.update({ where: { id: batch.id }, data: { createdCount: imported } }).catch(() => {});
+    return { imported };
+  }
+}

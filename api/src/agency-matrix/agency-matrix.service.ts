@@ -1,0 +1,963 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { StorageService } from '../storage/storage.service';
+import { RequestUser } from '../common/current-user.decorator';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { missingAgencyProfile } from '../agency/agency-profile.util';
+
+export const ACTIVITY_TYPES = ['plan', 'call', 'line', 'visit', 'visit_us', 'bring_customer', 'event', 'other'] as const;
+export type ActivityType = (typeof ACTIVITY_TYPES)[number];
+
+// P/C/L/V/U/B/E/O — ตรงกับ template Excel + saleMark() ใน scheduling
+export const ACTIVITY_META: Record<ActivityType, { code: string; label: string; color: string }> = {
+  plan:           { code: 'P', label: 'Plan',           color: '#4472C4' }, // ฟ้า
+  call:           { code: 'C', label: 'Call',           color: '#7030A0' }, // ม่วง
+  line:           { code: 'L', label: 'LINE',           color: '#06C755' }, // เขียว LINE
+  visit:          { code: 'V', label: 'Visit Agency',   color: '#70AD47' }, // เขียว
+  visit_us:       { code: 'U', label: 'Visit Us',       color: '#FFC000' }, // เหลือง
+  bring_customer: { code: 'B', label: 'Bring Customer', color: '#E91E63' }, // ชมพู
+  event:          { code: 'E', label: 'Event',          color: '#FF7043' }, // ส้ม
+  other:          { code: 'O', label: 'Other',          color: '#8892A0' }, // เทา
+};
+
+function ymd(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+// "วันนี้" ตามเวลาไทย (GMT+7) — ใช้ตัดวันของล็อกแก้ไข ไม่ใช้ UTC ไม่งั้นจะล็อกตอน 7 โมงเช้าแทนเที่ยงคืน
+function bkkToday(): string {
+  return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
+}
+
+// Appointment.apptType → ช่องใน Matrix (ตรงกับตัวเลือกในฟอร์มสร้างนัด)
+function apptTypeToMatrix(apptType?: string | null): 'visit' | 'visit_us' | 'call' | 'bring_customer' {
+  if (apptType === 'site_visit') return 'visit';            // V — เราไปหา agency
+  if (apptType === 'call') return 'call';                   // C — นัดคุยทางโทร/LINE
+  if (apptType === 'bring_customer') return 'bring_customer'; // B — agency พาลูกค้ามา
+  return 'visit_us';                                        // U — showroom/อื่นๆ = agency มาหาเรา
+}
+
+// Flags a mark can carry (follow-up needs). Accepts array, JSON string, or comma-separated string.
+const ALLOWED_TAGS = ['need_answer', 'need_contract', 'report'];
+function parseTags(raw?: string | string[]): string[] | undefined {
+  if (raw == null) return undefined;
+  let arr: string[];
+  if (Array.isArray(raw)) arr = raw;
+  else {
+    const s = String(raw).trim();
+    if (!s) return [];
+    if (s.startsWith('[')) { try { arr = JSON.parse(s); } catch { arr = s.split(','); } }
+    else arr = s.split(',');
+  }
+  return [...new Set(arr.map((x) => String(x).trim()).filter((x) => ALLOWED_TAGS.includes(x)))];
+}
+
+@Injectable()
+export class AgencyMatrixService {
+  constructor(
+    private prisma: PrismaService,
+    private storage: StorageService,
+    private realtime: RealtimeGateway,
+  ) {}
+
+  /** คืน N วันปฏิทินต่อเนื่องเริ่มจาก start — แสดงทุกวัน รวมเสาร์-อาทิตย์ + วันหยุด */
+  private async workingDays(start: Date, count: number): Promise<string[]> {
+    const days: string[] = [];
+    const cur = new Date(start);
+    for (let i = 0; i < count; i++) {
+      days.push(ymd(cur));
+      cur.setDate(cur.getDate() + 1);
+    }
+    return days;
+  }
+
+  /** manager/closer เช็คจาก role ถาวร (role switcher เป็น UI-only ไม่ลดสิทธิ์ backend) */
+  private isManager(user: RequestUser): boolean {
+    const roles = ['manager', 'super_admin', 'admin', 'closer'];
+    return roles.includes(user.role) || roles.includes(user.activeRole);
+  }
+
+  /** ผู้บริหารเต็ม (เห็นทุกคน) — ไม่รวม closer */
+  private isFullManager(user: RequestUser): boolean {
+    const roles = ['manager', 'super_admin', 'admin'];
+    return roles.includes(user.role) || roles.includes(user.activeRole);
+  }
+
+  private async meEmployee(user: RequestUser) {
+    if (user.employeeId) return this.prisma.employee.findUnique({ where: { id: user.employeeId }, select: { id: true, teamId: true, position: true } });
+    const byUser = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true, teamId: true, position: true } });
+    if (byUser) return byUser;
+    if (user.name?.trim()) return this.prisma.employee.findFirst({ where: { name: { equals: user.name.trim(), mode: 'insensitive' }, isActive: true }, select: { id: true, teamId: true, position: true } });
+    return null;
+  }
+
+  /** RBAC: รายชื่อเซลที่ผู้ใช้มีสิทธิ์ดู — manager=ทุกคน, closer=ทีมตัวเอง, sale=ตัวเอง */
+  async visibleSellers(user: RequestUser) {
+    const all = await this.prisma.employee.findMany({
+      where: { isActive: true, position: { in: ['sales', 'closer'] } },
+      select: { id: true, name: true, code: true, position: true, teamId: true },
+      orderBy: { name: 'asc' },
+    });
+    if (this.isFullManager(user)) return all;
+    const me = await this.meEmployee(user);
+    if (!me) return [];
+    const isCloser = me.position === 'closer' || user.role === 'closer' || user.activeRole === 'closer';
+    if (isCloser) {
+      // closer เห็นสมาชิกของทีมที่ตัวเองเป็นหัวหน้า (leaderId) + ทีมตัวเอง + ตัวเอง
+      const ledTeams = await this.prisma.team.findMany({ where: { leaderId: me.id }, select: { id: true } });
+      const teamIds = new Set(ledTeams.map((t) => t.id));
+      if (me.teamId) teamIds.add(me.teamId);
+      return all.filter((e) => e.id === me.id || (e.teamId && teamIds.has(e.teamId)));
+    }
+    return all.filter((e) => e.id === me.id); // sale: เฉพาะตัวเอง
+  }
+
+  /** หา employee ของผู้ใช้ (ผูกด้วย userId → ถ้าไม่มีลองจับด้วยชื่อ) */
+  private async myEmployeeId(user: RequestUser): Promise<string | null> {
+    if (user.employeeId) return user.employeeId;
+    const byUser = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } });
+    if (byUser) return byUser.id;
+    // เผื่อ Employee ยังไม่ถูก link userId — จับด้วยชื่อผู้ใช้ (เห็นของตัวเอง)
+    if (user.name?.trim()) {
+      const byName = await this.prisma.employee.findFirst({
+        where: { name: { equals: user.name.trim(), mode: 'insensitive' }, isActive: true },
+        select: { id: true },
+      });
+      if (byName) return byName.id;
+    }
+    return null;
+  }
+
+  /** เลือกเซล default (ที่มี agency) เมื่อ manager ไม่ได้ระบุ — กันหน้าเปล่า */
+  private async defaultEmployeeId(): Promise<string | null> {
+    const a = await this.prisma.agencyAssignment.findFirst({
+      where: { isActive: true },
+      select: { employeeId: true },
+      orderBy: { agency: { name: 'asc' } },
+    });
+    return a?.employeeId ?? null;
+  }
+
+  /** resolve employeeId ที่จะดู — manager/closer เลือกได้, ที่เหลือเห็นของตัวเอง */
+  private async resolveEmployeeId(user: RequestUser, requested?: string): Promise<string> {
+    if (requested && this.isManager(user)) return requested;
+    const mine = await this.myEmployeeId(user);
+    if (mine) return mine;
+    if (requested) return requested; // เผื่อ sales ส่ง employeeId ของตัวเองมา
+    if (this.isManager(user)) {
+      const d = await this.defaultEmployeeId();
+      if (d) return d;
+    }
+    throw new BadRequestException('No employee linked to this user; please provide employeeId');
+  }
+
+  /** ข้อมูล matrix: วัน + agency (ชื่อ+เบอร์) + marks */
+  async getMatrix(user: RequestUser, params: { employeeId?: string; start?: string; days?: number }) {
+    let employeeId = await this.resolveEmployeeId(user, params.employeeId);
+    // RBAC: ที่ไม่ใช่ manager เต็ม (sale/closer) ห้ามดูเซลนอกสิทธิ์ — บังคับกลับมาที่ที่ดูได้
+    if (!this.isFullManager(user)) {
+      const vis = await this.visibleSellers(user);
+      if (!vis.some((v) => v.id === employeeId)) {
+        const me = await this.meEmployee(user);
+        employeeId = me?.id ?? vis[0]?.id ?? employeeId;
+      }
+    }
+    // manager ไม่ได้เลือกเซล + employee ตัวเองไม่มี agency → เด้งไปเซล default (ที่มีร้าน) กันหน้าว่าง
+    if (!params.employeeId && this.isFullManager(user)) {
+      const cnt = await this.prisma.agencyAssignment.count({ where: { employeeId, isActive: true } });
+      if (cnt === 0) {
+        const d = await this.defaultEmployeeId();
+        if (d) employeeId = d;
+      }
+    }
+    const count = Math.min(Math.max(Number(params.days) || 20, 1), 40);
+    const start = params.start ? new Date(params.start + 'T00:00:00.000Z') : new Date(ymd(new Date()) + 'T00:00:00.000Z');
+    const dayKeys = await this.workingDays(start, count);
+
+    const employee = await this.prisma.employee.findUnique({
+      where: { id: employeeId },
+      select: { id: true, name: true, code: true, userId: true },
+    });
+    if (!employee) throw new NotFoundException('Employee not found');
+
+    // agency ที่เซลคนนี้ดูแล (active)
+    const assignments = await this.prisma.agencyAssignment.findMany({
+      where: { employeeId, isActive: true },
+      select: {
+        agency: {
+          // officeType — โชว์ต่อท้ายเบอร์โทร + สรุปรวมบนหัวตาราง
+          select: { id: true, code: true, name: true, phone: true, latitude: true, longitude: true, gradeRelationship: true, isFocus: true, officeType: true },
+        },
+      },
+    });
+    const agencies = assignments
+      .map((a) => a.agency)
+      .filter(Boolean)
+      .sort((x, y) => (x!.name || '').localeCompare(y!.name || '', 'th'));
+
+    // marks ในช่วง
+    const from = new Date(dayKeys[0] + 'T00:00:00.000Z');
+    const to = new Date(dayKeys[dayKeys.length - 1] + 'T00:00:00.000Z');
+    const marks = await this.prisma.agencyActivityMark.findMany({
+      where: { employeeId, date: { gte: from, lte: to } },
+    });
+
+    const out = marks.map((m) => ({
+      id: m.id,
+      agencyId: m.agencyId,
+      date: ymd(m.date),
+      activityType: m.activityType,
+      status: m.status,
+      note: m.note,
+      reason: m.reason,
+      purpose: m.purpose,
+      customerName: m.customerName,
+      tags: m.tags ?? [],
+      hasPhoto: !!m.photoUrl,
+      photoUrl: m.photoUrl,
+      latitude: m.latitude,
+      longitude: m.longitude,
+      substituteForId: m.substituteForId,
+      preCheck: m.preCheck ?? null,
+      recordedAt: m.createdAt as Date | null,
+      // #visit-agency-redesign — the underlying VisitPlan id, so the frontend can OPEN the existing
+      // workflow (/visits/:id) when a Plan/Visit cell is clicked instead of creating a duplicate.
+      // Filled in below for plan/visit cells; null for other activity types.
+      visitPlanId: null as string | null,
+    }));
+
+    // เชื่อมข้อมูล (อ่าน): แสดง VisitPlan (จาก Sale Plan/Calendar/scheduler) เป็นมาร์คใน matrix ด้วย
+    const seen = new Set(out.map((m) => `${m.agencyId}|${m.date}|${m.activityType}`));
+    const vps = await this.prisma.visitPlan.findMany({
+      where: { employeeId, planDate: { gte: from, lte: to }, status: { not: 'cancelled' } },
+      select: { id: true, agencyId: true, planDate: true, actionType: true, status: true, note: true, createdAt: true, workflowTemplate: true },
+    });
+    // #visit-agency-redesign / #call-text-redesign — map (agency|date|matrixType) → VisitPlan id so a
+    // cell can OPEN the existing workflow. Plan/Visit cells are always navigable; a Call (C) cell is
+    // navigable ONLY when it's backed by the Call/Text workflow (workflowTemplate=call_appointment) —
+    // a plain direct-recorded call (call_followup) keeps its existing dialog behavior, untouched.
+    const navPlanIdByKey = new Map<string, string>();
+    for (const vp of vps) {
+      const type = this.visitActionToMatrix(vp.actionType, vp.status);
+      const dstr = ymd(vp.planDate);
+      const key = `${vp.agencyId}|${dstr}|${type}`;
+      const isCallText = vp.workflowTemplate === 'call_appointment';
+      const navigable = type === 'plan' || type === 'visit' || (type === 'call' && isCallText);
+      if (navigable && !navPlanIdByKey.has(key)) navPlanIdByKey.set(key, vp.id);
+      // #call-text-redesign — suppress the PREMATURE C cell for a pending Call/Text plan (its P cell
+      // represents it until the whole workflow completes; the C ✓ appears only once status=done).
+      if (isCallText && vp.status !== 'done') continue;
+      if (seen.has(key)) continue; // มีมาร์คชัดเจนอยู่แล้ว ใช้ของ matrix
+      seen.add(key);
+      out.push({
+        id: `vp:${vp.id}`, agencyId: vp.agencyId, date: dstr, activityType: type,
+        status: vp.status === 'done' ? 'done' : 'planned',
+        note: vp.note, reason: null, purpose: null, customerName: null, tags: [],
+        hasPhoto: false, photoUrl: null, latitude: null, longitude: null, substituteForId: null, preCheck: null, recordedAt: vp.createdAt as Date | null,
+        visitPlanId: navigable ? vp.id : null,
+      });
+    }
+    // #visit-agency-fix — a completed Visit Agency VisitPlan re-keys from 'plan' → 'visit' because
+    // visitActionToMatrix() is status-driven, which orphans the RETAINED 'plan' mark (its exact-key
+    // lookup below misses, so its visitPlanId went null and the P cell fell back to the legacy dialog).
+    // Build a status-INDEPENDENT fallback: the canonical visit-family VisitPlan for each agency/date.
+    // Visit-family mirrors matchByCanonicalActionType('visit') — actionType NOT in
+    // call/visit_us/bring_customer/other — so call_appointment/call_followup (actionType 'call'),
+    // visit_us, bring_customer and 'other' are NEVER eligible (Call/Text and other families untouched).
+    // `vps` is already scoped to this employeeId + date window + status != cancelled. Deterministic:
+    // the OLDEST (createdAt ASC) qualifying plan wins, matching syncVisitPlan()'s own convention.
+    const isVisitFamilyAction = (a: string | null | undefined) =>
+      !['call', 'visit_us', 'bring_customer', 'other'].includes(a ?? '');
+    const visitFamilyByAgencyDate = new Map<string, { id: string; createdAt: number }>();
+    for (const vp of vps) {
+      if (!isVisitFamilyAction(vp.actionType)) continue;
+      const k = `${vp.agencyId}|${ymd(vp.planDate)}`;
+      const createdAt = (vp.createdAt as Date | null)?.getTime() ?? 0;
+      const prev = visitFamilyByAgencyDate.get(k);
+      if (!prev || createdAt < prev.createdAt) visitFamilyByAgencyDate.set(k, { id: vp.id, createdAt });
+    }
+
+    // Link explicit plan/visit/call marks back to their VisitPlan (synthetic cells already carry it).
+    for (const c of out) {
+      if (!c.visitPlanId && (c.activityType === 'plan' || c.activityType === 'visit' || c.activityType === 'call')) {
+        c.visitPlanId = navPlanIdByKey.get(`${c.agencyId}|${c.date}|${c.activityType}`) ?? null;
+      }
+      // #visit-agency-fix — status-independent visit-family fallback for a retained plan/visit mark
+      // whose backing Visit Agency plan re-keyed on completion. Scoped to plan/visit ONLY (never 'call'
+      // → Call/Text stays out of scope); attaches only a genuine visit-family plan, else stays null
+      // (genuinely legacy marks keep opening the legacy dialog — never /visits/undefined).
+      if (!c.visitPlanId && (c.activityType === 'plan' || c.activityType === 'visit')) {
+        c.visitPlanId = visitFamilyByAgencyDate.get(`${c.agencyId}|${c.date}`)?.id ?? null;
+      }
+    }
+
+    // เชื่อมข้อมูล: Appointment (นัด showroom/site visit) → โผล่ใน Matrix (U=visit us, V=site visit)
+    if (employee?.userId) {
+      const appts = await this.prisma.appointment.findMany({
+        where: {
+          OR: [{ saleId: employee.userId }, { closerId: employee.userId }, { createdById: employee.userId }],
+          apptDate: { gte: from, lte: to },
+          status: { not: 'cancelled' },
+          deletedAt: null,
+        },
+        select: { id: true, agencyId: true, apptDate: true, apptType: true, status: true, meetingRoom: true, customerName: true, createdAt: true },
+      });
+      for (const ap of appts) {
+        const type = apptTypeToMatrix(ap.apptType);
+        const dstr = ymd(ap.apptDate);
+        const key = `${ap.agencyId}|${dstr}|${type}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({
+          id: `ap:${ap.id}`, agencyId: ap.agencyId, date: dstr, activityType: type,
+          status: ['completed', 'done', 'checked_in'].includes(ap.status) ? 'done' : 'planned',
+          note: `Appointment${ap.meetingRoom ? ' @' + ap.meetingRoom : ''}`, reason: null, purpose: null, customerName: ap.customerName ?? null, tags: [],
+          hasPhoto: false, photoUrl: null, latitude: null, longitude: null, substituteForId: null, preCheck: null, recordedAt: ap.createdAt as Date | null,
+          visitPlanId: null,
+        });
+      }
+    }
+
+    return {
+      employee,
+      days: dayKeys.map((d) => {
+        const dt = new Date(d + 'T00:00:00.000Z');
+        return { date: d, dow: dt.getUTCDay(), dom: dt.getUTCDate() };
+      }),
+      agencies,
+      marks: out,
+      meta: ACTIVITY_META,
+    };
+  }
+
+  /** สร้าง/อัปเดต mark 1 ช่อง (พร้อมรูป optional) */
+  private static readonly PRE_CHECK_ITEMS: [string, string][] = [
+    ['ads', 'Ads'], ['promotion', 'Promotion'], ['openClose', 'Open / Close'],
+  ];
+  private static readonly PROMO_NOTE_MAX = 500;
+  private static readonly PLACE_TYPES = ['office', 'booths'];
+
+  /**
+   * ตรวจและเก็บผลการเช็คก่อนวางแผน
+   * คืน undefined ถ้าฟอร์มไม่ได้ส่งมาเลย (ให้ผู้เรียกตัดสินว่าจะบล็อกไหม)
+   */
+  private async buildPreCheck(
+    raw?: string,
+    files?: Record<string, { buffer: Buffer; originalname: string; mimetype: string } | undefined>,
+  ): Promise<Record<string, unknown> | undefined> {
+    if (!raw) return undefined;
+    let parsed: Record<string, { done?: boolean; photoUrl?: string }>;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new BadRequestException('Invalid pre-plan check data');
+    }
+    const out: Record<string, any> = {};
+    for (const [key, label] of AgencyMatrixService.PRE_CHECK_ITEMS) {
+      const item = parsed?.[key];
+      if (!item || typeof item.done !== 'boolean') {
+        throw new BadRequestException(`Answer the pre-plan check for "${label}" — Yes or No`);
+      }
+      let photoUrl = item.photoUrl;
+      const f = files?.[key];
+      if (f) photoUrl = await this.storage.save(f);
+      out[key] = { done: item.done, photoUrl: photoUrl ?? null };
+    }
+
+    // 1 Ads — ตอบ Yes แล้วต้องระบุว่าเป็นโครงการเราไหม (รูปไม่บังคับ)
+    const ads = parsed.ads as { forOurProject?: boolean | null };
+    if (out.ads.done) {
+      if (typeof ads?.forOurProject !== 'boolean') {
+        throw new BadRequestException('Answer "For our project?" for the Ads check');
+      }
+      out.ads.forOurProject = ads.forOurProject;
+    } else {
+      out.ads.forOurProject = null;
+    }
+
+    // 2 Promotion — ตอบ Yes แล้วต้องมี note หรือรูป อย่างน้อยหนึ่งอย่าง
+    const promo = parsed.promotion as { note?: string | null };
+    const note = (promo?.note ?? '').toString().trim().slice(0, AgencyMatrixService.PROMO_NOTE_MAX);
+    if (out.promotion.done && !note && !out.promotion.photoUrl) {
+      throw new BadRequestException('Add a note or attach a photo for the Promotion check');
+    }
+    out.promotion.note = note || null;
+
+    // 3 Open / Close — ต้องเลือก Office/Booths และแนบรูปเสมอ
+    const oc = parsed.openClose as { placeType?: string | null };
+    const placeType = (oc?.placeType ?? '').toString();
+    if (!AgencyMatrixService.PLACE_TYPES.includes(placeType)) {
+      throw new BadRequestException('Choose Office or Booths for the Open / Close check');
+    }
+    if (!out.openClose.photoUrl) {
+      throw new BadRequestException('Attach a photo for the Open / Close check');
+    }
+    out.openClose.placeType = placeType;
+
+    out.checkedAt = new Date().toISOString();
+    return out;
+  }
+
+  async upsertMark(
+    user: RequestUser,
+    body: {
+      agencyId: string;
+      employeeId?: string;
+      date: string;
+      activityType: string;
+      status?: string;
+      note?: string;
+      reason?: string;
+      purpose?: string;
+      customerName?: string;
+      tags?: string | string[];
+      latitude?: string | number;
+      longitude?: string | number;
+      substituteForId?: string;
+      preCheck?: string;
+      workflowTemplate?: string; // #visit-agency-redesign — chosen at the Matrix template selector
+    },
+    file?: { buffer: Buffer; originalname: string; mimetype: string },
+    preCheckFiles?: Record<string, { buffer: Buffer; originalname: string; mimetype: string } | undefined>,
+  ) {
+    const employeeId = await this.resolveEmployeeId(user, body.employeeId);
+    if (!body.agencyId || !body.date || !body.activityType) {
+      throw new BadRequestException('agencyId, date, activityType are required');
+    }
+    if (!ACTIVITY_TYPES.includes(body.activityType as ActivityType)) {
+      throw new BadRequestException('Invalid activityType');
+    }
+    const date = new Date(body.date + 'T00:00:00.000Z');
+    const lat = body.latitude != null && body.latitude !== '' ? Number(body.latitude) : undefined;
+    const lng = body.longitude != null && body.longitude !== '' ? Number(body.longitude) : undefined;
+
+    // ล็อกตามวัน (เวลาไทย GMT+7): แก้สถานะได้ตลอดทั้งวันของวันนั้น พอข้ามเที่ยงคืนแล้วแก้ไม่ได้
+    // (วันในอนาคต = การวางแผนล่วงหน้า ยังแก้ได้; manager แก้ย้อนหลังได้เพื่อแก้ข้อผิดพลาด)
+    if (body.date < bkkToday() && !this.isManager(user)) {
+      throw new BadRequestException(
+        `วันที่ ${body.date} ผ่านเที่ยงคืนไปแล้ว — แก้ไขได้เฉพาะภายในวันนั้น หากต้องแก้กรุณาแจ้งผู้จัดการ`,
+      );
+    }
+
+    const finalStatus = body.status || 'done';
+
+    // Rule 5 — เดิมบังคับว่าต้องโทร/LINE (C) ก่อน จึงจะติ๊ก Visit Agency (V) ได้
+    // ปิดเป็นค่าเริ่มต้นแล้ว: เซลส์ไปเยี่ยม+เช็คอินจริงแล้ว ไม่ควรถูกบล็อกไม่ให้บันทึกผลงาน
+    // เปิดกลับได้ด้วย env MATRIX_CALL_FIRST=on
+    if (process.env.MATRIX_CALL_FIRST === 'on' && body.activityType === 'visit' && finalStatus === 'done') {
+      const call = await this.prisma.agencyActivityMark.findUnique({
+        where: { agencyId_employeeId_date_activityType: { agencyId: body.agencyId, employeeId, date, activityType: 'call' } },
+        select: { status: true },
+      });
+      if (call?.status !== 'done') {
+        throw new BadRequestException('Please call or LINE to confirm the appointment first (check C first)');
+      }
+    }
+
+    // ── #5 ทุกกิจกรรม (Plan/Call/LINE/Visit/ฯลฯ) ทำได้ต่อเมื่อข้อมูล agency ครบ ──
+    // ใช้กติกาเดียวกับตอนสร้าง agency + ตอนวางแผน. ปิดได้ด้วย AGENCY_PROFILE_REQUIRED=off
+    if (process.env.AGENCY_PROFILE_REQUIRED !== 'off') {
+      const ag = await this.prisma.agency.findUnique({ where: { id: body.agencyId } });
+      const missing = ag ? missingAgencyProfile(ag as never) : [];
+      if (missing.length) {
+        throw new BadRequestException({
+          message: `Please complete Agency Information before creating activities — missing: ${missing.join(', ')}`,
+          code: 'AGENCY_PROFILE_INCOMPLETE',
+          agencyId: body.agencyId,
+          missing,
+        });
+      }
+    }
+
+    // ── ตรวจก่อนวางแผน (P): ADS / Promotion / Open-Close ──
+    // ต้องตอบครบ 3 ข้อ ข้อไหนตอบว่า "ทำ" ต้องแนบรูป — ปิดกติกาได้ด้วย MATRIX_PLAN_PRECHECK=off
+    // #visit-agency-redesign — the legacy 3-point pre-plan gate predates the template-driven flow.
+    // A new plan created from the Matrix template selector always carries a workflowTemplate and
+    // intentionally sends no preCheck (its details are owned by the Plan stage now). Skip this
+    // obsolete gate whenever a workflowTemplate is present; a legacy plan WITHOUT a template still
+    // requires the pre-check. This only decides whether the gate runs — the chosen template is still
+    // validated downstream by syncVisitPlan()/the workflow, so an arbitrary template is not trusted.
+    let preCheck: Record<string, unknown> | undefined;
+    if (body.activityType === 'plan' && !body.workflowTemplate) {
+      preCheck = await this.buildPreCheck(body.preCheck, preCheckFiles);
+      if (!preCheck && process.env.MATRIX_PLAN_PRECHECK !== 'off') {
+        // แก้แผนเดิมที่ตรวจไปแล้ว ไม่ต้องตรวจซ้ำ
+        const prev = await this.prisma.agencyActivityMark.findUnique({
+          where: {
+            agencyId_employeeId_date_activityType: {
+              agencyId: body.agencyId, employeeId, date, activityType: 'plan',
+            },
+          },
+          select: { preCheck: true },
+        });
+        if (!prev?.preCheck) {
+          throw new BadRequestException(
+            'Complete the pre-plan check first — Ads, Promotion and Open / Close',
+          );
+        }
+      }
+    }
+
+    let photoUrl: string | undefined;
+    if (file) photoUrl = await this.storage.save(file);
+
+    const tags = parseTags(body.tags);
+
+    const data: Record<string, unknown> = {
+      status: body.status || 'done',
+      note: body.note ?? undefined,
+      reason: body.reason ?? undefined,
+      purpose: body.purpose ?? undefined,
+      customerName: body.customerName ?? undefined,
+      latitude: lat,
+      longitude: lng,
+      substituteForId: body.substituteForId ?? undefined,
+      createdById: user.id,
+    };
+    if (tags) data.tags = tags;
+    if (photoUrl) data.photoUrl = photoUrl;
+    if (preCheck) data.preCheck = preCheck;
+
+    const saved = await this.prisma.agencyActivityMark.upsert({
+      where: {
+        agencyId_employeeId_date_activityType: {
+          agencyId: body.agencyId,
+          employeeId,
+          date,
+          activityType: body.activityType,
+        },
+      },
+      create: {
+        agencyId: body.agencyId,
+        employeeId,
+        date,
+        activityType: body.activityType,
+        ...data,
+      },
+      update: data,
+    });
+    // เชื่อมข้อมูล: มาร์ค plan/visit/call → sync เป็น VisitPlan (source เดียวกับ Sale Plan/Calendar/Overview)
+    // #routine-visit-redesign — body.purpose arrives comma-joined (Matrix's own multi-select
+    // chips join into one string, see AgencyMatrixPage.tsx); split it back into VisitPlan.purpose
+    // (String[]) instead of dropping it, which is the data-loss bug the gap analysis identified.
+    const purposeList = body.purpose ? body.purpose.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+    // #visit-agency-redesign — capture the synced VisitPlan id so the Matrix template-selection
+    // flow can navigate the user straight into the workflow's Plan stage (/visits/:id).
+    const visitPlanId = await this.syncVisitPlan(body.agencyId, employeeId, date, body.activityType, (data.status as string) || 'done', {
+      note: body.note, customerName: body.customerName, reason: body.reason, purpose: purposeList,
+      workflowTemplate: body.workflowTemplate,
+    }).catch(() => null);
+
+    // Rule 4 — 1 วัน/1 agency เป็นได้อย่างเดียว: Visit Agency หรือ Visit Us → ล้างอีกฝั่งอัตโนมัติ
+    if (finalStatus === 'done' && (body.activityType === 'visit' || body.activityType === 'visit_us')) {
+      const opposite = body.activityType === 'visit' ? 'visit_us' : 'visit';
+      await this.clearMatrixCell(body.agencyId, employeeId, date, opposite).catch(() => {});
+    }
+
+    // ทำงานตามแผนแล้ว (call/visit เป็น done) → ปิดแผน (P) ของวันเดียวกันให้อัตโนมัติ
+    if (finalStatus === 'done' && (body.activityType === 'call' || body.activityType === 'visit')) {
+      await this.closePlanForDay(body.agencyId, employeeId, date, body.activityType).catch(() => {});
+    }
+
+    // Bring Customer (B) — ลูกค้าที่ agency พามาต้องเข้าฐานลูกค้าด้วย ไม่ใช่จบที่ช่องข้อความ
+    if (body.activityType === 'bring_customer' && body.customerName?.trim()) {
+      await this.linkBroughtCustomer(body.agencyId, employeeId, body.customerName.trim(), date)
+        .catch(() => {});
+    }
+
+    this.realtime.emitChange('matrix', { agencyId: body.agencyId, employeeId, date: body.date });
+    return { ...saved, visitPlanId };
+  }
+
+  /**
+   * ล้างช่องหนึ่งใน Matrix ให้หายจริง
+   *
+   * ต้องเคลียร์ทั้ง mark และ VisitPlan ที่ synth เป็นช่องนั้น — ลบแค่ mark ไม่พอ เพราะ Matrix
+   * synth VisitPlan กลับมาโชว์ช่องเดิมอีก (matrix อ่านจาก mark + VisitPlan + Appointment)
+   */
+  private async clearMatrixCell(agencyId: string, employeeId: string, date: Date, type: 'call' | 'visit' | 'visit_us') {
+    await this.prisma.agencyActivityMark.deleteMany({ where: { agencyId, employeeId, date, activityType: type } });
+    if (type === 'visit') {
+      // actionType 'visit' ใช้ร่วมกับ plan — ถอยเป็น pending (synth กลับเป็น P) แทนการยกเลิกทิ้ง
+      // ไม่งั้นจะลบแผนของวันนั้นหายไปด้วย
+      // Broadened match (see matchByCanonicalActionType) so a free-text/blank-purpose visit
+      // plan reverts too, not just one whose actionType is the literal string 'visit'.
+      await this.prisma.visitPlan.updateMany({
+        where: { agencyId, employeeId, planDate: date, ...this.matchByCanonicalActionType('visit'), status: 'done' as never },
+        data: { status: 'pending' as never },
+      });
+    } else {
+      // call / visit_us มี actionType ของตัวเอง → cancel ได้เลย (matrix ไม่แสดง cancelled)
+      await this.prisma.visitPlan.updateMany({
+        where: { agencyId, employeeId, planDate: date, ...this.matchByCanonicalActionType(type) },
+        data: { status: 'cancelled' as never },
+      });
+    }
+  }
+
+  /**
+   * Sync สถานะ Appointment → Matrix (P · C · V · U) ให้เห็นลำดับการทำงานของแต่ละ Agency
+   *
+   * Rule 1 create : สร้างนัด           → P ✓ (C/V/U ว่าง)
+   * Rule 2 status : นัดสำเร็จ           → P ✓ C ✓ + (V หรือ U ตาม apptType) ✓
+   *                 auto-ติ๊ก C เพราะการมีนัดได้ = ต้องติดต่อนัดมาก่อนอยู่แล้ว
+   * Rule 3 edit   : แก้วัน/เวลา/ประเภท → reset เหลือ P ✓ (ต้องโทรยืนยันใหม่)
+   * Rule 4        : V กับ U อยู่ด้วยกันไม่ได้ → ตั้งอันหนึ่ง ล้างอีกอัน
+   * Rule 6        : Matrix อ่าน mark อยู่แล้ว จึง sync อัตโนมัติทันที
+   */
+  async syncFromAppointment(
+    userId: string,
+    appt: { id: string; agencyId: string; apptDate: Date; apptType: string; status: string; saleId?: string | null; createdById?: string | null },
+    action: 'create' | 'edit' | 'status',
+  ) {
+    const ownerUserId = appt.saleId || appt.createdById;
+    if (!ownerUserId || !appt.agencyId) return;
+    const emp = await this.prisma.employee.findFirst({ where: { userId: ownerUserId }, select: { id: true } });
+    if (!emp) return;                       // นัดของคนที่ไม่ใช่พนักงานในระบบ → ไม่มีแถวใน matrix
+    const employeeId = emp.id;
+    const date = new Date(ymd(appt.apptDate) + 'T00:00:00.000Z');
+
+    const before = await this.prisma.agencyActivityMark.findMany({
+      where: { agencyId: appt.agencyId, employeeId, date, activityType: { in: ['plan', 'call', 'visit', 'visit_us'] } },
+      select: { activityType: true, status: true },
+    });
+    const snapshot = (rows: { activityType: string; status: string }[]) =>
+      ['plan', 'call', 'visit', 'visit_us'].map((t) => `${ACTIVITY_META[t as ActivityType].code}=${rows.find((r) => r.activityType === t)?.status === 'done' ? '✓' : '-'}`).join(' ');
+
+    const setMark = (activityType: string) => this.prisma.agencyActivityMark.upsert({
+      where: { agencyId_employeeId_date_activityType: { agencyId: appt.agencyId, employeeId, date, activityType } },
+      create: { agencyId: appt.agencyId, employeeId, date, activityType, status: 'done', note: '[appointment]', createdById: userId },
+      update: { status: 'done' },
+    });
+    // ล้างต้อง clear ทั้ง mark + VisitPlan ไม่งั้น matrix synth กลับมาโชว์ใหม่
+    const clearCells = (types: ('call' | 'visit' | 'visit_us')[]) =>
+      Promise.all(types.map((t) => this.clearMatrixCell(appt.agencyId, employeeId, date, t)));
+
+    if (action === 'create') {
+      await setMark('plan');                                   // Rule 1
+    } else if (action === 'edit') {
+      await clearCells(['call', 'visit', 'visit_us']);         // Rule 3 — แผนใหม่ ต้องโทรยืนยันใหม่
+      await setMark('plan');
+    } else if (['completed', 'checked_in', 'done'].includes(appt.status)) {
+      const actual = apptTypeToMatrix(appt.apptType);           // V / U / C / B ตามประเภทนัด
+      await setMark('plan');
+      await setMark('call');                                   // Rule 2 — มีนัดได้ = โทรนัดมาแล้ว
+      if (actual !== 'call') await setMark(actual);             // นัดแบบ call → C ถูกติ๊กไปแล้ว
+      // Rule 4 — V กับ U อยู่ด้วยกันไม่ได้ (B ไม่เกี่ยว ไปคนละช่อง)
+      if (actual === 'visit' || actual === 'visit_us') {
+        await clearCells([actual === 'visit' ? 'visit_us' : 'visit']);
+      }
+    } else {
+      return;                                                  // สถานะอื่น (pending/confirmed) ไม่เปลี่ยน matrix
+    }
+
+    const after = await this.prisma.agencyActivityMark.findMany({
+      where: { agencyId: appt.agencyId, employeeId, date, activityType: { in: ['plan', 'call', 'visit', 'visit_us'] } },
+      select: { activityType: true, status: true },
+    });
+    // Audit — ใคร/เมื่อไหร่/จากอะไรเป็นอะไร/นัดไหน เพื่อตรวจย้อนหลังได้
+    await this.prisma.auditLog.create({
+      data: {
+        userId, action: 'update', entity: 'agency_matrix', entityId: appt.agencyId,
+        metadata: {
+          via: `appointment_${action}`, appointmentId: appt.id, date: ymd(appt.apptDate),
+          before: snapshot(before), after: snapshot(after),
+          remark: action === 'edit' ? 'แก้ไขแผน → reset C/V/U' : action === 'create' ? 'สร้างแผนใหม่' : `นัดสำเร็จ (${appt.apptType})`,
+        } as never,
+      },
+    }).catch(() => {});
+    this.realtime.emitChange('matrix', { agencyId: appt.agencyId, employeeId, date: ymd(appt.apptDate) });
+  }
+
+  /**
+   * ปิดแผน (P) ของวันนั้นเมื่อมีการบันทึก call/visit จริง — ไม่ต้องให้เซลส์ไปกดปิดเอง
+   * visit ใช้ actionType 'visit' ร่วมกับ plan อยู่แล้ว VisitPlan จึงถูกปิดโดย syncVisitPlan
+   * ส่วน call ไปคนละ actionType ต้องปิด VisitPlan ของแผนตรงนี้ ไม่งั้นแผนจะค้างและถูกนับเป็น missed
+   */
+  private async closePlanForDay(agencyId: string, employeeId: string, date: Date, via: 'call' | 'visit') {
+    await this.prisma.agencyActivityMark.updateMany({
+      where: { agencyId, employeeId, date, activityType: 'plan', status: { not: 'done' } },
+      data: { status: 'done' },
+    });
+
+    if (via === 'call') {
+      const planned = await this.prisma.visitPlan.findFirst({
+        where: {
+          agencyId, employeeId, planDate: date,
+          ...this.matchByCanonicalActionType('visit'),
+          status: { in: ['pending', 'waiting_confirmation', 'confirmed', 'on_route'] as never },
+        },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true },
+      });
+      if (planned) {
+        await this.prisma.visitPlan.update({ where: { id: planned.id }, data: { status: 'done' as never } });
+      }
+    }
+  }
+
+  // map ประเภท matrix → VisitPlan actionType (เฉพาะที่มีความหมายตรงกัน)
+  // matrix activity type → VisitPlan.actionType (mirror ทุกประเภท เพื่อให้ /plans เห็นงานที่สร้างจาก matrix)
+  private matrixToVisitAction(type: string): string | null {
+    if (type === 'plan' || type === 'visit') return 'visit';
+    if (type === 'call') return 'call';
+    if (type === 'visit_us' || type === 'bring_customer' || type === 'other') return type;
+    return null;
+  }
+
+  // VisitPlan.actionType → matrix activity type (ย้อนกลับ เพื่อให้ synthetic mark ลงคอลัมน์ที่ถูก + dedup ได้)
+  private visitActionToMatrix(actionType: string | null | undefined, status: string): string {
+    if (actionType === 'call') return 'call';
+    if (actionType === 'visit_us' || actionType === 'bring_customer' || actionType === 'other') return actionType;
+    return status === 'done' ? 'visit' : 'plan';
+  }
+
+  // ── Fix (#PHASE2x-matrix-sync-dedup) ──────────────────────────────────────────
+  // Bug: syncVisitPlan/closePlanForDay/clearMatrixCell used to look up an existing VisitPlan
+  // by an EXACT actionType match. Matrix only ever writes the 4 canonical short values
+  // (call/visit_us/bring_customer/other) or 'visit' — but My Day / PlansPage write one of 17
+  // free-text "Purpose of Visit" strings (or null, since Purpose is optional in My Day). An
+  // exact match on 'visit' therefore never found those rows, so Matrix silently CREATED A
+  // SECOND VisitPlan instead of updating the original (duplicate rows, a permanently-stuck
+  // synthetic "Plan" cell next to a real "Visit" cell — see Phase 2.5 investigation).
+  //
+  // Fix: for the 'visit' bucket only, broaden the match to "actionType is null OR anything
+  // that isn't one of the other 3 canonical short keywords" — this mirrors visitActionToMatrix()'s
+  // OWN read-side fallback exactly, so write and read use the same definition of "a visit-type
+  // plan" and a free-text/blank-purpose plan is found and updated in place, never duplicated.
+  // 'call'/'visit_us'/'bring_customer'/'other' keep an EXACT match unchanged — those literal
+  // strings are only ever written by Matrix's own sync, never by My Day/PlansPage, so there is
+  // no free-text mismatch to correct for them, and broadening them would risk matching the
+  // wrong plan (e.g. a same-day 'call' plan getting confused with a same-day free-text visit).
+  private matchByCanonicalActionType(actionType: string): Prisma.VisitPlanWhereInput {
+    if (actionType !== 'visit') return { actionType };
+    return { OR: [{ actionType: null }, { actionType: { notIn: ['call', 'visit_us', 'bring_customer', 'other'] } }] };
+  }
+
+  /** sync มาร์ค → VisitPlan (find-or-create) เพื่อให้ทุกหน้าเห็นข้อมูลเดียวกัน */
+  private async syncVisitPlan(
+    agencyId: string, employeeId: string, date: Date, type: string, markStatus: string,
+    extra?: { note?: string | null; customerName?: string | null; reason?: string | null; purpose?: string[]; workflowTemplate?: string | null },
+  ): Promise<string | null> {
+    let actionType = this.matrixToVisitAction(type);
+    if (!actionType) return null;
+    // #call-text-redesign — a Call / Text plan is created from a 'plan' mark (like every guided
+    // template) but must live in the Matrix Call (C) column, not Visit (V). Map its VisitPlan
+    // actionType to 'call' so visitActionToMatrix()/getMatrix() surface it as a C cell. Only applies
+    // when the explicit workflowTemplate is call_appointment — never affects other templates.
+    if (type === 'plan' && extra?.workflowTemplate?.trim() === 'call_appointment') actionType = 'call';
+    const vstatus = markStatus === 'done' ? 'done' : markStatus === 'cancelled' ? 'cancelled' : 'pending';
+    // Carry the sale's note into the VisitPlan so it surfaces in reports (Sale Activity Report reads plan.note)
+    // #visit-agency-redesign — the old `[matrix]` placeholder is removed: a blank note stays blank/null,
+    // never an artificial string (a Matrix-created plan now gets its notes from the Plan stage instead).
+    const markNote = extra?.note?.trim() || undefined;
+    // Map the remaining matrix fields onto the plan (customer brought / cancel reason)
+    const requestDetails = extra?.customerName?.trim() || undefined;
+    const callNote = extra?.reason?.trim() || undefined;
+    // #routine-visit-redesign — the selected Purpose values, previously dropped entirely.
+    const purpose = extra?.purpose?.length ? extra.purpose : undefined;
+    // #visit-agency-redesign — the template chosen at the Matrix selector (only set on create).
+    const workflowTemplate = extra?.workflowTemplate?.trim() || undefined;
+
+    const existing = await this.prisma.visitPlan.findFirst({
+      where: {
+        agencyId, employeeId, planDate: date,
+        ...this.matchByCanonicalActionType(actionType),
+        // #call-text-redesign — a Call / Text creation must ONLY ever match/reuse an existing
+        // Call / Text plan, never touch or convert a direct-recorded call_followup plan (which also
+        // has actionType='call'). This keeps call_followup's behavior fully isolated (§15).
+        ...(workflowTemplate === 'call_appointment' ? { workflowTemplate: 'call_appointment' } : {}),
+        // don't resurrect a cancelled plan — create a fresh one instead, consistent with
+        // getMatrix()'s own convention that cancelled plans are excluded (line ~228 above)
+        status: { not: 'cancelled' as never },
+      },
+      // deterministic pick if more than one legitimate plan matches (e.g. two same-day
+      // free-text-purpose plans for the same agency) — oldest wins. No existing field
+      // disambiguates this case; documented as a residual limitation, not silently resolved.
+      orderBy: { createdAt: 'asc' },
+    });
+    if (existing) {
+      // อย่าเปลี่ยนสถานะที่เยี่ยมจริงไปแล้ว (มี checkin) กลับเป็น pending
+      const checkedIn = await this.prisma.visitCheckin.findFirst({ where: { visitPlanId: existing.id }, select: { id: true } });
+      if (checkedIn && vstatus === 'pending') return existing.id;
+      await this.prisma.visitPlan.update({
+        where: { id: existing.id },
+        data: {
+          status: vstatus as never,
+          ...(markNote ? { note: markNote } : {}),
+          ...(requestDetails ? { requestDetails } : {}),
+          ...(callNote ? { callNote } : {}),
+          ...(purpose ? { purpose } : {}),
+          // only set the template on a plan that doesn't already have one (never overwrite)
+          ...(workflowTemplate && !(existing as { workflowTemplate?: string | null }).workflowTemplate ? { workflowTemplate } : {}),
+        },
+      });
+      return existing.id;
+    }
+    const created = await this.prisma.visitPlan.create({
+      data: { agencyId, employeeId, planDate: date, actionType, status: vstatus as never, note: markNote ?? null, requestDetails, callNote, purpose: purpose ?? [], workflowTemplate: workflowTemplate ?? null },
+    });
+    return created.id;
+  }
+
+  async removeMark(user: RequestUser, id: string) {
+    // มาร์คที่ synth มาจาก Appointment (id ขึ้นต้น ap:) → ยกเลิกนัด
+    if (id.startsWith('ap:')) {
+      await this.prisma.appointment.update({ where: { id: id.slice(3) }, data: { status: 'cancelled' } }).catch(() => {});
+      this.realtime.emitChange('matrix');
+      return { ok: true };
+    }
+    // มาร์คที่ synth มาจาก VisitPlan (id ขึ้นต้น vp:) → ยกเลิก VisitPlan นั้น
+    if (id.startsWith('vp:')) {
+      const vpId = id.slice(3);
+      const vp = await this.prisma.visitPlan.findUnique({ where: { id: vpId }, select: { id: true, employeeId: true } });
+      if (!vp) throw new NotFoundException('Item not found');
+      if (!this.isManager(user)) {
+        const myEmp = await this.myEmployeeId(user);
+        if (vp.employeeId !== myEmp) throw new BadRequestException('You do not have permission to delete this item');
+      }
+      await this.prisma.visitPlan.update({ where: { id: vpId }, data: { status: 'cancelled' } });
+      this.realtime.emitChange('matrix');
+      return { ok: true };
+    }
+    const mark = await this.prisma.agencyActivityMark.findUnique({ where: { id } });
+    if (!mark) throw new NotFoundException('Item not found');
+    // #call-text-redesign — a CANCELLED Call / Text (call_appointment) C mark must be preserved for
+    // history: Sales cannot silently delete it (the cancellation reason stays viewable). Scoped
+    // strictly to a cancelled 'call' mark backed by a call_appointment plan — a direct-recorded
+    // call_followup cancelled mark is NOT affected and keeps its existing delete behavior.
+    if (!this.isManager(user) && mark.activityType === 'call' && mark.status === 'cancelled') {
+      const ct = await this.prisma.visitPlan.findFirst({
+        where: { agencyId: mark.agencyId, employeeId: mark.employeeId, planDate: mark.date, workflowTemplate: 'call_appointment' },
+        select: { id: true },
+      });
+      if (ct) throw new BadRequestException('A cancelled Call / Text cannot be deleted — the cancellation is kept for history.');
+    }
+    // ใช้ employee ของผู้ใช้ที่ resolve จาก userId (RequestUser.employeeId ว่างเสมอ)
+    if (!this.isManager(user)) {
+      const myEmp = await this.myEmployeeId(user);
+      if (mark.employeeId !== myEmp) throw new BadRequestException('You do not have permission to delete this item');
+      // ล็อกเดียวกับการแก้ไข: ข้ามเที่ยงคืน (เวลาไทย) แล้วลบไม่ได้
+      if (ymd(mark.date) < bkkToday()) {
+        throw new BadRequestException('The date has passed midnight — can only delete within the same day; contact your manager to change it');
+      }
+    }
+    await this.prisma.agencyActivityMark.delete({ where: { id } });
+    this.realtime.emitChange('matrix');
+    return { ok: true };
+  }
+
+  /** อัปเดตเฉพาะ tags (need_answer / need_contract / report) — แก้ได้แม้ mark ถูกล็อก done/cancelled */
+  async updateTags(user: RequestUser, id: string, tags: string | string[]) {
+    if (id.startsWith('vp:') || id.startsWith('ap:')) {
+      throw new BadRequestException('This item is not saved as a mark yet — save it first before tagging');
+    }
+    const mark = await this.prisma.agencyActivityMark.findUnique({ where: { id }, select: { id: true, employeeId: true } });
+    if (!mark) throw new NotFoundException('Item not found');
+    if (!this.isManager(user)) {
+      const myEmp = await this.myEmployeeId(user);
+      if (mark.employeeId !== myEmp) throw new BadRequestException('You do not have permission to edit this item');
+    }
+    const saved = await this.prisma.agencyActivityMark.update({
+      where: { id }, data: { tags: parseTags(tags) ?? [] },
+    });
+    this.realtime.emitChange('matrix');
+    return saved;
+  }
+
+  /** นัดสำรอง: ยกเลิกแผนของ agency เดิม + สร้างแผน (plan) ให้ agency ใหม่ในวันเดียวกัน */
+  async substitute(
+    user: RequestUser,
+    body: { employeeId?: string; date: string; fromAgencyId: string; toAgencyId: string; reason?: string },
+  ) {
+    const employeeId = await this.resolveEmployeeId(user, body.employeeId);
+    if (!body.date || !body.fromAgencyId || !body.toAgencyId) {
+      throw new BadRequestException('date, fromAgencyId, toAgencyId are required');
+    }
+    const date = new Date(body.date + 'T00:00:00.000Z');
+
+    // 1) มาร์ค plan ของ agency เดิมเป็น cancelled พร้อมเหตุผล
+    const cancelled = await this.prisma.agencyActivityMark.upsert({
+      where: {
+        agencyId_employeeId_date_activityType: {
+          agencyId: body.fromAgencyId, employeeId, date, activityType: 'plan',
+        },
+      },
+      create: {
+        agencyId: body.fromAgencyId, employeeId, date, activityType: 'plan',
+        status: 'cancelled', reason: body.reason || 'ทำนัดไม่ได้', createdById: user.id,
+      },
+      update: { status: 'cancelled', reason: body.reason || 'ทำนัดไม่ได้' },
+    });
+
+    // 2) สร้างแผน (plan) ให้ agency สำรอง
+    const substitute = await this.prisma.agencyActivityMark.upsert({
+      where: {
+        agencyId_employeeId_date_activityType: {
+          agencyId: body.toAgencyId, employeeId, date, activityType: 'plan',
+        },
+      },
+      create: {
+        agencyId: body.toAgencyId, employeeId, date, activityType: 'plan',
+        status: 'planned', substituteForId: body.fromAgencyId,
+        reason: `สำรองแทน`, createdById: user.id,
+      },
+      update: { status: 'planned', substituteForId: body.fromAgencyId },
+    });
+
+    return { cancelled, substitute };
+  }
+
+  /** เลื่อนแผน (plan) ของ agency ไปวันอื่น — ยกเลิกของวันเดิม + สร้างแผนวันใหม่ (ต้องอยู่ในเดือนเดียวกัน) */
+  async reschedulePlan(
+    user: RequestUser,
+    body: { employeeId?: string; agencyId: string; date: string; toDate: string; reason?: string },
+  ) {
+    const employeeId = await this.resolveEmployeeId(user, body.employeeId);
+    if (!body.agencyId || !body.date || !body.toDate) throw new BadRequestException('agencyId, date, toDate are required');
+    if (body.toDate <= body.date) throw new BadRequestException('The new date must be after the original date');
+    // เงื่อนไข: ต้องอยู่ภายในเดือนเดียวกัน
+    if (body.toDate.slice(0, 7) !== body.date.slice(0, 7)) {
+      throw new BadRequestException('Can only reschedule within the same month');
+    }
+    const dOld = new Date(body.date + 'T00:00:00.000Z');
+    const dNew = new Date(body.toDate + 'T00:00:00.000Z');
+    // ยกเลิกแผนวันเดิม
+    const cancelled = await this.prisma.agencyActivityMark.upsert({
+      where: { agencyId_employeeId_date_activityType: { agencyId: body.agencyId, employeeId, date: dOld, activityType: 'plan' } },
+      create: { agencyId: body.agencyId, employeeId, date: dOld, activityType: 'plan', status: 'cancelled', reason: body.reason || `เลื่อนไป ${body.toDate}`, createdById: user.id },
+      update: { status: 'cancelled', reason: body.reason || `เลื่อนไป ${body.toDate}` },
+    });
+    // สร้างแผนวันใหม่
+    const moved = await this.prisma.agencyActivityMark.upsert({
+      where: { agencyId_employeeId_date_activityType: { agencyId: body.agencyId, employeeId, date: dNew, activityType: 'plan' } },
+      create: { agencyId: body.agencyId, employeeId, date: dNew, activityType: 'plan', status: 'planned', reason: `เลื่อนจาก ${body.date}`, createdById: user.id },
+      update: { status: 'planned' },
+    });
+    return { cancelled, moved };
+  }
+
+  /**
+   * ลูกค้าที่ agency พามา → บันทึกเข้าฐานลูกค้า (CustomerLead)
+   * มีชื่อซ้ำกับ agency เดิมอยู่แล้วก็ไม่สร้างซ้ำ แค่เก็บว่ามาอีกครั้ง
+   */
+  private async linkBroughtCustomer(agencyId: string, employeeId: string, name: string, date: Date) {
+    // Match-only (AGENCY-BRING-NOCREATE): if a lead already exists (same name + agency), link/touch
+    // it; NEVER auto-create a lead from a Matrix "Bring Customer" mark. Leads are created via Lead
+    // Registration only — this mirrors the office-visit walk-in fix.
+    const existing = await this.prisma.customerLead.findFirst({
+      where: { name: { equals: name, mode: 'insensitive' }, agencyId },
+      select: { id: true },
+    });
+    if (existing) {
+      await this.prisma.customerLead.update({
+        where: { id: existing.id },
+        data: { lastContactedAt: date, ownerIds: { set: [employeeId] } },
+      }).catch(() => {});
+      return existing.id;
+    }
+    return null;
+  }
+
+}

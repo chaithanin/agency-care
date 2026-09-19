@@ -1,0 +1,185 @@
+import {
+  IsArray, IsBoolean, IsDateString, IsEmail, IsIn, IsInt, IsNumber, IsOptional,
+  IsString, MaxLength, Min, MinLength, ValidateNested,
+} from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import { OFFER_UNITS, PROMOTION_TYPES } from './promotion.constants';
+
+export class OfferDto {
+  @IsString() @IsIn([...PROMOTION_TYPES])
+  offerType!: string;
+
+  /** ว่างได้เมื่อ offerUnit = text (ข้อเสนอแบบข้อความอิสระ) */
+  @IsOptional() @IsNumber() @Min(0, { message: 'Offer value cannot be negative' })
+  offerValue?: number;
+
+  @IsOptional() @IsString() @IsIn([...OFFER_UNITS])
+  offerUnit?: string;
+
+  @IsOptional() @IsString() @MaxLength(8)
+  currency?: string;
+
+  @IsOptional() @IsString() @MaxLength(500)
+  description?: string;
+}
+
+export class PromotionProjectDto {
+  /** null ได้กรณีเป็นข้อความอิสระ เช่น "Other Completed Projects of Global Top Group" */
+  @IsOptional() @IsString()
+  projectId?: string | null;
+
+  @IsString() @MinLength(1) @MaxLength(200)
+  projectName!: string;
+}
+
+export class CreatePromotionDto {
+  @IsString() @MinLength(1, { message: 'Select an Agency' })
+  agencyId!: string;
+
+  @IsString() @MinLength(2, { message: 'A promotion title is required' }) @MaxLength(200)
+  title!: string;
+
+  @IsOptional() @IsString() @MaxLength(200)
+  subtitle?: string;
+
+  @IsString() @IsIn([...PROMOTION_TYPES])
+  promotionType!: string;
+
+  @IsOptional() @IsString() @MaxLength(100)
+  customType?: string;
+
+  @IsDateString({}, { message: 'Invalid start date' })
+  startDate!: string;
+
+  @IsDateString({}, { message: 'Invalid end date' })
+  endDate!: string;
+
+  @IsArray() @ValidateNested({ each: true }) @Type(() => OfferDto)
+  offers!: OfferDto[];
+
+  @IsArray() @ValidateNested({ each: true }) @Type(() => PromotionProjectDto)
+  projects!: PromotionProjectDto[];
+
+  @IsOptional() @IsString() @IsIn(['standard', 'custom'])
+  termsMode?: string;
+
+  @IsOptional() @IsString()
+  terms?: string;
+
+  @IsOptional() @IsString() @MaxLength(2000)
+  internalNote?: string;
+
+  @IsOptional() @IsString() @MaxLength(2000)
+  careNote?: string;
+
+  @IsOptional() @IsString() @MaxLength(2000)
+  approvalNote?: string;
+
+  @IsOptional() @IsString() @MaxLength(150)
+  contactPerson?: string;
+
+  @IsOptional() @IsString() @MaxLength(50)
+  contactPhone?: string;
+
+  @IsOptional() @IsEmail({}, { message: 'Invalid email address' })
+  contactEmail?: string;
+
+  @IsOptional() @IsString() @MaxLength(150)
+  agencySignerName?: string;
+
+  @IsOptional() @IsString() @MaxLength(150)
+  offeredByName?: string;
+
+  @IsOptional() @IsString()
+  agencySignatureUrl?: string;
+
+  @IsOptional() @IsString()
+  companySignatureUrl?: string;
+
+  @IsOptional() @IsString()
+  templateId?: string;
+
+  /** ส่งขออนุมัติทันทีหลังบันทึก */
+  @IsOptional() @IsBoolean()
+  submitForApproval?: boolean;
+}
+
+export class UpdatePromotionDto extends CreatePromotionDto {}
+
+export class CancelPromotionDto {
+  @IsOptional() @IsString() @MaxLength(500)
+  reason?: string;
+}
+
+export class ApprovePromotionDto {
+  @IsOptional() @IsString() @MaxLength(1000)
+  note?: string;
+}
+
+export class DuplicatePromotionDto {
+  @IsString() @MinLength(1)
+  agencyId!: string;
+
+  @IsDateString()
+  startDate!: string;
+
+  @IsDateString()
+  endDate!: string;
+}
+
+export class TemplateDto {
+  @IsString() @MinLength(2) @MaxLength(150)
+  name!: string;
+
+  @IsString() @MinLength(2) @MaxLength(200)
+  title!: string;
+
+  @IsOptional() @IsString() @MaxLength(200)
+  subtitle?: string;
+
+  @IsString() @IsIn([...PROMOTION_TYPES])
+  promotionType!: string;
+
+  @IsArray() @ValidateNested({ each: true }) @Type(() => OfferDto)
+  offers!: OfferDto[];
+
+  @IsOptional() @IsArray() @IsString({ each: true })
+  projectIds?: string[];
+
+  @IsOptional() @IsString()
+  terms?: string;
+
+  @IsOptional() @IsBoolean()
+  isActive?: boolean;
+}
+
+export class TermsTemplateDto {
+  @IsString() @MinLength(2) @MaxLength(150)
+  name!: string;
+
+  @IsString() @MinLength(2)
+  body!: string;
+
+  @IsOptional() @IsBoolean()
+  isDefault?: boolean;
+
+  @IsOptional() @IsBoolean()
+  isActive?: boolean;
+}
+
+/** ช่องกรองที่ยังไม่ได้เลือกจะถูกส่งมาเป็นค่าว่าง — แปลงเป็น undefined ก่อนตรวจ */
+const EmptyToUndefined = () => Transform(({ value }) => (value === '' || value === null ? undefined : value));
+
+export class ListQueryDto {
+  @IsOptional() @EmptyToUndefined() @IsString() search?: string;
+  @IsOptional() @EmptyToUndefined() @IsString() agencyId?: string;
+  @IsOptional() @EmptyToUndefined() @IsString() projectId?: string;
+  @IsOptional() @EmptyToUndefined() @IsString() promotionType?: string;
+  @IsOptional() @EmptyToUndefined() @IsString() status?: string;
+  @IsOptional() @EmptyToUndefined() @IsDateString() startFrom?: string;
+  @IsOptional() @EmptyToUndefined() @IsDateString() endTo?: string;
+  @IsOptional() @EmptyToUndefined() @IsString() sortBy?: string;
+  @IsOptional() @EmptyToUndefined() @IsString() sortDir?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) limit?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) offset?: number;
+}

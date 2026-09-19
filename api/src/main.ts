@@ -16,10 +16,24 @@ async function bootstrap() {
   // อยู่หลัง reverse proxy (Railway) -> ใช้ X-Forwarded-For เป็น client IP จริง
   app.getHttpAdapter().getInstance().set('trust proxy', 1);
 
+  // API responses must never revalidate to a 304. Express puts an ETag on JSON by default, so a stable
+  // endpoint (e.g. the promotion Agency/Project pickers) answers a reload with 304 — which carries NO
+  // body, and axios rejects non-2xx, so any caller with a .catch() silently renders an empty list.
+  // Disabling the app-level ETag makes res.json always return 200 + body; serve-static keeps its own
+  // ETags, so hashed frontend assets are unaffected. no-store also stops the browser reusing old bodies.
+  app.getHttpAdapter().getInstance().set('etag', false);
+  app.use('/api', (_req: any, res: any, next: any) => { res.set('Cache-Control', 'no-store'); next(); });
+
   app.setGlobalPrefix('api');
+
+  // CORS: allow all origins (simple permissive config)
+  // Frontend is served from same API, so same-origin always works
+  // For development/testing, allow cross-origin
   app.enableCors({
-    origin: config.get<string>('CORS_ORIGIN', 'http://localhost:5173'),
+    origin: true,  // Accept any origin
     credentials: true,
+    methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
   });
   app.useGlobalPipes(
     new ValidationPipe({
@@ -37,6 +51,10 @@ async function bootstrap() {
     }
     next();
   });
+
+  // ปิด DB connection ให้เรียบร้อยตอน Cloud Run ส่ง SIGTERM (ตอน deploy)
+  // ไม่งั้น connection ค้างสะสมทุกครั้งที่ deploy จน Postgres เต็ม (f1-micro มี slot น้อย)
+  app.enableShutdownHooks();
 
   const port = Number(process.env.PORT) || config.get<number>('API_PORT', 3000);
   await app.listen(port, '0.0.0.0');

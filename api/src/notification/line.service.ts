@@ -27,6 +27,37 @@ export class LineService {
     return !!this.token;
   }
 
+  /** LINE OA identity — validates the token without sending a message. */
+  async getBotInfo(): Promise<{ userId?: string; basicId?: string; displayName?: string; pictureUrl?: string; error?: string } | null> {
+    if (!this.enabled) return null;
+    try {
+      const res = await fetch('https://api.line.me/v2/bot/info', { headers: { Authorization: `Bearer ${this.token}` } });
+      if (!res.ok) return { error: `HTTP ${res.status} ${(await res.text().catch(() => '')).slice(0, 120)}` };
+      return (await res.json()) as { userId: string; basicId?: string; displayName?: string; pictureUrl?: string };
+    } catch (err: unknown) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  // ดึงโปรไฟล์ LINE ของผู้ใช้ที่เป็นเพื่อนกับ bot (Messaging API)
+  async getProfile(lineUserId: string): Promise<{ userId: string; displayName?: string; pictureUrl?: string } | null> {
+    if (!this.enabled) return null;
+    try {
+      const res = await fetch(`https://api.line.me/v2/bot/profile/${encodeURIComponent(lineUserId)}`, {
+        headers: { Authorization: `Bearer ${this.token}` },
+      });
+      if (!res.ok) {
+        this.logger.warn(`LINE getProfile failed for ${lineUserId}: HTTP ${res.status}`);
+        return null;
+      }
+      return (await res.json()) as { userId: string; displayName?: string; pictureUrl?: string };
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.warn(`LINE getProfile error for ${lineUserId}: ${msg}`);
+      return null;
+    }
+  }
+
   async pushText(lineUserId: string, text: string): Promise<boolean> {
     if (!this.enabled) return false;
     return this.push(lineUserId, { type: 'text', text });
@@ -37,6 +68,29 @@ export class LineService {
     return this.push(lineUserId, { type: 'flex', altText, contents });
   }
 
+  /**
+   * โควตาข้อความของ LINE OA — ใช้วินิจฉัยตอน push ได้ 429
+   * type 'none' = ไม่จำกัด (paid), 'limited' = มีเพดาน (free plan 200/เดือน)
+   */
+  async quota(): Promise<{ enabled: boolean; type?: string; limit?: number | null; used?: number; remaining?: number | null; error?: string }> {
+    if (!this.enabled) return { enabled: false, error: 'LINE_CHANNEL_ACCESS_TOKEN is not configured' };
+    try {
+      const headers = { Authorization: `Bearer ${this.token}` };
+      const [qRes, cRes] = await Promise.all([
+        fetch(`${this.baseUrl}/quota`, { headers }),
+        fetch(`${this.baseUrl}/quota/consumption`, { headers }),
+      ]);
+      if (!qRes.ok) return { enabled: true, error: `HTTP ${qRes.status} ${(await qRes.text().catch(() => '')).slice(0, 200)}` };
+      const q = (await qRes.json()) as { type?: string; value?: number };
+      const c = cRes.ok ? ((await cRes.json()) as { totalUsage?: number }) : { totalUsage: undefined };
+      const limit = q.type === 'limited' ? (q.value ?? null) : null;
+      const used = c.totalUsage ?? 0;
+      return { enabled: true, type: q.type, limit, used, remaining: limit === null ? null : Math.max(0, limit - used) };
+    } catch (err: unknown) {
+      return { enabled: true, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
   private async push(lineUserId: string, message: object): Promise<boolean> {
     try {
       const res = await fetch(`${this.baseUrl}/push`, {
@@ -45,7 +99,12 @@ export class LineService {
         body: JSON.stringify({ to: lineUserId, messages: [message] }),
       });
       if (!res.ok) {
-        this.logger.warn(`LINE push failed to ${lineUserId}: HTTP ${res.status}`);
+        // LINE ใส่เหตุผลจริงไว้ใน body — 429 = โควตาข้อความรายเดือนหมด หรือยิงถี่เกินไป
+        const body = await res.text().catch(() => '');
+        const hint = res.status === 429
+          ? ' — LINE OA monthly push quota is likely exhausted (free plan = 200 messages/month). Check the LINE Official Account Manager.'
+          : '';
+        this.logger.warn(`LINE push failed to ${lineUserId}: HTTP ${res.status} ${body.slice(0, 200)}${hint}`);
         return false;
       }
       return true;
@@ -197,7 +256,107 @@ export class LineService {
           })),
         ].filter(Boolean) as object[],
       },
-      footer: this._footer('👉 เปิด Dashboard', appUrl),
+      footer: this._footer('👉 Open Dashboard', appUrl),
+    };
+  }
+
+  /**
+   * ส่งข้อความธรรมดาเป็น "การ์ดสวย" อัตโนมัติ — แปลง text ที่มีอยู่เป็น Flex card
+   * โดยไม่ต้องเขียน bubble เอง: บรรทัดแรก = หัวการ์ด, บรรทัดที่เหลือ = เนื้อหา, บรรทัดที่มีลิงก์ = ปุ่ม
+   * ถ้าแปลง/ส่งไม่สำเร็จ → fallback เป็น pushText เดิม (ไม่ทำให้ของเดิมพัง)
+   */
+  async pushSmart(lineUserId: string, text: string): Promise<boolean> {
+    try {
+      const lines = String(text ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+      if (!lines.length) return false;
+
+      const title = lines[0];
+      const rest = lines.slice(1);
+
+      // last line with a URL becomes the button
+      const urlRe = /(https?:\/\/\S+)/;
+      let url: string | undefined;
+      let buttonLabel: string | undefined;
+      const body: string[] = [];
+      for (const l of rest) {
+        const m = l.match(urlRe);
+        if (m) {
+          url = m[1];
+          const label = l.replace(urlRe, '').replace(/[👉:\s]+$/g, '').trim();
+          buttonLabel = label || '👉 Open';
+        } else {
+          body.push(l);
+        }
+      }
+
+      // colour by intent (emoji in the title)
+      const headerColor =
+        /🚨|⚠️|❌/.test(title) ? '#EF4444'
+          : /⏰|📌|⏳/.test(title) ? '#F59E0B'
+            : /✅|🎉|👍/.test(title) ? '#22C55E'
+              : /📢|📣/.test(title) ? '#7C3AED'
+                : '#4F46E5';
+
+      const bubble = this.buildCard({
+        title,
+        headerColor,
+        // a short first body line reads better as the heading
+        heading: body.length && body[0].length <= 60 ? body[0] : undefined,
+        list: body.length && body[0].length <= 60 ? body.slice(1) : body,
+        buttonLabel: url ? (buttonLabel ?? '👉 Open') : undefined,
+        url,
+      });
+      const ok = await this.pushFlex(lineUserId, title.slice(0, 60), { type: 'carousel', contents: [bubble] });
+      return ok || this.pushText(lineUserId, text);
+    } catch {
+      return this.pushText(lineUserId, text);
+    }
+  }
+
+  /**
+   * Generic Flex card — same look as the Daily Brief / Executive Summary cards.
+   * ใช้ซ้ำได้กับทุกการแจ้งเตือน เพื่อให้หน้าตาสวยเหมือนกันทั้งระบบ
+   */
+  buildCard(params: {
+    title: string;                 // header (white bold on colour)
+    headerColor?: string;          // header background
+    heading?: string;              // bold first line in body
+    subheading?: string;           // small grey line under heading
+    rows?: { label: string; value: string; color?: string }[];
+    listTitle?: string;            // e.g. '💡 AI Recommendations:'
+    list?: string[];               // bullet/detail lines
+    buttonLabel?: string;
+    url?: string;
+    buttonColor?: string;
+  }) {
+    const {
+      title, headerColor = '#4F46E5', heading, subheading, rows = [],
+      listTitle, list = [], buttonLabel, url, buttonColor,
+    } = params;
+
+    const body: object[] = [];
+    if (heading) body.push({ type: 'text', text: heading, weight: 'bold', size: 'md', color: '#111827', wrap: true });
+    if (subheading) body.push({ type: 'text', text: subheading, size: 'xs', color: '#6B7280', wrap: true });
+    if ((heading || subheading) && rows.length) body.push({ type: 'separator', margin: 'sm' });
+    for (const r of rows) body.push(this._row(r.label, r.value, r.color ?? '#374151'));
+    if (list.length) {
+      if (rows.length) body.push({ type: 'separator', margin: 'sm' });
+      if (listTitle) body.push({ type: 'text', text: listTitle, size: 'sm', weight: 'bold', color: '#374151' });
+      for (const line of list.slice(0, 6)) {
+        body.push({ type: 'text', text: line, size: 'xs', color: '#4B5563', margin: 'xs', wrap: true });
+      }
+    }
+
+    return {
+      type: 'bubble',
+      size: 'mega',
+      header: {
+        type: 'box', layout: 'vertical',
+        contents: [{ type: 'text', text: title, weight: 'bold', color: '#ffffff', size: 'lg', wrap: true }],
+        backgroundColor: headerColor, paddingAll: '16px',
+      },
+      body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: body },
+      ...(buttonLabel && url ? { footer: this._footer(buttonLabel, url, buttonColor ?? headerColor) } : {}),
     };
   }
 
@@ -211,11 +370,11 @@ export class LineService {
     };
   }
 
-  private _footer(label: string, url: string) {
+  private _footer(label: string, url: string, color = '#4F46E5') {
     return {
       type: 'box', layout: 'vertical',
       contents: [{
-        type: 'button', style: 'primary', color: '#4F46E5', height: 'sm',
+        type: 'button', style: 'primary', color, height: 'sm',
         action: { type: 'uri', label, uri: url },
       }],
       paddingAll: '12px',

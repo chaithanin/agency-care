@@ -11,6 +11,7 @@ export interface JwtPayload {
   role: UserRole;
   activeRole: UserRole;
   additionalRoles: string[];
+  deptCode?: string; // รหัสแผนก — ใช้ให้สิทธิ์ที่เคยผูกกับ role hr/marketing
   // impersonation fields (only present in impersonation tokens)
   isImpersonated?: boolean;
   impersonatorId?: string;
@@ -35,6 +36,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       role: payload.role,
       activeRole: payload.activeRole ?? payload.role,
       additionalRoles: payload.additionalRoles ?? [],
+      deptCode: payload.deptCode,
       isImpersonated: payload.isImpersonated ?? false,
       impersonatorId: payload.impersonatorId,
       impersonatorName: payload.impersonatorName,

@@ -1,5 +1,8 @@
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import * as argon2 from 'argon2';
+import { KANBAN_STAGES, kanbanSortOrder } from '../common/kanban-stages';
+import { STANDARD_PROMOTION_TERMS } from '../agency-promotion/promotion.constants';
 
 function buildUrl() {
   const url = process.env.DATABASE_URL ?? '';
@@ -22,9 +25,58 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // Prisma connects on the first actual query, which happens after Cloud Run
     // health check passes and the old revision's connections are released.
     // This prevents "too many connections" on Neon free tier during rolling deploy.
-    this.applyPendingMigrations().catch((err) =>
+
+    // Run migrations with timeout to prevent startup hanging
+    const migrationPromise = this.applyPendingMigrations().catch((err) =>
       this.logger.warn(`Broadcast migration deferred: ${String(err).slice(0, 200)}`),
     );
+
+    // Add timeout for migrations (migration ยาวขึ้นเรื่อย ๆ — 30s ไม่พอ)
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('Migration timeout')), 180000),
+    );
+
+    Promise.race([migrationPromise, timeoutPromise]).catch((err) =>
+      this.logger.error(`Migration error: ${err.message}`),
+    );
+
+    // กู้คืน/รับประกันบัญชี admin+sales (gate ด้วย env ADMIN_BOOTSTRAP=1)
+    if (process.env.ADMIN_BOOTSTRAP === '1') {
+      this.ensureAdminBootstrap().catch((err) =>
+        this.logger.error(`Admin bootstrap error: ${String(err).slice(0, 200)}`),
+      );
+    }
+  }
+
+  // Safety net: รับประกันว่าบัญชี admin หลักเข้าระบบได้เสมอ
+  // - ถ้ามีอยู่แล้ว: reactivate เท่านั้น (ไม่ทับรหัสผ่านเดิม)
+  // - ถ้าไม่มี: สร้างใหม่ด้วยรหัสเริ่มต้น
+  // - ถ้าตั้ง SEED_ADMIN_FORCE_RESET=true: รีเซ็ตรหัสเป็น SEED_ADMIN_PASSWORD (สำหรับกู้บัญชี)
+  //   ⚠️ ลบ flag ออกหลังใช้เสร็จ เพื่อไม่ให้รีเซ็ตทุกครั้งที่ deploy
+  private async ensureAdminBootstrap() {
+    const email = process.env.SEED_ADMIN_EMAIL || 'admin@example.com';
+    const existing = await this.user.findUnique({ where: { email } });
+    if (existing) {
+      if (process.env.SEED_ADMIN_FORCE_RESET === 'true' && process.env.SEED_ADMIN_PASSWORD) {
+        const passwordHash = await argon2.hash(process.env.SEED_ADMIN_PASSWORD);
+        await this.user.update({
+          where: { email },
+          data: { passwordHash, isActive: true, role: 'admin', activeRole: 'admin' },
+        });
+        this.logger.warn(`Admin bootstrap: FORCE-RESET password for ${email} (remove SEED_ADMIN_FORCE_RESET now)`);
+      } else if (!existing.isActive) {
+        await this.user.update({ where: { email }, data: { isActive: true } });
+        this.logger.log(`Admin bootstrap: reactivated ${email}`);
+      }
+    } else {
+      const passwordHash = await argon2.hash(process.env.SEED_ADMIN_PASSWORD || 'Admin@1234');
+      await this.user.create({
+        data: { email, passwordHash, name: 'System Admin', role: 'admin', activeRole: 'admin', isActive: true },
+      });
+      this.logger.log(`Admin bootstrap: created ${email}`);
+    }
+    const total = await this.user.count();
+    this.logger.log(`Admin bootstrap done — users in DB: ${total}`);
   }
 
   async onModuleDestroy() {
@@ -34,6 +86,671 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   private async applyPendingMigrations() {
     // Idempotent: creates broadcast tables if they don't exist yet.
     // Uses the shared connection pool (connection_limit=1).
+
+    // เพิ่มตำแหน่งงานใหม่เข้า enum EmployeePosition (management hierarchy)
+    // System Role ชุดใหม่ — เพิ่มคู่กับของเดิม แล้วค่อยย้ายทีละกลุ่ม
+    for (const val of ['staff', 'read_only', 'agency_user']) {
+      await this.$executeRawUnsafe(
+        `ALTER TYPE "UserRole" ADD VALUE IF NOT EXISTS '${val}'`,
+      ).catch(() => {});
+    }
+
+    for (const val of ['agency_support', 'agency_support_manager', 'businessman']) {
+      await this.$executeRawUnsafe(
+        `ALTER TYPE "EmployeePosition" ADD VALUE IF NOT EXISTS '${val}'`,
+      ).catch(() => {});
+    }
+
+    // Focus list flag + Onboarding + Projects
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "is_focus" BOOLEAN NOT NULL DEFAULT false`,
+    ).catch(() => {});
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "location_link" TEXT`,
+    ).catch(() => {});
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "agency_onboardings" (
+        "id" TEXT NOT NULL,
+        "agency_id" TEXT NOT NULL,
+        "employee_id" TEXT,
+        "status" TEXT NOT NULL DEFAULT 'open',
+        "items" JSONB NOT NULL,
+        "created_by_id" TEXT,
+        "completed_at" TIMESTAMP(3),
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "agency_onboardings_pkey" PRIMARY KEY ("id")
+      )
+    `);
+    await this.$executeRawUnsafe(
+      `CREATE UNIQUE INDEX IF NOT EXISTS "agency_onboardings_agency_id_key" ON "agency_onboardings"("agency_id")`,
+    ).catch(() => {});
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "projects" (
+        "id" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "name_th" TEXT,
+        "location" TEXT,
+        "developer" TEXT DEFAULT 'GTG',
+        "status" TEXT NOT NULL DEFAULT 'active',
+        "price_range" TEXT,
+        "marketing_link" TEXT,
+        "photo_link" TEXT,
+        "brochure_link" TEXT,
+        "pitch" TEXT,
+        "sort_order" INTEGER NOT NULL DEFAULT 0,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "projects_pkey" PRIMARY KEY ("id")
+      )
+    `);
+    // Project media & sale-doc columns (docx: floor plans/bank account/draft contract/facilities)
+    for (const col of [
+      'video_link', 'virtual_tour_link', 'floor_plan_link', 'unit_plan_link', 'map_link',
+      'webpage_link', 'draft_contract_link', 'bank_account', 'payment_plan', 'facilities',
+    ]) {
+      await this.$executeRawUnsafe(`ALTER TABLE "projects" ADD COLUMN IF NOT EXISTS "${col}" TEXT`).catch(() => {});
+    }
+
+    // Agency Activity Matrix — ตาราง matrix กิจกรรม agency (P/C/V/U/B) + GPS/รูป
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "agency_activity_marks" (
+        "id" TEXT NOT NULL,
+        "agency_id" TEXT NOT NULL,
+        "employee_id" TEXT NOT NULL,
+        "date" DATE NOT NULL,
+        "activity_type" TEXT NOT NULL,
+        "status" TEXT NOT NULL DEFAULT 'done',
+        "note" TEXT,
+        "reason" TEXT,
+        "customer_name" TEXT,
+        "latitude" DOUBLE PRECISION,
+        "longitude" DOUBLE PRECISION,
+        "photo_url" TEXT,
+        "substitute_for_id" TEXT,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "agency_activity_marks_pkey" PRIMARY KEY ("id")
+      )
+    `);
+    await this.$executeRawUnsafe(
+      `CREATE UNIQUE INDEX IF NOT EXISTS "agency_activity_marks_uniq" ON "agency_activity_marks"("agency_id","employee_id","date","activity_type")`,
+    ).catch(() => {});
+    await this.$executeRawUnsafe(
+      `CREATE INDEX IF NOT EXISTS "agency_activity_marks_emp_date" ON "agency_activity_marks"("employee_id","date")`,
+    ).catch(() => {});
+
+    // ── Sales Module Phase 1 (#1 Meeting Log, #2 Task, #3 Capacity) ──
+    await this.$executeRawUnsafe(`ALTER TYPE "TaskStatus" ADD VALUE IF NOT EXISTS 'cancelled'`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "agency_activity_marks" ADD COLUMN IF NOT EXISTS "tags" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "title" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "first_name" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "last_name" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "company_name" TEXT`).catch(() => {});
+    // Conversation Log (+ version history)
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "conversation_logs" (
+        "id" TEXT NOT NULL,
+        "visit_plan_id" TEXT,
+        "agency_id" TEXT,
+        "customer_lead_id" TEXT,
+        "author_id" TEXT NOT NULL,
+        "topic" TEXT,
+        "details" TEXT,
+        "customer_needs" TEXT,
+        "result" TEXT,
+        "next_action" TEXT,
+        "next_visit_date" DATE,
+        "attachments" JSONB NOT NULL DEFAULT '[]',
+        "edit_count" INTEGER NOT NULL DEFAULT 0,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "conversation_logs_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "conversation_logs_visit_plan_id" ON "conversation_logs"("visit_plan_id")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "conversation_logs_agency_id" ON "conversation_logs"("agency_id")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "conversation_logs_customer_lead_id" ON "conversation_logs"("customer_lead_id")`).catch(() => {});
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "conversation_log_versions" (
+        "id" TEXT NOT NULL,
+        "log_id" TEXT NOT NULL,
+        "editor_id" TEXT,
+        "version" INTEGER NOT NULL,
+        "snapshot" JSONB NOT NULL,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "conversation_log_versions_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "conversation_log_versions_log_id_version" ON "conversation_log_versions"("log_id","version")`).catch(() => {});
+    // Activity Conversation — version control for Agency Matrix Call/LINE (row per version)
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "activity_conversations" (
+        "id" TEXT NOT NULL,
+        "activity_id" TEXT NOT NULL,
+        "agency_id" TEXT,
+        "sales_id" TEXT,
+        "version" INTEGER NOT NULL,
+        "parent_version" INTEGER,
+        "conversation" TEXT NOT NULL,
+        "status" TEXT,
+        "is_current" BOOLEAN NOT NULL DEFAULT true,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "activity_conversations_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "activity_conversations_activity_version" ON "activity_conversations"("activity_id","version")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "activity_conversations_agency" ON "activity_conversations"("agency_id")`).catch(() => {});
+    // Plan-adherence escalation tracking
+    // New roles: HR / Marketing (IT = super_admin). ALTER TYPE must run outside a transaction.
+    await this.$executeRawUnsafe(`ALTER TYPE "UserRole" ADD VALUE IF NOT EXISTS 'hr'`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TYPE "UserRole" ADD VALUE IF NOT EXISTS 'marketing'`).catch(() => {});
+    // Task: ระดับความสำคัญ 4 ระดับ (urgent / high=Priority / medium=Regular / follow_up) + งานที่หลายคนรับผิดชอบร่วม
+    await this.$executeRawUnsafe(`ALTER TYPE "TaskPriority" ADD VALUE IF NOT EXISTS 'urgent'`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TYPE "TaskPriority" ADD VALUE IF NOT EXISTS 'follow_up'`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "assignee_ids" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
+    // งานเดิมมีเจ้าของคนเดียว — เติมเข้า assignee_ids ให้ตัวกรอง "งานของฉัน" เห็นครบทั้งเก่าและใหม่
+    await this.$executeRawUnsafe(
+      `UPDATE "tasks" SET "assignee_ids" = ARRAY["assigned_to_id"] WHERE cardinality("assignee_ids") = 0`,
+    ).catch(() => {});
+    // Workflow: หลายคนร่วมทำ workflow เดียวกัน
+    await this.$executeRawUnsafe(`ALTER TABLE "workflow_instances" ADD COLUMN IF NOT EXISTS "assignee_ids" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "workflow_instances" ADD COLUMN IF NOT EXISTS "steps" JSONB NOT NULL DEFAULT '[]'`).catch(() => {});
+    // Promotion — ช่วงโปรฯ (start/end) แยกจากช่วงประกาศ (publish/expired)
+    await this.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "promotions" (
+      "id" TEXT NOT NULL,
+      "title" TEXT NOT NULL,
+      "promo_code" TEXT,
+      "category" TEXT NOT NULL,
+      "description" TEXT,
+      "cover_image" TEXT,
+      "attachments" JSONB NOT NULL DEFAULT '[]',
+      "link_url" TEXT,
+      "project_ids" TEXT[] DEFAULT '{}',
+      "discount" TEXT,
+      "free_gifts" TEXT,
+      "eligible_customers" TEXT,
+      "terms" TEXT,
+      "start_date" DATE NOT NULL,
+      "end_date" DATE NOT NULL,
+      "publish_at" TIMESTAMP(3),
+      "expired_at" TIMESTAMP(3),
+      "published_at" TIMESTAMP(3),
+      "audience_type" TEXT NOT NULL DEFAULT 'all',
+      "audience_roles" TEXT[] DEFAULT '{}',
+      "audience_team_ids" TEXT[] DEFAULT '{}',
+      "audience_user_ids" TEXT[] DEFAULT '{}',
+      "priority" TEXT NOT NULL DEFAULT 'normal',
+      "status" TEXT NOT NULL DEFAULT 'draft',
+      "is_pinned" BOOLEAN NOT NULL DEFAULT false,
+      "reminders_sent" TEXT[] DEFAULT '{}',
+      "author_id" TEXT NOT NULL,
+      "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "promotions_pkey" PRIMARY KEY ("id")
+    )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "promotions_status_dates_idx" ON "promotions"("status", "start_date", "end_date")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "promotions_category_idx" ON "promotions"("category")`).catch(() => {});
+    // end_date optional = "until further notice"; + extra free-text content fields
+    await this.$executeRawUnsafe(`ALTER TABLE "promotions" ALTER COLUMN "end_date" DROP NOT NULL`).catch(() => {});
+    for (const col of ['promo_period_conditions', 'promo_details', 'payment_terms', 'price_inclusions', 'selling_points', 'key_message', 'sales_script', 'artwork_copy', 'disclaimer']) {
+      await this.$executeRawUnsafe(`ALTER TABLE "promotions" ADD COLUMN IF NOT EXISTS "${col}" TEXT`).catch(() => {});
+    }
+    // Cash Bonus (component of the promotion)
+    await this.$executeRawUnsafe(`ALTER TABLE "promotions" ADD COLUMN IF NOT EXISTS "cash_bonus_enabled" BOOLEAN NOT NULL DEFAULT false`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "promotions" ADD COLUMN IF NOT EXISTS "cash_bonus_amount" DOUBLE PRECISION`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "promotions" ADD COLUMN IF NOT EXISTS "cash_bonus_valid_from" DATE`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "promotions" ADD COLUMN IF NOT EXISTS "cash_bonus_valid_until" DATE`).catch(() => {});
+    for (const col of ['cash_bonus_currency', 'cash_bonus_condition', 'cash_bonus_description', 'cash_bonus_units', 'cash_bonus_customer_type', 'cash_bonus_notes']) {
+      await this.$executeRawUnsafe(`ALTER TABLE "promotions" ADD COLUMN IF NOT EXISTS "${col}" TEXT`).catch(() => {});
+    }
+    await this.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "promotion_reads" (
+      "id" TEXT NOT NULL,
+      "promotion_id" TEXT NOT NULL,
+      "user_id" TEXT NOT NULL,
+      "read_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "promotion_reads_pkey" PRIMARY KEY ("id"),
+      CONSTRAINT "promotion_reads_promotion_fk" FOREIGN KEY ("promotion_id") REFERENCES "promotions"("id") ON DELETE CASCADE
+    )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "promotion_reads_unique" ON "promotion_reads"("promotion_id", "user_id")`).catch(() => {});
+    this.logger.log('Promotion tables ready');
+    // Rules & Regulations — การรับทราบผูกกับเวอร์ชัน ไม่ใช่ตัวเอกสาร
+    await this.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "regulations" (
+      "id" TEXT NOT NULL,
+      "title" TEXT NOT NULL,
+      "doc_number" TEXT,
+      "category" TEXT NOT NULL,
+      "description" TEXT,
+      "audience_type" TEXT NOT NULL DEFAULT 'all',
+      "audience_roles" TEXT[] DEFAULT '{}',
+      "audience_team_ids" TEXT[] DEFAULT '{}',
+      "audience_user_ids" TEXT[] DEFAULT '{}',
+      "is_active" BOOLEAN NOT NULL DEFAULT true,
+      "author_id" TEXT NOT NULL,
+      "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "regulations_pkey" PRIMARY KEY ("id")
+    )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "regulations_category_idx" ON "regulations"("category")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "regulation_versions" (
+      "id" TEXT NOT NULL,
+      "regulation_id" TEXT NOT NULL,
+      "version" INTEGER NOT NULL,
+      "content" TEXT,
+      "attachments" JSONB NOT NULL DEFAULT '[]',
+      "effective_date" DATE NOT NULL,
+      "expiry_date" DATE,
+      "change_note" TEXT,
+      "status" TEXT NOT NULL DEFAULT 'draft',
+      "published_at" TIMESTAMP(3),
+      "author_id" TEXT NOT NULL,
+      "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "regulation_versions_pkey" PRIMARY KEY ("id"),
+      CONSTRAINT "regulation_versions_reg_fk" FOREIGN KEY ("regulation_id") REFERENCES "regulations"("id") ON DELETE CASCADE
+    )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "regulation_versions_unique" ON "regulation_versions"("regulation_id", "version")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "regulation_versions_status_idx" ON "regulation_versions"("status")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "regulation_acks" (
+      "id" TEXT NOT NULL,
+      "version_id" TEXT NOT NULL,
+      "user_id" TEXT NOT NULL,
+      "read_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "acked_at" TIMESTAMP(3),
+      "ip_address" TEXT,
+      "device" TEXT,
+      "reminders_sent" TEXT[] DEFAULT '{}',
+      CONSTRAINT "regulation_acks_pkey" PRIMARY KEY ("id"),
+      CONSTRAINT "regulation_acks_ver_fk" FOREIGN KEY ("version_id") REFERENCES "regulation_versions"("id") ON DELETE CASCADE
+    )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "regulation_acks_unique" ON "regulation_acks"("version_id", "user_id")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "regulation_acks_user_idx" ON "regulation_acks"("user_id")`).catch(() => {});
+    this.logger.log('Regulation tables ready');
+    // AgencyStaff — พนักงานในออฟฟิศ agency (ลาออกแล้ว mark isActive=false เก็บเป็น ex-staff)
+    await this.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "agency_staff" (
+      "id" TEXT NOT NULL,
+      "agency_id" TEXT NOT NULL,
+      "name" TEXT NOT NULL,
+      "position" TEXT,
+      "phone" TEXT,
+      "email" TEXT,
+      "line_id" TEXT,
+      "photo_url" TEXT,
+      "sold_for_us" BOOLEAN NOT NULL DEFAULT false,
+      "note" TEXT,
+      "is_active" BOOLEAN NOT NULL DEFAULT true,
+      "left_at" TIMESTAMP(3),
+      "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "agency_staff_pkey" PRIMARY KEY ("id"),
+      CONSTRAINT "agency_staff_agency_fk" FOREIGN KEY ("agency_id") REFERENCES "agencies"("id") ON DELETE CASCADE
+    )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "agency_staff_agency_idx" ON "agency_staff"("agency_id")`).catch(() => {});
+    this.logger.log('AgencyStaff table ready');
+    // ApprovalRequest — คำขออนุมัติ custom + tag ผู้อนุมัติ
+    await this.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "approval_requests" (
+      "id" TEXT NOT NULL,
+      "title" TEXT NOT NULL,
+      "detail" TEXT,
+      "category" TEXT,
+      "requester_id" TEXT NOT NULL,
+      "approver_id" TEXT NOT NULL,
+      "status" TEXT NOT NULL DEFAULT 'pending',
+      "decision_note" TEXT,
+      "decided_at" TIMESTAMP(3),
+      "attachments" JSONB NOT NULL DEFAULT '[]',
+      "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "approval_requests_pkey" PRIMARY KEY ("id")
+    )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "approval_requests_approver_idx" ON "approval_requests"("approver_id", "status")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "approval_requests_requester_idx" ON "approval_requests"("requester_id")`).catch(() => {});
+    this.logger.log('ApprovalRequest table ready');
+    await this.$executeRawUnsafe(
+      `UPDATE "workflow_instances" SET "assignee_ids" = ARRAY["assigned_to_id"]
+       WHERE cardinality("assignee_ids") = 0 AND "assigned_to_id" IS NOT NULL`,
+    ).catch(() => {});
+    // Guided workflow fields
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "checklist" JSONB NOT NULL DEFAULT '{}'`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "outcome" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "next_action_type" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "next_action_at" TIMESTAMP(3)`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "step_updated_at" TIMESTAMP(3)`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "stuck_reminded_at" TIMESTAMP(3)`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "workflow_template" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "workflow_steps" JSONB NOT NULL DEFAULT '{}'`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "conversation_logs" ADD COLUMN IF NOT EXISTS "pain_point" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "conversation_logs" ADD COLUMN IF NOT EXISTS "competitor" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "conversation_logs" ADD COLUMN IF NOT EXISTS "interest_level" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "reminder_sent_at" TIMESTAMP(3)`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "escalated_at" TIMESTAMP(3)`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "escalation_notified_at" TIMESTAMP(3)`).catch(() => {});
+    // #visit-agency-redesign / #call-text-redesign — production schema-sync for the six columns added
+    // by the Visit Agency (routine_visit) + Call / Text (call_appointment) work. Matches schema.prisma:
+    // visit_plans.purpose is `String[] @default([])` → TEXT[] NOT NULL DEFAULT '{}' (this project's
+    // array convention, e.g. agency_activity_marks.tags); the other four are nullable String? → TEXT.
+    // Mirrors prisma/migrations/20260813150000 & 20260813170000. Idempotent (ADD COLUMN IF NOT EXISTS)
+    // so an already-correct DB and repeated startups are no-ops; existing data/columns are untouched.
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "purpose" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "checkin_skipped_reason" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "communication_type" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "communication_platform" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "communication_platform_other" TEXT`).catch(() => {});
+    // Request Help module
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "help_requests" (
+        "id" TEXT NOT NULL,
+        "request_no" TEXT NOT NULL,
+        "requester_id" TEXT NOT NULL,
+        "category" TEXT NOT NULL,
+        "priority" TEXT NOT NULL DEFAULT 'normal',
+        "recipient_type" TEXT NOT NULL,
+        "recipient_role" TEXT,
+        "recipient_team_id" TEXT,
+        "recipient_user_id" TEXT,
+        "subject" TEXT NOT NULL,
+        "description" TEXT,
+        "agency_id" TEXT,
+        "customer_lead_id" TEXT,
+        "appointment_id" TEXT,
+        "visit_plan_id" TEXT,
+        "booking_id" TEXT,
+        "status" TEXT NOT NULL DEFAULT 'pending',
+        "accepted_by_id" TEXT,
+        "accepted_at" TIMESTAMP(3),
+        "completed_at" TIMESTAMP(3),
+        "reject_reason" TEXT,
+        "sla_due_at" TIMESTAMP(3),
+        "reminded_at" TIMESTAMP(3),
+        "escalated_at" TIMESTAMP(3),
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "help_requests_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "help_requests_request_no_key" ON "help_requests"("request_no")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "help_requests_status_priority" ON "help_requests"("status","priority")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "help_requests_requester" ON "help_requests"("requester_id")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "help_requests_agency" ON "help_requests"("agency_id")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "help_requests_recipient_user" ON "help_requests"("recipient_user_id")`).catch(() => {});
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "help_request_events" (
+        "id" TEXT NOT NULL,
+        "request_id" TEXT NOT NULL,
+        "actor_id" TEXT,
+        "type" TEXT NOT NULL,
+        "message" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "help_request_events_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "help_request_events_req" ON "help_request_events"("request_id","created_at")`).catch(() => {});
+    // Announcement / News Feed
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "announcements" (
+        "id" TEXT NOT NULL,
+        "title" TEXT NOT NULL,
+        "category" TEXT NOT NULL,
+        "summary" TEXT,
+        "content" TEXT,
+        "cover_image" TEXT,
+        "attachments" JSONB NOT NULL DEFAULT '[]',
+        "link_url" TEXT,
+        "audience_type" TEXT NOT NULL DEFAULT 'all',
+        "audience_roles" TEXT[] NOT NULL DEFAULT '{}',
+        "audience_team_ids" TEXT[] NOT NULL DEFAULT '{}',
+        "audience_user_ids" TEXT[] NOT NULL DEFAULT '{}',
+        "priority" TEXT NOT NULL DEFAULT 'normal',
+        "require_ack" BOOLEAN NOT NULL DEFAULT false,
+        "is_pinned" BOOLEAN NOT NULL DEFAULT false,
+        "status" TEXT NOT NULL DEFAULT 'draft',
+        "publish_at" TIMESTAMP(3),
+        "expired_at" TIMESTAMP(3),
+        "published_at" TIMESTAMP(3),
+        "author_id" TEXT NOT NULL,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "announcements_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "announcements_status_publish" ON "announcements"("status","publish_at")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "announcements_category" ON "announcements"("category")`).catch(() => {});
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "announcement_reads" (
+        "id" TEXT NOT NULL,
+        "announcement_id" TEXT NOT NULL,
+        "user_id" TEXT NOT NULL,
+        "read_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "acknowledged_at" TIMESTAMP(3),
+        CONSTRAINT "announcement_reads_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "announcement_reads_uniq" ON "announcement_reads"("announcement_id","user_id")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "announcement_reads_user" ON "announcement_reads"("user_id")`).catch(() => {});
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "announcement_interactions" (
+        "id" TEXT NOT NULL,
+        "announcement_id" TEXT NOT NULL,
+        "user_id" TEXT NOT NULL,
+        "kind" TEXT NOT NULL,
+        "message" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "announcement_interactions_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "announcement_interactions_ann_kind" ON "announcement_interactions"("announcement_id","kind")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "announcement_interactions_user_kind" ON "announcement_interactions"("user_id","kind")`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "reason" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "carry_count" INTEGER NOT NULL DEFAULT 0`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "employees" ADD COLUMN IF NOT EXISTS "capacity" INTEGER NOT NULL DEFAULT 100`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "meeting_reports" ADD COLUMN IF NOT EXISTS "purpose" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "meeting_reports" ADD COLUMN IF NOT EXISTS "attendees" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "meeting_reports" ADD COLUMN IF NOT EXISTS "result" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "meeting_reports" ADD COLUMN IF NOT EXISTS "next_action" TEXT`).catch(() => {});
+    // #5 Closed Lead Reason
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "lost_reason" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "closed_at" TIMESTAMP(3)`).catch(() => {});
+    // Assigned Closer (แยกจาก Sales/owner_ids)
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "closer_ids" TEXT[] DEFAULT '{}'`).catch(() => {});
+    // Customer nationality — set from the deal dialog, shown on the lead Overview
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "nationality" TEXT`).catch(() => {});
+    // Task execution report (Sales กรอกก่อน submit)
+    await this.$executeRawUnsafe(`ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "report" JSONB`).catch(() => {});
+    // Visit Plan: Type of Customer (Purpose of Visit ใช้ action_type เดิม)
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "customer_type" TEXT`).catch(() => {});
+    // Agency Matrix mark: Purpose of Visit in the Office
+    await this.$executeRawUnsafe(`ALTER TABLE "agency_activity_marks" ADD COLUMN IF NOT EXISTS "purpose" TEXT`).catch(() => {});
+    // Phase 2: #8 Location master + #7 Appointment link project/customer
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "locations" (
+        "id" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "type" TEXT NOT NULL DEFAULT 'showroom',
+        "address" TEXT,
+        "sort_order" INTEGER NOT NULL DEFAULT 0,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "locations_pkey" PRIMARY KEY ("id")
+      )
+    `);
+    await this.$executeRawUnsafe(`ALTER TABLE "appointments" ADD COLUMN IF NOT EXISTS "location_id" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "appointments" ADD COLUMN IF NOT EXISTS "project_id" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "appointments" ADD COLUMN IF NOT EXISTS "customer_name" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "appointments" ADD COLUMN IF NOT EXISTS "project_name" TEXT`).catch(() => {});
+    // Phase 3: #11 Team leader
+    await this.$executeRawUnsafe(`ALTER TABLE "teams" ADD COLUMN IF NOT EXISTS "leader_id" TEXT`).catch(() => {});
+    // User profile photo
+    await this.$executeRawUnsafe(`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "photo_url" TEXT`).catch(() => {});
+    // Deposit attachments (ไฟล์/รูปแนบ)
+    await this.$executeRawUnsafe(`ALTER TABLE "agency_deposits" ADD COLUMN IF NOT EXISTS "attachments" JSONB NOT NULL DEFAULT '[]'`).catch(() => {});
+    // Booking Module
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "bookings" (
+        "id" TEXT NOT NULL,
+        "booking_no" TEXT NOT NULL,
+        "status" TEXT NOT NULL DEFAULT 'reserve',
+        "agency_id" TEXT,
+        "project_id" TEXT,
+        "project_name" TEXT,
+        "building" TEXT,
+        "floor" TEXT,
+        "unit" TEXT,
+        "room_type" TEXT,
+        "selling_price" DOUBLE PRECISION,
+        "discount" DOUBLE PRECISION,
+        "promotion" TEXT,
+        "customer_name" TEXT,
+        "sale_id" TEXT,
+        "booking_fee" DOUBLE PRECISION,
+        "deposit" DOUBLE PRECISION,
+        "payment_method" TEXT,
+        "booking_date" DATE,
+        "expire_date" DATE,
+        "lost_reason" TEXT,
+        "note" TEXT,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "bookings_pkey" PRIMARY KEY ("id")
+      )
+    `);
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "bookings_booking_no_key" ON "bookings"("booking_no")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "bookings_status_idx" ON "bookings"("status")`).catch(() => {});
+    // Unit master (ห้อง)
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "units" (
+        "id" TEXT NOT NULL,
+        "project" TEXT NOT NULL,
+        "building" TEXT,
+        "floor" TEXT,
+        "room" TEXT NOT NULL,
+        "room_type" TEXT,
+        "status" TEXT NOT NULL DEFAULT 'available',
+        "size" TEXT,
+        "view" TEXT,
+        "price_tc" DOUBLE PRECISION,
+        "price_fq" DOUBLE PRECISION,
+        "price_tq" DOUBLE PRECISION,
+        "note" TEXT,
+        "booking_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "units_pkey" PRIMARY KEY ("id")
+      )
+    `);
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "units_project_room_key" ON "units"("project","room")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "units_project_status_idx" ON "units"("project","status")`).catch(() => {});
+    // promo / furniture columns (docx: mark priority/hot-deal units)
+    for (const col of [
+      `ADD COLUMN IF NOT EXISTS "furniture" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "is_promo" BOOLEAN NOT NULL DEFAULT false`,
+      `ADD COLUMN IF NOT EXISTS "promo_note" TEXT`,
+    ]) {
+      await this.$executeRawUnsafe(`ALTER TABLE "units" ${col}`).catch(() => {});
+    }
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "units_is_promo_idx" ON "units"("is_promo")`).catch(() => {});
+    // price history table (docx: keep price history)
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "unit_price_history" (
+        "id" TEXT NOT NULL,
+        "unit_id" TEXT NOT NULL,
+        "price_tc" DOUBLE PRECISION,
+        "price_fq" DOUBLE PRECISION,
+        "price_tq" DOUBLE PRECISION,
+        "changed_by" TEXT,
+        "source" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "unit_price_history_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "unit_price_history_unit_id_created_at_idx" ON "unit_price_history"("unit_id","created_at")`).catch(() => {});
+    // Mango ERP integration keys (prepared; not connected until MANGO_SYNC_TOKEN is set)
+    await this.$executeRawUnsafe(`ALTER TABLE "units" ADD COLUMN IF NOT EXISTS "external_id" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "units" ADD COLUMN IF NOT EXISTS "source" TEXT DEFAULT 'system'`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "units_external_id_idx" ON "units"("external_id")`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "projects" ADD COLUMN IF NOT EXISTS "external_id" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "projects" ADD COLUMN IF NOT EXISTS "source" TEXT DEFAULT 'system'`).catch(() => {});
+    this.logger.log('units promo/price-history + Mango ERP keys ready');
+
+    // #4 P2 — CRM Calling + AI-ready call history
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "call_history" (
+        "id" TEXT PRIMARY KEY,
+        "lead_id" TEXT, "agency_id" TEXT, "employee_id" TEXT,
+        "direction" TEXT NOT NULL DEFAULT 'outbound',
+        "from_number" TEXT, "to_number" TEXT,
+        "status" TEXT NOT NULL DEFAULT 'completed',
+        "started_at" TIMESTAMP(3), "ended_at" TIMESTAMP(3), "duration_sec" INTEGER,
+        "recording_url" TEXT, "transcript" TEXT, "summary" TEXT,
+        "key_points" JSONB, "follow_up" TEXT, "action_items" JSONB,
+        "provider" TEXT, "external_call_id" TEXT, "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "call_history" ADD COLUMN IF NOT EXISTS "contact_name" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "call_history" ADD COLUMN IF NOT EXISTS "device_name" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "call_history_lead_id_idx" ON "call_history"("lead_id")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "call_history_employee_created_idx" ON "call_history"("employee_id","created_at")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "call_history_external_call_id_key" ON "call_history"("external_call_id") WHERE "external_call_id" IS NOT NULL`).catch(() => {});
+    this.logger.log('call_history (#4 Calling) ready');
+
+    // HR-00047 — Price List PDF files (versioned, effective/expiry dates)
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "price_list_files" (
+        "id" TEXT PRIMARY KEY,
+        "project" TEXT, "file_url" TEXT NOT NULL, "file_name" TEXT NOT NULL,
+        "effective_date" DATE, "expiry_date" DATE,
+        "version" INTEGER NOT NULL DEFAULT 1, "note" TEXT,
+        "is_active" BOOLEAN NOT NULL DEFAULT true, "uploaded_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "price_list_files_project_created_idx" ON "price_list_files"("project","created_at")`).catch(() => {});
+    this.logger.log('price_list_files (HR-00047) ready');
+
+    // Unit requests (hold/booking/quotation/inquiry จาก Price List — GTG sales flow)
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "unit_requests" (
+        "id" TEXT NOT NULL,
+        "request_type" TEXT NOT NULL DEFAULT 'hold',
+        "unit_id" TEXT,
+        "project" TEXT,
+        "room" TEXT,
+        "budget" TEXT,
+        "want_type" TEXT,
+        "location" TEXT,
+        "customer_name" TEXT,
+        "customer_age" TEXT,
+        "nationality" TEXT,
+        "customer_in_thailand" BOOLEAN,
+        "family_type" TEXT,
+        "buyer_type" TEXT,
+        "repeat_detail" TEXT,
+        "agency_id" TEXT,
+        "agency_name" TEXT,
+        "requested_by_id" TEXT,
+        "closer_id" TEXT,
+        "status" TEXT NOT NULL DEFAULT 'new',
+        "closer_note" TEXT,
+        "appointment_at" TIMESTAMP(3),
+        "follow_up_at" TIMESTAMP(3),
+        "note" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "unit_requests_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    for (const idx of [
+      `CREATE INDEX IF NOT EXISTS "unit_requests_status_idx" ON "unit_requests"("status")`,
+      `CREATE INDEX IF NOT EXISTS "unit_requests_closer_id_idx" ON "unit_requests"("closer_id")`,
+      `CREATE INDEX IF NOT EXISTS "unit_requests_requested_by_id_idx" ON "unit_requests"("requested_by_id")`,
+    ]) {
+      await this.$executeRawUnsafe(idx).catch(() => {});
+    }
+    this.logger.log('unit_requests ready');
+
     await this.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "broadcasts" (
         "id" TEXT NOT NULL,
@@ -119,6 +836,11 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       CREATE INDEX IF NOT EXISTS "broadcasts_status_idx" ON "broadcasts"("status")
     `).catch(() => {});
 
+    // last_run_at — gate สำหรับ scheduler (scheduled/recurring) กันยิงซ้ำ
+    await this.$executeRawUnsafe(`
+      ALTER TABLE "broadcasts" ADD COLUMN IF NOT EXISTS "last_run_at" TIMESTAMP(3)
+    `).catch(() => {});
+
     // Foreign keys — silently skip if already exist
     for (const sql of [
       `ALTER TABLE "broadcasts" ADD CONSTRAINT "broadcasts_approved_by_id_fkey"
@@ -150,12 +872,12 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       if (admins.length > 0) {
         const uid = admins[0].id;
         for (const [name, type, content] of [
-          ['ข่าวบริษัท', 'news', '📢 ข่าวบริษัท\n\n[หัวข้อ]\n\n[รายละเอียด]\n\n📅 วันที่: [วันที่]'],
-          ['โปรโมชั่น', 'promotion', '🎁 โปรโมชั่นพิเศษ\n\n✅ [รายละเอียด]\n⏰ ถึงวันที่: [วันที่]'],
-          ['แจ้งอบรม', 'training', '📚 แจ้งอบรม\n\n[ชื่อหลักสูตร]\n📅 วันที่: [วันที่]\n📍 [สถานที่]'],
-          ['แจ้งระบบปิด', 'it', '🔧 ระบบปิดปรับปรุง\n📅 [วันที่]\n🕐 [เวลา]-[เวลา]'],
-          ['แจ้งวันหยุด', 'hr', '🎌 แจ้งวันหยุด: [ชื่อวันหยุด]\n📅 วันที่: [วันที่]'],
-          ['แจ้งเหตุฉุกเฉิน', 'emergency', '🚨 แจ้งเหตุด่วน\n\n[รายละเอียด]\n\nติดต่อ: [เบอร์โทร]'],
+          ['Company News', 'news', '📢 Company News\n\n[Title]\n\n[Details]\n\n📅 Date: [Date]'],
+          ['Promotion', 'promotion', '🎁 Special Promotion\n\n✅ [Details]\n⏰ Valid until: [Date]'],
+          ['Training Notice', 'training', '📚 Training Notice\n\n[Course Name]\n📅 Date: [Date]\n📍 [Location]'],
+          ['System Downtime', 'it', '🔧 System Maintenance\n📅 [Date]\n🕐 [Time]-[Time]'],
+          ['Holiday Notice', 'hr', '🎌 Holiday Notice: [Holiday Name]\n📅 Date: [Date]'],
+          ['Emergency Alert', 'emergency', '🚨 Urgent Alert\n\n[Details]\n\nContact: [Phone]'],
         ]) {
           await this.$executeRawUnsafe(
             `INSERT INTO "broadcast_templates" ("id","name","type","content","is_active","created_by_id","created_at","updated_at")
@@ -485,6 +1207,2176 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     this.logger.log('Deposit tracking tables ready');
 
+    // ── Notification channels + templates ──
+    for (const col of [
+      `ALTER TABLE "notification_settings" ADD COLUMN IF NOT EXISTS "channel_in_app" BOOLEAN NOT NULL DEFAULT true`,
+      `ALTER TABLE "notification_settings" ADD COLUMN IF NOT EXISTS "channel_push" BOOLEAN NOT NULL DEFAULT false`,
+      `ALTER TABLE "notification_settings" ADD COLUMN IF NOT EXISTS "channel_sms" BOOLEAN NOT NULL DEFAULT false`,
+    ]) {
+      await this.$executeRawUnsafe(col).catch(() => {});
+    }
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "notification_templates" (
+        "id" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "event" TEXT NOT NULL,
+        "channels" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+        "subject" TEXT,
+        "body" TEXT NOT NULL,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "notification_templates_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    this.logger.log('Notification channels + templates ready');
+
+    // ── Training: trainer / participants / tags / attachments ──
+    for (const col of [
+      `ALTER TABLE "training_records" ADD COLUMN IF NOT EXISTS "trainer_id" TEXT`,
+      `ALTER TABLE "training_records" ADD COLUMN IF NOT EXISTS "trainer_name" TEXT`,
+      `ALTER TABLE "training_records" ADD COLUMN IF NOT EXISTS "participant_ids" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[]`,
+      `ALTER TABLE "training_records" ADD COLUMN IF NOT EXISTS "tags" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[]`,
+      `ALTER TABLE "training_records" ADD COLUMN IF NOT EXISTS "attachments" JSONB`,
+    ]) {
+      await this.$executeRawUnsafe(col).catch(() => {});
+    }
+    this.logger.log('Training extended columns ready');
+
+    // ── Agency: nationality ──
+    await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "nationality" TEXT`).catch(() => {});
+    this.logger.log('Agency nationality column ready');
+
+    // ── Deals: stage ที่ปรับเองได้ + ฟิลด์ deal บน bookings ──
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "deal_stages" (
+        "id" TEXT NOT NULL,
+        "key" TEXT NOT NULL,
+        "label" TEXT NOT NULL,
+        "color" TEXT NOT NULL DEFAULT '#64748B',
+        "sort_order" INTEGER NOT NULL DEFAULT 0,
+        "is_won" BOOLEAN NOT NULL DEFAULT false,
+        "is_lost" BOOLEAN NOT NULL DEFAULT false,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "deal_stages_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "deal_stages_key_key" ON "deal_stages"("key")`).catch(() => {});
+    for (const col of [
+      `ADD COLUMN IF NOT EXISTS "deal_name" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "closer_id" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "customer_phone" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "lead_id" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "unit_count" INTEGER NOT NULL DEFAULT 1`,
+      `ADD COLUMN IF NOT EXISTS "interested_projects" TEXT[] DEFAULT ARRAY[]::TEXT[]`,
+      `ADD COLUMN IF NOT EXISTS "labels" TEXT[] DEFAULT ARRAY[]::TEXT[]`,
+      `ADD COLUMN IF NOT EXISTS "probability" DOUBLE PRECISION`,
+      `ADD COLUMN IF NOT EXISTS "probability_note" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "objection" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "next_follow_up_at" TIMESTAMP(3)`,
+      `ADD COLUMN IF NOT EXISTS "commission_pct" DOUBLE PRECISION`,
+      `ADD COLUMN IF NOT EXISTS "cashback" DOUBLE PRECISION`,
+      `ADD COLUMN IF NOT EXISTS "cash_bonus" DOUBLE PRECISION`,
+      `ADD COLUMN IF NOT EXISTS "stage_changed_at" TIMESTAMP(3)`,
+      `ADD COLUMN IF NOT EXISTS "deleted_at" TIMESTAMP(3)`,
+      `ADD COLUMN IF NOT EXISTS "deleted_by_id" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "agency_staff_id" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "agent_name" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "agent_phone" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "venio_deal_no" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "source" TEXT DEFAULT 'manual'`,
+    ]) {
+      await this.$executeRawUnsafe(`ALTER TABLE "bookings" ${col}`).catch(() => {});
+    }
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "bookings_venio_deal_no_key" ON "bookings"("venio_deal_no")`).catch(() => {});
+    for (const idx of [
+      `CREATE INDEX IF NOT EXISTS "bookings_closer_id_idx" ON "bookings"("closer_id")`,
+      `CREATE INDEX IF NOT EXISTS "bookings_next_follow_up_at_idx" ON "bookings"("next_follow_up_at")`,
+      `CREATE INDEX IF NOT EXISTS "bookings_deleted_at_idx" ON "bookings"("deleted_at")`,
+    ]) {
+      await this.$executeRawUnsafe(idx).catch(() => {});
+    }
+    // seed stage มาตรฐาน (ต้นน้ำจากสเปก + สถานะ booking เดิม) — ไม่ทับของที่ผู้ดูแลแก้ไว้
+    const DEAL_STAGES: [string, string, string, number, boolean, boolean][] = [
+      ['open', 'Open', '#64748B', 10, false, false],
+      ['register_only', 'Register Only', '#78909C', 20, false, false],
+      ['sent_quotation', 'Sent Quotation', '#5C6BC0', 30, false, false],
+      ['not_meet_closer', 'Not Meet Closer', '#8D6E63', 40, false, false],
+      ['meet_closer', 'Meet Closer', '#7E57C2', 50, false, false],
+      ['first_follow_up', '1st Follow Up', '#EC407A', 60, false, false],
+      ['negotiation', 'Negotiation', '#AB47BC', 65, false, false],
+      ['reserve', 'Reservation', '#FFA726', 70, false, false],
+      ['booking_request', 'Booking Request', '#FF7043', 75, false, false],
+      ['booking', 'Booking', '#FB8C00', 80, false, false],
+      ['deposit', 'Deposit', '#F4511E', 90, false, false],
+      ['contract', 'Contract', '#26A69A', 100, false, false],
+      ['transfer', 'Transfer', '#43A047', 110, false, false],
+      ['completed', 'Completed', '#2E7D32', 120, true, false],
+      ['cancelled', 'Cancelled', '#B0593E', 130, false, true],
+    ];
+    for (const [key, label, color, order, isWon, isLost] of DEAL_STAGES) {
+      await this.$executeRawUnsafe(
+        `INSERT INTO "deal_stages" ("id","key","label","color","sort_order","is_won","is_lost","updated_at")
+         VALUES (gen_random_uuid()::text,$1,$2,$3,$4,$5,$6,CURRENT_TIMESTAMP)
+         ON CONFLICT ("key") DO NOTHING`,
+        key, label, color, order, isWon, isLost,
+      ).catch(() => {});
+    }
+    await this.$executeRawUnsafe(`ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "deal_id" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "tasks_deal_id_idx" ON "tasks"("deal_id")`).catch(() => {});
+    this.logger.log('deal_stages + booking deal columns ready');
+
+    // #17 — Simplified Kanban (+ 4th Follow Up / Closed / Cancelled). Active stages and their board
+    // order are the single source of truth in KANBAN_STAGES; sort_order is derived from board position
+    // (kanbanSortOrder). ON CONFLICT DO UPDATE enforces the label/order/flags (redesign = source of truth).
+    for (const s of KANBAN_STAGES) {
+      await this.$executeRawUnsafe(
+        `INSERT INTO "deal_stages" ("id","key","label","color","sort_order","is_won","is_lost","is_active","updated_at")
+         VALUES (gen_random_uuid()::text,$1,$2,$3,$4,$5,$6,true,CURRENT_TIMESTAMP)
+         ON CONFLICT ("key") DO UPDATE SET "label"=$2,"color"=$3,"sort_order"=$4,"is_won"=$5,"is_lost"=$6,"is_active"=true,"updated_at"=CURRENT_TIMESTAMP`,
+        s.key, s.label, s.color, kanbanSortOrder(s.key), s.isWon, s.isLost,
+      ).catch(() => {});
+    }
+    // remap deals จาก stage เก่า → 7 stage ใหม่ (idempotent: หลังรันครั้งแรก key เก่าไม่มีแล้ว)
+    await this.$executeRawUnsafe(`UPDATE "bookings" SET "status"='holding' WHERE "status"='register_only'`).catch(() => {});
+    await this.$executeRawUnsafe(`UPDATE "bookings" SET "status"='open' WHERE "status" IN ('sent_quotation','meet_closer')`).catch(() => {});
+    await this.$executeRawUnsafe(`UPDATE "bookings" SET "status"='first_follow_up' WHERE "status"='not_meet_closer'`).catch(() => {});
+    await this.$executeRawUnsafe(`UPDATE "bookings" SET "status"='second_follow_up' WHERE "status"='negotiation'`).catch(() => {});
+    await this.$executeRawUnsafe(`UPDATE "bookings" SET "status"='reserve' WHERE "status" IN ('booking_request','booking','deposit','contract','transfer')`).catch(() => {});
+    // ปิดใช้งาน stage เก่าที่ยุบไปแล้ว — board จะไม่โชว์เป็นคอลัมน์อีก
+    await this.$executeRawUnsafe(
+      `UPDATE "deal_stages" SET "is_active"=false WHERE "key" IN ('register_only','sent_quotation','not_meet_closer','meet_closer','negotiation','booking_request','booking','deposit','contract','transfer')`,
+    ).catch(() => {});
+    this.logger.log('Kanban 7-stage redesign (#17) ready');
+
+    // VisitReport: ฟิลด์ conversation (mandatory report gate — เฟส 1)
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_reports" ADD COLUMN IF NOT EXISTS "conversation" TEXT`).catch(() => {});
+    // #call-text-redesign — Call / Text recipient. schema.prisma: recipientName String? @map("recipient_name")
+    // → nullable TEXT. Mirrors prisma/migrations/20260813170000. Idempotent.
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_reports" ADD COLUMN IF NOT EXISTS "recipient_name" TEXT`).catch(() => {});
+    // ปลดบังคับ GPS: check-in lat/lng/distance เป็น nullable (รองรับคอมพิวเตอร์ที่ไม่มี GPS)
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_checkins" ALTER COLUMN "latitude" DROP NOT NULL`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_checkins" ALTER COLUMN "longitude" DROP NOT NULL`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_checkins" ALTER COLUMN "distance_meters" DROP NOT NULL`).catch(() => {});
+
+    // ── Customer duplicate override (ขออนุมัติ manager เมื่อลูกค้าชนสิทธิ์ agency อื่น) ──
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "customer_duplicate_overrides" (
+        "id" TEXT NOT NULL,
+        "match_key" TEXT NOT NULL,
+        "first_name" TEXT,
+        "last_name" TEXT,
+        "phone_last4" TEXT,
+        "conflict_with" TEXT,
+        "reason" TEXT,
+        "requested_by_id" TEXT NOT NULL,
+        "approver_id" TEXT,
+        "status" TEXT NOT NULL DEFAULT 'pending',
+        "decision_note" TEXT,
+        "decided_at" TIMESTAMP(3),
+        "used_at" TIMESTAMP(3),
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "customer_duplicate_overrides_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    for (const idx of [
+      `CREATE INDEX IF NOT EXISTS "cdo_match_key_status_idx" ON "customer_duplicate_overrides"("match_key","status")`,
+      `CREATE INDEX IF NOT EXISTS "cdo_requested_by_idx" ON "customer_duplicate_overrides"("requested_by_id")`,
+      `CREATE INDEX IF NOT EXISTS "cdo_status_idx" ON "customer_duplicate_overrides"("status")`,
+    ]) {
+      await this.$executeRawUnsafe(idx).catch(() => {});
+    }
+    this.logger.log('customer_duplicate_overrides ready');
+
+    // ── Visit outcome note (เหตุผล เช่น Agency ปิดทำการ) ──
+    await this.$executeRawUnsafe(`ALTER TABLE "visit_plans" ADD COLUMN IF NOT EXISTS "outcome_note" TEXT`).catch(() => {});
+    this.logger.log('visit_plans outcome_note ready');
+
+    // ── Appointment soft delete (เก็บหลักฐานว่าใครลบ แต่ซ่อนจากทุกหน้า/รายงาน) ──
+    for (const col of [
+      `ADD COLUMN IF NOT EXISTS "deleted_at" TIMESTAMP(3)`,
+      `ADD COLUMN IF NOT EXISTS "deleted_by_id" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "delete_reason" TEXT`,
+    ]) {
+      await this.$executeRawUnsafe(`ALTER TABLE "appointments" ${col}`).catch(() => {});
+    }
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "appointments_deleted_at_idx" ON "appointments"("deleted_at")`).catch(() => {});
+    this.logger.log('appointments soft-delete columns ready');
+
+    // ── Agency LINE onboarding (push broadcasts to agencies) ──
+    await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "line_user_id" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "line_bind_code" TEXT`).catch(() => {});
+    // #4 P1 — WhatsApp + communication preference
+    await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "whatsapp" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "communication_preference" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "line_oa" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TYPE "AuditAction" ADD VALUE IF NOT EXISTS 'communication'`).catch(() => {});
+    this.logger.log('Agency LINE/WhatsApp columns ready');
+
+    // ── Workflow / Task automation engine ──
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "workflow_templates" (
+        "id" TEXT PRIMARY KEY,
+        "name" TEXT NOT NULL,
+        "description" TEXT,
+        "category" TEXT,
+        "steps" JSONB NOT NULL DEFAULT '[]',
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "workflow_instances" (
+        "id" TEXT PRIMARY KEY,
+        "template_id" TEXT,
+        "name" TEXT NOT NULL,
+        "entity_type" TEXT,
+        "entity_id" TEXT,
+        "assigned_to_id" TEXT,
+        "status" TEXT NOT NULL DEFAULT 'active',
+        "current_step" INTEGER NOT NULL DEFAULT 0,
+        "total_steps" INTEGER NOT NULL DEFAULT 0,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "workflow_instances_entity_idx" ON "workflow_instances" ("entity_type","entity_id")`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "workflow_instance_id" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "workflow_step" INTEGER`).catch(() => {});
+    this.logger.log('Workflow engine tables ready');
+
+    // ── Web Push subscriptions ──
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "push_subscriptions" (
+        "id" TEXT PRIMARY KEY,
+        "user_id" TEXT NOT NULL,
+        "endpoint" TEXT NOT NULL UNIQUE,
+        "p256dh" TEXT NOT NULL,
+        "auth" TEXT NOT NULL,
+        "user_agent" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "push_subscriptions_user_idx" ON "push_subscriptions" ("user_id")`).catch(() => {});
+    this.logger.log('Push subscriptions table ready');
+
+    // ── Agency master enrichment fields ──
+    for (const col of [
+      `ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "marketing_materials" TEXT`,
+      `ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "promotions" TEXT`,
+      `ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "group_chat_link" TEXT`,
+      `ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "agreement_files" JSONB NOT NULL DEFAULT '[]'`,
+    ]) {
+      await this.$executeRawUnsafe(col).catch(() => {});
+    }
+    this.logger.log('Agency enrichment columns ready');
+
+    // ── Customer / Lead Management (CRM) ──
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "customer_leads" (
+        "id" TEXT PRIMARY KEY,
+        "name" TEXT NOT NULL,
+        "company_type" TEXT,
+        "language_tag" TEXT,
+        "primary_type" TEXT NOT NULL DEFAULT 'lead',
+        "status" TEXT NOT NULL DEFAULT 'active',
+        "owner_ids" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+        "owner_name" TEXT,
+        "deal_stages" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+        "interested_in" TEXT,
+        "source" TEXT,
+        "group" TEXT,
+        "classification" TEXT,
+        "tags" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+        "phone" TEXT, "mobile" TEXT, "email" TEXT,
+        "latitude" DOUBLE PRECISION, "longitude" DOUBLE PRECISION,
+        "satisfaction_score" INTEGER,
+        "next_follow_up_at" TIMESTAMP(3),
+        "last_contacted_at" TIMESTAMP(3),
+        "ongoing_appointments" INTEGER NOT NULL DEFAULT 0,
+        "ongoing_deals_closed" INTEGER NOT NULL DEFAULT 0,
+        "conversations_this_year" INTEGER NOT NULL DEFAULT 0,
+        "appointments_this_year" INTEGER NOT NULL DEFAULT 0,
+        "quotation_status" TEXT NOT NULL DEFAULT 'none',
+        "sales_order_status" TEXT NOT NULL DEFAULT 'none',
+        "deal_value" DOUBLE PRECISION,
+        "agency_id" TEXT, "agency_name" TEXT,
+        "venio_deal_no" TEXT UNIQUE,
+        "team_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "customer_leads_type_status_idx" ON "customer_leads" ("primary_type","status")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "customer_leads_followup_idx" ON "customer_leads" ("next_follow_up_at")`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "business_name_en" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "customer_records" (
+        "id" TEXT PRIMARY KEY,
+        "customer_lead_id" TEXT NOT NULL,
+        "kind" TEXT NOT NULL,
+        "data" JSONB NOT NULL DEFAULT '{}',
+        "status" TEXT,
+        "due_date" TIMESTAMP(3),
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "customer_records_lead_kind_idx" ON "customer_records" ("customer_lead_id","kind")`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_records" ADD COLUMN IF NOT EXISTS "edited_by_id" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_records" ADD COLUMN IF NOT EXISTS "edited_at" TIMESTAMP(3)`).catch(() => {});
+    this.logger.log('CustomerLead + records tables ready');
+
+    // Office Visit (Walk-in / Customer Visit Check-in with Photo)
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "office_visits" (
+        "id" TEXT NOT NULL,
+        "visit_no" TEXT NOT NULL,
+        "visit_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "customer_name" TEXT NOT NULL,
+        "customer_phone" TEXT,
+        "lead_id" TEXT,
+        "agency_id" TEXT,
+        "sale_id" TEXT,
+        "created_by_id" TEXT NOT NULL,
+        "purpose" TEXT NOT NULL DEFAULT 'walk_in',
+        "location" TEXT NOT NULL DEFAULT 'office',
+        "location_detail" TEXT,
+        "note" TEXT,
+        "result" TEXT,
+        "next_action" TEXT,
+        "next_visit_date" DATE,
+        "status" TEXT NOT NULL DEFAULT 'checked_in',
+        "photos" JSONB NOT NULL DEFAULT '[]',
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "office_visits_pkey" PRIMARY KEY ("id")
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "office_visits_visit_no_key" ON "office_visits"("visit_no")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "office_visits_sale_idx" ON "office_visits"("sale_id","visit_at")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "office_visits_agency_idx" ON "office_visits"("agency_id","visit_at")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "office_visits_visit_at_idx" ON "office_visits"("visit_at")`).catch(() => {});
+    // New Agency Visit fields (prospective agency name + how-did-you-hear channels)
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "new_agency_name" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "heard_channels" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
+    this.logger.log('OfficeVisit table ready');
+
+    // Agency Location Verification
+    await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "verification_status" TEXT DEFAULT 'not_verified'`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "last_verified_at" TIMESTAMP(3)`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "verified_by_id" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "verification_remark" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "agency_location_history" (
+        "id" TEXT NOT NULL,
+        "agency_id" TEXT NOT NULL,
+        "action" TEXT NOT NULL,
+        "old_latitude" DOUBLE PRECISION,
+        "old_longitude" DOUBLE PRECISION,
+        "new_latitude" DOUBLE PRECISION,
+        "new_longitude" DOUBLE PRECISION,
+        "distance_meters" INTEGER,
+        "status" TEXT,
+        "reason" TEXT,
+        "updated_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "agency_location_history_pkey" PRIMARY KEY ("id")
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "agency_location_history_agency_idx" ON "agency_location_history"("agency_id","created_at")`).catch(() => {});
+    this.logger.log('AgencyLocationHistory table ready');
+
+    // Telegram + WhatsApp notification links
+    await this.$executeRawUnsafe(`ALTER TABLE "employees" ADD COLUMN IF NOT EXISTS "telegram_chat_id" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "employees" ADD COLUMN IF NOT EXISTS "whatsapp_number" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "employees" ADD COLUMN IF NOT EXISTS "wecom_user_id" TEXT`).catch(() => {});
+    this.logger.log('Telegram/WhatsApp/WeCom columns ready');
+
+    // Venio Deals (import จาก Venio → DB)
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "venio_deals" (
+        "id" TEXT NOT NULL,
+        "deal_no" TEXT NOT NULL,
+        "name" TEXT,
+        "value" DOUBLE PRECISION NOT NULL DEFAULT 0,
+        "agency_code" TEXT,
+        "agency_id" TEXT,
+        "agency_name" TEXT,
+        "seller" TEXT,
+        "stage" TEXT,
+        "expected_close_date" TIMESTAMP(3),
+        "probability" DOUBLE PRECISION NOT NULL DEFAULT 0,
+        "notes" TEXT,
+        "synced_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "venio_deals_pkey" PRIMARY KEY ("id")
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "venio_deals_deal_no_key" ON "venio_deals"("deal_no")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "venio_deals_agency_idx" ON "venio_deals"("agency_id")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "venio_deals_stage_idx" ON "venio_deals"("stage")`).catch(() => {});
+    this.logger.log('VenioDeal table ready');
+
+    // one-time i18n cleanup — แปล in-app notification เก่าที่ยังเป็นไทย → English
+    // (records ที่ถูกส่งก่อน i18n fix); UPDATE เป็น idempotent กลายเป็น no-op หลังรันครั้งแรก
+    const nt: [string, string][] = [
+      ['🔴 Report ค้างเกินกำหนด', '🔴 Reports over SLA'],
+      ['⭐ มี Report ค้าง', '⭐ Pending reports'],
+      ['📋 ยังไม่ได้สร้างแผนวันนี้', '📋 No plan created today'],
+      ['⚠️ Sales ยังไม่สร้างแผนวันนี้', '⚠️ Sales has no plan today'],
+      ['📣 เรื่องถูกส่งต่อผู้จัดการ', '📣 Escalated to management'],
+      ['📊 ดีลที่ต้องดูแลวันนี้', '📊 Deals to follow up today'],
+    ];
+    for (const [th, en] of nt) {
+      await this.$executeRawUnsafe(
+        `UPDATE "in_app_notifications" SET "title" = $1 WHERE "title" = $2`, en, th,
+      ).catch(() => {});
+    }
+    // parametric titles/bodies — ใช้ regex แทนค่าพารามิเตอร์ (…) ด้วย LIKE
+    await this.$executeRawUnsafe(
+      `UPDATE "in_app_notifications" SET "title" = 'Tomorrow''s plan incomplete' WHERE "title" LIKE 'พรุ่งนี้แผนไม่ครบ%'`,
+    ).catch(() => {});
+    await this.$executeRawUnsafe(
+      `UPDATE "in_app_notifications" SET "body" = 'Please schedule your plans.' WHERE "body" LIKE 'กรุณาจัดตารางงาน%'`,
+    ).catch(() => {});
+    this.logger.log('i18n notification cleanup done');
+
+    // Daily Planning Compliance settings (single-row config)
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "daily_planning_compliance_settings" (
+        "id" TEXT PRIMARY KEY,
+        "min_sales" INTEGER NOT NULL DEFAULT 3,
+        "min_closer" INTEGER NOT NULL DEFAULT 3,
+        "check_time" TEXT NOT NULL DEFAULT '07:30',
+        "manager_time" TEXT NOT NULL DEFAULT '07:45',
+        "escalation_time" TEXT NOT NULL DEFAULT '08:00',
+        "enabled" BOOLEAN NOT NULL DEFAULT false,
+        "last_l1_date" TEXT,
+        "last_l2_date" TEXT,
+        "last_l3_date" TEXT,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(
+      `INSERT INTO "daily_planning_compliance_settings" ("id") VALUES ('singleton') ON CONFLICT ("id") DO NOTHING`,
+    ).catch(() => {});
+    this.logger.log('DailyPlanningComplianceSetting table ready');
+
+    // Original message fields on agencies (register contact)
+    await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "original_message" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "original_message_file" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "original_message_file_name" TEXT`).catch(() => {});
+
+    // Note field on customer leads (register contact)
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "note" TEXT`).catch(() => {});
+
+    // Venio import fields on agencies
+    for (const col of ['youtube TEXT', 'venio_code TEXT', 'tax_id TEXT', 'customer_alias TEXT', 'contact_name TEXT', 'contact_position TEXT', 'language TEXT', 'interested_in TEXT']) {
+      await this.$executeRawUnsafe(`ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "${col.split(' ')[0]}" ${col.split(' ')[1]}`).catch(() => {});
+    }
+
+    // Seed scheduled-notification settings (ให้เปิด/ปิดได้จากหน้า Notification Center)
+    // [notifType, label, cronTime, line]
+    const notifSeed: [string, string, string, boolean][] = [
+      ['visit_no_plan', 'No Plan Reminder', '0 9 * * *', false],
+      ['visit_escalate', 'Escalate No Plan', '0 10 * * *', false],
+      ['visit_sla', 'Pending Reports (SLA)', '0 14 * * *', false],
+      ['deal_digest', 'Deals to Follow Up', '5 8 * * *', false],
+      ['dpc_l1', 'Daily Planning · L1 Notify Sales', '30 7 * * *', true],
+      ['dpc_l2', 'Daily Planning · L2 Notify Manager', '45 7 * * *', true],
+      ['dpc_l3', 'Daily Planning · L3 Re-alert', '0 8 * * *', true],
+      ['plan_reminder', 'Plan Reminder', '0 17 * * *', true],
+      ['plan_escalation', 'Plan Escalation', '30 17 * * *', true],
+      ['contract_expiry', 'Contract Expiry Alert', '15 8 * * *', false],
+      ['daily_reminders', 'Daily Reminders (No visit / No sales)', '0 8 * * *', false],
+      ['pr_morning', 'PR Morning Alert', '30 8 * * *', false],
+      ['confirm_appointment', 'Confirm Appointment', '*/15 * * * *', true],
+      ['notif_daily', 'Daily Schedule Push', '0 8 * * *', true],
+      ['notif_summary', 'Evening Summary', '0 18 * * *', true],
+      ['notif_tomorrow', "Tomorrow's Plans", '0 19 * * *', true],
+      ['notif_underplanned', 'Underplanned Warning (<3)', '30 19 * * *', true],
+    ];
+    for (const [nt, label, cron, line] of notifSeed) {
+      await this.$executeRawUnsafe(
+        `INSERT INTO "notification_settings" ("id","notif_type","label","is_enabled","cron_time","channel_in_app","channel_push","channel_line","channel_email","channel_sms","updated_at")
+         VALUES ($1,$2,$3,true,$4,true,false,$5,false,false,CURRENT_TIMESTAMP) ON CONFLICT ("notif_type") DO NOTHING`,
+        nt, nt, label, cron, line,
+      ).catch(() => {});
+    }
+    this.logger.log('Scheduled notification settings seeded');
+
+    // ── Management task flow: สถานะใหม่ + ฟิลด์สำหรับ มอบหมาย→ทำ→ส่งตรวจ→อนุมัติ ──
+    for (const v of ['waiting', 'submitted']) {
+      await this.$executeRawUnsafe(`ALTER TYPE "TaskStatus" ADD VALUE IF NOT EXISTS '${v}'`).catch(() => {});
+    }
+    for (const [col, type] of [
+      ['checklist', 'JSONB DEFAULT \'[]\''], ['started_at', 'TIMESTAMP(3)'], ['submitted_at', 'TIMESTAMP(3)'],
+      ['approved_at', 'TIMESTAMP(3)'], ['approved_by_id', 'TEXT'], ['reject_reason', 'TEXT'],
+      ['project_name', 'TEXT'], ['unit_no', 'TEXT'],
+    ] as [string, string][]) {
+      await this.$executeRawUnsafe(`ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "${col}" ${type}`).catch(() => {});
+    }
+    this.logger.log('Management task fields ready');
+
+    // ── Legacy separation fields (customer_leads / bookings / agencies) ──
+    const legacyCols: [string, string][] = [
+      ['data_source', "TEXT DEFAULT 'system'"], ['data_scope', "TEXT DEFAULT 'operational'"],
+      ['report_eligible', 'BOOLEAN DEFAULT true'], ['import_batch_id', 'TEXT'],
+      ['imported_by_user_id', 'TEXT'],
+      ['imported_at', 'TIMESTAMP(3)'], ['original_created_at', 'TIMESTAMP(3)'],
+      ['external_record_id', 'TEXT'], ['activated_at', 'TIMESTAMP(3)'], ['activated_by_user_id', 'TEXT'],
+    ];
+    // รวมเป็น ALTER เดียวต่อตาราง — แยกทีละคอลัมน์ทำให้ migration timeout
+    const addCols = legacyCols.map(([c, t]) => `ADD COLUMN IF NOT EXISTS "${c}" ${t}`).join(', ');
+    for (const table of ['customer_leads', 'bookings', 'agencies']) {
+      await this.$executeRawUnsafe(`ALTER TABLE "${table}" ${addCols}`).catch(() => {});
+      await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "${table}_data_scope_idx" ON "${table}" ("data_scope")`).catch(() => {});
+      // เห็นเฉพาะผู้ import — index รองรับ query legacy ตามผู้นำเข้า
+      await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "${table}_scope_importer_idx" ON "${table}" ("data_scope", "imported_by_user_id")`).catch(() => {});
+    }
+    // ── Import Batch: บันทึกทุกครั้งที่ import (ใคร/ไฟล์อะไร/ผล) ──
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "import_batches" (
+        "id" TEXT PRIMARY KEY,
+        "entity" TEXT NOT NULL,
+        "source" TEXT NOT NULL,
+        "file_name" TEXT,
+        "imported_by_user_id" TEXT,
+        "total_count" INTEGER NOT NULL DEFAULT 0,
+        "created_count" INTEGER NOT NULL DEFAULT 0,
+        "updated_count" INTEGER NOT NULL DEFAULT 0,
+        "skipped_count" INTEGER NOT NULL DEFAULT 0,
+        "error_count" INTEGER NOT NULL DEFAULT 0,
+        "errors" JSONB,
+        "status" TEXT NOT NULL DEFAULT 'completed',
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "import_batches_entity_importer_idx" ON "import_batches" ("entity", "imported_by_user_id")`).catch(() => {});
+    this.logger.log('Legacy separation fields ready');
+
+    // ── Workflow Automation Engine (WF13 events + WF10 timeline) ──
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "workflow_events" (
+        "id" TEXT PRIMARY KEY, "type" TEXT NOT NULL, "entity" TEXT NOT NULL, "entity_id" TEXT NOT NULL,
+        "payload" JSONB, "actor_id" TEXT, "status" TEXT NOT NULL DEFAULT 'pending', "error" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "workflow_events_entity_idx" ON "workflow_events" ("entity", "entity_id")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "workflow_events_type_idx" ON "workflow_events" ("type", "created_at")`).catch(() => {});
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "deal_timeline" (
+        "id" TEXT PRIMARY KEY, "entity" TEXT NOT NULL, "entity_id" TEXT NOT NULL, "type" TEXT NOT NULL,
+        "message" TEXT NOT NULL, "meta" JSONB, "actor_id" TEXT, "actor_name" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "deal_timeline_entity_idx" ON "deal_timeline" ("entity", "entity_id", "created_at")`).catch(() => {});
+    this.logger.log('Workflow engine tables ready');
+
+    // ── Advertising Support Request (Campaign Module 1) ──
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "advertising_requests" (
+        "id" TEXT PRIMARY KEY, "request_no" TEXT UNIQUE NOT NULL, "agency_id" TEXT NOT NULL,
+        "campaign_name" TEXT, "campaign_type" TEXT, "objective" TEXT, "projects" TEXT[] DEFAULT '{}',
+        "budget_requested" DOUBLE PRECISION, "budget_approved" DOUBLE PRECISION, "budget_category" TEXT, "payment_method" TEXT,
+        "period_from" DATE, "period_to" DATE, "channels" JSONB, "target_audience" TEXT, "sales_expectation" TEXT,
+        "conversion_rate" TEXT, "ad_design" TEXT, "fee_amount" DOUBLE PRECISION, "fee_inclusive" BOOLEAN,
+        "stage" TEXT NOT NULL DEFAULT 'draft', "approvals" JSONB, "reject_reason" TEXT, "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "advertising_requests_stage_idx" ON "advertising_requests" ("stage")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "advertising_requests_agency_idx" ON "advertising_requests" ("agency_id")`).catch(() => {});
+    this.logger.log('Advertising request table ready');
+
+    // ── Advertising Modules 2–6: lifecycle sub-records + post-campaign evaluation ──
+    await this.$executeRawUnsafe(`ALTER TABLE "advertising_requests" ADD COLUMN IF NOT EXISTS "evaluation" JSONB`).catch(() => {});
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "advertising_entries" (
+        "id" TEXT PRIMARY KEY,
+        "request_id" TEXT NOT NULL,
+        "kind" TEXT NOT NULL,
+        "data" JSONB NOT NULL DEFAULT '{}',
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "advertising_entries_request_kind_idx" ON "advertising_entries" ("request_id", "kind")`).catch(() => {});
+    this.logger.log('Advertising entries table ready');
+
+    // ── ตรวจก่อนวางแผน (P): ADS / Promotion / Open-Close ──
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "agency_activity_marks" ADD COLUMN IF NOT EXISTS "pre_check" JSONB`,
+    ).catch(() => {});
+    this.logger.log('Matrix plan pre-check field ready');
+
+    // ── Deals: วันเริ่มต้นของข้อมูลที่ถือว่าใช้งานจริง ──
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "deals_settings" (
+        "id" TEXT PRIMARY KEY DEFAULT 'singleton',
+        "start_date" TEXT,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    // ค่าเริ่มต้น 2026-07-20 (จันทร์) ตามที่ Management กำหนด — แก้ได้ในหน้า Deals
+    await this.$executeRawUnsafe(
+      `INSERT INTO "deals_settings" ("id", "start_date", "updated_at")
+       VALUES ('singleton', '2026-07-20', CURRENT_TIMESTAMP)
+       ON CONFLICT ("id") DO NOTHING`,
+    ).catch(() => {});
+    this.logger.log('Deals start-date setting ready');
+
+    // ── ข้อมูล agency ที่บังคับตอนสร้างใหม่ (หัวข้อ 3-6) ──
+    await this.$executeRawUnsafe(`
+      ALTER TABLE "agencies"
+        ADD COLUMN IF NOT EXISTS "is_new_agency" BOOLEAN NOT NULL DEFAULT false,
+        ADD COLUMN IF NOT EXISTS "office_type" TEXT,
+        ADD COLUMN IF NOT EXISTS "photos" JSONB NOT NULL DEFAULT '[]'::jsonb,
+        ADD COLUMN IF NOT EXISTS "existing_relationship" TEXT
+    `).catch(() => {});
+    // agency เดิมที่มี physical office อยู่แล้ว เดาประเภทให้ก่อน ผู้ใช้แก้ทีหลังได้
+    await this.$executeRawUnsafe(
+      `UPDATE "agencies" SET "office_type" = 'physical_office'
+       WHERE "office_type" IS NULL AND "physical_office" = true`,
+    ).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "lead_type" TEXT`).catch(() => {});
+    // National ID / Tax ID ของ lead — ต้องไม่ซ้ำ (partial unique index: อนุญาต NULL ได้หลายแถว)
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "national_id" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(
+      `CREATE UNIQUE INDEX IF NOT EXISTS "customer_leads_national_id_key" ON "customer_leads" ("national_id") WHERE "national_id" IS NOT NULL`,
+    ).catch((e) => this.logger.warn(`national_id unique index skipped: ${e?.message ?? e}`));
+    // Help Request แนบไฟล์/สกรีนช็อต
+    await this.$executeRawUnsafe(`ALTER TABLE "help_requests" ADD COLUMN IF NOT EXISTS "attachments" JSONB NOT NULL DEFAULT '[]'`).catch(() => {});
+    // Deal report status (Follow-up/Report Status ที่ Sales เลือกเอง)
+    await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "report_status" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "quota_category" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "discussion_topics" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "customer_kind" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "appointment_status" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "brought_customer" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "interested_projects" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "sale_ids" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "interested_quota" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "deleted_at" TIMESTAMP(3)`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "delete_reason" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "deleted_by_id" TEXT`).catch(() => {});
+    // One-time move of the legacy single lead `note` into the per-lead conversation thread (now
+    // "General Note"). Atomic + idempotent: inserts one 'conversation' record per non-empty note
+    // (dated to the lead's creation, marked imported), then clears the source note so re-runs no-op.
+    await this.$executeRawUnsafe(`
+      WITH migrated AS (
+        INSERT INTO "customer_records" ("id", "customer_lead_id", "kind", "data", "created_at", "updated_at")
+        SELECT gen_random_uuid()::text, "id", 'conversation',
+               jsonb_build_object('note', "note", 'imported', true), "created_at", "created_at"
+        FROM "customer_leads" WHERE "note" IS NOT NULL AND btrim("note") <> ''
+        RETURNING "customer_lead_id"
+      )
+      UPDATE "customer_leads" SET "note" = NULL WHERE "id" IN (SELECT "customer_lead_id" FROM migrated)
+    `).catch(() => {});
+    // Align employee active status with the linked user — a deactivated user must not leave an active
+    // employee behind in staff pickers. Idempotent: only flips active employees of inactive users.
+    await this.$executeRawUnsafe(`UPDATE "employees" SET "is_active"=false WHERE "is_active"=true AND "user_id" IN (SELECT "id" FROM "users" WHERE "is_active"=false)`).catch(() => {});
+    // backfill saleIds from the legacy single saleId so existing assignments surface on My Day
+    await this.$executeRawUnsafe(`UPDATE "office_visits" SET "sale_ids" = ARRAY["sale_id"] WHERE "sale_id" IS NOT NULL AND ("sale_ids" IS NULL OR array_length("sale_ids",1) IS NULL)`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "interested_projects" TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
+    // Online-lead contact channel (registration) — powers the CRM 360 channel breakdown. Additive/nullable.
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "online_channel" TEXT`).catch(() => {});
+    // Office-visit online contact channel (prefilled from the online lead on Convert) — CRM 360 Online Lead Channels.
+    await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "online_channel" TEXT`).catch(() => {});
+    // Per-deal customer source + repeat marker (Customer Repeat feature). Additive/nullable.
+    await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "customer_source" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "is_repeat" BOOLEAN NOT NULL DEFAULT false`).catch(() => {});
+    // Normalize the 'Love It' project-name variants (LOVEIT / Love it / …) to the canonical 'Love It'
+    // across bookings (scalar projectName + the interestedProjects array). Idempotent: only rows still
+    // holding a variant are touched. Match = case-insensitive, spaces ignored, so only exact Love-It
+    // variants are affected (never e.g. "Love It Villa").
+    await this.$executeRawUnsafe(`UPDATE "bookings" SET "project_name"='Love It' WHERE "project_name" IS NOT NULL AND lower(replace("project_name",' ',''))='loveit' AND "project_name"<>'Love It'`).catch(() => {});
+    await this.$executeRawUnsafe(`UPDATE "bookings" SET "interested_projects" = ARRAY(SELECT CASE WHEN lower(replace(x,' ',''))='loveit' THEN 'Love It' ELSE x END FROM unnest("interested_projects") AS x) WHERE EXISTS (SELECT 1 FROM unnest("interested_projects") AS x WHERE lower(replace(x,' ',''))='loveit' AND x<>'Love It')`).catch(() => {});
+    await this.$executeRawUnsafe(`ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "booking_synced_at" TIMESTAMP(3)`).catch(() => {});
+    // Staff Calendar — ตารางงาน/วันหยุดพนักงาน
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "staff_schedules" (
+        "id" TEXT PRIMARY KEY,
+        "employee_id" TEXT NOT NULL,
+        "date" DATE NOT NULL,
+        "type" TEXT NOT NULL DEFAULT 'working',
+        "start_time" TEXT,
+        "end_time" TEXT,
+        "note" TEXT,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "staff_schedules_date_idx" ON "staff_schedules" ("date")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "staff_schedules_employee_idx" ON "staff_schedules" ("employee_id")`).catch(() => {});
+    // Report status ฝั่ง Lead ด้วย (Sales ตั้งได้จากหน้า Lead / Visit report)
+    await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "report_status" TEXT`).catch(() => {});
+    // Lead Qualification 5 หัวข้อ
+    for (const col of ['qual_budget', 'qual_project', 'qual_unit_type', 'qual_timeline', 'qual_purpose']) {
+      await this.$executeRawUnsafe(`ALTER TABLE "customer_leads" ADD COLUMN IF NOT EXISTS "${col}" TEXT`).catch(() => {});
+    }
+    this.logger.log('Agency profile fields ready');
+
+    // ── People structure: Department / Position / Zone + ฟิลด์ใหม่ของ Employee ──
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "departments" ADD COLUMN IF NOT EXISTS "sort_order" INTEGER NOT NULL DEFAULT 0`,
+    ).catch(() => {});
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "job_positions" (
+        "id" TEXT PRIMARY KEY,
+        "code" TEXT NOT NULL UNIQUE,
+        "name" TEXT NOT NULL,
+        "department_id" TEXT,
+        "sort_order" INTEGER NOT NULL DEFAULT 0,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "work_zones" (
+        "id" TEXT PRIMARY KEY,
+        "code" TEXT NOT NULL UNIQUE,
+        "name" TEXT NOT NULL,
+        "sort_order" INTEGER NOT NULL DEFAULT 0,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`
+      ALTER TABLE "employees"
+        ADD COLUMN IF NOT EXISTS "nickname" TEXT,
+        ADD COLUMN IF NOT EXISTS "photo_url" TEXT,
+        ADD COLUMN IF NOT EXISTS "department_id" TEXT,
+        ADD COLUMN IF NOT EXISTS "position_id" TEXT,
+        ADD COLUMN IF NOT EXISTS "zone_id" TEXT,
+        ADD COLUMN IF NOT EXISTS "reports_to_id" TEXT,
+        ADD COLUMN IF NOT EXISTS "permissions" JSONB NOT NULL DEFAULT '{}'::jsonb
+    `).catch(() => {});
+    for (const [col, idx] of [['department_id', 'employees_department_id_idx'],
+      ['position_id', 'employees_position_id_idx'], ['zone_id', 'employees_zone_id_idx']]) {
+      await this.$executeRawUnsafe(
+        `CREATE INDEX IF NOT EXISTS "${idx}" ON "employees" ("${col}")`,
+      ).catch(() => {});
+    }
+    await this.seedPeopleMasterData();
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "agency_transfer_requests" (
+        "id" TEXT PRIMARY KEY,
+        "agency_id" TEXT NOT NULL,
+        "from_employee_id" TEXT,
+        "to_employee_id" TEXT NOT NULL,
+        "requested_by_id" TEXT NOT NULL,
+        "reason" TEXT,
+        "kind" TEXT NOT NULL DEFAULT 'transfer',
+        "status" TEXT NOT NULL DEFAULT 'pending',
+        "decided_by_id" TEXT,
+        "decided_at" TIMESTAMP(3),
+        "decision_note" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "atr_status_idx" ON "agency_transfer_requests" ("status")`).catch(() => {});
+    this.logger.log('Agency transfer requests ready');
+    this.logger.log('People structure (department/position/zone) ready');
+
+    // CTN Booking integration: the outbound queue and the inbound dedup log.
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "ctn_outbox" (
+        "id" TEXT NOT NULL,
+        "event_type" TEXT NOT NULL,
+        "payload" JSONB NOT NULL,
+        "status" TEXT NOT NULL DEFAULT 'pending',
+        "attempts" INTEGER NOT NULL DEFAULT 0,
+        "last_error" TEXT,
+        "next_attempt_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "processed_at" TIMESTAMP(3),
+        CONSTRAINT "ctn_outbox_pkey" PRIMARY KEY ("id")
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(
+      `CREATE INDEX IF NOT EXISTS "ctn_outbox_status_idx" ON "ctn_outbox" ("status", "next_attempt_at")`,
+    ).catch(() => {});
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "ctn_inbox" (
+        "id" TEXT NOT NULL,
+        "external_event_id" TEXT NOT NULL,
+        "event_type" TEXT NOT NULL,
+        "payload" JSONB NOT NULL,
+        "received_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "ctn_inbox_pkey" PRIMARY KEY ("id")
+      )`).catch(() => {});
+    await this.$executeRawUnsafe(
+      `CREATE UNIQUE INDEX IF NOT EXISTS "ctn_inbox_external_event_id_key" ON "ctn_inbox" ("external_event_id")`,
+    ).catch(() => {});
+    this.logger.log('CTN Booking integration tables ready');
+
+    // Quota value rename: 'Sub-Ing-Sis' → 'Sap-Ing-Sith' (stored value in office_visits + bookings).
+    // Idempotent: no-op once existing rows are migrated. Code constants use the new spelling, so old
+    // rows must be updated or they'd drop out of the CRM 360 Demand chart / show blank in dropdowns.
+    await this.$executeRawUnsafe(
+      `UPDATE "office_visits" SET "interested_quota" = 'Sap-Ing-Sith' WHERE "interested_quota" = 'Sub-Ing-Sis'`,
+    ).catch(() => {});
+    await this.$executeRawUnsafe(
+      `UPDATE "bookings" SET "quota_category" = 'Sap-Ing-Sith' WHERE "quota_category" = 'Sub-Ing-Sis'`,
+    ).catch(() => {});
+    this.logger.log('Quota rename Sub-Ing-Sis → Sap-Ing-Sith done');
+
+    // ── Agency Promotion Management ─────────────────────────────
+    await this.ensureAgencyPromotionTables();
+
+    // ── respond.io integration (read-only mirror tables) ─────────
+    await this.ensureRespondIoTables();
+
+    // ── LINE Contacts & Audience Management ──────────────────────
+    await this.ensureLineContactTables();
+
+    // ── Agency Onboarding (7 phases) ─────────────────────────────
+    await this.ensureAgencyOnboardingTables();
+
+    // ── Omnichannel Overview (daily rollup) ──────────────────────
+    await this.ensureOmnichannelTables();
+
+    // ── Multi-Location Inventory (Baseline v1.0 · module 3) ──────
+    await this.ensureInventoryTables();
+
+    // ── Purchase Request → stock receipt (Baseline v1.0 · module 2) ──
+    await this.ensurePrStockColumns();
+
+    // ── Brochure Distribution (Baseline v1.0 · module 4) ─────────
+    await this.ensureDistributionTables();
+
+    // ── Construction Schedule Update (Baseline v1.0 · module 1) ──
+    await this.ensureConstructionTables();
+
+    // ── Promotion Selling Quota (Baseline v1.0 · module 5) ───────
+    await this.ensureQuotaTables();
+
+    // ── Internal / External promotion messages (Baseline v1.0 · module 6) ──
+    await this.ensurePromotionMessageTables();
+
+    // ── SOP → Training & Test (Baseline v1.0 · module 7) ─────────
+    await this.ensureTrainingTestTables();
+
+    // ── Notification outbox (Baseline v1.0 · module 8) ───────────
+    await this.ensureNotificationOutboxTables();
+
+    // ── LINE OA rich menus (staff / agency / default) ─────────────
+    await this.ensureLineRichMenuTables();
+
+    // ── Phase 1 · Core Sales Architecture — Holding + Reservation merge ──
+    await this.applyHoldingReservationMerge();
+
+    // ── Phase 2 · Financial — payment plans, schedules, transactions, reminders ──
+    await this.ensurePaymentTables();
+
+    // ── Phase 3 · Commission — per-deal entries, their events, and the basis columns ──
+    await this.ensureCommissionTables();
+
+    // ── Phase 4 · Visit — six nullable columns on office_visits ──
+    await this.ensureVisitColumns();
+  }
+
+  /**
+   * Phase 4: six nullable columns on `office_visits`, and nothing else.
+   *
+   * `office_visits` has the widest read surface in the project — 154 references across 26 files — so
+   * this migration adds columns and touches nothing that already exists. Every one is nullable, so
+   * all 26 readers keep working unchanged, and `visit_plans` / `visit_checkins` / `visit_reports`
+   * are not altered at all: planned field visits behave exactly as they did yesterday.
+   *
+   * There is deliberately NO backfill of `visit_type` from `purpose`. `purpose` is a free-text field
+   * that carries office entry-type tokens alongside real purposes; guessing a type from it would put
+   * visits into buckets nobody chose, and a report would then count them. A visit without a type is
+   * shown as "Not set" until someone says what it was.
+   *
+   * To undo: roll the container back — the columns simply stop being read. Or, if they must go:
+   *   ALTER TABLE "office_visits"
+   *     DROP COLUMN "visit_type", DROP COLUMN "project_id", DROP COLUMN "unit_no",
+   *     DROP COLUMN "agency_staff_id", DROP COLUMN "feedback", DROP COLUMN "booking_id";
+   */
+  private async ensureVisitColumns() {
+    for (const col of [
+      `ADD COLUMN IF NOT EXISTS "visit_type" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "project_id" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "unit_no" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "agency_staff_id" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "feedback" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "booking_id" TEXT`,
+    ]) {
+      await this.$executeRawUnsafe(`ALTER TABLE "office_visits" ${col}`).catch(() => {});
+    }
+    await this.$executeRawUnsafe(
+      `CREATE INDEX IF NOT EXISTS "office_visits_visit_type_visit_at_idx" ON "office_visits"("visit_type","visit_at")`,
+    ).catch(() => {});
+    await this.$executeRawUnsafe(
+      `CREATE INDEX IF NOT EXISTS "office_visits_booking_id_idx" ON "office_visits"("booking_id")`,
+    ).catch(() => {});
+    this.logger.log('Visit columns ready');
+  }
+
+  /**
+   * Phase 3: the two commission tables and the four nullable columns the basis needs.
+   *
+   * Additive only. `agency_commissions` — the monthly total per agency — is not touched, and neither
+   * is `bookings.commission_pct`, which stays for compatibility while the real entries move to
+   * `deal_commissions`. Every statement is CREATE/ALTER ... IF NOT EXISTS, so a re-run or a second
+   * instance booting is harmless.
+   *
+   * Two of these statements set data, and both are deliberate:
+   *   · the flag is SEEDED only for the promotion types that settle it. marketing_support,
+   *     special_unit and custom stay NULL, because null means "nobody has decided", not false, and
+   *     reading it as false would quietly inflate every commission basis.
+   *   · every existing deal gets promotion_value = 0 WITH A MARKER LINE saying it was assumed at
+   *     migration and never reviewed — so nobody later reads an old deal as having had no promotion
+   *     when the truth is that nobody checked.
+   *
+   * To undo: the columns can be left in place (nothing else reads them), or
+   *   ALTER TABLE "bookings" DROP COLUMN "promotion_value", DROP COLUMN "promotion_value_items";
+   *   ALTER TABLE "promotions" DROP COLUMN "reduces_commission_basis";
+   *   ALTER TABLE "agency_promotions" DROP COLUMN "reduces_commission_basis";
+   *   DROP TABLE "deal_commission_events", "deal_commissions";
+   */
+  private async ensureCommissionTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "deal_commissions" (
+        "id" TEXT PRIMARY KEY,
+        "booking_id" TEXT NOT NULL,
+        "recipient_type" TEXT NOT NULL,
+        "recipient_id" TEXT,
+        "recipient_name" TEXT NOT NULL,
+        "basis_type" TEXT NOT NULL,
+        "basis_amount" DOUBLE PRECISION NOT NULL,
+        "rate_pct" DOUBLE PRECISION,
+        "fixed_amount" DOUBLE PRECISION,
+        "amount" DOUBLE PRECISION NOT NULL,
+        "status" TEXT NOT NULL DEFAULT 'calculated',
+        "note" TEXT,
+        "parent_id" TEXT,
+        "adjustment_of_id" TEXT,
+        "is_adjustment" BOOLEAN NOT NULL DEFAULT false,
+        "calculated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "submitted_at" TIMESTAMP(3),
+        "approved_by_id" TEXT,
+        "approved_at" TIMESTAMP(3),
+        "paid_at" DATE,
+        "payment_ref" TEXT,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "deal_commissions_booking_id_idx" ON "deal_commissions"("booking_id")`,
+      `CREATE INDEX IF NOT EXISTS "deal_commissions_status_idx" ON "deal_commissions"("status")`,
+      `CREATE INDEX IF NOT EXISTS "deal_commissions_recipient_type_recipient_id_idx" ON "deal_commissions"("recipient_type","recipient_id")`,
+
+      `CREATE TABLE IF NOT EXISTS "deal_commission_events" (
+        "id" TEXT PRIMARY KEY,
+        "commission_id" TEXT NOT NULL,
+        "booking_id" TEXT NOT NULL,
+        "action" TEXT NOT NULL,
+        "from_status" TEXT,
+        "to_status" TEXT,
+        "old_amount" DOUBLE PRECISION,
+        "new_amount" DOUBLE PRECISION,
+        "reason" TEXT,
+        "actor_id" TEXT,
+        "actor_name" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "deal_commission_events_commission_id_fkey"
+          FOREIGN KEY ("commission_id") REFERENCES "deal_commissions"("id") ON DELETE RESTRICT
+      )`,
+      `CREATE INDEX IF NOT EXISTS "deal_commission_events_commission_id_created_at_idx" ON "deal_commission_events"("commission_id","created_at")`,
+      `CREATE INDEX IF NOT EXISTS "deal_commission_events_booking_id_idx" ON "deal_commission_events"("booking_id")`,
+
+      // the four new columns — nothing existing is altered
+      `ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "promotion_value" DOUBLE PRECISION`,
+      `ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "promotion_value_items" JSONB`,
+      `ALTER TABLE "promotions" ADD COLUMN IF NOT EXISTS "reduces_commission_basis" BOOLEAN`,
+      `ALTER TABLE "agency_promotions" ADD COLUMN IF NOT EXISTS "reduces_commission_basis" BOOLEAN`,
+
+      // seed the flag ONLY where the promotion type settles it
+      `UPDATE "agency_promotions" SET "reduces_commission_basis" = true
+        WHERE "promotion_type" IN ('cash_back','cash_bonus') AND "reduces_commission_basis" IS NULL`,
+      `UPDATE "agency_promotions" SET "reduces_commission_basis" = false
+        WHERE "promotion_type" IN ('additional_commission','fixed_commission') AND "reduces_commission_basis" IS NULL`,
+      // marketing_support · special_unit · custom stay NULL on purpose — the wizard asks once
+
+      // existing deals: 0, with a marker so an assumption is never mistaken for a checked figure
+      `UPDATE "bookings"
+          SET "promotion_value" = 0,
+              "promotion_value_items" = '[{"source":"backfill","label":"Assumed at migration","amount":0,"reducesBasis":true,"included":true,"reason":"assumed at migration, never reviewed"}]'::jsonb
+        WHERE "promotion_value" IS NULL`,
+    ];
+    for (const sql of stmts) await this.$executeRawUnsafe(sql).catch(() => {});
+    this.logger.log('Commission tables ready');
+  }
+
+  /**
+   * Phase 2: the five financial tables, plus the reminder ledger that makes "never twice" a database
+   * guarantee rather than a hopeful check in code. Every statement is CREATE ... IF NOT EXISTS, so a
+   * re-run (or a second instance booting) is harmless, and nothing existing is read or altered.
+   *
+   * These tables declare real FOREIGN KEYS between themselves — the one deliberate exception to this
+   * schema's no-relations convention (design CODE_AUDIT §1), because an orphaned payment row is worse
+   * than an inconsistent convention. Links out to `bookings`, `projects` and `users` stay plain id
+   * columns: adding a constraint to a live table would change how that table deletes, and this phase
+   * changes nothing that already exists.
+   *
+   * To undo this release the tables can simply be left in place — nothing else reads them. Only if
+   * they must truly go, and in this order:
+   *   DROP TABLE "deal_payment_reminders", "deal_payment_transactions", "deal_payment_schedules",
+   *              "deal_payment_plan_snapshots", "payment_plan_master_items", "payment_plan_masters";
+   */
+  private async ensurePaymentTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "payment_plan_masters" (
+        "id" TEXT PRIMARY KEY,
+        "project_id" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "description" TEXT,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "payment_plan_masters_project_id_name_key" ON "payment_plan_masters"("project_id","name")`,
+      `CREATE INDEX IF NOT EXISTS "payment_plan_masters_project_id_is_active_idx" ON "payment_plan_masters"("project_id","is_active")`,
+
+      `CREATE TABLE IF NOT EXISTS "payment_plan_master_items" (
+        "id" TEXT PRIMARY KEY,
+        "plan_id" TEXT NOT NULL,
+        "seq" INTEGER NOT NULL,
+        "label" TEXT NOT NULL,
+        "kind" TEXT NOT NULL DEFAULT 'installment',
+        "amount_type" TEXT NOT NULL DEFAULT 'fixed',
+        "amount" DOUBLE PRECISION,
+        "percent" DOUBLE PRECISION,
+        "due_basis" TEXT NOT NULL DEFAULT 'anchor',
+        "due_offset_days" INTEGER NOT NULL DEFAULT 0,
+        "due_offset_months" INTEGER NOT NULL DEFAULT 0,
+        "due_date" DATE,
+        "repeat" INTEGER NOT NULL DEFAULT 1,
+        "repeat_every_months" INTEGER NOT NULL DEFAULT 1,
+        "note" TEXT,
+        CONSTRAINT "payment_plan_master_items_plan_id_fkey"
+          FOREIGN KEY ("plan_id") REFERENCES "payment_plan_masters"("id") ON DELETE CASCADE
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "payment_plan_master_items_plan_id_seq_key" ON "payment_plan_master_items"("plan_id","seq")`,
+
+      `CREATE TABLE IF NOT EXISTS "deal_payment_plan_snapshots" (
+        "id" TEXT PRIMARY KEY,
+        "booking_id" TEXT NOT NULL,
+        "plan_id" TEXT,
+        "plan_name" TEXT NOT NULL,
+        "items" JSONB NOT NULL,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      // one snapshot per deal, enforced by the database — "write once" has to survive a double click
+      `CREATE UNIQUE INDEX IF NOT EXISTS "deal_payment_plan_snapshots_booking_id_key" ON "deal_payment_plan_snapshots"("booking_id")`,
+
+      `CREATE TABLE IF NOT EXISTS "deal_payment_schedules" (
+        "id" TEXT PRIMARY KEY,
+        "booking_id" TEXT NOT NULL,
+        "snapshot_id" TEXT,
+        "seq" INTEGER NOT NULL,
+        "label" TEXT NOT NULL,
+        "kind" TEXT NOT NULL DEFAULT 'installment',
+        "due_date" DATE,
+        "amount" DOUBLE PRECISION NOT NULL,
+        "note" TEXT,
+        "cancelled_at" TIMESTAMP(3),
+        "cancelled_by_id" TEXT,
+        "cancel_reason" TEXT,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "deal_payment_schedules_snapshot_id_fkey"
+          FOREIGN KEY ("snapshot_id") REFERENCES "deal_payment_plan_snapshots"("id") ON DELETE SET NULL
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "deal_payment_schedules_booking_id_seq_key" ON "deal_payment_schedules"("booking_id","seq")`,
+      `CREATE INDEX IF NOT EXISTS "deal_payment_schedules_booking_id_idx" ON "deal_payment_schedules"("booking_id")`,
+      `CREATE INDEX IF NOT EXISTS "deal_payment_schedules_due_date_idx" ON "deal_payment_schedules"("due_date")`,
+
+      `CREATE TABLE IF NOT EXISTS "deal_payment_transactions" (
+        "id" TEXT PRIMARY KEY,
+        "schedule_id" TEXT NOT NULL,
+        "booking_id" TEXT NOT NULL,
+        "kind" TEXT NOT NULL DEFAULT 'payment',
+        "amount" DOUBLE PRECISION NOT NULL,
+        "paid_at" DATE NOT NULL,
+        "method" TEXT,
+        "reference_no" TEXT,
+        "receipt_path" TEXT,
+        "remark" TEXT,
+        "reason" TEXT,
+        "reversal_of_id" TEXT,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "deal_payment_transactions_schedule_id_fkey"
+          FOREIGN KEY ("schedule_id") REFERENCES "deal_payment_schedules"("id") ON DELETE RESTRICT
+      )`,
+      `CREATE INDEX IF NOT EXISTS "deal_payment_transactions_booking_id_idx" ON "deal_payment_transactions"("booking_id")`,
+      `CREATE INDEX IF NOT EXISTS "deal_payment_transactions_schedule_id_idx" ON "deal_payment_transactions"("schedule_id")`,
+      `CREATE INDEX IF NOT EXISTS "deal_payment_transactions_paid_at_idx" ON "deal_payment_transactions"("paid_at")`,
+
+      `CREATE TABLE IF NOT EXISTS "deal_payment_reminders" (
+        "id" TEXT PRIMARY KEY,
+        "schedule_id" TEXT NOT NULL,
+        "booking_id" TEXT NOT NULL,
+        "kind" TEXT NOT NULL,
+        "remind_on" DATE NOT NULL,
+        "task_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "deal_payment_reminders_schedule_id_fkey"
+          FOREIGN KEY ("schedule_id") REFERENCES "deal_payment_schedules"("id") ON DELETE RESTRICT
+      )`,
+      // the whole "a reminder must never fire twice" rule, in one line of DDL
+      `CREATE UNIQUE INDEX IF NOT EXISTS "deal_payment_reminders_schedule_id_kind_remind_on_key" ON "deal_payment_reminders"("schedule_id","kind","remind_on")`,
+      `CREATE INDEX IF NOT EXISTS "deal_payment_reminders_booking_id_idx" ON "deal_payment_reminders"("booking_id")`,
+    ];
+    for (const sql of stmts) await this.$executeRawUnsafe(sql).catch(() => {});
+    this.logger.log('Payment tables ready');
+  }
+
+  /**
+   * Phase 1: merge the Holding and Reservation funnel stages into `holding_reservation`, keeping
+   * which one each deal was in `sub_status` so every report can still show two columns.
+   *
+   * THE ORDER IS THE WHOLE POINT. `sub_status` must be completely populated BEFORE `status` is
+   * remapped: afterwards there is no way to tell a Holding row from a Reservation row, and no way
+   * to get it back. Every statement is idempotent, so a re-run (or a second instance booting) is
+   * harmless.
+   *
+   * Recovery, if this release has to be undone (also in design DEPLOY_IMPACT.md):
+   *   UPDATE bookings SET status = CASE sub_status WHEN 'reservation' THEN 'reserve' ELSE 'holding' END
+   *    WHERE status = 'holding_reservation';
+   *   UPDATE deal_stages SET is_active = true  WHERE key IN ('holding','reserve');
+   *   UPDATE deal_stages SET is_active = false WHERE key = 'holding_reservation';
+   */
+  private async applyHoldingReservationMerge() {
+    // 1) status-change history — insert only, a past row is never updated
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "lead_status_history" (
+        "id" TEXT PRIMARY KEY,
+        "booking_id" TEXT NOT NULL,
+        "lead_id" TEXT,
+        "old_stage" TEXT,
+        "old_sub_status" TEXT,
+        "new_stage" TEXT NOT NULL,
+        "new_sub_status" TEXT,
+        "reason" TEXT,
+        "changed_by_id" TEXT,
+        "changed_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "lead_status_history_booking_idx" ON "lead_status_history"("booking_id","changed_at")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "lead_status_history_lead_idx" ON "lead_status_history"("lead_id")`).catch(() => {});
+
+    // 2) new columns only — nothing existing is touched
+    for (const col of [
+      `ADD COLUMN IF NOT EXISTS "funnel_stage" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "sub_status" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "unit_id" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "contract_date" DATE`,
+      `ADD COLUMN IF NOT EXISTS "contract_no" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "special_request" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "contract_file_url" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "sold_at" TIMESTAMP(3)`,
+    ]) {
+      await this.$executeRawUnsafe(`ALTER TABLE "bookings" ${col}`).catch(() => {});
+    }
+
+    // 3) fill the new columns from the current status — BEFORE step 4, always
+    await this.$executeRawUnsafe(`
+      UPDATE "bookings" SET "funnel_stage" = 'holding_reservation', "sub_status" = 'holding'
+       WHERE "status" = 'holding' AND "funnel_stage" IS NULL
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`
+      UPDATE "bookings" SET "funnel_stage" = 'holding_reservation', "sub_status" = 'reservation'
+       WHERE "status" = 'reserve' AND "funnel_stage" IS NULL
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`UPDATE "bookings" SET "funnel_stage" = "status" WHERE "funnel_stage" IS NULL`).catch(() => {});
+
+    // 4) only now move status onto the merged stage — and only if step 3 left nothing behind
+    const pending = await this.$queryRawUnsafe<{ n: bigint }[]>(`
+      SELECT COUNT(*)::bigint AS n FROM "bookings"
+       WHERE "status" IN ('holding','reserve') AND ("sub_status" IS NULL OR "sub_status" = '')
+    `).catch(() => [{ n: BigInt(1) }]);
+    if (Number(pending?.[0]?.n ?? 1) > 0) {
+      this.logger.error('Holding/Reservation merge STOPPED: sub_status is not fully populated — status left untouched');
+      return;
+    }
+    await this.$executeRawUnsafe(`
+      UPDATE "bookings" SET "status" = 'holding_reservation' WHERE "status" IN ('holding','reserve')
+    `).catch(() => {});
+
+    // the column default must not point at a retired stage either (raw inserts)
+    await this.$executeRawUnsafe(`ALTER TABLE "bookings" ALTER COLUMN "status" SET DEFAULT 'holding_reservation'`).catch(() => {});
+
+    // 5) retire the old stages — never delete them, old rows still join for the label
+    await this.$executeRawUnsafe(`UPDATE "deal_stages" SET "is_active" = false WHERE "key" IN ('holding','reserve')`).catch(() => {});
+
+    const left = await this.$queryRawUnsafe<{ n: bigint }[]>(`
+      SELECT COUNT(*)::bigint AS n FROM "bookings"
+       WHERE "funnel_stage" = 'holding_reservation' AND ("sub_status" IS NULL OR "sub_status" = '')
+    `).catch(() => []);
+    const orphan = Number(left?.[0]?.n ?? 0);
+    if (orphan > 0) this.logger.error(`Holding/Reservation merge: ${orphan} row(s) have no sub_status`);
+    this.logger.log('Holding/Reservation merge ready');
+  }
+
+  /**
+   * LINE rich menu state. `line_rich_menus` = the menu currently published per audience;
+   * `line_rich_menu_links` = what we last linked for each LINE user, so a reconcile only sends
+   * the differences to LINE instead of re-linking everyone.
+   */
+  private async ensureLineRichMenuTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "line_rich_menus" (
+        "audience" TEXT PRIMARY KEY,
+        "rich_menu_id" TEXT NOT NULL,
+        "image_sha" TEXT,
+        "published_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "published_by_id" TEXT
+      )`,
+      `CREATE TABLE IF NOT EXISTS "line_rich_menu_links" (
+        "line_user_id" TEXT PRIMARY KEY,
+        "audience" TEXT NOT NULL,
+        "rich_menu_id" TEXT NOT NULL,
+        "linked_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('LINE rich menu tables ready');
+  }
+
+  /**
+   * notification event / role-default / user-pref / outbox tables (module 8).
+   * The outbox's UNIQUE(event_key, target_user_id, ref_id) is what makes a
+   * duplicate send impossible even with overlapping schedulers.
+   */
+  private async ensureNotificationOutboxTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "notification_events" (
+        "id" TEXT PRIMARY KEY,
+        "group_key" TEXT NOT NULL,
+        "label" TEXT NOT NULL,
+        "description" TEXT,
+        "default_system" BOOLEAN NOT NULL DEFAULT true,
+        "default_line" BOOLEAN NOT NULL DEFAULT false,
+        "default_email" BOOLEAN NOT NULL DEFAULT false,
+        "sort_order" INTEGER NOT NULL DEFAULT 0
+      )`,
+      `CREATE INDEX IF NOT EXISTS "notification_events_group_idx" ON "notification_events"("group_key")`,
+      `CREATE TABLE IF NOT EXISTS "notification_role_defaults" (
+        "id" TEXT PRIMARY KEY,
+        "role" TEXT NOT NULL, "event_key" TEXT NOT NULL,
+        "system" BOOLEAN NOT NULL DEFAULT true, "line" BOOLEAN NOT NULL DEFAULT false, "email" BOOLEAN NOT NULL DEFAULT false
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "notification_role_defaults_role_event_key" ON "notification_role_defaults"("role","event_key")`,
+      `CREATE TABLE IF NOT EXISTS "notification_user_prefs" (
+        "id" TEXT PRIMARY KEY,
+        "user_id" TEXT NOT NULL, "event_key" TEXT NOT NULL,
+        "system" BOOLEAN NOT NULL DEFAULT true, "line" BOOLEAN NOT NULL DEFAULT false, "email" BOOLEAN NOT NULL DEFAULT false
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "notification_user_prefs_user_event_key" ON "notification_user_prefs"("user_id","event_key")`,
+      `CREATE TABLE IF NOT EXISTS "notification_outbox" (
+        "id" TEXT PRIMARY KEY,
+        "event_key" TEXT NOT NULL,
+        "target_user_id" TEXT NOT NULL,
+        "ref_id" TEXT NOT NULL,
+        "title" TEXT NOT NULL, "body" TEXT NOT NULL, "link" TEXT,
+        "channels" TEXT[] DEFAULT '{}',
+        "system_sent" BOOLEAN NOT NULL DEFAULT false,
+        "line_sent" BOOLEAN NOT NULL DEFAULT false,
+        "email_sent" BOOLEAN NOT NULL DEFAULT false,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      // the anti-duplicate guarantee — DB level, not code
+      `CREATE UNIQUE INDEX IF NOT EXISTS "notification_outbox_event_target_ref_key" ON "notification_outbox"("event_key","target_user_id","ref_id")`,
+      `CREATE INDEX IF NOT EXISTS "notification_outbox_target_created_idx" ON "notification_outbox"("target_user_id","created_at")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    await this.seedNotificationEvents().catch(() => {});
+    this.logger.log('Notification outbox tables ready');
+  }
+
+  /** Upsert the 28-event catalogue so the settings screen always has labels/defaults. */
+  private async seedNotificationEvents() {
+    // require lazily to avoid a circular import at module init
+    const { NOTIFICATION_EVENTS } = await import('../notification-outbox/events');
+    for (const [i, e] of NOTIFICATION_EVENTS.entries()) {
+      await this.$executeRawUnsafe(
+        `INSERT INTO "notification_events" ("id","group_key","label","description","default_system","default_line","default_email","sort_order")
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+         ON CONFLICT ("id") DO UPDATE SET "group_key"=EXCLUDED."group_key","label"=EXCLUDED."label","sort_order"=EXCLUDED."sort_order"`,
+        e.key, e.group, e.label, e.description ?? null,
+        e.defaultSystem !== false, !!e.defaultLine, !!e.defaultEmail, i,
+      ).catch(() => {});
+    }
+  }
+
+  /** training-course / question / assignment / attempt tables (module 7). TrainingRecord is not touched. */
+  private async ensureTrainingTestTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "training_courses" (
+        "id" TEXT PRIMARY KEY,
+        "title" TEXT NOT NULL,
+        "source_type" TEXT NOT NULL DEFAULT 'sop',
+        "source_ref" TEXT,
+        "material" TEXT NOT NULL,
+        "version" INTEGER NOT NULL DEFAULT 1,
+        "passing_score" INTEGER NOT NULL DEFAULT 80,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE TABLE IF NOT EXISTS "training_questions" (
+        "id" TEXT PRIMARY KEY,
+        "course_id" TEXT NOT NULL REFERENCES "training_courses"("id") ON DELETE CASCADE,
+        "version" INTEGER NOT NULL,
+        "prompt" TEXT NOT NULL,
+        "options" JSONB NOT NULL,
+        "correct_index" INTEGER NOT NULL,
+        "sort_order" INTEGER NOT NULL DEFAULT 0
+      )`,
+      `CREATE INDEX IF NOT EXISTS "training_questions_course_version_idx" ON "training_questions"("course_id","version")`,
+      `CREATE TABLE IF NOT EXISTS "training_assignments" (
+        "id" TEXT PRIMARY KEY,
+        "course_id" TEXT NOT NULL REFERENCES "training_courses"("id") ON DELETE CASCADE,
+        "employee_id" TEXT NOT NULL,
+        "assigned_by_id" TEXT,
+        "due_date" DATE,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "training_assignments_course_employee_key" ON "training_assignments"("course_id","employee_id")`,
+      `CREATE TABLE IF NOT EXISTS "training_attempts" (
+        "id" TEXT PRIMARY KEY,
+        "course_id" TEXT NOT NULL REFERENCES "training_courses"("id") ON DELETE CASCADE,
+        "version" INTEGER NOT NULL,
+        "employee_id" TEXT NOT NULL,
+        "answers" JSONB NOT NULL,
+        "score" INTEGER NOT NULL,
+        "passed" BOOLEAN NOT NULL,
+        "attempt_no" INTEGER NOT NULL DEFAULT 1,
+        "started_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "submitted_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "certificate_path" TEXT
+      )`,
+      `CREATE INDEX IF NOT EXISTS "training_attempts_course_employee_idx" ON "training_attempts"("course_id","employee_id")`,
+      `CREATE INDEX IF NOT EXISTS "training_attempts_employee_idx" ON "training_attempts"("employee_id")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('Training & test tables ready');
+  }
+
+  /** internal/external message tables (module 6). */
+  private async ensurePromotionMessageTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "promotion_messages" (
+        "id" TEXT PRIMARY KEY,
+        "promotion_id" TEXT NOT NULL,
+        "scope" TEXT NOT NULL,
+        "title" TEXT, "body" TEXT NOT NULL,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "promotion_messages_promo_scope_idx" ON "promotion_messages"("promotion_id","scope")`,
+      `CREATE TABLE IF NOT EXISTS "promotion_message_sends" (
+        "id" TEXT PRIMARY KEY,
+        "message_id" TEXT NOT NULL REFERENCES "promotion_messages"("id") ON DELETE CASCADE,
+        "channel" TEXT NOT NULL,
+        "method" TEXT NOT NULL DEFAULT 'api',
+        "target" TEXT, "result" TEXT NOT NULL, "detail" TEXT,
+        "sent_by_id" TEXT,
+        "sent_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "promotion_message_sends_message_id_idx" ON "promotion_message_sends"("message_id")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('Promotion message tables ready');
+  }
+
+  /**
+   * selling-quota tables (module 5). The one-active-promotion-per-unit rule is a
+   * PARTIAL unique index (only while active) — enforced by the database, not code.
+   */
+  private async ensureQuotaTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "promotion_quota_units" (
+        "id" TEXT PRIMARY KEY,
+        "promotion_id" TEXT NOT NULL,
+        "unit_id" TEXT NOT NULL,
+        "active" BOOLEAN NOT NULL DEFAULT true,
+        "added_by_id" TEXT,
+        "added_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "removed_at" TIMESTAMP(3)
+      )`,
+      `CREATE INDEX IF NOT EXISTS "promotion_quota_units_promo_active_idx" ON "promotion_quota_units"("promotion_id","active")`,
+      `CREATE INDEX IF NOT EXISTS "promotion_quota_units_unit_id_idx" ON "promotion_quota_units"("unit_id")`,
+      // a unit can be in at most one ACTIVE promotion — DB-enforced, not just checked in code
+      `CREATE UNIQUE INDEX IF NOT EXISTS "promotion_quota_units_one_active_per_unit"
+         ON "promotion_quota_units"("unit_id") WHERE "active"`,
+      `CREATE TABLE IF NOT EXISTS "promotion_quota_history" (
+        "id" TEXT PRIMARY KEY,
+        "unit_id" TEXT NOT NULL,
+        "from_promotion_id" TEXT, "to_promotion_id" TEXT,
+        "action" TEXT NOT NULL,
+        "unit_status_at_move" TEXT NOT NULL,
+        "moved_by_id" TEXT,
+        "moved_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "promotion_quota_history_unit_moved_idx" ON "promotion_quota_history"("unit_id","moved_at")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('Selling quota tables ready');
+  }
+
+  /** construction schedule / rounds / items (module 1). Statuses stay derived, not stored. */
+  private async ensureConstructionTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "construction_schedules" (
+        "id" TEXT PRIMARY KEY,
+        "project" TEXT NOT NULL,
+        "frequency" TEXT NOT NULL DEFAULT 'semi_monthly',
+        "deadline_time" TEXT NOT NULL DEFAULT '17:00',
+        "responsible_id" TEXT, "approver_id" TEXT,
+        "remind_before_days" INTEGER NOT NULL DEFAULT 2,
+        "remind_after_days" INTEGER NOT NULL DEFAULT 1,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "note" TEXT, "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "construction_schedules_project_idx" ON "construction_schedules"("project")`,
+      `CREATE TABLE IF NOT EXISTS "construction_rounds" (
+        "id" TEXT PRIMARY KEY,
+        "schedule_id" TEXT NOT NULL REFERENCES "construction_schedules"("id") ON DELETE CASCADE,
+        "due_date" DATE NOT NULL,
+        "review_status" TEXT NOT NULL DEFAULT 'pending',
+        "submitted_at" TIMESTAMP(3), "submitted_by_id" TEXT,
+        "reviewed_at" TIMESTAMP(3), "approved_by_id" TEXT,
+        "days_late" INTEGER NOT NULL DEFAULT 0,
+        "note" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "construction_rounds_schedule_due_idx" ON "construction_rounds"("schedule_id","due_date")`,
+      `CREATE TABLE IF NOT EXISTS "construction_round_items" (
+        "id" TEXT PRIMARY KEY,
+        "round_id" TEXT NOT NULL REFERENCES "construction_rounds"("id") ON DELETE CASCADE,
+        "content" TEXT NOT NULL,
+        "photos" JSONB NOT NULL DEFAULT '[]',
+        "progress_pct" INTEGER NOT NULL DEFAULT 0,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "construction_round_items_round_id_idx" ON "construction_round_items"("round_id")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('Construction schedule tables ready');
+  }
+
+  /** additive columns for module 2 — where each item is received, and reject/receive audit */
+  private async ensurePrStockColumns() {
+    const stmts = [
+      `ALTER TABLE "pr_items" ADD COLUMN IF NOT EXISTS "stock_location_id" TEXT`,
+      `ALTER TABLE "purchase_requests" ADD COLUMN IF NOT EXISTS "reject_reason" TEXT`,
+      `ALTER TABLE "purchase_requests" ADD COLUMN IF NOT EXISTS "rejected_at" TIMESTAMP(3)`,
+      `ALTER TABLE "purchase_requests" ADD COLUMN IF NOT EXISTS "received_at" TIMESTAMP(3)`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('PR stock-receipt columns ready');
+  }
+
+  /** distribution + evidence-file tables (module 4). Files live only in the private bucket. */
+  private async ensureDistributionTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "stock_distributions" (
+        "id" TEXT PRIMARY KEY,
+        "agency_id" TEXT NOT NULL,
+        "project" TEXT,
+        "item_id" TEXT NOT NULL,
+        "location_id" TEXT NOT NULL,
+        "qty" INTEGER NOT NULL,
+        "distributed_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "delivered_by" TEXT, "received_by" TEXT, "note" TEXT,
+        "transaction_id" TEXT,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "stock_distributions_agency_id_idx" ON "stock_distributions"("agency_id")`,
+      `CREATE INDEX IF NOT EXISTS "stock_distributions_item_id_idx" ON "stock_distributions"("item_id")`,
+      `CREATE TABLE IF NOT EXISTS "stock_distribution_files" (
+        "id" TEXT PRIMARY KEY,
+        "distribution_id" TEXT NOT NULL REFERENCES "stock_distributions"("id") ON DELETE CASCADE,
+        "path" TEXT NOT NULL,
+        "file_name" TEXT NOT NULL,
+        "mime_type" TEXT, "size" INTEGER,
+        "uploaded_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "stock_distribution_files_distribution_id_idx" ON "stock_distribution_files"("distribution_id")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('Brochure distribution tables ready');  }
+
+  /**
+   * ตารางของ Multi-Location Inventory — ที่เก็บ / ยอดคงเหลือต่อที่ / ธุรกรรม
+   *
+   * ยอดคงเหลือคือผลรวมของธุรกรรม: stock_balances.qty เป็นยอดสะสมที่ขยับเฉพาะ
+   * ตอนแทรกแถวใน stock_transactions เท่านั้น ไม่มีการ UPDATE ยอดตรง ๆ
+   *
+   * seed ครั้งแรก: ถ้ายังไม่มีที่เก็บเลย สร้าง "Main Warehouse" แล้วโพสต์ stockQty
+   * ปัจจุบันของทุก PosmItem เป็นธุรกรรม receive ยอดเปิด (ref_type='seed') ที่นั่น
+   * — ยอดเดิมไม่หาย และทุกชิ้นมีธุรกรรมกำกับตามกฎ
+   */
+  private async ensureInventoryTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "stock_locations" (
+        "id" TEXT PRIMARY KEY,
+        "name" TEXT NOT NULL,
+        "type" TEXT NOT NULL DEFAULT 'warehouse',
+        "project" TEXT,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "is_default" BOOLEAN NOT NULL DEFAULT false,
+        "note" TEXT,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "stock_locations_type_idx" ON "stock_locations"("type")`,
+      `CREATE INDEX IF NOT EXISTS "stock_locations_project_idx" ON "stock_locations"("project")`,
+      `CREATE TABLE IF NOT EXISTS "stock_balances" (
+        "id" TEXT PRIMARY KEY,
+        "item_id" TEXT NOT NULL,
+        "location_id" TEXT NOT NULL,
+        "qty" INTEGER NOT NULL DEFAULT 0,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "stock_balances_item_location_key" ON "stock_balances"("item_id","location_id")`,
+      `CREATE INDEX IF NOT EXISTS "stock_balances_location_id_idx" ON "stock_balances"("location_id")`,
+      `CREATE TABLE IF NOT EXISTS "stock_transactions" (
+        "id" TEXT PRIMARY KEY,
+        "item_id" TEXT NOT NULL,
+        "location_id" TEXT NOT NULL,
+        "type" TEXT NOT NULL,
+        "qty_delta" INTEGER NOT NULL,
+        "balance_after" INTEGER NOT NULL,
+        "ref_type" TEXT, "ref_id" TEXT,
+        "transfer_group_id" TEXT,
+        "note" TEXT,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "stock_transactions_item_loc_created_idx" ON "stock_transactions"("item_id","location_id","created_at")`,
+      `CREATE INDEX IF NOT EXISTS "stock_transactions_ref_idx" ON "stock_transactions"("ref_type","ref_id")`,
+      `CREATE INDEX IF NOT EXISTS "stock_transactions_transfer_group_idx" ON "stock_transactions"("transfer_group_id")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+
+    // seed ครั้งแรกเท่านั้น — ถ้ามีที่เก็บอยู่แล้วข้าม
+    const existing = await this.$queryRawUnsafe<{ n: number }[]>(
+      `SELECT count(*)::int n FROM "stock_locations"`).catch(() => [{ n: 1 }]);
+    if ((existing[0]?.n ?? 0) === 0) {
+      await this.seedOpeningStock().catch((e) =>
+        this.logger.warn(`inventory seed skipped: ${(e as Error).message.slice(0, 160)}`));
+    }
+    this.logger.log('Multi-location inventory tables ready');
+  }
+
+  /** สร้าง Main Warehouse แล้วยกยอด PosmItem.stockQty เป็นธุรกรรม receive ยอดเปิด */
+  private async seedOpeningStock() {
+    const locId = 'seed-main-warehouse';
+    await this.$executeRawUnsafe(
+      `INSERT INTO "stock_locations" ("id","name","type","is_default","note")
+       VALUES ($1,'Main Warehouse','warehouse',true,'Opening balances migrated from POSM stock')
+       ON CONFLICT ("id") DO NOTHING`, locId);
+    const items = await this.$queryRawUnsafe<{ id: string; stock_qty: number }[]>(
+      `SELECT "id","stock_qty" FROM "posm_items" WHERE "stock_qty" > 0`).catch(() => []);
+    for (const it of items) {
+      const txId = `seed-${it.id}`;
+      const balId = `seedbal-${it.id}`;
+      await this.$executeRawUnsafe(
+        `INSERT INTO "stock_transactions"
+           ("id","item_id","location_id","type","qty_delta","balance_after","ref_type","ref_id","note")
+         VALUES ($1,$2,$3,'receive',$4,$4,'seed',$2,'Opening balance')
+         ON CONFLICT ("id") DO NOTHING`, txId, it.id, locId, it.stock_qty);
+      await this.$executeRawUnsafe(
+        `INSERT INTO "stock_balances" ("id","item_id","location_id","qty")
+         VALUES ($1,$2,$3,$4)
+         ON CONFLICT ("item_id","location_id") DO NOTHING`, balId, it.id, locId, it.stock_qty);
+    }
+    this.logger.log(`inventory seed: opening balances for ${items.length} item(s) into Main Warehouse`);
+  }
+
+  /**
+   * ตารางสรุปรายวันของ Omnichannel Overview + ซ่อมเวลาข้อความย้อนหลัง
+   *
+   * respond.io ไม่ส่งเวลาของข้อความมาเลย (envelope มีแค่ messageId, channelId,
+   * traffic, message, sender, status — ตรวจกับ workspace จริงแล้ว) ทำให้ sent_at
+   * ของข้อความที่ซิงก์มาก่อนหน้านี้ว่างทั้งหมด 1,731 แถว และคำนวณ response time ไม่ได้เลย
+   *
+   * แต่ messageId เป็น snowflake ที่ประกอบจากเวลา — id = epoch_seconds × 1e6
+   * เติมย้อนหลังได้ทันทีโดยไม่ต้อง re-sync (ตรวจแล้ว ได้ช่วง 2025-05 ถึงเวลาซิงก์ล่าสุดพอดี)
+   * เงื่อนไข id > 1e15 กันค่าที่ไม่ใช่ snowflake กลายเป็นปี 1970
+   */
+  private async ensureOmnichannelTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "omnichannel_daily_stats" (
+        "id" TEXT PRIMARY KEY,
+        "stat_date" DATE NOT NULL,
+        "channel" TEXT,
+        "contact_type" TEXT,
+        "new_contacts" INTEGER NOT NULL DEFAULT 0,
+        "conversations_opened" INTEGER NOT NULL DEFAULT 0,
+        "conversations_resolved" INTEGER NOT NULL DEFAULT 0,
+        "first_response_sum_sec" INTEGER NOT NULL DEFAULT 0,
+        "first_response_count" INTEGER NOT NULL DEFAULT 0,
+        "response_sum_sec" INTEGER NOT NULL DEFAULT 0,
+        "response_count" INTEGER NOT NULL DEFAULT 0,
+        "resolution_sum_sec" INTEGER NOT NULL DEFAULT 0,
+        "resolution_count" INTEGER NOT NULL DEFAULT 0,
+        "within_5min" INTEGER NOT NULL DEFAULT 0,
+        "within_15min" INTEGER NOT NULL DEFAULT 0,
+        "over_30min" INTEGER NOT NULL DEFAULT 0,
+        "awaiting_reply" INTEGER NOT NULL DEFAULT 0,
+        "messages_in" INTEGER NOT NULL DEFAULT 0,
+        "messages_out" INTEGER NOT NULL DEFAULT 0,
+        "computed_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      // id เป็น TEXT PRIMARY KEY แต่ upsert ใช้ ON CONFLICT กับ unique นี้
+      `ALTER TABLE "omnichannel_daily_stats" ALTER COLUMN "id" SET DEFAULT md5(random()::text || clock_timestamp()::text)`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "omnichannel_daily_stats_date_channel_type_key"
+         ON "omnichannel_daily_stats"("stat_date", coalesce("channel",''), coalesce("contact_type",''))`,
+      `CREATE INDEX IF NOT EXISTS "omnichannel_daily_stats_stat_date_idx" ON "omnichannel_daily_stats"("stat_date")`,
+      // ซ่อมเวลาย้อนหลังจาก messageId — idempotent, แถวที่มี sent_at แล้วไม่ถูกแตะ
+      `UPDATE "respondio_messages"
+          SET "sent_at" = to_timestamp("id" / 1000000.0)
+        WHERE "sent_at" IS NULL AND "id" > 1000000000000000`,
+
+      // ── ซ่อมเนื้อความย้อนหลัง ─────────────────────────────────
+      // ของเดิมอ่าน type/เนื้อความผิดชั้น: type ว่างทั้ง 1,731 แถว และมีเนื้อความแค่ 52 แถว
+      // (อีเมล 1,670 แถวเก็บตัวจดหมายไว้ที่ payload->>'message') หน้าเว็บจึงขึ้น "[message]" เปล่า ๆ
+      // payload ที่ซิงก์มาก่อนหน้านี้ = ก้อน m.message ชั้นใน ส่วนที่ซิงก์หลังแก้ = envelope เต็ม
+      // จึงอ่านเผื่อทั้งสองรูปแบบ แล้วเติมเฉพาะแถวที่ยังว่าง — รันซ้ำได้ ไม่ทับของที่ถูกอยู่แล้ว
+      `ALTER TABLE "respondio_messages" ADD COLUMN IF NOT EXISTS "subject" TEXT`,
+      `UPDATE "respondio_messages"
+          SET "type" = coalesce("payload"::jsonb->'message'->>'type', "payload"::jsonb->>'type')
+        WHERE "type" IS NULL AND "payload" IS NOT NULL`,
+      `UPDATE "respondio_messages"
+          SET "subject" = coalesce("payload"::jsonb->'message'->>'subject', "payload"::jsonb->>'subject')
+        WHERE "subject" IS NULL AND "payload" IS NOT NULL`,
+      `UPDATE "respondio_messages"
+          SET "text" = coalesce(
+                "payload"::jsonb->'message'->>'text',
+                "payload"::jsonb->'message'->>'message',
+                "payload"::jsonb->>'text',
+                "payload"::jsonb->>'message')
+        WHERE "text" IS NULL AND "payload" IS NOT NULL`,
+      // status เคยถูก String() ทับจาก array → เก็บคำว่า "[object Object]" ไว้ ล้างทิ้ง
+      `UPDATE "respondio_messages" SET "status" = NULL WHERE "status" LIKE '%[object Object]%'`,
+      `CREATE INDEX IF NOT EXISTS "respondio_messages_sent_at_idx" ON "respondio_messages"("sent_at")`,
+      `CREATE INDEX IF NOT EXISTS "respondio_messages_contact_sent_idx" ON "respondio_messages"("contact_id","sent_at")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('Omnichannel daily stats tables ready');
+  }
+
+  /** LINE contact/role tables + additive Broadcast columns. CREATE IF NOT EXISTS like other modules. */
+  private async ensureLineContactTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "line_contacts" (
+        "id" TEXT PRIMARY KEY,
+        "line_user_id" TEXT NOT NULL,
+        "display_name" TEXT, "picture_url" TEXT,
+        "phone" TEXT, "email" TEXT, "language" TEXT, "nationality" TEXT,
+        "project_interest" TEXT[] DEFAULT '{}',
+        "followed_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "unfollowed_at" TIMESTAMP(3), "last_interaction_at" TIMESTAMP(3),
+        "status" TEXT NOT NULL DEFAULT 'active',
+        "tags" TEXT[] DEFAULT '{}',
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "line_contacts_line_user_id_key" ON "line_contacts"("line_user_id")`,
+      `CREATE INDEX IF NOT EXISTS "line_contacts_status_idx" ON "line_contacts"("status")`,
+      `CREATE TABLE IF NOT EXISTS "line_contact_roles" (
+        "id" TEXT PRIMARY KEY,
+        "line_contact_id" TEXT NOT NULL REFERENCES "line_contacts"("id") ON DELETE CASCADE,
+        "contact_type" TEXT NOT NULL,
+        "customer_lead_id" TEXT, "agency_id" TEXT, "employee_id" TEXT,
+        "position" TEXT, "assigned_seller_id" TEXT,
+        "is_primary" BOOLEAN NOT NULL DEFAULT false,
+        "classified_by_id" TEXT, "classified_at" TIMESTAMP(3),
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "line_contact_roles_contact_type_key" ON "line_contact_roles"("line_contact_id","contact_type")`,
+      `CREATE INDEX IF NOT EXISTS "line_contact_roles_contact_type_idx" ON "line_contact_roles"("contact_type")`,
+      `CREATE INDEX IF NOT EXISTS "line_contact_roles_agency_id_idx" ON "line_contact_roles"("agency_id")`,
+      `CREATE INDEX IF NOT EXISTS "line_contact_roles_customer_lead_id_idx" ON "line_contact_roles"("customer_lead_id")`,
+      `CREATE INDEX IF NOT EXISTS "line_contact_roles_employee_id_idx" ON "line_contact_roles"("employee_id")`,
+      // Broadcast: additive LINE-audience columns (recipientType keeps its original meaning)
+      `ALTER TABLE "broadcasts" ADD COLUMN IF NOT EXISTS "audience_type" TEXT NOT NULL DEFAULT 'all'`,
+      `ALTER TABLE "broadcasts" ADD COLUMN IF NOT EXISTS "audience_filter" JSONB`,
+      `ALTER TABLE "broadcasts" ADD COLUMN IF NOT EXISTS "include_unclassified" BOOLEAN NOT NULL DEFAULT false`,
+      // BroadcastRecipient: LINE recipients + send-time role snapshot
+      `ALTER TABLE "broadcast_recipients" ADD COLUMN IF NOT EXISTS "line_contact_id" TEXT`,
+      `ALTER TABLE "broadcast_recipients" ADD COLUMN IF NOT EXISTS "matched_roles" TEXT[] DEFAULT '{}'`,
+      `ALTER TABLE "broadcast_recipients" ADD COLUMN IF NOT EXISTS "read_at" TIMESTAMP(3)`,
+      // employee_id becomes optional (a recipient may be a LINE contact instead). Relaxing only.
+      `ALTER TABLE "broadcast_recipients" ALTER COLUMN "employee_id" DROP NOT NULL`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "broadcast_recipients_line_contact_key" ON "broadcast_recipients"("broadcast_id","line_contact_id")`,
+      `CREATE INDEX IF NOT EXISTS "broadcast_recipients_line_contact_id_idx" ON "broadcast_recipients"("line_contact_id")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('LINE contact tables ready');
+  }
+
+  /**
+   * ตารางของโมดูล Agency Onboarding 7 เฟส — เพิ่มของใหม่อย่างเดียว ไม่แตะตารางเดิม
+   * (agency_onboardings ของ checklist ชุดเก่ายังอยู่ครบและยังใช้งานได้)
+   *
+   * สถานะ New / In Progress / Waiting Agency / Need Attention คำนวณจาก audit log
+   * จึงไม่มีคอลัมน์เก็บสถานะหรือเวลาเคลื่อนไหวในตารางนี้
+   */
+  private async ensureAgencyOnboardingTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "agency_onboarding_phases" (
+        "id" TEXT PRIMARY KEY,
+        "agency_id" TEXT NOT NULL UNIQUE,
+        "employee_id" TEXT,
+        "checklist" JSONB NOT NULL DEFAULT '{}',
+        "data" JSONB NOT NULL DEFAULT '{}',
+        "completed_at" TIMESTAMP(3),
+        "completed_by_id" TEXT,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "agency_onboarding_phases_employee_id_idx" ON "agency_onboarding_phases"("employee_id")`,
+      `CREATE TABLE IF NOT EXISTS "agency_onboarding_documents" (
+        "id" TEXT PRIMARY KEY,
+        "agency_id" TEXT NOT NULL,
+        "doc_key" TEXT NOT NULL,
+        "status" TEXT NOT NULL DEFAULT 'missing',
+        "file_path" TEXT, "file_name" TEXT,
+        "uploaded_by_id" TEXT, "uploaded_at" TIMESTAMP(3),
+        "verified_by_id" TEXT, "verified_at" TIMESTAMP(3), "verify_note" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "agency_onboarding_documents_agency_id_doc_key_key"
+         ON "agency_onboarding_documents"("agency_id","doc_key")`,
+      `CREATE TABLE IF NOT EXISTS "agency_onboarding_bank" (
+        "id" TEXT PRIMARY KEY,
+        "agency_id" TEXT NOT NULL UNIQUE,
+        "account_type" TEXT, "bank_name" TEXT, "account_name" TEXT, "account_number" TEXT,
+        "verified_by_id" TEXT, "verified_at" TIMESTAMP(3), "updated_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE TABLE IF NOT EXISTS "agency_onboarding_agreements" (
+        "id" TEXT PRIMARY KEY,
+        "agency_id" TEXT NOT NULL UNIQUE,
+        "stage" TEXT NOT NULL DEFAULT 'not_started',
+        "file_path" TEXT, "file_name" TEXT,
+        "uploaded_by_id" TEXT, "uploaded_at" TIMESTAMP(3),
+        "verified_by_id" TEXT, "verified_at" TIMESTAMP(3),
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE TABLE IF NOT EXISTS "agency_onboarding_activities" (
+        "id" TEXT PRIMARY KEY,
+        "agency_id" TEXT NOT NULL,
+        "type" TEXT NOT NULL,
+        "notes" TEXT, "customer_name" TEXT,
+        "value" DECIMAL(14,2), "next_follow_up" TIMESTAMP(3),
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "agency_onboarding_activities_agency_id_created_at_idx"
+         ON "agency_onboarding_activities"("agency_id","created_at")`,
+      // ตัวนับ Waiting Agency อ่านจาก audit log — index นี้ทำให้หาเหตุการณ์ล่าสุดเร็ว
+      `CREATE INDEX IF NOT EXISTS "audit_logs_entity_entity_id_created_at_idx"
+         ON "audit_logs"("entity","entity_id","created_at")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('Agency onboarding (7-phase) tables ready');
+  }
+
+  /** respond.io mirror tables — created IF NOT EXISTS like every other module (no prisma migrate). */
+  private async ensureRespondIoTables() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "respondio_contacts" (
+        "id" INTEGER PRIMARY KEY,
+        "first_name" TEXT, "last_name" TEXT, "phone" TEXT, "email" TEXT, "language" TEXT,
+        "country_code" TEXT, "profile_pic" TEXT, "lifecycle" TEXT, "status" TEXT,
+        "assignee_id" INTEGER, "assignee_name" TEXT, "tags" TEXT[] DEFAULT '{}', "custom_fields" JSONB,
+        "remote_created_at" TIMESTAMP(3), "synced_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "respondio_contacts_phone_idx" ON "respondio_contacts"("phone")`,
+      `CREATE INDEX IF NOT EXISTS "respondio_contacts_email_idx" ON "respondio_contacts"("email")`,
+      `CREATE TABLE IF NOT EXISTS "respondio_contact_channels" (
+        "id" INTEGER PRIMARY KEY,
+        "contact_id" INTEGER NOT NULL,
+        "name" TEXT, "source" TEXT, "meta" JSONB,
+        "last_message_at" TIMESTAMP(3), "last_incoming_message_at" TIMESTAMP(3),
+        "synced_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "respondio_contact_channels_contact_id_idx" ON "respondio_contact_channels"("contact_id")`,
+      `CREATE TABLE IF NOT EXISTS "respondio_messages" (
+        "id" BIGINT PRIMARY KEY,
+        "contact_id" INTEGER NOT NULL,
+        "channel_id" INTEGER, "traffic" TEXT, "type" TEXT, "text" TEXT, "payload" JSONB, "status" TEXT,
+        "sent_at" TIMESTAMP(3), "synced_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "respondio_messages_contact_id_sent_at_idx" ON "respondio_messages"("contact_id","sent_at")`,
+      // Widen an already-created table: the first build shipped id as INTEGER, which silently rejected
+      // every real respond.io message id (~1.8e15). Idempotent — a no-op once the column is BIGINT.
+      `ALTER TABLE "respondio_messages" ALTER COLUMN "id" TYPE BIGINT`,
+      `CREATE TABLE IF NOT EXISTS "respondio_users" (
+        "id" INTEGER PRIMARY KEY, "first_name" TEXT, "last_name" TEXT, "email" TEXT,
+        "synced_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE TABLE IF NOT EXISTS "respondio_channels" (
+        "id" INTEGER PRIMARY KEY, "name" TEXT, "source" TEXT, "meta" JSONB,
+        "synced_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE TABLE IF NOT EXISTS "respondio_custom_fields" (
+        "id" INTEGER PRIMARY KEY, "name" TEXT, "type" TEXT, "meta" JSONB,
+        "synced_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE TABLE IF NOT EXISTS "respondio_contact_links" (
+        "respondio_contact_id" INTEGER PRIMARY KEY,
+        "customer_lead_id" TEXT, "agency_id" TEXT, "matched_by" TEXT NOT NULL,
+        "linked_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "respondio_contact_links_customer_lead_id_idx" ON "respondio_contact_links"("customer_lead_id")`,
+      `CREATE INDEX IF NOT EXISTS "respondio_contact_links_agency_id_idx" ON "respondio_contact_links"("agency_id")`,
+      `CREATE TABLE IF NOT EXISTS "respondio_sync_runs" (
+        "id" TEXT PRIMARY KEY,
+        "resource" TEXT NOT NULL,
+        "started_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "finished_at" TIMESTAMP(3), "ok" BOOLEAN NOT NULL DEFAULT false, "fetched" INTEGER NOT NULL DEFAULT 0, "error" TEXT
+      )`,
+      `CREATE INDEX IF NOT EXISTS "respondio_sync_runs_resource_started_at_idx" ON "respondio_sync_runs"("resource","started_at")`,
+    ];
+    for (const s of stmts) await this.$executeRawUnsafe(s).catch(() => {});
+    this.logger.log('respond.io tables ready');
+  }
+
+  /**
+   * ตารางของโมดูล Agency Promotion — สร้างแบบ IF NOT EXISTS เหมือนโมดูลอื่น
+   * เพื่อให้ deploy ที่ยังไม่ได้รัน prisma migrate deploy ก็ใช้งานได้
+   */
+  private async ensureAgencyPromotionTables() {
+    await this.$executeRawUnsafe(`
+      DO $$ BEGIN
+        CREATE TYPE "AgencyPromotionStatus" AS ENUM
+          ('draft','pending_approval','upcoming','active','expired','cancelled');
+      EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+    `).catch(() => {});
+
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "agency_promotions" (
+        "id" TEXT NOT NULL,
+        "promotion_number" TEXT NOT NULL,
+        "agency_id" TEXT NOT NULL,
+        "title" TEXT NOT NULL,
+        "subtitle" TEXT,
+        "promotion_type" TEXT NOT NULL,
+        "custom_type" TEXT,
+        "start_date" DATE NOT NULL,
+        "end_date" DATE NOT NULL,
+        "status" "AgencyPromotionStatus" NOT NULL DEFAULT 'draft',
+        "terms_mode" TEXT NOT NULL DEFAULT 'standard',
+        "terms" TEXT,
+        "internal_note" TEXT,
+        "care_note" TEXT,
+        "approval_note" TEXT,
+        "contact_person" TEXT,
+        "contact_phone" TEXT,
+        "contact_email" TEXT,
+        "agency_signer_name" TEXT,
+        "offered_by_name" TEXT,
+        "agency_signature_url" TEXT,
+        "company_signature_url" TEXT,
+        "template_id" TEXT,
+        "created_by_id" TEXT NOT NULL,
+        "updated_by_id" TEXT,
+        "approved_by_id" TEXT,
+        "approved_at" TIMESTAMP(3),
+        "published_at" TIMESTAMP(3),
+        "cancelled_at" TIMESTAMP(3),
+        "cancel_reason" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "agency_promotions_pkey" PRIMARY KEY ("id"),
+        CONSTRAINT "agency_promotions_promotion_number_key" UNIQUE ("promotion_number")
+      )
+    `).catch(() => {});
+
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "agency_promotion_offers" (
+        "id" TEXT NOT NULL,
+        "promotion_id" TEXT NOT NULL,
+        "offer_type" TEXT NOT NULL,
+        "offer_value" DECIMAL(14,2),
+        "offer_unit" TEXT,
+        "currency" TEXT DEFAULT 'THB',
+        "description" TEXT,
+        "sort_order" INTEGER NOT NULL DEFAULT 0,
+        CONSTRAINT "agency_promotion_offers_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "agency_promotion_projects" (
+        "id" TEXT NOT NULL,
+        "promotion_id" TEXT NOT NULL,
+        "project_id" TEXT,
+        "project_name" TEXT NOT NULL,
+        "sort_order" INTEGER NOT NULL DEFAULT 0,
+        CONSTRAINT "agency_promotion_projects_pkey" PRIMARY KEY ("id"),
+        CONSTRAINT "agency_promotion_projects_promotion_id_project_name_key" UNIQUE ("promotion_id","project_name")
+      )
+    `).catch(() => {});
+
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "promotion_templates" (
+        "id" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "title" TEXT NOT NULL,
+        "subtitle" TEXT,
+        "promotion_type" TEXT NOT NULL,
+        "offers" JSONB NOT NULL DEFAULT '[]',
+        "project_ids" TEXT[] DEFAULT ARRAY[]::TEXT[],
+        "terms" TEXT,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "created_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "promotion_templates_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "promotion_terms_templates" (
+        "id" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "body" TEXT NOT NULL,
+        "is_default" BOOLEAN NOT NULL DEFAULT false,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "promotion_terms_templates_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "agency_promotion_audit_logs" (
+        "id" TEXT NOT NULL,
+        "promotion_id" TEXT NOT NULL,
+        "user_id" TEXT,
+        "user_name" TEXT,
+        "action" TEXT NOT NULL,
+        "field_name" TEXT,
+        "old_value" TEXT,
+        "new_value" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "agency_promotion_audit_logs_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "agency_promotion_sequences" (
+        "id" TEXT NOT NULL,
+        "year" INTEGER NOT NULL,
+        "last_seq" INTEGER NOT NULL DEFAULT 0,
+        CONSTRAINT "agency_promotion_sequences_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+
+    for (const sql of [
+      `CREATE INDEX IF NOT EXISTS "agency_promotions_agency_id_idx" ON "agency_promotions"("agency_id")`,
+      `CREATE INDEX IF NOT EXISTS "agency_promotions_status_start_date_end_date_idx" ON "agency_promotions"("status","start_date","end_date")`,
+      `CREATE INDEX IF NOT EXISTS "agency_promotions_created_by_id_idx" ON "agency_promotions"("created_by_id")`,
+      `CREATE INDEX IF NOT EXISTS "agency_promotions_end_date_idx" ON "agency_promotions"("end_date")`,
+      `CREATE INDEX IF NOT EXISTS "agency_promotion_offers_promotion_id_idx" ON "agency_promotion_offers"("promotion_id")`,
+      `CREATE INDEX IF NOT EXISTS "agency_promotion_projects_promotion_id_idx" ON "agency_promotion_projects"("promotion_id")`,
+      `CREATE INDEX IF NOT EXISTS "agency_promotion_projects_project_id_idx" ON "agency_promotion_projects"("project_id")`,
+      `CREATE INDEX IF NOT EXISTS "agency_promotion_audit_logs_promotion_id_created_at_idx" ON "agency_promotion_audit_logs"("promotion_id","created_at")`,
+    ]) {
+      await this.$executeRawUnsafe(sql).catch(() => {});
+    }
+
+    for (const sql of [
+      `ALTER TABLE "agency_promotions" ADD CONSTRAINT "agency_promotions_agency_id_fkey"
+         FOREIGN KEY ("agency_id") REFERENCES "agencies"("id") ON DELETE CASCADE ON UPDATE CASCADE`,
+      `ALTER TABLE "agency_promotions" ADD CONSTRAINT "agency_promotions_created_by_id_fkey"
+         FOREIGN KEY ("created_by_id") REFERENCES "users"("id") ON DELETE RESTRICT ON UPDATE CASCADE`,
+      `ALTER TABLE "agency_promotions" ADD CONSTRAINT "agency_promotions_approved_by_id_fkey"
+         FOREIGN KEY ("approved_by_id") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE CASCADE`,
+      `ALTER TABLE "agency_promotion_offers" ADD CONSTRAINT "agency_promotion_offers_promotion_id_fkey"
+         FOREIGN KEY ("promotion_id") REFERENCES "agency_promotions"("id") ON DELETE CASCADE ON UPDATE CASCADE`,
+      `ALTER TABLE "agency_promotion_projects" ADD CONSTRAINT "agency_promotion_projects_promotion_id_fkey"
+         FOREIGN KEY ("promotion_id") REFERENCES "agency_promotions"("id") ON DELETE CASCADE ON UPDATE CASCADE`,
+      `ALTER TABLE "agency_promotion_audit_logs" ADD CONSTRAINT "agency_promotion_audit_logs_promotion_id_fkey"
+         FOREIGN KEY ("promotion_id") REFERENCES "agency_promotions"("id") ON DELETE CASCADE ON UPDATE CASCADE`,
+    ]) {
+      // ซ้ำได้ — ถ้ามี constraint อยู่แล้วจะ throw แล้วข้ามไป
+      await this.$executeRawUnsafe(sql).catch(() => {});
+    }
+
+    // ชุดเงื่อนไขมาตรฐาน ใส่ให้ครั้งเดียวถ้ายังไม่มี
+    await this.$executeRawUnsafe(`
+      INSERT INTO "promotion_terms_templates" ("id","name","body","is_default","is_active","created_at","updated_at")
+      SELECT 'apt-standard-terms', 'Standard Terms & Conditions', $1, true, true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+      WHERE NOT EXISTS (SELECT 1 FROM "promotion_terms_templates" WHERE "is_default" = true)
+    `, STANDARD_PROMOTION_TERMS).catch(() => {});
+
+    this.logger.log('Agency promotion tables ready');
+  }
+
+
+  /** seed Department / Position / Zone — เพิ่มเฉพาะที่ยังไม่มี ไม่ทับของที่แก้เอง */
+  private async seedPeopleMasterData() {
+    const { DEPARTMENTS, POSITIONS, ZONES } = await import('./people-seed');
+    const cuid = (p: string, i: number) => `seed_${p}_${i.toString().padStart(3, '0')}`;
+
+    for (const [i, d] of DEPARTMENTS.entries()) {
+      await this.$executeRawUnsafe(
+        `INSERT INTO "departments" ("id","code","name","sort_order","is_active","created_at","updated_at")
+         VALUES ($1,$2,$3,$4,true,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
+         ON CONFLICT ("code") DO NOTHING`,
+        cuid('dept', i), d.code, d.name, (i + 1) * 10,
+      ).catch(() => {});
+    }
+    for (const [i, z] of ZONES.entries()) {
+      await this.$executeRawUnsafe(
+        `INSERT INTO "work_zones" ("id","code","name","sort_order","is_active","created_at","updated_at")
+         VALUES ($1,$2,$3,$4,true,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
+         ON CONFLICT ("code") DO NOTHING`,
+        cuid('zone', i), z.code, z.name, (i + 1) * 10,
+      ).catch(() => {});
+    }
+    for (const [i, pos] of POSITIONS.entries()) {
+      await this.$executeRawUnsafe(
+        `INSERT INTO "job_positions" ("id","code","name","department_id","sort_order","is_active","created_at","updated_at")
+         VALUES ($1,$2,$3,(SELECT "id" FROM "departments" WHERE "code" = $4),$5,true,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
+         ON CONFLICT ("code") DO NOTHING`,
+        cuid('pos', i), pos.code, pos.name, pos.dept, (i + 1) * 10,
+      ).catch(() => {});
+    }
+
+    // ── Social Media Management / Social Publisher (docs/social-media/*) ──
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "social_accounts" (
+        "id" TEXT NOT NULL,
+        "platform" TEXT NOT NULL,
+        "account_ref" TEXT NOT NULL,
+        "account_name" TEXT NOT NULL,
+        "username" TEXT,
+        "profile_image_url" TEXT,
+        "status" TEXT NOT NULL DEFAULT 'connected',
+        "connected_by_id" TEXT,
+        "token_cipher" TEXT,
+        "refresh_cipher" TEXT,
+        "token_expires_at" TIMESTAMP(3),
+        "scopes" JSONB NOT NULL DEFAULT '[]',
+        "meta" JSONB NOT NULL DEFAULT '{}',
+        "last_sync_at" TIMESTAMP(3),
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "social_accounts_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "social_accounts_platform_status" ON "social_accounts"("platform","status")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "social_accounts_connected_by" ON "social_accounts"("connected_by_id")`).catch(() => {});
+    // Centralized-connection change request: org (forward-compat), no-duplicate constraint, status vocabulary.
+    await this.$executeRawUnsafe(`ALTER TABLE "social_accounts" ADD COLUMN IF NOT EXISTS "organization_id" TEXT`).catch(() => {});
+    await this.$executeRawUnsafe(`UPDATE "social_accounts" SET "status" = 'active' WHERE "status" = 'connected'`).catch(() => {});
+    await this.$executeRawUnsafe(`UPDATE "social_accounts" SET "status" = 'token_expired' WHERE "status" = 'expired'`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "social_accounts_platform_ref" ON "social_accounts"("platform","account_ref")`).catch(() => {});
+
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "social_posts" (
+        "id" TEXT NOT NULL,
+        "status" TEXT NOT NULL DEFAULT 'draft',
+        "body" TEXT NOT NULL DEFAULT '',
+        "media" JSONB NOT NULL DEFAULT '[]',
+        "context" JSONB NOT NULL DEFAULT '{}',
+        "created_by_id" TEXT,
+        "scheduled_at" TIMESTAMP(3),
+        "timezone" TEXT NOT NULL DEFAULT 'Asia/Bangkok',
+        "idempotency_key" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "social_posts_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "social_posts_idempotency_key" ON "social_posts"("idempotency_key")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "social_posts_status_scheduled" ON "social_posts"("status","scheduled_at")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "social_posts_created_by" ON "social_posts"("created_by_id")`).catch(() => {});
+
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "social_post_targets" (
+        "id" TEXT NOT NULL,
+        "post_id" TEXT NOT NULL,
+        "account_id" TEXT NOT NULL,
+        "platform" TEXT NOT NULL,
+        "status" TEXT NOT NULL DEFAULT 'pending',
+        "adapted_body" TEXT,
+        "remote_post_id" TEXT,
+        "remote_url" TEXT,
+        "error_code" TEXT,
+        "error_message" TEXT,
+        "attempts" INTEGER NOT NULL DEFAULT 0,
+        "next_attempt_at" TIMESTAMP(3),
+        "published_at" TIMESTAMP(3),
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "social_post_targets_pkey" PRIMARY KEY ("id"),
+        CONSTRAINT "social_post_targets_post_fk" FOREIGN KEY ("post_id") REFERENCES "social_posts"("id") ON DELETE CASCADE,
+        CONSTRAINT "social_post_targets_account_fk" FOREIGN KEY ("account_id") REFERENCES "social_accounts"("id") ON DELETE CASCADE
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "social_post_targets_status_next" ON "social_post_targets"("status","next_attempt_at")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "social_post_targets_post" ON "social_post_targets"("post_id")`).catch(() => {});
+
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "social_post_analytics" (
+        "id" TEXT NOT NULL,
+        "target_id" TEXT NOT NULL,
+        "impressions" INTEGER NOT NULL DEFAULT 0,
+        "reach" INTEGER NOT NULL DEFAULT 0,
+        "likes" INTEGER NOT NULL DEFAULT 0,
+        "comments" INTEGER NOT NULL DEFAULT 0,
+        "shares" INTEGER NOT NULL DEFAULT 0,
+        "views" INTEGER NOT NULL DEFAULT 0,
+        "clicks" INTEGER NOT NULL DEFAULT 0,
+        "raw" JSONB NOT NULL DEFAULT '{}',
+        "fetched_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "social_post_analytics_pkey" PRIMARY KEY ("id"),
+        CONSTRAINT "social_post_analytics_target_fk" FOREIGN KEY ("target_id") REFERENCES "social_post_targets"("id") ON DELETE CASCADE
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "social_post_analytics_target" ON "social_post_analytics"("target_id")`).catch(() => {});
+
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "social_oauth_states" (
+        "id" TEXT NOT NULL,
+        "state" TEXT NOT NULL,
+        "platform" TEXT NOT NULL,
+        "user_id" TEXT,
+        "code_verifier" TEXT,
+        "redirect_uri" TEXT,
+        "expires_at" TIMESTAMP(3) NOT NULL,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "social_oauth_states_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "social_oauth_states_state" ON "social_oauth_states"("state")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "social_oauth_states_expires" ON "social_oauth_states"("expires_at")`).catch(() => {});
     // booking_events table (migration 20260910040000) — webhook จากระบบ Booking (docs/BOOKING_INTEGRATION.md)
     await this.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "booking_events" (

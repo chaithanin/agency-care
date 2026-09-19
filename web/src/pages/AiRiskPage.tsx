@@ -3,15 +3,18 @@ import {
   Box, Typography, Tabs, Tab, Card, CardContent, Chip, Stack, Table,
   TableHead, TableRow, TableCell, TableBody, TableContainer, Paper,
   TextField, InputAdornment, IconButton, Collapse, LinearProgress,
-  Grid, CircularProgress, Alert, Tooltip,
+  Grid, Tooltip,
 } from '@mui/material';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
 import ExpandLessRoundedIcon from '@mui/icons-material/ExpandLessRounded';
 import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { CardSkeleton } from '../components/Skeletons';
 
 type RiskLevel = 'low' | 'medium' | 'high' | 'critical';
 
@@ -62,7 +65,7 @@ function ScoreBar({ score, color }: { score: number; color: string }) {
       <LinearProgress
         variant="determinate"
         value={score}
-        sx={{ flex: 1, height: 8, borderRadius: 4, bgcolor: '#F3F4F6',
+        sx={{ flex: 1, height: 8, borderRadius: 4, bgcolor: 'action.hover',
           '& .MuiLinearProgress-bar': { bgcolor: color, borderRadius: 4 } }}
       />
       <Typography variant="caption" sx={{ fontWeight: 700, minWidth: 28, color }}>{score}</Typography>
@@ -85,7 +88,7 @@ function FactorList({ factors }: { factors: Factor[] }) {
           <LinearProgress
             variant="determinate"
             value={f.weight > 0 ? Math.round((f.score / f.weight) * 100) : 0}
-            sx={{ height: 4, borderRadius: 2, bgcolor: '#F3F4F6',
+            sx={{ height: 4, borderRadius: 2, bgcolor: 'action.hover',
               '& .MuiLinearProgress-bar': { bgcolor: f.score > f.weight * 0.7 ? '#DC2626' : f.score > f.weight * 0.4 ? '#D97706' : '#16A34A', borderRadius: 2 } }}
           />
         </Box>
@@ -104,7 +107,7 @@ function AgencyRow({ agency }: { agency: AgencyRisk }) {
       >
         <TableCell>
           <Stack direction="row" alignItems="center" spacing={1}>
-            <IconButton size="small" sx={{ p: 0 }}>
+            <IconButton size="small" sx={{ p: 0 }} aria-label={open ? 'Hide risk details' : 'Show risk details'} aria-expanded={open}>
               {open ? <ExpandLessRoundedIcon fontSize="small" /> : <ExpandMoreRoundedIcon fontSize="small" />}
             </IconButton>
             <Box>
@@ -171,7 +174,7 @@ function SaleRow({ sale }: { sale: SaleRisk }) {
       <TableRow hover sx={{ cursor: 'pointer' }} onClick={() => setOpen(o => !o)}>
         <TableCell>
           <Stack direction="row" alignItems="center" spacing={1}>
-            <IconButton size="small" sx={{ p: 0 }}>
+            <IconButton size="small" sx={{ p: 0 }} aria-label={open ? 'Hide performance details' : 'Show performance details'} aria-expanded={open}>
               {open ? <ExpandLessRoundedIcon fontSize="small" /> : <ExpandMoreRoundedIcon fontSize="small" />}
             </IconButton>
             <Box>
@@ -213,7 +216,7 @@ function SaleRow({ sale }: { sale: SaleRisk }) {
                       </Typography>
                     ))}
                   </Stack>
-                  <Box sx={{ mt: 1.5, p: 1, bgcolor: '#F3F4F6', borderRadius: 1 }}>
+                  <Box sx={{ mt: 1.5, p: 1, bgcolor: 'action.hover', borderRadius: 1 }}>
                     <Typography variant="caption" color="text.secondary">
                       Visit: {sale.stats.done}/{sale.stats.planned} ({visitRate}%) · Confirmed: {sale.stats.confirmed} · Check-in: {sale.stats.checkins}
                     </Typography>
@@ -261,8 +264,8 @@ export default function AiRiskPage() {
       setDashboard(dashRes.data);
       setAgencies(agRes.data.items ?? []);
       setSales(saleRes.data.items ?? []);
-    } catch {
-      setError('Unable to load risk data');
+    } catch (e) {
+      setError(errMsg(e));
     } finally {
       setLoading(false);
     }
@@ -287,11 +290,11 @@ export default function AiRiskPage() {
           </Box>
         </Stack>
         <Tooltip title="Refresh">
-          <IconButton onClick={load} size="small"><RefreshRoundedIcon /></IconButton>
+          <IconButton onClick={load} size="small" aria-label="Refresh"><RefreshRoundedIcon /></IconButton>
         </Tooltip>
       </Stack>
 
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {error && <LoadError what="risk data" error={error} onRetry={load} />}
 
       <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2, borderBottom: '1px solid #E5E7EB' }}>
         <Tab label="Executive Dashboard" />
@@ -300,10 +303,8 @@ export default function AiRiskPage() {
       </Tabs>
 
       {loading && !dashboard ? (
-        <Box sx={{ display: 'grid', placeItems: 'center', py: 8 }}>
-          <CircularProgress />
-        </Box>
-      ) : (
+        <CardSkeleton count={4} />
+      ) : error && !dashboard ? null : (
         <>
           {/* Executive Dashboard */}
           {tab === 0 && dashboard && (
@@ -426,7 +427,7 @@ export default function AiRiskPage() {
               </Stack>
               <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid #E5E7EB', borderRadius: 2 }} id="ai-risk-table">
                 <Table size="small">
-                  <TableHead sx={{ bgcolor: '#F9FAFB' }}>
+                  <TableHead sx={{ bgcolor: 'action.hover' }}>
                     <TableRow>
                       <TableCell sx={{ fontWeight: 700 }}>Agency</TableCell>
                       <TableCell sx={{ fontWeight: 700 }}>Level</TableCell>
@@ -439,7 +440,11 @@ export default function AiRiskPage() {
                   </TableHead>
                   <TableBody>
                     {filteredAgencies.length === 0 ? (
-                      <TableRow><TableCell colSpan={7} align="center" sx={{ py: 4, color: 'text.secondary' }}>No data found</TableCell></TableRow>
+                      <TableRow><TableCell colSpan={7} sx={{ p: 0 }}>
+                        {agencySearch || riskFilter !== 'all'
+                          ? <EmptyState title="No matching agencies" message="Try a different search, or set the risk level back to All." />
+                          : <EmptyState title="No agency risk data yet" message="Risk scores appear once agencies have visit and sales history." />}
+                      </TableCell></TableRow>
                     ) : (
                       filteredAgencies.map(a => <AgencyRow key={a.id} agency={a} />)
                     )}
@@ -460,7 +465,7 @@ export default function AiRiskPage() {
               </Stack>
               <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid #E5E7EB', borderRadius: 2 }} id="sales-risk-table">
               <Table size="small">
-                <TableHead sx={{ bgcolor: '#F9FAFB' }}>
+                <TableHead sx={{ bgcolor: 'action.hover' }}>
                   <TableRow>
                     <TableCell sx={{ fontWeight: 700 }}>Sales</TableCell>
                     <TableCell sx={{ fontWeight: 700 }}>Level</TableCell>
@@ -472,7 +477,9 @@ export default function AiRiskPage() {
                 </TableHead>
                 <TableBody>
                   {sales.length === 0 ? (
-                    <TableRow><TableCell colSpan={6} align="center" sx={{ py: 4, color: 'text.secondary' }}>No data found</TableCell></TableRow>
+                    <TableRow><TableCell colSpan={6} sx={{ p: 0 }}>
+                      <EmptyState title="No sales risk data yet" message="Performance scores appear once salespeople have visit plans and tasks." />
+                    </TableCell></TableRow>
                   ) : (
                     sales.map(s => <SaleRow key={s.employeeId} sale={s} />)
                   )}

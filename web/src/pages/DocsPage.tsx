@@ -1,14 +1,22 @@
 import { useEffect, useState } from 'react';
+import { useRegisterExport } from '../context/ExportContext';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
 import { useNavigate } from 'react-router-dom';
 import {
   Box, Typography, Paper, Button, Chip, Table, TableHead, TableRow, TableCell, TableBody,
   Tabs, Tab, TextField, Select, MenuItem, FormControl, InputLabel, Grid, Card, CardContent,
-  CircularProgress, Alert, IconButton, Tooltip,
+  IconButton, Tooltip,
 } from '@mui/material';
-import { Add, Search, Description, Assignment, Assessment, Refresh } from '@mui/icons-material';
-import { api } from '../api/client';
+import { Add, Search, Description, Assignment, Assessment, Refresh, Hub } from '@mui/icons-material';
+import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import { statusColor, type ChipColor } from '../utils/status';
+import { formatDate } from '../utils/format';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
 
 const DOC_TYPES = [
   { key: 'all', label: 'All', icon: null },
@@ -17,16 +25,16 @@ const DOC_TYPES = [
   { key: 'mpa', label: 'Monthly Performance', icon: <Assessment /> },
 ];
 
-const STATUS_COLORS: Record<string, string> = {
-  draft: '#94A3B8', pending_review: '#60A5FA', pending_approval: '#FBBF24',
-  approved: '#34D399', signing: '#818CF8', completed: '#22C55E', cancelled: '#EF4444',
-};
+// 'pending_review' and 'signing' are not in utils/status.ts yet: review is moving along (like
+// under_review), a document waiting for signatures needs someone's attention (like pending).
+const docStatusColor = (s: string): ChipColor =>
+  s === 'pending_review' ? 'info' : s === 'signing' ? 'warning' : statusColor(s);
 const STATUS_LABELS: Record<string, string> = {
   draft: 'Draft', pending_review: 'Pending Closer', pending_approval: 'Pending Approval',
   approved: 'Approved', signing: 'Pending Signature', completed: 'Completed', cancelled: 'Cancelled',
 };
 
-const MONTH_TH = ['','ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
+const MONTH_TH = ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
 interface DocItem {
   id: string; docType: string; docNumber?: string;
@@ -79,9 +87,10 @@ export default function DocsPage() {
       const res = await api.get<{ total: number; items: DocItem[] }>(`/docs?${params}`);
       setItems(res.data.items);
       setTotal(res.data.total);
-    } catch { setError('Failed to load data'); }
+    } catch (e) { setError(errMsg(e)); }
     finally { setLoading(false); }
   };
+  const hasFilters = !!(search || filterStatus || tab !== 0);
 
   const kpiCards = dashboard ? [
     { label: 'Total Documents', value: dashboard.total, color: '#4F46E5' },
@@ -91,6 +100,19 @@ export default function DocsPage() {
   ] : [];
 
 
+  const pg = usePagination(items, 'docs');
+
+  // export the full document list (the button used to copy only the rows on screen)
+  useRegisterExport({
+    title: `Documents ${filterYear}`,
+    columns: ['Doc No.', 'Type', 'Month', 'Employee', 'Employee code', 'Version', 'Status', 'Created'],
+    rows: items.map((d) => [
+      d.docNumber ?? d.id.slice(0, 8), d.docType.toUpperCase(), `${MONTH_TH[d.month]} ${d.year}`,
+      d.employee?.name ?? '', d.employee?.code ?? '', `V${d.version}`,
+      STATUS_LABELS[d.status] ?? d.status, formatDate(d.createdAt),
+    ]),
+  }, [items, filterYear]);
+
   return (
     <Box p={3}>
       <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
@@ -99,6 +121,7 @@ export default function DocsPage() {
           <Typography variant="body2" color="text.secondary">SVA · SVR · MPA — {total} documents</Typography>
         </Box>
         <Box display="flex" gap={1}>
+          <Button variant="outlined" size="small" color="secondary" onClick={() => navigate('/blueprint')} startIcon={<Hub />}>Company Blueprint</Button>
           <Button variant="outlined" size="small" onClick={() => navigate('/docs/new?type=sva')} startIcon={<Add />}>Visit Assignment</Button>
           <Button variant="outlined" size="small" onClick={() => navigate('/docs/new?type=svr')} startIcon={<Add />}>Visit Report</Button>
           <Button variant="contained" size="small" onClick={() => navigate('/docs/new?type=mpa')} startIcon={<Add />}>Monthly Performance</Button>
@@ -139,58 +162,69 @@ export default function DocsPage() {
             <Select value={filterStatus} label="Status" onChange={(e) => setFilterStatus(e.target.value)}>
               <MenuItem value="">All</MenuItem>
               {Object.entries(STATUS_LABELS).map(([k, v]) => (
-                <MenuItem key={k} value={k}><Chip label={v} size="small" sx={{ bgcolor: STATUS_COLORS[k], color: '#fff' }} /></MenuItem>
+                <MenuItem key={k} value={k}><Chip label={v} size="small" color={docStatusColor(k)} /></MenuItem>
               ))}
             </Select>
           </FormControl>
           <TextField size="small" label="Year" type="number" value={filterYear}
             onChange={(e) => setFilterYear(e.target.value)} sx={{ width: 100 }} />
-          <Button size="small" variant="contained" onClick={fetchList}><Search /></Button>
+          <Button size="small" variant="contained" aria-label="Search documents" onClick={fetchList}><Search /></Button>
           <ExportPdfButton tableId="docs-table" filename="documents" title="Documents" size="small" />
-          <Tooltip title="Refresh"><IconButton size="small" onClick={() => { fetchList(); fetchDashboard(); }}><Refresh /></IconButton></Tooltip>
+          <Tooltip title="Refresh"><IconButton size="small" aria-label="Refresh" onClick={() => { fetchList(); fetchDashboard(); }}><Refresh /></IconButton></Tooltip>
         </Box>
       </Paper>
 
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-
       {/* Table */}
-      <Paper>
-        {loading ? <Box p={6} textAlign="center"><CircularProgress /></Box> : (
+      <Paper sx={{ overflowX: 'auto' }}>
+        {error ? (
+          <Box px={2} py={0.5}><LoadError what="documents" error={error} onRetry={fetchList} /></Box>
+        ) : (
+          <>
           <Table id="docs-table" size="small">
             <TableHead>
-              <TableRow sx={{ bgcolor: '#F8FAFC' }}>
+              <TableRow sx={{ bgcolor: 'action.hover' }}>
                 {['Doc No.', 'Type', 'Month', 'Employee', 'Version', 'Status', 'Signatures', 'Created'].map((h) => (
                   <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>
                 ))}
               </TableRow>
             </TableHead>
             <TableBody>
-              {items.length === 0 ? (
-                <TableRow><TableCell colSpan={8} align="center" sx={{ py: 6, color: 'text.secondary' }}>No documents</TableCell></TableRow>
-              ) : items.map((doc) => {
+              {loading ? (
+                <TableSkeleton cols={8} />
+              ) : items.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={8} sx={{ p: 0 }}>
+                    {hasFilters
+                      ? <EmptyState title="No matching documents" message="Try another tab, or clear the search and status filter." />
+                      : <EmptyState title={`No documents for ${filterYear} yet`} message="Create a Visit Assignment, Visit Report or Monthly Performance document with the buttons above." />}
+                  </TableCell>
+                </TableRow>
+              ) : pg.pageRows.map((doc) => {
                 const signedTypes = new Set(doc.signatures.map(s => s.signerType));
                 return (
                   <TableRow key={doc.id} hover sx={{ cursor: 'pointer' }} onClick={() => navigate(`/docs/${doc.id}`)}>
                     <TableCell><Typography variant="body2" fontWeight={700} color="primary">{doc.docNumber ?? doc.id.slice(0, 8)}</Typography></TableCell>
                     <TableCell><Chip label={doc.docType.toUpperCase()} size="small" variant="outlined" /></TableCell>
-                    <TableCell><Typography variant="body2">{MONTH_TH[doc.month]} {doc.year + 543}</Typography></TableCell>
+                    <TableCell><Typography variant="body2">{MONTH_TH[doc.month]} {doc.year}</Typography></TableCell>
                     <TableCell><Typography variant="body2">{doc.employee?.name}</Typography><Typography variant="caption" color="text.secondary">{doc.employee?.code}</Typography></TableCell>
                     <TableCell><Chip label={`V${doc.version}`} size="small" /></TableCell>
-                    <TableCell><Chip label={STATUS_LABELS[doc.status] ?? doc.status} size="small" sx={{ bgcolor: STATUS_COLORS[doc.status] ?? '#E2E8F0', color: '#fff', fontWeight: 600 }} /></TableCell>
+                    <TableCell><Chip label={STATUS_LABELS[doc.status] ?? doc.status} size="small" color={docStatusColor(doc.status)} sx={{ fontWeight: 600 }} /></TableCell>
                     <TableCell>
                       <Box display="flex" gap={0.5}>
                         {['employee','supervisor','manager'].map((t) => (
-                          signedTypes.has(t) ? <Chip key={t} label={t[0].toUpperCase()} size="small" color="success" sx={{ fontSize: 10, height: 18 }} /> : null
+                          signedTypes.has(t) ? <Chip key={t} label={t[0].toUpperCase()} title={`Signed by ${t}`} aria-label={`Signed by ${t}`} size="small" color="success" sx={{ fontSize: 10, height: 18 }} /> : null
                         ))}
                         {!signedTypes.size && <Typography variant="caption" color="text.secondary">—</Typography>}
                       </Box>
                     </TableCell>
-                    <TableCell><Typography variant="caption" color="text.secondary">{new Date(doc.createdAt).toLocaleDateString('th-TH')}</Typography></TableCell>
+                    <TableCell><Typography variant="caption" color="text.secondary">{formatDate(doc.createdAt)}</Typography></TableCell>
                   </TableRow>
                 );
               })}
             </TableBody>
           </Table>
+          <TablePager {...pg.pager} />
+          </>
         )}
       </Paper>
     </Box>

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { toast } from '../components/toast';
 import {
   Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
   FormControlLabel, IconButton, InputAdornment, Link, Paper, Stack,
@@ -16,6 +17,14 @@ import BookmarkIcon from '@mui/icons-material/Bookmark';
 import HistoryIcon from '@mui/icons-material/History';
 import { api, errMsg } from '../api/client';
 import { useT } from '../i18n';
+import { formatDate, formatMoney } from '../utils/format';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { TableSkeleton } from '../components/Skeletons';
+import { confirmAction } from '../components/confirm';
+import { usePagination } from '../hooks/usePagination';
+import TablePager from '../components/TablePager';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 
 interface QuoteLine { product: Product; qty: number; unitPrice: number; }
 
@@ -55,8 +64,9 @@ function QuotationDialog({ open, onClose, products }: { open: boolean; onClose: 
       return [...prev, { product: p, qty: 1, unitPrice: p.price }];
     });
   };
-  const setQty = (id: string, qty: number) => setLines((prev) => prev.map((l) => l.product.id === id ? { ...l, qty } : l));
-  const setUnitPrice = (id: string, v: number) => setLines((prev) => prev.map((l) => l.product.id === id ? { ...l, unitPrice: v } : l));
+  // qty ≥ 1 and price ≥ 0 — a negative line would silently lower the quotation total
+  const setQty = (id: string, qty: number) => setLines((prev) => prev.map((l) => l.product.id === id ? { ...l, qty: Math.max(1, qty || 1) } : l));
+  const setUnitPrice = (id: string, v: number) => setLines((prev) => prev.map((l) => l.product.id === id ? { ...l, unitPrice: Math.max(0, v || 0) } : l));
 
   const subtotal = lines.reduce((s, l) => s + l.qty * l.unitPrice, 0);
   const vat = Math.round(subtotal * 0.07);
@@ -120,7 +130,7 @@ function QuotationDialog({ open, onClose, products }: { open: boolean; onClose: 
                     <TableCell padding="checkbox"><Checkbox size="small" checked={!!sel} /></TableCell>
                     <TableCell>{p.code}</TableCell>
                     <TableCell>{p.name}</TableCell>
-                    <TableCell align="right">{p.price.toLocaleString()}</TableCell>
+                    <TableCell align="right">{formatMoney(p.price)}</TableCell>
                     <TableCell>{p.unit ?? '-'}</TableCell>
                   </TableRow>
                 );
@@ -152,27 +162,29 @@ function QuotationDialog({ open, onClose, products }: { open: boolean; onClose: 
                     </TableCell>
                     <TableCell align="right">
                       <TextField size="small" type="number" value={l.unitPrice} onChange={(e) => setUnitPrice(l.product.id, Number(e.target.value))}
-                        inputProps={{ style: { textAlign: 'right' } }} sx={{ width: 120 }} onClick={(e) => e.stopPropagation()} />
+                        inputProps={{ min: 0, style: { textAlign: 'right' } }} sx={{ width: 120 }} onClick={(e) => e.stopPropagation()} />
                     </TableCell>
-                    <TableCell align="right">{(l.qty * l.unitPrice).toLocaleString()}</TableCell>
+                    <TableCell align="right">{formatMoney(l.qty * l.unitPrice)}</TableCell>
                     <TableCell>
-                      <IconButton size="small" onClick={(e) => { e.stopPropagation(); toggleProduct(l.product); }}><DeleteIcon fontSize="small" /></IconButton>
+                      <Tooltip title="Remove from quotation">
+                        <IconButton size="small" aria-label={`Remove ${l.product.name} from quotation`} onClick={(e) => { e.stopPropagation(); toggleProduct(l.product); }}><DeleteIcon fontSize="small" /></IconButton>
+                      </Tooltip>
                     </TableCell>
                   </TableRow>
                 ))}
                 <TableRow>
                   <TableCell colSpan={3} align="right" sx={{ fontWeight: 600 }}>Subtotal (before VAT)</TableCell>
-                  <TableCell align="right">{subtotal.toLocaleString()}</TableCell>
+                  <TableCell align="right">{formatMoney(subtotal)}</TableCell>
                   <TableCell />
                 </TableRow>
                 <TableRow>
                   <TableCell colSpan={3} align="right">VAT 7%</TableCell>
-                  <TableCell align="right">{vat.toLocaleString()}</TableCell>
+                  <TableCell align="right">{formatMoney(vat)}</TableCell>
                   <TableCell />
                 </TableRow>
                 <TableRow>
                   <TableCell colSpan={3} align="right" sx={{ fontWeight: 700, fontSize: '1rem' }}>Total Amount</TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 700, fontSize: '1rem', color: 'primary.main' }}>{total.toLocaleString()}</TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 700, fontSize: '1rem', color: 'primary.main' }}>{formatMoney(total)}</TableCell>
                   <TableCell />
                 </TableRow>
               </TableBody>
@@ -209,9 +221,7 @@ function QuotationDialog({ open, onClose, products }: { open: boolean; onClose: 
                   {quotationHistory.map((q) => (
                     <TableRow key={q.id} hover>
                       <TableCell>
-                        {q.downloadedAt
-                          ? new Date(q.downloadedAt).toLocaleDateString('en-GB', { year: 'numeric', month: 'short', day: 'numeric' })
-                          : new Date(q.createdAt).toLocaleDateString('en-GB', { year: 'numeric', month: 'short', day: 'numeric' })}
+                        {formatDate(q.downloadedAt || q.createdAt)}
                       </TableCell>
                       <TableCell sx={{ fontFamily: 'monospace', fontSize: '0.875rem' }}>{q.quoteNo}</TableCell>
                       <TableCell>{q.sellerName}</TableCell>
@@ -220,7 +230,7 @@ function QuotationDialog({ open, onClose, products }: { open: boolean; onClose: 
                       <TableCell align="center">
                         <Chip size="small" label={q.downloadCount} variant="outlined" />
                       </TableCell>
-                      <TableCell align="right" sx={{ fontWeight: 600 }}>{q.total.toLocaleString()}</TableCell>
+                      <TableCell align="right" sx={{ fontWeight: 600 }}>{formatMoney(q.total)}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -326,7 +336,7 @@ function ProductDetailDialog({ open, onClose, product }: { open: boolean; onClos
 
   const handleCheckAvailability = () => {
     // TODO: Fetch and display availability from booking system
-    alert(`Checking availability for "${product.name}"...`);
+    toast.info(`Checking availability for "${product.name}"...`);
   };
 
   return (
@@ -346,7 +356,7 @@ function ProductDetailDialog({ open, onClose, product }: { open: boolean; onClos
               <TableBody>
                 <TableRow>
                   <TableCell sx={{ fontWeight: 600, width: '40%' }}>Price</TableCell>
-                  <TableCell align="right">{product.price.toLocaleString()} THB</TableCell>
+                  <TableCell align="right">{formatMoney(product.price)}</TableCell>
                 </TableRow>
                 {product.unit && (
                   <TableRow>
@@ -436,6 +446,28 @@ function ProductDetailDialog({ open, onClose, product }: { open: boolean; onClos
 
 const emptyForm = { code: '', name: '', price: '', description: '', projectType: '', unit: '', quota: '', marketingLink: '' };
 
+// Defined at module level: when it lived inside ProductsPage, React remounted it on every
+// keystroke and the input lost focus after one character.
+function ProductForm({ f, onChange, t }: { f: typeof emptyForm; onChange: (v: typeof emptyForm) => void; t: (k: string) => string }) {
+  return (
+    <Stack spacing={2} mt={1}>
+      <Stack direction="row" spacing={2}>
+        <TextField label={t('c.code')} value={f.code} onChange={(e) => onChange({ ...f, code: e.target.value })} required sx={{ flex: 1 }} />
+        <TextField label={t('pr.name')} value={f.name} onChange={(e) => onChange({ ...f, name: e.target.value })} required sx={{ flex: 2 }} />
+      </Stack>
+      <Stack direction="row" spacing={2}>
+        <TextField label={t('pr.price')} type="number" inputProps={{ min: 0 }} value={f.price} onChange={(e) => onChange({ ...f, price: e.target.value })} sx={{ flex: 1 }} />
+        <TextField label={t('pr.unit')} value={f.unit} onChange={(e) => onChange({ ...f, unit: e.target.value })} sx={{ flex: 1 }} />
+        <TextField label={t('pr.quota')} type="number" inputProps={{ min: 0 }} value={f.quota} onChange={(e) => onChange({ ...f, quota: e.target.value })} sx={{ flex: 1 }} />
+      </Stack>
+      <TextField label={t('pr.projectType')} value={f.projectType} onChange={(e) => onChange({ ...f, projectType: e.target.value })} />
+      <TextField label={t('pr.description')} value={f.description} onChange={(e) => onChange({ ...f, description: e.target.value })} multiline minRows={2} />
+      <TextField label={t('pr.marketingLink')} value={f.marketingLink} onChange={(e) => onChange({ ...f, marketingLink: e.target.value })}
+        placeholder="https://..." InputProps={{ startAdornment: <InputAdornment position="start"><LaunchIcon fontSize="small" /></InputAdornment> }} />
+    </Stack>
+  );
+}
+
 export default function ProductsPage() {
   const { t } = useT();
   const [rows, setRows] = useState<Product[]>([]);
@@ -448,11 +480,23 @@ export default function ProductsPage() {
   const [editForm, setEditForm] = useState({ ...emptyForm, isActive: true as boolean });
   const [editOpen, setEditOpen] = useState(false);
   const [editError, setEditError] = useState('');
+  const [editInitial, setEditInitial] = useState('');
+  const guardEdit = useUnsavedGuard(editOpen && !!editInitial && JSON.stringify(editForm) !== editInitial);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  const load = () => api.get('/products').then((r) => setRows(r.data));
+  const load = () => {
+    setLoading(true); setLoadError('');
+    return api.get('/products').then((r) => setRows(r.data)).catch((e) => setLoadError(errMsg(e))).finally(() => setLoading(false));
+  };
   useEffect(() => { load(); }, []);
+
+  const numbersError = (f: typeof emptyForm) =>
+    f.price && Number(f.price) < 0 ? 'Price cannot be negative'
+    : f.quota && Number(f.quota) < 0 ? 'Quota cannot be negative' : '';
 
   const filtered = useMemo(() => {
     const q = searchQ.toLowerCase();
@@ -462,9 +506,14 @@ export default function ProductsPage() {
       (p.projectType ?? '').toLowerCase().includes(q) || (p.description ?? '').toLowerCase().includes(q)
     );
   }, [rows, searchQ]);
+  const pg = usePagination(filtered, 'products');
 
   const save = async () => {
+    if (saving) return;
+    const ne = numbersError(form);
+    if (ne) { setFormError(ne); return; }
     setFormError('');
+    setSaving(true);
     try {
       await api.post('/products', {
         code: form.code, name: form.name,
@@ -479,22 +528,29 @@ export default function ProductsPage() {
       setForm({ ...emptyForm });
       load();
     } catch (e) { setFormError(errMsg(e)); }
+    finally { setSaving(false); }
   };
 
   const openEdit = (p: Product) => {
     setEditId(p.id);
-    setEditForm({
+    const initial = {
       code: p.code, name: p.name, price: String(p.price),
       description: p.description ?? '', projectType: p.projectType ?? '',
       unit: p.unit ?? '', quota: p.quota != null ? String(p.quota) : '',
       marketingLink: p.marketingLink ?? '', isActive: p.isActive,
-    });
+    };
+    setEditForm(initial);
+    setEditInitial(JSON.stringify(initial));
     setEditError('');
     setEditOpen(true);
   };
 
   const saveEdit = async () => {
+    if (saving) return;
+    const ne = numbersError(editForm);
+    if (ne) { setEditError(ne); return; }
     setEditError('');
+    setSaving(true);
     try {
       await api.patch(`/products/${editId}`, {
         name: editForm.name, price: editForm.price ? Number(editForm.price) : undefined,
@@ -506,35 +562,18 @@ export default function ProductsPage() {
       setEditOpen(false);
       load();
     } catch (e) { setEditError(errMsg(e)); }
+    finally { setSaving(false); }
   };
 
   const remove = async (p: Product) => {
-    if (!window.confirm(`${t('pr.deleteConfirm')} "${p.name}"?`)) return;
-    try { await api.delete(`/products/${p.id}`); load(); } catch (e) { alert(errMsg(e)); }
+    if (!(await confirmAction({ title: `Delete "${p.name}"?`, message: "This product will be removed. This can't be undone.", confirmLabel: 'Delete', destructive: true }))) return;
+    try { await api.delete(`/products/${p.id}`); load(); } catch (e) { toast.error(errMsg(e)); }
   };
 
   const openDetail = (p: Product) => {
     setSelectedProduct(p);
     setDetailOpen(true);
   };
-
-  const ProductForm = ({ f, onChange }: { f: typeof emptyForm; onChange: (v: typeof emptyForm) => void }) => (
-    <Stack spacing={2} mt={1}>
-      <Stack direction="row" spacing={2}>
-        <TextField label={t('c.code')} value={f.code} onChange={(e) => onChange({ ...f, code: e.target.value })} required sx={{ flex: 1 }} />
-        <TextField label={t('pr.name')} value={f.name} onChange={(e) => onChange({ ...f, name: e.target.value })} required sx={{ flex: 2 }} />
-      </Stack>
-      <Stack direction="row" spacing={2}>
-        <TextField label={t('pr.price')} type="number" value={f.price} onChange={(e) => onChange({ ...f, price: e.target.value })} sx={{ flex: 1 }} />
-        <TextField label={t('pr.unit')} value={f.unit} onChange={(e) => onChange({ ...f, unit: e.target.value })} sx={{ flex: 1 }} />
-        <TextField label={t('pr.quota')} type="number" value={f.quota} onChange={(e) => onChange({ ...f, quota: e.target.value })} sx={{ flex: 1 }} />
-      </Stack>
-      <TextField label={t('pr.projectType')} value={f.projectType} onChange={(e) => onChange({ ...f, projectType: e.target.value })} />
-      <TextField label={t('pr.description')} value={f.description} onChange={(e) => onChange({ ...f, description: e.target.value })} multiline minRows={2} />
-      <TextField label={t('pr.marketingLink')} value={f.marketingLink} onChange={(e) => onChange({ ...f, marketingLink: e.target.value })}
-        placeholder="https://..." InputProps={{ startAdornment: <InputAdornment position="start"><LaunchIcon fontSize="small" /></InputAdornment> }} />
-    </Stack>
-  );
 
   return (
     <Box>
@@ -550,7 +589,8 @@ export default function ProductsPage() {
         </Stack>
       </Stack>
 
-      <Paper sx={{ overflowX: 'auto' }}>
+      {loadError && <LoadError what="products" error={loadError} onRetry={load} />}
+      <Paper sx={{ overflowX: 'auto', display: loadError ? 'none' : undefined }}>
         <Table size="small">
           <TableHead>
             <TableRow>
@@ -566,7 +606,8 @@ export default function ProductsPage() {
             </TableRow>
           </TableHead>
           <TableBody>
-            {filtered.map((p) => (
+            {loading && rows.length === 0 && <TableSkeleton cols={9} />}
+            {pg.pageRows.map((p) => (
               <TableRow key={p.id} hover>
                 <TableCell><Typography variant="caption" fontFamily="monospace">{p.code}</Typography></TableCell>
                 <TableCell>
@@ -576,7 +617,7 @@ export default function ProductsPage() {
                   {p.description && <Typography variant="caption" color="text.secondary" display="block" noWrap sx={{ maxWidth: 200 }}>{p.description}</Typography>}
                 </TableCell>
                 <TableCell>{p.projectType ? <Chip size="small" label={p.projectType} /> : '-'}</TableCell>
-                <TableCell align="right">{p.price.toLocaleString()}</TableCell>
+                <TableCell align="right">{formatMoney(p.price)}</TableCell>
                 <TableCell align="center">{p.quota ?? '-'}</TableCell>
                 <TableCell>{p.unit ?? '-'}</TableCell>
                 <TableCell>
@@ -586,7 +627,7 @@ export default function ProductsPage() {
                 <TableCell align="center">
                   {p.marketingLink ? (
                     <Tooltip title={p.marketingLink}>
-                      <IconButton size="small" component={Link} href={p.marketingLink} target="_blank" rel="noopener">
+                      <IconButton size="small" aria-label={`Open marketing link for ${p.name}`} component={Link} href={p.marketingLink} target="_blank" rel="noopener">
                         <LaunchIcon fontSize="small" />
                       </IconButton>
                     </Tooltip>
@@ -594,26 +635,29 @@ export default function ProductsPage() {
                 </TableCell>
                 <TableCell align="right">
                   <Tooltip title="View Details & Booking">
-                    <IconButton size="small" onClick={() => openDetail(p)}><BookmarkIcon fontSize="small" /></IconButton>
+                    <IconButton size="small" aria-label="View details & booking" onClick={() => openDetail(p)}><BookmarkIcon fontSize="small" /></IconButton>
                   </Tooltip>
                   <Tooltip title="Edit">
-                    <IconButton size="small" onClick={() => openEdit(p)}><EditIcon fontSize="small" /></IconButton>
+                    <IconButton size="small" aria-label={`Edit ${p.name}`} onClick={() => openEdit(p)}><EditIcon fontSize="small" /></IconButton>
                   </Tooltip>
                   <Tooltip title="Delete">
-                    <IconButton size="small" color="error" onClick={() => remove(p)}><DeleteIcon fontSize="small" /></IconButton>
+                    <IconButton size="small" color="error" aria-label={`Delete ${p.name}`} onClick={() => remove(p)}><DeleteIcon fontSize="small" /></IconButton>
                   </Tooltip>
                 </TableCell>
               </TableRow>
             ))}
-            {filtered.length === 0 && (
+            {!loading && filtered.length === 0 && (
               <TableRow>
-                <TableCell colSpan={9} align="center" sx={{ color: 'text.secondary', py: 3 }}>
-                  {t('c.noData')}
+                <TableCell colSpan={9} sx={{ p: 0 }}>
+                  {searchQ && rows.length > 0
+                    ? <EmptyState title="No matching products" message="Nothing matches this search. Clear the search to see all products." />
+                    : <EmptyState title="No products yet" message="Add a product or project so it can be quoted and booked." createLabel={t('pr.add')} onCreate={() => setOpen(true)} />}
                 </TableCell>
               </TableRow>
             )}
           </TableBody>
         </Table>
+        <TablePager {...pg.pager} />
       </Paper>
 
       {/* Create dialog */}
@@ -621,11 +665,11 @@ export default function ProductsPage() {
         <DialogTitle>{t('pr.addTitle')}</DialogTitle>
         <DialogContent>
           {formError && <Alert severity="error" sx={{ mb: 1 }}>{formError}</Alert>}
-          <ProductForm f={form} onChange={setForm} />
+          <ProductForm f={form} onChange={setForm} t={t} />
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpen(false)}>{t('common.cancel')}</Button>
-          <Button variant="contained" onClick={save}>{t('common.save')}</Button>
+          <Button variant="contained" onClick={save} disabled={saving}>{t('common.save')}</Button>
         </DialogActions>
       </Dialog>
 
@@ -633,18 +677,18 @@ export default function ProductsPage() {
       <QuotationDialog open={quoteOpen} onClose={() => setQuoteOpen(false)} products={rows} />
 
       {/* Edit dialog */}
-      <Dialog open={editOpen} onClose={() => setEditOpen(false)} fullWidth maxWidth="sm">
+      <Dialog open={editOpen} onClose={guardEdit(() => setEditOpen(false))} fullWidth maxWidth="sm">
         <DialogTitle>{t('pr.editTitle')}</DialogTitle>
         <DialogContent>
           {editError && <Alert severity="error" sx={{ mb: 1 }}>{editError}</Alert>}
-          <ProductForm f={editForm} onChange={(v) => setEditForm({ ...v, isActive: editForm.isActive })} />
+          <ProductForm f={editForm} onChange={(v) => setEditForm({ ...v, isActive: editForm.isActive })} t={t} />
           <FormControlLabel sx={{ mt: 1 }} control={
             <Switch checked={editForm.isActive} onChange={(e) => setEditForm({ ...editForm, isActive: e.target.checked })} />
           } label={t('pr.active')} />
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setEditOpen(false)}>{t('common.cancel')}</Button>
-          <Button variant="contained" onClick={saveEdit}>{t('common.save')}</Button>
+          <Button onClick={guardEdit(() => setEditOpen(false))}>{t('common.cancel')}</Button>
+          <Button variant="contained" onClick={saveEdit} disabled={saving}>{t('common.save')}</Button>
         </DialogActions>
       </Dialog>
 

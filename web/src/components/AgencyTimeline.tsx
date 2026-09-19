@@ -1,0 +1,116 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Box, Paper, Stack, Typography, TextField, Chip,
+  FormControl, InputLabel, Select, MenuItem, Button,
+} from '@mui/material';
+import HistoryIcon from '@mui/icons-material/History';
+import RefreshIcon from '@mui/icons-material/Refresh';
+import { api, errMsg } from '../api/client';
+import { formatDateTime } from '../utils/format';
+import EmptyState from './EmptyState';
+import LoadError from './LoadError';
+import { ListSkeleton } from './Skeletons';
+import { eventLabel, TIMELINE_TYPES, type TimelineEvent } from '../utils/timelineEvents';
+
+interface Emp { id: string; name: string }
+
+// Full, filterable Agency History / Sales Activity timeline (auto-recorded, read-only)
+export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: string; initialTypes?: string[] }) {
+  const [events, setEvents] = useState<TimelineEvent[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [types, setTypes] = useState<string[]>(initialTypes ?? []);
+  const [employeeId, setEmployeeId] = useState('');
+  const [employees, setEmployees] = useState<Emp[]>([]);
+
+  useEffect(() => { api.get<Emp[]>('/employees').then((r) => setEmployees(r.data ?? [])).catch(() => {}); }, []);
+
+  const load = useCallback(() => {
+    if (!agencyId) return;
+    setLoading(true); setErr('');
+    const params: Record<string, string> = {};
+    if (from) params.from = from;
+    if (to) params.to = to;
+    if (types.length) params.type = types.join(',');
+    if (employeeId) params.employeeId = employeeId;
+    api.get<{ events: TimelineEvent[] }>(`/agencies/${agencyId}/timeline`, { params })
+      .then((r) => setEvents(r.data?.events ?? []))
+      .catch((e) => setErr(errMsg(e)))
+      .finally(() => setLoading(false));
+  }, [agencyId, from, to, types, employeeId]);
+  useEffect(() => { load(); }, [load]);
+
+  const toggleType = (k: string) => setTypes((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
+  const reset = () => { setFrom(''); setTo(''); setTypes([]); setEmployeeId(''); };
+  const filtered = !!(from || to || types.length || employeeId);
+
+  return (
+    <Paper sx={{ p: 2 }}>
+      <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1.5} flexWrap="wrap" gap={1}>
+        <Stack direction="row" spacing={1} alignItems="center">
+          <HistoryIcon color="primary" />
+          <Typography variant="h6" fontWeight={700}>Agency History / Timeline</Typography>
+          <Chip size="small" label={`${events.length} events`} />
+        </Stack>
+        <Button size="small" startIcon={<RefreshIcon />} onClick={load}>Refresh</Button>
+      </Stack>
+
+      {/* Filters */}
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} mb={1.5} flexWrap="wrap" useFlexGap alignItems={{ sm: 'center' }}>
+        <TextField size="small" type="date" label="From" value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
+        <TextField size="small" type="date" label="To" value={to} onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
+        <FormControl size="small" sx={{ minWidth: 160 }}>
+          <InputLabel>Responsible</InputLabel>
+          <Select label="Responsible" value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
+            <MenuItem value="">All</MenuItem>
+            {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name}</MenuItem>)}
+          </Select>
+        </FormControl>
+        <Button size="small" onClick={reset} disabled={!from && !to && !types.length && !employeeId}>Clear</Button>
+      </Stack>
+      <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap mb={2}>
+        {TIMELINE_TYPES.map((t) => (
+          <Chip key={t.key} size="small" label={t.label} variant={types.includes(t.key) ? 'filled' : 'outlined'}
+            color={types.includes(t.key) ? 'primary' : 'default'} onClick={() => toggleType(t.key)} />
+        ))}
+      </Stack>
+
+      {loading ? (
+        <ListSkeleton rows={5} />
+      ) : err ? (
+        <LoadError what="agency history" error={err} onRetry={load} compact />
+      ) : events.length === 0 ? (
+        filtered
+          ? <EmptyState icon={<HistoryIcon />} title="No matching history" message="Try clearing the date, responsible or type filters." />
+          : <EmptyState icon={<HistoryIcon />} title="No history yet" message="Visits, calls, tasks and changes for this agency are recorded here automatically." />
+      ) : (
+        <Box sx={{ position: 'relative', pl: 2, '&::before': { content: '""', position: 'absolute', left: 6, top: 0, bottom: 0, width: 2, bgcolor: 'divider' } }}>
+          <Stack spacing={1.5}>
+            {events.map((e, i) => {
+              const { title, detail, color } = eventLabel(e);
+              return (
+                <Box key={i} sx={{ position: 'relative', pl: 2 }}>
+                  <Box sx={{ position: 'absolute', left: -1.5, top: 4, width: 11, height: 11, borderRadius: '50%', bgcolor: color, border: '2px solid', borderColor: 'background.paper' }} />
+                  <Paper variant="outlined" sx={{ p: 1.25, borderLeft: `4px solid ${color}` }}>
+                    <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography variant="body2" fontWeight={700}>{title}</Typography>
+                        {detail && <Typography variant="caption" color="text.secondary">{detail}</Typography>}
+                      </Box>
+                      <Box sx={{ textAlign: 'right', flexShrink: 0 }}>
+                        <Typography variant="caption" color="text.secondary" display="block">{formatDateTime(e.date)}</Typography>
+                        {e.actor && e.actor !== 'System' && <Typography variant="caption" color="text.disabled">{e.actor}</Typography>}
+                      </Box>
+                    </Stack>
+                  </Paper>
+                </Box>
+              );
+            })}
+          </Stack>
+        </Box>
+      )}
+    </Paper>
+  );
+}

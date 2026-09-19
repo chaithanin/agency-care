@@ -7,6 +7,8 @@ import { ServeStaticModule } from '@nestjs/serve-static';
 import { join } from 'path';
 import { AppController } from './app.controller';
 import { PrismaModule } from './prisma/prisma.module';
+import { AuditModule } from './audit/audit.module';
+import { RealtimeModule } from './realtime/realtime.module';
 import { StorageModule } from './storage/storage.module';
 import { AuthModule } from './auth/auth.module';
 import { EmployeeModule } from './employee/employee.module';
@@ -21,6 +23,13 @@ import { NotificationModule } from './notification/notification.module';
 import { ModelModule } from './model/model.module';
 import { RouteModule } from './route/route.module';
 import { AutoAssignModule } from './autoassign/autoassign.module';
+import { ConversationLogModule } from './conversation-log/conversation-log.module';
+import { ActivityConversationModule } from './activity-conversation/activity-conversation.module';
+import { HelpRequestModule } from './help-request/help-request.module';
+import { AnnouncementModule } from './announcement/announcement.module';
+import { IntegrationModule } from './integration/integration.module';
+import { PromotionModule } from './promotion/promotion.module';
+import { RegulationModule } from './regulation/regulation.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { SchedulingModule } from './scheduling/scheduling.module';
@@ -45,10 +54,53 @@ import { AppointmentModule } from './appointment/appointment.module';
 import { AiRiskModule } from './ai-risk/ai-risk.module';
 import { AiForecastModule } from './ai-forecast/ai-forecast.module';
 import { AiHealthModule } from './ai-health/ai-health.module';
+import { OnboardingModule } from './onboarding/onboarding.module';
+import { AgencyOnboardingModule } from './agency-onboarding/agency-onboarding.module';
+import { OmnichannelModule } from './omnichannel/omnichannel.module';
+import { NotificationOutboxModule } from './notification-outbox/outbox.module';
+import { LineRichMenuModule } from './line-rich-menu/line-rich-menu.module';
+import { PaymentsModule } from './payments/payments.module';
+import { CommissionModule } from './commission/commission.module';
+import { TrainingTestModule } from './training-test/training-test.module';
+import { PromotionMessageModule } from './promotion-message/message.module';
+import { QuotaModule } from './selling-quota/quota.module';
+import { ConstructionModule } from './construction/construction.module';
+import { InventoryModule } from './inventory/inventory.module';
+import { DistributionModule } from './distribution/distribution.module';
+import { ProjectModule } from './project/project.module';
+import { AgencyMatrixModule } from './agency-matrix/agency-matrix.module';
+import { AgencyPromotionModule } from './agency-promotion/agency-promotion.module';
+import { RespondIoModule } from './respondio/respondio.module';
+import { LineContactModule } from './line-contact/line-contact.module';
+import { PeopleModule } from './people/people.module';
+import { AgencyTransferModule } from './agency-transfer/agency-transfer.module';
+import { StaffScheduleModule } from './staff-schedule/staff-schedule.module';
+import { AutomationModule } from './automation/automation.module';
+import { AdvertisingModule } from './advertising/advertising.module';
+import { LocationModule } from './location/location.module';
+import { BookingModule } from './booking/booking.module';
+import { DealsModule } from './deals/deals.module';
+import { Crm360Module } from './crm360/crm360.module';
 import { AcquisitionModule } from './acquisition/acquisition.module';
 import { DepositsModule } from './deposits/deposits.module';
+import { VenioModule } from './venio/venio.module';
 import { GoFiveModule } from './gofive/gofive.module';
 import { CalendarModule } from './calendar/calendar.module';
+import { WorkflowModule } from './workflow/workflow.module';
+import { PushModule } from './push/push.module';
+import { CustomerLeadModule } from './customer-lead/customer-lead.module';
+import { HomeModule } from './home/home.module';
+import { OfficeVisitModule } from './office-visit/office-visit.module';
+import { MangoModule } from './integrations/mango/mango.module';
+import { CallingModule } from './calling/calling.module';
+import { SearchModule } from './search/search.module';
+import { SocialModule } from './social/social.module';
+import { AgencyLocationModule } from './agency-location/agency-location.module';
+import { InsightsModule } from './insights/insights.module';
+import { UnitRequestModule } from './unit-request/unit-request.module';
+import { DailyComplianceModule } from './daily-compliance/daily-compliance.module';
+import { ManagementModule } from './management/management.module';
+import { LegacyModule } from './legacy/legacy.module';
 import { BookingIntegrationModule } from './integrations/booking/booking-integration.module';
 
 @Module({
@@ -68,10 +120,16 @@ import { BookingIntegrationModule } from './integrations/booking/booking-integra
       exclude: ['/api/{*path}'], // path-to-regexp v8 syntax (เดิม '/api*' พังใน v8)
     }),
     PrismaModule,
+    AuditModule,
+    RealtimeModule,
     StorageModule,
     AuthModule,
     EmployeeModule,
     AgencyModule,
+    AgencyPromotionModule,
+    RespondIoModule,
+    LineContactModule,
+    IntegrationModule,
     AssignmentModule,
     VisitModule,
     PosmModule,
@@ -79,9 +137,18 @@ import { BookingIntegrationModule } from './integrations/booking/booking-integra
     SalesModule,
     KpiModule,
     NotificationModule,
+    DailyComplianceModule,
+    ManagementModule,
+    LegacyModule,
     ModelModule,
     RouteModule,
     AutoAssignModule,
+    ConversationLogModule,
+    ActivityConversationModule,
+    HelpRequestModule,
+    AnnouncementModule,
+    PromotionModule,
+    RegulationModule,
     AnalyticsModule,
     DashboardModule,
     SchedulingModule,
@@ -106,10 +173,47 @@ import { BookingIntegrationModule } from './integrations/booking/booking-integra
     AiRiskModule,
     AiForecastModule,
     AiHealthModule,
+    OnboardingModule,
+    AgencyOnboardingModule,
+    OmnichannelModule,
+    NotificationOutboxModule,
+    LineRichMenuModule,
+    PaymentsModule,
+    CommissionModule,
+    TrainingTestModule,
+    PromotionMessageModule,
+    QuotaModule,
+    ConstructionModule,
+    InventoryModule,
+    DistributionModule,
+    ProjectModule,
+    AgencyMatrixModule,
+    PeopleModule,
+    AgencyTransferModule,
+    StaffScheduleModule,
+    AutomationModule,
+    AdvertisingModule,
+    LocationModule,
+    BookingModule,
+    DealsModule,
+    Crm360Module,
     AcquisitionModule,
     DepositsModule,
+    VenioModule,
     GoFiveModule,
     CalendarModule,
+    WorkflowModule,
+    PushModule,
+    CustomerLeadModule,
+    HomeModule,
+    OfficeVisitModule,
+    MangoModule,
+    CallingModule,
+    SearchModule,
+    SocialModule,
+    AgencyLocationModule,
+    InsightsModule,
+    UnitRequestModule,
     BookingIntegrationModule,
   ],
   controllers: [AppController],

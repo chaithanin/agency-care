@@ -1,0 +1,526 @@
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
+import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { MessagingService } from '../notification/messaging.service';
+import { RequestUser } from '../common/current-user.decorator';
+
+const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
+
+/** Before-visit checklist (Step 2) */
+export const CHECKLIST_ITEMS = [
+  { key: 'brochure', label: 'Brochure' },
+  { key: 'priceList', label: 'Price List' },
+  { key: 'promotion', label: 'Promotion' },
+  { key: 'contract', label: 'Contract' },
+  { key: 'appointmentSet', label: 'Appointment Confirmed' }, // key kept for data compat; label renamed
+  { key: 'marketingMaterials', label: 'Marketing Materials' },
+] as const;
+
+// ผลการเข้าพบ (Visit Outcome) — คนละมิติกับ status (ทำตามแผนหรือไม่)
+// agency_closed = ไปถึงตามแผนแล้วแต่ Agency ปิด → นับว่าทำตามแผน แต่ไม่ใช่ visit สำเร็จ
+export const OUTCOMES = [
+  'success', 'follow_up', 'no_interest', 'cannot_contact', 'need_manager',
+  'agency_closed', 'customer_not_available', 'cancelled_by_agency',
+] as const;
+// outcome ที่ "ไปถึงแล้วแต่เข้าพบไม่สำเร็จ" — ต้องมีหลักฐาน GPS + รูป + เหตุผล
+export const EVIDENCE_REQUIRED_OUTCOMES = ['agency_closed'] as const;
+// outcome ที่ไม่นับเป็น Visit สำเร็จ (แต่ยังนับว่าทำตามแผน)
+export const NON_SUCCESS_OUTCOMES = ['agency_closed', 'customer_not_available', 'cancelled_by_agency', 'cannot_contact'] as const;
+export const NEXT_ACTIONS = [
+  'call_again', 'visit_again', 'send_promotion', 'send_price', 'prepare_contract', 'bring_customer', 'training', 'other',
+] as const;
+
+// #call-text-redesign — communication method + platform options for the Call / Text stage. Recording
+// is a declaration only (no technical integration/verification). "Others" requires a free-text spec.
+export const CALL_PLATFORMS = ['Mobile', 'LINE', 'WhatsApp', 'WeChat', 'Viber', 'Messenger', 'Others'] as const;
+export const TEXT_PLATFORMS = ['SMS', 'LINE', 'WhatsApp', 'WeChat', 'Viber', 'Messenger', 'Others'] as const;
+export const COMMUNICATION_TYPES = ['call', 'text'] as const;
+export function platformsFor(type: string): readonly string[] {
+  return type === 'call' ? CALL_PLATFORMS : type === 'text' ? TEXT_PLATFORMS : [];
+}
+
+/** All known steps. "auto" steps are derived from data; the rest are manual ticks. */
+const STEP_LABELS: Record<string, string> = {
+  plan: 'Plan', checklist: 'Checklist', checkin: 'Check-in', activity: 'Activity',
+  conversation: 'Conversation', outcome: 'Outcome', next_action: 'Next Action', checkout: 'Check-out',
+  report: 'Report', // #routine-visit-redesign
+  call_text: 'Call / Text', // #call-text-redesign
+  // template-specific (manual)
+  call: 'Call', company_profile: 'Company Profile', agreement: 'Agreement',
+  customer_arrival: 'Customer Arrival', unit_viewing: 'Unit Viewing', feedback: 'Feedback',
+  attendance: 'Attendance', training: 'Training', evaluation: 'Evaluation', certificate: 'Certificate',
+  follow_up: 'Follow-up',
+  appointment_set: 'Appointment Set', confirm_appointment: 'Confirm Appointment',
+};
+// #routine-visit-redesign — 'report' added as an auto (data-derived) step. Only routine_visit
+// references it today, so this is additive for every other template (no-op for their step lists).
+const AUTO_STEPS = new Set(['plan', 'checklist', 'checkin', 'activity', 'conversation', 'outcome', 'next_action', 'checkout', 'report', 'call_text']);
+
+/** 6 workflow templates — different work needs different steps */
+export const WORKFLOW_TEMPLATES: Record<string, { label: string; steps: string[] }> = {
+  // #routine-visit-redesign — approved 6-stage flow: Plan → Check-in → Activity → Check-out →
+  // Report → Next Action. Checklist now lives inside Plan; Conversation lives inside Report
+  // (renamed "Result / Next Action"); Outcome is no longer an active stage for this template.
+  routine_visit: {
+    // #visit-agency-redesign — user-facing label renamed to "Visit Agency"; internal key stays
+    // `routine_visit` for backward compatibility (no migration of the persisted identifier).
+    label: 'Visit Agency',
+    steps: ['plan', 'checkin', 'activity', 'checkout', 'report', 'next_action'],
+  },
+  onboarding: {
+    label: 'New Agency Onboarding',
+    steps: ['plan', 'checkin', 'company_profile', 'agreement', 'conversation', 'outcome', 'follow_up', 'checkout'],
+  },
+  call_followup: {
+    label: 'Call Follow-up',
+    steps: ['plan', 'call', 'conversation', 'outcome', 'next_action'],
+  },
+  // #call-text-redesign — "Call / Text": Plan → Call / Text → Report → Next Action. No physical-visit
+  // mechanics, no appointment-set/confirm-appointment stages, no visible Outcome. Internal key stays
+  // `call_appointment` (no rename). call_followup is intentionally left untouched.
+  call_appointment: {
+    label: 'Call / Text',
+    steps: ['plan', 'call_text', 'report', 'next_action'],
+  },
+  bring_customer: {
+    label: 'Bring Customer',
+    steps: ['plan', 'checkin', 'customer_arrival', 'unit_viewing', 'feedback', 'conversation', 'outcome', 'next_action', 'checkout'],
+  },
+  training: {
+    label: 'Training / Event',
+    steps: ['plan', 'attendance', 'training', 'evaluation', 'certificate', 'conversation', 'next_action'],
+  },
+};
+
+/** pick a template from the plan's action type when not set explicitly */
+export function templateFor(p: { workflowTemplate?: string | null; actionType?: string | null; report?: ({ visitType?: string | null } & Record<string, unknown>) | null }) {
+  if (p.workflowTemplate && WORKFLOW_TEMPLATES[p.workflowTemplate]) return p.workflowTemplate;
+  const a = String(p.actionType ?? '').toLowerCase();
+  if (p.report?.visitType === 'agency_brings_client' || /bring.*customer/.test(a)) return 'bring_customer';
+  if (/\bcall\b|line/.test(a)) return 'call_followup';
+  if (/training|internal_training/.test(a)) return 'training';
+  // #PHASE3B — \bnew\b (not bare "new") so "renew" no longer false-matches; "invit" (stem, not
+  // "invite") so "Invitation for ..." matches the same onboarding intent "Invite for ..." already does.
+  if (/onboard|\bnew\b.*agency|invit|orientation/.test(a)) return 'onboarding';
+  return 'routine_visit';
+}
+
+const STUCK_MINUTES = Number(process.env.WORKFLOW_STUCK_MINUTES ?? 30);
+
+@Injectable()
+export class VisitWorkflowService {
+  private readonly logger = new Logger(VisitWorkflowService.name);
+
+  constructor(
+    private prisma: PrismaService,
+    private audit: AuditService,
+    private realtime: RealtimeGateway,
+    private messaging: MessagingService,
+  ) {}
+
+  private planWithWorkflow(id: string) {
+    return this.prisma.visitPlan.findUnique({
+      where: { id },
+      include: {
+        agency: { select: { id: true, name: true } },
+        employee: { select: { id: true, name: true } },
+        // #routine-visit-redesign — checkin.photos (for the Activity step) and report
+        // summary/conversation (for the new Report step) added to the existing selections.
+        // #call-text-redesign — report.recipientName added for the Call/Text report step.
+        checkin: { select: { id: true, checkinAt: true, checkOutAt: true, photos: { select: { phase: true } } } },
+        report: { select: { visitType: true, purposes: true, summary: true, conversation: true, recipientName: true } },
+      },
+    });
+  }
+
+  /** #PHASE3A — key/label list for the template picker at plan-creation time (My Day). */
+  listTemplates() {
+    return Object.entries(WORKFLOW_TEMPLATES).map(([key, v]) => ({ key, label: v.label }));
+  }
+
+  /** Which steps are done → currentStep + % (used by the stepper and the manager board) */
+  async progress(id: string) {
+    const p = await this.planWithWorkflow(id);
+    if (!p) throw new NotFoundException('Visit plan not found');
+    const convCount = await this.prisma.conversationLog.count({ where: { visitPlanId: id } }).catch(() => 0);
+    return this.computeProgress(p, convCount > 0);
+  }
+
+  private computeProgress(p: any, hasConversation: boolean) {
+    const cl = (p.checklist ?? {}) as Record<string, boolean>;
+    const manual = (p.workflowSteps ?? {}) as Record<string, boolean>;
+    const checkedCount = CHECKLIST_ITEMS.filter((i) => cl[i.key]).length;
+    const tplKey = templateFor(p);
+    const isRoutineVisit = tplKey === 'routine_visit';
+    const isCallText = tplKey === 'call_appointment'; // #call-text-redesign — user-facing "Call / Text"
+
+    // data-derived steps
+    const auto: Record<string, boolean> = {
+      // #routine-visit-redesign / #call-text-redesign — for the guided Plan-stage templates, Plan is
+      // complete only once Purpose (>=1), Planning Notes (non-empty), and the checklist (>=1 item)
+      // are all satisfied; every other template keeps the original "the plan exists" behavior.
+      plan: (isRoutineVisit || isCallText)
+        ? (p.purpose?.length ?? 0) >= 1 && !!p.note?.trim() && checkedCount >= 1
+        : true,
+      checklist: checkedCount === CHECKLIST_ITEMS.length,
+      checkin: !!p.checkin,
+      // #routine-visit-redesign — for routine_visit, Activity means "at least one watermarked
+      // confirmation photo" (VisitPhoto, phase='activity'). Unchanged for every other template
+      // ('activity' is not referenced by any other template's step list today).
+      activity: isRoutineVisit
+        ? !!p.checkin?.photos?.some((ph: { phase: string }) => ph.phase === 'activity')
+        : !!(p.report?.visitType || p.actionType),
+      conversation: hasConversation,
+      outcome: !!p.outcome,
+      next_action: !!p.nextActionType,
+      checkout: !!p.checkin?.checkOutAt,
+      // #call-text-redesign — the Call / Text activity is done once a communication method (call|text)
+      // has been recorded (platform is validated at persistence time). Only routine_visit's step list
+      // uses 'activity'; only call_appointment's uses 'call_text' — so these are mutually isolated.
+      call_text: !!p.communicationType,
+      // #routine-visit-redesign — Report done = Summary + "Result / Next Action" (stored in the
+      // existing `conversation` column). #call-text-redesign — Call/Text additionally requires the
+      // mandatory Recipient Name. Only these two templates reference the 'report' step.
+      report: isCallText
+        ? !!p.report?.summary?.trim() && !!p.report?.conversation?.trim() && !!p.report?.recipientName?.trim()
+        : !!p.report?.summary?.trim() && !!p.report?.conversation?.trim(),
+    };
+
+    const tpl = WORKFLOW_TEMPLATES[tplKey];
+    const steps = tpl.steps.map((key) => ({
+      key,
+      label: STEP_LABELS[key] ?? key,
+      done: AUTO_STEPS.has(key) ? !!auto[key] : !!manual[key],
+      manual: !AUTO_STEPS.has(key),
+    }));
+    const completed = steps.filter((s) => s.done).length;
+    const current = steps.find((s) => !s.done); // first step not yet done
+
+    return {
+      planId: p.id,
+      template: tplKey,
+      templateLabel: tpl.label,
+      templates: Object.entries(WORKFLOW_TEMPLATES).map(([k, v]) => ({ key: k, label: v.label })),
+      steps,
+      // checklist only matters for templates that include it
+      hasChecklist: tpl.steps.includes('checklist'),
+      checklist: { items: CHECKLIST_ITEMS.map((i) => ({ ...i, done: !!cl[i.key] })), completed: checkedCount, total: CHECKLIST_ITEMS.length },
+      currentStep: current?.key ?? 'done',
+      currentLabel: current?.label ?? 'Completed',
+      percent: Math.round((completed / steps.length) * 100),
+      outcome: p.outcome ?? null,
+      nextActionType: p.nextActionType ?? null,
+      nextActionAt: p.nextActionAt ?? null,
+      // gate: Conversation required before check-out (only if this template has both)
+      canCheckout: !tpl.steps.includes('conversation') || hasConversation,
+    };
+  }
+
+  /**
+   * #routine-visit-redesign — "Unable to Check-in" branch: Sales planned the visit but genuinely
+   * cannot perform it (agency closed, unreachable, etc). Records a mandatory reason and routes
+   * the workflow to Next Action; cancellation itself happens once Next Action is saved (see
+   * setNextAction() below) — not here — since the business flow requires Task + Due Date first.
+   */
+  async unableToCheckin(user: RequestUser, id: string, reason: string) {
+    if (!reason?.trim()) throw new BadRequestException('A reason is required');
+    const p = await this.prisma.visitPlan.findUnique({ where: { id }, include: { checkin: true } });
+    if (!p) throw new NotFoundException('Visit plan not found');
+    if (p.checkin) throw new BadRequestException('Already checked in — Unable to Check-in no longer applies');
+    await this.prisma.visitPlan.update({
+      where: { id },
+      data: { checkinSkippedReason: reason.trim(), stepUpdatedAt: new Date(), stuckRemindedAt: null },
+    });
+    void this.audit.log(user.id, 'update', 'visit_plan', id, { changes: ['checkinSkippedReason'], reason: reason.trim() });
+    this.realtime.emitChange('visits', { id });
+    return this.progress(id);
+  }
+
+  /** เลือก template ของงานนี้ */
+  async setTemplate(user: RequestUser, id: string, template: string) {
+    if (!WORKFLOW_TEMPLATES[template]) throw new BadRequestException('Invalid template');
+    await this.prisma.visitPlan.update({ where: { id }, data: { workflowTemplate: template, stepUpdatedAt: new Date(), stuckRemindedAt: null } });
+    void this.audit.log(user.id, 'update', 'visit_plan', id, { changes: ['workflowTemplate'], workflowTemplate: template });
+    this.realtime.emitChange('visits', { id });
+    return this.progress(id);
+  }
+
+  /** ติ๊ก step ที่ไม่ได้มาจากข้อมูลอัตโนมัติ (เช่น Agreement, Unit Viewing, Certificate) */
+  async toggleStep(user: RequestUser, id: string, stepKey: string, done: boolean) {
+    if (AUTO_STEPS.has(stepKey)) throw new BadRequestException('This step is auto-computed and cannot be toggled manually');
+    if (!STEP_LABELS[stepKey]) throw new BadRequestException('Invalid step');
+    const p = await this.prisma.visitPlan.findUnique({ where: { id }, select: { workflowSteps: true } });
+    if (!p) throw new NotFoundException('Visit plan not found');
+    const next = { ...((p.workflowSteps ?? {}) as Record<string, boolean>), [stepKey]: !!done };
+    await this.prisma.visitPlan.update({ where: { id }, data: { workflowSteps: next as never, stepUpdatedAt: new Date(), stuckRemindedAt: null } });
+    void this.audit.log(user.id, 'update', 'visit_plan', id, { changes: ['workflowSteps'], step: stepKey, done });
+    this.realtime.emitChange('visits', { id });
+    return this.progress(id);
+  }
+
+  private touch(id: string) {
+    return this.prisma.visitPlan.update({ where: { id }, data: { stepUpdatedAt: new Date(), stuckRemindedAt: null } }).catch(() => null);
+  }
+
+  // ── Step 2: checklist ─────────────────────────────────────────────────────
+  async setChecklist(user: RequestUser, id: string, checklist: Record<string, boolean>) {
+    const p = await this.prisma.visitPlan.findUnique({ where: { id }, select: { id: true, checklist: true } });
+    if (!p) throw new NotFoundException('Visit plan not found');
+    const clean: Record<string, boolean> = {};
+    for (const i of CHECKLIST_ITEMS) clean[i.key] = !!checklist?.[i.key];
+    await this.prisma.visitPlan.update({ where: { id }, data: { checklist: clean as never, stepUpdatedAt: new Date(), stuckRemindedAt: null } });
+    void this.audit.log(user.id, 'update', 'visit_plan', id, { changes: ['checklist'], checklist: clean });
+    this.realtime.emitChange('visits', { id });
+    return this.progress(id);
+  }
+
+  // ── Step 7: outcome ───────────────────────────────────────────────────────
+  async setOutcome(user: RequestUser, id: string, outcome: string, note?: string) {
+    if (!OUTCOMES.includes(outcome as never)) throw new BadRequestException('Invalid outcome');
+
+    // Agency Closed ฯลฯ = อ้างว่าไปถึงแล้วแต่เข้าพบไม่ได้ → ปลดบังคับ GPS/รูปถ่ายแล้ว เหลือเฉพาะเหตุผล
+    if (EVIDENCE_REQUIRED_OUTCOMES.includes(outcome as never)) {
+      if (!note?.trim()) throw new BadRequestException(`A reason/note is required before saving "${outcome}"`);
+    }
+
+    await this.prisma.visitPlan.update({
+      where: { id },
+      data: { outcome, outcomeNote: note?.trim() || null, stepUpdatedAt: new Date(), stuckRemindedAt: null },
+    });
+    void this.audit.log(user.id, 'update', 'visit_plan', id, { changes: ['outcome'], outcome, note: note?.trim() || null });
+    this.realtime.emitChange('visits', { id });
+    return this.progress(id);
+  }
+
+  // ── Step 8: next action (auto-creates a follow-up task) ───────────────────
+  async setNextAction(user: RequestUser, id: string, type: string, at?: string) {
+    if (!NEXT_ACTIONS.includes(type as never)) throw new BadRequestException('Invalid next action');
+    const p = await this.planWithWorkflow(id);
+    if (!p) throw new NotFoundException('Visit plan not found');
+    const when = at ? new Date(at) : null;
+    // #routine-visit-redesign — Task + Due Date are both required for this template (other
+    // templates keep the original optional-date behavior, unchanged).
+    if (templateFor(p) === 'routine_visit' && !when) {
+      throw new BadRequestException('A due date is required for Next Action');
+    }
+    const isRoutine = templateFor(p) === 'routine_visit';
+    const skipReason = (p as { checkinSkippedReason?: string | null }).checkinSkippedReason;
+    // #routine-visit-redesign — completing Next Action on an Unable-to-Check-in plan (a reason
+    // was recorded and no check-in ever happened) is what actually finalizes the cancellation.
+    const cancelling = isRoutine && !!skipReason && !p.checkin;
+    // #visit-agency-redesign — for Visit Agency, Next Action is the LAST stage; completing it on a
+    // checked-out plan finalizes the whole workflow → status `done` (per §7B). Guard on checkOutAt
+    // so an out-of-order call can't finalize a plan that hasn't actually been executed.
+    const completing = isRoutine && !cancelling && !!p.checkin?.checkOutAt;
+    await this.prisma.visitPlan.update({
+      where: { id },
+      data: {
+        nextActionType: type, nextActionAt: when, stepUpdatedAt: new Date(), stuckRemindedAt: null,
+        ...(cancelling ? { status: 'cancelled' as never } : completing ? { status: 'done' as never } : {}),
+      },
+    });
+
+    // #visit-agency-redesign — propagate the terminal state to the Agency Matrix "Visit Agency" (V)
+    // cell so it no longer shows the old planned state (this was a confirmed verification-report bug).
+    //   cancelled → explicit AgencyActivityMark(visit, cancelled, reason) → V shows ✕ + viewable reason
+    //              (the cancelled VisitPlan is excluded from getMatrix()'s synthetic cells, so an
+    //               explicit mark is required to represent it).
+    //   done      → VisitPlan.status='done' already drives the synthetic V ✓ cell; no mark needed.
+    if (cancelling) {
+      await this.setMatrixMark(user, p, 'visit', 'cancelled', skipReason ?? undefined);
+    }
+
+    // สร้าง Task ให้อัตโนมัติตามที่เลือก
+    const title = `${type.replace(/_/g, ' ')} — ${p.agency?.name ?? ''}`.trim();
+    await this.prisma.followUpTask.create({
+      data: {
+        agencyId: p.agencyId, visitPlanId: id, assigneeId: p.employeeId, createdById: user.id,
+        title, dueDate: when ?? null, status: 'open',
+      },
+    }).catch(() => null);
+
+    void this.audit.log(user.id, 'update', 'visit_plan', id, { changes: ['nextActionType'], nextActionType: type, nextActionAt: when });
+    this.realtime.emitChange('visits', { id });
+    return this.progress(id);
+  }
+
+  // #visit-agency-redesign — best-effort write of an Agency Matrix mark from the workflow side
+  // (mirrors VisitService.setMatrixMark). No throw: a Matrix hiccup must never block the workflow.
+  private async setMatrixMark(
+    user: RequestUser,
+    p: { agencyId: string; employeeId: string; planDate: Date },
+    activityType: 'plan' | 'visit',
+    status: 'planned' | 'done' | 'cancelled',
+    reason?: string,
+  ) {
+    const date = new Date(p.planDate.toISOString().slice(0, 10) + 'T00:00:00.000Z');
+    await this.prisma.agencyActivityMark.upsert({
+      where: { agencyId_employeeId_date_activityType: { agencyId: p.agencyId, employeeId: p.employeeId, date, activityType } },
+      create: { agencyId: p.agencyId, employeeId: p.employeeId, date, activityType, status, reason: reason ?? undefined, createdById: user.id },
+      update: { status, ...(reason ? { reason } : {}) },
+    }).catch(() => {});
+    this.realtime.emitChange('matrix', { agencyId: p.agencyId, employeeId: p.employeeId, date: date.toISOString().slice(0, 10) });
+  }
+
+  /** Gate used before check-out — Conversation is required (for templates that have that step) */
+  async assertCanCheckout(planId: string) {
+    const p = await this.planWithWorkflow(planId);
+    if (!p) return;
+    const tpl = WORKFLOW_TEMPLATES[templateFor(p)];
+    if (!tpl.steps.includes('conversation')) return; // this workflow doesn't require one
+    const n = await this.prisma.conversationLog.count({ where: { visitPlanId: planId } }).catch(() => 0);
+    if (n === 0) throw new BadRequestException('Conversation is required.');
+  }
+
+  // ── Manager dashboard: who is on which step, and how far along ────────────
+  async managerBoard(date?: string) {
+    const day = date ?? new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
+    const start = new Date(`${day}T00:00:00.000Z`);
+    const end = new Date(`${day}T23:59:59.999Z`);
+    const plans = await this.prisma.visitPlan.findMany({
+      where: { planDate: { gte: start, lte: end } },
+      include: {
+        agency: { select: { id: true, name: true } },
+        employee: { select: { id: true, name: true } },
+        checkin: { select: { id: true, checkinAt: true, checkOutAt: true } },
+        report: { select: { visitType: true, purposes: true } },
+      },
+      orderBy: { planDate: 'asc' },
+      take: 300,
+    });
+    const ids = plans.map((p) => p.id);
+    const convs = ids.length
+      ? await this.prisma.conversationLog.findMany({ where: { visitPlanId: { in: ids } }, select: { visitPlanId: true } }).catch(() => [])
+      : [];
+    const hasConv = new Set(convs.map((c) => c.visitPlanId));
+
+    const rows = plans.map((p) => {
+      const pr = this.computeProgress(p, hasConv.has(p.id));
+      return {
+        planId: p.id, agency: p.agency?.name ?? '', sales: p.employee?.name ?? '', salesId: p.employee?.id,
+        percent: pr.percent, currentStep: pr.currentStep, currentLabel: pr.currentLabel,
+        outcome: pr.outcome, status: p.status,
+      };
+    });
+
+    // per-sales roll-up (John 80% · current step Conversation)
+    const bySales = new Map<string, { sales: string; total: number; sumPercent: number; completed: number; current: string }>();
+    for (const r of rows) {
+      const k = r.salesId ?? r.sales;
+      if (!bySales.has(k)) bySales.set(k, { sales: r.sales, total: 0, sumPercent: 0, completed: 0, current: r.currentLabel });
+      const s = bySales.get(k)!;
+      s.total++; s.sumPercent += r.percent;
+      if (r.percent === 100) s.completed++; else s.current = r.currentLabel;
+    }
+    const summary = [...bySales.values()].map((s) => ({
+      sales: s.sales, visits: s.total, avgPercent: Math.round(s.sumPercent / s.total),
+      completed: s.completed, currentStep: s.completed === s.total ? 'Completed' : s.current,
+    })).sort((a, b) => a.avgPercent - b.avgPercent);
+
+    return { date: day, rows, summary };
+  }
+
+  /**
+   * KPI dashboard — 8 ตัวชี้วัดตามสเปค
+   * planned / check-in ตรงเวลา / conversation ครบ / follow-up ตามกำหนด /
+   * visit→opportunity / opportunity→booking / request help / escalated
+   */
+  async kpi(from?: string, to?: string) {
+    const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
+    const start = new Date(`${from ?? today}T00:00:00.000Z`);
+    const end = new Date(`${to ?? today}T23:59:59.999Z`);
+
+    const plans = await this.prisma.visitPlan.findMany({
+      where: { planDate: { gte: start, lte: end } },
+      include: { checkin: { select: { checkinAt: true } }, report: { select: { newLeads: true, interestLevel: true } } },
+      take: 2000,
+    });
+    const ids = plans.map((p) => p.id);
+
+    const [convs, followUps, helpTotal, helpEscalated, bookings] = await Promise.all([
+      ids.length ? this.prisma.conversationLog.findMany({ where: { visitPlanId: { in: ids } }, select: { visitPlanId: true } }).catch(() => []) : [],
+      this.prisma.followUpTask.findMany({ where: { createdAt: { gte: start, lte: end } }, select: { status: true, dueDate: true, doneAt: true } }).catch(() => []),
+      this.prisma.helpRequest.count({ where: { createdAt: { gte: start, lte: end } } }).catch(() => 0),
+      this.prisma.helpRequest.count({ where: { createdAt: { gte: start, lte: end }, escalatedAt: { not: null } } }).catch(() => 0),
+      this.prisma.booking.count({
+        where: { createdAt: { gte: start, lte: end }, deletedAt: null, dataScope: { not: 'legacy' } },
+      }).catch(() => 0),
+    ]);
+    const convPlanIds = new Set(convs.map((c) => c.visitPlanId));
+
+    const planned = plans.length;
+    const checkedIn = plans.filter((p) => p.checkin).length;
+    // "ตรงเวลา" = เช็คอินภายในวันที่วางแผนไว้
+    const onTime = plans.filter((p) => {
+      if (!p.checkin?.checkinAt) return false;
+      return new Date(p.checkin.checkinAt).toISOString().slice(0, 10) === new Date(p.planDate).toISOString().slice(0, 10);
+    }).length;
+    const withConversation = plans.filter((p) => convPlanIds.has(p.id)).length;
+
+    const fuDone = followUps.filter((f) => f.status === 'done').length;
+    const fuOnTime = followUps.filter((f) => f.status === 'done' && f.dueDate && f.doneAt && new Date(f.doneAt) <= new Date(f.dueDate)).length;
+
+    // opportunity = เยี่ยมแล้วได้ lead หรือสนใจระดับสูง
+    const opportunities = plans.filter((p) => (p.report?.newLeads ?? 0) > 0 || p.report?.interestLevel === 'high').length;
+    const pct = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 100) : 0);
+
+    return {
+      from: start, to: end,
+      plannedVisits: planned,
+      checkedIn,
+      onTimeCheckinPct: pct(onTime, planned),
+      conversationsComplete: withConversation,
+      conversationCompletePct: pct(withConversation, checkedIn),
+      followUpsDone: fuDone,
+      followUpOnTimePct: pct(fuOnTime, fuDone),
+      visitToOpportunityPct: pct(opportunities, checkedIn),
+      opportunityToBookingPct: pct(bookings, opportunities),
+      opportunities, bookings,
+      helpRequests: helpTotal,
+      escalated: helpEscalated,
+    };
+  }
+
+  // ── Smart reminder: stuck on the same step > 30 min ───────────────────────
+  @Cron('*/10 * * * *')
+  async stuckSweep() {
+    const cutoff = new Date(Date.now() - STUCK_MINUTES * 60000);
+    const plans = await this.prisma.visitPlan.findMany({
+      where: {
+        status: { notIn: ['done', 'cancelled'] as never },
+        stepUpdatedAt: { not: null, lt: cutoff },
+        stuckRemindedAt: null,
+        checkin: { isNot: null },   // เริ่มทำงานแล้วแต่ค้าง
+      },
+      include: {
+        agency: { select: { name: true } }, employee: { select: { id: true, name: true } },
+        checkin: { select: { id: true, checkOutAt: true } }, report: { select: { visitType: true, purposes: true } },
+      },
+      take: 100,
+    }).catch(() => [] as any[]);
+    if (!plans.length) return { reminded: 0 };
+
+    const ids = (plans as any[]).map((p) => p.id);
+    const convs = await this.prisma.conversationLog.findMany({ where: { visitPlanId: { in: ids } }, select: { visitPlanId: true } }).catch(() => []);
+    const hasConv = new Set(convs.map((c) => c.visitPlanId));
+
+    let n = 0;
+    for (const p of plans as any[]) {
+      if (p.checkin?.checkOutAt) continue; // finished
+      const pr = this.computeProgress(p, hasConv.has(p.id));
+      if (pr.currentStep === 'done') continue;
+      const text = [
+        `⏰ Please complete ${pr.currentLabel}.`,
+        `${p.agency?.name ?? ''} — workflow ${pr.percent}% complete`,
+        `👉 ${APP_URL}/visits/${p.id}`,
+      ].join('\n');
+      await this.messaging.notifyEmployee(p.employee.id, text).catch(() => {});
+      await this.prisma.visitPlan.update({ where: { id: p.id }, data: { stuckRemindedAt: new Date() } }).catch(() => {});
+      n++;
+      this.logger.log(`Stuck reminder → ${p.employee?.name}: ${pr.currentLabel} (${p.agency?.name})`);
+    }
+    return { reminded: n };
+  }
+}

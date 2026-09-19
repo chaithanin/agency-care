@@ -16,17 +16,62 @@ export interface UploadFile {
 export class StorageService {
   private readonly logger = new Logger(StorageService.name);
   private readonly bucket?: string;
+  private readonly privateBucket?: string;
   private readonly storage?: Storage;
 
   constructor(private config: ConfigService) {
     this.bucket = this.config.get<string>('GCS_BUCKET');
-    if (this.bucket) {
+    // Resilience: GCS_PRIVATE_BUCKET keeps getting dropped from the Cloud Run config by shared-service
+    // deploys, which silently sends savePrivate() to ephemeral local disk (uploads lost on restart →
+    // "unavailable" photos). When the var is missing but the public bucket IS set, derive the private
+    // bucket from the deploy naming convention (…-uploads-… → …-private-…) so private storage keeps
+    // working regardless of which deploy dropped the env var.
+    const explicitPrivate = this.config.get<string>('GCS_PRIVATE_BUCKET');
+    const derivedPrivate = this.bucket && this.bucket.includes('-uploads-')
+      ? this.bucket.replace('-uploads-', '-private-') : undefined;
+    this.privateBucket = explicitPrivate || derivedPrivate;
+    if (this.bucket || this.privateBucket) {
       // บน Cloud Run ใช้ Application Default Credentials อัตโนมัติ (ไม่ต้องใส่ key)
       this.storage = new Storage();
-      this.logger.log(`เก็บไฟล์บน GCS bucket: ${this.bucket}`);
+      this.logger.log(`GCS ready — public:${this.bucket ?? '-'} private:${this.privateBucket ?? '-'}${explicitPrivate ? '' : (derivedPrivate ? ' (derived)' : '')}`);
     } else {
       this.logger.log('ไม่ได้ตั้ง GCS_BUCKET — เก็บไฟล์ใน local disk (dev)');
     }
+  }
+
+  /** ตั้ง GCS_PRIVATE_BUCKET แล้วหรือยัง — ถ้ายัง savePrivate จะตกไปที่ดิสก์ซึ่งหายเมื่อ restart */
+  get privateReady(): boolean {
+    return !!(this.storage && this.privateBucket);
+  }
+
+  /** Save to the PRIVATE bucket and return the object path (not a public URL). */
+  async savePrivate(file: UploadFile, prefix = 'private'): Promise<{ path: string }> {
+    const name = `${Date.now()}-${Math.round(Math.random() * 1e6)}${extname(file.originalname)}`;
+    const objectPath = `${prefix}/${name}`;
+    if (this.storage && this.privateBucket) {
+      await this.storage.bucket(this.privateBucket).file(objectPath).save(file.buffer, { contentType: file.mimetype, resumable: false });
+      return { path: objectPath };
+    }
+    // local fallback (dev) — store under uploads and return a local-style path
+    const dir = this.config.get<string>('UPLOAD_DIR', 'uploads');
+    await fs.promises.mkdir(join(dir, prefix), { recursive: true });
+    await fs.promises.writeFile(join(dir, objectPath), file.buffer);
+    return { path: `local:${objectPath}` };
+  }
+
+  /** Read a private object → { buffer, contentType }. Uses SA read access (no signed URL). */
+  async getPrivate(objectPath: string): Promise<{ buffer: Buffer; contentType: string }> {
+    if (objectPath.startsWith('local:')) {
+      const rel = objectPath.slice('local:'.length);
+      const dir = this.config.get<string>('UPLOAD_DIR', 'uploads');
+      const buffer = await fs.promises.readFile(join(dir, rel));
+      return { buffer, contentType: 'application/octet-stream' };
+    }
+    if (!this.storage || !this.privateBucket) throw new Error('private storage not configured');
+    const f = this.storage.bucket(this.privateBucket).file(objectPath);
+    const [buffer] = await f.download();
+    const [meta] = await f.getMetadata();
+    return { buffer, contentType: meta.contentType ?? 'application/octet-stream' };
   }
 
   // คืน url ที่ใช้แสดงรูปได้

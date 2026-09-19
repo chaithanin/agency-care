@@ -13,11 +13,15 @@ import {
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { SignaturePad } from '../components/SignaturePad';
+import { statusColor, type ChipColor } from '../utils/status';
+import { formatDate } from '../utils/format';
+import LoadError from '../components/LoadError';
+import PageBreadcrumbs from '../components/PageBreadcrumbs';
 
-const STATUS_COLORS: Record<string, string> = {
-  draft: '#94A3B8', pending_review: '#60A5FA', pending_approval: '#FBBF24',
-  approved: '#34D399', signing: '#818CF8', completed: '#22C55E', cancelled: '#EF4444',
-};
+// 'pending_review' and 'signing' are not in utils/status.ts yet: review is moving along (like
+// under_review), a document waiting for signatures needs someone's attention (like pending).
+const docStatusColor = (s: string): ChipColor =>
+  s === 'pending_review' ? 'info' : s === 'signing' ? 'warning' : statusColor(s);
 const STATUS_LABELS: Record<string, string> = {
   draft: 'Draft', pending_review: 'Pending Closer Review', pending_approval: 'Pending Approval',
   approved: 'Approved', signing: 'Pending Signature', completed: 'Completed', cancelled: 'Cancelled',
@@ -70,7 +74,7 @@ function timeAgo(d: string) {
   if (mins < 60) return `${mins}m`;
   const hrs = Math.floor(mins / 60);
   if (hrs < 24) return `${hrs}h`;
-  return new Date(d).toLocaleDateString('th-TH');
+  return formatDate(d);
 }
 
 const AUDIT_LABELS: Record<string,string> = {
@@ -103,11 +107,14 @@ export default function DocDetailPage() {
 
   const [versionDialog, setVersionDialog] = useState(false);
   const [versionReason, setVersionReason] = useState('');
+  // errors from an action taken inside a dialog render in that dialog, not behind it
+  const [dialogError, setDialogError] = useState('');
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => { if (id) fetchDoc(id); }, [id]);
 
   const fetchDoc = async (docId: string) => {
-    setLoading(true);
+    setLoading(true); setError('');
     try {
       const r = await api.get<DocDetail>(`/docs/${docId}`);
       setDoc(r.data);
@@ -116,47 +123,59 @@ export default function DocDetailPage() {
   };
 
   const changeStatus = async () => {
-    if (!id || !newStatus) return;
-    setChangingStatus(true);
+    if (!id || !newStatus || changingStatus) return;
+    setChangingStatus(true); setDialogError('');
     try {
       await api.patch(`/docs/${id}/status`, { status: newStatus, note: statusNote });
       setStatusDialog(false); setStatusNote('');
       await fetchDoc(id);
-    } catch (e) { setError(errMsg(e)); }
+    } catch (e) { setDialogError(errMsg(e)); }
     finally { setChangingStatus(false); }
   };
 
   const handleSign = async (dataUrl: string) => {
-    if (!id || !signDialog) return;
-    setSigningInProgress(true);
+    if (!id || !signDialog || signingInProgress) return;
+    setSigningInProgress(true); setDialogError('');
     try {
       await api.post(`/docs/${id}/sign`, { signerType: signDialog, signatureData: dataUrl });
       setSignDialog(null);
       await fetchDoc(id);
-    } catch (e) { setError(errMsg(e)); }
+    } catch (e) { setDialogError(errMsg(e)); }
     finally { setSigningInProgress(false); }
   };
 
   const handleRevoke = async () => {
-    if (!id || !revokeDialog || !revokeReason) return;
+    if (!id || !revokeDialog || !revokeReason || busy) return;
+    setBusy(true); setDialogError('');
     try {
       await api.delete(`/docs/${id}/signatures/${revokeDialog}`, { data: { reason: revokeReason } });
       setRevokeDialog(null); setRevokeReason('');
       await fetchDoc(id);
-    } catch (e) { setError(errMsg(e)); }
+    } catch (e) { setDialogError(errMsg(e)); }
+    finally { setBusy(false); }
   };
 
   const createVersion = async () => {
-    if (!id || !versionReason) return;
+    if (!id || !versionReason || busy) return;
+    setBusy(true); setDialogError('');
     try {
       await api.post(`/docs/${id}/version`, { reason: versionReason });
       setVersionDialog(false); setVersionReason('');
       await fetchDoc(id);
-    } catch (e) { setError(errMsg(e)); }
+    } catch (e) { setDialogError(errMsg(e)); }
+    finally { setBusy(false); }
   };
 
-  if (loading) return <Box p={6} textAlign="center"><CircularProgress /></Box>;
-  if (!doc) return <Box p={3}><Alert severity="error">{error || 'Document not found'}</Alert></Box>;
+  if (loading && !doc) return <Box p={6} textAlign="center"><CircularProgress /></Box>;
+  if (!doc) {
+    return (
+      <Box p={3}>
+        {error
+          ? <LoadError what="this document" error={error} onRetry={() => id && fetchDoc(id)} />
+          : <Alert severity="error">Document not found</Alert>}
+      </Box>
+    );
+  }
 
   const scheduleRows = doc.rows.filter(r => r.rowType === 'schedule').sort((a, b) => a.sortOrder - b.sortOrder);
   const kpiRows = doc.rows.filter(r => r.rowType === 'kpi');
@@ -172,17 +191,18 @@ export default function DocDetailPage() {
       {/* Header */}
       <Box display="flex" justifyContent="space-between" alignItems="flex-start" mb={3}>
         <Box display="flex" alignItems="center" gap={1}>
-          <IconButton onClick={() => navigate('/docs')}><ArrowBack /></IconButton>
+          <Tooltip title="Back to Documents"><IconButton aria-label="Back to Documents" onClick={() => navigate('/docs')}><ArrowBack /></IconButton></Tooltip>
           <Box>
+            <PageBreadcrumbs items={[{ label: 'Documents', to: '/docs' }, { label: doc.docNumber ?? doc.id.slice(0, 12) }]} />
             <Typography variant="h5" fontWeight={700}>{doc.docNumber ?? doc.id.slice(0, 12)}</Typography>
             <Typography variant="body2" color="text.secondary">{DOC_TITLE[doc.docType]} · V{doc.version} · {MONTH_TH[doc.month]} {doc.year}</Typography>
           </Box>
         </Box>
         <Box display="flex" gap={1} flexWrap="wrap" justifyContent="flex-end" alignItems="center">
-          <Chip label={STATUS_LABELS[doc.status] ?? doc.status} sx={{ bgcolor: STATUS_COLORS[doc.status], color: '#fff', fontWeight: 700 }} />
+          <Chip label={STATUS_LABELS[doc.status] ?? doc.status} color={docStatusColor(doc.status)} sx={{ fontWeight: 700 }} />
           {canEdit && <Button size="small" variant="outlined" startIcon={<Edit />} onClick={() => navigate(`/docs/${id}/edit`)}>Edit</Button>}
           {nextStatuses.length > 0 && (
-            <Button size="small" variant="contained" startIcon={<PlayArrow />} onClick={() => { setNewStatus(nextStatuses[0]); setStatusDialog(true); }}>
+            <Button size="small" variant="contained" startIcon={<PlayArrow />} onClick={() => { setNewStatus(nextStatuses[0]); setDialogError(''); setStatusDialog(true); }}>
               {NEXT_LABEL[nextStatuses[0]] ?? nextStatuses[0]}
             </Button>
           )}
@@ -191,7 +211,7 @@ export default function DocDetailPage() {
           </Tooltip>
           {isManager && (
             <Tooltip title="Create New Version">
-              <Button size="small" variant="outlined" startIcon={<History />} onClick={() => setVersionDialog(true)}>New Version</Button>
+              <Button size="small" variant="outlined" startIcon={<History />} onClick={() => { setDialogError(''); setVersionDialog(true); }}>New Version</Button>
             </Tooltip>
           )}
         </Box>
@@ -255,7 +275,7 @@ export default function DocDetailPage() {
             <Paper sx={{ p: 2, mb: 2 }}>
               <Typography variant="subtitle2" fontWeight={700} mb={1}>Performance Results</Typography>
               <Table size="small">
-                <TableHead><TableRow sx={{ bgcolor: '#F8FAFC' }}>
+                <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                   <TableCell sx={{ fontWeight: 600 }}>KPI</TableCell>
                   <TableCell sx={{ fontWeight: 600 }}>Target</TableCell>
                   <TableCell sx={{ fontWeight: 600 }}>Actual</TableCell>
@@ -284,14 +304,14 @@ export default function DocDetailPage() {
               <Typography variant="subtitle2" fontWeight={700} mb={1}>Work Schedule ({scheduleRows.length} items)</Typography>
               <Box sx={{ overflowX: 'auto' }}>
                 <Table size="small">
-                  <TableHead><TableRow sx={{ bgcolor: '#F8FAFC' }}>
+                  <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
                     {['Date','Time','Agency','Contact','Province','Type','Status'].map(h => <TableCell key={h} sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{h}</TableCell>)}
                     {doc.docType === 'svr' && <TableCell sx={{ fontWeight: 600 }}>Visit Result</TableCell>}
                   </TableRow></TableHead>
                   <TableBody>
                     {scheduleRows.map(row => (
                       <TableRow key={row.id}>
-                        <TableCell sx={{ whiteSpace: 'nowrap' }}>{row.visitDate ? new Date(row.visitDate).toLocaleDateString('en-GB') : '—'}</TableCell>
+                        <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(row.visitDate)}</TableCell>
                         <TableCell>{row.visitTime ?? '—'}</TableCell>
                         <TableCell><Typography variant="body2" sx={{ maxWidth: 130, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{row.agencyName}</Typography></TableCell>
                         <TableCell>{row.contactPerson ?? '—'}</TableCell>
@@ -299,7 +319,7 @@ export default function DocDetailPage() {
                         <TableCell><Chip label={VISIT_TYPE_TH[row.visitType ?? ''] ?? row.visitType ?? '—'} size="small" /></TableCell>
                         <TableCell>
                           <Chip label={row.status ?? 'scheduled'} size="small"
-                            color={row.status === 'completed' ? 'success' : row.status === 'cancelled' ? 'error' : 'default'} />
+                            color={statusColor(row.status ?? 'scheduled')} />
                         </TableCell>
                         {doc.docType === 'svr' && <TableCell>{row.result ?? '—'}</TableCell>}
                       </TableRow>
@@ -318,7 +338,9 @@ export default function DocDetailPage() {
                 {activityRows.map(row => (
                   <Grid item xs={6} sm={4} key={row.id}>
                     <Box display="flex" alignItems="center" gap={0.5}>
-                      {row.activityDone ? <CheckCircle sx={{ fontSize: 16, color: '#22C55E' }} /> : <RadioButtonUnchecked sx={{ fontSize: 16, color: '#CBD5E1' }} />}
+                      {row.activityDone
+                        ? <CheckCircle titleAccess="Done" sx={{ fontSize: 16, color: '#22C55E' }} />
+                        : <RadioButtonUnchecked titleAccess="Not done" sx={{ fontSize: 16, color: '#CBD5E1' }} />}
                       <Typography variant="body2">{row.activityName}</Typography>
                     </Box>
                   </Grid>
@@ -372,19 +394,21 @@ export default function DocDetailPage() {
                 <Box key={signerType} mb={2} p={1.5} sx={{ border: `1.5px ${sig ? 'solid #22C55E' : 'dashed #CBD5E1'}`, borderRadius: 1 }}>
                   <Box display="flex" justifyContent="space-between" alignItems="center">
                     <Box display="flex" alignItems="center" gap={0.5}>
-                      {sig ? <CheckCircle sx={{ fontSize: 16, color: '#22C55E' }} /> : <RadioButtonUnchecked sx={{ fontSize: 16, color: '#CBD5E1' }} />}
+                      {sig
+                        ? <CheckCircle titleAccess="Signed" sx={{ fontSize: 16, color: '#22C55E' }} />
+                        : <RadioButtonUnchecked titleAccess="Not signed yet" sx={{ fontSize: 16, color: '#CBD5E1' }} />}
                       <Typography variant="body2" fontWeight={600}>{signerLabel}</Typography>
                     </Box>
                     {sig ? (
-                      isAdmin && <Button size="small" color="error" onClick={() => { setRevokeDialog(sig.id); setRevokeReason(''); }}>Revoke</Button>
+                      isAdmin && <Button size="small" color="error" onClick={() => { setDialogError(''); setRevokeDialog(sig.id); setRevokeReason(''); }}>Revoke</Button>
                     ) : (
-                      canSign && <Button size="small" variant="contained" onClick={() => setSignDialog(signerType)}>Sign</Button>
+                      canSign && <Button size="small" variant="contained" onClick={() => { setDialogError(''); setSignDialog(signerType); }}>Sign</Button>
                     )}
                   </Box>
                   {sig && (
                     <Box mt={1}>
                       {sig.signatureData && <img src={sig.signatureData} alt="signature" style={{ width: '100%', maxHeight: 60, objectFit: 'contain' }} />}
-                      <Typography variant="caption" color="text.secondary" display="block">{sig.signedBy.name} · {new Date(sig.signedAt).toLocaleDateString('en-GB')}</Typography>
+                      <Typography variant="caption" color="text.secondary" display="block">{sig.signedBy.name} · {formatDate(sig.signedAt)}</Typography>
                     </Box>
                   )}
                 </Box>
@@ -405,7 +429,7 @@ export default function DocDetailPage() {
                     <Typography variant="body2" fontWeight={600}>V{v.version}</Typography>
                     <Typography variant="caption" color="text.secondary">{v.reason}</Typography>
                   </Box>
-                  <Typography variant="caption" color="text.secondary">{new Date(v.createdAt).toLocaleDateString('en-GB')}</Typography>
+                  <Typography variant="caption" color="text.secondary">{formatDate(v.createdAt)}</Typography>
                 </Box>
               ))}
             </Paper>
@@ -439,11 +463,12 @@ export default function DocDetailPage() {
       <Dialog open={statusDialog} onClose={() => setStatusDialog(false)} maxWidth="xs" fullWidth>
         <DialogTitle>Change Status</DialogTitle>
         <DialogContent>
+          {dialogError && <Alert severity="error" sx={{ mb: 1 }}>{dialogError}</Alert>}
           <FormControl fullWidth sx={{ mt: 1 }}>
             <InputLabel>New Status</InputLabel>
             <Select value={newStatus} label="New Status" onChange={e => setNewStatus(e.target.value)}>
               {nextStatuses.map(s => (
-                <MenuItem key={s} value={s}><Chip label={STATUS_LABELS[s] ?? s} size="small" sx={{ bgcolor: STATUS_COLORS[s], color: '#fff' }} /></MenuItem>
+                <MenuItem key={s} value={s}><Chip label={STATUS_LABELS[s] ?? s} size="small" color={docStatusColor(s)} /></MenuItem>
               ))}
             </Select>
           </FormControl>
@@ -461,6 +486,7 @@ export default function DocDetailPage() {
       <Dialog open={Boolean(signDialog)} onClose={() => setSignDialog(null)} maxWidth="sm" fullWidth>
         <DialogTitle>Sign Document — {signDialog === 'employee' ? 'Employee' : signDialog === 'supervisor' ? 'Supervisor' : 'Manager'}</DialogTitle>
         <DialogContent>
+          {dialogError && <Alert severity="error" sx={{ mb: 2 }}>{dialogError}</Alert>}
           <Typography variant="body2" color="text.secondary" mb={2}>
             "{doc.declaration ?? 'I acknowledge and confirm the accuracy of this document.'}"
           </Typography>
@@ -478,11 +504,12 @@ export default function DocDetailPage() {
       <Dialog open={Boolean(revokeDialog)} onClose={() => setRevokeDialog(null)} maxWidth="xs" fullWidth>
         <DialogTitle>Revoke Signature</DialogTitle>
         <DialogContent>
+          {dialogError && <Alert severity="error" sx={{ mt: 1 }}>{dialogError}</Alert>}
           <TextField label="Reason *" fullWidth multiline rows={2} sx={{ mt: 1 }} value={revokeReason} onChange={e => setRevokeReason(e.target.value)} />
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setRevokeDialog(null)}>Cancel</Button>
-          <Button variant="contained" color="error" onClick={handleRevoke} disabled={!revokeReason}>Confirm</Button>
+          <Button variant="contained" color="error" onClick={handleRevoke} disabled={!revokeReason || busy}>Confirm</Button>
         </DialogActions>
       </Dialog>
 
@@ -490,12 +517,13 @@ export default function DocDetailPage() {
       <Dialog open={versionDialog} onClose={() => setVersionDialog(false)} maxWidth="xs" fullWidth>
         <DialogTitle>Create New Version</DialogTitle>
         <DialogContent>
+          {dialogError && <Alert severity="error" sx={{ mt: 1 }}>{dialogError}</Alert>}
           <Alert severity="warning" sx={{ mt: 1, mb: 2 }}>All signatures will be revoked and the status will revert to Draft.</Alert>
           <TextField label="Reason for Revision *" fullWidth multiline rows={2} value={versionReason} onChange={e => setVersionReason(e.target.value)} />
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setVersionDialog(false)}>Cancel</Button>
-          <Button variant="contained" onClick={createVersion} disabled={!versionReason}>Create V{(doc.version || 0) + 1}</Button>
+          <Button variant="contained" onClick={createVersion} disabled={!versionReason || busy}>Create V{(doc.version || 0) + 1}</Button>
         </DialogActions>
       </Dialog>
     </Box>

@@ -13,6 +13,11 @@ import {
 import { api, errMsg } from '../api/client';
 import { useT } from '../i18n';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import { ddmmyy } from '../utils/exportName';
+import { formatDate } from '../utils/format';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { ListSkeleton } from '../components/Skeletons';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface InvItem {
@@ -39,7 +44,6 @@ interface AgRow {
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 const todayStr = () => new Date().toISOString().slice(0, 10);
 const monthAgoStr = () => { const d = new Date(); d.setMonth(d.getMonth() - 1); return d.toISOString().slice(0, 10); };
-const fmtDate = (d: string) => new Date(d).toLocaleDateString('th-TH', { day: '2-digit', month: 'short', year: '2-digit' });
 
 const CATEGORY_LABEL: Record<string, string> = {
   display: 'Display', printed: 'Printed', gift: 'Gift', general: 'General',
@@ -48,6 +52,7 @@ const CATEGORY_COLOR: Record<string, 'primary' | 'secondary' | 'success' | 'defa
   display: 'primary', printed: 'success', gift: 'secondary', general: 'default',
 };
 const CATEGORIES = ['display', 'printed', 'gift', 'general'];
+const EMPTY_POSM_ITEM = { code: '', name: '', category: 'general', description: '', unit: '', stockQty: '', reorderPoint: '' };
 
 function StockBar({ qty, reorder }: { qty: number; reorder: number }) {
   if (!reorder) return null;
@@ -56,6 +61,7 @@ function StockBar({ qty, reorder }: { qty: number; reorder: number }) {
   return (
     <Tooltip title={`${qty} / min ${reorder}`}>
       <LinearProgress variant="determinate" value={pct} color={color}
+        aria-label={`Stock ${qty} of minimum ${reorder}`}
         sx={{ height: 6, borderRadius: 3, width: 80 }} />
     </Tooltip>
   );
@@ -71,7 +77,7 @@ function StockTab() {
 
   // Add item dialog
   const [addOpen, setAddOpen] = useState(false);
-  const [form, setForm] = useState({ code: '', name: '', category: 'general', description: '', unit: '', stockQty: '', reorderPoint: '' });
+  const [form, setForm] = useState({ ...EMPTY_POSM_ITEM });
   const [addErr, setAddErr] = useState('');
 
   // Manage dialog (refill + reorder point)
@@ -79,16 +85,23 @@ function StockTab() {
   const [delta, setDelta] = useState('');
   const [rp, setRp] = useState('');
   const [manErr, setManErr] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [saving, setSaving] = useState(false);
 
   const load = useCallback(() => {
-    setLoading(true);
-    api.get('/posm/inventory').then((r) => setData(r.data)).finally(() => setLoading(false));
+    setLoading(true); setLoadError('');
+    api.get('/posm/inventory').then((r) => setData(r.data)).catch((e) => setLoadError(errMsg(e))).finally(() => setLoading(false));
   }, []);
 
   useEffect(() => { load(); }, [load]);
 
   const save = async () => {
+    if (saving) return;
+    if ((form.stockQty && Number(form.stockQty) < 0) || (form.reorderPoint && Number(form.reorderPoint) < 0)) {
+      setAddErr('Initial stock and minimum stock cannot be negative'); return;
+    }
     setAddErr('');
+    setSaving(true);
     try {
       await api.post('/posm/items', {
         code: form.code, name: form.name,
@@ -99,9 +112,10 @@ function StockTab() {
         reorderPoint: form.reorderPoint ? Number(form.reorderPoint) : undefined,
       });
       setAddOpen(false);
-      setForm({ code: '', name: '', category: 'general', description: '', unit: '', stockQty: '', reorderPoint: '' });
+      setForm({ ...EMPTY_POSM_ITEM });
       load();
     } catch (e) { setAddErr(errMsg(e)); }
+    finally { setSaving(false); }
   };
 
   const openManage = (it: InvItem) => {
@@ -109,12 +123,16 @@ function StockTab() {
   };
 
   const saveManage = async () => {
-    if (!manageFor) return; setManErr('');
+    if (!manageFor || saving) return; setManErr('');
+    if (delta && manageFor.stockQty + Number(delta) < 0) { setManErr(`Stock can't go below zero — at most ${manageFor.stockQty} can be removed`); return; }
+    if (rp !== '' && Number(rp) < 0) { setManErr('Minimum stock level cannot be negative'); return; }
+    setSaving(true);
     try {
       if (delta && Number(delta) !== 0) await api.post(`/posm/items/${manageFor.id}/adjust`, { delta: Number(delta) });
       if (rp !== '' && Number(rp) !== manageFor.reorderPoint) await api.patch(`/posm/items/${manageFor.id}`, { reorderPoint: Number(rp) });
       setManageFor(null); load();
     } catch (e) { setManErr(errMsg(e)); }
+    finally { setSaving(false); }
   };
 
   const items = (data?.items ?? []).filter((it) => {
@@ -162,12 +180,21 @@ function StockTab() {
         </Button>
       </Stack>
 
-      {loading && <LinearProgress sx={{ mb: 2 }} />}
+      {loading && data && <LinearProgress sx={{ mb: 2 }} />}
+      {loadError && <LoadError what="POSM stock" error={loadError} onRetry={load} />}
+      {loading && !data && !loadError && <Paper sx={{ borderRadius: 3 }}><ListSkeleton rows={5} /></Paper>}
+      {!loading && !loadError && grouped.length === 0 && (
+        <Paper sx={{ borderRadius: 3 }}>
+          {(data?.items.length ?? 0) > 0
+            ? <EmptyState title="No matching items" message="Nothing matches this category or search. Clear the filters to see all items." />
+            : <EmptyState title="No POSM items yet" message="Add an item to start tracking its stock." createLabel={t('posm.addItem')} onCreate={() => { setAddErr(''); setAddOpen(true); }} />}
+        </Paper>
+      )}
 
       {/* Tables by category */}
       <Box id="posm-inventory-table">
         {grouped.map(({ cat, rows }) => (
-          <Paper key={cat} sx={{ mb: 3, borderRadius: 3 }}>
+          <Paper key={cat} sx={{ mb: 3, borderRadius: 3, overflowX: 'auto' }}>
             <Stack direction="row" alignItems="center" spacing={1} sx={{ p: 1.5, borderBottom: '1px solid', borderColor: 'divider' }}>
               <Chip size="small" color={CATEGORY_COLOR[cat]} label={CATEGORY_LABEL[cat]} />
               <Typography variant="caption" color="text.secondary">{rows.length} {t('posm.items')}</Typography>
@@ -249,15 +276,15 @@ function StockTab() {
               <TextField label={t('posm.unit')} value={form.unit} sx={{ flex: 1 }}
                 onChange={(e) => setForm({ ...form, unit: e.target.value })} />
               <TextField label={t('posm.initialStock')} type="number" value={form.stockQty} sx={{ flex: 1 }}
-                onChange={(e) => setForm({ ...form, stockQty: e.target.value })} />
+                inputProps={{ min: 0 }} onChange={(e) => setForm({ ...form, stockQty: e.target.value })} />
               <TextField label={t('posm.minStockLabel')} type="number" value={form.reorderPoint} sx={{ flex: 1 }}
-                onChange={(e) => setForm({ ...form, reorderPoint: e.target.value })} />
+                inputProps={{ min: 0 }} onChange={(e) => setForm({ ...form, reorderPoint: e.target.value })} />
             </Stack>
           </Stack>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setAddOpen(false)}>{t('common.cancel')}</Button>
-          <Button variant="contained" onClick={save} disabled={!form.code || !form.name}>{t('common.save')}</Button>
+          <Button variant="contained" onClick={save} disabled={!form.code || !form.name || saving}>{t('common.save')}</Button>
         </DialogActions>
       </Dialog>
 
@@ -292,6 +319,7 @@ function StockTab() {
               label={t('posm.minStockLevel')}
               type="number"
               value={rp}
+              inputProps={{ min: 0 }}
               onChange={(e) => setRp(e.target.value)}
               helperText={t('posm.minStockHint')}
             />
@@ -299,7 +327,7 @@ function StockTab() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setManageFor(null)}>{t('common.cancel')}</Button>
-          <Button variant="contained" onClick={saveManage}>{t('common.save')}</Button>
+          <Button variant="contained" onClick={saveManage} disabled={saving}>{t('common.save')}</Button>
         </DialogActions>
       </Dialog>
     </Box>
@@ -315,11 +343,13 @@ function AgencyTab() {
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState('');
 
   const load = useCallback(() => {
-    setLoading(true);
+    setLoading(true); setLoadError('');
     api.get('/posm/agency-summary', { params: { from, to } })
       .then((r) => setRows(r.data))
+      .catch((e) => setLoadError(errMsg(e)))
       .finally(() => setLoading(false));
   }, [from, to]);
 
@@ -367,10 +397,11 @@ function AgencyTab() {
       </Stack>
 
       {loading && <LinearProgress sx={{ mb: 2 }} />}
+      {loadError && <LoadError what="the agency distribution summary" error={loadError} onRetry={load} />}
 
       {/* Agency table */}
-      {filtered.length > 0 && (
-        <Paper sx={{ borderRadius: 3 }} id="posm-agency-table">
+      {!loadError && filtered.length > 0 && (
+        <Paper sx={{ borderRadius: 3, overflowX: 'auto' }} id="posm-agency-table">
           <Table size="small">
             <TableHead>
               <TableRow sx={{ '& th': { fontWeight: 700, fontSize: 12 } }}>
@@ -397,7 +428,7 @@ function AgencyTab() {
                       <Chip size="small" label={r.total} color="primary" />
                     </TableCell>
                     <TableCell align="center">
-                      <Typography variant="caption">{r.lastGiven ? fmtDate(r.lastGiven) : '—'}</Typography>
+                      <Typography variant="caption">{formatDate(r.lastGiven)}</Typography>
                     </TableCell>
                     <TableCell align="right">
                       <Button size="small">{expandedId === r.id ? `${t('posm.hide')} ▲` : `${t('posm.view')} ▼`}</Button>
@@ -425,9 +456,11 @@ function AgencyTab() {
           </Table>
         </Paper>
       )}
-      {!loading && filtered.length === 0 && (
-        <Paper sx={{ p: 4, textAlign: 'center', borderRadius: 3 }}>
-          <Typography color="text.secondary">{t('posm.noDistrib')}</Typography>
+      {!loading && !loadError && filtered.length === 0 && (
+        <Paper sx={{ borderRadius: 3 }}>
+          {search && rows.length > 0
+            ? <EmptyState title="No matching agencies" message="No agency matches this search. Clear the search to see all agencies." />
+            : <EmptyState title={t('posm.noDistrib')} message="No POSM was given to agencies in this date range. Try a wider range." />}
         </Paper>
       )}
     </Box>
@@ -447,9 +480,10 @@ function LogTab() {
   // MUI TablePagination uses 0-based page index
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(50);
+  const [loadError, setLoadError] = useState('');
 
   const load = useCallback((pg: number, rpp: number) => {
-    setLoading(true);
+    setLoading(true); setLoadError('');
     api.get('/posm/distribution-log', {
       params: { from, to, itemId: itemFilter || undefined, page: pg + 1, limit: rpp },
     })
@@ -457,6 +491,7 @@ function LogTab() {
         setRows(r.data.data);
         setTotal(r.data.total);
       })
+      .catch((e) => setLoadError(errMsg(e)))
       .finally(() => setLoading(false));
   }, [from, to, itemFilter]);
 
@@ -467,7 +502,7 @@ function LogTab() {
   };
 
   useEffect(() => {
-    api.get('/posm/items').then((r) => setItems(r.data));
+    api.get('/posm/items').then((r) => setItems(r.data)).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -492,7 +527,7 @@ function LogTab() {
     const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8;' }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = `posm-log-${from}-to-${to}.csv`;
+    a.download = `posm-log-${from}-to-${to}-${ddmmyy()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -530,8 +565,9 @@ function LogTab() {
       </Paper>
 
       {loading && <LinearProgress sx={{ mb: 2 }} />}
+      {loadError && <LoadError what="the distribution log" error={loadError} onRetry={() => load(page, rowsPerPage)} />}
 
-      {rows.length > 0 && (
+      {!loadError && rows.length > 0 && (
         <Paper sx={{ borderRadius: 3 }} id="posm-distribution-table">
           <Box sx={{ overflowX: 'auto' }}>
             <Table size="small">
@@ -549,7 +585,7 @@ function LogTab() {
                 {rows.map((r) => (
                   <TableRow key={r.id} hover>
                     <TableCell>
-                      <Typography variant="caption">{fmtDate(r.date)}</Typography>
+                      <Typography variant="caption">{formatDate(r.date)}</Typography>
                     </TableCell>
                     <TableCell>
                       <Typography variant="body2" fontWeight={600} noWrap sx={{ maxWidth: 200 }}>{r.agency.name}</Typography>
@@ -587,9 +623,10 @@ function LogTab() {
           />
         </Paper>
       )}
-      {!loading && rows.length === 0 && (
-        <Paper sx={{ p: 4, textAlign: 'center', borderRadius: 3 }}>
-          <Typography color="text.secondary">{t('posm.noDistrib')}</Typography>
+      {!loading && !loadError && rows.length === 0 && (
+        <Paper sx={{ borderRadius: 3 }}>
+          <EmptyState title={t('posm.noDistrib')}
+            message={itemFilter ? 'Nothing was given out for this item in the date range. Try All items or a wider range.' : 'Nothing was given out in this date range. Try a wider range.'} />
         </Paper>
       )}
     </Box>

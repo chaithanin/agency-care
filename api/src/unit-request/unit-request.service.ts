@@ -1,0 +1,118 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { MessagingService } from '../notification/messaging.service';
+import { NotificationService } from '../notification/notification.service';
+
+interface CreateReqDto {
+  requestType?: string; unitId?: string; project?: string; room?: string;
+  budget?: string; wantType?: string; location?: string;
+  customerName?: string; customerAge?: string; nationality?: string;
+  customerInThailand?: boolean; familyType?: string; buyerType?: string; repeatDetail?: string;
+  agencyId?: string; agencyName?: string; closerId?: string; note?: string;
+}
+
+@Injectable()
+export class UnitRequestService {
+  private readonly logger = new Logger(UnitRequestService.name);
+
+  constructor(
+    private prisma: PrismaService,
+    private messaging: MessagingService,
+    private notif: NotificationService,
+  ) {}
+
+  async create(userId: string, dto: CreateReqDto) {
+    const created = await this.prisma.unitRequest.create({
+      data: {
+        requestType: dto.requestType ?? 'hold',
+        unitId: dto.unitId ?? null, project: dto.project ?? null, room: dto.room ?? null,
+        budget: dto.budget ?? null, wantType: dto.wantType ?? null, location: dto.location ?? null,
+        customerName: dto.customerName ?? null, customerAge: dto.customerAge ?? null, nationality: dto.nationality ?? null,
+        customerInThailand: dto.customerInThailand ?? null, familyType: dto.familyType ?? null,
+        buyerType: dto.buyerType ?? null, repeatDetail: dto.repeatDetail ?? null,
+        agencyId: dto.agencyId ?? null, agencyName: dto.agencyName ?? null,
+        requestedById: userId, closerId: dto.closerId ?? null,
+        note: dto.note ?? null,
+        status: dto.closerId ? 'closer_review' : 'new',
+      },
+    });
+    if (dto.closerId) await this.notifyCloser(created.id, dto.closerId, created.project, created.room, created.requestType);
+    return created;
+  }
+
+  private async notifyCloser(reqId: string, closerUserId: string, project: string | null, room: string | null, type: string) {
+    const label = `${type.toUpperCase()} · ${project ?? ''} ${room ?? ''}`.trim();
+    await this.notif.createInApp(closerUserId, '🏢 New unit request', label, 'unit_request', '/price-list?tab=requests').catch(() => {});
+    const emp = await this.prisma.employee.findFirst({ where: { userId: closerUserId }, select: { id: true } }).catch(() => null);
+    if (emp) {
+      await this.messaging.notifyEmployee(emp.id,
+        `🏢 คำขอยูนิตใหม่ (${type})\n${label}\nโปรดเตรียม best offer และช่วยปิดการขาย\n👉 ${process.env.APP_URL ?? 'https://agency.chaithanin.com'}/price-list`).catch(() => {});
+    }
+  }
+
+  // list: managers/closers เห็นทั้งหมด; sales เห็นของตัวเอง; closer เห็นที่ถูก assign
+  async list(user: { id: string; role?: string; activeRole?: string }, params: { status?: string; scope?: string }) {
+    const role = user.activeRole ?? user.role ?? 'sales';
+    const isManager = ['admin', 'super_admin', 'manager'].includes(role);
+    const where: any = {};
+    if (params.status) where.status = params.status;
+    if (params.scope === 'mine') where.requestedById = user.id;
+    else if (params.scope === 'assigned') where.closerId = user.id;
+    else if (!isManager) where.OR = [{ requestedById: user.id }, { closerId: user.id }];
+    const rows = await this.prisma.unitRequest.findMany({ where, orderBy: { createdAt: 'desc' }, take: 300 });
+    // resolve ชื่อ sales/closer
+    const ids = [...new Set(rows.flatMap((r) => [r.requestedById, r.closerId]).filter(Boolean) as string[])];
+    const users = ids.length ? await this.prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [];
+    const nameById = new Map(users.map((u) => [u.id, u.name]));
+    return rows.map((r) => ({ ...r, requestedByName: nameById.get(r.requestedById ?? '') ?? null, closerName: nameById.get(r.closerId ?? '') ?? null }));
+  }
+
+  async assignCloser(id: string, closerId: string) {
+    const r = await this.prisma.unitRequest.update({ where: { id }, data: { closerId, status: 'closer_review' } });
+    await this.notifyCloser(r.id, closerId, r.project, r.room, r.requestType);
+    return r;
+  }
+
+  // ปรับสถานะ/บันทึกของ Closer + นัดหมาย + follow-up
+  async update(id: string, dto: { status?: string; closerNote?: string; appointmentAt?: string; followUpAt?: string; note?: string }) {
+    const data: any = {};
+    if (dto.status) data.status = dto.status;
+    if (dto.closerNote !== undefined) data.closerNote = dto.closerNote;
+    if (dto.note !== undefined) data.note = dto.note;
+    if (dto.appointmentAt !== undefined) data.appointmentAt = dto.appointmentAt ? new Date(dto.appointmentAt) : null;
+    if (dto.followUpAt !== undefined) data.followUpAt = dto.followUpAt ? new Date(dto.followUpAt) : null;
+    if (dto.appointmentAt && !dto.status) data.status = 'appointment_set';
+    const r = await this.prisma.unitRequest.update({ where: { id }, data });
+    // นัดหมายแล้ว → แจ้ง Sales rep เจ้าของคำขอ
+    if (data.status === 'appointment_set' && r.requestedById) {
+      await this.notif.createInApp(r.requestedById, '📅 Appointment set', `${r.project ?? ''} ${r.room ?? ''}`.trim(), 'unit_request', '/price-list?tab=requests').catch(() => {});
+    }
+    return r;
+  }
+
+  // สรุปสำหรับ badge/queue
+  async stats(user: { id: string; role?: string; activeRole?: string }) {
+    const role = user.activeRole ?? user.role ?? 'sales';
+    const isManager = ['admin', 'super_admin', 'manager'].includes(role);
+    const where: any = isManager ? {} : { OR: [{ requestedById: user.id }, { closerId: user.id }] };
+    const grouped = await this.prisma.unitRequest.groupBy({ by: ['status'], where, _count: { _all: true } });
+    const map: Record<string, number> = {};
+    for (const g of grouped) map[g.status] = g._count._all;
+    return map;
+  }
+
+  // Closer hand-off note — สรุป 5 ข้อมูลให้ Closer (ตาม skill)
+  handoffNote(r: any): string {
+    const inTH = r.customerInThailand == null ? '' : (r.customerInThailand ? 'in Thailand' : 'overseas → video call');
+    return [
+      `Unit request (${r.requestType}) — ${r.project ?? ''} ${r.room ?? ''}`.trim(),
+      `1) Budget: ${r.budget ?? '-'}`,
+      `2) Type wanted: ${r.wantType ?? '-'}`,
+      `3) Location: ${r.location ?? '-'}`,
+      `4) Customer: ${[r.customerName, r.customerAge, r.nationality, r.familyType, inTH].filter(Boolean).join(', ') || '-'}`,
+      `5) Buyer: ${r.buyerType ?? '-'}${r.repeatDetail ? ` (${r.repeatDetail})` : ''}`,
+      r.agencyName ? `Agency: ${r.agencyName}` : '',
+      r.note ? `Note: ${r.note}` : '',
+    ].filter(Boolean).join('\n');
+  }
+}

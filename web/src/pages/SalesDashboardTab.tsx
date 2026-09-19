@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, CircularProgress, FormControl, InputLabel, MenuItem, Select,
+  Box, Button, Chip, FormControl, InputLabel, MenuItem, Select,
   Grid, Paper, Stack, Table, TableBody, TableCell,
   TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
@@ -10,12 +10,20 @@ import {
 } from 'recharts';
 import { Refresh, Download } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
+import { exportCsv } from '../utils/csvExport';
+import { ExportPdfButton } from '../components/ExportPdfButton';
+import DateRangeFilter from '../components/DateRangeFilter';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { CardSkeleton } from '../components/Skeletons';
+import { statusColor, statusLabel } from '../utils/status';
+import { formatDate, formatMoneyShort } from '../utils/format';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
 interface SellerRow {
   id: string; code: string; name: string;
-  visits: number; ohCount: number; calls: number;
+  visits: number; callText?: number; ohCount: number; calls: number;
   orientation: number; customer: number; holding: number;
   deals: number; dealValue: number; leads: number;
   agenciesBrought: string[];
@@ -49,6 +57,7 @@ interface DashData {
   totals: {
     totalAgencies: number; totalDeals: number; totalDealValue: number;
     grandVisits: number; grandOh: number; grandCalls: number;
+    grandCallText?: number; // #reporting-R2
     totalAgencyCustomers?: number;
   };
   agenciesWithCustomers?: AgencyWithCustomer[];
@@ -62,15 +71,11 @@ interface DashData {
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
 const firstOfMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`; };
-const fmt = (n: number) => n.toLocaleString('th-TH');
+const fmt = (n: number) => n.toLocaleString('en-US');
+// chart tooltip only — on-screen values use formatMoneyShort
 const fmtBaht = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(0)}K` : String(n);
 
-const STATUS_COLOR: Record<string, 'success' | 'warning' | 'error'> = {
-  Met: 'success', Partial: 'warning', Missed: 'error',
-};
-const STATUS_LABEL: Record<string, string> = {
-  Met: 'Met', Partial: 'Partial', Missed: 'Missed',
-};
+// Row tint for target attainment (Met / Partial / Missed); chip colours come from statusColor(s, 'target').
 const STATUS_BG: Record<string, string> = {
   Met: '#e8f5e9', Partial: '#fff8e1', Missed: '#ffebee',
 };
@@ -129,9 +134,21 @@ export default function SalesDashboardTab() {
 
   useEffect(() => { load(); }, [load]);
 
-  if (!data && loading) return <Box display="flex" justifyContent="center" py={6}><CircularProgress /></Box>;
+  const exportSalesCsv = () => {
+    if (!data) return;
+    const headers = ['Code', 'Seller', 'Visits', 'Visit Target', 'Visit %', 'Office Hours', 'OH Target', 'Calls', 'Call Target', 'Orientation', 'Customer', 'Holding', 'Deals', 'Deal Value', 'Leads', 'Agencies Brought', 'Perf Score', 'Status'];
+    const csvRows = sellers.map((s) => [s.code, s.name, s.visits, s.visitTarget, s.visitAch, s.ohCount, s.ohTarget, s.calls, s.callTarget, s.orientation, s.customer, s.holding, s.deals, s.dealValue, s.leads, s.agenciesBrought.join('; '), s.perfScore, s.status]);
+    exportCsv(headers, csvRows, `sales-dashboard-${data.from}-to-${data.to}.csv`);
+  };
 
-  const sellers = data?.sellers ?? [];
+  if (!data && loading) return <CardSkeleton count={6} height={100} />;
+
+  // the Seller / Agency dropdowns now actually filter what is shown (they used to do nothing):
+  // one source of truth for the tables, the charts and the CSV export
+  const allSellers = data?.sellers ?? [];
+  const sellers = allSellers.filter((s) => (!filterSeller || s.name === filterSeller)
+    && (!filterAgency || (s.agenciesBrought ?? []).includes(filterAgency)));
+  const filtered = !!filterSeller || !!filterAgency;
   const totals = data?.totals;
 
   // Chart data — dataKey strings are also legend labels in recharts
@@ -139,8 +156,8 @@ export default function SalesDashboardTab() {
     name: s.name.replace(' GTG', '').replace(/\s+/g, ' '),
     'Actual Visits': s.visits,
     'Visit Target': s.visitTarget,
-    'Actual OH': s.ohCount,
-    'OH Target': s.ohTarget,
+    'Actual Orientation': s.ohCount,
+    'Orientation Target': s.ohTarget,
     '% Achievement': s.visitAch,
   }));
 
@@ -170,24 +187,27 @@ export default function SalesDashboardTab() {
   const uniqueAgencies = Array.from(new Set((data?.agenciesWithCustomers ?? []).map((a) => a.agencyName)));
 
   // Calculate statistics
-  const totalAgencyCustomers = data?.totals?.totalAgencyCustomers ?? 0;
-  const totalDealAmount = data?.totals?.totalDealValue ?? 0;
-  const sellersSorted = (data?.sellers ?? []).sort((a, b) => (b.dealValue ?? 0) - (a.dealValue ?? 0));
+  // with a filter on, the headline numbers are recomputed from what is actually shown
+  const agencyRows = (data?.agenciesWithCustomers ?? []).filter((a) => !filterAgency || a.agencyName === filterAgency);
+  const totalAgencyCustomers = filtered
+    ? agencyRows.reduce((n, a) => n + (a.customerCount ?? 0), 0)
+    : data?.totals?.totalAgencyCustomers ?? 0;
+  const totalDealAmount = filtered
+    ? sellers.reduce((n, s) => n + (s.dealValue ?? 0), 0)
+    : data?.totals?.totalDealValue ?? 0;
+  const sellersSorted = [...sellers].sort((a, b) => (b.dealValue ?? 0) - (a.dealValue ?? 0));
 
   return (
     <Box>
       {/* ── Enhanced Filter Bar with Dropdowns ── */}
       <Paper sx={{ p: 2, mb: 3, borderRadius: 2 }}>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} flexWrap="wrap" useFlexGap alignItems="center">
-          <TextField size="small" type="date" label="From" value={from}
-            onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
-          <TextField size="small" type="date" label="To" value={to}
-            onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
-          <TextField size="small" label="Visit Target/Person" type="number" value={visitTarget}
+          <DateRangeFilter value={{ from, to }} onChange={(r) => { setFrom(r.from); setTo(r.to); }} />
+          <TextField size="small" label="Visit Target/Person" type="number" value={visitTarget} inputProps={{ min: 0 }}
             onChange={(e) => setVisitTarget(e.target.value)} sx={{ width: 140 }} />
-          <TextField size="small" label="OH Target/Person" type="number" value={ohTarget}
+          <TextField size="small" label="Orientation (OH) Target/Person" type="number" value={ohTarget} inputProps={{ min: 0 }}
             onChange={(e) => setOhTarget(e.target.value)} sx={{ width: 130 }} />
-          <TextField size="small" label="Call Target/Person" type="number" value={callTarget}
+          <TextField size="small" label="Call Target/Person" type="number" value={callTarget} inputProps={{ min: 0 }}
             onChange={(e) => setCallTarget(e.target.value)} sx={{ width: 130 }} />
 
           {/* Seller Filter */}
@@ -211,12 +231,16 @@ export default function SalesDashboardTab() {
           <Button variant="contained" startIcon={<Refresh />} onClick={load} disabled={loading}>
             Refresh
           </Button>
-          <Button variant="outlined" size="small" startIcon={<Download />}>Export</Button>
+          <Button variant="outlined" size="small" startIcon={<Download />} onClick={exportSalesCsv} disabled={!data}>Export CSV</Button>
+          <ExportPdfButton tableId="sales-dashboard-report" filename="SalesDashboard" title="Sales Dashboard" />
         </Stack>
       </Paper>
 
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {error && <LoadError what="the sales dashboard" error={error} onRetry={load} />}
 
+      <Box id="sales-dashboard-report">
+      {/* ── Page 1 (KPIs + main table + visit charts) ── */}
+      <Box data-report-page>
       {/* ── Enhanced KPI Cards (6 + 2 new metrics) ── */}
       {totals && (
         <Grid container spacing={2} mb={3}>
@@ -224,10 +248,15 @@ export default function SalesDashboardTab() {
             <KpiCard label="Total Agencies" value={fmt(totals.totalAgencies)} />
           </Grid>
           <Grid item xs={6} sm={4} lg={2}>
-            <KpiCard label="Total Deals" value={fmt(totals.totalDeals)} sub={`Value: ${fmtBaht(totals.totalDealValue)}`} />
+            <KpiCard label="Total Deals" value={fmt(totals.totalDeals)} sub={`Value: ${formatMoneyShort(totals.totalDealValue)}`} />
           </Grid>
           <Grid item xs={6} sm={4} lg={2}>
-            <KpiCard label="Total Visits" value={fmt(totals.grandVisits)} sub="Completed visits" />
+            {/* #reporting-R2 — physical visits only (Call/Text excluded, legacy preserved). */}
+            <KpiCard label="Total Visits" value={fmt(totals.grandVisits)} sub="Physical visits (excl. Call / Text)" />
+          </Grid>
+          <Grid item xs={6} sm={4} lg={2}>
+            {/* #reporting-R2 — separate Call/Text total; never counts toward the visit target/score. */}
+            <KpiCard label="Call / Text" value={fmt(totals.grandCallText ?? 0)} sub="Completed remote contacts" />
           </Grid>
           <Grid item xs={6} sm={4} lg={2}>
             <KpiCard label="Open House" value={fmt(totals.grandOh)} sub="Agencies brought" />
@@ -237,7 +266,7 @@ export default function SalesDashboardTab() {
             <KpiCard label="Agency Bring Customers" value={fmt(totalAgencyCustomers)} sub="Total customers" />
           </Grid>
           <Grid item xs={6} sm={4} lg={2}>
-            <KpiCard label="Total Deals Amount" value={fmtBaht(totalDealAmount)} sub="Sales value" />
+            <KpiCard label="Total Deals Amount" value={formatMoneyShort(totalDealAmount)} sub="Sales value" />
           </Grid>
         </Grid>
       )}
@@ -247,7 +276,7 @@ export default function SalesDashboardTab() {
         <Box sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider', background: 'linear-gradient(90deg, #1565c0 0%, #1976d2 100%)' }}>
           <Typography fontWeight={700} color="#fff">
             Agency Visit Results &amp; Open House Count by Sales
-            {data && ` — ${data.from} to ${data.to}`}
+            {data && ` — ${formatDate(data.from)} to ${formatDate(data.to)}`}
           </Typography>
         </Box>
         <Box sx={{ overflowX: 'auto' }}>
@@ -256,11 +285,11 @@ export default function SalesDashboardTab() {
               <TableRow>
                 <TableCell sx={{ fontWeight: 700, minWidth: 130 }}>Sales Name</TableCell>
                 <TableCell align="center" sx={{ fontWeight: 700 }}>Visits</TableCell>
-                <TableCell align="center" sx={{ fontWeight: 700 }}>OH</TableCell>
+                <TableCell align="center" sx={{ fontWeight: 700 }}>Orientation</TableCell>
                 <TableCell align="center" sx={{ fontWeight: 700 }}>Visit Target</TableCell>
-                <TableCell align="center" sx={{ fontWeight: 700 }}>OH Target</TableCell>
+                <TableCell align="center" sx={{ fontWeight: 700 }}>Orient. Target</TableCell>
                 <TableCell align="center" sx={{ fontWeight: 700 }}>% Visits</TableCell>
-                <TableCell align="center" sx={{ fontWeight: 700 }}>% OH</TableCell>
+                <TableCell align="center" sx={{ fontWeight: 700 }}>% Orient.</TableCell>
                 <TableCell align="center" sx={{ fontWeight: 700 }}>Status</TableCell>
                 <TableCell align="center" sx={{ fontWeight: 700 }}>Score</TableCell>
               </TableRow>
@@ -276,15 +305,17 @@ export default function SalesDashboardTab() {
                   <TableCell align="center">{s.visitAch}%</TableCell>
                   <TableCell align="center">{s.ohAch}%</TableCell>
                   <TableCell align="center">
-                    <Chip label={STATUS_LABEL[s.status] ?? s.status} size="small" color={STATUS_COLOR[s.status]} />
+                    <Chip label={statusLabel(s.status)} size="small" color={statusColor(s.status, 'target')} />
                   </TableCell>
                   <TableCell align="center" sx={{ fontWeight: 700 }}>{s.perfScore.toFixed(2)}</TableCell>
                 </TableRow>
               ))}
-              {sellers.length === 0 && (
+              {sellers.length === 0 && !error && (
                 <TableRow>
-                  <TableCell colSpan={9} align="center" sx={{ color: 'text.secondary', py: 4 }}>
-                    {loading ? 'Loading...' : 'No data'}
+                  <TableCell colSpan={9} sx={loading ? { color: 'text.secondary', py: 4, textAlign: 'center' } : { p: 0 }}>
+                    {loading ? 'Loading...' : (
+                      <EmptyState title="No sales activity in this period" message="Pick a wider date range, or check that sellers have logged visits and calls." />
+                    )}
                   </TableCell>
                 </TableRow>
               )}
@@ -332,7 +363,7 @@ export default function SalesDashboardTab() {
                     const count = sellers.filter((s) => s.status === st).length;
                     return (
                       <TableRow key={st} sx={{ bgcolor: STATUS_BG[st] }}>
-                        <TableCell><Chip label={STATUS_LABEL[st]} size="small" color={STATUS_COLOR[st]} /></TableCell>
+                        <TableCell><Chip label={statusLabel(st)} size="small" color={statusColor(st, 'target')} /></TableCell>
                         <TableCell align="center" sx={{ fontWeight: 700 }}>{count}</TableCell>
                       </TableRow>
                     );
@@ -363,6 +394,9 @@ export default function SalesDashboardTab() {
           </Grid>
         </Grid>
       )}
+      </Box>
+      {/* ── Page 2 (calls, customers, open house, summary, seller amount) ── */}
+      <Box data-report-page>
 
       {/* ── Chart Row 2: Calls + Customers vs Deals ── */}
       {sellers.length > 0 && (
@@ -419,10 +453,10 @@ export default function SalesDashboardTab() {
                   <YAxis />
                   <Tooltip content={<CustomTooltip />} />
                   <Legend />
-                  <Bar dataKey="Actual OH" fill="#1565c0" radius={[3, 3, 0, 0]}>
+                  <Bar dataKey="Actual Orientation" fill="#1565c0" radius={[3, 3, 0, 0]}>
                     {visitChartData.map((_, i) => <Cell key={i} fill={BAR_COLORS[i % BAR_COLORS.length]} />)}
                   </Bar>
-                  <Bar dataKey="OH Target" fill="#b0bec5" radius={[3, 3, 0, 0]} />
+                  <Bar dataKey="Orientation Target" fill="#b0bec5" radius={[3, 3, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </Paper>
@@ -485,7 +519,7 @@ export default function SalesDashboardTab() {
                     <TableCell align="center">{s.orientation}</TableCell>
                     <TableCell align="center">{s.holding}</TableCell>
                     <TableCell align="center" sx={{ fontWeight: 700, color: s.deals > 0 ? 'success.main' : undefined }}>{s.deals}</TableCell>
-                    <TableCell align="center">{s.dealValue > 0 ? fmtBaht(s.dealValue) : '-'}</TableCell>
+                    <TableCell align="center">{s.dealValue > 0 ? formatMoneyShort(s.dealValue) : '-'}</TableCell>
                     <TableCell align="center">{s.leads}</TableCell>
                   </TableRow>
                 ))}
@@ -716,7 +750,7 @@ export default function SalesDashboardTab() {
                     <TableCell align="center">
                       <Chip label={p.dealCount} size="small" color="success" variant="outlined" />
                     </TableCell>
-                    <TableCell align="center" sx={{ fontWeight: 700 }}>{fmtBaht(p.totalValue)}</TableCell>
+                    <TableCell align="center" sx={{ fontWeight: 700 }}>{formatMoneyShort(p.totalValue)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -724,6 +758,8 @@ export default function SalesDashboardTab() {
           </Box>
         </Paper>
       )}
+      </Box>
+      </Box>
     </Box>
   );
 }

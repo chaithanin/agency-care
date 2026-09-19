@@ -3,6 +3,9 @@ import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import * as nodemailer from 'nodemailer';
 import { PrismaService } from '../prisma/prisma.service';
+import { PushService } from '../push/push.service';
+import { notifEnabled } from './notif-enabled.util';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 
 @Injectable()
 export class NotificationService {
@@ -12,6 +15,8 @@ export class NotificationService {
   constructor(
     private prisma: PrismaService,
     private config: ConfigService,
+    private push: PushService,
+    private realtime: RealtimeGateway,
   ) {}
 
   private get token(): string | undefined {
@@ -35,25 +40,30 @@ export class NotificationService {
 
   async sendEmail(to: string, subject: string, html: string): Promise<boolean> {
     const m = this.getMailer();
-    if (!m) { this.logger.warn('SMTP ไม่ได้ตั้งค่า — ข้ามอีเมล'); return false; }
+    if (!m) { this.logger.warn('SMTP not configured — skipping email'); return false; }
     await m.sendMail({ from: this.config.get('MAIL_FROM', 'Agency Care <noreply@agencycare.local>'), to, subject, html });
     return true;
   }
 
   // ---- LINE push ----
   async pushMessage(to: string, text: string) {
-    if (!this.token) throw new Error('ยังไม่ได้ตั้ง LINE_CHANNEL_ACCESS_TOKEN');
+    if (!this.token) throw new Error('LINE_CHANNEL_ACCESS_TOKEN is not set');
     const res = await fetch('https://api.line.me/v2/bot/message/push', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.token}` },
       body: JSON.stringify({ to, messages: [{ type: 'text', text }] }),
     });
-    if (!res.ok) throw new Error(`LINE push ล้มเหลว (${res.status}): ${await res.text()}`);
+    if (!res.ok) throw new Error(`LINE push failed (${res.status}): ${await res.text()}`);
   }
 
   // ---- In-App Notification ----
   async createInApp(userId: string, title: string, body: string, type: string, link?: string) {
-    return this.prisma.inAppNotification.create({ data: { userId, title, body, type, link } });
+    const n = await this.prisma.inAppNotification.create({ data: { userId, title, body, type, link } });
+    // live balloon toast → เฉพาะเจ้าตัว (ทุกหน้า) ผ่าน per-user socket room
+    this.realtime.emitToUser(userId, 'notify:new', { id: n.id, title, body, type, link: link ?? null });
+    // also deliver as a real device push (fire-and-forget)
+    this.push.sendToUser(userId, { title, body, link, tag: type, requireInteraction: true }).catch(() => {});
+    return n;
   }
 
   async getMyNotifications(userId: string, limit = 50) {
@@ -106,21 +116,61 @@ export class NotificationService {
     for (const e of byEmp.values()) {
       const list = e.agencies.map((a, i) => `${i + 1}. ${a.name}${a.contact ? ` (${a.contact})` : ''}`).join('\n');
       const text =
-        `🔔 แจ้งเตือนล่วงหน้า — พรุ่งนี้ (${tomorrowLabel})\n` +
-        `คุณ ${e.name} มีนัดเข้าเยี่ยม ${e.agencies.length} ร้าน\n${list}\n\n` +
-        `สิ่งที่ต้องเตรียม:\n✅ สื่อการขาย\n✅ โมเดลสินค้า\n✅ โปรโมชั่น`;
+        `🔔 Advance Reminder — Tomorrow (${tomorrowLabel})\n` +
+        `${e.name}, you have ${e.agencies.length} agency visits scheduled\n${list}\n\n` +
+        `What to prepare:\n✅ Sales materials\n✅ Product models\n✅ Promotions`;
 
       if (e.lineUserId && this.token) {
         try { await this.pushMessage(e.lineUserId, text); results.push({ employee: e.name, sent: true }); }
         catch (err) { results.push({ employee: e.name, sent: false, reason: (err as Error).message }); }
       } else {
-        results.push({ employee: e.name, sent: false, reason: 'ยังไม่ผูก LINE' });
+        results.push({ employee: e.name, sent: false, reason: 'LINE not linked' });
       }
       if (e.userId) {
-        await this.createInApp(e.userId, `พรุ่งนี้มีนัด ${e.agencies.length} ร้าน`, e.agencies.map(a => a.name).join(', '), 'visit_reminder', '/my-day').catch(() => {});
+        await this.createInApp(e.userId, `${e.agencies.length} visits scheduled tomorrow`, e.agencies.map(a => a.name).join(', '), 'visit_reminder', '/my-day').catch(() => {});
       }
     }
     return { date: tomorrowLabel, results };
+  }
+
+  // แจ้งเซล/closer ที่ "พรุ่งนี้" มีแผนน้อยกว่าเกณฑ์ (ต้องมีอย่างน้อย 3 แผน/วัน) — เตือนผ่าน LINE
+  async notifyUnderplanned(dateStr?: string, minPlans = 3) {
+    const n = dateStr ? new Date(dateStr) : new Date();
+    const tomorrow = new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate() + 1));
+    const dayAfter = new Date(tomorrow.getTime() + 86400000);
+    const label = tomorrow.toISOString().slice(0, 10);
+
+    const sellers = await this.prisma.employee.findMany({
+      where: { isActive: true, position: { in: ['sales', 'closer'] } },
+      select: { id: true, name: true, lineUserId: true, userId: true },
+    });
+    const counts = await this.prisma.visitPlan.groupBy({
+      by: ['employeeId'],
+      where: { planDate: { gte: tomorrow, lt: dayAfter }, status: { notIn: ['cancelled'] } },
+      _count: { _all: true },
+    });
+    const byEmp = new Map(counts.map((c) => [c.employeeId, c._count._all]));
+
+    const results: { employee: string; count: number; sent: boolean; reason?: string }[] = [];
+    for (const s of sellers) {
+      const cnt = byEmp.get(s.id) ?? 0;
+      if (cnt >= minPlans) continue;
+      const text =
+        `⚠️ Schedule reminder for tomorrow (${label})\n` +
+        `${s.name} — currently has ${cnt}/${minPlans} plans\n` +
+        `Please schedule at least ${minPlans} plans/day 🙏`;
+      let sent = false; let reason: string | undefined;
+      if (s.lineUserId && this.token) {
+        try { await this.pushMessage(s.lineUserId, text); sent = true; }
+        catch (err) { reason = (err as Error).message; }
+      } else { reason = 'LINE not linked'; }
+      if (s.userId) {
+        await this.createInApp(s.userId, `Tomorrow's plan incomplete (${cnt}/${minPlans})`,
+          `Please schedule at least ${minPlans} plans`, 'plan_reminder', '/agency-matrix').catch(() => {});
+      }
+      results.push({ employee: s.name, count: cnt, sent, reason });
+    }
+    return { date: label, minPlans, notified: results.length, results };
   }
 
   // ============================================================
@@ -169,16 +219,16 @@ export class NotificationService {
       const lines = [...bySales.entries()]
         .map(([name, agencies]) => `• ${name}: ${agencies.slice(0, 3).join(', ')}${agencies.length > 3 ? ` +${agencies.length - 3}` : ''}`)
         .join('\n');
-      const text = `🔔 แจ้งเตือนทีม — ${dateLabel}\n${bySales.size} คนยังไม่ได้ Check-in\n${lines}`;
+      const text = `🔔 Team Reminder — ${dateLabel}\n${bySales.size} people have not checked in yet\n${lines}`;
 
       if (closer.lineUserId && this.token) {
         try { await this.pushMessage(closer.lineUserId, text); results.push({ closer: closer.name, sent: true }); }
         catch (err) { results.push({ closer: closer.name, sent: false, reason: (err as Error).message }); }
       } else {
-        results.push({ closer: closer.name, sent: false, reason: 'ยังไม่ผูก LINE' });
+        results.push({ closer: closer.name, sent: false, reason: 'LINE not linked' });
       }
       if (closer.userId) {
-        await this.createInApp(closer.userId, `${bySales.size} คนยังไม่ Check-in`, [...bySales.keys()].join(', '), 'overdue_checkin', '/plans').catch(() => {});
+        await this.createInApp(closer.userId, `${bySales.size} people have not checked in`, [...bySales.keys()].join(', '), 'overdue_checkin', '/plans').catch(() => {});
       }
     }
     return { date: dateLabel, closersNotified: results.length, results };
@@ -226,14 +276,14 @@ export class NotificationService {
     for (const closer of closers) {
       const members = byTeam.get(closer.teamId ?? '');
       if (!members?.length) continue;
-      const lines = members.map(m => `• ${m.name}: ${m.planned}/${m.target} ครั้ง`).join('\n');
-      const text = `📋 แผนงานไม่ครบเป้า (${year}/${String(month).padStart(2, '0')})\n${lines}`;
+      const lines = members.map(m => `• ${m.name}: ${m.planned}/${m.target} visits`).join('\n');
+      const text = `📋 Plans Below Target (${year}/${String(month).padStart(2, '0')})\n${lines}`;
       if (closer.lineUserId && this.token) {
         try { await this.pushMessage(closer.lineUserId, text); results.push({ closer: closer.name, sent: true }); }
         catch { results.push({ closer: closer.name, sent: false }); }
       }
       if (closer.userId) {
-        await this.createInApp(closer.userId, 'แผนงานทีมไม่ครบเป้า', lines, 'team_summary', '/kpi').catch(() => {});
+        await this.createInApp(closer.userId, 'Team plans below target', lines, 'team_summary', '/kpi').catch(() => {});
       }
     }
     return { results };
@@ -272,24 +322,24 @@ export class NotificationService {
     try { overdueTasks = await this.prisma.task.count({ where: { status: 'overdue' } }); } catch { /* table may not exist yet */ }
 
     const text =
-      `📊 สรุปงานประจำวัน ${dateLabel}\n` +
-      `เยี่ยมวันนี้: ${doneToday}/${plannedToday} · กำลังอยู่หน้างาน ${activeNow}\n` +
-      `ไม่ได้ Check-in: ${noCheckin} · งาน Overdue: ${overdueTasks}\n` +
-      `เยี่ยมสะสมเดือนนี้: ${monthDone} · สต็อกต่ำ: ${lowStock.length}\n\nรายคน:\n${lines}`;
-    const html = `<h3>สรุปงานประจำวัน ${dateLabel}</h3><p>เยี่ยมวันนี้: <b>${doneToday}/${plannedToday}</b> · ขาด Check-in: <b>${noCheckin}</b> · Overdue: <b>${overdueTasks}</b></p><pre>${lines}</pre>`;
+      `📊 Daily Summary ${dateLabel}\n` +
+      `Visits today: ${doneToday}/${plannedToday} · On-site now ${activeNow}\n` +
+      `Not checked in: ${noCheckin} · Overdue tasks: ${overdueTasks}\n` +
+      `Visits this month: ${monthDone} · Low stock: ${lowStock.length}\n\nBy person:\n${lines}`;
+    const html = `<h3>Daily Summary ${dateLabel}</h3><p>Visits today: <b>${doneToday}/${plannedToday}</b> · Missing Check-in: <b>${noCheckin}</b> · Overdue: <b>${overdueTasks}</b></p><pre>${lines}</pre>`;
 
     const res = { date: dateLabel, line: 0, email: 0, inApp: 0 };
     for (const a of admins) {
       if (a.employee?.lineUserId && this.token) {
         try { await this.pushMessage(a.employee.lineUserId, text); res.line++; } catch { /* skip */ }
       }
-      await this.createInApp(a.id, `สรุปวัน ${dateLabel}: เยี่ยม ${doneToday}/${plannedToday}`, `ขาด Check-in ${noCheckin} · Overdue ${overdueTasks}`, 'org_summary', '/').catch(() => {});
+      await this.createInApp(a.id, `Daily Summary ${dateLabel}: Visits ${doneToday}/${plannedToday}`, `Missing Check-in ${noCheckin} · Overdue ${overdueTasks}`, 'org_summary', '/').catch(() => {});
       res.inApp++;
     }
     const adminEmail = this.config.get<string>('ADMIN_EMAIL');
     const emails = adminEmail ? adminEmail.split(',').map(e => e.trim()) : admins.map(a => a.email);
     for (const to of emails) {
-      try { if (await this.sendEmail(to, `สรุปงานประจำวัน ${dateLabel}`, html)) res.email++; } catch (e) { this.logger.warn(`email: ${(e as Error).message}`); }
+      try { if (await this.sendEmail(to, `Daily Summary ${dateLabel}`, html)) res.email++; } catch (e) { this.logger.warn(`email: ${(e as Error).message}`); }
     }
     return { ...res, summary: text };
   }
@@ -312,10 +362,10 @@ export class NotificationService {
     }
     const results: { employee: string; count: number; sent: boolean; reason?: string }[] = [];
     for (const e of byEmp.values()) {
-      if (!e.lineUserId) { results.push({ employee: e.name, count: e.agencies.length, sent: false, reason: 'ยังไม่ผูก LINE' }); continue; }
+      if (!e.lineUserId) { results.push({ employee: e.name, count: e.agencies.length, sent: false, reason: 'LINE not linked' }); continue; }
       const list = e.agencies.slice(0, 10).map((a, i) => `${i + 1}. ${a}`).join('\n');
-      const more = e.agencies.length > 10 ? `\n…และอีก ${e.agencies.length - 10} ร้าน` : '';
-      const text = `🔔 แจ้งเตือนงานเข้าเยี่ยม\nคุณ ${e.name} มีงานค้าง ${e.agencies.length} ร้าน:\n${list}${more}`;
+      const more = e.agencies.length > 10 ? `\n…and ${e.agencies.length - 10} more agencies` : '';
+      const text = `🔔 Visit Task Reminder\n${e.name}, you have ${e.agencies.length} pending agencies:\n${list}${more}`;
       try { await this.pushMessage(e.lineUserId, text); results.push({ employee: e.name, count: e.agencies.length, sent: true }); }
       catch (err) { results.push({ employee: e.name, count: e.agencies.length, sent: false, reason: (err as Error).message }); }
     }
@@ -341,13 +391,13 @@ export class NotificationService {
     const results: { employee: string; sent: boolean; reason?: string }[] = [];
     for (const e of byEmp.values()) {
       const lines = e.agencies.map((a, i) => `${i + 1}. ${a}`).join('\n');
-      const text = `📅 วันนี้มี ${e.agencies.length} นัดหมาย (${date.toISOString().slice(0, 10)})\nคุณ ${e.name}\n${lines}\n\nอย่าลืม Check-in หน้างานนะครับ`;
+      const text = `📅 You have ${e.agencies.length} appointments today (${date.toISOString().slice(0, 10)})\n${e.name}\n${lines}\n\nDon't forget to Check-in on-site.`;
       if (e.lineUserId && this.token) {
         try { await this.pushMessage(e.lineUserId, text); results.push({ employee: e.name, sent: true }); }
         catch (err) { results.push({ employee: e.name, sent: false, reason: (err as Error).message }); }
-      } else { results.push({ employee: e.name, sent: false, reason: 'ยังไม่ผูก LINE' }); }
+      } else { results.push({ employee: e.name, sent: false, reason: 'LINE not linked' }); }
       if (e.userId) {
-        await this.createInApp(e.userId, `วันนี้มี ${e.agencies.length} นัด`, e.agencies.slice(0, 5).join(', '), 'visit_reminder', '/my-day').catch(() => {});
+        await this.createInApp(e.userId, `${e.agencies.length} appointments today`, e.agencies.slice(0, 5).join(', '), 'visit_reminder', '/my-day').catch(() => {});
       }
     }
     return { date: date.toISOString().slice(0, 10), total: results.length, results };
@@ -359,12 +409,13 @@ export class NotificationService {
 
   @Cron('0 8 * * *', { timeZone: 'Asia/Bangkok' })
   async dailyReminder() {
+    if (!(await notifEnabled(this.prisma, 'notif_daily'))) return;
     if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
     if (!this.token) return;
     try {
       const sched = await this.notifyDailySchedule();
       const r     = await this.notifyPendingVisits();
-      this.logger.log(`08:00: ตาราง ${sched.results.filter(x => x.sent).length}/${sched.total} · ค้าง ${r.results.filter(x => x.sent).length}/${r.totalEmployees}`);
+      this.logger.log(`08:00: scheduled ${sched.results.filter(x => x.sent).length}/${sched.total} · pending ${r.results.filter(x => x.sent).length}/${r.totalEmployees}`);
     } catch (e) { this.logger.error(`08:00: ${(e as Error).message}`); }
   }
 
@@ -377,22 +428,80 @@ export class NotificationService {
     } catch (e) { this.logger.error(`10:30: ${(e as Error).message}`); }
   }
 
+  // เตือน Focus agency ที่ไม่ได้ติดต่อ >30 วัน + งาน Onboarding ที่ยังไม่ปิด (09:00 ทุกวัน)
+  @Cron('0 9 * * *', { timeZone: 'Asia/Bangkok' })
+  async focusAndOnboardingReminder() {
+    if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
+    try {
+      const focus = await this.prisma.agency.findMany({
+        where: { status: 'active', OR: [{ isFocus: true }, { gradeRelationship: { in: ['A', 'A+'] } }] },
+        select: {
+          name: true, lastVisitAt: true,
+          assignments: { where: { isActive: true }, select: { employee: { select: { userId: true } } } },
+          visitPlans: { where: { status: 'done' }, orderBy: { planDate: 'desc' }, take: 1, select: { planDate: true } },
+        },
+      });
+      const now = Date.now();
+      const bySeller = new Map<string, string[]>();
+      for (const a of focus) {
+        const last = a.visitPlans[0]?.planDate ?? a.lastVisitAt ?? null;
+        const days = last ? Math.floor((now - new Date(last).getTime()) / 86400000) : 999;
+        if (days <= 30) continue;
+        for (const as of a.assignments) {
+          const u = as.employee.userId; if (!u) continue;
+          const arr = bySeller.get(u) ?? []; arr.push(a.name); bySeller.set(u, arr);
+        }
+      }
+      let focusSent = 0;
+      for (const [userId, names] of bySeller) {
+        await this.createInApp(userId, `⭐ ${names.length} focus agencies need contact`, names.slice(0, 8).join(', '), 'focus_reminder', '/agencies?section=focus').catch(() => {});
+        focusSent++;
+      }
+      const obs = await this.prisma.agencyOnboarding.findMany({ where: { status: 'open' } });
+      let obSent = 0;
+      for (const ob of obs) {
+        if (!ob.employeeId) continue;
+        const emp = await this.prisma.employee.findUnique({ where: { id: ob.employeeId }, select: { userId: true } });
+        if (!emp?.userId) continue;
+        const items = ob.items as unknown as { done: boolean }[];
+        const done = items.filter((i) => i.done).length;
+        const ag = await this.prisma.agency.findUnique({ where: { id: ob.agencyId }, select: { name: true } });
+        await this.createInApp(emp.userId, `📋 Onboarding: ${ag?.name ?? ''} (${done}/${items.length})`, 'Complete the remaining onboarding checklist items.', 'onboarding_reminder', '/onboarding').catch(() => {});
+        obSent++;
+      }
+      this.logger.log(`09:00 focus/onboarding: focus ${focusSent}, onboarding ${obSent}`);
+    } catch (e) { this.logger.error(`09:00 focus/onboarding: ${(e as Error).message}`); }
+  }
+
   @Cron('0 18 * * *', { timeZone: 'Asia/Bangkok' })
   async dailySummaryCron() {
+    if (!(await notifEnabled(this.prisma, 'notif_summary'))) return;
     if (this.config.get('DAILY_SUMMARY_ENABLED') !== 'true') return;
     try {
       const r = await this.dailyAdminSummary();
-      this.logger.log(`18:00 สรุป: LINE ${r.line} · email ${r.email} · in-app ${r.inApp}`);
+      this.logger.log(`18:00 summary: LINE ${r.line} · email ${r.email} · in-app ${r.inApp}`);
     } catch (e) { this.logger.error(`18:00: ${(e as Error).message}`); }
   }
 
   @Cron('0 19 * * *', { timeZone: 'Asia/Bangkok' })
   async tomorrowReminderCron() {
+    if (!(await notifEnabled(this.prisma, 'notif_tomorrow'))) return;
     if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
     try {
       const r = await this.notifyTomorrowSchedule();
-      this.logger.log(`19:00 พรุ่งนี้: ${r.results.filter(x => x.sent).length}/${r.results.length}`);
+      this.logger.log(`19:00 tomorrow: ${r.results.filter(x => x.sent).length}/${r.results.length}`);
     } catch (e) { this.logger.error(`19:00: ${(e as Error).message}`); }
+  }
+
+  // 19:30 — เตือนเซลที่พรุ่งนี้มีแผน < 3 ให้จัดตารางเพิ่ม
+  @Cron('30 19 * * *', { timeZone: 'Asia/Bangkok' })
+  async underplannedCron() {
+    if (!(await notifEnabled(this.prisma, 'notif_underplanned'))) return;
+    if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
+    try {
+      const r = await this.notifyUnderplanned();
+      this.logger.log(`19:30 tomorrow plans <3: reminded ${r.notified}`);
+    } catch (e) { this.logger.error(`19:30 underplanned: ${(e as Error).message}`); }
   }
 
   @Cron('0 9 2 * *', { timeZone: 'Asia/Bangkok' })

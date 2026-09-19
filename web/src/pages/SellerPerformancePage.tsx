@@ -6,7 +6,6 @@ import {
   Stack,
   Chip,
   Avatar,
-  LinearProgress,
   Grid,
   Table,
   TableHead,
@@ -16,10 +15,15 @@ import {
   TextField,
   Button,
 } from '@mui/material';
-import { api } from '../api/client';
+import { api, errMsg } from '../api/client';
 import { PdfExportButton } from '../utils/pdf';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import { useT } from '../i18n';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import { CardSkeleton } from '../components/Skeletons';
+import { formatDate, formatMoneyShort } from '../utils/format';
+import { statusIcon } from '../utils/status';
 
 interface Seller {
   id: string;
@@ -56,6 +60,34 @@ interface Perf {
 
 const initials = (n: string) => n.slice(0, 2).toUpperCase();
 const statusColor: Record<string, string> = { done: '#1C7A62', plan: '#E8C77E', miss: '#B0593E' };
+// Glyph + name so visited / planned / missed is never told by the dot colour alone (UX-013).
+const DOT_STATUS: Record<string, string> = { done: 'done', plan: 'scheduled', miss: 'missed' };
+const DOT_TITLE: Record<string, string> = { done: 'Visited', plan: 'Planned', miss: 'Missed' };
+
+// Insights (customer/deal statistics per seller) — deterministic, from /insights/seller/:id
+interface SellerInsight {
+  employee: { id: string; name: string; position: string };
+  period: string;
+  customers: number; closed: number; closedThisMonth: number; activePipeline: number;
+  dealValueOpen: number; byStage: Record<string, number>;
+  visits: { today: number; thisWeek: number; thisMonth: number };
+  newCustomers: { today: number; thisWeek: number; thisMonth: number };
+  todayActions: { type: 'followup' | 'task'; title: string; stage: string; agency?: string | null; due: string | null; overdue: boolean }[];
+  followSchedule: { date: string; count: number }[];
+  overdueCount: number;
+}
+const STAGE_LABEL: Record<string, string> = {
+  no_stage: 'No stage', open: 'Open', first_followup: '1st Follow-up', second_followup: '2nd Follow-up',
+  third_followup: '3rd Follow-up', pending: 'Pending', holding: 'Holding', waiting_money: 'Waiting money',
+  sold: 'Sold', rented: 'Rented', cancelled: 'Cancelled', cancelled_holding: 'Cancelled holding',
+  lost: 'Lost', other: 'Other',
+};
+const STAGE_COLOR: Record<string, string> = {
+  sold: '#1C7A62', rented: '#2E7D5B', holding: '#E8C77E', waiting_money: '#C99A3E',
+  first_followup: '#5B8DB8', second_followup: '#4A7BA8', third_followup: '#3A6998',
+  open: '#8AA0B0', pending: '#B0A080', lost: '#B0593E', cancelled: '#9E9E9E', cancelled_holding: '#B0593E',
+  no_stage: '#CCCCCC', other: '#BDBDBD',
+};
 
 function Kpi({ value, sub, label, color }: { value: number | string; sub?: string; label: string; color?: string }) {
   return (
@@ -78,14 +110,32 @@ export default function SellerPerformancePage() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
 
+  const [insight, setInsight] = useState<SellerInsight | null>(null);
+  const [error, setError] = useState('');
+
   const load = useCallback(async (id?: string) => {
-    const r = await api.get('/scheduling/seller-performance', { params: { employeeId: id } });
-    setData(r.data);
+    setError('');
+    try {
+      const r = await api.get('/scheduling/seller-performance', { params: { employeeId: id } });
+      setData(r.data);
+    } catch (e) {
+      setError(errMsg(e));
+    }
   }, []);
 
   useEffect(() => {
     load(selId);
   }, [load, selId]);
+
+  // load customer/deal insights for the currently-selected seller
+  const selectedId = data?.selected?.id;
+  useEffect(() => {
+    if (!selectedId) { setInsight(null); return; }
+    let alive = true;
+    setInsight(null);
+    api.get(`/insights/seller/${selectedId}`).then((r) => { if (alive) setInsight(r.data); }).catch(() => { if (alive) setInsight(null); });
+    return () => { alive = false; };
+  }, [selectedId]);
 
   // Filter leaderboard data
   const filteredLeaderboard = useMemo(() => {
@@ -117,8 +167,9 @@ export default function SellerPerformancePage() {
     setEndDate('');
   };
 
-  if (!data) return <LinearProgress />;
-  if (!data.selected) return <Typography>{t('sp.noSeller')}</Typography>;
+  if (error && !data) return <LoadError what="seller performance" error={error} onRetry={() => load(selId)} />;
+  if (!data) return <CardSkeleton count={4} height={90} />;
+  if (!data.selected) return <EmptyState title="No salespeople yet" message={t('sp.noSeller')} />;
 
   const { kpis, pipeline } = data;
   const pp = pipeline.total || 1;
@@ -141,7 +192,7 @@ export default function SellerPerformancePage() {
           return (
             <Chip
               key={s.id}
-              avatar={<Avatar sx={{ bgcolor: on ? 'primary.main' : 'grey.300' }}>{initials(s.name)}</Avatar>}
+              avatar={<Avatar src={(s as any).user?.photoUrl || undefined} sx={{ bgcolor: on ? 'primary.main' : 'grey.300' }}>{initials(s.name)}</Avatar>}
               label={`${s.name}${s.position === 'closer' ? ' (Closer)' : ''}${s.inTraining ? ' 🎓' : ''}`}
               color={on ? 'primary' : 'default'}
               variant={on ? 'filled' : 'outlined'}
@@ -167,6 +218,78 @@ export default function SellerPerformancePage() {
           <Kpi value={kpis.newAgencies} sub={String(kpis.newAgencyTarget)} label={t('sp.newAgency')} color={kpis.newAgencies >= kpis.newAgencyTarget ? 'success.main' : 'warning.main'} />
         </Grid>
       </Grid>
+
+      {/* Customer & Deal Insights (statistics per seller) */}
+      {insight && (
+        <Paper sx={{ p: 2, mb: 2 }}>
+          <Typography variant="subtitle1" fontWeight={700} mb={1.5}>
+            Customer &amp; Deal Insights
+            {insight.overdueCount > 0 && (
+              <Chip size="small" color="error" label={`${insight.overdueCount} overdue`} sx={{ ml: 1, height: 20 }} />
+            )}
+          </Typography>
+
+          {/* deal KPI row */}
+          <Grid container spacing={1.5} mb={2}>
+            <Grid item xs={6} md={2.4}><Kpi value={insight.customers} label="Customers" color="primary.main" /></Grid>
+            <Grid item xs={6} md={2.4}><Kpi value={insight.closed} sub={insight.closedThisMonth ? `+${insight.closedThisMonth} mo` : undefined} label="Closed (sold/rent)" color="success.main" /></Grid>
+            <Grid item xs={6} md={2.4}><Kpi value={insight.activePipeline} label="Active pipeline" /></Grid>
+            <Grid item xs={6} md={2.4}><Kpi value={formatMoneyShort(insight.dealValueOpen)} label="Open value" color="warning.main" /></Grid>
+            <Grid item xs={6} md={2.4}><Kpi value={insight.newCustomers.thisMonth} sub={`${insight.newCustomers.today} today`} label="New this month" /></Grid>
+          </Grid>
+
+          <Grid container spacing={2}>
+            {/* stage distribution */}
+            <Grid item xs={12} md={5}>
+              <Typography variant="caption" color="text.secondary" fontWeight={700}>STAGE DISTRIBUTION</Typography>
+              <Stack direction="row" flexWrap="wrap" gap={0.75} mt={1}>
+                {Object.entries(insight.byStage).sort((a, b) => b[1] - a[1]).map(([st, n]) => (
+                  <Chip key={st} size="small" label={`${STAGE_LABEL[st] ?? st}: ${n}`}
+                    sx={{ bgcolor: STAGE_COLOR[st] ?? '#BDBDBD', color: '#fff', fontWeight: 600 }} />
+                ))}
+                {Object.keys(insight.byStage).length === 0 && <Typography variant="caption" color="text.disabled">No customers assigned</Typography>}
+              </Stack>
+              <Stack direction="row" spacing={3} mt={2}>
+                <Box><Typography variant="caption" color="text.secondary">Visits (today / week / month)</Typography>
+                  <Typography fontWeight={700}>{insight.visits.today} / {insight.visits.thisWeek} / {insight.visits.thisMonth}</Typography></Box>
+                <Box><Typography variant="caption" color="text.secondary">New customers (today / week / month)</Typography>
+                  <Typography fontWeight={700}>{insight.newCustomers.today} / {insight.newCustomers.thisWeek} / {insight.newCustomers.thisMonth}</Typography></Box>
+              </Stack>
+            </Grid>
+
+            {/* today's actions */}
+            <Grid item xs={12} md={4}>
+              <Typography variant="caption" color="text.secondary" fontWeight={700}>WHAT TO DO TODAY ({insight.todayActions.length})</Typography>
+              <Stack spacing={0.5} mt={1} sx={{ maxHeight: 190, overflowY: 'auto' }}>
+                {insight.todayActions.length === 0 && <Typography variant="caption" color="text.disabled">Nothing due today 🎉</Typography>}
+                {insight.todayActions.map((a, i) => (
+                  <Stack key={i} direction="row" alignItems="center" spacing={1}
+                    sx={{ p: 0.75, borderRadius: 1, bgcolor: a.overdue ? 'error.50' : 'grey.50', border: 1, borderColor: a.overdue ? 'error.light' : 'divider' }}>
+                    <Chip size="small" label={a.type === 'followup' ? (STAGE_LABEL[a.stage] ?? a.stage) : (a.stage || 'task')}
+                      sx={{ height: 18, fontSize: 10, bgcolor: a.type === 'followup' ? (STAGE_COLOR[a.stage] ?? '#5B8DB8') : '#8AA0B0', color: '#fff' }} />
+                    <Typography variant="caption" noWrap title={a.title} sx={{ flex: 1 }}>{a.title}</Typography>
+                    {a.overdue && <Typography variant="caption" color="error" fontWeight={700}>overdue</Typography>}
+                  </Stack>
+                ))}
+              </Stack>
+            </Grid>
+
+            {/* follow-up schedule (next 14 days) */}
+            <Grid item xs={12} md={3}>
+              <Typography variant="caption" color="text.secondary" fontWeight={700}>FOLLOW-UP SCHEDULE (14d)</Typography>
+              <Stack spacing={0.5} mt={1} sx={{ maxHeight: 190, overflowY: 'auto' }}>
+                {insight.followSchedule.length === 0 && <Typography variant="caption" color="text.disabled">No upcoming follow-ups</Typography>}
+                {insight.followSchedule.map((f) => (
+                  <Stack key={f.date} direction="row" justifyContent="space-between" sx={{ px: 1, py: 0.5, borderRadius: 1, bgcolor: 'grey.50' }}>
+                    <Typography variant="caption">{formatDate(f.date, { weekday: 'short', day: '2-digit', month: 'short' })}</Typography>
+                    <Typography variant="caption" fontWeight={700}>{f.count}</Typography>
+                  </Stack>
+                ))}
+              </Stack>
+            </Grid>
+          </Grid>
+        </Paper>
+      )}
 
       <Grid container spacing={2}>
         {/* weekly schedule */}
@@ -199,8 +322,11 @@ export default function SellerPerformancePage() {
                   )}
                   {d.items.map((it, i) => (
                     <Box key={i} sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.5 }}>
-                      <Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: statusColor[it.status], flexShrink: 0 }} />
-                      <Typography variant="caption" noWrap title={it.name}>{it.name}</Typography>
+                      <Box component="span" role="img" aria-label={DOT_TITLE[it.status]} title={DOT_TITLE[it.status]}
+                        sx={{ color: statusColor[it.status], fontSize: 11, fontWeight: 700, lineHeight: 1, width: 10, textAlign: 'center', flexShrink: 0 }}>
+                        {statusIcon(DOT_STATUS[it.status])}
+                      </Box>
+                      <Typography variant="caption" noWrap title={`${it.name} · ${DOT_TITLE[it.status] ?? it.status}`}>{it.name}</Typography>
                     </Box>
                   ))}
                 </Box>
@@ -209,7 +335,7 @@ export default function SellerPerformancePage() {
             <Stack direction="row" spacing={2} mt={1.5}>
               {[['done', t('c.visited')], ['plan', t('sp.plan')], ['miss', t('sp.miss')]].map(([k, l]) => (
                 <Stack key={k} direction="row" alignItems="center" spacing={0.5}>
-                  <Box sx={{ width: 9, height: 9, borderRadius: '50%', bgcolor: statusColor[k] }} />
+                  <Box component="span" aria-hidden sx={{ color: statusColor[k], fontSize: 12, fontWeight: 700, lineHeight: 1 }}>{statusIcon(DOT_STATUS[k])}</Box>
                   <Typography variant="caption" color="text.secondary">{l}</Typography>
                 </Stack>
               ))}
@@ -299,6 +425,7 @@ export default function SellerPerformancePage() {
           </Typography>
         </Box>
 
+        <Box sx={{ overflowX: 'auto' }}>
         <Table id="seller-perf-table" size="small">
           <TableHead>
             <TableRow>
@@ -316,7 +443,7 @@ export default function SellerPerformancePage() {
                   <TableCell sx={{ fontWeight: 700, color: 'primary.main' }}>{r.rank}</TableCell>
                   <TableCell>
                     <Stack direction="row" alignItems="center" spacing={1}>
-                      <Avatar sx={{ width: 24, height: 24, fontSize: 11 }}>{initials(r.name)}</Avatar>
+                      <Avatar src={(r as any).user?.photoUrl || undefined} sx={{ width: 24, height: 24, fontSize: 11 }}>{initials(r.name)}</Avatar>
                       <span>{r.name}{r.me ? ` (${t('sp.you')})` : ''}</span>
                     </Stack>
                   </TableCell>
@@ -327,13 +454,16 @@ export default function SellerPerformancePage() {
               ))
             ) : (
               <TableRow>
-                <TableCell colSpan={5} sx={{ textAlign: 'center', py: 3 }}>
-                  <Typography color="text.secondary">No results found</Typography>
+                <TableCell colSpan={5} sx={{ p: 0 }}>
+                  {hasActiveFilters
+                    ? <EmptyState title="No matching sellers" message="Try a different name, or clear the filters." />
+                    : <EmptyState title="No leaderboard data yet" message="Rankings appear once sellers complete visits this month." />}
                 </TableCell>
               </TableRow>
             )}
           </TableBody>
         </Table>
+        </Box>
       </Paper>
     </Box>
   );

@@ -12,7 +12,6 @@ import {
   TextField,
   Chip,
   LinearProgress,
-  Button,
   Grid,
   Alert,
   Snackbar,
@@ -27,6 +26,9 @@ import { api, errMsg } from '../api/client';
 import { PdfExportButton } from '../utils/pdf';
 import { useT } from '../i18n';
 import { useAuth } from '../auth/AuthContext';
+import { statusColor } from '../utils/status';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
 
 interface TeamRow {
   teamId: string;
@@ -122,8 +124,8 @@ export default function SchedulingPage() {
   const [monthly, setMonthly] = useState<MonthlyRow[]>([]);
   const [live, setLive] = useState<LiveRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [generating, setGenerating] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const pdfRef = useRef<HTMLDivElement>(null);
 
   // Company Holidays
@@ -210,6 +212,9 @@ export default function SchedulingPage() {
     if (!editingCell || editingCell.empId !== empId) return;
     const row = targets.find((r) => r.employeeId === empId);
     if (!row) return;
+    if (editingValue.trim() === '' || !(Number(editingValue) >= 0)) {
+      setToast('Enter a target of 0 or more'); setEditingCell(null); return;
+    }
     const [y, m] = month.split('-').map(Number);
     const updated = {
       employeeId: empId,
@@ -233,7 +238,7 @@ export default function SchedulingPage() {
   }, [month]);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    setLoading(true); setLoadError(null);
     const { year, month: m } = ym();
     try {
       const [td, cov, off, na, md, lv] = await Promise.all([
@@ -251,7 +256,7 @@ export default function SchedulingPage() {
       setMonthly(md.data.rows);
       setLive(lv.data.rows);
     } catch (e) {
-      setToast(errMsg(e));
+      setLoadError(errMsg(e));
     } finally {
       setLoading(false);
     }
@@ -261,23 +266,6 @@ export default function SchedulingPage() {
     load();
   }, [load]);
 
-  const generate = async () => {
-    setGenerating(true);
-    try {
-      const { year, month: m } = ym();
-      const r = await api.post('/scheduling/generate-month', { year, month: m });
-      setToast(
-        r.data.error ??
-          `${t('sch.genMonthDone')}: ${r.data.scheduledVisits} ${t('sp.visits')} · ${t('sch.covered')} ${r.data.agenciesScheduled}/${r.data.agenciesAssigned} ${t('sch.shops')}`,
-      );
-      await load();
-    } catch (e) {
-      setToast(errMsg(e));
-    } finally {
-      setGenerating(false);
-    }
-  };
-
   return (
     <Box ref={pdfRef}>
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
@@ -286,15 +274,14 @@ export default function SchedulingPage() {
         </Typography>
         <Stack direction="row" spacing={1} alignItems="center">
           <TextField type="month" size="small" value={month} onChange={(e) => setMonth(e.target.value)} />
-          <Button className="no-pdf" variant="contained" onClick={generate} disabled={generating}>
-            {generating ? t('sch.generating') : t('sch.genMonth')}
-          </Button>
           <PdfExportButton targetRef={pdfRef} filename={`${t('sch.pdfFilename')}-${month}.pdf`} />
         </Stack>
       </Stack>
 
       {loading ? (
         <LinearProgress />
+      ) : loadError ? (
+        <LoadError what="the scheduling dashboard" error={loadError} onRetry={load} />
       ) : (
         <Stack spacing={3}>
           {/* coverage summary */}
@@ -329,7 +316,7 @@ export default function SchedulingPage() {
             </Alert>
           )}
 
-          {/* live status — เซลส์อยู่ไหนตอนนี้ */}
+          {/* live status — where each sales rep is right now */}
           {live.length > 0 && (
             <Paper sx={{ p: 2 }}>
               <Typography variant="subtitle1" fontWeight={700} mb={1}>
@@ -343,8 +330,8 @@ export default function SchedulingPage() {
             </Paper>
           )}
 
-          {/* Dashboard รายเดือน (ต่อเซลส์) */}
-          <Paper>
+          {/* Monthly dashboard (per sales rep) */}
+          <Paper sx={{ overflowX: 'auto' }}>
             <Typography variant="subtitle1" fontWeight={700} sx={{ p: 2, pb: 1 }}>
               {t('sch.monthlyDash')}
             </Typography>
@@ -374,8 +361,8 @@ export default function SchedulingPage() {
                   </TableRow>
                 ))}
                 {monthly.length === 0 && (
-                  <TableRow><TableCell colSpan={6} align="center" sx={{ color: 'text.secondary' }}>
-                    {t('sch.noPlan')}
+                  <TableRow><TableCell colSpan={6}>
+                    <EmptyState title={t('sch.noPlan')} message="Sales reps with agencies assigned this month will appear here." />
                   </TableCell></TableRow>
                 )}
               </TableBody>
@@ -383,7 +370,7 @@ export default function SchedulingPage() {
           </Paper>
 
           {/* team dashboard */}
-          <Paper>
+          <Paper sx={{ overflowX: 'auto' }}>
             <Typography variant="subtitle1" fontWeight={700} sx={{ p: 2, pb: 1 }}>
               {t('sch.teamDash')}
             </Typography>
@@ -429,8 +416,8 @@ export default function SchedulingPage() {
                 ))}
                 {teams.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={8} align="center" sx={{ color: 'text.secondary' }}>
-                      {t('sch.noTeam')}
+                    <TableCell colSpan={8}>
+                      <EmptyState title={t('sch.noTeam')} message="Teams set up for sales reps will appear here with their visit progress." />
                     </TableCell>
                   </TableRow>
                 )}
@@ -439,7 +426,7 @@ export default function SchedulingPage() {
           </Paper>
 
           {/* new agency targets */}
-          <Paper>
+          <Paper sx={{ overflowX: 'auto' }}>
             <Typography variant="subtitle1" fontWeight={700} sx={{ p: 2, pb: 1 }}>
               {t('sch.newAgencyTarget')}
             </Typography>
@@ -466,7 +453,7 @@ export default function SchedulingPage() {
                     <TableCell align="right">{r.actual}</TableCell>
                     <TableCell align="right">{r.remaining}</TableCell>
                     <TableCell align="center">
-                      <Chip size="small" label={r.ok ? t('c.pass') : t('c.notyet')} color={r.ok ? 'success' : 'warning'} />
+                      <Chip size="small" label={r.ok ? t('c.pass') : t('c.notyet')} color={statusColor(r.ok ? 'met' : 'partial', 'target')} />
                     </TableCell>
                   </TableRow>
                 ))}
@@ -487,7 +474,7 @@ export default function SchedulingPage() {
                 <Typography variant="subtitle1" fontWeight={700}>
                   {t('sched.companyHolidays')}
                 </Typography>
-                <IconButton size="small">
+                <IconButton size="small" aria-label={holidayOpen ? 'Collapse company holidays' : 'Expand company holidays'} aria-expanded={holidayOpen}>
                   {holidayOpen ? <ExpandLessIcon /> : <ExpandMoreIcon />}
                 </IconButton>
               </Stack>
@@ -495,11 +482,11 @@ export default function SchedulingPage() {
                 <Box sx={{ px: 2, pb: 2 }}>
                   {holidayLoading && <LinearProgress sx={{ mb: 1 }} />}
                   <Stack direction="row" alignItems="center" justifyContent="center" spacing={1} mb={1.5}>
-                    <IconButton size="small" onClick={(e) => { e.stopPropagation(); prevHolidayMonth(); }}>
+                    <IconButton size="small" aria-label="Previous month" onClick={(e) => { e.stopPropagation(); prevHolidayMonth(); }}>
                       <ChevronLeftIcon />
                     </IconButton>
                     <Typography fontWeight={600}>{holidayMonth}</Typography>
-                    <IconButton size="small" onClick={(e) => { e.stopPropagation(); nextHolidayMonth(); }}>
+                    <IconButton size="small" aria-label="Next month" onClick={(e) => { e.stopPropagation(); nextHolidayMonth(); }}>
                       <ChevronRightIcon />
                     </IconButton>
                   </Stack>
@@ -545,7 +532,7 @@ export default function SchedulingPage() {
 
           {/* ===== Admin: Monthly Targets ===== */}
           {isAdmin && (
-            <Paper>
+            <Paper sx={{ overflowX: 'auto' }}>
               <Stack
                 direction="row"
                 alignItems="center"
@@ -556,7 +543,7 @@ export default function SchedulingPage() {
                 <Typography variant="subtitle1" fontWeight={700}>
                   {t('sched.monthlyTargets')}
                 </Typography>
-                <IconButton size="small">
+                <IconButton size="small" aria-label={targetsOpen ? 'Collapse monthly targets' : 'Expand monthly targets'} aria-expanded={targetsOpen}>
                   {targetsOpen ? <ExpandLessIcon /> : <ExpandMoreIcon />}
                 </IconButton>
               </Stack>
@@ -632,8 +619,8 @@ export default function SchedulingPage() {
                     ))}
                     {targets.length === 0 && (
                       <TableRow>
-                        <TableCell colSpan={4} align="center" sx={{ color: 'text.secondary' }}>
-                          {t('sched.noEmployees')}
+                        <TableCell colSpan={4}>
+                          <EmptyState title={t('sched.noEmployees')} message="Active sales and closer employees will appear here so you can set their monthly targets." />
                         </TableCell>
                       </TableRow>
                     )}

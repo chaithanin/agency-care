@@ -1,8 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
+import { notifEnabled } from '../notification/notif-enabled.util';
 import { LineService } from '../notification/line.service';
 import { PrService } from '../pr/pr.service';
+import { PushService } from '../push/push.service';
 
 @Injectable()
 export class ReminderService {
@@ -12,11 +14,39 @@ export class ReminderService {
     private prisma: PrismaService,
     private line: LineService,
     private prService: PrService,
+    private push: PushService,
   ) {}
+
+  // ── Agency agreement expiry reminders — notify assigned sellers at 30/15/7 days ──
+  @Cron('15 8 * * *', { timeZone: 'Asia/Bangkok' })
+  async runAgreementReminders() {
+    if (!(await notifEnabled(this.prisma, 'contract_expiry'))) return;
+    const MS = 86400000;
+    const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0);
+    for (const daysBefore of [30, 15, 7]) {
+      const from = new Date(startOfToday.getTime() + daysBefore * MS);
+      const to = new Date(from.getTime() + MS);
+      const agencies = await this.prisma.agency.findMany({
+        where: { agreementActive: true, agreementExpiry: { gte: from, lt: to } },
+        include: { assignments: { where: { isActive: true }, include: { employee: { select: { id: true, name: true, userId: true } } } } },
+      });
+      for (const ag of agencies) {
+        const title = `สัญญา Agency ใกล้หมด — เหลือ ${daysBefore} วัน`;
+        const body = `${ag.name} หมดสัญญา ${ag.agreementExpiry ? new Date(ag.agreementExpiry).toLocaleDateString('th-TH') : ''} — กรุณาติดตามต่อสัญญา`;
+        const userIds = ag.assignments.map((a) => a.employee?.userId).filter(Boolean) as string[];
+        for (const uid of userIds) {
+          await this.prisma.inAppNotification.create({ data: { userId: uid, title, body, type: 'task_due', link: '/agencies' } }).catch(() => {});
+          this.push.sendToUser(uid, { title, body, link: '/agencies', tag: 'agreement', requireInteraction: true }).catch(() => {});
+        }
+        if (userIds.length) this.logger.log(`Agreement reminder (${daysBefore}d): ${ag.name} → ${userIds.length} seller(s)`);
+      }
+    }
+  }
 
   // Run daily at 08:00 Bangkok time
   @Cron('0 8 * * *', { timeZone: 'Asia/Bangkok' })
   async runDailyReminders() {
+    if (!(await notifEnabled(this.prisma, 'daily_reminders'))) return;
     this.logger.log('Running daily reminders...');
     await Promise.allSettled([
       this.contractExpiryAlerts(),
@@ -54,8 +84,8 @@ export class ReminderService {
       for (const ag of agencies) {
         const notifs = adminUsers.map((u) => ({
           userId: u.id,
-          title: days <= 7 ? '⚠️ สัญญาใกล้หมด!' : '📋 แจ้งเตือนสัญญา',
-          body: `สัญญา ${ag.name} จะหมดใน ${days} วัน`,
+          title: days <= 7 ? '⚠️ Contract expiring soon!' : '📋 Contract reminder',
+          body: `Contract for ${ag.name} expires in ${days} day(s)`,
           type: 'contract_expiry',
           link: `/agencies`,
         }));
@@ -95,8 +125,8 @@ export class ReminderService {
         await this.prisma.inAppNotification.create({
           data: {
             userId: asg.employee.user.id,
-            title: '📍 ยังไม่ได้เยี่ยม 30 วัน',
-            body: `${ag.name} ยังไม่ได้เข้าเยี่ยม 30 วันแล้ว`,
+            title: '📍 No visit in 30 days',
+            body: `${ag.name} has not been visited in 30 days`,
             type: 'no_visit_30d',
             link: `/agencies`,
           },
@@ -138,8 +168,8 @@ export class ReminderService {
         await this.prisma.inAppNotification.create({
           data: {
             userId: asg.employee.user.id,
-            title: '💰 ไม่มียอดขาย 60 วัน',
-            body: `${ag.name} ไม่มียอดขายมา 60 วันแล้ว`,
+            title: '💰 No sales in 60 days',
+            body: `${ag.name} has had no sales in 60 days`,
             type: 'no_sale_60d',
             link: `/agencies`,
           },
@@ -169,8 +199,8 @@ export class ReminderService {
       await this.prisma.inAppNotification.create({
         data: {
           userId: v.employee.user.id,
-          title: '📝 ยังไม่มี Follow-up',
-          body: `เยี่ยม ${v.agency.name} แล้ว 14 วัน ยังไม่มี follow-up`,
+          title: '📝 No follow-up yet',
+          body: `Visited ${v.agency.name} 14 days ago with no follow-up`,
           type: 'no_followup_14d',
           link: `/visits/${v.id}`,
         },
@@ -182,6 +212,7 @@ export class ReminderService {
   // Run daily at 08:30 Bangkok time (after daily reminders at 08:00)
   @Cron('30 8 * * *', { timeZone: 'Asia/Bangkok' })
   async runPrMorningAlert() {
+    if (!(await notifEnabled(this.prisma, 'pr_morning'))) return;
     if (!this.line.enabled) return;
     this.logger.log('Running PR morning alerts...');
     try {
@@ -228,23 +259,23 @@ export class ReminderService {
     const now = new Date();
     const prList = pendingPrs.map((pr) => {
       const days = Math.floor((now.getTime() - pr.createdAt.getTime()) / 86400000);
-      const overdue = pr.dueDate && pr.dueDate < now ? ' ⚠️เลยกำหนด' : '';
+      const overdue = pr.dueDate && pr.dueDate < now ? ' ⚠️overdue' : '';
       return `• ${pr.prNumber} ${priorityEmoji[pr.priority] ?? ''}${overdue}\n  ${pr.title.slice(0, 40)}\n  ${statusLabel[pr.status] ?? pr.status} · ${days}d · ${pr.responsible?.name ?? pr.createdBy.name}`;
     }).join('\n\n');
 
     const text = [
-      `📋 สรุป PR Tracking — ${now.toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })}`,
+      `📋 PR Tracking summary — ${now.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`,
       ``,
-      `🔓 PR เปิดอยู่: ${openPrs} รายการ${overduePrs > 0 ? `\n⚠️ เลยกำหนด: ${overduePrs} รายการ` : ''}`,
+      `🔓 Open PRs: ${openPrs}${overduePrs > 0 ? `\n⚠️ Overdue: ${overduePrs}` : ''}`,
       ``,
-      pendingPrs.length > 0 ? `📌 รออนุมัติ/ตรวจสอบ:\n${prList}` : '✅ ไม่มี PR ที่รออนุมัติ',
+      pendingPrs.length > 0 ? `📌 Pending approval/review:\n${prList}` : '✅ No PRs pending approval',
       ``,
-      `🔗 ดูทั้งหมด: /pr`,
+      `🔗 View all: /pr`,
     ].join('\n');
 
     for (const u of managers) {
       const lineUserId = u.employee?.lineUserId;
-      if (lineUserId) await this.line.pushText(lineUserId, text).catch(() => {});
+      if (lineUserId) await this.line.pushSmart(lineUserId, text).catch(() => {});
     }
   }
 
@@ -259,33 +290,34 @@ export class ReminderService {
 
       const overduePrs = emp.prs.filter((p) => p.dueDate && p.dueDate < now);
       const prList = emp.prs.slice(0, 5).map((p) => {
-        const overdue = p.dueDate && p.dueDate < now ? ' ⚠️เลยกำหนด' : '';
+        const overdue = p.dueDate && p.dueDate < now ? ' ⚠️overdue' : '';
         return `• ${p.prNumber}${overdue} (${p.daysOpen}d)`;
       }).join('\n');
 
       const text = [
-        `📋 PR ที่คุณรับผิดชอบ — ${now.toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })}`,
+        `📋 PRs you are responsible for — ${now.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`,
         ``,
-        `🔓 ทั้งหมด: ${emp.prs.length} รายการ${overduePrs.length > 0 ? `\n⚠️ เลยกำหนด: ${overduePrs.length} รายการ` : ''}`,
+        `🔓 Total: ${emp.prs.length}${overduePrs.length > 0 ? `\n⚠️ Overdue: ${overduePrs.length}` : ''}`,
         ``,
         prList,
-        emp.prs.length > 5 ? `...และอีก ${emp.prs.length - 5} รายการ` : '',
+        emp.prs.length > 5 ? `...and ${emp.prs.length - 5} more` : '',
         ``,
-        `🔗 ดูทั้งหมด: /pr`,
+        `🔗 View all: /pr`,
       ].filter(Boolean).join('\n');
 
-      await this.line.pushText(emp.lineUserId, text).catch(() => {});
+      await this.line.pushSmart(emp.lineUserId, text).catch(() => {});
     }
   }
 
   // 5b. Appointment reminders: 1 day / 2 hours / 30 minutes before
   @Cron('*/15 * * * *', { timeZone: 'Asia/Bangkok' })
   async appointmentReminders() {
+    if (!(await notifEnabled(this.prisma, 'confirm_appointment'))) return;
     const now = new Date();
     const windows = [
-      { field: 'reminder1dSent' as const, sentFlag: 'reminder_1d_sent', minMs: 23 * 60 * 60 * 1000, maxMs: 25 * 60 * 60 * 1000, label: '1 วัน' },
-      { field: 'reminder2hSent' as const, sentFlag: 'reminder_2h_sent', minMs: 1.75 * 60 * 60 * 1000, maxMs: 2.25 * 60 * 60 * 1000, label: '2 ชั่วโมง' },
-      { field: 'reminder30mSent' as const, sentFlag: 'reminder_30m_sent', minMs: 20 * 60 * 1000, maxMs: 45 * 60 * 1000, label: '30 นาที' },
+      { field: 'reminder1dSent' as const, sentFlag: 'reminder_1d_sent', minMs: 23 * 60 * 60 * 1000, maxMs: 25 * 60 * 60 * 1000, label: '1 day' },
+      { field: 'reminder2hSent' as const, sentFlag: 'reminder_2h_sent', minMs: 1.75 * 60 * 60 * 1000, maxMs: 2.25 * 60 * 60 * 1000, label: '2 hours' },
+      { field: 'reminder30mSent' as const, sentFlag: 'reminder_30m_sent', minMs: 20 * 60 * 1000, maxMs: 45 * 60 * 1000, label: '30 minutes' },
     ];
 
     for (const w of windows) {
@@ -296,6 +328,7 @@ export class ReminderService {
         where: {
           startTime: { gte: earliest, lte: latest },
           status: { in: ['pending', 'confirmed'] },
+          deletedAt: null,   // ไม่เตือนงานที่ถูกลบไปแล้ว
           [w.field]: false,
         },
         include: {
@@ -315,7 +348,7 @@ export class ReminderService {
         if (a.closer?.employee?.lineUserId) lineIds.push(a.closer.employee.lineUserId);
 
         for (const lid of lineIds) {
-          await this.line.pushText(lid, msg).catch(() => {});
+          await this.line.pushSmart(lid, msg).catch(() => {});
         }
 
         await this.prisma.appointment.update({
@@ -350,8 +383,8 @@ export class ReminderService {
       await this.prisma.inAppNotification.create({
         data: {
           userId: v.employee.user.id,
-          title: '📞 ต้องโทร Confirm นัดพรุ่งนี้',
-          body: `โทรยืนยันนัด ${v.agency.name}${v.agency.phone ? ' (' + v.agency.phone + ')' : ''}`,
+          title: '📞 Confirmation call needed for tomorrow',
+          body: `Confirm appointment ${v.agency.name}${v.agency.phone ? ' (' + v.agency.phone + ')' : ''}`,
           type: 'confirm_reminder',
           link: `/visits/${v.id}`,
         },

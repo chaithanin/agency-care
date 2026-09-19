@@ -10,8 +10,13 @@ import {
   CircularProgress,
   Divider,
   TextField,
+  MenuItem,
   FormGroup,
   FormControlLabel,
+  FormControl,
+  FormLabel,
+  RadioGroup,
+  Radio,
   Checkbox,
   ImageList,
   ImageListItem,
@@ -28,14 +33,36 @@ import {
 import EventBusyIcon from '@mui/icons-material/EventBusy';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
 import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
+import PhotoLibraryIcon from '@mui/icons-material/PhotoLibrary';
 import LogoutIcon from '@mui/icons-material/Logout';
 import AddTaskIcon from '@mui/icons-material/AddTask';
+import EditIcon from '@mui/icons-material/Edit';
+import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
+import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
+import EventBusyOutlinedIcon from '@mui/icons-material/EventBusyOutlined';
 import { useParams } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useT } from '../i18n';
+import AddAgencyDialog from '../components/AddAgencyDialog';
 import VisitActivities from './VisitActivities';
 import CameraCapture from '../components/CameraCapture';
+import ConversationLogPanel from '../components/ConversationLogPanel';
+import RequestHelpDialog from '../components/RequestHelpDialog';
+import VisitWorkflowPanel, { WorkflowProgress } from '../components/VisitWorkflowPanel';
+import WorkflowProgressBar from '../components/WorkflowProgressBar';
+import VisitEntriesReview from '../components/VisitEntriesReview';
+import WorkflowTemplateSelector from '../components/WorkflowTemplateSelector';
+import NextActionSection, { nextActionVisible } from '../components/NextActionSection';
+import { OFFICE_PURPOSES } from '../constants/purposes';
+import { statusColor, statusLabel } from '../utils/status';
+import { formatDate } from '../utils/format';
+import LoadError from '../components/LoadError';
+import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+
+const fmtClock = (d: string) => new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
 interface Photo { id: string; url: string; phase: string }
 interface Checkin {
@@ -43,9 +70,9 @@ interface Checkin {
   checkinAt: string;
   checkOutAt?: string | null;
   durationMinutes?: number | null;
-  latitude: number;
-  longitude: number;
-  distanceMeters: number;
+  latitude: number | null;
+  longitude: number | null;
+  distanceMeters: number | null;
   gpsStatus: string;
   isMockGps?: boolean;
   contactName?: string | null;
@@ -53,17 +80,25 @@ interface Checkin {
   contactPhone?: string | null;
   photos: Photo[];
 }
-interface Report { purposes: string[]; summary?: string; problems?: string; actionPlan?: string }
+interface Report { purposes: string[]; summary?: string; conversation?: string; problems?: string; actionPlan?: string; visitType?: string; newLeads?: number; nextVisitDate?: string; recipientName?: string }
+interface RptStatus { enforced: boolean; complete: boolean; missing: string[]; items: { key: string; label: string; ok: boolean }[] }
 interface WorkPhoto { id: string; url: string; caption?: string | null }
 interface Plan {
   id: string;
   status: string;
   note?: string;
+  purpose?: string[];
   agency: { code: string; name: string; latitude?: number; longitude?: number; phone?: string };
   employee: { name: string };
   checkin?: Checkin | null;
   report?: Report | null;
   workPhotos?: WorkPhoto[];
+  outcome?: string | null;
+  nextActionType?: string | null;
+  checkinSkippedReason?: string | null;
+  communicationType?: string | null;
+  communicationPlatform?: string | null;
+  communicationPlatformOther?: string | null;
 }
 interface FollowUp { id: string; title: string; detail?: string; dueDate?: string; status: string }
 
@@ -83,7 +118,7 @@ const PHOTO_CATS = [
   { key: 'selfie', i18nKey: 'vd.catSelfie' },
 ] as const;
 
-// ใส่ลายน้ำ (วันเวลา/พิกัด/เซลส์/agency) ลงรูปก่อนอัปโหลด
+// Add a watermark (date-time/coordinates/salesperson/agency) to the photo before upload
 async function watermark(file: File, lines: string[]): Promise<Blob> {
   const img = await createImageBitmap(file);
   const scale = Math.min(1, 1280 / img.width);
@@ -106,66 +141,101 @@ async function watermark(file: File, lines: string[]): Promise<Blob> {
 }
 
 const gpsChipColor = (s: string) =>
-  s === 'in_area' ? ('success' as const) : s === 'near' ? ('warning' as const) : ('error' as const);
+  s === 'in_area' ? ('success' as const) : s === 'near' ? ('warning' as const) : s === 'no_gps' ? ('default' as const) : ('error' as const);
 const gpsChipI18nKey = (s: string) =>
-  s === 'in_area' ? 'vd.gpsInArea' : s === 'near' ? 'vd.gpsNear' : 'vd.gpsOut';
+  s === 'in_area' ? 'vd.gpsInArea' : s === 'near' ? 'vd.gpsNear' : s === 'no_gps' ? 'vd.gpsInArea' : 'vd.gpsOut';
 
 export default function VisitDetailPage() {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
   const { t } = useT();
-  const isSales = user?.role === 'sales';
+  // Who can act on this page: sales/closer (task owner) + manager/admin (acting on behalf/reviewing)
+  const isSales = ['sales', 'closer', 'manager', 'admin', 'super_admin'].includes(user?.activeRole ?? user?.role ?? '');
   const [plan, setPlan] = useState<Plan | null>(null);
+  // #routine-visit-redesign — lifted from VisitWorkflowPanel so this page can branch on template.
+  const [wf, setWf] = useState<WorkflowProgress | null>(null);
+  const [wfRefreshKey, setWfRefreshKey] = useState(0);
+  const bumpWf = () => setWfRefreshKey((k) => k + 1);
+  const isRoutineVisit = wf?.template === 'routine_visit';
+  const isCallText = wf?.template === 'call_appointment'; // #call-text-redesign — user-facing "Call / Text"
+  // #call-text-redesign — Call / Text has its own bespoke UI (no generic stepper / GPS / photos), so
+  // fetch the workflow progress directly here (the generic panel is hidden for this template below).
+  const loadWf = () => api.get<WorkflowProgress>(`/visits/plans/${id}/workflow`).then((r) => setWf(r.data)).catch(() => {});
+  useEffect(() => { loadWf(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [id, wfRefreshKey]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  // เลื่อนนัด
+  // Reschedule
   const [rsOpen, setRsOpen] = useState(false);
   const [reason, setReason] = useState('');
   const [newDate, setNewDate] = useState('');
-  // ถ่ายรูปการทำงาน (กล้องอย่างเดียว)
+  // Work photos (camera + gallery)
   const [camOpen, setCamOpen] = useState(false);
   const [uploadingWork, setUploadingWork] = useState(false);
+  const workGalleryRef = useRef<HTMLInputElement>(null);
+  // Edit agency + close task
+  const [editOpen, setEditOpen] = useState(false);
+  const [completing, setCompleting] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [rsSaving, setRsSaving] = useState(false);
+  const [rsErr, setRsErr] = useState('');
 
-  const load = () => api.get(`/visits/plans/${id}`).then((r) => setPlan(r.data));
+  const load = () => {
+    setLoadError(null);
+    return api.get(`/visits/plans/${id}`).then((r) => setPlan(r.data)).catch((e) => setLoadError(errMsg(e)));
+  };
   useEffect(() => {
     load(); // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  const checkin = () => {
-    setError('');
-    if (!navigator.geolocation) return setError(t('vd.noGpsDevice'));
-    setBusy(true);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        try {
-          await api.post(`/visits/plans/${id}/checkin`, {
-            latitude: pos.coords.latitude,
-            longitude: pos.coords.longitude,
-            accuracy: pos.coords.accuracy,
-          });
-          await load();
-        } catch (e) {
-          setError(errMsg(e));
-        } finally {
-          setBusy(false);
-        }
-      },
-      (err) => {
-        setError(`${t('vd.gpsReadFail')}: ${err.message}`);
-        setBusy(false);
-      },
-      { enableHighAccuracy: true, timeout: 15000 },
+  // ขอพิกัดแบบ Promise — คืน coords หรือ throw GeolocationPositionError
+  const getPosition = (opts: PositionOptions) =>
+    new Promise<GeolocationPosition>((resolve, reject) =>
+      navigator.geolocation.getCurrentPosition(resolve, reject, opts),
     );
+
+
+  const checkin = async () => {
+    setError('');
+    setBusy(true);
+    try {
+      // GPS ไม่บังคับแล้ว — เก็บพิกัดถ้าได้ (มือถือ), ถ้าไม่ได้ (คอมพิวเตอร์/ไม่อนุญาต) เช็คอินได้เลย
+      let coords: { latitude: number; longitude: number; accuracy?: number } | null = null;
+      if (window.isSecureContext && navigator.geolocation) {
+        try {
+          const pos = await getPosition({ enableHighAccuracy: true, timeout: 12000, maximumAge: 0 });
+          coords = { latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy: pos.coords.accuracy };
+        } catch {
+          try {
+            const pos = await getPosition({ enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 });
+            coords = { latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy: pos.coords.accuracy };
+          } catch { coords = null; } // ไม่There are GPS ก็เช็คอินต่อได้
+        }
+      }
+      await api.post(`/visits/plans/${id}/checkin`, coords ?? {});
+      await load();
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const complete = async () => {
+    setError(''); setCompleting(true);
+    try { await api.patch(`/visits/plans/${id}/status`, { status: 'done' }); await load(); }
+    catch (e) { setError(errMsg(e)); }
+    finally { setCompleting(false); }
   };
 
   const doReschedule = async () => {
-    if (!reason.trim()) return;
-    setError('');
+    if (!reason.trim()) { setRsErr('Enter the reason for rescheduling'); return; }
+    setError(''); setRsErr(''); setRsSaving(true);
     try {
       await api.post(`/visits/plans/${id}/reschedule`, { reason, newDate: newDate || undefined });
       setRsOpen(false); setReason(''); setNewDate('');
       await load();
-    } catch (e) { setError(errMsg(e)); }
+    } catch (e) { setRsErr(errMsg(e)); } finally { setRsSaving(false); }
   };
 
   const uploadWork = async (blob: Blob) => {
@@ -183,31 +253,98 @@ export default function VisitDetailPage() {
     } catch (e) { setError(errMsg(e)); } finally { setUploadingWork(false); }
   };
 
-  if (!plan) return <CircularProgress />;
+  // Upload one or more photos from the gallery to the work-photos set
+  const onWorkGallery = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (!files.length) return;
+    setError(''); setUploadingWork(true);
+    try {
+      const loc = await new Promise<GeolocationCoordinates | null>((res) => {
+        if (!navigator.geolocation) return res(null);
+        navigator.geolocation.getCurrentPosition((p) => res(p.coords), () => res(null), { timeout: 8000 });
+      });
+      for (const file of files) {
+        const fd = new FormData();
+        fd.append('photo', file, file.name || 'work.jpg');
+        if (loc) { fd.append('latitude', String(loc.latitude)); fd.append('longitude', String(loc.longitude)); }
+        await api.post(`/visits/plans/${id}/work-photos`, fd);
+      }
+      await load();
+    } catch (e) { setError(errMsg(e)); } finally { setUploadingWork(false); }
+  };
+
+  if (!plan) return loadError ? <LoadError what="this visit" error={loadError} onRetry={load} /> : <CircularProgress />;
 
   return (
     <Box>
+      <PageBreadcrumbs items={[{ label: 'Activity Plan', to: '/plans' }, { label: plan.agency.name }]} />
       <Paper sx={{ p: 2, mb: 2 }}>
-        <Typography variant="h5" fontWeight={700}>{plan.agency.name}</Typography>
-        <Typography variant="body2" color="text.secondary">
-          {plan.agency.code} · {t('c.seller')}: {plan.employee.name}
-        </Typography>
-        {plan.agency.phone && <Typography variant="body2">{t('c.phone')}: {plan.agency.phone}</Typography>}
-        <Stack direction="row" spacing={1} mt={1}>
-          <Chip size="small" label={`${t('vd.statusLbl')}: ${plan.status}`} />
-          {plan.agency.latitude != null ? (
-            <Chip size="small" color="success" clickable component="a"
-              href={`https://www.google.com/maps/search/?api=1&query=${plan.agency.latitude},${plan.agency.longitude}`}
-              target="_blank" label={t('vd.openMap')} />
-          ) : (
-            <Chip size="small" color="warning" label={t('vd.noGps')} />
+        <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'flex-start' }} spacing={1}>
+          <Box>
+            <Typography variant="h5" fontWeight={700}>{plan.agency.name}</Typography>
+            <Typography variant="body2" color="text.secondary">
+              {plan.agency.code} · {t('c.seller')}: {plan.employee.name}
+            </Typography>
+            {plan.agency.phone && <Typography variant="body2">{t('c.phone')}: {plan.agency.phone}</Typography>}
+            <Stack direction="row" spacing={1} mt={1} flexWrap="wrap" useFlexGap>
+              <Chip size="small" label={`${t('vd.statusLbl')}: ${statusLabel(plan.status)}`} color={statusColor(plan.status, 'plan')} />
+              {plan.agency.latitude != null ? (
+                <Chip size="small" color="success" clickable component="a"
+                  href={`https://www.google.com/maps/search/?api=1&query=${plan.agency.latitude},${plan.agency.longitude}`}
+                  target="_blank" label={t('vd.openMap')} />
+              ) : (
+                <Chip size="small" color="warning" label={t('vd.noGps')} />
+              )}
+            </Stack>
+          </Box>
+          {isSales && (
+            <Stack direction="row" spacing={1} flexShrink={0}>
+              <Button variant="outlined" size="small" color="warning" startIcon={<HelpOutlineIcon />} onClick={() => setHelpOpen(true)}>
+                Request Help
+              </Button>
+              <Button variant="outlined" size="small" startIcon={<EditIcon />} onClick={() => setEditOpen(true)}>Edit</Button>
+              {/* #routine-visit-redesign — this shortcut bypasses the staged workflow (Plan/Check-in/
+                  Activity/Check-out/Report/Next Action); hidden for Routine Visit (backend also blocks
+                  it — see VisitService.updateStatus()). Unaffected for every other template. */}
+              {plan.status !== 'done' && !isRoutineVisit && !isCallText && (
+                <Button variant="contained" size="small" color="success" startIcon={<CheckCircleIcon />}
+                  disabled={completing} onClick={complete}>Complete</Button>
+              )}
+            </Stack>
           )}
         </Stack>
       </Paper>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
-      {!plan.checkin ? (
+      {/* Guided workflow: stepper + checklist + outcome + next action.
+          #call-text-redesign — hidden for Call / Text, which renders its own 4-stage UI below. */}
+      {!isCallText && (
+        <VisitWorkflowPanel planId={plan.id} isSales={isSales} onChanged={setWf} refreshKey={wfRefreshKey} />
+      )}
+
+      {/* Read-only recap of everything entered so far — persists across stages so a completed section's
+          notes never disappear; the rep can re-open it to recheck. (#my-day-entries-persist) */}
+      <VisitEntriesReview plan={plan} />
+
+      {isCallText ? (
+        <>
+          {/* #template-availability — Call / Text hides the generic VisitWorkflowPanel, so surface the
+              shared template selector here too, keeping it visible on the workflow page (Req 1A). */}
+          <Paper sx={{ p: 2, mb: 2 }}>
+            <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1}>
+              <Typography variant="h6" fontWeight={700}>Workflow</Typography>
+              <WorkflowTemplateSelector wf={wf} isSales={isSales} onChanged={setWf} />
+            </Stack>
+          </Paper>
+          {/* #my-day-progress-persist — Call / Text keeps the progress bar visible (it hides the generic panel). */}
+          <WorkflowProgressBar wf={wf} />
+          <CallTextFlow plan={plan} wf={wf} isSales={isSales} reload={load} bumpWf={bumpWf} />
+        </>
+      ) : isRoutineVisit ? (
+        <RoutineVisitFlow plan={plan} wf={wf} isSales={isSales} reload={load} bumpWf={bumpWf} salesName={plan.employee.name} agencyName={plan.agency.name} />
+      ) : !plan.checkin ? (
         isSales ? (
           <Paper sx={{ p: 3, mb: 2, textAlign: 'center' }}>
             <Typography variant="h6" mb={1}>{t('vd.startVisit')}</Typography>
@@ -220,7 +357,7 @@ export default function VisitDetailPage() {
               {busy ? t('vd.reading') : t('vd.checkinHere')}
             </Button>
             <Button variant="text" color="warning" startIcon={<EventBusyIcon />} sx={{ mt: 1 }}
-              onClick={() => { setError(''); setRsOpen(true); }}>
+              onClick={() => { setError(''); setRsErr(''); setRsOpen(true); }}>
               {t('vd.reschedule')}
             </Button>
           </Paper>
@@ -231,15 +368,25 @@ export default function VisitDetailPage() {
         <CheckedInSection plan={plan} isSales={isSales} reload={load} salesName={plan.employee.name} agencyName={plan.agency.name} />
       )}
 
-      {/* ---- รูปการทำงาน (อัปโหลดได้ทุกเมื่อ) ---- */}
+      {/* ---- Work photos (can upload anytime) ---- */}
+      {/* #routine-visit-redesign — removed from the Routine Visit UI; #call-text-redesign — and from
+          Call / Text (no photos at all). Unaffected for every other template. */}
+      {!isRoutineVisit && !isCallText && (
       <Paper sx={{ p: 2, mt: 2 }}>
         <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
           <Typography variant="h6" fontWeight={700}>{t('vd.workPhotos')}</Typography>
           {isSales && (
-            <Button variant="outlined" size="small" startIcon={<PhotoCameraIcon />}
-              disabled={uploadingWork} onClick={() => { setError(''); setCamOpen(true); }}>
-              {uploadingWork ? t('vd.uploading') : t('vd.takePhoto')}
-            </Button>
+            <Stack direction="row" spacing={1}>
+              <Button variant="outlined" size="small" startIcon={<PhotoCameraIcon />}
+                disabled={uploadingWork} onClick={() => { setError(''); setCamOpen(true); }}>
+                {uploadingWork ? t('vd.uploading') : t('vd.takePhoto')}
+              </Button>
+              <Button variant="contained" size="small" color="secondary" startIcon={<PhotoLibraryIcon />}
+                disabled={uploadingWork} onClick={() => { setError(''); workGalleryRef.current?.click(); }}>
+                {t('vd.fromGallery')}
+              </Button>
+              <input ref={workGalleryRef} type="file" accept="image/*" multiple hidden onChange={onWorkGallery} />
+            </Stack>
           )}
         </Stack>
         {!plan.workPhotos?.length ? (
@@ -256,12 +403,14 @@ export default function VisitDetailPage() {
           </ImageList>
         )}
       </Paper>
+      )}
 
-      {/* ---- dialog เลื่อนนัด ---- */}
-      <Dialog open={rsOpen} onClose={() => setRsOpen(false)} fullWidth maxWidth="xs">
+      {/* ---- Reschedule dialog ---- */}
+      <Dialog open={rsOpen} onClose={() => !rsSaving && setRsOpen(false)} fullWidth maxWidth="xs">
         <DialogTitle>{t('vd.reschedule')} — {plan.agency.name}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} mt={1}>
+            {rsErr && <Alert severity="error">{rsErr}</Alert>}
             <TextField label={t('vd.reason')} multiline minRows={2} value={reason}
               onChange={(e) => setReason(e.target.value)} required autoFocus />
             <TextField label={t('vd.newDate')} type="date" value={newDate}
@@ -269,12 +418,28 @@ export default function VisitDetailPage() {
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setRsOpen(false)}>{t('common.cancel')}</Button>
-          <Button variant="contained" color="warning" onClick={doReschedule} disabled={!reason.trim()}>{t('vd.confirmResched')}</Button>
+          <Button onClick={() => setRsOpen(false)} disabled={rsSaving}>{t('common.cancel')}</Button>
+          <Button variant="contained" color="warning" onClick={doReschedule} disabled={!reason.trim() || rsSaving}>{t('vd.confirmResched')}</Button>
         </DialogActions>
       </Dialog>
 
       <CameraCapture open={camOpen} onClose={() => setCamOpen(false)} onCapture={uploadWork} />
+
+      {/* Request Help — pre-linked to this visit + agency */}
+      <RequestHelpDialog
+        open={helpOpen}
+        onClose={() => setHelpOpen(false)}
+        context={{ agencyId: (plan.agency as { id?: string }).id, visitPlanId: plan.id, agencyName: plan.agency.name }}
+      />
+
+      {editOpen && (
+        <AddAgencyDialog
+          open={editOpen}
+          editFor={plan.agency as never}
+          onClose={() => setEditOpen(false)}
+          onSaved={() => { setEditOpen(false); load(); }}
+        />
+      )}
     </Box>
   );
 }
@@ -285,17 +450,30 @@ function CheckedInSection({
   const { t } = useT();
   const checkin = plan.checkin!;
   const fileRef = useRef<HTMLInputElement>(null);
+  const galleryRef = useRef<HTMLInputElement>(null);
   const [phase, setPhase] = useState<string>('office');
   const [uploading, setUploading] = useState(false);
   const [err, setErr] = useState('');
 
   const [purposes, setPurposes] = useState<string[]>(plan.report?.purposes ?? []);
+  const [visitType, setVisitType] = useState<string>(plan.report?.visitType ?? 'visit_agency');
+  const [newLeads, setNewLeads] = useState<string>(plan.report?.newLeads != null ? String(plan.report.newLeads) : '');
   const [summary, setSummary] = useState(plan.report?.summary ?? '');
+  const [conversation, setConversation] = useState(plan.report?.conversation ?? '');
   const [problems, setProblems] = useState(plan.report?.problems ?? '');
   const [actionPlan, setActionPlan] = useState(plan.report?.actionPlan ?? '');
+  const [nextVisitDate, setNextVisitDate] = useState(plan.report?.nextVisitDate ? plan.report.nextVisitDate.slice(0, 10) : '');
   const [savingReport, setSavingReport] = useState(false);
+  const [savingContact, setSavingContact] = useState(false);
+  const reportDirty = JSON.stringify([purposes, visitType, newLeads, summary, conversation, problems, actionPlan, nextVisitDate]) !== JSON.stringify([
+    plan.report?.purposes ?? [], plan.report?.visitType ?? 'visit_agency',
+    plan.report?.newLeads != null ? String(plan.report.newLeads) : '',
+    plan.report?.summary ?? '', plan.report?.conversation ?? '', plan.report?.problems ?? '', plan.report?.actionPlan ?? '',
+    plan.report?.nextVisitDate ? plan.report.nextVisitDate.slice(0, 10) : '',
+  ]);
+  useUnsavedGuard(isSales && reportDirty, { page: true });
 
-  // contact (ผู้เข้าพบ)
+  // contact (person met)
   const [cName, setCName] = useState(checkin.contactName ?? '');
   const [cPos, setCPos] = useState(checkin.contactPosition ?? '');
   const [cPhone, setCPhone] = useState(checkin.contactPhone ?? '');
@@ -304,76 +482,97 @@ function CheckedInSection({
   const [tasks, setTasks] = useState<FollowUp[]>([]);
   const [ftTitle, setFtTitle] = useState('');
   const [ftDue, setFtDue] = useState('');
-  const loadTasks = () => api.get(`/visits/plans/${plan.id}/followups`).then((r) => setTasks(r.data));
+  const loadTasks = () => api.get(`/visits/plans/${plan.id}/followups`).then((r) => setTasks(r.data)).catch((e) => setErr(errMsg(e)));
   useEffect(() => { loadTasks(); /* eslint-disable-next-line */ }, [plan.id]);
 
+  // Mandatory report gate (เฟส 1) — โชว์ว่าขาดอะไรก่อน Complete
+  const [rpt, setRpt] = useState<RptStatus | null>(null);
+  const loadRpt = () => api.get<RptStatus>(`/visits/plans/${plan.id}/report-status`).then((r) => setRpt(r.data)).catch(() => {});
+  useEffect(() => { loadRpt(); /* eslint-disable-next-line */ }, [plan.id, plan.outcome, plan.nextActionType, plan.report?.summary, plan.report?.conversation]);
+
   const pickPhoto = (p: string) => { setPhase(p); fileRef.current?.click(); };
+  const pickGallery = (p: string) => { setPhase(p); galleryRef.current?.click(); };
 
   const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const files = Array.from(e.target.files ?? []);
     e.target.value = '';
-    if (!file) return;
+    if (!files.length) return;
     setErr(''); setUploading(true);
     try {
       const loc = await new Promise<GeolocationCoordinates | null>((res) => {
         if (!navigator.geolocation) return res(null);
         navigator.geolocation.getCurrentPosition((p) => res(p.coords), () => res(null), { timeout: 8000 });
       });
-      const now = new Date().toLocaleString('th-TH');
-      const stamp = [
-        `${now}`,
-        loc ? `GPS: ${loc.latitude.toFixed(5)}, ${loc.longitude.toFixed(5)}` : 'GPS: -',
-        `${t('c.seller')}: ${salesName}`,
-        `Agency: ${agencyName}`,
-      ];
-      const blob = await watermark(file, stamp);
-      const fd = new FormData();
-      fd.append('photo', blob, 'photo.jpg');
-      fd.append('phase', phase);
-      if (loc) { fd.append('latitude', String(loc.latitude)); fd.append('longitude', String(loc.longitude)); }
-      await api.post(`/visits/checkins/${checkin.id}/photos`, fd);
-      await reload();
+      // Upload each selected photo (supports multiple from gallery), watermarked, tied to this check-in
+      for (const file of files) {
+        const now = new Date().toLocaleString('th-TH');
+        const stamp = [
+          `${now}`,
+          loc ? `GPS: ${loc.latitude.toFixed(5)}, ${loc.longitude.toFixed(5)}` : 'GPS: -',
+          `${t('c.seller')}: ${salesName}`,
+          `Agency: ${agencyName}`,
+        ];
+        const blob = await watermark(file, stamp);
+        const fd = new FormData();
+        fd.append('photo', blob, 'photo.jpg');
+        fd.append('phase', phase);
+        if (loc) { fd.append('latitude', String(loc.latitude)); fd.append('longitude', String(loc.longitude)); }
+        await api.post(`/visits/checkins/${checkin.id}/photos`, fd);
+      }
+      await reload(); await loadRpt();
     } catch (e) { setErr(errMsg(e)); } finally { setUploading(false); }
   };
 
   const doCheckout = async () => {
     setErr('');
-    try { await api.post(`/visits/checkins/${checkin.id}/checkout`); await reload(); }
-    catch (e) { setErr(errMsg(e)); }
+    try { await api.post(`/visits/checkins/${checkin.id}/checkout`); await reload(); await loadRpt(); }
+    catch (e: any) {
+      const data = e?.response?.data;
+      if (data?.code === 'REPORT_INCOMPLETE') { setErr(data.message); await loadRpt(); }
+      else setErr(errMsg(e));
+    }
   };
   const saveContact = async () => {
-    setErr('');
+    setErr(''); setSavingContact(true);
     try { await api.patch(`/visits/checkins/${checkin.id}/contact`, { contactName: cName, contactPosition: cPos, contactPhone: cPhone }); await reload(); }
-    catch (e) { setErr(errMsg(e)); }
+    catch (e) { setErr(errMsg(e)); } finally { setSavingContact(false); }
   };
   const saveReport = async () => {
+    if (newLeads !== '' && !(Number(newLeads) >= 0)) { setErr('Enter the number of customers brought as 0 or more'); return; }
     setSavingReport(true); setErr('');
     try {
       await api.post(`/visits/plans/${plan.id}/report`, {
-        purposes, summary: summary || undefined, problems: problems || undefined, actionPlan: actionPlan || undefined,
+        purposes, visitType,
+        newLeads: newLeads !== '' ? Number(newLeads) : undefined,
+        summary: summary || undefined, conversation: conversation || undefined,
+        problems: problems || undefined, actionPlan: actionPlan || undefined,
+        nextVisitDate: nextVisitDate || undefined,
       });
-      await reload();
+      await reload(); await loadRpt();
     } catch (e) { setErr(errMsg(e)); } finally { setSavingReport(false); }
   };
   const addTask = async () => {
-    if (!ftTitle.trim()) return;
+    if (!ftTitle.trim()) { setErr('Enter the follow-up task title'); return; }
     try {
       await api.post(`/visits/plans/${plan.id}/followups`, { title: ftTitle, dueDate: ftDue || undefined });
       setFtTitle(''); setFtDue(''); await loadTasks();
     } catch (e) { setErr(errMsg(e)); }
   };
-  const toggleTask = async (tid: string) => { await api.patch(`/visits/followups/${tid}/toggle`); await loadTasks(); };
+  const toggleTask = async (tid: string) => {
+    try { await api.patch(`/visits/followups/${tid}/toggle`); await loadTasks(); }
+    catch (e) { setErr(errMsg(e)); }
+  };
   const togglePurpose = (k: string) => setPurposes((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
 
   const dur = checkin.durationMinutes;
 
   return (
     <Box>
-      <Alert severity={checkin.gpsStatus === 'in_area' ? 'success' : 'warning'} sx={{ mb: 2 }}>
+      <Alert severity={checkin.gpsStatus === 'in_area' || checkin.gpsStatus === 'no_gps' ? 'success' : 'warning'} sx={{ mb: 2 }}>
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-          <Chip size="small" color={gpsChipColor(checkin.gpsStatus)} label={t(gpsChipI18nKey(checkin.gpsStatus))} />
-          <span>{t('vd.distanceAway')} {checkin.distanceMeters} {t('vd.meters')} · {t('vd.checkinTime')} {new Date(checkin.checkinAt).toLocaleTimeString('th-TH')}</span>
-          {checkin.checkOutAt && <span>· {t('vd.checkoutTime')} {new Date(checkin.checkOutAt).toLocaleTimeString('th-TH')}</span>}
+          <Chip size="small" color={gpsChipColor(checkin.gpsStatus)} label={checkin.gpsStatus === 'no_gps' ? 'No GPS' : t(gpsChipI18nKey(checkin.gpsStatus))} />
+          <span>{checkin.distanceMeters != null ? `${t('vd.distanceAway')} ${checkin.distanceMeters} ${t('vd.meters')} · ` : ''}{t('vd.checkinTime')} {fmtClock(checkin.checkinAt)}</span>
+          {checkin.checkOutAt && <span>· {t('vd.checkoutTime')} {fmtClock(checkin.checkOutAt)}</span>}
           {dur != null && <Chip size="small" label={`${t('vd.totalDur')} ${Math.floor(dur / 60)} ${t('vd.hours')} ${dur % 60} ${t('vd.minutes')}`} />}
           {checkin.isMockGps && <Chip size="small" color="error" label="⚠️ Fake GPS" />}
         </Stack>
@@ -381,25 +580,44 @@ function CheckedInSection({
 
       {err && <Alert severity="error" sx={{ mb: 2 }}>{err}</Alert>}
 
-      {/* check-out */}
+      {/* Mandatory report checklist (เฟส 1) — ต้องครบก่อน Complete/Check-out */}
+      {isSales && !checkin.checkOutAt && rpt?.enforced && !rpt.complete && (
+        <Alert severity="warning" icon={false} sx={{ mb: 2 }}>
+          <Typography fontWeight={700} fontSize={14} sx={{ mb: 0.5 }}>⭐ Report required before Complete</Typography>
+          <Stack spacing={0.25}>
+            {rpt.items.map((i) => (
+              <Stack key={i.key} direction="row" alignItems="center" spacing={1}>
+                {i.ok ? <CheckCircleIcon sx={{ fontSize: 16, color: 'success.main' }} /> : <RadioButtonUncheckedIcon sx={{ fontSize: 16, color: 'text.disabled' }} />}
+                <Typography fontSize={13} color={i.ok ? 'text.secondary' : 'text.primary'}>{i.label}{i.ok ? '' : ' *'}</Typography>
+              </Stack>
+            ))}
+          </Stack>
+        </Alert>
+      )}
+
+      {/* check-out = Complete Activity */}
       {isSales && !checkin.checkOutAt && (
-        <Button variant="outlined" color="warning" startIcon={<LogoutIcon />} onClick={doCheckout} sx={{ mb: 2 }}>
-          {t('vd.checkout')}
+        <Button
+          variant="contained" color={rpt?.enforced && !rpt.complete ? 'inherit' : 'warning'}
+          startIcon={<LogoutIcon />} onClick={doCheckout} sx={{ mb: 2 }}
+          disabled={!!(rpt?.enforced && !rpt.complete)}
+        >
+          {rpt?.enforced && !rpt.complete ? 'Complete a report first' : t('vd.checkout')}
         </Button>
       )}
 
-      {/* ผู้เข้าพบ */}
+      {/* Person met */}
       <Paper sx={{ p: 2, mb: 2 }}>
         <Typography variant="subtitle1" fontWeight={700} mb={1}>{t('vd.contact')}</Typography>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
           <TextField label={t('vd.contactName')} size="small" value={cName} onChange={(e) => setCName(e.target.value)} disabled={!isSales} fullWidth />
           <TextField label={t('vd.contactPos')} size="small" value={cPos} onChange={(e) => setCPos(e.target.value)} disabled={!isSales} fullWidth />
           <TextField label={t('c.phone')} size="small" value={cPhone} onChange={(e) => setCPhone(e.target.value)} disabled={!isSales} fullWidth />
-          {isSales && <Button onClick={saveContact} variant="contained">{t('common.save')}</Button>}
+          {isSales && <Button onClick={saveContact} variant="contained" disabled={savingContact}>{t('common.save')}</Button>}
         </Stack>
       </Paper>
 
-      {/* รูป (มีลายน้ำอัตโนมัติ) */}
+      {/* Photos (auto-watermarked) */}
       <Paper sx={{ p: 2, mb: 2 }}>
         <Typography variant="h6" fontWeight={700} mb={1}>{t('vd.photos')}</Typography>
         {isSales && (
@@ -408,8 +626,13 @@ function CheckedInSection({
               <Button key={c.key} variant="outlined" size="small" startIcon={<PhotoCameraIcon />}
                 onClick={() => pickPhoto(c.key)} disabled={uploading}>{t(c.i18nKey)}</Button>
             ))}
+            <Button variant="contained" size="small" color="secondary" startIcon={<PhotoLibraryIcon />}
+              onClick={() => pickGallery('activity')} disabled={uploading}>{t('vd.fromGallery')}</Button>
             {uploading && <CircularProgress size={24} />}
+            {/* camera capture (single) */}
             <input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={onFile} />
+            {/* gallery upload (multiple, no forced camera) */}
+            <input ref={galleryRef} type="file" accept="image/*" multiple hidden onChange={onFile} />
           </Stack>
         )}
         {checkin.photos.length === 0 ? (
@@ -428,13 +651,29 @@ function CheckedInSection({
         )}
       </Paper>
 
-      {/* POSM + การขาย */}
+      {/* POSM + sales */}
       <VisitActivities visitPlanId={plan.id} isSales={isSales} />
 
-      {/* รายงาน */}
+      {/* Report */}
       <Paper sx={{ p: 2, mb: 2 }}>
         <Typography variant="h6" fontWeight={700} mb={1}>{t('vd.report')}</Typography>
-        <Typography variant="subtitle2" color="text.secondary">{t('vd.purpose')}</Typography>
+
+        {/* Activity type (visitType) — important for how it appears in the report */}
+        <FormControl sx={{ mb: 1 }}>
+          <FormLabel sx={{ fontSize: 14, fontWeight: 600 }}>Activity Type *</FormLabel>
+          <RadioGroup row value={visitType} onChange={(e) => setVisitType(e.target.value)}>
+            <FormControlLabel value="visit_agency" control={<Radio disabled={!isSales} />} label={t('svr.visitTypeVisitAgency')} />
+            <FormControlLabel value="agency_brings_client" control={<Radio disabled={!isSales} />} label={t('svr.visitTypeAgencyBringsClient')} />
+          </RadioGroup>
+        </FormControl>
+
+        {/* Number of customers the agency brought (shown when AG Bring Customer is selected) */}
+        {visitType === 'agency_brings_client' && (
+          <TextField label="Customers brought by agency (count)" type="number" size="small" value={newLeads}
+            onChange={(e) => setNewLeads(e.target.value)} disabled={!isSales} sx={{ mb: 1, width: 220 }} InputProps={{ inputProps: { min: 0 } }} />
+        )}
+
+        <Typography variant="subtitle2" color="text.secondary" mt={1}>{t('vd.purpose')}</Typography>
         <FormGroup row>
           {PURPOSES.map((p) => (
             <FormControlLabel key={p.key}
@@ -444,19 +683,24 @@ function CheckedInSection({
         </FormGroup>
         <Divider sx={{ my: 2 }} />
         <Stack spacing={2}>
-          <TextField label={t('vd.summary')} multiline minRows={2} value={summary} onChange={(e) => setSummary(e.target.value)} disabled={!isSales} />
+          <TextField label={`${t('vd.summary')} *`} multiline minRows={2} value={summary} onChange={(e) => setSummary(e.target.value)} disabled={!isSales} />
+          <TextField label="Conversation *" placeholder="What you discussed with the agency today" multiline minRows={2} value={conversation} onChange={(e) => setConversation(e.target.value)} disabled={!isSales} />
           <TextField label={t('vd.problems')} multiline minRows={2} value={problems} onChange={(e) => setProblems(e.target.value)} disabled={!isSales} />
           <TextField label={t('vd.followNext')} multiline minRows={2} value={actionPlan} onChange={(e) => setActionPlan(e.target.value)} disabled={!isSales} />
+          <TextField label={t('vd.nextVisitDate')} type="date" value={nextVisitDate} onChange={(e) => setNextVisitDate(e.target.value)} disabled={!isSales} InputLabelProps={{ shrink: true }} sx={{ width: 220 }} />
           {isSales && <Button variant="contained" onClick={saveReport} disabled={savingReport}>{savingReport ? t('vd.savingReport') : t('vd.saveReport')}</Button>}
         </Stack>
       </Paper>
+
+      {/* Conversation log (editable + version history) — add/edit after check-out */}
+      <ConversationLogPanel visitPlanId={plan.id} />
 
       {/* Follow-up tasks */}
       <Paper sx={{ p: 2 }}>
         <Typography variant="h6" fontWeight={700} mb={1}>{t('vd.followup')}</Typography>
         {isSales && (
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} mb={1}>
-            <TextField label={t('vd.task')} size="small" value={ftTitle} onChange={(e) => setFtTitle(e.target.value)} fullWidth />
+            <TextField label={t('vd.task')} required size="small" value={ftTitle} onChange={(e) => setFtTitle(e.target.value)} fullWidth />
             <TextField label={t('vd.due')} type="date" size="small" value={ftDue} onChange={(e) => setFtDue(e.target.value)} InputLabelProps={{ shrink: true }} />
             <Button variant="contained" startIcon={<AddTaskIcon />} onClick={addTask}>{t('common.add')}</Button>
           </Stack>
@@ -468,13 +712,13 @@ function CheckedInSection({
             {tasks.map((task) => (
               <ListItem key={task.id} divider
                 secondaryAction={
-                  <IconButton edge="end" onClick={() => toggleTask(task.id)} title={t('vd.toggleStatus')}>
+                  <IconButton edge="end" aria-label={t('vd.toggleStatus')} onClick={() => toggleTask(task.id)} title={t('vd.toggleStatus')}>
                     <Checkbox checked={task.status === 'done'} />
                   </IconButton>
                 }>
                 <ListItemText
                   primary={<span style={{ textDecoration: task.status === 'done' ? 'line-through' : 'none' }}>{task.title}</span>}
-                  secondary={task.dueDate ? `${t('vd.dueDate')} ${new Date(task.dueDate).toLocaleDateString('th-TH')}` : undefined}
+                  secondary={task.dueDate ? `${t('vd.dueDate')} ${formatDate(task.dueDate)}` : undefined}
                 />
               </ListItem>
             ))}
@@ -482,5 +726,713 @@ function CheckedInSection({
         )}
       </Paper>
     </Box>
+  );
+}
+
+// ============================================================
+// #routine-visit-redesign — Routine Visit's own simplified 6-stage flow:
+// Plan → Check-in → Activity → Check-out → Report → Next Action (Next Action itself is rendered
+// by the shared VisitWorkflowPanel above — not duplicated here, per the Next Action consolidation
+// requirement). Every other template continues to use CheckedInSection/the original flow, unchanged.
+// ============================================================
+
+function RoutineVisitFlow({
+  plan, wf, isSales, reload, bumpWf, salesName, agencyName,
+}: {
+  plan: Plan; wf: WorkflowProgress | null; isSales: boolean;
+  reload: () => Promise<void>; bumpWf: () => void; salesName: string; agencyName: string;
+}) {
+  const planDone = !!wf?.steps.find((s) => s.key === 'plan')?.done;
+  const stage = !plan.checkin
+    ? (planDone
+        ? <RoutineVisitCheckinPrompt plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />
+        : <RoutineVisitPlanSection plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />)
+    : <RoutineVisitCheckedInSection plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} salesName={salesName} agencyName={agencyName} />;
+  return (
+    <>
+      {stage}
+      {/* #visit-agency-redesign (Option A) — Next Action is rendered at the END of the Visit Agency
+          content, AFTER the current stage, not in the header VisitWorkflowPanel above it. Availability
+          rule is unchanged (hidden at Plan; available from Check-in onward, incl. Unable-to-Check-in).
+          bumpWf() refreshes the shared workflow state so the panel stepper + this section stay in sync. */}
+      {nextActionVisible(wf) && (
+        <Paper sx={{ p: 2, mb: 2 }}>
+          <NextActionSection wf={wf} isSales={isSales} onChanged={() => bumpWf()} />
+        </Paper>
+      )}
+    </>
+  );
+}
+
+// ---- Stage 1: Plan — Purpose + Planning Notes + Checklist (>=1 of 6) ----
+function RoutineVisitPlanSection({
+  plan, isSales, reload, bumpWf, proceedLabel = 'Proceed to Visit',
+}: { plan: Plan; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void; proceedLabel?: string }) {
+  const [purpose, setPurpose] = useState<string[]>(plan.purpose ?? []);
+  const [note, setNote] = useState(plan.note ?? '');
+  const [checklist, setChecklist] = useState<{ key: string; label: string; done: boolean }[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+
+  const loadChecklist = () =>
+    api.get(`/visits/plans/${plan.id}/workflow`).then((r) => setChecklist(r.data.checklist.items)).catch((e) => setErr(errMsg(e)));
+  useEffect(() => { loadChecklist(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [plan.id]);
+
+  const togglePurpose = (p: string) => setPurpose((cur) => (cur.includes(p) ? cur.filter((x) => x !== p) : [...cur, p]));
+
+  const toggleChecklistItem = async (key: string, done: boolean) => {
+    const next: Record<string, boolean> = {};
+    for (const i of checklist) next[i.key] = i.key === key ? done : i.done;
+    try {
+      const { data } = await api.patch(`/visits/plans/${plan.id}/workflow/checklist`, next);
+      setChecklist(data.checklist.items);
+      bumpWf();
+    } catch (e) { setErr(errMsg(e)); }
+  };
+
+  const checkedCount = checklist.filter((i) => i.done).length;
+  // Mirrors the backend's exact Plan-stage completeness rule (visit-workflow.service.ts computeProgress()).
+  const ready = purpose.length >= 1 && !!note.trim() && checkedCount >= 1;
+
+  const proceedToVisit = async () => {
+    setSaving(true); setErr('');
+    try {
+      // Proceed to Visit does NOT check in — it only commits Purpose/Notes and advances the
+      // page to the Check-in stage once the workflow confirms Plan is complete (via bumpWf()).
+      await api.patch(`/visits/plans/${plan.id}/plan-info`, { purpose, note });
+      await reload(); bumpWf();
+    } catch (e) { setErr(errMsg(e)); } finally { setSaving(false); }
+  };
+
+  return (
+    <Paper sx={{ p: 2, mb: 2 }}>
+      <Typography variant="h6" fontWeight={700} mb={1}>Plan</Typography>
+      {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
+
+      <Typography variant="subtitle2" color="text.secondary">Purpose of Visit *</Typography>
+      <FormGroup row>
+        {OFFICE_PURPOSES.map((p) => (
+          <FormControlLabel key={p}
+            control={<Checkbox checked={purpose.includes(p)} onChange={() => togglePurpose(p)} disabled={!isSales} />}
+            label={<Typography variant="body2">{p}</Typography>} />
+        ))}
+      </FormGroup>
+
+      <TextField
+        label="Planning Notes *" multiline minRows={2} fullWidth value={note}
+        onChange={(e) => setNote(e.target.value)} disabled={!isSales} sx={{ mt: 2 }}
+      />
+
+      <Divider sx={{ my: 2 }}>
+        <Typography variant="caption" color="text.secondary">Visit Checklist — {checkedCount}/6 checked (at least 1 required)</Typography>
+      </Divider>
+      <Stack direction="row" flexWrap="wrap" useFlexGap>
+        {checklist.map((i) => (
+          <FormControlLabel key={i.key} sx={{ width: { xs: '100%', sm: '48%' } }}
+            control={<Checkbox size="small" checked={i.done} disabled={!isSales} onChange={(e) => toggleChecklistItem(i.key, e.target.checked)} />}
+            label={<Typography variant="body2">{i.label}</Typography>} />
+        ))}
+      </Stack>
+
+      {isSales && (
+        <Stack spacing={1} mt={2}>
+          <Button variant="contained" size="large" fullWidth disabled={!ready || saving} onClick={proceedToVisit}>
+            {saving ? 'Saving...' : proceedLabel}
+          </Button>
+          {!ready && (
+            <Typography variant="caption" color="text.secondary">
+              Select at least 1 purpose, enter planning notes, and check at least 1 checklist item.
+            </Typography>
+          )}
+        </Stack>
+      )}
+    </Paper>
+  );
+}
+
+// ---- Stage 2: Check-in — GPS check-in, or the Unable-to-Check-in branch ----
+function RoutineVisitCheckinPrompt({
+  plan, isSales, reload, bumpWf,
+}: { plan: Plan; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void }) {
+  const { t } = useT();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [utcOpen, setUtcOpen] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [savingReason, setSavingReason] = useState(false);
+
+  const getPosition = (opts: PositionOptions) =>
+    new Promise<GeolocationPosition>((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, opts));
+
+  const checkin = async () => {
+    setErr(''); setBusy(true);
+    try {
+      let coords: { latitude: number; longitude: number; accuracy?: number } | null = null;
+      if (window.isSecureContext && navigator.geolocation) {
+        try {
+          const pos = await getPosition({ enableHighAccuracy: true, timeout: 12000, maximumAge: 0 });
+          coords = { latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy: pos.coords.accuracy };
+        } catch {
+          try {
+            const pos = await getPosition({ enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 });
+            coords = { latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy: pos.coords.accuracy };
+          } catch { coords = null; }
+        }
+      }
+      await api.post(`/visits/plans/${plan.id}/checkin`, coords ?? {});
+      await reload(); bumpWf();
+    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+
+  const saveUnableToCheckin = async () => {
+    if (!reason.trim()) return;
+    setSavingReason(true); setErr('');
+    try {
+      await api.post(`/visits/plans/${plan.id}/unable-to-checkin`, { reason });
+      setUtcOpen(false); setReason('');
+      await reload(); bumpWf();
+    } catch (e) { setErr(errMsg(e)); } finally { setSavingReason(false); }
+  };
+
+  // #visit-agency-redesign — Cancel Plan: cancel the planned visit BEFORE check-in, with a
+  // mandatory reason and a confirmation. Distinct from Unable-to-Check-in (which routes via Next
+  // Action). Preserves the record (status=cancelled) and marks the Matrix Plan cell ✕.
+  const saveCancelPlan = async () => {
+    if (!reason.trim()) return;
+    setSavingReason(true); setErr('');
+    try {
+      await api.post(`/visits/plans/${plan.id}/cancel-plan`, { reason });
+      setCancelOpen(false); setReason('');
+      await reload(); bumpWf();
+    } catch (e) { setErr(errMsg(e)); } finally { setSavingReason(false); }
+  };
+
+  // Terminal state: the plan was cancelled (via Cancel Plan, or Unable-to-Check-in after Next Action).
+  if (plan.status === 'cancelled') {
+    return (
+      <Alert severity="error" sx={{ mb: 2 }}>
+        This visit was cancelled{plan.checkinSkippedReason ? ` — reason: "${plan.checkinSkippedReason}"` : ''}.
+        The record is kept for history; you can still plan a new visit for this agency on another date.
+      </Alert>
+    );
+  }
+
+  // Unable-to-Check-in recorded but not yet finalized — Next Action still required.
+  if (plan.checkinSkippedReason) {
+    return (
+      <Alert severity="warning" sx={{ mb: 2 }}>
+        Unable to visit — reason: &quot;{plan.checkinSkippedReason}&quot;. Complete Next Action to finish (the visit will be marked Cancelled).
+      </Alert>
+    );
+  }
+
+  return (
+    <Paper sx={{ p: 3, mb: 2, textAlign: 'center' }}>
+      {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
+      <Typography variant="h6" mb={1}>{t('vd.startVisit')}</Typography>
+      <Typography variant="body2" color="text.secondary" mb={2}>{t('vd.gpsHint')}</Typography>
+      {isSales && (
+        <>
+          <Button variant="contained" size="large" fullWidth disabled={busy}
+            startIcon={busy ? <CircularProgress size={20} color="inherit" /> : <MyLocationIcon />}
+            onClick={checkin}>
+            {busy ? t('vd.reading') : t('vd.checkinHere')}
+          </Button>
+          <Button variant="outlined" color="warning" size="large" fullWidth startIcon={<EventBusyOutlinedIcon />} sx={{ mt: 1 }}
+            onClick={() => { setReason(''); setErr(''); setUtcOpen(true); }}>
+            Unable to Check-in
+          </Button>
+          <Button variant="text" color="error" size="small" sx={{ mt: 1 }}
+            onClick={() => { setReason(''); setErr(''); setCancelOpen(true); }}>
+            Cancel Plan
+          </Button>
+        </>
+      )}
+
+      <Dialog open={utcOpen} onClose={() => !savingReason && setUtcOpen(false)} fullWidth maxWidth="xs">
+        <DialogTitle>Unable to Check-in</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: 1 }}>
+            You proceeded to the visit but could not check in. Enter a reason — you&apos;ll then record a Next Action, and the visit will be marked Cancelled.
+          </Typography>
+          {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
+          <TextField
+            label="Reason *" multiline minRows={3} fullWidth autoFocus
+            placeholder="e.g. Agency office closed, agency unreachable, ..."
+            value={reason} onChange={(e) => setReason(e.target.value)}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setUtcOpen(false)} disabled={savingReason}>{t('common.cancel')}</Button>
+          <Button variant="contained" color="warning" onClick={saveUnableToCheckin} disabled={!reason.trim() || savingReason}>
+            {savingReason ? 'Saving...' : 'Save'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={cancelOpen} onClose={() => !savingReason && setCancelOpen(false)} fullWidth maxWidth="xs">
+        <DialogTitle>Cancel this planned visit?</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: 1 }}>
+            This cancels the planned visit before check-in. The record is kept (marked Cancelled) and a reason is required. A future plan for this agency on another date stays possible.
+          </Typography>
+          {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
+          <TextField
+            label="Cancellation reason *" multiline minRows={3} fullWidth autoFocus
+            placeholder="e.g. Plan no longer needed, agency requested to reschedule, ..."
+            value={reason} onChange={(e) => setReason(e.target.value)}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setCancelOpen(false)} disabled={savingReason}>Keep plan</Button>
+          <Button variant="contained" color="error" onClick={saveCancelPlan} disabled={!reason.trim() || savingReason}>
+            {savingReason ? 'Cancelling...' : 'Cancel Plan'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </Paper>
+  );
+}
+
+// ---- Stages 3-5: Activity (mandatory watermarked photo) → Check-out → Report ----
+function RoutineVisitCheckedInSection({
+  plan, isSales, reload, bumpWf, salesName, agencyName,
+}: { plan: Plan; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void; salesName: string; agencyName: string }) {
+  const { t } = useT();
+  const checkin = plan.checkin!;
+  const camRef = useRef<HTMLInputElement>(null);
+  const galRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const [err, setErr] = useState('');
+  const [checkingOut, setCheckingOut] = useState(false);
+
+  const activityPhotos = checkin.photos.filter((p) => p.phase === 'activity');
+  const hasActivityPhoto = activityPhotos.length > 0;
+
+  // Reuses the module-level watermark() function above (same one CheckedInSection uses) —
+  // both camera and gallery paths go through it, so neither can bypass the watermark.
+  const uploadActivityPhotos = async (files: File[]) => {
+    if (!files.length) return;
+    setErr(''); setUploading(true);
+    try {
+      const loc = await new Promise<GeolocationCoordinates | null>((res) => {
+        if (!navigator.geolocation) return res(null);
+        navigator.geolocation.getCurrentPosition((p) => res(p.coords), () => res(null), { timeout: 8000 });
+      });
+      for (const file of files) {
+        const now = new Date().toLocaleString('th-TH');
+        const stamp = [
+          `${now}`,
+          loc ? `GPS: ${loc.latitude.toFixed(5)}, ${loc.longitude.toFixed(5)}` : 'GPS: -',
+          `${t('c.seller')}: ${salesName}`,
+          `Agency: ${agencyName}`,
+        ];
+        const blob = await watermark(file, stamp);
+        const fd = new FormData();
+        fd.append('photo', blob, 'photo.jpg');
+        fd.append('phase', 'activity');
+        if (loc) { fd.append('latitude', String(loc.latitude)); fd.append('longitude', String(loc.longitude)); }
+        await api.post(`/visits/checkins/${checkin.id}/photos`, fd);
+      }
+      await reload(); bumpWf();
+    } catch (e) { setErr(errMsg(e)); } finally { setUploading(false); }
+  };
+
+  const onCamera = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []); e.target.value = '';
+    uploadActivityPhotos(files);
+  };
+  const onGallery = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []); e.target.value = '';
+    uploadActivityPhotos(files);
+  };
+
+  const doCheckout = async () => {
+    setErr(''); setCheckingOut(true);
+    try {
+      await api.post(`/visits/checkins/${checkin.id}/checkout`);
+      await reload(); bumpWf();
+    } catch (e) { setErr(errMsg(e)); } finally { setCheckingOut(false); }
+  };
+
+  return (
+    <Box>
+      <Alert severity={checkin.gpsStatus === 'in_area' || checkin.gpsStatus === 'no_gps' ? 'success' : 'warning'} sx={{ mb: 2 }}>
+        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+          <Chip size="small" color={gpsChipColor(checkin.gpsStatus)} label={checkin.gpsStatus === 'no_gps' ? 'No GPS' : t(gpsChipI18nKey(checkin.gpsStatus))} />
+          <span>{t('vd.checkinTime')} {fmtClock(checkin.checkinAt)}</span>
+          {checkin.checkOutAt && <span>· {t('vd.checkoutTime')} {fmtClock(checkin.checkOutAt)}</span>}
+        </Stack>
+      </Alert>
+
+      {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
+
+      {!checkin.checkOutAt && (
+        <Paper sx={{ p: 2, mb: 2 }}>
+          <Typography variant="h6" fontWeight={700} mb={1}>Activity</Typography>
+          <Typography variant="body2" color="text.secondary" mb={2}>
+            {t('vd.photos')}{hasActivityPhoto ? '' : ' — at least 1 required'}
+          </Typography>
+          {isSales && (
+            <Stack direction="row" spacing={1} mb={2}>
+              <Button variant="contained" size="large" fullWidth startIcon={<PhotoCameraIcon />}
+                disabled={uploading} onClick={() => camRef.current?.click()}>
+                Take a Picture
+              </Button>
+              <Button variant="outlined" size="large" fullWidth startIcon={<PhotoLibraryIcon />}
+                disabled={uploading} onClick={() => galRef.current?.click()}>
+                Add from Gallery
+              </Button>
+              {uploading && <CircularProgress size={24} />}
+              <input ref={camRef} type="file" accept="image/*" capture="environment" hidden onChange={onCamera} />
+              <input ref={galRef} type="file" accept="image/*" multiple hidden onChange={onGallery} />
+            </Stack>
+          )}
+          {activityPhotos.length === 0 ? (
+            <Typography variant="body2" color="text.secondary">{t('vd.noPhoto')}</Typography>
+          ) : (
+            <ImageList cols={3} gap={8} sx={{ m: 0 }}>
+              {activityPhotos.map((ph) => (
+                <ImageListItem key={ph.id}>
+                  <MuiLink href={ph.url} target="_blank">
+                    <img src={ph.url} alt="activity" loading="lazy" style={{ borderRadius: 8 }} />
+                  </MuiLink>
+                </ImageListItem>
+              ))}
+            </ImageList>
+          )}
+        </Paper>
+      )}
+
+      {isSales && !checkin.checkOutAt && (
+        <Button variant="contained" color="warning" startIcon={<LogoutIcon />} fullWidth size="large"
+          onClick={doCheckout} disabled={!hasActivityPhoto || checkingOut} sx={{ mb: 2 }}>
+          {checkingOut ? 'Checking out...' : !hasActivityPhoto ? 'Add an Activity photo first' : t('vd.checkout')}
+        </Button>
+      )}
+
+      {checkin.checkOutAt && (
+        <RoutineVisitReportSection plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />
+      )}
+    </Box>
+  );
+}
+
+// #report-saved-dialog — shared confirmation shown after a SUCCESSFUL report save (Visit Agency and
+// Call / Text). Stays on the current page; OK dismisses; the report remains editable/reviewable.
+function ReportSavedDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  return (
+    <Dialog open={open} onClose={onClose} maxWidth="xs">
+      <DialogTitle>Report Saved</DialogTitle>
+      <DialogActions>
+        <Button variant="contained" onClick={onClose}>OK</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+// ---- Stage 5 (continued): Report — simplified per spec §12/§13, with POSM/Sales integrated (§14/§15) ----
+function RoutineVisitReportSection({
+  plan, isSales, reload, bumpWf,
+}: { plan: Plan; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void }) {
+  const { t } = useT();
+  const [purposes, setPurposes] = useState<string[]>(plan.report?.purposes ?? []);
+  const [summary, setSummary] = useState(plan.report?.summary ?? '');
+  const [result, setResult] = useState(plan.report?.conversation ?? '');
+  const [problems, setProblems] = useState(plan.report?.problems ?? '');
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+  const [reportSavedOpen, setReportSavedOpen] = useState(false);
+  const reportDirty = JSON.stringify([purposes, summary, result, problems]) !== JSON.stringify([
+    plan.report?.purposes ?? [], plan.report?.summary ?? '', plan.report?.conversation ?? '', plan.report?.problems ?? '',
+  ]);
+  useUnsavedGuard(isSales && reportDirty, { page: true });
+
+  const togglePurpose = (k: string) => setPurposes((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
+
+  const saveReport = async () => {
+    setSaving(true); setErr('');
+    try {
+      await api.post(`/visits/plans/${plan.id}/report`, {
+        purposes, summary: summary || undefined, conversation: result || undefined, problems: problems || undefined,
+      });
+      await reload(); bumpWf();
+      // #report-saved-dialog — confirm only after successful persistence + refresh (never on failure).
+      setReportSavedOpen(true);
+    } catch (e: unknown) {
+      const data = (e as { response?: { data?: { code?: string; message?: string } } })?.response?.data;
+      if (data?.code === 'REPORT_INCOMPLETE' && data.message) setErr(data.message);
+      else setErr(errMsg(e));
+    } finally { setSaving(false); }
+  };
+
+  return (
+    <Paper sx={{ p: 2, mb: 2 }}>
+      <ReportSavedDialog open={reportSavedOpen} onClose={() => setReportSavedOpen(false)} />
+      <Typography variant="h6" fontWeight={700} mb={1}>{t('vd.report')}</Typography>
+      {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
+
+      {/* Report Purpose — independent of the Plan stage's Purpose of Visit, never auto-copied */}
+      <Typography variant="subtitle2" color="text.secondary">{t('vd.purpose')}</Typography>
+      <FormGroup row>
+        {PURPOSES.map((p) => (
+          <FormControlLabel key={p.key}
+            control={<Checkbox checked={purposes.includes(p.key)} onChange={() => togglePurpose(p.key)} disabled={!isSales} />}
+            label={t(p.i18nKey)} />
+        ))}
+      </FormGroup>
+      <Divider sx={{ my: 2 }} />
+      <Stack spacing={2}>
+        <TextField label="Discussion / Summary *" multiline minRows={2} value={summary} onChange={(e) => setSummary(e.target.value)} disabled={!isSales} />
+        <TextField label="Result / Next Action *" placeholder="The result of today's visit / general conclusion" multiline minRows={2} value={result} onChange={(e) => setResult(e.target.value)} disabled={!isSales} />
+        <TextField label="Issue Found" multiline minRows={2} value={problems} onChange={(e) => setProblems(e.target.value)} disabled={!isSales} />
+        {isSales && <Button variant="contained" onClick={saveReport} disabled={saving}>{saving ? t('vd.savingReport') : t('vd.saveReport')}</Button>}
+      </Stack>
+
+      <Divider sx={{ my: 2 }} />
+      <VisitActivities visitPlanId={plan.id} isSales={isSales} />
+    </Paper>
+  );
+}
+
+// ============================================================
+// #call-text-redesign — Call / Text workflow: Plan → Call / Text → Report → Next Action.
+// No GPS / check-in / check-out / photos. Its own bespoke UI (the generic panel is hidden above).
+// ============================================================
+
+const CT_CALL_PLATFORMS = ['Mobile', 'LINE', 'WhatsApp', 'WeChat', 'Viber', 'Messenger', 'Others'];
+const CT_TEXT_PLATFORMS = ['SMS', 'LINE', 'WhatsApp', 'WeChat', 'Viber', 'Messenger', 'Others'];
+const CT_NEXT_ACTIONS = [
+  { key: 'call_again', label: 'Call Again' }, { key: 'visit_again', label: 'Visit Again' },
+  { key: 'send_promotion', label: 'Send Promotion' }, { key: 'send_price', label: 'Send Price' },
+  { key: 'prepare_contract', label: 'Prepare Contract' }, { key: 'bring_customer', label: 'Bring Customer' },
+  { key: 'training', label: 'Training' }, { key: 'other', label: 'Other' },
+];
+
+function CallTextFlow({
+  plan, wf, isSales, reload, bumpWf,
+}: { plan: Plan; wf: WorkflowProgress | null; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void }) {
+  const done = (k: string) => !!wf?.steps.find((s) => s.key === k)?.done;
+  const planDone = done('plan');
+  const commDone = done('call_text');
+  const reportDone = done('report');
+  const unable = !!plan.checkinSkippedReason && plan.status !== 'cancelled';
+
+  if (plan.status === 'cancelled') {
+    return (
+      <Alert severity="error" sx={{ mb: 2 }}>
+        This Call / Text was cancelled{plan.checkinSkippedReason ? ` — reason: "${plan.checkinSkippedReason}"` : ''}.
+        The record is kept for history; you can still plan a new Call / Text for this agency on another date.
+      </Alert>
+    );
+  }
+  if (!planDone) return <RoutineVisitPlanSection plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} proceedLabel="Proceed to Call / Text" />;
+  if (unable) return <CallTextNextAction plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} unable />;
+  if (!commDone) return <CallTextStage plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />;
+  if (!reportDone) return <CallTextReport plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />;
+  // #callext-completed-report — once the report is done (workflow complete), keep the existing
+  // CallTextReport mounted in review/edit mode ALONGSIDE the final Next Action, mirroring how
+  // RoutineVisitReportSection stays available after checkout for Visit Agency. Same report component,
+  // same POST /report endpoint — no second report form, no backend change.
+  return (
+    <>
+      <CallTextReport plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />
+      <CallTextNextAction plan={plan} isSales={isSales} reload={reload} bumpWf={bumpWf} />
+    </>
+  );
+}
+
+// ---- Stage 2: Call / Text — record method + platform; or Cancel Plan / Unable to Call/Text ----
+function CallTextStage({
+  plan, isSales, reload, bumpWf,
+}: { plan: Plan; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void }) {
+  const [type, setType] = useState<'call' | 'text' | ''>('');
+  const [platform, setPlatform] = useState('');
+  const [platformOther, setPlatformOther] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [unableOpen, setUnableOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const platforms = type === 'call' ? CT_CALL_PLATFORMS : type === 'text' ? CT_TEXT_PLATFORMS : [];
+  const ready = !!type && !!platform && (platform !== 'Others' || !!platformOther.trim());
+
+  const record = async () => {
+    if (!ready) return;
+    setSaving(true); setErr('');
+    try {
+      await api.post(`/visits/plans/${plan.id}/communication`, {
+        communicationType: type, communicationPlatform: platform,
+        communicationPlatformOther: platform === 'Others' ? platformOther.trim() : undefined,
+      });
+      await reload(); bumpWf();
+    } catch (e) { setErr(errMsg(e)); } finally { setSaving(false); }
+  };
+  const doCancelPlan = async () => {
+    if (!reason.trim()) return;
+    setBusy(true); setErr('');
+    try { await api.post(`/visits/plans/${plan.id}/cancel-plan`, { reason }); setCancelOpen(false); setReason(''); await reload(); bumpWf(); }
+    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+  const doUnable = async () => {
+    if (!reason.trim()) return;
+    setBusy(true); setErr('');
+    try { await api.post(`/visits/plans/${plan.id}/call-text-unable`, { reason }); setUnableOpen(false); setReason(''); await reload(); bumpWf(); }
+    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+  };
+
+  return (
+    <Paper sx={{ p: 2, mb: 2 }}>
+      <Typography variant="h6" fontWeight={700} mb={1}>Call / Text</Typography>
+      {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
+      {isSales ? (
+        <Stack spacing={2}>
+          <Stack direction="row" spacing={1}>
+            <Button fullWidth size="large" variant={type === 'call' ? 'contained' : 'outlined'} onClick={() => { setType('call'); setPlatform(''); }}>Call</Button>
+            <Button fullWidth size="large" variant={type === 'text' ? 'contained' : 'outlined'} onClick={() => { setType('text'); setPlatform(''); }}>Text</Button>
+          </Stack>
+
+          {type && (
+            <TextField select size="small" label="Platform" value={platform} onChange={(e) => setPlatform(e.target.value)}>
+              {platforms.map((p) => <MenuItem key={p} value={p}>{p}</MenuItem>)}
+            </TextField>
+          )}
+          {platform === 'Others' && (
+            <TextField size="small" label="Other platform *" value={platformOther} onChange={(e) => setPlatformOther(e.target.value)}
+              placeholder="Specify the platform used" />
+          )}
+
+          <Button variant="contained" size="large" disabled={!ready || saving} onClick={record}>
+            {saving ? 'Saving...' : 'Record Call / Text & Continue'}
+          </Button>
+
+          <Divider />
+          <Stack direction="row" spacing={1} justifyContent="center">
+            <Button color="warning" size="small" onClick={() => { setReason(''); setErr(''); setUnableOpen(true); }}>Unable to Call / Text</Button>
+            <Button color="error" size="small" onClick={() => { setReason(''); setErr(''); setCancelOpen(true); }}>Cancel Plan</Button>
+          </Stack>
+        </Stack>
+      ) : <Typography variant="body2" color="text.secondary">Awaiting the Sales rep to record the Call / Text.</Typography>}
+
+      <Dialog open={unableOpen} onClose={() => !busy && setUnableOpen(false)} fullWidth maxWidth="xs">
+        <DialogTitle>Unable to Call / Text</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: 1 }}>
+            You could not complete the communication. Enter a reason — you&apos;ll then record a Next Action and the activity will be marked Cancelled (C ✕).
+          </Typography>
+          {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
+          <TextField label="Reason *" multiline minRows={3} fullWidth autoFocus value={reason} onChange={(e) => setReason(e.target.value)} />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setUnableOpen(false)} disabled={busy}>Cancel</Button>
+          <Button variant="contained" color="warning" onClick={doUnable} disabled={!reason.trim() || busy}>Save</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={cancelOpen} onClose={() => !busy && setCancelOpen(false)} fullWidth maxWidth="xs">
+        <DialogTitle>Cancel this planned Call / Text?</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: 1 }}>
+            This cancels the plan before the communication (Matrix P ✕). The record is kept and a reason is required. A future plan on another date stays possible.
+          </Typography>
+          {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
+          <TextField label="Cancellation reason *" multiline minRows={3} fullWidth autoFocus value={reason} onChange={(e) => setReason(e.target.value)} />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setCancelOpen(false)} disabled={busy}>Keep plan</Button>
+          <Button variant="contained" color="error" onClick={doCancelPlan} disabled={!reason.trim() || busy}>Cancel Plan</Button>
+        </DialogActions>
+      </Dialog>
+    </Paper>
+  );
+}
+
+// ---- Stage 3: Call / Text Report ----
+function CallTextReport({
+  plan, isSales, reload, bumpWf,
+}: { plan: Plan; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void }) {
+  const [recipientName, setRecipientName] = useState(plan.report?.recipientName ?? '');
+  const [summary, setSummary] = useState(plan.report?.summary ?? '');
+  const [result, setResult] = useState(plan.report?.conversation ?? '');
+  const [problems, setProblems] = useState(plan.report?.problems ?? '');
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+  const [reportSavedOpen, setReportSavedOpen] = useState(false);
+
+  const ready = !!recipientName.trim() && !!summary.trim() && !!result.trim();
+  const saveReport = async () => {
+    setSaving(true); setErr('');
+    try {
+      await api.post(`/visits/plans/${plan.id}/report`, {
+        purposes: plan.report?.purposes ?? [],
+        recipientName: recipientName || undefined, summary: summary || undefined,
+        conversation: result || undefined, problems: problems || undefined,
+      });
+      await reload(); bumpWf();
+      // #report-saved-dialog — confirm only after successful persistence + refresh (never on failure).
+      setReportSavedOpen(true);
+    } catch (e: unknown) {
+      const data = (e as { response?: { data?: { code?: string; message?: string } } })?.response?.data;
+      setErr(data?.code === 'REPORT_INCOMPLETE' && data.message ? data.message : errMsg(e));
+    } finally { setSaving(false); }
+  };
+
+  return (
+    <Paper sx={{ p: 2, mb: 2 }}>
+      <ReportSavedDialog open={reportSavedOpen} onClose={() => setReportSavedOpen(false)} />
+      <Typography variant="h6" fontWeight={700} mb={1}>Call / Text Report</Typography>
+      {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
+      <Stack spacing={2}>
+        <TextField label="Recipient Name *" value={recipientName} onChange={(e) => setRecipientName(e.target.value)} disabled={!isSales} />
+        <TextField label="Discussion / Summary *" placeholder="What happened during the communication" multiline minRows={2} value={summary} onChange={(e) => setSummary(e.target.value)} disabled={!isSales} />
+        <TextField label="Result / Next Action *" placeholder="The result of today's communication / general conclusion" multiline minRows={2} value={result} onChange={(e) => setResult(e.target.value)} disabled={!isSales} />
+        <TextField label="Issue Found" multiline minRows={2} value={problems} onChange={(e) => setProblems(e.target.value)} disabled={!isSales} />
+        {isSales && <Button variant="contained" onClick={saveReport} disabled={!ready || saving}>{saving ? 'Saving...' : 'Save Report'}</Button>}
+      </Stack>
+    </Paper>
+  );
+}
+
+// ---- Stage 4: Next Action (single mechanism; also finalizes the Unable cancellation) ----
+function CallTextNextAction({
+  plan, isSales, reload, bumpWf, unable,
+}: { plan: Plan; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void; unable?: boolean }) {
+  const [type, setType] = useState('');
+  const [at, setAt] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+
+  const ready = !!type && !!at;
+  const save = async () => {
+    if (!ready) return;
+    setSaving(true); setErr('');
+    try {
+      await api.post(`/visits/plans/${plan.id}/call-text-next-action`, { type, at });
+      await reload(); bumpWf();
+    } catch (e) { setErr(errMsg(e)); } finally { setSaving(false); }
+  };
+
+  return (
+    <Paper sx={{ p: 2, mb: 2 }}>
+      <Typography variant="h6" fontWeight={700} mb={1}>Next Action</Typography>
+      {unable && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          Unable to Call / Text — reason: &quot;{plan.checkinSkippedReason}&quot;. Record the Next Action to finish; the activity will be marked Cancelled (C ✕).
+        </Alert>
+      )}
+      {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
+      {isSales ? (
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+          <TextField select size="small" label="Task" value={type} onChange={(e) => setType(e.target.value)} sx={{ minWidth: 180 }}>
+            {CT_NEXT_ACTIONS.map((n) => <MenuItem key={n.key} value={n.key}>{n.label}</MenuItem>)}
+          </TextField>
+          <TextField size="small" type="date" label="Due date *" value={at} onChange={(e) => setAt(e.target.value)} InputLabelProps={{ shrink: true }} />
+          <Button variant="contained" onClick={save} disabled={!ready || saving}>{saving ? 'Saving...' : unable ? 'Save & Cancel' : 'Save & Complete'}</Button>
+        </Stack>
+      ) : <Typography variant="body2" color="text.secondary">—</Typography>}
+    </Paper>
   );
 }

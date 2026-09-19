@@ -8,8 +8,11 @@ import { ConfigService } from '@nestjs/config';
 import { PhotoPhase, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService, UploadFile } from '../storage/storage.service';
+import { isPlanExemptPosition, isSupportManagerPosition } from '../common/positions';
 import { RequestUser } from '../common/current-user.decorator';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CheckinDto, CreatePlanDto, ReportDto, UpdatePlanStatusDto } from './dto/visit.dto';
+import { templateFor, NEXT_ACTIONS, platformsFor } from './visit-workflow.service';
 
 // ระยะทาง 2 พิกัด (เมตร) — Haversine
 function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -29,6 +32,7 @@ export class VisitService {
     private prisma: PrismaService,
     private config: ConfigService,
     private storage: StorageService,
+    private realtime: RealtimeGateway,
   ) {}
 
   // รัศมี 3 ระดับ: ≤pass ผ่าน, ≤warn แจ้งเตือน, >warn ไม่อนุญาต
@@ -42,35 +46,88 @@ export class VisitService {
   // หา employee ของ user ที่ login (เซลส์)
   private async requireEmployee(userId: string) {
     const emp = await this.prisma.employee.findUnique({ where: { userId } });
-    if (!emp) throw new ForbiddenException('บัญชีนี้ไม่ได้ผูกกับพนักงานเซลส์');
+    if (!emp) throw new ForbiddenException('This account is not linked to a sales employee');
     return emp;
   }
 
+  // manager/admin ทำ check-in/checkout/complete แทนได้ (role switcher เป็น UI-only ใช้ role ถาวรด้วย)
+  private isElevated(user: RequestUser): boolean {
+    const roles = ['manager', 'admin', 'super_admin'];
+    return roles.includes(user.role) || roles.includes(user.activeRole);
+  }
+
+  // เขียน audit log (create/update/delete ของแผน) — fire-and-forget, ห้าม throw ให้ธุรกิจพัง
+  private async auditPlan(
+    userId: string | undefined, action: 'create' | 'update' | 'delete', entityId: string, metadata?: Record<string, unknown>,
+  ) {
+    await this.prisma.auditLog.create({
+      data: { userId, action, entity: 'visit_plan', entityId, metadata: (metadata ?? undefined) as never },
+    }).catch(() => {});
+  }
+
+  // ลบแผน — เฉพาะ manager/super_admin/admin หรือ position=agency_support_manager (ลบได้ทั้ง closer/sales)
+  async deletePlan(user: RequestUser, id: string) {
+    const role = user.role as string;
+    let allowed = ['manager', 'super_admin', 'admin'].includes(role);
+    if (!allowed) {
+      const emp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { position: true } });
+      allowed = isSupportManagerPosition(emp?.position);
+    }
+    if (!allowed) throw new ForbiddenException('Only Agency Manager and above can delete plans');
+    const plan = await this.prisma.visitPlan.findUnique({
+      where: { id },
+      select: { id: true, agencyId: true, employeeId: true, actionType: true, planDate: true, status: true, agency: { select: { name: true } }, employee: { select: { name: true } } },
+    });
+    if (!plan) throw new NotFoundException('Plan not found');
+    await this.prisma.visitPlan.delete({ where: { id } }); // cascade ลบ checkin/report/photo ด้วย
+    await this.auditPlan(user.id, 'delete', id, {
+      before: { agency: plan.agency?.name, employee: plan.employee?.name, actionType: plan.actionType, planDate: plan.planDate?.toISOString().slice(0, 10), status: plan.status },
+    });
+    this.realtime.emitChange('plans', { agencyId: plan.agencyId });
+    return { ok: true };
+  }
+
   // ---- Visit Plans ----
-  async createPlan(dto: CreatePlanDto) {
+  async createPlan(dto: CreatePlanDto, user: RequestUser) {
+    // Sales can only create a plan for themselves — the submitted employeeId is never trusted for
+    // this role (same self-scope pattern as listPlans()/getPlan()/buildRoleFilter() below).
+    if (user.activeRole === 'sales') {
+      const emp = await this.requireEmployee(user.id);
+      dto.employeeId = emp.id;
+    }
+    const userId = user.id;
     const [agency, employee] = await Promise.all([
       this.prisma.agency.findUnique({ where: { id: dto.agencyId } }),
       this.prisma.employee.findUnique({ where: { id: dto.employeeId } }),
     ]);
-    if (!agency) throw new NotFoundException('ไม่พบ Agency');
-    if (!employee) throw new NotFoundException('ไม่พบพนักงาน');
+    if (!agency) throw new NotFoundException('Agency not found');
+    if (!employee) throw new NotFoundException('Employee not found');
+    const pendingWarning = await this.checkPendingReports(dto.employeeId); // ⭐ เฟส 2 — เตือน report ค้าง (ไม่บล็อก)
 
     const baseData = {
       agencyId: dto.agencyId,
       employeeId: dto.employeeId,
       note: dto.note,
       actionType: dto.actionType,
+      purpose: dto.purpose ?? [],
+      customerType: dto.customerType,
       requestDetails: dto.requestDetails,
       priority: dto.priority ?? 'medium',
       isRecurring: dto.isRecurring ?? false,
       recurringFreq: dto.recurringFreq,
       recurringUntil: dto.recurringUntil ? new Date(dto.recurringUntil) : undefined,
+      // #PHASE3A — undefined when omitted → Prisma leaves the column untouched (null), same as
+      // note/actionType/customerType above; templateFor() keeps inferring exactly as it does today.
+      workflowTemplate: dto.workflowTemplate,
     };
 
     if (!dto.isRecurring || !dto.recurringFreq || !dto.recurringUntil) {
-      return this.prisma.visitPlan.create({
+      const plan = await this.prisma.visitPlan.create({
         data: { ...baseData, planDate: new Date(dto.planDate) },
       });
+      await this.auditPlan(userId, 'create', plan.id, { after: { agency: agency.name, employee: employee.name, actionType: dto.actionType, planDate: dto.planDate } });
+      this.realtime.emitChange('plans', { agencyId: dto.agencyId });
+      return { ...plan, pendingWarning };
     }
 
     // Build recurring dates
@@ -87,7 +144,9 @@ export class VisitService {
       data: dates.map((d) => ({ ...baseData, planDate: d })),
       skipDuplicates: true,
     });
-    return { created: dates.length };
+    await this.auditPlan(userId, 'create', dto.agencyId, { after: { agency: agency.name, employee: employee.name, actionType: dto.actionType, recurring: true, count: dates.length } });
+    this.realtime.emitChange('plans', { agencyId: dto.agencyId });
+    return { created: dates.length, pendingWarning };
   }
 
   // Bulk create — หลาย agency วันเดียวกัน
@@ -99,13 +158,18 @@ export class VisitService {
     requestDetails?: string;
     priority?: string;
     note?: string;
-  }) {
+  }, userId?: string) {
     if (!dto.agencyIds?.length) return { created: 0 };
+    if (!dto.employeeId) throw new BadRequestException('Please select a seller');
+    const pendingWarning = await this.checkPendingReports(dto.employeeId); // ⭐ เฟส 2 — เตือน report ค้าง (ไม่บล็อก)
+    const dateStr = dto.planDate || (dto as { date?: string }).date;
+    const planDate = dateStr ? new Date(dateStr) : new Date(NaN);
+    if (isNaN(planDate.getTime())) throw new BadRequestException('Please provide a valid date');
     const result = await this.prisma.visitPlan.createMany({
       data: dto.agencyIds.map((agencyId) => ({
         agencyId,
         employeeId: dto.employeeId,
-        planDate: new Date(dto.planDate),
+        planDate,
         actionType: dto.actionType ?? 'visit',
         requestDetails: dto.requestDetails,
         priority: dto.priority ?? 'medium',
@@ -114,7 +178,9 @@ export class VisitService {
       })),
       skipDuplicates: true,
     });
-    return { created: result.count };
+    await this.auditPlan(userId, 'create', dto.employeeId, { after: { employeeId: dto.employeeId, agencyCount: dto.agencyIds.length, planDate: dto.planDate, actionType: dto.actionType ?? 'visit', created: result.count } });
+    this.realtime.emitChange('plans', { employeeId: dto.employeeId });
+    return { created: result.count, pendingWarning };
   }
 
   // list ตามช่วงวัน/เซลส์ — admin เห็นหมด, sales เห็นเฉพาะตัวเอง
@@ -124,6 +190,12 @@ export class VisitService {
     if (user.activeRole === 'sales') {
       const emp = await this.requireEmployee(user.id);
       where.employeeId = emp.id;
+    } else if (user.activeRole === 'closer') {
+      // closer เห็นเฉพาะทีมตัวเอง (ถ้าไม่มีทีม → เฉพาะตัวเอง) — เจาะรายคนในทีมได้ผ่าน employeeId
+      const emp = await this.requireEmployee(user.id);
+      if (params.employeeId) where.employeeId = params.employeeId;
+      else if (emp.teamId) where.employee = { teamId: emp.teamId };
+      else where.employeeId = emp.id;
     } else if (params.employeeId) {
       where.employeeId = params.employeeId;
     }
@@ -161,29 +233,185 @@ export class VisitService {
         workPhotos: { orderBy: { takenAt: 'asc' } },
       },
     });
-    if (!plan) throw new NotFoundException('ไม่พบแผนการเยี่ยม');
+    if (!plan) throw new NotFoundException('Visit plan not found');
     if (user.activeRole === 'sales') {
       const emp = await this.requireEmployee(user.id);
-      if (plan.employeeId !== emp.id) throw new ForbiddenException('ไม่ใช่งานของคุณ');
+      if (plan.employeeId !== emp.id) throw new ForbiddenException('This is not your task');
     }
     return plan;
   }
 
+  // #visit-agency-redesign — write the Agency Matrix mark that drives a Matrix cell, from the
+  // workflow side. Kept as a direct, best-effort Prisma write (no cross-module DI, no throw) so a
+  // Matrix hiccup can never block the visit workflow. `date` is normalized to midnight-UTC to match
+  // how AgencyMatrixService keys marks (agencyId_employeeId_date_activityType).
+  private async setMatrixMark(
+    user: RequestUser,
+    plan: { agencyId: string; employeeId: string; planDate: Date },
+    activityType: 'plan' | 'visit' | 'call',
+    status: 'planned' | 'done' | 'cancelled',
+    reason?: string,
+  ) {
+    const date = new Date(plan.planDate.toISOString().slice(0, 10) + 'T00:00:00.000Z');
+    await this.prisma.agencyActivityMark.upsert({
+      where: { agencyId_employeeId_date_activityType: { agencyId: plan.agencyId, employeeId: plan.employeeId, date, activityType } },
+      create: { agencyId: plan.agencyId, employeeId: plan.employeeId, date, activityType, status, reason: reason ?? undefined, createdById: user.id },
+      update: { status, ...(reason ? { reason } : {}) },
+    }).catch(() => {});
+    this.realtime.emitChange('matrix', { agencyId: plan.agencyId, employeeId: plan.employeeId, date: date.toISOString().slice(0, 10) });
+  }
+
+  // #routine-visit-redesign — edit Purpose/Planning Notes from the workflow's Plan stage.
+  // #visit-agency-redesign — when this completes the Visit Agency Plan stage (Purpose≥1 +
+  // non-whitespace Notes + ≥1 checklist item), mark the Matrix Plan (P) cell as Completed (✓).
+  // The P cell is NOT marked done merely because a VisitPlan exists — only on genuine completion.
+  async updatePlanInfo(user: RequestUser, id: string, dto: { purpose?: string[]; note?: string }) {
+    const plan = await this.getPlan(user, id);
+    const updated = await this.prisma.visitPlan.update({
+      where: { id: plan.id },
+      data: {
+        ...(dto.purpose !== undefined ? { purpose: dto.purpose } : {}),
+        ...(dto.note !== undefined ? { note: dto.note } : {}),
+      },
+    });
+    this.realtime.emitChange('visits', { planId: plan.id });
+
+    // #routine-visit-redesign / #call-text-redesign — both guided-Plan-stage templates mark the
+    // Matrix Plan (P) cell done only on genuine Plan-stage completion.
+    if (['routine_visit', 'call_appointment'].includes(templateFor(updated))) {
+      const checklist = (updated.checklist ?? {}) as Record<string, boolean>;
+      const checkedCount = Object.values(checklist).filter(Boolean).length;
+      const planStageComplete = (updated.purpose?.length ?? 0) >= 1 && !!updated.note?.trim() && checkedCount >= 1;
+      if (planStageComplete) {
+        await this.setMatrixMark(user, updated, 'plan', 'done');
+      }
+    }
+    return updated;
+  }
+
+  // #visit-agency-redesign — Cancel Plan: cancel a planned visit with a mandatory reason, allowed
+  // only BEFORE a successful check-in (once checked in, the workflow's Unable-to-Check-in path or
+  // normal completion applies instead). The VisitPlan is preserved (status=cancelled, reason kept)
+  // — never physically deleted — and the Matrix Plan (P) cell is marked ✕ with the reason. A future
+  // plan for the same agency on another date stays possible (a cancelled plan is a different date's
+  // record and Matrix's lookup excludes cancelled rows).
+  async cancelPlan(user: RequestUser, id: string, reason: string) {
+    if (!reason?.trim()) throw new BadRequestException('A cancellation reason is required');
+    const plan = await this.getPlan(user, id);
+    if (plan.checkin) throw new BadRequestException('Already checked in — the plan can no longer be cancelled');
+    // #call-text-redesign — for Call / Text, "before the activity" means before a call/text was recorded.
+    if ((plan as { communicationType?: string | null }).communicationType) throw new BadRequestException('The Call / Text activity has already been recorded — the plan can no longer be cancelled');
+    if (plan.status === 'cancelled') throw new BadRequestException('This plan is already cancelled');
+    const updated = await this.prisma.visitPlan.update({
+      where: { id: plan.id },
+      data: { status: 'cancelled', checkinSkippedReason: reason.trim() },
+    });
+    await this.auditPlan(user.id, 'update', plan.id, { changes: ['status'], before: { status: plan.status }, after: { status: 'cancelled' }, reason: reason.trim(), via: 'cancel_plan' });
+    await this.setMatrixMark(user, plan, 'plan', 'cancelled', reason.trim());
+    this.realtime.emitChange('visits', { planId: plan.id, status: 'cancelled' });
+    return updated;
+  }
+
+  // ── #call-text-redesign — Call / Text workflow actions (all ownership-checked via getPlan) ──
+
+  /** Record the Call / Text activity: method (call|text) + platform. "Others" requires a specifier.
+   *  Completes the Call/Text stage; no GPS/check-in/photo. */
+  async setCommunication(user: RequestUser, id: string, dto: { communicationType: string; communicationPlatform: string; communicationPlatformOther?: string }) {
+    const plan = await this.getPlan(user, id);
+    if (templateFor(plan) !== 'call_appointment') throw new BadRequestException('Communication can only be recorded on a Call / Text plan');
+    if (plan.status === 'cancelled' || plan.status === 'done') throw new BadRequestException('This plan is already finalized');
+    const type = dto.communicationType;
+    const platform = dto.communicationPlatform?.trim();
+    const allowed = platformsFor(type);
+    if (!allowed.includes(platform)) throw new BadRequestException('Invalid platform for the selected communication type');
+    let platformOther: string | null = null;
+    if (platform === 'Others') {
+      if (!dto.communicationPlatformOther?.trim()) throw new BadRequestException('Please specify the platform for "Others"');
+      platformOther = dto.communicationPlatformOther.trim();
+    }
+    const updated = await this.prisma.visitPlan.update({
+      where: { id: plan.id },
+      data: { communicationType: type, communicationPlatform: platform, communicationPlatformOther: platformOther },
+    });
+    this.realtime.emitChange('visits', { planId: plan.id });
+    return updated;
+  }
+
+  /** Unable to Call / Text — records a mandatory reason and routes to Next Action (distinct from
+   *  Cancel Plan). Cancellation is finalized when the Next Action is saved. */
+  async callTextUnable(user: RequestUser, id: string, reason: string) {
+    if (!reason?.trim()) throw new BadRequestException('A reason is required');
+    const plan = await this.getPlan(user, id);
+    if (templateFor(plan) !== 'call_appointment') throw new BadRequestException('Not a Call / Text plan');
+    if (plan.status === 'cancelled' || plan.status === 'done') throw new BadRequestException('This plan is already finalized');
+    const updated = await this.prisma.visitPlan.update({
+      where: { id: plan.id },
+      data: { checkinSkippedReason: reason.trim() },
+    });
+    await this.auditPlan(user.id, 'update', plan.id, { changes: ['checkinSkippedReason'], reason: reason.trim(), via: 'call_text_unable' });
+    this.realtime.emitChange('visits', { planId: plan.id });
+    return updated;
+  }
+
+  /** The single Call / Text Next Action mechanism (task + mandatory due date). Saving it finalizes
+   *  the workflow: normal path → status=done (Matrix C ✓ via the synthetic cell); unable path
+   *  (a reason was recorded) → status=cancelled + Matrix C ✕ with the reason. */
+  async callTextNextAction(user: RequestUser, id: string, type: string, at: string) {
+    if (!NEXT_ACTIONS.includes(type as never)) throw new BadRequestException('Invalid next action');
+    const when = at ? new Date(at) : null;
+    if (!when || isNaN(when.getTime())) throw new BadRequestException('A due date is required for Next Action');
+    const plan = await this.getPlan(user, id);
+    if (templateFor(plan) !== 'call_appointment') throw new BadRequestException('Not a Call / Text plan');
+    if (plan.status === 'cancelled' || plan.status === 'done') throw new BadRequestException('This plan is already finalized');
+    const unable = !!plan.checkinSkippedReason;
+    if (!unable && !plan.communicationType) throw new BadRequestException('Record the Call / Text activity first');
+
+    const updated = await this.prisma.visitPlan.update({
+      where: { id: plan.id },
+      data: { nextActionType: type, nextActionAt: when, status: (unable ? 'cancelled' : 'done') as never },
+    });
+    // one canonical follow-up task (same mechanism as the shared workflow — no second task system)
+    await this.prisma.followUpTask.create({
+      data: { agencyId: plan.agencyId, visitPlanId: plan.id, assigneeId: plan.employeeId, createdById: user.id, title: `${type.replace(/_/g, ' ')} — ${plan.agency?.name ?? ''}`.trim(), dueDate: when, status: 'open' },
+    }).catch(() => null);
+
+    // Matrix: unable → explicit C ✕ mark with the reason (the cancelled plan is excluded from the
+    // synthetic cells). Normal completion → C ✓ is driven by the synthetic cell (actionType='call',
+    // status='done'); no explicit mark needed.
+    if (unable) await this.setMatrixMark(user, plan, 'call', 'cancelled', plan.checkinSkippedReason ?? undefined);
+    this.realtime.emitChange('visits', { planId: plan.id, status: updated.status });
+    return updated;
+  }
+
   async updateStatus(user: RequestUser, id: string, dto: UpdatePlanStatusDto) {
     const plan = await this.getPlan(user, id);
-    return this.prisma.visitPlan.update({
+    // #routine-visit-redesign — the generic status endpoint is a known bypass of the staged
+    // workflow (skips Plan/Check-in/Activity/Check-out/Report/Next Action entirely). Blocked for
+    // this template only; every other template keeps the original unrestricted behavior.
+    if (templateFor(plan) === 'routine_visit') {
+      throw new BadRequestException('Visit Agency can only progress through the guided workflow (check-in, activity photo, check-out, report, next action, or Unable to Check-in) — use those actions instead.');
+    }
+    // #call-text-redesign — same protection for Call / Text: no generic status bypass.
+    if (templateFor(plan) === 'call_appointment') {
+      throw new BadRequestException('Call / Text can only progress through the guided workflow (record the Call / Text, report, next action, Cancel Plan, or Unable to Call / Text) — use those actions instead.');
+    }
+    // (ยกเลิกเงื่อนไข check-in + photo — ปิดงานได้เลย)
+    const updated = await this.prisma.visitPlan.update({
       where: { id: plan.id },
       data: { status: dto.status, note: dto.note ?? plan.note },
     });
+    await this.auditPlan(user.id, 'update', plan.id, { changes: ['status'], before: { status: plan.status }, after: { status: dto.status } });
+    this.realtime.emitChange('visits', { planId: plan.id, status: dto.status });
+    return updated;
   }
 
   // ---- เลื่อนการเข้าพบ (พร้อมเหตุผล) ----
   async reschedule(user: RequestUser, id: string, dto: import('./dto/visit.dto').RescheduleDto) {
     const plan = await this.getPlan(user, id);
-    if (plan.checkin) throw new BadRequestException('เยี่ยมไปแล้ว เลื่อนไม่ได้');
-    const stamp = `[เลื่อนนัด ${new Date().toISOString().slice(0, 10)}] ${dto.reason}`;
+    if (plan.checkin) throw new BadRequestException('Already visited — cannot reschedule');
+    const stamp = `[Rescheduled ${new Date().toISOString().slice(0, 10)}] ${dto.reason}`;
     const note = plan.note ? `${plan.note}\n${stamp}` : stamp;
-    return this.prisma.visitPlan.update({
+    const updated = await this.prisma.visitPlan.update({
       where: { id: plan.id },
       data: {
         note,
@@ -191,6 +419,8 @@ export class VisitService {
         ...(dto.newDate ? { planDate: new Date(dto.newDate), status: 'pending' } : { status: 'postponed' }),
       },
     });
+    await this.auditPlan(user.id, 'update', plan.id, { changes: ['reschedule'], reason: dto.reason, newDate: dto.newDate ?? null });
+    return updated;
   }
 
   // ---- อัปโหลดรูปการทำงาน (ไม่ต้อง check-in) ----
@@ -215,50 +445,50 @@ export class VisitService {
     dto: CheckinDto,
     meta?: { ip?: string; userAgent?: string },
   ) {
-    const emp = await this.requireEmployee(user.id);
+    const elevated = this.isElevated(user);
+    const emp = await this.prisma.employee.findUnique({ where: { userId: user.id } });
+    if (!emp && !elevated) throw new ForbiddenException('This account is not linked to a sales employee');
     const plan = await this.prisma.visitPlan.findUnique({
       where: { id: planId },
       include: { agency: true, checkin: true },
     });
-    if (!plan) throw new NotFoundException('ไม่พบแผนการเยี่ยม');
-    if (plan.employeeId !== emp.id) throw new ForbiddenException('ไม่ใช่งานของคุณ');
-    if (plan.checkin) throw new BadRequestException('แผนนี้ check-in ไปแล้ว');
-    if (plan.agency.latitude == null || plan.agency.longitude == null) {
-      throw new BadRequestException('Agency ยังไม่ได้ตั้งพิกัด GPS — ติดต่อแอดมิน');
-    }
+    if (!plan) throw new NotFoundException('Visit plan not found');
+    if (emp && plan.employeeId !== emp.id && !elevated) throw new ForbiddenException('This is not your task');
+    // manager ที่ไม่มี employee ของตัวเอง → บันทึกในนามเซลเจ้าของงาน
+    const actingEmpId = emp?.id ?? plan.employeeId;
+    if (plan.checkin) throw new BadRequestException('This plan is already checked in');
 
     // กันเช็กอินซ้ำร้านเดิมในวันเดียวกัน
     const startOfDay = new Date();
     startOfDay.setHours(0, 0, 0, 0);
     const dup = await this.prisma.visitCheckin.findFirst({
       where: {
-        employeeId: emp.id,
+        employeeId: actingEmpId,
         checkinAt: { gte: startOfDay },
         visitPlan: { agencyId: plan.agencyId },
       },
     });
-    if (dup) throw new BadRequestException('คุณเช็กอินร้านนี้ไปแล้ววันนี้');
+    if (dup) throw new BadRequestException('You already checked in to this agency today');
 
-    const dist = distanceMeters(dto.latitude, dto.longitude, plan.agency.latitude, plan.agency.longitude);
-    // 3 ระดับ
-    let gpsStatus: 'in_area' | 'near' | 'out';
-    if (dist <= this.passRadius) gpsStatus = 'in_area';
-    else if (dist <= this.warnRadius) gpsStatus = 'near';
-    else gpsStatus = 'out';
-    if (gpsStatus === 'out') {
-      throw new BadRequestException(
-        `อยู่ห่างจาก Agency ${dist} เมตร (เกิน ${this.warnRadius} เมตร) — ไม่อนุญาตให้ check-in`,
-      );
+    // GPS ไม่บังคับแล้ว — คำนวณระยะเฉพาะเมื่อมีพิกัดครบทั้งฝั่ง user และ agency
+    const hasGps = dto.latitude != null && dto.longitude != null;
+    const hasAgencyGps = plan.agency.latitude != null && plan.agency.longitude != null;
+    let dist: number | null = null;
+    let gpsStatus: 'in_area' | 'near' | 'out' | 'no_gps' = 'no_gps';
+    if (hasGps && hasAgencyGps) {
+      dist = distanceMeters(dto.latitude!, dto.longitude!, plan.agency.latitude!, plan.agency.longitude!);
+      gpsStatus = dist <= this.passRadius ? 'in_area' : dist <= this.warnRadius ? 'near' : 'out';
     }
+    // ไม่บล็อกการเช็คอินนอกรัศมี/ไม่มี GPS — บันทึกความจริงแล้วให้ manager ตรวจ
 
     const checkin = await this.prisma.visitCheckin.create({
       data: {
         visitPlanId: plan.id,
-        employeeId: emp.id,
-        latitude: dto.latitude,
-        longitude: dto.longitude,
+        employeeId: actingEmpId,
+        latitude: dto.latitude ?? null,
+        longitude: dto.longitude ?? null,
         distanceMeters: dist,
-        withinRadius: gpsStatus === 'in_area',
+        withinRadius: gpsStatus === 'in_area' || gpsStatus === 'no_gps',
         gpsStatus,
         accuracyMeters: dto.accuracy,
         isMockGps: dto.isMock ?? false,
@@ -269,19 +499,285 @@ export class VisitService {
         ipAddress: meta?.ip,
       },
     });
-    await this.prisma.visitPlan.update({ where: { id: plan.id }, data: { status: 'done' } });
-    const warn = gpsStatus === 'near' ? ' (⚠️ ใกล้เคียง นอกรัศมีแม่นยำ)' : '';
-    const mockWarn = dto.isMock ? ' ⚠️ ตรวจพบสัญญาณ Fake GPS' : '';
-    return { ...checkin, message: `Check-in สำเร็จ (ห่าง ${dist} เมตร)${warn}${mockWarn}` };
+    // #visit-agency-redesign — for Visit Agency, check-in no longer finalizes the plan as `done`
+    // (per approved §7B: the Visit Agency cell becomes Done only when the ENTIRE 6-stage workflow
+    // completes — see setNextAction()). Its status stays `pending` through the workflow; the
+    // check-in row's existence is what marks "checked in / on site". Every other template keeps
+    // the original behavior (check-in = done).
+    if (templateFor(plan) !== 'routine_visit') {
+      await this.prisma.visitPlan.update({ where: { id: plan.id }, data: { status: 'done' } });
+    }
+    await this.auditPlan(user.id, 'update', plan.id, { changes: ['checkin'], gpsStatus, distanceMeters: dist, agencyId: plan.agencyId });
+    this.realtime.emitChange('visits', { planId: plan.id, agencyId: plan.agencyId });
+    const warn = gpsStatus === 'near' ? ' (⚠️ nearby, outside the accurate radius)'
+      : gpsStatus === 'out' ? ` (⚠️ over ${this.warnRadius} m away — flagged for manager review)` : '';
+    const mockWarn = dto.isMock ? ' ⚠️ Fake GPS signal detected' : '';
+    const where = dist != null ? ` (${dist} m away)` : ' (no GPS)';
+    return { ...checkin, message: `Check-in successful${where}${warn}${mockWarn}` };
   }
 
-  // ---- Check-out (คำนวณระยะเวลาหน้างาน) ----
+  // ---- Mandatory Report gate (เฟส 1) — ต้องกรอก report ครบก่อน Complete/Check-out ----
+  // ฟิลด์บังคับ: Meeting Summary, Conversation, Result(outcome), Next Action, Photo, GPS check-in
+  static readonly REPORT_GATE_ON = process.env.VISIT_REPORT_GATE !== 'off'; // kill switch ผ่าน env
+
+  async reportStatus(planId: string) {
+    const plan = await this.prisma.visitPlan.findUnique({
+      where: { id: planId },
+      include: {
+        report: { select: { summary: true, conversation: true } },
+        checkin: { select: { id: true, latitude: true, longitude: true, photos: { select: { id: true } } } },
+        workPhotos: { select: { id: true } },
+      },
+    });
+    if (!plan) throw new NotFoundException('Plan not found');
+    // Conversation ผ่านได้ทั้งช่องใน report หรือมี ConversationLog อย่างน้อย 1 รายการ
+    const convCount = await this.prisma.conversationLog.count({ where: { visitPlanId: planId } }).catch(() => 0);
+    // #routine-visit-redesign — Outcome is invisible/background for this template (never shown,
+    // never required); the "Conversation" concept is relabeled to match the Report stage's new
+    // "Result / Next Action" field. Every other template keeps the original 4-item gate unchanged.
+    // #routine-visit-redesign / #call-text-redesign — Outcome is invisible/background for both guided
+    // templates; "Conversation" is relabeled "Result / Next Action". Every other template unchanged.
+    const guided = ['routine_visit', 'call_appointment'].includes(templateFor(plan));
+    // Photo (กล้อง) + GPS (โลเคชั่น) ไม่บังคับแล้ว — เหลือเฉพาะฟิลด์เนื้อหา
+    const items = [
+      { key: 'summary', label: 'Meeting Summary', ok: !!plan.report?.summary?.trim() },
+      { key: 'conversation', label: guided ? 'Result / Next Action' : 'Conversation', ok: !!plan.report?.conversation?.trim() || convCount > 0 },
+      ...(guided ? [] : [{ key: 'result', label: 'Result (Outcome)', ok: !!plan.outcome }]),
+      { key: 'nextAction', label: 'Next Action', ok: !!plan.nextActionType },
+    ];
+    const missing = items.filter((i) => !i.ok).map((i) => i.label);
+    return { enforced: VisitService.REPORT_GATE_ON, complete: missing.length === 0, items, missing };
+  }
+
+  private async assertReportComplete(planId: string) {
+    if (!VisitService.REPORT_GATE_ON) return;
+    const st = await this.reportStatus(planId);
+    if (!st.complete) {
+      throw new BadRequestException({
+        code: 'REPORT_INCOMPLETE',
+        message: `Please complete the report first — missing: ${st.missing.join(', ')}`,
+        missing: st.missing,
+      });
+    }
+  }
+
+  // ── Compliance Engine (เฟส 2) — Pending Report + Plan Validation ──────────
+  // โหมด gate: warn (ค่าเริ่มต้น — เตือนแต่สร้างแผนได้) | block (บล็อกเหมือนเดิม) | off (ไม่ตรวจเลย)
+  static readonly PLAN_GATE_MODE = (process.env.VISIT_PLAN_GATE || 'warn').toLowerCase();
+  static readonly PENDING_WINDOW_DAYS = Number(process.env.VISIT_PENDING_DAYS || 7); // นับ report ค้างย้อนหลังกี่วัน
+
+  /** รายการ report ค้างของพนักงาน (เยี่ยมแล้ว/check-in แล้วแต่ report ไม่ครบ) ในช่วง N วันล่าสุด */
+  async pendingReports(employeeId: string, days = VisitService.PENDING_WINDOW_DAYS) {
+    const since = new Date();
+    since.setDate(since.getDate() - days);
+    const plans = await this.prisma.visitPlan.findMany({
+      where: {
+        employeeId,
+        planDate: { gte: new Date(since.toISOString().slice(0, 10)) },
+        checkin: { isNot: null },
+        status: { notIn: ['cancelled', 'rescheduled'] },
+      },
+      include: {
+        report: { select: { summary: true, conversation: true } },
+        checkin: { select: { latitude: true, longitude: true, photos: { select: { id: true } } } },
+        workPhotos: { select: { id: true } },
+        agency: { select: { name: true } },
+      },
+      orderBy: { planDate: 'desc' },
+      take: 300,
+    });
+    if (!plans.length) return [];
+    const ids = plans.map((p) => p.id);
+    const convGroups = await this.prisma.conversationLog.groupBy({ by: ['visitPlanId'], where: { visitPlanId: { in: ids } }, _count: { _all: true } }).catch(() => [] as any[]);
+    const convMap = new Map<string, number>(convGroups.map((g: any) => [g.visitPlanId, g._count._all]));
+
+    const pending: { planId: string; agency: string; planDate: Date; missing: string[] }[] = [];
+    for (const p of plans) {
+      const missing: string[] = [];
+      const guided = ['routine_visit', 'call_appointment'].includes(templateFor(p));
+      if (!p.report?.summary?.trim()) missing.push('Meeting Summary');
+      if (!p.report?.conversation?.trim() && !(convMap.get(p.id) ?? 0)) missing.push(guided ? 'Result / Next Action' : 'Conversation');
+      // #routine-visit-redesign / #call-text-redesign — Outcome is invisible/background for the guided templates; never flagged.
+      if (!guided && !p.outcome) missing.push('Result');
+      if (!p.nextActionType) missing.push('Next Action');
+      // Photo/GPS ไม่บังคับแล้ว
+      if (missing.length) pending.push({ planId: p.id, agency: p.agency.name, planDate: p.planDate, missing });
+    }
+    return pending;
+  }
+
+  /**
+   * ตรวจ report ค้าง (เฟส 2 สเปก C)
+   *  - warn  (ค่าเริ่มต้น) → คืน payload ไว้เตือน แต่ยังสร้างแผนได้
+   *  - block → โยน error บล็อกการสร้างแผน (พฤติกรรมเดิม)
+   *  - off   → ไม่ตรวจเลย
+   */
+  private async checkPendingReports(employeeId: string) {
+    const mode = VisitService.PLAN_GATE_MODE;
+    if (mode === 'off') return null;
+    // Businessman ไม่อยู่ใต้กฎเรื่องแผนงาน — ไม่ตรวจ ไม่เตือน
+    const emp = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { position: true } });
+    if (isPlanExemptPosition(emp?.position)) return null;
+    const pending = await this.pendingReports(employeeId);
+    if (!pending.length) return null;
+    const payload = {
+      code: 'PENDING_REPORTS',
+      message: `You have ${pending.length} pending report(s). Please complete them.`,
+      pending: pending.map((p) => ({ planId: p.planId, agency: p.agency, missing: p.missing })),
+    };
+    if (mode === 'block') {
+      throw new BadRequestException({ ...payload, message: `${payload.message.replace(/\.$/, '')} before creating a new plan.` });
+    }
+    return payload; // soft warning
+  }
+
+  /** compliance ของ user ปัจจุบัน (หรือ employeeId ที่ manager ระบุ) */
+  async complianceForUser(user: RequestUser, employeeId?: string) {
+    const empId = employeeId || (await this.requireEmployee(user.id)).id;
+    return this.compliance(empId);
+  }
+  async pendingReportsForUser(user: RequestUser, employeeId?: string) {
+    const empId = employeeId || (await this.requireEmployee(user.id)).id;
+    return this.pendingReports(empId);
+  }
+
+  // ── Visit Summary Report (เฟส 4) ──
+  async summaryReport(user: RequestUser, f: { from?: string; to?: string; employeeId?: string; agencyId?: string; result?: string; q?: string }) {
+    const roleFilter = await this.buildRoleFilter(user);
+    // แสดงงานที่วางแผนไว้ทั้งหมด (ไม่บังคับว่าต้อง check-in แล้ว) เพื่อให้เห็นงานประจำวัน
+    // ฟิลด์ที่มาจากการเยี่ยม/รายงานจะเติมให้เมื่อมีข้อมูล
+    const where: any = { ...roleFilter, status: { notIn: ['cancelled'] } };
+    if (f.from || f.to) {
+      where.planDate = {};
+      if (f.from) where.planDate.gte = new Date(f.from);
+      if (f.to) where.planDate.lte = new Date(`${f.to}T23:59:59`);
+    }
+    if (f.employeeId) where.employeeId = f.employeeId;
+    if (f.agencyId) where.agencyId = f.agencyId;
+    if (f.result) where.outcome = f.result;
+
+    const plans = await this.prisma.visitPlan.findMany({
+      where,
+      include: {
+        agency: { select: { id: true, name: true, code: true } },
+        employee: { select: { name: true } },
+        checkin: { select: { checkinAt: true, checkOutAt: true, contactName: true } },
+        report: { select: { summary: true, conversation: true, actionPlan: true, interestLevel: true, newLeads: true, nextVisitDate: true, purposes: true } },
+      },
+      orderBy: { planDate: 'desc' },
+      take: 2000,
+    });
+
+    let rows = plans.map((p) => ({
+      planId: p.id,
+      visitDate: p.checkin?.checkinAt ?? p.planDate,
+      agency: p.agency.name,
+      agencyCode: p.agency.code,
+      sales: p.employee.name,
+      contact: p.checkin?.contactName ?? null,
+      purpose: (p.report?.purposes ?? []).join(', ') || p.actionType || null,
+      conversationSummary: p.report?.summary ?? null,
+      conversation: p.report?.conversation ?? null,
+      result: p.outcome ?? null,
+      nextAction: p.nextActionType ?? null,
+      followUpDate: p.nextActionAt ?? p.report?.nextVisitDate ?? null,
+      interestLevel: p.report?.interestLevel ?? null,
+      newLeads: p.report?.newLeads ?? 0,
+    }));
+    if (f.q) {
+      const q = f.q.toLowerCase();
+      rows = rows.filter((r) => [r.agency, r.sales, r.conversationSummary, r.contact, r.purpose].some((v) => (v ?? '').toLowerCase().includes(q)));
+    }
+    return { total: rows.length, rows };
+  }
+
+  /** Dashboard KPI (เฟส 4) — Planned vs Completed, Pending Reports, No Plan, Completion % */
+  async complianceKpi(user: RequestUser, date?: string) {
+    const roleFilter = await this.buildRoleFilter(user);
+    const day = date ? new Date(date) : new Date();
+    const planDate = new Date(day.toISOString().slice(0, 10));
+
+    const todayPlans = await this.prisma.visitPlan.findMany({
+      where: { ...roleFilter, planDate },
+      include: {
+        report: { select: { summary: true, conversation: true } },
+        checkin: { select: { latitude: true, photos: { select: { id: true } } } },
+        workPhotos: { select: { id: true } },
+      },
+    });
+    const visited = todayPlans.filter((p) => p.checkin);
+    const isComplete = (p: (typeof todayPlans)[number]) =>
+      // Photo/GPS ไม่บังคับแล้ว — นับครบเมื่อมีเนื้อหา report
+      // #routine-visit-redesign / #call-text-redesign — Outcome is invisible/background for the guided templates; not required here.
+      !!p.report?.summary?.trim() && !!p.nextActionType && (['routine_visit', 'call_appointment'].includes(templateFor(p)) || !!p.outcome);
+    const completed = visited.filter(isComplete).length;
+    const plansWithoutReport = visited.length - completed;
+
+    // สรุปข้ามทีม: ใครยังไม่มีแผน / มี report ค้าง
+    const sales = await this.prisma.employee.findMany({
+      where: { isActive: true, userId: { not: null }, position: { in: ['sales', 'closer'] as never } },
+      select: { id: true },
+    });
+    let noPlan = 0, pendingTotal = 0;
+    for (const s of sales) {
+      const has = await this.prisma.visitPlan.count({ where: { employeeId: s.id, planDate } });
+      if (!has) noPlan++;
+      pendingTotal += (await this.pendingReports(s.id)).length;
+    }
+
+    return {
+      date: planDate.toISOString().slice(0, 10),
+      todayPlan: todayPlans.length,
+      completed,
+      pendingReports: pendingTotal,
+      noPlanToday: noPlan,
+      plansWithoutReport,
+      reportCompletionPct: visited.length ? Math.round((completed / visited.length) * 100) : 100,
+    };
+  }
+
+  /** Compliance summary — ใช้ในหน้า dashboard + notification */
+  async compliance(employeeId: string) {
+    const since = new Date();
+    since.setDate(since.getDate() - VisitService.PENDING_WINDOW_DAYS);
+    const [visited, pending] = await Promise.all([
+      this.prisma.visitPlan.count({
+        where: {
+          employeeId,
+          planDate: { gte: new Date(since.toISOString().slice(0, 10)) },
+          checkin: { isNot: null },
+          status: { notIn: ['cancelled', 'rescheduled'] },
+        },
+      }),
+      this.pendingReports(employeeId),
+    ]);
+    const completed = Math.max(0, visited - pending.length);
+    const score = visited > 0 ? Math.round((completed / visited) * 100) : 100;
+    return { windowDays: VisitService.PENDING_WINDOW_DAYS, visited, reported: completed, pendingCount: pending.length, complianceScore: score, pending };
+  }
+
+  // ---- Check-out (= Complete Activity; ต้องมี report ครบ) ----
   async checkout(user: RequestUser, checkinId: string) {
-    const emp = await this.requireEmployee(user.id);
-    const checkin = await this.prisma.visitCheckin.findUnique({ where: { id: checkinId } });
-    if (!checkin) throw new NotFoundException('ไม่พบการ check-in');
-    if (checkin.employeeId !== emp.id) throw new ForbiddenException('ไม่ใช่งานของคุณ');
-    if (checkin.checkOutAt) throw new BadRequestException('เช็กเอาต์ไปแล้ว');
+    const checkin = await this.prisma.visitCheckin.findUnique({
+      where: { id: checkinId },
+      include: { visitPlan: true, photos: { select: { phase: true } } },
+    });
+    if (!checkin) throw new NotFoundException('Check-in not found');
+    if (!this.isElevated(user)) {
+      const emp = await this.requireEmployee(user.id);
+      if (checkin.employeeId !== emp.id) throw new ForbiddenException('This is not your task');
+    }
+    if (checkin.checkOutAt) throw new BadRequestException('Already checked out');
+    // #routine-visit-redesign — Check-out no longer requires the report to be complete for this
+    // template (Report happens AFTER checkout); it requires the Activity photo instead. Every
+    // other template keeps the original report-before-checkout gate, unchanged.
+    if (templateFor(checkin.visitPlan) === 'routine_visit') {
+      if (!checkin.photos.some((ph) => ph.phase === 'activity')) {
+        throw new BadRequestException('Please add at least one Activity photo before checking out');
+      }
+    } else {
+      await this.assertReportComplete(checkin.visitPlanId); // ⭐ gate — unchanged for other templates
+    }
     const now = new Date();
     const minutes = Math.max(1, Math.round((now.getTime() - checkin.checkinAt.getTime()) / 60000));
     return this.prisma.visitCheckin.update({
@@ -321,7 +817,7 @@ export class VisitService {
         agency: { select: { id: true, latitude: true, longitude: true } },
       },
     });
-    if (!plan) throw new NotFoundException('ไม่พบแผน');
+    if (!plan) throw new NotFoundException('Plan not found');
 
     const refLat = plan.agency.latitude;
     const refLng = plan.agency.longitude;
@@ -385,8 +881,8 @@ export class VisitService {
   // ---- Call Confirm — โทรยืนยันนัดหมายวันก่อนเยี่ยม ─────────────────────
   async callConfirm(user: RequestUser, planId: string, dto: import('./dto/visit.dto').CallConfirmDto) {
     const plan = await this.getPlan(user, planId);
-    if (plan.status === 'done') throw new BadRequestException('เข้าเยี่ยมไปแล้ว');
-    if (plan.status === 'cancelled') throw new BadRequestException('แผนนี้ถูกยกเลิกแล้ว');
+    if (plan.status === 'done') throw new BadRequestException('Already visited');
+    if (plan.status === 'cancelled') throw new BadRequestException('This plan is already cancelled');
 
     let newStatus: string = plan.status;
     let rescheduledPlanId: string | null = null;
@@ -403,7 +899,7 @@ export class VisitService {
             employeeId: plan.employeeId,
             planDate: new Date(dto.rescheduledTo),
             status: 'pending',
-            note: `เลื่อนจาก ${plan.planDate.toISOString().slice(0, 10)}`,
+            note: `Rescheduled from ${plan.planDate.toISOString().slice(0, 10)}`,
           },
         });
         rescheduledPlanId = newPlan.id;
@@ -435,9 +931,14 @@ export class VisitService {
   ) {
     const emp = await this.requireEmployee(user.id);
     const checkin = await this.prisma.visitCheckin.findUnique({ where: { id: checkinId } });
-    if (!checkin) throw new NotFoundException('ไม่พบการ check-in');
-    if (checkin.employeeId !== emp.id) throw new ForbiddenException('ไม่ใช่งานของคุณ');
-    return this.prisma.visitCheckin.update({ where: { id: checkinId }, data: dto });
+    if (!checkin) throw new NotFoundException('Check-in not found');
+    if (checkin.employeeId !== emp.id) throw new ForbiddenException('This is not your task');
+    // Explicit field pick — inline body type is not stripped by the global whitelist.
+    const data: { contactName?: string; contactPosition?: string; contactPhone?: string } = {};
+    if (dto.contactName !== undefined) data.contactName = dto.contactName;
+    if (dto.contactPosition !== undefined) data.contactPosition = dto.contactPosition;
+    if (dto.contactPhone !== undefined) data.contactPhone = dto.contactPhone;
+    return this.prisma.visitCheckin.update({ where: { id: checkinId }, data });
   }
 
   // ---- Follow-up tasks ----
@@ -467,7 +968,7 @@ export class VisitService {
   async toggleFollowUp(user: RequestUser, taskId: string) {
     await this.requireEmployee(user.id);
     const t = await this.prisma.followUpTask.findUnique({ where: { id: taskId } });
-    if (!t) throw new NotFoundException('ไม่พบงานติดตาม');
+    if (!t) throw new NotFoundException('Follow-up task not found');
     const done = t.status !== 'done';
     return this.prisma.followUpTask.update({
       where: { id: taskId },
@@ -485,8 +986,8 @@ export class VisitService {
   ) {
     const emp = await this.requireEmployee(user.id);
     const checkin = await this.prisma.visitCheckin.findUnique({ where: { id: checkinId } });
-    if (!checkin) throw new NotFoundException('ไม่พบการ check-in');
-    if (checkin.employeeId !== emp.id) throw new ForbiddenException('ไม่ใช่งานของคุณ');
+    if (!checkin) throw new NotFoundException('Check-in not found');
+    if (checkin.employeeId !== emp.id) throw new ForbiddenException('This is not your task');
 
     // อัปโหลดขึ้น GCS (หรือ local ตอน dev) แล้วเก็บ url
     const url = await this.storage.save(file);
@@ -505,15 +1006,40 @@ export class VisitService {
   // ---- Report ----
   async submitReport(user: RequestUser, planId: string, dto: ReportDto) {
     const plan = await this.getPlan(user, planId);
+    // #routine-visit-redesign — Report completeness is evaluated here, at save time, instead of
+    // at checkout. Discussion/Summary and "Result / Next Action" (stored in the existing
+    // `conversation` column, relabeled on the frontend) are the two mandatory fields. Other
+    // templates are unaffected — they keep the checkout-time gate (see checkout() above).
+    if (templateFor(plan) === 'routine_visit') {
+      const missing: string[] = [];
+      if (!dto.summary?.trim()) missing.push('Discussion / Summary');
+      if (!dto.conversation?.trim()) missing.push('Result / Next Action');
+      if (missing.length) {
+        throw new BadRequestException({ code: 'REPORT_INCOMPLETE', message: `Please complete the report first — missing: ${missing.join(', ')}`, missing });
+      }
+    }
+    // #call-text-redesign — Call / Text report requires Recipient Name + Discussion/Summary +
+    // Result/Next Action (the last stored in the existing `conversation` column). Issue Found optional.
+    if (templateFor(plan) === 'call_appointment') {
+      const missing: string[] = [];
+      if (!dto.recipientName?.trim()) missing.push('Recipient Name');
+      if (!dto.summary?.trim()) missing.push('Discussion / Summary');
+      if (!dto.conversation?.trim()) missing.push('Result / Next Action');
+      if (missing.length) {
+        throw new BadRequestException({ code: 'REPORT_INCOMPLETE', message: `Please complete the report first — missing: ${missing.join(', ')}`, missing });
+      }
+    }
     const data = {
       purposes: dto.purposes,
       visitType: dto.visitType,
       summary: dto.summary,
+      conversation: dto.conversation,
       problems: dto.problems,
       actionPlan: dto.actionPlan,
       interestLevel: dto.interestLevel,
       newLeads: dto.newLeads,
       nextVisitDate: dto.nextVisitDate ? new Date(dto.nextVisitDate) : undefined,
+      recipientName: dto.recipientName, // #call-text-redesign
     };
     return this.prisma.visitReport.upsert({
       where: { visitPlanId: plan.id },
@@ -555,11 +1081,23 @@ export class VisitService {
       from?: string; to?: string; date?: string;
       employeeId?: string; agencyId?: string; status?: string;
       province?: string; agencyLevel?: string; agencyType?: string;
-      closerId?: string;
+      closerId?: string; workflowTemplate?: string;
     },
   ) {
     const roleFilter = await this.buildRoleFilter(user);
     const where: Prisma.VisitPlanWhereInput = { ...roleFilter };
+
+    // #reporting-R1 — template discriminator for the two currently redesigned guided workflows.
+    // Filtering keys on the ACTUAL VisitPlan.workflowTemplate column ONLY — never actionType /
+    // visitType / purposes / text labels / regex inference. Only the two R1-supported templates are
+    // honored; any other value (incl. legacy/other templates not yet in scope) is ignored and behaves
+    // as "All", so a stray query param can never silently drop or reinterpret historical records.
+    const REPORT_TEMPLATE_FILTERS = new Set(['routine_visit', 'call_appointment']);
+    const templateFilter =
+      params.workflowTemplate && REPORT_TEMPLATE_FILTERS.has(params.workflowTemplate)
+        ? params.workflowTemplate
+        : undefined;
+    if (templateFilter) where.workflowTemplate = templateFilter;
 
     if (params.date) {
       where.planDate = new Date(params.date);
@@ -640,7 +1178,28 @@ export class VisitService {
       }
     }
 
-    return plans.map((plan) => {
+    // บทสนทนาที่ sale บันทึกไว้ — อยู่คนละตาราง ต้อง join เอง ไม่งั้นรายงานไม่เห็นสิ่งที่ sale กรอก
+    const planIds = plans.map((p) => p.id);
+    const convs = planIds.length
+      ? await this.prisma.conversationLog.findMany({
+          where: { visitPlanId: { in: planIds } },
+          orderBy: { createdAt: 'desc' },
+        }).catch(() => [] as any[])
+      : [];
+    const authorIds = [...new Set(convs.map((c) => c.authorId).filter(Boolean))];
+    const authors = authorIds.length
+      ? await this.prisma.user.findMany({ where: { id: { in: authorIds } }, select: { id: true, name: true } }).catch(() => [])
+      : [];
+    const authorName = new Map(authors.map((u) => [u.id, u.name]));
+    const convsByPlan = new Map<string, any[]>();
+    for (const c of convs) {
+      if (!c.visitPlanId) continue;
+      const list = convsByPlan.get(c.visitPlanId) ?? [];
+      list.push({ ...c, authorName: authorName.get(c.authorId) ?? '' });
+      convsByPlan.set(c.visitPlanId, list);
+    }
+
+    const planRows = plans.map((plan) => {
       const teamId = (plan.employee as any).teamId as string | null;
       const closer = teamId ? (closersByTeam.get(teamId) ?? null) : null;
       const posmItems = (plan.posmTransactions as any[]).map((tx) => ({
@@ -649,7 +1208,75 @@ export class VisitService {
         unit: tx.posmItem.unit,
       }));
       const { posmTransactions, ...rest } = plan as any;
-      return { ...rest, closer, posmItems };
+      return { ...rest, sourceType: 'plan', closer, posmItems, conversationLogs: convsByPlan.get(plan.id) ?? [] };
+    });
+
+    // #reporting-R1 — appointment-sourced rows are NOT VisitPlan rows and carry no workflowTemplate,
+    // so they can never belong to a specific template. When a template filter is active, suppress them
+    // (a "Visit Agency" / "Call / Text" view must show only matching VisitPlan rows). With no template
+    // filter ("All"), preserve the existing behavior and include appointment check-in rows unchanged.
+    const apptRows = templateFilter ? [] : await this.appointmentCheckinRows(params);
+    return [...planRows, ...apptRows].sort(
+      (a, b) => new Date(b.planDate).getTime() - new Date(a.planDate).getTime(),
+    );
+  }
+
+  /**
+   * การเข้าพบที่เช็คอินจากหน้า Appointments — คนละตารางกับ VisitCheckin
+   * ระบบนั้นบันทึกแค่เวลา ไม่เก็บพิกัด distance/GPS จึงเป็น null (แสดงเป็น n/a)
+   */
+  private async appointmentCheckinRows(params: { from?: string; to?: string; date?: string; agencyId?: string }) {
+    const where: Prisma.AppointmentWhereInput = { checkInAt: { not: null }, deletedAt: null };
+    if (params.date) {
+      where.apptDate = new Date(params.date);
+    } else {
+      const f: Prisma.DateTimeFilter = {};
+      if (params.from) f.gte = new Date(params.from);
+      if (params.to) f.lte = new Date(params.to);
+      if (Object.keys(f).length) where.apptDate = f;
+    }
+    if (params.agencyId) where.agencyId = params.agencyId;
+
+    const appts = await this.prisma.appointment.findMany({
+      where,
+      orderBy: { apptDate: 'desc' },
+      take: 500,
+      include: {
+        agency: { select: { id: true, code: true, name: true, zone: true, province: true, level: true, type: true } },
+        sale: { select: { id: true, name: true } },
+      },
+    }).catch(() => [] as any[]);
+
+    return (appts as any[]).map((a) => {
+      const mins = a.checkInAt && a.checkOutAt
+        ? Math.max(0, Math.round((new Date(a.checkOutAt).getTime() - new Date(a.checkInAt).getTime()) / 60000))
+        : null;
+      return {
+        id: `appt-${a.id}`,
+        sourceType: 'appointment',
+        planDate: a.apptDate,
+        status: a.status === 'completed' ? 'done' : a.status,
+        actionType: 'appointment',
+        note: [a.customerName ? `Customer: ${a.customerName}` : null, a.purpose, a.notes].filter(Boolean).join(' · '),
+        agency: a.agency,
+        employee: { id: a.sale?.id ?? '', code: '', name: a.sale?.name ?? '' },
+        closer: null,
+        checkin: {
+          id: `appt-ci-${a.id}`,
+          checkinAt: a.checkInAt,
+          checkOutAt: a.checkOutAt,
+          durationMinutes: mins,
+          // หน้า Appointments ไม่ได้ขอพิกัดตอนเช็คอิน — ไม่มีข้อมูลให้แสดงจริง ๆ
+          latitude: null, longitude: null, distanceMeters: null, withinRadius: null,
+          contactName: a.receptionName ?? null, contactPosition: null, contactPhone: a.contactPhone ?? null,
+          photos: [],
+        },
+        report: null,
+        workPhotos: [],
+        tasks: [],
+        posmItems: [],
+        conversationLogs: [],
+      };
     });
   }
 

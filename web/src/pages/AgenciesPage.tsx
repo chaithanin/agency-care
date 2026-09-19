@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams} from 'react-router-dom';
 import {
   Alert,
   Box,
   Button,
   Checkbox,
   Chip,
-  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
@@ -22,13 +21,20 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableContainer,
   TableHead,
   TableRow,
+  TableSortLabel,
   TextField,
   Tooltip,
   Typography,
+  useMediaQuery,
+  ToggleButton,
+  ToggleButtonGroup,
 } from '@mui/material';
 import AddAgencyDialog from '../components/AddAgencyDialog';
+import CreateWorkflowDialog from '../components/CreateWorkflowDialog';
+import AccountTreeIcon from '@mui/icons-material/AccountTree';
 import SearchIcon from '@mui/icons-material/Search';
 import ClearIcon from '@mui/icons-material/Clear';
 import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
@@ -39,10 +45,43 @@ import PersonAddIcon from '@mui/icons-material/PersonAdd';
 import DirectionsWalkIcon from '@mui/icons-material/DirectionsWalk';
 import ArticleOutlinedIcon from '@mui/icons-material/ArticleOutlined';
 import MonetizationOnIcon from '@mui/icons-material/MonetizationOn';
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { api, errMsg } from '../api/client';
+import { confirmAction } from '../components/confirm';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
+import ResponsiveFilters from '../components/ResponsiveFilters';
+import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
+import { toast } from '../components/toast';
 import { useT } from '../i18n';
-import { ExportPdfButton } from '../components/ExportPdfButton';
+import { exportAgencyListPdf } from '../utils/exportAgencyPdf';
+import { formatDate, formatDateTime, formatMoney } from '../utils/format';
+import { statusColor, statusLabel } from '../utils/status';
+import DownloadIcon from '@mui/icons-material/Download';
+
+/** ค่าพิเศษของฟิลเตอร์ Seller = agency ที่ยังไม่ได้ assign ใครเลย */
+const SELLER_NONE = '__none__';
+
+/** คอลัมน์ที่คลิกหัวตารางเพื่อเรียงได้ */
+type SortKey =
+  | 'code' | 'name' | 'grade' | 'tags' | 'seller' | 'lastVisit'
+  | 'visits' | 'calls' | 'clients' | 'commission' | 'tier' | 'zone';
+
+function SortHead({ k, label, minWidth, width, align, sortKey, sortDir, onSort }: {
+  k: SortKey; label: string; minWidth: number; width?: number | string; align?: 'center' | 'right';
+  sortKey: SortKey | ''; sortDir: 'asc' | 'desc'; onSort: (k: SortKey) => void;
+}) {
+  const active = sortKey === k;
+  return (
+    <TableCell align={align} sx={{ minWidth, width }} sortDirection={active ? sortDir : false}>
+      <TableSortLabel active={active} direction={active ? sortDir : 'asc'} onClick={() => onSort(k)}>
+        {label}
+      </TableSortLabel>
+    </TableCell>
+  );
+}
 
 interface Agency {
   id: string;
@@ -60,6 +99,7 @@ interface Agency {
   lineId?: string;
   website?: string;
   classification?: string;
+  officeType?: string;
   gradeQuality?: string;
   gradeRelationship?: string;
   priority?: string;
@@ -73,6 +113,9 @@ interface Agency {
   pipelineStage?: string;
   automationPaused?: boolean;
   assignments: { employee: { id: string; name: string; code: string } }[];
+  agreementActive?: boolean | null;
+  agreementExpiry?: string | null;
+  agreementStartDate?: string | null;
   lastVisitDate?: string | null;
   completedVisits?: number;
   callCount?: number;
@@ -93,22 +136,25 @@ interface CommissionRecord {
 function CommissionDialog({ agency, onClose }: { agency: Agency; onClose: () => void }) {
   const [records, setRecords] = useState<CommissionRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [form, setForm] = useState({ type: 'commission', amount: '', periodDate: new Date().toISOString().slice(0, 7) + '-01', description: '' });
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
 
   const load = () => {
-    setLoading(true);
+    setLoading(true); setLoadError(null);
     api.get(`/agencies/${agency.id}/commissions`)
       .then((r) => setRecords(r.data))
-      .catch(() => {})
+      .catch((e) => setLoadError(errMsg(e)))
       .finally(() => setLoading(false));
   };
 
   useEffect(() => { load(); }, [agency.id]);
 
   const save = async () => {
-    if (!form.amount || !form.periodDate) return;
+    if (!form.amount) { setErr('Enter the amount'); return; }
+    if (Number(form.amount) < 0) { setErr('Amount cannot be negative'); return; }
+    if (!form.periodDate) { setErr('Enter the period'); return; }
     setSaving(true); setErr('');
     try {
       await api.post(`/agencies/${agency.id}/commissions`, {
@@ -123,8 +169,11 @@ function CommissionDialog({ agency, onClose }: { agency: Agency; onClose: () => 
   };
 
   const del = async (id: string) => {
-    await api.delete(`/agencies/${agency.id}/commissions/${id}`);
-    load();
+    if (!(await confirmAction({ title: 'Delete this entry?', message: "This can't be undone.", destructive: true }))) return;
+    try {
+      await api.delete(`/agencies/${agency.id}/commissions/${id}`);
+      load();
+    } catch (e) { toast.error(errMsg(e)); }
   };
 
   const totalComm = records.filter((r) => r.type === 'commission').reduce((s, r) => s + Number(r.amount), 0);
@@ -137,11 +186,11 @@ function CommissionDialog({ agency, onClose }: { agency: Agency; onClose: () => 
         <Stack direction="row" spacing={2} mb={2}>
           <Paper variant="outlined" sx={{ p: 1.5, flex: 1, textAlign: 'center' }}>
             <Typography variant="caption" color="text.secondary">Total Commission</Typography>
-            <Typography variant="h6" fontWeight={700} color="success.main">{totalComm.toLocaleString()} ฿</Typography>
+            <Typography variant="h6" fontWeight={700} color="success.main">{formatMoney(totalComm)}</Typography>
           </Paper>
           <Paper variant="outlined" sx={{ p: 1.5, flex: 1, textAlign: 'center' }}>
             <Typography variant="caption" color="text.secondary">Total Bonus</Typography>
-            <Typography variant="h6" fontWeight={700} color="warning.main">{totalBonus.toLocaleString()} ฿</Typography>
+            <Typography variant="h6" fontWeight={700} color="warning.main">{formatMoney(totalBonus)}</Typography>
           </Paper>
         </Stack>
 
@@ -152,9 +201,9 @@ function CommissionDialog({ agency, onClose }: { agency: Agency; onClose: () => 
               <MenuItem value="commission">Commission</MenuItem>
               <MenuItem value="bonus">Bonus</MenuItem>
             </TextField>
-            <TextField size="small" label="Amount (฿)" type="number" value={form.amount}
+            <TextField size="small" label="Amount (THB)" type="number" required inputProps={{ min: 0 }} value={form.amount}
               onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))} sx={{ flex: 1 }} />
-            <TextField size="small" type="date" label="Period" value={form.periodDate}
+            <TextField size="small" type="date" label="Period" required value={form.periodDate}
               onChange={(e) => setForm((f) => ({ ...f, periodDate: e.target.value }))}
               InputLabelProps={{ shrink: true }} />
           </Stack>
@@ -167,36 +216,45 @@ function CommissionDialog({ agency, onClose }: { agency: Agency; onClose: () => 
         </Stack>
 
         <Divider sx={{ mb: 1 }} />
-        {loading && <LinearProgress />}
+        {loading && records.length > 0 && <LinearProgress />}
+        {loadError ? <LoadError what="commission entries" error={loadError} onRetry={load} compact /> : (
+        <TableContainer sx={{ overflowX: 'auto' }}>
         <Table size="small">
           <TableHead>
             <TableRow>
               <TableCell>Period</TableCell>
               <TableCell>Type</TableCell>
-              <TableCell align="right">Amount (฿)</TableCell>
+              <TableCell align="right">Amount</TableCell>
               <TableCell>Remarks</TableCell>
               <TableCell />
             </TableRow>
           </TableHead>
           <TableBody>
+            {loading && records.length === 0 && <TableSkeleton rows={3} cols={5} />}
             {records.map((r) => (
               <TableRow key={r.id}>
-                <TableCell>{r.periodDate?.slice(0, 10)}</TableCell>
+                <TableCell>{formatDate(r.periodDate)}</TableCell>
                 <TableCell><Chip size="small" label={r.type} color={r.type === 'commission' ? 'success' : 'warning'} /></TableCell>
-                <TableCell align="right">{Number(r.amount).toLocaleString()}</TableCell>
+                <TableCell align="right">{formatMoney(r.amount)}</TableCell>
                 <TableCell>{r.description || '—'}</TableCell>
                 <TableCell>
-                  <IconButton size="small" color="error" onClick={() => del(r.id)}>
-                    <Typography fontSize={12}>✕</Typography>
-                  </IconButton>
+                  <Tooltip title="Delete entry">
+                    <IconButton size="small" color="error" aria-label="Delete entry" onClick={() => del(r.id)}>
+                      <Typography fontSize={12}>✕</Typography>
+                    </IconButton>
+                  </Tooltip>
                 </TableCell>
               </TableRow>
             ))}
             {records.length === 0 && !loading && (
-              <TableRow><TableCell colSpan={5} align="center" sx={{ color: 'text.secondary' }}>No records found</TableCell></TableRow>
+              <TableRow><TableCell colSpan={5} sx={{ p: 0 }}>
+                <EmptyState title="No commission or bonus entries yet" message="Add the first entry with the form above." />
+              </TableCell></TableRow>
             )}
           </TableBody>
         </Table>
+        </TableContainer>
+        )}
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Close</Button>
@@ -228,9 +286,6 @@ interface TimelineEvent {
 }
 
 // ── Agency Timeline Dialog ─────────────────────────────────────────────────
-const INTEREST_COLOR: Record<string, 'success' | 'warning' | 'error' | 'default'> = {
-  high: 'success', medium: 'warning', low: 'error',
-};
 
 function TimelineDotIcon({ icon }: { icon?: string }) {
   const sx = { width: 32, height: 32, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 };
@@ -240,21 +295,82 @@ function TimelineDotIcon({ icon }: { icon?: string }) {
   return <Box sx={{ ...sx, bgcolor: 'info.main' }}><DirectionsWalkIcon sx={{ fontSize: 18, color: '#fff' }} /></Box>;
 }
 
-function AgencyTimelineDialog({ agencyId, agencyName, onClose }: { agencyId: string; agencyName: string; onClose: () => void }) {
+function AgencyTimelineDialog({ agencyId, agencyName, onClose, onEdit }: { agencyId: string; agencyName: string; onClose: () => void; onEdit: () => void }) {
   const { t } = useT();
   const [events, setEvents] = useState<TimelineEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
+  const [info, setInfo] = useState<any>(null);
+  const [enrich, setEnrich] = useState({ marketingMaterials: '', promotions: '', groupChatLink: '', agreementStartDate: '', agreementExpiry: '', agreementActive: false });
+  const [savingEnrich, setSavingEnrich] = useState(false);
+  const [agFiles, setAgFiles] = useState<{ name: string; path: string; type?: string; uploadedAt?: string }[]>([]);
+  const [uploadingAg, setUploadingAg] = useState(false);
 
-  useEffect(() => {
-    setLoading(true);
+  const uploadAgreement = async (file: File) => {
+    setUploadingAg(true);
+    try {
+      const fd = new FormData(); fd.append('file', file);
+      const { data } = await api.post(`/agencies/${agencyId}/agreement-file`, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+      setAgFiles(data.agreementFiles ?? []);
+    } catch (e) { toast.error(errMsg(e)); } finally { setUploadingAg(false); }
+  };
+  const removeAgreement = async (path: string) => {
+    if (!(await confirmAction({ title: 'Delete this agreement document?', message: "The file will be removed from this agency. This can't be undone.", destructive: true }))) return;
+    try { const { data } = await api.delete(`/agencies/${agencyId}/agreement-file`, { data: { path } }); setAgFiles(data.agreementFiles ?? []); } catch (e) { toast.error(errMsg(e)); }
+  };
+  const openAgreement = async (path: string) => {
+    // proxy-download (auth-gated) → open the private file as a blob
+    try {
+      const res = await api.get(`/agencies/${agencyId}/agreement-file/download`, { params: { path }, responseType: 'blob' });
+      const url = URL.createObjectURL(res.data as Blob);
+      window.open(url, '_blank');
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) { toast.error(errMsg(e)); }
+  };
+
+  const loadEvents = () => {
+    setLoading(true); setErr('');
     api.get(`/agencies/${agencyId}/timeline`)
-      .then((r) => setEvents(r.data.events))
+      .then((r) => setEvents(Array.isArray(r.data?.events) ? r.data.events : []))
       .catch((e) => setErr(errMsg(e)))
       .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    loadEvents();
+    api.get(`/agencies/${agencyId}`).then((r) => {
+      setInfo(r.data);
+      setEnrich({
+        marketingMaterials: r.data.marketingMaterials ?? '', promotions: r.data.promotions ?? '', groupChatLink: r.data.groupChatLink ?? '',
+        agreementStartDate: r.data.agreementStartDate ? String(r.data.agreementStartDate).slice(0, 10) : '',
+        agreementExpiry: r.data.agreementExpiry ? String(r.data.agreementExpiry).slice(0, 10) : '',
+        agreementActive: !!r.data.agreementActive,
+      });
+      setAgFiles(Array.isArray(r.data.agreementFiles) ? r.data.agreementFiles : []);
+    }).catch(() => {});
   }, [agencyId]);
 
-  const fmtDate = (d: string) => new Date(d).toLocaleDateString('th-TH', { day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const saveEnrich = async () => {
+    setSavingEnrich(true);
+    try {
+      await api.patch(`/agencies/${agencyId}`, {
+        marketingMaterials: enrich.marketingMaterials,
+        promotions: enrich.promotions,
+        groupChatLink: enrich.groupChatLink,
+        agreementStartDate: enrich.agreementStartDate || undefined,
+        agreementExpiry: enrich.agreementExpiry || undefined,
+        // auto-activate the agreement when an expiry date is set
+        agreementActive: enrich.agreementExpiry ? true : enrich.agreementActive,
+      });
+    } catch (e) { toast.error(errMsg(e)); } finally { setSavingEnrich(false); }
+  };
+
+  const mapLink = info?.latitude != null && info?.longitude != null
+    ? `https://www.google.com/maps/search/?api=1&query=${info.latitude},${info.longitude}` : null;
+  const socialLinks: [string, string | null][] = info ? [
+    ['Website', info.website], ['Facebook', info.facebook], ['Instagram', info.instagram],
+    ['TikTok', info.tiktok], ['LinkedIn', info.linkedin], ['Group Chat', enrich.groupChatLink], ['Map', mapLink],
+  ] : [];
 
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="sm" scroll="paper">
@@ -262,10 +378,74 @@ function AgencyTimelineDialog({ agencyId, agencyName, onClose }: { agencyId: str
         <HistoryIcon /> {t('ag.history')} — {agencyName}
       </DialogTitle>
       <DialogContent dividers>
-        {loading && <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}><CircularProgress /></Box>}
-        {err && <Alert severity="error">{err}</Alert>}
-        {!loading && events.length === 0 && (
-          <Typography color="text.secondary" textAlign="center" py={4}>{t('ag.noHistory')}</Typography>
+        {info && (
+          <Box sx={{ mb: 2, p: 1.5, bgcolor: 'action.hover', borderRadius: 2 }}>
+            <Typography variant="subtitle2" fontWeight={700} gutterBottom>Details & Links</Typography>
+            <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mb: 1 }}>
+              {info.nationality && <Chip size="small" label={`Nationality: ${info.nationality}`} />}
+              {info.phone && <Chip size="small" label={`📞 ${info.phone}`} />}
+              {info.email && <Chip size="small" label={`✉ ${info.email}`} />}
+              {info.managerName && <Chip size="small" label={`Manager: ${info.managerName}`} />}
+              {info.totalUnitsSold != null && <Chip size="small" color="success" label={`Total sold: ${info.totalUnitsSold} units`} />}
+              {info.paidAds && <Chip size="small" color="error" label="Paid Ads" />}
+              {info.agreementActive && <Chip size="small" color="primary" label={`Agreement until ${formatDate(info.agreementExpiry)}`} />}
+            </Stack>
+            <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mb: 1 }}>
+              {socialLinks.filter(([, url]) => url).map(([label, url]) => (
+                <Chip key={label} size="small" variant="outlined" color="info" clickable component="a" href={url as string} target="_blank" label={label} />
+              ))}
+            </Stack>
+            <Stack spacing={1} sx={{ mt: 1 }}>
+              <TextField size="small" label="Marketing materials provided" value={enrich.marketingMaterials} onChange={(e) => setEnrich({ ...enrich, marketingMaterials: e.target.value })} fullWidth multiline />
+              <TextField size="small" label="Current promotions / offers" value={enrich.promotions} onChange={(e) => setEnrich({ ...enrich, promotions: e.target.value })} fullWidth multiline />
+              <TextField size="small" label="Group chat link (LINE/WhatsApp)" value={enrich.groupChatLink} onChange={(e) => setEnrich({ ...enrich, groupChatLink: e.target.value })} fullWidth />
+              <Divider textAlign="left"><Typography variant="caption">Agreement</Typography></Divider>
+              <Stack direction="row" spacing={1}>
+                <TextField size="small" type="date" label="Agreement Start Date" value={enrich.agreementStartDate} onChange={(e) => setEnrich({ ...enrich, agreementStartDate: e.target.value })} InputLabelProps={{ shrink: true }} sx={{ flex: 1 }} />
+                <TextField size="small" type="date" label="Agreement Expiry Date" value={enrich.agreementExpiry} onChange={(e) => setEnrich({ ...enrich, agreementExpiry: e.target.value })} InputLabelProps={{ shrink: true }} sx={{ flex: 1 }} />
+              </Stack>
+              {(() => {
+                const cd = agreementCountdown(enrich.agreementExpiry, true);
+                if (!cd) return enrich.agreementExpiry ? <Typography variant="caption" color="success.main">✓ Agreement not yet in warning period (more than 60 days left)</Typography> : null;
+                const pct = Math.max(0, Math.min(100, (cd.days / 60) * 100));
+                return (
+                  <Box>
+                    <Stack direction="row" justifyContent="space-between"><Typography variant="caption" color={`${cd.color}.main`} fontWeight={700}>{cd.label}</Typography><Typography variant="caption" color="text.secondary">Alert sales at 30/15/7 days</Typography></Stack>
+                    <LinearProgress variant="determinate" value={pct} color={cd.color === 'default' ? 'info' : cd.color} sx={{ height: 8, borderRadius: 4, mt: 0.5 }} />
+                  </Box>
+                );
+              })()}
+              {/* Agreement documents (upload) */}
+              <Box>
+                <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.5 }}>
+                  <Typography variant="caption" fontWeight={600}>Agreement Documents</Typography>
+                  <Button component="label" size="small" variant="outlined" disabled={uploadingAg}>
+                    {uploadingAg ? 'Uploading…' : '+ Upload File'}
+                    <input hidden type="file" accept="application/pdf,image/*,.doc,.docx" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadAgreement(f); e.currentTarget.value = ''; }} />
+                  </Button>
+                </Stack>
+                {agFiles.length === 0
+                  ? <Typography variant="caption" color="text.disabled">No documents yet</Typography>
+                  : (
+                    <Stack spacing={0.5}>
+                      {agFiles.map((f) => (
+                        <Stack key={f.path} direction="row" alignItems="center" spacing={1} justifyContent="space-between">
+                          <Chip size="small" variant="outlined" color="primary" clickable onClick={() => openAgreement(f.path)}
+                            label={`📎 ${f.name}`} sx={{ maxWidth: 260 }} />
+                          <Button size="small" color="error" onClick={() => removeAgreement(f.path)}>Delete</Button>
+                        </Stack>
+                      ))}
+                    </Stack>
+                  )}
+              </Box>
+              <Button size="small" variant="outlined" onClick={saveEnrich} disabled={savingEnrich} sx={{ alignSelf: 'flex-start' }}>{savingEnrich ? 'Saving…' : 'Save'}</Button>
+            </Stack>
+          </Box>
+        )}
+        {loading && <ListSkeleton rows={4} />}
+        {err && !loading && <LoadError what="agency history" error={err} onRetry={loadEvents} compact />}
+        {!loading && !err && events.length === 0 && (
+          <EmptyState icon={<HistoryIcon />} title={t('ag.noHistory')} message="Visits, calls and changes for this agency are recorded here automatically." />
         )}
         {events.map((ev, i) => (
           <Box key={i} sx={{ display: 'flex', gap: 2, mb: 2 }}>
@@ -281,7 +461,7 @@ function AgencyTimelineDialog({ agencyId, agencyName, onClose }: { agencyId: str
               <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
                 <Typography variant="body2" fontWeight={700}>{ev.description}</Typography>
                 <Typography variant="caption" color="text.disabled" sx={{ whiteSpace: 'nowrap', ml: 1 }}>
-                  {fmtDate(ev.date)}
+                  {formatDateTime(ev.date)}
                 </Typography>
               </Stack>
               {ev.actor && (
@@ -290,7 +470,7 @@ function AgencyTimelineDialog({ agencyId, agencyName, onClose }: { agencyId: str
               {ev.type === 'visit' && ev.metadata && (
                 <Stack direction="row" spacing={0.5} mt={0.5} flexWrap="wrap" useFlexGap>
                   {ev.metadata.interestLevel && (
-                    <Chip size="small" color={INTEREST_COLOR[ev.metadata.interestLevel] ?? 'default'}
+                    <Chip size="small" color={statusColor(ev.metadata.interestLevel, 'interest')}
                       label={`${t('ag.interest')}: ${ev.metadata.interestLevel}`} />
                   )}
                   {(ev.metadata.newLeads ?? 0) > 0 && (
@@ -318,37 +498,51 @@ function AgencyTimelineDialog({ agencyId, agencyName, onClose }: { agencyId: str
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>{t('common.close')}</Button>
+        <Button variant="contained" startIcon={<EditNoteIcon />} onClick={onEdit}>{t('common.edit')}</Button>
       </DialogActions>
     </Dialog>
   );
 }
 
-const STAGES = ['new', 'prospect', 'onboarding', 'active', 'grade_a', 'at_risk', 'inactive'];
-const TIERS = ['platinum', 'gold', 'silver', 'bronze', 'new'];
+// Office presence categorisation (Agency.officeType). null = not yet set.
+const OFFICE_FILTERS: { value: string; label: string }[] = [
+  { value: 'physical_office', label: 'Office' },
+  { value: 'booth', label: 'Booth' },
+  { value: 'non_physical', label: 'No Office' },
+  { value: '__none__', label: 'Not set' },
+];
+const OFFICE_LABEL: Record<string, string> = { physical_office: 'Office', booth: 'Booth', non_physical: 'No Office' };
+const officeChipColor = (v?: string): 'success' | 'warning' | 'default' =>
+  v === 'physical_office' ? 'success' : v === 'booth' ? 'warning' : 'default';
 
-const tierColor = (t?: string) =>
-  t === 'platinum' ? 'secondary' : t === 'gold' ? 'warning' : t === 'new' ? 'info' : 'default';
-
-const stageColor = (s?: string): 'default' | 'primary' | 'secondary' | 'error' | 'info' | 'success' | 'warning' => {
-  if (s === 'active') return 'success';
-  if (s === 'prospect') return 'info';
-  if (s === 'onboarding') return 'secondary';
-  if (s === 'grade_a') return 'primary';
-  if (s === 'at_risk') return 'warning';
-  if (s === 'new') return 'default';
-  if (s === 'inactive') return 'default';
-  return 'default';
-};
+// Agreement countdown — starts warning at 60 days; red <7, orange <15, warning <30.
+function agreementCountdown(expiry?: string | null, active?: boolean | null):
+  { days: number; color: 'error' | 'warning' | 'info' | 'default'; label: string } | null {
+  if (!expiry || active === false) return null;
+  const days = Math.ceil((new Date(expiry).getTime() - Date.now()) / 86400000);
+  if (days < 0) return { days, color: 'error', label: `⚠ Agreement expired ${-days} days ago` };
+  if (days > 60) return null;
+  const color = days <= 7 ? 'error' : days <= 15 ? 'warning' : days <= 30 ? 'warning' : 'info';
+  return { days, color, label: `📄 Agreement: ${days} days left` };
+}
 
 interface EmpOpt { id: string; code: string; name: string; }
 
 export default function AgenciesPage() {
   const { t } = useT();
+  const isMobile = useMediaQuery('(max-width:600px)');
   const navigate = useNavigate();
   const [rows, setRows] = useState<Agency[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [employees, setEmployees] = useState<EmpOpt[]>([]);
   const [open, setOpen] = useState(false);
   const [editFor, setEditFor] = useState<Agency | null>(null); // null = create new
+  // เปิดฟอร์มสร้างจากเมนู + Create (?new=1)
+  const [spNew, setSpNew] = useSearchParams();
+  useEffect(() => {
+    if (spNew.get('new') === '1') { setEditFor(null); setOpen(true); const n = new URLSearchParams(spNew); n.delete('new'); setSpNew(n, { replace: true }); }
+  }, [spNew, setSpNew]);
   // assign dialog
   const [assignFor, setAssignFor] = useState<Agency | null>(null);
   const [assignEmp, setAssignEmp] = useState('');
@@ -359,33 +553,51 @@ export default function AgenciesPage() {
   const [gpsErr, setGpsErr] = useState('');
 
   // tier/stage dialog
-  const [tierFor, setTierFor] = useState<Agency | null>(null);
 
   // timeline dialog
   const [timelineFor, setTimelineFor] = useState<Agency | null>(null);
 
   // commission dialog
   const [commissionFor, setCommissionFor] = useState<Agency | null>(null);
+  const [workflowFor, setWorkflowFor] = useState<Agency | null>(null);
 
-  // bulk geocode
-  const [geocoding, setGeocoding] = useState(false);
   const [geoResult, setGeoResult] = useState('');
 
   // ── Search / Filter ───────────────────────────────────────────────────────
   const [filterQ, setFilterQ] = useState('');
   const [filterGrade, setFilterGrade] = useState('');
-  const [filterZone, setFilterZone] = useState('');
+  const [filterOffice, setFilterOffice] = useState('');
   const [filterSeller, setFilterSeller] = useState('');
   const [filterClassification, setFilterClassification] = useState('');
+  const [filterStatus, setFilterStatus] = useState('');
+  // ค้นในช่อง tag/note โดยเฉพาะ — คั่นด้วย , = ทุกคำต้องเจอ (สเปก: search by 1 tag or few tags)
+  const [filterTags, setFilterTags] = useState('');
+  // stage มาจาก URL ?stage= (คลิกจากหน้า Pipeline funnel)
+  const [filterStage, setFilterStage] = useState(() => new URLSearchParams(window.location.search).get('stage') ?? '');
 
-  const clearFilters = () => { setFilterQ(''); setFilterGrade(''); setFilterZone(''); setFilterSeller(''); setFilterClassification(''); };
-  const hasFilter = !!(filterQ || filterGrade || filterZone || filterSeller || filterClassification);
+  const clearFilters = () => {
+    setFilterQ(''); setFilterGrade(''); setFilterOffice(''); setFilterSeller(''); setFilterClassification(''); setFilterStatus(''); setFilterTags(''); setFilterStage('');
+  };
+  const selectFilterCount = [filterStatus, filterOffice, filterGrade, filterClassification, filterSeller, filterStage].filter(Boolean).length;
+  const clearSelectFilters = () => {
+    setFilterStatus(''); setFilterOffice(''); setFilterGrade(''); setFilterClassification(''); setFilterSeller(''); setFilterStage('');
+  };
+  const hasFilter = !!(filterQ || filterGrade || filterOffice || filterSeller || filterClassification || filterStatus || filterTags || filterStage);
 
-  // unique zones from loaded data
-  const zoneOptions = useMemo(
-    () => [...new Set(rows.map((r) => r.zone).filter(Boolean))].sort() as string[],
-    [rows],
-  );
+  // ── Sort (คลิกหัวคอลัมน์ → น้อยไปมาก / มากไปน้อย) ─────────────────────────
+  const [sortKey, setSortKey] = useState<SortKey | ''>('');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const toggleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      // asc → desc → ปิด sort (กลับไปลำดับเดิมจาก server)
+      if (sortDir === 'asc') setSortDir('desc');
+      else { setSortKey(''); setSortDir('asc'); }
+    } else { setSortKey(key); setSortDir('asc'); }
+  };
+
+  // ส่งให้ <SortHead> ทุกตัว — นิยามไว้นอก component กัน remount ทุกครั้งที่พิมพ์ค้นหา
+  const sortProps = { sortKey, sortDir, onSort: toggleSort };
+
   // unique grade values
   const gradeOptions = useMemo(
     () => [...new Set(rows.map((r) => r.gradeRelationship).filter(Boolean))].sort() as string[],
@@ -397,17 +609,80 @@ export default function AgenciesPage() {
     [rows],
   );
 
+  // ค่าที่ใช้เรียงของแต่ละคอลัมน์ — ตรงกับที่แสดงในตาราง
+  const sortValue = (a: Agency, key: SortKey): string | number => {
+    switch (key) {
+      case 'code': return a.code ?? '';
+      case 'name': return a.name ?? '';
+      case 'grade': return a.gradeRelationship ?? '';
+      case 'tags': return (a.tags ?? '').split(',').map((s) => s.trim()).filter(Boolean).join(', ');
+      case 'seller': return (a.assignments ?? []).filter((x) => x.employee).map((x) => x.employee.name).sort().join(', ');
+      case 'lastVisit': return a.lastVisitDate ?? '';
+      case 'visits': return a.completedVisits ?? 0;
+      case 'calls': return a.callCount ?? 0;
+      case 'clients': return a.appointmentCount ?? 0;
+      case 'commission': return (a.totalCommission ?? 0) + (a.totalBonus ?? 0);
+      case 'tier': return `${a.tier ?? 'gold'} ${a.pipelineStage ?? 'active'}`;
+      case 'zone': return a.zone ?? '';
+      default: return '';
+    }
+  };
+
+  // Closer เห็นของทั้งทีม — ให้แยกดูได้ว่าอันไหนของตัวเอง อันไหนของลูกทีม
+  const [ownerScope, setOwnerScope] = useState<'all' | 'mine' | 'team'>('all');
+  const hasTeamRows = useMemo(
+    () => rows.some((a) => (a as any).ownership === 'mine') && rows.some((a) => (a as any).ownership === 'team'),
+    [rows],
+  );
+
   const filtered = useMemo(() => {
-    const q = filterQ.toLowerCase().trim();
+    // Multi-word search (every word must match) across all fields + tags + assigned seller names
+    const words = filterQ.toLowerCase().split(/\s+/).filter(Boolean);
+    // ค้น tag/note หลายคำ คั่นด้วย , — ทุกคำต้องเจอในช่อง tags
+    const tagWords = filterTags.toLowerCase().split(',').map((w) => w.trim()).filter(Boolean);
     return rows.filter((a) => {
-      if (q && !a.name.toLowerCase().includes(q) && !a.code.toLowerCase().includes(q) && !(a.tags ?? '').toLowerCase().includes(q)) return false;
+      if (ownerScope !== 'all' && (a as any).ownership !== ownerScope) return false;
+      if (words.length) {
+        const hay = [
+          a.name, a.code, a.tags, a.zone, a.province, a.address, a.phone, a.email,
+          a.ownerName, a.managerName, a.gradeRelationship, a.gradeQuality, a.classification,
+          a.tier, a.pipelineStage, a.source, a.remark, a.website, a.lineId,
+          ...(a.assignments ?? []).map((x) => x.employee?.name),
+        ].filter(Boolean).join(' ').toLowerCase();
+        if (!words.every((w) => hay.includes(w))) return false;
+      }
+      if (tagWords.length) {
+        const tagHay = (a.tags ?? '').toLowerCase();
+        if (!tagWords.every((w) => tagHay.includes(w))) return false;
+      }
+      if (filterStatus && a.status !== filterStatus) return false;
       if (filterGrade && a.gradeRelationship !== filterGrade) return false;
-      if (filterZone && a.zone !== filterZone) return false;
-      if (filterSeller && !a.assignments.some((x) => x.employee.id === filterSeller)) return false;
+      if (filterOffice) { if (filterOffice === '__none__') { if (a.officeType) return false; } else if (a.officeType !== filterOffice) return false; }
+      if (filterSeller === SELLER_NONE) {
+        if ((a.assignments ?? []).some((x) => x.employee)) return false; // ยังไม่ได้ assign seller เท่านั้น
+      } else if (filterSeller && !(a.assignments ?? []).some((x) => x.employee?.id === filterSeller)) return false;
       if (filterClassification && a.classification !== filterClassification) return false;
+      if (filterStage && (a.pipelineStage ?? 'active') !== filterStage) return false;
       return true;
     });
-  }, [rows, filterQ, filterGrade, filterZone, filterSeller, filterClassification]);
+  }, [rows, ownerScope, filterQ, filterGrade, filterOffice, filterSeller, filterClassification, filterStatus, filterTags, filterStage]);
+
+  const sorted = useMemo(() => {
+    if (!sortKey) return filtered;
+    const dir = sortDir === 'asc' ? 1 : -1;
+    return [...filtered].sort((x, y) => {
+      const vx = sortValue(x, sortKey);
+      const vy = sortValue(y, sortKey);
+      // ค่าว่าง (— ในตาราง) ไปท้ายเสมอ ไม่ว่าจะเรียงทางไหน
+      const ex = vx === '' || vx === null || vx === undefined;
+      const ey = vy === '' || vy === null || vy === undefined;
+      if (ex && ey) return 0;
+      if (ex) return 1;
+      if (ey) return -1;
+      if (typeof vx === 'number' && typeof vy === 'number') return (vx - vy) * dir;
+      return String(vx).localeCompare(String(vy), undefined, { numeric: true, sensitivity: 'base' }) * dir;
+    });
+  }, [filtered, sortKey, sortDir]);
   // ─────────────────────────────────────────────────────────────────────────
 
   // ── Multi-select & Bulk Plan ───────────────────────────────────────────────
@@ -420,6 +695,35 @@ export default function AgenciesPage() {
 
   const toggleSelect = (id: string) =>
     setSelectedIds((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
+
+  // ── Pagination (10/20/50/100/all) ──────────────────────────────────────────
+  const [pageSize, setPageSize] = useState<number | 'all'>(20);
+  const [page, setPage] = useState(0);
+  useEffect(() => { setPage(0); }, [pageSize, filterQ, filtered.length]);
+  const totalPages = pageSize === 'all' ? 1 : Math.max(1, Math.ceil(sorted.length / pageSize));
+  const paged = useMemo(
+    () => (pageSize === 'all' ? sorted : sorted.slice(page * pageSize, (page + 1) * pageSize)),
+    [sorted, page, pageSize],
+  );
+
+  const handleExportPdf = () => {
+    exportAgencyListPdf(
+      sorted.map((a) => ({
+        code: a.code,
+        name: a.name,
+        status: a.status === 'inactive' ? 'Inactive' : 'Active',
+        language: a.classification ?? '',
+        grade: a.gradeRelationship ?? '',
+        province: a.province ?? '',
+        phone: a.phone ?? '',
+        email: a.email ?? '',
+        contact: a.ownerName ?? '',
+        office: a.officeType ? (OFFICE_LABEL[a.officeType] ?? a.officeType) : '',
+        seller: (a.assignments ?? []).filter((x) => x.employee).map((x) => x.employee.name).join(', '),
+      })),
+      'agencies', 'Agency List', { showSeller: true },
+    );
+  };
 
   const allFilteredSelected = filtered.length > 0 && filtered.every((a) => selectedIds.has(a.id));
   const someFilteredSelected = filtered.some((a) => selectedIds.has(a.id));
@@ -490,10 +794,21 @@ export default function AgenciesPage() {
   };
   // ──────────────────────────────────────────────────────────────────────────
 
-  const load = () => api.get('/agencies').then((r) => setRows(r.data));
+  const load = () => {
+    setLoadError(null);
+    return api.get('/agencies')
+      .then((r) => setRows(r.data))
+      .catch((e) => {
+        const m = errMsg(e) || 'Failed to load agencies — please refresh.';
+        // a failed refresh keeps the list that is already on screen; only a first load shows the error state
+        if (rows.length) toast.error(m); else setLoadError(m);
+      })
+      .finally(() => setLoading(false));
+  };
+  const retryLoad = () => { setLoading(true); load(); };
   useEffect(() => {
     load();
-    api.get('/employees').then((r) => setEmployees(r.data));
+    api.get('/employees').then((r) => setEmployees(r.data)).catch(() => {});
   }, []);
 
   const openCreate = () => {
@@ -511,13 +826,20 @@ export default function AgenciesPage() {
     try {
       await api.post('/assignments', { agencyId: assignFor.id, employeeId: assignEmp });
       setAssignFor(null); setAssignEmp(''); load();
-    } catch (e) { console.error(errMsg(e)); }
+    } catch (e) { toast.error(errMsg(e)); }
   };
 
   const doUnassign = async (agencyId: string, employeeId: string) => {
-    if (!window.confirm(t('ag.confirmUnassign'))) return;
-    await api.delete('/assignments', { data: { agencyId, employeeId } });
-    load();
+    if (!(await confirmAction({
+      title: 'Remove this seller from the agency?',
+      message: t('ag.confirmUnassign'),
+      confirmLabel: 'Remove',
+      destructive: true,
+    }))) return;
+    try {
+      await api.delete('/assignments', { data: { agencyId, employeeId } });
+      load();
+    } catch (e) { toast.error(errMsg(e)); }
   };
 
   const parseCoords = (text: string) => {
@@ -532,42 +854,28 @@ export default function AgenciesPage() {
     return { lat, lng };
   };
 
-  const runGeocode = async () => {
-    if (!window.confirm(t('ag.confirmGeocode'))) return;
-    setGeocoding(true); setGeoResult('');
-    try {
-      const { data } = await api.post('/agencies/geocode', null, { params: { limit: 50 } });
-      setGeoResult(`${t('ag.geocodeOk')} ${data.found}/${data.processed} · ${t('ag.geocodeRemaining')} ${data.remaining} ${t('ag.geocodeShops')}`);
-      load();
-    } catch (e) { setGeoResult(errMsg(e)); } finally { setGeocoding(false); }
-  };
-
   const saveGps = async () => {
     if (!gpsFor) return; setGpsErr('');
     const c = parseCoords(gpsText);
     if (!c) { setGpsErr(t('ag.gpsParseErr')); return; }
-    await api.patch(`/agencies/${gpsFor.id}`, { latitude: c.lat, longitude: c.lng });
-    setGpsFor(null); setGpsText(''); load();
+    try {
+      await api.patch(`/agencies/${gpsFor.id}`, { latitude: c.lat, longitude: c.lng });
+      setGpsFor(null); setGpsText(''); load();
+    } catch (e) { setGpsErr(errMsg(e)); }
   };
 
-  const saveTier = async () => {
-    if (!tierFor) return;
-    await api.patch(`/agencies/${tierFor.id}`, { tier: tierFor.tier, pipelineStage: tierFor.pipelineStage });
-    setTierFor(null); load();
-  };
 
   return (
     <Box>
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2}>
         <Typography variant="h5" fontWeight={700}>{t('page.agencies')}</Typography>
         <Stack direction="row" spacing={1}>
-          <Button variant="outlined" onClick={runGeocode} disabled={geocoding}>
-            {geocoding ? t('ag.geocoding') : t('ag.geocode')}
-          </Button>
           <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={() => { setImportMsg(''); setImportErr(''); setImportRows([]); setImportOpen(true); }}>
             Import CSV
           </Button>
-          <ExportPdfButton tableId="agencies-table" filename="agencies" title="Agencies" size="small" variant="outlined" />
+          <Button variant="outlined" size="small" startIcon={<DownloadIcon />} onClick={handleExportPdf}>
+            Export PDF
+          </Button>
           <Button variant="contained" onClick={openCreate}>{t('ag.add')}</Button>
         </Stack>
       </Stack>
@@ -577,33 +885,46 @@ export default function AgenciesPage() {
       {/* ── Filter bar ── */}
       <Paper sx={{ p: 1.5, mb: 1.5 }}>
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
+          {/* โผล่เฉพาะตอนที่เห็นทั้งของตัวเองและของลูกทีม (เช่น Closer) */}
+          {hasTeamRows && (
+            <ToggleButtonGroup size="small" exclusive value={ownerScope}
+              onChange={(_e: unknown, v: 'all' | 'mine' | 'team' | null) => v && setOwnerScope(v)}>
+              <ToggleButton value="all" sx={{ px: 1.5, fontWeight: 700 }}>All</ToggleButton>
+              <ToggleButton value="mine" sx={{ px: 1.5, fontWeight: 700 }}>Mine</ToggleButton>
+              <ToggleButton value="team" sx={{ px: 1.5, fontWeight: 700 }}>My team</ToggleButton>
+            </ToggleButtonGroup>
+          )}
           <TextField
-            size="small" placeholder={t('ag.searchPh')}
+            size="small" placeholder="Search everything — multiple words at once (name/code/tag/seller/zone/phone/project)"
             value={filterQ} onChange={(e) => setFilterQ(e.target.value)}
-            sx={{ minWidth: 220 }}
+            sx={{ minWidth: { xs: '100%', sm: 320 } }}
             InputProps={{
               startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>,
               endAdornment: filterQ ? (
                 <InputAdornment position="end">
-                  <IconButton size="small" onClick={() => setFilterQ('')}><ClearIcon fontSize="small" /></IconButton>
+                  <IconButton size="small" aria-label="Clear search" onClick={() => setFilterQ('')}><ClearIcon fontSize="small" /></IconButton>
                 </InputAdornment>
               ) : undefined,
             }}
           />
+          {/* UX-012 — on small screens these selects move into a Filters bottom sheet */}
+          <ResponsiveFilters activeCount={selectFilterCount} onClear={clearSelectFilters}>
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ display: { xs: 'flex', md: 'contents' } }}>
+          <TextField select size="small" label={t('c.status')} value={filterStatus}
+            onChange={(e) => setFilterStatus(e.target.value)} sx={{ minWidth: 130 }}>
+            <MenuItem value="">{t('c.all')}</MenuItem>
+            <MenuItem value="active">🟢 Active</MenuItem>
+            <MenuItem value="inactive">⚫ Inactive</MenuItem>
+          </TextField>
+          <TextField select size="small" label="Office" value={filterOffice}
+            onChange={(e) => setFilterOffice(e.target.value)} sx={{ minWidth: 130 }}>
+            <MenuItem value="">{t('c.all')}</MenuItem>
+            {OFFICE_FILTERS.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
+          </TextField>
           <TextField select size="small" label={t('ag.filterGrade')} value={filterGrade}
             onChange={(e) => setFilterGrade(e.target.value)} sx={{ minWidth: 130 }}>
             <MenuItem value="">{t('c.all')}</MenuItem>
             {gradeOptions.map((g) => <MenuItem key={g} value={g}>{g}</MenuItem>)}
-          </TextField>
-          <TextField select size="small" label={t('c.zone')} value={filterZone}
-            onChange={(e) => setFilterZone(e.target.value)} sx={{ minWidth: 150 }}>
-            <MenuItem value="">{t('c.all')}</MenuItem>
-            {zoneOptions.map((z) => <MenuItem key={z} value={z}>{z}</MenuItem>)}
-          </TextField>
-          <TextField select size="small" label={t('c.seller')} value={filterSeller}
-            onChange={(e) => setFilterSeller(e.target.value)} sx={{ minWidth: 160 }}>
-            <MenuItem value="">{t('c.all')}</MenuItem>
-            {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name}</MenuItem>)}
           </TextField>
           {classificationOptions.length > 0 && (
             <TextField select size="small" label={t('ag.classification')} value={filterClassification}
@@ -612,19 +933,158 @@ export default function AgenciesPage() {
               {classificationOptions.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
             </TextField>
           )}
+          <TextField select size="small" label={t('c.seller')} value={filterSeller}
+            onChange={(e) => setFilterSeller(e.target.value)} sx={{ minWidth: 160 }}>
+            <MenuItem value="">{t('c.all')}</MenuItem>
+            <MenuItem value={SELLER_NONE}>
+              <em>NONE — no seller assigned</em>
+            </MenuItem>
+            {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name}</MenuItem>)}
+          </TextField>
+          </Stack>
+          </ResponsiveFilters>
           {hasFilter && (
             <Button size="small" variant="outlined" color="inherit" startIcon={<ClearIcon />} onClick={clearFilters}>
               {t('ag.clearFilter')}
             </Button>
           )}
-          <Typography variant="caption" color="text.secondary" sx={{ ml: 'auto' }}>
-            {filtered.length} / {rows.length} {t('c.agencies')}
-          </Typography>
+          <Stack direction="row" spacing={1} alignItems="center" sx={{ ml: 'auto' }}>
+            <Typography variant="caption" color="text.secondary">
+              {filtered.length} / {rows.length} {t('c.agencies')}
+            </Typography>
+            <TextField select size="small" label="Show" value={String(pageSize)}
+              onChange={(e) => setPageSize(e.target.value === 'all' ? 'all' : Number(e.target.value))} sx={{ width: 96 }}>
+              {['10', '20', '50', '100', 'all'].map((n) => <MenuItem key={n} value={n}>{n === 'all' ? 'All' : n}</MenuItem>)}
+            </TextField>
+            {pageSize !== 'all' && filtered.length > (pageSize as number) && (
+              <Stack direction="row" spacing={0.3} alignItems="center">
+                <IconButton size="small" aria-label="Previous page" disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}><ChevronLeftIcon fontSize="small" /></IconButton>
+                <Typography variant="caption" sx={{ minWidth: 44, textAlign: 'center' }}>{page + 1}/{totalPages}</Typography>
+                <IconButton size="small" aria-label="Next page" disabled={page >= totalPages - 1} onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}><ChevronRightIcon fontSize="small" /></IconButton>
+              </Stack>
+            )}
+          </Stack>
         </Stack>
       </Paper>
 
       <Paper sx={{ overflow: 'auto' }} id="agencies-table">
-        <Table size="small" sx={{ minWidth: 900 }}>
+        {loadError ? (
+          <Box sx={{ px: 2 }}><LoadError what="agencies" error={loadError} onRetry={retryLoad} /></Box>
+        ) : !loading && rows.length === 0 ? (
+          <EmptyState title="No agencies yet" message="Add your first agency, or import a list from a CSV file."
+            onCreate={openCreate} createLabel={t('ag.add')}
+            onImport={() => { setImportMsg(''); setImportErr(''); setImportRows([]); setImportOpen(true); }} importLabel="Import CSV" />
+        ) : !loading && filtered.length === 0 ? (
+          <EmptyState title="No matching agencies" message="Try other search words or clear the filters.">
+            <Button size="small" onClick={() => { clearFilters(); setOwnerScope('all'); }}>{t('ag.clearFilter')}</Button>
+          </EmptyState>
+        ) : isMobile ? (
+          loading ? <ListSkeleton /> :
+          <Stack spacing={1} sx={{ p: 1 }}>
+            {paged.map((a) => {
+              const tags = (a.tags ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+              const isSelected = selectedIds.has(a.id);
+              const cd = agreementCountdown(a.agreementExpiry, a.agreementActive);
+              return (
+                <Paper key={a.id} variant="outlined" sx={{ p: 1.5 }}>
+                  <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
+                    <Stack direction="row" spacing={0.5} alignItems="flex-start" sx={{ minWidth: 0 }}>
+                      <Checkbox size="small" sx={{ p: 0.25 }} checked={isSelected} onChange={() => toggleSelect(a.id)} />
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography variant="body2" sx={{ cursor: 'pointer', color: 'primary.main', fontWeight: 600, '&:hover': { textDecoration: 'underline' } }}
+                          onClick={() => navigate(`/agencies/${a.id}`)}>
+                          {a.name}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary" sx={{ cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
+                          onClick={() => setTimelineFor(a)}>
+                          {t('c.code')}: {a.code}
+                        </Typography>
+                        {cd && <Chip size="small" color={cd.color} label={cd.label} sx={{ mt: 0.3, height: 18, fontSize: 10, display: 'flex', width: 'fit-content' }} />}
+                      </Box>
+                    </Stack>
+                    {a.gradeRelationship
+                      ? <Chip size="small" color={gradeColor(a.gradeRelationship)} label={a.gradeRelationship} />
+                      : <Typography variant="caption" color="text.disabled">—</Typography>}
+                  </Stack>
+
+                  <Stack spacing={0.6} sx={{ mt: 1 }}>
+                    <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap>
+                      {a.officeType && <Chip size="small" color={officeChipColor(a.officeType)} label={OFFICE_LABEL[a.officeType] ?? a.officeType} />}
+                      {a.classification && <Chip size="small" variant="outlined" label={a.classification} />}
+                    </Stack>
+                    {tags.length > 0 && (
+                      <Stack direction="row" spacing={0.3} alignItems="center" flexWrap="wrap" useFlexGap>
+                        <Typography variant="caption"><b>{t('ag.colTags')}:</b></Typography>
+                        {tags.slice(0, 3).map((tg) => <Chip key={tg} size="small" variant="outlined" label={tg} sx={{ fontSize: 10, height: 18 }} />)}
+                        {tags.length > 3 && <Typography variant="caption" color="text.secondary">+{tags.length - 3}</Typography>}
+                      </Stack>
+                    )}
+                    <Stack direction="row" spacing={0.3} alignItems="center" flexWrap="wrap" useFlexGap>
+                      <Typography variant="caption"><b>{t('ag.assignedSeller')}:</b></Typography>
+                      {a.assignments?.length
+                        ? (a.assignments ?? []).filter((x) => x.employee).map((x) => (
+                            <Chip key={x.employee.id} size="small" label={x.employee.name} onDelete={() => doUnassign(a.id, x.employee.id)} />
+                          ))
+                        : <Typography variant="caption" color="text.secondary">{t('ag.notAssigned')}</Typography>}
+                    </Stack>
+                    <Typography variant="caption"><b>{t('ag.lastVisit')}:</b> {a.lastVisitDate || '—'}</Typography>
+                    <Typography variant="caption">
+                      <b>{t('ag.visits')}:</b> {a.completedVisits ?? 0} · <b>{t('ag.calls')}:</b> {a.callCount ?? 0} · <b>Clients:</b> {a.appointmentCount ?? 0}
+                    </Typography>
+                    <Typography variant="caption">
+                      <b>Commission:</b> {formatMoney(a.totalCommission ?? 0)}{(a.totalBonus ?? 0) > 0 ? ` · Bonus: +${formatMoney(a.totalBonus ?? 0)}` : ''}
+                    </Typography>
+                    <Typography variant="caption"><b>Contact:</b> {a.ownerName || '—'}{a.province ? ` · ${a.province}` : ''}</Typography>
+                  </Stack>
+
+                  <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap justifyContent="flex-end" sx={{ mt: 1 }}>
+                    <Tooltip title={t('ag.gpsTooltip')}>
+                      <Chip size="small" clickable
+                        aria-label={a.latitude == null ? 'GPS coordinates missing, set GPS' : a.geocodeSource === 'google' ? 'GPS from Google, edit GPS' : 'GPS set manually, edit GPS'}
+                        color={a.latitude == null ? 'warning' : a.geocodeSource === 'google' ? 'info' : 'success'}
+                        label={a.latitude == null ? 'GPS?' : '📍'}
+                        onClick={() => { setGpsFor(a); setGpsText(''); setGpsErr(''); }}
+                      />
+                    </Tooltip>
+                    <Button size="small" startIcon={<ArticleOutlinedIcon fontSize="small" />} onClick={() => navigate(`/agencies/${a.id}/form`)}>
+                      {t('ag.formBtn')}
+                    </Button>
+                    <Button size="small" startIcon={<HistoryIcon fontSize="small" />} onClick={() => setTimelineFor(a)}>
+                      {t('ag.history')}
+                    </Button>
+                    <Tooltip title="Commission / Bonus">
+                      <IconButton size="small" color="success" aria-label="Commission / Bonus" onClick={() => setCommissionFor(a)}>
+                        <MonetizationOnIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                    <Button size="small" onClick={() => { setAssignFor(a); setAssignEmp(''); }}>
+                      {t('ag.addSeller')}
+                    </Button>
+                    <Tooltip title="Create Task / Workflow">
+                      <IconButton size="small" color="primary" aria-label="Create Task / Workflow" onClick={() => setWorkflowFor(a)}>
+                        <AccountTreeIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                    <Tooltip title={a.automationPaused ? 'Enable Automation' : 'Pause Automation'}>
+                      <Chip
+                        size="small"
+                        label={a.automationPaused ? '⏸ Paused' : '▶ Auto'}
+                        color={a.automationPaused ? 'default' : 'primary'}
+                        variant={a.automationPaused ? 'outlined' : 'filled'}
+                        onClick={async () => {
+                          try { await api.patch(`/agencies/${a.id}/toggle-automation`); load(); }
+                          catch (e) { toast.error(errMsg(e)); }
+                        }}
+                        sx={{ cursor: 'pointer' }}
+                      />
+                    </Tooltip>
+                  </Stack>
+                </Paper>
+              );
+            })}
+          </Stack>
+        ) : (
+        <Table size="small" sx={{ minWidth: 720 }}>
           <TableHead>
             <TableRow>
               <TableCell padding="checkbox">
@@ -635,24 +1095,24 @@ export default function AgenciesPage() {
                   onChange={toggleSelectAll}
                 />
               </TableCell>
-              <TableCell sx={{ minWidth: 90 }}>{t('c.code')}</TableCell>
-              <TableCell sx={{ minWidth: 160 }}>{t('c.name')}</TableCell>
-              <TableCell sx={{ minWidth: 70 }}>{t('ag.colGrade')}</TableCell>
-              <TableCell sx={{ minWidth: 130 }}>{t('ag.colTags')}</TableCell>
-              <TableCell sx={{ minWidth: 100 }}>{t('ag.lastVisit')}</TableCell>
-              <TableCell align="center" sx={{ minWidth: 60 }}>{t('ag.visits')}</TableCell>
-              <TableCell align="center" sx={{ minWidth: 60 }}>{t('ag.calls')}</TableCell>
-              <TableCell align="center" sx={{ minWidth: 70 }}>Clients</TableCell>
-              <TableCell align="right" sx={{ minWidth: 110 }}>Commission</TableCell>
-              <TableCell sx={{ minWidth: 150 }}>{t('ag.colTierStage')}</TableCell>
-              <TableCell sx={{ minWidth: 100 }}>{t('c.zone')}</TableCell>
-              <TableCell sx={{ minWidth: 140 }}>{t('ag.assignedSeller')}</TableCell>
-              <TableCell align="right" sx={{ minWidth: 240 }}>{t('ag.actions')}</TableCell>
+              <SortHead k="code" label={t('c.code')} minWidth={90} {...sortProps} />
+              <SortHead k="name" label={t('c.name')} minWidth={200} width="100%" {...sortProps} />
+              <TableCell>Status</TableCell>
+              <TableCell>{t('ag.classification')}</TableCell>
+              <SortHead k="grade" label={t('ag.colGrade')} minWidth={70} {...sortProps} />
+              <TableCell>Province</TableCell>
+              <TableCell>Phone</TableCell>
+              <TableCell>Email</TableCell>
+              <TableCell>Contact Person</TableCell>
+              <TableCell>Office</TableCell>
+              <SortHead k="seller" label={t('ag.assignedSeller')} minWidth={150} {...sortProps} />
+              <TableCell align="right" sx={{ width: 1, whiteSpace: 'nowrap' }} />
+
             </TableRow>
           </TableHead>
           <TableBody>
-            {filtered.map((a) => {
-              const tags = (a.tags ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+            {loading && <TableSkeleton cols={13} />}
+            {!loading && paged.map((a) => {
               const isSelected = selectedIds.has(a.id);
               return (
                 <TableRow key={a.id} hover selected={isSelected}>
@@ -661,78 +1121,45 @@ export default function AgenciesPage() {
                   </TableCell>
                   <TableCell>
                     <Typography variant="body2" sx={{ cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
-                      onClick={() => openEdit(a)}>
+                      onClick={() => setTimelineFor(a)}>
                       {a.code}
                     </Typography>
                   </TableCell>
                   <TableCell>
-                    <Typography variant="body2" sx={{ cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
-                      onClick={() => openEdit(a)}>
+                    <Typography variant="body2" sx={{ cursor: 'pointer', color: 'primary.main', fontWeight: 600, '&:hover': { textDecoration: 'underline' } }}
+                      onClick={() => setTimelineFor(a)}>
                       {a.name}
                     </Typography>
+                    <Stack direction="row" spacing={0.3} flexWrap="wrap" useFlexGap sx={{ mt: 0.3 }}>
+                      {(() => {
+                        const cd = agreementCountdown(a.agreementExpiry, a.agreementActive);
+                        return cd ? <Chip size="small" color={cd.color} label={cd.label} sx={{ height: 18, fontSize: 10 }} /> : null;
+                      })()}
+                    </Stack>
                   </TableCell>
+                  <TableCell>
+                    <Chip size="small" color={statusColor(a.status || 'active')}
+                      label={statusLabel(a.status || 'active')} />
+                  </TableCell>
+                  <TableCell>{a.classification ?? '—'}</TableCell>
                   <TableCell>
                     {a.gradeRelationship ? (
                       <Chip size="small" color={gradeColor(a.gradeRelationship)} label={a.gradeRelationship} />
                     ) : <Typography variant="caption" color="text.disabled">—</Typography>}
                   </TableCell>
+                  <TableCell>{a.province ?? '—'}</TableCell>
+                  <TableCell>{a.phone ?? '—'}</TableCell>
+                  <TableCell>{a.email ?? '—'}</TableCell>
+                  <TableCell>{a.ownerName ?? '—'}</TableCell>
                   <TableCell>
-                    <Stack direction="row" spacing={0.3} flexWrap="wrap" useFlexGap>
-                      {tags.slice(0, 3).map((tg) => (
-                        <Chip key={tg} size="small" variant="outlined" label={tg} sx={{ fontSize: 10, height: 18 }} />
-                      ))}
-                      {tags.length > 3 && <Typography variant="caption" color="text.secondary">+{tags.length - 3}</Typography>}
-                    </Stack>
-                  </TableCell>
-                  <TableCell>
-                    {a.lastVisitDate ? (
-                      <Stack direction="row" alignItems="center" spacing={0.4}>
-                        <CalendarMonthIcon sx={{ fontSize: 13, color: 'text.secondary' }} />
-                        <Typography variant="caption">{a.lastVisitDate}</Typography>
-                      </Stack>
-                    ) : <Typography variant="caption" color="text.disabled">—</Typography>}
-                  </TableCell>
-                  <TableCell align="center">
-                    <Typography variant="caption" fontWeight={600}>{a.completedVisits ?? 0}</Typography>
-                  </TableCell>
-                  <TableCell align="center">
-                    <Typography variant="caption" fontWeight={600}>{a.callCount ?? 0}</Typography>
-                  </TableCell>
-                  <TableCell align="center">
-                    <Tooltip title="Number of clients brought in (showroom appointments)">
-                      <Typography variant="caption" fontWeight={600} color={(a.appointmentCount ?? 0) > 0 ? 'success.main' : 'text.secondary'}>
-                        {a.appointmentCount ?? 0}
-                      </Typography>
-                    </Tooltip>
-                  </TableCell>
-                  <TableCell align="right">
-                    <Tooltip title={`Commission: ${(a.totalCommission ?? 0).toLocaleString()} ฿ / Bonus: ${(a.totalBonus ?? 0).toLocaleString()} ฿`}>
-                      <Stack alignItems="flex-end">
-                        {(a.totalCommission ?? 0) > 0 && (
-                          <Typography variant="caption" color="success.main">{(a.totalCommission ?? 0).toLocaleString()}</Typography>
-                        )}
-                        {(a.totalBonus ?? 0) > 0 && (
-                          <Typography variant="caption" color="warning.main">+{(a.totalBonus ?? 0).toLocaleString()}</Typography>
-                        )}
-                        {(a.totalCommission ?? 0) === 0 && (a.totalBonus ?? 0) === 0 && (
-                          <Typography variant="caption" color="text.disabled">—</Typography>
-                        )}
-                      </Stack>
-                    </Tooltip>
+                    {a.officeType
+                      ? <Chip size="small" color={officeChipColor(a.officeType)} label={OFFICE_LABEL[a.officeType] ?? a.officeType} />
+                      : '—'}
                   </TableCell>
                   <TableCell>
-                    <Stack direction="row" spacing={0.5}>
-                      <Chip size="small" clickable color={tierColor(a.tier)} label={a.tier ?? 'gold'}
-                        onClick={() => setTierFor({ ...a })} />
-                      <Chip size="small" color={stageColor(a.pipelineStage)} label={t('st.' + (a.pipelineStage ?? 'active'))}
-                        onClick={() => setTierFor({ ...a })} />
-                    </Stack>
-                  </TableCell>
-                  <TableCell>{a.zone || '-'}</TableCell>
-                  <TableCell>
-                    {a.assignments.length ? (
+                    {a.assignments?.length ? (
                       <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
-                        {a.assignments.map((x) => (
+                        {(a.assignments ?? []).filter((x) => x.employee).map((x) => (
                           <Chip key={x.employee.id} size="small" label={x.employee.name}
                             onDelete={() => doUnassign(a.id, x.employee.id)} />
                         ))}
@@ -741,51 +1168,18 @@ export default function AgenciesPage() {
                       <Typography variant="caption" color="text.secondary">{t('ag.notAssigned')}</Typography>
                     )}
                   </TableCell>
-                  <TableCell align="right">
-                    <Stack direction="row" spacing={0.5} justifyContent="flex-end">
-                      <Tooltip title={t('ag.gpsTooltip')}>
-                        <Chip size="small" clickable
-                          color={a.latitude == null ? 'warning' : a.geocodeSource === 'google' ? 'info' : 'success'}
-                          label={a.latitude == null ? 'GPS?' : '📍'}
-                          onClick={() => { setGpsFor(a); setGpsText(''); setGpsErr(''); }}
-                        />
-                      </Tooltip>
-                      <Button size="small" startIcon={<ArticleOutlinedIcon fontSize="small" />}
-                        onClick={() => navigate(`/agencies/${a.id}/form`)}>
-                        {t('ag.formBtn')}
-                      </Button>
-                      <Button size="small" startIcon={<HistoryIcon fontSize="small" />}
-                        onClick={() => setTimelineFor(a)}>
-                        {t('ag.history')}
-                      </Button>
-                      <Tooltip title="Commission / Bonus">
-                        <IconButton size="small" color="success" onClick={() => setCommissionFor(a)}>
-                          <MonetizationOnIcon fontSize="small" />
-                        </IconButton>
-                      </Tooltip>
-                      <Button size="small" onClick={() => { setAssignFor(a); setAssignEmp(''); }}>
-                        {t('ag.addSeller')}
-                      </Button>
-                      <Tooltip title={a.automationPaused ? 'Enable Automation' : 'Pause Automation'}>
-                        <Chip
-                          size="small"
-                          label={a.automationPaused ? '⏸ Paused' : '▶ Auto'}
-                          color={a.automationPaused ? 'default' : 'primary'}
-                          variant={a.automationPaused ? 'outlined' : 'filled'}
-                          onClick={async () => {
-                            await api.patch(`/agencies/${a.id}/toggle-automation`);
-                            load();
-                          }}
-                          sx={{ cursor: 'pointer' }}
-                        />
-                      </Tooltip>
-                    </Stack>
+                  <TableCell align="right" sx={{ width: 1, whiteSpace: 'nowrap' }}>
+                    <Button size="small" startIcon={<HistoryIcon fontSize="small" />}
+                      onClick={() => setTimelineFor(a)}>
+                      {t('ag.history')}
+                    </Button>
                   </TableCell>
                 </TableRow>
               );
             })}
           </TableBody>
         </Table>
+        )}
       </Paper>
 
       {/* ── Bulk Plan Floating Bar ── */}
@@ -892,34 +1286,13 @@ export default function AgenciesPage() {
         </DialogActions>
       </Dialog>
 
-      {/* ─── Tier / Pipeline Stage ─── */}
-      <Dialog open={!!tierFor} onClose={() => setTierFor(null)} fullWidth maxWidth="xs">
-        <DialogTitle>{t('ag.tierTitle')} — {tierFor?.name}</DialogTitle>
-        <DialogContent>
-          {tierFor && (
-            <Stack spacing={2} mt={1}>
-              <TextField select label={t('ag.tierFreqLabel')} value={tierFor.tier ?? 'gold'}
-                onChange={(e) => setTierFor({ ...tierFor, tier: e.target.value })}>
-                {TIERS.map((t) => <MenuItem key={t} value={t}>{t}</MenuItem>)}
-              </TextField>
-              <TextField select label={t('ag.pipelineStage')} value={tierFor.pipelineStage ?? 'active'}
-                onChange={(e) => setTierFor({ ...tierFor, pipelineStage: e.target.value })}>
-                {STAGES.map((s) => <MenuItem key={s} value={s}>{t('st.' + s)}</MenuItem>)}
-              </TextField>
-            </Stack>
-          )}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setTierFor(null)}>{t('common.cancel')}</Button>
-          <Button variant="contained" onClick={saveTier}>{t('common.save')}</Button>
-        </DialogActions>
-      </Dialog>
       {/* ─── Agency Timeline ─── */}
       {timelineFor && (
         <AgencyTimelineDialog
           agencyId={timelineFor.id}
           agencyName={timelineFor.name}
           onClose={() => setTimelineFor(null)}
+          onEdit={() => { const a = timelineFor; setTimelineFor(null); openEdit(a); }}
         />
       )}
       {/* ─── Commission / Bonus ─── */}
@@ -927,6 +1300,16 @@ export default function AgenciesPage() {
         <CommissionDialog
           agency={commissionFor}
           onClose={() => { setCommissionFor(null); load(); }}
+        />
+      )}
+      {/* ─── Create Workflow / Task ─── */}
+      {workflowFor && (
+        <CreateWorkflowDialog
+          entityType="agency"
+          entityId={workflowFor.id}
+          entityName={workflowFor.name}
+          agencyId={workflowFor.id}
+          onClose={() => setWorkflowFor(null)}
         />
       )}
       {/* ─── CSV Import ─── */}

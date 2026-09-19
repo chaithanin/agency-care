@@ -1,13 +1,16 @@
 import { Controller, Get, Post, Patch, Delete, Body, Param, Query, Req, UseGuards } from '@nestjs/common';
-import { JwtAuthGuard } from '../auth/guards';
+import { JwtAuthGuard, Roles } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
 
+// เขียน (POST/PATCH/DELETE) = admin/closer เท่านั้น; อ่าน (GET) เปิดทุก role — override ราย GET ด้านล่าง
 @Controller('master-data')
 @UseGuards(JwtAuthGuard)
+@Roles('admin', 'closer')
 export class MasterDataController {
   constructor(private readonly db: PrismaService) {}
 
   // ── Regions ─────────────────────────────────────────────────────
+  @Roles('admin', 'closer', 'sales')
   @Get('regions')
   regions() {
     return this.db.region.findMany({ orderBy: { code: 'asc' }, include: { branches: true } });
@@ -26,6 +29,7 @@ export class MasterDataController {
   }
 
   // ── Branches ─────────────────────────────────────────────────────
+  @Roles('admin', 'closer', 'sales')
   @Get('branches')
   branches(@Query('regionId') regionId?: string) {
     return this.db.branch.findMany({
@@ -48,6 +52,7 @@ export class MasterDataController {
   }
 
   // ── Departments ──────────────────────────────────────────────────
+  @Roles('admin', 'closer', 'sales')
   @Get('departments')
   departments() {
     return this.db.department.findMany({ orderBy: { code: 'asc' } });
@@ -66,6 +71,7 @@ export class MasterDataController {
   }
 
   // ── Generic MasterData (visit_type, task_type, etc.) ─────────────
+  @Roles('admin', 'closer', 'sales')
   @Get('items')
   items(@Query('category') category?: string) {
     return this.db.masterData.findMany({
@@ -73,6 +79,7 @@ export class MasterDataController {
       orderBy: [{ category: 'asc' }, { sortOrder: 'asc' }],
     });
   }
+  @Roles('admin', 'closer', 'sales')
   @Get('items/:category')
   itemsByCategory(@Param('category') category: string) {
     return this.db.masterData.findMany({
@@ -94,6 +101,7 @@ export class MasterDataController {
   }
 
   // ── Approval Rules ───────────────────────────────────────────────
+  @Roles('admin', 'closer', 'sales')
   @Get('approval-rules')
   approvalRules() {
     return this.db.approvalRule.findMany({ orderBy: { module: 'asc' } });

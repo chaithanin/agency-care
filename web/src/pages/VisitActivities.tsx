@@ -14,6 +14,9 @@ import {
   Alert,
 } from '@mui/material';
 import { api, errMsg } from '../api/client';
+import { formatMoney } from '../utils/format';
+import EmptyState from '../components/EmptyState';
+import LoadError from '../components/LoadError';
 import { useT } from '../i18n';
 
 interface PosmItem {
@@ -53,6 +56,8 @@ export default function VisitActivities({
   const [txns, setTxns] = useState<PosmTxn[]>([]);
   const [sales, setSales] = useState<SalesRow[]>([]);
   const [err, setErr] = useState('');
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   // posm form
   const [posmItem, setPosmItem] = useState('');
@@ -65,19 +70,25 @@ export default function VisitActivities({
   const [amount, setAmount] = useState('');
 
   const loadLists = () => {
-    api.get('/posm/transactions', { params: { visitPlanId } }).then((r) => setTxns(r.data));
-    api.get('/sales', { params: { visitPlanId } }).then((r) => setSales(r.data));
+    setLoadError(null);
+    Promise.all([
+      api.get('/posm/transactions', { params: { visitPlanId } }).then((r) => setTxns(r.data)),
+      api.get('/sales', { params: { visitPlanId } }).then((r) => setSales(r.data)),
+    ]).catch((e) => setLoadError(errMsg(e)));
   };
   useEffect(() => {
-    api.get('/posm/items').then((r) => setItems(r.data));
-    api.get('/products').then((r) => setProducts(r.data));
+    // option lookups — a failure only empties the pickers
+    api.get('/posm/items').then((r) => setItems(r.data)).catch(() => {});
+    api.get('/products').then((r) => setProducts(r.data)).catch(() => {});
     loadLists();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visitPlanId]);
 
   const giveOut = async () => {
     setErr('');
-    if (!posmItem) return;
+    if (!posmItem) { setErr('Choose the material to hand out'); return; }
+    if (!(Number(posmQty) >= 1)) { setErr('Enter a material quantity of at least 1'); return; }
+    setSaving(true);
     try {
       await api.post('/posm/transactions', {
         visitPlanId,
@@ -87,15 +98,19 @@ export default function VisitActivities({
       setPosmItem('');
       setPosmQty('1');
       loadLists();
-      api.get('/posm/items').then((r) => setItems(r.data)); // refresh stock
+      api.get('/posm/items').then((r) => setItems(r.data)).catch(() => {}); // refresh stock
     } catch (e) {
       setErr(errMsg(e));
+    } finally {
+      setSaving(false);
     }
   };
 
   const recordSale = async () => {
     setErr('');
-    if (!product) return;
+    if (!product) { setErr('Choose the product sold'); return; }
+    if ([offered, sold, amount].some((v) => v !== '' && Number(v) < 0)) { setErr('Offered, sold and amount can’t be negative'); return; }
+    setSaving(true);
     try {
       await api.post('/sales', {
         visitPlanId,
@@ -111,6 +126,8 @@ export default function VisitActivities({
       loadLists();
     } catch (e) {
       setErr(errMsg(e));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -123,9 +140,10 @@ export default function VisitActivities({
           {err}
         </Alert>
       )}
+      {loadError && <LoadError what="materials and sales for this visit" error={loadError} onRetry={loadLists} />}
 
       {/* ---- POSM ---- */}
-      <Paper sx={{ p: 2, mb: 2 }}>
+      <Paper sx={{ p: 2, mb: 2, overflowX: 'auto' }}>
         <Typography variant="h6" fontWeight={700} mb={1}>
           {t('va.posmTitle')}
         </Typography>
@@ -133,6 +151,7 @@ export default function VisitActivities({
           <Stack direction="row" spacing={1} mb={2} alignItems="center" flexWrap="wrap" useFlexGap>
             <TextField
               select
+              required
               size="small"
               label={t('va.media')}
               value={posmItem}
@@ -149,19 +168,18 @@ export default function VisitActivities({
               size="small"
               type="number"
               label={t('va.qty')}
+              inputProps={{ min: 1 }}
               value={posmQty}
               onChange={(e) => setPosmQty(e.target.value)}
               sx={{ width: 100 }}
             />
-            <Button variant="outlined" onClick={giveOut}>
+            <Button variant="outlined" onClick={giveOut} disabled={saving}>
               {t('common.save')}
             </Button>
           </Stack>
         )}
-        {txns.length === 0 ? (
-          <Typography variant="body2" color="text.secondary">
-            {t('va.noPosm')}
-          </Typography>
+        {loadError ? null : txns.length === 0 ? (
+          <EmptyState title={t('va.noPosm')} message={isSales ? 'Choose a material and quantity above to record a hand-out.' : undefined} />
         ) : (
           <Table size="small">
             <TableBody>
@@ -179,7 +197,7 @@ export default function VisitActivities({
       </Paper>
 
       {/* ---- Sales ---- */}
-      <Paper sx={{ p: 2, mb: 2 }}>
+      <Paper sx={{ p: 2, mb: 2, overflowX: 'auto' }}>
         <Typography variant="h6" fontWeight={700} mb={1}>
           {t('va.salesTitle')}
         </Typography>
@@ -187,6 +205,7 @@ export default function VisitActivities({
           <Stack direction="row" spacing={1} mb={2} alignItems="center" flexWrap="wrap" useFlexGap>
             <TextField
               select
+              required
               size="small"
               label={t('va.product')}
               value={product}
@@ -203,6 +222,7 @@ export default function VisitActivities({
               size="small"
               type="number"
               label={t('va.offered')}
+              inputProps={{ min: 0 }}
               value={offered}
               onChange={(e) => setOffered(e.target.value)}
               sx={{ width: 80 }}
@@ -211,6 +231,7 @@ export default function VisitActivities({
               size="small"
               type="number"
               label={t('va.sold')}
+              inputProps={{ min: 0 }}
               value={sold}
               onChange={(e) => setSold(e.target.value)}
               sx={{ width: 80 }}
@@ -220,19 +241,18 @@ export default function VisitActivities({
               type="number"
               label={t('va.amount')}
               placeholder="auto"
+              inputProps={{ min: 0 }}
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
               sx={{ width: 110 }}
             />
-            <Button variant="outlined" onClick={recordSale}>
+            <Button variant="outlined" onClick={recordSale} disabled={saving}>
               {t('common.save')}
             </Button>
           </Stack>
         )}
-        {sales.length === 0 ? (
-          <Typography variant="body2" color="text.secondary">
-            {t('va.noSales')}
-          </Typography>
+        {loadError ? null : sales.length === 0 ? (
+          <EmptyState title={t('va.noSales')} message={isSales ? 'Choose a product above to record a sale from this visit.' : undefined} />
         ) : (
           <Table size="small">
             <TableHead>
@@ -249,7 +269,7 @@ export default function VisitActivities({
                   <TableCell>{s.product.name}</TableCell>
                   <TableCell align="right">{s.qtyOffered}</TableCell>
                   <TableCell align="right">{s.qtySold}</TableCell>
-                  <TableCell align="right">{s.amount.toLocaleString()}</TableCell>
+                  <TableCell align="right">{formatMoney(s.amount)}</TableCell>
                 </TableRow>
               ))}
               <TableRow>
@@ -257,7 +277,7 @@ export default function VisitActivities({
                   {t('va.total')}
                 </TableCell>
                 <TableCell align="right" sx={{ fontWeight: 700 }}>
-                  {totalSales.toLocaleString()}
+                  {formatMoney(totalSales)}
                 </TableCell>
               </TableRow>
             </TableBody>

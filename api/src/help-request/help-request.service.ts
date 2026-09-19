@@ -1,0 +1,360 @@
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
+import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { NotificationService } from '../notification/notification.service';
+import { MessagingService } from '../notification/messaging.service';
+import { LineService } from '../notification/line.service';
+import { RequestUser } from '../common/current-user.decorator';
+
+const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
+
+export const HELP_CATEGORIES = [
+  'closing_assistance', 'agency_support', 'customer_issue', 'booking', 'contract', 'document',
+  'pricing_approval', 'promotion', 'technical_problem', 'payment', 'complaint', 'other',
+] as const;
+export const HELP_PRIORITIES = ['low', 'normal', 'high', 'urgent'] as const;
+export const HELP_STATUSES = ['pending', 'accepted', 'in_progress', 'waiting', 'completed', 'cancelled', 'rejected'] as const;
+
+// SLA response time per priority (minutes)
+const SLA_MINUTES: Record<string, number> = { low: 24 * 60, normal: 8 * 60, high: 2 * 60, urgent: 30 };
+const PRIORITY_COLOR: Record<string, string> = { low: '#6B7280', normal: '#0369A1', high: '#F59E0B', urgent: '#EF4444' };
+
+interface CreateDto {
+  category: string; priority?: string;
+  recipientType: 'role' | 'team' | 'user';
+  recipientRole?: string; recipientTeamId?: string; recipientUserId?: string;
+  subject: string; description?: string;
+  attachments?: { path: string; name: string; type?: string; size?: number }[];
+  agencyId?: string; customerLeadId?: string; appointmentId?: string; visitPlanId?: string; bookingId?: string;
+}
+
+// เก็บเฉพาะ field ที่คาดไว้ + จำกัดจำนวน กัน payload ปลอม
+function sanitizeAttachments(list?: { path: string; name: string; type?: string; size?: number }[]) {
+  if (!Array.isArray(list)) return [] as any;
+  return list
+    .filter((a) => a && typeof a.path === 'string' && a.path.length < 500)
+    .slice(0, 20)
+    .map((a) => ({ path: a.path, name: String(a.name ?? 'file').slice(0, 200), type: a.type ?? null, size: typeof a.size === 'number' ? a.size : null }));
+}
+
+@Injectable()
+export class HelpRequestService {
+  private readonly logger = new Logger(HelpRequestService.name);
+
+  constructor(
+    private prisma: PrismaService,
+    private audit: AuditService,
+    private realtime: RealtimeGateway,
+    private notif: NotificationService,
+    private messaging: MessagingService,
+    private line: LineService,
+  ) {}
+
+  private isHandler(user: RequestUser) {
+    const role = user.role ?? user.activeRole ?? '';
+    return ['closer', 'manager', 'admin', 'super_admin'].includes(role);
+  }
+  private isManager(user: RequestUser) {
+    const role = user.role ?? user.activeRole ?? '';
+    return ['manager', 'admin', 'super_admin'].includes(role);
+  }
+
+  /** ผู้รับ (User ids) จาก role / team / user */
+  private async resolveRecipients(dto: { recipientType: string; recipientRole?: string | null; recipientTeamId?: string | null; recipientUserId?: string | null }) {
+    if (dto.recipientType === 'user' && dto.recipientUserId) return [dto.recipientUserId];
+
+    if (dto.recipientType === 'team' && dto.recipientTeamId) {
+      const [team, members] = await Promise.all([
+        this.prisma.team.findUnique({ where: { id: dto.recipientTeamId }, select: { leaderId: true } }),
+        this.prisma.employee.findMany({ where: { teamId: dto.recipientTeamId, isActive: true }, select: { userId: true } }),
+      ]);
+      const ids = members.map((m) => m.userId).filter(Boolean) as string[];
+      if (team?.leaderId) {
+        const leader = await this.prisma.employee.findUnique({ where: { id: team.leaderId }, select: { userId: true } });
+        if (leader?.userId) ids.push(leader.userId);
+      }
+      return [...new Set(ids)];
+    }
+
+    if (dto.recipientType === 'role' && dto.recipientRole) {
+      const r = dto.recipientRole;
+      // match either a User.role or an Employee.position (e.g. agency_support)
+      const [byUserRole, byPosition] = await Promise.all([
+        this.prisma.user.findMany({ where: { role: r as never, isActive: true }, select: { id: true } }).catch(() => []),
+        this.prisma.employee.findMany({ where: { position: r as never, isActive: true }, select: { userId: true } }).catch(() => []),
+      ]);
+      return [...new Set([...byUserRole.map((u) => u.id), ...byPosition.map((e) => e.userId).filter(Boolean) as string[]])];
+    }
+    return [];
+  }
+
+  private async notifyUsers(userIds: string[], title: string, body: string, link: string, bubble?: object) {
+    for (const uid of userIds) {
+      // web / in-app (+ browser push)
+      await this.notif.createInApp(uid, title, body, 'help_request', link).catch(() => {});
+      // messaging channels (LINE card + text fallback)
+      const emp = await this.prisma.employee.findFirst({ where: { userId: uid }, select: { id: true } }).catch(() => null);
+      if (emp) {
+        if (bubble) await this.messaging.notifyEmployeeCard(emp.id, title, bubble, `${title}\n${body}\n👉 ${APP_URL}${link}`).catch(() => {});
+        else await this.messaging.notifyEmployee(emp.id, `${title}\n${body}\n👉 ${APP_URL}${link}`).catch(() => {});
+      }
+    }
+  }
+
+  private async nextNo() {
+    const n = await this.prisma.helpRequest.count();
+    return `HR-${String(n + 1).padStart(5, '0')}`;
+  }
+
+  // ── create ────────────────────────────────────────────────────────────────
+  async create(user: RequestUser, dto: CreateDto) {
+    if (!dto.subject?.trim()) throw new BadRequestException('Subject is required');
+    if (!HELP_CATEGORIES.includes(dto.category as never)) throw new BadRequestException('Invalid category');
+    const priority = HELP_PRIORITIES.includes((dto.priority ?? '') as never) ? dto.priority! : 'normal';
+    if (!['role', 'team', 'user'].includes(dto.recipientType)) throw new BadRequestException('Invalid recipientType');
+
+    const recipients = await this.resolveRecipients(dto);
+    if (!recipients.length) throw new BadRequestException('No recipients found for the selection');
+
+    const slaDueAt = new Date(Date.now() + SLA_MINUTES[priority] * 60000);
+    const req = await this.prisma.helpRequest.create({
+      data: {
+        requestNo: await this.nextNo(),
+        requesterId: user.id,
+        category: dto.category,
+        priority,
+        recipientType: dto.recipientType,
+        recipientRole: dto.recipientRole ?? null,
+        recipientTeamId: dto.recipientTeamId ?? null,
+        recipientUserId: dto.recipientUserId ?? null,
+        subject: dto.subject.trim(),
+        description: dto.description ?? null,
+        attachments: sanitizeAttachments(dto.attachments),
+        agencyId: dto.agencyId ?? null,
+        customerLeadId: dto.customerLeadId ?? null,
+        appointmentId: dto.appointmentId ?? null,
+        visitPlanId: dto.visitPlanId ?? null,
+        bookingId: dto.bookingId ?? null,
+        slaDueAt,
+      },
+    });
+    await this.addEvent(req.id, user.id, 'created', `${user.name} requested help`);
+    void this.audit.log(user.id, 'create', 'help_request', req.id, { after: { subject: req.subject, priority, category: dto.category } });
+
+    const agency = req.agencyId ? await this.prisma.agency.findUnique({ where: { id: req.agencyId }, select: { name: true } }).catch(() => null) : null;
+    const bubble = this.line.buildCard({
+      title: '🆘 New Help Request',
+      headerColor: PRIORITY_COLOR[priority],
+      heading: req.subject,
+      subheading: req.description ?? undefined,
+      rows: [
+        { label: '👤 From', value: user.name, color: '#374151' },
+        ...(agency ? [{ label: '🏢 Agency', value: agency.name, color: '#374151' }] : []),
+        { label: '⚡ Priority', value: priority.toUpperCase(), color: PRIORITY_COLOR[priority] },
+        { label: '🏷️ Category', value: this.label(req.category), color: '#374151' },
+        { label: '⏱️ Respond within', value: this.slaText(priority), color: '#6B7280' },
+      ],
+      buttonLabel: '👉 Accept / View',
+      url: `${APP_URL}/help-requests?id=${req.id}`,
+    });
+    await this.notifyUsers(
+      recipients,
+      `🆘 New Help Request — ${priority.toUpperCase()}`,
+      `From ${user.name}${agency ? ` · ${agency.name}` : ''}: ${req.subject}`,
+      `/help-requests?id=${req.id}`,
+      bubble,
+    );
+    this.realtime.emitChange('help_requests', { id: req.id });
+    return req;
+  }
+
+  private label(c: string) { return c.replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase()); }
+  private slaText(p: string) { const m = SLA_MINUTES[p]; return m >= 60 ? `${m / 60} hour(s)` : `${m} minutes`; }
+
+  private addEvent(requestId: string, actorId: string | undefined, type: string, message?: string) {
+    return this.prisma.helpRequestEvent.create({ data: { requestId, actorId: actorId ?? null, type, message: message ?? null } }).catch(() => null);
+  }
+
+  // ── list (role scoped) ────────────────────────────────────────────────────
+  async list(user: RequestUser, q: { status?: string; mine?: string; agencyId?: string; limit?: string }) {
+    const where: any = {};
+    if (q.status) where.status = { in: q.status.split(',') };
+    if (q.agencyId) where.agencyId = q.agencyId;
+
+    // Sales see only their own; handlers/managers see all
+    if (!this.isHandler(user)) where.requesterId = user.id;
+    else if (q.mine === 'true') {
+      const empTeam = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { teamId: true } }).catch(() => null);
+      where.OR = [
+        { recipientUserId: user.id },
+        { acceptedById: user.id },
+        ...(empTeam?.teamId ? [{ recipientTeamId: empTeam.teamId }] : []),
+        { recipientType: 'role' },
+      ];
+    }
+
+    const items = await this.prisma.helpRequest.findMany({
+      where, orderBy: [{ createdAt: 'desc' }], take: Math.min(Number(q.limit ?? 100), 200),
+    });
+    return this.decorate(items);
+  }
+
+  private async decorate(items: any[]) {
+    const userIds = [...new Set(items.flatMap((i) => [i.requesterId, i.acceptedById, i.recipientUserId]).filter(Boolean) as string[])];
+    const agencyIds = [...new Set(items.map((i) => i.agencyId).filter(Boolean) as string[])];
+    const [users, agencies] = await Promise.all([
+      userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [],
+      agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
+    ]);
+    const u = new Map(users.map((x) => [x.id, x.name]));
+    const a = new Map(agencies.map((x) => [x.id, x.name]));
+    return items.map((i) => ({
+      ...i,
+      requesterName: u.get(i.requesterId) ?? '',
+      acceptedByName: i.acceptedById ? u.get(i.acceptedById) ?? '' : null,
+      recipientUserName: i.recipientUserId ? u.get(i.recipientUserId) ?? '' : null,
+      agencyName: i.agencyId ? a.get(i.agencyId) ?? '' : null,
+      overdue: i.slaDueAt ? (['pending'].includes(i.status) && new Date(i.slaDueAt) < new Date()) : false,
+    }));
+  }
+
+  async get(user: RequestUser, id: string) {
+    const req = await this.prisma.helpRequest.findUnique({ where: { id } });
+    if (!req) throw new NotFoundException('Request not found');
+    if (!this.isHandler(user) && req.requesterId !== user.id) throw new ForbiddenException('You can only view your own requests');
+    const [decorated] = await this.decorate([req]);
+    const events = await this.prisma.helpRequestEvent.findMany({ where: { requestId: id }, orderBy: { createdAt: 'asc' } });
+    const actorIds = [...new Set(events.map((e) => e.actorId).filter(Boolean) as string[])];
+    const actors = actorIds.length ? await this.prisma.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, name: true } }) : [];
+    const am = new Map(actors.map((x) => [x.id, x.name]));
+    return { ...decorated, events: events.map((e) => ({ ...e, actorName: e.actorId ? am.get(e.actorId) ?? '' : '' })) };
+  }
+
+  /** ยืนยันว่า path เป็นไฟล์แนบของ request นี้จริง + ผู้ใช้มีสิทธิ์เห็น request (กันเดา path) */
+  async assertAttachmentBelongs(user: RequestUser, id: string, path: string) {
+    const req = await this.prisma.helpRequest.findUnique({ where: { id }, select: { requesterId: true, attachments: true } });
+    if (!req) throw new NotFoundException('Request not found');
+    if (!this.isHandler(user) && req.requesterId !== user.id) throw new ForbiddenException('You can only view your own requests');
+    const files = Array.isArray(req.attachments) ? (req.attachments as any[]) : [];
+    if (!files.some((f) => f?.path === path)) throw new NotFoundException('Attachment not found');
+  }
+
+  /** แจ้ง Sales เจ้าของคำขอเมื่อสถานะเปลี่ยน */
+  private async notifyRequester(req: any, title: string, body: string) {
+    await this.notifyUsers([req.requesterId], title, body, `/help-requests?id=${req.id}`);
+  }
+
+  // ── accept / reject / status / comment ────────────────────────────────────
+  async accept(user: RequestUser, id: string) {
+    if (!this.isHandler(user)) throw new ForbiddenException('Only the assignee can accept the task');
+    const req = await this.prisma.helpRequest.findUnique({ where: { id } });
+    if (!req) throw new NotFoundException('Request not found');
+    if (req.status !== 'pending') throw new BadRequestException('This request has already been processed');
+    const updated = await this.prisma.helpRequest.update({
+      where: { id }, data: { status: 'accepted', acceptedById: user.id, acceptedAt: new Date() },
+    });
+    await this.addEvent(id, user.id, 'accepted', `${user.name} accepted the request`);
+    void this.audit.log(user.id, 'update', 'help_request', id, { changes: ['status'], status: 'accepted' });
+    await this.notifyRequester(updated, '✅ Help Request Accepted', `${user.name} accepted your request: ${req.subject}`);
+    this.realtime.emitChange('help_requests', { id });
+    return updated;
+  }
+
+  async reject(user: RequestUser, id: string, reason?: string) {
+    if (!this.isHandler(user)) throw new ForbiddenException('Assignee only');
+    const req = await this.prisma.helpRequest.findUnique({ where: { id } });
+    if (!req) throw new NotFoundException('Request not found');
+    if (!reason?.trim()) throw new BadRequestException('Please provide a reason for rejection');
+    const updated = await this.prisma.helpRequest.update({
+      where: { id }, data: { status: 'rejected', rejectReason: reason.trim() },
+    });
+    await this.addEvent(id, user.id, 'rejected', `${user.name} rejected: ${reason.trim()}`);
+    void this.audit.log(user.id, 'update', 'help_request', id, { changes: ['status'], status: 'rejected', reason });
+    await this.notifyRequester(updated, '❌ Help Request Rejected', `${user.name} rejected your request: ${reason.trim()}`);
+    this.realtime.emitChange('help_requests', { id });
+    return updated;
+  }
+
+  async updateStatus(user: RequestUser, id: string, status: string) {
+    if (!HELP_STATUSES.includes(status as never)) throw new BadRequestException('Invalid status');
+    const req = await this.prisma.helpRequest.findUnique({ where: { id } });
+    if (!req) throw new NotFoundException('Request not found');
+    // requester may cancel own; handlers may move any status
+    const canCancel = status === 'cancelled' && req.requesterId === user.id;
+    if (!this.isHandler(user) && !canCancel) throw new ForbiddenException('You do not have permission to change the status');
+    const updated = await this.prisma.helpRequest.update({
+      where: { id },
+      data: { status, ...(status === 'completed' ? { completedAt: new Date() } : {}) },
+    });
+    await this.addEvent(id, user.id, status === 'completed' ? 'completed' : 'status', `${user.name} → ${status}`);
+    void this.audit.log(user.id, 'update', 'help_request', id, { changes: ['status'], status });
+    if (req.requesterId !== user.id) {
+      await this.notifyRequester(updated, status === 'completed' ? '🎉 Help Request Completed' : `🔄 Status: ${status}`, `${req.subject} → ${status}`);
+    }
+    this.realtime.emitChange('help_requests', { id });
+    return updated;
+  }
+
+  async comment(user: RequestUser, id: string, message: string) {
+    if (!message?.trim()) throw new BadRequestException('A message is required');
+    const req = await this.prisma.helpRequest.findUnique({ where: { id } });
+    if (!req) throw new NotFoundException('Request not found');
+    if (!this.isHandler(user) && req.requesterId !== user.id) throw new ForbiddenException('You do not have permission');
+    await this.addEvent(id, user.id, 'comment', message.trim());
+    // notify the other side
+    const targets = req.requesterId === user.id
+      ? (req.acceptedById ? [req.acceptedById] : await this.resolveRecipients(req))
+      : [req.requesterId];
+    await this.notifyUsers(targets, '💬 Help Request Comment', `${user.name}: ${message.trim()}`, `/help-requests?id=${id}`);
+    this.realtime.emitChange('help_requests', { id });
+    return { ok: true };
+  }
+
+  // ── dashboard widget ──────────────────────────────────────────────────────
+  async dashboard(user: RequestUser) {
+    const scope: any = this.isHandler(user) ? {} : { requesterId: user.id };
+    const [pending, inProgress, completed, urgent] = await Promise.all([
+      this.prisma.helpRequest.count({ where: { ...scope, status: 'pending' } }),
+      this.prisma.helpRequest.count({ where: { ...scope, status: { in: ['accepted', 'in_progress', 'waiting'] } } }),
+      this.prisma.helpRequest.count({ where: { ...scope, status: 'completed' } }),
+      this.prisma.helpRequest.count({ where: { ...scope, status: { in: ['pending', 'accepted', 'in_progress'] }, priority: 'urgent' } }),
+    ]);
+    return { pending, inProgress, completed, urgent };
+  }
+
+  // ── SLA: re-notify + escalate to team leader ──────────────────────────────
+  @Cron('*/15 * * * *')
+  async slaSweep() {
+    const now = new Date();
+    const overdue = await this.prisma.helpRequest.findMany({
+      where: { status: 'pending', slaDueAt: { lt: now }, escalatedAt: null },
+      take: 100,
+    });
+    if (!overdue.length) return { escalated: 0 };
+
+    for (const req of overdue) {
+      const requester = await this.prisma.user.findUnique({ where: { id: req.requesterId }, select: { name: true } }).catch(() => null);
+      // 1) re-notify the original recipients
+      const recipients = await this.resolveRecipients(req);
+      await this.notifyUsers(recipients, '⏰ Help Request Overdue (SLA)',
+        `${req.requestNo} "${req.subject}" from ${requester?.name ?? ''} has passed its ${this.slaText(req.priority)} SLA.`,
+        `/help-requests?id=${req.id}`);
+
+      // 2) escalate to managers + team leader
+      const mgrs = await this.prisma.user.findMany({ where: { role: { in: ['manager', 'admin', 'super_admin'] as never }, isActive: true }, select: { id: true } });
+      const mgrIds = mgrs.map((m) => m.id).filter((id) => !recipients.includes(id));
+      if (mgrIds.length) {
+        await this.notifyUsers(mgrIds, '🚨 Help Request Escalation',
+          `${req.requestNo} "${req.subject}" is unhandled past its SLA (${req.priority.toUpperCase()}).`,
+          `/help-requests?id=${req.id}`);
+      }
+      await this.prisma.helpRequest.update({ where: { id: req.id }, data: { escalatedAt: now, remindedAt: now } });
+      await this.addEvent(req.id, undefined, 'status', 'SLA exceeded — re-notified recipients and escalated to management');
+      this.logger.warn(`SLA escalation: ${req.requestNo}`);
+    }
+    this.realtime.emitChange('help_requests');
+    return { escalated: overdue.length };
+  }
+}
