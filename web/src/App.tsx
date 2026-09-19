@@ -31,6 +31,7 @@ const SellingQuotaPage = lazy(() => import('./pages/SellingQuotaPage'));
 const RegulationsPage = lazy(() => import('./pages/RegulationsPage'));
 const AgencyLocationVerificationPage = lazy(() => import('./pages/AgencyLocationVerificationPage'));
 const VisitDetailPage = lazy(() => import('./pages/VisitDetailPage'));
+const VisitsPage = lazy(() => import('./pages/VisitsPage'));
 import FoldedRoute from './components/FoldedRoute';
 const SchedulingPage = lazy(() => import('./pages/SchedulingPage'));
 const MyDayPage = lazy(() => import('./pages/MyDayPage'));
@@ -341,6 +342,7 @@ export default function App() {
         <Route path="/social" element={<SocialHub />} />
         <Route path="/settings/integrations/social" element={<SocialSettingsPage />} />
         <Route path="/notifications" element={<NotificationsPage />} />
+        <Route path="/visits" element={<VisitsPage />} />
         <Route path="/visits/:id" element={<VisitDetailPage />} />
         <Route path="/profile" element={<ProfilePage />} />
         <Route path="/line-connection" element={<LineConnectionPage />} />
