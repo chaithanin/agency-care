@@ -1235,7 +1235,11 @@ export class VisitService {
       if (params.to) f.lte = new Date(params.to);
       if (Object.keys(f).length) where.apptDate = f;
     }
-    if (params.agencyId) where.agencyId = params.agencyId;
+    // This is the agency site-visit report: only old-form agency appointments belong in it. A gallery
+    // appointment becomes an office visit when the customer arrives, and a Direct Customer one has no
+    // agency at all — the report page reads `agency.code` on every row.
+    where.meetingMode = null;
+    where.agencyId = params.agencyId ? params.agencyId : { not: null };
 
     const appts = await this.prisma.appointment.findMany({
       where,

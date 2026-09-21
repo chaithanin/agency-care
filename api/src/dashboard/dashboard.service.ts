@@ -162,7 +162,7 @@ export class DashboardService {
       this.prisma.leaveRequest.findMany({ where: { status: 'approved', startDate: { lte: d0 }, endDate: { gte: d0 } }, select: { employeeId: true, leaveType: true } }),
       this.prisma.appointment.findMany({
         where: { apptDate: d0, status: { not: 'cancelled' }, deletedAt: null, ...(filtered ? { saleId: scopeUser } : {}) },
-        select: { id: true, apptType: true, meetingType: true, status: true, startTime: true, contactPerson: true, saleId: true, agency: { select: { name: true } }, sale: { select: { name: true } } },
+        select: { id: true, apptType: true, meetingType: true, meetingMode: true, status: true, startTime: true, contactPerson: true, customerName: true, saleId: true, agency: { select: { name: true } }, sale: { select: { name: true } } },
         orderBy: { startTime: 'asc' },
       }),
     ]);
@@ -172,12 +172,13 @@ export class DashboardService {
       facebook: 'Facebook', instagram: 'Instagram', google_ads: 'Google Ads', direct_call: 'Direct Call',
       whatsapp: 'WhatsApp', line: 'LINE', line_official: 'LINE Official', tiktok: 'TikTok', telegram: 'Telegram',
     };
-    const byType = { walk_in: 0, online: 0, agency: 0, unspecified: 0 };
+    const byType = { walk_in: 0, online: 0, call: 0, agency: 0, unspecified: 0 };
     const platformCount = new Map<string, number>();
     for (const l of leadRows) {
       const t = (l.leadType as string) || '';
       if (t === 'walk_in') byType.walk_in++;
       else if (t === 'online') byType.online++;
+      else if (t === 'call') byType.call++; // Direct Customer → Call (lead type added with Gallery Appointments)
       else if (t === 'agency') byType.agency++;
       else byType.unspecified++;
       if (t === 'online') {
@@ -267,8 +268,12 @@ export class DashboardService {
       todayAppointments: todayAppts.map((a) => ({
         id: a.id,
         time: a.startTime ? new Date(a.startTime).toLocaleTimeString('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' }) : '',
-        seller: a.sale?.name ?? '', agency: a.agency?.name ?? '', contact: a.contactPerson ?? '',
-        type: a.apptType === 'site_visit' ? 'Field Visit' : (a.meetingType || 'Showroom'), status: a.status,
+        // a Direct Customer gallery appointment has no agency — show the customer instead of a blank
+        seller: a.sale?.name ?? '', agency: a.agency?.name ?? a.customerName ?? '', contact: a.contactPerson ?? '',
+        type: a.meetingMode
+          ? ({ marina_office: 'Visit Marina Office', online_meeting: 'Online Meeting', project_visit: 'Project Visit' } as Record<string, string>)[a.meetingMode] ?? a.meetingMode
+          : a.apptType === 'site_visit' ? 'Field Visit' : (a.meetingType || 'Showroom'),
+        status: a.status,
       })),
     };
   }
@@ -338,6 +343,7 @@ export class DashboardService {
     };
     const typeLabel = (t?: string | null, ch?: string | null) => {
       if (t === 'walk_in') return 'Walk-in';
+      if (t === 'call') return 'Call';
       if (t === 'agency') return 'Agency';
       if (t === 'online') { const c = (ch ?? '').trim(); return c ? `Online · ${CH_LABEL[c] ?? c}` : 'Online'; }
       return 'Unspecified';

@@ -26,7 +26,7 @@ interface OvAppt { id: string; time: string; seller: string; agency: string; con
 interface Overview {
   date: string;
   range: { from: string; to: string };
-  newLeads: { total: number; byType: { walk_in: number; online: number; agency: number; unspecified: number }; platforms: { key: string; label: string; count: number }[] };
+  newLeads: { total: number; byType: { walk_in: number; online: number; call?: number; agency: number; unspecified: number }; platforms: { key: string; label: string; count: number }[] };
   holdings: number;
   activity: { visitAgency: number; callText: number; officeVisit: number; total: number };
   weekPlan: { planned: number; visitedSuccessfully: number; unableToComplete: number; completionPct: number };
@@ -148,7 +148,7 @@ export default function DashboardPage() {
 
   const nl = ov?.newLeads;
   const breakdown = nl ? [
-    ['Walk-in', nl.byType.walk_in], ['Online', nl.byType.online], ['Agency', nl.byType.agency],
+    ['Walk-in', nl.byType.walk_in], ['Online', nl.byType.online], ['Call', nl.byType.call ?? 0], ['Agency', nl.byType.agency],
     ...(nl.byType.unspecified ? [['Unspecified', nl.byType.unspecified] as [string, number]] : []),
   ] as [string, number][] : [];
 

@@ -12,7 +12,7 @@ import PhotoLibraryRoundedIcon from '@mui/icons-material/PhotoLibraryRounded';
 import CloseRoundedIcon from '@mui/icons-material/Close';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import { api } from '../api/client';
-import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, OfficeVisitHistory, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, LOCATIONS, CUSTOMER_KINDS, BROUGHT_CUSTOMER, INTERESTED_QUOTA, ONLINE_CHANNELS, ONLINE_CHANNEL_KEYS, HEARD_CHANNELS } from '../api/officeVisits';
+import { officeVisitsApi, OfficeVisitPhoto, OfficeVisit, OfficeVisitHistory, PURPOSES, ENTRY_TYPES, ENTRY_KEYS, LOCATIONS, CUSTOMER_KINDS, BROUGHT_CUSTOMER, INTERESTED_QUOTA, channelOptions, ONLINE_CHANNEL_KEYS, HEARD_CHANNELS } from '../api/officeVisits';
 import { useAuth } from '../auth/AuthContext';
 import { formatDateTime } from '../utils/format';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
@@ -330,7 +330,7 @@ export default function OfficeVisitDialog({
                 <TextField select size="small" fullWidth value={onlineChannel}
                   onChange={(e) => { const v = e.target.value; setOnlineChannel(v); if (v !== 'other') setOnlineChannelOther(''); }}>
                   <MenuItem value=""><em>— Select platform —</em></MenuItem>
-                  {ONLINE_CHANNELS.map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
+                  {channelOptions(onlineChannel).map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
                 </TextField>
                 {onlineChannel === 'other' && (
                   <TextField size="small" fullWidth sx={{ mt: 1 }} label="Specify platform *" value={onlineChannelOther}

@@ -341,7 +341,7 @@ export class ReminderService {
       for (const a of appts) {
         const startStr = a.startTime.toLocaleTimeString('th-TH', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hour12: false });
         const dateStr = a.apptDate.toLocaleDateString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short' });
-        const msg = `📅 แจ้งเตือนนัดหมาย (อีก ${w.label})\n${dateStr} ${startStr}\n🏢 ${a.agency.name}\n${a.meetingRoom ? `📍 ${a.meetingRoom}\n` : ''}🔗 ดูรายละเอียด: /appointments`;
+        const msg = `📅 แจ้งเตือนนัดหมาย (อีก ${w.label})\n${dateStr} ${startStr}\n🏢 ${a.agency?.name ?? a.customerName ?? 'Direct customer'}\n${a.meetingRoom ? `📍 ${a.meetingRoom}\n` : ''}🔗 ดูรายละเอียด: /appointments`;
 
         const lineIds: string[] = [];
         if (a.sale?.employee?.lineUserId) lineIds.push(a.sale.employee.lineUserId);

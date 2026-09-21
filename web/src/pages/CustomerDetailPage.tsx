@@ -32,7 +32,7 @@ import { toast } from '../components/toast';
 import { formatDate, formatMoney } from '../utils/format';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 
-const LEAD_SOURCE_LABEL: Record<string, string> = { agency: 'Agency', online: 'Online', walk_in: 'Walk-in', other: 'Other' };
+const LEAD_SOURCE_LABEL: Record<string, string> = { agency: 'Agency', online: 'Online', call: 'Call', walk_in: 'Walk-in', other: 'Other' };
 // Overview "Source" = the Lead Source (leadType), with the platform for Online; "Other" shows the typed source.
 function sourceDisplay(c: any): string {
   const t = c?.leadType as string | undefined;

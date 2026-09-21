@@ -1845,8 +1845,9 @@ model BroadcastLog {
 model Appointment {
   id                String           @id @default(cuid())
   apptNo            String           @unique @map("appt_no")
-  agencyId          String           @map("agency_id")
-  agency            Agency           @relation(fields: [agencyId], references: [id])
+  // Optional since Gallery Appointments: a Direct Customer booking has no agency.
+  agencyId          String?          @map("agency_id")
+  agency            Agency?          @relation(fields: [agencyId], references: [id])
   contactPerson     String?          @map("contact_person")
   contactPhone      String?          @map("contact_phone")
   saleId            String?          @map("sale_id")
@@ -1883,6 +1884,24 @@ model Appointment {
   deletedAt         DateTime?        @map("deleted_at")
   deletedById       String?          @map("deleted_by_id")
   deleteReason      String?          @map("delete_reason")
+  // ── Gallery Appointments ─────────────────────────────────────────────
+  // meetingMode is what separates the two kinds of row: NULL = an appointment from the old U/V/C/B
+  // form (still shown, still on the Agency Matrix); set = a gallery appointment, which never touches
+  // the Matrix. Nothing is backfilled.
+  meetingMode       String?          @map("meeting_mode") // marina_office | online_meeting | project_visit
+  source            String?          // agency | direct
+  directChannel     String?          @map("direct_channel") // online | call (source = direct)
+  onlineChannel     String?          @map("online_channel") // directChannel = online
+  leadId            String?          @map("lead_id") // plain id, no FK — leads are not owned here
+  bringsCustomer    String?          @map("brings_customer") // yes | no (source = agency)
+  customerKind      String?          @map("customer_kind") // new | existing
+  purposes          String[]         @default([]) // keys of the office-visit PURPOSES list
+  projectIds        String[]         @default([]) @map("project_ids") // 1–3 when project_visit
+  coSaleIds         String[]         @default([]) @map("co_sale_ids") // User ids
+  originalDate      DateTime?        @map("original_date") @db.Date // first booked date, kept on postpone
+  originalStartTime DateTime?        @map("original_start_time")
+  postponeCount     Int              @default(0) @map("postpone_count")
+  events            AppointmentEvent[]
   report            MeetingReport?
   attachments       ApptAttachment[]
   createdAt         DateTime         @default(now()) @map("created_at")
@@ -1893,7 +1912,25 @@ model Appointment {
   @@index([apptDate])
   @@index([status])
   @@index([deletedAt])
+  @@index([meetingMode, apptDate])
+  @@index([leadId])
   @@map("appointments")
+}
+
+/// Every change to a gallery appointment — who did what, when, and what it was before.
+/// Rows are only ever added.
+model AppointmentEvent {
+  id            String      @id @default(cuid())
+  appointmentId String      @map("appointment_id")
+  appointment   Appointment @relation(fields: [appointmentId], references: [id])
+  action        String // created | updated | postponed | cancelled | no_show
+  changes       Json? // { field: [before, after] }
+  reason        String?
+  byUserId      String      @map("by_user_id")
+  at            DateTime    @default(now())
+
+  @@index([appointmentId, at])
+  @@map("appointment_events")
 }
 
 model MeetingReport {

@@ -22,6 +22,10 @@ function apptColor(apptType: string, meetingType?: string): string {
   if (apptType === 'site_visit') return '#16A34A';
   if (apptType === 'call') return '#7030A0';
   if (apptType === 'bring_customer') return '#E91E63';
+  // gallery appointments store their meeting mode in apptType
+  if (apptType === 'marina_office') return '#0F766E';
+  if (apptType === 'online_meeting') return '#0369A1';
+  if (apptType === 'project_visit') return '#B45309';
   const map: Record<string, string> = {
     training: '#D97706', contract: '#DC2626',
     marketing: '#7C3AED', campaign: '#9333EA',
@@ -46,6 +50,20 @@ export class AppointmentController {
     private readonly audit: AuditService,
     private readonly matrix: AgencyMatrixService,
   ) {}
+
+  /**
+   * The actions on this controller belong to appointments from the old U/V/C/B form. A gallery
+   * appointment (meetingMode set) has its own endpoints under /gallery-appointments, which record
+   * every change and never touch the Agency Matrix — so it is refused here rather than half-handled.
+   */
+  private async legacyOnly(id: string) {
+    const appt = await this.db.appointment.findFirst({ where: { id, deletedAt: null } });
+    if (!appt) throw new NotFoundException('Appointment not found');
+    if (appt.meetingMode) {
+      throw new BadRequestException('This is a gallery appointment. Open it from the Appointments page to change it.');
+    }
+    return appt;
+  }
 
   private async genApptNo(): Promise<string> {
     const d = new Date();
@@ -159,7 +177,11 @@ export class AppointmentController {
       const filteredAppts = appts.filter(a => {
         if (saleId && a.saleId !== saleId) return false;
         if (meetingType && a.meetingType !== meetingType) return false;
-        if (search && !a.agency.name.toLowerCase().includes(search.toLowerCase())) return false;
+        if (search) {
+          // a Direct Customer appointment has no agency — match the customer as well
+          const hay = `${a.agency?.name ?? ''} ${a.customerName ?? ''} ${a.contactPerson ?? ''}`.toLowerCase();
+          if (!hay.includes(search.toLowerCase())) return false;
+        }
         return true;
       });
 
@@ -194,15 +216,17 @@ export class AppointmentController {
         ...filteredAppts.map(a => ({
         id: a.id,
         sourceType: 'appointment',
-        title: a.agency.name,
+        title: a.agency?.name ?? a.customerName ?? a.contactPerson ?? 'Direct customer',
         date: toBKKDate(a.apptDate),
         startTime: toBKKTime(a.startTime),
         endTime: toBKKTime(a.endTime),
         status: a.status,
         apptType: a.apptType,
         meetingType: a.meetingType,
+        meetingMode: a.meetingMode, // set = gallery appointment (opens its own dialog)
         agencyId: a.agencyId,
-        agencyName: a.agency.name,
+        agencyName: a.agency?.name ?? null,
+        customerName: a.customerName,
         saleId: a.saleId,
         saleName: a.sale?.name,
         closerId: a.closerId,
@@ -319,12 +343,15 @@ export class AppointmentController {
     // non-admin's saleId filter can only ever intersect their own records.
     const apptWhere: any = { deletedAt: null };
     const apptAnd: any[] = [];
-    if (!isAdmin) apptAnd.push({ OR: [{ saleId: userId }, { closerId: userId }, { createdById: userId }] });
+    // Gallery appointments are visible to all staff (anyone may receive the customer); old ones keep
+    // the ownership scope.
+    if (!isAdmin) apptAnd.push({ OR: [{ saleId: userId }, { closerId: userId }, { createdById: userId }, { meetingMode: { not: null } }] });
     if (saleId) apptAnd.push({ saleId });
     if (search) apptAnd.push({ OR: [
       { agency: { name: { contains: search, mode: 'insensitive' } } },
       { apptNo: { contains: search, mode: 'insensitive' } },
       { contactPerson: { contains: search, mode: 'insensitive' } },
+      { customerName: { contains: search, mode: 'insensitive' } },
     ] });
     if (status) apptWhere.status = status; // Appointment.status is a free String — its own vocabulary
     if (agencyId) apptWhere.agencyId = agencyId;
@@ -519,12 +546,13 @@ export class AppointmentController {
     const isAdmin = ['manager', 'super_admin', 'admin'].includes(role);
     const where: any = { deletedAt: null };
     const and: any[] = [];
-    if (!isAdmin) and.push({ OR: [{ saleId: userId }, { closerId: userId }, { createdById: userId }] });
+    if (!isAdmin) and.push({ OR: [{ saleId: userId }, { closerId: userId }, { createdById: userId }, { meetingMode: { not: null } }] });
     if (saleId) and.push({ saleId });
     if (search) and.push({ OR: [
       { agency: { name: { contains: search, mode: 'insensitive' } } },
       { apptNo: { contains: search, mode: 'insensitive' } },
       { contactPerson: { contains: search, mode: 'insensitive' } },
+      { customerName: { contains: search, mode: 'insensitive' } },
     ] });
     if (status) where.status = status;
     if (agencyId) where.agencyId = agencyId;
@@ -549,6 +577,8 @@ export class AppointmentController {
       agency: a.agency ? { name: a.agency.name, code: a.agency.code } : null,
       apptType: a.apptType ?? null,
       meetingType: a.meetingType ?? null,
+      meetingMode: a.meetingMode ?? null,
+      source: a.source ?? null,
       contactPerson: a.contactPerson ?? null,
       contactPhone: a.contactPhone ?? null,
       location: a.meetingRoom || a.projectName || null,
@@ -559,8 +589,13 @@ export class AppointmentController {
     return { from, to, rows };
   }
 
+  // The old U/V/C/B form — hidden from the web since Gallery Appointments, kept for old clients.
+  // It always needs an agency (it writes to the Agency Matrix); gallery bookings use /gallery-appointments.
   @Post()
   async create(@CurrentUser('id') userId: string, @Body() dto: any) {
+    if (typeof dto?.agencyId !== 'string' || !dto.agencyId.trim()) {
+      throw new BadRequestException('Choose the agency for this appointment');
+    }
     const apptNo = await this.genApptNo();
     const created = await this.db.appointment.create({
       data: {
@@ -621,7 +656,11 @@ export class AppointmentController {
     else if (saleId) apptWhere.saleId = saleId;
     if (from) apptWhere.apptDate = { ...apptWhere.apptDate, gte: new Date(from) };
     if (to) apptWhere.apptDate = { ...apptWhere.apptDate, lte: new Date(to) };
-    if (search) apptWhere.agency = { name: { contains: search, mode: 'insensitive' } };
+    // AND, never OR on the top level — the top-level OR above is the non-admin ownership scope
+    if (search) apptWhere.AND = [{ OR: [
+      { agency: { name: { contains: search, mode: 'insensitive' } } },
+      { customerName: { contains: search, mode: 'insensitive' } },
+    ] }];
 
     const reports = await this.db.meetingReport.findMany({
       where: { appointment: apptWhere },
@@ -679,17 +718,24 @@ export class AppointmentController {
     @CurrentUser('role') role: string,
     @Body() dto: any,
   ) {
-    const appt = await this.db.appointment.findFirst({ where: { id, deletedAt: null } });
-    if (!appt) throw new NotFoundException();
+    const appt = await this.legacyOnly(id);
     const isAdmin = ['manager', 'super_admin', 'admin'].includes(role);
     if (!isAdmin && appt.createdById !== userId && appt.saleId !== userId) throw new ForbiddenException();
 
     // ตัดฟิลด์ UI-only / read-only ที่ไม่ใช่คอลัมน์ Appointment ออก (กัน Prisma โยน Unknown argument)
+    // — plus every gallery column: this endpoint must never turn an old appointment into a gallery one.
     const {
       apptNo: _no, createdById: _cb, id: _id, agencyName: _an, saleName: _sn, closerName: _cn,
       agency: _ag, sale: _sa, closer: _cl, report: _rp, attachments: _at, createdAt: _ca, updatedAt: _ua,
+      meetingMode: _mm, source: _src, directChannel: _dc, onlineChannel: _oc, leadId: _li, bringsCustomer: _bc,
+      customerKind: _ck, purposes: _pu, projectIds: _pi, coSaleIds: _cs, originalDate: _od, originalStartTime: _ost,
+      postponeCount: _pc, events: _ev, deletedAt: _da, deletedById: _dbi, deleteReason: _dr,
       ...data
     } = dto;
+    // an old appointment always has an agency; '' would also break the foreign key
+    if (data.agencyId !== undefined && (typeof data.agencyId !== 'string' || !data.agencyId.trim())) {
+      throw new BadRequestException('Choose the agency for this appointment');
+    }
     const updated = await this.db.appointment.update({
       where: { id },
       data: {
@@ -734,6 +780,7 @@ export class AppointmentController {
   @Post(':id/confirm')
   @Roles('manager', 'super_admin', 'admin', 'closer')
   async confirm(@Param('id') id: string, @CurrentUser('id') userId: string) {
+    await this.legacyOnly(id);
     const r = await this.db.appointment.update({
       where: { id },
       data: { status: 'confirmed', confirmedById: userId, confirmedAt: new Date() },
@@ -745,6 +792,7 @@ export class AppointmentController {
 
   @Post(':id/check-in')
   async checkIn(@Param('id') id: string, @CurrentUser('id') userId: string, @Body() dto: any) {
+    await this.legacyOnly(id);
     const r = await this.db.appointment.update({
       where: { id },
       data: {
@@ -762,6 +810,7 @@ export class AppointmentController {
 
   @Post(':id/complete')
   async complete(@Param('id') id: string, @CurrentUser('id') userId: string) {
+    await this.legacyOnly(id);
     const r = await this.db.appointment.update({
       where: { id },
       data: { status: 'completed', checkOutAt: new Date() },
@@ -776,6 +825,7 @@ export class AppointmentController {
   @Post(':id/no-show')
   @Roles('manager', 'super_admin', 'admin', 'closer')
   async noShow(@Param('id') id: string, @CurrentUser('id') userId: string, @Body() dto: any) {
+    await this.legacyOnly(id);
     const r = await this.db.appointment.update({
       where: { id },
       data: { status: 'no_show', notes: dto.notes || null },
@@ -792,18 +842,19 @@ export class AppointmentController {
     @CurrentUser('role') role: string,
     @Body() dto: any,
   ) {
-    const appt = await this.db.appointment.findFirst({ where: { id, deletedAt: null } });
-    if (!appt) throw new NotFoundException();
+    const appt = await this.legacyOnly(id);
     const canCancel = ['manager', 'super_admin', 'admin', 'closer'].includes(role)
       || appt.createdById === userId || appt.saleId === userId;
     if (!canCancel) throw new ForbiddenException();
+    const reason = typeof dto?.reason === 'string' ? dto.reason.trim() : '';
+    if (!reason) throw new BadRequestException('Give a reason for the cancellation.');
     const r = await this.db.appointment.update({
       where: { id },
-      data: { status: 'cancelled', cancelReason: dto.reason || null },
+      data: { status: 'cancelled', cancelReason: reason.slice(0, 1000) },
     });
     this.realtime.emitChange('appointments', { agencyId: appt.agencyId });
     void this.audit.log(userId, 'update', 'appointment', id, {
-      changes: ['status'], status: 'cancelled', reason: dto.reason || null,
+      changes: ['status'], status: 'cancelled', reason,
     });
     return r;
   }
