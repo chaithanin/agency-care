@@ -30,6 +30,22 @@ $PRIVATE_BUCKET = "agency-care-private-$PROJECT"  # private bucket (savePrivate 
 $SQL_CONN = "${PROJECT}:${REGION}:agency-care-db" # Cloud SQL instance connection name
 $TAG      = "canary"
 
+# ===== Run only from this folder =====
+# `--source .` uploads the CURRENT folder, not this script's folder. Run from anywhere else it
+# ships the wrong tree - from D:\github it once uploaded every project there to Cloud Build.
+$here = (Get-Location).ProviderPath.TrimEnd('\')
+$home_ = $PSScriptRoot.TrimEnd('\')
+if ($here -ne $home_) {
+  Write-Host "Run this from its own folder - nothing was deployed." -ForegroundColor Red
+  Write-Host "    cd $home_"
+  Write-Host "    .\deploy.ps1"
+  exit 1
+}
+if (-not (Test-Path (Join-Path $home_ "Dockerfile")) -or -not (Test-Path (Join-Path $home_ "api"))) {
+  Write-Host "No Dockerfile + api/ next to this script - this is not the Agency Care repo. Nothing was deployed." -ForegroundColor Red
+  exit 1
+}
+
 # ===== Secrets that must exist =====
 # If any is missing the deploy stops, so a revision can never come up with pieces gone.
 $REQUIRED_SECRETS = [ordered]@{
