@@ -429,7 +429,7 @@ export class ReportService {
       employeeName: a.sale?.name ?? '',
       keyActivity: a.meetingType || a.apptType || 'showroom',
       subject: a.purpose ?? '',
-      customer: a.agency?.name ?? '',
+      customer: a.agency?.name ?? a.customerName ?? '',
       contactName: a.contactPerson ?? a.agency?.managerName ?? '',
       phone: a.contactPhone ?? a.agency?.phone ?? '',
       note: a.notes ?? '',

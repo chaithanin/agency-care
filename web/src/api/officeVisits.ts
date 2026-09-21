@@ -90,25 +90,8 @@ export const BROUGHT_CUSTOMER = [
 ] as const;
 
 // How the customer arrived / relationship — pick exactly ONE first, then the purposes below unlock.
-// Online contact platforms — same canonical list as Lead Registration. "other" → free-text.
-export const ONLINE_CHANNELS: { value: string; label: string }[] = [
-  { value: 'facebook', label: 'Facebook' },
-  { value: 'instagram', label: 'Instagram' },
-  { value: 'google_ads', label: 'Google Ads (Website)' },
-  { value: 'direct_call', label: 'Direct Call' },
-  { value: 'whatsapp', label: 'WhatsApp' },
-  { value: 'line', label: 'LINE' },
-  { value: 'line_official', label: 'LINE Official' },
-  { value: 'tiktok', label: 'Tiktok' },
-  { value: 'telegram', label: 'Telegram' },
-  { value: 'other', label: 'Other' },
-];
-export const ONLINE_CHANNEL_KEYS = new Set(ONLINE_CHANNELS.map((c) => c.value));
-// Display a stored channel value: canonical key → label; free-text → shown as-is.
-export function channelLabel(v?: string | null): string {
-  if (!v) return '';
-  return ONLINE_CHANNELS.find((c) => c.value === v)?.label ?? v;
-}
+// Online contact platforms — one shared list (constants/channels.ts). "other" → free-text.
+export { ONLINE_CHANNELS, ONLINE_CHANNEL_KEYS, channelLabel, channelOptions } from '../constants/channels';
 
 export const ENTRY_TYPES = [
   { key: 'old_customer', label: 'Walk-in Customer', emoji: '🔁' },          // walk-in customer (matches CRM 360 "Walk-in"); new/old sub-choice below

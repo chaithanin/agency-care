@@ -2070,6 +2070,72 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // ── Phase 4 · Visit — six nullable columns on office_visits ──
     await this.ensureVisitColumns();
+
+    // ── Gallery Appointments · PR 1 — booking columns, optional agency, change history ──
+    await this.ensureGalleryAppointments();
+  }
+
+  /**
+   * Gallery Appointments (PR 1): the booking columns on `appointments`, the agency made optional, and
+   * the `appointment_events` history table.
+   *
+   * Additive except for one rule: `agency_id` loses NOT NULL, because a Direct Customer booking has
+   * no agency. The CREATE TABLE further up still says NOT NULL (it only runs on an empty database),
+   * so the DROP below has to run after it on every boot — it is a no-op once applied.
+   *
+   * No backfill. `meeting_mode` stays NULL on every existing row, and NULL is exactly what marks an
+   * appointment from the old U/V/C/B form: those keep showing on the Agency Matrix; gallery rows
+   * never do.
+   *
+   * To undo: roll the container back — the columns simply stop being read. The previous revision
+   * does NOT expect agency-less rows, so once Direct Customer appointments exist the rollback target
+   * must be a revision built from this PR or later. Dropping, if it ever has to happen:
+   *   DROP TABLE "appointment_events";
+   *   ALTER TABLE "appointments" DROP COLUMN "meeting_mode", DROP COLUMN "source",
+   *     DROP COLUMN "direct_channel", DROP COLUMN "online_channel", DROP COLUMN "lead_id",
+   *     DROP COLUMN "brings_customer", DROP COLUMN "customer_kind", DROP COLUMN "purposes",
+   *     DROP COLUMN "project_ids", DROP COLUMN "co_sale_ids", DROP COLUMN "original_date",
+   *     DROP COLUMN "original_start_time", DROP COLUMN "postpone_count";
+   */
+  private async ensureGalleryAppointments() {
+    for (const col of [
+      `ADD COLUMN IF NOT EXISTS "meeting_mode" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "source" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "direct_channel" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "online_channel" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "lead_id" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "brings_customer" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "customer_kind" TEXT`,
+      `ADD COLUMN IF NOT EXISTS "purposes" TEXT[] NOT NULL DEFAULT '{}'`,
+      `ADD COLUMN IF NOT EXISTS "project_ids" TEXT[] NOT NULL DEFAULT '{}'`,
+      `ADD COLUMN IF NOT EXISTS "co_sale_ids" TEXT[] NOT NULL DEFAULT '{}'`,
+      `ADD COLUMN IF NOT EXISTS "original_date" DATE`,
+      `ADD COLUMN IF NOT EXISTS "original_start_time" TIMESTAMP(3)`,
+      `ADD COLUMN IF NOT EXISTS "postpone_count" INTEGER NOT NULL DEFAULT 0`,
+      `ALTER COLUMN "agency_id" DROP NOT NULL`,
+    ]) {
+      await this.$executeRawUnsafe(`ALTER TABLE "appointments" ${col}`).catch((e) =>
+        this.logger.warn(`appointments ${col.split('"')[1]}: ${(e as Error).message}`),
+      );
+    }
+    const stmts = [
+      `CREATE INDEX IF NOT EXISTS "appointments_meeting_mode_appt_date_idx" ON "appointments"("meeting_mode","appt_date")`,
+      `CREATE INDEX IF NOT EXISTS "appointments_lead_id_idx" ON "appointments"("lead_id")`,
+      `CREATE TABLE IF NOT EXISTS "appointment_events" (
+        "id" TEXT PRIMARY KEY,
+        "appointment_id" TEXT NOT NULL REFERENCES "appointments"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
+        "action" TEXT NOT NULL,
+        "changes" JSONB,
+        "reason" TEXT,
+        "by_user_id" TEXT NOT NULL,
+        "at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "appointment_events_appointment_id_at_idx" ON "appointment_events"("appointment_id","at")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`gallery appointments: ${(e as Error).message}`));
+    }
+    this.logger.log('Gallery appointment tables ready');
   }
 
   /**

@@ -14,6 +14,7 @@ import { formatDate } from '../utils/format';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import ProjectMultiSelect from './ProjectMultiSelect';
 import { uploadLeadPhoto, createLeadPhotoRecord, validatePhoto, PHOTO_ACCEPT } from '../api/leadPhotos';
+import { channelOptions, ONLINE_CHANNEL_KEYS } from '../constants/channels';
 
 interface Emp { id: string; name: string; code: string }
 interface DupMatch {
@@ -69,21 +70,8 @@ const REPORT_STATUS_OPTS = [
 
 const TITLE_OPTS = ['', 'Mr.', 'Mrs.', 'Miss', 'Mx.'];
 
-// Online-lead contact channels (canonical value → label). "other" reveals a free-text box.
-// Keep these keys in sync with the CRM 360 channel breakdown (crm360.service.ts).
-const ONLINE_CHANNELS: { value: string; label: string }[] = [
-  { value: 'facebook', label: 'Facebook' },
-  { value: 'instagram', label: 'Instagram' },
-  { value: 'google_ads', label: 'Google Ads (Website)' },
-  { value: 'direct_call', label: 'Direct Call' },
-  { value: 'whatsapp', label: 'WhatsApp' },
-  { value: 'line', label: 'LINE' },
-  { value: 'line_official', label: 'LINE Official' },
-  { value: 'tiktok', label: 'Tiktok' },
-  { value: 'telegram', label: 'Telegram' },
-  { value: 'other', label: 'Other' },
-];
-const ONLINE_CHANNEL_KEYS = new Set(ONLINE_CHANNELS.map((c) => c.value));
+// Online-lead contact channels come from the one shared list (constants/channels.ts). "other" reveals
+// a free-text box. A caller is not an online lead any more — they are Lead Source "Call".
 
 const empty: CustomerForm = {
   title: '', firstName: '', lastName: '', companyName: '', primaryType: 'lead', customerType: 'Individual', sourceOfCustomer: '', interestedIn: '',
@@ -381,6 +369,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
               <MenuItem value=""><em>— Not set —</em></MenuItem>
               <MenuItem value="agency">Agency</MenuItem>
               <MenuItem value="online">Online</MenuItem>
+              <MenuItem value="call">Call</MenuItem>
               <MenuItem value="walk_in">Walk-in</MenuItem>
               <MenuItem value="other">Other</MenuItem>
             </Select>
@@ -425,7 +414,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
                 <Select label="Online Channel" value={form.onlineChannel}
                   onChange={(e) => { const v = e.target.value; upd('onlineChannel', v); if (v !== 'other') upd('onlineChannelOther', ''); }}>
                   <MenuItem value=""><em>— Select channel —</em></MenuItem>
-                  {ONLINE_CHANNELS.map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
+                  {channelOptions(form.onlineChannel).map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
                 </Select>
               </FormControl>
               {form.onlineChannel === 'other' && (

@@ -545,7 +545,9 @@ export class SchedulingService {
         include: { agency: { select: { name: true } } },
       }),
       this.prisma.appointment.findMany({
-        where: { apptDate: { gte, lt }, saleId: { in: userIds }, deletedAt: null },
+        // Sale Plan is agency planning, like the Matrix: gallery appointments (meetingMode set) stay out —
+        // they show on My Day and the Dashboard instead, and a Direct Customer one has no agency row.
+        where: { apptDate: { gte, lt }, saleId: { in: userIds }, deletedAt: null, meetingMode: null },
         include: { agency: { select: { name: true } } },
       }),
       // agency ที่แต่ละเซลดูแล (สร้าง sub-row ต่อ agency ตามไฟล์ Excel)

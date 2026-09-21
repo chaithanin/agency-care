@@ -36,6 +36,9 @@ import ReasonDialog from '../components/ReasonDialog';
 import ResponsiveFilters from '../components/ResponsiveFilters';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
+import GalleryAppointmentDialog from '../components/GalleryAppointmentDialog';
+import GalleryAppointmentDetail, { GalleryStatusChip } from '../components/GalleryAppointmentDetail';
+import { meetingModeColor, meetingModeLabel } from '../api/galleryAppointments';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -125,7 +128,8 @@ const CATEGORY_OPTIONS = [
   { key: 'call_appointment', label: 'Call / Text' },
 ];
 const APPT_LIST_PAGE_SIZE = 50;
-function categoryLabel(a: { workflowTemplate?: string | null; meetingType?: string }) {
+function categoryLabel(a: { workflowTemplate?: string | null; meetingType?: string; meetingMode?: string | null }) {
+  if (a.meetingMode) return meetingModeLabel(a.meetingMode);
   if (a.workflowTemplate === 'routine_visit') return 'Visit Agency';
   if (a.workflowTemplate === 'call_appointment') return 'Call / Text';
   return MEETING_TYPES.find(m => m.key === a.meetingType)?.label ?? a.meetingType ?? '—';
@@ -138,7 +142,14 @@ const APPT_STATUS_LABELS: Record<string, string> = {
 function makeBKK(date: string, time: string) {
   return `${date}T${time}:00+07:00`;
 }
+// Who the appointment is with — the agency, or (Direct Customer gallery appointment) the customer.
+function apptWho(a: { agency?: { name?: string } | null; customerName?: string | null; contactPerson?: string | null }) {
+  return a.agency?.name ?? a.customerName ?? a.contactPerson ?? 'Direct customer';
+}
+const GALLERY_MODES = ['marina_office', 'online_meeting', 'project_visit'];
 function getColor(apptType: string, meetingType?: string) {
+  // gallery appointments store their meeting mode in apptType
+  if (GALLERY_MODES.includes(apptType)) return meetingModeColor(apptType);
   // สีตรงกับ Matrix (V เขียว · C ม่วง · B ชมพู)
   if (apptType === 'site_visit') return '#16A34A';
   if (apptType === 'call') return '#7030A0';
@@ -166,15 +177,18 @@ interface CalendarEvent {
   id: string; sourceType: 'appointment' | 'site_visit' | 'office_visit' | 'task';
   title: string; date: string; startTime?: string; endTime?: string;
   status: string; apptType: string; meetingType?: string;
-  agencyId: string; agencyName: string; saleId?: string; saleName?: string;
+  meetingMode?: string | null; // set = gallery appointment (opens its own dialog)
+  agencyId?: string | null; agencyName?: string | null; saleId?: string; saleName?: string;
   color: string; apptNo?: string; meetingRoom?: string;
   purpose?: string; customerName?: string; photoCount?: number;
 }
 interface Appointment {
   id: string; sourceType?: string; apptNo: string; status: string; apptType: string; meetingType: string;
   workflowTemplate?: string | null; // #all-appointments — Category discriminator (routine_visit / call_appointment)
+  meetingMode?: string | null; customerName?: string | null; // gallery appointments
   apptDate: string; startTime: string; endTime: string;
-  agency: { id: string; name: string; code: string; phone?: string };
+  // null on a Direct Customer gallery appointment
+  agency: { id: string; name: string; code: string; phone?: string } | null;
   sale?: { id: string; name: string };
   closer?: { id: string; name: string };
   createdBy?: { id: string; name: string };
@@ -233,14 +247,21 @@ export default function AppointmentPage() {
   const [appts, setAppts] = useState<Appointment[]>([]);
   const [apptTotal, setApptTotal] = useState(0);
 
-  const [addOpen, setAddOpen] = useState(false);
+  const addOpen = false; // the old create form is retired — New Appointment opens the gallery booking form
   const [editOpen, setEditOpen] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
   const routerNav = useNavigate();
   // Rows can be real appointments or site-visit plans (from "+ Add Plan") — open the right screen
-  const openRow = (a: { id: string; sourceType?: string }) => {
+  // Gallery appointments (meetingMode set) open their own dialog — history, postpone, cancel with reason.
+  const [galleryNewOpen, setGalleryNewOpen] = useState(false);
+  const [galleryDetailId, setGalleryDetailId] = useState<string | null>(null);
+  const openAppointment = (id: string, meetingMode?: string | null) => {
+    if (meetingMode) { setGalleryDetailId(id); return; }
+    setDetailId(id); setDetail(null);
+  };
+  const openRow = (a: { id: string; sourceType?: string; meetingMode?: string | null }) => {
     if (a.sourceType === 'site_visit') { routerNav(`/visits/${a.id}`); return; }
-    setDetailId(a.id); setDetail(null);
+    openAppointment(a.id, a.meetingMode);
   };
   const [detail, setDetail] = useState<Appointment | null>(null);
   const [ovDetail, setOvDetail] = useState<OfficeVisit | null>(null);
@@ -262,6 +283,7 @@ export default function AppointmentPage() {
     } catch (e) { toast.error(errMsg(e)); }
   };
   const [checkinOpen, setCheckinOpen] = useState(false);
+  const [cancelOldOpen, setCancelOldOpen] = useState(false); // old-form appointment: cancel needs a reason
   const [reportOpen, setReportOpen] = useState(false);
   const [workflowOpen, setWorkflowOpen] = useState(false);
   const [dayDetailOpen, setDayDetailOpen] = useState(false);
@@ -282,7 +304,9 @@ export default function AppointmentPage() {
   // Draft only for a new appointment
   const apptDraft = useDraft<ReturnType<typeof blankForm>>('appointment-new', form, addOpen && formDirty);
   const [apptDraftHandled, setApptDraftHandled] = useState(false);
-  const openCreate = () => { const b = blankForm(); setForm(b); setFormInitial(b); setError(''); setAddOpen(true); };
+  // "New Appointment" books a gallery appointment. The old U/V/C/B create form is retired (it wrote to
+  // the Agency Matrix); its edit form stays for appointments created with it.
+  const openCreate = () => setGalleryNewOpen(true);
   const openReportForm = (next: typeof reportForm) => { setReportForm(next); setReportInitial(next); setReportOpen(true); };
 
   const [filterStatus, setFilterStatus] = useState('');
@@ -387,7 +411,7 @@ export default function AppointmentPage() {
           { label: 'Time', get: (x) => timeStr(x) },
           { label: 'Salesperson', get: (x) => x.salesperson ?? '—' },
           { label: 'Closer', get: (x) => x.closer ?? '—' },
-          { label: 'Agency', get: (x) => (x.agency ? `${x.agency.name}${x.agency.code ? ` (${x.agency.code})` : ''}` : '—') },
+          { label: 'Agency / Customer', get: (x) => (x.agency ? `${x.agency.name}${x.agency.code ? ` (${x.agency.code})` : ''}` : x.source === 'direct' ? `${x.customer ?? '—'} (Direct)` : '—') },
           { label: 'Contact', get: (x) => [x.contactPerson, x.contactPhone].filter(Boolean).join(' · ') || '—' },
           { label: 'Category', get: (x) => categoryLabel(x) },
           { label: 'Location / Room', get: (x) => x.location ?? '—' },
@@ -440,24 +464,6 @@ export default function AppointmentPage() {
 
   // Load the initial Sales + Agency lists on page entry (so filters/dropdowns have data immediately without opening a dialog)
   useEffect(() => { loadUsers(); searchAgencies(''); }, [loadUsers, searchAgencies]);
-
-  const handleCreate = async () => {
-    if (!form.agencyId) { setError('Choose the agency for this appointment'); return; }
-    if (!form.apptDate) { setError('Choose the appointment date'); return; }
-    setSaving(true); setError('');
-    try {
-      await api.post('/appointments', {
-        ...form,
-        startTime: makeBKK(form.apptDate, form.startTime),
-        endTime: makeBKK(form.apptDate, form.endTime),
-      });
-      setAddOpen(false);
-      setForm(blankForm());
-      apptDraft.clear();
-      fetchDashboard(); fetchEvents(); if (view === 'list') fetchList();
-    } catch (e) { setError(errMsg(e)); }
-    finally { setSaving(false); }
-  };
 
   const handleUpdate = async () => {
     if (!detail) return;
@@ -539,6 +545,9 @@ export default function AppointmentPage() {
     const st = STATUS[s] ?? { label: s, color: '#6B7280', bg: '#F9FAFB' };
     return <Chip label={st.label} size="small" sx={{ bgcolor: st.bg, color: st.color, fontWeight: 600, border: `1px solid ${st.color}40` }} />;
   };
+  // a gallery appointment speaks its own status words (Upcoming / Arrived / No-show / Cancelled)
+  const RowStatus = ({ a }: { a: { status: string; meetingMode?: string | null } }) =>
+    a.meetingMode ? <GalleryStatusChip status={a.status} /> : <StatusChip s={a.status} />;
 
   const EventChip = ({ ev }: { ev: CalendarEvent }) => (
     <Box
@@ -548,11 +557,11 @@ export default function AppointmentPage() {
       }}
     >
       {ev.startTime && <span>{ev.startTime}</span>}
-      <span onClick={e => { e.stopPropagation(); if (ev.sourceType === 'appointment') { setDetailId(ev.id); setDetail(null); } else if (ev.sourceType === 'office_visit') { openOfficeVisit(ev.id); } else if (ev.sourceType === 'site_visit') { setPlanEditId(ev.id); } else if (ev.sourceType === 'task') { setTaskEdit(ev); } }} style={{ cursor: 'pointer', flex: 1, minWidth: 0, textOverflow: 'ellipsis', overflow: 'hidden' }} title={ev.title}>
+      <span onClick={e => { e.stopPropagation(); if (ev.sourceType === 'appointment') { openAppointment(ev.id, ev.meetingMode); } else if (ev.sourceType === 'office_visit') { openOfficeVisit(ev.id); } else if (ev.sourceType === 'site_visit') { setPlanEditId(ev.id); } else if (ev.sourceType === 'task') { setTaskEdit(ev); } }} style={{ cursor: 'pointer', flex: 1, minWidth: 0, textOverflow: 'ellipsis', overflow: 'hidden' }} title={ev.title}>
         {ev.title}
       </span>
       {!!ev.photoCount && <span style={{ whiteSpace: 'nowrap' }} title={`${ev.photoCount} photos`}>📷{ev.photoCount}</span>}
-      {ev.agencyId && <span onClick={e => { e.stopPropagation(); setSelectedAgencyId(ev.agencyId); setAgencyDetailOpen(true); }} style={{ cursor: 'pointer', whiteSpace: 'nowrap' }} title="Agency details" role="button" aria-label="Agency details">📌</span>}
+      {ev.agencyId && <span onClick={e => { e.stopPropagation(); setSelectedAgencyId(ev.agencyId ?? null); setAgencyDetailOpen(true); }} style={{ cursor: 'pointer', whiteSpace: 'nowrap' }} title="Agency details" role="button" aria-label="Agency details">📌</span>}
     </Box>
   );
 
@@ -765,14 +774,14 @@ export default function AppointmentPage() {
                           <Typography variant="caption">{fmtTime(a.endTime)}</Typography>
                         </Box>
                         <Box flex={1}>
-                          <Typography fontWeight={700}>{a.agency?.name}</Typography>
+                          <Typography fontWeight={700}>{apptWho(a)}</Typography>
                           <Typography variant="body2" color="text.secondary">
                             {a.apptNo} · {MEETING_TYPES.find(m => m.key === a.meetingType)?.label ?? a.meetingType}
                             {a.meetingRoom && ` · ${a.meetingRoom}`}
                           </Typography>
                           {a.sale && <Typography variant="caption" color="text.secondary">Sales: {a.sale.name}{a.closer && ` · Closer: ${a.closer.name}`}</Typography>}
                         </Box>
-                        <StatusChip s={a.status} />
+                        <RowStatus a={a} />
                         {canDeleteAppt && a.sourceType !== 'site_visit' && (
                           <Tooltip title="Delete appointment">
                             <IconButton size="small" color="error" aria-label="Delete appointment"
@@ -957,7 +966,7 @@ export default function AppointmentPage() {
                           const topPx = ((sh - 7) * 2 + (sm >= 30 ? 1 : 0)) * SLOT_HEIGHT;
                           const hPx = Math.max(((eh - 7) * 2 + (em >= 30 ? 1 : 0) - ((sh - 7) * 2 + (sm >= 30 ? 1 : 0))) * SLOT_HEIGHT, SLOT_HEIGHT);
                           return (
-                            <Box key={ev.id} onClick={() => { if (ev.sourceType === 'appointment') { setDetailId(ev.id); setDetail(null); } else if (ev.sourceType === 'office_visit') { openOfficeVisit(ev.id); } }}
+                            <Box key={ev.id} onClick={() => { if (ev.sourceType === 'appointment') { openAppointment(ev.id, ev.meetingMode); } else if (ev.sourceType === 'office_visit') { openOfficeVisit(ev.id); } }}
                               sx={{ position: 'absolute', top: topPx, left: 2, right: 2, height: hPx, bgcolor: ev.color, color: '#fff', borderRadius: 0.5, p: 0.5, fontSize: 11, fontWeight: 600, overflow: 'hidden', cursor: 'pointer', '&:hover': { opacity: 0.85 }, zIndex: 1 }}>
                               {ev.startTime} {ev.title}
                             </Box>
@@ -1001,7 +1010,7 @@ export default function AppointmentPage() {
                       const topPx = ((sh - 7) * 2 + (sm >= 30 ? 1 : 0)) * SLOT_HEIGHT;
                       const hPx = Math.max(((eh - 7) * 2 + (em >= 30 ? 1 : 0) - ((sh - 7) * 2 + (sm >= 30 ? 1 : 0))) * SLOT_HEIGHT, SLOT_HEIGHT);
                       return (
-                        <Box key={ev.id} onClick={() => { if (ev.sourceType === 'appointment') { setDetailId(ev.id); setDetail(null); } else if (ev.sourceType === 'office_visit') { openOfficeVisit(ev.id); } }}
+                        <Box key={ev.id} onClick={() => { if (ev.sourceType === 'appointment') { openAppointment(ev.id, ev.meetingMode); } else if (ev.sourceType === 'office_visit') { openOfficeVisit(ev.id); } }}
                           sx={{ position: 'absolute', top: topPx, left: 4, right: 4, height: hPx, bgcolor: ev.color, color: '#fff', borderRadius: 0.5, p: 1, cursor: 'pointer', '&:hover': { opacity: 0.85 }, zIndex: 1 }}>
                           <Typography variant="body2" fontWeight={700}>{ev.title}</Typography>
                           <Typography variant="caption">{ev.startTime}–{ev.endTime}{ev.meetingRoom && ` · ${ev.meetingRoom}`}</Typography>
@@ -1119,9 +1128,9 @@ export default function AppointmentPage() {
                       <Paper key={a.id} variant="outlined" sx={{ p: 1.5, cursor: 'pointer' }} onClick={() => openRow(a)}>
                         <Stack direction="row" justifyContent="space-between" alignItems="flex-start" mb={0.5}>
                           <Typography variant="body2" fontWeight={700} color="primary">{a.apptNo}</Typography>
-                          <StatusChip s={a.status} />
+                          <RowStatus a={a} />
                         </Stack>
-                        <Typography variant="subtitle2" fontWeight={700} noWrap>{a.agency?.name}</Typography>
+                        <Typography variant="subtitle2" fontWeight={700} noWrap>{apptWho(a)}</Typography>
                         <Typography variant="caption" color="text.secondary" display="block">{a.agency?.code}</Typography>
                         <Typography variant="body2" sx={{ mt: 0.5 }}>
                           {formatDate(a.apptDate)} · {fmtTime(a.startTime)}–{fmtTime(a.endTime)}
@@ -1153,14 +1162,14 @@ export default function AppointmentPage() {
                         <TableCell><Typography variant="body2">{a.startTime ? `${fmtTime(a.startTime)}–${fmtTime(a.endTime)}` : '—'}</Typography></TableCell>
                         <TableCell><Typography variant="body2">{a.sale?.name ?? '—'}</Typography></TableCell>
                         <TableCell>
-                          <Typography variant="body2" fontWeight={600}>{a.agency?.name}</Typography>
-                          <Typography variant="caption" color="text.secondary">{a.agency?.code}</Typography>
+                          <Typography variant="body2" fontWeight={600}>{apptWho(a)}</Typography>
+                          <Typography variant="caption" color="text.secondary">{a.agency?.code ?? (a.meetingMode && !a.agency ? 'Direct customer' : '')}</Typography>
                         </TableCell>
                         <TableCell>
                           <Chip label={categoryLabel(a)}
                             size="small" sx={{ bgcolor: getColor(a.apptType, a.meetingType), color: '#fff', fontWeight: 600 }} />
                         </TableCell>
-                        <TableCell><StatusChip s={a.status} /></TableCell>
+                        <TableCell><RowStatus a={a} /></TableCell>
                         <TableCell><Tooltip title="Report"><IconButton size="small" aria-label={`Open ${a.apptNo}`}><Assignment /></IconButton></Tooltip></TableCell>
                       </TableRow>
                     ))}
@@ -1175,7 +1184,7 @@ export default function AppointmentPage() {
 
       {/* ── ADD/EDIT DIALOGS ── */}
       {/* Called as a function (inline JSX) instead of <FormDialog/> to avoid remount + broken transitions */}
-      {FormDialog({ open: addOpen, title: 'Create New Appointment', onClose: () => setAddOpen(false), onSave: handleCreate, isNew: true })}
+      {/* The create form is retired (New Appointment books a gallery appointment); edit stays for old ones. */}
       {FormDialog({ open: editOpen, title: 'Edit Appointment', onClose: () => setEditOpen(false), onSave: handleUpdate })}
 
       {/* #8 Manage locations / Showroom */}
@@ -1364,9 +1373,7 @@ export default function AppointmentPage() {
                   </Button>
                 )}
                 {isCloser && ['pending', 'confirmed', 'checked_in'].includes(detail.status) && (
-                  <Button size="small" color="error" onClick={async () => {
-                    if (await confirmAction({ title: 'Cancel this appointment?', message: 'The appointment will be marked Cancelled.', confirmLabel: 'Cancel appointment', cancelLabel: 'Keep appointment', destructive: true })) handleAction('cancel', { reason: '' });
-                  }}>Cancel Appointment</Button>
+                  <Button size="small" color="error" onClick={() => setCancelOldOpen(true)}>Cancel Appointment</Button>
                 )}
                 {isAdmin && (
                   <Button size="small" startIcon={<Edit />} onClick={openEdit}>Edit</Button>
@@ -1493,7 +1500,7 @@ export default function AppointmentPage() {
         open={exportDialogOpen}
         onClose={() => setExportDialogOpen(false)}
         employees={userOpts.map(u => ({ id: u.id, name: u.name }))}
-        activities={events}
+        activities={events.map(e => ({ ...e, agencyId: e.agencyId ?? '', agencyName: e.agencyName ?? e.customerName ?? e.title }))}
         defaultDate={toBKKDate(curDate)}
       />
 
@@ -1533,6 +1540,30 @@ export default function AppointmentPage() {
 
       {/* การ์ด agency ตัวเต็ม — ของเดิมโชว์แค่ 4 ฟิลด์จากข้อมูลที่ preload ไว้ */}
       <AgencyCard agencyId={agencyDetailOpen ? selectedAgencyId : null} onClose={() => setAgencyDetailOpen(false)} />
+
+      {/* ── GALLERY APPOINTMENTS — booking form + detail (history, postpone, cancel, no-show) ── */}
+      <GalleryAppointmentDialog open={galleryNewOpen} onClose={() => setGalleryNewOpen(false)}
+        onSaved={(a) => {
+          setGalleryNewOpen(false);
+          fetchDashboard(); fetchEvents(); if (view === 'list') fetchList();
+          setGalleryDetailId(a.id);
+        }} />
+      {galleryDetailId && (
+        <GalleryAppointmentDetail id={galleryDetailId} onClose={() => setGalleryDetailId(null)}
+          onChanged={() => { fetchDashboard(); fetchEvents(); if (view === 'list') fetchList(); }} />
+      )}
+
+      <ReasonDialog
+        open={cancelOldOpen}
+        title="Cancel this appointment?"
+        label="Reason"
+        required
+        destructive
+        description="The appointment will be marked Cancelled."
+        confirmLabel="Cancel appointment"
+        onCancel={() => setCancelOldOpen(false)}
+        onConfirm={(reason) => { setCancelOldOpen(false); handleAction('cancel', { reason }); }}
+      />
 
       <ReasonDialog
         open={!!deleteTarget}
