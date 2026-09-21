@@ -1,0 +1,273 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  Box, Button, Chip, LinearProgress, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow,
+  ToggleButton, ToggleButtonGroup, Typography,
+} from '@mui/material';
+import { Add, EventNote, Insights } from '@mui/icons-material';
+import { errMsg } from '../api/client';
+import {
+  ARRIVAL_LABEL, DISPLAY_STATUS, DisplayStatus, GalleryAppointment, GalleryStats, GalleryToday, MEETING_MODES,
+  Rate, bkkDate, bkkTime, canArriveNow, galleryApi, meetingModeColor, meetingModeLabel, sourceLabel,
+} from '../api/galleryAppointments';
+import { useAuth } from '../auth/AuthContext';
+import { useRealtime } from '../realtime/realtime';
+import { formatDateTime } from '../utils/format';
+import EmptyState from './EmptyState';
+import LoadError from './LoadError';
+import GalleryAppointmentDetail from './GalleryAppointmentDetail';
+import GalleryAppointmentDialog from './GalleryAppointmentDialog';
+import GalleryArrivalDialog from './GalleryArrivalDialog';
+
+function StatusChip({ s }: { s: DisplayStatus }) {
+  const c = DISPLAY_STATUS[s];
+  return <Chip size="small" label={c.label} sx={{ bgcolor: c.bg, color: c.color, fontWeight: 700, border: `1px solid ${c.color}40` }} />;
+}
+
+/** One figure: the number, what it is, and (optionally) a colour for the state it stands for. */
+function Figure({ label, value, color, hint }: { label: string; value: number | string; color?: string; hint?: string }) {
+  return (
+    <Box sx={{ px: 1.5, py: 1, borderRadius: 1.5, bgcolor: 'action.hover', minWidth: 92 }} title={hint}>
+      <Typography sx={{ fontSize: 22, fontWeight: 700, lineHeight: 1.1, color: color ?? 'text.primary', fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
+      <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>{label}</Typography>
+    </Box>
+  );
+}
+
+function RateFigure({ label, r, good }: { label: string; r: Rate; good?: boolean }) {
+  const pct = r.pct == null ? '—' : `${r.pct}%`;
+  const color = r.pct == null ? undefined : good ? (r.pct >= 70 ? '#15803D' : r.pct >= 40 ? '#B45309' : '#DC2626') : undefined;
+  return <Figure label={`${label} · ${r.count} of ${r.of}`} value={pct} color={color} />;
+}
+
+/** A labelled horizontal bar, scaled to the largest value in its group. */
+function Bar({ label, value, max, color }: { label: string; value: number; max: number; color: string }) {
+  return (
+    <Stack direction="row" alignItems="center" gap={1}>
+      <Typography sx={{ fontSize: 12, width: 112, flex: 'none' }}>{label}</Typography>
+      <Box sx={{ flex: 1, height: 10, bgcolor: 'action.hover', borderRadius: 5, overflow: 'hidden' }}>
+        <Box sx={{ width: `${max ? (value / max) * 100 : 0}%`, height: '100%', bgcolor: color, borderRadius: 5 }} />
+      </Box>
+      <Typography sx={{ fontSize: 12, fontWeight: 700, width: 32, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
+    </Stack>
+  );
+}
+
+const PERIODS = [
+  { key: '7', label: '7 days', days: 7 },
+  { key: '30', label: '30 days', days: 30 },
+  { key: '90', label: '90 days', days: 90 },
+];
+
+/**
+ * Dashboard → Today's Appointments (gallery appointments), today's figures, and the figures for a
+ * period. Anyone internal can book or record an arrival from here; the row opens the appointment.
+ */
+export default function DashboardAppointments({ search = '' }: { search?: string }) {
+  const { user } = useAuth();
+  const canWrite = !!user?.role && !['read_only', 'agency_user'].includes(user.role);
+  const [today, setToday] = useState<GalleryToday | null>(null);
+  const [todayErr, setTodayErr] = useState<string | null>(null);
+  const [period, setPeriod] = useState('30');
+  const [stats, setStats] = useState<GalleryStats | null>(null);
+  const [statsErr, setStatsErr] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [arriving, setArriving] = useState<GalleryAppointment | null>(null);
+  const [booking, setBooking] = useState(false);
+
+  const loadToday = useCallback(() => {
+    setTodayErr(null);
+    galleryApi.today().then(setToday).catch((e) => setTodayErr(errMsg(e)));
+  }, []);
+  const loadStats = useCallback(() => {
+    setStatsErr(null);
+    const days = PERIODS.find((p) => p.key === period)?.days ?? 30;
+    const from = new Date(Date.now() - (days - 1) * 86400000);
+    galleryApi.stats(bkkDate(from), bkkDate()).then(setStats).catch((e) => setStatsErr(errMsg(e)));
+  }, [period]);
+  useEffect(() => { loadToday(); }, [loadToday]);
+  useEffect(() => { setStats(null); loadStats(); }, [loadStats]);
+  useRealtime(['appointments'], () => { loadToday(); loadStats(); });
+
+  const who = (a: GalleryAppointment) =>
+    a.source === 'agency'
+      ? `${a.agency?.name ?? 'Agency'}${a.bringsCustomer === 'yes' ? ` + ${a.customerName ?? 'customer'}` : ''}`
+      : a.customerName ?? a.lead?.name ?? 'Direct customer';
+
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const items = useMemo(() => (today?.items ?? []).filter((a) => {
+    if (!words.length) return true;
+    const hay = `${who(a)} ${a.sale?.name ?? ''} ${a.apptNo} ${meetingModeLabel(a.meetingMode)}`.toLowerCase();
+    return words.every((w) => hay.includes(w));
+  }), [today, search]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const f = today?.figures;
+  const srcMax = stats ? Math.max(stats.bySource.agency, stats.bySource.online, stats.bySource.call) : 0;
+  const modeMax = stats ? Math.max(...MEETING_MODES.map((m) => stats.byMode[m.key] ?? 0)) : 0;
+  const saleMax = stats ? Math.max(0, ...stats.bySale.map((s) => s.booked)) : 0;
+  const refresh = () => { loadToday(); loadStats(); };
+
+  return (
+    <>
+      {/* ── Today ── */}
+      <Paper sx={{ p: 2, mt: 2 }}>
+        <Stack direction="row" alignItems="center" gap={1} mb={1.5} flexWrap="wrap">
+          <EventNote fontSize="small" color="primary" />
+          <Typography variant="subtitle1" fontWeight={700}>Today&apos;s Appointments ({items.length})</Typography>
+          <Box flex={1} />
+          <Button size="small" component={Link} to="/appointments?view=list">All appointments</Button>
+          {canWrite && <Button size="small" variant="contained" startIcon={<Add />} onClick={() => setBooking(true)}>New appointment</Button>}
+        </Stack>
+
+        {todayErr ? <LoadError compact what="today's appointments" error={todayErr} onRetry={loadToday} />
+          : !today ? <LinearProgress />
+          : (
+            <>
+              <Stack direction="row" gap={1} flexWrap="wrap" mb={1.5}>
+                <Figure label="Booked" value={f!.booked} />
+                <Figure label="Arrived" value={f!.arrived} color={DISPLAY_STATUS.arrived.color} />
+                <Figure label="Still to come" value={f!.toCome} color={DISPLAY_STATUS.upcoming.color} />
+                <Figure label="Late" value={f!.late} color={f!.late ? DISPLAY_STATUS.late.color : undefined} hint="Start time passed, not arrived yet — a label only; nothing is marked automatically" />
+                <Figure label="No-show" value={f!.noShow} />
+                <Figure label="Cancelled" value={f!.cancelled} />
+                <Figure label="Moved to another day" value={f!.movedAway} hint="First booked for today, then postponed" />
+              </Stack>
+              <Box sx={{ maxHeight: 360, overflow: 'auto' }}>
+                <Table size="small" stickyHeader sx={{ minWidth: 720 }}>
+                  <TableHead><TableRow sx={{ '& th': { fontWeight: 700, bgcolor: 'background.paper' } }}>
+                    <TableCell>Time</TableCell><TableCell>Customer</TableCell><TableCell>Source</TableCell>
+                    <TableCell>Meeting</TableCell><TableCell>Salesperson</TableCell><TableCell>Status</TableCell><TableCell align="right" />
+                  </TableRow></TableHead>
+                  <TableBody>
+                    {items.length === 0 ? (
+                      <TableRow><TableCell colSpan={7} sx={{ p: 0 }}>
+                        {words.length
+                          ? <EmptyState title="No matching appointments" message="Try different search words, or clear the search." />
+                          : <EmptyState title="No appointments today" message="Book one with New appointment — it shows here on its day." />}
+                      </TableCell></TableRow>
+                    ) : items.map((a) => (
+                      <TableRow key={a.id} hover sx={{ cursor: 'pointer', opacity: a.display === 'cancelled' ? 0.6 : 1 }} onClick={() => setOpenId(a.id)}>
+                        <TableCell sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{bkkTime(a.startTime)}</TableCell>
+                        <TableCell>{who(a)}</TableCell>
+                        <TableCell>{sourceLabel(a)}</TableCell>
+                        <TableCell><Chip size="small" label={meetingModeLabel(a.meetingMode)} sx={{ bgcolor: meetingModeColor(a.meetingMode), color: '#fff', fontWeight: 600 }} /></TableCell>
+                        <TableCell>{a.sale?.name ?? '—'}{a.coSales.length ? ` +${a.coSales.length}` : ''}</TableCell>
+                        <TableCell><StatusChip s={a.display} /></TableCell>
+                        <TableCell align="right" onClick={(e) => e.stopPropagation()}>
+                          {canWrite && canArriveNow(a) && (
+                            <Button size="small" variant="outlined" color="success" onClick={() => setArriving(a)}>
+                              {ARRIVAL_LABEL[a.meetingMode] ?? 'Arrived'}
+                            </Button>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </Box>
+            </>
+          )}
+      </Paper>
+
+      {/* ── Period ── */}
+      <Paper sx={{ p: 2, mt: 2 }}>
+        <Stack direction="row" alignItems="center" gap={1} mb={1.5} flexWrap="wrap">
+          <Insights fontSize="small" color="primary" />
+          <Typography variant="subtitle1" fontWeight={700}>Appointments — last {PERIODS.find((p) => p.key === period)?.label}</Typography>
+          <Box flex={1} />
+          <ToggleButtonGroup size="small" exclusive value={period} onChange={(_, v) => v && setPeriod(v)}>
+            {PERIODS.map((p) => <ToggleButton key={p.key} value={p.key}>{p.label}</ToggleButton>)}
+          </ToggleButtonGroup>
+        </Stack>
+
+        {statsErr ? <LoadError compact what="the appointment figures" error={statsErr} onRetry={loadStats} />
+          : !stats ? <LinearProgress />
+          : stats.booked === 0 ? (
+            <EmptyState title="No appointments in this period" message="Figures appear once appointments are booked." />
+          ) : (
+            <Stack spacing={2.5}>
+              <Stack direction="row" gap={1} flexWrap="wrap">
+                <Figure label="Booked" value={stats.booked} />
+                <RateFigure label="Show-up" r={stats.showUp} good />
+                <RateFigure label="Postponed" r={stats.postponeRate} />
+                <RateFigure label="Cancelled" r={stats.cancelRate} />
+                <Figure label="No-show" value={stats.noShow} />
+              </Stack>
+
+              {/* appointment → arrived → deal */}
+              <Box>
+                <Typography variant="caption" fontWeight={700} color="text.secondary" letterSpacing={0.4}>FROM APPOINTMENT TO DEAL</Typography>
+                <Stack direction="row" alignItems="center" gap={1} mt={0.75} flexWrap="wrap">
+                  {[
+                    ['Booked', stats.funnel.booked],
+                    ['Arrived', stats.funnel.arrived],
+                    ['Deal opened after arrival', stats.funnel.deal],
+                    ['Sold', stats.funnel.sold],
+                  ].map(([label, n], i) => (
+                    <Stack key={label as string} direction="row" alignItems="center" gap={1}>
+                      {i > 0 && <Typography color="text.disabled">→</Typography>}
+                      <Box sx={{ px: 1.5, py: 0.75, borderRadius: 1.5, border: '1px solid', borderColor: 'divider' }}>
+                        <Typography component="span" sx={{ fontWeight: 700, mr: 0.75, fontVariantNumeric: 'tabular-nums' }}>{n}</Typography>
+                        <Typography component="span" sx={{ fontSize: 12, color: 'text.secondary' }}>{label}</Typography>
+                      </Box>
+                    </Stack>
+                  ))}
+                </Stack>
+                <Typography sx={{ fontSize: 11, color: 'text.disabled', mt: 0.5 }}>
+                  A deal is counted when one is opened on the same lead on or after the arrival ({stats.funnel.arrivedWithLead} of {stats.funnel.arrived} arrivals were linked to a lead).
+                </Typography>
+              </Box>
+
+              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr 1.2fr' }, gap: 3 }}>
+                <Stack spacing={1}>
+                  <Typography variant="caption" fontWeight={700} color="text.secondary" letterSpacing={0.4}>BY SOURCE</Typography>
+                  <Bar label="Agency" value={stats.bySource.agency} max={srcMax} color="#2563EB" />
+                  <Bar label="Direct · Online" value={stats.bySource.online} max={srcMax} color="#0EA5E9" />
+                  <Bar label="Direct · Call" value={stats.bySource.call} max={srcMax} color="#8B5CF6" />
+                </Stack>
+                <Stack spacing={1}>
+                  <Typography variant="caption" fontWeight={700} color="text.secondary" letterSpacing={0.4}>BY MEETING TYPE</Typography>
+                  {MEETING_MODES.map((m) => <Bar key={m.key} label={m.short} value={stats.byMode[m.key] ?? 0} max={modeMax} color={m.color} />)}
+                </Stack>
+                <Stack spacing={1}>
+                  <Typography variant="caption" fontWeight={700} color="text.secondary" letterSpacing={0.4}>BY SALESPERSON · BOOKED / ARRIVED</Typography>
+                  {stats.bySale.map((s) => (
+                    <Stack key={s.saleId} direction="row" alignItems="center" gap={1}>
+                      <Typography sx={{ fontSize: 12, width: 112, flex: 'none', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={s.name}>{s.name}</Typography>
+                      <Box sx={{ flex: 1, height: 10, bgcolor: 'action.hover', borderRadius: 5, overflow: 'hidden', position: 'relative' }}>
+                        <Box sx={{ position: 'absolute', inset: 0, width: `${saleMax ? (s.booked / saleMax) * 100 : 0}%`, bgcolor: 'primary.light', opacity: 0.45 }} />
+                        <Box sx={{ position: 'absolute', inset: 0, width: `${saleMax ? (s.arrived / saleMax) * 100 : 0}%`, bgcolor: 'success.main' }} />
+                      </Box>
+                      <Typography sx={{ fontSize: 12, fontWeight: 700, width: 48, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{s.booked} / {s.arrived}</Typography>
+                    </Stack>
+                  ))}
+                </Stack>
+              </Box>
+
+              <Box>
+                <Typography variant="caption" fontWeight={700} color="text.secondary" letterSpacing={0.4}>LATEST POSTPONE AND CANCEL REASONS</Typography>
+                {stats.latestReasons.length === 0 ? (
+                  <Typography sx={{ fontSize: 12, color: 'text.disabled', mt: 0.5 }}>None in this period.</Typography>
+                ) : (
+                  <Stack spacing={0.75} mt={0.75}>
+                    {stats.latestReasons.map((r, i) => (
+                      <Stack key={i} direction="row" gap={1} alignItems="baseline" flexWrap="wrap">
+                        <Chip size="small" label={r.action === 'cancelled' ? 'Cancelled' : 'Postponed'}
+                          sx={r.action === 'cancelled' ? { bgcolor: DISPLAY_STATUS.cancelled.bg, color: DISPLAY_STATUS.cancelled.color } : { bgcolor: DISPLAY_STATUS.postponed.bg, color: DISPLAY_STATUS.postponed.color }} />
+                        <Typography sx={{ fontSize: 13 }}>“{r.reason}”</Typography>
+                        <Typography sx={{ fontSize: 11, color: 'text.disabled' }}>{r.apptNo} · {r.by} · {formatDateTime(r.at)}</Typography>
+                      </Stack>
+                    ))}
+                  </Stack>
+                )}
+              </Box>
+            </Stack>
+          )}
+      </Paper>
+
+      {openId && <GalleryAppointmentDetail id={openId} onClose={() => setOpenId(null)} onChanged={refresh} />}
+      {arriving && <GalleryArrivalDialog appt={arriving} onClose={() => setArriving(null)} onDone={() => { setArriving(null); refresh(); }} />}
+      <GalleryAppointmentDialog open={booking} onClose={() => setBooking(false)} onSaved={() => { setBooking(false); refresh(); }} />
+    </>
+  );
+}

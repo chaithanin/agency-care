@@ -10,6 +10,7 @@ import {
   Message, alarmDue, alarmMessage, alarmRecipients, arrivedMessage, assignedMessage, cancelledMessage,
   changeRecipients, newlyAssigned, postponedMessage, ALARM_LEAD_MIN,
 } from './gallery-notify.rules';
+import { displayStatus, periodFigures, statsRange, todayFigures } from './gallery-stats.rules';
 import {
   ArrivalInput,
   GalleryFields,
@@ -459,6 +460,87 @@ export class GalleryAppointmentService {
       orderBy: [{ startTime: 'asc' }, { id: 'asc' }],
     });
     return this.views(rows);
+  }
+
+  // ── Dashboard ────────────────────────────────────────────────────────────────
+
+  /**
+   * Today's gallery appointments for everyone (reception needs the whole day), each with the chip the
+   * Dashboard shows, and the day's figures. Cancelled ones are listed so the figure can be checked,
+   * and they are kept out of "booked".
+   */
+  async today(user: RequestUser) {
+    assertInternal(user, 'Appointments');
+    const day = bangkokDate();
+    const dayStart = new Date(`${day}T00:00:00.000Z`);
+    const dayEnd = new Date(`${day}T23:59:59.999Z`);
+    const [rows, movedAway] = await Promise.all([
+      this.prisma.appointment.findMany({
+        where: { meetingMode: { not: null }, deletedAt: null, apptDate: { gte: dayStart, lte: dayEnd } },
+        include: ROW_INCLUDE,
+        orderBy: [{ startTime: 'asc' }, { id: 'asc' }],
+      }),
+      // first booked for today, postponed to another day
+      this.prisma.appointment.count({
+        where: {
+          meetingMode: { not: null }, deletedAt: null,
+          originalDate: { gte: dayStart, lte: dayEnd },
+          NOT: { apptDate: { gte: dayStart, lte: dayEnd } },
+        },
+      }),
+    ]);
+    const now = new Date();
+    const views = await this.views(rows);
+    return {
+      date: day,
+      figures: todayFigures(rows, movedAway, now),
+      items: views.map((v, i) => ({ ...v, display: displayStatus(rows[i], now) })),
+    };
+  }
+
+  /** Figures for a period (Bangkok dates, at most a year; default the last 30 days). */
+  async stats(user: RequestUser, q: { from?: string; to?: string }) {
+    assertInternal(user, 'Appointments');
+    const range = statsRange(q.from, q.to);
+    const rows = await this.prisma.appointment.findMany({
+      where: {
+        meetingMode: { not: null }, deletedAt: null,
+        apptDate: { gte: new Date(`${range.from}T00:00:00.000Z`), lte: new Date(`${range.to}T23:59:59.999Z`) },
+      },
+      select: {
+        id: true, apptNo: true, status: true, source: true, directChannel: true, meetingMode: true, saleId: true,
+        startTime: true, checkInAt: true, postponeCount: true, leadId: true,
+      },
+    });
+    const leadIds = [...new Set(rows.filter((r) => r.leadId && (r.status === 'checked_in' || r.status === 'completed')).map((r) => r.leadId as string))];
+    const [deals, events] = await Promise.all([
+      leadIds.length
+        ? this.prisma.booking.findMany({
+            where: { leadId: { in: leadIds }, deletedAt: null, dataScope: { not: 'legacy' } },
+            select: { leadId: true, createdAt: true, soldAt: true },
+          })
+        : [],
+      rows.length
+        ? this.prisma.appointmentEvent.findMany({
+            where: { appointmentId: { in: rows.map((r) => r.id) }, action: { in: ['postponed', 'cancelled'] }, reason: { not: null } },
+            orderBy: { at: 'desc' },
+            take: 10,
+          })
+        : [],
+    ]);
+    const fig = periodFigures(rows, deals);
+    const names = await this.userNames([...fig.bySale.map((s) => s.saleId), ...events.map((e) => e.byUserId)]);
+    const apptNo = new Map(rows.map((r) => [r.id, r.apptNo]));
+    return {
+      ...range,
+      ...fig,
+      bySale: fig.bySale.map((s) => ({ ...s, name: names.get(s.saleId) ?? 'Unknown user' })),
+      // reasons are free text, so they are listed (newest first), not grouped
+      latestReasons: events.map((e) => ({
+        action: e.action, reason: e.reason, at: e.at, apptNo: apptNo.get(e.appointmentId) ?? null,
+        by: names.get(e.byUserId) ?? 'Unknown user',
+      })),
+    };
   }
 
   // ── Helpers ──────────────────────────────────────────────────────────────────
