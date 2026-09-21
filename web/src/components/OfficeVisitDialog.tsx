@@ -214,13 +214,19 @@ export default function OfficeVisitDialog({
   ].filter(Boolean)) as string[];
   const reportDone = reportMissing.length === 0;
 
+  // New / existing customer: required for a Walk-in and a Direct Call (their CRM 360 lanes split on it);
+  // asked, not required, for an Online visit and for the customer an agency brings.
+  const kindRequired = entryType === 'old_customer' || entryType === 'direct_call';
+  const asksKind = kindRequired || entryType === 'online'
+    || ((entryType === 'agency_appointment' || entryType === 'agency_no_appointment') && broughtCustomer === 'yes');
+
   const save = async () => {
-    if (!entryType) { setError('Please choose the Visit Type first (Walk-in Customer / Agency with Appointment / Agency without Appointment / New Agency Visit / Online)'); return; }
+    if (!entryType) { setError('Please choose the Visit Type first (Walk-in Customer / Agency with Appointment / Agency without Appointment / New Agency Visit / Online / Direct Call)'); return; }
     if (!customerName.trim()) { setError('Please enter the visitor name'); return; }
     if (entryType === 'new_agency' && !newAgencyName.trim()) { setError('Please enter the new agency name'); return; }
     // Visit-Type sub-choice is mandatory (feeds the CRM 360 breakdowns): Walk-in → New/Old,
     // Agency with/without appointment → Bring/Not-bring customer.
-    if (entryType === 'old_customer' && !customerKind) { setError('Please select New Customer or Old Customer'); return; }
+    if (kindRequired && !customerKind) { setError('Please select New Customer or Old Customer'); return; }
     if ((entryType === 'agency_appointment' || entryType === 'agency_no_appointment') && !broughtCustomer) {
       setError('Please select whether the agency brought a customer'); return;
     }
@@ -243,7 +249,8 @@ export default function OfficeVisitDialog({
         result: result.trim() || undefined,
         nextVisitDate: nextVisitDate || undefined,
         // sub-choice belongs to the chosen Visit Type: new/old for a Customer visit, bring/not-bring for an Agency visit
-        customerKind: entryType === 'old_customer' ? (customerKind || undefined) : undefined,
+        // asked → sent (or left as stored when blank); not asked for this type → cleared
+        customerKind: asksKind ? (customerKind || undefined) : null,
         broughtCustomer: (entryType === 'agency_appointment' || entryType === 'agency_no_appointment') ? (broughtCustomer || undefined) : undefined,
         onlineChannel: entryType === 'online'
           ? (onlineChannel === 'other' ? (onlineChannelOther.trim() || undefined) : (onlineChannel || undefined))
@@ -307,19 +314,22 @@ export default function OfficeVisitDialog({
               })}
             </Box>
             {/* Visit-Type sub-choice: Customer → new/old · Agency (with/without appt) → bring/not-bring · Online → none */}
-            {entryType === 'old_customer' && (
-              <Box sx={{ mt: 1.5 }}>
-                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>New or old customer?</Typography>
-                <ToggleButtonGroup size="small" exclusive value={customerKind} onChange={(_, v) => setCustomerKind(v ?? '')}>
-                  {CUSTOMER_KINDS.map((c) => <ToggleButton key={c.key} value={c.key}>{c.label}</ToggleButton>)}
-                </ToggleButtonGroup>
-              </Box>
-            )}
             {(entryType === 'agency_appointment' || entryType === 'agency_no_appointment') && (
               <Box sx={{ mt: 1.5 }}>
                 <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>Did the agency bring a customer?</Typography>
-                <ToggleButtonGroup size="small" exclusive value={broughtCustomer} onChange={(_, v) => setBroughtCustomer(v ?? '')}>
+                <ToggleButtonGroup size="small" exclusive value={broughtCustomer} onChange={(_, v) => { setBroughtCustomer(v ?? ''); if (v !== 'yes') setCustomerKind(''); }}>
                   {BROUGHT_CUSTOMER.map((b) => <ToggleButton key={b.key} value={b.key}>{b.label}</ToggleButton>)}
+                </ToggleButtonGroup>
+              </Box>
+            )}
+            {/* New or existing customer — Walk-in and Direct Call must say; Online and an agency's customer may */}
+            {asksKind && (
+              <Box sx={{ mt: 1.5 }}>
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
+                  New or old customer?{kindRequired ? '' : ' (optional)'}
+                </Typography>
+                <ToggleButtonGroup size="small" exclusive value={customerKind} onChange={(_, v) => setCustomerKind(v ?? '')}>
+                  {CUSTOMER_KINDS.map((c) => <ToggleButton key={c.key} value={c.key}>{c.label}</ToggleButton>)}
                 </ToggleButtonGroup>
               </Box>
             )}

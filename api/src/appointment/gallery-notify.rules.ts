@@ -126,6 +126,22 @@ export function postponedMessage(a: NoticeAppt, from: Date, reason: string, post
   };
 }
 
+const ARRIVED_TITLE: Record<string, string> = {
+  marina_office: '🟢 Customer arrived at Marina Office',
+  online_meeting: '🟢 Online meeting started',
+  project_visit: '🟢 Project visit started',
+};
+
+/** Told to everyone who works the appointment — the report is now waiting on their My Day. */
+export function arrivedMessage(a: NoticeAppt, visitNo: string): Message {
+  return {
+    refId: `${a.id}:arrived:${visitNo}`,
+    title: ARRIVED_TITLE[a.meetingMode ?? ''] ?? '🟢 Customer arrived',
+    body: [whoLine(a), meetingLine(a), 'Please complete the visit report on My Day.'].join('\n'),
+    link: '/my-day',
+  };
+}
+
 export function cancelledMessage(a: NoticeAppt, reason: string): Message {
   return {
     refId: `${a.id}:cancelled`,

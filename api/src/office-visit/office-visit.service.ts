@@ -49,7 +49,8 @@ export class OfficeVisitService {
 
   // resolve ชื่อ agency + sale ให้ชุด record (ไม่มี FK จึง query แยก)
   // Entry-type tokens live in the `purpose` string alongside the actual purposes; exclude them.
-  private static readonly ENTRY_KEYS = ['old_customer', 'agency_appointment', 'agency_no_appointment', 'new_agency', 'online', 'walk_in', 'repeat_customer', 'agency_brings', 'agency'];
+  // `direct_call` — Direct Customer → Call (Gallery Appointments): a caller who came to meet us.
+  private static readonly ENTRY_KEYS = ['old_customer', 'agency_appointment', 'agency_no_appointment', 'new_agency', 'online', 'direct_call', 'walk_in', 'repeat_customer', 'agency_brings', 'agency'];
 
   /**
    * A visit's report is COMPLETE only when the salesperson has filled all mandatory report fields:
@@ -341,6 +342,8 @@ export class OfficeVisitService {
       id: _id, visitNo: _vn, createdById: _cb, createdAt: _ca, updatedAt: _ua,
       agencyName: _an, saleName: _sn, createdByName: _cbn, photoCount: _pc,
       reportStatus, // ไม่ใช่คอลัมน์ของ visit — เขียนลงที่ lead แทน
+      // the link to the appointment an arrival created is set once, never by the edit form
+      appointmentId: _appt, meetingMode: _mm, visitProjectIds: _vp, deletedAt: _da, deletedById: _dbi, deleteReason: _dr,
       ...data
     } = dto;
     // keep the primary saleId in sync with the multi-assignee saleIds when reassigned
@@ -442,7 +445,7 @@ export class OfficeVisitService {
   }
 
   async remove(id: string, userId: string, role: string, reason: string) {
-    const row = await this.db.officeVisit.findUnique({ where: { id }, select: { id: true, createdById: true, agencyId: true, deletedAt: true } });
+    const row = await this.db.officeVisit.findUnique({ where: { id }, select: { id: true, createdById: true, agencyId: true, deletedAt: true, appointmentId: true, visitNo: true } });
     if (!row) throw new NotFoundException('Office visit not found');
     if (row.deletedAt) return { ok: true }; // already deleted — idempotent
     // Permission: admin/manager, Agency Support Manager, or the CREATOR (an assigned sale alone can't delete).
@@ -453,7 +456,26 @@ export class OfficeVisitService {
     }
     if (!allowed) throw new ForbiddenException('You do not have permission to delete this office visit');
     if (!reason || !reason.trim()) throw new BadRequestException('A deletion reason is required');
-    await this.db.officeVisit.update({ where: { id }, data: { deletedAt: new Date(), deleteReason: reason.trim(), deletedById: userId } });
+    await this.db.$transaction(async (tx) => {
+      await tx.officeVisit.update({ where: { id }, data: { deletedAt: new Date(), deleteReason: reason.trim(), deletedById: userId } });
+      // A visit made by "Customer arrived": with the visit gone, the appointment is open again rather
+      // than showing Arrived with nothing behind it — and its history says why.
+      if (row.appointmentId) {
+        const reopened = await tx.appointment.updateMany({
+          where: { id: row.appointmentId, status: 'checked_in' },
+          data: { status: 'pending', checkInAt: null },
+        });
+        if (reopened.count) {
+          await tx.appointmentEvent.create({
+            data: {
+              appointmentId: row.appointmentId, action: 'arrival_undone', byUserId: userId,
+              reason: `Office visit ${row.visitNo} deleted: ${reason.trim()}`,
+              changes: { status: ['checked_in', 'pending'], visitNo: [row.visitNo, null] },
+            },
+          });
+        }
+      }
+    });
     void this.audit.log(userId, 'delete', 'office_visit', id, { reason: reason.trim() });
     this.realtime.emitChange('appointments', { agencyId: row.agencyId ?? undefined });
     return { ok: true };

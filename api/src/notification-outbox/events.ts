@@ -2,7 +2,7 @@
  * The 28 notification events across every module (Baseline v1.0 · module 8).
  *
  * Lead 3 · Task 4 · Inventory 6 · Construction 5 · Promotion 5 · Training 5 = 28,
- * plus Appointments 3 (Gallery Appointments) = 31.
+ * plus Appointments 4 (Gallery Appointments) = 32.
  * Each module calls NotificationOutboxService.notify() with one of these keys when
  * the thing happens. Kept here as data so the settings screen and the seed share
  * one source of truth.
@@ -53,10 +53,11 @@ export const NOTIFICATION_EVENTS: EventDef[] = [
   { key: 'attempt_failed', group: 'training', label: 'Course not passed' },
   { key: 'course_updated', group: 'training', label: 'Course updated to a new version' },
   { key: 'certificate_issued', group: 'training', label: 'Certificate issued' },
-  // ── Gallery Appointments (3) — added after the Baseline 28 ──
+  // ── Gallery Appointments (4) — added after the Baseline 28 ──
   { key: 'appointment_alarm', group: 'appointment', label: 'Appointment starts in 15 minutes', description: 'An alarm so you can be ready before the customer arrives. Goes to whoever booked it and everyone assigned.', defaultLine: true },
   { key: 'appointment_assigned', group: 'appointment', label: 'Appointment booked for me', defaultLine: true },
   { key: 'appointment_changed', group: 'appointment', label: 'My appointment postponed or cancelled', defaultLine: true },
+  { key: 'appointment_arrived', group: 'appointment', label: 'My customer has arrived', description: 'Someone pressed Customer arrived / Meeting started / Visit started. The visit report is waiting on My Day.', defaultLine: true },
 ];
 
 export const EVENT_KEYS = new Set(NOTIFICATION_EVENTS.map((e) => e.key));

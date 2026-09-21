@@ -8,8 +8,10 @@ import { api, errMsg } from '../api/client';
 import { PURPOSES } from '../api/officeVisits';
 import { channelLabel } from '../constants/channels';
 import {
-  GalleryAppointment, GalleryEvent, bkkDate, bkkTime, galleryApi, meetingModeColor, meetingModeLabel, sourceLabel,
+  ARRIVAL_LABEL, GalleryAppointment, GalleryEvent, bkkDate, bkkTime, canArriveNow, galleryApi, meetingModeColor,
+  meetingModeLabel, sourceLabel,
 } from '../api/galleryAppointments';
+import GalleryArrivalDialog from './GalleryArrivalDialog';
 import { useAuth } from '../auth/AuthContext';
 import { formatDate, formatDateTime } from '../utils/format';
 import LoadError from './LoadError';
@@ -32,12 +34,13 @@ const FIELD_LABEL: Record<string, string> = {
   onlineChannel: 'Online channel', leadId: 'Lead', customerName: 'Customer', contactPerson: 'Contact person',
   contactPhone: 'Phone', bringsCustomer: 'Bringing a customer', customerKind: 'New / existing',
   purposes: 'Purpose', projectIds: 'Projects', saleId: 'Salesperson', closerId: 'Closer', coSaleIds: 'Co-sales',
-  notes: 'Note', apptDate: 'Date', startTime: 'Time', endTime: 'Until', status: 'Status',
+  notes: 'Note', apptDate: 'Date', startTime: 'Time', endTime: 'Until', status: 'Status', visitNo: 'Office visit',
 };
 const ACTION_LABEL: Record<string, string> = {
   created: 'Booked', updated: 'Edited', reassigned: 'Reassigned', postponed: 'Postponed',
-  cancelled: 'Cancelled', no_show: 'Marked as no-show',
+  cancelled: 'Cancelled', no_show: 'Marked as no-show', arrived: 'Arrived', arrival_undone: 'Arrival undone',
 };
+const UNDO_ROLES = ['manager', 'admin', 'super_admin'];
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -70,6 +73,9 @@ export default function GalleryAppointmentDetail({
   const [postponeOpen, setPostponeOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [noShowOpen, setNoShowOpen] = useState(false);
+  const [arriveOpen, setArriveOpen] = useState(false);
+  const [undoOpen, setUndoOpen] = useState(false);
+  const canUndo = UNDO_ROLES.includes(user?.role ?? '');
   const [names, setNames] = useState<Map<string, string>>(new Map());
 
   const load = useCallback(() => {
@@ -132,6 +138,12 @@ export default function GalleryAppointmentDetail({
                 </Typography>
               </Box>
 
+              {a.visit && (
+                <Alert severity="success" sx={{ py: 0.5 }}>
+                  <strong>{ARRIVAL_LABEL[a.meetingMode] ?? 'Arrived'}</strong>{a.arrivedAt ? ` at ${bkkTime(a.arrivedAt)}` : ''} · office visit {a.visit.visitNo} ·{' '}
+                  {a.visit.reportDone ? 'report completed' : 'report waiting on My Day'}
+                </Alert>
+              )}
               {a.status === 'cancelled' && a.cancelReason && (
                 <Alert severity="info" sx={{ py: 0.5 }}><strong>Cancelled:</strong> {a.cancelReason}</Alert>
               )}
@@ -173,8 +185,18 @@ export default function GalleryAppointmentDetail({
             </Stack>
           )}
         </DialogContent>
+        {a && canUndo && a.status === 'checked_in' && a.visit?.undoable && (
+          <DialogActions sx={{ px: 2, py: 1.5 }}>
+            <Button size="small" color="warning" onClick={() => setUndoOpen(true)} disabled={busy}>Undo arrival</Button>
+          </DialogActions>
+        )}
         {a && canWrite && isOpen && (
           <DialogActions sx={{ flexWrap: 'wrap', gap: 0.5, px: 2, py: 1.5 }}>
+            {canArriveNow(a) && (
+              <Button size="small" variant="contained" color="success" onClick={() => setArriveOpen(true)} disabled={busy}>
+                {ARRIVAL_LABEL[a.meetingMode] ?? 'Customer arrived'}
+              </Button>
+            )}
             <Button size="small" startIcon={<Edit />} onClick={() => setEditOpen(true)} disabled={busy}>Edit</Button>
             <Button size="small" startIcon={<EventRepeat />} onClick={() => setPostponeOpen(true)} disabled={busy}>Postpone</Button>
             {started && <Button size="small" startIcon={<PersonOff />} onClick={() => setNoShowOpen(true)} disabled={busy}>No-show</Button>}
@@ -197,6 +219,14 @@ export default function GalleryAppointmentDetail({
         confirmLabel="Cancel appointment"
         onCancel={() => setCancelOpen(false)}
         onConfirm={(reason) => { setCancelOpen(false); run(() => galleryApi.cancel(id, reason), 'Appointment cancelled'); }} />
+      {arriveOpen && a && (
+        <GalleryArrivalDialog appt={a} onClose={() => setArriveOpen(false)} onDone={() => { setArriveOpen(false); changed(); }} />
+      )}
+      <ReasonDialog open={undoOpen} title="Undo this arrival?" label="Reason" required destructive
+        description={`Office visit ${a?.visit?.visitNo ?? ''} is removed from reports (kept on record with your reason) and the appointment is open again.`}
+        confirmLabel="Undo arrival"
+        onCancel={() => setUndoOpen(false)}
+        onConfirm={(reason) => { setUndoOpen(false); run(() => galleryApi.undoArrival(id, reason), 'Arrival undone'); }} />
       <ReasonDialog open={noShowOpen} title="Mark as a no-show?" label="Note"
         description="Use this when the customer did not come. If they are only late, leave it open."
         confirmLabel="Mark as no-show"
