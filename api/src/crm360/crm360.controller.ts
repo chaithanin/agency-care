@@ -18,7 +18,9 @@ export class Crm360Controller {
     @Query('agencyId') agencyId?: string,
     @Query('source') source?: string,
     @Query('all') all?: string,
+    // Gallery Appointments — marina_office | online_meeting | project_visit (blank = all three)
+    @Query('mode') mode?: string,
   ) {
-    return this.service.daily(user, { dateFrom, dateTo, project, teamId, ownerId, agencyId, source, all });
+    return this.service.daily(user, { dateFrom, dateTo, project, teamId, ownerId, agencyId, source, all, mode });
   }
 }

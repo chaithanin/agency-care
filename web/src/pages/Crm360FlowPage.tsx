@@ -113,6 +113,47 @@ function useHues() {
     sky: '#0ea5e9', violet: '#8b5cf6', slate: p.text.secondary, track: alpha(p.text.primary, 0.08),
   };
 }
+// ── Gallery Appointments: meeting type + new/existing tallies ─────────────────────────
+type KindTally = { new: number; existing: number; blank: number };
+type ModeTally = { marina_office: number; online_meeting: number; project_visit: number };
+type ApptLane = { appt: { with: number; without: number }; kind: { with: KindTally; without: KindTally } };
+const MODE_ITEMS: { key: keyof ModeTally; label: string; color: string }[] = [
+  { key: 'marina_office', label: 'Marina Office', color: '#0F766E' },
+  { key: 'online_meeting', label: 'Online Meeting', color: '#0369A1' },
+  { key: 'project_visit', label: 'Project Visit', color: '#B45309' },
+];
+const addKind = (a: KindTally, b: KindTally): KindTally => ({ new: a.new + b.new, existing: a.existing + b.existing, blank: a.blank + b.blank });
+
+/** "Marina Office 5 · Online Meeting 1 · Project Visit 0" — how a lane's visits were held. */
+function ModeLine({ t, dense }: { t?: ModeTally; dense?: boolean }) {
+  if (!t) return null;
+  return (
+    <Stack direction="row" gap={dense ? 1 : 1.5} flexWrap="wrap" justifyContent="center" sx={{ mt: dense ? 1 : 1.5 }}>
+      {MODE_ITEMS.map((m) => (
+        <Stack key={m.key} direction="row" alignItems="center" gap={0.6}>
+          <Box sx={{ width: 8, height: 8, borderRadius: '2px', bgcolor: m.color, flex: 'none' }} />
+          <Typography sx={{ fontSize: dense ? 10.5 : 11, color: 'text.secondary' }}>{m.label}</Typography>
+          <Typography sx={{ fontSize: dense ? 10.5 : 11, fontWeight: 700, fontFamily: 'ui-monospace,Menlo,monospace' }}>{t[m.key]}</Typography>
+        </Stack>
+      ))}
+    </Stack>
+  );
+}
+
+/** "New 3 · Existing 1" (+ how many were not answered — never guessed). */
+function KindLine({ label, k }: { label: string; k?: KindTally }) {
+  if (!k) return null;
+  return (
+    <Typography sx={{ fontSize: 11, mt: 0.75 }}>
+      <Box component="span" sx={{ color: 'text.secondary' }}>{label}: </Box>
+      <Box component="span" sx={{ fontWeight: 700 }}>New {k.new}</Box>
+      {' · '}
+      <Box component="span" sx={{ fontWeight: 700 }}>Existing {k.existing}</Box>
+      {k.blank > 0 && <Box component="span" sx={{ color: 'text.disabled' }}> · not recorded {k.blank}</Box>}
+    </Typography>
+  );
+}
+
 // CSV export format (always in millions). On-screen values use formatMoneyShort.
 const money = (m: number) => `฿${m.toFixed(1)}M`;
 
@@ -176,11 +217,16 @@ function Donut({ size = 104, segments, center, label, tight = false }: {
 }
 
 /** "Purpose and PIC" — scoped PIC · Purpose · Qty table (lists every assigned salesperson). */
-function CustomerPurposeTable({ title, sub, rows, period, onRow }: { title: string; sub: string; rows: { pic: string; purpose: string; count: number; visits: PicVisitRef[] }[]; period: string; onRow: (r: { pic: string; purpose: string; visits: PicVisitRef[] }) => void }) {
-  return (
-    <Card sx={{ height: 'auto' }}>
-      <Typography sx={{ fontSize: 12.5, fontWeight: 700, textAlign: 'center' }}>{title}</Typography>
-      <Typography sx={{ fontSize: 11, color: 'text.secondary', textAlign: 'center', mt: 0.4, mb: 1 }}>{sub}</Typography>
+function CustomerPurposeTable({ title, sub, rows, period, onRow, bare }: { title: string; sub: string; rows: { pic: string; purpose: string; count: number; visits: PicVisitRef[] }[]; period: string; onRow: (r: { pic: string; purpose: string; visits: PicVisitRef[] }) => void; bare?: boolean }) {
+  // `bare` — inside a lane card: same PIC · PURPOSE heading as the Agency lanes, no card of its own
+  const heading = bare
+    ? <Typography sx={{ fontSize: 10, letterSpacing: '.1em', color: 'text.disabled', fontWeight: 700, mb: 0.5 }}>PIC · PURPOSE</Typography>
+    : <>
+        <Typography sx={{ fontSize: 12.5, fontWeight: 700, textAlign: 'center' }}>{title}</Typography>
+        <Typography sx={{ fontSize: 11, color: 'text.secondary', textAlign: 'center', mt: 0.4, mb: 1 }}>{sub}</Typography>
+      </>;
+  const body = (
+    <>
       {rows.length === 0 ? (
         <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>No {sub} {period}.</Typography>
       ) : (
@@ -201,8 +247,11 @@ function CustomerPurposeTable({ title, sub, rows, period, onRow }: { title: stri
           </Box>
         </Box>
       )}
-    </Card>
+    </>
   );
+  return bare
+    ? <Box>{heading}{body}</Box>
+    : <Card sx={{ height: 'auto' }}>{heading}{body}</Card>;
 }
 
 /** "New Agency Visits" — PIC · New Agency · Purpose · Qty (pending/completed), clickable rows.
@@ -367,7 +416,7 @@ type Crm360Data = {
   visitorFlow: {
     appt: { withAppt: number; withoutAppt: number };
     agencyBrought: { yes: number; no: number };
-    customers: { walkin: number; online: number };
+    customers: { walkin: number; online: number; call?: number };
     walkinKind: { old: number; new: number };
   } | null;
   onlineChannels: { total: number; items: { key: string; label: string; count: number }[] } | null;
@@ -375,11 +424,19 @@ type Crm360Data = {
     picPurpose: {
       walkin: { pic: string; purpose: string; count: number; visits: PicVisitRef[] }[];
       online: { pic: string; purpose: string; count: number; visits: PicVisitRef[] }[];
+      call?: { pic: string; purpose: string; count: number; visits: PicVisitRef[] }[];
     };
   } | null;
+  // Gallery Appointments — Direct lanes laid out like the Agency branch, and the meeting-type split
+  directBranch?: {
+    online: ApptLane; call: ApptLane;
+    walkin: { total: number; kind: KindTally };
+  };
+  meetingModes?: { filter: string | null; all: ModeTally; agency: ModeTally; online: ModeTally; call: ModeTally; walkin: ModeTally };
   agencyBranch: {
     appt: { with: number; without: number };
     brought: { with: { yes: number; no: number; blank: number }; without: { yes: number; no: number; blank: number } };
+    broughtKind?: { with: KindTally; without: KindTally };
     picPurpose: {
       with: { pic: string; customer: 'yes' | 'no' | null; purpose: string; count: number; visits: PicVisitRef[] }[];
       without: { pic: string; customer: 'yes' | 'no' | null; purpose: string; count: number; visits: PicVisitRef[] }[];
@@ -403,6 +460,7 @@ export default function Crm360FlowPage() {
   const [fOwner, setFOwner] = useState('');
   const [fAgency, setFAgency] = useState('');
   const [fSource, setFSource] = useState('');
+  const [fMode, setFMode] = useState(''); // meeting type — blank = all three
   const [meta, setMeta] = useState<{ owners: { id: string; name: string }[]; agencies: { id: string; name: string }[]; projects: string[] }>({ owners: [], agencies: [], projects: [] });
   const [teams, setTeams] = useState<{ id: string; name: string }[]>([]);
   useEffect(() => {
@@ -424,6 +482,7 @@ export default function Crm360FlowPage() {
     if (fOwner) params.ownerId = fOwner;
     if (fAgency) params.agencyId = fAgency;
     if (fSource) params.source = fSource;
+    if (fMode) params.mode = fMode;
     if (datePreset === 'all') params.all = '1'; // explicit all-time → backend removes the date bound
     setLoading(true);
     setError('');
@@ -431,13 +490,14 @@ export default function Crm360FlowPage() {
       .then((r) => setData(r.data))
       .catch((e) => { setData(null); setError(errMsg(e)); })
       .finally(() => setLoading(false));
-  }, [dateFrom, dateTo, fProject, fTeam, fOwner, fAgency, fSource, datePreset, reloadKey]);
+  }, [dateFrom, dateTo, fProject, fTeam, fOwner, fAgency, fSource, fMode, datePreset, reloadKey]);
   const opt = (items: { value: string; label: string }[]) => [{ value: '', label: 'All' }, ...items];
   const projectOpts = opt(meta.projects.map((p) => ({ value: p, label: p })));
   const teamOpts = opt(teams.map((t) => ({ value: t.id, label: t.name })));
   const ownerOpts = opt(meta.owners.map((o) => ({ value: o.id, label: o.name })));
   const agencyOpts = opt(meta.agencies.map((a) => ({ value: a.id, label: a.name })));
   const sourceOpts = [{ value: '', label: 'All' }, { value: 'agency', label: 'Agency' }, { value: 'walk_in', label: 'Walk-in' }, { value: 'online', label: 'Online' }];
+  const modeOpts = [{ value: '', label: 'All' }, ...MODE_ITEMS.map((m) => ({ value: m.key, label: m.label }))];
   const discussion: [string, number][] = data?.discussion ?? [];
   const moneyB = (b: number | undefined) => money((b ?? 0) / 1e6);
   const moneyScreen = (b: number | undefined) => formatMoneyShort(b ?? 0);
@@ -485,14 +545,15 @@ export default function Crm360FlowPage() {
     if (!from) return 'all time';
     return from === to ? niceDate(from) : `${niceDate(from)} – ${niceDate(to)}`;
   })();
-  const vfCustTotal = vf.customers.walkin + vf.customers.online;
+  const vfCall = vf.customers.call ?? 0;
+  const vfCustTotal = vf.customers.walkin + vf.customers.online + vfCall;
   const vfWalkTotal = vf.walkinKind.old + vf.walkinKind.new;
   const K = data?.kpis;
   const kpis = [
     { k: 'Total visitor', v: String(K?.totalVisitors ?? 0), m: `visitors · ${data?.range.from ?? 'today'}`, tone: 'dark' as const },
     { k: 'Agency', v: String(K?.agencyVisitors ?? 0), m: `${data?.visitorSplit.customer ?? 0} non-agency` },
     { k: 'Cust. by agency', v: String(vfb.yes + vfb.no), m: `${vfb.yes} brought · ${vfb.no} not` },
-    { k: 'Walk-in / Online', v: `${vfc.walkin} / ${vfc.online}`, m: 'customers' },
+    { k: 'Walk-in / Online / Call', v: `${vfc.walkin} / ${vfc.online} / ${vfc.call ?? 0}`, m: 'direct customers' },
     { k: 'Top project', v: data?.demand?.projects?.[0]?.name ?? '—', m: `${data?.demand?.projects?.[0]?.total ?? 0} interested`, tone: 'gold' as const },
     { k: 'Top purpose', v: K?.topPurpose ?? '—', m: `${K?.topPurposePct ?? 0}% of talk` },
     { k: 'Top agency', v: K?.topAgency ?? '—', m: `${K?.topAgencyCount ?? 0} activities` },
@@ -513,7 +574,14 @@ export default function Crm360FlowPage() {
   // and shows real 0 (not sample) when the period is empty. Agency = W-appt + W/O-appt agency visits;
   // Customer = walk-in + online.
   const heroAgency = data?.agencyBranch ? data.agencyBranch.appt.with + data.agencyBranch.appt.without : 0;
-  const heroCustomer = data?.visitorFlow ? data.visitorFlow.customers.walkin + data.visitorFlow.customers.online : 0;
+  const heroCustomer = data?.visitorFlow ? data.visitorFlow.customers.walkin + data.visitorFlow.customers.online + (data.visitorFlow.customers.call ?? 0) : 0;
+  const mm = data?.meetingModes;
+  const db = data?.directBranch;
+  const emptyLane: ApptLane = { appt: { with: 0, without: 0 }, kind: { with: { new: 0, existing: 0, blank: 0 }, without: { new: 0, existing: 0, blank: 0 } } };
+  const DIRECT_LANES = [
+    { key: 'online' as const, label: 'Online', color: h.blue },
+    { key: 'call' as const, label: 'Call', color: h.purple },
+  ];
   const heroTotal = heroAgency + heroCustomer;
   // Agency Branch detail (real data; 0/empty when none) — appt overview + per-lane brought/not + PIC·purpose
   const ab = data?.agencyBranch ?? null;
@@ -541,7 +609,8 @@ export default function Crm360FlowPage() {
     direct: { n: pctI(_hs.direct.new, _hs.direct.new + _hs.direct.existing), e: pctI(_hs.direct.existing, _hs.direct.new + _hs.direct.existing) },
   };
   const rSplit = data?.roomStatus.reservationSplit ?? { kind: { new: 0, existing: 0 }, source: { agency: 0, walkin: 0, online: 0 } };
-  const rSrcTotal = rSplit.source.agency + rSplit.source.walkin + rSplit.source.online;
+  const rCall = (rSplit.source as { call?: number }).call ?? 0;
+  const rSrcTotal = rSplit.source.agency + rSplit.source.walkin + rSplit.source.online + rCall;
   const pipelineValueB = moneyScreen(data?.roomStatus.pipelineValue ?? 0);
   const agencyVisitsRows = (data?.agencyVisits ?? []).map((a) => [a.name, <Box component="span" sx={{ color: 'primary.main' }} key="w">{a.withCustomer}</Box>, <Box component="span" sx={{ color: 'warning.main' }} key="o">{a.withoutCustomer}</Box>]);
   const quotaCats = [
@@ -567,8 +636,17 @@ export default function Crm360FlowPage() {
     kpis.forEach((c) => rows.push(['KPI', c.k, `${c.v}${c.m ? ` (${c.m})` : ''}`]));
     rows.push(['Visitor flow', 'Agency — with appt / without appt', `${vf.appt.withAppt} / ${vf.appt.withoutAppt}`]);
     rows.push(['Visitor flow', 'Agency brought customer — yes / no', `${vfb.yes} / ${vfb.no}`]);
-    rows.push(['Visitor flow', 'Customers — walk-in / online', `${vfc.walkin} / ${vfc.online}`]);
+    rows.push(['Visitor flow', 'Direct customers — walk-in / online / call', `${vfc.walkin} / ${vfc.online} / ${vfc.call ?? 0}`]);
     rows.push(['Visitor flow', 'Walk-in — old / new', `${vf.walkinKind.old} / ${vf.walkinKind.new}`]);
+    for (const l of DIRECT_LANES) {
+      const d = db?.[l.key] ?? emptyLane;
+      rows.push(['Visitor flow', `${l.label} — with / without appointment`, `${d.appt.with} / ${d.appt.without}`]);
+      const k = addKind(d.kind.with, d.kind.without);
+      rows.push(['Visitor flow', `${l.label} — new / existing`, `${k.new} / ${k.existing}`]);
+    }
+    const bk = data?.agencyBranch?.broughtKind;
+    if (bk) { const k = addKind(bk.with, bk.without); rows.push(['Visitor flow', 'Customer brought by agency — new / existing', `${k.new} / ${k.existing}`]); }
+    if (mm) MODE_ITEMS.forEach((m) => rows.push(['Meeting type', m.label, mm.all[m.key]]));
     (data?.onlineChannels?.items ?? []).forEach((c) => rows.push(['Online lead channel', c.label, c.count]));
     discussion.forEach(([n, c]) => rows.push(['Purpose of Visit', String(n), c]));
     (data?.agencyVisits ?? []).forEach((a) => rows.push(['Agency visit', a.name, `with ${a.withCustomer} / without ${a.withoutCustomer}`]));
@@ -597,6 +675,7 @@ export default function Crm360FlowPage() {
           <FilterMenu label="SALES OWNER" value={fOwner} options={ownerOpts} onChange={setFOwner} />
           <FilterMenu label="AGENCY" value={fAgency} options={agencyOpts} onChange={setFAgency} />
           <FilterMenu label="SOURCE" value={fSource} options={sourceOpts} onChange={setFSource} />
+          <FilterMenu label="MEETING" value={fMode} options={modeOpts} onChange={setFMode} />
           <Box sx={{ flex: 1 }} />
           <Stack
             direction="row" alignItems="center" gap={0.75}
@@ -671,6 +750,11 @@ export default function Crm360FlowPage() {
                   </Box>
                 ))}
               </Box>
+              {/* all three meeting types are counted in the flow — this is how they split */}
+              <Typography sx={{ fontSize: 10, fontFamily: 'ui-monospace,Menlo,monospace', letterSpacing: '.12em', color: 'text.secondary', textAlign: 'center', mt: 1.75 }}>
+                BY MEETING TYPE{mm?.filter ? ' · FILTERED' : ''}
+              </Typography>
+              <ModeLine t={mm?.all} dense />
             </Box>
 
             {/* two branches — sized to content (no forced equal-height stretch), divider spans the row */}
@@ -684,6 +768,7 @@ export default function Crm360FlowPage() {
                     { name: 'W Appt.', value: abApptWith, pct: pct(abApptWith, abApptTotal || 1), color: h.green },
                     { name: 'W/O Appt.', value: abApptWithout, pct: pct(abApptWithout, abApptTotal || 1), color: h.blue },
                   ]} />
+                  <ModeLine t={mm?.agency} dense />
                 </Card>
                 {/* Two lanes stacked: With Appointment · Without Appointment — each = bring/not donut + PIC·Purpose */}
                 {AGENCY_LANES.map((lane) => {
@@ -700,6 +785,8 @@ export default function Crm360FlowPage() {
                       {br.blank > 0 && (
                         <Typography sx={{ fontSize: 10.5, color: 'text.disabled', mt: 1 }}>Not recorded: {br.blank} <Box component="span" sx={{ opacity: 0.7 }}>(bring-customer answer not yet filled)</Box></Typography>
                       )}
+                      {/* the customer the agency brought — new or existing */}
+                      <KindLine label="Customer brought" k={ab?.broughtKind?.[lane.key]} />
                       <Typography sx={{ fontSize: 10, letterSpacing: '.1em', color: 'text.disabled', fontWeight: 700, mt: 2, mb: 0.5 }}>PIC · PURPOSE</Typography>
                       {rows.length === 0 ? (
                         <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>No agency visits {periodShort}.</Typography>
@@ -733,43 +820,70 @@ export default function Crm360FlowPage() {
               {/* customer branch */}
               <Box sx={{ display: 'flex', flexDirection: 'column' }}>
                 <Typography sx={{ fontFamily: 'ui-monospace,Menlo,monospace', fontSize: 11, letterSpacing: '.12em', color: 'warning.main', textAlign: 'center', fontWeight: 700, mb: 1.25 }}>DIRECT CUSTOMER BRANCH</Typography>
-                {/* Direct Customers — walk-in vs online (colors match the Agency "W & W/O Appointment" donut) */}
+                {/* Overview — Online · Call · Walk-in (laid out like the Agency "W & W/O Appointment" card) */}
                 <Card sx={{ height: 'auto' }}>
                   <Typography sx={{ fontSize: 13, fontWeight: 700, textAlign: 'center' }}>Direct Customers</Typography>
-                  <Donut tight center={String(vfCustTotal)} label="CUSTOMER" segments={[{ name: 'Walk-in', value: vf.customers.walkin, pct: pct(vf.customers.walkin, vfCustTotal || 1), color: h.green }, { name: 'Online', value: vf.customers.online, pct: pct(vf.customers.online, vfCustTotal || 1), color: h.blue }]} />
+                  <Donut tight center={String(vfCustTotal)} label="CUSTOMER" segments={[
+                    { name: 'Online', value: vf.customers.online, pct: pct(vf.customers.online, vfCustTotal || 1), color: h.blue },
+                    { name: 'Call', value: vfCall, pct: pct(vfCall, vfCustTotal || 1), color: h.purple },
+                    { name: 'Walk-in', value: vf.customers.walkin, pct: pct(vf.customers.walkin, vfCustTotal || 1), color: h.green },
+                  ]} />
+                  <ModeLine t={mm ? { marina_office: mm.online.marina_office + mm.call.marina_office + mm.walkin.marina_office, online_meeting: mm.online.online_meeting + mm.call.online_meeting + mm.walkin.online_meeting, project_visit: mm.online.project_visit + mm.call.project_visit + mm.walkin.project_visit } : undefined} dense />
                 </Card>
-                {/* Row: Walk-in · Online Lead Channels */}
-                <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2.5, mt: 2.5, alignItems: 'start' }}>
-                  <Card sx={{ height: 'auto' }}>
-                    <Typography sx={{ fontSize: 12.5, fontWeight: 700, textAlign: 'center' }}>Walk-in</Typography>
-                    <Donut tight size={96} center={String(vfWalkTotal)} label="WALK-IN" segments={[{ name: 'Old Customer', value: vf.walkinKind.old, pct: pct(vf.walkinKind.old, vfWalkTotal || 1), color: h.blue }, { name: 'New Customer', value: vf.walkinKind.new, pct: pct(vf.walkinKind.new, vfWalkTotal || 1), color: h.gold }]} />
-                  </Card>
-                  {/* Customers visiting the office from online channels — by contact platform (total = donut's Online) */}
-                  <Card title="Customer Visiting Office from Online Channels" right={<CountPill>{channels.total} total</CountPill>} sx={{ height: 'auto' }}>
-                    {channels.items.length === 0 ? (
-                      <Typography sx={{ fontSize: 11, color: 'text.secondary', mt: 1 }}>No online visits {periodShort}.</Typography>
-                    ) : (
-                      <Box sx={{ overflowX: 'auto', mt: 1 }}>
-                        <Stack direction="row" alignItems="flex-end" justifyContent="center" gap={1.25} sx={{ minWidth: 'min-content', px: 1 }}>
-                          {channels.items.map((c) => (
-                            <Stack key={c.key} alignItems="center" sx={{ width: 40, flex: 'none' }}>
-                              <Typography sx={{ fontSize: 11, fontWeight: 700, fontFamily: 'ui-monospace,Menlo,monospace', mb: 0.4 }}>{c.count}</Typography>
-                              <Box sx={{ width: 22, height: 120, display: 'flex', alignItems: 'flex-end' }}>
-                                <Box sx={{ width: '100%', height: `${Math.max(6, (c.count / channelMax) * 100)}%`, bgcolor: channelColor(c.key), borderRadius: '3px 3px 0 0' }} />
-                              </Box>
-                              <Typography sx={{ fontSize: 9.5, color: 'text.secondary', textAlign: 'center', mt: 0.6, lineHeight: 1.2, height: 24, overflow: 'hidden' }}>{c.label}</Typography>
-                            </Stack>
-                          ))}
-                        </Stack>
+                {/* Online and Call lanes — each: With / Without Appointment, New / Existing, then PIC · Purpose */}
+                {DIRECT_LANES.map((lane) => {
+                  const d = db?.[lane.key] ?? emptyLane;
+                  const tot = d.appt.with + d.appt.without;
+                  return (
+                    <Card key={lane.key} sx={{ mt: 2.5, height: 'auto' }}>
+                      <Typography sx={{ fontSize: 12.5, fontWeight: 700, textAlign: 'center' }}>{lane.label}</Typography>
+                      <Donut tight size={92} center={String(tot)} label="TOTAL" segments={[
+                        { name: 'W Appt.', value: d.appt.with, pct: pct(d.appt.with, tot || 1), color: h.green },
+                        { name: 'W/O Appt.', value: d.appt.without, pct: pct(d.appt.without, tot || 1), color: lane.color },
+                      ]} />
+                      <KindLine label="With appointment" k={d.kind.with} />
+                      <KindLine label="Without appointment" k={d.kind.without} />
+                      <ModeLine t={mm?.[lane.key]} dense />
+                      {lane.key === 'online' && (
+                        <Box sx={{ mt: 2 }}>
+                          <Typography sx={{ fontSize: 10, letterSpacing: '.1em', color: 'text.disabled', fontWeight: 700, mb: 0.5 }}>ONLINE CHANNELS · {channels.total}</Typography>
+                          {channels.items.length === 0 ? (
+                            <Typography sx={{ fontSize: 11, color: 'text.secondary' }}>No online visits {periodShort}.</Typography>
+                          ) : (
+                            <Box sx={{ overflowX: 'auto' }}>
+                              <Stack direction="row" alignItems="flex-end" justifyContent="center" gap={1.25} sx={{ minWidth: 'min-content', px: 1 }}>
+                                {channels.items.map((c) => (
+                                  <Stack key={c.key} alignItems="center" sx={{ width: 40, flex: 'none' }}>
+                                    <Typography sx={{ fontSize: 11, fontWeight: 700, fontFamily: 'ui-monospace,Menlo,monospace', mb: 0.4 }}>{c.count}</Typography>
+                                    <Box sx={{ width: 22, height: 90, display: 'flex', alignItems: 'flex-end' }}>
+                                      <Box sx={{ width: '100%', height: `${Math.max(6, (c.count / channelMax) * 100)}%`, bgcolor: channelColor(c.key), borderRadius: '3px 3px 0 0' }} />
+                                    </Box>
+                                    <Typography sx={{ fontSize: 9.5, color: 'text.secondary', textAlign: 'center', mt: 0.6, lineHeight: 1.2, height: 24, overflow: 'hidden' }}>{c.label}</Typography>
+                                  </Stack>
+                                ))}
+                              </Stack>
+                            </Box>
+                          )}
+                        </Box>
+                      )}
+                      <Box sx={{ mt: 2 }}>
+                        <CustomerPurposeTable title="Purpose and PIC" sub={`${lane.label.toLowerCase()} customers`} rows={data?.customerBranch?.picPurpose[lane.key] ?? []} period={periodShort} onRow={setPicModal} bare />
                       </Box>
-                    )}
-                  </Card>
-                </Box>
-                {/* Row: Purpose & PIC (walk-in) · Purpose & PIC (online) — scoped PIC·Purpose·Qty tables */}
-                <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2.5, mt: 2.5, alignItems: 'start' }}>
-                  <CustomerPurposeTable title="Purpose and PIC" sub="walk-in customers" rows={data?.customerBranch?.picPurpose.walkin ?? []} period={periodShort} onRow={setPicModal} />
-                  <CustomerPurposeTable title="Purpose and PIC" sub="online customers" rows={data?.customerBranch?.picPurpose.online ?? []} period={periodShort} onRow={setPicModal} />
-                </Box>
+                    </Card>
+                  );
+                })}
+                {/* Walk-in — no appointment by definition, so New / Old only */}
+                <Card sx={{ mt: 2.5, height: 'auto' }}>
+                  <Typography sx={{ fontSize: 12.5, fontWeight: 700, textAlign: 'center' }}>Walk-in <Box component="span" sx={{ fontWeight: 400, color: 'text.disabled' }}>· without appointment</Box></Typography>
+                  <Donut tight size={92} center={String(vfWalkTotal)} label="WALK-IN" segments={[{ name: 'Old Customer', value: vf.walkinKind.old, pct: pct(vf.walkinKind.old, vfWalkTotal || 1), color: h.blue }, { name: 'New Customer', value: vf.walkinKind.new, pct: pct(vf.walkinKind.new, vfWalkTotal || 1), color: h.gold }]} />
+                  {(db?.walkin.kind.blank ?? 0) > 0 && (
+                    <Typography sx={{ fontSize: 10.5, color: 'text.disabled', mt: 1 }}>Not recorded: {db?.walkin.kind.blank}</Typography>
+                  )}
+                  <ModeLine t={mm?.walkin} dense />
+                  <Box sx={{ mt: 2 }}>
+                    <CustomerPurposeTable title="Purpose and PIC" sub="walk-in customers" rows={data?.customerBranch?.picPurpose.walkin ?? []} period={periodShort} onRow={setPicModal} bare />
+                  </Box>
+                </Card>
               </Box>
             </Box>
           </Box>
@@ -800,6 +914,7 @@ export default function Crm360FlowPage() {
             <SplitBar label="Agency" value={rSplit.source.agency} segs={[{ pct: pctI(rSplit.source.agency, rSrcTotal), color: h.gold }]} />
             <SplitBar label="Walk-in" value={rSplit.source.walkin} segs={[{ pct: pctI(rSplit.source.walkin, rSrcTotal), color: h.green }]} />
             <SplitBar label="Online" value={rSplit.source.online} segs={[{ pct: pctI(rSplit.source.online, rSrcTotal), color: h.blue }]} />
+            <SplitBar label="Call" value={rCall} segs={[{ pct: pctI(rCall, rSrcTotal), color: h.purple }]} />
           </Box>
           <Typography sx={{ fontSize: 11, color: 'primary.main', mt: 1.5 }}>New {rSplit.kind.new} · Existing {rSplit.kind.existing}</Typography>
         </Card>
