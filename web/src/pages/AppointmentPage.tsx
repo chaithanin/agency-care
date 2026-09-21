@@ -255,6 +255,13 @@ export default function AppointmentPage() {
   // Gallery appointments (meetingMode set) open their own dialog — history, postpone, cancel with reason.
   const [galleryNewOpen, setGalleryNewOpen] = useState(false);
   const [galleryDetailId, setGalleryDetailId] = useState<string | null>(null);
+  // Notifications (alarm, booked, postponed, cancelled) link to /appointments?appointment=<id>
+  const linkedAppointment = searchParams.get('appointment');
+  useEffect(() => { if (linkedAppointment) setGalleryDetailId(linkedAppointment); }, [linkedAppointment]);
+  const closeGalleryDetail = () => {
+    setGalleryDetailId(null);
+    if (linkedAppointment) setSearchParams((p) => { p.delete('appointment'); return p; }, { replace: true });
+  };
   const openAppointment = (id: string, meetingMode?: string | null) => {
     if (meetingMode) { setGalleryDetailId(id); return; }
     setDetailId(id); setDetail(null);
@@ -1549,7 +1556,7 @@ export default function AppointmentPage() {
           setGalleryDetailId(a.id);
         }} />
       {galleryDetailId && (
-        <GalleryAppointmentDetail id={galleryDetailId} onClose={() => setGalleryDetailId(null)}
+        <GalleryAppointmentDetail id={galleryDetailId} onClose={closeGalleryDetail}
           onChanged={() => { fetchDashboard(); fetchEvents(); if (view === 'list') fetchList(); }} />
       )}
 

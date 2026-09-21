@@ -5,12 +5,18 @@ import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { RequestUser } from '../common/current-user.decorator';
 import { assertInternal } from '../common/deal-visibility';
+import { OutboxService } from '../notification-outbox/outbox.service';
+import {
+  Message, alarmDue, alarmMessage, alarmRecipients, assignedMessage, cancelledMessage, changeRecipients,
+  newlyAssigned, postponedMessage, ALARM_LEAD_MIN,
+} from './gallery-notify.rules';
 import {
   GalleryFields,
   GalleryInput,
   bangkokDate,
   canWrite,
   cleanFields,
+  assignees,
   cleanReason,
   defaultCustomerKind,
   diff,
@@ -55,7 +61,39 @@ export class GalleryAppointmentService {
     private prisma: PrismaService,
     private audit: AuditService,
     private realtime: RealtimeGateway,
+    private outbox: OutboxService,
   ) {}
+
+  /**
+   * Send a notice without ever failing the action that raised it. The outbox claims each
+   * (event, person, refId) before sending, so a repeat is a no-op. Only the event and ref are logged —
+   * never names or phone numbers.
+   */
+  private tell(eventKey: string, userIds: string[], msg: Message) {
+    if (!userIds.length) return;
+    void this.outbox.emit(eventKey, userIds, msg).catch((e) =>
+      this.logger.warn(`${eventKey} ${msg.refId}: ${(e as Error).message}`),
+    );
+  }
+
+  /**
+   * Appointments whose 15-minute alarm is due now, each with the people to wake: whoever booked it
+   * and everyone assigned. Cancelled, no-show and arrived appointments are never alarmed.
+   */
+  async dueAlarms(now = new Date()) {
+    const rows = await this.prisma.appointment.findMany({
+      where: {
+        meetingMode: { not: null },
+        deletedAt: null,
+        status: { in: ['pending', 'confirmed'] },
+        startTime: { gt: now, lte: new Date(now.getTime() + ALARM_LEAD_MIN * 60_000) },
+      },
+      include: ROW_INCLUDE,
+    });
+    const due = rows.filter((r) => alarmDue(r.startTime, now));
+    const views = await this.views(due);
+    return due.map((r, i) => ({ message: alarmMessage(views[i], now), recipients: alarmRecipients(r) }));
+  }
 
   private assertWriter(user: RequestUser) {
     assertInternal(user, 'Appointments');
@@ -178,6 +216,7 @@ export class GalleryAppointmentService {
     );
     this.announce(user, 'create', created.id, { apptNo: created.apptNo, meetingMode: created.meetingMode, source: created.source });
     const [view] = await this.views([created]);
+    this.tell('appointment_assigned', assignees(created).filter((u) => u !== user.id), assignedMessage(view));
     return view;
   }
 
@@ -216,6 +255,8 @@ export class GalleryAppointmentService {
     });
     this.announce(user, 'update', id, { changes: Object.keys(changes) });
     const [view] = await this.views([updated]);
+    // only people who were just added hear "booked for you"; the rest already know
+    this.tell('appointment_assigned', newlyAssigned(assignees(before), assignees(updated), user.id), assignedMessage(view));
     return view;
   }
 
@@ -259,6 +300,7 @@ export class GalleryAppointmentService {
     });
     this.announce(user, 'update', id, { changes: ['apptDate', 'startTime'], action: 'postponed' });
     const [view] = await this.views([updated]);
+    this.tell('appointment_changed', changeRecipients(updated, user.id), postponedMessage(view, before.startTime, r.reason, updated.postponeCount));
     return view;
   }
 
@@ -302,6 +344,9 @@ export class GalleryAppointmentService {
     });
     this.announce(user, 'update', before.id, { changes: ['status'], status });
     const [view] = await this.views([updated]);
+    if (status === 'cancelled' && reason) {
+      this.tell('appointment_changed', changeRecipients(updated, user.id), cancelledMessage(view, reason));
+    }
     return view;
   }
 
