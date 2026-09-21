@@ -19,6 +19,18 @@ export class GalleryAppointmentController {
     return this.service.list(user, q);
   }
 
+  /** Dashboard — every gallery appointment today, with its status chip and the day's figures. */
+  @Get('today')
+  today(@CurrentUser() user: RequestUser) {
+    return this.service.today(user);
+  }
+
+  /** Dashboard — figures for a period (?from=&to=, Bangkok dates; default the last 30 days). */
+  @Get('stats')
+  stats(@CurrentUser() user: RequestUser, @Query('from') from?: string, @Query('to') to?: string) {
+    return this.service.stats(user, { from, to });
+  }
+
   /** My Day — today's gallery appointments I booked or work on (a manager may pass ?saleId=). */
   @Get('my-day')
   myDay(@CurrentUser() user: RequestUser, @Query('saleId') saleId?: string) {

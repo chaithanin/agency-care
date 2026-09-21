@@ -129,9 +129,43 @@ export const galleryApi = {
     api.post<GalleryAppointment>(`/gallery-appointments/${id}/arrive`, body).then((r) => r.data),
   undoArrival: (id: string, reason: string) =>
     api.post<GalleryAppointment>(`/gallery-appointments/${id}/undo-arrival`, { reason }).then((r) => r.data),
+  today: () => api.get<GalleryToday>('/gallery-appointments/today').then((r) => r.data),
+  stats: (from?: string, to?: string) =>
+    api.get<GalleryStats>('/gallery-appointments/stats', { params: { from, to } }).then((r) => r.data),
   myDay: (saleId?: string) =>
     api.get<GalleryAppointment[]>('/gallery-appointments/my-day', { params: saleId ? { saleId } : {} }).then((r) => r.data),
 };
+
+// ── Dashboard ───────────────────────────────────────────────────────────────────
+
+/** The chip on the Dashboard. "Late" is a label only — it never changes the appointment. */
+export type DisplayStatus = 'upcoming' | 'late' | 'postponed' | 'arrived' | 'no_show' | 'cancelled';
+export const DISPLAY_STATUS: Record<DisplayStatus, { label: string; color: string; bg: string }> = {
+  upcoming: { label: 'Upcoming', color: '#2563EB', bg: '#EFF6FF' },
+  postponed: { label: 'Postponed', color: '#B45309', bg: '#FFFBEB' },
+  late: { label: 'Late', color: '#DC2626', bg: '#FEF2F2' },
+  arrived: { label: 'Arrived', color: '#15803D', bg: '#F0FDF4' },
+  no_show: { label: 'No-show', color: '#6B7280', bg: '#F3F4F6' },
+  cancelled: { label: 'Cancelled', color: '#475569', bg: '#F1F5F9' },
+};
+
+export interface GalleryToday {
+  date: string;
+  figures: { booked: number; arrived: number; toCome: number; late: number; noShow: number; cancelled: number; movedAway: number };
+  items: (GalleryAppointment & { display: DisplayStatus })[];
+}
+
+export interface Rate { count: number; of: number; pct: number | null }
+export interface GalleryStats {
+  from: string; to: string;
+  booked: number; cancelled: number; arrived: number; noShow: number;
+  showUp: Rate; postponeRate: Rate; cancelRate: Rate;
+  bySource: { agency: number; online: number; call: number };
+  byMode: Record<string, number>;
+  bySale: { saleId: string; name: string; booked: number; arrived: number }[];
+  funnel: { booked: number; arrived: number; arrivedWithLead: number; deal: number; sold: number };
+  latestReasons: { action: string; reason: string | null; at: string; apptNo: string | null; by: string }[];
+}
 
 /** Arrival can be recorded on the appointment's own day, while it is still open. */
 export function canArriveNow(a: Pick<GalleryAppointment, 'status' | 'apptDate'>): boolean {
