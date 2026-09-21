@@ -27,6 +27,7 @@ import { ExportPdfButton } from '../components/ExportPdfButton';
 import OfficeVisitDialog from '../components/OfficeVisitDialog';
 import { officeVisitsApi, OfficeVisit, purposeLabel } from '../api/officeVisits';
 import { useAuth } from '../auth/AuthContext';
+import MyDayAppointments from '../components/MyDayAppointments';
 
 interface UserOpt { id: string; name: string }
 
@@ -113,7 +114,15 @@ export default function MyDayPage() {
 
   if (loadError && !data) return <LoadError what="your day" error={loadError} onRetry={load} />;
   if (!data) return <LinearProgress />;
-  if (data.error) return <Typography color="error">{data.error}</Typography>;
+  // An account without an employee record (e.g. reception) has no visit plans, but can still book and
+  // receive gallery appointments — show those, then say why the rest is missing.
+  if (data.error) return (
+    <Box>
+      <Typography variant="h5" fontWeight={700} mb={2}>{t('page.myDay')}</Typography>
+      <MyDayAppointments />
+      <Typography color="text.secondary">{data.error}</Typography>
+    </Box>
+  );
 
   // #my-day-labels — a COMPLETED visit is labelled by its workflow: Call / Text (call_appointment)
   // → "Called"; every other completed workflow (Visit Agency / routine_visit + the rest) → "Visited".
@@ -163,6 +172,9 @@ export default function MyDayPage() {
       {data.inOffice && (
         <Alert severity="info" sx={{ mb: 2 }}>{t('my.office')}</Alert>
       )}
+
+      {/* Gallery appointments for today — "Customer arrived" creates the office visit reported below */}
+      <MyDayAppointments saleId={saleId?.id} onArrived={load} />
 
       <Paper id="my-day-table">
         <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ p: 2, pb: 1 }} gap={1}>

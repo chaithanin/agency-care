@@ -268,6 +268,135 @@ export function stateError(status: string, action: 'edit' | 'postpone' | 'cancel
   return `This appointment was ${label[status] ?? status}, so it cannot be ${verb}.`;
 }
 
+// ── Arrival ──────────────────────────────────────────────────────────────────────
+
+/**
+ * The office-visit entry type an arrival is recorded under — the first token of `office_visits.purpose`,
+ * which is what CRM 360 sorts visits by: Agency → "with appointment"; Direct → Online or Call.
+ */
+export function arrivalEntryType(a: { source: string | null; directChannel: string | null }): string {
+  if (a.source === 'agency') return 'agency_appointment';
+  return a.directChannel === 'call' ? 'direct_call' : 'online';
+}
+
+/** What the "Arrived" button says, by meeting type. */
+export const ARRIVAL_LABEL: Record<MeetingMode, string> = {
+  marina_office: 'Customer arrived',
+  online_meeting: 'Meeting started',
+  project_visit: 'Visit started',
+};
+
+export interface ArrivalInput { bringsCustomer?: string | null; customerName?: string | null; customerKind?: string | null }
+export interface ArrivalConfirmed { bringsCustomer: string | null; customerName: string | null; customerKind: string | null }
+
+/**
+ * What actually happened, confirmed at the door. The booking says what was expected; the visit records
+ * what happened — an agency that said "no customer" and turned up with one is counted with one.
+ * Anything not sent keeps the booked answer.
+ */
+export function cleanArrival(
+  a: { source: string | null; bringsCustomer: string | null; customerName: string | null; customerKind: string | null },
+  raw: ArrivalInput,
+): { error: string } | { confirmed: ArrivalConfirmed } {
+  const name = raw.customerName !== undefined ? str(raw.customerName) : a.customerName;
+  const kind = raw.customerKind !== undefined ? raw.customerKind : a.customerKind;
+  if (a.source === 'agency') {
+    const brings = raw.bringsCustomer !== undefined ? raw.bringsCustomer : a.bringsCustomer;
+    if (brings !== 'yes' && brings !== 'no') return { error: 'Say whether the agency brought a customer.' };
+    if (brings === 'no') return { confirmed: { bringsCustomer: 'no', customerName: null, customerKind: null } };
+    if (kind !== 'new' && kind !== 'existing') return { error: 'Say whether the customer they brought is new or existing.' };
+    return { confirmed: { bringsCustomer: 'yes', customerName: name, customerKind: kind } };
+  }
+  if (kind !== 'new' && kind !== 'existing') return { error: 'Say whether this is a new or an existing customer.' };
+  return { confirmed: { bringsCustomer: null, customerName: name, customerKind: kind } };
+}
+
+export interface ArrivalSource {
+  id: string;
+  source: string | null;
+  directChannel: string | null;
+  onlineChannel: string | null;
+  meetingMode: string | null;
+  agencyId: string | null;
+  leadId: string | null;
+  contactPerson: string | null;
+  contactPhone: string | null;
+  purposes: string[];
+  projectIds: string[];
+  saleId: string | null;
+  closerId: string | null;
+  coSaleIds: string[];
+}
+
+/**
+ * The office visit an arrival creates — pre-filled so the salesperson only writes Discussion Topics
+ * and Result on My Day. `saleIds` is everyone who works the appointment, so the one shared report
+ * shows on each of their My Days.
+ */
+export function visitFromArrival(
+  a: ArrivalSource,
+  c: ArrivalConfirmed,
+  ctx: { agencyName: string | null; leadName: string | null; projectNames: string[]; arrivedById: string; now: Date },
+) {
+  const isAgency = a.source === 'agency';
+  const customerName = isAgency
+    ? (c.bringsCustomer === 'yes' ? c.customerName ?? 'Agency customer' : a.contactPerson ?? ctx.agencyName ?? 'Agency')
+    : c.customerName ?? ctx.leadName ?? 'Customer';
+  const saleIds = assignees(a);
+  const project = a.meetingMode === 'project_visit';
+  return {
+    visitAt: ctx.now,
+    customerName,
+    customerPhone: a.contactPhone,
+    leadId: a.leadId,
+    agencyId: isAgency ? a.agencyId : null,
+    saleId: saleIds[0] ?? ctx.arrivedById,
+    saleIds: saleIds.length ? saleIds : [ctx.arrivedById],
+    createdById: ctx.arrivedById,
+    purpose: [arrivalEntryType(a), ...a.purposes].join(','),
+    location: project ? 'project' : 'office',
+    locationDetail: project ? ctx.projectNames.join(', ') || null : null,
+    status: 'checked_in', // the report is still to be written — it shows as pending on My Day
+    customerKind: c.customerKind,
+    broughtCustomer: isAgency ? c.bringsCustomer : null,
+    onlineChannel: !isAgency && a.directChannel === 'online' ? a.onlineChannel : null,
+    appointmentId: a.id,
+    meetingMode: a.meetingMode,
+    visitProjectIds: project ? a.projectIds : [],
+  };
+}
+
+/**
+ * Why the customer cannot be marked as arrived now, or null. The appointment has to be open and for
+ * today — a customer who comes on another day is postponed to today first, so the record says so.
+ */
+export function arrivalError(a: { status: string; startTime: Date }, now = new Date()): string | null {
+  if (a.status === 'checked_in' || a.status === 'completed') return 'This arrival is already recorded.';
+  const blocked = stateError(a.status, 'edit');
+  if (blocked) return blocked.replace('cannot be edited', 'cannot be marked as arrived');
+  if (bangkokDate(a.startTime) !== bangkokDate(now)) {
+    return `This appointment is for ${bangkokDate(a.startTime)}. If the customer came on another day, postpone it to today first.`;
+  }
+  return null;
+}
+
+export const UNDO_ARRIVAL_ROLES = ['manager', 'admin', 'super_admin'];
+
+/** Undoing an arrival: managers and above, the same day, and only while the report is still empty. */
+export function undoArrivalError(
+  role: string | undefined,
+  visit: { visitAt: Date; note: string | null; result: string | null } | null,
+  now = new Date(),
+): string | null {
+  if (!role || !UNDO_ARRIVAL_ROLES.includes(role)) return 'Only a manager or an administrator can undo an arrival.';
+  if (!visit) return 'There is no visit recorded for this arrival.';
+  if (bangkokDate(visit.visitAt) !== bangkokDate(now)) return 'An arrival can only be undone on the same day.';
+  if ((visit.note ?? '').trim() || (visit.result ?? '').trim()) {
+    return 'The visit report has already been started, so the arrival cannot be undone.';
+  }
+  return null;
+}
+
 /** Roles that may create or change appointments: every internal account except read-only. */
 export function canWrite(role: string | undefined): boolean {
   return !!role && role !== 'agency_user' && role !== 'read_only';

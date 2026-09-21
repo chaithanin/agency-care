@@ -7,21 +7,26 @@ import { RequestUser } from '../common/current-user.decorator';
 import { assertInternal } from '../common/deal-visibility';
 import { OutboxService } from '../notification-outbox/outbox.service';
 import {
-  Message, alarmDue, alarmMessage, alarmRecipients, assignedMessage, cancelledMessage, changeRecipients,
-  newlyAssigned, postponedMessage, ALARM_LEAD_MIN,
+  Message, alarmDue, alarmMessage, alarmRecipients, arrivedMessage, assignedMessage, cancelledMessage,
+  changeRecipients, newlyAssigned, postponedMessage, ALARM_LEAD_MIN,
 } from './gallery-notify.rules';
 import {
+  ArrivalInput,
   GalleryFields,
   GalleryInput,
+  arrivalError,
+  assignees,
   bangkokDate,
   canWrite,
+  cleanArrival,
   cleanFields,
-  assignees,
   cleanReason,
   defaultCustomerKind,
   diff,
   parseTimes,
   stateError,
+  undoArrivalError,
+  visitFromArrival,
 } from './gallery.rules';
 
 /** The row as the service reads it back — relations the views need, nothing more. */
@@ -325,7 +330,165 @@ export class GalleryAppointmentService {
     return this.closeWith(user, before, 'no_show', reason);
   }
 
+  // ── Arrival ──────────────────────────────────────────────────────────────────
+
+  /**
+   * "Customer arrived" / "Meeting started" / "Visit started" — anyone internal may press it.
+   *
+   * In ONE transaction: the office visit is created, pre-filled from the booking (and corrected by
+   * what actually happened at the door), and the appointment is marked arrived. The visit carries
+   * everyone who works the appointment, so the one shared report shows as pending on each of their
+   * My Days. A second press — or two people pressing at once — is refused by the database (one live
+   * visit per appointment), never recorded twice.
+   *
+   * The office-visit form's "complete the agency profile first" rule is deliberately NOT applied here:
+   * the customer is standing at reception, and the booking was already checked when it was made.
+   */
+  async arrive(user: RequestUser, id: string, body: ArrivalInput) {
+    this.assertWriter(user);
+    const before = await this.load(id);
+    const blocked = arrivalError(before);
+    if (blocked) throw new BadRequestException(blocked);
+    const c = cleanArrival(before, body);
+    if ('error' in c) throw new BadRequestException(c.error);
+
+    const [lead, projects] = await Promise.all([
+      before.leadId ? this.prisma.customerLead.findUnique({ where: { id: before.leadId }, select: { name: true } }) : null,
+      before.projectIds.length ? this.prisma.project.findMany({ where: { id: { in: before.projectIds } }, select: { id: true, name: true } }) : [],
+    ]);
+    const projectName = new Map(projects.map((p) => [p.id, p.name]));
+    const now = new Date();
+    const visitData = visitFromArrival(before, c.confirmed, {
+      agencyName: before.agency?.name ?? null,
+      leadName: lead?.name ?? null,
+      projectNames: before.projectIds.map((p) => projectName.get(p)).filter((x): x is string => !!x),
+      arrivedById: user.id,
+      now,
+    });
+
+    // what the door changed compared with the booking — kept in the history
+    const corrected = diff(
+      { bringsCustomer: before.bringsCustomer, customerKind: before.customerKind, customerName: before.customerName },
+      { bringsCustomer: c.confirmed.bringsCustomer ?? before.bringsCustomer, customerKind: c.confirmed.customerKind, customerName: c.confirmed.customerName },
+    );
+
+    let visit: { id: string; visitNo: string };
+    try {
+      visit = await this.withVisitNo((visitNo) =>
+        this.prisma.$transaction(async (tx) => {
+          const v = await tx.officeVisit.create({ data: { visitNo, ...visitData }, select: { id: true, visitNo: true } });
+          await tx.appointment.update({ where: { id }, data: { status: 'checked_in', checkInAt: now } });
+          await tx.appointmentEvent.create({
+            data: {
+              appointmentId: id, action: 'arrived', byUserId: user.id,
+              changes: { status: [before.status, 'checked_in'], ...corrected, visitNo: [null, v.visitNo] } as Prisma.InputJsonValue,
+            },
+          });
+          return v;
+        }),
+      );
+    } catch (e) {
+      if (await this.liveVisitFor(id)) throw new BadRequestException('This arrival is already recorded.');
+      throw e;
+    }
+
+    if (before.leadId) {
+      await this.prisma.customerLead.update({ where: { id: before.leadId }, data: { lastContactedAt: now } }).catch(() => {});
+    }
+    this.realtime.emitChange('appointments');
+    void this.audit.log(user.id, 'update', 'appointment', id, { changes: ['status'], status: 'checked_in', visitNo: visit.visitNo });
+    const updated = await this.load(id);
+    const [view] = await this.views([updated]);
+    this.tell('appointment_arrived', assignees(updated).filter((u) => u !== user.id), arrivedMessage(view, visit.visitNo));
+    return view;
+  }
+
+  /**
+   * Undo a mistaken arrival: managers and above, the same day, while the visit report is still empty.
+   * The visit is soft-deleted with the reason — never removed — and the appointment is open again.
+   */
+  async undoArrival(user: RequestUser, id: string, body: { reason?: string }) {
+    assertInternal(user, 'Appointments');
+    const before = await this.load(id);
+    if (before.status !== 'checked_in') throw new BadRequestException('This appointment has no arrival to undo.');
+    const visit = await this.liveVisitFor(id);
+    const blocked = undoArrivalError(user.role, visit);
+    if (blocked) throw new BadRequestException(blocked);
+    const r = cleanReason(body.reason, 'undo');
+    if ('error' in r) throw new BadRequestException(r.error);
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.officeVisit.update({
+        where: { id: visit!.id },
+        data: { deletedAt: new Date(), deletedById: user.id, deleteReason: `Arrival undone: ${r.reason}` },
+      });
+      const row = await tx.appointment.update({
+        where: { id }, data: { status: 'pending', checkInAt: null }, include: ROW_INCLUDE,
+      });
+      await tx.appointmentEvent.create({
+        data: {
+          appointmentId: id, action: 'arrival_undone', byUserId: user.id, reason: r.reason,
+          changes: { status: ['checked_in', 'pending'], visitNo: [visit!.visitNo, null] } as Prisma.InputJsonValue,
+        },
+      });
+      return row;
+    });
+    this.realtime.emitChange('appointments');
+    void this.audit.log(user.id, 'update', 'appointment', id, { changes: ['status'], status: 'pending', undone: visit!.visitNo });
+    const [view] = await this.views([updated]);
+    return view;
+  }
+
+  /**
+   * My Day — today's gallery appointments (Bangkok) for one person: the ones they booked or work on.
+   * Cancelled appointments are left out. A manager may look at someone else's (?saleId=).
+   */
+  async myDay(user: RequestUser, saleId?: string) {
+    assertInternal(user, 'Appointments');
+    const who = saleId && ['manager', 'admin', 'super_admin'].includes(user.role) ? saleId : user.id;
+    const today = bangkokDate();
+    const rows = await this.prisma.appointment.findMany({
+      where: {
+        meetingMode: { not: null },
+        deletedAt: null,
+        status: { not: 'cancelled' },
+        apptDate: { gte: new Date(`${today}T00:00:00.000Z`), lte: new Date(`${today}T23:59:59.999Z`) },
+        OR: [{ createdById: who }, { saleId: who }, { closerId: who }, { coSaleIds: { has: who } }],
+      },
+      include: ROW_INCLUDE,
+      orderBy: [{ startTime: 'asc' }, { id: 'asc' }],
+    });
+    return this.views(rows);
+  }
+
   // ── Helpers ──────────────────────────────────────────────────────────────────
+
+  private liveVisitFor(appointmentId: string) {
+    return this.prisma.officeVisit.findFirst({
+      where: { appointmentId, deletedAt: null },
+      select: { id: true, visitNo: true, visitAt: true, note: true, result: true, status: true },
+    });
+  }
+
+  /**
+   * Office-visit numbers follow the office-visit form exactly (OV-yyyymmdd-###, server date) so the two
+   * never collide on format; a race for the same number is retried.
+   */
+  private async withVisitNo<T>(run: (visitNo: string) => Promise<T>): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      const d = new Date();
+      const prefix = `OV-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-`;
+      const count = await this.prisma.officeVisit.count({ where: { visitNo: { startsWith: prefix } } });
+      try {
+        return await run(`${prefix}${String(count + 1 + attempt).padStart(3, '0')}`);
+      } catch (e) {
+        const clash = e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002';
+        const target = clash ? JSON.stringify((e as Prisma.PrismaClientKnownRequestError).meta?.target ?? '') : '';
+        // only a visit-number clash is worth another try; the appointment index means "already arrived"
+        if (!clash || !target.includes('visit_no') || attempt >= 2) throw e;
+      }
+    }
+  }
 
   private async closeWith(user: RequestUser, before: Row, status: 'cancelled' | 'no_show', reason: string | null) {
     const updated = await this.prisma.$transaction(async (tx) => {
@@ -446,17 +609,37 @@ export class GalleryAppointmentService {
   private async views(rows: Row[]) {
     const projectIds = [...new Set(rows.flatMap((r) => r.projectIds))];
     const leadIds = [...new Set(rows.map((r) => r.leadId).filter((x): x is string => !!x))];
-    const [coNames, projects, leads] = await Promise.all([
+    const arrivedIds = rows.filter((r) => r.status === 'checked_in' || r.status === 'completed').map((r) => r.id);
+    const [coNames, projects, leads, visits] = await Promise.all([
       this.userNames(rows.flatMap((r) => r.coSaleIds)),
       projectIds.length ? this.prisma.project.findMany({ where: { id: { in: projectIds } }, select: { id: true, name: true } }) : [],
       leadIds.length ? this.prisma.customerLead.findMany({ where: { id: { in: leadIds } }, select: { id: true, name: true } }) : [],
+      arrivedIds.length
+        ? this.prisma.officeVisit.findMany({
+            where: { appointmentId: { in: arrivedIds }, deletedAt: null },
+            select: { id: true, visitNo: true, status: true, appointmentId: true, visitAt: true, note: true, result: true },
+          })
+        : [],
     ]);
     const projectName = new Map(projects.map((p) => [p.id, p.name]));
     const leadName = new Map(leads.map((l) => [l.id, l.name]));
+    const visitOf = new Map(visits.map((v) => [v.appointmentId as string, v]));
     return rows.map((r) => ({
       id: r.id,
       apptNo: r.apptNo,
       status: r.status,
+      arrivedAt: r.checkInAt,
+      // the office visit the arrival created — its report is what the salesperson completes on My Day
+      visit: visitOf.has(r.id)
+        ? (() => {
+            const v = visitOf.get(r.id)!;
+            return {
+              id: v.id, visitNo: v.visitNo, reportDone: v.status === 'completed',
+              // undo is only possible the same day and before anyone starts the report
+              undoable: bangkokDate(v.visitAt) === bangkokDate() && !(v.note ?? '').trim() && !(v.result ?? '').trim(),
+            };
+          })()
+        : null,
       meetingMode: r.meetingMode,
       source: r.source,
       directChannel: r.directChannel,

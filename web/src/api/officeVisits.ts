@@ -60,7 +60,7 @@ export interface OfficeVisitInput {
   reportStatus?: string;
   status?: string;
   discussionTopics?: string[];
-  customerKind?: string;
+  customerKind?: string | null; // null clears it when the visit type does not ask
   appointmentStatus?: string;
   broughtCustomer?: string;
   onlineChannel?: string | null;
@@ -99,6 +99,7 @@ export const ENTRY_TYPES = [
   { key: 'agency_no_appointment', label: 'Agency without Appointment', emoji: '🏢' },
   { key: 'new_agency', label: 'New Agency Visit', emoji: '🌱' },                  // prospective agency, not yet in the master list
   { key: 'online', label: 'Online', emoji: '💻' },
+  { key: 'direct_call', label: 'Direct Call', emoji: '📞' },                     // Direct Customer → Call (new/old sub-choice below)
 ] as const;
 
 // New Agency Visit — "How did you hear about us?" (multi-select). Aligned with the Agency

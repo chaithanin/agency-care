@@ -19,6 +19,12 @@ export class GalleryAppointmentController {
     return this.service.list(user, q);
   }
 
+  /** My Day — today's gallery appointments I booked or work on (a manager may pass ?saleId=). */
+  @Get('my-day')
+  myDay(@CurrentUser() user: RequestUser, @Query('saleId') saleId?: string) {
+    return this.service.myDay(user, saleId);
+  }
+
   @Get('lead-options')
   leadOptions(@CurrentUser() user: RequestUser, @Query('search') search?: string) {
     return this.service.leadOptions(user, search);
@@ -51,6 +57,22 @@ export class GalleryAppointmentController {
   @Post(':id/cancel')
   cancel(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { reason?: string }) {
     return this.service.cancel(user, id, body ?? {});
+  }
+
+  /** "Customer arrived" / "Meeting started" / "Visit started" — creates the office visit. */
+  @Post(':id/arrive')
+  arrive(
+    @CurrentUser() user: RequestUser,
+    @Param('id') id: string,
+    @Body() body: { bringsCustomer?: string | null; customerName?: string | null; customerKind?: string | null },
+  ) {
+    return this.service.arrive(user, id, body ?? {});
+  }
+
+  /** Managers and above, same day, report still empty — the visit is soft-deleted with the reason. */
+  @Post(':id/undo-arrival')
+  undoArrival(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: { reason?: string }) {
+    return this.service.undoArrival(user, id, body ?? {});
   }
 
   @Post(':id/no-show')

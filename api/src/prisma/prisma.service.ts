@@ -2073,6 +2073,37 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // ── Gallery Appointments · PR 1 — booking columns, optional agency, change history ──
     await this.ensureGalleryAppointments();
+
+    // ── Gallery Appointments · PR 3 — the office visit an arrival creates ──
+    await this.ensureArrivalColumns();
+  }
+
+  /**
+   * Gallery Appointments (PR 3): three nullable columns on `office_visits`, set only on the visit that
+   * "Customer arrived" creates. Nothing existing is touched and nothing is backfilled.
+   *
+   * The appointment link is unique among LIVE visits only (partial index, WHERE deleted_at IS NULL):
+   * an arrival can be undone — its visit is soft-deleted, never removed — and pressed again, and the
+   * soft-deleted row must not block the new one. This is also what makes a double press harmless:
+   * the second insert fails on the index and nothing is written twice.
+   *
+   * To undo: roll the container back — the columns simply stop being read. Or:
+   *   DROP INDEX "office_visits_live_appointment_uq";
+   *   ALTER TABLE "office_visits" DROP COLUMN "appointment_id", DROP COLUMN "meeting_mode",
+   *     DROP COLUMN "visit_project_ids";
+   */
+  private async ensureArrivalColumns() {
+    const stmts = [
+      `ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "appointment_id" TEXT`,
+      `ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "meeting_mode" TEXT`,
+      `ALTER TABLE "office_visits" ADD COLUMN IF NOT EXISTS "visit_project_ids" TEXT[] NOT NULL DEFAULT '{}'`,
+      `CREATE INDEX IF NOT EXISTS "office_visits_appointment_id_idx" ON "office_visits"("appointment_id")`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "office_visits_live_appointment_uq" ON "office_visits"("appointment_id") WHERE "appointment_id" IS NOT NULL AND "deleted_at" IS NULL`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`arrival columns: ${(e as Error).message}`));
+    }
+    this.logger.log('Arrival columns ready');
   }
 
   /**

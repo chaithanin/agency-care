@@ -40,10 +40,20 @@ export interface GalleryEvent {
   by: Named;
 }
 
+/** What the "Arrived" button says, by meeting type. */
+export const ARRIVAL_LABEL: Record<string, string> = {
+  marina_office: 'Customer arrived',
+  online_meeting: 'Meeting started',
+  project_visit: 'Visit started',
+};
+
 export interface GalleryAppointment {
   id: string;
   apptNo: string;
   status: string;
+  arrivedAt: string | null;
+  /** The office visit "Arrived" created — its report is completed on My Day. */
+  visit: { id: string; visitNo: string; reportDone: boolean; undoable: boolean } | null;
   meetingMode: MeetingMode;
   source: 'agency' | 'direct';
   directChannel: 'online' | 'call' | null;
@@ -115,7 +125,18 @@ export const galleryApi = {
     api.post<GalleryAppointment>(`/gallery-appointments/${id}/cancel`, { reason }).then((r) => r.data),
   noShow: (id: string, reason?: string) =>
     api.post<GalleryAppointment>(`/gallery-appointments/${id}/no-show`, { reason }).then((r) => r.data),
+  arrive: (id: string, body: { bringsCustomer?: 'yes' | 'no'; customerName?: string | null; customerKind?: 'new' | 'existing' }) =>
+    api.post<GalleryAppointment>(`/gallery-appointments/${id}/arrive`, body).then((r) => r.data),
+  undoArrival: (id: string, reason: string) =>
+    api.post<GalleryAppointment>(`/gallery-appointments/${id}/undo-arrival`, { reason }).then((r) => r.data),
+  myDay: (saleId?: string) =>
+    api.get<GalleryAppointment[]>('/gallery-appointments/my-day', { params: saleId ? { saleId } : {} }).then((r) => r.data),
 };
+
+/** Arrival can be recorded on the appointment's own day, while it is still open. */
+export function canArriveNow(a: Pick<GalleryAppointment, 'status' | 'apptDate'>): boolean {
+  return ['pending', 'confirmed'].includes(a.status) && a.apptDate === bkkDate();
+}
 
 /** HH:mm, Bangkok wall clock. */
 export function bkkTime(iso?: string | null): string {

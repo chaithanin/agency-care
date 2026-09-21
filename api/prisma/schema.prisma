@@ -2657,6 +2657,13 @@ model OfficeVisit {
   deletedAt      DateTime? @map("deleted_at") // soft-delete: excluded from reporting; still shown (marked) in the list
   deleteReason   String?   @map("delete_reason")
   deletedById    String?   @map("deleted_by_id")
+  // ── Gallery Appointments — set when the visit was created by "Customer arrived" ──
+  // One live visit per appointment: a partial unique index (WHERE deleted_at IS NULL) is created in
+  // PrismaService, so an undone arrival (soft-deleted visit) does not block the next one. Prisma
+  // cannot express a partial index, hence only @@index here.
+  appointmentId   String?  @map("appointment_id")
+  meetingMode     String?  @map("meeting_mode") // marina_office | online_meeting | project_visit
+  visitProjectIds String[] @default([]) @map("visit_project_ids") // Project Visit: the 1–3 projects visited
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
 
@@ -2665,6 +2672,7 @@ model OfficeVisit {
   @@index([visitAt])
   @@index([visitType, visitAt])
   @@index([bookingId])
+  @@index([appointmentId])
   @@map("office_visits")
 }
 
