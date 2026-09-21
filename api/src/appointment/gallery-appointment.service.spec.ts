@@ -49,7 +49,10 @@ function prismaMock(current = row()) {
 
 const audit = { log: jest.fn().mockResolvedValue(undefined) } as never;
 const realtime = { emitChange: jest.fn() } as never;
-const make = (db: any) => new GalleryAppointmentService(db, audit, realtime);
+let outbox: { emit: jest.Mock };
+beforeEach(() => { outbox = { emit: jest.fn().mockResolvedValue(1) }; });
+const make = (db: any) => new GalleryAppointmentService(db, audit, realtime, outbox as never);
+const sent = (key: string) => outbox.emit.mock.calls.filter((c) => c[0] === key);
 
 describe('booking', () => {
   it('creates the appointment and writes a "created" history row, in one transaction', async () => {
@@ -84,8 +87,37 @@ describe('booking', () => {
   });
 
   it('never calls anything that writes to the Agency Matrix', async () => {
-    // the service is constructed without the Matrix service at all — this documents that on purpose
-    expect(GalleryAppointmentService.length).toBe(3);
+    // prisma, audit, realtime, outbox — no Matrix service at all; this documents that on purpose
+    expect(GalleryAppointmentService.length).toBe(4);
+  });
+
+  it('tells the people assigned — but not the person who booked it for themself', async () => {
+    const db = prismaMock();
+    await make(db).create(SALES, { ...BOOKING(), closerId: 'u2' } as never);
+    const [call] = sent('appointment_assigned');
+    expect(call[1]).toEqual(['u2', 'u3']); // closer + co-sale; u1 booked it and is the salesperson
+    expect(call[2]).toMatchObject({ refId: 'a1', link: '/appointments?appointment=a1' });
+  });
+
+  it('a failing notice never fails the booking', async () => {
+    const db = prismaMock();
+    outbox.emit.mockRejectedValue(new Error('LINE down'));
+    await expect(make(db).create(SALES, BOOKING() as never)).resolves.toMatchObject({ id: 'a1' });
+  });
+});
+
+describe('the alarm query', () => {
+  it('looks only at open gallery appointments starting within the next 15 minutes', async () => {
+    const now = new Date('2026-09-22T06:50:00Z');
+    const db = prismaMock(row({ startTime: new Date('2026-09-22T07:00:00Z'), createdById: 'booker', saleId: 'u1', coSaleIds: ['u3'] }));
+    const out = await make(db).dueAlarms(now);
+    const where = db.appointment.findMany.mock.calls[0][0].where;
+    expect(where).toMatchObject({ meetingMode: { not: null }, deletedAt: null, status: { in: ['pending', 'confirmed'] } });
+    expect(where.startTime.gt).toEqual(now);
+    expect(where.startTime.lte).toEqual(new Date('2026-09-22T07:05:00Z'));
+    expect(out).toHaveLength(1);
+    expect(out[0].recipients).toEqual(['booker', 'u1', 'u3']);
+    expect(out[0].message.title).toBe('⏰ Appointment in 10 min — 14:00');
   });
 });
 
@@ -103,6 +135,11 @@ describe('postpone', () => {
     const ev = db.appointmentEvent.create.mock.calls[0][0].data;
     expect(ev).toMatchObject({ action: 'postponed', reason: 'Customer is travelling', byUserId: 'u1' });
     expect(ev.changes.apptDate).toEqual([tomorrow(), nextWeek()]);
+    // the co-sale is told, with the reason; the person who postponed it is not
+    const [call] = sent('appointment_changed');
+    expect(call[1]).toEqual(['u3']);
+    expect(call[2].refId).toBe('a1:postponed:1');
+    expect(call[2].body).toContain('Reason: Customer is travelling');
   });
 
   it('keeps the ORIGINAL first time on a second postpone', async () => {
@@ -129,6 +166,13 @@ describe('cancel and no-show', () => {
     await make(db).cancel(SALES, 'a1', { reason: 'Changed their mind' });
     expect(db.appointment.update.mock.calls[0][0].data).toEqual({ status: 'cancelled', cancelReason: 'Changed their mind' });
     expect(db.appointmentEvent.create.mock.calls[0][0].data).toMatchObject({ action: 'cancelled', reason: 'Changed their mind' });
+    expect(sent('appointment_changed')[0][2]).toMatchObject({ refId: 'a1:cancelled' });
+  });
+
+  it('a no-show sends no notice', async () => {
+    const started = new Date(Date.now() - 3600_000);
+    await make(prismaMock(row({ startTime: started, endTime: started }))).noShow(SALES, 'a1', {});
+    expect(outbox.emit).not.toHaveBeenCalled();
   });
 
   it('cancel without a reason is refused', async () => {
@@ -151,6 +195,8 @@ describe('edit', () => {
     const ev = db.appointmentEvent.create.mock.calls[0][0].data;
     expect(ev.action).toBe('reassigned');
     expect(ev.changes).toEqual({ saleId: ['u1', 'u2'] });
+    // only the newly added salesperson hears "booked for you"
+    expect(sent('appointment_assigned')[0][1]).toEqual(['u2']);
   });
 
   it('refuses a date or time change — that is a postpone', async () => {

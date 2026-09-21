@@ -31,13 +31,17 @@ export const ONLINE_CHANNELS = [
 ] as const;
 export const LEGACY_CALL_CHANNEL = 'direct_call';
 
-/** The office-visit purposes (web/src/api/officeVisits.ts PURPOSES) — same keys, so they carry over. */
-export const PURPOSE_KEYS = [
-  'buy_condo', 'payment_condo', 'buy_villa', 'payment_villa', 'video_call', 'orientation',
-  'request_materials', 'request_advertising', 'sign_agreement', 'sign_vip', 'sign_reservation',
-  'sign_contract', 'sign_transfer', 'sign_other', 'collect_docs', 'meet_management', 'collect_cheque',
-  'submit_commission_docs', 'make_media_project', 'collect_receipt',
-] as const;
+/** The office-visit purposes (web/src/api/officeVisits.ts PURPOSES) — same keys and labels, so they carry over. */
+export const PURPOSE_LABELS: Record<string, string> = {
+  buy_condo: 'Buy condo', payment_condo: 'Payment for condo', buy_villa: 'Buy villa', payment_villa: 'Payment for villa',
+  video_call: 'Video call with Customer', orientation: 'Project Orientation', request_materials: 'Request for Marketing Materials',
+  request_advertising: 'Request for Advertising Support', sign_agreement: 'Sign agency agreement', sign_vip: 'Sign VIP Offer',
+  sign_reservation: 'Sign Reservation', sign_contract: 'Sign Contract', sign_transfer: 'Sign documents for Transfer Ownership',
+  sign_other: 'Sign other Documents', collect_docs: 'Collect Signed Documents', meet_management: 'Meet Management',
+  collect_cheque: 'Collect Cheque', submit_commission_docs: 'Submit Documents for Commission',
+  make_media_project: 'Make Photo/Video for Project', collect_receipt: 'Collect Receipt',
+};
+export const PURPOSE_KEYS = Object.keys(PURPOSE_LABELS);
 
 export const MAX_PROJECTS = 3;
 export const REASON_MAX = 1000;
