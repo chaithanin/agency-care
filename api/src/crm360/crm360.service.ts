@@ -3,8 +3,14 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { bucketForStage, RS_TO_STAGE, subStatusForReportStatus } from '../common/report-status-stage';
 import { KANBAN_STAGES } from '../common/kanban-stages';
+import {
+  DirectLane, KindTally, MEETING_MODES, ModeTally, countKind, directLaneOf, emptyKind, emptyModes,
+  meetingModeOf, withAppointment,
+} from './crm360.lanes';
 
 export type Crm360Filters = {
+  /** Gallery Appointments: marina_office | online_meeting | project_visit — blank counts all three */
+  mode?: string;
   dateFrom?: string;
   dateTo?: string;
   project?: string;
@@ -54,9 +60,9 @@ export class Crm360Service {
     if (f.ownerId) ovWhere.saleId = f.ownerId;
     let visits = await this.prisma.officeVisit.findMany({
       where: ovWhere,
-      select: { id: true, agencyId: true, saleId: true, saleIds: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true, onlineChannel: true, newAgencyName: true, visitAt: true, status: true, interestedProjects: true, interestedQuota: true },
+      select: { id: true, agencyId: true, saleId: true, saleIds: true, purpose: true, customerName: true, customerKind: true, broughtCustomer: true, onlineChannel: true, newAgencyName: true, visitAt: true, status: true, interestedProjects: true, interestedQuota: true, appointmentId: true, meetingMode: true, location: true },
       take: 5000,
-    }).catch(() => [] as { id: string; agencyId: string | null; saleId: string | null; saleIds: string[]; purpose: string | null; customerName: string | null; customerKind: string | null; broughtCustomer: string | null; onlineChannel: string | null; newAgencyName: string | null; visitAt: Date; status: string; interestedProjects: string[]; interestedQuota: string | null }[]);
+    }).catch(() => [] as { id: string; agencyId: string | null; saleId: string | null; saleIds: string[]; purpose: string | null; customerName: string | null; customerKind: string | null; broughtCustomer: string | null; onlineChannel: string | null; newAgencyName: string | null; visitAt: Date; status: string; interestedProjects: string[]; interestedQuota: string | null; appointmentId: string | null; meetingMode: string | null; location: string }[]);
 
     // resolve names for every assignee (primary saleId + all multi-assignee saleIds) so the Agency Branch
     // PIC column can list co-sales, not just the primary handler.
@@ -74,6 +80,11 @@ export class Crm360Service {
     const teamRows = teamIds.length ? await this.prisma.team.findMany({ where: { id: { in: teamIds } }, select: { id: true, name: true } }) : [];
     const tName = new Map(teamRows.map((t) => [t.id, t.name]));
     if (teamUserIds) visits = visits.filter((v) => v.saleId && teamUserIds!.has(v.saleId));
+    // Meeting type filter (Gallery Appointments). All three are counted by default; this narrows the
+    // whole visitor flow to one of them. Older visits read as Marina Office, or Project Visit when
+    // their location was a project.
+    const modeFilter = (MEETING_MODES as string[]).includes(f.mode ?? '') ? f.mode : null;
+    if (modeFilter) visits = visits.filter((v) => meetingModeOf(v) === modeFilter);
 
     // New Agency Visits (prospective agencies, no master agencyId) are tracked in their OWN table and are
     // deliberately kept OUT of the hero counters and every other visitor-flow branch. Capture them first,
@@ -207,8 +218,9 @@ export class Crm360Service {
       const lbl = (l.dealStages ?? [])[0];
       return lbl ? (LABEL_TO_KEY.get(lbl) ?? null) : null;
     };
-    const sourceOfLead = (l: (typeof snapLeads)[number]): 'agency' | 'walkin' | 'online' =>
-      l.agencyId ? 'agency' : (l.leadType === 'online' ? 'online' : 'walkin');
+    // Lead Source "Call" (added with Gallery Appointments) is its own source, not a walk-in
+    const sourceOfLead = (l: (typeof snapLeads)[number]): 'agency' | 'walkin' | 'online' | 'call' =>
+      l.agencyId ? 'agency' : l.leadType === 'online' ? 'online' : l.leadType === 'call' ? 'call' : 'walkin';
     const rowOfLead = (l: (typeof snapLeads)[number]) => {
       const bk = bkByLead.get(l.id);
       return {
@@ -233,7 +245,7 @@ export class Crm360Service {
       const lane = l.agencyId ? 'agency' : 'direct';
       if (wonLeadSet.has(l.id)) holdingSplit[lane].existing++; else holdingSplit[lane].new++;
     }
-    const reservationSplit = { kind: { new: 0, existing: 0 }, source: { agency: 0, walkin: 0, online: 0 } };
+    const reservationSplit = { kind: { new: 0, existing: 0 }, source: { agency: 0, walkin: 0, online: 0, call: 0 } };
     for (const l of reserveLeads) {
       if (wonLeadSet.has(l.id)) reservationSplit.kind.existing++; else reservationSplit.kind.new++;
       reservationSplit.source[sourceOfLead(l)]++;
@@ -290,24 +302,23 @@ export class Crm360Service {
     // visitor flow — driven by the restructured Visit-Type sub-choices:
     //   entry type (first purpose token) → online vs walk-in, and agency with vs without appointment
     //   broughtCustomer (agency) → brought vs not brought · customerKind (Customer visit) → new vs old
-    const entryOf = (v: (typeof visits)[number]) => String(v.purpose ?? '').split(',')[0]?.trim() ?? '';
-    const isOnline = (e: string) => e === 'online';
-    const isAgencyAppt = (e: string) => e === 'agency_appointment' || e === 'agency_brings';
+    //   Gallery Appointments: a visit that came from an appointment is "with appointment" on either
+    //   branch, and the Direct branch has three lanes — Online / Call / Walk-in (see crm360.lanes.ts).
     const vf = {
       appt: { withAppt: 0, withoutAppt: 0 },
       agencyBrought: { yes: 0, no: 0 },
-      customers: { walkin: 0, online: 0 },
+      customers: { walkin: 0, online: 0, call: 0 },
       walkinKind: { old: 0, new: 0 },
     };
     for (const v of visits) {
-      const e = entryOf(v);
       if (v.agencyId) {
-        if (isAgencyAppt(e)) vf.appt.withAppt++;
+        if (withAppointment(v)) vf.appt.withAppt++;
         else vf.appt.withoutAppt++;
         if (v.broughtCustomer === 'yes') vf.agencyBrought.yes++;
         else if (v.broughtCustomer === 'no') vf.agencyBrought.no++;
       } else {
-        if (isOnline(e)) vf.customers.online++;
+        const lane = directLaneOf(v);
+        if (lane !== 'walkin') vf.customers[lane]++;
         else {
           vf.customers.walkin++;
           // Old/New strictly from the manual customerKind (Decision 1a). Unanswered walk-ins are
@@ -325,7 +336,6 @@ export class Crm360Service {
     //    Appt status from the visit-type entry token; brought/not strictly from broughtCustomer (blanks
     //    excluded from the donuts). PIC·purpose lists every agency visit (customer = yes/no/null) so no
     //    handler/purpose is dropped; purposes use the friendly labels (entry tokens excluded).
-    const AGENCY_APPT_ENTRIES = new Set(['agency_appointment', 'agency_brings']);
     // per-row drill-down: the visits behind each PIC·Purpose row (for the CRM 360 report modal)
     type PicVisit = { id: string; date: Date; customer: string | null; status: string };
     type ABRow = { pic: string; customer: 'yes' | 'no' | null; purpose: string; count: number; visits: PicVisit[] };
@@ -333,11 +343,14 @@ export class Crm360Service {
     // yes/no counted in the donut; blank = "not recorded" (shown as a note, not a slice)
     const abBrought = { with: { yes: 0, no: 0, blank: 0 }, without: { yes: 0, no: 0, blank: 0 } };
     const abPP: { with: Map<string, ABRow>; without: Map<string, ABRow> } = { with: new Map(), without: new Map() };
+    // the customer an agency brought: new or existing (only counted where a customer came)
+    const abBroughtKind: { with: KindTally; without: KindTally } = { with: emptyKind(), without: emptyKind() };
     for (const v of visits) {
       if (!v.agencyId) continue;
-      const lane: 'with' | 'without' = AGENCY_APPT_ENTRIES.has(entryOf(v)) ? 'with' : 'without';
+      const lane: 'with' | 'without' = withAppointment(v) ? 'with' : 'without';
       abAppt[lane]++;
       const customer: 'yes' | 'no' | null = v.broughtCustomer === 'yes' ? 'yes' : v.broughtCustomer === 'no' ? 'no' : null;
+      if (customer === 'yes') countKind(abBroughtKind[lane], v.customerKind);
       if (customer === 'yes') abBrought[lane].yes++;
       else if (customer === 'no') abBrought[lane].no++;
       else abBrought[lane].blank++;
@@ -361,15 +374,16 @@ export class Crm360Service {
     const agencyBranch = {
       appt: abAppt,
       brought: abBrought,
+      broughtKind: abBroughtKind,
       picPurpose: { with: abRows(abPP.with), without: abRows(abPP.without) },
     };
 
     // ── Customer Branch: PIC·Purpose scoped to walk-in vs online customer visits (labels, all PICs) ──
     type CPRow = { pic: string; purpose: string; count: number; visits: PicVisit[] };
-    const cpp: { walkin: Map<string, CPRow>; online: Map<string, CPRow> } = { walkin: new Map(), online: new Map() };
+    const cpp: Record<DirectLane, Map<string, CPRow>> = { walkin: new Map(), online: new Map(), call: new Map() };
     for (const v of visits) {
       if (v.agencyId) continue; // customer branch = came without an agency
-      const lane: 'walkin' | 'online' = isOnline(entryOf(v)) ? 'online' : 'walkin';
+      const lane = directLaneOf(v);
       const assignees = (v.saleIds?.length ? v.saleIds : (v.saleId ? [v.saleId] : []));
       const names = assignees.map((id) => uName.get(id)).filter(Boolean) as string[];
       const pic = names.length ? names.join(', ') : '—';
@@ -386,7 +400,33 @@ export class Crm360Service {
       }
     }
     const cpRows = (m: Map<string, CPRow>) => [...m.values()].sort((a, b) => b.count - a.count);
-    const customerBranch = { picPurpose: { walkin: cpRows(cpp.walkin), online: cpRows(cpp.online) } };
+    const customerBranch = { picPurpose: { walkin: cpRows(cpp.walkin), online: cpRows(cpp.online), call: cpRows(cpp.call) } };
+
+    // ── Direct Customer lanes (Gallery Appointments) — laid out like the Agency branch:
+    //    Online and Call each split With / Without Appointment, each of those New / Existing;
+    //    Walk-in has no appointment, so it is New / Existing only.
+    type ApptLane = { appt: { with: number; without: number }; kind: { with: KindTally; without: KindTally } };
+    const apptLane = (): ApptLane => ({ appt: { with: 0, without: 0 }, kind: { with: emptyKind(), without: emptyKind() } });
+    const directBranch = { online: apptLane(), call: apptLane(), walkin: { total: 0, kind: emptyKind() } };
+    // Meeting type — all three are counted in the flow; this is how they split, overall and per lane
+    const byMode: { all: ModeTally; agency: ModeTally } & Record<DirectLane, ModeTally> = {
+      all: emptyModes(), agency: emptyModes(), online: emptyModes(), call: emptyModes(), walkin: emptyModes(),
+    };
+    for (const v of visits) {
+      const mode = meetingModeOf(v);
+      byMode.all[mode]++;
+      if (v.agencyId) { byMode.agency[mode]++; continue; }
+      const lane = directLaneOf(v);
+      byMode[lane][mode]++;
+      if (lane === 'walkin') {
+        directBranch.walkin.total++;
+        countKind(directBranch.walkin.kind, v.customerKind);
+      } else {
+        const side: 'with' | 'without' = withAppointment(v) ? 'with' : 'without';
+        directBranch[lane].appt[side]++;
+        countKind(directBranch[lane].kind[side], v.customerKind);
+      }
+    }
 
     // ── New Agency Branch: PIC · New Agency · Purpose · Qty (pending/completed via visit.status) ──
     //    Prospective agencies visiting for the first time — its own table under "Agency visits by name".
@@ -411,15 +451,17 @@ export class Crm360Service {
     // ── Online Lead Channels — online CUSTOMER VISITS (not registrations), by the platform captured
     //    on the visit. Same population as the "Online" slice of the Direct Customers donut: office
     //    visits with no agency and Visit Type = Online. Unknown/legacy → "Other"; missing → "Not specified".
+    //    "Direct Call" is not an online channel any more — those visits are in the Call lane (see
+    //    crm360.lanes.ts), so they are neither listed here nor counted as "Other".
     const CH_KNOWN: [string, string][] = [
       ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['google_ads', 'Google Ads (Website)'],
-      ['direct_call', 'Direct Call'], ['whatsapp', 'WhatsApp'], ['line', 'LINE'],
+      ['whatsapp', 'WhatsApp'], ['line', 'LINE'],
       ['line_official', 'LINE Official'], ['tiktok', 'Tiktok'], ['telegram', 'Telegram'],
     ];
     const CH_KEYS = new Set(CH_KNOWN.map(([k]) => k));
     const chCount = new Map<string, number>([...CH_KNOWN.map(([k]) => [k, 0] as [string, number]), ['other', 0], ['unspecified', 0]]);
     for (const v of visits) {
-      if (v.agencyId || !isOnline(entryOf(v))) continue; // online customer visits only
+      if (v.agencyId || directLaneOf(v) !== 'online') continue; // online customer visits only
       const raw = (v.onlineChannel ?? '').trim();
       const key = !raw ? 'unspecified' : CH_KEYS.has(raw) ? raw : 'other';
       chCount.set(key, (chCount.get(key) ?? 0) + 1);
@@ -471,6 +513,8 @@ export class Crm360Service {
       visitorFlow,
       agencyBranch,
       customerBranch,
+      directBranch,
+      meetingModes: { filter: modeFilter, ...byMode },
       newAgencyBranch,
       onlineChannels,
     };
