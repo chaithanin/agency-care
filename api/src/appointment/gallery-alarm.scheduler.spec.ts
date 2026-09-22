@@ -6,10 +6,11 @@ describe('the 15-minute alarm job', () => {
     { message: { refId: 'a2@t', title: 't', body: 'b', link: '/appointments?appointment=a2' }, recipients: ['s2'] },
   ];
 
-  function make() {
+  function make(migrationsDone = true) {
     const appointments = { dueAlarms: jest.fn().mockResolvedValue(due) };
     const outbox = { emit: jest.fn().mockImplementation((_k: string, ids: string[]) => Promise.resolve(ids.length)) };
-    return { job: new GalleryAlarmScheduler(appointments as never, outbox as never), appointments, outbox };
+    const prisma = { migrationsDone };
+    return { job: new GalleryAlarmScheduler(appointments as never, outbox as never, prisma as never), appointments, outbox, prisma };
   }
 
   afterEach(() => { delete process.env.APPOINTMENT_ALARM_DISABLED; });
@@ -27,6 +28,15 @@ describe('the 15-minute alarm job', () => {
     const { job, appointments } = make();
     await job.everyMinute();
     expect(appointments.dueAlarms).not.toHaveBeenCalled();
+  });
+
+  it('waits for the boot-time migrations before its first run', async () => {
+    const { job, appointments, prisma } = make(false);
+    await job.everyMinute();
+    expect(appointments.dueAlarms).not.toHaveBeenCalled();
+    prisma.migrationsDone = true;
+    await job.everyMinute();
+    expect(appointments.dueAlarms).toHaveBeenCalledTimes(1);
   });
 
   it('never lets one failed run stop the next', async () => {

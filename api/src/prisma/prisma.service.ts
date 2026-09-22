@@ -17,6 +17,13 @@ function buildUrl() {
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PrismaService.name);
 
+  /**
+   * True once the boot-time migrations have settled (finished or given up). Jobs that query
+   * freshly-added columns (e.g. the every-minute gallery alarm) check this so they don't fail
+   * on a new instance while the migrations are still running.
+   */
+  migrationsDone = false;
+
   constructor() {
     super({ datasources: { db: { url: buildUrl() } } });
   }
@@ -28,9 +35,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // This prevents "too many connections" on Neon free tier during rolling deploy.
 
     // Run migrations with timeout to prevent startup hanging
-    const migrationPromise = this.applyPendingMigrations().catch((err) =>
-      this.logger.warn(`Broadcast migration deferred: ${String(err).slice(0, 200)}`),
-    );
+    const migrationPromise = this.applyPendingMigrations()
+      .catch((err) => this.logger.warn(`Broadcast migration deferred: ${String(err).slice(0, 200)}`))
+      .finally(() => { this.migrationsDone = true; });
 
     // Add timeout for migrations (migration ยาวขึ้นเรื่อย ๆ — 30s ไม่พอ)
     const timeoutPromise = new Promise((_, reject) =>
