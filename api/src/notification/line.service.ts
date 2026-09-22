@@ -74,6 +74,12 @@ export class LineService {
     return this.push(lineUserId, { type: 'text', text }, true);
   }
 
+  /** A LINE text that belongs to a notification on the Notification Center page — sent only while it is on. */
+  async pushTextFor(key: string, lineUserId: string, text: string): Promise<boolean> {
+    if (this.gate && !(await this.gate.isOn(key))) return false;
+    return this.pushText(lineUserId, text);
+  }
+
   async pushFlex(lineUserId: string, altText: string, contents: object): Promise<boolean> {
     if (!this.enabled) return false;
     return this.push(lineUserId, { type: 'flex', altText, contents });

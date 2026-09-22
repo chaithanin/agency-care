@@ -1520,7 +1520,7 @@ export class DealsService {
       const title = target.isWon ? `🎉 Deal won: ${name}` : `❌ Deal lost: ${name}`;
       const body = `Moved to stage "${target.label}" by ${user.name ?? 'team'}`;
       for (const uid of owners) {
-        void this.notify.createInApp(uid, title, body, 'deal_stage', '/deals').catch(() => {});
+        void this.notify.createInAppFor('deal_won_lost', uid, title, body, 'deal_stage', '/deals').catch(() => {});
       }
     }
     return updated;

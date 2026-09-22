@@ -71,6 +71,22 @@ export class NotificationService {
     return this.gate ? this.gate.isOn(key) : notifEnabled(this.prisma, key);
   }
 
+  /**
+   * An in-app notice that belongs to a notification on the Notification Center page: sent only while
+   * that notification is switched on for everyone (and the In-app channel is on). Every sender that
+   * is not a scheduled job or a person's own send uses this — never createInApp directly.
+   */
+  async createInAppFor(key: string, userId: string, title: string, body: string, type: string, link?: string) {
+    if (!(await this.switchOn(key))) return null;
+    return this.createInApp(userId, title, body, type, link);
+  }
+
+  /** An email that belongs to a notification — sent only while it is on (and the Email channel is on). */
+  async sendEmailFor(key: string, to: string, subject: string, html: string): Promise<boolean> {
+    if (!(await this.switchOn(key))) return false;
+    return this.sendEmail(to, subject, html);
+  }
+
   async createInApp(userId: string, title: string, body: string, type: string, link?: string) {
     // the In-app master switch stops the bell entry, the live toast and the phone push together
     if (this.gate && !(await this.gate.channelOn('in_app'))) return null;

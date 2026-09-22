@@ -1,9 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { LineService } from './line.service';
 import { TelegramService } from './telegram.service';
 import { WhatsAppService } from './whatsapp.service';
 import { WeComService } from './wecom.service';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
 
 /**
  * ส่งแจ้งเตือนแบบ multi-channel — ส่งไปทุกช่องทางที่พนักงานผูกไว้ (LINE + Telegram)
@@ -17,7 +18,23 @@ export class MessagingService {
     private telegram: TelegramService,
     private whatsapp: WhatsAppService,
     private wecom: WeComService,
+    @Optional() private gate?: NotificationGate, // optional only for bare unit tests
   ) {}
+
+  private async on(key: string): Promise<boolean> {
+    return this.gate ? this.gate.isOn(key) : true;
+  }
+
+  /** A message that belongs to a notification on the Notification Center page — sent only while it is on. */
+  async notifyEmployeeFor(key: string, employeeId: string, text: string) {
+    if (!(await this.on(key))) return { line: false, telegram: false, whatsapp: false, wecom: false };
+    return this.notifyEmployee(employeeId, text);
+  }
+
+  async notifyEmployeeCardFor(key: string, employeeId: string, altText: string, bubble: object, fallbackText: string) {
+    if (!(await this.on(key))) return { line: false, telegram: false, whatsapp: false, wecom: false };
+    return this.notifyEmployeeCard(employeeId, altText, bubble, fallbackText);
+  }
 
   /** ส่งข้อความหาปลายทางที่ให้มาโดยตรง (มี id ของช่องทางอยู่แล้ว) */
   async notify(

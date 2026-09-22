@@ -1047,7 +1047,7 @@ export class AgencyService {
       ``,
       `ระบบได้สร้าง Task onboarding ให้อัตโนมัติแล้วใน /tasks`,
     ].join('\n');
-    await this.line.pushText(assigneeEmployee.lineUserId, text);
+    await this.line.pushTextFor('agency_onboarding_greeting', assigneeEmployee.lineUserId, text);
   }
 
   async rejectAgency(id: string, userId: string, reason?: string) {
@@ -1160,6 +1160,6 @@ export class AgencyService {
 </ol>
 <p>For questions, contact your Seller: <b>${assigneeName}</b></p>
 <p>Thank you for being part of the Chaithanin family 🙏</p>`;
-    return this.notif.sendEmail(agency.email, `Welcome ${agency.name} to the Chaithanin Agency Network!`, html);
+    return this.notif.sendEmailFor('agency_welcome_email', agency.email, `Welcome ${agency.name} to the Chaithanin Agency Network!`, html);
   }
 }
