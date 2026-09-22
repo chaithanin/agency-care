@@ -50,7 +50,7 @@ export class TaskService {
     for (const id of assigneeIds) {
       if (id === assignerEmployeeId) continue; // assigning to yourself needs no notification
       const userId = byId.get(id)?.userId;
-      if (userId) await this.notif.createInApp(userId, taskAssignedTitle, body, 'task_assigned', taskLink(task.id)).catch(() => {});
+      if (userId) await this.notif.createInAppFor('task_assigned', userId, taskAssignedTitle, body, 'task_assigned', taskLink(task.id)).catch(() => {});
     }
   }
 
@@ -471,9 +471,9 @@ export class TaskService {
       }
 
       if (emp.userId) {
-        await this.notif.createInApp(emp.userId, `⏰ ${list.length} overdue task(s)`, lines.slice(0, 3).join('\n'), 'task_reminder', '/tasks').catch(() => {});
+        await this.notif.createInAppFor('task_overdue_daily', emp.userId, `⏰ ${list.length} overdue task(s)`, lines.slice(0, 3).join('\n'), 'task_reminder', '/tasks').catch(() => {});
       }
-      await this.messaging.notifyEmployee(emp.id, text).catch(() => {});
+      await this.messaging.notifyEmployeeFor('task_overdue_daily', emp.id, text).catch(() => {});
       sent++;
     }
     if (preview) return { preview: true, day, people: sent, tasks: tasks.length, rows: previewRows };

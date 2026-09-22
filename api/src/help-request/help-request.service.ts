@@ -92,7 +92,9 @@ export class HelpRequestService {
     return [];
   }
 
-  private async notifyUsers(userIds: string[], title: string, body: string, link: string, bubble?: object) {
+  private async notifyUsers(key: 'help_request_updates' | 'help_request_sla', userIds: string[], title: string, body: string, link: string, bubble?: object) {
+    // switched off for everyone on the Notification Center page → nobody is told
+    if (!(await this.gate.isOn(key))) return;
     for (const uid of userIds) {
       // web / in-app (+ browser push)
       await this.notif.createInApp(uid, title, body, 'help_request', link).catch(() => {});
@@ -161,7 +163,7 @@ export class HelpRequestService {
       buttonLabel: '👉 Accept / View',
       url: `${APP_URL}/help-requests?id=${req.id}`,
     });
-    await this.notifyUsers(
+    await this.notifyUsers('help_request_updates',
       recipients,
       `🆘 New Help Request — ${priority.toUpperCase()}`,
       `From ${user.name}${agency ? ` · ${agency.name}` : ''}: ${req.subject}`,
@@ -245,7 +247,7 @@ export class HelpRequestService {
 
   /** แจ้ง Sales เจ้าของคำขอเมื่อสถานะเปลี่ยน */
   private async notifyRequester(req: any, title: string, body: string) {
-    await this.notifyUsers([req.requesterId], title, body, `/help-requests?id=${req.id}`);
+    await this.notifyUsers('help_request_updates', [req.requesterId], title, body, `/help-requests?id=${req.id}`);
   }
 
   // ── accept / reject / status / comment ────────────────────────────────────
@@ -309,7 +311,7 @@ export class HelpRequestService {
     const targets = req.requesterId === user.id
       ? (req.acceptedById ? [req.acceptedById] : await this.resolveRecipients(req))
       : [req.requesterId];
-    await this.notifyUsers(targets, '💬 Help Request Comment', `${user.name}: ${message.trim()}`, `/help-requests?id=${id}`);
+    await this.notifyUsers('help_request_updates', targets, '💬 Help Request Comment', `${user.name}: ${message.trim()}`, `/help-requests?id=${id}`);
     this.realtime.emitChange('help_requests', { id });
     return { ok: true };
   }
@@ -342,7 +344,7 @@ export class HelpRequestService {
       const requester = await this.prisma.user.findUnique({ where: { id: req.requesterId }, select: { name: true } }).catch(() => null);
       // 1) re-notify the original recipients
       const recipients = await this.resolveRecipients(req);
-      if (send) await this.notifyUsers(recipients, '⏰ Help Request Overdue (SLA)',
+      if (send) await this.notifyUsers('help_request_sla', recipients, '⏰ Help Request Overdue (SLA)',
         `${req.requestNo} "${req.subject}" from ${requester?.name ?? ''} has passed its ${this.slaText(req.priority)} SLA.`,
         `/help-requests?id=${req.id}`);
 
@@ -350,7 +352,7 @@ export class HelpRequestService {
       const mgrs = await this.prisma.user.findMany({ where: { role: { in: ['manager', 'admin', 'super_admin'] as never }, isActive: true }, select: { id: true } });
       const mgrIds = mgrs.map((m) => m.id).filter((id) => !recipients.includes(id));
       if (send && mgrIds.length) {
-        await this.notifyUsers(mgrIds, '🚨 Help Request Escalation',
+        await this.notifyUsers('help_request_sla', mgrIds, '🚨 Help Request Escalation',
           `${req.requestNo} "${req.subject}" is unhandled past its SLA (${req.priority.toUpperCase()}).`,
           `/help-requests?id=${req.id}`);
       }

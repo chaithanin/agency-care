@@ -175,10 +175,10 @@ export class ApprovalsController {
     // แจ้งผู้อนุมัติ + ลิงก์เข้า queue ของเขา
     const emp = await this.db.employee.findFirst({ where: { userId: body.approverId }, select: { id: true } }).catch(() => null);
     if (emp) {
-      await this.messaging.notifyEmployee(emp.id,
+      await this.messaging.notifyEmployeeFor('approval_requested', emp.id,
         `📋 คำขออนุมัติใหม่\n${body.title}\nโปรดตรวจสอบและอนุมัติ\n👉 ${process.env.APP_URL ?? 'https://agency.chaithanin.com'}/approvals`).catch(() => {});
     }
-    await this.notif.createInApp(body.approverId, '📋 New Approval Request', body.title, 'approval', '/approvals').catch(() => {});
+    await this.notif.createInAppFor('approval_requested', body.approverId, '📋 New Approval Request', body.title, 'approval', '/approvals').catch(() => {});
     return created;
   }
 

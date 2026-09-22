@@ -231,8 +231,8 @@ export class WorkflowService {
   private async notifyAssignee(employeeId: string, title: string, body: string) {
     try {
       const emp = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { userId: true } });
-      // the In-app master switch (Notification Center)
-      if (emp?.userId && (await this.gate.channelOn('in_app'))) {
+      // "Task Assigned to Me" + the In-app master switch (Notification Center)
+      if (emp?.userId && (await this.gate.isOn('task_assigned')) && (await this.gate.channelOn('in_app'))) {
         await this.prisma.inAppNotification.create({
           data: { userId: emp.userId, title, body, type: 'task_due', link: '/task' },
         });

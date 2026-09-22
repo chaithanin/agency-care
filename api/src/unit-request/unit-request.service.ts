@@ -42,10 +42,10 @@ export class UnitRequestService {
 
   private async notifyCloser(reqId: string, closerUserId: string, project: string | null, room: string | null, type: string) {
     const label = `${type.toUpperCase()} · ${project ?? ''} ${room ?? ''}`.trim();
-    await this.notif.createInApp(closerUserId, '🏢 New unit request', label, 'unit_request', '/price-list?tab=requests').catch(() => {});
+    await this.notif.createInAppFor('unit_request', closerUserId, '🏢 New unit request', label, 'unit_request', '/price-list?tab=requests').catch(() => {});
     const emp = await this.prisma.employee.findFirst({ where: { userId: closerUserId }, select: { id: true } }).catch(() => null);
     if (emp) {
-      await this.messaging.notifyEmployee(emp.id,
+      await this.messaging.notifyEmployeeFor('unit_request', emp.id,
         `🏢 คำขอยูนิตใหม่ (${type})\n${label}\nโปรดเตรียม best offer และช่วยปิดการขาย\n👉 ${process.env.APP_URL ?? 'https://agency.chaithanin.com'}/price-list`).catch(() => {});
     }
   }
@@ -85,7 +85,7 @@ export class UnitRequestService {
     const r = await this.prisma.unitRequest.update({ where: { id }, data });
     // นัดหมายแล้ว → แจ้ง Sales rep เจ้าของคำขอ
     if (data.status === 'appointment_set' && r.requestedById) {
-      await this.notif.createInApp(r.requestedById, '📅 Appointment set', `${r.project ?? ''} ${r.room ?? ''}`.trim(), 'unit_request', '/price-list?tab=requests').catch(() => {});
+      await this.notif.createInAppFor('unit_request', r.requestedById, '📅 Appointment set', `${r.project ?? ''} ${r.room ?? ''}`.trim(), 'unit_request', '/price-list?tab=requests').catch(() => {});
     }
     return r;
   }

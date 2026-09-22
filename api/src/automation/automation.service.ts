@@ -77,11 +77,11 @@ export class WorkflowService {
 
     // notify assigned sales + closer
     for (const p of people) {
-      if (p.userId) await this.notify.createInApp(p.userId, leadAssignedTitle, body, 'lead_assigned', link).catch(() => {});
+      if (p.userId) await this.notify.createInAppFor('lead_assigned', p.userId, leadAssignedTitle, body, 'lead_assigned', link).catch(() => {});
     }
     // notify managers
     const mgrs = await this.prisma.user.findMany({ where: { role: { in: ['manager', 'super_admin', 'admin'] as never }, isActive: true }, select: { id: true } });
-    for (const m of mgrs) await this.notify.createInApp(m.id, leadCreatedTitle, body, 'lead_created', link).catch(() => {});
+    for (const m of mgrs) await this.notify.createInAppFor('lead_created', m.id, leadCreatedTitle, body, 'lead_created', link).catch(() => {});
   }
 
   // ── WF2: Deal auto-created → timeline ── + WF3: Day-0 auto task ──
@@ -120,7 +120,7 @@ export class WorkflowService {
           assignerName: 'Agency Care (automatic)', assigneeNames: [emp.name],
           assignedAt: task.createdAt, dueDate: task.dueDate,
         });
-        await this.notify.createInApp(emp.userId, '📞 Call customer today', taskBody, 'task_assigned', taskLink(task.id)).catch(() => {});
+        await this.notify.createInAppFor('deal_call_task', emp.userId, '📞 Call customer today', taskBody, 'task_assigned', taskLink(task.id)).catch(() => {});
       }
     }
   }
@@ -154,10 +154,10 @@ export class WorkflowService {
     const ids = [...new Set([...((lead?.ownerIds ?? []) as string[]), ...(((lead as { closerIds?: string[] })?.closerIds ?? []) as string[])])];
     if (ids.length) {
       const emps = await this.prisma.employee.findMany({ where: { id: { in: ids }, userId: { not: null } }, select: { userId: true } });
-      for (const e of emps) if (e.userId) await this.notify.createInApp(e.userId, '🔒 Lead closed', `${name}${reason}`, 'lead_closed', `/customers/${leadId}`).catch(() => {});
+      for (const e of emps) if (e.userId) await this.notify.createInAppFor('lead_status_changed', e.userId, '🔒 Lead closed', `${name}${reason}`, 'lead_closed', `/customers/${leadId}`).catch(() => {});
     }
     const mgrs = await this.prisma.user.findMany({ where: { role: { in: ['manager', 'super_admin', 'admin'] as never }, isActive: true }, select: { id: true } });
-    for (const m of mgrs) await this.notify.createInApp(m.id, '🔒 Lead closed', `${name} (${status})${reason}`, 'lead_closed', `/customers/${leadId}`).catch(() => {});
+    for (const m of mgrs) await this.notify.createInAppFor('lead_status_changed', m.id, '🔒 Lead closed', `${name} (${status})${reason}`, 'lead_closed', `/customers/${leadId}`).catch(() => {});
   }
 
   // ── WF8: Lead Reopened → timeline + notify; flag if reopened within 90 days of close ──
@@ -171,12 +171,12 @@ export class WorkflowService {
     const ids = (lead?.ownerIds ?? []) as string[];
     if (ids.length) {
       const emps = await this.prisma.employee.findMany({ where: { id: { in: ids }, userId: { not: null } }, select: { userId: true } });
-      for (const e of emps) if (e.userId) await this.notify.createInApp(e.userId, '🔓 Lead reopened', `${name}${note}`, 'lead_reopened', `/customers/${leadId}`).catch(() => {});
+      for (const e of emps) if (e.userId) await this.notify.createInAppFor('lead_status_changed', e.userId, '🔓 Lead reopened', `${name}${note}`, 'lead_reopened', `/customers/${leadId}`).catch(() => {});
     }
     // Reopened-within-90-days is a signal worth a manager's eye.
     if (within90) {
       const mgrs = await this.prisma.user.findMany({ where: { role: { in: ['manager', 'super_admin', 'admin'] as never }, isActive: true }, select: { id: true } });
-      for (const m of mgrs) await this.notify.createInApp(m.id, '🔓 Lead reopened within 90 days', `${name}${note}`, 'lead_reopened', `/customers/${leadId}`).catch(() => {});
+      for (const m of mgrs) await this.notify.createInAppFor('lead_status_changed', m.id, '🔓 Lead reopened within 90 days', `${name}${note}`, 'lead_reopened', `/customers/${leadId}`).catch(() => {});
     }
   }
 

@@ -258,7 +258,7 @@ export class OfficeVisitService {
     if (created.status !== 'completed') {
       for (const uid of saleIds) {
         if (uid === userId) continue;
-        await this.notify.createInApp(uid, '🏢 Office visit assigned to you',
+        await this.notify.createInAppFor('office_visit_assigned', uid, '🏢 Office visit assigned to you',
           `${created.customerName} — please complete your report on My Day`, 'task_assigned', '/my-day').catch(() => {});
       }
     }

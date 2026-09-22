@@ -84,7 +84,7 @@ export class AdvertisingService {
     const updated = await this.prisma.advertisingRequest.update({
       where: { id }, data: { stage: next, approvals: this.push(r.approvals, user, r.stage, 'approved', note) as never },
     });
-    if (r.createdById) await this.notify.createInApp(r.createdById, next === 'approved' ? `✅ ${r.requestNo} approved` : `➡️ ${r.requestNo} → ${STAGE_LABEL[next]}`, r.campaignName ?? r.requestNo, 'ad_request', `/advertising/${id}`).catch(() => {});
+    if (r.createdById) await this.notify.createInAppFor('advertising_updates', r.createdById, next === 'approved' ? `✅ ${r.requestNo} approved` : `➡️ ${r.requestNo} → ${STAGE_LABEL[next]}`, r.campaignName ?? r.requestNo, 'ad_request', `/advertising/${id}`).catch(() => {});
     return updated;
   }
 
@@ -96,7 +96,7 @@ export class AdvertisingService {
     const updated = await this.prisma.advertisingRequest.update({
       where: { id }, data: { stage: 'rejected', rejectReason: reason.trim(), approvals: this.push(r.approvals, user, r.stage, 'rejected', reason) as never },
     });
-    if (r.createdById) await this.notify.createInApp(r.createdById, `❌ ${r.requestNo} rejected`, reason.trim(), 'ad_request', `/advertising/${id}`).catch(() => {});
+    if (r.createdById) await this.notify.createInAppFor('advertising_updates', r.createdById, `❌ ${r.requestNo} rejected`, reason.trim(), 'ad_request', `/advertising/${id}`).catch(() => {});
     return updated;
   }
 
@@ -220,6 +220,6 @@ export class AdvertisingService {
   }
   private async notifyMgr(title: string, body: string, id: string) {
     const mgrs = await this.prisma.user.findMany({ where: { role: { in: ['manager', 'super_admin', 'admin'] as never }, isActive: true }, select: { id: true } });
-    for (const m of mgrs) await this.notify.createInApp(m.id, title, body, 'ad_request', `/advertising/${id}`).catch(() => {});
+    for (const m of mgrs) await this.notify.createInAppFor('advertising_updates', m.id, title, body, 'ad_request', `/advertising/${id}`).catch(() => {});
   }
 }

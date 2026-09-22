@@ -790,7 +790,7 @@ export class VisitService {
     return this.prisma.visitPlan.findUnique({ where: { id }, select: { id: true, agencyId: true, employeeId: true } });
   }
 
-  async sendThankYouReminder(planId: string, employeeId: string, agencyId: string, line: { pushText: (to: string, text: string) => Promise<boolean>; enabled: boolean }) {
+  async sendThankYouReminder(planId: string, employeeId: string, agencyId: string, line: { pushTextFor: (key: string, to: string, text: string) => Promise<boolean>; enabled: boolean }) {
     const [emp, agency] = await Promise.all([
       this.prisma.employee.findUnique({ where: { id: employeeId }, select: { name: true, lineUserId: true } }),
       this.prisma.agency.findUnique({ where: { id: agencyId }, select: { name: true, ownerName: true, managerName: true, phone: true } }),
@@ -806,7 +806,7 @@ export class VisitService {
       `หากมีข้อสงสัยหรือต้องการข้อมูลเพิ่มเติม`,
       `ติดต่อได้เลยครับ 🙏`,
     ].join('\n');
-    if (line.enabled) await line.pushText(emp.lineUserId, text);
+    if (line.enabled) await line.pushTextFor('visit_checkout_thanks', emp.lineUserId, text);
   }
 
   // ---- Smart Replacement — หาร้านทดแทนใกล้เคียงเมื่อ reschedule ─────────
