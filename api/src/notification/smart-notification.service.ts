@@ -10,7 +10,7 @@ import { WeComService } from './wecom.service';
 import { NotificationService } from './notification.service';
 import { randomUUID } from 'crypto';
 import { notifEnabled } from './notif-enabled.util';
-import { SCHEDULED_JOB_KEYS, ScheduledJobKey, fiveDayDigest, groupPendingPlans } from './scheduled-jobs';
+import { FIVE_DAY_ALERT_ROLES, SCHEDULED_JOB_KEYS, ScheduledJobKey, fiveDayDigest, groupPendingPlans } from './scheduled-jobs';
 import { NOTIFICATION_EVENTS } from '../notification-outbox/events';
 import { resolveChannels } from '../notification-outbox/channels';
 
@@ -910,9 +910,9 @@ export class SmartNotificationService {
     const groups = groupPendingPlans(overduePlans.map((p) => ({ employeeId: p.employeeId, employeeName: p.employee.name, planDate: p.planDate })));
     const digest = fiveDayDigest(groups, APP_URL);
 
-    // แจ้ง manager/admin — same audience as before
+    // แจ้ง manager/admin — managers added 2026-09-22 (the role was missing, though the alert is for them)
     const managers = await this.prisma.user.findMany({
-      where: { role: { in: ['admin', 'super_admin', 'closer'] }, isActive: true },
+      where: { role: { in: FIVE_DAY_ALERT_ROLES }, isActive: true },
       select: { id: true, role: true, employee: { select: { id: true, lineUserId: true } } },
     });
 
