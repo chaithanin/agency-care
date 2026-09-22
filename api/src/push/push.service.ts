@@ -1,7 +1,8 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as webpush from 'web-push';
 import { PrismaService } from '../prisma/prisma.service';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
 
 export interface PushPayload {
   title: string;
@@ -16,7 +17,7 @@ export class PushService implements OnModuleInit {
   private readonly logger = new Logger(PushService.name);
   private enabled = false;
 
-  constructor(private prisma: PrismaService, private config: ConfigService) {}
+  constructor(private prisma: PrismaService, private config: ConfigService, @Optional() private gate?: NotificationGate) {}
 
   onModuleInit() {
     const pub = this.config.get<string>('VAPID_PUBLIC_KEY');
@@ -60,6 +61,8 @@ export class PushService implements OnModuleInit {
   /** Send a push to every device registered for a user. Prunes dead subscriptions. */
   async sendToUser(userId: string, payload: PushPayload) {
     if (!this.enabled) return { sent: 0, disabled: true };
+    // phone push belongs to the In-app channel — its master switch stops it
+    if (this.gate && !(await this.gate.channelOn('in_app'))) return { sent: 0, disabled: true };
     const subs = await this.prisma.pushSubscription.findMany({ where: { userId } });
     if (!subs.length) return { sent: 0 };
     const body = JSON.stringify(payload);

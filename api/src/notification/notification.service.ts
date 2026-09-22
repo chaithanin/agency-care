@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import * as nodemailer from 'nodemailer';
@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { PushService } from '../push/push.service';
 import { notifEnabled } from './notif-enabled.util';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
 
 @Injectable()
 export class NotificationService {
@@ -17,6 +18,7 @@ export class NotificationService {
     private config: ConfigService,
     private push: PushService,
     private realtime: RealtimeGateway,
+    @Optional() private gate?: NotificationGate, // optional only for bare unit tests
   ) {}
 
   private get token(): string | undefined {
@@ -39,6 +41,8 @@ export class NotificationService {
   }
 
   async sendEmail(to: string, subject: string, html: string): Promise<boolean> {
+    // the Email master switch stops every email — automatic or sent by a person
+    if (this.gate && !(await this.gate.channelOn('email'))) return false;
     const m = this.getMailer();
     if (!m) { this.logger.warn('SMTP not configured — skipping email'); return false; }
     await m.sendMail({ from: this.config.get('MAIL_FROM', 'Agency Care <noreply@agencycare.local>'), to, subject, html });
@@ -48,6 +52,8 @@ export class NotificationService {
   // ---- LINE push ----
   async pushMessage(to: string, text: string) {
     if (!this.token) throw new Error('LINE_CHANNEL_ACCESS_TOKEN is not set');
+    // the LINE master switch — skipped quietly (callers count successes; a switched-off channel is not an error)
+    if (this.gate && !(await this.gate.channelOn('line'))) return;
     const res = await fetch('https://api.line.me/v2/bot/message/push', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.token}` },
@@ -58,6 +64,8 @@ export class NotificationService {
 
   // ---- In-App Notification ----
   async createInApp(userId: string, title: string, body: string, type: string, link?: string) {
+    // the In-app master switch stops the bell entry, the live toast and the phone push together
+    if (this.gate && !(await this.gate.channelOn('in_app'))) return null;
     const n = await this.prisma.inAppNotification.create({ data: { userId, title, body, type, link } });
     // live balloon toast → เฉพาะเจ้าตัว (ทุกหน้า) ผ่าน per-user socket room
     this.realtime.emitToUser(userId, 'notify:new', { id: n.id, title, body, type, link: link ?? null });

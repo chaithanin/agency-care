@@ -1,6 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
 
 // Core broadcast sending — shared by BroadcastController (manual send) and
 // BroadcastScheduler (automated scheduled/recurring sends).
@@ -11,11 +12,20 @@ export class BroadcastService {
   constructor(
     private readonly db: PrismaService,
     private readonly config: ConfigService,
+    private readonly gate: NotificationGate,
   ) {}
+
+  /** Broadcasts are LINE only; the LINE master switch stops them — manual or scheduled (owner, 2026-09-22). */
+  lineOn(): Promise<boolean> {
+    return this.gate.channelOn('line');
+  }
 
   // ส่ง broadcast จริงผ่าน LINE multicast.
   // keepActive=true → recurring: ไม่ปิดเป็น 'sent' ถาวร แต่คง 'scheduled' ให้ยิงรอบถัดไปได้
   async sendBroadcast(id: string, userId: string | null, opts: { keepActive?: boolean } = {}) {
+    if (!(await this.lineOn())) {
+      throw new BadRequestException('LINE is switched off for everyone on the Notification Center page — the broadcast was not sent.');
+    }
     const broadcast = await this.db.broadcast.findUniqueOrThrow({ where: { id } });
 
     await this.db.broadcast.update({ where: { id }, data: { status: 'sending' } });

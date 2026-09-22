@@ -1,5 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
 
 export interface LineFlexMessage {
   type: 'flex';
@@ -17,7 +18,8 @@ export class LineService {
   private readonly logger = new Logger(LineService.name);
   private readonly baseUrl = 'https://api.line.me/v2/bot/message';
 
-  constructor(private config: ConfigService) {}
+  // The gate is optional only so unit tests can build this service bare; in the app it is always there.
+  constructor(private config: ConfigService, @Optional() private gate?: NotificationGate) {}
 
   get token(): string {
     return this.config.get<string>('LINE_CHANNEL_ACCESS_TOKEN') ?? '';
@@ -63,6 +65,15 @@ export class LineService {
     return this.push(lineUserId, { type: 'text', text });
   }
 
+  /**
+   * The LINE test button — deliberately NOT stopped by the LINE master switch (owner, 2026-09-22):
+   * it is the tool for checking whether LINE works at all.
+   */
+  async pushTestText(lineUserId: string, text: string): Promise<boolean> {
+    if (!this.enabled) return false;
+    return this.push(lineUserId, { type: 'text', text }, true);
+  }
+
   async pushFlex(lineUserId: string, altText: string, contents: object): Promise<boolean> {
     if (!this.enabled) return false;
     return this.push(lineUserId, { type: 'flex', altText, contents });
@@ -91,7 +102,10 @@ export class LineService {
     }
   }
 
-  private async push(lineUserId: string, message: object): Promise<boolean> {
+  private async push(lineUserId: string, message: object, bypassMaster = false): Promise<boolean> {
+    // the LINE master switch on the Notification Center page stops every push (pushText, pushFlex,
+    // pushSmart — they all come through here)
+    if (!bypassMaster && this.gate && !(await this.gate.channelOn('line'))) return false;
     try {
       const res = await fetch(`${this.baseUrl}/push`, {
         method: 'POST',

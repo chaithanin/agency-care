@@ -4,6 +4,7 @@ import * as argon2 from 'argon2';
 import { KANBAN_STAGES, kanbanSortOrder } from '../common/kanban-stages';
 import { STANDARD_PROMOTION_TERMS } from '../agency-promotion/promotion.constants';
 import { SCHEDULED_JOB_SEED } from '../notification/scheduled-jobs';
+import { OFF_AT_DEPLOY_2026_09, OFF_AT_DEPLOY_MARKER, seedRows } from '../notification-gate/registry';
 
 function buildUrl() {
   const url = process.env.DATABASE_URL ?? '';
@@ -1714,6 +1715,34 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       ).catch(() => {});
     }
     this.logger.log('Scheduled notification settings seeded');
+
+    // Every notification and the four channel masters (notification-gate/registry.ts). A switch that
+    // already exists is never overwritten; a new one starts as the notification runs today.
+    for (const [nt, label, on] of seedRows()) {
+      await this.$executeRawUnsafe(
+        `INSERT INTO "notification_settings" ("id","notif_type","label","is_enabled","cron_time","channel_in_app","channel_push","channel_line","channel_email","channel_sms","updated_at")
+         VALUES ($1,$2,$3,$4,'',true,false,true,false,false,CURRENT_TIMESTAMP) ON CONFLICT ("notif_type") DO NOTHING`,
+        nt, nt, label, on,
+      ).catch(() => {});
+    }
+    // Once only: the jobs that never ran (they needed NOTIFY_ENABLED / DAILY_SUMMARY_ENABLED) but
+    // whose cards said "On" are switched off, so removing that requirement starts nothing new.
+    const marker = await this.$queryRawUnsafe<{ n: number }[]>(
+      `SELECT count(*)::int AS n FROM "notification_settings" WHERE "notif_type" = $1`, OFF_AT_DEPLOY_MARKER,
+    ).catch(() => [{ n: 1 }]);
+    if (!marker[0]?.n) {
+      await this.$executeRawUnsafe(
+        `UPDATE "notification_settings" SET "is_enabled" = false, "updated_at" = CURRENT_TIMESTAMP WHERE "notif_type" = ANY($1::text[])`,
+        OFF_AT_DEPLOY_2026_09,
+      ).catch((e) => this.logger.warn(`switch-off at deploy: ${(e as Error).message}`));
+      await this.$executeRawUnsafe(
+        `INSERT INTO "notification_settings" ("id","notif_type","label","is_enabled","cron_time","updated_at")
+         VALUES ($1,$1,'(marker) never-run jobs switched off once, 2026-09',false,'',CURRENT_TIMESTAMP) ON CONFLICT ("notif_type") DO NOTHING`,
+        OFF_AT_DEPLOY_MARKER,
+      ).catch(() => {});
+      this.logger.log(`Notification switches: ${OFF_AT_DEPLOY_2026_09.length} never-run jobs switched off (once)`);
+    }
+    this.logger.log('Notification switches ready');
 
     // ── Management task flow: สถานะใหม่ + ฟิลด์สำหรับ มอบหมาย→ทำ→ส่งตรวจ→อนุมัติ ──
     for (const v of ['waiting', 'submitted']) {

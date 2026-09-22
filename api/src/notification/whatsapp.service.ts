@@ -1,5 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
 
 /**
  * WhatsApp integration — Meta WhatsApp Cloud API
@@ -12,7 +13,7 @@ export class WhatsAppService {
   private readonly logger = new Logger(WhatsAppService.name);
   private readonly version = 'v20.0';
 
-  constructor(private config: ConfigService) {}
+  constructor(private config: ConfigService, @Optional() private gate?: NotificationGate) {}
 
   get accessToken(): string {
     return this.config.get<string>('WHATSAPP_ACCESS_TOKEN') ?? '';
@@ -31,7 +32,18 @@ export class WhatsAppService {
     return !!this.accessToken && !!this.phoneNumberId;
   }
 
+  /** A notification — stopped by the Telegram/WhatsApp/WeCom master switch. */
   async sendText(to: string, text: string): Promise<boolean> {
+    if (this.gate && !(await this.gate.channelOn('messaging'))) return false;
+    return this.post(to, text);
+  }
+
+  /** A reply inside the conversation (the webhook answering the sender) — never gated. */
+  async replyText(to: string, text: string): Promise<boolean> {
+    return this.post(to, text);
+  }
+
+  private async post(to: string, text: string): Promise<boolean> {
     if (!this.enabled || !to) return false;
     const number = to.replace(/[^0-9]/g, '');
     try {
