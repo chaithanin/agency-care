@@ -33,6 +33,23 @@ export function resolveChannels(input: ResolveInput): ChannelSet {
   };
 }
 
+/**
+ * Who controls notifications (owner's rule, 2026-09-22): only administrators and super admins (IT)
+ * may switch notifications on or off — the company-wide switches, the per-role defaults, and their
+ * own personal choices. Everyone else, managers included, receives what the company switches decide;
+ * any personal choice they saved earlier is kept in the table but no longer applied.
+ */
+export const NOTIFICATION_ADMIN_ROLES = ['admin', 'super_admin'];
+
+export function canManageNotifications(role?: string | null): boolean {
+  return !!role && NOTIFICATION_ADMIN_ROLES.includes(role);
+}
+
+/** A saved personal choice counts only for someone who is allowed to make one. */
+export function applicablePref<T>(pref: T | null | undefined, role?: string | null): T | null {
+  return pref && canManageNotifications(role) ? pref : null;
+}
+
 export function channelList(c: ChannelSet): string[] {
   return [c.system && 'system', c.line && 'line', c.email && 'email'].filter(Boolean) as string[];
 }

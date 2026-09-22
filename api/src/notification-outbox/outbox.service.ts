@@ -1,8 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
 import { LineService } from '../notification/line.service';
-import { ChannelSet, channelList, resolveChannels, unavailableChannels } from './channels';
+import { ChannelSet, applicablePref, canManageNotifications, channelList, resolveChannels, unavailableChannels } from './channels';
 import { EVENT_KEYS, GROUP_LABELS, NOTIFICATION_EVENTS } from './events';
 
 const cuid = () => `c${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
@@ -114,8 +114,9 @@ export class OutboxService {
       ? { system: event.defaultSystem, line: event.defaultLine, email: event.defaultEmail }
       : { system: true, line: false, email: false };
 
+    const own = applicablePref(pref, user?.role); // only admins / super admins choose for themselves
     return resolveChannels({
-      userPref: pref ? { system: pref.system, line: pref.line, email: pref.email } : null,
+      userPref: own ? { system: own.system, line: own.line, email: own.email } : null,
       roleDefault: roleDefault ? { system: roleDefault.system, line: roleDefault.line, email: roleDefault.email } : null,
       eventDefault,
       canLine: !!user?.employee?.lineUserId,
@@ -135,11 +136,13 @@ export class OutboxService {
     const canLine = !!user?.employee?.lineUserId;
     const canEmail = !!user?.email;
 
-    const pMap = new Map(prefs.map((p) => [p.eventKey, p]));
+    const canEdit = canManageNotifications(user?.role);
+    // someone who may not choose sees what they actually receive — their old saved choices do not apply
+    const pMap = new Map(canEdit ? prefs.map((p) => [p.eventKey, p]) : []);
     const rMap = new Map(roleDefaults.map((r) => [r.eventKey, r]));
 
     return {
-      canLine, canEmail,
+      canLine, canEmail, canEdit,
       groups: GROUP_LABELS,
       events: events.map((e) => {
         const pref = pMap.get(e.id);
@@ -158,7 +161,10 @@ export class OutboxService {
     };
   }
 
-  async setUserPref(userId: string, eventKey: string, channels: ChannelSet) {
+  async setUserPref(userId: string, role: string | undefined, eventKey: string, channels: ChannelSet) {
+    if (!canManageNotifications(role)) {
+      throw new ForbiddenException('Notifications are set by the company. Ask an administrator if one should change.');
+    }
     if (!EVENT_KEYS.has(eventKey)) return { ok: false };
     await this.prisma.notificationUserPref.upsert({
       where: { userId_eventKey: { userId, eventKey } },

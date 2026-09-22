@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { canManageNotifications } from '../notification-outbox/channels';
 import { IsOptional, IsString, IsBoolean } from 'class-validator';
 import { NotificationService } from './notification.service';
 import { SmartNotificationService } from './smart-notification.service';
@@ -211,9 +212,12 @@ export class NotificationController {
     return SCHEDULED_CATALOG;
   }
 
-  @Roles('admin')
+  // The company-wide switches: administrators and super admins (IT) only. Checked here as well as by
+  // @Roles, because the global RolesGuard lets the manager role through every @Roles list.
+  @Roles('admin', 'super_admin')
   @Patch('smart/settings/:notifType')
-  updateSetting(@Param('notifType') notifType: string, @Body() dto: SettingPatchDto) {
+  updateSetting(@CurrentUser() user: RequestUser, @Param('notifType') notifType: string, @Body() dto: SettingPatchDto) {
+    if (!canManageNotifications(user.role)) throw new ForbiddenException('Only an administrator can switch notifications on or off.');
     return this.smart.updateSetting(notifType, dto);
   }
 

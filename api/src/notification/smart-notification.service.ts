@@ -12,7 +12,7 @@ import { randomUUID } from 'crypto';
 import { notifEnabled } from './notif-enabled.util';
 import { FIVE_DAY_ALERT_ROLES, SCHEDULED_JOB_KEYS, ScheduledJobKey, fiveDayDigest, groupPendingPlans } from './scheduled-jobs';
 import { NOTIFICATION_EVENTS } from '../notification-outbox/events';
-import { resolveChannels } from '../notification-outbox/channels';
+import { applicablePref, resolveChannels } from '../notification-outbox/channels';
 
 /** Who a scheduled message goes to. userId (the login) lets the person's own choice apply. */
 interface Recipient {
@@ -103,7 +103,9 @@ export class SmartNotificationService {
         this.prisma.notificationUserPref.findUnique({ where: { userId_eventKey: { userId: to.userId, eventKey } } }).catch(() => null),
         this.prisma.user.findUnique({ where: { id: to.userId }, select: { role: true } }).catch(() => null),
       ]);
-      if (pref) userPref = { system: pref.system, line: pref.line, email: pref.email };
+      // only administrators and super admins choose for themselves; for everyone else the company switch decides
+      const own = applicablePref(pref, user?.role);
+      if (own) userPref = { system: own.system, line: own.line, email: own.email };
       if (user?.role) {
         const rd = await this.prisma.notificationRoleDefault.findUnique({ where: { role_eventKey: { role: user.role, eventKey } } }).catch(() => null);
         if (rd) roleDefault = { system: rd.system, line: rd.line, email: rd.email };
