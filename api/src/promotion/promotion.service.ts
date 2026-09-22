@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -56,6 +57,7 @@ export class PromotionService {
     private messaging: MessagingService,
     private line: LineService,
     private storage: StorageService,
+    private gate: NotificationGate,
   ) {}
 
   /** สร้าง/แก้ไข/เผยแพร่: Admin · IT · Management(manager) · Marketing */
@@ -419,6 +421,7 @@ export class PromotionService {
       where: { status: { in: ['scheduled', 'active'] } }, take: 300,
     });
     let changed = 0;
+    const remindersOn = await this.gate.isOn('promotion_reminders');
     for (const p of live) {
       const real = this.statusFor(p, today);
       if (real !== p.status) {
@@ -430,7 +433,7 @@ export class PromotionService {
       const sent = new Set(p.remindersSent);
       const fire = async (key: string, kind: 'start' | 'd7' | 'd3' | 'd1' | 'expired') => {
         if (sent.has(key)) return;
-        await this.notifyAudience(p, kind).catch(() => {});
+        if (remindersOn) await this.notifyAudience(p, kind).catch(() => {});
         await this.prisma.promotion.update({ where: { id: p.id }, data: { remindersSent: { push: key } } }).catch(() => {});
       };
       if (real === 'active' && today === p.startDate.toISOString().slice(0, 10)) await fire('start', 'start');

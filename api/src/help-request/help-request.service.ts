@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -50,6 +51,7 @@ export class HelpRequestService {
     private notif: NotificationService,
     private messaging: MessagingService,
     private line: LineService,
+    private gate: NotificationGate,
   ) {}
 
   private isHandler(user: RequestUser) {
@@ -333,19 +335,21 @@ export class HelpRequestService {
       take: 100,
     });
     if (!overdue.length) return { escalated: 0 };
+    // switched off: still marked escalated (no backlog when switched back on) - only the messages stop
+    const send = await this.gate.isOn('help_request_sla');
 
     for (const req of overdue) {
       const requester = await this.prisma.user.findUnique({ where: { id: req.requesterId }, select: { name: true } }).catch(() => null);
       // 1) re-notify the original recipients
       const recipients = await this.resolveRecipients(req);
-      await this.notifyUsers(recipients, '⏰ Help Request Overdue (SLA)',
+      if (send) await this.notifyUsers(recipients, '⏰ Help Request Overdue (SLA)',
         `${req.requestNo} "${req.subject}" from ${requester?.name ?? ''} has passed its ${this.slaText(req.priority)} SLA.`,
         `/help-requests?id=${req.id}`);
 
       // 2) escalate to managers + team leader
       const mgrs = await this.prisma.user.findMany({ where: { role: { in: ['manager', 'admin', 'super_admin'] as never }, isActive: true }, select: { id: true } });
       const mgrIds = mgrs.map((m) => m.id).filter((id) => !recipients.includes(id));
-      if (mgrIds.length) {
+      if (send && mgrIds.length) {
         await this.notifyUsers(mgrIds, '🚨 Help Request Escalation',
           `${req.requestNo} "${req.subject}" is unhandled past its SLA (${req.priority.toUpperCase()}).`,
           `/help-requests?id=${req.id}`);

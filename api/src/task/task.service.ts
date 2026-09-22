@@ -2,6 +2,7 @@ import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nest
 import { Cron } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, TaskType } from '@prisma/client';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { CreateTaskDto, UpdateTaskDto } from './dto/task.dto';
@@ -21,6 +22,7 @@ export class TaskService {
     private readonly audit: AuditService,
     private readonly messaging: MessagingService,
     private readonly notif: NotificationService,
+    private readonly gate: NotificationGate,
   ) {}
 
   /**
@@ -396,7 +398,8 @@ export class TaskService {
   /** เตือนงานค้างทุกเช้า 09:00 — ย้ำทุกวันจนกว่าจะกดเสร็จ */
   @Cron('0 9 * * *', { timeZone: 'Asia/Bangkok' })
   async dailyTaskReminderCron() {
-    if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
+    // the Notification Center switch replaces NOTIFY_ENABLED (owner, 2026-09-22); it starts off
+    if (!(await this.gate.isOn('task_overdue_daily'))) return;
     await this.sendDailyTaskReminders();
   }
 
