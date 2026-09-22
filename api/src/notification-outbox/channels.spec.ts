@@ -36,13 +36,13 @@ describe('notification channels — a channel you cannot use is dropped', () => 
   });
 });
 
-describe('notification catalogue — the Baseline 28 plus 4 appointment events, across 7 groups', () => {
-  it('has 32 events', () => {
-    expect(NOTIFICATION_EVENTS.length).toBe(32);
+describe('notification catalogue — the Baseline 28, 4 appointment and 6 scheduled events, across 8 groups', () => {
+  it('has 38 events', () => {
+    expect(NOTIFICATION_EVENTS.length).toBe(38);
   });
-  it('splits 3/4/6/5/5/5 (Baseline) + 4 appointment', () => {
+  it('splits 3/4/6/5/5/5 (Baseline) + 4 appointment + 6 scheduled', () => {
     const by = (g: string) => NOTIFICATION_EVENTS.filter((e) => e.group === g).length;
-    expect([by('lead'), by('task'), by('inventory'), by('construction'), by('promotion'), by('training'), by('appointment')]).toEqual([3, 4, 6, 5, 5, 5, 4]);
+    expect([by('lead'), by('task'), by('inventory'), by('construction'), by('promotion'), by('training'), by('appointment'), by('scheduled')]).toEqual([3, 4, 6, 5, 5, 5, 4, 6]);
   });
   it('keys are unique', () => {
     expect(new Set(NOTIFICATION_EVENTS.map((e) => e.key)).size).toBe(NOTIFICATION_EVENTS.length);
