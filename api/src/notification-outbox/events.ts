@@ -2,7 +2,7 @@
  * The 28 notification events across every module (Baseline v1.0 · module 8).
  *
  * Lead 3 · Task 4 · Inventory 6 · Construction 5 · Promotion 5 · Training 5 = 28,
- * plus Appointments 4 (Gallery Appointments) = 32.
+ * plus Appointments 4 (Gallery Appointments) and Scheduled reminders 6 = 38.
  * Each module calls NotificationOutboxService.notify() with one of these keys when
  * the thing happens. Kept here as data so the settings screen and the seed share
  * one source of truth.
@@ -10,7 +10,7 @@
 
 export interface EventDef {
   key: string;
-  group: 'lead' | 'task' | 'inventory' | 'construction' | 'promotion' | 'training' | 'appointment';
+  group: 'lead' | 'task' | 'inventory' | 'construction' | 'promotion' | 'training' | 'appointment' | 'scheduled';
   label: string;
   description?: string;
   defaultSystem?: boolean;
@@ -58,6 +58,14 @@ export const NOTIFICATION_EVENTS: EventDef[] = [
   { key: 'appointment_assigned', group: 'appointment', label: 'Appointment booked for me', defaultLine: true },
   { key: 'appointment_changed', group: 'appointment', label: 'My appointment postponed or cancelled', defaultLine: true },
   { key: 'appointment_arrived', group: 'appointment', label: 'My customer has arrived', description: 'Someone pressed Customer arrived / Meeting started / Visit started. The visit report is waiting on My Day.', defaultLine: true },
+  // ── Scheduled reminders (6) — the jobs in SmartNotificationService. Defaults reproduce what they
+  //    always did (LINE, or email for the weekly report); each person can now change or stop them. ──
+  { key: 'pr_due_soon', group: 'scheduled', label: 'PR due in 3 days (08:15)', defaultSystem: false, defaultLine: true },
+  { key: 'pr_escalation', group: 'scheduled', label: 'PR escalation — open PRs (08:30)', defaultSystem: false, defaultLine: true },
+  { key: 'five_day_alert', group: 'scheduled', label: 'Plans pending over 5 days (08:35)', description: 'One message for the whole team, listing each salesperson with plans still open after 5 days.', defaultSystem: false, defaultLine: true },
+  { key: 'monthly_line_reminder', group: 'scheduled', label: "This week's plan (1st, 8th, 15th, 22nd · 08:45)", defaultSystem: false, defaultLine: true },
+  { key: 'weekly_price_list', group: 'scheduled', label: 'Weekly price list (Monday 09:00)', defaultSystem: false, defaultLine: true },
+  { key: 'weekly_email_alert', group: 'scheduled', label: 'Weekly pending-plans report (Monday 09:05)', defaultSystem: false, defaultEmail: true },
 ];
 
 export const EVENT_KEYS = new Set(NOTIFICATION_EVENTS.map((e) => e.key));
@@ -66,4 +74,5 @@ export const GROUP_LABELS: Record<EventDef['group'], string> = {
   lead: 'Lead', task: 'Task', inventory: 'Inventory',
   construction: 'Construction', promotion: 'Promotion', training: 'Training',
   appointment: 'Appointments',
+  scheduled: 'Scheduled reminders',
 };

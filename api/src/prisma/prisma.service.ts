@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import * as argon2 from 'argon2';
 import { KANBAN_STAGES, kanbanSortOrder } from '../common/kanban-stages';
 import { STANDARD_PROMOTION_TERMS } from '../agency-promotion/promotion.constants';
+import { SCHEDULED_JOB_SEED } from '../notification/scheduled-jobs';
 
 function buildUrl() {
   const url = process.env.DATABASE_URL ?? '';
@@ -1695,6 +1696,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       ['notif_summary', 'Evening Summary', '0 18 * * *', true],
       ['notif_tomorrow', "Tomorrow's Plans", '0 19 * * *', true],
       ['notif_underplanned', 'Underplanned Warning (<3)', '30 19 * * *', true],
+      // the six scheduled jobs that ran with no switch until 2026-09-22 (scheduled-jobs.ts)
+      ...SCHEDULED_JOB_SEED,
     ];
     for (const [nt, label, cron, line] of notifSeed) {
       await this.$executeRawUnsafe(
