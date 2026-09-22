@@ -1,5 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
 
 /**
  * WeChat Work (WeCom / 企业微信) integration — แจ้งเตือนพนักงานภายในองค์กร
@@ -11,7 +12,7 @@ export class WeComService {
   private readonly logger = new Logger(WeComService.name);
   private tokenCache: { token: string; expiresAt: number } | null = null;
 
-  constructor(private config: ConfigService) {}
+  constructor(private config: ConfigService, @Optional() private gate?: NotificationGate) {}
 
   get corpId(): string { return this.config.get<string>('WECOM_CORP_ID') ?? ''; }
   get corpSecret(): string { return this.config.get<string>('WECOM_CORP_SECRET') ?? ''; }
@@ -39,6 +40,8 @@ export class WeComService {
 
   async sendText(userId: string, content: string): Promise<boolean> {
     if (!this.enabled || !userId) return false;
+    // the Telegram/WhatsApp/WeCom master switch
+    if (this.gate && !(await this.gate.channelOn('messaging'))) return false;
     const token = await this.getToken();
     if (!token) return false;
     try {

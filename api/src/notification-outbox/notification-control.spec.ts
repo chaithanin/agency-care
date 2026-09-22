@@ -38,14 +38,14 @@ function outboxPrisma(role: string, savedPref = OFF) {
 
 describe('Notification Settings page', () => {
   it('a manager sees what they actually receive, read-only — their old saved "off" is not shown or used', async () => {
-    const svc = new OutboxService(outboxPrisma('manager') as never, {} as never, {} as never);
+    const svc = new OutboxService(outboxPrisma('manager') as never, {} as never, {} as never, { isOn: async () => true, channelOn: async () => true, invalidate: () => {} } as never);
     const r = await svc.userSettings('m1');
     expect(r.canEdit).toBe(false);
     expect(r.events[0]).toMatchObject({ source: 'default', channels: { system: false, line: true, email: false } });
   });
 
   it('an administrator sees and keeps their own choice', async () => {
-    const svc = new OutboxService(outboxPrisma('admin') as never, {} as never, {} as never);
+    const svc = new OutboxService(outboxPrisma('admin') as never, {} as never, {} as never, { isOn: async () => true, channelOn: async () => true, invalidate: () => {} } as never);
     const r = await svc.userSettings('a1');
     expect(r.canEdit).toBe(true);
     expect(r.events[0]).toMatchObject({ source: 'user', channels: OFF });
@@ -53,7 +53,7 @@ describe('Notification Settings page', () => {
 
   it('refuses a personal change from anyone but an administrator or super admin', async () => {
     const prisma = outboxPrisma('manager');
-    const svc = new OutboxService(prisma as never, {} as never, {} as never);
+    const svc = new OutboxService(prisma as never, {} as never, {} as never, { isOn: async () => true, channelOn: async () => true, invalidate: () => {} } as never);
     await expect(svc.setUserPref('m1', 'manager', 'five_day_alert', OFF)).rejects.toThrow(ForbiddenException);
     await expect(svc.setUserPref('s1', 'sales', 'five_day_alert', OFF)).rejects.toThrow(ForbiddenException);
     expect(prisma.notificationUserPref.upsert).not.toHaveBeenCalled();
@@ -103,7 +103,7 @@ describe('scheduled reminders follow the same rule', () => {
       inAppNotification: { create: jest.fn() },
     };
     const line = { enabled: true, pushSmart: jest.fn().mockResolvedValue(true) };
-    const svc = new SmartNotificationService(prisma, { get: () => undefined } as never, line as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+    const svc = new SmartNotificationService(prisma, { get: () => undefined } as never, line as never, {} as never, {} as never, {} as never, {} as never, {} as never, { isOn: async () => true, channelOn: async () => true, invalidate: () => {} } as never);
     await svc.runFiveDayAlert();
     expect(line.pushSmart).toHaveBeenCalledWith('U-lennie', expect.stringContaining('Anna'));
   });
@@ -111,7 +111,7 @@ describe('scheduled reminders follow the same rule', () => {
   it('and gets nothing once an administrator switches it off for everyone', async () => {
     const prisma: any = { notificationSetting: { findUnique: jest.fn().mockResolvedValue({ isEnabled: false }) }, visitPlan: { findMany: jest.fn() } };
     const line = { enabled: true, pushSmart: jest.fn() };
-    const svc = new SmartNotificationService(prisma, {} as never, line as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+    const svc = new SmartNotificationService(prisma, {} as never, line as never, {} as never, {} as never, {} as never, {} as never, {} as never, { isOn: async () => true, channelOn: async () => true, invalidate: () => {} } as never);
     await svc.runFiveDayAlert();
     expect(prisma.visitPlan.findMany).not.toHaveBeenCalled();
     expect(line.pushSmart).not.toHaveBeenCalled();

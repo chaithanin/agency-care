@@ -2,6 +2,7 @@ import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
 import { LineService } from '../notification/line.service';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { ChannelSet, applicablePref, canManageNotifications, channelList, resolveChannels, unavailableChannels } from './channels';
 import { EVENT_KEYS, GROUP_LABELS, NOTIFICATION_EVENTS } from './events';
 
@@ -15,6 +16,7 @@ export class OutboxService {
     private prisma: PrismaService,
     private notif: NotificationService,
     private line: LineService,
+    private gate: NotificationGate,
   ) {}
 
   /**
@@ -32,6 +34,8 @@ export class OutboxService {
     link?: string;
   }): Promise<{ deduped: boolean; channels: string[] }> {
     if (!EVENT_KEYS.has(input.eventKey)) return { deduped: false, channels: [] };
+    // switched off for everyone on the Notification Center page → nothing is claimed or sent
+    if (!(await this.gate.isOn(input.eventKey))) return { deduped: false, channels: [] };
 
     // claim the (event, user, ref) slot — ON CONFLICT DO NOTHING is the dedup
     const id = cuid();
@@ -51,7 +55,7 @@ export class OutboxService {
     // dispatch
     const target = await this.prisma.user.findUnique({ where: { id: input.targetUserId }, select: { email: true, employee: { select: { lineUserId: true } } } });
     let systemSent = false, lineSent = false, emailSent = false;
-    if (chosen.system) {
+    if (chosen.system && (await this.gate.channelOn('in_app'))) {
       await this.prisma.inAppNotification.create({
         data: { userId: input.targetUserId, title: input.title, body: input.body, type: input.eventKey, link: input.link ?? null },
       }).then(() => { systemSent = true; }).catch(() => {});

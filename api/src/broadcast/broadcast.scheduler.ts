@@ -28,6 +28,8 @@ export class BroadcastScheduler {
   // ทุกนาที — ตรวจ broadcast ที่ถึงกำหนดส่ง (scheduled ครั้งเดียว + recurring ตามรอบ)
   @Cron('0 * * * * *')
   async tick() {
+    // LINE switched off for everyone → leave scheduled broadcasts waiting (they go out once it is back on)
+    if (!(await this.sender.lineOn())) return;
     const now = new Date();
 
     // 1) scheduled ครั้งเดียว — ถึงเวลาแล้ว

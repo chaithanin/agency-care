@@ -1,5 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
+import { CHANNELS, CHANNEL_SWITCH_KEY, NOTIFICATIONS, SECTIONS } from '../notification-gate/registry';
 import { Cron } from '@nestjs/schedule';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
@@ -40,6 +42,7 @@ export class SmartNotificationService {
     private wecom: WeComService,
     private notif: NotificationService,
     private richMenu: LineRichMenuService,
+    private gate: NotificationGate,
   ) {}
 
   // ============================================================
@@ -51,7 +54,26 @@ export class SmartNotificationService {
   }
 
   async updateSetting(notifType: string, data: { isEnabled?: boolean; channelInApp?: boolean; channelPush?: boolean; channelLine?: boolean; channelEmail?: boolean; channelSms?: boolean; cronTime?: string }) {
-    return this.prisma.notificationSetting.update({ where: { notifType }, data });
+    const row = await this.prisma.notificationSetting.update({ where: { notifType }, data });
+    this.gate.invalidate(); // the change applies to the very next message, not in 30 seconds
+    return row;
+  }
+
+  /** The Notification Center page: channel masters + every notification, each with its current state. */
+  async switches() {
+    const rows = await this.prisma.notificationSetting.findMany({ select: { notifType: true, isEnabled: true } });
+    const on = new Map(rows.map((r) => [r.notifType, r.isEnabled]));
+    return {
+      channels: CHANNELS.map((c) => ({
+        ...c, switchKey: CHANNEL_SWITCH_KEY[c.key], enabled: on.get(CHANNEL_SWITCH_KEY[c.key]) ?? c.defaultOn,
+      })),
+      sections: SECTIONS,
+      notifications: NOTIFICATIONS.map((n) => ({
+        ...n,
+        // a person-sent notification has no switch of its own — it follows the channel masters
+        enabled: n.kind === 'manual' ? null : on.get(n.key) ?? n.defaultOn,
+      })),
+    };
   }
 
   // ── Notification Templates (CRUD) ──
@@ -126,7 +148,7 @@ export class SmartNotificationService {
       }
     }
     // in-app only for someone who has a login (and only if they — or their role — asked for it)
-    if (ch.system && to.userId) {
+    if (ch.system && to.userId && (await this.gate.channelOn('in_app'))) {
       const ok = await this.prisma.inAppNotification.create({ data: { userId: to.userId, title: msg.title, body: msg.text, type: eventKey, link: msg.link } }).then(() => true).catch(() => false);
       delivered = delivered || ok;
     }
@@ -220,7 +242,7 @@ export class SmartNotificationService {
     const emp = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { lineUserId: true, name: true } }).catch(() => null);
     if (!emp) return { ok: false, reason: 'not_found', message: 'Staff not found.' };
     if (!emp.lineUserId) return { ok: false, reason: 'not_linked', message: `${emp.name} has not linked LINE.` };
-    const ok = await this.line.pushText(emp.lineUserId, `✅ LINE test — ${emp.name}, Agency Care can reach you. If you see this, LINE delivery works.`);
+    const ok = await this.line.pushTestText(emp.lineUserId, `✅ LINE test — ${emp.name}, Agency Care can reach you. If you see this, LINE delivery works.`);
     return { ok, reason: ok ? 'sent' : 'push_failed', message: ok ? `Test sent to ${emp.name} — check their LINE.` : `Push to ${emp.name} failed — they may not have added the OA as a friend, or the monthly quota is exhausted.` };
   }
 
@@ -230,7 +252,7 @@ export class SmartNotificationService {
     const emp = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { lineUserId: true, name: true } }).catch(() => null);
     if (!emp?.lineUserId) return { ok: false, reason: 'not_linked', message: 'You have not linked your LINE account yet.' };
     if (!this.line.enabled) return { ok: false, reason: 'no_token', message: 'LINE_CHANNEL_ACCESS_TOKEN is not set.' };
-    const ok = await this.line.pushText(emp.lineUserId, `✅ LINE test — Agency Care can reach you, ${emp.name}. If you see this, your LINE is fully connected.`);
+    const ok = await this.line.pushTestText(emp.lineUserId, `✅ LINE test — Agency Care can reach you, ${emp.name}. If you see this, your LINE is fully connected.`);
     return { ok, reason: ok ? 'sent' : 'push_failed', message: ok ? 'Test message sent — check your LINE.' : 'Push failed — you may not have added the OA as a friend, or the monthly quota is exhausted.' };
   }
 

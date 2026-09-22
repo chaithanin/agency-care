@@ -1,5 +1,6 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
 
 /**
  * Telegram Bot integration — แจ้งเตือนผ่าน Telegram (คู่ขนานกับ LINE)
@@ -9,7 +10,7 @@ import { ConfigService } from '@nestjs/config';
 export class TelegramService implements OnModuleInit {
   private readonly logger = new Logger(TelegramService.name);
 
-  constructor(private config: ConfigService) {}
+  constructor(private config: ConfigService, @Optional() private gate?: NotificationGate) {}
 
   get token(): string {
     return this.config.get<string>('TELEGRAM_BOT_TOKEN') ?? '';
@@ -46,7 +47,13 @@ export class TelegramService implements OnModuleInit {
     }
   }
 
+  /** A notification — stopped by the Telegram/WhatsApp/WeCom master switch. */
   async sendText(chatId: string | number, text: string): Promise<boolean> {
+    if (this.gate && !(await this.gate.channelOn('messaging'))) return false;
+    return this.post(chatId, text);
+  }
+
+  private async post(chatId: string | number, text: string): Promise<boolean> {
     if (!this.enabled || !chatId) return false;
     try {
       const res = await fetch(`${this.api}/sendMessage`, {
@@ -66,7 +73,8 @@ export class TelegramService implements OnModuleInit {
   }
 
   // ตอบกลับข้อความในแชต (ใช้ chat_id เดียวกับ sendText)
+  // a reply inside the conversation is never gated — the bot must be able to answer (owner, 2026-09-22)
   async reply(chatId: string | number, text: string): Promise<void> {
-    await this.sendText(chatId, text);
+    await this.post(chatId, text);
   }
 }

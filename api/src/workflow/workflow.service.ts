@@ -1,5 +1,6 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PushService } from '../push/push.service';
 import { stripSystemFields } from '../common/sanitize';
 
@@ -15,7 +16,7 @@ export interface WorkflowStep {
 @Injectable()
 export class WorkflowService {
   private readonly logger = new Logger(WorkflowService.name);
-  constructor(private prisma: PrismaService, private push: PushService) {}
+  constructor(private prisma: PrismaService, private push: PushService, private gate: NotificationGate) {}
 
   // ── Templates ────────────────────────────────────────────────────────
   listTemplates(category?: string) {
@@ -230,7 +231,8 @@ export class WorkflowService {
   private async notifyAssignee(employeeId: string, title: string, body: string) {
     try {
       const emp = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { userId: true } });
-      if (emp?.userId) {
+      // the In-app master switch (Notification Center)
+      if (emp?.userId && (await this.gate.channelOn('in_app'))) {
         await this.prisma.inAppNotification.create({
           data: { userId: emp.userId, title, body, type: 'task_due', link: '/task' },
         });
