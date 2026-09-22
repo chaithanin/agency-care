@@ -101,6 +101,12 @@ describe('5-Day Plan Alert — the job', () => {
     expect(prisma.inAppNotification.create).not.toHaveBeenCalled(); // default = LINE only, as before
   });
 
+  it('goes to managers as well as admins, super admins and closers', async () => {
+    const { svc, prisma } = make();
+    await svc.runFiveDayAlert();
+    expect(prisma.user.findMany.mock.calls[0][0].where.role.in.sort()).toEqual(['admin', 'closer', 'manager', 'super_admin']);
+  });
+
   it('sends nothing when switched off on the Notification Center page', async () => {
     const { svc, line, prisma } = make({ enabled: false });
     expect(await svc.runFiveDayAlert()).toMatchObject({ disabled: true });

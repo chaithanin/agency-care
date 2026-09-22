@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { canManageNotifications } from '../notification-outbox/channels';
 import { IsOptional, IsString, IsBoolean } from 'class-validator';
 import { NotificationService } from './notification.service';
 import { SmartNotificationService } from './smart-notification.service';
@@ -47,7 +48,7 @@ const SCHEDULED_CATALOG = [
   // Each person can also turn these off for themselves in Notification Settings → Scheduled reminders.
   { key: 'pr_due_soon', category: 'Scheduled Reminders', label: 'PR Due in 3 Days', time: '08:15', days: 'Mon–Sat', channels: ['LINE'], to: 'PR owner', description: 'A PR is due in 3 days', control: 'Editable', sample: '⏳ PR Due Soon\nPR-0012: Brochures for Q4\nDue date: 2026-09-25' },
   { key: 'pr_escalation', category: 'Scheduled Reminders', label: 'PR Escalation', time: '08:30', days: 'Mon–Sat', channels: ['LINE'], to: 'PR owner · Closer (7d) · Admin (14d)', description: 'Open PRs; team closers after 7 days, admins after 14', control: 'Editable', sample: '📌 PR Reminder\nJohn\nYou have 3 open PRs\n• PR-0012\n• PR-0014\n• PR-0015\nPlease update the status' },
-  { key: 'five_day_alert', category: 'Scheduled Reminders', label: '5-Day Plan Alert', time: '08:35', days: 'Mon–Sat', channels: ['LINE'], to: 'Admin · Super admin · Closer', description: 'One message for the team: salespeople with plans still open after 5 days', control: 'Editable', sample: '⚠️ Plans pending over 5 days — 2 salespeople, 17 plans\n• Anna — 12 (oldest 2026-08-20)\n• Taisa — 5 (oldest 2026-08-25)' },
+  { key: 'five_day_alert', category: 'Scheduled Reminders', label: '5-Day Plan Alert', time: '08:35', days: 'Mon–Sat', channels: ['LINE'], to: 'Manager · Admin · Super admin · Closer', description: 'One message for the team: salespeople with plans still open after 5 days', control: 'Editable', sample: '⚠️ Plans pending over 5 days — 2 salespeople, 17 plans\n• Anna — 12 (oldest 2026-08-20)\n• Taisa — 5 (oldest 2026-08-25)' },
   { key: 'monthly_line_reminder', category: 'Scheduled Reminders', label: "This Week's Plan", time: '08:45', days: '1st, 8th, 15th, 22nd', channels: ['LINE'], to: 'Sales · Admin (summary)', description: "Each salesperson's plans for the next 7 days", control: 'Editable', sample: "📅 This Week's Plan (Sep 22 – Sep 29)\nJohn: 4 appointments\n• Tue, Sep 23 — ABC Agency" },
   { key: 'weekly_price_list', category: 'Scheduled Reminders', label: 'Weekly Price List', time: '09:00', days: 'Monday', channels: ['LINE'], to: 'Sales · Admin (summary)', description: 'Price list and booking links for the week', control: 'Editable', sample: '📋 Weekly Price List (Monday, September 22)\n🏠 Price List & Promotion: …\n📅 Book / Request Quote: …' },
   { key: 'weekly_email_alert', category: 'Scheduled Reminders', label: 'Weekly Pending-Plans Email', time: '09:05', days: 'Monday', channels: ['Email'], to: 'Admin · Super admin · Closer', description: 'Plans still open after 7 days, by salesperson', control: 'Editable', sample: '⚠️ Pending Plans Report — 17 items\nAnna 12 · Taisa 5' },
@@ -211,9 +212,12 @@ export class NotificationController {
     return SCHEDULED_CATALOG;
   }
 
-  @Roles('admin')
+  // The company-wide switches: administrators and super admins (IT) only. Checked here as well as by
+  // @Roles, because the global RolesGuard lets the manager role through every @Roles list.
+  @Roles('admin', 'super_admin')
   @Patch('smart/settings/:notifType')
-  updateSetting(@Param('notifType') notifType: string, @Body() dto: SettingPatchDto) {
+  updateSetting(@CurrentUser() user: RequestUser, @Param('notifType') notifType: string, @Body() dto: SettingPatchDto) {
+    if (!canManageNotifications(user.role)) throw new ForbiddenException('Only an administrator can switch notifications on or off.');
     return this.smart.updateSetting(notifType, dto);
   }
 

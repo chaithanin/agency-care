@@ -17,6 +17,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { useAuth } from '../auth/AuthContext';
 
 interface NotifSetting {
   id: string;
@@ -97,6 +98,10 @@ function fmtDate(d: string) {
 
 export default function NotificationCenterPage() {
   const { t } = useT();
+  // Only administrators and super admins (IT) switch notifications on or off — for everyone.
+  // Managers see this page read-only; the server refuses a change from them as well.
+  const { user } = useAuth();
+  const canControl = ['admin', 'super_admin'].includes(user?.role ?? '');
   const [tab, setTab] = useState(0);
   const [settings, setSettings] = useState<NotifSetting[]>([]);
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
@@ -342,6 +347,13 @@ export default function NotificationCenterPage() {
             </Table>
           </Paper>
 
+          {/* Who may switch — these switches apply to EVERYONE in the company */}
+          <Alert severity={canControl ? 'info' : 'warning'} sx={{ mb: 2 }}>
+            {canControl
+              ? 'These switches turn a notification on or off for everyone in the company. Only administrators and super admins can change them.'
+              : 'These switches turn notifications on or off for everyone. Only an administrator or super admin can change them.'}
+          </Alert>
+
           {/* Settings cards */}
           {settingsErr && !loadingSettings ? (
             <LoadError what="notification settings" error={settingsErr} onRetry={fetchSettings} />
@@ -382,7 +394,7 @@ export default function NotificationCenterPage() {
                             <Switch
                               checked={s.isEnabled}
                               onChange={(e) => patchSetting(s.notifType, { isEnabled: e.target.checked })}
-                              disabled={saving === s.notifType}
+                              disabled={!canControl || saving === s.notifType}
                             />
                           }
                           label={t('ntf.enable')}
@@ -395,7 +407,7 @@ export default function NotificationCenterPage() {
                                 size="small"
                                 checked={Boolean(s[ch.key])}
                                 onChange={(e) => patchSetting(s.notifType, { [ch.key]: e.target.checked } as Partial<NotifSetting>)}
-                                disabled={saving === s.notifType}
+                                disabled={!canControl || saving === s.notifType}
                               />
                             }
                             label={ch.label}
@@ -408,12 +420,13 @@ export default function NotificationCenterPage() {
                           value={s.cronTime}
                           size="small"
                           sx={{ width: 180 }}
+                          disabled={!canControl}
                           onChange={(e) => setSettings((prev) => prev.map((x) => x.notifType === s.notifType ? { ...x, cronTime: e.target.value } : x))}
                         />
                         <Button
                           size="small"
                           variant="outlined"
-                          disabled={saving === s.notifType}
+                          disabled={!canControl || saving === s.notifType}
                           onClick={() => patchSetting(s.notifType, { cronTime: s.cronTime })}
                         >
                           {saving === s.notifType ? <CircularProgress size={16} /> : 'Save'}
@@ -462,9 +475,9 @@ export default function NotificationCenterPage() {
                             </Box>
                             <Box mt={0.5}>
                               <FormControlLabel
-                                control={<Switch size="small" checked={enabled} disabled={saving === c.key}
+                                control={<Switch size="small" checked={enabled} disabled={!canControl || saving === c.key}
                                   onChange={(e) => patchSetting(c.key, { isEnabled: e.target.checked })} />}
-                                label={<Typography variant="caption">{enabled ? 'Enabled' : 'Disabled'}</Typography>}
+                                label={<Typography variant="caption">{enabled ? 'On for everyone' : 'Off for everyone'}</Typography>}
                               />
                             </Box>
                           </CardContent>

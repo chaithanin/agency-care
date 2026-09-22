@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { OutboxService } from '../notification-outbox/outbox.service';
+import { PrismaService } from '../prisma/prisma.service';
 import { GalleryAppointmentService } from './gallery-appointment.service';
 
 /**
@@ -16,6 +17,9 @@ import { GalleryAppointmentService } from './gallery-appointment.service';
  * Only gallery appointments are alarmed here. The old 1-day / 2-hour / 30-minute LINE reminders
  * (ReminderService.appointmentReminders) keep running for every appointment, as before.
  *
+ * It waits for the boot-time migrations (PrismaService.migrationsDone) — on a fresh instance they
+ * can take a minute, and until then columns such as appointments.meeting_mode may not exist yet.
+ *
  * Kill switch: APPOINTMENT_ALARM_DISABLED=true.
  */
 @Injectable()
@@ -26,11 +30,14 @@ export class GalleryAlarmScheduler {
   constructor(
     private appointments: GalleryAppointmentService,
     private outbox: OutboxService,
+    private prisma: PrismaService,
   ) {}
 
   @Cron('* * * * *', { timeZone: 'Asia/Bangkok' })
   async everyMinute() {
     if (process.env.APPOINTMENT_ALARM_DISABLED === 'true') return;
+    // a fresh instance is still migrating — skip quietly, the next minute will pick it up
+    if (!this.prisma.migrationsDone) return;
     // a slow run must not overlap the next one (the outbox would dedupe anyway; this saves the queries)
     if (this.running) return;
     this.running = true;

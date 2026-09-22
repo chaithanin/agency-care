@@ -3,7 +3,7 @@ import { ForbiddenException } from '@nestjs/common';
 import { JwtAuthGuard, Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { OutboxService } from './outbox.service';
-import { ChannelSet } from './channels';
+import { ChannelSet, canManageNotifications } from './channels';
 
 @UseGuards(JwtAuthGuard)
 @Controller('notification-outbox')
@@ -16,22 +16,25 @@ export class OutboxController {
     return this.svc.userSettings(user.id);
   }
 
+  /** Only administrators and super admins may choose their own — everyone else is refused. */
   @Post('settings/:eventKey')
   setPref(@CurrentUser() user: RequestUser, @Param('eventKey') eventKey: string, @Body() body: ChannelSet) {
-    return this.svc.setUserPref(user.id, eventKey, body);
+    return this.svc.setUserPref(user.id, user.role, eventKey, body);
   }
 
-  /** Admin: per-role defaults. A user's own choice still beats these. */
+  /** Per-role defaults. Anyone who manages staff may look; only admins / super admins may change. */
   @Roles('admin', 'manager', 'super_admin')
   @Get('role-defaults')
   roleDefaults(@Query('role') role: string) {
     return this.svc.roleDefaults(role);
   }
 
-  @Roles('admin', 'manager', 'super_admin')
+  // Checked here as well as by @Roles: the global RolesGuard lets the manager role through every
+  // @Roles list, and managers must not change what other people receive.
+  @Roles('admin', 'super_admin')
   @Post('role-defaults/:role/:eventKey')
   setRoleDefault(@CurrentUser() user: RequestUser, @Param('role') role: string, @Param('eventKey') eventKey: string, @Body() body: ChannelSet) {
-    if (!['admin', 'super_admin', 'manager'].includes(user.role ?? '')) throw new ForbiddenException();
+    if (!canManageNotifications(user.role)) throw new ForbiddenException('Only an administrator can change notification defaults.');
     return this.svc.setRoleDefault(role, eventKey, body);
   }
 }
