@@ -51,6 +51,9 @@ export function groupPendingPlans(plans: PendingPlan[]): FiveDayGroup[] {
 
 export const FIVE_DAY_MAX_LINES = 15;
 
+/** Who the 5-Day Plan Alert goes to. Each can still turn it off for themselves in Notification Settings. */
+export const FIVE_DAY_ALERT_ROLES: ('manager' | 'admin' | 'super_admin' | 'closer')[] = ['manager', 'admin', 'super_admin', 'closer'];
+
 /**
  * ONE message per manager for the whole team (it used to be one message per salesperson, so a
  * manager with five salespeople behind got five near-identical LINE messages every morning).
