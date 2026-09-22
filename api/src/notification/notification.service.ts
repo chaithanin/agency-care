@@ -63,6 +63,14 @@ export class NotificationService {
   }
 
   // ---- In-App Notification ----
+  /**
+   * Is this notification switched on for everyone (Notification Center)? The page switch is the one
+   * control — NOTIFY_ENABLED / DAILY_SUMMARY_ENABLED are no longer required (owner, 2026-09-22).
+   */
+  private async switchOn(key: string): Promise<boolean> {
+    return this.gate ? this.gate.isOn(key) : notifEnabled(this.prisma, key);
+  }
+
   async createInApp(userId: string, title: string, body: string, type: string, link?: string) {
     // the In-app master switch stops the bell entry, the live toast and the phone push together
     if (this.gate && !(await this.gate.channelOn('in_app'))) return null;
@@ -417,8 +425,7 @@ export class NotificationService {
 
   @Cron('0 8 * * *', { timeZone: 'Asia/Bangkok' })
   async dailyReminder() {
-    if (!(await notifEnabled(this.prisma, 'notif_daily'))) return;
-    if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
+    if (!(await this.switchOn('notif_daily'))) return;
     if (!this.token) return;
     try {
       const sched = await this.notifyDailySchedule();
@@ -429,7 +436,7 @@ export class NotificationService {
 
   @Cron('30 10 * * *', { timeZone: 'Asia/Bangkok' })
   async teamCheckinCron() {
-    if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
+    if (!(await this.switchOn('team_no_checkin'))) return;
     try {
       const r = await this.notifyTeamNoCheckin();
       this.logger.log(`10:30 no-checkin: ${r.closersNotified} closers`);
@@ -439,7 +446,7 @@ export class NotificationService {
   // เตือน Focus agency ที่ไม่ได้ติดต่อ >30 วัน + งาน Onboarding ที่ยังไม่ปิด (09:00 ทุกวัน)
   @Cron('0 9 * * *', { timeZone: 'Asia/Bangkok' })
   async focusAndOnboardingReminder() {
-    if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
+    if (!(await this.switchOn('focus_agencies'))) return;
     try {
       const focus = await this.prisma.agency.findMany({
         where: { status: 'active', OR: [{ isFocus: true }, { gradeRelationship: { in: ['A', 'A+'] } }] },
@@ -483,8 +490,7 @@ export class NotificationService {
 
   @Cron('0 18 * * *', { timeZone: 'Asia/Bangkok' })
   async dailySummaryCron() {
-    if (!(await notifEnabled(this.prisma, 'notif_summary'))) return;
-    if (this.config.get('DAILY_SUMMARY_ENABLED') !== 'true') return;
+    if (!(await this.switchOn('notif_summary'))) return;
     try {
       const r = await this.dailyAdminSummary();
       this.logger.log(`18:00 summary: LINE ${r.line} · email ${r.email} · in-app ${r.inApp}`);
@@ -493,8 +499,7 @@ export class NotificationService {
 
   @Cron('0 19 * * *', { timeZone: 'Asia/Bangkok' })
   async tomorrowReminderCron() {
-    if (!(await notifEnabled(this.prisma, 'notif_tomorrow'))) return;
-    if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
+    if (!(await this.switchOn('notif_tomorrow'))) return;
     try {
       const r = await this.notifyTomorrowSchedule();
       this.logger.log(`19:00 tomorrow: ${r.results.filter(x => x.sent).length}/${r.results.length}`);
@@ -504,8 +509,7 @@ export class NotificationService {
   // 19:30 — เตือนเซลที่พรุ่งนี้มีแผน < 3 ให้จัดตารางเพิ่ม
   @Cron('30 19 * * *', { timeZone: 'Asia/Bangkok' })
   async underplannedCron() {
-    if (!(await notifEnabled(this.prisma, 'notif_underplanned'))) return;
-    if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
+    if (!(await this.switchOn('notif_underplanned'))) return;
     try {
       const r = await this.notifyUnderplanned();
       this.logger.log(`19:30 tomorrow plans <3: reminded ${r.notified}`);
@@ -514,7 +518,7 @@ export class NotificationService {
 
   @Cron('0 9 2 * *', { timeZone: 'Asia/Bangkok' })
   async lowPlanCron() {
-    if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
+    if (!(await this.switchOn('monthly_low_plan'))) return;
     try { await this.notifyLowPlanCount(); } catch (e) { this.logger.error(`low-plan: ${(e as Error).message}`); }
   }
 }

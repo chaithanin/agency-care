@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -118,6 +119,7 @@ export class VisitWorkflowService {
     private audit: AuditService,
     private realtime: RealtimeGateway,
     private messaging: MessagingService,
+    private gate: NotificationGate,
   ) {}
 
   private planWithWorkflow(id: string) {
@@ -507,6 +509,7 @@ export class VisitWorkflowService {
     const hasConv = new Set(convs.map((c) => c.visitPlanId));
 
     let n = 0;
+    const send = await this.gate.isOn('visit_overdue_nudge');
     for (const p of plans as any[]) {
       if (p.checkin?.checkOutAt) continue; // finished
       const pr = this.computeProgress(p, hasConv.has(p.id));
@@ -516,7 +519,7 @@ export class VisitWorkflowService {
         `${p.agency?.name ?? ''} — workflow ${pr.percent}% complete`,
         `👉 ${APP_URL}/visits/${p.id}`,
       ].join('\n');
-      await this.messaging.notifyEmployee(p.employee.id, text).catch(() => {});
+      if (send) await this.messaging.notifyEmployee(p.employee.id, text).catch(() => {});
       await this.prisma.visitPlan.update({ where: { id: p.id }, data: { stuckRemindedAt: new Date() } }).catch(() => {});
       n++;
       this.logger.log(`Stuck reminder → ${p.employee?.name}: ${pr.currentLabel} (${p.agency?.name})`);
