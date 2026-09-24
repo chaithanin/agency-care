@@ -39,6 +39,13 @@ const entry = (over: Record<string, unknown> = {}) => ({
   isAdjustment: false, lineKind: 'cash_bonus', note: null, ...over,
 });
 
+describe('the agency commission basis (owner, 2026-09-24)', () => {
+  it('is the Net Price, not the Sale Price', async () => {
+    const rows = await new CommissionService(db(), audit, realtime).suggestions('d1');
+    expect(rows[0]).toMatchObject({ recipientType: 'agency', lineKind: 'commission', basisType: 'net_price' });
+  });
+});
+
 describe('suggestions', () => {
   it('no seller or closer row any more; the agency commission, its Cash Bonus, and the agency salesperson', async () => {
     const rows = await new CommissionService(db(), audit, realtime).suggestions('d1');

@@ -28,7 +28,7 @@ export type RecipientType = (typeof RECIPIENT_TYPES)[number];
 
 /** What each kind of recipient is normally calculated on — a default, never a lock. */
 export const DEFAULT_BASIS: Record<RecipientType, BasisType> = {
-  agency: 'sale_price',
+  agency: 'net_price', // owner, 2026-09-24: agency commission is on the Net Price (was Sale Price)
   seller: 'net_price',
   closer: 'net_price',
   agent: 'agency_commission',

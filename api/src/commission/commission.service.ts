@@ -585,14 +585,14 @@ export class CommissionService {
       return this.createCashBonusLine(dealId, deal, agency.name, user);
     }
 
-    const calc = await this.computeAmount(dealId, this.money(deal), { basisType: 'sale_price', ratePct: deal.commissionPct });
+    const calc = await this.computeAmount(dealId, this.money(deal), { basisType: 'net_price', ratePct: deal.commissionPct });
     const entry = await this.prisma.dealCommission.create({
       data: {
         bookingId: dealId,
         recipientType: 'agency',
         recipientId: deal.agencyId,
         recipientName: agency.name,
-        basisType: 'sale_price',
+        basisType: 'net_price', // owner, 2026-09-24: agency commission is on the Net Price
         basisAmount: calc.basisAmount,
         ratePct: deal.commissionPct,
         amount: calc.amount,

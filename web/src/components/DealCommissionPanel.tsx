@@ -426,7 +426,7 @@ function EntryDialog({ open, dealId, entry, busy, onCancel, onSave }: {
       return;
     }
     setRecipientType('agency'); setLineKind('commission'); setRecipientId(null); setRecipientName('');
-    setBasisType('sale_price'); setRatePct(''); setFixedAmount(''); setNote('');
+    setBasisType('net_price'); setRatePct(''); setFixedAmount(''); setNote('');
     commissionApi.suggestions(dealId).then(setSuggestions).catch(() => setSuggestions([]));
   }, [open, entry, dealId]);
 
@@ -480,7 +480,7 @@ function EntryDialog({ open, dealId, entry, busy, onCancel, onSave }: {
                 const t = (bonus ? 'agency' : v) as RecipientType;
                 setLineKind(bonus ? 'cash_bonus' : 'commission');
                 setRecipientType(t);
-                setBasisType(bonus ? 'custom' : t === 'agency' ? 'sale_price' : t === 'agent' ? 'agency_commission' : 'net_price');
+                setBasisType(bonus ? 'custom' : t === 'agent' ? 'agency_commission' : 'net_price');
                 if (bonus) setRatePct('');
               }}
             >

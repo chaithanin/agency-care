@@ -242,8 +242,9 @@ describe('when a deal becomes a Sold Deal', () => {
     const made = await svc.onDealSold('d1', ADMIN);
 
     expect(made).toBe(2);
+    // owner, 2026-09-24: on the Net Price — 3,500,000 − 50,000 − 100,000 = 3,350,000 × 3% = 100,500
     expect(db.dealCommission.create.mock.calls[0][0].data).toMatchObject({
-      recipientType: 'agency', ratePct: 3, amount: 105000,
+      recipientType: 'agency', basisType: 'net_price', basisAmount: 3350000, ratePct: 3, amount: 100500,
     });
     expect(db.dealCommission.create.mock.calls[1][0].data).toMatchObject({
       recipientType: 'agency', lineKind: 'cash_bonus', fixedAmount: 40000, amount: 40000, basisType: 'custom',
