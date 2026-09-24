@@ -3,7 +3,7 @@ import {
   Box, Typography, Card, CardContent, Chip, Stack, Avatar, AvatarGroup, TextField, MenuItem,
   CircularProgress, Alert, Snackbar, IconButton, Tooltip, Button, Dialog, DialogTitle,
   DialogContent, DialogActions, FormControlLabel, Checkbox, Divider, InputAdornment, Menu,
-  useMediaQuery, useTheme,
+  useMediaQuery, useTheme, Link,
 } from '@mui/material';
 import { DragDropContext, Droppable, Draggable, DropResult } from 'react-beautiful-dnd';
 import SettingsIcon from '@mui/icons-material/Settings';
@@ -988,6 +988,8 @@ type DealFull = {
   agency: { id: string; name: string; code: string | null } | null;
   objection: string | null; probability: number | null; probabilityNote: string | null;
   nextFollowUpAt: string | null; commissionPct: number | null; cashback: number | null; cashBonus: number | null;
+  // Commission PR 2 — the agency rate the system filled in, and where it came from
+  commissionPctPrefill?: number | null; commissionPctPrefillSource?: 'contract' | 'default' | 'expired_default' | null;
   unitCount: number; labels: string[]; interestedProjects: string[];
   reportStatus: string | null;
   quotaCategory?: string | null;
@@ -1033,6 +1035,46 @@ function fromLocalInput(v: string) {
   if (!v) return null;
   // v คือเวลาไทย → ต่อ +07:00 ให้ Date ตีความถูกโซน
   return new Date(`${v}:00+07:00`).toISOString();
+}
+
+// Commission PR 2 — says where the deal's agency rate came from, and whether someone changed it.
+const PREFILL_LABEL: Record<string, string> = {
+  contract: "agency's contract rate",
+  default: 'company default for the agency type',
+  expired_default: 'company default — the agency agreement has expired',
+};
+function CommissionRateHint({ deal, value, onUse }: {
+  deal?: { agency?: { id: string } | null; commissionPctPrefill?: number | null; commissionPctPrefillSource?: string | null } | null;
+  value: unknown;
+  onUse: (v: number) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  if (!deal) return null;
+  const typed = value === '' || value == null ? null : Number(value);
+  const prefill = deal.commissionPctPrefill ?? null;
+  const src = PREFILL_LABEL[deal.commissionPctPrefillSource ?? ''] ?? 'agency rate';
+  if (prefill != null) {
+    if (typed === prefill) return <>Filled in from the {src}</>;
+    return (
+      <>Changed by hand · the {src} is {prefill}%{' '}
+        <Link component="button" type="button" variant="caption" onClick={() => onUse(prefill)}>Use {prefill}%</Link>
+      </>
+    );
+  }
+  // Older deals (before the agency rate existed) have nothing filled in — offer the agency's rate today.
+  if (typed == null && deal.agency?.id) {
+    const fetchRate = async () => {
+      setBusy(true);
+      try {
+        const { data } = await api.get<{ effective: { ratePct: number | null; explanation: string } }>(`/commission-settings/agency/${deal.agency!.id}`);
+        if (data.effective.ratePct != null) onUse(data.effective.ratePct);
+        else toast.info(data.effective.explanation);
+      } catch (e) { toast.error(errMsg(e)); }
+      finally { setBusy(false); }
+    };
+    return <Link component="button" type="button" variant="caption" disabled={busy} onClick={fetchRate}>Use the agency's rate</Link>;
+  }
+  return null;
 }
 
 function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved }: {
@@ -1487,6 +1529,8 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                 <TextField
                   size="small" type="number" label="Commission %" inputProps={{ min: 0, max: 100 }} value={form.commissionPct} onChange={f('commissionPct')}
                   sx={{ flex: 1 }} InputProps={{ endAdornment: <InputAdornment position="end">%</InputAdornment> }}
+                  helperText={<CommissionRateHint deal={data?.deal} value={form.commissionPct}
+                    onUse={(v) => setForm((s) => ({ ...s, commissionPct: v }))} />}
                 />
                 <TextField size="small" type="number" label="Cash Bonus" inputProps={{ min: 0 }} value={form.cashBonus} onChange={f('cashBonus')} sx={{ flex: 1 }} />
                 <TextField size="small" type="number" label="Unit" inputProps={{ min: 0 }} value={form.unitCount} onChange={f('unitCount')} sx={{ width: 90 }} />

@@ -194,10 +194,10 @@ export const COMMISSION_STATUSES = [
 export type CommissionStatus = (typeof COMMISSION_STATUSES)[number];
 
 export const STATUS_LABEL: Record<CommissionStatus, string> = {
-  calculated: 'Calculated',
+  calculated: 'Draft', // stored key unchanged — renamed for people (owner, 2026-09-24)
   pending_approval: 'Pending Approval',
   approved: 'Approved',
-  ready_for_payment: 'Ready for Payment',
+  ready_for_payment: 'Pending Payment', // stored key unchanged — renamed (owner, 2026-09-24)
   paid: 'Paid',
   rejected: 'Rejected',
   on_hold: 'On Hold',
@@ -206,9 +206,9 @@ export const STATUS_LABEL: Record<CommissionStatus, string> = {
 };
 
 /**
- * Calculated → Pending Approval → Approved → Ready for Payment → Paid, with Rejected, On Hold and
- * Cancelled beside it because real operations need them. Nothing advances on its own: until the
- * payment threshold is decided (OPEN_DECISIONS §1) a person moves an entry to Pending Approval.
+ * Draft (key: calculated) → Pending Approval → Approved → Pending Payment (key: ready_for_payment) → Paid, with Rejected, On Hold and
+ * Cancelled beside it because real operations need them. Nothing advances on its own: the owner
+ * decided (2026-09-24, OPEN_DECISIONS §1) that a person moves an entry to Pending Approval.
  */
 export const TRANSITIONS: Record<CommissionStatus, CommissionStatus[]> = {
   calculated: ['pending_approval', 'on_hold', 'cancelled'],

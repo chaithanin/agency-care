@@ -126,7 +126,7 @@ describe('the workflow', () => {
   });
 
   it('refuses an impossible jump and says what the entry is', () => {
-    expect(actionError('pay', { status: 'calculated' }, admin)).toMatch(/Calculated entry cannot become Paid/);
+    expect(actionError('pay', { status: 'calculated' }, admin)).toMatch(/Draft entry cannot become Paid/);
   });
 
   it('demands a reason for anything that loses or moves money', () => {

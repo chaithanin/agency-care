@@ -70,6 +70,21 @@ export class CommissionSettingsService {
     return this.get(user);
   }
 
+  /**
+   * The rate a deal with this agency is filled in with, right now. null when there is no agency, the
+   * agency does not exist, or its type is not set yet (then the deal simply has no rate filled in).
+   */
+  async prefillForAgency(agencyId?: string | null): Promise<{ ratePct: number; source: 'contract' | 'default' | 'expired_default' } | null> {
+    if (!agencyId) return null;
+    const agency = await this.prisma.agency.findUnique({
+      where: { id: agencyId },
+      select: { agencyType: true, commissionRatePct: true, agreementExpiry: true },
+    }).catch(() => null);
+    if (!agency) return null;
+    const e = effectiveAgencyRate(agency, await this.defaults());
+    return e.ratePct == null || e.source === 'no_type' ? null : { ratePct: e.ratePct, source: e.source };
+  }
+
   /** What a new deal with this agency would start from, and the agency's rate history. */
   async agencyRate(agencyId: string, user?: RequestUser) {
     const agency = await this.prisma.agency.findUnique({
