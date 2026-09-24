@@ -176,11 +176,34 @@ export interface CommissionListRow extends CommissionEntry {
   dealName?: string | null;
   customerName?: string | null;
   projectName?: string | null;
+  agencyId?: string | null;
+  agencyName?: string | null;
+  agencyType?: string | null;
+}
+
+/** PR 4 — one row of a breakdown on the Commission page */
+export interface CommissionBucket { key: string; label: string; amount: number; count: number }
+export interface CommissionSummary {
+  outstanding: number;
+  cashBonus: number;
+  byProject: CommissionBucket[];
+  byAgency: CommissionBucket[];
+  byAgencyType: CommissionBucket[];
+  byMonth: CommissionBucket[];
+}
+export interface CommissionListParams {
+  q?: string; status?: string; recipientType?: string; from?: string; to?: string;
+  project?: string; agencyId?: string; agencyType?: string; lineKind?: string;
 }
 
 export const commissionApi = {
-  list: (params: { q?: string; status?: string; recipientType?: string; from?: string; to?: string } = {}) =>
-    api.get<{ rows: CommissionListRow[]; totals: CommissionTotals }>('/deal-commissions', { params }).then((r) => r.data),
+  list: (params: CommissionListParams = {}) =>
+    api.get<{
+      rows: CommissionListRow[];
+      totals: CommissionTotals;
+      summary: CommissionSummary;
+      options: { projects: string[]; agencies: { id: string; name: string }[] };
+    }>('/deal-commissions', { params }).then((r) => r.data),
 
   deal: (dealId: string) => api.get<DealCommissions>(`/deal-commissions/deal/${dealId}`).then((r) => r.data),
 

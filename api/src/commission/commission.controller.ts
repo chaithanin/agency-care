@@ -21,8 +21,12 @@ export class CommissionController {
     @Query('recipientType') recipientType?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
+    @Query('project') project?: string,
+    @Query('agencyId') agencyId?: string,
+    @Query('agencyType') agencyType?: string,
+    @Query('lineKind') lineKind?: string,
   ) {
-    return this.service.list(user, { q, status, recipientType, from, to });
+    return this.service.list(user, { q, status, recipientType, from, to, project, agencyId, agencyType, lineKind });
   }
 
   @Get('deal/:dealId')

@@ -28,6 +28,7 @@ import {
   salePrice,
   snapshotIsStale,
   totals,
+  summarise,
 } from './commission.rules';
 
 /**
@@ -711,7 +712,11 @@ export class CommissionService {
    * The Commission page. Deleted deals and legacy imports are filtered OUT from the start
    * (CODE_AUDIT §4) — a total that counts a deleted deal is worse than no total at all.
    */
-  async list(user: RequestUser, params: { q?: string; status?: string; recipientType?: string; from?: string; to?: string } = {}) {
+  async list(user: RequestUser, params: {
+    q?: string; status?: string; recipientType?: string; from?: string; to?: string;
+    // PR 4 — the summary's filters
+    project?: string; agencyId?: string; agencyType?: string; lineKind?: string;
+  } = {}) {
     // Every recipient's amount across every deal is a management figure, so this page is
     // manager/admin/super_admin only. A salesperson reads the entries on their own deals instead.
     assertInternal(user, 'Commission');
@@ -721,6 +726,7 @@ export class CommissionService {
     const where: Record<string, unknown> = {};
     if (params.status) where.status = params.status;
     if (params.recipientType) where.recipientType = params.recipientType;
+    if (params.lineKind === 'commission' || params.lineKind === 'cash_bonus') where.lineKind = params.lineKind;
     if (params.from || params.to) {
       where.calculatedAt = {
         ...(params.from ? { gte: new Date(params.from) } : {}),
@@ -728,7 +734,7 @@ export class CommissionService {
       };
     }
     const entries = await this.prisma.dealCommission.findMany({ where, orderBy: { calculatedAt: 'desc' }, take: 2000 });
-    if (!entries.length) return { rows: [], totals: totals([]) };
+    if (!entries.length) return { rows: [], totals: totals([]), summary: summarise([]), options: { projects: [], agencies: [] } };
 
     const deals = await this.prisma.booking.findMany({
       where: {
@@ -736,25 +742,47 @@ export class CommissionService {
         deletedAt: null,
         dataScope: { not: 'legacy' },
       },
-      select: { id: true, bookingNo: true, dealName: true, customerName: true, projectName: true, sellingPrice: true },
+      select: { id: true, bookingNo: true, dealName: true, customerName: true, projectName: true, sellingPrice: true, agencyId: true },
     });
     const byId = new Map(deals.map((d) => [d.id, d]));
     const live = entries.filter((e) => byId.has(e.bookingId));
 
+    // The deal's agency (and its type) — every line on a deal is grouped under the agency that brought it.
+    const agencyIds = [...new Set(deals.map((d) => d.agencyId).filter(Boolean) as string[])];
+    const agencies = agencyIds.length
+      ? await this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true, agencyType: true } })
+      : [];
+    const agencyById = new Map(agencies.map((a) => [a.id, a]));
+
     const q = String(params.q ?? '').trim().toLowerCase();
-    const rows = live
+    const joined = live
       .map((e) => {
         const d = byId.get(e.bookingId)!;
+        const a = d.agencyId ? agencyById.get(d.agencyId) : undefined;
         return {
           ...e,
           bookingNo: d.bookingNo,
           dealName: d.dealName,
           customerName: d.customerName,
           projectName: d.projectName,
+          agencyId: d.agencyId ?? null,
+          agencyName: a?.name ?? null,
+          agencyType: a?.agencyType ?? null,
         };
       })
       .filter((r) => (q ? `${r.recipientName} ${r.bookingNo} ${r.customerName ?? ''} ${r.dealName ?? ''}`.toLowerCase().includes(q) : true));
 
-    return { rows, totals: totals(rows) };
+    // The project / agency choices come from what the other filters left, before these two narrow it.
+    const options = {
+      projects: [...new Set(joined.map((r) => r.projectName).filter(Boolean) as string[])].sort(),
+      agencies: [...new Map(joined.filter((r) => r.agencyId).map((r) => [r.agencyId!, { id: r.agencyId!, name: r.agencyName ?? '—' }])).values()]
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    };
+    const rows = joined.filter((r) =>
+      (!params.project || r.projectName === params.project) &&
+      (!params.agencyId || r.agencyId === params.agencyId) &&
+      (!params.agencyType || (params.agencyType === 'none' ? !r.agencyType : r.agencyType === params.agencyType)));
+
+    return { rows, totals: totals(rows), summary: summarise(rows), options };
   }
 }

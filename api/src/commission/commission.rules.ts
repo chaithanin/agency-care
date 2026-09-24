@@ -392,6 +392,70 @@ export type CommissionTotals = {
   byStatus: Record<string, number>;
 };
 
+// ── The summary on the Commission page (PR 4) ──────────────────────────────
+
+export type SummaryRow = {
+  amount: number;
+  status: string;
+  lineKind?: string | null;
+  projectName?: string | null;
+  agencyId?: string | null;
+  agencyName?: string | null;
+  agencyType?: string | null;
+  calculatedAt: Date | string;
+};
+
+export type Bucket = { key: string; label: string; amount: number; count: number };
+
+export type CommissionSummary = {
+  /** Approved (or pending payment) but not yet paid — what the company still owes. */
+  outstanding: number;
+  /** Cash Bonus lines, owed or paid (not cancelled / rejected / reversed). */
+  cashBonus: number;
+  byProject: Bucket[];
+  byAgency: Bucket[];
+  byAgencyType: Bucket[];
+  /** Calendar months in Bangkok time, oldest first. */
+  byMonth: Bucket[];
+};
+
+const NOT_OWED = ['cancelled', 'rejected', 'reversed'];
+const AGENCY_TYPE_NAME: Record<string, string> = { company: 'Company', freelance: 'Freelance' };
+
+function bucketise(rows: SummaryRow[], keyOf: (r: SummaryRow) => [string, string]): Bucket[] {
+  const m = new Map<string, Bucket>();
+  for (const r of rows) {
+    const [key, label] = keyOf(r);
+    const b = m.get(key) ?? { key, label, amount: 0, count: 0 };
+    b.amount = round2(b.amount + round2(r.amount));
+    b.count += 1;
+    m.set(key, b);
+  }
+  return [...m.values()];
+}
+
+/**
+ * The breakdowns shown above the Commission list. Built from exactly the rows the list shows (same
+ * filters), so the tiles, the breakdowns and the table always agree. Money that is not owed
+ * (cancelled / rejected / reversed) is left out, as it is from the Total tile.
+ */
+export function summarise(rows: SummaryRow[]): CommissionSummary {
+  const owed = rows.filter((r) => !NOT_OWED.includes(r.status));
+  const byAmount = (a: Bucket, b: Bucket) => b.amount - a.amount || a.label.localeCompare(b.label);
+  const month = (d: Date | string) => {
+    const t = new Date(d).getTime();
+    return Number.isFinite(t) ? new Date(t + 7 * 3600 * 1000).toISOString().slice(0, 7) : 'Unknown';
+  };
+  return {
+    outstanding: round2(owed.filter((r) => r.status === 'approved' || r.status === 'ready_for_payment').reduce((s, r) => s + r.amount, 0)),
+    cashBonus: round2(owed.filter((r) => r.lineKind === 'cash_bonus').reduce((s, r) => s + r.amount, 0)),
+    byProject: bucketise(owed, (r) => [r.projectName || '—', r.projectName || 'No project']).sort(byAmount),
+    byAgency: bucketise(owed, (r) => [r.agencyId || '—', r.agencyName || 'No agency']).sort(byAmount),
+    byAgencyType: bucketise(owed, (r) => [r.agencyType || '—', AGENCY_TYPE_NAME[r.agencyType ?? ''] ?? 'Type not set']).sort(byAmount),
+    byMonth: bucketise(owed, (r) => [month(r.calculatedAt), month(r.calculatedAt)]).sort((a, b) => a.key.localeCompare(b.key)),
+  };
+}
+
 /**
  * The four tiles on the sheet. Cancelled and reversed entries leave the total — the money is not
  * owed — but a reversal keeps its own line so the history stays readable.
