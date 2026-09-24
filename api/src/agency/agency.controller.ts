@@ -222,7 +222,7 @@ export class AgencyController {
   @Roles('admin', 'closer')
   @Post()
   create(@CurrentUser() user: RequestUser, @Body() dto: CreateAgencyDto) {
-    return this.service.create(dto, user.id);
+    return this.service.create(dto, user.id, user);
   }
 
   @Roles('manager', 'super_admin', 'admin')

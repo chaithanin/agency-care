@@ -2115,6 +2115,53 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // ── Gallery Appointments · PR 3 — the office visit an arrival creates ──
     await this.ensureArrivalColumns();
+
+    // ── Commission · PR 1 — agency type + contract rate, company defaults, rate history ──
+    await this.ensureAgencyCommissionRate();
+  }
+
+  /**
+   * Commission PR 1 (owner's rule, 2026-09-24): the rate is agreed per agency.
+   *   agencies.agency_type          company | freelance, NULL until someone sets it (no backfill)
+   *   agencies.commission_rate_pct  contract rate; NULL = follows the company default for its type
+   *   commission_settings           one row: Company 8%, Freelance 3% (editable by an administrator)
+   *   commission_rate_changes       append-only history of every change to the above
+   * Additive only: no existing column is changed, nothing is backfilled, no FK to an existing table.
+   *
+   * To undo: roll the container back — nothing reads these. Or:
+   *   ALTER TABLE "agencies" DROP COLUMN "agency_type", DROP COLUMN "commission_rate_pct";
+   *   DROP TABLE "commission_rate_changes"; DROP TABLE "commission_settings";
+   */
+  private async ensureAgencyCommissionRate() {
+    const stmts = [
+      `ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "agency_type" TEXT`,
+      `ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "commission_rate_pct" DOUBLE PRECISION`,
+      `CREATE TABLE IF NOT EXISTS "commission_settings" (
+        "id" TEXT PRIMARY KEY DEFAULT 'singleton',
+        "company_default_pct" DOUBLE PRECISION NOT NULL DEFAULT 8,
+        "freelance_default_pct" DOUBLE PRECISION NOT NULL DEFAULT 3,
+        "updated_by_id" TEXT,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `INSERT INTO "commission_settings" ("id") VALUES ('singleton') ON CONFLICT ("id") DO NOTHING`,
+      `CREATE TABLE IF NOT EXISTS "commission_rate_changes" (
+        "id" TEXT PRIMARY KEY,
+        "scope" TEXT NOT NULL,
+        "agency_id" TEXT,
+        "field" TEXT NOT NULL,
+        "from_value" TEXT,
+        "to_value" TEXT,
+        "changed_by_id" TEXT,
+        "changed_by_name" TEXT,
+        "changed_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "commission_rate_changes_agency_id_changed_at_idx" ON "commission_rate_changes"("agency_id", "changed_at")`,
+      `CREATE INDEX IF NOT EXISTS "commission_rate_changes_scope_changed_at_idx" ON "commission_rate_changes"("scope", "changed_at")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`agency commission rate: ${(e as Error).message}`));
+    }
+    this.logger.log('Agency commission rate ready');
   }
 
   /**
