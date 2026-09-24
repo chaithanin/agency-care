@@ -14,6 +14,7 @@ import {
   ACTIONS, BASIS_LABEL, RECIPIENT_LABEL, REASON_REQUIRED, commissionApi,
   type BasisType, type CommissionAction, type CommissionEntry, type CommissionEvent,
   type DealCommissions, type RecipientType,
+  commissionActionLabel, commissionStatusLabel,
 } from '../api/commission';
 import { errMsg } from '../api/client';
 import { formatDate, formatMoney } from '../utils/format';
@@ -237,7 +238,7 @@ export default function DealCommissionPanel({ dealId, canReview = false, canAppr
                     <TableCell align="right" sx={{ fontWeight: 700, color: e.amount < 0 ? 'error.main' : 'inherit' }}>
                       {formatMoney(e.amount)}
                     </TableCell>
-                    <TableCell><Chip size="small" label={statusLabel(e.status)} color={statusColor(e.status)} /></TableCell>
+                    <TableCell><Chip size="small" label={commissionStatusLabel(e.status)} color={statusColor(e.status)} /></TableCell>
                     {(canReview || canApprove) && (
                       <TableCell align="right">
                         <Stack direction="row" spacing={0.25} justifyContent="flex-end">
@@ -265,11 +266,11 @@ export default function DealCommissionPanel({ dealId, canReview = false, canAppr
                           {(history[e.id] ?? []).map((h) => (
                             <Stack key={h.id} direction="row" spacing={1.5} sx={{ py: 0.5, borderBottom: '1px dashed', borderColor: 'divider' }}>
                               <Typography variant="body2" sx={{ minWidth: 150 }} color="text.secondary">{formatDate(h.createdAt)}</Typography>
-                              <Typography variant="body2" fontWeight={600} sx={{ minWidth: 110 }}>{statusLabel(h.action)}</Typography>
+                              <Typography variant="body2" fontWeight={600} sx={{ minWidth: 110 }}>{commissionActionLabel(h.action)}</Typography>
                               <Typography variant="body2" sx={{ flex: 1 }}>
                                 {h.oldAmount != null && h.newAmount != null && h.oldAmount !== h.newAmount
                                   ? `${formatMoney(h.oldAmount)} → ${formatMoney(h.newAmount)}`
-                                  : h.toStatus ? statusLabel(h.toStatus) : ''}
+                                  : h.toStatus ? commissionStatusLabel(h.toStatus) : ''}
                                 {h.reason ? ` · ${h.reason}` : ''}
                               </Typography>
                               <Typography variant="body2" color="text.secondary">{h.actorName}</Typography>

@@ -2118,6 +2118,27 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // ── Commission · PR 1 — agency type + contract rate, company defaults, rate history ──
     await this.ensureAgencyCommissionRate();
+
+    // ── Commission · PR 2 — the rate a deal was pre-filled with ──
+    await this.ensureDealRatePrefill();
+  }
+
+  /**
+   * Commission PR 2: two nullable columns on `bookings` recording the agency rate the system filled in
+   * and its source. Existing deals keep NULL (owner: existing entries are left exactly as they are).
+   *
+   * To undo: roll the container back — or
+   *   ALTER TABLE "bookings" DROP COLUMN "commission_pct_prefill", DROP COLUMN "commission_pct_prefill_source";
+   */
+  private async ensureDealRatePrefill() {
+    const stmts = [
+      `ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "commission_pct_prefill" DOUBLE PRECISION`,
+      `ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "commission_pct_prefill_source" TEXT`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`deal rate prefill: ${(e as Error).message}`));
+    }
+    this.logger.log('Deal commission prefill columns ready');
   }
 
   /**

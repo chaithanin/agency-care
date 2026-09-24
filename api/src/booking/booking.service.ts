@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { MERGED_STAGE } from '../common/report-status-stage';
 import { RequestUser } from '../common/current-user.decorator';
@@ -6,6 +6,7 @@ import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { StorageService, UploadFile } from '../storage/storage.service';
 import { CommissionService } from '../commission/commission.service';
+import { CommissionSettingsService } from '../commission/commission-settings.service';
 
 // ลำดับ workflow: reserve → booking → deposit → contract → transfer → completed
 // Phase 1: 'reserve' merged into 'holding_reservation' (the sub status says which it is).
@@ -21,6 +22,8 @@ export class BookingService {
     private readonly realtime: RealtimeGateway,
     private readonly storage: StorageService,
     private readonly commission: CommissionService,
+    // optional only for bare unit tests; always present in the app
+    @Optional() private readonly rates?: CommissionSettingsService,
   ) {}
 
   // ── HR-00047: Price List PDF files (versioned) ──
@@ -117,9 +120,14 @@ export class BookingService {
   async create(user: RequestUser, body: Record<string, unknown>) {
     const bookingNo = await this.genBookingNo();
     const num = (v: unknown) => (v === '' || v == null ? null : Number(v));
+    // Commission PR 2: fill in the agency's rate (a rate sent with the booking wins)
+    const prefill = (await this.rates?.prefillForAgency((body.agencyId as string) || null).catch(() => null)) ?? null;
     const b = await this.prisma.booking.create({
       data: {
         bookingNo,
+        commissionPct: num(body.commissionPct) ?? prefill?.ratePct ?? null,
+        commissionPctPrefill: prefill?.ratePct ?? null,
+        commissionPctPrefillSource: prefill?.source ?? null,
         // a booking is a Reservation: it lands on the merged stage carrying that sub status,
         // so it still appears on the board and still counts as Reservation in every report
         status: (body.status as string) || MERGED_STAGE,

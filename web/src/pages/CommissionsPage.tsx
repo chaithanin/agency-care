@@ -8,7 +8,7 @@ import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import {
-  BASIS_LABEL, RECIPIENT_LABEL, commissionApi,
+  BASIS_LABEL, RECIPIENT_LABEL, commissionApi, commissionStatusLabel,
   type BasisType, type CommissionListRow, type CommissionTotals, type RecipientType,
 } from '../api/commission';
 import { errMsg } from '../api/client';
@@ -117,7 +117,7 @@ export default function CommissionsPage() {
           onChange={(e) => { setStatus(e.target.value); pg.setPage(0); }}
         >
           <MenuItem value="">All</MenuItem>
-          {STATUSES.map((s) => <MenuItem key={s} value={s}>{statusLabel(s)}</MenuItem>)}
+          {STATUSES.map((s) => <MenuItem key={s} value={s}>{commissionStatusLabel(s)}</MenuItem>)}
         </TextField>
         <TextField select size="small" label="Recipient" value={recipientType} sx={{ minWidth: 160 }}
           onChange={(e) => { setRecipientType(e.target.value); pg.setPage(0); }}
@@ -161,7 +161,7 @@ export default function CommissionsPage() {
                   <TableCell align="right" sx={{ fontWeight: 700, color: r.amount < 0 ? 'error.main' : 'inherit' }}>
                     {formatMoney(r.amount)}
                   </TableCell>
-                  <TableCell><Chip size="small" label={statusLabel(r.status)} color={statusColor(r.status)} /></TableCell>
+                  <TableCell><Chip size="small" label={commissionStatusLabel(r.status)} color={statusColor(r.status)} /></TableCell>
                   <TableCell>{formatDate(r.calculatedAt)}</TableCell>
                 </TableRow>
               ))}

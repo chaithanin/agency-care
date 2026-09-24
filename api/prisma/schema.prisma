@@ -2861,6 +2861,11 @@ model Booking {
   objection          String? // ข้อโต้แย้ง/เหตุผลที่ยังไม่จอง
   nextFollowUpAt     DateTime? @map("next_follow_up_at") // Next Action (upcoming/overdue)
   commissionPct      Float?    @map("commission_pct")
+  /// Commission PR 2: the agency rate the system filled in when the deal was created (or its agency
+  /// changed), and where it came from: contract | default | expired_default. commission_pct differing
+  /// from it = changed by hand (who/when is in the deal's audit log).
+  commissionPctPrefill       Float?  @map("commission_pct_prefill")
+  commissionPctPrefillSource String? @map("commission_pct_prefill_source")
   cashback           Float?
   cashBonus          Float?    @map("cash_bonus")
   // Phase 3 — the commission basis. `promotion` above stays free text and is not touched; the

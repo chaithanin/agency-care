@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import {
   MERGED_STAGE, RS_TO_STAGE, bucketForStage, isSubStatus, needsSubStatus, normaliseStageFilter,
   reportStatusForStage, subStatusForReportStatus,
@@ -13,6 +13,7 @@ import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { NotificationService } from '../notification/notification.service';
 import { CommissionService } from '../commission/commission.service';
+import { CommissionSettingsService } from '../commission/commission-settings.service';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
 
 // Google Apps Script Web App ของ CTN Booking (อ่าน/เขียน Google Sheet) — public URL, ตั้ง env override ได้
@@ -32,6 +33,8 @@ export class DealsService {
     private realtime: RealtimeGateway,
     private notify: NotificationService,
     private commission: CommissionService,
+    // optional only for bare unit tests; always present in the app
+    @Optional() private rates?: CommissionSettingsService,
   ) {}
 
   private isManager(user: RequestUser) {
@@ -635,10 +638,18 @@ export class DealsService {
     const stage = await this.prisma.dealStage.findUnique({ where: { key: stageKey } });
     if (!stage) throw new BadRequestException(`Unknown stage "${stageKey}"`);
 
+    // Commission PR 2: the agency's rate is filled in (contract rate, or the Company/Freelance default);
+    // a rate typed on the form wins. Legacy imports never come through here, so they are not filled.
+    const typedPct = num(dto.commissionPct);
+    const prefill = (await this.rates?.prefillForAgency(str(dto.agencyId)).catch(() => null)) ?? null;
+
     const bookingNo = await this.genBookingNo();
     const created = await this.prisma.booking.create({
       data: {
         bookingNo,
+        commissionPct: typedPct ?? prefill?.ratePct ?? null,
+        commissionPctPrefill: prefill?.ratePct ?? null,
+        commissionPctPrefillSource: prefill?.source ?? null,
         status: stageKey,
         stageChangedAt: new Date(),
         reportStatus: str(dto.reportStatus),
@@ -1661,6 +1672,18 @@ export class DealsService {
     if (this.isManager(user)) {
       set('saleId', str(dto.saleId));
       set('agencyId', str(dto.agencyId));
+    }
+    // Commission PR 2: moving the deal to another agency re-fills the rate from the new agency — but only
+    // while the rate is still the one the system filled in (or empty). A rate typed by hand is kept.
+    if (changes.includes('agencyId') && this.rates) {
+      const p = await this.rates.prefillForAgency(data.agencyId as string | null).catch(() => null);
+      data.commissionPctPrefill = p?.ratePct ?? null;
+      data.commissionPctPrefillSource = p?.source ?? null;
+      const stillFilledIn = before.commissionPct == null || before.commissionPct === before.commissionPctPrefill;
+      if (stillFilledIn && !changes.includes('commissionPct') && (before.commissionPct ?? null) !== (p?.ratePct ?? null)) {
+        data.commissionPct = p?.ratePct ?? null;
+        changes.push('commissionPct');
+      }
     }
 
     // Nationality + Language live on the linked customer (edited here in the deal dialog). Write them

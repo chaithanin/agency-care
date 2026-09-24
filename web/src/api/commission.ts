@@ -31,12 +31,37 @@ export const ACTIONS = {
   reject: 'Reject',
   hold: 'Put on hold',
   release: 'Take off hold',
-  ready: 'Ready for payment',
+  ready: 'Move to Pending Payment',
   pay: 'Record payment',
   cancel: 'Cancel',
   reverse: 'Reverse',
 } as const;
 export type CommissionAction = keyof typeof ACTIONS;
+
+/**
+ * What people see for each status (owner, 2026-09-24). Only the words changed — the stored keys stay
+ * `calculated` and `ready_for_payment`, so no saved entry, filter or report is touched.
+ */
+export const COMMISSION_STATUS_LABEL: Record<string, string> = {
+  calculated: 'Draft',
+  pending_approval: 'Pending Approval',
+  approved: 'Approved',
+  ready_for_payment: 'Pending Payment',
+  paid: 'Paid',
+  rejected: 'Rejected',
+  on_hold: 'On Hold',
+  reversed: 'Reversed',
+  cancelled: 'Cancelled',
+};
+export function commissionStatusLabel(status?: string | null): string {
+  if (!status) return '—';
+  return COMMISSION_STATUS_LABEL[status] ?? status.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+/** History rows name the action taken; show it the way the buttons do. */
+export function commissionActionLabel(action?: string | null): string {
+  if (!action) return '—';
+  return (ACTIONS as Record<string, string>)[action] ?? commissionStatusLabel(action);
+}
 
 /** Actions the server refuses without a written reason. */
 export const REASON_REQUIRED: CommissionAction[] = ['reject', 'hold', 'cancel', 'reverse'];
