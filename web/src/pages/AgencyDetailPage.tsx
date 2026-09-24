@@ -20,6 +20,7 @@ import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import AgencyPromotionsTab from '../components/promotion/AgencyPromotionsTab';
 import AgencyVisitsTab from '../components/AgencyVisitsTab';
 import AgencyLastVisitCard from '../components/AgencyLastVisitCard';
+import AgencyRateCard from '../components/AgencyRateCard';
 import { formatDate as fmtDate, formatMoney } from '../utils/format';
 import { statusColor, statusLabel } from '../utils/status';
 
@@ -93,6 +94,8 @@ export default function AgencyDetailPage() {
                   <Row label="Verification" value={a.verificationStatus} />
                   <Row label="Agreement active" value={yn(a.agreementActive)} />
                   <Row label="Agreement expiry" value={a.agreementExpiry ? fmtDate(a.agreementExpiry) : undefined} />
+                  <Row label="Agency type" value={a.agencyType === 'company' ? 'Company' : a.agencyType === 'freelance' ? 'Freelance' : undefined} />
+                  <Row label="Commission rate" value={a.commissionRatePct != null ? `${a.commissionRatePct}% (contract)` : a.agencyType ? 'Company default' : undefined} />
                   <Row label="Agency score" value={a.agencyScoreNum ?? a.agencyScore} />
                   <Row label="Level" value={a.level} />
                   <Row label="Tier" value={a.tier} />
@@ -237,8 +240,15 @@ function AgencyCommissionTab({ agencyId }: { agencyId: string }) {
     api.get(`/agencies/${agencyId}/commissions`).then((r) => setRows(r.data ?? [])).catch(() => setRows([]));
   }, [agencyId]);
   if (!rows) return <Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress size={24} /></Box>;
-  if (!rows.length) return <Typography variant="body2" color="text.secondary">No commission or bonus entries.</Typography>;
+  if (!rows.length) return (
+    <>
+      <AgencyRateCard agencyId={agencyId} />
+      <Typography variant="body2" color="text.secondary">No commission or bonus entries.</Typography>
+    </>
+  );
   return (
+    <>
+    <AgencyRateCard agencyId={agencyId} />
     <TableContainer sx={{ overflowX: 'auto' }}>
     <Table size="small">
       <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}>
@@ -256,6 +266,7 @@ function AgencyCommissionTab({ agencyId }: { agencyId: string }) {
       </TableBody>
     </Table>
     </TableContainer>
+    </>
   );
 }
 

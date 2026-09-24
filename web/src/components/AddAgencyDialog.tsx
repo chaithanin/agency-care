@@ -22,6 +22,7 @@ import {
   FormGroup,
   FormHelperText,
   FormLabel,
+  InputAdornment,
   MenuItem,
   Radio,
   RadioGroup,
@@ -135,6 +136,9 @@ const emptyForm = {
   agreementActive: false,
   agreementStartDate: '',
   agreementExpiry: '',
+  // Commission (owner's rule 2026-09-24): '' type = not set; '' rate = the company default for the type
+  agencyType: '',
+  commissionRatePct: '',
   // Section 3 — Sales
   isNewAgency: false,
   sellsOurProjects: false,
@@ -337,6 +341,37 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
   }, []);
 
   // Assigned seller (AgencyAssignment) — sales + closer
+  // Commission rate defaults (8% Company / 3% Freelance) and whether this person may change the rate.
+  // The server decides both; the form only mirrors them.
+  const [rateCfg, setRateCfg] = useState<{ companyDefaultPct: number; freelanceDefaultPct: number; canEditAgencyRates: boolean } | null>(null);
+  // Until the person types in the rate box, it shows the default for the chosen type.
+  const [rateTouched, setRateTouched] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    setRateTouched(false);
+    api.get('/commission-settings').then((r) => setRateCfg(r.data)).catch(() => setRateCfg(null));
+  }, [open]);
+  const canRate = !!rateCfg?.canEditAgencyRates;
+  const typeDefault = form.agencyType === 'company' ? rateCfg?.companyDefaultPct
+    : form.agencyType === 'freelance' ? rateCfg?.freelanceDefaultPct : undefined;
+  const rateShown = form.commissionRatePct !== '' || rateTouched ? form.commissionRatePct : (typeDefault != null ? String(typeDefault) : '');
+  /** What is saved: null = follows the default for the type; a number = this agency's contract rate. */
+  const rateToSave = (): number | null => {
+    if (!form.agencyType || rateShown.trim() === '') return null;
+    const n = Math.round(Number(rateShown) * 100) / 100;
+    return typeDefault != null && n === typeDefault ? null : n;
+  };
+  const typeLabel = form.agencyType === 'company' ? 'Company' : form.agencyType === 'freelance' ? 'Freelance' : '';
+  const rateHelper = (() => {
+    if (!form.agencyType) return canRate ? 'Choose the agency type first' : 'Agency type not set yet';
+    const n = rateShown.trim() === '' ? null : Number(rateShown);
+    const isDefault = n === null || (typeDefault != null && n === typeDefault);
+    const base = isDefault
+      ? `${typeLabel} default${typeDefault != null ? ` (${typeDefault}%)` : ''}`
+      : `Contract rate — the ${typeLabel} default is ${typeDefault ?? '?'}%. Used for new deals while the agreement is in force.`;
+    return canRate ? base : `${base} · set by a manager or an administrator`;
+  })();
+
   const [sellers, setSellers] = useState<EmpOpt[]>([]);
   const [sellerId, setSellerId] = useState('');
   const origSellerRef = useRef('');
@@ -370,6 +405,9 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
         // #2 — date columns come back as ISO timestamps; <input type="date"> ต้องการ YYYY-MM-DD ไม่งั้นแสดง mm/dd/yyyy ว่าง
         agreementStartDate: (editFor.agreementStartDate ?? '').slice(0, 10),
         agreementExpiry: (editFor.agreementExpiry ?? '').slice(0, 10),
+        agencyType: (editFor as { agencyType?: string | null }).agencyType ?? '',
+        commissionRatePct: (editFor as { commissionRatePct?: number | null }).commissionRatePct != null
+          ? String((editFor as { commissionRatePct?: number | null }).commissionRatePct) : '',
         sellsOurProjects: editFor.sellsOurProjects ?? false,
         lastSaleDate: (editFor.lastSaleDate ?? '').slice(0, 10),
         lastUnitsSold: editFor.lastUnitsSold != null ? String(editFor.lastUnitsSold) : '',
@@ -535,6 +573,14 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       setError(`These numbers cannot be negative: ${negative.join(' · ')}`);
       return;
     }
+    if (canRate && form.agencyType && rateShown.trim() !== '') {
+      const n = Number(rateShown);
+      if (!Number.isFinite(n) || n <= 0 || n > 100) {
+        setOpenMap((p) => ({ ...p, 2: true }));
+        setError('Commission rate must be more than 0% and at most 100% (Section 2).');
+        return;
+      }
+    }
     setSaving(true);
     setError('');
 
@@ -555,6 +601,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       agreementActive: form.agreementStartDate || form.agreementExpiry ? true : form.agreementActive,
       agreementStartDate: form.agreementStartDate || undefined,
       agreementExpiry: form.agreementExpiry || undefined,
+      // Only sent by someone allowed to change them — anyone else's save leaves them untouched.
+      ...(canRate ? { agencyType: form.agencyType || null, commissionRatePct: rateToSave() } : {}),
       isNewAgency: form.isNewAgency,
       officeType: form.officeType || undefined,
       photos: form.photos,
@@ -875,6 +923,35 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   size="small"
                   InputLabelProps={{ shrink: true }}
                   helperText="Auto = start date + 6 months (editable)"
+                  sx={{ flex: 1 }}
+                />
+              </Stack>
+
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mt: 2 }}>
+                <TextField
+                  select
+                  label="Agency Type"
+                  value={form.agencyType}
+                  onChange={(e) => setStr('agencyType', e.target.value)}
+                  size="small"
+                  disabled={!canRate}
+                  helperText="Decides the default commission rate"
+                  sx={{ flex: 1 }}
+                >
+                  <MenuItem value=""><em>Not set</em></MenuItem>
+                  <MenuItem value="company">Company</MenuItem>
+                  <MenuItem value="freelance">Freelance</MenuItem>
+                </TextField>
+                <TextField
+                  label="Commission Rate"
+                  type="number"
+                  value={rateShown}
+                  onChange={(e) => { setRateTouched(true); setStr('commissionRatePct', e.target.value); }}
+                  size="small"
+                  disabled={!canRate || !form.agencyType}
+                  InputProps={{ endAdornment: <InputAdornment position="end">%</InputAdornment> }}
+                  inputProps={{ min: 0.01, max: 100, step: 0.01 }}
+                  helperText={rateHelper}
                   sx={{ flex: 1 }}
                 />
               </Stack>

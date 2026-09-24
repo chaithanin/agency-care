@@ -10,6 +10,7 @@ import { CreateAgencyDto, UpdateAgencyDto } from './dto/agency.dto';
 import { RequestUser } from '../common/current-user.decorator';
 import { CtnOutboxService } from '../integration/ctn-outbox.service';
 import { toCtnAgencyData, isSuspendedStatus } from '../integration/ctn-mapping';
+import { agencyRateChanges, canSetAgencyRate, readAgencyRateInput, RateChangeRow } from '../commission/agency-rate.rules';
 
 // เลขผู้เสียภาษี/บัตรประชาชน → เก็บ/เทียบแบบไม่มีขีดหรือเว้นวรรค
 function normAgencyTaxId(v?: string | null): string {
@@ -331,7 +332,8 @@ export class AgencyService {
     return { agencyId: id, name: a.name, complete: missing.length === 0, missing };
   }
 
-  async create(dto: CreateAgencyDto, userId?: string) {
+  async create(dto: CreateAgencyDto, userId?: string, user?: RequestUser) {
+    const rate = this.checkAgencyRate(dto, { agencyType: null, commissionRatePct: null }, user);
     // code ว่างได้ → gen ให้อัตโนมัติ (ไม่ชนกับ code เดิม)
     const code = dto.code?.trim() || `AG${Date.now().toString().slice(-8)}`;
     const dup = await this.prisma.agency.findUnique({ where: { code } });
@@ -369,6 +371,7 @@ export class AgencyService {
       data: { userId, action: 'create', entity: 'agency', entityId: agency.id,
         metadata: { after: { name: agency.name, code: agency.code } } },
     });
+    await this.logAgencyRateChanges(agency.id, rate, user);
     const score = calcAgencyScore(dto.totalUnitsSold ?? 0);
     if (score !== 'D') {
       await this.prisma.agency.update({ where: { id: agency.id }, data: { agencyScore: score } });
@@ -519,6 +522,7 @@ export class AgencyService {
   async update(id: string, dto: UpdateAgencyDto, userId?: string, user?: RequestUser) {
     await this.assertCanEditAgency(id, user);
     const before = await this.get(id);
+    const rate = this.checkAgencyRate(dto, before, user);
     if (dto.totalUnitsSold !== undefined) {
       dto.agencyScore = calcAgencyScore(dto.totalUnitsSold);
     }
@@ -551,8 +555,56 @@ export class AgencyService {
           metadata: { before: beforeSnap, after: afterSnap, changes } },
       });
     }
+    await this.logAgencyRateChanges(id, rate, user);
     this.notifyCtn('agency.updated', after);
     return after;
+  }
+
+  /**
+   * Agency type + contract commission rate (Commission PR 1, owner's rule 2026-09-24).
+   * Reads and normalises the two fields in place on `dto`. Only a manager or an administrator may
+   * change them; anyone else saving the form without changing them is not refused (the fields are
+   * simply left as they were). A contract rate needs a type, because the type decides the default
+   * the rate falls back to when the agreement expires.
+   */
+  private checkAgencyRate(
+    dto: CreateAgencyDto | UpdateAgencyDto,
+    before: { agencyType?: string | null; commissionRatePct?: number | null },
+    user?: RequestUser,
+  ): RateChangeRow[] {
+    const body = dto as unknown as Record<string, unknown>;
+    const input = readAgencyRateInput(body);
+    if (!input.present) return [];
+    if (input.error) throw new BadRequestException(input.error);
+    const next = {
+      agencyType: input.agencyType !== undefined ? input.agencyType : before.agencyType ?? null,
+      commissionRatePct: input.commissionRatePct !== undefined ? input.commissionRatePct : before.commissionRatePct ?? null,
+    };
+    const changes = agencyRateChanges(before, next);
+    if (!changes.length) {
+      delete body.agencyType;
+      delete body.commissionRatePct;
+      return [];
+    }
+    if (!canSetAgencyRate(user?.role)) {
+      throw new ForbiddenException("Only a manager or an administrator can change an agency's type or commission rate.");
+    }
+    if (next.commissionRatePct !== null && !next.agencyType) {
+      throw new BadRequestException('Set the agency type (Company or Freelance) before giving it a contract commission rate.');
+    }
+    body.agencyType = next.agencyType;
+    body.commissionRatePct = next.commissionRatePct;
+    return changes;
+  }
+
+  private async logAgencyRateChanges(agencyId: string, rows: RateChangeRow[], user?: RequestUser) {
+    if (!rows.length) return;
+    await this.prisma.commissionRateChange.createMany({
+      data: rows.map((r) => ({
+        scope: 'agency', agencyId, field: r.field, fromValue: r.fromValue, toValue: r.toValue,
+        changedById: user?.id ?? null, changedByName: user?.name ?? null,
+      })),
+    });
   }
 
   async getContractExpiryAlerts(): Promise<{ agencyId: string; name: string; expiry: Date; daysLeft: number }[]> {

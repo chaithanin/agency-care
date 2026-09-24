@@ -14,6 +14,7 @@ import {
 import { errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import DealCommissionPanel from '../components/DealCommissionPanel';
+import CommissionDefaultsCard from '../components/CommissionDefaultsCard';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import TablePager from '../components/TablePager';
@@ -102,6 +103,8 @@ export default function CommissionsPage() {
         <Grid item xs={6} md={3}><Tile label="Pending" value={formatMoney(totals.pending)} tone="warning.main" /></Grid>
         <Grid item xs={6} md={3}><Tile label="Paid" value={formatMoney(totals.paid)} tone="success.main" /></Grid>
       </Grid>
+
+      <CommissionDefaultsCard />
 
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mb: 1.5 }}>
         <TextField

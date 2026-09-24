@@ -4,6 +4,7 @@ import {
   IsDateString,
   IsEmail,
   IsEnum,
+  IsIn,
   IsInt,
   IsLatitude,
   IsLongitude,
@@ -153,6 +154,15 @@ export class CreateAgencyDto {
   @IsOptional()
   @IsDateString()
   agreementExpiry?: string;
+
+  // Commission (PR 1): validated and permission-checked in AgencyService.checkAgencyRate
+  @IsOptional()
+  @IsIn(['company', 'freelance'])
+  agencyType?: string | null;
+
+  @IsOptional()
+  @IsNumber()
+  commissionRatePct?: number | null;
 
   // Sales performance
   @IsOptional()

@@ -344,6 +344,10 @@ model Agency {
   agreementActive    Boolean?  @default(false) @map("agreement_active")
   agreementStartDate DateTime? @map("agreement_start_date") @db.Date
   agreementExpiry    DateTime? @map("agreement_expiry") @db.Date
+  /// company | freelance — NULL until someone sets it (no guessing for existing agencies)
+  agencyType         String?   @map("agency_type")
+  /// Contract commission rate %. NULL = follows the company default for its type (see commission_settings)
+  commissionRatePct  Float?    @map("commission_rate_pct")
 
   // ผลการขาย
   sellsOurProjects Boolean?  @map("sells_our_projects")
@@ -4919,4 +4923,34 @@ model DealCommissionEvent {
   @@index([commissionId, createdAt])
   @@index([bookingId])
   @@map("deal_commission_events")
+}
+
+// ── Agency commission rate (2026-09-24) ─────────────────────────────────────
+// The company's default rate per agency type. One row, id = singleton.
+model CommissionSetting {
+  id                  String   @id @default("singleton")
+  companyDefaultPct   Float    @default(8) @map("company_default_pct")
+  freelanceDefaultPct Float    @default(3) @map("freelance_default_pct")
+  updatedById         String?  @map("updated_by_id")
+  updatedAt           DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@map("commission_settings")
+}
+
+// Every change to an agency's type/rate and to the company defaults. Append-only; no FKs to
+// existing tables (an agency's history is read by agency_id).
+model CommissionRateChange {
+  id            String   @id @default(cuid())
+  scope         String // agency | company_default
+  agencyId      String?  @map("agency_id")
+  field         String // agency_type | commission_rate_pct | company_default_pct | freelance_default_pct
+  fromValue     String?  @map("from_value")
+  toValue       String?  @map("to_value")
+  changedById   String?  @map("changed_by_id")
+  changedByName String?  @map("changed_by_name")
+  changedAt     DateTime @default(now()) @map("changed_at")
+
+  @@index([agencyId, changedAt])
+  @@index([scope, changedAt])
+  @@map("commission_rate_changes")
 }
