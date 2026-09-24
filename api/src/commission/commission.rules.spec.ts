@@ -90,13 +90,14 @@ describe('promotion value is a breakdown, not one number', () => {
     expect(b.undecided[0].reason).toMatch(/Nobody has decided/);
   });
 
-  it('seeds the flag from the promotion type, leaving three for a person to answer', () => {
+  it('seeds the flag from the promotion type (owner, 2026-09-24); only Custom is asked each time', () => {
     expect(reducesBasisForType('cash_back')).toBe(true);
-    expect(reducesBasisForType('cash_bonus')).toBe(true);
+    // a Cash Bonus is paid to the agency on top of its commission — not a price cut
+    expect(reducesBasisForType('cash_bonus')).toBe(false);
     expect(reducesBasisForType('additional_commission')).toBe(false);
     expect(reducesBasisForType('fixed_commission')).toBe(false);
-    expect(reducesBasisForType('marketing_support')).toBeNull();
-    expect(reducesBasisForType('special_unit')).toBeNull();
+    expect(reducesBasisForType('marketing_support')).toBe(false);
+    expect(reducesBasisForType('special_unit')).toBe(false);
     expect(reducesBasisForType('custom')).toBeNull();
     expect(reducesBasisForType(null)).toBeNull();
   });
@@ -135,14 +136,15 @@ describe('the workflow', () => {
     expect(actionError('reverse', { status: 'paid' }, { ...admin, reason: 'deal cancelled' })).toBeNull();
   });
 
-  it('blocks editing an approved entry at the rule, not at a button', () => {
+  it('only a Draft can be edited — once submitted it is locked (owner, 2026-09-24)', () => {
     expect(editError({ status: 'approved' }, 'admin')).toMatch(/Issue an adjustment instead/);
-    expect(editError({ status: 'pending_approval' }, 'manager')).toBeNull();
+    expect(editError({ status: 'pending_approval' }, 'manager')).toMatch(/only a Draft can be edited/);
+    expect(editError({ status: 'calculated' }, 'manager')).toBeNull();
   });
 
-  it('recalculates unapproved entries only', () => {
+  it('recalculates Draft entries only', () => {
     expect(isRecalculable('calculated')).toBe(true);
-    expect(isRecalculable('pending_approval')).toBe(true);
+    expect(isRecalculable('pending_approval')).toBe(false);
     expect(isRecalculable('approved')).toBe(false);
     expect(isRecalculable('paid')).toBe(false);
   });

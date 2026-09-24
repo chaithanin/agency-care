@@ -19,6 +19,9 @@ import {
   editError,
   entryAmount,
   isRecalculable,
+  adjustError,
+  allowedActions,
+  isEditable,
   netPrice,
   reducesBasisForType,
   round2,
@@ -115,14 +118,8 @@ export class CommissionService {
         promotionId: null,
         promotionType: 'cash_back',
       },
-      {
-        source: 'deal.cash_bonus',
-        label: 'Cash bonus',
-        amount: round2(deal.cashBonus ?? 0),
-        reducesBasis: storedDecision('deal.cash_bonus') ?? true,
-        promotionId: null,
-        promotionType: 'cash_bonus',
-      },
+      // The deal's Cash Bonus is NOT a line here any more (owner, 2026-09-24): it is paid to the agency on
+      // top of its commission, as its own entry, and never comes out of the basis.
       ...promos.map((p) => ({
         source: `agency_promotion:${p.id}`,
         label: `${p.title}${p.promotionNumber ? ` (${p.promotionNumber})` : ''}`,
@@ -232,7 +229,21 @@ export class CommissionService {
     const stored = this.storedItems(deal);
     const undecided = stored.filter((i) => i.reducesBasis === null && i.amount > 0);
 
+    const role = user?.role ?? '';
+    const live = (e: { status: string; isAdjustment: boolean }) => !['cancelled', 'rejected', 'reversed'].includes(e.status);
+    const bonusOnLines = round2(entries.filter((e) => e.lineKind === 'cash_bonus' && live(e)).reduce((s, e) => s + e.amount, 0));
+    const bonusOnDeal = round2(deal.cashBonus ?? 0);
+
     return {
+      permissions: {
+        canAdd: REVIEW_ROLES.includes(role) || FINANCE_ROLES.includes(role),
+      },
+      cashBonus: {
+        onDeal: bonusOnDeal,
+        onLines: bonusOnLines,
+        // only worth saying once the deal has entries — before that, the line is created at Sold
+        mismatch: entries.length > 0 && bonusOnDeal !== bonusOnLines,
+      },
       deal: {
         id: deal.id,
         bookingNo: deal.bookingNo,
@@ -253,7 +264,12 @@ export class CommissionService {
         promotionStale: snapshotIsStale(stored, { cashback: deal.cashback, cashBonus: deal.cashBonus }),
         netPrice: netPrice(this.money(deal)),
       },
-      entries,
+      entries: entries.map((e) => ({
+        ...e,
+        actions: allowedActions(e, role),
+        canEdit: isEditable(e.status) && (REVIEW_ROLES.includes(role) || FINANCE_ROLES.includes(role)),
+        canAdjust: adjustError(e, role) === null,
+      })),
       totals: totals(entries),
     };
   }
@@ -262,30 +278,43 @@ export class CommissionService {
   async suggestions(dealId: string, user?: RequestUser) {
     if (user) await assertCanSeeDeal(this.prisma, user, dealId);
     const deal = await this.loadDeal(dealId);
-    const [agency, sale, closer, agent, existing] = await Promise.all([
+    // Owner, 2026-09-24: staff commission (seller, closer) is worked out outside the system, so it is
+    // no longer suggested. Existing staff entries stay on the record; they can still be added by hand.
+    const [agency, agent, existing] = await Promise.all([
       deal.agencyId ? this.prisma.agency.findUnique({ where: { id: deal.agencyId }, select: { id: true, name: true } }) : null,
-      deal.saleId ? this.prisma.user.findUnique({ where: { id: deal.saleId }, select: { id: true, name: true } }) : null,
-      deal.closerId ? this.prisma.user.findUnique({ where: { id: deal.closerId }, select: { id: true, name: true } }) : null,
       deal.agencyStaffId ? this.prisma.agencyStaff.findUnique({ where: { id: deal.agencyStaffId }, select: { id: true, name: true } }) : null,
-      this.prisma.dealCommission.findMany({ where: { bookingId: dealId }, select: { recipientType: true, recipientId: true } }),
+      this.prisma.dealCommission.findMany({
+        where: { bookingId: dealId, status: { notIn: ['cancelled', 'rejected', 'reversed'] }, isAdjustment: false },
+        select: { recipientType: true, recipientId: true, lineKind: true },
+      }),
     ]);
-    const taken = new Set(existing.map((e) => `${e.recipientType}:${e.recipientId ?? ''}`));
-    const rows = [
-      agency && { recipientType: 'agency' as RecipientType, recipientId: agency.id, recipientName: agency.name, ratePct: deal.commissionPct ?? null },
-      sale && { recipientType: 'seller' as RecipientType, recipientId: sale.id, recipientName: sale.name, ratePct: null },
-      closer && { recipientType: 'closer' as RecipientType, recipientId: closer.id, recipientName: closer.name, ratePct: null },
-      agent && { recipientType: 'agent' as RecipientType, recipientId: agent.id, recipientName: agent.name, ratePct: null },
-    ].filter(Boolean) as { recipientType: RecipientType; recipientId: string; recipientName: string; ratePct: number | null }[];
-
+    const taken = new Set(existing.map((e) => `${e.recipientType}:${e.recipientId ?? ''}:${e.lineKind}`));
+    type Row = {
+      recipientType: RecipientType; recipientId: string; recipientName: string; ratePct: number | null;
+      lineKind: 'commission' | 'cash_bonus'; basisType: BasisType; fixedAmount: number | null;
+    };
+    const rows: Row[] = [];
+    if (agency) {
+      rows.push({ recipientType: 'agency', recipientId: agency.id, recipientName: agency.name, ratePct: deal.commissionPct ?? null,
+        lineKind: 'commission', basisType: DEFAULT_BASIS.agency, fixedAmount: null });
+      if ((deal.cashBonus ?? 0) > 0) {
+        rows.push({ recipientType: 'agency', recipientId: agency.id, recipientName: agency.name, ratePct: null,
+          lineKind: 'cash_bonus', basisType: 'custom', fixedAmount: round2(deal.cashBonus ?? 0) });
+      }
+    }
+    if (agent) {
+      rows.push({ recipientType: 'agent', recipientId: agent.id, recipientName: agent.name, ratePct: null,
+        lineKind: 'commission', basisType: DEFAULT_BASIS.agent, fixedAmount: null });
+    }
     return rows
-      .filter((r) => !taken.has(`${r.recipientType}:${r.recipientId}`))
-      .map((r) => ({ ...r, basisType: DEFAULT_BASIS[r.recipientType], alreadyAdded: false }));
+      .filter((r) => !taken.has(`${r.recipientType}:${r.recipientId}:${r.lineKind}`))
+      .map((r) => ({ ...r, alreadyAdded: false }));
   }
 
   /** The agency entry an agent's percentage runs on — the live one, never a cancelled leftover. */
   private async agencyEntryAmount(dealId: string): Promise<{ id: string; amount: number } | null> {
     const row = await this.prisma.dealCommission.findFirst({
-      where: { bookingId: dealId, recipientType: 'agency', status: { notIn: ['cancelled', 'rejected', 'reversed'] } },
+      where: { bookingId: dealId, recipientType: 'agency', lineKind: 'commission', isAdjustment: false, status: { notIn: ['cancelled', 'rejected', 'reversed'] } },
       orderBy: { calculatedAt: 'asc' },
       select: { id: true, amount: true },
     });
@@ -321,9 +350,14 @@ export class CommissionService {
     for (const r of rows) {
       const recipientName = String(r?.recipientName ?? '').trim();
       if (!recipientName) throw new BadRequestException('Every entry needs a recipient.');
-      const basisType = (['sale_price', 'net_price', 'agency_commission', 'custom'].includes(r?.basisType)
-        ? r.basisType : 'net_price') as BasisType;
-      const ratePct = r?.ratePct === '' || r?.ratePct == null ? null : Number(r.ratePct);
+      const lineKind = r?.lineKind === 'cash_bonus' ? 'cash_bonus' : 'commission';
+      if (lineKind === 'cash_bonus' && r?.recipientType !== 'agency') {
+        throw new BadRequestException('A Cash Bonus is paid to the agency.');
+      }
+      // A Cash Bonus is a fixed amount, on top — never a rate on a basis.
+      const basisType = (lineKind === 'cash_bonus' ? 'custom'
+        : ['sale_price', 'net_price', 'agency_commission', 'custom'].includes(r?.basisType) ? r.basisType : 'net_price') as BasisType;
+      const ratePct = lineKind === 'cash_bonus' || r?.ratePct === '' || r?.ratePct == null ? null : Number(r.ratePct);
       const fixedAmount = r?.fixedAmount === '' || r?.fixedAmount == null ? null : Number(r.fixedAmount);
       if (ratePct == null && fixedAmount == null) {
         throw new BadRequestException(`${recipientName}: give a rate, or a fixed amount.`);
@@ -349,6 +383,7 @@ export class CommissionService {
           fixedAmount,
           amount: calc.amount,
           parentId: calc.parentId,
+          lineKind,
           note: r?.note ?? null,
           createdById: user.id,
         },
@@ -441,11 +476,12 @@ export class CommissionService {
    * original stays exactly as it was approved. Nothing is edited and nothing is deleted.
    */
   async adjust(user: RequestUser, entryId: string, body: any) {
-    if (!FINANCE_ROLES.includes(user.role)) {
-      throw new ForbiddenException('Only an administrator can issue a commission adjustment.');
-    }
     const entry = await this.prisma.dealCommission.findUnique({ where: { id: entryId } });
     if (!entry) throw new NotFoundException('That commission entry no longer exists.');
+    // Owner, 2026-09-24: once submitted an entry is locked; a change is an adjustment — amount, reason,
+    // who and when — which starts as a Draft and goes through approval like any entry.
+    const refusal = adjustError(entry, user.role);
+    if (refusal) throw new ForbiddenException(refusal);
     const reason = String(body?.reason ?? '').trim();
     if (!reason) throw new BadRequestException('Please give the reason for the adjustment.');
 
@@ -466,6 +502,7 @@ export class CommissionService {
         status: 'calculated',
         isAdjustment: true,
         adjustmentOfId: entry.id,
+        lineKind: entry.lineKind,
         note: reason,
         createdById: user.id,
       },
@@ -541,18 +578,21 @@ export class CommissionService {
     const existing = await this.prisma.dealCommission.count({ where: { bookingId: dealId } });
     if (existing) return 0;
     const deal = await this.loadDeal(dealId);
-    if (!deal.agencyId || !(deal.commissionPct != null && deal.commissionPct > 0)) return 0;
+    if (!deal.agencyId) return 0;
     const agency = await this.prisma.agency.findUnique({ where: { id: deal.agencyId }, select: { name: true } });
     if (!agency) return 0;
+    if (!(deal.commissionPct != null && deal.commissionPct > 0)) {
+      return this.createCashBonusLine(dealId, deal, agency.name, user);
+    }
 
-    const calc = await this.computeAmount(dealId, this.money(deal), { basisType: 'sale_price', ratePct: deal.commissionPct });
+    const calc = await this.computeAmount(dealId, this.money(deal), { basisType: 'net_price', ratePct: deal.commissionPct });
     const entry = await this.prisma.dealCommission.create({
       data: {
         bookingId: dealId,
         recipientType: 'agency',
         recipientId: deal.agencyId,
         recipientName: agency.name,
-        basisType: 'sale_price',
+        basisType: 'net_price', // owner, 2026-09-24: agency commission is on the Net Price
         basisAmount: calc.basisAmount,
         ratePct: deal.commissionPct,
         amount: calc.amount,
@@ -562,7 +602,75 @@ export class CommissionService {
     });
     await this.event(entry.id, dealId, 'created', user, { toStatus: 'calculated', newAmount: entry.amount });
     this.logger.log(`Commission entry created for sold deal ${deal.bookingNo}`);
+    return 1 + (await this.createCashBonusLine(dealId, deal, agency.name, user));
+  }
+
+  /** The agency's Cash Bonus as its own Draft line, when the deal has one. Returns 1 if created. */
+  private async createCashBonusLine(
+    dealId: string,
+    deal: { agencyId: string | null; cashBonus: number | null },
+    agencyName: string,
+    user: RequestUser | null,
+  ): Promise<number> {
+    const amount = round2(deal.cashBonus ?? 0);
+    if (!deal.agencyId || !(amount > 0)) return 0;
+    const entry = await this.prisma.dealCommission.create({
+      data: {
+        bookingId: dealId,
+        recipientType: 'agency',
+        recipientId: deal.agencyId,
+        recipientName: agencyName,
+        basisType: 'custom',
+        basisAmount: amount,
+        fixedAmount: amount,
+        amount,
+        lineKind: 'cash_bonus',
+        note: "Cash Bonus — paid to the agency on top of its commission, from the deal's Cash Bonus.",
+        createdById: user?.id ?? null,
+      },
+    });
+    await this.event(entry.id, dealId, 'created', user, { toStatus: 'calculated', newAmount: amount });
     return 1;
+  }
+
+  /**
+   * The deal's Cash Bonus was changed. A Draft bonus line follows it (a zero bonus cancels the Draft);
+   * a submitted or approved line is locked and is left alone — the panel shows the difference so a
+   * person can issue an adjustment. A deal with no entries yet gets its line when it is sold.
+   */
+  async syncCashBonus(dealId: string, user: RequestUser | null): Promise<'updated' | 'created' | 'cancelled' | 'locked' | 'none'> {
+    const deal = await this.loadDeal(dealId);
+    const amount = round2(deal.cashBonus ?? 0);
+    const entries = await this.prisma.dealCommission.findMany({ where: { bookingId: dealId } });
+    if (!entries.length) return 'none';
+    const lines = entries.filter((e) => e.lineKind === 'cash_bonus' && !e.isAdjustment && !['cancelled', 'rejected', 'reversed'].includes(e.status));
+    if (!lines.length) {
+      if (!(amount > 0) || !deal.agencyId) return 'none';
+      const agency = await this.prisma.agency.findUnique({ where: { id: deal.agencyId }, select: { name: true } });
+      if (!agency) return 'none';
+      await this.createCashBonusLine(dealId, deal, agency.name, user);
+      this.realtime.emitChange('deals', { id: dealId });
+      return 'created';
+    }
+    const draft = lines.find((e) => e.status === 'calculated');
+    if (!draft) return 'locked';
+    if (round2(draft.amount) === amount) return 'none';
+    if (!(amount > 0)) {
+      await this.prisma.dealCommission.update({ where: { id: draft.id }, data: { status: 'cancelled' } });
+      await this.event(draft.id, dealId, 'cancel', user, { fromStatus: 'calculated', toStatus: 'cancelled', reason: 'Cash Bonus removed from the deal' });
+      this.realtime.emitChange('deals', { id: dealId });
+      return 'cancelled';
+    }
+    await this.prisma.dealCommission.update({
+      where: { id: draft.id },
+      data: { fixedAmount: amount, basisAmount: amount, amount },
+    });
+    await this.event(draft.id, dealId, 'recalculated', user, { oldAmount: draft.amount, newAmount: amount, reason: 'Cash Bonus on the deal changed' });
+    await this.audit.log(user?.id ?? undefined, 'update', 'deal_commission', draft.id, {
+      changes: ['amount'], before: { amount: draft.amount }, after: { amount }, remark: 'Cash Bonus on the deal changed',
+    });
+    this.realtime.emitChange('deals', { id: dealId });
+    return 'updated';
   }
 
   private async event(

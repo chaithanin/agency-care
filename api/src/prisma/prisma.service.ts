@@ -2121,6 +2121,12 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // ── Commission · PR 2 — the rate a deal was pre-filled with ──
     await this.ensureDealRatePrefill();
+
+    // ── Commission · PR 3 — the Cash Bonus line ──
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "deal_commissions" ADD COLUMN IF NOT EXISTS "line_kind" TEXT NOT NULL DEFAULT 'commission'`,
+    ).catch((e) => this.logger.warn(`deal_commissions.line_kind: ${(e as Error).message}`));
+    this.logger.log('Commission line kind ready');
   }
 
   /**

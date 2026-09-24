@@ -4888,6 +4888,9 @@ model DealCommission {
   /// An adjustment issued because an approved entry could not be edited in place.
   adjustmentOfId String? @map("adjustment_of_id")
   isAdjustment   Boolean @default(false) @map("is_adjustment")
+  /// Commission PR 3: commission | cash_bonus. A Cash Bonus is paid to the agency ON TOP of its
+  /// commission (owner, 2026-09-24) and is never the entry an agent's percentage runs on.
+  lineKind       String  @default("commission") @map("line_kind")
 
   calculatedAt DateTime  @default(now()) @map("calculated_at")
   submittedAt  DateTime? @map("submitted_at")

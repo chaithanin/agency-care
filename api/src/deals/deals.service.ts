@@ -1708,6 +1708,13 @@ export class DealsService {
       await this.prisma.customerLead.update({ where: { id: updated.leadId }, data: { phone: updated.customerPhone } }).catch(() => {});
     }
 
+    // Commission PR 3: the Cash Bonus is its own line to the agency — a Draft line follows the deal
+    if (changes.includes('cashBonus')) {
+      await this.commission.syncCashBonus(id, user).catch((e) =>
+        this.logger.warn(`cash bonus sync failed for ${id}: ${(e as Error).message}`),
+      );
+    }
+
     // Next Follow-up → สร้าง/อัปเดต Task อัตโนมัติ (สเปกข้อ 8)
     if (changes.includes('nextFollowUpAt')) {
       await this.syncFollowUpTask(user, updated).catch((e) =>
