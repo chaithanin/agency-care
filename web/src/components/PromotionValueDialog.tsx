@@ -80,7 +80,7 @@ export default function PromotionValueDialog({ open, dealId, onCancel, onSaved }
         )}
         {ctx?.saved.isStale && (
           <Alert severity="info" sx={{ mb: 2 }}>
-            The deal's cashback or cash bonus has changed since this was last saved. The value does not follow on its own —
+            The deal's cashback has changed since this was last saved. The value does not follow on its own —
             confirm the lines to re-derive it, and the change is written to the audit log.
           </Alert>
         )}
@@ -138,7 +138,7 @@ export default function PromotionValueDialog({ open, dealId, onCancel, onSaved }
         </Table>
 
         {!lines.length && !loading && (
-          <Alert severity="info" sx={{ mt: 2 }}>This deal has no cashback, cash bonus or agency promotion to account for.</Alert>
+          <Alert severity="info" sx={{ mt: 2 }}>This deal has no cashback or agency promotion to account for. (A Cash Bonus is paid to the agency on top of its commission, not taken off the price.)</Alert>
         )}
 
         {undecided.length > 0 && (

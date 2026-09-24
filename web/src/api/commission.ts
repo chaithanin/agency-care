@@ -93,6 +93,12 @@ export interface CommissionEntry {
   parentId?: string | null;
   adjustmentOfId?: string | null;
   isAdjustment: boolean;
+  /** commission | cash_bonus — a Cash Bonus is paid to the agency on top of its commission (PR 3) */
+  lineKind?: 'commission' | 'cash_bonus' | string;
+  /** What THIS person may do to this entry — decided by the server (PR 3) */
+  actions?: CommissionAction[];
+  canEdit?: boolean;
+  canAdjust?: boolean;
   calculatedAt: string;
   approvedAt?: string | null;
   paidAt?: string | null;
@@ -131,6 +137,19 @@ export interface DealCommissions {
   };
   entries: CommissionEntry[];
   totals: CommissionTotals;
+  permissions?: { canAdd: boolean };
+  /** The deal's Cash Bonus against the bonus lines — a locked line does not follow the deal on its own */
+  cashBonus?: { onDeal: number; onLines: number; mismatch: boolean };
+}
+
+export interface CommissionSuggestion {
+  recipientType: RecipientType;
+  recipientId: string;
+  recipientName: string;
+  basisType: BasisType;
+  ratePct: number | null;
+  lineKind?: 'commission' | 'cash_bonus';
+  fixedAmount?: number | null;
 }
 
 export interface PromotionContext {
@@ -167,7 +186,7 @@ export const commissionApi = {
 
   suggestions: (dealId: string) =>
     api
-      .get<{ recipientType: RecipientType; recipientId: string; recipientName: string; basisType: BasisType; ratePct: number | null }[]>(
+      .get<CommissionSuggestion[]>(
         `/deal-commissions/deal/${dealId}/suggestions`,
       )
       .then((r) => r.data),

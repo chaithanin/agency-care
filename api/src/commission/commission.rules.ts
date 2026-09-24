@@ -97,13 +97,17 @@ export function entryAmount(e: { basisAmount: number; ratePct?: number | null; f
 export const PROMOTION_TYPE_REDUCES: Record<string, boolean | null> = {
   cash_back: true,
   cashback: true,
-  cash_bonus: true,
+  // Owner, 2026-09-24: a Cash Bonus is paid to the agency on top of its commission — it is not a
+  // price cut, so it never comes out of the basis.
+  cash_bonus: false,
   discount: true,
   free_gift: true,
   additional_commission: false,
   fixed_commission: false,
-  marketing_support: null,
-  special_unit: null,
+  // Owner, 2026-09-24: these two never reduce the basis.
+  marketing_support: false,
+  special_unit: false,
+  // Custom varies: it reduces the basis only if it lowers the net price, so it is asked each time.
   custom: null,
 };
 
@@ -165,9 +169,11 @@ function reasonFor(reduces: boolean | null | undefined, amount: number, promotio
   if (amount <= 0) return 'No amount on this line';
   if (reduces === true) return 'Money back to the customer — it reduces what they effectively pay';
   if (reduces === false) {
-    return promotionType === 'additional_commission' || promotionType === 'fixed_commission'
-      ? 'Changes the commission itself — deducting it as well would pay the same benefit twice'
-      : 'Does not cut the price';
+    if (promotionType === 'additional_commission' || promotionType === 'fixed_commission') {
+      return 'Changes the commission itself — deducting it as well would pay the same benefit twice';
+    }
+    if (promotionType === 'cash_bonus') return 'Paid to the agency on top of its commission — not a price cut';
+    return 'Does not cut the price';
   }
   return 'Nobody has decided whether this reduces the basis — excluded until someone answers';
 }
@@ -179,11 +185,16 @@ export function snapshotIsStale(
 ): boolean {
   if (!items?.length) return false;
   const stored = (source: string) => items.find((i) => i.source === source)?.amount ?? 0;
-  return (
-    round2(deal.cashback ?? 0) !== round2(stored('deal.cashback')) ||
-    round2(deal.cashBonus ?? 0) !== round2(stored('deal.cash_bonus'))
-  );
+  // The Cash Bonus left the basis (owner, 2026-09-24) — it is its own line to the agency — so only
+  // the cashback can make a saved breakdown out of date.
+  return round2(deal.cashback ?? 0) !== round2(stored('deal.cashback'));
 }
+
+// ── Line kinds ──────────────────────────────────────────────────────────────
+
+/** commission = a rate on a basis; cash_bonus = a fixed amount paid to the agency on top of it. */
+export const LINE_KINDS = ['commission', 'cash_bonus'] as const;
+export type LineKind = (typeof LINE_KINDS)[number];
 
 // ── The workflow ────────────────────────────────────────────────────────────
 
@@ -230,13 +241,18 @@ export function isCommitted(status: string): boolean {
 }
 
 /** Editable means the amount can still change in place; otherwise it takes an adjustment entry. */
+/**
+ * Owner, 2026-09-24: the rate can be changed freely while the entry is a Draft. Once it has been
+ * submitted it is locked, and any change is an adjustment (amount, reason, who, when) that goes
+ * through approval itself. A rejected or held entry is taken back to Draft to be edited.
+ */
 export function isEditable(status: string): boolean {
-  return ['calculated', 'pending_approval', 'rejected', 'on_hold'].includes(status);
+  return status === 'calculated';
 }
 
 /** A sale-price change recalculates exactly these — never an approved entry. */
 export function isRecalculable(status: string): boolean {
-  return ['calculated', 'pending_approval', 'rejected', 'on_hold'].includes(status);
+  return status === 'calculated';
 }
 
 // ── Who may do what — checked on the server against user.role ───────────────
@@ -287,16 +303,32 @@ export function canRole(action: CommissionAction, role: string): boolean {
 }
 
 /**
+ * Owner, 2026-09-24: closers approve too — but only the agency's lines (commission and cash bonus)
+ * and the agency salesperson's. Staff commission is worked out outside the system, so a closer is
+ * never approving money of their own.
+ */
+export const CLOSER_ACTIONS: CommissionAction[] = ['approve', 'reject'];
+export const CLOSER_RECIPIENTS = ['agency', 'agent'];
+
+export function canRoleFor(action: CommissionAction, role: string, recipientType?: string | null): boolean {
+  if (canRole(action, role)) return true;
+  return role === 'closer' && CLOSER_ACTIONS.includes(action) && CLOSER_RECIPIENTS.includes(String(recipientType ?? ''));
+}
+
+/**
  * The one place a refusal is decided, so the API says the same thing wherever it is called from.
  * Returns the sentence to show, or null when the action may proceed.
  */
 export function actionError(
   action: CommissionAction,
-  entry: { status: string; recipientName?: string | null },
+  entry: { status: string; recipientName?: string | null; recipientType?: string | null },
   ctx: { role: string; reason?: string | null },
 ): string | null {
   if (!ACTION_ROLES[action]) return 'That is not something that can be done to a commission entry.';
-  if (!canRole(action, ctx.role)) {
+  if (!canRoleFor(action, ctx.role, entry.recipientType)) {
+    if (ctx.role === 'closer' && CLOSER_ACTIONS.includes(action)) {
+      return 'A closer can approve or reject only the agency and agency-salesperson lines.';
+    }
     const who = ACTION_ROLES[action].includes('manager') ? 'a manager or an administrator' : 'an administrator';
     return `Only ${who} can ${action === 'pay' ? 'record a commission payment' : action} this entry.`;
   }
@@ -313,15 +345,38 @@ export function actionError(
   return null;
 }
 
-/** Sales may look; nobody below review may change an entry, and nobody may edit a committed one. */
+/** Sales may look; nobody below review may change an entry, and only a Draft can be edited. */
 export function editError(entry: { status: string }, role: string): string | null {
   if (!REVIEW_ROLES.includes(role) && !FINANCE_ROLES.includes(role)) {
     return 'Only a manager or an administrator can change a commission entry.';
   }
   if (!isEditable(entry.status)) {
-    return `This entry is ${STATUS_LABEL[entry.status as CommissionStatus] ?? entry.status} — it can no longer be edited. Issue an adjustment instead.`;
+    return `This entry is ${STATUS_LABEL[entry.status as CommissionStatus] ?? entry.status} — only a Draft can be edited. Issue an adjustment instead.`;
   }
   return null;
+}
+
+/** An adjustment corrects a locked entry. A Draft is simply edited; money that is gone is not adjusted. */
+export function adjustError(entry: { status: string; isAdjustment?: boolean }, role: string): string | null {
+  if (!REVIEW_ROLES.includes(role) && !FINANCE_ROLES.includes(role)) {
+    return 'Only a manager or an administrator can issue a commission adjustment.';
+  }
+  if (entry.isAdjustment) return 'Adjust the original entry, not an adjustment.';
+  if (entry.status === 'calculated') return 'This entry is still a Draft — edit it directly.';
+  if (['cancelled', 'rejected', 'reversed'].includes(entry.status)) {
+    return `A ${STATUS_LABEL[entry.status as CommissionStatus] ?? entry.status} entry is not owed, so it cannot be adjusted.`;
+  }
+  return null;
+}
+
+const ALL_ACTIONS: CommissionAction[] = ['submit', 'approve', 'reject', 'hold', 'release', 'ready', 'pay', 'cancel', 'reverse'];
+
+/** What this person may do to this entry right now — the panel shows exactly these, and the server checks again. */
+export function allowedActions(
+  entry: { status: string; recipientType?: string | null },
+  role: string,
+): CommissionAction[] {
+  return ALL_ACTIONS.filter((a) => actionError(a, entry, { role, reason: 'x' }) === null);
 }
 
 // ── Totals ──────────────────────────────────────────────────────────────────
