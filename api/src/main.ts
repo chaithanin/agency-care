@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { json, urlencoded } from 'express';
 import { join } from 'path';
 import { AppModule } from './app.module';
+import { securityHeaders } from './common/security-headers';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -15,6 +16,9 @@ async function bootstrap() {
 
   // อยู่หลัง reverse proxy (Railway) -> ใช้ X-Forwarded-For เป็น client IP จริง
   app.getHttpAdapter().getInstance().set('trust proxy', 1);
+
+  // Four security headers on every response (owner, 2026-09-28) — see common/security-headers.ts
+  app.use(securityHeaders);
 
   // API responses must never revalidate to a 304. Express puts an ETag on JSON by default, so a stable
   // endpoint (e.g. the promotion Agency/Project pickers) answers a reload with 304 — which carries NO
