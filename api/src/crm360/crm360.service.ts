@@ -8,6 +8,21 @@ import {
   meetingModeOf, withAppointment,
 } from './crm360.lanes';
 
+/**
+ * The Purpose-of-Visit chips, as the words people picked. Stored on a visit as tokens, so every place
+ * a person reads a purpose — the chips, the Top purpose figure, the Purpose x PIC table — maps through here.
+ */
+const PURPOSE_LABELS: Record<string, string> = {
+  buy_condo: 'Buy condo', payment_condo: 'Payment for condo', buy_villa: 'Buy villa', payment_villa: 'Payment for villa',
+  video_call: 'Video call with Customer', orientation: 'Project Orientation', request_materials: 'Request for Marketing Materials',
+  request_advertising: 'Request for Advertising Support', sign_agreement: 'Sign agency agreement', sign_vip: 'Sign VIP Offer',
+  sign_reservation: 'Sign Reservation', sign_contract: 'Sign Contract', sign_transfer: 'Sign documents for Transfer Ownership',
+  sign_other: 'Sign other Documents', collect_docs: 'Collect Signed Documents', meet_management: 'Meet Management',
+  collect_cheque: 'Collect Cheque', submit_commission_docs: 'Submit Documents for Commission',
+  make_media_project: 'Make Photo/Video for Project', collect_receipt: 'Collect Receipt',
+};
+const purposeLabel = (t: string): string => PURPOSE_LABELS[t] ?? t;
+
 export type Crm360Filters = {
   /** Gallery Appointments: marina_office | online_meeting | project_visit — blank counts all three */
   mode?: string;
@@ -126,7 +141,7 @@ export class Crm360Service {
     const purposePic = topPics.length
       ? {
           pics: topPics,
-          rows: topPurposes.map((p) => ({ name: p, values: topPics.map((pic) => purposePicMap.get(p)?.get(pic) ?? 0) })),
+          rows: topPurposes.map((p) => ({ name: purposeLabel(p), values: topPics.map((pic) => purposePicMap.get(p)?.get(pic) ?? 0) })),
         }
       : null;
 
@@ -240,6 +255,23 @@ export class Crm360Service {
     const reserveLeads = snapLeads.filter((l) => sideOfLead(l) === 'reservation');
     const reservationValue = reserveLeads.reduce((n, l) => n + rowOfLead(l).value, 0);
 
+    // Holding / Reservation are ONE column on the board (Phase 1), so the dashboard reports them as one
+    // bucket too (owner, 2026-09-28): everything sitting in it right now, with the Holding vs Reservation
+    // split, where it came from, and new vs returning. The separate figures above are kept for the older
+    // dashboard page, which still reads them.
+    const hrLeads = [...holdingLeads, ...reserveLeads];
+    const hrValue = hrLeads.reduce((n, l) => n + rowOfLead(l).value, 0);
+    const hrSource: Record<'agency' | 'walkin' | 'online' | 'call', number> = { agency: 0, walkin: 0, online: 0, call: 0 };
+    const hrKind = { new: 0, existing: 0 };
+    for (const l of hrLeads) {
+      hrSource[sourceOfLead(l)]++;
+      if (wonLeadSet.has(l.id)) hrKind.existing++; else hrKind.new++;
+    }
+    const hrRows = hrLeads
+      .map((l) => ({ ...rowOfLead(l), status: sideOfLead(l) === 'reservation' ? 'Reservation' : 'Holding' }))
+      .sort((a, b) => b.value - a.value)
+      .slice(0, 16);
+
     const holdingSplit = { agency: { new: 0, existing: 0 }, direct: { new: 0, existing: 0 } };
     for (const l of holdingLeads) {
       const lane = l.agencyId ? 'agency' : 'direct';
@@ -281,15 +313,6 @@ export class Crm360Service {
     };
 
     // discussion insight — the categorised Purpose-of-Visit chips actually selected (label counts)
-    const PURPOSE_LABELS: Record<string, string> = {
-      buy_condo: 'Buy condo', payment_condo: 'Payment for condo', buy_villa: 'Buy villa', payment_villa: 'Payment for villa',
-      video_call: 'Video call with Customer', orientation: 'Project Orientation', request_materials: 'Request for Marketing Materials',
-      request_advertising: 'Request for Advertising Support', sign_agreement: 'Sign agency agreement', sign_vip: 'Sign VIP Offer',
-      sign_reservation: 'Sign Reservation', sign_contract: 'Sign Contract', sign_transfer: 'Sign documents for Transfer Ownership',
-      sign_other: 'Sign other Documents', collect_docs: 'Collect Signed Documents', meet_management: 'Meet Management',
-      collect_cheque: 'Collect Cheque', submit_commission_docs: 'Submit Documents for Commission',
-      make_media_project: 'Make Photo/Video for Project', collect_receipt: 'Collect Receipt',
-    };
     const purposeChipCount = new Map<string, number>();
     for (const v of visits) {
       for (const t of String(v.purpose ?? '').split(',').map((s) => s.trim()).filter(Boolean)) {
@@ -487,7 +510,7 @@ export class Crm360Service {
         topSalesOwner: topOwner?.[0] ?? null,
         topTeam: topTeam?.[0] ?? null,
         topTeamCount: topTeam?.[1] ?? 0,
-        topPurpose: topPurpose?.[0] ?? null,
+        topPurpose: topPurpose ? purposeLabel(topPurpose[0]) : null,
         topPurposePct: topPurpose ? Math.round((topPurpose[1] / totalPurposeHits) * 100) : 0,
         reservations: reserveLeads.length,
         pipelineValue,
@@ -507,6 +530,14 @@ export class Crm360Service {
         reservationSplit,
         holdingRows: holdingLeads.slice(0, 12).map(rowOfLead),
         reservationRows: reserveLeads.slice(0, 12).map(rowOfLead),
+        // the merged view (2026-09-28)
+        hrTotal: hrLeads.length,
+        hrHolding: holdingLeads.length,
+        hrReservation: reserveLeads.length,
+        hrValue,
+        hrSource,
+        hrKind,
+        hrRows,
       },
       demand,
       discussion,

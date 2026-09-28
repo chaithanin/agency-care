@@ -410,7 +410,11 @@ type Crm360Data = {
   agencyVisits: { name: string; withCustomer: number; withoutCustomer: number }[];
   purposePic: { pics: string[]; rows: { name: string; values: number[] }[] } | null;
   onlineLeadStage: Record<string, number>;
-  roomStatus: { holdingTotal: number; holdingAgency: number; holdingDirect: number; reservationCount: number; reservationValue: number; pipelineValue: number; holdingSplit?: { agency: { new: number; existing: number }; direct: { new: number; existing: number } }; reservationSplit?: { kind: { new: number; existing: number }; source: { agency: number; walkin: number; online: number } }; holdingRows: Row5[]; reservationRows: Row5[] };
+  roomStatus: { hrTotal: number; hrHolding: number; hrReservation: number; hrValue: number;
+    hrSource: { agency: number; walkin: number; online: number; call: number };
+    hrKind: { new: number; existing: number };
+    hrRows: { agency: string; customer: string; project: string; room: string; value: number; status: string }[];
+    holdingTotal: number; holdingAgency: number; holdingDirect: number; reservationCount: number; reservationValue: number; pipelineValue: number; holdingSplit?: { agency: { new: number; existing: number }; direct: { new: number; existing: number } }; reservationSplit?: { kind: { new: number; existing: number }; source: { agency: number; walkin: number; online: number } }; holdingRows: Row5[]; reservationRows: Row5[] };
   demand: { categories: string[]; projects: { name: string; total: number; bars: number[] }[] } | null;
   discussion: [string, number][] | null;
   visitorFlow: {
@@ -568,8 +572,6 @@ export default function Crm360FlowPage() {
     { n: 'Missed', v: ols?.missed ?? 0, c: h.sky }, { n: 'Closed Deal', v: ols?.closedDeals ?? 0, c: h.red }, { n: 'Cancelled', v: ols?.cancelled ?? 0, c: h.slate },
   ];
   const stageMax = Math.max(1, ...stages.map((s) => s.v));
-  const holdingRows = (data?.roomStatus.holdingRows ?? []).map((r) => [r.agency, r.customer, r.project, r.room, moneyScreen(r.value)]);
-  const reservationRows = (data?.roomStatus.reservationRows ?? []).map((r) => [r.agency, r.customer, r.project, r.room, moneyScreen(r.value)]);
   // Hero split — sourced from the Visit-Type sub-totals so it always reconciles with the branch donuts,
   // and shows real 0 (not sample) when the period is empty. Agency = W-appt + W/O-appt agency visits;
   // Customer = walk-in + online.
@@ -596,22 +598,20 @@ export default function Crm360FlowPage() {
     c === 'yes' ? <Box component="span" sx={{ color: h.green, fontWeight: 700 }}>✓</Box>
     : c === 'no' ? <Box component="span" sx={{ color: h.red, fontWeight: 700 }}>✗</Box>
     : <Box component="span" sx={{ color: 'text.disabled' }}>–</Box>;
-  const holdingTotal = data?.roomStatus.holdingTotal ?? 0;
-  const holdingAgency = data?.roomStatus.holdingAgency ?? 0;
-  const holdingDirect = data?.roomStatus.holdingDirect ?? 0;
-  const reservationCount = data?.roomStatus.reservationCount ?? 0;
-  const reservationValueB = moneyScreen(data?.roomStatus.reservationValue ?? 0);
   // New-vs-Existing splits (real, from prior-won history)
   const pctI = (n: number, tot: number) => (tot > 0 ? Math.round((n / tot) * 100) : 0);
-  const _hs = data?.roomStatus.holdingSplit ?? { agency: { new: 0, existing: 0 }, direct: { new: 0, existing: 0 } };
-  const hSplit = {
-    agency: { n: pctI(_hs.agency.new, _hs.agency.new + _hs.agency.existing), e: pctI(_hs.agency.existing, _hs.agency.new + _hs.agency.existing) },
-    direct: { n: pctI(_hs.direct.new, _hs.direct.new + _hs.direct.existing), e: pctI(_hs.direct.existing, _hs.direct.new + _hs.direct.existing) },
-  };
-  const rSplit = data?.roomStatus.reservationSplit ?? { kind: { new: 0, existing: 0 }, source: { agency: 0, walkin: 0, online: 0 } };
-  const rCall = (rSplit.source as { call?: number }).call ?? 0;
-  const rSrcTotal = rSplit.source.agency + rSplit.source.walkin + rSplit.source.online + rCall;
   const pipelineValueB = moneyScreen(data?.roomStatus.pipelineValue ?? 0);
+
+  // Holding / Reservation is one column on the board, so it is one panel here (owner, 2026-09-28).
+  // "Now" = everything sitting in that bucket, not what moved in today.
+  const hrTotal = data?.roomStatus.hrTotal ?? 0;
+  const hrHolding = data?.roomStatus.hrHolding ?? 0;
+  const hrReservation = data?.roomStatus.hrReservation ?? 0;
+  const hrValueB = moneyScreen(data?.roomStatus.hrValue ?? 0);
+  const hrSource = data?.roomStatus.hrSource ?? { agency: 0, walkin: 0, online: 0, call: 0 };
+  const hrKind = data?.roomStatus.hrKind ?? { new: 0, existing: 0 };
+  const hrSrcTotal = Math.max(1, hrSource.agency + hrSource.walkin + hrSource.online + hrSource.call);
+  const hrRows = (data?.roomStatus.hrRows ?? []).map((r) => [r.status, r.agency, r.customer, r.project, r.room, moneyScreen(r.value)]);
   const agencyVisitsRows = (data?.agencyVisits ?? []).map((a) => [a.name, <Box component="span" sx={{ color: 'primary.main' }} key="w">{a.withCustomer}</Box>, <Box component="span" sx={{ color: 'warning.main' }} key="o">{a.withoutCustomer}</Box>]);
   const quotaCats = [
     { n: 'Thai Quota', c: h.blue }, { n: 'Thai Company', c: h.gold }, { n: 'Sap-Ing-Sith', c: h.green }, { n: 'Lease-hold', c: h.cyan }, { n: 'Foreign Quota', c: h.purple },
@@ -650,8 +650,8 @@ export default function Crm360FlowPage() {
     (data?.onlineChannels?.items ?? []).forEach((c) => rows.push(['Online lead channel', c.label, c.count]));
     discussion.forEach(([n, c]) => rows.push(['Purpose of Visit', String(n), c]));
     (data?.agencyVisits ?? []).forEach((a) => rows.push(['Agency visit', a.name, `with ${a.withCustomer} / without ${a.withoutCustomer}`]));
-    (data?.roomStatus.holdingRows ?? []).forEach((r) => rows.push(['Holding room', `${r.agency} · ${r.customer}`, `${r.project} ${r.room} · ${moneyB(r.value)}`]));
-    (data?.roomStatus.reservationRows ?? []).forEach((r) => rows.push(['Reservation', `${r.agency} · ${r.customer}`, `${r.project} ${r.room} · ${moneyB(r.value)}`]));
+    rows.push(['Holding / Reservation', 'In the bucket now', `${hrTotal} (Holding ${hrHolding} · Reservation ${hrReservation}) · ${hrValueB} value`]);
+    (data?.roomStatus.hrRows ?? []).forEach((r) => rows.push([`Holding / Reservation`, `${r.status} · ${r.agency} · ${r.customer}`, `${r.project} ${r.room} · ${moneyScreen(r.value)}`]));
     (data?.demand?.projects ?? []).forEach((p) => rows.push(['Demand (project × quota)', p.name, `${p.total} interested · [${p.bars.join(', ')}]`]));
     exportCsv(['Section', 'Item', 'Value'], rows, `crm360-report-${rangeLabel}`);
   };
@@ -892,31 +892,25 @@ export default function Crm360FlowPage() {
 
       {/* ── 02 room status ── */}
       <SectionHead no="02" title="Information of Holding, Reservation and Online Leads" color={h.gold} />
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '0.9fr 1fr 1.5fr 0.8fr' }, gap: 2.75, alignItems: 'start' }}>
-        <Card title="Holding activity" right={<CountPill>{holdingTotal} total</CountPill>}>
-          <Box sx={{ display: 'grid', gap: 1.5, mt: 1 }}>
-            <SplitBar label="Agency" value={holdingAgency} segs={[{ pct: hSplit.agency.n, color: h.green }, { pct: hSplit.agency.e, color: h.blue }]} />
-            <SplitBar label="Direct" value={holdingDirect} segs={[{ pct: hSplit.direct.n, color: h.green }, { pct: hSplit.direct.e, color: h.blue }]} />
-          </Box>
-          <Stack direction="row" gap={2} sx={{ mt: 1.75 }}>
-            {[['New', h.green], ['Existing', h.blue]].map(([n, c]) => (
-              <Stack key={n as string} direction="row" alignItems="center" gap={0.75}><Box sx={{ width: 9, height: 9, borderRadius: '2px', bgcolor: c as string }} /><Typography sx={{ fontSize: 11, color: 'text.secondary' }}>{n}</Typography></Stack>
-            ))}
-          </Stack>
-        </Card>
-
-        <Card title="Reservation" right={<CountPill tone="blue">{reservationValueB}</CountPill>}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1.2fr 1.5fr 0.8fr' }, gap: 2.75, alignItems: 'start' }}>
+        {/* One bucket on the board -> one panel here (owner, 2026-09-28). The Holding vs Reservation
+            split stays visible, because each deal still carries which of the two it is. */}
+        <Card title="Holding / Reservation" right={<CountPill tone="blue">{hrValueB}</CountPill>}>
           <Stack direction="row" alignItems="baseline" gap={1.5} sx={{ mt: 0.5 }}>
-            <Typography sx={{ fontSize: 32, fontWeight: 700, lineHeight: 1 }}>{reservationCount}</Typography>
-            <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>reservations · {reservationValueB} value</Typography>
+            <Typography sx={{ fontSize: 32, fontWeight: 700, lineHeight: 1 }}>{hrTotal}</Typography>
+            <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>in the bucket now · {hrValueB} value</Typography>
+          </Stack>
+          <Stack direction="row" gap={2} sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
+            <Typography sx={{ fontSize: 11.5 }}><b>{hrHolding}</b> Holding</Typography>
+            <Typography sx={{ fontSize: 11.5 }}><b>{hrReservation}</b> Reservation</Typography>
+            <Typography sx={{ fontSize: 11.5, color: 'text.secondary' }}>New {hrKind.new} · Existing {hrKind.existing}</Typography>
           </Stack>
           <Box sx={{ display: 'grid', gap: 1.1, mt: 1.75 }}>
-            <SplitBar label="Agency" value={rSplit.source.agency} segs={[{ pct: pctI(rSplit.source.agency, rSrcTotal), color: h.gold }]} />
-            <SplitBar label="Walk-in" value={rSplit.source.walkin} segs={[{ pct: pctI(rSplit.source.walkin, rSrcTotal), color: h.green }]} />
-            <SplitBar label="Online" value={rSplit.source.online} segs={[{ pct: pctI(rSplit.source.online, rSrcTotal), color: h.blue }]} />
-            <SplitBar label="Call" value={rCall} segs={[{ pct: pctI(rCall, rSrcTotal), color: h.purple }]} />
+            <SplitBar label="Agency" value={hrSource.agency} segs={[{ pct: pctI(hrSource.agency, hrSrcTotal), color: h.gold }]} />
+            <SplitBar label="Walk-in" value={hrSource.walkin} segs={[{ pct: pctI(hrSource.walkin, hrSrcTotal), color: h.green }]} />
+            <SplitBar label="Online" value={hrSource.online} segs={[{ pct: pctI(hrSource.online, hrSrcTotal), color: h.blue }]} />
+            <SplitBar label="Call" value={hrSource.call} segs={[{ pct: pctI(hrSource.call, hrSrcTotal), color: h.purple }]} />
           </Box>
-          <Typography sx={{ fontSize: 11, color: 'primary.main', mt: 1.5 }}>New {rSplit.kind.new} · Existing {rSplit.kind.existing}</Typography>
         </Card>
 
         {/* Online Lead Stage — relocated from the Customer Branch; wider (9 categories) */}
@@ -943,18 +937,12 @@ export default function Crm360FlowPage() {
         </Card>
       </Box>
 
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2.75, mt: 2.75 }}>
-        <DetailTable
-          head={<><Box sx={{ flex: 1 }}><Typography sx={{ fontSize: 13, fontWeight: 700 }}>Holding activity — detail</Typography><Typography sx={{ fontSize: 11, color: 'text.secondary', mt: 0.4 }}>Units currently on hold{holdingRows.length < holdingTotal ? ` · showing ${holdingRows.length} of ${holdingTotal}` : ''}</Typography></Box><CountPill>{holdingTotal} total</CountPill></>}
-          cols={[{ label: 'Agency Name', w: '1.2fr' }, { label: 'Customer', w: '1.2fr' }, { label: 'Project', w: '1.1fr' }, { label: 'Room', align: 'right', w: '.7fr' }, { label: 'Price', align: 'right', w: '.9fr' }]}
-          rows={holdingRows}
-        />
-        <DetailTable
-          head={<><Box sx={{ flex: 1 }}><Typography sx={{ fontSize: 13, fontWeight: 700 }}>Reservation — detail</Typography><Typography sx={{ fontSize: 11, color: 'text.secondary', mt: 0.4 }}>Units reserved{reservationRows.length < reservationCount ? ` · showing ${reservationRows.length} of ${reservationCount}` : ''}</Typography></Box><CountPill>{reservationCount} · {reservationValueB}</CountPill></>}
-          cols={[{ label: 'Agency Name', w: '1.2fr' }, { label: 'Customer', w: '1.2fr' }, { label: 'Project', w: '1.1fr' }, { label: 'Room', align: 'right', w: '.7fr' }, { label: 'Price', align: 'right', w: '.9fr' }]}
-          rows={reservationRows}
-        />
-      </Box>
+      {/* One table, with the status on each row — the two lists were the same column on the board. */}
+      <DetailTable
+        head={<><Box sx={{ flex: 1 }}><Typography sx={{ fontSize: 13, fontWeight: 700 }}>Holding / Reservation — detail</Typography><Typography sx={{ fontSize: 11, color: 'text.secondary', mt: 0.4 }}>Units in the bucket now, largest value first{hrRows.length < hrTotal ? ` · showing ${hrRows.length} of ${hrTotal}` : ''}</Typography></Box><CountPill>{hrTotal} total</CountPill></>}
+        cols={[{ label: 'Status', w: '.7fr' }, { label: 'Agency Name', w: '1.2fr' }, { label: 'Customer', w: '1.2fr' }, { label: 'Project', w: '1.1fr' }, { label: 'Room', align: 'right', w: '.7fr' }, { label: 'Value', align: 'right', w: '.8fr' }]}
+        rows={hrRows}
+      />
 
       {/* ── 03 demand ── */}
       <SectionHead no="03" title="Demand — interested project vs. quota" color={h.green} />
