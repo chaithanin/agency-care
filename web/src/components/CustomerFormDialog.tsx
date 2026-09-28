@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Dialog, DialogTitle, DialogContent, DialogActions, Button, Stack, TextField,
   Select, MenuItem, FormControl, InputLabel, Chip, Box, Autocomplete, Divider, Typography,
@@ -13,7 +13,12 @@ import { useDraft } from '../hooks/useDraft';
 import { formatDate } from '../utils/format';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import ProjectMultiSelect from './ProjectMultiSelect';
-import { uploadLeadPhoto, createLeadPhotoRecord, validatePhoto, PHOTO_ACCEPT } from '../api/leadPhotos';
+import {
+  uploadLeadPhoto, createLeadPhotoRecord, deleteLeadPhoto, listLeadPhotos, validatePhoto, PHOTO_ACCEPT,
+  type LeadPhoto,
+} from '../api/leadPhotos';
+import { AuthPhoto } from './LeadPhotosTab';
+import { confirmAction } from './confirm';
 import { channelOptions, ONLINE_CHANNEL_KEYS } from '../constants/channels';
 
 interface Emp { id: string; name: string; code: string }
@@ -101,10 +106,24 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
   const [photos, setPhotos] = useState<{ file: File; url: string }[]>([]);
   const guard = useUnsavedGuard(JSON.stringify(form) !== JSON.stringify(baseForm) || photos.length > 0);
   const photoInput = useRef<HTMLInputElement>(null);
+  // Photos already on this customer (2026-09-28). They used to be invisible here — reopening a lead
+  // showed an empty box even when photos existed — so Sales could not tell whether they had uploaded.
+  const [saved, setSaved] = useState<LeadPhoto[]>([]);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoErr, setPhotoErr] = useState('');
   const photosRef = useRef<{ file: File; url: string }[]>([]);
   photosRef.current = photos;
   useEffect(() => () => { photosRef.current.forEach((p) => URL.revokeObjectURL(p.url)); }, []); // revoke on unmount only
   const editing = !!id;
+  const loadSaved = useCallback(() => {
+    if (!id) { setSaved([]); return; }
+    listLeadPhotos(id).then(setSaved).catch(() => setSaved([]));
+  }, [id]);
+  useEffect(() => { loadSaved(); }, [loadSaved]);
+  // Ten per customer, the same limit the Office Visit form uses (owner, 2026-09-28).
+  const PHOTO_MAX = 10;
+  const photoTotal = saved.length + photos.length;
+  const photoRoom = Math.max(0, PHOTO_MAX - photoTotal);
   // Agency Support กรอกแค่ Lead Source / Contact / Assignment — ที่เหลือให้ Sales/Closer ที่ถูก assign ทำต่อ
   const { user } = useAuth();
   const _role = user?.activeRole ?? user?.role ?? '';
@@ -249,13 +268,31 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
   const pickPhotos = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
     e.target.value = '';
+    setPhotoErr('');
     const add: { file: File; url: string }[] = [];
     for (const file of files) {
+      if (add.length >= photoRoom) {
+        setPhotoErr(`Up to ${PHOTO_MAX} photos per customer — ${files.length - add.length} not added.`);
+        break;
+      }
       const bad = validatePhoto(file);
       if (bad) { setError(bad); continue; }
       add.push({ file, url: URL.createObjectURL(file) });
     }
     if (add.length) setPhotos((p) => [...p, ...add]);
+  };
+
+  /** Deleting one that is already saved — anyone who can edit the customer may (owner, 2026-09-28). */
+  const deleteSaved = async (photo: LeadPhoto) => {
+    const ok = await confirmAction({
+      title: 'Delete this photo?', message: "It is removed from this customer's Photo Evidence. This can't be undone.",
+      confirmLabel: 'Delete', destructive: true,
+    });
+    if (!ok) return;
+    setPhotoBusy(true); setPhotoErr('');
+    try { await deleteLeadPhoto(photo.id); setSaved((p) => p.filter((x) => x.id !== photo.id)); }
+    catch (e) { setPhotoErr(errMsg(e)); }
+    finally { setPhotoBusy(false); }
   };
   const removePhoto = (url: string) => setPhotos((p) => { URL.revokeObjectURL(url); return p.filter((x) => x.url !== url); });
 
@@ -488,17 +525,35 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
           {/* Photo Evidence — e.g. SNS conversation screenshots. Stored privately; shown in the lead's Photo Evidence tab. */}
           <Divider textAlign="left"><Typography variant="caption">Photo Evidence</Typography></Divider>
           <Box>
-            <Button size="small" variant="outlined" startIcon={<AddPhotoAlternateIcon />} onClick={() => photoInput.current?.click()}>
-              Add photos
-            </Button>
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+              <Button size="small" variant="outlined" startIcon={<AddPhotoAlternateIcon />}
+                onClick={() => photoInput.current?.click()} disabled={photoRoom === 0}>
+                Add photos
+              </Button>
+              <Typography variant="caption" color={photoRoom === 0 ? 'warning.main' : 'text.secondary'}>
+                Photos ({photoTotal}/{PHOTO_MAX})
+              </Typography>
+            </Stack>
             <input ref={photoInput} type="file" accept={PHOTO_ACCEPT} multiple hidden onChange={pickPhotos} />
             <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
               JPG / PNG / WEBP, up to 2 MB each (e.g. screenshots of the online conversation).
             </Typography>
-            {photos.length > 0 && (
+            {photoErr && <Typography variant="caption" color="error.main" sx={{ display: 'block', mt: 0.5 }}>{photoErr}</Typography>}
+            {(saved.length > 0 || photos.length > 0) && (
               <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(84px, 1fr))', gap: 1, mt: 1 }}>
+                {/* already saved on this customer */}
+                {saved.map((s) => (
+                  <Box key={s.id} sx={{ position: 'relative', pt: '100%', borderRadius: 1, overflow: 'hidden', border: '1px solid', borderColor: 'divider' }}>
+                    <Box sx={{ position: 'absolute', inset: 0 }}><AuthPhoto recordId={s.id} /></Box>
+                    <IconButton size="small" aria-label={`Delete saved photo ${s.data?.name ?? ''}`} disabled={photoBusy} onClick={() => deleteSaved(s)}
+                      sx={{ position: 'absolute', top: 2, right: 2, bgcolor: 'rgba(0,0,0,0.45)', color: '#fff', '&:hover': { bgcolor: 'rgba(0,0,0,0.65)' } }}>
+                      <CloseRoundedIcon sx={{ fontSize: 14 }} />
+                    </IconButton>
+                  </Box>
+                ))}
+                {/* picked just now — uploaded when the customer is saved */}
                 {photos.map((p) => (
-                  <Box key={p.url} sx={{ position: 'relative', pt: '100%', borderRadius: 1, overflow: 'hidden', border: '1px solid', borderColor: 'divider' }}>
+                  <Box key={p.url} sx={{ position: 'relative', pt: '100%', borderRadius: 1, overflow: 'hidden', border: '1px dashed', borderColor: 'primary.light' }}>
                     <Box component="img" src={p.url} alt={p.file.name} sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
                     <IconButton size="small" aria-label={`Remove photo ${p.file.name}`} onClick={() => removePhoto(p.url)}
                       sx={{ position: 'absolute', top: 2, right: 2, bgcolor: 'rgba(0,0,0,0.45)', color: '#fff', '&:hover': { bgcolor: 'rgba(0,0,0,0.65)' } }}>

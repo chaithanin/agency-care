@@ -17,7 +17,7 @@ import {
 } from '../api/leadPhotos';
 
 /** Loads a private photo through the authenticated proxy and renders it as an object URL. */
-function AuthPhoto({ recordId, onClick, style }: { recordId: string; onClick?: () => void; style?: React.CSSProperties }) {
+export function AuthPhoto({ recordId, onClick, style }: { recordId: string; onClick?: () => void; style?: React.CSSProperties }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {

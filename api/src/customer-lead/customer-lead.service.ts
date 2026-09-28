@@ -273,7 +273,22 @@ export class CustomerLeadService {
     const total = filtered.length;
     const items = filtered.slice((page - 1) * limit, page * limit);
 
-    return { total, page, limit, counts, items };
+    // Photo Evidence count for the rows on this page only (owner, 2026-09-28): the list shows whether
+    // photos were uploaded, so Sales can see it without opening each customer. Counted per page, so a
+    // bigger list costs nothing extra. Virtual agency rows ("ag:...") simply have none.
+    const leadIds = items.map((r: { id: string }) => r.id).filter((id) => !id.startsWith('ag:'));
+    const photoCounts = new Map<string, number>();
+    if (leadIds.length) {
+      const grouped = await this.prisma.customerRecord.groupBy({
+        by: ['customerLeadId'],
+        where: { customerLeadId: { in: leadIds }, kind: 'photo' },
+        _count: { _all: true },
+      }).catch(() => [] as { customerLeadId: string; _count: { _all: number } }[]);
+      for (const g of grouped) photoCounts.set(g.customerLeadId, g._count._all);
+    }
+    const withPhotos = items.map((r: { id: string }) => ({ ...r, photoCount: photoCounts.get(r.id) ?? 0 }));
+
+    return { total, page, limit, counts, items: withPhotos };
   }
 
   async get(id: string, user?: EditUser) {
