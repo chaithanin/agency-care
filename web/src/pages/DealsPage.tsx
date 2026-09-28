@@ -1077,6 +1077,59 @@ function CommissionRateHint({ deal, value, onUse }: {
   return null;
 }
 
+/**
+ * Agency picker (2026-09-28). There are ~1,900 agencies and the page only preloads 500, so the box
+ * used to look empty for most deals and could not find the rest. It searches the server as you type,
+ * and always keeps the deal's own agency in the list so it is shown even when it is not in a result.
+ */
+function AgencyPicker({ current, valueId, options, onChange }: {
+  current: AgencyOpt | null;
+  valueId: string;
+  options: AgencyOpt[];
+  onChange: (id: string) => void;
+}) {
+  const [text, setText] = useState('');
+  const [found, setFound] = useState<AgencyOpt[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const q = text.trim();
+    if (q.length < 2) { setFound([]); setBusy(false); return; }
+    setBusy(true);
+    const timer = setTimeout(() => {
+      api.get<AgencyOpt[]>(`/agencies?search=${encodeURIComponent(q)}&limit=20`)
+        .then((r) => setFound(Array.isArray(r.data) ? r.data : []))
+        .catch(() => setFound([]))
+        .finally(() => setBusy(false));
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [text]);
+
+  // what is shown: the search results (or the preloaded list), always including the deal's agency
+  const list = useMemo(() => {
+    const base = found.length || text.trim().length >= 2 ? found : options;
+    const seen = new Set(base.map((a) => a.id));
+    return current && !seen.has(current.id) ? [current, ...base] : base;
+  }, [found, options, text, current]);
+
+  const selected = list.find((a) => a.id === valueId)
+    ?? (current && current.id === valueId ? current : null);
+
+  return (
+    <Autocomplete
+      size="small" options={list} loading={busy}
+      getOptionLabel={(o) => o.name}
+      isOptionEqualToValue={(a, b) => a.id === b.id}
+      filterOptions={(x) => x} // the server already filtered
+      value={selected}
+      onChange={(_, v) => onChange(v?.id ?? '')}
+      onInputChange={(_, v, reason) => { if (reason === 'input') setText(v); }}
+      noOptionsText={text.trim().length < 2 ? 'Type at least 2 letters to search' : busy ? 'Searching…' : 'No agency found'}
+      renderInput={(p) => <TextField {...p} label="Agency" placeholder="Search by name or code" />}
+    />
+  );
+}
+
 function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved }: {
   id: string; isManager: boolean; agencies: AgencyOpt[];
   /** Seller / Closer options for the Convert to Sold Deal wizard (from /deals/meta). */
@@ -1493,13 +1546,11 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
 
               {/* Agency */}
               {isManager && (
-                <Autocomplete
-                  size="small" options={agencies}
-                  getOptionLabel={(o) => o.name}
-                  isOptionEqualToValue={(a, b) => a.id === b.id}
-                  value={agencies.find((a) => a.id === form.agencyId) ?? null}
-                  onChange={(_, v) => setForm((s) => ({ ...s, agencyId: v?.id ?? '' }))}
-                  renderInput={(p) => <TextField {...p} label="Agency" />}
+                <AgencyPicker
+                  current={d.agency}
+                  valueId={form.agencyId}
+                  options={agencies}
+                  onChange={(agencyId) => setForm((s) => ({ ...s, agencyId }))}
                 />
               )}
               {d.lostReason && (

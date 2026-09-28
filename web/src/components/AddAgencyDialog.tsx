@@ -39,6 +39,7 @@ import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import Block from '@mui/icons-material/Block';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { api, errMsg } from '../api/client';
+import { coordsFrom, formatCoords, parseCoords } from '../utils/coords';
 import { useDraft } from '../hooks/useDraft';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useT } from '../i18n';
@@ -296,6 +297,39 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
   // Confirmed discard of a new agency also drops its stored draft, so it is not offered again.
   const discardAndClose = () => { if (dirty && !editFor) draft.clear(); onClose(); };
 
+  // Coordinates (2026-09-28). They are no longer required, but this is where they get filled in:
+  // type or paste a pair, or press the button to read them out of the Google Map Link above.
+  const [coordText, setCoordText] = useState('');
+  const [coordBusy, setCoordBusy] = useState(false);
+  const [coordMsg, setCoordMsg] = useState('');
+  /** Text → form.latitude/longitude. Blank clears them; anything unreadable leaves them cleared. */
+  const applyCoordText = (text: string) => {
+    setCoordText(text);
+    setCoordMsg('');
+    const hit = parseCoords(text);
+    setForm((prev) => ({
+      ...prev,
+      latitude: hit ? String(hit.lat) : '',
+      longitude: hit ? String(hit.lng) : '',
+    }));
+  };
+  const fillCoordsFromLink = async () => {
+    const link = form.locationLink.trim();
+    if (!link) { setCoordMsg('Paste the Google Map Link first.'); return; }
+    setCoordBusy(true); setCoordMsg('');
+    try {
+      const hit = await coordsFrom(link);
+      if (!hit) { setCoordMsg('No coordinates in that link — open it in Google Maps and copy the full link.'); return; }
+      setCoordText(formatCoords(hit.lat, hit.lng));
+      setForm((prev) => ({ ...prev, latitude: String(hit.lat), longitude: String(hit.lng) }));
+      setCoordMsg('Coordinates filled in from the link.');
+    } catch (e) {
+      setCoordMsg(errMsg(e));
+    } finally {
+      setCoordBusy(false);
+    }
+  };
+
   // อัปโหลดรูป agency ทีละหลายไฟล์ — เก็บ url ไว้ในฟอร์ม แล้วบันทึกพร้อม agency
   const onPickPhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
@@ -439,11 +473,14 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
         _projectInput: '',
       };
       setForm(initial);
+      setCoordText(formatCoords(initial.latitude, initial.longitude));
+      setCoordMsg('');
       setBaseline(JSON.stringify(initial));
       const sid = (editFor as { assignments?: { employee?: { id?: string } | null }[] }).assignments?.[0]?.employee?.id ?? '';
       setSellerId(sid); origSellerRef.current = sid;
     } else {
       setForm({ ...emptyForm });
+      setCoordText(''); setCoordMsg('');
       setBaseline(JSON.stringify(emptyForm));
       setAgreementFile(null);
       setMessageFile(null);
@@ -584,6 +621,17 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
     setSaving(true);
     setError('');
 
+    // Nobody typed coordinates but there is a map link — read it now, so the agency is saved with a
+    // location. Best-effort: a link the server cannot open must not stop the agency being saved.
+    let lat = form.latitude;
+    let lng = form.longitude;
+    if (!lat && form.locationLink.trim()) {
+      try {
+        const hit = await coordsFrom(form.locationLink.trim());
+        if (hit) { lat = String(hit.lat); lng = String(hit.lng); }
+      } catch { /* saved without coordinates — they can be added later */ }
+    }
+
     const payload: Record<string, any> = {
       name: form.name,
       ownerName: form.ownerName || undefined,
@@ -615,8 +663,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
       address: form.address || undefined,
       province: form.province || undefined,
       zone: form.zone || undefined,
-      latitude: form.latitude ? Number(form.latitude) : undefined,
-      longitude: form.longitude ? Number(form.longitude) : undefined,
+      latitude: lat ? Number(lat) : undefined,
+      longitude: lng ? Number(lng) : undefined,
       numSalesAgents: form.numSalesAgents ? Number(form.numSalesAgents) : undefined,
       advertisesOurProjects: form.advertisesOurProjects,
       paidAds: form.paidAds,
@@ -1116,6 +1164,22 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                 placeholder="Paste a Google Maps link"
                 fullWidth
               />
+
+              {/* Coordinates — optional. Used to check how close a check-in was to the agency. */}
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'flex-start' }}>
+                <TextField
+                  label="Coordinates (optional)"
+                  value={coordText}
+                  onChange={(e) => applyCoordText(e.target.value)}
+                  size="small"
+                  placeholder="13.7563, 100.5018"
+                  helperText={coordMsg || 'Type a pair, or take them from the map link'}
+                  sx={{ flex: 1 }}
+                />
+                <Button size="small" variant="outlined" onClick={fillCoordsFromLink} disabled={coordBusy} sx={{ mt: { sm: 0.25 } }}>
+                  {coordBusy ? 'Reading…' : 'Get from link'}
+                </Button>
+              </Stack>
 
               {/* Agency Photo — persisted via the existing photos[] array (at least 1 required). */}
               <Box>
