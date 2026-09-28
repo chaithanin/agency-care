@@ -14,6 +14,7 @@ import TuneIcon from '@mui/icons-material/Tune';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import AddIcon from '@mui/icons-material/Add';
+import PhotoCameraRoundedIcon from '@mui/icons-material/PhotoCameraRounded';
 import CustomerFormDialog from '../components/CustomerFormDialog';
 import { useAuth } from '../auth/AuthContext';
 import SearchIcon from '@mui/icons-material/Search';
@@ -42,6 +43,8 @@ interface Row {
   nextFollowUpAt?: string; lastContactedAt?: string; createdAt: string; updatedAt: string;
   ongoingAppointments: number; ongoingDealsClosed: number; conversationsThisYear: number; appointmentsThisYear: number;
   quotationStatus: string; salesOrderStatus: string; dealValue?: number; agencyName?: string; agencyId?: string;
+  /** Photo Evidence on this customer — shown so Sales can see at a glance whether photos were uploaded */
+  photoCount?: number;
 }
 interface ListResp { total: number; page: number; limit: number; counts: Record<string, number>; items: Row[] }
 
@@ -232,10 +235,10 @@ export default function CustomerManagementPage() {
       const rowsOut = all.filter((l) => !String(l.id).startsWith('ag:'));
       const esc = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
       const d = (s?: string) => (s ? new Date(s).toLocaleDateString('en-GB') : '');
-      const head = ['Name', 'Phone', 'Mobile', 'Email', 'Lead Type', 'Source', 'Owner', 'National ID', 'Type', 'Status', 'Agency', 'Created Date', 'Last Updated'];
+      const head = ['Name', 'Phone', 'Mobile', 'Email', 'Lead Type', 'Source', 'Owner', 'National ID', 'Type', 'Status', 'Agency', 'Photos', 'Created Date', 'Last Updated'];
       const lines = rowsOut.map((l) => [
         l.name, l.phone, l.mobile, l.email, l.leadType, l.source, l.ownerName, l.nationalId,
-        l.primaryType, l.status, l.agencyName, d(l.createdAt), d(l.updatedAt),
+        l.primaryType, l.status, l.agencyName, l.photoCount ?? 0, d(l.createdAt), d(l.updatedAt),
       ].map(esc).join(','));
       const csv = '﻿' + [head.join(','), ...lines].join('\n');
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
@@ -502,6 +505,7 @@ export default function CustomerManagementPage() {
                 {show('age') && <TableCell><TableSortLabel active={sort === 'createdAt'} direction={dir as any} onClick={() => toggleSort('createdAt')}>Age</TableSortLabel></TableCell>}
                 {show('created') && <TableCell><TableSortLabel active={sort === 'createdAt'} direction={sort === 'createdAt' ? (dir as any) : 'asc'} onClick={() => toggleSort('createdAt')}>Created Date</TableSortLabel></TableCell>}
                 {show('lastUpdated') && <TableCell><TableSortLabel active={sort === 'updatedAt'} direction={dir as any} onClick={() => toggleSort('updatedAt')}>Last Updated</TableSortLabel></TableCell>}
+                {show('photos') && <TableCell align="center">Photos</TableCell>}
                 {show('status') && <TableCell>Status</TableCell>}
                 {show('registration') && <TableCell>Registration</TableCell>}
               </TableRow>
@@ -571,6 +575,21 @@ export default function CustomerManagementPage() {
                           </Tooltip>
                         )}
                       </Stack>
+                    </TableCell>}
+                    {show('photos') && <TableCell align="center">
+                      {isAgencyRow(r) ? <Typography variant="caption" color="text.disabled">—</Typography> : (r.photoCount ?? 0) > 0 ? (
+                        <Tooltip title={`${r.photoCount} photo${r.photoCount === 1 ? '' : 's'} — open Photo Evidence`}>
+                          <Chip size="small" variant="outlined" icon={<PhotoCameraRoundedIcon sx={{ fontSize: 14 }} />} label={r.photoCount}
+                            aria-label={`${r.photoCount} photo${r.photoCount === 1 ? '' : 's'} for ${r.name}, open Photo Evidence`}
+                            onClick={(e) => { e.stopPropagation(); navigate(`/customers/${r.id}?tab=${encodeURIComponent('Photo Evidence')}`); }}
+                            sx={{ height: 20, fontSize: 11, cursor: 'pointer' }} />
+                        </Tooltip>
+                      ) : (
+                        <Tooltip title="No photos yet — open Photo Evidence to add one">
+                          <Typography variant="caption" color="text.disabled" sx={{ cursor: 'pointer' }}
+                            onClick={(e) => { e.stopPropagation(); navigate(`/customers/${r.id}?tab=${encodeURIComponent('Photo Evidence')}`); }}>—</Typography>
+                        </Tooltip>
+                      )}
                     </TableCell>}
                     {show('registration') && <TableCell>
                       {isAgencyRow(r) ? <Typography variant="caption" color="text.disabled">—</Typography> : (() => {
@@ -757,7 +776,7 @@ const COLUMNS: { k: string; l: string }[] = [
   { k: 'owner', l: 'Owner' }, { k: 'ongoing', l: 'Ongoing' }, { k: 'thisYear', l: 'This Year' },
   { k: 'nextFollowUp', l: 'Next Follow-up' }, { k: 'satisfaction', l: 'Satisfaction' }, { k: 'age', l: 'Age' },
   { k: 'created', l: 'Created Date' },
-  { k: 'lastUpdated', l: 'Last Updated' }, { k: 'status', l: 'Status' },
+  { k: 'lastUpdated', l: 'Last Updated' }, { k: 'photos', l: 'Photos' }, { k: 'status', l: 'Status' },
   { k: 'registration', l: 'Registration' },
 ];
 
