@@ -77,3 +77,22 @@ export function parseBudget(raw: string | null | undefined): ParsedBudget {
   if (bands.length > 1) return { band: null, why: 'spans two ranges' };
   return { band: bands[0] };
 }
+
+/**
+ * Old budgets the rules above cannot read on their own, and the range each one goes to. Keyed by the
+ * exact text that was typed (trimmed). Reviewed value by value with the owner on 2026-09-29 before the
+ * one-time conversion; anything not listed here and not readable by `parseBudget` stays as typed.
+ */
+export const REVIEWED_OLD_BUDGETS: Readonly<Record<string, BudgetBand>> = {
+  '2.6': '2–5 MB',        // a bare small number is millions
+  '3.5': '2–5 MB',
+  '4': '2–5 MB',
+  '3 450 000': '2–5 MB',  // 3,450,000 written with spaces
+  '3M up': '2–5 MB',      // "3 million and up" — filed by its lower end
+};
+
+/** The range an old budget converts to in the one-time conversion, or null to leave it as typed. */
+export function conversionBand(raw: string | null | undefined): BudgetBand | null {
+  const text = (raw ?? '').trim();
+  return REVIEWED_OLD_BUDGETS[text] ?? parseBudget(text).band;
+}
