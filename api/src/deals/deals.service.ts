@@ -1096,7 +1096,7 @@ export class DealsService {
       agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
       leadIds.length ? this.prisma.customerLead.findMany({
         where: { id: { in: leadIds } },
-        select: { id: true, name: true, status: true, dealStages: true, quotationStatus: true, ownerIds: true, closerIds: true, leadType: true },
+        select: { id: true, name: true, status: true, dealStages: true, quotationStatus: true, ownerIds: true, closerIds: true, leadType: true, nationality: true, qualBudget: true },
       }) : [],
     ]);
     const leadMap = new Map(leads.map((l) => [l.id, l]));
@@ -1132,6 +1132,10 @@ export class DealsService {
       customerName: d.customerName, customerPhone: d.customerPhone,
       agencyId: d.agencyId, agencyName: d.agencyId ? aName.get(d.agencyId) ?? null : null,
       agentName: d.agentName ?? null, // เอเจนต์ผู้แนะนำ (จ่ายค่าคอม)
+      // From the linked customer — the deal dialog writes nationality there; budget is the customer's
+      // qualifying budget as typed. Read from the leads already loaded above, so no extra query.
+      nationality: d.leadId ? leadMap.get(d.leadId)?.nationality ?? null : null,
+      budget: d.leadId ? leadMap.get(d.leadId)?.qualBudget ?? null : null,
       projects: [...new Set([...(d.interestedProjects ?? []), ...(d.projectName ? [d.projectName] : [])])],
       saleId: d.saleId, saleName: d.saleId ? uName.get(d.saleId) ?? null : null,
       closerId: d.closerId, closerName: d.closerId ? uName.get(d.closerId) ?? null : null,

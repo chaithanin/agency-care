@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  Box, Typography, Card, CardContent, Chip, Stack, Avatar, AvatarGroup, TextField, MenuItem,
+  Box, Typography, Card, CardContent, Chip, Stack, TextField, MenuItem,
   CircularProgress, Alert, Snackbar, IconButton, Tooltip, Button, Dialog, DialogTitle,
   DialogContent, DialogActions, FormControlLabel, Checkbox, Divider, InputAdornment, Menu,
   useMediaQuery, useTheme, Link,
@@ -40,6 +40,7 @@ import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { api, errMsg } from '../api/client';
 import { exportTableToPdf } from '../utils/exportPdf';
 import { exportCsv as downloadCsv } from '../utils/csvExport';
+import { buildShortNames, shortName } from '../utils/shortNames';
 import { useAuth } from '../auth/AuthContext';
 import { toast } from '../components/toast';
 import { useRealtime } from '../realtime/realtime';
@@ -77,6 +78,8 @@ type Deal = {
   subStatus?: SubStatus | null;
   customerName: string | null; customerPhone: string | null;
   agencyId: string | null; agencyName: string | null; agentName: string | null;
+  // From the linked customer (null when no customer is linked or nothing was entered)
+  nationality?: string | null; budget?: string | null;
   projects: string[];
   saleId: string | null; saleName: string | null;
   closerId: string | null; closerName: string | null;
@@ -107,25 +110,26 @@ type AgencyOpt = { id: string; name: string; code?: string | null };
 
 const money = (n: number) => formatMoneyShort(n);
 
-const initials = (name?: string | null) => {
-  // Strip parenthetical tags like "(Online)" and ignore words that don't start with a letter/number,
-  // so "Osman (Online)" → "O" (not "O("), while "John Smith" → "JS".
-  const words = (name ?? '')
-    .replace(/\([^)]*\)/g, ' ')
-    .trim().split(/\s+/)
-    .filter((w) => /^[a-z0-9]/i.test(w));
-  return words.slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
-};
-
 const fmtDate = (iso: string) => formatDate(iso, { day: '2-digit', month: 'short', timeZone: 'Asia/Bangkok' });
 
-// Stacked avatars of ALL assigned Sales (blue) + Closers (green), with +N overflow and a
-// hover tooltip listing everyone. Falls back to the deal's single sale/closer if the API
-// didn't send the full lists.
-function AssigneeStack({ sales, closers }: { sales?: { id: string; name: string }[]; closers?: { id: string; name: string }[] }) {
+// Everyone on the deal by name — Sales in blue, Closers in green (owner, 2026-09-29: initials in
+// circles told nobody who was who). First names only, made unambiguous across the board by `names`;
+// the tooltip still lists everyone in full. At most three chips, then "+N", so a crowded deal can't
+// push the card taller.
+const MAX_NAME_CHIPS = 3;
+type Person = { id: string; name: string };
+
+/** Everyone who appears as a Sales or Closer anywhere on the board — to build its short names from. */
+const boardPeople = (deals: Pick<Deal, 'assignedSales' | 'assignedClosers'>[]) =>
+  deals.flatMap((d) => [...(d.assignedSales ?? []), ...(d.assignedClosers ?? [])].map((p) => p.name));
+
+function AssigneeStack({ sales, closers, names }: { sales?: Person[]; closers?: Person[]; names?: Map<string, string> }) {
   const s = sales ?? [];
   const c = closers ?? [];
   if (!s.length && !c.length) return null;
+  const people = [...s.map((p) => ({ ...p, role: 'sale' as const })), ...c.map((p) => ({ ...p, role: 'closer' as const }))];
+  const shown = people.slice(0, MAX_NAME_CHIPS);
+  const more = people.length - shown.length;
   const tip = (
     <Box sx={{ py: 0.25 }}>
       {s.length > 0 && (
@@ -144,10 +148,17 @@ function AssigneeStack({ sales, closers }: { sales?: { id: string; name: string 
   );
   return (
     <Tooltip title={tip} arrow>
-      <AvatarGroup max={4} sx={{ '& .MuiAvatar-root': { width: 22, height: 22, fontSize: 10, fontWeight: 700, border: '1.5px solid', borderColor: 'background.paper' } }}>
-        {s.map((x) => <Avatar key={`s-${x.id}`} sx={{ bgcolor: 'primary.main' }}>{initials(x.name)}</Avatar>)}
-        {c.map((x) => <Avatar key={`c-${x.id}`} sx={{ bgcolor: 'success.main' }}>{initials(x.name)}</Avatar>)}
-      </AvatarGroup>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, minWidth: 0 }}>
+        {shown.map((p) => (
+          <Chip
+            key={`${p.role}-${p.id}`} size="small"
+            color={p.role === 'sale' ? 'primary' : 'success'}
+            label={shortName(names, p.name)}
+            sx={{ height: 18, fontSize: 10, fontWeight: 600, maxWidth: 110 }}
+          />
+        ))}
+        {more > 0 && <Chip size="small" variant="outlined" label={`+${more}`} sx={{ height: 18, fontSize: 10 }} />}
+      </Box>
     </Tooltip>
   );
 }
@@ -227,6 +238,12 @@ export default function DealsPage() {
   useEffect(() => {
     api.get<DealsMeta>('/deals/meta').then((r) => setMeta(r.data)).catch(() => {});
   }, []);
+
+  // Short names for everyone on the board, so two people who share a first name never look the same.
+  const names = useMemo(
+    () => buildShortNames(boardPeople([...(board?.columns.flatMap((c) => c.deals) ?? []), ...(board?.orphans ?? [])])),
+    [board],
+  );
 
   // อัปเดตบอร์ดสดเมื่อมีคนอื่นแก้Deals (ย้าย stage / Edit / ลบ)
   useRealtime('deals', load);
@@ -523,9 +540,11 @@ export default function DealsPage() {
                                   <Typography fontWeight={600} fontSize={13} noWrap>
                                     {d.lead?.name || d.customerName || d.dealName || d.bookingNo || '(no name)'}
                                   </Typography>
-                                  {d.agencyName && (
+                                  {/* Agency · its salesperson. A freelancer has no agency company, so the
+                                      salesperson's name stands alone rather than disappearing. */}
+                                  {(d.agencyName || d.agentName) && (
                                     <Typography fontSize={11} color="text.secondary" noWrap>
-                                      {d.agencyName}{d.agentName ? ` · 👤 ${d.agentName}` : ''}
+                                      {[d.agencyName, d.agentName ? `👤 ${d.agentName}` : null].filter(Boolean).join(' · ')}
                                     </Typography>
                                   )}
                                   {/* Leads Status — เห็นได้จากบนบอร์ดว่าดีลนี้มาจากลูกค้าคนไหน */}
@@ -569,7 +588,7 @@ export default function DealsPage() {
                                       sx={{ height: 18, fontSize: 10, flex: 'none' }} />
                                   </Stack>
                                   <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mt: 0.75 }}>
-                                    <AssigneeStack sales={d.assignedSales} closers={d.assignedClosers} />
+                                    <AssigneeStack sales={d.assignedSales} closers={d.assignedClosers} names={names} />
                                     <Box sx={{ flex: 1 }} />
                                     <Chip size="small" label={`${d.unitCount} u`} sx={{ height: 18, fontSize: 10 }} />
                                     {d.value > 0 && (
@@ -772,9 +791,12 @@ const DEAL_COLS: ColumnDef[] = [
   { key: 'customer', label: 'Customer / Deal', alwaysVisible: true },
   { key: 'stage', label: 'Stage' },
   { key: 'customerType', label: 'Customer type' },
+  { key: 'nationality', label: 'Nationality' },
+  { key: 'budget', label: 'Budget' },
   { key: 'source', label: 'Source' },
   { key: 'projects', label: 'Projects' },
   { key: 'agency', label: 'Agency' },
+  { key: 'agent', label: 'Agency salesperson' },
   { key: 'owner', label: 'Owner' },
   { key: 'units', label: 'Units' },
   { key: 'value', label: 'Value' },
@@ -792,6 +814,7 @@ function DealsList({ board, onOpen, onChanged, filtered, onClearFilters }: {
     return all;
   }, [board]);
   const pg = usePagination(rows, 'deals-list');
+  const names = useMemo(() => buildShortNames(boardPeople(rows)), [rows]);
 
   const navigate = useNavigate();
   const { visibleColumns, orderedColumns, isVisible, toggle, move, reset } = useTablePrefs('deals-list', DEAL_COLS);
@@ -880,8 +903,14 @@ function DealsList({ board, onOpen, onChanged, filtered, onClearFilters }: {
         );
       case 'agency':
         return <TableCell key={key}><Typography fontSize={12} noWrap>{d.agencyName ?? '—'}</Typography></TableCell>;
+      case 'agent':
+        return <TableCell key={key}><Typography fontSize={12} noWrap color={d.agentName ? 'text.primary' : 'text.disabled'}>{d.agentName || '—'}</Typography></TableCell>;
+      case 'nationality':
+        return <TableCell key={key}><Typography fontSize={12} noWrap color={d.nationality ? 'text.primary' : 'text.disabled'}>{d.nationality || '—'}</Typography></TableCell>;
+      case 'budget':
+        return <TableCell key={key} sx={{ maxWidth: 140 }}><Typography fontSize={12} noWrap color={d.budget ? 'text.primary' : 'text.disabled'} title={d.budget ?? undefined}>{d.budget || '—'}</Typography></TableCell>;
       case 'owner':
-        return <TableCell key={key}><AssigneeStack sales={d.assignedSales} closers={d.assignedClosers} /></TableCell>;
+        return <TableCell key={key}><AssigneeStack sales={d.assignedSales} closers={d.assignedClosers} names={names} /></TableCell>;
       case 'units':
         return <TableCell key={key} align="right">{d.unitCount}</TableCell>;
       case 'value':
