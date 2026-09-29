@@ -13,6 +13,7 @@ import { useDraft } from '../hooks/useDraft';
 import { formatDate } from '../utils/format';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import ProjectMultiSelect from './ProjectMultiSelect';
+import { BUDGET_BANDS, isBudgetBand } from '../utils/budgetBands';
 import {
   uploadLeadPhoto, createLeadPhotoRecord, deleteLeadPhoto, listLeadPhotos, validatePhoto, PHOTO_ACCEPT,
   type LeadPhoto,
@@ -568,7 +569,14 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
           {!isAgencySupport && (<>
           <Divider textAlign="left"><Typography variant="caption">Lead Qualification</Typography></Divider>
           <Stack direction="row" spacing={1}>
-            <TextField label="Budget" value={form.qualBudget} onChange={(e) => upd('qualBudget', e.target.value)} size="small" fullWidth placeholder="e.g. 3–5M THB" />
+            {/* Budget is a range (owner, 2026-09-29). An old free-text budget stays selectable as the current
+                value, so saving the form without touching it never loses what was typed. */}
+            <TextField select label="Budget" value={form.qualBudget} onChange={(e) => upd('qualBudget', e.target.value)} size="small" fullWidth
+              helperText={form.qualBudget && !isBudgetBand(form.qualBudget) ? 'Typed before ranges existed — please pick a range' : undefined}>
+              <MenuItem value=""><em>— Not set —</em></MenuItem>
+              {form.qualBudget && !isBudgetBand(form.qualBudget) && <MenuItem value={form.qualBudget}>As typed: {form.qualBudget}</MenuItem>}
+              {BUDGET_BANDS.map((b) => <MenuItem key={b} value={b}>{b}</MenuItem>)}
+            </TextField>
             <TextField label="Project" value={form.qualProject} onChange={(e) => upd('qualProject', e.target.value)} size="small" fullWidth />
           </Stack>
           <Stack direction="row" spacing={1}>

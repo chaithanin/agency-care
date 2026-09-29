@@ -15,6 +15,7 @@ import { NotificationService } from '../notification/notification.service';
 import { CommissionService } from '../commission/commission.service';
 import { CommissionSettingsService } from '../commission/commission-settings.service';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
+import { BUDGET_BANDS, isBudgetBand } from '../common/budget-bands';
 
 // Google Apps Script Web App ของ CTN Booking (อ่าน/เขียน Google Sheet) — public URL, ตั้ง env override ได้
 const CTN_BOOKING_URL_DEFAULT = 'https://script.google.com/macros/s/AKfycbwkAp7rFodvPxKoQrmU6FREcxfMKU2x2hg0a_65Cr1_4IlVir86j5D1w7tpL7rQ0q6vww/exec';
@@ -994,6 +995,7 @@ export class DealsService {
     owner?: string; saleId?: string; closerId?: string; agencyId?: string; project?: string;
     q?: string; label?: string; nextAction?: string;
     probability?: string; stages?: string; dateField?: string; dateFrom?: string; dateTo?: string;
+    missing?: string;
   }) {
     const stages = await this.prisma.dealStage.findMany({ where: { isActive: true }, orderBy: { sortOrder: 'asc' } });
 
@@ -1096,7 +1098,7 @@ export class DealsService {
       agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
       leadIds.length ? this.prisma.customerLead.findMany({
         where: { id: { in: leadIds } },
-        select: { id: true, name: true, status: true, dealStages: true, quotationStatus: true, ownerIds: true, closerIds: true, leadType: true },
+        select: { id: true, name: true, status: true, dealStages: true, quotationStatus: true, ownerIds: true, closerIds: true, leadType: true, nationality: true, qualBudget: true },
       }) : [],
     ]);
     const leadMap = new Map(leads.map((l) => [l.id, l]));
@@ -1132,6 +1134,10 @@ export class DealsService {
       customerName: d.customerName, customerPhone: d.customerPhone,
       agencyId: d.agencyId, agencyName: d.agencyId ? aName.get(d.agencyId) ?? null : null,
       agentName: d.agentName ?? null, // เอเจนต์ผู้แนะนำ (จ่ายค่าคอม)
+      // From the linked customer — the deal dialog writes nationality there; budget is the customer's
+      // qualifying budget as typed. Read from the leads already loaded above, so no extra query.
+      nationality: d.leadId ? leadMap.get(d.leadId)?.nationality ?? null : null,
+      budget: d.leadId ? leadMap.get(d.leadId)?.qualBudget ?? null : null,
       projects: [...new Set([...(d.interestedProjects ?? []), ...(d.projectName ? [d.projectName] : [])])],
       saleId: d.saleId, saleName: d.saleId ? uName.get(d.saleId) ?? null : null,
       closerId: d.closerId, closerName: d.closerId ? uName.get(d.closerId) ?? null : null,
@@ -1166,8 +1172,20 @@ export class DealsService {
         : null,
     });
 
+    // "Missing info" filter (owner, 2026-09-29): only deals whose customer still has no nationality, or
+    // no budget range — blank, or old free text that was never turned into a range. A deal with no
+    // linked customer counts as missing both. Columns and totals below count only what is shown.
+    const lacks = (d: (typeof deals)[number]) => {
+      const l = d.leadId ? leadMap.get(d.leadId) : undefined;
+      return { nationality: !l?.nationality?.trim(), budget: !isBudgetBand(l?.qualBudget?.trim()) };
+    };
+    const kept = !f.missing ? deals : deals.filter((d) => {
+      const m = lacks(d);
+      return f.missing === 'nationality' ? m.nationality : f.missing === 'budget' ? m.budget : m.nationality || m.budget;
+    });
+
     const byStage = new Map<string, ReturnType<typeof card>[]>();
-    for (const d of deals) {
+    for (const d of kept) {
       if (!byStage.has(d.status)) byStage.set(d.status, []);
       byStage.get(d.status)!.push(card(d));
     }
@@ -1184,15 +1202,15 @@ export class DealsService {
     });
     // ดีลที่ stage ไม่ตรงกับ column ไหนเลย (เช่น stage ถูกปิดใช้งาน) — อย่าให้หายเงียบ
     const known = new Set(stages.map((s) => s.key));
-    const orphans = deals.filter((d) => !known.has(d.status)).map(card);
+    const orphans = kept.filter((d) => !known.has(d.status)).map(card);
 
     return {
       columns,
       orphans,
       totals: {
-        count: deals.length,
-        units: deals.reduce((n, d) => n + (d.unitCount || 0), 0),
-        value: deals.reduce((n, d) => n + ((d.sellingPrice ?? 0) - (d.discount ?? 0)), 0),
+        count: kept.length,
+        units: kept.reduce((n, d) => n + (d.unitCount || 0), 0),
+        value: kept.reduce((n, d) => n + ((d.sellingPrice ?? 0) - (d.discount ?? 0)), 0),
       },
     };
   }
@@ -1563,7 +1581,7 @@ export class DealsService {
             where: { id: d.leadId },
             select: { id: true, name: true, firstName: true, lastName: true, phone: true, mobile: true, email: true,
               primaryType: true, status: true, source: true, tags: true, ownerIds: true, closerIds: true,
-              languageTag: true, nationality: true,
+              languageTag: true, nationality: true, qualBudget: true,
               lastContactedAt: true, nextFollowUpAt: true, createdAt: true },
           })
         : null,
@@ -1631,6 +1649,12 @@ export class DealsService {
     // so a co-sale could OPEN a deal (detail() uses the full rule) and then be refused on save.
     await this.assertDealAccess(user, before);
 
+    // Budget is a range now (owner, 2026-09-29). The dialog only offers the ranges; the API holds to the
+    // same list, so nothing else can put free text back. Blank clears it.
+    if (dto.budget != null && String(dto.budget).trim() !== '' && !isBudgetBand(String(dto.budget).trim())) {
+      throw new BadRequestException(`Budget must be one of: ${BUDGET_BANDS.join(', ')}`);
+    }
+
     const num = (v: unknown) => (v === '' || v == null ? null : Number(v));
     const str = (v: unknown) => (v == null ? null : String(v).trim() || null);
     const data: Record<string, unknown> = {};
@@ -1689,10 +1713,11 @@ export class DealsService {
     // Nationality + Language live on the linked customer (edited here in the deal dialog). Write them
     // straight to the CustomerLead — independently of the deal-column changes above, so a nationality/
     // language-only edit still persists (and shows on the customer's Overview).
-    if (before.leadId && (dto.nationality !== undefined || dto.languageTag !== undefined)) {
+    if (before.leadId && (dto.nationality !== undefined || dto.languageTag !== undefined || dto.budget !== undefined)) {
       const leadData: Record<string, unknown> = {};
       if (dto.nationality !== undefined) leadData.nationality = str(dto.nationality);
       if (dto.languageTag !== undefined) leadData.languageTag = str(dto.languageTag);
+      if (dto.budget !== undefined) leadData.qualBudget = str(dto.budget);
       if (Object.keys(leadData).length) {
         await this.prisma.customerLead.update({ where: { id: before.leadId }, data: leadData }).catch(() => {});
       }

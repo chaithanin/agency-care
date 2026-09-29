@@ -23,8 +23,9 @@ export class DealsController {
     @Query('dateField') dateField?: string,
     @Query('dateFrom') dateFrom?: string,
     @Query('dateTo') dateTo?: string,
+    @Query('missing') missing?: string,
   ) {
-    return this.service.board(user, { owner, saleId, closerId, agencyId, project, label, nextAction, q, probability, stages, dateField, dateFrom, dateTo });
+    return this.service.board(user, { owner, saleId, closerId, agencyId, project, label, nextAction, q, probability, stages, dateField, dateFrom, dateTo, missing });
   }
 
   // #10 — Closed Deals module
