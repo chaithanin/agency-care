@@ -36,19 +36,28 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // health check passes and the old revision's connections are released.
     // This prevents "too many connections" on Neon free tier during rolling deploy.
 
-    // Run migrations with timeout to prevent startup hanging
-    const migrationPromise = this.applyPendingMigrations()
-      .catch((err) => this.logger.warn(`Broadcast migration deferred: ${String(err).slice(0, 200)}`))
-      .finally(() => { this.migrationsDone = true; });
+    // #13.2 (owner, 2026-09-29) — the database changes can run as their own deploy step instead:
+    // `deploy.ps1 -RunMigrationJob` runs dist/migrate.js as a Cloud Run job and deploys the revision
+    // with MIGRATIONS_ON_BOOT=false. Until that switch is used, every instance keeps running them
+    // here exactly as before — so this release changes nothing on its own.
+    if (process.env.MIGRATIONS_ON_BOOT === 'false') {
+      this.logger.log('Migrations skipped at startup (MIGRATIONS_ON_BOOT=false) - the deploy step ran them');
+      this.migrationsDone = true;
+    } else {
+      // Run migrations with timeout to prevent startup hanging
+      const migrationPromise = this.applyPendingMigrations()
+        .catch((err) => this.logger.warn(`Broadcast migration deferred: ${String(err).slice(0, 200)}`))
+        .finally(() => { this.migrationsDone = true; });
 
-    // Add timeout for migrations (migration ยาวขึ้นเรื่อย ๆ — 30s ไม่พอ)
-    const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('Migration timeout')), 180000),
-    );
+      // Add timeout for migrations (migration ยาวขึ้นเรื่อย ๆ — 30s ไม่พอ)
+      const timeoutPromise = new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('Migration timeout')), 180000),
+      );
 
-    Promise.race([migrationPromise, timeoutPromise]).catch((err) =>
-      this.logger.error(`Migration error: ${err.message}`),
-    );
+      Promise.race([migrationPromise, timeoutPromise]).catch((err) =>
+        this.logger.error(`Migration error: ${err.message}`),
+      );
+    }
 
     // กู้คืน/รับประกันบัญชี admin+sales (gate ด้วย env ADMIN_BOOTSTRAP=1)
     if (process.env.ADMIN_BOOTSTRAP === '1') {
@@ -91,6 +100,30 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
   async onModuleDestroy() {
     await this.$disconnect();
+  }
+
+  /**
+   * #13.2 — every database change, run once, for the standalone deploy step (src/migrate.ts).
+   *
+   * Each step catches its own failure and only logs a warning (so one bad statement can't stop an
+   * instance from starting). Run on its own, that would report success no matter what — so the
+   * warnings and errors logged while it runs are collected and returned for the step to act on.
+   */
+  async runMigrations(): Promise<{ warnings: string[] }> {
+    const warnings: string[] = [];
+    const log = this.logger as unknown as { warn: (m: unknown, ...r: unknown[]) => void; error: (m: unknown, ...r: unknown[]) => void };
+    const warn = log.warn;
+    const error = log.error;
+    log.warn = (m, ...r) => { warnings.push(String(m)); warn.call(this.logger, m, ...r); };
+    log.error = (m, ...r) => { warnings.push(String(m)); error.call(this.logger, m, ...r); };
+    try {
+      await this.applyPendingMigrations();
+    } finally {
+      log.warn = warn;
+      log.error = error;
+    }
+    this.migrationsDone = true;
+    return { warnings };
   }
 
   private async applyPendingMigrations() {

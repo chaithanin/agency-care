@@ -19,6 +19,14 @@
 #     take production. Verify the canary, then switch to a pinned revision using
 #     the command printed at the end.
 # =====================================================================
+# -RunMigrationJob (#13.2): run the database changes as their own step - a Cloud Run job
+# ("agency-care-migrate", same image, `node dist/migrate.js`) - and deploy the revision with
+# MIGRATIONS_ON_BOOT=false so its instances skip them at startup. Without the switch nothing
+# changes: every instance keeps running them at startup, as before. A later deploy without the
+# switch drops MIGRATIONS_ON_BOOT again (--set-env-vars replaces the set), so going back is just
+# leaving the switch off.
+param([switch]$RunMigrationJob)
+
 $ErrorActionPreference = "Stop"
 
 # ===== Constants =====
@@ -119,6 +127,15 @@ if ($missing.Count -gt 0) {
 }
 $SECRETS = ($pairs -join ",")
 
+# ===== Environment (this flag REPLACES the whole set - see note 1 at the top) =====
+$ENV_VARS = "GCS_BUCKET=$BUCKET,GCS_PRIVATE_BUCKET=$PRIVATE_BUCKET,ANALYTICS_PROVIDER=gemini,CORS_ORIGIN=*,JWT_ACCESS_TTL=15m,JWT_REFRESH_TTL=7d,CTN_WEBHOOK_URL=https://ctn-booking-mzapico4uq-as.a.run.app/api/v1/webhooks/agency-care,CTN_SSO_ISSUER=https://agency-care.chaithanin.com,CTN_SSO_AUDIENCE=ctn-bookingnow,CTN_APP_URL=https://booking.chaithanin.com,SUREMDM_BASE_URL=https://chaithanin.in.suremdm.io"
+if ($RunMigrationJob) {
+  $ENV_VARS += ",MIGRATIONS_ON_BOOT=false"
+  Write-Host ""
+  Write-Host "==> -RunMigrationJob: database changes run as their own step after the build;" -ForegroundColor Cyan
+  Write-Host "    the new revision starts with MIGRATIONS_ON_BOOT=false." -ForegroundColor Cyan
+}
+
 # ===== Deploy as a 0% canary (built from the Dockerfile on Cloud Build) =====
 Write-Host ""
 Write-Host "==> deploying $SERVICE to Cloud Run ($REGION) as a 0% canary ..." -ForegroundColor Cyan
@@ -133,7 +150,7 @@ gcloud run deploy $SERVICE `
   --add-cloudsql-instances $SQL_CONN `
   --no-traffic `
   --tag $TAG `
-  --set-env-vars "GCS_BUCKET=$BUCKET,GCS_PRIVATE_BUCKET=$PRIVATE_BUCKET,ANALYTICS_PROVIDER=gemini,CORS_ORIGIN=*,JWT_ACCESS_TTL=15m,JWT_REFRESH_TTL=7d,CTN_WEBHOOK_URL=https://ctn-booking-mzapico4uq-as.a.run.app/api/v1/webhooks/agency-care,CTN_SSO_ISSUER=https://agency-care.chaithanin.com,CTN_SSO_AUDIENCE=ctn-bookingnow,CTN_APP_URL=https://booking.chaithanin.com,SUREMDM_BASE_URL=https://chaithanin.in.suremdm.io" `
+  --set-env-vars $ENV_VARS `
   --set-secrets $SECRETS
 
 # A failed build still leaves the previous revision as the newest one, so without
@@ -150,11 +167,50 @@ if ($LASTEXITCODE -ne 0) {
 $REV = gcloud run revisions list --service $SERVICE --project $PROJECT --region $REGION `
   --format="value(metadata.name)" --sort-by="~metadata.creationTimestamp" --limit 1
 
+# ===== #13.2 - database changes as their own step (only with -RunMigrationJob) =====
+# Runs the same idempotent statements the app runs at startup, once, from the image just built.
+# The canary takes no traffic, so it doesn't matter that it came up a minute before this finishes.
+if ($RunMigrationJob) {
+  $JOB = "$SERVICE-migrate"
+  $IMG = gcloud run revisions describe $REV --project $PROJECT --region $REGION --format="value(spec.containers[0].image)"
+  $SA  = gcloud run services describe $SERVICE --project $PROJECT --region $REGION --format="value(spec.template.spec.serviceAccountName)"
+  Write-Host ""
+  Write-Host "==> database changes: running $JOB from $REV ..." -ForegroundColor Cyan
+  gcloud run jobs deploy $JOB `
+    --image $IMG `
+    --project $PROJECT `
+    --region $REGION `
+    --service-account $SA `
+    --command node `
+    --args dist/migrate.js `
+    --set-cloudsql-instances $SQL_CONN `
+    --set-secrets "DATABASE_URL=agency-database-url:latest" `
+    --memory 512Mi `
+    --max-retries 0 `
+    --task-timeout 900s
+  if ($LASTEXITCODE -eq 0) {
+    gcloud run jobs execute $JOB --project $PROJECT --region $REGION --wait
+  }
+  if ($LASTEXITCODE -ne 0) {
+    Write-Host ""
+    Write-Host "The database step did not finish cleanly - stopping here." -ForegroundColor Red
+    Write-Host "The canary $REV stays at 0% and live traffic is untouched. Its log says which step:" -ForegroundColor Red
+    Write-Host "   gcloud logging read 'resource.type=`"cloud_run_job`" AND resource.labels.job_name=`"$JOB`"' --project $PROJECT --freshness=30m --limit 50 --format=`"value(textPayload)`""
+    Write-Host "To go back to the old way, deploy again without -RunMigrationJob." -ForegroundColor Red
+    exit 1
+  }
+  Write-Host "==> database changes done" -ForegroundColor Green
+}
+
 Write-Host ""
 Write-Host "==> canary is up: $REV (still receiving 0% of traffic)" -ForegroundColor Green
 Write-Host ""
-Write-Host "1) Warm it first - migrations finish in the background after startup," -ForegroundColor Cyan
-Write-Host "   so an idle 0% revision never gets there. Hit it about 40 times:" -ForegroundColor Cyan
+if ($RunMigrationJob) {
+  Write-Host "1) Warm it (the database step already ran). Hit it about 40 times:" -ForegroundColor Cyan
+} else {
+  Write-Host "1) Warm it first - migrations finish in the background after startup," -ForegroundColor Cyan
+  Write-Host "   so an idle 0% revision never gets there. Hit it about 40 times:" -ForegroundColor Cyan
+}
 Write-Host "   https://$TAG---$SERVICE-oohrdxzlwq-df.a.run.app/api/health"
 Write-Host ""
 Write-Host "2) Confirm the migrations ran:" -ForegroundColor Cyan
