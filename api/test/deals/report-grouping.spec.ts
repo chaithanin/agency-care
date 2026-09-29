@@ -1,5 +1,10 @@
 import 'reflect-metadata';
 import { DealsService } from '../../src/deals/deals.service';
+import { KANBAN_STAGE_ORDER } from '../../src/common/kanban-stages';
+
+// report() counts only deals in an ACTIVE board stage (it asks dealStage). Every stage is active here,
+// including the old holding/reserve keys, so the deals in these tests are all on the board.
+const ON_BOARD = [...KANBAN_STAGE_ORDER, 'holding', 'reserve'].map((key) => ({ key }));
 
 /**
  * Item 3 — Lead Status Quantitative Report grouping.
@@ -11,7 +16,7 @@ const MGR = { id: 'mgr', role: 'admin', activeRole: 'admin' } as any;
 
 function makeDb({ deals, leads = [], emps = [], users = [] }: { deals: any[]; leads?: any[]; emps?: any[]; users?: any[] }) {
   return {
-    dealsSetting: { findUnique: jest.fn().mockResolvedValue(null) },
+    dealsSetting: { findUnique: jest.fn().mockResolvedValue(null) }, dealStage: { findMany: jest.fn().mockResolvedValue(ON_BOARD) },
     booking: { findMany: jest.fn().mockResolvedValue(deals) },
     customerLead: { findMany: jest.fn().mockResolvedValue(leads) },
     employee: { findMany: jest.fn().mockResolvedValue(emps) },
@@ -38,18 +43,32 @@ describe('report grouping — multi-assignee, one row per team, no double count'
     const r = await svc(makeDb({
       deals: [{ id: 'd1', leadId: 'L1', saleId: 'u-sale', closerId: null, status: 'open', customerName: 'C1' }],
       leads: [{ id: 'L1', ownerIds: ['e-a', 'e-b'], closerIds: [] }],
-      emps: [{ id: 'e-a', name: 'Alice' }, { id: 'e-b', name: 'Bob' }],
+      // the deal's primary salesperson is Alice's own login — one person, named once
+      emps: [{ id: 'e-a', name: 'Alice', userId: 'u-sale' }, { id: 'e-b', name: 'Bob' }],
       users: [{ id: 'u-sale', name: 'Sale One' }],
     })).report(MGR, {});
     expect(r.salesRows).toHaveLength(1);
     expect(r.salesRows[0].salesName).toBe('Alice · Bob');
   });
 
+  it('a primary salesperson who is NOT on the lead team is added to the row, not dropped', async () => {
+    // Updated 2026-09-29: the team is the lead's owners PLUS the deal's own saleId — the same rule the
+    // Salesperson filter matches on, so a deal found by saleId=X always lands in a row that names X.
+    const r = await svc(makeDb({
+      deals: [{ id: 'd1', leadId: 'L1', saleId: 'u-sale', closerId: null, status: 'open', customerName: 'C1' }],
+      leads: [{ id: 'L1', ownerIds: ['e-a', 'e-b'], closerIds: [] }],
+      emps: [{ id: 'e-a', name: 'Alice' }, { id: 'e-b', name: 'Bob' }],
+      users: [{ id: 'u-sale', name: 'Sale One' }],
+    })).report(MGR, {});
+    expect(r.salesRows).toHaveLength(1);
+    expect(r.salesRows[0].salesName).toBe('Alice · Bob · Sale One');
+  });
+
   it('multiple Closers via closerIds → one row, · -joined closer names', async () => {
     const r = await svc(makeDb({
       deals: [{ id: 'd1', leadId: 'L1', saleId: null, closerId: 'u-clo', status: 'reserve', customerName: 'C1' }],
       leads: [{ id: 'L1', ownerIds: [], closerIds: ['e-c', 'e-d'] }],
-      emps: [{ id: 'e-c', name: 'Chris' }, { id: 'e-d', name: 'David' }],
+      emps: [{ id: 'e-c', name: 'Chris', userId: 'u-clo' }, { id: 'e-d', name: 'David' }], // primary closer = Chris
     })).report(MGR, {});
     expect(r.salesRows[0].closerName).toBe('Chris · David');
     expect(r.salesRows[0].reservation).toBe(1);
@@ -77,7 +96,7 @@ describe('report grouping — multi-assignee, one row per team, no double count'
     const r = await svc(makeDb({
       deals: [{ id: 'd1', leadId: 'L1', saleId: 'u1', closerId: null, status: 'open', customerName: 'C1' }],
       leads: [{ id: 'L1', ownerIds: ['e-a', 'e-b', 'e-c'], closerIds: [] }],
-      emps: [{ id: 'e-a', name: 'A' }, { id: 'e-b', name: 'B' }, { id: 'e-c', name: 'C' }],
+      emps: [{ id: 'e-a', name: 'A', userId: 'u1' }, { id: 'e-b', name: 'B' }, { id: 'e-c', name: 'C' }], // primary = A
       users: [{ id: 'u1', name: 'U1' }],
     })).report(MGR, {});
     expect(r.salesRows).toHaveLength(1);
@@ -151,7 +170,7 @@ describe('report date filter — inherits the board date-range semantics', () =>
   // Manual-acceptance case: Salesperson + date range must intersect (AND), never OR / date-only.
   it('applies BOTH the Salesperson filter AND the date range (intersection)', async () => {
     const db = {
-      dealsSetting: { findUnique: jest.fn().mockResolvedValue(null) },
+      dealsSetting: { findUnique: jest.fn().mockResolvedValue(null) }, dealStage: { findMany: jest.fn().mockResolvedValue(ON_BOARD) },
       booking: { findMany: jest.fn().mockResolvedValue([]) },
       customerLead: { findMany: jest.fn().mockResolvedValue([]) },
       employee: { findFirst: jest.fn().mockResolvedValue({ id: 'emp-thomas' }), findMany: jest.fn().mockResolvedValue([]) },
@@ -172,7 +191,7 @@ describe('report date filter — inherits the board date-range semantics', () =>
 
 describe('report Closer filter — primary closer OR co-closer, AND with Salesperson/date', () => {
   const dbC = (opts: { closerLeads?: any[]; emp?: any } = {}) => ({
-    dealsSetting: { findUnique: jest.fn().mockResolvedValue(null) },
+    dealsSetting: { findUnique: jest.fn().mockResolvedValue(null) }, dealStage: { findMany: jest.fn().mockResolvedValue(ON_BOARD) },
     booking: { findMany: jest.fn().mockResolvedValue([]) },
     customerLead: { findMany: jest.fn().mockResolvedValue(opts.closerLeads ?? []) },
     employee: { findFirst: jest.fn().mockResolvedValue(opts.emp ?? null), findMany: jest.fn().mockResolvedValue([]) },
