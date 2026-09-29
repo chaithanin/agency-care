@@ -41,6 +41,7 @@ import { api, errMsg } from '../api/client';
 import { exportTableToPdf } from '../utils/exportPdf';
 import { exportCsv as downloadCsv } from '../utils/csvExport';
 import { buildShortNames, shortName } from '../utils/shortNames';
+import { BUDGET_BANDS, isBudgetBand } from '../utils/budgetBands';
 import { useAuth } from '../auth/AuthContext';
 import { toast } from '../components/toast';
 import { useRealtime } from '../realtime/realtime';
@@ -110,6 +111,12 @@ type AgencyOpt = { id: string; name: string; code?: string | null };
 
 const money = (n: number) => formatMoneyShort(n);
 
+const MISSING_LABEL: Record<string, string> = {
+  any: 'Nationality or budget',
+  nationality: 'Nationality',
+  budget: 'Budget range',
+};
+
 const fmtDate = (iso: string) => formatDate(iso, { day: '2-digit', month: 'short', timeZone: 'Asia/Bangkok' });
 
 // Everyone on the deal by name — Sales in blue, Closers in green (owner, 2026-09-29: initials in
@@ -173,6 +180,7 @@ export default function DealsPage() {
   const [toast, setToast] = useState('');
   const [q, setQ] = useState('');
   const [nextAction, setNextAction] = useState('');
+  const [missing, setMissing] = useState(''); // '' | 'any' | 'nationality' | 'budget'
   const [ownerId, setOwnerId] = useState('');       // sale หรือ closer
   const [agencyId, setAgencyId] = useState('');
   const [project, setProject] = useState('');
@@ -224,6 +232,7 @@ export default function DealsPage() {
       if (project) params.project = project;
       if (label) params.label = label;
       if (probability) params.probability = probability;
+      if (missing) params.missing = missing;
       if (stageSel.length) params.stages = stageSel.join(',');
       if (dateFrom || dateTo) { params.dateField = dateField; if (dateFrom) params.dateFrom = dateFrom; if (dateTo) params.dateTo = dateTo; }
       const { data } = await api.get<Board>('/deals/board', { params });
@@ -233,7 +242,7 @@ export default function DealsPage() {
     } finally {
       setLoading(false);
     }
-  }, [q, nextAction, ownerId, agencyId, project, label, probability, stageSel, dateField, dateFrom, dateTo]);
+  }, [q, nextAction, ownerId, agencyId, project, label, probability, missing, stageSel, dateField, dateFrom, dateTo]);
 
   useEffect(() => {
     api.get<DealsMeta>('/deals/meta').then((r) => setMeta(r.data)).catch(() => {});
@@ -297,10 +306,10 @@ export default function DealsPage() {
     api.get<{ startDate: string | null }>('/deals/settings')
       .then((r) => setDealsStart(r.data.startDate ?? '')).catch(() => {});
   }, [board]);
-  const activeFilters = [ownerId, agencyId, project, label, nextAction, q, probability, dateFrom, dateTo].filter(Boolean).length + stageSel.length;
+  const activeFilters = [ownerId, agencyId, project, label, nextAction, q, probability, missing, dateFrom, dateTo].filter(Boolean).length + stageSel.length;
   const clearFilters = () => {
     setOwnerId(''); setAgencyId(''); setProject(''); setLabel(''); setNextAction(''); setQ('');
-    setProbability(''); setStageSel([]); setDateFrom(''); setDateTo('');
+    setProbability(''); setMissing(''); setStageSel([]); setDateFrom(''); setDateTo('');
   };
   const stageOpts = board?.columns ?? [];
 
@@ -329,6 +338,7 @@ export default function DealsPage() {
   if (project) activeChips.push({ key: 'proj', label: `Project: ${project}`, onClear: () => setProject('') });
   if (label) activeChips.push({ key: 'label', label: `Label: ${label}`, onClear: () => setLabel('') });
   if (probability) activeChips.push({ key: 'prob', label: `Probability: ${PROB_LABEL[probability] ?? probability}`, onClear: () => setProbability('') });
+  if (missing) activeChips.push({ key: 'missing', label: `Missing: ${MISSING_LABEL[missing] ?? missing}`, onClear: () => setMissing('') });
   if (agencyId) activeChips.push({ key: 'agency', label: 'Agency filter', onClear: () => setAgencyId('') });
   if (q) activeChips.push({ key: 'q', label: `Search: "${q}"`, onClear: () => setQ('') });
   stageSel.forEach((sk) => activeChips.push({ key: `stage-${sk}`, label: `Stage: ${stageOpts.find((c) => c.key === sk)?.label ?? sk}`, onClear: () => setStageSel(stageSel.filter((x) => x !== sk)) }));
@@ -449,6 +459,11 @@ export default function DealsPage() {
               <MenuItem value="high">High (61-80%)</MenuItem>
               <MenuItem value="vhigh">Very High (81-100%)</MenuItem>
             </TextField>
+            {/* Deals whose customer still needs a nationality or a budget range (owner, 2026-09-29) */}
+            <TextField size="small" select label="Missing info" value={missing} onChange={(e) => setMissing(e.target.value)} sx={{ minWidth: 150 }}>
+              <MenuItem value="">All</MenuItem>
+              {Object.entries(MISSING_LABEL).map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
+            </TextField>
             <TextField
               size="small" select label="Deal Stage" value={stageSel}
               SelectProps={{ multiple: true, renderValue: (s: any) => ((s as string[]).length ? `${(s as string[]).length} stage` : 'All') }}
@@ -567,6 +582,17 @@ export default function DealsPage() {
                                         variant={d.customerKind === 'existing' ? 'filled' : 'outlined'}
                                         sx={{ height: 18, fontSize: 10 }} />
                                       {d.isRepeat && <Chip size="small" label="🔁 Repeat" color="info" variant="outlined" sx={{ height: 18, fontSize: 10 }} />}
+                                      {/* From the linked customer. A budget typed before the ranges existed is
+                                          shown as typed, dashed, until someone picks a range. */}
+                                      {d.nationality && (
+                                        <Chip size="small" label={d.nationality} variant="outlined" sx={{ height: 18, fontSize: 10, maxWidth: 110 }} />
+                                      )}
+                                      {d.budget && (
+                                        <Tooltip title={isBudgetBand(d.budget) ? 'Budget' : 'Budget as typed — open the deal to pick a range'}>
+                                          <Chip size="small" label={`฿ ${d.budget}`} variant="outlined"
+                                            sx={{ height: 18, fontSize: 10, maxWidth: 110, ...(isBudgetBand(d.budget) ? {} : { borderStyle: 'dashed', color: 'text.secondary' }) }} />
+                                        </Tooltip>
+                                      )}
                                       {d.projects.slice(0, 2).map((p) => (
                                         <Chip key={p} size="small" label={p} sx={{ height: 18, fontSize: 10 }} />
                                       ))}
@@ -1029,7 +1055,7 @@ type DealFull = {
 };
 type DetailResp = {
   deal: DealFull & { saleId: string | null; closerId: string | null; agencyId: string | null; leadId: string | null; lostReason?: string | null };
-  lead: { id: string; name: string; firstName: string | null; lastName: string | null; phone: string | null; email?: string | null; primaryType: string; status: string; source?: string | null; tags?: string[]; languageTag?: string | null; nationality?: string | null; lastContactedAt: string | null; nextFollowUpAt: string | null; createdAt?: string | null } | null;
+  lead: { id: string; name: string; firstName: string | null; lastName: string | null; phone: string | null; email?: string | null; primaryType: string; status: string; source?: string | null; tags?: string[]; languageTag?: string | null; nationality?: string | null; qualBudget?: string | null; lastContactedAt: string | null; nextFollowUpAt: string | null; createdAt?: string | null } | null;
   tasks: { id: string; title: string; status: string; dueDate: string | null }[];
   timeline: { id: string; source: 'deal' | 'lead'; kind: string; label: string; at: string; by: string | null; detail: any; summary: string | null; status: string | null }[];
   leadActivityCount?: Record<string, number>;
@@ -1215,6 +1241,7 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
         // Nationality + Language live on the linked customer
         nationality: (data.lead as any)?.nationality ?? '',
         languageTag: (data.lead as any)?.languageTag ?? '',
+        budget: data.lead?.qualBudget ?? '',
       };
       setForm(loadedForm); setBaseForm(loadedForm);
     } catch (e) { setErr(errMsg(e)); }
@@ -1342,6 +1369,8 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
         agentPhone: form.agentPhone || null,
         // Nationality + Language persist to the linked customer (server writes them to the CustomerLead)
         nationality: form.nationality || null, languageTag: form.languageTag || null,
+        // Budget only when it was changed — an old free-text budget that nobody touched stays as it is
+        ...(form.budget !== baseForm.budget ? { budget: form.budget || null } : {}),
         leadId: form.leadId || null,
         // Sales/Closer are now assigned on the linked customer (below) — the deal's primary
         // saleId/closerId is derived server-side. Agency stays manager-only here.
@@ -1494,7 +1523,7 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                 <TextField size="small" label="Customer phone" value={form.customerPhone} onChange={f('customerPhone')} fullWidth />
               </Stack>
 
-              {/* Nationality + Language — stored on the linked customer */}
+              {/* Nationality + Language + Budget — stored on the linked customer */}
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
                 <Autocomplete
                   fullWidth size="small" options={COUNTRIES} disabled={!data.lead}
@@ -1506,6 +1535,13 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                   helperText={!data.lead ? 'Link a customer first' : undefined}>
                   <MenuItem value=""><em>— Not set —</em></MenuItem>
                   {LANGS.map((l) => <MenuItem key={l} value={l}>{l}</MenuItem>)}
+                </TextField>
+                <TextField select size="small" label="Budget" value={form.budget || ''} onChange={f('budget')} disabled={!data.lead} fullWidth
+                  helperText={!data.lead ? 'Link a customer first' : form.budget && !isBudgetBand(form.budget) ? 'Typed before ranges existed — please pick a range' : undefined}>
+                  <MenuItem value=""><em>— Not set —</em></MenuItem>
+                  {/* keep an old free-text budget visible as the current value until a range is picked */}
+                  {form.budget && !isBudgetBand(form.budget) && <MenuItem value={form.budget}>As typed: {form.budget}</MenuItem>}
+                  {BUDGET_BANDS.map((b) => <MenuItem key={b} value={b}>{b}</MenuItem>)}
                 </TextField>
               </Stack>
 
