@@ -5,6 +5,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { ConversationLogService } from './conversation-log.service';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
+import { AiSummaryDto, ConversationLogDto } from './conversation-log.dto';
 
 @Controller('conversation-logs')
 export class ConversationLogController {
@@ -22,17 +23,17 @@ export class ConversationLogController {
 
   /** AI Summary of the conversation notes */
   @Post('ai-summary')
-  aiSummary(@Body() body: any) {
+  aiSummary(@Body() body: AiSummaryDto) {
     return this.svc.aiSummary(body ?? {});
   }
 
   @Post()
-  create(@CurrentUser() user: RequestUser, @Body() body: any) {
+  create(@CurrentUser() user: RequestUser, @Body() body: ConversationLogDto) {
     return this.svc.create(user, body);
   }
 
   @Patch(':id')
-  update(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: any) {
+  update(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: ConversationLogDto) {
     return this.svc.update(user, id, body);
   }
 
