@@ -2,6 +2,7 @@ import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/commo
 import { PrismaClient } from '@prisma/client';
 import * as argon2 from 'argon2';
 import { KANBAN_STAGES, kanbanSortOrder } from '../common/kanban-stages';
+import { conversionBand, isBudgetBand } from '../common/budget-bands';
 import { STANDARD_PROMOTION_TERMS } from '../agency-promotion/promotion.constants';
 import { SCHEDULED_JOB_SEED } from '../notification/scheduled-jobs';
 import { OFF_AT_DEPLOY_2026_09, OFF_AT_DEPLOY_MARKER, seedRows } from '../notification-gate/registry';
@@ -2127,6 +2128,66 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       `ALTER TABLE "deal_commissions" ADD COLUMN IF NOT EXISTS "line_kind" TEXT NOT NULL DEFAULT 'commission'`,
     ).catch((e) => this.logger.warn(`deal_commissions.line_kind: ${(e as Error).message}`));
     this.logger.log('Commission line kind ready');
+
+    // ── Budget ranges — customers' old free-text budgets become ranges, once (owner, 2026-09-29) ──
+    await this.convertBudgetsToBands();
+  }
+
+  /**
+   * Budget ranges (owner, 2026-09-29). Converts each live customer's free-text budget to one of the
+   * ranges in common/budget-bands.ts — ONCE, marked done in `data_fixups`, so a later deploy never
+   * touches budgets again. The owner asked for it on 2026-09-29 after reviewing the list value by
+   * value: clear values follow the rules, the reviewed ones follow REVIEWED_OLD_BUDGETS, and anything
+   * else is left exactly as typed. Legacy (imported) customers are
+   * not touched. Written with raw SQL so the customers' "last updated" dates don't change.
+   *
+   * Every converted value keeps its original in `customer_lead_budget_conversions`. To undo:
+   *   UPDATE "customer_leads" c SET "qual_budget" = b."original"
+   *     FROM "customer_lead_budget_conversions" b
+   *    WHERE c."id" = b."lead_id" AND c."qual_budget" = b."band";
+   */
+  private async convertBudgetsToBands() {
+    const KEY = 'budget-bands-v1';
+    try {
+      await this.$executeRawUnsafe(
+        `CREATE TABLE IF NOT EXISTS "data_fixups" ("key" TEXT PRIMARY KEY, "ran_at" TIMESTAMPTZ NOT NULL DEFAULT now(), "note" TEXT)`,
+      );
+      await this.$executeRawUnsafe(
+        `CREATE TABLE IF NOT EXISTS "customer_lead_budget_conversions" (
+           "lead_id" TEXT PRIMARY KEY, "original" TEXT NOT NULL, "band" TEXT NOT NULL,
+           "converted_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      );
+      const done = await this.$queryRawUnsafe<{ key: string }[]>(`SELECT "key" FROM "data_fixups" WHERE "key" = $1`, KEY);
+      if (done.length) { this.logger.log('Budget ranges ready (converted earlier)'); return; }
+
+      const rows = await this.$queryRawUnsafe<{ id: string; qual_budget: string }[]>(
+        `SELECT "id", "qual_budget" FROM "customer_leads"
+          WHERE "qual_budget" IS NOT NULL AND btrim("qual_budget") <> ''
+            AND "data_scope" IS DISTINCT FROM 'legacy'`,
+      );
+      let converted = 0, kept = 0, already = 0;
+      for (const r of rows) {
+        if (isBudgetBand(r.qual_budget.trim())) { already++; continue; }
+        const band = conversionBand(r.qual_budget);
+        if (!band) { kept++; continue; }
+        await this.$transaction([
+          this.$executeRawUnsafe(
+            `INSERT INTO "customer_lead_budget_conversions" ("lead_id", "original", "band") VALUES ($1, $2, $3)
+             ON CONFLICT ("lead_id") DO NOTHING`, r.id, r.qual_budget, band),
+          this.$executeRawUnsafe(
+            `UPDATE "customer_leads" SET "qual_budget" = $2 WHERE "id" = $1 AND "qual_budget" = $3`, r.id, band, r.qual_budget),
+        ]);
+        converted++;
+      }
+      const note = `converted ${converted}, left as typed ${kept}, already a range ${already}`;
+      await this.$executeRawUnsafe(
+        `INSERT INTO "data_fixups" ("key", "note") VALUES ($1, $2) ON CONFLICT ("key") DO NOTHING`, KEY, note,
+      );
+      this.logger.log(`Budget ranges ready (${note})`);
+    } catch (e) {
+      // Nothing is marked done on failure, so the next start simply tries again.
+      this.logger.warn(`budget ranges: ${(e as Error).message}`);
+    }
   }
 
   /**
