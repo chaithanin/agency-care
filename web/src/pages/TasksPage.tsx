@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Alert, Box, Button, Chip, Dialog, DialogActions,
   DialogContent, DialogTitle, Divider, FormControl, FormControlLabel, IconButton,
@@ -99,7 +100,16 @@ export default function TasksPage() {
   const [loadError, setLoadError] = useState('');
 
   // ─── Filters ─────────────────────────────────────────────────────────────
-  const [filterStatus, setFilterStatus] = useState('');
+  // ?status=overdue in the link opens this page already filtered (owner, 2026-10-02 — the overdue
+  // figure on the Notification Center was a number you could not follow).
+  const [sp, setSp] = useSearchParams();
+  const [filterStatus, setFilterStatus] = useState(() => sp.get('status') ?? '');
+  useEffect(() => {
+    const s = sp.get('status');
+    if (!s) return;
+    setFilterStatus(s);
+    const n = new URLSearchParams(sp); n.delete('status'); setSp(n, { replace: true });
+  }, [sp, setSp]);
   const [filterEmployee, setFilterEmployee] = useState('');
   const [filterTag, setFilterTag] = useState('');
   const [filterCustomer, setFilterCustomer] = useState('');

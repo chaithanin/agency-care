@@ -150,7 +150,7 @@ export class AgencyOnboardingService {
   // ── dashboard ────────────────────────────────────────────────
   async list(
     actor: OnboardingActor,
-    opts: { status?: string; sellerId?: string; phase?: string; q?: string } = {},
+    opts: { status?: string; sellerId?: string; phase?: string; q?: string; from?: string; to?: string } = {},
   ) {
     const rows = await this.prisma.agencyOnboardingPhase.findMany({ orderBy: { updatedAt: 'desc' } });
     const agencyIds = rows.map((r) => r.agencyId);
@@ -229,6 +229,26 @@ export class AgencyOnboardingService {
         i.agencyName.toLowerCase().includes(q) ||
         i.agencyCode.toLowerCase().includes(q) ||
         i.employeeName.toLowerCase().includes(q));
+    }
+    // Date range (owner, 2026-10-02 — seller and agency could be searched, dates could not). It filters
+    // on the last activity, which is what "between these dates" means for an onboarding in progress;
+    // one that has never moved is excluded from a range, because it belongs to no date.
+    const day = (v?: string) => {
+      if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return undefined;
+      const d = new Date(`${v}T00:00:00.000Z`);
+      return isNaN(d.getTime()) ? undefined : d;
+    };
+    const from = day(opts.from);
+    const to = day(opts.to);
+    if (from || to) {
+      const until = to ? new Date(to.getTime() + 86400000) : undefined;
+      items = items.filter((i) => {
+        const at = i.lastActivityAt ? new Date(i.lastActivityAt) : null;
+        if (!at) return false;
+        if (from && at < from) return false;
+        if (until && at >= until) return false;
+        return true;
+      });
     }
 
     return { stats, items, can: capabilities(actor) };

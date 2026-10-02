@@ -178,6 +178,9 @@ export default function AgencyAcquisitionPage() {
   const [dash, setDash] = useState<DashData | null>(null);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [search, setSearch] = useState('');
+  // Date range over when the lead was recorded (owner, 2026-10-02).
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
   const [createOpen, setCreateOpen] = useState(false);
   const [selected, setSelected] = useState<Lead | null>(null);
@@ -211,6 +214,8 @@ export default function AgencyAcquisitionPage() {
   };
 
   const searchWords = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const fromAt = /^\d{4}-\d{2}-\d{2}$/.test(from) ? new Date(`${from}T00:00:00.000Z`) : null;
+  const toAt = /^\d{4}-\d{2}-\d{2}$/.test(to) ? new Date(new Date(`${to}T00:00:00.000Z`).getTime() + 86400000) : null;
   const filteredLeads = leads.filter(l => {
     const matchStatus = filterStatus === 'all' || l.status === filterStatus;
     // Multi-word search (every word must match) across all fields
@@ -219,8 +224,38 @@ export default function AgencyAcquisitionPage() {
       l.assignedTo?.name,
     ].filter(Boolean).join(' ').toLowerCase();
     const matchSearch = !searchWords.length || searchWords.every(w => hay.includes(w));
-    return matchStatus && matchSearch;
+    // Recorded between these dates; the last day counts in full.
+    const at = l.createdAt ? new Date(l.createdAt) : null;
+    const matchDate = (!fromAt && !toAt) || (!!at && (!fromAt || at >= fromAt) && (!toAt || at < toAt));
+    return matchStatus && matchSearch && matchDate;
   });
+
+  const anyFilter = !!search.trim() || filterStatus !== 'all' || !!fromAt || !!toAt;
+  const clearFilters = () => { setSearch(''); setFilterStatus('all'); setFrom(''); setTo(''); };
+
+  /**
+   * The Dashboard's figures (owner, 2026-10-02). With no filter they are the server's, exactly as
+   * before. With a filter they are recomputed from the leads on screen, so the three tabs always
+   * agree — a dashboard that ignored the filter next to a list that honoured it is how people end up
+   * quoting two different numbers for the same question.
+   */
+  const shownDash: DashData | null = !anyFilter ? dash : (() => {
+    const byStatus: Record<string, number> = {};
+    const monthly: Record<string, number> = {};
+    for (const l of filteredLeads) {
+      byStatus[l.status] = (byStatus[l.status] ?? 0) + 1;
+      const m = (l.createdAt ?? '').slice(0, 7);
+      if (m) monthly[m] = (monthly[m] ?? 0) + 1;
+    }
+    const active = filteredLeads.filter((l) => l.status === 'active_agency').length;
+    return {
+      total: filteredLeads.length,
+      active,
+      convRate: filteredLeads.length ? Math.round((active / filteredLeads.length) * 100) : 0,
+      byStatus,
+      monthly,
+    };
+  })();
 
   return (
     <Box sx={{ p: 3 }}>
@@ -233,6 +268,30 @@ export default function AgencyAcquisitionPage() {
         <Button variant="contained" startIcon={<AddIcon />} onClick={() => setCreateOpen(true)}>
           + New Lead
         </Button>
+      </Stack>
+
+      {/* One filter bar for every tab (owner, 2026-10-02 — search used to work on the List only). */}
+      <Stack direction="row" spacing={1.5} mb={2} flexWrap="wrap" alignItems="center" useFlexGap>
+        <TextField
+          size="small" placeholder="Search Agency / Name / Phone"
+          value={search} onChange={e => setSearch(e.target.value)}
+          sx={{ width: 260 }}
+        />
+        <TextField select size="small" value={filterStatus} onChange={e => setFilterStatus(e.target.value)} sx={{ minWidth: 160 }}>
+          <MenuItem value="all">All Statuses</MenuItem>
+          {ALL_STATUSES.map((k) => (
+            <MenuItem key={k} value={k}>{statusLabel(k)}</MenuItem>
+          ))}
+        </TextField>
+        <TextField size="small" type="date" label="Recorded from" value={from}
+          onChange={e => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 165 }} />
+        <TextField size="small" type="date" label="to" value={to}
+          onChange={e => setTo(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 150 }} />
+        {anyFilter && <Button size="small" onClick={clearFilters}>Clear</Button>}
+        <Box sx={{ flexGrow: 1 }} />
+        <Typography variant="body2" color="text.secondary">
+          {anyFilter ? `${filteredLeads.length} of ${leads.length} leads` : `${leads.length} leads`}
+        </Typography>
       </Stack>
 
       <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
@@ -249,28 +308,17 @@ export default function AgencyAcquisitionPage() {
         <>
           {/* ── Dashboard Tab ── */}
           <Box hidden={tab !== 0}>
-            <DashboardView dash={dash} />
+            <DashboardView dash={shownDash} />
           </Box>
 
           {/* ── Pipeline Tab ── */}
           <Box hidden={tab !== 1}>
-            <PipelineView leads={leads} onSelect={openLead} onRefresh={load} />
+            <PipelineView leads={filteredLeads} onSelect={openLead} onRefresh={load} />
           </Box>
 
           {/* ── List Tab ── */}
           <Box hidden={tab !== 2}>
             <Stack direction="row" spacing={1.5} mb={2} flexWrap="wrap" alignItems="center">
-              <TextField
-                size="small" placeholder="Search Agency / Name / Phone"
-                value={search} onChange={e => setSearch(e.target.value)}
-                sx={{ width: 260 }}
-              />
-              <TextField select size="small" value={filterStatus} onChange={e => setFilterStatus(e.target.value)} sx={{ minWidth: 160 }}>
-                <MenuItem value="all">All Statuses</MenuItem>
-                {ALL_STATUSES.map((k) => (
-                  <MenuItem key={k} value={k}>{statusLabel(k)}</MenuItem>
-                ))}
-              </TextField>
               <ExportPdfButton
                 tableId="acquisition-table"
                 filename="agency-acquisition"
@@ -283,7 +331,7 @@ export default function AgencyAcquisitionPage() {
               </Typography>
             </Stack>
             <ListView leads={filteredLeads} onSelect={openLead}
-              filtered={leads.length > 0} onClear={() => { setSearch(''); setFilterStatus('all'); }}
+              filtered={leads.length > 0} onClear={clearFilters}
               onCreate={() => setCreateOpen(true)} />
           </Box>
         </>

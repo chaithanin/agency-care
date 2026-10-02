@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Box, Typography, Paper, Switch, FormControlLabel, Button, Chip,
   Table, TableHead, TableRow, TableCell, TableBody, Alert, Tabs, Tab,
   TextField, Select, MenuItem, FormControl, InputLabel, CircularProgress,
   Divider, Grid, Card, CardContent, CardHeader, IconButton, Tooltip,
-  Dialog, DialogTitle, DialogContent, DialogActions, Checkbox, Stack,
+  Dialog, DialogTitle, DialogContent, DialogActions, Checkbox, Stack, Link,
 } from '@mui/material';
 import { Send, Settings, History, NotificationsActive, CheckCircle, Error, PlayArrow, Description, Add, Edit, Delete } from '@mui/icons-material';
 import { useT } from '../i18n';
@@ -95,6 +96,7 @@ function fmtDate(d: string) {
 
 export default function NotificationCenterPage() {
   const { t } = useT();
+  const navigate = useNavigate();
   // Only administrators and super admins (IT) switch notifications on or off — for everyone.
   // Managers see this page read-only; the server refuses a change from them as well.
   const { user } = useAuth();
@@ -605,7 +607,16 @@ export default function NotificationCenterPage() {
                         </TableCell>
                         <TableCell align="center">{log.taskCount}</TableCell>
                         <TableCell align="center">
-                          {log.overdueCount > 0 ? <Typography variant="body2" color="error" fontWeight={700}>{log.overdueCount}</Typography> : '—'}
+                          {log.overdueCount > 0 ? (
+                            // Follow the figure through to the tasks behind it (owner, 2026-10-02).
+                            <Link
+                              component="button" type="button" underline="hover"
+                              onClick={() => navigate('/tasks?status=overdue')}
+                              aria-label={`See the ${log.overdueCount} overdue tasks`}
+                            >
+                              <Typography variant="body2" color="error" fontWeight={700}>{log.overdueCount}</Typography>
+                            </Link>
+                          ) : '—'}
                         </TableCell>
                         <TableCell>{statusChip(log.status)}</TableCell>
                       </TableRow>
