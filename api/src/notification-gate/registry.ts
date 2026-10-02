@@ -120,6 +120,9 @@ export const NOTIFICATIONS: NotificationDef[] = [
   auto({ key: 'task_overdue_daily', section: 'Tasks & Approvals', label: 'Overdue Tasks', when: '09:00', to: 'Assignees', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'Tasks past their due date', defaultOn: false }),
   auto({ key: 'management_task_flow', section: 'Tasks & Approvals', label: 'Management Task Updates', when: 'Assigned · waiting approval · approved · rejected · transferred', to: 'Assignee or managers', channels: ['In-app'], description: 'The management task flow' }),
   auto({ key: 'approval_requested', section: 'Tasks & Approvals', label: 'Approval Requested', when: 'When an approval is requested', to: 'Approver', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'Something is waiting for your approval' }),
+  auto({ key: 'expense_submitted', section: 'Tasks & Approvals', label: 'Expense Submitted', when: 'When an expense is raised', to: 'Approvers', channels: ['In-app'], description: 'An expense is waiting for approval' }),
+  auto({ key: 'expense_approved', section: 'Tasks & Approvals', label: 'Expense Approved', when: 'When an expense is approved', to: 'The person who raised it', channels: ['In-app'], description: 'Your expense was approved' }),
+  auto({ key: 'expense_rejected', section: 'Tasks & Approvals', label: 'Expense Rejected', when: 'When an expense is rejected', to: 'The person who raised it', channels: ['In-app'], description: 'Your expense was rejected, with the reason' }),
 
   // ── Inventory & PR ──────────────────────────────────────────────────────────
   auto({ key: 'pr_morning', section: 'Inventory & PR', label: 'PR Morning Alert', when: '08:30', to: 'Admin · PR owner', channels: ['LINE'], description: 'Open/overdue PRs each morning' }),

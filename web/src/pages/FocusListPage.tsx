@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  Box, Paper, Stack, Typography, Table, TableHead, TableRow, TableCell, TableBody,
-  Chip, IconButton, Tooltip, useMediaQuery,
+  Box, Button, Paper, Stack, Typography, Table, TableHead, TableRow, TableCell, TableBody,
+  Chip, IconButton, MenuItem, TextField, Tooltip, useMediaQuery,
 } from '@mui/material';
+import DownloadIcon from '@mui/icons-material/Download';
 import StarIcon from '@mui/icons-material/Star';
 import StarBorderIcon from '@mui/icons-material/StarBorder';
 import GpsFixedIcon from '@mui/icons-material/GpsFixed';
@@ -15,6 +16,8 @@ import LoadError from '../components/LoadError';
 import { toast } from '../components/toast';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
+import ResponsiveFilters from '../components/ResponsiveFilters';
+import { exportCsv } from '../utils/csvExport';
 
 interface FocusRow {
   id: string; code: string; name: string; zone?: string; tier: string; grade?: string;
@@ -27,7 +30,48 @@ export default function FocusListPage() {
   const [rows, setRows] = useState<FocusRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const pg = usePagination(rows, 'focus-list');
+  // Search and export (owner, 2026-10-02): this was the only agency list with neither.
+  const [q, setQ] = useState('');
+  const [grade, setGrade] = useState('');
+  const [seller, setSeller] = useState('');
+  const [onlyOverdue, setOnlyOverdue] = useState(false);
+
+  const sellerOptions = useMemo(
+    () => [...new Set(rows.flatMap((r) => r.sellers))].sort((a, b) => a.localeCompare(b)),
+    [rows],
+  );
+  const grades = useMemo(
+    () => [...new Set(rows.map((r) => r.grade).filter(Boolean) as string[])].sort(),
+    [rows],
+  );
+
+  const filtered = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    return rows.filter((r) => {
+      if (grade && r.grade !== grade) return false;
+      if (seller && !r.sellers.includes(seller)) return false;
+      if (onlyOverdue && !r.overdue) return false;
+      if (!needle) return true;
+      return [r.name, r.code, r.phone, r.zone, r.grade, ...r.sellers]
+        .some((v) => (v ?? '').toLowerCase().includes(needle));
+    });
+  }, [rows, q, grade, seller, onlyOverdue]);
+
+  const activeFilters = [q.trim(), grade, seller, onlyOverdue ? 'overdue' : ''].filter(Boolean).length;
+  const clearFilters = () => { setQ(''); setGrade(''); setSeller(''); setOnlyOverdue(false); };
+
+  /** Exports what is on screen — every filtered row, not only the page shown. */
+  const exportRows = () => exportCsv(
+    ['Agency', 'Code', 'Phone', 'Grade', 'Zone', 'Focus', 'Assigned To', 'Last Contact', 'Days Since', 'Overdue'],
+    filtered.map((r) => [
+      r.name, r.code, r.phone ?? '', r.grade ?? '', r.zone ?? '', r.isFocus ? 'Yes' : 'No',
+      r.sellers.join(' / '), r.lastContact ? formatDate(r.lastContact) : 'Never',
+      r.daysSince == null ? '' : r.daysSince, r.overdue ? 'Yes' : 'No',
+    ]),
+    'focus-agencies.csv',
+  );
+
+  const pg = usePagination(filtered, 'focus-list');
 
   const load = () => {
     setLoading(true); setError(null);
@@ -53,10 +97,39 @@ export default function FocusListPage() {
         All target agencies (star ⭐ = focus) + all grade A/A+ — the system reminds sales every morning at 09:00 to contact overdue agencies
       </Typography>
 
+      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap mb={2}>
+        <ResponsiveFilters activeCount={activeFilters} onClear={clearFilters}>
+          <TextField
+            size="small" label="Search" placeholder="Agency, code, phone, zone or seller"
+            value={q} onChange={(e) => setQ(e.target.value)} sx={{ minWidth: 240 }}
+          />
+          <TextField size="small" select label="Grade" value={grade} onChange={(e) => setGrade(e.target.value)} sx={{ minWidth: 120 }}>
+            <MenuItem value="">All</MenuItem>
+            {grades.map((g) => <MenuItem key={g} value={g}>{g}</MenuItem>)}
+          </TextField>
+          <TextField size="small" select label="Assigned to" value={seller} onChange={(e) => setSeller(e.target.value)} sx={{ minWidth: 160 }}>
+            <MenuItem value="">Everyone</MenuItem>
+            {sellerOptions.map((n) => <MenuItem key={n} value={n}>{n}</MenuItem>)}
+          </TextField>
+          <TextField size="small" select label="Contact" value={onlyOverdue ? 'overdue' : ''} onChange={(e) => setOnlyOverdue(e.target.value === 'overdue')} sx={{ minWidth: 150 }}>
+            <MenuItem value="">All</MenuItem>
+            <MenuItem value="overdue">Overdue only</MenuItem>
+          </TextField>
+        </ResponsiveFilters>
+        <Box sx={{ flex: 1 }} />
+        <Typography variant="caption" color="text.secondary">
+          {filtered.length === rows.length ? `${rows.length} agencies` : `${filtered.length} of ${rows.length}`}
+        </Typography>
+        <Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={exportRows} disabled={!filtered.length}>
+          Export CSV
+        </Button>
+      </Stack>
+
       <Paper sx={{ overflowX: 'auto' }}>
         {loading ? (isMobile ? <ListSkeleton /> : <Table size="small"><TableBody><TableSkeleton cols={7} /></TableBody></Table>)
           : error ? <Box sx={{ px: 2 }}><LoadError what="focus agencies" error={error} onRetry={load} /></Box>
           : rows.length === 0 ? <EmptyState title="No target agencies yet" message="Star agencies on the Agency page to add them here, or assign them grade A." />
+          : filtered.length === 0 ? <EmptyState title="No agencies match these filters" message="Try a different search, or clear the filters." />
           : isMobile ? (
             <Stack spacing={1} sx={{ p: 1 }}>
               {pg.pageRows.map((r) => (

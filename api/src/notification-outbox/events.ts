@@ -19,6 +19,11 @@ export interface EventDef {
 }
 
 export const NOTIFICATION_EVENTS: EventDef[] = [
+  // ── Expenses (3) — owner, 2026-10-02: approving one used to tell nobody ──
+  { key: 'expense_submitted', group: 'task', label: 'Expense waiting for approval', defaultSystem: true },
+  { key: 'expense_approved', group: 'task', label: 'Expense approved', defaultSystem: true },
+  { key: 'expense_rejected', group: 'task', label: 'Expense rejected', defaultSystem: true },
+
   // ── Lead (3) ──
   { key: 'lead_created', group: 'lead', label: 'New lead created' },
   { key: 'lead_assigned', group: 'lead', label: 'Lead assigned to me', defaultLine: true },

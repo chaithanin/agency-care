@@ -30,7 +30,27 @@ export class SchedulingService {
     private config: ConfigService,
   ) {}
 
-  private ym(year?: number, month?: number) {
+  /**
+   * The window a figure is counted over.
+   *
+   * With no dates this is the whole month (year/month, defaulting to now) — the original behaviour.
+   * With `from`/`to` it is that range instead, inclusive of both days (owner, 2026-10-02: the date
+   * boxes on Seller Performance were on screen but never reached here, so the figures never moved).
+   * `y`/`m` still come back because the monthly TARGETS are stored per month: a custom range takes
+   * the targets of the month it starts in, which is the only month it can mean.
+   */
+  private ym(year?: number, month?: number, from?: string, to?: string) {
+    const day = (v?: string) => {
+      if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return undefined;
+      const d = new Date(`${v}T00:00:00.000Z`);
+      return Number.isNaN(d.getTime()) ? undefined : d;
+    };
+    const f = day(from);
+    const t = day(to);
+    if (f && t && t >= f) {
+      const lt = new Date(t.getTime() + 86400000); // `to` is inclusive
+      return { y: f.getUTCFullYear(), m: f.getUTCMonth() + 1, gte: f, lt };
+    }
     const n = new Date();
     const y = year ?? n.getUTCFullYear();
     const m = month ?? n.getUTCMonth() + 1;
@@ -360,8 +380,8 @@ export class SchedulingService {
   }
 
   // ===== Seller Performance Dashboard (ตาม mockup) =====
-  async sellerPerformance(employeeId?: string, year?: number, month?: number) {
-    const { y, m, gte, lt } = this.ym(year, month);
+  async sellerPerformance(employeeId?: string, year?: number, month?: number, from?: string, to?: string) {
+    const { y, m, gte, lt } = this.ym(year, month, from, to);
     const sellers = await this.prisma.employee.findMany({
       where: { isActive: true, position: { in: ['sales', 'closer'] } },
       select: { id: true, name: true, code: true, position: true, inTraining: true, team: { select: { name: true } }, user: { select: { photoUrl: true } } },
@@ -419,8 +439,10 @@ export class SchedulingService {
     }
     const pipeline = { pass, partial, none: agencies - pass - partial, total: agencies };
 
-    // ตารางสัปดาห์นี้ (จ-ส)
-    const ref = new Date();
+    // The week strip. Normally this week; with a chosen range, the week the range starts in, so the
+    // strip belongs to the period the rest of the page is showing.
+    const now = new Date();
+    const ref = gte > now || lt <= now ? gte : now;
     const dow = (ref.getUTCDay() + 6) % 7; // จ=0
     const monday = new Date(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), ref.getUTCDate() - dow));
     const todayStr = new Date(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), ref.getUTCDate())).toISOString().slice(0, 10);

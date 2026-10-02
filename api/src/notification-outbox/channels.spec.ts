@@ -36,13 +36,19 @@ describe('notification channels — a channel you cannot use is dropped', () => 
   });
 });
 
-describe('notification catalogue — the Baseline 28, 4 appointment and 6 scheduled events, across 8 groups', () => {
-  it('has 38 events', () => {
-    expect(NOTIFICATION_EVENTS.length).toBe(38);
+describe('notification catalogue — the Baseline 28, 4 appointment, 6 scheduled and 3 expense events, across 8 groups', () => {
+  // 38 until 2026-10-02, when expenses gained submitted / approved / rejected: approving an expense
+  // used to tell nobody. They sit in the task group, which is where approvals already live.
+  it('has 41 events', () => {
+    expect(NOTIFICATION_EVENTS.length).toBe(41);
   });
-  it('splits 3/4/6/5/5/5 (Baseline) + 4 appointment + 6 scheduled', () => {
+  it('splits 3/7/6/5/5/5 (Baseline + expenses) + 4 appointment + 6 scheduled', () => {
     const by = (g: string) => NOTIFICATION_EVENTS.filter((e) => e.group === g).length;
-    expect([by('lead'), by('task'), by('inventory'), by('construction'), by('promotion'), by('training'), by('appointment'), by('scheduled')]).toEqual([3, 4, 6, 5, 5, 5, 4, 6]);
+    expect([by('lead'), by('task'), by('inventory'), by('construction'), by('promotion'), by('training'), by('appointment'), by('scheduled')]).toEqual([3, 7, 6, 5, 5, 5, 4, 6]);
+  });
+  it('the three expense events are there, each able to be switched off', () => {
+    const keys = NOTIFICATION_EVENTS.filter((e) => e.key.startsWith('expense_')).map((e) => e.key);
+    expect(keys).toEqual(['expense_submitted', 'expense_approved', 'expense_rejected']);
   });
   it('keys are unique', () => {
     expect(new Set(NOTIFICATION_EVENTS.map((e) => e.key)).size).toBe(NOTIFICATION_EVENTS.length);

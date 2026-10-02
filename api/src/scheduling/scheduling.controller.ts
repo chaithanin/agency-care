@@ -154,8 +154,10 @@ export class SchedulingController {
     @Query('employeeId') employeeId?: string,
     @Query('year') y?: string,
     @Query('month') m?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
   ) {
-    return this.service.sellerPerformance(employeeId, toInt(y), toInt(m));
+    return this.service.sellerPerformance(employeeId, toInt(y), toInt(m), from, to);
   }
 
   @Roles('admin', 'closer')
