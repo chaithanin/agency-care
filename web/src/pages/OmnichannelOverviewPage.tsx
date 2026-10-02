@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert, Box, Button, Chip, Grid, LinearProgress, MenuItem, Paper,
   Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography,
@@ -13,6 +13,8 @@ import { Link as RouterLink } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
 import LoadError from '../components/LoadError';
 import { CardSkeleton } from '../components/Skeletons';
+import { ExportPdfButton } from '../components/ExportPdfButton';
+import { useRegisterExport } from '../context/ExportContext';
 import {
   DATE_PRESETS, OmniData, SERIES, TONE, agoText, fmtDateTime, humanSeconds, isoDaysAgo, isoToday,
 } from '../components/omnichannel/types';
@@ -40,6 +42,95 @@ export default function OmnichannelOverviewPage() {
 
   useEffect(load, [load]);
 
+  /**
+   * Everything on this page, flattened (owner, 2026-10-02). Management asked to print and export
+   * this screen and there was no way to get a figure off it at all.
+   *
+   * A dashboard is not one table, so it is exported as Section / Item / Value rather than pretended
+   * into columns. Every section is included even when empty, with the reason the system already
+   * gives on screen — a reader who sees nothing under "Resolution" should be told it is not
+   * available rather than left to think the number is zero. The flattening is done here, before the
+   * early returns below, because hooks cannot sit after them.
+   */
+  const exportRows = useMemo<(string | number | null)[][]>(() => {
+    if (!data) return [];
+    const secs = (n: number | null | undefined) => (n == null ? 'not available' : humanSeconds(n));
+    const rows: (string | number | null)[][] = [];
+    rows.push(['Range', 'From', data.range.from]);
+    rows.push(['Range', 'To', data.range.to]);
+    rows.push(['Range', 'Channel', data.range.channel || 'All channels']);
+    rows.push(['Range', 'Data as of', data.meta.computedAt ?? 'unknown']);
+    rows.push(['Range', 'Last sync', data.meta.lastSyncAt ?? 'never']);
+    rows.push(['Range', 'Last sync succeeded', data.meta.lastSyncOk === false ? 'no' : 'yes']);
+    for (const k of data.kpis) rows.push(['Headline', k.label, k.value == null ? 'not available' : `${k.value}${k.unit ?? ''}`]);
+    rows.push(['Performance', 'Average first response', secs(data.performance.avgFirstResponseSec)]);
+    rows.push(['Performance', 'Average response', secs(data.performance.avgResponseSec)]);
+    rows.push(['Performance', 'Conversations with a first response', data.performance.firstResponseCount]);
+    rows.push(['Performance', 'Awaiting reply', data.performance.awaitingReply]);
+    rows.push(['Performance', 'Messages in', data.performance.messagesIn]);
+    rows.push(['Performance', 'Messages out', data.performance.messagesOut]);
+    rows.push(['Performance', 'Closed', data.closed]);
+    if (!data.performance.resolution.available) {
+      rows.push(['Performance', 'Resolution rate', `not available — ${data.performance.resolution.reason}`]);
+    }
+    for (const s of data.performance.sla) rows.push(['Response times', s.label, s.pct == null ? s.value : `${s.value} (${s.pct}%)`]);
+    for (const c of data.channels) {
+      const state = c.connected ? 'connected' : 'not connected';
+      rows.push([`Channel: ${c.label}`, 'Status', state]);
+      rows.push([`Channel: ${c.label}`, 'Conversations', c.conversations]);
+      rows.push([`Channel: ${c.label}`, 'Messages in', c.messagesIn]);
+      rows.push([`Channel: ${c.label}`, 'Messages out', c.messagesOut]);
+      rows.push([`Channel: ${c.label}`, 'Average first response', secs(c.avgFirstResponseSec)]);
+    }
+    for (const p of data.trend) {
+      rows.push([`Day ${p.date}`, 'Conversations', p.conversations]);
+      rows.push([`Day ${p.date}`, 'Messages in', p.messagesIn]);
+      rows.push([`Day ${p.date}`, 'Messages out', p.messagesOut]);
+      rows.push([`Day ${p.date}`, 'Average first response', secs(p.avgFirstResponseSec)]);
+    }
+    if (data.audience.available) {
+      rows.push(['Audience', 'Total', data.audience.total]);
+      for (const g of data.audience.groups) rows.push(['Audience', g.label, g.value]);
+    } else {
+      rows.push(['Audience', 'Not available', data.audience.reason ?? '']);
+    }
+    for (const s of data.funnel.stages) rows.push(['Funnel', s.label, s.value]);
+    rows.push(['Funnel', 'Missed', data.funnel.lost.missed]);
+    rows.push(['Funnel', 'Cancelled', data.funnel.lost.cancelled]);
+    rows.push(['Coverage', 'Contacts', data.funnel.coverage.contacts]);
+    rows.push(['Coverage', 'Linked to a customer', data.funnel.coverage.linked]);
+    rows.push(['Coverage', 'Not linked', data.funnel.coverage.unlinked]);
+    rows.push(['Coverage', 'Unreachable', data.funnel.coverage.unreachable]);
+    for (const l of data.funnel.lifecycles) {
+      rows.push(['Lifecycle', l.value, l.counted ? l.count : `${l.count} (not counted in the funnel)`]);
+    }
+    for (const p of data.projects) rows.push(['Projects', p.project, p.value]);
+    rows.push(['Broadcasts', 'Broadcasts', data.broadcasts.broadcasts]);
+    rows.push(['Broadcasts', 'Sent', data.broadcasts.sent]);
+    rows.push(['Broadcasts', 'Delivered', data.broadcasts.delivered]);
+    rows.push(['Broadcasts', 'Failed', data.broadcasts.failed]);
+    rows.push(['Broadcasts', 'Pending', data.broadcasts.pending]);
+    return rows;
+  }, [data]);
+
+  useRegisterExport(
+    exportRows.length
+      ? { title: 'Omnichannel Overview', columns: ['Section', 'Item', 'Value'], rows: exportRows }
+      : null,
+    [exportRows],
+  );
+
+  const exportCsv = () => {
+    const esc = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const csv = '﻿' + [['Section', 'Item', 'Value'], ...exportRows].map((r) => r.map(esc).join(',')).join('\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `omnichannel-${data?.range.from ?? 'range'}-to-${data?.range.to ?? ''}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   if (loading && !data) return <><CardSkeleton count={8} height={80} /><CardSkeleton count={2} height={260} /></>;
   if (error && !data) return <LoadError what="the omnichannel overview" error={error} onRetry={load} />;
   if (!data) return null;
@@ -66,6 +157,8 @@ export default function OmnichannelOverviewPage() {
           {data.channels.filter((c) => c.connected).map((c) => <MenuItem key={c.key} value={c.key}>{c.label}</MenuItem>)}
         </TextField>
         <Button size="small" startIcon={<RefreshIcon />} onClick={load} disabled={loading}>Refresh</Button>
+        <Button size="small" variant="outlined" onClick={exportCsv} disabled={!exportRows.length}>Export CSV</Button>
+        <ExportPdfButton tableId="omni-overview" filename="omnichannel-overview" title="Omnichannel Overview" />
       </Stack>
 
       {error && <LoadError what="the latest figures — showing the previous result" error={error} onRetry={load} compact />}

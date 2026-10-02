@@ -1216,7 +1216,7 @@ export class DealsService {
   }
 
   // #10 — Closed Deals module: ดีลที่ปิดแล้ว (won) แยกออกจาก Kanban + search/filter/stats
-  async closedDeals(user: RequestUser, f: { q?: string; owner?: string; agencyId?: string; from?: string; to?: string; status?: string; project?: string }) {
+  async closedDeals(user: RequestUser, f: { q?: string; owner?: string; agencyId?: string; from?: string; to?: string; status?: string; project?: string; nationality?: string }) {
     const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })).map((s) => s.key);
     const lostKeys = (await this.prisma.dealStage.findMany({ where: { isLost: true }, select: { key: true } })).map((s) => s.key);
     const statusKeys = f.status === 'lost' ? lostKeys : f.status === 'all' ? [...wonKeys, ...lostKeys] : wonKeys;
@@ -1228,6 +1228,17 @@ export class DealsService {
     // Project (owner, 2026-10-02). A deal carries the unit's project and the projects the customer was
     // interested in; either counts, so a deal shown under a project elsewhere is found here too.
     if (f.project) and.push({ OR: [{ projectName: f.project }, { interestedProjects: { has: f.project } }] });
+    // Nationality (owner, 2026-10-02). It is the customer's, kept on the linked CustomerLead, and
+    // Booking holds only the scalar leadId with no relation to filter through — so the matching
+    // leads are looked up first. A nationality nobody has yields an empty list rather than
+    // everything, which is why the ids are narrowed even when none come back.
+    if (f.nationality) {
+      const leads = await this.prisma.customerLead.findMany({
+        where: { nationality: { equals: f.nationality, mode: 'insensitive' } },
+        select: { id: true },
+      });
+      and.push({ leadId: { in: leads.map((l) => l.id) } });
+    }
     if (f.q) {
       const terms = f.q.toLowerCase().split(/\s+/).filter(Boolean);
       and.push({ AND: terms.map((t) => ({ OR: [{ dealName: { contains: t, mode: 'insensitive' } }, { customerName: { contains: t, mode: 'insensitive' } }, { bookingNo: { contains: t, mode: 'insensitive' } }] })) });
@@ -1243,12 +1254,18 @@ export class DealsService {
     const deals = await this.prisma.booking.findMany({ where, orderBy: { stageChangedAt: 'desc' }, take: 3000 });
     const userIds = [...new Set(deals.flatMap((d) => [d.saleId, d.closerId]).filter(Boolean))] as string[];
     const agencyIds = [...new Set(deals.map((d) => d.agencyId).filter(Boolean))] as string[];
-    const [users, agencies] = await Promise.all([
-      userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [],
+    const leadIds = [...new Set(deals.map((d) => d.leadId).filter(Boolean))] as string[];
+    const [users, agencies, leads] = await Promise.all([
+      // photoUrl (owner, 2026-10-02): management asked for the staff face beside the name in every
+      // report, and it was on Seller Performance only.
+      userIds.length ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true, photoUrl: true } }) : [],
       agencyIds.length ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }) : [],
+      leadIds.length ? this.prisma.customerLead.findMany({ where: { id: { in: leadIds } }, select: { id: true, nationality: true } }) : [],
     ]);
     const uName = new Map(users.map((u) => [u.id, u.name]));
+    const uPhoto = new Map(users.map((u) => [u.id, u.photoUrl]));
     const aName = new Map(agencies.map((a) => [a.id, a.name]));
+    const leadNat = new Map(leads.map((l) => [l.id, l.nationality]));
     const wonSet = new Set(wonKeys);
     const items = deals.map((d) => ({
       id: d.id, bookingNo: d.bookingNo, dealName: d.dealName, stage: d.status,
@@ -1257,7 +1274,10 @@ export class DealsService {
       customerName: d.customerName, customerPhone: d.customerPhone,
       agencyName: d.agencyId ? aName.get(d.agencyId) ?? null : null,
       saleName: d.saleId ? uName.get(d.saleId) ?? null : null,
+      salePhotoUrl: d.saleId ? uPhoto.get(d.saleId) ?? null : null,
       closerName: d.closerId ? uName.get(d.closerId) ?? null : null,
+      closerPhotoUrl: d.closerId ? uPhoto.get(d.closerId) ?? null : null,
+      nationality: d.leadId ? leadNat.get(d.leadId) ?? null : null,
       projectName: d.projectName ?? null,
       units: d.unitCount ?? 1,
       value: (d.sellingPrice ?? 0) - (d.discount ?? 0),
@@ -1276,6 +1296,30 @@ export class DealsService {
   }
 
   // #10 / HR-00040 — restore a closed deal back into the pipeline (managers only)
+  /**
+   * The nationalities actually recorded on customers, trimmed and de-duplicated case-insensitively,
+   * keeping the spelling that appears first alphabetically as the label (owner, 2026-10-02).
+   *
+   * Nationality is typed through a country picker, but 390 of 401 customers have none and the few
+   * that do were partly filled in by hand, so "thailand" and "Thailand" both exist. Offering both as
+   * separate choices would be a filter that misses half its own rows. The filter itself matches
+   * case-insensitively for the same reason.
+   */
+  async nationalitiesInUse(): Promise<string[]> {
+    const rows = await this.prisma.customerLead.findMany({
+      where: { nationality: { not: null } },
+      select: { nationality: true },
+    });
+    const byKey = new Map<string, string>();
+    for (const r of rows) {
+      const raw = (r.nationality ?? '').trim();
+      if (!raw) continue;
+      const key = raw.toLowerCase();
+      if (!byKey.has(key)) byKey.set(key, raw);
+    }
+    return [...byKey.values()].sort((a, b) => a.localeCompare(b));
+  }
+
   async restoreDeal(user: RequestUser, id: string) {
     if (!this.isManager(user)) throw new NotFoundException('Only Management can restore deals');
     const deal = await this.prisma.booking.findUnique({ where: { id }, select: { id: true } });
