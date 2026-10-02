@@ -19,6 +19,12 @@ interface TrainingDto {
   attachments?: Array<{ name: string; url: string; type?: string; size?: number }>;
 }
 
+const day = (v?: string) => {
+  if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return undefined;
+  const d = new Date(`${v}T00:00:00.000Z`);
+  return isNaN(d.getTime()) ? undefined : d;
+};
+
 @Controller('training')
 @UseGuards(JwtAuthGuard)
 @Roles('admin', 'closer') // ข้อมูลอบรม = เฉพาะ admin/closer (+ manager/super_admin)
@@ -29,11 +35,23 @@ export class TrainingController {
   ) {}
 
   @Get()
-  findAll(@Query('employeeId') employeeId?: string, @Query('year') year?: string) {
+  findAll(
+    @Query('employeeId') employeeId?: string,
+    @Query('year') year?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    // A from/to range wins over the year (owner, 2026-10-02 — the year was the only choice).
+    // `to` counts in full; half a range still narrows, an unreadable date is ignored.
+    const f = day(from);
+    const t = day(to);
+    const window = (f || t)
+      ? { trainingDate: { ...(f ? { gte: f } : {}), ...(t ? { lt: new Date(t.getTime() + 86400000) } : {}) } }
+      : (year ? { trainingDate: { gte: new Date(`${year}-01-01`), lte: new Date(`${year}-12-31`) } } : {});
     return this.db.trainingRecord.findMany({
       where: {
         ...(employeeId ? { employeeId } : {}),
-        ...(year ? { trainingDate: { gte: new Date(`${year}-01-01`), lte: new Date(`${year}-12-31`) } } : {}),
+        ...window,
       },
       include: { employee: { select: { id: true, name: true, code: true } }, createdBy: { select: { id: true, name: true } } },
       orderBy: { trainingDate: 'desc' },

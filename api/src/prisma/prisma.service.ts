@@ -2164,6 +2164,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // ── Budget ranges — customers' old free-text budgets become ranges, once (owner, 2026-09-29) ──
     await this.convertBudgetsToBands();
+
+    // -- Stage 2 - one shared attachments table for any record --
+    await this.ensureAttachments();
   }
 
   /**
@@ -2179,6 +2182,31 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
    *     FROM "customer_lead_budget_conversions" b
    *    WHERE c."id" = b."lead_id" AND c."qual_budget" = b."band";
    */
+  /**
+   * Attachments (owner, 2026-10-02). One table so a new screen that needs "attach a photo or a file"
+   * does not invent a ninth way of doing it. Additive: nothing existing is touched or migrated.
+   *
+   * To undo: DROP TABLE "attachments";
+   */
+  private async ensureAttachments() {
+    await this.$executeRawUnsafe(
+      `CREATE TABLE IF NOT EXISTS "attachments" (
+         "id" TEXT PRIMARY KEY,
+         "entity" TEXT NOT NULL,
+         "entity_id" TEXT NOT NULL,
+         "path" TEXT NOT NULL,
+         "name" TEXT NOT NULL,
+         "content_type" TEXT,
+         "size" INTEGER NOT NULL DEFAULT 0,
+         "uploaded_by_id" TEXT,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+    ).catch((e) => this.logger.warn(`attachments table: ${(e as Error).message}`));
+    await this.$executeRawUnsafe(
+      `CREATE INDEX IF NOT EXISTS "attachments_entity_entity_id_idx" ON "attachments"("entity","entity_id")`,
+    ).catch(() => undefined);
+    this.logger.log('Attachments table ready');
+  }
+
   private async convertBudgetsToBands() {
     const KEY = 'budget-bands-v1';
     try {

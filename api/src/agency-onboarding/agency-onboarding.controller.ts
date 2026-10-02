@@ -34,8 +34,10 @@ export class AgencyOnboardingController {
     @Query('sellerId') sellerId?: string,
     @Query('phase') phase?: string,
     @Query('q') q?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
   ) {
-    return this.svc.list(await this.svc.actorOf(user), { status, sellerId, phase, q });
+    return this.svc.list(await this.svc.actorOf(user), { status, sellerId, phase, q, from, to });
   }
 
   /** agency ที่ยังไม่มี onboarding — สำหรับกล่อง Start Onboarding */
