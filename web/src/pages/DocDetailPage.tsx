@@ -17,6 +17,7 @@ import { statusColor, type ChipColor } from '../utils/status';
 import { formatDate } from '../utils/format';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import Attachments from '../components/Attachments';
 
 // 'pending_review' and 'signing' are not in utils/status.ts yet: review is moving along (like
 // under_review), a document waiting for signatures needs someone's attention (like pending).
@@ -329,6 +330,16 @@ export default function DocDetailPage() {
               </Box>
             </Paper>
           )}
+
+          {/*
+            Files on the document (owner, 2026-10-02 — stage 2). Management asked to import documents
+            and memos; the module could only create its three fixed types, with nothing to upload.
+            This does not make the document itself an upload — the record and its printed form stay
+            as they are — it lets the scan, the signed copy and the memo live with it.
+          */}
+          <Paper sx={{ p: 2, mb: 2 }}>
+            <Attachments entity="document" id={doc.id} label="Scans, memos and signed copies" />
+          </Paper>
 
           {/* SVR Activity Summary */}
           {doc.docType === 'svr' && activityRows.length > 0 && (

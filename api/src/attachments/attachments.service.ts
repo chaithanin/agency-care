@@ -36,6 +36,9 @@ export class AttachmentsService {
    */
   private async assertRecordAccess(actor: AttachActor, entity: Attachable, entityId: string) {
     if (isAttachManager(actor.role)) return;
+    // Every rule below compares the actor against an owner column, and several of those columns are
+    // nullable. Without an id of their own there is nothing to compare, so they reach nothing.
+    if (!actor.userId) throw new ForbiddenException('Sign in again to work with files');
 
     if (entity === 'visit_plan') {
       const plan = await this.db.visitPlan.findUnique({
@@ -65,7 +68,42 @@ export class AttachmentsService {
       if (log.authorId !== actor.userId) throw new ForbiddenException('This is not your log');
       return;
     }
-    // agency_promotion and promotion_template are management records
+    if (entity === 'expense') {
+      const expense = await this.db.expenseReport.findUnique({
+        where: { id: entityId }, select: { employeeId: true },
+      });
+      if (!expense) throw new NotFoundException('Expense not found');
+      // Only the person who filed it. Approvers are managers, who are already through above.
+      if (!actor.employeeId || expense.employeeId !== actor.employeeId) {
+        throw new ForbiddenException('This is not your expense');
+      }
+      return;
+    }
+    if (entity === 'document') {
+      const doc = await this.db.documentRecord.findUnique({
+        where: { id: entityId }, select: { employeeId: true, createdById: true },
+      });
+      if (!doc) throw new NotFoundException('Document not found');
+      const mine = doc.createdById === actor.userId
+        || (!!actor.employeeId && doc.employeeId === actor.employeeId);
+      if (!mine) throw new ForbiddenException('This document is not yours');
+      return;
+    }
+    if (entity === 'booking') {
+      const booking = await this.db.booking.findUnique({
+        where: { id: entityId }, select: { saleId: true, closerId: true, createdById: true },
+      });
+      if (!booking) throw new NotFoundException('Booking not found');
+      // sale, closer and creator are User ids on this model, not employee ids. All three are
+      // nullable on imported deals, so the actor's own id must be present before it is compared —
+      // otherwise a missing id would match a missing owner and open every unassigned deal.
+      const mine = !!actor.userId
+        && [booking.saleId, booking.closerId, booking.createdById].includes(actor.userId);
+      if (!mine) throw new ForbiddenException('This booking is not yours');
+      return;
+    }
+    // agency_promotion, promotion_template and notification_template are management records: they
+    // belong to nobody in particular, so there is no owner rule to fall back on.
     throw new ForbiddenException('Only a manager can work with files on this record');
   }
 

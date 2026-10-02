@@ -28,6 +28,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
+import Attachments from '../components/Attachments';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
@@ -684,6 +685,18 @@ export default function TasksPage() {
                   {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name} ({e.code})</MenuItem>)}
                 </Select>
               </FormControl>
+            )}
+            {/*
+              Files on the task itself (owner, 2026-10-02). Management asked to attach a photo or a
+              file to a reminder note. A task report already takes photos; this is for the task — the
+              quote, the drawing, the letter that explains what has to be done. It saves on its own,
+              so it is outside the form's unsaved-changes guard on purpose.
+            */}
+            {editTask && (
+              <>
+                <Divider />
+                <Attachments entity="task" id={editTask.id} label="Photos and files" dense />
+              </>
             )}
           </Stack>
         </DialogContent>

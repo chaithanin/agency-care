@@ -20,6 +20,7 @@ import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useAuth } from '../auth/AuthContext';
 import NotificationSwitches from '../components/NotificationSwitches';
+import Attachments from '../components/Attachments';
 
 interface NotifSetting {
   id: string;
@@ -705,6 +706,23 @@ export default function NotificationCenterPage() {
                 <TextField label="Subject (for Email)" fullWidth size="small" value={tplForm.subject} onChange={(e) => setTplForm((f) => ({ ...f, subject: e.target.value }))} />
                 <TextField label="Content (you can use variables {{name}} {{taskCount}})" required fullWidth multiline rows={5} value={tplForm.body} onChange={(e) => setTplForm((f) => ({ ...f, body: e.target.value }))} />
                 <FormControlLabel control={<Switch checked={tplForm.isActive} onChange={(e) => setTplForm((f) => ({ ...f, isActive: e.target.checked }))} />} label="Active" />
+                {/*
+                  Files on the template (owner, 2026-10-02 — stage 2). A template held wording only.
+                  A file can only hang off a template that exists, so this appears once it is saved.
+                  Note what it does NOT do: the channels above send text, so a file here travels with
+                  the record, not with the message.
+                */}
+                {tplEditing ? (
+                  <>
+                    <Divider />
+                    <Attachments entity="notification_template" id={tplEditing.id}
+                      label="Photos and files kept with this template" dense />
+                  </>
+                ) : (
+                  <Typography variant="caption" color="text.disabled">
+                    Save the template first, then reopen it to attach photos and files.
+                  </Typography>
+                )}
               </Stack>
             </DialogContent>
             <DialogActions>

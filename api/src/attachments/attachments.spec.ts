@@ -24,6 +24,9 @@ function db(over: Record<string, unknown> = {}) {
     visitPlan: { findUnique: jest.fn().mockResolvedValue({ employeeId: 'e-anna' }) },
     task: { findUnique: jest.fn().mockResolvedValue({ assignedToId: 'e-anna', assigneeIds: [] }) },
     conversationLog: { findUnique: jest.fn().mockResolvedValue({ authorId: 'u-anna' }) },
+    expenseReport: { findUnique: jest.fn().mockResolvedValue({ employeeId: 'e-anna' }) },
+    documentRecord: { findUnique: jest.fn().mockResolvedValue({ employeeId: 'e-anna', createdById: 'u-zoe' }) },
+    booking: { findUnique: jest.fn().mockResolvedValue({ saleId: 'u-anna', closerId: null, createdById: 'u-zoe' }) },
     attachment: {
       findMany: jest.fn().mockResolvedValue([ROW]),
       findUnique: jest.fn().mockResolvedValue(ROW),
@@ -44,9 +47,16 @@ const file = (over: Record<string, unknown> = {}) =>
 
 describe('the rules', () => {
   it('only the listed kinds of record can carry files', () => {
-    expect([...ATTACHABLE]).toEqual(['visit_plan', 'agency_promotion', 'promotion_template', 'task', 'conversation_log']);
+    // Nine kinds. The list is the whitelist: a kind not named here is refused by name, before any
+    // lookup, so a new attachable record cannot be smuggled in by passing its table name.
+    expect([...ATTACHABLE]).toEqual([
+      'visit_plan', 'agency_promotion', 'promotion_template', 'task', 'conversation_log',
+      'expense', 'document', 'notification_template', 'booking',
+    ]);
     expect(isAttachable('visit_plan')).toBe(true);
+    expect(isAttachable('expense')).toBe(true);
     expect(isAttachable('user')).toBe(false);
+    expect(isAttachable('customer_lead')).toBe(false);
     expect(isAttachable('')).toBe(false);
   });
 
@@ -101,6 +111,49 @@ describe('who can reach a file', () => {
   it('a missing record is not found, rather than quietly empty', async () => {
     const d = db({ visitPlan: { findUnique: jest.fn().mockResolvedValue(null) } });
     await expect(svc(d).list(SALES, 'visit_plan', 'nope')).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('an expense reaches the person who filed it, and nobody else at their level', async () => {
+    await expect(svc(db()).list(SALES, 'expense', 'x1')).resolves.toBeDefined();
+    await expect(svc(db()).list(OTHER, 'expense', 'x1')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(svc(db()).list(MGR, 'expense', 'x1')).resolves.toBeDefined();
+  });
+
+  it('a document reaches whom it is about and whoever drew it up', async () => {
+    // employeeId e-anna is who it is about; createdById u-zoe drew it up.
+    await expect(svc(db()).list(SALES, 'document', 'd1')).resolves.toBeDefined();
+    const byZoe = { userId: 'u-zoe', role: 'sales', employeeId: 'e-zoe' };
+    await expect(svc(db()).list(byZoe, 'document', 'd1')).resolves.toBeDefined();
+    await expect(svc(db()).list(OTHER, 'document', 'd1')).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('a booking reaches its sale, its closer and its creator — matched on user id, not employee id', async () => {
+    await expect(svc(db()).list(SALES, 'booking', 'b1')).resolves.toBeDefined();
+    await expect(svc(db()).list(OTHER, 'booking', 'b1')).rejects.toBeInstanceOf(ForbiddenException);
+    const closer = { userId: 'u-cleo', role: 'sales', employeeId: 'e-cleo' };
+    const d = db({ booking: { findUnique: jest.fn().mockResolvedValue({ saleId: null, closerId: 'u-cleo', createdById: null }) } });
+    await expect(svc(d).list(closer, 'booking', 'b1')).resolves.toBeDefined();
+    await expect(svc(d).list(OTHER, 'booking', 'b1')).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('a booking with nobody on it is not reachable by a salesperson', async () => {
+    // Imported deals can carry null in all three columns. A null must never match a null actor.
+    const d = db({ booking: { findUnique: jest.fn().mockResolvedValue({ saleId: null, closerId: null, createdById: null }) } });
+    const noUser = { userId: '', role: 'sales', employeeId: 'e-anna' };
+    await expect(svc(d).list(noUser, 'booking', 'b1')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(svc(d).list(SALES, 'booking', 'b1')).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('a notification template is management-only, like the promotion records', async () => {
+    await expect(svc(db()).list(SALES, 'notification_template', 'nt1')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(svc(db()).list(MGR, 'notification_template', 'nt1')).resolves.toBeDefined();
+  });
+
+  it('a missing expense, document or booking is not found rather than refused', async () => {
+    const none = (k: string) => db({ [k]: { findUnique: jest.fn().mockResolvedValue(null) } });
+    await expect(svc(none('expenseReport')).list(SALES, 'expense', 'x')).rejects.toBeInstanceOf(NotFoundException);
+    await expect(svc(none('documentRecord')).list(SALES, 'document', 'x')).rejects.toBeInstanceOf(NotFoundException);
+    await expect(svc(none('booking')).list(SALES, 'booking', 'x')).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('a task reaches its assignees, including a co-assignee', async () => {

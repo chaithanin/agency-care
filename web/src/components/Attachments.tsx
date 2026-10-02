@@ -17,7 +17,14 @@ import { confirmAction } from './confirm';
  *   <Attachments entity="visit_plan" id={plan.id} />
  */
 
-export type AttachEntity = 'visit_plan' | 'agency_promotion' | 'promotion_template' | 'task' | 'conversation_log';
+/**
+ * Must match ATTACHABLE in api/src/attachments/attachments.rules.ts. The server is the authority —
+ * it refuses a kind it does not know, and each kind there says who may read the record — so a name
+ * added here and not there simply fails, which is the safe direction for the two to disagree in.
+ */
+export type AttachEntity =
+  | 'visit_plan' | 'agency_promotion' | 'promotion_template' | 'task' | 'conversation_log'
+  | 'expense' | 'document' | 'notification_template' | 'booking';
 
 interface AttachmentRow {
   id: string;

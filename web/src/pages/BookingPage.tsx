@@ -12,6 +12,7 @@ import AgencyCard from '../components/AgencyCard';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
+import Attachments from '../components/Attachments';
 import { formatDate, formatMoney } from '../utils/format';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
@@ -442,6 +443,25 @@ export default function BookingPage() {
             <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="date" label="Booking Date" InputLabelProps={{ shrink: true }} value={form.bookingDate} onChange={(e) => setForm((f) => ({ ...f, bookingDate: e.target.value }))} /></Grid>
             <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="date" label="Expire Date" InputLabelProps={{ shrink: true }} {...fe('expireDate')} value={form.expireDate} onChange={(e) => setForm((f) => ({ ...f, expireDate: e.target.value }))} /></Grid>
             <Grid item xs={12}><TextField size="small" fullWidth multiline minRows={2} label="Notes" value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} /></Grid>
+            {/*
+              Documents on the deal (owner, 2026-10-02 — stage 2). Management asked for a copy of the
+              reservation form and the contract, which until now could only be a link typed into a
+              field. Files go to private storage and are read back through the server, so a document
+              here is reachable only by this deal's sale, its closer, its creator and management.
+              Papers identifying the customer are the owner's call, not ours: this box takes whatever
+              is put in it, and who may keep what, for how long, is a decision for him and the
+              company's PDPA position — it is raised in the handover, not settled here.
+            */}
+            <Grid item xs={12}>
+              {editId ? (
+                <Attachments entity="booking" id={editId}
+                  label="Documents — reservation form, contract, customer papers" dense />
+              ) : (
+                <Typography variant="caption" color="text.disabled">
+                  Save the booking first, then reopen it to attach the reservation form and the contract.
+                </Typography>
+              )}
+            </Grid>
           </Grid>
         </DialogContent>
         <DialogActions>
