@@ -9,7 +9,7 @@ import {
   TableCell,
   TableBody,
   Stack,
-  MenuItem,
+  MenuItem, FormControlLabel, Switch,
   Select,
   FormControl,
   InputLabel,
@@ -40,6 +40,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
 import { formatDate, formatMoney } from '../utils/format';
+import { toast } from '../components/toast';
 
 /** "Sep 2026" for a YYYY-MM period. */
 const periodLabel = (p: string) => formatDate(`${p}-01T00:00:00`, { month: 'short', year: 'numeric' });
@@ -833,7 +834,7 @@ export default function KpiPage() {
       )}
 
       {targetFor && (
-        <SetTargetDialog row={targetFor} period={period}
+        <SetTargetDialog row={targetFor} everyone={teamKpi} period={period}
           onClose={() => setTargetFor(null)}
           onSaved={() => { setTargetFor(null); loadData(); }} />
       )}
@@ -842,8 +843,16 @@ export default function KpiPage() {
 }
 
 /** ตั้งเป้า KPI ให้ seller — visit / new agency / follow-up / ยอดขาย */
-function SetTargetDialog({ row, period, onClose, onSaved }: {
-  row: TeamKpiRow; period: string; onClose: () => void; onSaved: () => void;
+/**
+ * Set a target for one salesperson, or for several at once (owner, 2026-10-02 — management asked to
+ * "assign it to one or several sellers"). The server has taken several since the KPI module was
+ * built; nothing on screen reached it, so it could only ever be done one person at a time.
+ *
+ * `row` = the one person whose Set button was clicked. `everyone` = the rows on screen, which the
+ * dialog offers as a multi-select once you switch it to several.
+ */
+function SetTargetDialog({ row, everyone, period, onClose, onSaved }: {
+  row: TeamKpiRow; everyone: TeamKpiRow[]; period: string; onClose: () => void; onSaved: () => void;
 }) {
   const [f, setF] = useState({
     visitTarget: row.visitTarget ?? 0,
@@ -851,26 +860,63 @@ function SetTargetDialog({ row, period, onClose, onSaved }: {
     followupTarget: (row as any).followupTarget ?? 0,
     salesTarget: (row as any).salesTarget ?? 0,
   });
+  const [many, setMany] = useState(false);
+  const [ids, setIds] = useState<string[]>([row.employeeId].filter(Boolean) as string[]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const upd = (k: string, v: string) => setF((p) => ({ ...p, [k]: Number(v) }));
+
+  const people = everyone.filter((r) => r.employeeId);
+  const nameOf = (id: string) => people.find((r) => r.employeeId === id)?.employee?.name ?? id;
 
   const LABELS: Record<string, string> = { visitTarget: 'Visit target', newAgencyTarget: 'New agency target', followupTarget: 'Follow-up target', salesTarget: 'Sales target' };
   const save = async () => {
     const bad = Object.entries(f).find(([, v]) => !Number.isFinite(v) || v < 0);
     if (bad) { setErr(`${LABELS[bad[0]] ?? bad[0]} must be 0 or more.`); return; }
+    if (many && !ids.length) { setErr('Choose at least one salesperson.'); return; }
     setBusy(true); setErr('');
-    try { await api.post(`/kpi/target/${row.employeeId}`, f, { params: { period } }); onSaved(); }
-    catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
+    try {
+      if (many) {
+        // One call sets the same four figures for everyone chosen; the server reports how many it wrote.
+        const { data } = await api.post<{ updated: number }>('/kpi/target-bulk', { employeeIds: ids, ...f }, { params: { period } });
+        toast.success(`Target set for ${data?.updated ?? ids.length} salespeople`);
+      } else {
+        await api.post(`/kpi/target/${row.employeeId}`, f, { params: { period } });
+      }
+      onSaved();
+    } catch (e) { setErr(errMsg(e)); } finally { setBusy(false); }
   };
 
   return (
     <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
-      <DialogTitle>Set KPI Target — {row.employee?.name}</DialogTitle>
+      <DialogTitle>{many ? 'Set KPI Target — several salespeople' : `Set KPI Target — ${row.employee?.name}`}</DialogTitle>
       <DialogContent dividers>
         {err && <Alert severity="error" sx={{ mb: 1.5 }}>{err}</Alert>}
         <Typography variant="caption" color="text.secondary" display="block" mb={1.5}>Period: {periodLabel(period)}</Typography>
         <Stack spacing={2}>
+          <FormControlLabel
+            control={<Switch size="small" checked={many} onChange={(e) => {
+              setMany(e.target.checked);
+              if (e.target.checked && !ids.length && row.employeeId) setIds([row.employeeId]);
+            }} />}
+            label={<Typography variant="body2">Set the same target for several salespeople</Typography>}
+          />
+          {many && (
+            <TextField
+              select size="small" fullWidth label="Salespeople"
+              SelectProps={{
+                multiple: true,
+                value: ids,
+                onChange: (e) => setIds(typeof e.target.value === 'string' ? e.target.value.split(',') : (e.target.value as string[])),
+                renderValue: (sel) => `${(sel as string[]).length} chosen`,
+              }}
+              helperText={ids.length ? ids.map(nameOf).join(', ') : 'Nobody chosen yet'}
+            >
+              {people.map((r) => (
+                <MenuItem key={r.employeeId!} value={r.employeeId!}>{r.employee?.name ?? r.employeeId}</MenuItem>
+              ))}
+            </TextField>
+          )}
           <TextField size="small" fullWidth type="number" label="Visit target" value={f.visitTarget} inputProps={{ min: 0 }} onChange={(e) => upd('visitTarget', e.target.value)} />
           <TextField size="small" fullWidth type="number" label="New agency target" value={f.newAgencyTarget} inputProps={{ min: 0 }} onChange={(e) => upd('newAgencyTarget', e.target.value)} />
           <TextField size="small" fullWidth type="number" label="Follow-up target" value={f.followupTarget} inputProps={{ min: 0 }} onChange={(e) => upd('followupTarget', e.target.value)} />
@@ -879,7 +925,9 @@ function SetTargetDialog({ row, period, onClose, onSaved }: {
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose} disabled={busy}>Cancel</Button>
-        <Button variant="contained" onClick={save} disabled={busy}>Save</Button>
+        <Button variant="contained" onClick={save} disabled={busy}>
+          {many ? `Save for ${ids.length || 0}` : 'Save'}
+        </Button>
       </DialogActions>
     </Dialog>
   );

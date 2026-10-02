@@ -1216,7 +1216,7 @@ export class DealsService {
   }
 
   // #10 — Closed Deals module: ดีลที่ปิดแล้ว (won) แยกออกจาก Kanban + search/filter/stats
-  async closedDeals(user: RequestUser, f: { q?: string; owner?: string; agencyId?: string; from?: string; to?: string; status?: string }) {
+  async closedDeals(user: RequestUser, f: { q?: string; owner?: string; agencyId?: string; from?: string; to?: string; status?: string; project?: string }) {
     const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })).map((s) => s.key);
     const lostKeys = (await this.prisma.dealStage.findMany({ where: { isLost: true }, select: { key: true } })).map((s) => s.key);
     const statusKeys = f.status === 'lost' ? lostKeys : f.status === 'all' ? [...wonKeys, ...lostKeys] : wonKeys;
@@ -1225,6 +1225,9 @@ export class DealsService {
     if (!this.isManager(user)) and.push({ OR: await this.visibleOr(user.id) });
     if (f.owner) and.push({ OR: await this.ownerOr(f.owner) });
     if (f.agencyId) where.agencyId = f.agencyId;
+    // Project (owner, 2026-10-02). A deal carries the unit's project and the projects the customer was
+    // interested in; either counts, so a deal shown under a project elsewhere is found here too.
+    if (f.project) and.push({ OR: [{ projectName: f.project }, { interestedProjects: { has: f.project } }] });
     if (f.q) {
       const terms = f.q.toLowerCase().split(/\s+/).filter(Boolean);
       and.push({ AND: terms.map((t) => ({ OR: [{ dealName: { contains: t, mode: 'insensitive' } }, { customerName: { contains: t, mode: 'insensitive' } }, { bookingNo: { contains: t, mode: 'insensitive' } }] })) });

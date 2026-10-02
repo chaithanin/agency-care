@@ -39,13 +39,19 @@ export default function ClosedDealsPage() {
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [status, setStatus] = useState<'won' | 'lost' | 'all'>('won');
+  const [project, setProject] = useState('');
+  const [projectOptions, setProjectOptions] = useState<string[]>([]);
   const [from, setFrom] = useState('');
+  useEffect(() => {
+    api.get<string[]>('/bookings/unit-projects').then((r) => setProjectOptions(r.data ?? [])).catch(() => {});
+  }, []);
   const [to, setTo] = useState('');
 
   const load = () => {
     setLoading(true); setErr(''); setLoadErr(null);
     const params: Record<string, string> = { status };
     if (q.trim()) params.q = q.trim();
+    if (project) params.project = project;
     if (from) params.from = from;
     if (to) params.to = to;
     api.get<{ items: ClosedDeal[]; stats: Stats }>('/deals/closed', { params })
@@ -106,6 +112,10 @@ export default function ClosedDealsPage() {
           <MenuItem value="won">Won</MenuItem>
           <MenuItem value="lost">Lost / Cancelled</MenuItem>
           <MenuItem value="all">All closed</MenuItem>
+        </TextField>
+        <TextField size="small" select label="Project" value={project} onChange={(e) => setProject(e.target.value)} sx={{ minWidth: 170 }}>
+          <MenuItem value="">All projects</MenuItem>
+          {projectOptions.map((p) => <MenuItem key={p} value={p}>{p}</MenuItem>)}
         </TextField>
         <TextField size="small" type="date" label="Closed from" value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
         <TextField size="small" type="date" label="to" value={to} onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />

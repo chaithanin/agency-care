@@ -3,6 +3,7 @@ import { JwtAuthGuard } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
 import { MessagingService } from '../notification/messaging.service';
 import { NotificationService } from '../notification/notification.service';
+import { ExpensesService } from '../expenses/expenses.service';
 
 interface ReqUser { user: { id: string; activeRole?: string; role?: string; employeeId?: string } }
 
@@ -13,6 +14,7 @@ export class ApprovalsController {
     private readonly db: PrismaService,
     private readonly messaging: MessagingService,
     private readonly notif: NotificationService,
+    private readonly expenses: ExpensesService,
   ) {}
 
   /** Unified queue — returns all pending items across all modules */
@@ -137,10 +139,12 @@ export class ApprovalsController {
       });
     }
     if (module === 'expense') {
-      return this.db.expenseReport.update({
-        where: { id },
-        data: { status: action === 'approve' ? 'approved' : 'rejected', approvedById: userId, approvedAt: now, note },
-      });
+      // Through the expenses service, so a decision made here notifies the person who raised it and
+      // follows the same rules as the Expenses page (owner, 2026-10-02).
+      return this.expenses.decide(
+        { userId, role: req.user.activeRole ?? req.user.role, employeeId: req.user.employeeId },
+        id, action, note,
+      );
     }
     if (module === 'agency') {
       return this.db.agency.update({

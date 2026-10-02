@@ -38,8 +38,13 @@ export class BookingController {
   }
 
   @Get()
-  list(@CurrentUser() user: RequestUser, @Query('status') status?: string) {
-    return this.service.list(user, { status });
+  list(
+    @CurrentUser() user: RequestUser,
+    @Query('status') status?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.service.list(user, { status, from, to });
   }
 
   @Get('summary')

@@ -38,8 +38,9 @@ export class DealsController {
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('status') status?: string,
+    @Query('project') project?: string,
   ) {
-    return this.service.closedDeals(user, { q, owner, agencyId, from, to, status });
+    return this.service.closedDeals(user, { q, owner, agencyId, from, to, status, project });
   }
 
   @Post('closed/:id/restore')

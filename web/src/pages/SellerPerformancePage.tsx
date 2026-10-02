@@ -113,15 +113,20 @@ export default function SellerPerformancePage() {
   const [insight, setInsight] = useState<SellerInsight | null>(null);
   const [error, setError] = useState('');
 
+  // The two date boxes used to be inert: they were never sent, so every figure stayed on the current
+  // month whatever you picked (owner, 2026-10-02). Both dates must be set before the range applies.
   const load = useCallback(async (id?: string) => {
     setError('');
     try {
-      const r = await api.get('/scheduling/seller-performance', { params: { employeeId: id } });
+      const params: Record<string, string> = {};
+      if (id) params.employeeId = id;
+      if (startDate && endDate) { params.from = startDate; params.to = endDate; }
+      const r = await api.get('/scheduling/seller-performance', { params });
       setData(r.data);
     } catch (e) {
       setError(errMsg(e));
     }
-  }, []);
+  }, [startDate, endDate]);
 
   useEffect(() => {
     load(selId);

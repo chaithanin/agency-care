@@ -151,6 +151,12 @@ export class AgencyController {
     return this.service.get(id, user);
   }
 
+  /** Totals for the agency's own page: units sold, customers brought, visits, calls. */
+  @Get(':id/relationship')
+  relationship(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.service.relationship(user, id);
+  }
+
   @Get(':id/timeline')
   getTimeline(
     @CurrentUser() user: RequestUser,

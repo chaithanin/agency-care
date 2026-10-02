@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useRealtime } from '../realtime/realtime';
 import {
   Box, Typography, Paper, Stack, Button, Chip, Table, TableHead, TableRow, TableCell, TableBody,
@@ -50,6 +51,9 @@ export default function BookingPage() {
   const [editId, setEditId] = useState<string | null>(null);
   const [summary, setSummary] = useState<Record<string, number>>({});
   const [filter, setFilter] = useState('');
+  // Booking date range (owner, 2026-10-02). Both ends are optional; either one narrows the list.
+  const [bkFrom, setBkFrom] = useState('');
+  const [bkTo, setBkTo] = useState('');
   // stage เดียวกับหน้า Deals
   const [dealStages, setDealStages] = useState<DealStage[]>([]);
   useEffect(() => { api.get<DealStage[]>('/deals/stages').then((r) => setDealStages(r.data ?? [])).catch(() => {}); }, []);
@@ -98,11 +102,11 @@ export default function BookingPage() {
   const load = useCallback(() => {
     setLoading(true); setError(''); setLoadErr(null);
     Promise.all([
-      api.get<Booking[]>('/bookings', { params: filter ? { status: filter } : {} }),
+      api.get<Booking[]>('/bookings', { params: { ...(filter ? { status: filter } : {}), ...(bkFrom ? { from: bkFrom } : {}), ...(bkTo ? { to: bkTo } : {}) } }),
       api.get<Record<string, number>>('/bookings/summary'),
     ]).then(([r, s]) => { setRows(r.data); setSummary(s.data); })
       .catch((e) => setLoadErr(errMsg(e))).finally(() => setLoading(false));
-  }, [filter]);
+  }, [filter, bkFrom, bkTo]);
   useEffect(() => { load(); }, [load]);
   // Booking = Deal ตารางเดียวกัน — ฟัง channel เดียวกับ Deals ให้ sync กัน
   useRealtime('deals', load);
@@ -160,6 +164,31 @@ export default function BookingPage() {
     setFormErr(''); setFieldErr({}); setEditId(null); setForm({ ...emptyForm }); setBaseForm({ ...emptyForm });
     setDraftHandled(false); setOpen(true);
   };
+
+  /**
+   * Arriving from the Price List with ?unit=<id>&project=<name> (owner, 2026-10-02 — management asked
+   * for a button from the price list through to booking). The project is needed because the available
+   * units are fetched per project; once they arrive the unit is picked and its price filled in, the
+   * same as choosing it by hand. The parameters are dropped afterwards so a refresh does not reopen it.
+   */
+  const [sp, setSp] = useSearchParams();
+  const [pendingUnit, setPendingUnit] = useState<string | null>(null);
+  useEffect(() => {
+    const unitId = sp.get('unit');
+    const project = sp.get('project');
+    if (!unitId) return;
+    openNew();
+    if (project) setUnitProject(project);
+    setPendingUnit(unitId);
+    const n = new URLSearchParams(sp); n.delete('unit'); n.delete('project'); setSp(n, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sp]);
+  useEffect(() => {
+    if (!pendingUnit || !availUnits.length) return;
+    const u = availUnits.find((x) => x.id === pendingUnit);
+    if (u) { pickUnit(u); setPendingUnit(null); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingUnit, availUnits]);
   const closeForm = () => { if (formDirty && !editId) draft.clear(); setOpen(false); setEditId(null); };
   const openEdit = (b: Booking) => {
     setFormErr(''); setFieldErr({});
@@ -222,6 +251,17 @@ export default function BookingPage() {
         <Chip onClick={() => setFilter('cancelled')} variant={filter === 'cancelled' ? 'filled' : 'outlined'}
           label={`Cancelled · ${summary.cancelled ?? 0}`}
           sx={{ color: filter === 'cancelled' ? '#fff' : cancelledColor, bgcolor: filter === 'cancelled' ? cancelledColor : undefined, borderColor: cancelledColor }} />
+      </Stack>
+
+      {/* Booking date range (owner, 2026-10-02 — "search from date to date"). Either end narrows. */}
+      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap mb={2}>
+        <TextField size="small" type="date" label="Booked from" value={bkFrom}
+          onChange={(e) => setBkFrom(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 165 }} />
+        <TextField size="small" type="date" label="to" value={bkTo}
+          onChange={(e) => setBkTo(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 165 }} />
+        {(bkFrom || bkTo) && (
+          <Button size="small" onClick={() => { setBkFrom(''); setBkTo(''); }}>Clear dates</Button>
+        )}
       </Stack>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}

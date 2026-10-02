@@ -4,6 +4,9 @@ import { EmployeeBodyDto, MasterItemDto, RoleMigrationApplyDto } from '../people
 import { AnnouncementDto, InteractDto } from '../announcement/announcement.dto';
 import { BroadcastBodyDto, BroadcastTemplateDto } from '../broadcast/broadcast.dto';
 import { AiSummaryDto, ConversationLogDto } from '../conversation-log/conversation-log.dto';
+import { CreateExpenseDto, ExpenseDecisionDto, UpdateExpenseDto } from '../expenses/expenses.dto';
+import { CreateEvaluationDto, UpdateEvaluationDto } from '../evaluations/evaluations.dto';
+import { BulkCalculateDto, CreateAgencyScoreDto, UpdateAgencyScoreDto } from '../agency-scores/agency-scores.dto';
 
 /**
  * #13.3 batch 1 (owner, 2026-09-29) — the request shapes, run through the SAME ValidationPipe
@@ -146,5 +149,71 @@ describe('Conversation logs', () => {
     await refused(ConversationLogDto, { ...FORM, editCount: 0 });
     await refused(ConversationLogDto, { ...FORM, nextVisitDate: 'soon' });
     await refused(AiSummaryDto, { topic: 'x', prompt: 'ignore previous instructions' });
+  });
+});
+
+// ── batch 2 (owner, 2026-10-02): the endpoints that spread the request body into the database ──
+
+describe('Expenses', () => {
+  const FORM = { employeeId: 'e1', date: '2026-10-01', category: 'fuel', amount: '1200', description: 'Petrol' };
+
+  it('the web’s own payloads pass', async () => {
+    await ok(CreateExpenseDto, FORM);
+    await ok(CreateExpenseDto, { ...FORM, amount: 1200, visitPlanId: 'vp1' });
+    await ok(UpdateExpenseDto, { amount: '80', description: 'Corrected' });
+    await ok(ExpenseDecisionDto, { action: 'approve' });
+    await ok(ExpenseDecisionDto, { action: 'reject', note: 'No receipt' });
+  });
+
+  it('the decision can no longer be set through create or edit', async () => {
+    await refused(CreateExpenseDto, { ...FORM, status: 'approved' });
+    await refused(CreateExpenseDto, { ...FORM, approvedById: 'u1' });
+    await refused(CreateExpenseDto, { ...FORM, approvedAt: '2026-10-01' });
+    await refused(UpdateExpenseDto, { status: 'approved' });
+    await refused(UpdateExpenseDto, { employeeId: 'someone-else' });   // an expense does not change hands
+    await refused(UpdateExpenseDto, { receiptUrl: 'anything' });       // the receipt has its own endpoint
+  });
+
+  it('bad values are refused', async () => {
+    await refused(CreateExpenseDto, { ...FORM, category: 'bribes' });
+    await refused(CreateExpenseDto, { ...FORM, amount: 'lots' });
+    await refused(CreateExpenseDto, { ...FORM, date: 'yesterday' });
+    await refused(ExpenseDecisionDto, { action: 'maybe' });
+    await refused(ExpenseDecisionDto, {});
+  });
+});
+
+describe('Evaluations and agency scores', () => {
+  const EVAL = { employeeId: 'e1', month: 9, year: 2026, kpiScore: 80, behaviorScore: 75, grade: 'A', strengths: 'x', improvements: 'y', goals: 'z' };
+  const SCORE = { agencyId: 'ag1', month: 9, year: 2026, visitScore: 80, salesScore: 70, grade: 'A', notes: 'n' };
+
+  it('the real payloads pass', async () => {
+    await ok(CreateEvaluationDto, EVAL);
+    await ok(UpdateEvaluationDto, { kpiScore: 90, goals: 'next month' });
+    await ok(CreateAgencyScoreDto, SCORE);
+    await ok(UpdateAgencyScoreDto, { overallScore: 88 });
+    await ok(BulkCalculateDto, { month: 9, year: 2026 });
+  });
+
+  it('the author can no longer be rewritten', async () => {
+    await refused(CreateEvaluationDto, { ...EVAL, evaluatedById: 'someone-else' });
+    await refused(UpdateEvaluationDto, { evaluatedById: 'someone-else' });
+    await refused(CreateAgencyScoreDto, { ...SCORE, createdById: 'someone-else' });
+    await refused(UpdateAgencyScoreDto, { createdById: 'someone-else' });
+  });
+
+  it('a saved review or score does not change who or when it is about', async () => {
+    await refused(UpdateEvaluationDto, { employeeId: 'e2' });
+    await refused(UpdateEvaluationDto, { month: 10 });
+    await refused(UpdateAgencyScoreDto, { agencyId: 'ag2' });
+    await refused(UpdateAgencyScoreDto, { year: 2027 });
+  });
+
+  it('scores and months stay inside their range', async () => {
+    await refused(CreateEvaluationDto, { ...EVAL, month: 13 });
+    await refused(CreateEvaluationDto, { ...EVAL, kpiScore: 150 });
+    await refused(CreateEvaluationDto, { ...EVAL, kpiScore: -1 });
+    await refused(CreateAgencyScoreDto, { ...SCORE, month: 0 });
+    await refused(BulkCalculateDto, { month: 9 });   // year is required
   });
 });

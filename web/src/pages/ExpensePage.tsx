@@ -23,9 +23,12 @@ const CAT_LABELS: Record<string,string> = { fuel:'Fuel', food:'Food', accommodat
 interface Expense {
   id: string; date: string; category: string; amount: number; description?: string;
   status: string; employee: { name: string; code: string }; approvedBy?: { name: string }; approvedAt?: string;
+  // Stored privately; read back through the auth-gated proxy, never as a public link.
+  receiptUrl?: string | null; note?: string | null;
 }
 
 const EMPTY_FORM = { employeeId: '', date: '', category: 'fuel', amount: '', description: '' };
+const RECEIPT_MAX_MB = 10;
 
 export default function ExpensePage() {
   const { user } = useAuth();
@@ -39,7 +42,11 @@ export default function ExpensePage() {
   const [success, setSuccess] = useState('');
   const [form, setForm] = useState(EMPTY_FORM);
   const [showForm, setShowForm] = useState(false);
+  const [receipt, setReceipt] = useState<File | null>(null);
   const [filterStatus, setFilterStatus] = useState('');
+  // Date range (owner, 2026-10-02 — month and year used to be the only choice).
+  const [filterFrom, setFilterFrom] = useState('');
+  const [filterTo, setFilterTo] = useState('');
   const [filterSearch, setFilterSearch] = useState('');
   const [employees, setEmployees] = useState<{ id: string; name: string; code: string }[]>([]);
 
@@ -48,6 +55,8 @@ export default function ExpensePage() {
     try {
       const params = new URLSearchParams();
       if (filterStatus) params.set('status', filterStatus);
+      if (filterFrom) params.set('from', filterFrom);
+      if (filterTo) params.set('to', filterTo);
       const expRes = await api.get<Expense[]>(`/expenses?${params}`);
       setItems(expRes.data ?? []);
     } catch (e) { setLoadErr(errMsg(e)); }
@@ -57,7 +66,7 @@ export default function ExpensePage() {
   useEffect(() => {
     load();
     if (isManager) api.get<{id:string;name:string;code:string}[]>('/employees').then(r => setEmployees(r.data ?? [])).catch(() => {});
-  }, [filterStatus]);
+  }, [filterStatus, filterFrom, filterTo]);
 
   const submit = async () => {
     if (saving) return;
@@ -65,18 +74,79 @@ export default function ExpensePage() {
     if (!form.amount || Number(form.amount) <= 0) { setError('Enter an amount greater than 0'); return; }
     setError(''); setSaving(true);
     try {
-      await api.post('/expenses', { ...form, amount: Number(form.amount) });
+      // The receipt is uploaded against the saved expense, so it needs an id first.
+      const { data } = await api.post<{ id: string }>('/expenses', { ...form, amount: Number(form.amount) });
+      if (receipt && data?.id) {
+        const fd = new FormData(); fd.append('file', receipt);
+        await api.post(`/expenses/${data.id}/receipt`, fd);
+      }
       setSuccess('Expense saved successfully');
       setShowForm(false);
       setForm(EMPTY_FORM);
+      setReceipt(null);
       load();
     } catch (e) { setError(errMsg(e)); } finally { setSaving(false); }
     setTimeout(() => setSuccess(''), 3000);
   };
 
-  const doApprove = async (id: string, action: 'approve' | 'reject') => {
+  /** Attach or replace the receipt on an expense that is already saved. */
+  const uploadReceipt = async (id: string, file: File) => {
+    if (file.size > RECEIPT_MAX_MB * 1024 * 1024) { toast.error(`The receipt must be under ${RECEIPT_MAX_MB} MB`); return; }
     try {
-      await api.patch(`/expenses/${id}/approve`, { action });
+      const fd = new FormData(); fd.append('file', file);
+      await api.post(`/expenses/${id}/receipt`, fd);
+      setSuccess('Receipt attached');
+      load();
+    } catch (e) { toast.error(errMsg(e)); }
+    setTimeout(() => setSuccess(''), 3000);
+  };
+
+  /** Open the receipt. Fetched with your token, so the stored file is never a public link. */
+  const viewReceipt = async (id: string) => {
+    try {
+      const r = await api.get(`/expenses/${id}/receipt`, { responseType: 'blob' });
+      const url = URL.createObjectURL(r.data as Blob);
+      window.open(url, '_blank', 'noopener');
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) { toast.error(errMsg(e)); }
+  };
+
+  /**
+   * The receipt cell. Shows a View link when one is attached; the owner of a pending expense, and a
+   * manager, can attach or replace it. Before October 2026 the field existed on the record with no
+   * way to fill it and nowhere it was shown.
+   */
+  const receiptCell = (e: Expense) => {
+    const canAttach = e.status === 'pending';
+    return (
+      <Stack direction="row" spacing={0.5} alignItems="center">
+        {e.receiptUrl
+          ? <Button size="small" startIcon={<Receipt />} onClick={() => viewReceipt(e.id)} sx={{ minWidth: 0 }}>View</Button>
+          : <Typography variant="caption" color="text.disabled">—</Typography>}
+        {canAttach && (
+          <Tooltip title={e.receiptUrl ? 'Replace the receipt' : 'Attach a receipt'}>
+            <IconButton size="small" component="label" aria-label="Attach receipt">
+              <Add fontSize="small" />
+              <input hidden type="file" accept="image/*,application/pdf"
+                onChange={(ev) => { const f = ev.target.files?.[0]; ev.target.value = ''; if (f) uploadReceipt(e.id, f); }} />
+            </IconButton>
+          </Tooltip>
+        )}
+      </Stack>
+    );
+  };
+
+  const doApprove = async (id: string, action: 'approve' | 'reject') => {
+    // A rejection must say why — the server refuses one without a reason.
+    let note: string | undefined;
+    if (action === 'reject') {
+      const typed = window.prompt('Why is this expense rejected?');
+      if (typed === null) return;
+      if (!typed.trim()) { toast.error('Please give the reason this expense was rejected'); return; }
+      note = typed.trim();
+    }
+    try {
+      await api.patch(`/expenses/${id}/approve`, { action, ...(note ? { note } : {}) });
       setSuccess(action === 'approve' ? 'Approved' : 'Rejected');
       load();
     } catch (e) { toast.error(errMsg(e)); }
@@ -120,10 +190,12 @@ export default function ExpensePage() {
   const totalAmount = filteredItems.reduce((s, e) => s + Number(e.amount), 0);
   const pending = filteredItems.filter(e => e.status === 'pending').length;
 
-  const hasActiveFilters = filterStatus !== '' || filterSearch !== '';
+  const hasActiveFilters = filterStatus !== '' || filterSearch !== '' || filterFrom !== '' || filterTo !== '';
   const resetFilters = () => {
     setFilterStatus('');
     setFilterSearch('');
+    setFilterFrom('');
+    setFilterTo('');
   };
 
   const emptyState = hasActiveFilters ? (
@@ -216,6 +288,8 @@ export default function ExpensePage() {
             onChange={e => setFilterSearch(e.target.value)}
             sx={{ minWidth: 250, flexGrow: 1 }}
           />
+          <TextField size="small" type="date" label="From" value={filterFrom} onChange={e => setFilterFrom(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 150 }} />
+          <TextField size="small" type="date" label="To" value={filterTo} onChange={e => setFilterTo(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 150 }} />
           <FormControl size="small" sx={{ minWidth:140 }}>
             <InputLabel>Status</InputLabel>
             <Select value={filterStatus} label="Status" onChange={e => setFilterStatus(e.target.value)}>
@@ -266,6 +340,10 @@ export default function ExpensePage() {
                     <Typography variant="caption" color="text.secondary">
                       Details: <Typography component="span" variant="caption" color="text.primary">{e.description??'—'}</Typography>
                     </Typography>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                      <Typography variant="caption" color="text.secondary">Receipt:</Typography>
+                      {receiptCell(e)}
+                    </Box>
                   </Stack>
                   {isManager && e.status === 'pending' && (
                     <Stack direction="row" spacing={0.5} mt={1} alignItems="center">
@@ -287,11 +365,11 @@ export default function ExpensePage() {
         {loadErr && !loading ? null : (
           <Table size="small" id="expenses-table">
             <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
-              {['Date','Employee','Type','Amount','Details','Status',isManager?'Actions':''].filter(Boolean).map(h=><TableCell key={h} sx={{ fontWeight:700 }}>{h}</TableCell>)}
+              {['Date','Employee','Type','Amount','Details','Receipt','Status',isManager?'Actions':''].filter(Boolean).map(h=><TableCell key={h} sx={{ fontWeight:700 }}>{h}</TableCell>)}
             </TableRow></TableHead>
             <TableBody>
               {loading ? <TableSkeleton cols={isManager ? 7 : 6} /> : filteredItems.length === 0 ? (
-                <TableRow><TableCell colSpan={7} sx={{ p: 0 }}>{emptyState}</TableCell></TableRow>
+                <TableRow><TableCell colSpan={8} sx={{ p: 0 }}>{emptyState}</TableCell></TableRow>
               ) : filteredItems.map(e => (
                 <TableRow key={e.id} hover>
                   <TableCell>{formatDate(e.date)}</TableCell>
@@ -302,6 +380,7 @@ export default function ExpensePage() {
                   <TableCell><Chip label={CAT_LABELS[e.category]??e.category} size="small" /></TableCell>
                   <TableCell><Typography fontWeight={600}>{formatMoney(Number(e.amount))}</Typography></TableCell>
                   <TableCell>{e.description??'—'}</TableCell>
+                  <TableCell>{receiptCell(e)}</TableCell>
                   <TableCell>
                     <Chip label={statusLabel(e.status)} size="small" color={statusColor(e.status)} />
                   </TableCell>
@@ -359,6 +438,23 @@ export default function ExpensePage() {
             </Grid>
             <Grid item xs={12}>
               <TextField label="Details" multiline rows={2} fullWidth size="small" value={form.description} onChange={e => setForm(f=>({...f, description:e.target.value}))} />
+            </Grid>
+            <Grid item xs={12}>
+              <Button component="label" size="small" variant="outlined" startIcon={<Receipt />}>
+                {receipt ? 'Change receipt' : 'Attach receipt'}
+                <input hidden type="file" accept="image/*,application/pdf"
+                  onChange={(ev) => {
+                    const f = ev.target.files?.[0] ?? null; ev.target.value = '';
+                    if (f && f.size > RECEIPT_MAX_MB * 1024 * 1024) { setError(`The receipt must be under ${RECEIPT_MAX_MB} MB`); return; }
+                    setReceipt(f);
+                  }} />
+              </Button>
+              {receipt && (
+                <Typography component="span" variant="caption" sx={{ ml: 1 }}>
+                  {receipt.name}
+                  <IconButton size="small" aria-label="Remove receipt" onClick={() => setReceipt(null)}><Clear fontSize="small" /></IconButton>
+                </Typography>
+              )}
             </Grid>
           </Grid>
         </DialogContent>
