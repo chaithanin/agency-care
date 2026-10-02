@@ -6,6 +6,7 @@ import {
   Alert, IconButton, Tooltip, Stack, useMediaQuery,
 } from '@mui/material';
 import { Add, Refresh, CheckCircle, Cancel, Receipt, Clear } from '@mui/icons-material';
+import AttachFileIcon from '@mui/icons-material/AttachFile';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, Cell } from 'recharts';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
@@ -16,6 +17,7 @@ import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { toast } from '../components/toast';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
+import Attachments from '../components/Attachments';
 
 const CATEGORIES = ['fuel','food','accommodation','other'];
 const CAT_LABELS: Record<string,string> = { fuel:'Fuel', food:'Food', accommodation:'Accommodation', other:'Other' };
@@ -43,6 +45,7 @@ export default function ExpensePage() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [showForm, setShowForm] = useState(false);
   const [receipt, setReceipt] = useState<File | null>(null);
+  const [filesFor, setFilesFor] = useState<Expense | null>(null);
   const [filterStatus, setFilterStatus] = useState('');
   // Date range (owner, 2026-10-02 — month and year used to be the only choice).
   const [filterFrom, setFilterFrom] = useState('');
@@ -132,6 +135,16 @@ export default function ExpensePage() {
             </IconButton>
           </Tooltip>
         )}
+        {/*
+          The receipt above is the one document that matters for approval, so it keeps its own place.
+          A claim often needs more than that — the invoice, a photo of what was bought — and those go
+          in the shared file box, which holds up to twenty.
+        */}
+        <Tooltip title="Other files on this expense">
+          <IconButton size="small" aria-label={`Other files on the expense of ${formatMoney(e.amount)}`} onClick={() => setFilesFor(e)}>
+            <AttachFileIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
       </Stack>
     );
   };
@@ -461,6 +474,31 @@ export default function ExpensePage() {
         <DialogActions>
           <Button onClick={() => setShowForm(false)}>Cancel</Button>
           <Button variant="contained" onClick={submit} disabled={saving || !form.date || !form.amount}>Save</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={!!filesFor} onClose={() => setFilesFor(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>
+          Files
+          {filesFor && (
+            <Typography variant="caption" display="block" color="text.secondary">
+              {formatMoney(filesFor.amount)} · {formatDate(filesFor.date)}
+            </Typography>
+          )}
+        </DialogTitle>
+        <DialogContent dividers>
+          {filesFor && (
+            <Attachments
+              entity="expense"
+              id={filesFor.id}
+              label="Invoice, item photo, anything else"
+              /* Once it is decided, the claim is evidence: nobody adds to it afterwards. */
+              readOnly={filesFor.status !== 'pending'}
+            />
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setFilesFor(null)}>Close</Button>
         </DialogActions>
       </Dialog>
     </Box>

@@ -1,10 +1,12 @@
 /**
  * One shared way to attach a file to anything (owner, 2026-10-02 — stage 2 of management's 137).
  *
- * "Attach a photo or a file" is asked for on 17 of the 137 lines: plans, expenses, notification
- * notes and templates, agency promotions, promotion templates, purchase requests, reports. The
- * system already had EIGHT separate ways of doing it — some a `Json` column, some a table of their
- * own — which is why each new screen started from nothing.
+ * Counted exactly: the document asks for a file or a photo on 17 lines. Twelve say "attach a photo
+ * or a file" outright; five more ask for it in other words — a copy of the reservation, the
+ * contract, the customer's papers, an uploaded memo, a photo of the item bought. Two of the
+ * seventeen already worked (campaign promotions, training). The system had EIGHT separate ways of
+ * doing it — some a `Json` column, some a table of their own — which is why every new screen
+ * started from nothing.
  *
  * This is the shared one. Files go to private storage and are read back through an auth-gated proxy,
  * never a public link. Existing attachment code is deliberately left alone: it works, and migrating
@@ -16,11 +18,15 @@ export const ATTACH_MAX_PER_RECORD = 20;
 
 /** The kinds of record that may carry attachments. Anything else is refused by name. */
 export const ATTACHABLE = [
-  'visit_plan',          // a planned visit or call
-  'agency_promotion',    // a promotion offered to one agency
-  'promotion_template',  // the reusable wording
-  'task',                // a task or reminder
-  'conversation_log',    // a logged conversation
+  'visit_plan',           // a planned visit or call
+  'agency_promotion',     // a promotion offered to one agency
+  'promotion_template',   // the reusable wording
+  'task',                 // a task or reminder
+  'conversation_log',     // a logged conversation
+  'expense',              // an expense claim — the receipt and anything else supporting it
+  'document',             // a document record (memo, agreement, letter)
+  'notification_template',// the wording of an automatic reminder
+  'booking',              // a deal: the reservation form, the contract, the customer's papers
 ] as const;
 export type Attachable = (typeof ATTACHABLE)[number];
 

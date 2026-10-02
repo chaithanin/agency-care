@@ -19,6 +19,7 @@ import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
+import Attachments from '../components/Attachments';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 
@@ -290,6 +291,20 @@ export default function AgencyPromotionTemplatesPage() {
               <TextField fullWidth multiline minRows={4} size="small" label="Terms & Conditions"
                 value={form.terms ?? ''} onChange={(e) => setForm({ ...form, terms: e.target.value })}
                 helperText="Leave empty to use the company standard set" />
+            </Grid>
+            {/*
+              Files on the template (owner, 2026-10-02 — stage 2). A template has to exist before a
+              file can hang off it, so this appears once it is saved. Saying so beats an Attach
+              button that fails.
+            */}
+            <Grid item xs={12}>
+              {editing ? (
+                <Attachments entity="promotion_template" id={editing.id} label="Photos and files" dense />
+              ) : (
+                <Typography variant="caption" color="text.disabled">
+                  Save the template first, then reopen it to attach photos and files.
+                </Typography>
+              )}
             </Grid>
           </Grid>
         </DialogContent>
