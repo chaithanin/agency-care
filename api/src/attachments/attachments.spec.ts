@@ -2,8 +2,9 @@ import { BadRequestException, ForbiddenException, NotFoundException } from '@nes
 import { AttachmentsService } from './attachments.service';
 import {
   ATTACHABLE, ATTACH_MAX_MB, ATTACH_MAX_PER_RECORD, countError, deleteError, isAttachable,
-  safeName, sizeError,
+  isAttachManager, safeName, sizeError,
 } from './attachments.rules';
+import { actorOf } from './attachments.controller';
 
 /**
  * The shared attachments piece (owner, 2026-10-02 — stage 2). "Attach a photo or a file" is asked
@@ -81,6 +82,27 @@ describe('the rules', () => {
     expect(deleteError(SALES, 'u-anna')).toBeNull();
     expect(deleteError(SALES, 'u-bob')).toMatch(/only remove a file you attached/);
     expect(deleteError(MGR, 'u-bob')).toBeNull();
+  });
+});
+
+describe('which role the decision is made on', () => {
+  const req = (role?: string, activeRole?: string, employeeId?: string) =>
+    ({ user: { id: 'u1', role, activeRole, employeeId } });
+
+  it('an admin viewing the system as sales is still an admin here', () => {
+    // The real shape of the problem: such an admin usually has no employeeId, so treating them as
+    // sales would refuse them every management record — which is what these screens mostly hold.
+    expect(actorOf(req('admin', 'sales')).role).toBe('admin');
+    expect(isAttachManager(actorOf(req('admin', 'sales')).role)).toBe(true);
+    expect(isAttachManager(actorOf(req('super_admin', 'sales')).role)).toBe(true);
+  });
+
+  it('a salesperson cannot talk their way up through the switched role', () => {
+    // switchRole() already refuses a role the user was not granted, so this can only ever repeat
+    // what they have. Asserted anyway, because this line is what decides manager access.
+    expect(isAttachManager(actorOf(req('sales', 'sales')).role)).toBe(false);
+    expect(actorOf(req('sales', 'closer')).role).toBe('closer'); // granted, so allowed to count
+    expect(actorOf(req(undefined, undefined)).role).toBe('sales'); // no role claim at all
   });
 });
 

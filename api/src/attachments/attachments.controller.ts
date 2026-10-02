@@ -7,15 +7,29 @@ import { memoryStorage } from 'multer';
 import type { Response } from 'express';
 import { JwtAuthGuard } from '../auth/guards';
 import { AttachmentsService } from './attachments.service';
-import { ATTACH_MAX_MB, type AttachActor, isAttachable } from './attachments.rules';
+import { ATTACH_MAX_MB, type AttachActor, isAttachable, isAttachManager } from './attachments.rules';
 
 interface ReqUser { user: { id: string; activeRole?: string; role?: string; employeeId?: string } }
 
-const actorOf = (req: ReqUser): AttachActor => ({
-  userId: req.user.id,
-  role: req.user.activeRole ?? req.user.role ?? 'sales',
-  employeeId: req.user.employeeId,
-});
+/**
+ * The role an attachment decision is made on.
+ *
+ * The role switcher is a view, not a grant: switchRole() refuses any role outside the user's own
+ * role plus additionalRoles, so a switched role can never exceed what they were given. That makes
+ * it safe to let EITHER role count as management — and necessary, because the opposite reading
+ * locks the wrong people out. An admin looking at the system as sales usually has no employeeId at
+ * all, so deciding from the switched role alone would refuse them their own management records,
+ * which on these screens is almost everyone who uses the feature.
+ */
+export const actorOf = (req: ReqUser): AttachActor => {
+  const permanent = req.user.role ?? 'sales';
+  const active = req.user.activeRole ?? permanent;
+  return {
+    userId: req.user.id,
+    role: isAttachManager(permanent) ? permanent : active,
+    employeeId: req.user.employeeId,
+  };
+};
 
 const entityOf = (v: string) => {
   if (!isAttachable(v)) throw new BadRequestException(`Files cannot be attached to "${v}"`);
