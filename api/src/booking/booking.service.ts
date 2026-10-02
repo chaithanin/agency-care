@@ -79,7 +79,7 @@ export class BookingService {
     return `${prefix}-${p(count + 1)}`;
   }
 
-  async list(user: RequestUser, params: { status?: string }) {
+  async list(user: RequestUser, params: { status?: string; from?: string; to?: string }) {
     // Booking กับ Deal คือตารางเดียวกัน — ต้อง sync ตัวกรองให้ตรงกับหน้า Deals
     // ไม่งั้น /bookings โชว์ legacy/ที่ถูกลบ/ก่อนวันเริ่ม ในขณะที่ /deals ไม่โชว์
     const where: Record<string, unknown> = {
@@ -87,6 +87,21 @@ export class BookingService {
       dataScope: { not: 'legacy' },       // ข้อมูล import อยู่ที่ /venio
     };
     if (params.status) where.status = params.status;
+    // Booking date range (owner, 2026-10-02 — management asked to "search from date to date"). Filters
+    // on the booking date, which is what people mean by when a booking happened; `to` counts in full.
+    const day = (v?: string) => {
+      if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return undefined;
+      const d = new Date(`${v}T00:00:00.000Z`);
+      return isNaN(d.getTime()) ? undefined : d;
+    };
+    const from = day(params.from);
+    const to = day(params.to);
+    if (from || to) {
+      where.bookingDate = {
+        ...(from ? { gte: from } : {}),
+        ...(to ? { lt: new Date(to.getTime() + 86400000) } : {}),
+      };
+    }
     // RBAC: sales เห็นเฉพาะของตัวเอง
     if (!this.isManager(user)) where.OR = [{ saleId: user.id }, { createdById: user.id }];
     // วันเริ่มต้นเดียวกับ Deals (ตั้งใน Deals → Stage Settings)

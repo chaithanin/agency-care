@@ -14,6 +14,31 @@ import { isExpenseManager } from './expenses.rules';
 
 interface ReqUser { user: { id: string; activeRole?: string; role?: string; employeeId?: string } }
 
+const day = (v?: string) => {
+  if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return undefined;
+  const d = new Date(`${v}T00:00:00.000Z`);
+  return isNaN(d.getTime()) ? undefined : d;
+};
+
+/**
+ * The window a list is asked for: an explicit range, else the month, else the year, else everything.
+ * The range wins because it is the more specific thing to ask for (owner, 2026-10-02 — month and year
+ * used to be the only choice). `to` counts in full; half a range still narrows, an unreadable date is
+ * ignored rather than returning nothing.
+ */
+function dateWindow(from?: string, to?: string, month?: string, year?: string) {
+  const f = day(from);
+  const t = day(to);
+  if (f || t) {
+    return { date: { ...(f ? { gte: f } : {}), ...(t ? { lt: new Date(t.getTime() + 86400000) } : {}) } };
+  }
+  if (month && year) {
+    return { date: { gte: new Date(`${year}-${month.padStart(2, '0')}-01`), lt: new Date(`${year}-${String(Number(month) + 1).padStart(2, '0')}-01`) } };
+  }
+  if (year) return { date: { gte: new Date(`${year}-01-01`), lte: new Date(`${year}-12-31`) } };
+  return {};
+}
+
 const actorOf = (req: ReqUser): ExpenseActor => ({
   userId: req.user.id,
   role: req.user.activeRole ?? req.user.role ?? 'sales',
@@ -30,7 +55,15 @@ export class ExpensesController {
   ) {}
 
   @Get()
-  findAll(@Req() req: ReqUser, @Query('employeeId') qEmp?: string, @Query('status') status?: string, @Query('month') month?: string, @Query('year') year?: string) {
+  findAll(
+    @Req() req: ReqUser,
+    @Query('employeeId') qEmp?: string,
+    @Query('status') status?: string,
+    @Query('month') month?: string,
+    @Query('year') year?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
     const actor = actorOf(req);
     // Sales see their own; everyone else may ask for one person or all.
     const empId = isExpenseManager(actor.role) ? qEmp : actor.employeeId;
@@ -38,9 +71,7 @@ export class ExpensesController {
       where: {
         ...(empId ? { employeeId: empId } : {}),
         ...(status ? { status } : {}),
-        ...(month && year ? {
-          date: { gte: new Date(`${year}-${month.padStart(2,'0')}-01`), lt: new Date(`${year}-${String(Number(month)+1).padStart(2,'0')}-01`) }
-        } : year ? { date: { gte: new Date(`${year}-01-01`), lte: new Date(`${year}-12-31`) } } : {}),
+        ...dateWindow(from, to, month, year),
       },
       include: {
         employee: { select: { id: true, name: true, code: true } },

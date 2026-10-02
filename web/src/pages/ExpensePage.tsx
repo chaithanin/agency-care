@@ -44,6 +44,9 @@ export default function ExpensePage() {
   const [showForm, setShowForm] = useState(false);
   const [receipt, setReceipt] = useState<File | null>(null);
   const [filterStatus, setFilterStatus] = useState('');
+  // Date range (owner, 2026-10-02 — month and year used to be the only choice).
+  const [filterFrom, setFilterFrom] = useState('');
+  const [filterTo, setFilterTo] = useState('');
   const [filterSearch, setFilterSearch] = useState('');
   const [employees, setEmployees] = useState<{ id: string; name: string; code: string }[]>([]);
 
@@ -52,6 +55,8 @@ export default function ExpensePage() {
     try {
       const params = new URLSearchParams();
       if (filterStatus) params.set('status', filterStatus);
+      if (filterFrom) params.set('from', filterFrom);
+      if (filterTo) params.set('to', filterTo);
       const expRes = await api.get<Expense[]>(`/expenses?${params}`);
       setItems(expRes.data ?? []);
     } catch (e) { setLoadErr(errMsg(e)); }
@@ -61,7 +66,7 @@ export default function ExpensePage() {
   useEffect(() => {
     load();
     if (isManager) api.get<{id:string;name:string;code:string}[]>('/employees').then(r => setEmployees(r.data ?? [])).catch(() => {});
-  }, [filterStatus]);
+  }, [filterStatus, filterFrom, filterTo]);
 
   const submit = async () => {
     if (saving) return;
@@ -185,10 +190,12 @@ export default function ExpensePage() {
   const totalAmount = filteredItems.reduce((s, e) => s + Number(e.amount), 0);
   const pending = filteredItems.filter(e => e.status === 'pending').length;
 
-  const hasActiveFilters = filterStatus !== '' || filterSearch !== '';
+  const hasActiveFilters = filterStatus !== '' || filterSearch !== '' || filterFrom !== '' || filterTo !== '';
   const resetFilters = () => {
     setFilterStatus('');
     setFilterSearch('');
+    setFilterFrom('');
+    setFilterTo('');
   };
 
   const emptyState = hasActiveFilters ? (
@@ -281,6 +288,8 @@ export default function ExpensePage() {
             onChange={e => setFilterSearch(e.target.value)}
             sx={{ minWidth: 250, flexGrow: 1 }}
           />
+          <TextField size="small" type="date" label="From" value={filterFrom} onChange={e => setFilterFrom(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 150 }} />
+          <TextField size="small" type="date" label="To" value={filterTo} onChange={e => setFilterTo(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 150 }} />
           <FormControl size="small" sx={{ minWidth:140 }}>
             <InputLabel>Status</InputLabel>
             <Select value={filterStatus} label="Status" onChange={e => setFilterStatus(e.target.value)}>

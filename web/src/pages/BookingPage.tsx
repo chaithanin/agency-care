@@ -51,6 +51,9 @@ export default function BookingPage() {
   const [editId, setEditId] = useState<string | null>(null);
   const [summary, setSummary] = useState<Record<string, number>>({});
   const [filter, setFilter] = useState('');
+  // Booking date range (owner, 2026-10-02). Both ends are optional; either one narrows the list.
+  const [bkFrom, setBkFrom] = useState('');
+  const [bkTo, setBkTo] = useState('');
   // stage เดียวกับหน้า Deals
   const [dealStages, setDealStages] = useState<DealStage[]>([]);
   useEffect(() => { api.get<DealStage[]>('/deals/stages').then((r) => setDealStages(r.data ?? [])).catch(() => {}); }, []);
@@ -99,11 +102,11 @@ export default function BookingPage() {
   const load = useCallback(() => {
     setLoading(true); setError(''); setLoadErr(null);
     Promise.all([
-      api.get<Booking[]>('/bookings', { params: filter ? { status: filter } : {} }),
+      api.get<Booking[]>('/bookings', { params: { ...(filter ? { status: filter } : {}), ...(bkFrom ? { from: bkFrom } : {}), ...(bkTo ? { to: bkTo } : {}) } }),
       api.get<Record<string, number>>('/bookings/summary'),
     ]).then(([r, s]) => { setRows(r.data); setSummary(s.data); })
       .catch((e) => setLoadErr(errMsg(e))).finally(() => setLoading(false));
-  }, [filter]);
+  }, [filter, bkFrom, bkTo]);
   useEffect(() => { load(); }, [load]);
   // Booking = Deal ตารางเดียวกัน — ฟัง channel เดียวกับ Deals ให้ sync กัน
   useRealtime('deals', load);
@@ -248,6 +251,17 @@ export default function BookingPage() {
         <Chip onClick={() => setFilter('cancelled')} variant={filter === 'cancelled' ? 'filled' : 'outlined'}
           label={`Cancelled · ${summary.cancelled ?? 0}`}
           sx={{ color: filter === 'cancelled' ? '#fff' : cancelledColor, bgcolor: filter === 'cancelled' ? cancelledColor : undefined, borderColor: cancelledColor }} />
+      </Stack>
+
+      {/* Booking date range (owner, 2026-10-02 — "search from date to date"). Either end narrows. */}
+      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap mb={2}>
+        <TextField size="small" type="date" label="Booked from" value={bkFrom}
+          onChange={(e) => setBkFrom(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 165 }} />
+        <TextField size="small" type="date" label="to" value={bkTo}
+          onChange={(e) => setBkTo(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 165 }} />
+        {(bkFrom || bkTo) && (
+          <Button size="small" onClick={() => { setBkFrom(''); setBkTo(''); }}>Clear dates</Button>
+        )}
       </Stack>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
