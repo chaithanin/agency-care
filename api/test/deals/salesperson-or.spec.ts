@@ -1,5 +1,10 @@
 import 'reflect-metadata';
 import { DealsService } from '../../src/deals/deals.service';
+import { KANBAN_STAGE_ORDER } from '../../src/common/kanban-stages';
+
+// report() counts only deals in an ACTIVE board stage (it asks dealStage). Every stage is active here,
+// including the old holding/reserve keys, so the deals in these tests are all on the board.
+const ON_BOARD = [...KANBAN_STAGE_ORDER, 'holding', 'reserve'].map((key) => ({ key }));
 
 /**
  * Item 3 — Salesperson filter rule (`salespersonOr`).
@@ -11,7 +16,7 @@ const MGR = { id: 'mgr', role: 'admin', activeRole: 'admin' } as any;
 
 function makeDb(opts: { emp?: any; salesLeads?: any[]; deals?: any[] } = {}) {
   return {
-    dealsSetting: { findUnique: jest.fn().mockResolvedValue(null) },
+    dealsSetting: { findUnique: jest.fn().mockResolvedValue(null) }, dealStage: { findMany: jest.fn().mockResolvedValue(ON_BOARD) },
     employee: {
       findFirst: jest.fn().mockResolvedValue(opts.emp ?? null),
       findMany: jest.fn().mockResolvedValue([]),

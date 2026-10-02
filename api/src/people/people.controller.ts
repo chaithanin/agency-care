@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
-import { PeopleService, CreateEmployeeDto } from './people.service';
+import { PeopleService, type CreateEmployeeDto } from './people.service';
+import { EmployeeBodyDto, MasterItemDto, RoleMigrationApplyDto } from './people.dto';
 import { Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 
@@ -38,18 +39,18 @@ export class PeopleController {
 
   @Roles('super_admin', 'admin')
   @Post('role-migration/apply')
-  applyMigration(@CurrentUser() user: RequestUser, @Body() body: { force?: boolean; userIds?: string[] }) {
+  applyMigration(@CurrentUser() user: RequestUser, @Body() body: RoleMigrationApplyDto) {
     return this.svc.applyRoleMigration(user, body ?? {});
   }
 
   // ── แก้ master data — Admin ขึ้นไป ─────────────────────────────────────
   @Roles('manager', 'super_admin', 'admin')
   @Post('departments')
-  createDept(@Body() body: any) { return this.svc.createDepartment(body); }
+  createDept(@Body() body: MasterItemDto) { return this.svc.createDepartment(body); }
 
   @Roles('manager', 'super_admin', 'admin')
   @Patch('departments/:id')
-  updateDept(@Param('id') id: string, @Body() body: any) { return this.svc.updateDepartment(id, body); }
+  updateDept(@Param('id') id: string, @Body() body: MasterItemDto) { return this.svc.updateDepartment(id, body); }
 
   @Roles('manager', 'super_admin', 'admin')
   @Delete('departments/:id')
@@ -57,11 +58,11 @@ export class PeopleController {
 
   @Roles('manager', 'super_admin', 'admin')
   @Post('positions')
-  createPos(@Body() body: any) { return this.svc.createPosition(body); }
+  createPos(@Body() body: MasterItemDto) { return this.svc.createPosition(body); }
 
   @Roles('manager', 'super_admin', 'admin')
   @Patch('positions/:id')
-  updatePos(@Param('id') id: string, @Body() body: any) { return this.svc.updatePosition(id, body); }
+  updatePos(@Param('id') id: string, @Body() body: MasterItemDto) { return this.svc.updatePosition(id, body); }
 
   @Roles('manager', 'super_admin', 'admin')
   @Delete('positions/:id')
@@ -69,11 +70,11 @@ export class PeopleController {
 
   @Roles('manager', 'super_admin', 'admin')
   @Post('zones')
-  createZone(@Body() body: any) { return this.svc.createZone(body); }
+  createZone(@Body() body: MasterItemDto) { return this.svc.createZone(body); }
 
   @Roles('manager', 'super_admin', 'admin')
   @Patch('zones/:id')
-  updateZone(@Param('id') id: string, @Body() body: any) { return this.svc.updateZone(id, body); }
+  updateZone(@Param('id') id: string, @Body() body: MasterItemDto) { return this.svc.updateZone(id, body); }
 
   @Roles('manager', 'super_admin', 'admin')
   @Delete('zones/:id')
@@ -82,13 +83,14 @@ export class PeopleController {
   // ── สร้าง/แก้ พนักงาน (User + Employee พร้อมกัน) ───────────────────────
   @Roles('manager', 'super_admin', 'admin')
   @Post('employees')
-  createEmployee(@CurrentUser() user: RequestUser, @Body() body: CreateEmployeeDto) {
-    return this.svc.createEmployee(user, body);
+  createEmployee(@CurrentUser() user: RequestUser, @Body() body: EmployeeBodyDto) {
+    // the service checks the required fields itself and answers with a `missing` list the form uses
+    return this.svc.createEmployee(user, body as CreateEmployeeDto);
   }
 
   @Roles('manager', 'super_admin', 'admin')
   @Patch('employees/:id')
-  updateEmployee(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: any) {
+  updateEmployee(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() body: EmployeeBodyDto) {
     return this.svc.updateEmployeeProfile(user, id, body);
   }
 }
