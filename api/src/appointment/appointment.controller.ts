@@ -317,9 +317,12 @@ export class AppointmentController {
     @Query('to') to?: string,
     @Query('agencyId') agencyId?: string,
     @Query('saleId') saleId?: string,
+    /** Several sellers at once, comma separated (owner, 2026-10-02). `saleId` is unchanged. */
+    @Query('saleIds') saleIds?: string,
     @Query('category') category?: string,
   ) {
     const isAdmin = ['manager', 'super_admin', 'admin'].includes(role);
+    const saleIdList = (saleIds ?? '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 20);
     const take = Math.min(parseInt(limit) || 50, 200);
     const skip = parseInt(offset) || 0;
     // #all-appointments — fetch a page-bounded slice from EACH source. The merged page [skip, skip+take)
@@ -347,6 +350,9 @@ export class AppointmentController {
     // the ownership scope.
     if (!isAdmin) apptAnd.push({ OR: [{ saleId: userId }, { closerId: userId }, { createdById: userId }, { meetingMode: { not: null } }] });
     if (saleId) apptAnd.push({ saleId });
+    // Several sellers (owner, 2026-10-02): its own AND clause, so a non-admin's own ownership scope
+    // above still applies and this can only narrow within it.
+    if (saleIdList.length) apptAnd.push({ saleId: { in: saleIdList } });
     if (search) apptAnd.push({ OR: [
       { agency: { name: { contains: search, mode: 'insensitive' } } },
       { apptNo: { contains: search, mode: 'insensitive' } },
@@ -362,7 +368,7 @@ export class AppointmentController {
     // #all-appointments — shared secure filter builder (also used by the Phase 2 report export). A
     // guided Category restricts to that workflowTemplate; "All" imposes no template restriction here.
     const { where: planWhere } = this.buildGuidedPlanWhere(userId, isAdmin, {
-      saleId, search, status, agencyId, fromBound, toBound,
+      saleId, saleIds: saleIdList, search, status, agencyId, fromBound, toBound,
       workflowTemplate: guidedCategory ? category : undefined,
     });
 
@@ -436,7 +442,7 @@ export class AppointmentController {
     userId: string,
     isAdmin: boolean,
     o: {
-      saleId?: string; employeeId?: string; search?: string; status?: string; agencyId?: string;
+      saleId?: string; saleIds?: string[]; employeeId?: string; employeeIds?: string[]; search?: string; status?: string; agencyId?: string;
       fromBound?: Date; toBound?: Date; workflowTemplate?: string | { in: string[] };
     },
   ): { where: any; planStatusValid: boolean } {
@@ -445,7 +451,15 @@ export class AppointmentController {
     const and: any[] = [];
     if (!isAdmin) and.push({ employee: { userId } });          // ownership (never replaced)
     if (o.saleId) and.push({ employee: { userId: o.saleId } }); // seller (by User id) — intersects ownership
+    // Several sellers (owner, 2026-10-02). Same AND list, so for a non-admin it intersects the
+    // ownership clause above exactly as the single one does.
+    if (o.saleIds?.length) and.push({ employee: { userId: { in: o.saleIds } } });
     if (o.employeeId) and.push({ employeeId: o.employeeId });   // seller (by Employee id) — used by the Activity Plan tab export
+    // Several sellers at once (owner, 2026-10-02). Pushed onto the same AND list, so for a
+    // non-admin it intersects the ownership clause above rather than replacing it: asking for a
+    // list of ids can never widen who you may see. It exists so that an export matches the screen
+    // when several sellers are picked, instead of quietly returning everyone.
+    if (o.employeeIds?.length) and.push({ employeeId: { in: o.employeeIds } });
     if (o.search) and.push({ agency: { name: { contains: o.search, mode: 'insensitive' } } });
     if (o.status && planStatusValid) where.status = o.status;
     if (o.agencyId) where.agencyId = o.agencyId;
@@ -471,6 +485,8 @@ export class AppointmentController {
     @Query('agencyId') agencyId?: string,
     @Query('category') category?: string,
     @Query('employeeId') employeeId?: string,
+    /** Several sellers, comma separated (owner, 2026-10-02) — keeps the export matching the screen. */
+    @Query('employeeIds') employeeIds?: string,
   ) {
     if (!from || !to) throw new BadRequestException('Select a From and To date (max 3 months) to export.');
     const fromBound = new Date(`${from}T00:00:00.000Z`);
@@ -489,7 +505,9 @@ export class AppointmentController {
         ? category
         : { in: ['routine_visit', 'call_appointment'] };
     const { where, planStatusValid } = this.buildGuidedPlanWhere(userId, isAdmin, {
-      saleId, employeeId, search, status, agencyId, fromBound, toBound, workflowTemplate,
+      saleId, employeeId,
+      employeeIds: (employeeIds ?? '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 20),
+      search, status, agencyId, fromBound, toBound, workflowTemplate,
     });
     // An Appointment-only status (e.g. completed/no_show) can never match a guided VisitPlan → no rows.
     if (!planStatusValid) return { from, to, rows: [] as any[] };
