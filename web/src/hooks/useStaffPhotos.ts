@@ -31,7 +31,10 @@ let inFlight: Promise<StaffPhotos> | null = null;
 function load(): Promise<StaffPhotos> {
   if (cache) return Promise.resolve(cache);
   if (!inFlight) {
-    inFlight = api.get<StaffPhotos>('/report/staff-photos')
+    // The controller prefix is `reports`, plural. I wrote it singular first; the build passed, the
+    // typechecker passed, and the directory 404'd silently because the catch below swallows it into
+    // initials. Caught by probing the live route, which is the only check that could have caught it.
+    inFlight = api.get<StaffPhotos>('/reports/staff-photos')
       .then((r) => {
         cache = {
           byEmployee: r.data?.byEmployee ?? {},
