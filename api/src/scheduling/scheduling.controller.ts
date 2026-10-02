@@ -156,8 +156,14 @@ export class SchedulingController {
     @Query('month') m?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
+    /**
+     * Several sellers to compare, comma separated (owner, 2026-10-02). `employeeId` still chooses
+     * the one whose own figures and week strip are shown, so an existing caller is unaffected.
+     */
+    @Query('employeeIds') employeeIds?: string,
   ) {
-    return this.service.sellerPerformance(employeeId, toInt(y), toInt(m), from, to);
+    const ids = (employeeIds ?? '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 12);
+    return this.service.sellerPerformance(employeeId, toInt(y), toInt(m), from, to, ids);
   }
 
   @Roles('admin', 'closer')
