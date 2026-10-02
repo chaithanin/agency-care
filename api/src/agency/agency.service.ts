@@ -493,6 +493,54 @@ export class AgencyService {
   }
 
   // HR-00046 — log a communication action (WhatsApp / LINE opened) → shows in the agency timeline
+  /**
+   * What this agency has actually done with us, as totals (owner, 2026-10-02 — management asked
+   * "how many units they sold, how many times they brought us customers, how many times we visited
+   * their office, how many times we called them"). Every one of these was listed somewhere already
+   * and never added up, so nobody could answer the question without counting rows by hand.
+   *
+   * `unitsSold` counts only WON deals, so a held or cancelled unit is never presented as a sale.
+   * Phone calls are not tracked anywhere in the system, so `calls` counts the LINE and WhatsApp
+   * conversations opened from the agency page — what is honestly recorded, labelled as such.
+   */
+  async relationship(user: RequestUser, id: string) {
+    await this.assertAgencyAccess(id, user);
+    const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })).map((k) => k.key);
+
+    const [visitsWeMade, theyVisitedUs, wonDeals, leadsBrought, comms, commission, agreementStart] = await Promise.all([
+      this.prisma.visitPlan.count({ where: { agencyId: id, status: 'done' } }),
+      this.prisma.appointment.count({ where: { agencyId: id, deletedAt: null } }),
+      wonKeys.length
+        ? this.prisma.booking.findMany({
+            where: { agencyId: id, deletedAt: null, status: { in: wonKeys } },
+            select: { unitCount: true, sellingPrice: true, discount: true, projectName: true },
+          })
+        : [],
+      this.prisma.customerLead.count({ where: { agencyId: id } }),
+      this.prisma.auditLog.count({ where: { entity: 'agency', entityId: id, action: 'communication' } }),
+      this.prisma.agencyCommission.aggregate({ where: { agencyId: id }, _sum: { amount: true } }).catch(() => null),
+      this.prisma.agency.findUnique({ where: { id }, select: { agreementStartDate: true, agreementExpiry: true } }),
+    ]);
+
+    const unitsSold = wonDeals.reduce((n, d) => n + (d.unitCount ?? 1), 0);
+    const salesValue = wonDeals.reduce((n, d) => n + ((d.sellingPrice ?? 0) - (d.discount ?? 0)), 0);
+    const projects = [...new Set(wonDeals.map((d) => d.projectName).filter(Boolean))] as string[];
+
+    return {
+      unitsSold,
+      salesValue,
+      projects,
+      dealsWon: wonDeals.length,
+      customersBrought: leadsBrought,
+      visitsWeMade,
+      theyVisitedUs,
+      calls: comms,
+      commissionTotal: Number(commission?._sum?.amount ?? 0),
+      agreementStart: agreementStart?.agreementStartDate ?? null,
+      agreementExpiry: agreementStart?.agreementExpiry ?? null,
+    };
+  }
+
   async logCommunication(user: RequestUser, id: string, channel: string) {
     const ch = ['whatsapp', 'line', 'line_oa', 'phone', 'email'].includes(channel) ? channel : 'other';
     const label: Record<string, string> = { whatsapp: 'WhatsApp', line: 'LINE', line_oa: 'LINE OA', phone: 'Phone', email: 'Email' };

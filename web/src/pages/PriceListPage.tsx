@@ -11,6 +11,7 @@ import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
 import UploadFileRoundedIcon from '@mui/icons-material/UploadFileRounded';
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
 import RequestQuoteRoundedIcon from '@mui/icons-material/RequestQuoteRounded';
+import SellRoundedIcon from '@mui/icons-material/SellRounded';
 import EditRoundedIcon from '@mui/icons-material/EditRounded';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import { api, errMsg } from '../api/client';
@@ -25,6 +26,7 @@ import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatDateTime, formatMoney } from '../utils/format';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
+import { useNavigate } from 'react-router-dom';
 
 const REQUEST_TYPES = [
   { v: 'hold', label: 'Hold' }, { v: 'booking', label: 'Booking' },
@@ -202,6 +204,7 @@ export default function PriceListPage() {
       loadUnits(); loadStats();
     } catch (e) { toast.error(errMsg(e)); }
   };
+  const navigate = useNavigate();
   const unitFiltersActive = !!(status || type || promoOnly || q || floorF || sizeF || viewF || roomF || priceTier);
   const clearUnitFilters = () => {
     setStatus(''); setType(''); setPromoOnly(false); setQ('');
@@ -373,6 +376,18 @@ export default function PriceListPage() {
                               </IconButton>
                             </span>
                           </Tooltip>
+                          {/* Straight through to Booking with this unit already chosen (owner,
+                              2026-10-02). Only a unit that is still available can be booked. */}
+                          {canManage && (u.status ?? 'available') === 'available' && (
+                            <Tooltip title="Create a booking for this unit">
+                              <IconButton
+                                size="small" color="primary" aria-label={`Create a booking for unit ${u.room}`}
+                                onClick={() => navigate(`/bookings?unit=${encodeURIComponent(u.id)}&project=${encodeURIComponent(u.project)}`)}
+                              >
+                                <SellRoundedIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
+                          )}
                           <Tooltip title="Price history">
                             <IconButton size="small" aria-label={`Price history for ${u.room}`} onClick={() => setHistUnit(u)}><HistoryRoundedIcon fontSize="small" /></IconButton>
                           </Tooltip>

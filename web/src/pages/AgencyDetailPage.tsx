@@ -29,6 +29,62 @@ const OFFICE_LABEL: Record<string, string> = {
 };
 const yn = (v?: boolean | null) => (v === true ? 'Yes' : v === false ? 'No' : '—');
 
+interface Relationship {
+  unitsSold: number; salesValue: number; projects: string[]; dealsWon: number;
+  customersBrought: number; visitsWeMade: number; theyVisitedUs: number; calls: number;
+  commissionTotal: number; agreementStart?: string | null; agreementExpiry?: string | null;
+}
+
+/**
+ * What this agency has done with us, totalled (owner, 2026-10-02). Every figure here existed
+ * somewhere in the system as a list; none of it was ever added up, so "how many units have they
+ * sold" could only be answered by counting rows by hand.
+ */
+function RelationshipCard({ agencyId }: { agencyId: string }) {
+  const [r, setR] = useState<Relationship | null>(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    setR(null); setErr('');
+    api.get<Relationship>(`/agencies/${agencyId}/relationship`)
+      .then((res) => setR(res.data)).catch((e) => setErr(errMsg(e)));
+  }, [agencyId]);
+
+  if (err) return <Typography variant="caption" color="text.secondary">History unavailable: {err}</Typography>;
+  if (!r) return <Typography variant="caption" color="text.disabled">Counting…</Typography>;
+
+  const money = (n: number) => `฿${Math.round(n).toLocaleString()}`;
+  const figures: { label: string; value: string; hint?: string }[] = [
+    { label: 'Units sold', value: String(r.unitsSold), hint: 'Won deals only' },
+    { label: 'Sales value', value: money(r.salesValue), hint: 'Selling price less discount' },
+    { label: 'Customers brought', value: String(r.customersBrought) },
+    { label: 'We visited them', value: String(r.visitsWeMade), hint: 'Completed visits' },
+    { label: 'They visited us', value: String(r.theyVisitedUs) },
+    { label: 'Chats opened', value: String(r.calls), hint: 'LINE and WhatsApp — phone calls are not recorded' },
+    { label: 'Commission', value: money(r.commissionTotal) },
+  ];
+
+  return (
+    <Box>
+      <Grid container spacing={1.5}>
+        {figures.map((f) => (
+          <Grid item xs={6} sm={4} md={3} key={f.label}>
+            <Paper variant="outlined" sx={{ p: 1.25 }}>
+              <Typography variant="h6" fontWeight={800} lineHeight={1.2}>{f.value}</Typography>
+              <Typography variant="caption" color="text.secondary" display="block">{f.label}</Typography>
+              {f.hint && <Typography variant="caption" color="text.disabled" display="block" sx={{ fontSize: 10 }}>{f.hint}</Typography>}
+            </Paper>
+          </Grid>
+        ))}
+      </Grid>
+      {r.projects.length > 0 && (
+        <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>
+          Projects sold: {r.projects.join(', ')}
+        </Typography>
+      )}
+    </Box>
+  );
+}
+
 const TABS = ['Overview', 'Visits', 'Activity', 'Leads & Deals', 'Staff', 'Commission', 'Promotions', 'Documents'] as const;
 type TabName = typeof TABS[number];
 
@@ -87,6 +143,11 @@ export default function AgencyDetailPage() {
           <Paper sx={{ p: 2, minHeight: 320 }}>
             {tab === 'Overview' && (
               <Grid container spacing={3}>
+                <Grid item xs={12}>
+                  <Typography variant="subtitle2" fontWeight={700} gutterBottom>History with us</Typography>
+                  <RelationshipCard agencyId={String(id)} />
+                  <Divider sx={{ mt: 2 }} />
+                </Grid>
                 <Grid item xs={12} sm={6}>
                   <Typography variant="subtitle2" fontWeight={700} gutterBottom>Status</Typography>
                   <Row label="Pipeline stage" value={a.pipelineStage} />

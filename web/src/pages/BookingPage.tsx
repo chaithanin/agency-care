@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useRealtime } from '../realtime/realtime';
 import {
   Box, Typography, Paper, Stack, Button, Chip, Table, TableHead, TableRow, TableCell, TableBody,
@@ -160,6 +161,31 @@ export default function BookingPage() {
     setFormErr(''); setFieldErr({}); setEditId(null); setForm({ ...emptyForm }); setBaseForm({ ...emptyForm });
     setDraftHandled(false); setOpen(true);
   };
+
+  /**
+   * Arriving from the Price List with ?unit=<id>&project=<name> (owner, 2026-10-02 — management asked
+   * for a button from the price list through to booking). The project is needed because the available
+   * units are fetched per project; once they arrive the unit is picked and its price filled in, the
+   * same as choosing it by hand. The parameters are dropped afterwards so a refresh does not reopen it.
+   */
+  const [sp, setSp] = useSearchParams();
+  const [pendingUnit, setPendingUnit] = useState<string | null>(null);
+  useEffect(() => {
+    const unitId = sp.get('unit');
+    const project = sp.get('project');
+    if (!unitId) return;
+    openNew();
+    if (project) setUnitProject(project);
+    setPendingUnit(unitId);
+    const n = new URLSearchParams(sp); n.delete('unit'); n.delete('project'); setSp(n, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sp]);
+  useEffect(() => {
+    if (!pendingUnit || !availUnits.length) return;
+    const u = availUnits.find((x) => x.id === pendingUnit);
+    if (u) { pickUnit(u); setPendingUnit(null); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingUnit, availUnits]);
   const closeForm = () => { if (formDirty && !editId) draft.clear(); setOpen(false); setEditId(null); };
   const openEdit = (b: Booking) => {
     setFormErr(''); setFieldErr({});
