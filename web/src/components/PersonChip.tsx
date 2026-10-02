@@ -1,4 +1,4 @@
-import { Avatar, Stack, Tooltip, Typography } from '@mui/material';
+import { Avatar, Box, Stack, Tooltip, Typography } from '@mui/material';
 
 /**
  * A staff member's face beside their name (owner, 2026-10-02 — stage 2).
@@ -23,7 +23,7 @@ export function initialsOf(name: string): string {
 }
 
 export default function PersonChip({
-  name, photoUrl, size = 24, dense = false, title,
+  name, photoUrl, size = 24, dense = false, title, sub, bold = false,
 }: {
   name?: string | null;
   photoUrl?: string | null;
@@ -33,6 +33,10 @@ export default function PersonChip({
   dense?: boolean;
   /** Extra line in the tooltip, e.g. the person's role on this record. */
   title?: string;
+  /** A quieter second line under the name — the staff code, a position, a team. */
+  sub?: string | null;
+  /** The reports put the name in semibold; the deal tables do not. */
+  bold?: boolean;
 }) {
   const label = (name ?? '').trim();
   if (!label) return <Typography variant="body2" color="text.disabled">—</Typography>;
@@ -60,7 +64,13 @@ export default function PersonChip({
   return (
     <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
       {face}
-      <Typography variant="body2" noWrap title={title ? `${label} · ${title}` : label}>{label}</Typography>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography variant="body2" fontWeight={bold ? 600 : undefined} noWrap
+          title={title ? `${label} · ${title}` : label}>
+          {label}
+        </Typography>
+        {sub ? <Typography variant="caption" color="text.secondary" noWrap display="block">{sub}</Typography> : null}
+      </Box>
     </Stack>
   );
 }

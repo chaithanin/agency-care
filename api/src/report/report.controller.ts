@@ -8,6 +8,15 @@ export class ReportController {
   constructor(private service: ReportService) {}
 
   @Roles('admin', 'closer', 'sales')
+  /**
+   * The staff photo directory the report tables look up by id (owner, 2026-10-02).
+   * Declared before the other routes so it can never be shadowed by a parameter route.
+   */
+  @Get('staff-photos')
+  staffPhotos() {
+    return this.service.staffPhotos();
+  }
+
   @Get('weekly-activity')
   weeklyActivity(
     @CurrentUser() user: RequestUser,

@@ -17,6 +17,36 @@ const ACT_LABEL: Record<string, string> = {
 export class ReportService {
   constructor(private prisma: PrismaService) {}
 
+  /**
+   * Who has a face, keyed by staff id and by login id (owner, 2026-10-02 - stage 2).
+   *
+   * Management asked for the staff photo beside the name in every report. It was on Seller
+   * Performance alone, and this service returned no photo at all. The alternative was threading a
+   * photo through the eight row-builders below, each of which constructs its rows in a slightly
+   * different way; one missed builder would have left a face off a table and nobody would notice.
+   *
+   * So the photos come once, as a directory the reports look up by the id they already carry. A
+   * report that does not carry an id gets no photo rather than a guessed one - putting the wrong
+   * face beside a name is worse than showing initials.
+   *
+   * The login photo wins over the staff-record photo, because that is the one people keep current
+   * and the one Seller Performance has always shown.
+   */
+  async staffPhotos(): Promise<{ byEmployee: Record<string, string>; byUser: Record<string, string> }> {
+    const emps = await this.prisma.employee.findMany({
+      select: { id: true, userId: true, photoUrl: true, user: { select: { photoUrl: true } } },
+    });
+    const byEmployee: Record<string, string> = {};
+    const byUser: Record<string, string> = {};
+    for (const e of emps) {
+      const url = (e.user?.photoUrl ?? e.photoUrl ?? '').trim();
+      if (!url) continue;
+      byEmployee[e.id] = url;
+      if (e.userId) byUser[e.userId] = url;
+    }
+    return { byEmployee, byUser };
+  }
+
   private async roleFilter(user: RequestUser): Promise<{ employeeId?: string }> {
     if (user.activeRole === 'sales') {
       const emp = await this.prisma.employee.findFirst({ where: { userId: user.id } });

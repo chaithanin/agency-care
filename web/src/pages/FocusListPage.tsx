@@ -20,7 +20,7 @@ import ResponsiveFilters from '../components/ResponsiveFilters';
 import { exportCsv } from '../utils/csvExport';
 
 interface FocusRow {
-  id: string; code: string; name: string; zone?: string; tier: string; grade?: string;
+  id: string; code: string; name: string; zone?: string; tier: string; grade?: string; nationality?: string | null;
   isFocus: boolean; phone?: string; sellers: string[]; lastContact?: string | null; daysSince: number | null; overdue: boolean;
 }
 
@@ -33,6 +33,7 @@ export default function FocusListPage() {
   // Search and export (owner, 2026-10-02): this was the only agency list with neither.
   const [q, setQ] = useState('');
   const [grade, setGrade] = useState('');
+  const [nationality, setNationality] = useState('');
   const [seller, setSeller] = useState('');
   const [onlyOverdue, setOnlyOverdue] = useState(false);
 
@@ -44,27 +45,34 @@ export default function FocusListPage() {
     () => [...new Set(rows.map((r) => r.grade).filter(Boolean) as string[])].sort(),
     [rows],
   );
+  // Only the nationalities these agencies actually have (owner, 2026-10-02). Management asked to
+  // search this list by seller, agency, nationality or grade; the other three were already here.
+  const nationalities = useMemo(
+    () => [...new Set(rows.map((r) => (r.nationality ?? '').trim()).filter(Boolean))].sort(),
+    [rows],
+  );
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return rows.filter((r) => {
       if (grade && r.grade !== grade) return false;
+      if (nationality && (r.nationality ?? '').trim() !== nationality) return false;
       if (seller && !r.sellers.includes(seller)) return false;
       if (onlyOverdue && !r.overdue) return false;
       if (!needle) return true;
-      return [r.name, r.code, r.phone, r.zone, r.grade, ...r.sellers]
+      return [r.name, r.code, r.phone, r.zone, r.grade, r.nationality, ...r.sellers]
         .some((v) => (v ?? '').toLowerCase().includes(needle));
     });
-  }, [rows, q, grade, seller, onlyOverdue]);
+  }, [rows, q, grade, nationality, seller, onlyOverdue]);
 
-  const activeFilters = [q.trim(), grade, seller, onlyOverdue ? 'overdue' : ''].filter(Boolean).length;
-  const clearFilters = () => { setQ(''); setGrade(''); setSeller(''); setOnlyOverdue(false); };
+  const activeFilters = [q.trim(), grade, nationality, seller, onlyOverdue ? 'overdue' : ''].filter(Boolean).length;
+  const clearFilters = () => { setQ(''); setGrade(''); setNationality(''); setSeller(''); setOnlyOverdue(false); };
 
   /** Exports what is on screen — every filtered row, not only the page shown. */
   const exportRows = () => exportCsv(
-    ['Agency', 'Code', 'Phone', 'Grade', 'Zone', 'Focus', 'Assigned To', 'Last Contact', 'Days Since', 'Overdue'],
+    ['Agency', 'Code', 'Phone', 'Grade', 'Nationality', 'Zone', 'Focus', 'Assigned To', 'Last Contact', 'Days Since', 'Overdue'],
     filtered.map((r) => [
-      r.name, r.code, r.phone ?? '', r.grade ?? '', r.zone ?? '', r.isFocus ? 'Yes' : 'No',
+      r.name, r.code, r.phone ?? '', r.grade ?? '', r.nationality ?? '', r.zone ?? '', r.isFocus ? 'Yes' : 'No',
       r.sellers.join(' / '), r.lastContact ? formatDate(r.lastContact) : 'Never',
       r.daysSince == null ? '' : r.daysSince, r.overdue ? 'Yes' : 'No',
     ]),
@@ -106,6 +114,10 @@ export default function FocusListPage() {
           <TextField size="small" select label="Grade" value={grade} onChange={(e) => setGrade(e.target.value)} sx={{ minWidth: 120 }}>
             <MenuItem value="">All</MenuItem>
             {grades.map((g) => <MenuItem key={g} value={g}>{g}</MenuItem>)}
+          </TextField>
+          <TextField size="small" select label="Nationality" value={nationality} onChange={(e) => setNationality(e.target.value)} sx={{ minWidth: 150 }}>
+            <MenuItem value="">All</MenuItem>
+            {nationalities.map((n) => <MenuItem key={n} value={n}>{n}</MenuItem>)}
           </TextField>
           <TextField size="small" select label="Assigned to" value={seller} onChange={(e) => setSeller(e.target.value)} sx={{ minWidth: 160 }}>
             <MenuItem value="">Everyone</MenuItem>
