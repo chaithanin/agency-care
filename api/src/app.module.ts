@@ -47,6 +47,7 @@ import { ApprovalsModule } from './approvals/approvals.module';
 import { TrainingModule } from './training/training.module';
 import { EvaluationsModule } from './evaluations/evaluations.module';
 import { ExpensesModule } from './expenses/expenses.module';
+import { AttachmentsModule } from './attachments/attachments.module';
 import { AgencyScoresModule } from './agency-scores/agency-scores.module';
 import { BroadcastModule } from './broadcast/broadcast.module';
 import { AuditLogsModule } from './audit-logs/audit-logs.module';
@@ -167,6 +168,7 @@ import { BookingIntegrationModule } from './integrations/booking/booking-integra
     TrainingModule,
     EvaluationsModule,
     ExpensesModule,
+    AttachmentsModule,
     AgencyScoresModule,
     BroadcastModule,
     AuditLogsModule,

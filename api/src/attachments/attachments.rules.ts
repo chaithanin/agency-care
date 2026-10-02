@@ -1,0 +1,72 @@
+/**
+ * One shared way to attach a file to anything (owner, 2026-10-02 — stage 2 of management's 137).
+ *
+ * "Attach a photo or a file" is asked for on 17 of the 137 lines: plans, expenses, notification
+ * notes and templates, agency promotions, promotion templates, purchase requests, reports. The
+ * system already had EIGHT separate ways of doing it — some a `Json` column, some a table of their
+ * own — which is why each new screen started from nothing.
+ *
+ * This is the shared one. Files go to private storage and are read back through an auth-gated proxy,
+ * never a public link. Existing attachment code is deliberately left alone: it works, and migrating
+ * live files is a risk that buys nothing. New places use this.
+ */
+
+export const ATTACH_MAX_MB = 20;
+export const ATTACH_MAX_PER_RECORD = 20;
+
+/** The kinds of record that may carry attachments. Anything else is refused by name. */
+export const ATTACHABLE = [
+  'visit_plan',          // a planned visit or call
+  'agency_promotion',    // a promotion offered to one agency
+  'promotion_template',  // the reusable wording
+  'task',                // a task or reminder
+  'conversation_log',    // a logged conversation
+] as const;
+export type Attachable = (typeof ATTACHABLE)[number];
+
+export function isAttachable(v: unknown): v is Attachable {
+  return typeof v === 'string' && (ATTACHABLE as readonly string[]).includes(v);
+}
+
+/** Management roles see every record, so they see every attachment on it. */
+const MANAGER_ROLES = ['manager', 'super_admin', 'admin', 'closer'];
+export const isAttachManager = (role?: string | null) => !!role && MANAGER_ROLES.includes(role);
+
+export interface AttachActor {
+  userId: string;
+  role?: string | null;
+  employeeId?: string | null;
+}
+
+/**
+ * Who may delete one: whoever uploaded it, or a manager. Deliberately narrower than who may upload,
+ * because a file someone else attached is their evidence, not yours.
+ */
+export function deleteError(actor: AttachActor, uploadedById: string | null | undefined): string | null {
+  if (isAttachManager(actor.role)) return null;
+  if (uploadedById && uploadedById === actor.userId) return null;
+  return 'You can only remove a file you attached yourself';
+}
+
+/** A file name safe to store and to send back: no path separators, no control characters, ASCII. */
+export function safeName(raw: string | null | undefined): string {
+  const base = String(raw ?? 'file').split(/[\\/]/).pop() ?? 'file';
+  const clean = base
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/[^\w.\- ]+/g, '_')   // non-ASCII names have broken the Cloud Run build before
+    .replace(/_{2,}/g, '_')
+    .trim();
+  return (clean || 'file').slice(0, 120);
+}
+
+export function sizeError(bytes: number): string | null {
+  if (!bytes) return 'The file is empty';
+  if (bytes > ATTACH_MAX_MB * 1024 * 1024) return `Each file must be under ${ATTACH_MAX_MB} MB`;
+  return null;
+}
+
+export function countError(existing: number): string | null {
+  return existing >= ATTACH_MAX_PER_RECORD
+    ? `Up to ${ATTACH_MAX_PER_RECORD} files per record`
+    : null;
+}

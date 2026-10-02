@@ -11,6 +11,7 @@ import AddIcon from '@mui/icons-material/Add';
 import { Link } from 'react-router-dom';
 import SearchIcon from '@mui/icons-material/Search';
 import AgencyInfoDialog from '../components/AgencyInfoDialog';
+import Attachments from '../components/Attachments';
 import VisitWizard from '../components/VisitWizard';
 import { api, errMsg } from '../api/client';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
@@ -871,6 +872,9 @@ export default function PlansPage() {
             <TextField label={t('pl2.noteLabel')} value={callNote}
               onChange={(e) => setCallNote(e.target.value)} multiline minRows={2} fullWidth
               placeholder={t('pl2.notePlaceholder')} />
+            {/* Files on the plan (owner, 2026-10-02 — "attach a photo or file"). Attached to the plan
+                itself, so they stay with it whether or not this call is saved. */}
+            {callFor && <Attachments entity="visit_plan" id={callFor.id} label="Photos and files" dense />}
           </Stack>
         </DialogContent>
         <DialogActions>

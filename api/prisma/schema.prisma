@@ -4962,3 +4962,22 @@ model CommissionRateChange {
   @@index([scope, changedAt])
   @@map("commission_rate_changes")
 }
+
+/// One shared place for a file attached to any record (owner, 2026-10-02). Files live in private
+/// storage; `path` is never sent to a browser - the download endpoint reads it after checking that
+/// the person can see the record the file hangs off. Older per-module attachment columns are left
+/// exactly as they are; this is for new ones.
+model Attachment {
+  id           String   @id @default(cuid())
+  entity       String // visit_plan | agency_promotion | promotion_template | task | conversation_log
+  entityId     String   @map("entity_id")
+  path         String // private storage object path
+  name         String
+  contentType  String?  @map("content_type")
+  size         Int      @default(0)
+  uploadedById String?  @map("uploaded_by_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([entity, entityId])
+  @@map("attachments")
+}
