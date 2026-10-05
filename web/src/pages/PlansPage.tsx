@@ -5,13 +5,17 @@ import {
   DialogTitle, Divider, FormControl, FormControlLabel, InputLabel, LinearProgress,
   MenuItem, Paper, Select, Stack, Switch, Table, TableBody, TableCell, TableHead,
   TableRow, TextField, Tooltip, Typography, Autocomplete, IconButton, useMediaQuery,
+  ToggleButton, ToggleButtonGroup,
 } from '@mui/material';
 import { Download, Phone, SwapHoriz, DeleteOutline } from '@mui/icons-material';
 import AddIcon from '@mui/icons-material/Add';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
+import ViewListIcon from '@mui/icons-material/ViewList';
 import SearchIcon from '@mui/icons-material/Search';
 import AgencyInfoDialog from '../components/AgencyInfoDialog';
 import Attachments from '../components/Attachments';
+import MonthCalendar from '../components/MonthCalendar';
 import VisitWizard from '../components/VisitWizard';
 import { api, errMsg } from '../api/client';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
@@ -130,6 +134,11 @@ export default function PlansPage() {
 
   // ─── Filters ─────────────────────────────────────────────────────────────────
   const [dateFrom, setDateFrom] = useState(defaultFromStr());
+  // Calendar view (owner, stage 2). Starts on the month the date filter starts in, so opening it
+  // shows the period already being looked at rather than jumping to today.
+  const navigate = useNavigate();
+  const [planView, setPlanView] = useState<'list' | 'calendar'>('list');
+  const [planMonth, setPlanMonth] = useState(() => defaultFromStr().slice(0, 7));
   const [dateTo, setDateTo] = useState(todayStr());
   // Several sellers at once (owner, 2026-10-02 - stage 2), the most repeated ask in management's
   // document. An empty list means everyone, exactly as the single empty value did.
@@ -481,6 +490,41 @@ export default function PlansPage() {
         </Stack>
         </ResponsiveFilters>
       </Paper>
+
+      {/*
+        Calendar view (owner, stage 2). The list stays the list; this is the same rows laid out by
+        day. It is fed `filteredPlans`, not `plans`, so the calendar and the table below it can
+        never show different sets — a calendar quietly showing something the list does not is worse
+        than no calendar.
+      */}
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
+        <ToggleButtonGroup size="small" exclusive value={planView}
+          onChange={(_, v) => { if (v) setPlanView(v); }}>
+          <ToggleButton value="list" aria-label="List view"><ViewListIcon fontSize="small" /></ToggleButton>
+          <ToggleButton value="calendar" aria-label="Calendar view"><CalendarMonthIcon fontSize="small" /></ToggleButton>
+        </ToggleButtonGroup>
+        <Typography variant="caption" color="text.secondary">
+          {planView === 'calendar' ? 'Same plans as the list, by day' : `${filteredPlans.length} plans`}
+        </Typography>
+      </Stack>
+
+      {planView === 'calendar' && (
+        <Box sx={{ mb: 2 }}>
+          <MonthCalendar
+            month={planMonth}
+            onMonthChange={setPlanMonth}
+            items={filteredPlans.map((p) => ({
+              id: p.id,
+              date: p.planDate,
+              label: p.agency.name,
+              sub: `${p.employee.name}${p.actionType ? ` · ${p.actionType}` : ''}`,
+              color: p.status === 'done' ? 'success' : p.status === 'cancelled' ? 'error' : 'primary',
+            }))}
+            onItemClick={(it) => navigate(`/visits/${it.id}`)}
+            emptyHint="No plans fall in this month. The filters above apply here too."
+          />
+        </Box>
+      )}
 
       {/* ─── Plan list ─── */}
       {loading && plans.length > 0 && <LinearProgress sx={{ mb: 1 }} />}

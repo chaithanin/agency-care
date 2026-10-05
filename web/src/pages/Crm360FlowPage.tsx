@@ -3,6 +3,7 @@ import { useTheme } from '@mui/material';
 import {
   Box, Menu, MenuItem, Paper, Stack, Typography, Dialog, DialogTitle, DialogContent,
   IconButton, List, ListItemButton, ListItemText, LinearProgress, Tooltip,
+  ToggleButton, ToggleButtonGroup,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import FileDownloadRoundedIcon from '@mui/icons-material/FileDownloadRounded';
@@ -10,6 +11,9 @@ import KeyboardArrowDownRoundedIcon from '@mui/icons-material/KeyboardArrowDownR
 import CloseRoundedIcon from '@mui/icons-material/Close';
 import { api, errMsg } from '../api/client';
 import { officeVisitsApi, OfficeVisit, purposeLabel, channelLabel } from '../api/officeVisits';
+import MonthCalendar from '../components/MonthCalendar';
+import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
+import ViewListIcon from '@mui/icons-material/ViewList';
 import { exportCsv } from '../utils/csvExport';
 import { exportTableToPdf } from '../utils/exportPdf';
 import LoadError from '../components/LoadError';
@@ -41,6 +45,8 @@ function PicVisitModal({ pic, purpose, period, visits, onClose }: {
   pic: string; purpose: string; period: string; visits: PicVisitRef[]; onClose: () => void;
 }) {
   const [selId, setSelId] = useState<string | null>(visits.length === 1 ? visits[0].id : null);
+  // Calendar view of the reports behind one cell (owner, stage 2).
+  const [visitView, setVisitView] = useState<'list' | 'calendar'>('list');
   const [v, setV] = useState<OfficeVisit | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadErr, setLoadErr] = useState('');
@@ -60,16 +66,53 @@ function PicVisitModal({ pic, purpose, period, visits, onClose }: {
       </DialogTitle>
       <DialogContent dividers>
         {visits.length > 1 && (
-          <List dense disablePadding sx={{ mb: 1 }}>
-            {visits.map((vv) => (
-              <ListItemButton key={vv.id} selected={vv.id === selId} onClick={() => setSelId(vv.id)} sx={{ borderRadius: 1 }}>
-                <ListItemText primary={`${formatDate(vv.date)} · ${vv.customer ?? '—'}`}
-                  secondary={isPending(vv) ? `● Pending (${statusLabel(vv.status)})` : `✓ ${statusLabel(vv.status)}`}
-                  primaryTypographyProps={{ fontSize: 13 }}
-                  secondaryTypographyProps={{ fontSize: 11, sx: { color: isPending(vv) ? '#ef4444' : '#16a34a', fontWeight: isPending(vv) ? 700 : 500 } }} />
-              </ListItemButton>
-            ))}
-          </List>
+          <>
+            {/*
+              Calendar view (owner, stage 2). The reports behind one cell each carry a date, and
+              seeing them across the month answers the question a list cannot: whether the work was
+              spread out or bunched into a few days. Clicking a day opens that report, exactly as
+              clicking the row below does.
+            */}
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
+              <ToggleButtonGroup size="small" exclusive value={visitView} onChange={(_, v) => { if (v) setVisitView(v); }}>
+                <ToggleButton value="list" aria-label="List view"><ViewListIcon fontSize="small" /></ToggleButton>
+                <ToggleButton value="calendar" aria-label="Calendar view"><CalendarMonthIcon fontSize="small" /></ToggleButton>
+              </ToggleButtonGroup>
+              <Typography variant="caption" color="text.secondary">
+                {visitView === 'calendar' ? 'The same reports, by day' : `${visits.length} reports`}
+              </Typography>
+            </Stack>
+            {visitView === 'calendar' ? (
+              <Box sx={{ mb: 1 }}>
+                <MonthCalendar
+                  // The cell belongs to one period, so the calendar opens on it rather than today.
+                  month={/^\d{4}-\d{2}/.test(period) ? period.slice(0, 7) : new Date().toLocaleDateString('sv-SE').slice(0, 7)}
+                  onMonthChange={() => undefined}
+                  items={visits.map((vv) => ({
+                    id: vv.id,
+                    date: vv.date,
+                    label: vv.customer ?? 'Report',
+                    sub: statusLabel(vv.status),
+                    color: (isPending(vv) ? 'error' : 'success') as 'error' | 'success',
+                  }))}
+                  onItemClick={(it) => setSelId(it.id)}
+                  dense
+                  emptyHint="No reports fall in this month."
+                />
+              </Box>
+            ) : (
+              <List dense disablePadding sx={{ mb: 1 }}>
+                {visits.map((vv) => (
+                  <ListItemButton key={vv.id} selected={vv.id === selId} onClick={() => setSelId(vv.id)} sx={{ borderRadius: 1 }}>
+                    <ListItemText primary={`${formatDate(vv.date)} · ${vv.customer ?? '—'}`}
+                      secondary={isPending(vv) ? `● Pending (${statusLabel(vv.status)})` : `✓ ${statusLabel(vv.status)}`}
+                      primaryTypographyProps={{ fontSize: 13 }}
+                      secondaryTypographyProps={{ fontSize: 11, sx: { color: isPending(vv) ? '#ef4444' : '#16a34a', fontWeight: isPending(vv) ? 700 : 500 } }} />
+                  </ListItemButton>
+                ))}
+              </List>
+            )}
+          </>
         )}
         {!selId && visits.length > 1 && <Typography variant="body2" color="text.secondary">Select a report above to view its summary.</Typography>}
         {loading && <LinearProgress />}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useRegisterExport } from '../context/ExportContext';
 import { usePagination } from '../hooks/usePagination';
+import SearchField, { useTextFilter } from '../components/SearchField';
 import TablePager from '../components/TablePager';
 import {
   Box, Button, Typography, Paper, Table, TableHead, TableRow, TableCell, TableBody,
@@ -190,14 +191,28 @@ export default function UsersPage() {
       .slice(0, 2);
   };
 
-  const pg = usePagination(rows, 'users');
+  /*
+   * Search (owner, stage 2 — "a search box on every page"). The user list grows with the company
+   * and had no way to find anybody in it. Paging happens AFTER filtering, so a search looks through
+   * every user rather than only the page on screen — the trap with a paginated list is filtering
+   * what is already visible and calling it a search.
+   */
+  const { query, setQuery, filter, active: searching } = useTextFilter<User>(
+    (u) => [u.name, u.email, roleLabel[u.role] ?? u.role, u.employee?.name, u.employee?.code],
+  );
+  const shown = filter(rows);
+  const pg = usePagination(shown, 'users');
 
-  // the Export button exports every user, not only the page on screen
+  /*
+   * The Export button exports every row the search matched, not only the page on screen — and not
+   * everyone either, now that there is a search. Exporting the whole list after someone has
+   * searched would be the screen saying one thing and the file saying another.
+   */
   useRegisterExport({
     title: 'User accounts',
     columns: ['Name', 'Email', 'Role', 'Linked employee', 'Active'],
-    rows: rows.map((u) => [u.name, u.email, roleLabel[u.role] ?? u.role, u.employee?.name ?? '', u.isActive ? 'Yes' : 'No']),
-  }, [rows]);
+    rows: shown.map((u) => [u.name, u.email, roleLabel[u.role] ?? u.role, u.employee?.name ?? '', u.isActive ? 'Yes' : 'No']),
+  }, [shown]);
 
   return (
     <Box>
@@ -212,6 +227,16 @@ export default function UsersPage() {
           <ExportPdfButton tableId="users-table" filename="users" title="Users" size="small" variant="outlined" />
           <Button variant="contained" onClick={() => { setError(''); setCreateOpen(true); }}>{t('usr.add')}</Button>
         </Stack>
+      </Stack>
+
+      <Stack direction="row" spacing={1} alignItems="center" mb={1.5} flexWrap="wrap" useFlexGap>
+        <SearchField value={query} onChange={setQuery}
+          placeholder="Search name, email, role or linked employee" width={320} />
+        {searching && (
+          <Typography variant="caption" color="text.secondary">
+            {shown.length} of {rows.length}
+          </Typography>
+        )}
       </Stack>
 
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}

@@ -27,7 +27,12 @@ import {
   DialogContent,
   DialogActions,
   useMediaQuery,
+  ToggleButton,
+  ToggleButtonGroup,
 } from '@mui/material';
+import MonthCalendar from '../components/MonthCalendar';
+import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
+import ViewListIcon from '@mui/icons-material/ViewList';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import DownloadIcon from '@mui/icons-material/Download';
 import { openKpiReport } from '../utils/saleReports';
@@ -241,6 +246,8 @@ function TeamKpiTable({
   // Drill-down modal (click a number → view the actual records)
   const [drill, setDrill] = useState<{ name: string; label: string } | null>(null);
   const [drillRows, setDrillRows] = useState<{ date: string; agency: string; code: string; detail: string; status: string }[]>([]);
+  // Calendar view of the records behind a KPI figure (owner, stage 2).
+  const [drillView, setDrillView] = useState<'list' | 'calendar'>('list');
   const [drillLoading, setDrillLoading] = useState(false);
   const [drillError, setDrillError] = useState('');
   const [drillArgs, setDrillArgs] = useState<{ r: TeamKpiRow; type: string; label: string } | null>(null);
@@ -424,19 +431,54 @@ function TeamKpiTable({
         ) : !drillLoading && drillRows.length === 0 ? (
           <EmptyState title="No records" message="Nothing was logged for this figure in the selected month." />
         ) : (
-          <Table size="small">
-            <TableHead><TableRow><TableCell>Date</TableCell><TableCell>Agency</TableCell><TableCell>Details</TableCell></TableRow></TableHead>
-            <TableBody>
-              {drillLoading && <TableSkeleton rows={5} cols={3} />}
-              {drillRows.map((d, i) => (
-                <TableRow key={i}>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(d.date)}</TableCell>
-                  <TableCell>{d.agency} <Typography component="span" variant="caption" color="text.secondary">{d.code}</Typography></TableCell>
-                  <TableCell>{d.detail || '—'}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <>
+            {/*
+              Calendar view (owner, stage 2). A KPI itself is four numbers for a month, so there is
+              nothing to lay out by day at that level — but the records BEHIND a figure each carry a
+              date, and seeing them spread across the month is what "calendar view" is useful for
+              here: whether the work was steady or all crammed into three days.
+            */}
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
+              <ToggleButtonGroup size="small" exclusive value={drillView} onChange={(_, v) => { if (v) setDrillView(v); }}>
+                <ToggleButton value="list" aria-label="List view"><ViewListIcon fontSize="small" /></ToggleButton>
+                <ToggleButton value="calendar" aria-label="Calendar view"><CalendarMonthIcon fontSize="small" /></ToggleButton>
+              </ToggleButtonGroup>
+              <Typography variant="caption" color="text.secondary">
+                {drillView === 'calendar' ? 'The same records, by day' : `${drillRows.length} records`}
+              </Typography>
+            </Stack>
+
+            {drillView === 'calendar' ? (
+              <MonthCalendar
+                // The figure belongs to one month, so the calendar opens on it rather than today.
+                month={drillArgs?.r.period ?? new Date().toLocaleDateString('sv-SE').slice(0, 7)}
+                onMonthChange={() => undefined}
+                items={drillRows.map((d, i) => ({
+                  id: `${d.date}-${i}`,
+                  date: d.date,
+                  label: d.agency || d.code || 'Record',
+                  sub: d.detail || null,
+                  color: 'primary' as const,
+                }))}
+                dense
+                emptyHint="Nothing was logged on any day of this month."
+              />
+            ) : (
+              <Table size="small">
+                <TableHead><TableRow><TableCell>Date</TableCell><TableCell>Agency</TableCell><TableCell>Details</TableCell></TableRow></TableHead>
+                <TableBody>
+                  {drillLoading && <TableSkeleton rows={5} cols={3} />}
+                  {drillRows.map((d, i) => (
+                    <TableRow key={i}>
+                      <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(d.date)}</TableCell>
+                      <TableCell>{d.agency} <Typography component="span" variant="caption" color="text.secondary">{d.code}</Typography></TableCell>
+                      <TableCell>{d.detail || '—'}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </>
         )}
       </DialogContent>
     </Dialog>
