@@ -171,6 +171,9 @@ export interface CommissionEvent {
   createdAt: string;
 }
 
+/** When an agency's commission falls due: a week after the deal's contract date (owner, 2026-10-05). */
+export type CommissionDueState = 'not_due' | 'due' | 'overdue' | 'paid' | 'no_contract_date' | 'not_applicable';
+
 export interface CommissionListRow extends CommissionEntry {
   bookingNo: string;
   dealName?: string | null;
@@ -179,6 +182,11 @@ export interface CommissionListRow extends CommissionEntry {
   agencyId?: string | null;
   agencyName?: string | null;
   agencyType?: string | null;
+  /** The deal's contract date, which the due date is worked out from. */
+  contractDate?: string | null;
+  dueDate?: string | null;
+  dueState?: CommissionDueState;
+  daysOverdue?: number | null;
 }
 
 /** PR 4 — one row of a breakdown on the Commission page */

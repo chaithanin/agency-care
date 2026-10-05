@@ -32,6 +32,42 @@ import { statusColor, statusLabel } from '../utils/status';
 const STATUSES = ['calculated', 'pending_approval', 'approved', 'ready_for_payment', 'paid', 'on_hold', 'rejected', 'cancelled', 'reversed'];
 const EMPTY: CommissionTotals = { total: 0, approved: 0, pending: 0, onHold: 0, paid: 0, byStatus: {} };
 
+/**
+ * When the agency's commission falls due (owner's rule, 2026-10-05): a week after the deal's
+ * contract date. The date is worked out from the contract date rather than stored, so a corrected
+ * contract date corrects this with it.
+ *
+ * A seller's or closer's line is left blank on purpose — payroll pays those on its own cycle, and a
+ * due date beside them would be a figure somebody might act on.
+ */
+function dueCell(r: CommissionListRow) {
+  if (r.dueState === 'not_applicable' || !r.dueState) {
+    return <Typography variant="caption" color="text.disabled">—</Typography>;
+  }
+  if (r.dueState === 'no_contract_date') {
+    return (
+      <Typography variant="caption" color="text.secondary" title="The deal has no contract date, so the week cannot be counted from anything">
+        No contract date
+      </Typography>
+    );
+  }
+  const when = r.dueDate ? formatDate(r.dueDate) : '—';
+  if (r.dueState === 'overdue') {
+    return (
+      <Chip size="small" color="error" variant="outlined"
+        label={`${when} · ${r.daysOverdue}d late`}
+        title={`Due ${when}, a week after the contract date`} />
+    );
+  }
+  if (r.dueState === 'due') {
+    return <Chip size="small" color="warning" variant="outlined" label={`${when} · today`} />;
+  }
+  if (r.dueState === 'paid') {
+    return <Typography variant="caption" color="text.secondary">Paid · was due {when}</Typography>;
+  }
+  return <Typography variant="body2">{when}</Typography>;
+}
+
 function Tile({ label, value, tone }: { label: string; value: string; tone?: string }) {
   return (
     <Paper sx={{ p: 2, borderRadius: 2, height: '100%' }}>
@@ -231,6 +267,7 @@ export default function CommissionsPage() {
                 <TableCell align="right">Rate</TableCell>
                 <TableCell align="right">Amount</TableCell>
                 <TableCell>Status</TableCell>
+                <TableCell>Due to agency</TableCell>
                 <TableCell>Calculated</TableCell>
               </TableRow>
             </TableHead>
@@ -250,6 +287,7 @@ export default function CommissionsPage() {
                     {formatMoney(r.amount)}
                   </TableCell>
                   <TableCell><Chip size="small" label={commissionStatusLabel(r.status)} color={statusColor(r.status)} /></TableCell>
+                  <TableCell>{dueCell(r)}</TableCell>
                   <TableCell>{formatDate(r.calculatedAt)}</TableCell>
                 </TableRow>
               ))}
