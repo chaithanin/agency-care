@@ -183,41 +183,28 @@ export class VisitService {
     return { created: result.count, pendingWarning };
   }
 
-  // list ตามช่วงวัน/เซลส์ — admin เห็นหมด, sales เห็นเฉพาะตัวเอง
+  // list ตามช่วงวัน/เซลส์ — admin/manager/closer เห็นหมด, sales เห็นเฉพาะตัวเอง
   async listPlans(user: RequestUser, params: { date?: string; from?: string; to?: string; employeeId?: string; employeeIds?: string[]; actionType?: string; status?: string }) {
     const where: Prisma.VisitPlanWhereInput = {};
 
     /**
-     * Several people at once (owner, 2026-10-02 - stage 2). `employeeId` still works exactly as it
-     * did, so nothing that calls this today changes.
+     * Who sees whose plans (owner's decision, 2026-10-05).
      *
-     * It does NOT widen who you may look at. A salesperson sees their own plans whatever they ask
-     * for; a closer is held to their own team. Asking for a list of ids must not become a way round
-     * the scoping, so the ids are applied on top of it rather than instead of it.
+     * A salesperson sees their own, and a list of ids cannot widen that.
+     *
+     * A CLOSER NOW SEES EVERY PLAN, like a manager. Until today a closer was held to their own team
+     * unless they named a single person — except the single-person branch never actually applied the
+     * team restriction, so the comment there and the behaviour disagreed, and the behaviour was the
+     * looser of the two. The owner was asked which was right and answered that closers and managers
+     * must see all deals and search any seller's, so the team restriction is gone rather than the
+     * leak being closed. This widens what a closer sees; it is deliberate.
      */
     const manyIds = (params.employeeIds ?? []).filter(Boolean);
+    const seesEveryone = user.activeRole !== 'sales';
 
-    if (user.activeRole === 'sales') {
+    if (!seesEveryone) {
       const emp = await this.requireEmployee(user.id);
       where.employeeId = emp.id;
-    } else if (user.activeRole === 'closer') {
-      // closer เห็นเฉพาะทีมตัวเอง (ถ้าไม่มีทีม → เฉพาะตัวเอง) — เจาะรายคนในทีมได้ผ่าน employeeId
-      const emp = await this.requireEmployee(user.id);
-      if (params.employeeId) where.employeeId = params.employeeId;
-      else if (manyIds.length && emp.teamId) {
-        // Held to the ids AND to the team, so a closer asking for someone outside their own team
-        // gets nothing back for that person. (The single-id branch above has never applied the team
-        // restriction, which contradicts its own comment; left exactly as it is and raised with the
-        // owner, because tightening who a closer may look at is his call, not a side effect of
-        // adding a filter.)
-        where.employeeId = { in: manyIds };
-        where.employee = { teamId: emp.teamId };
-      } else if (manyIds.length) {
-        // A closer with no team of their own sees only their own plans, so a list of ids cannot
-        // widen that to anyone else.
-        where.employeeId = emp.id;
-      } else if (emp.teamId) where.employee = { teamId: emp.teamId };
-      else where.employeeId = emp.id;
     } else if (params.employeeId) {
       where.employeeId = params.employeeId;
     } else if (manyIds.length) {

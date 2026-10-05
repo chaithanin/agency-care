@@ -60,6 +60,7 @@ import { statusColor, statusLabel } from '../utils/status';
 import { formatDate } from '../utils/format';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import Attachments from '../components/Attachments';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 
 const fmtClock = (d: string) => new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -404,6 +405,18 @@ export default function VisitDetailPage() {
         )}
       </Paper>
       )}
+
+      {/*
+        Documents on the plan's report (owner, 2026-10-05). The work photos above cover a camera;
+        this covers everything else a report needs to carry — a quote, a signed letter, a PDF the
+        agency handed over. It sits on the plan, which is what the report belongs to, so a file
+        added here is the same file the plan shows everywhere else rather than a second copy.
+        Shown for every kind of plan, including routine visits and call/text, which have no photo
+        section at all above.
+      */}
+      <Paper sx={{ p: 2, mt: 2 }}>
+        <Attachments entity="visit_plan" id={plan.id} label="Documents on this report" />
+      </Paper>
 
       {/* ---- Reschedule dialog ---- */}
       <Dialog open={rsOpen} onClose={() => !rsSaving && setRsOpen(false)} fullWidth maxWidth="xs">

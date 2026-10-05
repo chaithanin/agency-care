@@ -53,27 +53,38 @@ describe('plans list - several sellers', () => {
     expect(whereOf(visitPlan).employeeId).toBe('e-anna');
   });
 
-  it('a closer is held to their own team as well as to the ids they asked for', async () => {
+  /*
+   * These three asserted that a closer was held to their own team. The owner was asked which was
+   * right — the code let a closer read anyone's plans by id, while the comment above it said team
+   * only — and answered on 5 October that closers and managers must see all deals and search any
+   * seller's. So the rule changed, and these say what it is now rather than what it was.
+   */
+  it('a closer sees every seller, like a manager', async () => {
+    const { svc: s, visitPlan } = svc({ id: 'e-cleo', teamId: 't7' });
+    await s.listPlans(CLOSER, {});
+    expect(whereOf(visitPlan).employeeId).toBeUndefined();
+    expect(whereOf(visitPlan).employee).toBeUndefined();
+  });
+
+  it('a closer may narrow to a list of sellers, inside or outside their team', async () => {
     const { svc: s, visitPlan } = svc({ id: 'e-cleo', teamId: 't7' });
     await s.listPlans(CLOSER, { employeeIds: ['e1', 'e2'] });
     const w = whereOf(visitPlan);
     expect(w.employeeId).toEqual({ in: ['e1', 'e2'] });
-    // Both conditions apply, so someone outside the team contributes no rows.
-    expect(w.employee).toEqual({ teamId: 't7' });
+    expect(w.employee).toBeUndefined();   // no team condition any more
   });
 
-  it('a closer with no team of their own cannot widen to anyone else', async () => {
+  it('a closer with no team of their own is not narrowed to themselves', async () => {
     const { svc: s, visitPlan } = svc({ id: 'e-cleo', teamId: null });
     await s.listPlans(CLOSER, { employeeIds: ['e1', 'e2'] });
-    expect(whereOf(visitPlan).employeeId).toBe('e-cleo');
-    expect(whereOf(visitPlan).employee).toBeUndefined();
+    expect(whereOf(visitPlan).employeeId).toEqual({ in: ['e1', 'e2'] });
   });
 
-  it('a closer with no ids keeps the team view they had before', async () => {
-    const { svc: s, visitPlan } = svc({ id: 'e-cleo', teamId: 't7' });
-    await s.listPlans(CLOSER, {});
-    expect(whereOf(visitPlan).employee).toEqual({ teamId: 't7' });
-    expect(whereOf(visitPlan).employeeId).toBeUndefined();
+  it('a salesperson is still the only role held to their own plans', async () => {
+    // The one scope that did not change, asserted beside the one that did.
+    const { svc: s, visitPlan } = svc({ id: 'e-anna', teamId: 't1' });
+    await s.listPlans(SALES, { employeeId: 'e-bob', employeeIds: ['e-zoe'] });
+    expect(whereOf(visitPlan).employeeId).toBe('e-anna');
   });
 
   it('empty strings in the list are ignored rather than matching a blank id', async () => {

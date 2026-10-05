@@ -690,7 +690,15 @@ export class AgencyService {
         include: {
           employee: { select: { name: true, code: true } },
           report: { select: { visitType: true, purposes: true, summary: true, interestLevel: true, newLeads: true } },
-          checkin: { select: { checkinAt: true, checkOutAt: true, durationMinutes: true } },
+          checkin: {
+            select: {
+              checkinAt: true, checkOutAt: true, durationMinutes: true,
+              // Check-in photos (owner, 2026-10-05): the visit's pictures were taken and stored,
+              // and the agency's own page was the one place that never showed them.
+              photos: { select: { id: true, url: true, phase: true }, orderBy: { takenAt: 'asc' } },
+            },
+          },
+          workPhotos: { select: { id: true, url: true, caption: true }, orderBy: { takenAt: 'asc' } },
         },
         orderBy: { planDate: 'desc' },
         take: 100,
@@ -759,10 +767,21 @@ export class AgencyService {
         on_route: '🚗 On route', waiting_confirmation: '⏳ Awaiting confirmation', postponed: '📌 Postponed',
       };
       const typeLabel = v.report?.visitType === 'agency_brings_client' ? 'Agency brings client' : 'Visit agency';
+      /**
+       * The visit's pictures (owner, 2026-10-05). A visit can carry two sets that were taken in
+       * different ways — work photos, which need no check-in, and the check-in photos themselves —
+       * and the agency's page showed neither. They are merged into one list here, in the order they
+       * were taken, because to someone reading the agency's history they are simply "the photos
+       * from that visit"; which button took them is not a distinction worth making on this screen.
+       */
+      const photos = [
+        ...(v.workPhotos ?? []).map((p) => ({ id: p.id, url: p.url, caption: p.caption ?? null })),
+        ...(v.checkin?.photos ?? []).map((p) => ({ id: p.id, url: p.url, caption: p.phase ?? null })),
+      ];
       events.push({
         type: 'visit', date: v.planDate.toISOString(),
         actor: v.employee.name, icon: 'visit',
-        description: `${statusLabel[v.status] ?? v.status} — ${typeLabel}`,
+        description: `${statusLabel[v.status] ?? v.status} — ${typeLabel}${photos.length ? ` · 📷 ${photos.length}` : ''}`,
         metadata: {
           status: v.status,
           visitType: v.report?.visitType,
@@ -773,6 +792,8 @@ export class AgencyService {
           checkinAt: v.checkin?.checkinAt,
           duration: v.checkin?.durationMinutes,
           employee: v.employee.name,
+          planId: v.id,
+          photos,
         },
       });
     }
