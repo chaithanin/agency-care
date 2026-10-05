@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Autocomplete,
   Box,
   Typography,
   Paper,
@@ -90,7 +91,9 @@ interface Plan {
   note?: string;
   purpose?: string[];
   agency: { code: string; name: string; latitude?: number; longitude?: number; phone?: string };
-  employee: { name: string };
+  employee: { id: string; name: string };
+  /** Who else was at this visit besides the salesperson (owner, 2026-10-05). */
+  attendees?: { employeeId: string; role?: string | null; employee?: { id: string; name: string; code: string } }[];
   checkin?: Checkin | null;
   report?: Report | null;
   workPhotos?: WorkPhoto[];
@@ -470,6 +473,18 @@ function CheckedInSection({
 
   const [purposes, setPurposes] = useState<string[]>(plan.report?.purposes ?? []);
   const [visitType, setVisitType] = useState<string>(plan.report?.visitType ?? 'visit_agency');
+  /**
+   * Who else was at this visit (owner, 2026-10-05). A visit recorded one salesperson and nobody
+   * else, so "how many times did the agency meet our manager" could not be answered at all.
+   * The visit stays ONE visit — it simply appears in each of these people's reports too.
+   */
+  const [attendees, setAttendees] = useState<string[]>((plan.attendees ?? []).map((a: { employeeId: string }) => a.employeeId));
+  const [staff, setStaff] = useState<{ id: string; name: string; code: string }[]>([]);
+  useEffect(() => {
+    api.get<{ id: string; name: string; code: string }[]>('/employees')
+      .then((r) => setStaff(r.data ?? []))
+      .catch(() => setStaff([]));   // a missing list must not stop a report being written
+  }, []);
   const [newLeads, setNewLeads] = useState<string>(plan.report?.newLeads != null ? String(plan.report.newLeads) : '');
   const [summary, setSummary] = useState(plan.report?.summary ?? '');
   const [conversation, setConversation] = useState(plan.report?.conversation ?? '');
@@ -560,6 +575,9 @@ function CheckedInSection({
         summary: summary || undefined, conversation: conversation || undefined,
         problems: problems || undefined, actionPlan: actionPlan || undefined,
         nextVisitDate: nextVisitDate || undefined,
+        // Who else was there (owner, 2026-10-05). Always sent from this form, including as an
+        // empty list, because here an empty list means "nobody else" rather than "do not touch".
+        attendees: attendees.map((id) => ({ employeeId: id })),
       });
       await reload(); await loadRpt();
     } catch (e) { setErr(errMsg(e)); } finally { setSavingReport(false); }
@@ -685,6 +703,29 @@ function CheckedInSection({
           <TextField label="Customers brought by agency (count)" type="number" size="small" value={newLeads}
             onChange={(e) => setNewLeads(e.target.value)} disabled={!isSales} sx={{ mb: 1, width: 220 }} InputProps={{ inputProps: { min: 0 } }} />
         )}
+
+        {/*
+          Who else was at this visit (owner, 2026-10-05). It stays ONE visit — it simply appears in
+          each of these people's reports as well as the salesperson's, which is what makes "how many
+          times did they meet our manager" answerable at all. The salesperson who owns the plan is
+          not in this list: they are the visit's owner, not somebody who also came.
+        */}
+        <Typography variant="subtitle2" color="text.secondary" mt={1}>Who else attended</Typography>
+        <Autocomplete
+          multiple
+          size="small"
+          disabled={!isSales}
+          options={staff.filter((e) => e.id !== plan.employee.id)}
+          getOptionLabel={(o) => `${o.name} (${o.code})`}
+          value={staff.filter((e) => attendees.includes(e.id))}
+          onChange={(_, v) => setAttendees(v.map((e) => e.id))}
+          sx={{ mb: 1, maxWidth: 520 }}
+          renderInput={(p) => (
+            <TextField {...p}
+              placeholder={attendees.length ? '' : 'Nobody else — just the salesperson'}
+              helperText="The visit still counts once. It appears in their reports as well." />
+          )}
+        />
 
         <Typography variant="subtitle2" color="text.secondary" mt={1}>{t('vd.purpose')}</Typography>
         <FormGroup row>

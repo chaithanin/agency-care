@@ -13,6 +13,7 @@ import { RequestUser } from '../common/current-user.decorator';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CheckinDto, CreatePlanDto, ReportDto, UpdatePlanStatusDto } from './dto/visit.dto';
 import { templateFor, NEXT_ACTIONS, platformsFor } from './visit-workflow.service';
+import { attendeeCountError, normaliseAttendees } from './visit-attendees.rules';
 
 // ระยะทาง 2 พิกัด (เมตร) — Haversine
 function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -202,13 +203,28 @@ export class VisitService {
     const manyIds = (params.employeeIds ?? []).filter(Boolean);
     const seesEveryone = user.activeRole !== 'sales';
 
+    /**
+     * "This person's visits" means the ones they own AND the ones they attended (owner, 2026-10-05).
+     *
+     * A visit attended by two people is one visit that appears in two people's reports, so asking
+     * for a person's plans has to return both kinds. It is a filter on whose list this is, not a
+     * count: the same plan can legitimately come back for two different people, and anything adding
+     * up a company total counts plans, not rows.
+     */
+    const ownedOrAttended = (ids: string[]): Prisma.VisitPlanWhereInput => ({
+      OR: [
+        { employeeId: ids.length === 1 ? ids[0] : { in: ids } },
+        { attendees: { some: { employeeId: { in: ids } } } },
+      ],
+    });
+
     if (!seesEveryone) {
       const emp = await this.requireEmployee(user.id);
-      where.employeeId = emp.id;
+      Object.assign(where, ownedOrAttended([emp.id]));
     } else if (params.employeeId) {
-      where.employeeId = params.employeeId;
+      Object.assign(where, ownedOrAttended([params.employeeId]));
     } else if (manyIds.length) {
-      where.employeeId = { in: manyIds };
+      Object.assign(where, ownedOrAttended(manyIds));
     }
 
     if (params.date) {
@@ -227,6 +243,8 @@ export class VisitService {
       include: {
         agency: { select: { id: true, code: true, name: true, phone: true, latitude: true, longitude: true, zone: true } },
         employee: { select: { id: true, code: true, name: true } },
+        // Who else was there (owner, 2026-10-05) — the list a visit appears in two reports because of.
+        attendees: { select: { employeeId: true, role: true, employee: { select: { id: true, name: true, code: true } } } },
         checkin: { select: { id: true, checkinAt: true, withinRadius: true, distanceMeters: true } },
         report: { select: { id: true, summary: true } },
       },
@@ -239,6 +257,7 @@ export class VisitService {
       include: {
         agency: true,
         employee: { select: { id: true, code: true, name: true } },
+        attendees: { select: { employeeId: true, role: true, employee: { select: { id: true, name: true, code: true } } } },
         checkin: { include: { photos: true } },
         report: true,
         workPhotos: { orderBy: { takenAt: 'asc' } },
@@ -247,7 +266,13 @@ export class VisitService {
     if (!plan) throw new NotFoundException('Visit plan not found');
     if (user.activeRole === 'sales') {
       const emp = await this.requireEmployee(user.id);
-      if (plan.employeeId !== emp.id) throw new ForbiddenException('This is not your task');
+      /**
+       * Someone recorded as having attended can open it too (owner, 2026-10-05). Without this the
+       * visit would appear in their report and refuse to open, which is worse than not listing it.
+       * Reading only — who may WRITE the report is checked separately, in submitReport.
+       */
+      const attended = plan.attendees.some((a) => a.employeeId === emp.id);
+      if (plan.employeeId !== emp.id && !attended) throw new ForbiddenException('This is not your task');
     }
     return plan;
   }
@@ -1017,6 +1042,17 @@ export class VisitService {
   // ---- Report ----
   async submitReport(user: RequestUser, planId: string, dto: ReportDto) {
     const plan = await this.getPlan(user, planId);
+    /**
+     * Attending a visit lets you read it, not write its report (owner, 2026-10-05). getPlan now
+     * admits attendees so the visit opens from their own report; the write stays with the
+     * salesperson whose visit it is, and with management, who were never scoped here.
+     */
+    if (user.activeRole === 'sales') {
+      const emp = await this.requireEmployee(user.id);
+      if (plan.employeeId !== emp.id) {
+        throw new ForbiddenException('You attended this visit, but its report belongs to the salesperson who made it');
+      }
+    }
     // #routine-visit-redesign — Report completeness is evaluated here, at save time, instead of
     // at checkout. Discussion/Summary and "Result / Next Action" (stored in the existing
     // `conversation` column, relabeled on the frontend) are the two mandatory fields. Other
@@ -1052,11 +1088,31 @@ export class VisitService {
       nextVisitDate: dto.nextVisitDate ? new Date(dto.nextVisitDate) : undefined,
       recipientName: dto.recipientName, // #call-text-redesign
     };
-    return this.prisma.visitReport.upsert({
+    const saved = await this.prisma.visitReport.upsert({
       where: { visitPlanId: plan.id },
       create: { visitPlanId: plan.id, ...data },
       update: data,
     });
+
+    /**
+     * Who else was there (owner, 2026-10-05). Only touched when the report actually carries the
+     * field — a report saved by anything that does not know about attendees must not silently
+     * clear a list somebody filled in.
+     */
+    if (dto.attendees !== undefined) {
+      const rows = normaliseAttendees(dto.attendees, plan.employeeId);
+      const tooMany = attendeeCountError(rows);
+      if (tooMany) throw new BadRequestException(tooMany);
+      // Replace the set wholesale: the form submits who was there, not a diff.
+      await this.prisma.visitAttendee.deleteMany({ where: { visitPlanId: plan.id } });
+      if (rows.length) {
+        await this.prisma.visitAttendee.createMany({
+          data: rows.map((r) => ({ visitPlanId: plan.id, employeeId: r.employeeId, role: r.role, addedById: user.id })),
+          skipDuplicates: true,
+        });
+      }
+    }
+    return saved;
   }
 
   // ---- Site Visit Report Dashboard ----

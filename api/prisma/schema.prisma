@@ -237,6 +237,8 @@ model Employee {
   directReports       Employee[]           @relation("EmployeeReportsTo")
   assignments         AgencyAssignment[]
   visitPlans          VisitPlan[]
+  /// Visits this person attended that somebody else owns (owner, 2026-10-05).
+  visitsAttended      VisitAttendee[]
   checkins            VisitCheckin[]
   monthlyPlans        MonthlyPlan[]
   kpiTargets          KpiTarget[]
@@ -461,6 +463,33 @@ model AgencyCommission {
 }
 
 // รูปการทำงาน ผูกกับแผนเยี่ยม (อัปโหลดได้ทุกเมื่อ เช่น ตอนเลื่อนนัด)
+/// Who else was at a visit (owner, 2026-10-05).
+///
+/// A visit records one salesperson — `VisitPlan.employeeId` — and nobody else, so "how many times
+/// did the agency meet our manager" could not be answered at all. These rows say who ELSE attended.
+///
+/// THE COUNTING RULE, decided by the owner on 5 October: a visit attended by two people stays ONE
+/// visit that appears in two people's reports. It is never two visits. Per-person figures include
+/// what you attended; company totals count the plan once, however many people were there. Getting
+/// this backwards doubles every company total, which is why it is written here and not only in code.
+model VisitAttendee {
+  id          String   @id @default(cuid())
+  visitPlanId String   @map("visit_plan_id")
+  employeeId  String   @map("employee_id")
+  /// What they were there as, when it is worth saying: manager, closer, support. Free text.
+  role        String?
+  addedById   String?  @map("added_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  visitPlan VisitPlan @relation(fields: [visitPlanId], references: [id], onDelete: Cascade)
+  employee  Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  /// The plan's own salesperson is never stored here; one row per other person, at most once.
+  @@unique([visitPlanId, employeeId])
+  @@index([employeeId])
+  @@map("visit_attendees")
+}
+
 model VisitWorkPhoto {
   id          String   @id @default(cuid())
   visitPlanId String   @map("visit_plan_id")
@@ -584,6 +613,7 @@ model VisitPlan {
   salesActivities   SalesActivity[]
   modelTransactions ModelTransaction[]
   workPhotos        VisitWorkPhoto[] // รูปการทำงาน (อัปโหลดได้โดยไม่ต้อง check-in)
+  attendees         VisitAttendee[] // ใครไปด้วยนอกจากเซลเจ้าของแผน (owner, 2026-10-05)
   tasks             Task[]
 
   @@index([employeeId, planDate])

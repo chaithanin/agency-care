@@ -2167,6 +2167,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     // -- Stage 2 - one shared attachments table for any record --
     await this.ensureAttachments();
+    await this.ensureVisitAttendees();
   }
 
   /**
@@ -2205,6 +2206,33 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       `CREATE INDEX IF NOT EXISTS "attachments_entity_entity_id_idx" ON "attachments"("entity","entity_id")`,
     ).catch(() => undefined);
     this.logger.log('Attachments table ready');
+  }
+
+  /**
+   * Who else attended a visit (owner, 2026-10-05).
+   *
+   * Additive only: a new table, nothing touched on `visit_plans`. A visit with no row here behaves
+   * exactly as every visit did before, which is what every visit recorded until today looks like.
+   */
+  private async ensureVisitAttendees() {
+    await this.$executeRawUnsafe(
+      `CREATE TABLE IF NOT EXISTS "visit_attendees" (
+         "id" TEXT PRIMARY KEY,
+         "visit_plan_id" TEXT NOT NULL,
+         "employee_id" TEXT NOT NULL,
+         "role" TEXT,
+         "added_by_id" TEXT,
+         "created_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+    ).catch((e) => this.logger.warn(`visit_attendees table: ${(e as Error).message}`));
+    // One row per person per visit — the same person cannot be recorded twice on one visit.
+    await this.$executeRawUnsafe(
+      `CREATE UNIQUE INDEX IF NOT EXISTS "visit_attendees_plan_employee_key" ON "visit_attendees"("visit_plan_id","employee_id")`,
+    ).catch(() => undefined);
+    // Reports ask "what did this person attend", so that is the column they look up by.
+    await this.$executeRawUnsafe(
+      `CREATE INDEX IF NOT EXISTS "visit_attendees_employee_id_idx" ON "visit_attendees"("employee_id")`,
+    ).catch(() => undefined);
+    this.logger.log('Visit attendees table ready');
   }
 
   private async convertBudgetsToBands() {

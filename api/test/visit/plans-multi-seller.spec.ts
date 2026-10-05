@@ -31,26 +31,38 @@ describe('plans list - several sellers', () => {
   it('management may ask for a list of sellers', async () => {
     const { svc: s, visitPlan } = svc();
     await s.listPlans(MGR, { employeeIds: ['e1', 'e2', 'e3'] });
-    expect(whereOf(visitPlan).employeeId).toEqual({ in: ['e1', 'e2', 'e3'] });
+    expect(whereOf(visitPlan).OR).toEqual([
+      { employeeId: { in: ['e1', 'e2', 'e3'] } },
+      { attendees: { some: { employeeId: { in: ['e1', 'e2', 'e3'] } } } },
+    ]);
   });
 
   it('the single-seller parameter still wins, and still works alone', async () => {
     const { svc: s, visitPlan } = svc();
     await s.listPlans(MGR, { employeeId: 'e9' });
-    expect(whereOf(visitPlan).employeeId).toBe('e9');
+    expect(whereOf(visitPlan).OR).toEqual([
+      { employeeId: 'e9' },
+      { attendees: { some: { employeeId: { in: ['e9'] } } } },
+    ]);
   });
 
   it('asking for nobody leaves the query unfiltered by person, as before', async () => {
     const { svc: s, visitPlan } = svc();
     await s.listPlans(MGR, { employeeIds: [] });
     expect(whereOf(visitPlan).employeeId).toBeUndefined();
+    expect(whereOf(visitPlan).OR).toBeUndefined();
   });
 
   it('a salesperson still sees only their own, whatever list they send', async () => {
     // The whole point: a list of ids must not be a way to read other people's plans.
     const { svc: s, visitPlan } = svc({ id: 'e-anna', teamId: 't1' });
     await s.listPlans(SALES, { employeeIds: ['e-bob', 'e-zoe'] });
-    expect(whereOf(visitPlan).employeeId).toBe('e-anna');
+    // Only ever her own id - as the owner of a plan, or as somebody recorded at one.
+    expect(JSON.stringify(whereOf(visitPlan).OR)).not.toContain('e-bob');
+    expect(whereOf(visitPlan).OR).toEqual([
+      { employeeId: 'e-anna' },
+      { attendees: { some: { employeeId: { in: ['e-anna'] } } } },
+    ]);
   });
 
   /*
@@ -70,26 +82,30 @@ describe('plans list - several sellers', () => {
     const { svc: s, visitPlan } = svc({ id: 'e-cleo', teamId: 't7' });
     await s.listPlans(CLOSER, { employeeIds: ['e1', 'e2'] });
     const w = whereOf(visitPlan);
-    expect(w.employeeId).toEqual({ in: ['e1', 'e2'] });
+    expect(w.OR).toEqual([
+      { employeeId: { in: ['e1', 'e2'] } },
+      { attendees: { some: { employeeId: { in: ['e1', 'e2'] } } } },
+    ]);
     expect(w.employee).toBeUndefined();   // no team condition any more
   });
 
   it('a closer with no team of their own is not narrowed to themselves', async () => {
     const { svc: s, visitPlan } = svc({ id: 'e-cleo', teamId: null });
     await s.listPlans(CLOSER, { employeeIds: ['e1', 'e2'] });
-    expect(whereOf(visitPlan).employeeId).toEqual({ in: ['e1', 'e2'] });
+    expect(whereOf(visitPlan).OR?.[0]).toEqual({ employeeId: { in: ['e1', 'e2'] } });
   });
 
   it('a salesperson is still the only role held to their own plans', async () => {
     // The one scope that did not change, asserted beside the one that did.
     const { svc: s, visitPlan } = svc({ id: 'e-anna', teamId: 't1' });
     await s.listPlans(SALES, { employeeId: 'e-bob', employeeIds: ['e-zoe'] });
-    expect(whereOf(visitPlan).employeeId).toBe('e-anna');
+    expect(JSON.stringify(whereOf(visitPlan).OR)).not.toContain('e-bob');
+    expect(whereOf(visitPlan).OR?.[0]).toEqual({ employeeId: 'e-anna' });
   });
 
   it('empty strings in the list are ignored rather than matching a blank id', async () => {
     const { svc: s, visitPlan } = svc();
     await s.listPlans(MGR, { employeeIds: ['', 'e1', ''] as string[] });
-    expect(whereOf(visitPlan).employeeId).toEqual({ in: ['e1'] });
+    expect(whereOf(visitPlan).OR?.[0]).toEqual({ employeeId: 'e1' });
   });
 });

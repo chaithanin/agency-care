@@ -10,7 +10,9 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { CallConfirmResult, VisitStatus } from '@prisma/client';
 import { WORKFLOW_TEMPLATES } from '../visit-workflow.service';
 
@@ -208,10 +210,32 @@ export class FollowUpDto {
   assigneeId?: string;
 }
 
+/** One other person who was at the visit (owner, 2026-10-05). */
+export class AttendeeDto {
+  @IsString()
+  employeeId!: string;
+
+  @IsOptional()
+  @IsString()
+  role?: string;
+}
+
 export class ReportDto {
   @IsArray()
   @IsString({ each: true })
   purposes!: string[];
+
+  /**
+   * Who else attended besides the plan's salesperson (owner, 2026-10-05).
+   *
+   * Left out entirely means "do not touch the list" — a caller that knows nothing about attendees
+   * must not clear one somebody filled in. An empty array means "nobody else was there".
+   */
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => AttendeeDto)
+  attendees?: AttendeeDto[];
 
   @IsOptional()
   @IsString()
