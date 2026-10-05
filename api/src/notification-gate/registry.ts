@@ -117,7 +117,11 @@ export const NOTIFICATIONS: NotificationDef[] = [
 
   // ── Tasks & Approvals ───────────────────────────────────────────────────────
   auto({ key: 'task_assigned', section: 'Tasks & Approvals', label: 'Task Assigned to Me', when: 'When a task is created or assigned', to: 'Assignees', channels: ['In-app'], description: 'Includes tasks created by a workflow step' }),
-  auto({ key: 'task_overdue_daily', section: 'Tasks & Approvals', label: 'Overdue Tasks', when: '09:00', to: 'Assignees', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'Tasks past their due date', defaultOn: false }),
+  auto({ key: 'task_overdue_daily', section: 'Tasks & Approvals', label: 'Overdue Tasks', when: '09:00 and 14:00', to: 'Assignees', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'One list per person of tasks past their due date, on the first day they are late', defaultOn: false }),
+  // The second half of the owner's 5 October rule: once something has been ignored for more than a
+  // day the pace steps up. Its own switch, so the nagging half can be turned off without losing the
+  // daily list — which is what someone would otherwise do by muting everything.
+  auto({ key: 'task_overdue_escalation', section: 'Tasks & Approvals', label: 'Overdue Tasks — repeated reminder', when: 'Every 2 hours, 09:00–18:00', to: 'Assignees', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'For tasks more than one day late, until they are done', defaultOn: false }),
   auto({ key: 'management_task_flow', section: 'Tasks & Approvals', label: 'Management Task Updates', when: 'Assigned · waiting approval · approved · rejected · transferred', to: 'Assignee or managers', channels: ['In-app'], description: 'The management task flow' }),
   auto({ key: 'approval_requested', section: 'Tasks & Approvals', label: 'Approval Requested', when: 'When an approval is requested', to: 'Approver', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'Something is waiting for your approval' }),
   auto({ key: 'expense_submitted', section: 'Tasks & Approvals', label: 'Expense Submitted', when: 'When an expense is raised', to: 'Approvers', channels: ['In-app'], description: 'An expense is waiting for approval' }),
