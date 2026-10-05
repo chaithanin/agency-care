@@ -131,7 +131,9 @@ export default function PlansPage() {
   // ─── Filters ─────────────────────────────────────────────────────────────────
   const [dateFrom, setDateFrom] = useState(defaultFromStr());
   const [dateTo, setDateTo] = useState(todayStr());
-  const [filterEmployee, setFilterEmployee] = useState('');
+  // Several sellers at once (owner, 2026-10-02 - stage 2), the most repeated ask in management's
+  // document. An empty list means everyone, exactly as the single empty value did.
+  const [filterEmployees, setFilterEmployees] = useState<string[]>([]);
   const [filterAction, setFilterAction] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
   const [searchText, setSearchText] = useState('');
@@ -144,7 +146,7 @@ export default function PlansPage() {
     return sWords.every((w) => hay.includes(w));
   });
   const pg = usePagination(filteredPlans, 'plans');
-  const hasListFilters = !!(sWords.length || filterEmployee || filterAction || filterStatus);
+  const hasListFilters = !!(sWords.length || filterEmployees.length || filterAction || filterStatus);
 
   // ─── Create form ─────────────────────────────────────────────────────────────
   const [openAdd, setOpenAdd] = useState(false);
@@ -218,7 +220,7 @@ export default function PlansPage() {
   const loadPlans = () => {
     setLoading(true); setLoadError(null);
     const params: Record<string, string> = { from: dateFrom, to: dateTo };
-    if (filterEmployee) params.employeeId = filterEmployee;
+    if (filterEmployees.length) params.employeeIds = filterEmployees.join(',');
     if (filterAction) params.actionType = filterAction;
     if (filterStatus) params.status = filterStatus;
     api.get('/visits/plans', { params })
@@ -242,7 +244,7 @@ export default function PlansPage() {
     if (isManager) api.get('/employees').then((r) => setEmployees(r.data)).catch(() => {});
   }, [isManager]);
 
-  useEffect(() => { loadPlans(); }, [dateFrom, dateTo, filterEmployee, filterAction, filterStatus]);
+  useEffect(() => { loadPlans(); }, [dateFrom, dateTo, filterEmployees, filterAction, filterStatus]);
   // real-time: refetch เมื่อแผน/การเยี่ยมเปลี่ยนจากเครื่องอื่น
   useRealtime(['plans', 'visits', 'matrix'], loadPlans);
 
@@ -289,7 +291,9 @@ export default function PlansPage() {
   // Both PDF and CSV pull the identical dataset (/appointments/report-export) + column set so they match.
   const fetchActivityRows = async () => {
     const p = new URLSearchParams({ from: dateFrom, to: dateTo });
-    if (filterEmployee) p.set('employeeId', filterEmployee);
+    // The export has to match the screen: with several sellers picked, send all of them rather
+    // than quietly exporting everyone.
+    if (filterEmployees.length) p.set('employeeIds', filterEmployees.join(','));
     if (filterStatus) p.set('status', filterStatus);
     if (searchText.trim()) p.set('search', searchText.trim());
     const r = await api.get<{ from: string; to: string; rows: any[] }>(`/appointments/report-export?${p}`);
@@ -425,8 +429,8 @@ export default function PlansPage() {
       {/* ─── Filters ─── */}
       <Paper sx={{ p: 2, mb: 2 }}>
         <ResponsiveFilters
-          activeCount={[searchText.trim(), filterEmployee, filterAction, filterStatus].filter(Boolean).length}
-          onClear={() => { setSearchText(''); setFilterEmployee(''); setFilterAction(''); setFilterStatus(''); }}
+          activeCount={[searchText.trim(), filterEmployees.length ? 'x' : '', filterAction, filterStatus].filter(Boolean).length}
+          onClear={() => { setSearchText(''); setFilterEmployees([]); setFilterAction(''); setFilterStatus(''); }}
         >
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} flexWrap="wrap">
           <TextField size="small" placeholder="Search (multiple words) — agency/seller/note/status" value={searchText}
@@ -438,8 +442,22 @@ export default function PlansPage() {
           {isManager && (
             <FormControl size="small" sx={{ minWidth: 160 }}>
               <InputLabel>{t('c.seller')}</InputLabel>
-              <Select value={filterEmployee} label={t('c.seller')} onChange={(e) => setFilterEmployee(e.target.value)}>
-                <MenuItem value="">{t('pl.allSellers')}</MenuItem>
+              <Select
+                multiple
+                value={filterEmployees}
+                label={t('c.seller')}
+                onChange={(e) => {
+                  const v = e.target.value as unknown as string[];
+                  setFilterEmployees(typeof v === 'string' ? (v as string).split(',').filter(Boolean) : v);
+                }}
+                renderValue={(sel) => {
+                  const picked = sel as string[];
+                  if (!picked.length) return t('pl.allSellers');
+                  if (picked.length === 1) return employees.find((e) => e.id === picked[0])?.name ?? '1 seller';
+                  return picked.length + ' sellers';
+                }}
+                displayEmpty
+              >
                 {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name}</MenuItem>)}
               </Select>
             </FormControl>

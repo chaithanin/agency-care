@@ -321,7 +321,9 @@ export default function AppointmentPage() {
   // Default = today (Thai timezone) so the page doesn't show everything on open
   const [filterFrom, setFilterFrom] = useState(() => toBKKDate(new Date()));
   const [filterTo, setFilterTo] = useState(() => toBKKDate(new Date()));
-  const [filterSeller, setFilterSeller] = useState('');
+  // Several sellers at once (owner, 2026-10-02 - stage 2). An empty list means everyone, exactly
+  // as the single empty value did, so an unfiltered page behaves as before.
+  const [filterSellers, setFilterSellers] = useState<string[]>([]);
   const [filterAgency, setFilterAgency] = useState('');
   const [filterCategory, setFilterCategory] = useState('');
   const [listPage, setListPage] = useState(0); // #all-appointments — 0-based page for server pagination
@@ -361,13 +363,13 @@ export default function AppointmentPage() {
     try {
       const p = new URLSearchParams({ from: toBKKDate(from), to: toBKKDate(to) });
       if (filterSearch) p.set('search', filterSearch);
-      if (filterSeller) p.set('saleId', filterSeller);
+      if (filterSellers.length) p.set('saleIds', filterSellers.join(','));
       // #all-appointments — Category now means workflow family (list-only); the calendar does not filter by it.
       const r = await api.get<CalendarEvent[]>(`/appointments/calendar?${p}`);
       setEvents(r.data);
       setEventsError(null);
     } catch (e) { setEventsError(errMsg(e)); }
-  }, [calMode, curDate, filterSearch, filterSeller]);
+  }, [calMode, curDate, filterSearch, filterSellers]);
 
   const fetchList = useCallback(async () => {
     setLoading(true);
@@ -378,7 +380,7 @@ export default function AppointmentPage() {
       if (filterSearch) p.set('search', filterSearch);
       if (filterFrom) p.set('from', filterFrom);
       if (filterTo) p.set('to', filterTo);
-      if (filterSeller) p.set('saleId', filterSeller);
+      if (filterSellers.length) p.set('saleIds', filterSellers.join(','));
       if (filterAgency) p.set('agencyId', filterAgency);
       // #all-appointments — Category → workflow family (backend keys on VisitPlan.workflowTemplate).
       if (filterCategory) p.set('category', filterCategory);
@@ -387,7 +389,7 @@ export default function AppointmentPage() {
       setApptTotal(r.data.total);
     } catch (e) { setListError(errMsg(e)); }
     finally { setLoading(false); }
-  }, [filterStatus, filterSearch, filterFrom, filterTo, filterSeller, filterAgency, filterCategory, listPage]);
+  }, [filterStatus, filterSearch, filterFrom, filterTo, filterSellers, filterAgency, filterCategory, listPage]);
 
   // #all-appointments-report (Phase 2) — management PDF from the SAME filtered dataset as the list,
   // guided workflows only (Visit Agency / Call/Text). Requires a From/To range of at most 3 months.
@@ -403,7 +405,7 @@ export default function AppointmentPage() {
       const p = new URLSearchParams({ from: filterFrom, to: filterTo });
       if (filterStatus) p.set('status', filterStatus);
       if (filterSearch) p.set('search', filterSearch);
-      if (filterSeller) p.set('saleId', filterSeller);
+      if (filterSellers.length) p.set('saleIds', filterSellers.join(','));
       if (filterAgency) p.set('agencyId', filterAgency);
       const r = await api.get<{ from: string; to: string; rows: any[] }>(`/appointments/appointment-export?${p}`);
       const rows = r.data.rows ?? [];
@@ -443,7 +445,7 @@ export default function AppointmentPage() {
   useEffect(() => { if (view === 'calendar' || exportDialogOpen) fetchEvents(); }, [view, exportDialogOpen, fetchEvents]);
   useEffect(() => { if (view === 'list') fetchList(); }, [view, fetchList]);
   // #all-appointments — any filter change returns to the first page (avoids landing on an out-of-range offset).
-  useEffect(() => { setListPage(0); }, [filterStatus, filterSearch, filterFrom, filterTo, filterSeller, filterAgency, filterCategory]);
+  useEffect(() => { setListPage(0); }, [filterStatus, filterSearch, filterFrom, filterTo, filterSellers, filterAgency, filterCategory]);
   useEffect(() => { if (detailId) fetchDetail(detailId); }, [detailId, fetchDetail]);
   // real-time: refetch the current view + dashboard when data changes from another device
   useRealtime(['appointments', 'plans', 'visits', 'matrix'], () => {
@@ -544,7 +546,7 @@ export default function AppointmentPage() {
 
   const eventsOnDate = (dateStr: string) => events.filter(e => e.date === dateStr);
 
-  const listEmpty = (filterStatus || filterSearch || filterSeller || filterAgency || filterCategory)
+  const listEmpty = (filterStatus || filterSearch || filterSellers.length || filterAgency || filterCategory)
     ? <EmptyState title="No matching appointments" message="Try clearing the status, search, seller, agency or category filters." />
     : <EmptyState title="No appointments in this date range" message="Try a wider date range, or create a new appointment." onCreate={openCreate} createLabel="New Appointment" />;
 
@@ -842,8 +844,8 @@ export default function AppointmentPage() {
             <Stack spacing={1.5}>
               {/* Filter Controls */}
               <ResponsiveFilters
-                activeCount={[filterSearch, filterFrom, filterTo, filterSeller, filterCategory].filter(Boolean).length}
-                onClear={() => { setFilterSearch(''); setFilterFrom(''); setFilterTo(''); setFilterSeller(''); setFilterCategory(''); }}
+                activeCount={[filterSearch, filterFrom, filterTo, filterSellers.length ? 'x' : '', filterCategory].filter(Boolean).length}
+                onClear={() => { setFilterSearch(''); setFilterFrom(''); setFilterTo(''); setFilterSellers([]); setFilterCategory(''); }}
               >
               <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
                 <TextField
@@ -865,8 +867,22 @@ export default function AppointmentPage() {
                 />
                 <FormControl size="small" sx={{ minWidth: 140 }}>
                   <InputLabel>Sales</InputLabel>
-                  <Select value={filterSeller} label="Sales" onChange={e => setFilterSeller(e.target.value)}>
-                    <MenuItem value="">All Sales</MenuItem>
+                  <Select
+                    multiple
+                    displayEmpty
+                    value={filterSellers}
+                    label="Sales"
+                    onChange={e => {
+                      const v = e.target.value as unknown as string[];
+                      setFilterSellers(typeof v === 'string' ? (v as string).split(',').filter(Boolean) : v);
+                    }}
+                    renderValue={sel => {
+                      const picked = sel as string[];
+                      if (!picked.length) return 'All Sales';
+                      if (picked.length === 1) return userOpts.find(u => u.id === picked[0])?.name ?? '1 seller';
+                      return picked.length + ' sellers';
+                    }}
+                  >
                     {userOpts.filter(u => u.role === 'sales' || u.role === 'closer').map(u => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
                   </Select>
                 </FormControl>
@@ -878,9 +894,9 @@ export default function AppointmentPage() {
                   </Select>
                 </FormControl>
                 <Button size="small" variant="contained" onClick={fetchEvents}>Search</Button>
-                {(filterSearch || filterFrom || filterTo || filterSeller || filterCategory) && (
+                {(filterSearch || filterFrom || filterTo || filterSellers.length || filterCategory) && (
                   <Button size="small" variant="outlined" onClick={() => {
-                    setFilterSearch(''); setFilterFrom(''); setFilterTo(''); setFilterSeller(''); setFilterCategory('');
+                    setFilterSearch(''); setFilterFrom(''); setFilterTo(''); setFilterSellers([]); setFilterCategory('');
                   }}>Clear</Button>
                 )}
               </Stack>
@@ -1043,8 +1059,8 @@ export default function AppointmentPage() {
         <Box>
           <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
             <ResponsiveFilters
-              activeCount={[filterStatus, filterSearch, filterFrom, filterTo, filterSeller, filterAgency, filterCategory].filter(Boolean).length}
-              onClear={() => { setFilterStatus(''); setFilterSearch(''); setFilterFrom(''); setFilterTo(''); setFilterSeller(''); setFilterAgency(''); setFilterCategory(''); }}
+              activeCount={[filterStatus, filterSearch, filterFrom, filterTo, filterSellers, filterAgency, filterCategory].filter(Boolean).length}
+              onClear={() => { setFilterStatus(''); setFilterSearch(''); setFilterFrom(''); setFilterTo(''); setFilterSellers([]); setFilterAgency(''); setFilterCategory(''); }}
             >
             <Stack spacing={1.5}>
               {/* First Row: Search and Status */}
@@ -1070,10 +1086,12 @@ export default function AppointmentPage() {
               <Box display="flex" gap={1.5} flexWrap="wrap" alignItems="flex-end">
                 <Autocomplete
                   size="small" options={userOpts} getOptionLabel={o => o.name}
-                  value={userOpts.find(u => u.id === filterSeller) ?? null}
-                  onChange={(_, v) => setFilterSeller(v?.id ?? '')}
-                  sx={{ minWidth: 180, maxWidth: 220 }}
-                  renderInput={p => <TextField {...p} label="Seller" />}
+                  multiple
+                  disableCloseOnSelect
+                  value={userOpts.filter(u => filterSellers.includes(u.id))}
+                  onChange={(_, v) => setFilterSellers((v as typeof userOpts).map(u => u.id))}
+                  sx={{ minWidth: 180, maxWidth: 320 }}
+                  renderInput={p => <TextField {...p} label="Seller" placeholder={filterSellers.length ? '' : 'Everyone'} />}
                 />
                 <Autocomplete
                   size="small" options={agencyOpts} getOptionLabel={o => `${o.name} (${o.code})`}
@@ -1097,13 +1115,13 @@ export default function AppointmentPage() {
                 <Button size="small" variant="outlined" startIcon={<Download />} onClick={exportAppointmentReport}>Export PDF</Button>
 
                 {/* Clear/Reset Button - Show if any filters are active */}
-                {(filterStatus || filterSearch || filterFrom || filterTo || filterSeller || filterAgency || filterCategory) && (
+                {(filterStatus || filterSearch || filterFrom || filterTo || filterSellers.length || filterAgency || filterCategory) && (
                   <Button variant="outlined" size="small" onClick={() => {
                     setFilterStatus('');
                     setFilterSearch('');
                     setFilterFrom('');
                     setFilterTo('');
-                    setFilterSeller('');
+                    setFilterSellers([]);
                     setFilterAgency('');
                     setFilterCategory('');
                   }}>

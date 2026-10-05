@@ -9,6 +9,7 @@ import { useAuth } from '../auth/AuthContext';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import TablePager from '../components/TablePager';
+import PersonChip from '../components/PersonChip';
 import { TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
 import { toast } from '../components/toast';
@@ -20,6 +21,8 @@ interface ClosedDeal {
   id: string; bookingNo: string; dealName?: string | null; stage: string; outcome: 'won' | 'lost';
   customerName?: string | null; customerPhone?: string | null; agencyName?: string | null;
   saleName?: string | null; closerName?: string | null; projectName?: string | null;
+  salePhotoUrl?: string | null; closerPhotoUrl?: string | null;
+  nationality?: string | null;
   units: number; value: number; reason?: string | null; closedAt?: string | null; createdAt?: string | null;
 }
 interface Stats { total: number; won: number; lost: number; value: number; units: number }
@@ -42,8 +45,14 @@ export default function ClosedDealsPage() {
   const [project, setProject] = useState('');
   const [projectOptions, setProjectOptions] = useState<string[]>([]);
   const [from, setFrom] = useState('');
+  // Nationality (owner, 2026-10-02): the field has been on the customer since September and could
+  // never be searched on. Only the nationalities actually recorded are offered — the full country
+  // list would be two hundred choices for about a dozen real ones.
+  const [nationality, setNationality] = useState('');
+  const [nationalityOptions, setNationalityOptions] = useState<string[]>([]);
   useEffect(() => {
     api.get<string[]>('/bookings/unit-projects').then((r) => setProjectOptions(r.data ?? [])).catch(() => {});
+    api.get<string[]>('/deals/nationalities').then((r) => setNationalityOptions(r.data ?? [])).catch(() => {});
   }, []);
   const [to, setTo] = useState('');
 
@@ -52,6 +61,7 @@ export default function ClosedDealsPage() {
     const params: Record<string, string> = { status };
     if (q.trim()) params.q = q.trim();
     if (project) params.project = project;
+    if (nationality) params.nationality = nationality;
     if (from) params.from = from;
     if (to) params.to = to;
     api.get<{ items: ClosedDeal[]; stats: Stats }>('/deals/closed', { params })
@@ -60,7 +70,11 @@ export default function ClosedDealsPage() {
       .finally(() => setLoading(false));
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { load(); }, [status, from, to]);
+  // Every filter that the server applies has to be listed here. `project` was sent to the server
+  // from the day it was added and was missing from this list, so changing it refetched nothing and
+  // nothing filtered it on this side either: the Project filter simply did nothing until some other
+  // filter happened to change. Found 2026-10-02 while adding nationality beside it.
+  useEffect(() => { load(); }, [status, from, to, project, nationality]);
 
   const restore = async (d: ClosedDeal) => {
     if (!(await confirmAction({ title: `Restore "${d.dealName ?? d.bookingNo}"?`, message: 'The deal moves back into the pipeline as Open.', confirmLabel: 'Restore' }))) return;
@@ -71,15 +85,17 @@ export default function ClosedDealsPage() {
   const shown = useMemo(() => {
     const w = q.toLowerCase().split(/\s+/).filter(Boolean);
     if (!w.length) return items;
-    return items.filter((d) => w.every((t) => `${d.dealName ?? ''} ${d.customerName ?? ''} ${d.bookingNo} ${d.agencyName ?? ''} ${d.saleName ?? ''}`.toLowerCase().includes(t)));
+    return items.filter((d) => w.every((t) => `${d.dealName ?? ''} ${d.customerName ?? ''} ${d.bookingNo} ${d.agencyName ?? ''} ${d.saleName ?? ''} ${d.nationality ?? ''}`.toLowerCase().includes(t)));
   }, [items, q]);
   const pg = usePagination(shown, 'closed-deals');
-  const filtersActive = !!(q.trim() || from || to || status !== 'won');
+  // Drives which empty state is shown, so it has to name every filter — otherwise a search that
+  // found nothing because of the project reads as "no closed deals yet".
+  const filtersActive = !!(q.trim() || from || to || project || nationality || status !== 'won');
 
   const exportCsv = () => {
     const esc = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-    const head = ['Booking No', 'Deal', 'Outcome', 'Customer', 'Phone', 'Agency', 'Sale', 'Closer', 'Project', 'Units', 'Value', 'Closed Date'];
-    const lines = shown.map((d) => [d.bookingNo, d.dealName, d.outcome, d.customerName, d.customerPhone, d.agencyName, d.saleName, d.closerName, d.projectName, d.units, d.value, csvDate(d.closedAt)].map(esc).join(','));
+    const head = ['Booking No', 'Deal', 'Outcome', 'Customer', 'Phone', 'Nationality', 'Agency', 'Sale', 'Closer', 'Project', 'Units', 'Value', 'Closed Date'];
+    const lines = shown.map((d) => [d.bookingNo, d.dealName, d.outcome, d.customerName, d.customerPhone, d.nationality, d.agencyName, d.saleName, d.closerName, d.projectName, d.units, d.value, csvDate(d.closedAt)].map(esc).join(','));
     const csv = '﻿' + [head.join(','), ...lines].join('\n');
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
     const a = document.createElement('a'); a.href = url; a.download = 'closed-deals.csv'; a.click(); URL.revokeObjectURL(url);
@@ -117,6 +133,11 @@ export default function ClosedDealsPage() {
           <MenuItem value="">All projects</MenuItem>
           {projectOptions.map((p) => <MenuItem key={p} value={p}>{p}</MenuItem>)}
         </TextField>
+        <TextField size="small" select label="Nationality" value={nationality} onChange={(e) => setNationality(e.target.value)} sx={{ minWidth: 160 }}
+          helperText={nationalityOptions.length ? undefined : 'None recorded yet'}>
+          <MenuItem value="">All nationalities</MenuItem>
+          {nationalityOptions.map((n) => <MenuItem key={n} value={n}>{n}</MenuItem>)}
+        </TextField>
         <TextField size="small" type="date" label="Closed from" value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
         <TextField size="small" type="date" label="to" value={to} onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
         <Box flexGrow={1} />
@@ -127,7 +148,7 @@ export default function ClosedDealsPage() {
 
       <Paper variant="outlined" sx={{ overflowX: 'auto' }}>
         {loading ? (
-          <Table size="small"><TableBody><TableSkeleton cols={canManage ? 12 : 11} /></TableBody></Table>
+          <Table size="small"><TableBody><TableSkeleton cols={canManage ? 13 : 12} /></TableBody></Table>
         ) : loadErr ? (
           <Box sx={{ px: 1.5 }}><LoadError what="closed deals" error={loadErr} onRetry={load} /></Box>
         ) : shown.length === 0 ? (
@@ -140,7 +161,7 @@ export default function ClosedDealsPage() {
           <Table size="small">
             <TableHead>
               <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
-                {['Booking No', 'Deal', 'Outcome', 'Customer', 'Agency', 'Sale', 'Closer', 'Units', 'Value', 'Reason', 'Closed'].map((h) => <TableCell key={h}>{h}</TableCell>)}
+                {['Booking No', 'Deal', 'Outcome', 'Customer', 'Nationality', 'Agency', 'Sale', 'Closer', 'Units', 'Value', 'Reason', 'Closed'].map((h) => <TableCell key={h}>{h}</TableCell>)}
                 {canManage && <TableCell />}
               </TableRow>
             </TableHead>
@@ -151,9 +172,14 @@ export default function ClosedDealsPage() {
                   <TableCell>{d.dealName ?? '—'}</TableCell>
                   <TableCell><Chip size="small" label={statusLabel(d.outcome)} color={statusColor(d.outcome)} variant="outlined" /></TableCell>
                   <TableCell>{d.customerName ?? '—'}</TableCell>
+                  <TableCell>
+                    {d.nationality
+                      ? <Chip size="small" label={d.nationality} variant="outlined" />
+                      : <Typography variant="caption" color="text.disabled">Not set</Typography>}
+                  </TableCell>
                   <TableCell>{d.agencyName ?? '—'}</TableCell>
-                  <TableCell>{d.saleName ?? '—'}</TableCell>
-                  <TableCell>{d.closerName ?? '—'}</TableCell>
+                  <TableCell><PersonChip name={d.saleName} photoUrl={d.salePhotoUrl} /></TableCell>
+                  <TableCell><PersonChip name={d.closerName} photoUrl={d.closerPhotoUrl} /></TableCell>
                   <TableCell align="right">{d.units}</TableCell>
                   <TableCell align="right">{fmtMoney(d.value)}</TableCell>
                   <TableCell><Typography variant="caption" color="text.secondary">{d.reason ?? '—'}</Typography></TableCell>

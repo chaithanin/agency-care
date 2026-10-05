@@ -39,8 +39,21 @@ export class DealsController {
     @Query('to') to?: string,
     @Query('status') status?: string,
     @Query('project') project?: string,
+    @Query('nationality') nationality?: string,
   ) {
-    return this.service.closedDeals(user, { q, owner, agencyId, from, to, status, project });
+    return this.service.closedDeals(user, { q, owner, agencyId, from, to, status, project, nationality });
+  }
+
+  /**
+   * The nationalities actually recorded, for the filter dropdowns (owner, 2026-10-02).
+   *
+   * The field has been stored since September and could never be searched on. The full ISO country
+   * list is already in the web app, but offering two hundred countries when eleven are in use makes
+   * the filter worse, so this returns only what is really there.
+   */
+  @Get('nationalities')
+  nationalities() {
+    return this.service.nationalitiesInUse();
   }
 
   @Post('closed/:id/restore')

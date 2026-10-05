@@ -14,6 +14,7 @@ import {
   TableBody,
   TextField,
   Button,
+  MenuItem,
 } from '@mui/material';
 import { api, errMsg } from '../api/client';
 import { PdfExportButton } from '../utils/pdf';
@@ -22,6 +23,7 @@ import { useT } from '../i18n';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { CardSkeleton } from '../components/Skeletons';
+import PersonChip from '../components/PersonChip';
 import { formatDate, formatMoneyShort } from '../utils/format';
 import { statusIcon } from '../utils/status';
 
@@ -49,8 +51,16 @@ interface LbRow {
   newAgencies: number;
   me: boolean;
 }
+/** One seller's headline figures, for the side-by-side comparison. */
+interface CompareRow {
+  employeeId: string; name: string; code: string; position: string; photoUrl: string | null;
+  visitsDone: number; visitTarget: number; completionPct: number;
+  agencies: number; newAgencies: number; newAgencyTarget: number;
+}
 interface Perf {
   sellers: Seller[];
+  /** Empty unless sellers were picked to compare - the rest of the page is unaffected either way. */
+  compare?: CompareRow[];
   selected: { id: string; name: string; position: string; inTraining: boolean; team: string | null } | null;
   kpis: { visitsDone: number; visitTarget: number; completionPct: number; agencies: number; newAgencies: number; newAgencyTarget: number };
   pipeline: { pass: number; partial: number; none: number; total: number };
@@ -109,6 +119,9 @@ export default function SellerPerformancePage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  // Several sellers compared at once (owner, 2026-10-02) - the most repeated ask in management's
+  // document, on a page that could only ever show one. Picking none leaves the page as it was.
+  const [compareIds, setCompareIds] = useState<string[]>([]);
 
   const [insight, setInsight] = useState<SellerInsight | null>(null);
   const [error, setError] = useState('');
@@ -121,12 +134,13 @@ export default function SellerPerformancePage() {
       const params: Record<string, string> = {};
       if (id) params.employeeId = id;
       if (startDate && endDate) { params.from = startDate; params.to = endDate; }
+      if (compareIds.length) params.employeeIds = compareIds.join(',');
       const r = await api.get('/scheduling/seller-performance', { params });
       setData(r.data);
     } catch (e) {
       setError(errMsg(e));
     }
-  }, [startDate, endDate]);
+  }, [startDate, endDate, compareIds]);
 
   useEffect(() => {
     load(selId);
@@ -422,7 +436,84 @@ export default function SellerPerformancePage() {
               InputLabelProps={{ shrink: true }}
               sx={{ minWidth: 150 }}
             />
+            {/*
+              Compare several sellers (owner, 2026-10-02). Picking nobody leaves this page exactly as
+              it was: one seller's own figures below, and the leaderboard. Picking two or more adds a
+              table above them with the same figures side by side.
+            */}
+            <TextField
+              size="small"
+              select
+              label="Compare sellers"
+              value={compareIds}
+              onChange={(e) => {
+                const v = e.target.value as unknown as string[];
+                setCompareIds(typeof v === 'string' ? (v as string).split(',').filter(Boolean) : v);
+              }}
+              SelectProps={{
+                multiple: true,
+                renderValue: (sel) => {
+                  const picked = sel as string[];
+                  if (!picked.length) return 'Nobody';
+                  return picked.length === 1
+                    ? data.sellers.find((s) => s.id === picked[0])?.name ?? '1 seller'
+                    : `${picked.length} sellers`;
+                },
+              }}
+              sx={{ minWidth: 190 }}
+              helperText={compareIds.length === 1 ? 'Pick one more to compare' : undefined}
+            >
+              {data.sellers.map((s) => (
+                <MenuItem key={s.id} value={s.id}>{s.name} ({s.code})</MenuItem>
+              ))}
+            </TextField>
           </Stack>
+
+          {/* The comparison itself. Shown only once there is something to compare. */}
+          {(data.compare?.length ?? 0) >= 2 && (
+            <Paper variant="outlined" sx={{ mb: 2, overflowX: 'auto' }}>
+              <Stack direction="row" alignItems="center" spacing={1} sx={{ p: 1.5, pb: 0.5 }}>
+                <Typography variant="subtitle2" fontWeight={700}>
+                  Comparing {data.compare!.length} sellers
+                </Typography>
+                <Box sx={{ flexGrow: 1 }} />
+                <Button size="small" onClick={() => setCompareIds([])}>Clear</Button>
+              </Stack>
+              <Typography variant="caption" color="text.secondary" sx={{ px: 1.5, pb: 1, display: 'block' }}>
+                Same period and same targets as the single-seller figures below.
+              </Typography>
+              <Table size="small">
+                <TableHead>
+                  <TableRow sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
+                    <TableCell>Seller</TableCell>
+                    <TableCell align="right">Visits done</TableCell>
+                    <TableCell align="right">Target</TableCell>
+                    <TableCell align="right">Completion</TableCell>
+                    <TableCell align="right">Agencies</TableCell>
+                    <TableCell align="right">New agencies</TableCell>
+                    <TableCell align="right">New target</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {data.compare!.map((c) => (
+                    <TableRow key={c.employeeId} hover>
+                      <TableCell><PersonChip name={c.name} sub={c.code} photoUrl={c.photoUrl} bold /></TableCell>
+                      <TableCell align="right" sx={{ fontWeight: 700 }}>{c.visitsDone}</TableCell>
+                      <TableCell align="right">{c.visitTarget}</TableCell>
+                      <TableCell align="right">
+                        <Chip size="small" variant="outlined"
+                          color={c.completionPct >= 100 ? 'success' : c.completionPct >= 50 ? 'warning' : 'default'}
+                          label={`${c.completionPct}%`} />
+                      </TableCell>
+                      <TableCell align="right">{c.agencies}</TableCell>
+                      <TableCell align="right">{c.newAgencies}</TableCell>
+                      <TableCell align="right">{c.newAgencyTarget}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </Paper>
+          )}
 
           {/* Result count */}
           <Typography variant="caption" color="text.secondary" sx={{ mb: 1.5, display: 'block' }}>

@@ -380,7 +380,7 @@ export class SchedulingService {
   }
 
   // ===== Seller Performance Dashboard (ตาม mockup) =====
-  async sellerPerformance(employeeId?: string, year?: number, month?: number, from?: string, to?: string) {
+  async sellerPerformance(employeeId?: string, year?: number, month?: number, from?: string, to?: string, employeeIds?: string[]) {
     const { y, m, gte, lt } = this.ym(year, month, from, to);
     const sellers = await this.prisma.employee.findMany({
       where: { isActive: true, position: { in: ['sales', 'closer'] } },
@@ -474,6 +474,44 @@ export class SchedulingService {
       };
     });
 
+    /**
+     * Several sellers side by side (owner, 2026-10-02 - stage 2).
+     *
+     * "See several sellers at once" is the single most repeated ask in management's document, and
+     * this page could only ever show one. Everything above is untouched: the chosen seller's own
+     * figures, the week strip and the leaderboard all behave exactly as before. This is an extra
+     * block, empty unless someone asks for it, so nothing that reads this endpoint today changes.
+     *
+     * The targets are the same ones the single view uses - the seller's monthly plan if they have
+     * one, otherwise the rule of two visits per agency - so a figure means the same thing whether
+     * it is read here or on its own.
+     */
+    const compareIds = (employeeIds ?? []).filter((id) => sellers.some((s) => s.id === id));
+    let compare: {
+      employeeId: string; name: string; code: string; position: string; photoUrl: string | null;
+      visitsDone: number; visitTarget: number; completionPct: number;
+      agencies: number; newAgencies: number; newAgencyTarget: number;
+    }[] = [];
+    if (compareIds.length) {
+      compare = compareIds.map((id) => {
+        const s = sellers.find((x) => x.id === id)!;
+        const p = planMap.get(id);
+        const done = doneMap.get(id) || 0;
+        const ags = assignMap.get(id) || 0;
+        const target = p?.visitTarget ?? ags * RULES.VISITS_PER_AGENCY;
+        return {
+          employeeId: id, name: s.name, code: s.code, position: s.position,
+          photoUrl: s.user?.photoUrl ?? null,
+          visitsDone: done,
+          visitTarget: target,
+          completionPct: target ? Math.round((done / target) * 100) : 0,
+          agencies: ags,
+          newAgencies: addedMap.get(id) || 0,
+          newAgencyTarget: p?.newAgencyTarget ?? RULES.NEW_AGENCY_TARGET,
+        };
+      });
+    }
+
     return {
       sellers,
       selected: { id: sel.id, name: sel.name, code: sel.code, position: sel.position, inTraining: sel.inTraining, team: sel.team?.name ?? null },
@@ -489,6 +527,7 @@ export class SchedulingService {
       pipeline,
       week,
       leaderboard,
+      compare,
     };
   }
 

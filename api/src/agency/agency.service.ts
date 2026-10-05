@@ -241,6 +241,9 @@ export class AgencyService {
       },
       select: {
         id: true, code: true, name: true, zone: true, tier: true, isFocus: true,
+        // nationality (owner, 2026-10-02): management asked to search this list by seller, agency,
+        // nationality or grade. The other three were there; this one was never returned.
+        nationality: true,
         gradeRelationship: true, lastVisitAt: true, phone: true,
         assignments: { where: { isActive: true }, select: { employee: { select: { id: true, name: true } } } },
         visitPlans: { where: { status: 'done' }, orderBy: { planDate: 'desc' }, take: 1, select: { planDate: true } },
@@ -254,6 +257,7 @@ export class AgencyService {
       const daysSince = last ? Math.floor((now - new Date(last).getTime()) / 86400000) : null;
       return {
         id: a.id, code: a.code, name: a.name, zone: a.zone, tier: a.tier,
+        nationality: a.nationality,
         grade: a.gradeRelationship, isFocus: a.isFocus, phone: a.phone,
         sellers: a.assignments.map((x) => x.employee.name),
         lastContact: last, daysSince,

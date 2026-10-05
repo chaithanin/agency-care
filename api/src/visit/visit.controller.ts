@@ -105,10 +105,13 @@ export class VisitController {
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('employeeId') employeeId?: string,
+    /** Several people at once, comma separated (owner, 2026-10-02). Scoping is unchanged. */
+    @Query('employeeIds') employeeIds?: string,
     @Query('actionType') actionType?: string,
     @Query('status') status?: string,
   ) {
-    return this.service.listPlans(user, { date, from, to, employeeId, actionType, status });
+    const ids = (employeeIds ?? '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 20);
+    return this.service.listPlans(user, { date, from, to, employeeId, employeeIds: ids, actionType, status });
   }
 
   @Get('plans/:id')
