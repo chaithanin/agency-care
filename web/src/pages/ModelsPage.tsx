@@ -30,6 +30,7 @@ import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
+import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
 import { toast } from '../components/toast';
 
 interface Model {
@@ -79,7 +80,12 @@ export default function ModelsPage() {
     load();
     api.get('/agencies').then((r) => setAgencies(r.data)).catch(() => {});
   }, []);
-  const pg = usePagination(rows, 'models');
+  // Filtering before paging, so the box searches every model and not just the page on screen.
+  const { query, setQuery, filter, active: searching } = useTextFilter<Model>(
+    (m) => [m.code, m.name, m.category, m.status, m.currentAgency?.name, m.currentAgency?.code],
+  );
+  const shown = filter(rows);
+  const pg = usePagination(shown, 'models');
 
   const save = async () => {
     if (saving) return;
@@ -160,6 +166,14 @@ export default function ModelsPage() {
         </Button>
       </Stack>
 
+      <Stack direction="row" spacing={1} alignItems="center" mb={1.5} flexWrap="wrap" useFlexGap>
+        <SearchField value={query} onChange={setQuery}
+          placeholder="Search code, name, type or where it is" width={320} />
+        {searching && (
+          <Typography variant="caption" color="text.secondary">{shown.length} of {rows.length}</Typography>
+        )}
+      </Stack>
+
       {loadError && <LoadError what="models" error={loadError} onRetry={load} />}
       <Paper sx={{ overflowX: 'auto', display: loadError ? 'none' : undefined }}>
         <Table size="small">
@@ -182,6 +196,9 @@ export default function ModelsPage() {
                     createLabel={t('m.add')} onCreate={() => setOpen(true)} />
                 </TableCell>
               </TableRow>
+            )}
+            {!loading && rows.length > 0 && shown.length === 0 && (
+              <NoMatchRow query={query} cols={6} what="model" onClear={() => setQuery('')} />
             )}
             {pg.pageRows.map((m) => (
               <TableRow key={m.id}>

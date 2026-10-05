@@ -96,3 +96,41 @@ describe('what the search box matches', () => {
     expect(makeFilter(fields, '  anna   010  ')(ROWS).map((r) => r.code)).toEqual(['C-010']);
   });
 });
+
+/**
+ * The two empty states a list can be in, which the pages must tell apart.
+ *
+ * Every page using the box now has to answer two different questions with two different sentences:
+ * "there is nothing here" and "there is something here but nothing matches what you typed". Telling
+ * someone a list is empty when it is not is the worse of the two mistakes, because they stop
+ * looking. The distinction is only ever (source length, filtered length), so it is pinned here.
+ */
+describe('telling an empty list from a search that found nothing', () => {
+  const state = (source: Row[], query: string) => {
+    const shown = makeFilter(fields, query)(source);
+    if (source.length === 0) return 'empty';
+    if (shown.length === 0) return 'no-match';
+    return 'rows';
+  };
+
+  it('no records at all is "empty", whatever was typed', () => {
+    expect(state([], '')).toBe('empty');
+    expect(state([], 'anna')).toBe('empty');
+  });
+
+  it('records that none of them match is "no-match", never "empty"', () => {
+    expect(state(ROWS, 'zzz')).toBe('no-match');
+  });
+
+  it('a matching query is neither', () => {
+    expect(state(ROWS, 'anna')).toBe('rows');
+    expect(state(ROWS, '')).toBe('rows');
+  });
+
+  it('a query that matches nothing does not become "empty" as rows are removed, until none are left', () => {
+    // One record left that does not match is still "no-match" — the page must keep offering the way
+    // back rather than switching to "add your first one".
+    expect(state([ROWS[1]], 'anna')).toBe('no-match');
+    expect(state([], 'anna')).toBe('empty');
+  });
+});

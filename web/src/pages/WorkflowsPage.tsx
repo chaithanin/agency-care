@@ -13,6 +13,7 @@ import { api, errMsg } from '../api/client';
 import { statusColor } from '../utils/status';
 import { formatDate } from '../utils/format';
 import EmptyState from '../components/EmptyState';
+import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
 import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
@@ -72,7 +73,21 @@ export default function WorkflowsPage() {
     finally { setLoading(false); }
   };
   useEffect(() => { load(); }, []);
-  const instPg = usePagination(instances, 'workflows.instances');
+
+  const empName = (id?: string) => employees.find(e => e.id === id)?.name ?? '—';
+
+  // Each tab searches its own list: a single box would have to mean different things depending on
+  // which tab is open. Both filter before paging.
+  const tplFilter = useTextFilter<Template>(
+    (t) => [t.name, t.description, t.category, ...t.steps.map((st) => st.title)],
+  );
+  const shownTemplates = tplFilter.filter(templates);
+
+  const instFilter = useTextFilter<Instance>(
+    (i) => [i.name, i.entityType, i.status, empName(i.assignedToId), ...i.tasks.map((tk) => tk.title)],
+  );
+  const shownInstances = instFilter.filter(instances);
+  const instPg = usePagination(shownInstances, 'workflows.instances');
 
   const saveTemplate = async () => {
     if (saving) return;
@@ -106,8 +121,6 @@ export default function WorkflowsPage() {
     finally { setSaving(false); }
   };
 
-  const empName = (id?: string) => employees.find(e => e.id === id)?.name ?? '—';
-
   return (
     <Box>
       <Stack direction="row" alignItems="center" spacing={1} mb={2}>
@@ -124,7 +137,17 @@ export default function WorkflowsPage() {
 
       {tab === 0 && !loadError && (
         <Box>
-          <Button variant="contained" startIcon={<AddIcon />} onClick={() => { setDialogError(''); setTplOpen(true); }} sx={{ mb: 2 }}>Create Template</Button>
+          <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 2 }} flexWrap="wrap" useFlexGap>
+            <Button variant="contained" startIcon={<AddIcon />} onClick={() => { setDialogError(''); setTplOpen(true); }}>Create Template</Button>
+            <Box flexGrow={1} />
+            <SearchField value={tplFilter.query} onChange={tplFilter.setQuery}
+              placeholder="Search template, category or step" width={300} />
+            {tplFilter.active && (
+              <Typography variant="caption" color="text.secondary">
+                {shownTemplates.length} of {templates.length}
+              </Typography>
+            )}
+          </Stack>
           <Stack spacing={1.5}>
             {loading && <Paper><ListSkeleton rows={3} /></Paper>}
             {!loading && templates.length === 0 && (
@@ -133,7 +156,13 @@ export default function WorkflowsPage() {
                   createLabel="Create Template" onCreate={() => { setDialogError(''); setTplOpen(true); }} />
               </Paper>
             )}
-            {templates.map(t => (
+            {!loading && templates.length > 0 && shownTemplates.length === 0 && (
+              <Paper>
+                <EmptyState title={`No template matches “${tplFilter.query}”`}
+                  message="The search looks at the template name, its description, its category and the title of every step." />
+              </Paper>
+            )}
+            {shownTemplates.map(t => (
               <Paper key={t.id} sx={{ p: 2 }}>
                 <Stack direction="row" justifyContent="space-between" alignItems="center">
                   <Box>
@@ -158,12 +187,28 @@ export default function WorkflowsPage() {
         </Box>
       )}
 
-      {tab === 1 && !loadError && (isMobile ? (
+      {tab === 1 && !loadError && (<>
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }} flexWrap="wrap" useFlexGap>
+          <SearchField value={instFilter.query} onChange={instFilter.setQuery}
+            placeholder="Search workflow, assignee, entity or step" width={320} />
+          {instFilter.active && (
+            <Typography variant="caption" color="text.secondary">
+              {shownInstances.length} of {instances.length}
+            </Typography>
+          )}
+        </Stack>
+        {isMobile ? (
         <Stack spacing={1}>
           {loading && <Paper variant="outlined"><ListSkeleton rows={4} /></Paper>}
           {!loading && instances.length === 0 && (
             <Paper variant="outlined">
               <EmptyState title="No active workflows yet" message="Run a template from the Templates tab to start one." />
+            </Paper>
+          )}
+          {!loading && instances.length > 0 && shownInstances.length === 0 && (
+            <Paper variant="outlined">
+              <EmptyState title={`No workflow matches “${instFilter.query}”`}
+                message="The search looks at the workflow name, its assignee, its entity, its status and the title of every step." />
             </Paper>
           )}
           {instPg.pageRows.map(inst => (
@@ -219,6 +264,10 @@ export default function WorkflowsPage() {
                   <EmptyState title="No active workflows yet" message="Run a template from the Templates tab to start one." />
                 </TableCell></TableRow>
               )}
+              {!loading && instances.length > 0 && shownInstances.length === 0 && (
+                <NoMatchRow query={instFilter.query} cols={6} what="workflow"
+                  onClear={() => instFilter.setQuery('')} />
+              )}
               {instPg.pageRows.map(inst => (
                 <TableRow key={inst.id} hover>
                   <TableCell><Typography fontWeight={600}>{inst.name}</Typography></TableCell>
@@ -248,7 +297,7 @@ export default function WorkflowsPage() {
           </Table>
           <TablePager {...instPg.pager} />
         </Paper>
-      ))}
+      )}</>)}
 
       {/* Template editor */}
       <Dialog open={tplOpen} onClose={() => setTplOpen(false)} maxWidth="sm" fullWidth>

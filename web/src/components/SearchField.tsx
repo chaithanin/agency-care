@@ -1,7 +1,10 @@
 import { useMemo, useState } from 'react';
-import { IconButton, InputAdornment, TextField, Tooltip } from '@mui/material';
+import {
+  Box, Button, IconButton, InputAdornment, TableCell, TableRow, TextField, Tooltip, Typography,
+} from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
 import ClearIcon from '@mui/icons-material/Clear';
+import SearchOffIcon from '@mui/icons-material/SearchOff';
 
 /**
  * One search box, and one way of matching (owner, stage 2 of the 137 requests).
@@ -77,5 +80,35 @@ export default function SearchField({
         ) : undefined,
       }}
     />
+  );
+}
+
+/**
+ * The row to show when the list has records but the query matches none of them.
+ *
+ * Without it the table body is simply empty, which reads like "there is nothing here" rather than
+ * "nothing here matches what you typed" — two very different things to tell someone looking for a
+ * record they are sure exists. The counter next to the box says "0 of 37"; this says it where the
+ * person is actually looking, and gives them the way back.
+ */
+export function NoMatchRow({ query, cols, what = 'row', onClear }: {
+  query: string;
+  cols: number;
+  /** Singular noun for the records in this table: "agency", "request", "task". */
+  what?: string;
+  onClear: () => void;
+}) {
+  return (
+    <TableRow>
+      <TableCell colSpan={cols} sx={{ py: 5, textAlign: 'center', borderBottom: 'none' }}>
+        <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
+          <SearchOffIcon sx={{ fontSize: 34, color: 'text.disabled' }} />
+          <Typography variant="body2" color="text.secondary">
+            No {what} matches “{query}”
+          </Typography>
+          <Button size="small" onClick={onClear}>Clear search</Button>
+        </Box>
+      </TableCell>
+    </TableRow>
   );
 }

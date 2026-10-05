@@ -8,6 +8,7 @@ import ReceiptLongIcon from '@mui/icons-material/ReceiptLong';
 import { api, errMsg } from '../api/client';
 import { useRegisterExport } from '../context/ExportContext';
 import EmptyState from '../components/EmptyState';
+import SearchField, { useTextFilter } from '../components/SearchField';
 import LoadError from '../components/LoadError';
 import TablePager from '../components/TablePager';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
@@ -66,16 +67,23 @@ export default function VenioExpensePage() {
 
   useEffect(() => { load(); }, [load]);
 
-  const total = rows.reduce((s, r) => s + (r.total || 0), 0);
-  const pg = usePagination(rows, 'venio-expenses');
+  // Filtering before paging, and the count, the total and the export all read the filtered list:
+  // a header saying "Items (180) Total 2.4M" above four visible rows would describe a different
+  // list from the one on screen.
+  const { query, setQuery, filter, active: searching } = useTextFilter<Expense>(
+    (r) => [r.no, r.name, r.position, r.subject, r.description, r.status],
+  );
+  const shown = filter(rows);
+  const total = shown.reduce((s, r) => s + (r.total || 0), 0);
+  const pg = usePagination(shown, 'venio-expenses');
 
   useRegisterExport(
     {
       title: `Expense (Venio) ${from} → ${to}`,
       columns: ['No.', 'Name', 'Position', 'Subject', 'Transaction Date', 'Description', 'Total', 'Status'],
-      rows: rows.map((r) => [r.no, r.name, r.position, r.subject, exportDate(r.transactionDate), r.description, exportMoney(r.total), r.status]),
+      rows: shown.map((r) => [r.no, r.name, r.position, r.subject, exportDate(r.transactionDate), r.description, exportMoney(r.total), r.status]),
     },
-    [rows, from, to],
+    [shown, from, to],
   );
 
   return (
@@ -88,6 +96,8 @@ export default function VenioExpensePage() {
         <Stack direction="row" spacing={1} alignItems="center">
           <TextField size="small" type="date" label="From" InputLabelProps={{ shrink: true }} value={from} onChange={(e) => setFrom(e.target.value)} />
           <TextField size="small" type="date" label="To" InputLabelProps={{ shrink: true }} value={to} onChange={(e) => setTo(e.target.value)} />
+          <SearchField value={query} onChange={setQuery}
+            placeholder="Search no., name, subject or status" width={300} />
           <Button size="small" variant="outlined" startIcon={<RefreshIcon />} onClick={load} disabled={loading}>Load</Button>
         </Stack>
       </Stack>
@@ -103,13 +113,19 @@ export default function VenioExpensePage() {
 
       <Paper sx={{ borderRadius: 4, overflow: 'hidden' }}>
         <Box sx={{ p: 1.5, borderBottom: '1px solid', borderColor: 'divider', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Typography fontWeight={700}>Items ({rows.length})</Typography>
+          <Typography fontWeight={700}>
+            Items ({shown.length}{searching ? ` of ${rows.length}` : ''})
+          </Typography>
           <Typography variant="body2" color="text.secondary">Total <b>{money(total)}</b></Typography>
         </Box>
         {loading ? (
           isMobile ? <ListSkeleton rows={5} /> : <Table size="small"><TableBody><TableSkeleton cols={7} /></TableBody></Table>
         ) : err ? null : rows.length === 0 ? (
           <EmptyState title="No Venio expenses in this range" message="Try a wider From / To date range, then press Load." />
+        ) : shown.length === 0 ? (
+          // There ARE expenses in the range; none match the text. Widening the dates would not help.
+          <EmptyState title={`No expense matches “${query}”`}
+            message="The search looks at number, name, position, subject, description and status." />
         ) : isMobile ? (
           <>
           <Stack spacing={1} sx={{ p: 1.5 }}>
