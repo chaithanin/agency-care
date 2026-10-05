@@ -10,6 +10,7 @@ import { api, errMsg } from '../api/client';
 import { leadRegistration, REGISTRATION_FIELDS } from '../utils/leadRegistration';
 import { exportTableToPdf } from '../utils/exportPdf';
 import EmptyState from '../components/EmptyState';
+import SearchField, { useTextFilter } from '../components/SearchField';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
@@ -63,8 +64,16 @@ export default function LeadsRegistrationReportPage() {
     return { total, complete, incomplete: total - complete, byMissing };
   }, [enriched]);
 
-  const shown = enriched.filter((l) =>
+  // The three buttons narrow by registration state; this narrows by text. Both run over every lead
+  // the report loaded - the loader pages through all of them, so this searches the whole report and
+  // not a first page of 200.
+  const { query, setQuery, filter: byText, active: searching } = useTextFilter<typeof enriched[number]>(
+    (l) => [l.name, l.phone, l.mobile, l.email, l.nationalId, l.leadType, l.source, l.ownerName,
+      ...l.reg.missing],
+  );
+  const byState = enriched.filter((l) =>
     filter === 'all' ? true : filter === 'complete' ? l.reg.complete : !l.reg.complete);
+  const shown = byText(byState);
 
   const contact = (l: Lead) => l.phone || l.mobile || l.email || '';
 
@@ -124,6 +133,16 @@ export default function LeadsRegistrationReportPage() {
             <ToggleButton value="complete">Registered ({summary.complete})</ToggleButton>
           </ToggleButtonGroup>
 
+          <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }} flexWrap="wrap" useFlexGap>
+            <SearchField value={query} onChange={setQuery}
+              placeholder="Search lead, contact, source, owner or missing field" width={360} />
+            {searching && (
+              <Typography variant="caption" color="text.secondary">
+                {shown.length} of {byState.length}
+              </Typography>
+            )}
+          </Stack>
+
           <TableContainer component={Paper} variant="outlined" sx={{ overflowX: 'auto' }}>
             <Table size="small" sx={{ '& th': { fontWeight: 700, whiteSpace: 'nowrap' } }}>
               <TableHead>
@@ -159,9 +178,13 @@ export default function LeadsRegistrationReportPage() {
                 ))}
                 {shown.length === 0 && (
                   <TableRow><TableCell colSpan={7} sx={{ p: 0 }}>
-                    {summary.total > 0
-                      ? <EmptyState title="No matching leads" message="No leads are in this group. Pick another filter above." onCreate={() => setFilter('all')} createLabel="Show all" />
-                      : <EmptyState title="No leads yet" message="Leads registered on the Lead Registration page appear in this report." />}
+                    {summary.total === 0
+                      ? <EmptyState title="No leads yet" message="Leads registered on the Lead Registration page appear in this report." />
+                      : byState.length === 0
+                        ? <EmptyState title="No matching leads" message="No leads are in this group. Pick another filter above." onCreate={() => setFilter('all')} createLabel="Show all" />
+                        : <EmptyState title={`No lead matches “${query}”`}
+                            message="The search looks at the name, every contact detail, the lead type, the source, the owner and the names of the missing fields."
+                            onCreate={() => setQuery('')} createLabel="Clear search" />}
                   </TableCell></TableRow>
                 )}
               </TableBody>

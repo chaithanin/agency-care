@@ -24,6 +24,7 @@ import { statusColor, statusLabel } from '../utils/status';
 import { formatDate, formatDateTime } from '../utils/format';
 import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
+import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
 import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
@@ -132,6 +133,13 @@ export default function BroadcastPage() {
   const [stats, setStats] = useState<Stats | null>(null);
   const [broadcasts, setBroadcasts] = useState<Broadcast[]>([]);
   const [templates, setTemplates] = useState<Template[]>([]);
+  // Only the History tab gets a box. The Dashboard tab shows the six most recent as cards, where a
+  // search would be furniture, and Contacts is its own component with its own filters.
+  const { query, setQuery, filter: byText, active: searching } = useTextFilter<Broadcast>(
+    (b) => [b.title, b.content, b.type, b.priority, b.status, b.createdBy?.name,
+      b.approvedBy?.name, b.recipientType, b.audienceType],
+  );
+  const shownBroadcasts = byText(broadcasts);
   const [employees, setEmployees] = useState<Employee[]>([]);
   // New Announcement goes through the 4-step wizard; the dialog below still handles Edit.
   const [wizardOpen, setWizardOpen] = useState(false);
@@ -473,6 +481,14 @@ export default function BroadcastPage() {
                 {STATUSES.map((k) => <MenuItem key={k} value={k}>{statusLabel(k)}</MenuItem>)}
               </Select>
             </FormControl>
+            <SearchField value={query} onChange={setQuery}
+              placeholder="Search title, message, sender or status" width={320} />
+            {searching && (
+              <Typography variant="caption" color="text.secondary">
+                {shownBroadcasts.length} of {broadcasts.length}
+              </Typography>
+            )}
+            {/* The PDF prints the table as rendered, so it already follows both filters. */}
             <ExportPdfButton tableId="broadcast-table" filename="broadcasts" title="Broadcast" size="small" />
           </Stack>
           {loadErr ? <LoadError what="send history" error={loadErr} onRetry={loadAll} /> : (
@@ -494,7 +510,9 @@ export default function BroadcastPage() {
                       ? <EmptyState title="No matching announcements" message="Nothing has this status. Clear the Status filter to see all announcements." />
                       : <EmptyState icon={<History />} title="No announcements sent yet" message="Announcements you create and send will be listed here with their delivery and read stats." />}
                   </TableCell></TableRow>
-                ) : broadcasts.map(b => (
+                ) : shownBroadcasts.length === 0 ? (
+                  <NoMatchRow query={query} cols={9} what="announcement" onClear={() => setQuery('')} />
+                ) : shownBroadcasts.map(b => (
                   <TableRow key={b.id} hover sx={{ cursor: 'pointer' }} onClick={() => loadDetail(b.id)}>
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>
                       {formatDate(b.createdAt)}

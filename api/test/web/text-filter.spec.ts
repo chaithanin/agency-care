@@ -134,3 +134,52 @@ describe('telling an empty list from a search that found nothing', () => {
     expect(state([], 'anna')).toBe('empty');
   });
 });
+
+/**
+ * Three empty states, on the pages that have a tab or a group filter as well as the box.
+ *
+ * Leave (tabs), the Leads Registration Report (all / incomplete / registered), Help Requests
+ * (status chips) and the Site Visit Report (a filter panel) can each be empty for a THIRD reason:
+ * the group itself is empty. Each reason points somewhere different — add the first record, switch
+ * group, or clear the text — so the page has to pick the right one rather than showing whichever
+ * message it had first. The order matters: widest cause first.
+ */
+describe('three empty states: no records, empty group, no text match', () => {
+  const state = (source: Row[], inGroup: (r: Row) => boolean, query: string) => {
+    const group = source.filter(inGroup);
+    const shown = makeFilter(fields, query)(group);
+    if (source.length === 0) return 'no-records';
+    if (group.length === 0) return 'empty-group';
+    if (shown.length === 0) return 'no-match';
+    return 'rows';
+  };
+  const hasPhone = (r: Row) => !!r.phone;
+  const everything = () => true;
+  const nothing = () => false;
+
+  it('an empty source is "no-records" whatever the group or the query', () => {
+    expect(state([], everything, '')).toBe('no-records');
+    expect(state([], nothing, 'anna')).toBe('no-records');
+  });
+
+  it('records that the group excludes is "empty-group", not "no-match"', () => {
+    // Telling someone to clear a search they did not type sends them looking in the wrong place.
+    expect(state(ROWS, nothing, '')).toBe('empty-group');
+    expect(state(ROWS, nothing, 'anna')).toBe('empty-group');
+  });
+
+  it('a non-empty group that the text empties is "no-match", not "empty-group"', () => {
+    expect(state(ROWS, hasPhone, 'zzz')).toBe('no-match');
+  });
+
+  it('the group and the text both matching is "rows"', () => {
+    expect(state(ROWS, hasPhone, 'anna')).toBe('rows');
+    expect(state(ROWS, everything, '')).toBe('rows');
+  });
+
+  it('the text narrowing a group to nothing is still about the text, even when the group is one row', () => {
+    const onlyBob = (r: Row) => r.name.startsWith('Bob');
+    expect(state(ROWS, onlyBob, 'anna')).toBe('no-match');
+    expect(state(ROWS, onlyBob, 'bob')).toBe('rows');
+  });
+});
