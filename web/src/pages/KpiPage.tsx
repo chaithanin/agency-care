@@ -42,6 +42,8 @@ import { useT } from '../i18n';
 import { useAuth } from '../auth/AuthContext';
 import { ddmmyy } from '../utils/exportName';
 import EmptyState from '../components/EmptyState';
+import PersonChip from '../components/PersonChip';
+import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import LoadError from '../components/LoadError';
 import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
 import { formatDate, formatMoney } from '../utils/format';
@@ -241,6 +243,9 @@ function TeamKpiTable({
   canSetTarget?: boolean;
   onSetTarget?: (r: TeamKpiRow) => void;
 }) {
+  // The rows already carry `employeeId`, so the photo is a lookup rather than a change to the KPI
+  // payload. The hook shares one request across every table on the page and falls back to initials.
+  const photos = useStaffPhotos();
   const { t } = useT();
   const isMobile = useMediaQuery('(max-width:600px)');
   // Drill-down modal (click a number → view the actual records)
@@ -303,10 +308,8 @@ function TeamKpiTable({
           return (
             <Paper key={r.employeeId ?? idx} variant="outlined" sx={{ p: 1.5 }}>
               <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
-                <Box>
-                  <Typography variant="body2" fontWeight={700}>{r.employee?.name ?? '—'}</Typography>
-                  <Typography variant="caption" color="text.secondary">{r.employee?.code ?? ''}</Typography>
-                </Box>
+                <PersonChip name={r.employee?.name} sub={r.employee?.code}
+                  photoUrl={photos.byEmployee[r.employeeId]} size={32} bold />
                 <Chip size="small" label={`${r.visitRate}%`} color={visitColor} />
               </Stack>
               <Stack spacing={0.5} mt={1}>
@@ -378,10 +381,8 @@ function TeamKpiTable({
             return (
               <TableRow key={r.employeeId ?? idx}>
                 <TableCell>
-                  {r.employee?.name ?? '—'}
-                  <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 0.5 }}>
-                    ({r.employee?.code ?? ''})
-                  </Typography>
+                  <PersonChip name={r.employee?.name} sub={r.employee?.code}
+                    photoUrl={photos.byEmployee[r.employeeId]} bold />
                 </TableCell>
                 <TableCell align="center">
                   <Stack spacing={0.25} alignItems="center">

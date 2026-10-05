@@ -12,6 +12,8 @@ import CloseRoundedIcon from '@mui/icons-material/Close';
 import { api, errMsg } from '../api/client';
 import { officeVisitsApi, OfficeVisit, purposeLabel, channelLabel } from '../api/officeVisits';
 import MonthCalendar from '../components/MonthCalendar';
+import PersonChip from '../components/PersonChip';
+import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
 import ViewListIcon from '@mui/icons-material/ViewList';
 import { exportCsv } from '../utils/csvExport';
@@ -51,6 +53,8 @@ function PicVisitModal({ pic, purpose, period, visits, onClose }: {
   const [loading, setLoading] = useState(false);
   const [loadErr, setLoadErr] = useState('');
   const [retry, setRetry] = useState(0);
+  // Office-visit sales are resolved through `user.findMany` on the server, so these are user ids.
+  const photos = useStaffPhotos();
   useEffect(() => {
     if (!selId) { setV(null); return; }
     setLoading(true);
@@ -123,7 +127,19 @@ function PicVisitModal({ pic, purpose, period, visits, onClose }: {
             <SummaryRow label="Customer" value={v.customerName} />
             <SummaryRow label="Type" value={purposeLabel(v.purpose)} />
             <SummaryRow label="Agency" value={v.agencyName} />
-            <SummaryRow label="Sales" value={v.saleNames?.length ? v.saleNames.join(', ') : v.saleName} />
+            <SummaryRow label="Sales" value={(() => {
+              const ids = v.saleIds?.length ? v.saleIds : (v.saleId ? [v.saleId] : []);
+              const names = v.saleNames?.length ? v.saleNames : (v.saleName ? [v.saleName] : []);
+              if (!names.length) return undefined;
+              return (
+                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                  {names.map((n, i) => (
+                    <PersonChip key={`${ids[i] ?? n}-${i}`} name={n}
+                      photoUrl={ids[i] ? photos.byUser[ids[i]!] : undefined} />
+                  ))}
+                </Stack>
+              );
+            })()} />
             <SummaryRow label="New / Old" value={v.customerKind === 'new' ? 'New Customer' : v.customerKind === 'existing' ? 'Old Customer' : undefined} />
             <SummaryRow label="Online Channel" value={v.onlineChannel ? channelLabel(v.onlineChannel) : undefined} />
             <SummaryRow label="Discussion Topics" value={v.note} />

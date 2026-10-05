@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  Drawer, Box, Typography, Avatar, Chip, Stack, Divider, IconButton, CircularProgress, Paper, Button, TextField,
+  Drawer, Box, Typography, Chip, Stack, Divider, IconButton, CircularProgress, Paper, Button, TextField,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import PlaceIcon from '@mui/icons-material/Place';
@@ -11,6 +11,8 @@ import { api, errMsg } from '../api/client';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDateTime } from '../utils/format';
 import LoadError from './LoadError';
+import PersonChip from './PersonChip';
+import { useStaffPhotos } from '../hooks/useStaffPhotos';
 
 // "pending" on an activity means the plan hasn't been made yet — keep that wording.
 const activityStatusLabel = (s: string) => (s === 'pending' ? 'Pending Plan' : s === 'pending_checkin' ? 'Pending Check-in' : statusLabel(s));
@@ -21,6 +23,7 @@ export default function ActivityDetailDialog({ activityId, onClose }: { activity
   const [kind, setKind] = useState<'visit' | 'task' | 'appointment' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  const photos = useStaffPhotos();
 
   useEffect(() => {
     if (!activityId) { setData(null); return; }
@@ -35,6 +38,10 @@ export default function ActivityDetailDialog({ activityId, onClose }: { activity
   }, [activityId, reload]);
 
   const open = !!activityId;
+  // A visit plan carries `employee`, a task carries `assignedTo`; both relations are Employee, so
+  // one lookup serves either. An appointment may carry neither, and then the chip shows initials.
+  const staff = data?.employee ?? data?.assignedTo ?? null;
+  const staffPhoto = staff?.id ? photos.byEmployee[staff.id] : undefined;
   const agency = data?.agency ?? {};
   const checkin = data?.checkin ?? {};
   const status = data?.status ?? '';
@@ -57,12 +64,11 @@ export default function ActivityDetailDialog({ activityId, onClose }: { activity
             {status && <Chip size="small" color={statusColor(status)} label={activityStatusLabel(status)} sx={{ mt: 1 }} />}
 
             {/* Staff */}
-            {(data.employee?.name || data.assignedTo?.name) && (
-              <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 2 }}>
-                <Avatar sx={{ width: 36, height: 36 }}>{(data.employee?.name ?? data.assignedTo?.name ?? '').slice(0, 2).toUpperCase()}</Avatar>
-                <Box><Typography variant="body2" fontWeight={700}>{data.employee?.name ?? data.assignedTo?.name}</Typography>
-                  <Typography variant="caption" color="text.secondary">{data.employee?.position ?? 'Staff'}</Typography></Box>
-              </Stack>
+            {staff?.name && (
+              <Box sx={{ mt: 2 }}>
+                <PersonChip name={staff.name} sub={data.employee?.position ?? 'Staff'}
+                  photoUrl={staffPhoto} size={36} bold />
+              </Box>
             )}
 
             {/* Description */}
@@ -113,8 +119,8 @@ export default function ActivityDetailDialog({ activityId, onClose }: { activity
               <Stack direction="row" justifyContent="flex-end" sx={{ mt: 1 }}><Button size="small" variant="contained" disabled>Comment</Button></Stack>
               <Divider sx={{ my: 1 }} />
               <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
-                <Avatar sx={{ width: 28, height: 28, fontSize: 11 }}>{(data.employee?.name ?? '').slice(0, 2).toUpperCase()}</Avatar>
-                <Box><Typography variant="caption" fontWeight={700}>{data.employee?.name ?? data.assignedTo?.name ?? 'Staff'}</Typography>
+                <PersonChip name={staff?.name ?? 'Staff'} photoUrl={staffPhoto} size={28} dense />
+                <Box><Typography variant="caption" fontWeight={700}>{staff?.name ?? 'Staff'}</Typography>
                   <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>Created a new plan</Typography>
                   <Typography variant="body2">{data.note ?? data.description ?? ''}</Typography></Box>
               </Stack>
