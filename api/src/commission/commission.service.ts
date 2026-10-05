@@ -4,6 +4,7 @@ import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { RequestUser } from '../common/current-user.decorator';
 import { assertCanSeeDeal, assertInternal, seesEveryDeal } from '../common/deal-visibility';
+import { commissionDue } from './commission-due';
 import {
   ACTION_TARGET,
   BasisType,
@@ -742,7 +743,8 @@ export class CommissionService {
         deletedAt: null,
         dataScope: { not: 'legacy' },
       },
-      select: { id: true, bookingNo: true, dealName: true, customerName: true, projectName: true, sellingPrice: true, agencyId: true },
+      // contractDate (owner, 2026-10-05): the agency's commission falls due a week after it.
+      select: { id: true, bookingNo: true, dealName: true, customerName: true, projectName: true, sellingPrice: true, agencyId: true, contractDate: true },
     });
     const byId = new Map(deals.map((d) => [d.id, d]));
     const live = entries.filter((e) => byId.has(e.bookingId));
@@ -759,6 +761,9 @@ export class CommissionService {
       .map((e) => {
         const d = byId.get(e.bookingId)!;
         const a = d.agencyId ? agencyById.get(d.agencyId) : undefined;
+        // When this one falls due, worked out from the deal's contract date rather than stored,
+        // so correcting the contract date corrects the due date with it.
+        const due = commissionDue(e, d.contractDate);
         return {
           ...e,
           bookingNo: d.bookingNo,
@@ -768,6 +773,10 @@ export class CommissionService {
           agencyId: d.agencyId ?? null,
           agencyName: a?.name ?? null,
           agencyType: a?.agencyType ?? null,
+          contractDate: d.contractDate ? d.contractDate.toISOString().slice(0, 10) : null,
+          dueDate: due.dueDate,
+          dueState: due.state,
+          daysOverdue: due.daysOverdue,
         };
       })
       .filter((r) => (q ? `${r.recipientName} ${r.bookingNo} ${r.customerName ?? ''} ${r.dealName ?? ''}`.toLowerCase().includes(q) : true));

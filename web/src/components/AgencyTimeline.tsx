@@ -90,6 +90,13 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
           <Stack spacing={1.5}>
             {events.map((e, i) => {
               const { title, detail, color } = eventLabel(e);
+              /**
+               * The photos taken on that visit (owner, 2026-10-05). They were being stored and
+               * never shown here, which made the agency's own history the one place you could not
+               * see what the visit looked like. Thumbnails only — the full picture opens in a tab,
+               * because a history is for scanning, not for viewing one photo at a time.
+               */
+              const photos = (e.metadata?.photos ?? []) as { id: string; url: string; caption?: string | null }[];
               return (
                 <Box key={i} sx={{ position: 'relative', pl: 2 }}>
                   <Box sx={{ position: 'absolute', left: -1.5, top: 4, width: 11, height: 11, borderRadius: '50%', bgcolor: color, border: '2px solid', borderColor: 'background.paper' }} />
@@ -104,6 +111,22 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
                         {e.actor && e.actor !== 'System' && <Typography variant="caption" color="text.disabled">{e.actor}</Typography>}
                       </Box>
                     </Stack>
+                    {photos.length > 0 && (
+                      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
+                        {photos.slice(0, 8).map((p) => (
+                          <a key={p.id} href={p.url} target="_blank" rel="noopener noreferrer"
+                            title={p.caption || 'Photo from this visit'}>
+                            <Box component="img" src={p.url} alt={p.caption || 'Photo from this visit'} loading="lazy"
+                              sx={{ width: 58, height: 58, objectFit: 'cover', borderRadius: 1, display: 'block', border: '1px solid', borderColor: 'divider' }} />
+                          </a>
+                        ))}
+                        {photos.length > 8 && (
+                          <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center' }}>
+                            +{photos.length - 8}
+                          </Typography>
+                        )}
+                      </Stack>
+                    )}
                   </Paper>
                 </Box>
               );

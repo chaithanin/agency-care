@@ -6,6 +6,7 @@ import { NotificationGate } from '../notification-gate/notification-gate.service
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { CreateTaskDto, UpdateTaskDto } from './dto/task.dto';
+import { daysOverdue } from './task-overdue.rules';
 import { WorkflowService } from '../workflow/workflow.service';
 import { AuditService } from '../audit/audit.service';
 import { MessagingService } from '../notification/messaging.service';
@@ -395,12 +396,89 @@ export class TaskService {
     return; // disabled
   }
 
-  /** เตือนงานค้างทุกเช้า 09:00 — ย้ำทุกวันจนกว่าจะกดเสร็จ */
-  @Cron('0 9 * * *', { timeZone: 'Asia/Bangkok' })
+  /**
+   * The digest, twice on the first day something is late (owner, 2026-10-05).
+   *
+   * One list per person, never one message per task. The afternoon send was added when the owner
+   * settled the pace: the original ask was every two hours from the moment a task went overdue,
+   * which is five messages a day each, and the predictable answer to that is muting the system.
+   */
+  @Cron('0 9,14 * * *', { timeZone: 'Asia/Bangkok' })
   async dailyTaskReminderCron() {
     // the Notification Center switch replaces NOTIFY_ENABLED (owner, 2026-09-22); it starts off
     if (!(await this.gate.isOn('task_overdue_daily'))) return;
     await this.sendDailyTaskReminders();
+  }
+
+  /**
+   * The repeated reminder, for work that has been ignored for more than a day (owner, 2026-10-05).
+   *
+   * Every two hours inside working hours, and ONLY for tasks at least two days past their due date —
+   * day one is the digest's job, and sending both would be the volume the pace was designed to
+   * avoid. Its own switch, so this half can be turned off without losing the daily list.
+   */
+  @Cron('0 9,11,13,15,17 * * *', { timeZone: 'Asia/Bangkok' })
+  async overdueEscalationCron() {
+    if (!(await this.gate.isOn('task_overdue_escalation'))) return;
+    await this.sendOverdueEscalation();
+  }
+
+  /**
+   * One message per person listing the work they have let run more than a day late.
+   *
+   * It reuses the digest's shape deliberately: a person with four such tasks gets one message, not
+   * four. The pace is what escalates, not the number of messages per send.
+   */
+  async sendOverdueEscalation(dateStr?: string, preview = false) {
+    const today = dateStr ?? new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
+    // Two days back from today: anything due on or before then is at least two days late.
+    const cutoff = new Date(Date.parse(`${today}T00:00:00.000Z`) - 2 * 86400000);
+
+    const tasks = await this.prisma.task.findMany({
+      where: {
+        status: { in: ['pending', 'in_progress', 'overdue'] },
+        dueDate: { lte: cutoff },
+      },
+      select: {
+        id: true, title: true, priority: true, dueDate: true,
+        assignedToId: true, assigneeIds: true,
+        agency: { select: { name: true } },
+      },
+      take: 2000,
+    });
+    if (!tasks.length) return { people: 0, tasks: 0 };
+
+    // A task can be shared, so it is listed for everyone responsible — same rule as the digest.
+    const byEmployee = new Map<string, typeof tasks>();
+    for (const t of tasks) {
+      const people = t.assigneeIds?.length ? t.assigneeIds : [t.assignedToId];
+      for (const empId of new Set(people)) {
+        byEmployee.set(empId, [...(byEmployee.get(empId) ?? []), t]);
+      }
+    }
+    const emps = await this.prisma.employee.findMany({
+      where: { id: { in: [...byEmployee.keys()] }, isActive: true },
+      select: { id: true, name: true, userId: true },
+    });
+
+    let sent = 0;
+    for (const emp of emps) {
+      const list = byEmployee.get(emp.id) ?? [];
+      if (!list.length || !emp.userId) continue;
+      const lines = list
+        .slice(0, 10)
+        .map((t) => `• ${t.title}${t.agency?.name ? ` — ${t.agency.name}` : ''} (${daysOverdue(t.dueDate, today)}d late)`);
+      const more = list.length > 10 ? `\n…and ${list.length - 10} more` : '';
+      const body = `${list.length} task${list.length > 1 ? 's' : ''} more than a day late:\n${lines.join('\n')}${more}`;
+      if (!preview) {
+        // Same route the daily digest uses, under its own key so the switch is separate.
+        await this.notif
+          .createInAppFor('task_overdue_escalation', emp.userId, `⏰ ${list.length} task(s) more than a day late`, body, 'task_reminder', '/tasks')
+          .catch(() => undefined);   // one person's channel failing must not stop the rest
+      }
+      sent++;
+    }
+    return { people: sent, tasks: tasks.length };
   }
 
   /**
