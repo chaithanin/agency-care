@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useRegisterExport } from '../context/ExportContext';
 import { usePagination } from '../hooks/usePagination';
-import SearchField, { useTextFilter } from '../components/SearchField';
+import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
 import TablePager from '../components/TablePager';
 import {
   Box, Button, Typography, Paper, Table, TableHead, TableRow, TableCell, TableBody,
@@ -266,6 +266,9 @@ export default function UsersPage() {
                     onCreate={() => { setError(''); setCreateOpen(true); }} />
                 </TableCell>
               </TableRow>
+            )}
+            {!loading && rows.length > 0 && shown.length === 0 && (
+              <NoMatchRow query={query} cols={8} what="user" onClear={() => setQuery('')} />
             )}
             {pg.pageRows.map((u) => (
               <TableRow key={u.id} sx={{ opacity: u.isActive ? 1 : 0.5 }}>

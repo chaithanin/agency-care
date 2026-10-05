@@ -56,6 +56,7 @@ import { statusColor } from '../utils/status';
 import { formatDate } from '../utils/format';
 import { TableSkeleton, ListSkeleton } from '../components/Skeletons';
 import EmptyState from '../components/EmptyState';
+import SearchField, { useTextFilter } from '../components/SearchField';
 import LoadError from '../components/LoadError';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
@@ -573,7 +574,15 @@ export default function SiteVisitReportPage() {
   const [rows, setRows] = useState<ReportRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const pg = usePagination(rows, 'site-visit-report');
+  // The filter panel narrows on the server; this narrows the loaded page by text, before paging.
+  // Searchable text only - a photo count or a GPS radius is not something anyone types.
+  const { query, setQuery, filter, active: searching } = useTextFilter<ReportRow>(
+    (r) => [r.agency.code, r.agency.name, r.agency.zone, r.agency.province, r.employee.name,
+      r.employee.code, r.closer?.name, r.status, r.actionType, r.workflowTemplate,
+      r.report?.visitType, r.report?.summary, r.note, r.callNote, r.outcome],
+  );
+  const shown = filter(rows);
+  const pg = usePagination(shown, 'site-visit-report');
 
   // Detail dialog
   const [selected, setSelected] = useState<ReportRow | null>(null);
@@ -670,6 +679,10 @@ export default function SiteVisitReportPage() {
   const saleOptions = employees;
   const { from: _f, to: _t, ...narrowing } = appliedFilters;
   const hasNarrowingFilters = Object.entries(narrowing).some(([k, v]) => !!v && !(k === 'closerId' && closerFilterLocked));
+  const noMatchState = (
+    <EmptyState title={`No visit matches “${query}”`}
+      message="The search looks at the agency, the sale and closer, the activity and the note or summary. It searches the visits already loaded - widen the date range to load more." />
+  );
   const emptyState = hasNarrowingFilters
     ? <EmptyState title="No matching visits" message="Try clearing some filters or widening the date range." />
     : <EmptyState title={t('svr.noData')} message="No visits in this date range. Pick another date, or use This Month in the filters." />;
@@ -686,7 +699,7 @@ export default function SiteVisitReportPage() {
                 variant="outlined"
                 size="small"
                 startIcon={<Download />}
-                onClick={() => exportCsv(rows)}
+                onClick={() => exportCsv(shown)}
                 disabled={rows.length === 0}
               >
                 Export CSV
@@ -881,8 +894,10 @@ export default function SiteVisitReportPage() {
       <Paper sx={{ borderRadius: 3 }}>
         <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
           <Typography variant="subtitle1" fontWeight={700}>
-            {t('svr.visitReport')} {rows.length > 0 && `(${rows.length} ${t('svr.itemUnit')})`}
+            {t('svr.visitReport')} {rows.length > 0 && `(${shown.length}${searching ? ` of ${rows.length}` : ''} ${t('svr.itemUnit')})`}
           </Typography>
+          <SearchField value={query} onChange={setQuery}
+            placeholder="Search agency, sale, closer or note" width={300} />
         </Stack>
         {loading && rows.length > 0 && <LinearProgress />}
         {error && <Box sx={{ px: 2 }}><LoadError what="the visit report" error={error} onRetry={() => loadReport(appliedFilters)} /></Box>}
@@ -890,6 +905,7 @@ export default function SiteVisitReportPage() {
           <Stack spacing={1} sx={{ p: 1 }}>
             {loading && rows.length === 0 && <ListSkeleton />}
             {!loading && !error && rows.length === 0 && emptyState}
+            {!loading && !error && rows.length > 0 && shown.length === 0 && noMatchState}
             {pg.pageRows.map((r) => {
               const photoCount = (r.checkin?.photos.length ?? 0) + r.workPhotos.length;
               return (
@@ -974,6 +990,13 @@ export default function SiteVisitReportPage() {
                 <TableRow>
                   <TableCell colSpan={isManager ? 14 : 13}>
                     {emptyState}
+                  </TableCell>
+                </TableRow>
+              )}
+              {!loading && !error && rows.length > 0 && shown.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={isManager ? 14 : 13}>
+                    {noMatchState}
                   </TableCell>
                 </TableRow>
               )}

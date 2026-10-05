@@ -11,6 +11,7 @@ import { paymentsApi, type PlanMaster, type PlanMasterItem } from '../api/paymen
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import EmptyState from '../components/EmptyState';
+import SearchField, { useTextFilter } from '../components/SearchField';
 import LoadError from '../components/LoadError';
 import { ListSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
@@ -46,6 +47,13 @@ export default function PaymentPlansPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState<PlanMaster | 'new' | null>(null);
+
+  // Milestone labels are searchable, because a plan is usually remembered by what is in it - "the
+  // one with 24 instalments" - rather than by the name someone typed when creating it.
+  const { query, setQuery, filter, active: searching } = useTextFilter<PlanMaster>(
+    (p) => [p.name, p.description, p.projectName, ...(p.items ?? []).map((i) => i.label)],
+  );
+  const shown = filter(plans);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -92,9 +100,16 @@ export default function PaymentPlansPage() {
             The milestone plans a project sells on. A deal takes a copy — editing a plan here never changes a live schedule.
           </Typography>
         </Box>
-        {canEdit && (
-          <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={() => setEditing('new')}>New plan</Button>
-        )}
+        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+          <SearchField value={query} onChange={setQuery}
+            placeholder="Search plan, project or milestone" width={300} />
+          {searching && (
+            <Typography variant="caption" color="text.secondary">{shown.length} of {plans.length}</Typography>
+          )}
+          {canEdit && (
+            <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={() => setEditing('new')}>New plan</Button>
+          )}
+        </Stack>
       </Stack>
 
       {error ? (
@@ -108,9 +123,17 @@ export default function PaymentPlansPage() {
           onCreate={canEdit ? () => setEditing('new') : undefined}
           createLabel="New plan"
         />
+      ) : !shown.length ? (
+        // There ARE plans; none match the text. The message above would claim there are none.
+        <EmptyState
+          title={`No plan matches “${query}”`}
+          message="The search looks at the plan name, its description, its project and the label of every milestone in it."
+          onCreate={() => setQuery('')}
+          createLabel="Clear search"
+        />
       ) : (
         <Stack spacing={2}>
-          {plans.map((plan) => (
+          {shown.map((plan) => (
             <Paper key={plan.id} variant="outlined" sx={{ p: 2, opacity: plan.isActive ? 1 : 0.6 }}>
               <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1 }}>
                 <Stack direction="row" alignItems="center" spacing={1}>

@@ -13,7 +13,7 @@ import ReasonDialog from '../components/ReasonDialog';
 import { TableSkeleton } from '../components/Skeletons';
 import TablePager from '../components/TablePager';
 import { usePagination } from '../hooks/usePagination';
-import SearchField, { useTextFilter } from '../components/SearchField';
+import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
 import { useAuth } from '../auth/AuthContext';
 import { useRealtime } from '../realtime/realtime';
 import { statusColor, statusLabel } from '../utils/status';
@@ -128,6 +128,9 @@ export default function AgencyTransfersPage() {
             </TableHead>
             <TableBody>
               {!rows && <TableSkeleton cols={7} />}
+              {rows && rows.length > 0 && shown.length === 0 && (
+                <NoMatchRow query={query} cols={7} what="request" onClear={() => setQuery('')} />
+              )}
               {pg.pageRows.map((r) => (
                 <TableRow key={r.id} hover>
                   <TableCell>

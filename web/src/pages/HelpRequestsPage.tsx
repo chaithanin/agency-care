@@ -28,6 +28,7 @@ import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { confirmAction } from '../components/confirm';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
+import SearchField, { useTextFilter } from '../components/SearchField';
 import { toast } from '../components/toast';
 
 interface HelpEvent { id: string; type: string; message?: string; actorName?: string; createdAt: string }
@@ -87,7 +88,14 @@ export default function HelpRequestsPage() {
   }, [statusFilter]);
   useEffect(() => { load(); }, [load]);
   useRealtime(['help_requests'], () => load());
-  const pg = usePagination(rows, 'help-requests');
+  // The status chips narrow by status; this narrows by text, and it runs before paging so it looks
+  // through every request the status filter left, not only the page on screen.
+  const { query, setQuery, filter, active: searching } = useTextFilter<HelpRequest>(
+    (r) => [r.requestNo, r.subject, r.description, r.category, r.priority, label(r.status),
+      r.requesterName, r.acceptedByName, r.agencyName],
+  );
+  const shown = filter(rows);
+  const pg = usePagination(shown, 'help-requests');
   const clearStatusFilter = () => { const n = new URLSearchParams(sp); n.delete('status'); setSp(n, { replace: true }); };
 
   // deep link ?id=... opens the detail
@@ -130,7 +138,9 @@ export default function HelpRequestsPage() {
   const exportCsv = () => {
     const esc = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
     const head = ['Request No', 'Subject', 'Description', 'Category', 'Priority', 'Status', 'Requester', 'Assigned To', 'Agency', 'Created'];
-    const lines = rows.map((r) => [
+    // The file follows the search as well as the status chips. A screen showing 4 requests and a
+    // file holding 180 is the same fault that was fixed on the Activity Report export.
+    const lines = shown.map((r) => [
       r.requestNo, r.subject, r.description ?? '', r.category, r.priority, STATUS_LABEL[r.status] ?? r.status,
       r.requesterName ?? '', r.acceptedByName ?? '', r.agencyName ?? '',
       r.createdAt ? new Date(r.createdAt).toLocaleString() : '',
@@ -180,7 +190,14 @@ export default function HelpRequestsPage() {
             onClick={() => { const n = new URLSearchParams(sp); if (s) n.set('status', s); else n.delete('status'); setSp(n, { replace: true }); }} />
         ))}
         <Box flexGrow={1} />
-        <Button size="small" variant="outlined" onClick={exportCsv} disabled={!rows.length}>Export CSV</Button>
+        <SearchField value={query} onChange={setQuery}
+          placeholder="Search no., subject, requester or agency" width={320} />
+        {searching && (
+          <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center' }}>
+            {shown.length} of {rows.length}
+          </Typography>
+        )}
+        <Button size="small" variant="outlined" onClick={exportCsv} disabled={!shown.length}>Export CSV</Button>
       </Stack>
 
       <Paper>
@@ -199,6 +216,13 @@ export default function HelpRequestsPage() {
             <EmptyState title="No help requests yet" message="Need a hand from a closer or manager? Send a help request."
               createLabel="Request Help" onCreate={() => setCreateOpen(true)} />
           )
+        ) : shown.length === 0 ? (
+          // There ARE requests — none match what was typed. Saying "no help requests yet" here
+          // would be a lie, and an empty table says nothing at all.
+          <EmptyState title={`No request matches “${query}”`}
+            message="The search looks at request number, subject, description, requester, assignee and agency.">
+            <Button size="small" sx={{ mt: 1 }} onClick={() => setQuery('')}>Clear search</Button>
+          </EmptyState>
         ) : isMobile ? (
           <Stack spacing={1} sx={{ p: 1 }}>
             {pg.pageRows.map((r) => (

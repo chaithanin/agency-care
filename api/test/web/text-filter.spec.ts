@@ -96,3 +96,90 @@ describe('what the search box matches', () => {
     expect(makeFilter(fields, '  anna   010  ')(ROWS).map((r) => r.code)).toEqual(['C-010']);
   });
 });
+
+/**
+ * The two empty states a list can be in, which the pages must tell apart.
+ *
+ * Every page using the box now has to answer two different questions with two different sentences:
+ * "there is nothing here" and "there is something here but nothing matches what you typed". Telling
+ * someone a list is empty when it is not is the worse of the two mistakes, because they stop
+ * looking. The distinction is only ever (source length, filtered length), so it is pinned here.
+ */
+describe('telling an empty list from a search that found nothing', () => {
+  const state = (source: Row[], query: string) => {
+    const shown = makeFilter(fields, query)(source);
+    if (source.length === 0) return 'empty';
+    if (shown.length === 0) return 'no-match';
+    return 'rows';
+  };
+
+  it('no records at all is "empty", whatever was typed', () => {
+    expect(state([], '')).toBe('empty');
+    expect(state([], 'anna')).toBe('empty');
+  });
+
+  it('records that none of them match is "no-match", never "empty"', () => {
+    expect(state(ROWS, 'zzz')).toBe('no-match');
+  });
+
+  it('a matching query is neither', () => {
+    expect(state(ROWS, 'anna')).toBe('rows');
+    expect(state(ROWS, '')).toBe('rows');
+  });
+
+  it('a query that matches nothing does not become "empty" as rows are removed, until none are left', () => {
+    // One record left that does not match is still "no-match" — the page must keep offering the way
+    // back rather than switching to "add your first one".
+    expect(state([ROWS[1]], 'anna')).toBe('no-match');
+    expect(state([], 'anna')).toBe('empty');
+  });
+});
+
+/**
+ * Three empty states, on the pages that have a tab or a group filter as well as the box.
+ *
+ * Leave (tabs), the Leads Registration Report (all / incomplete / registered), Help Requests
+ * (status chips) and the Site Visit Report (a filter panel) can each be empty for a THIRD reason:
+ * the group itself is empty. Each reason points somewhere different — add the first record, switch
+ * group, or clear the text — so the page has to pick the right one rather than showing whichever
+ * message it had first. The order matters: widest cause first.
+ */
+describe('three empty states: no records, empty group, no text match', () => {
+  const state = (source: Row[], inGroup: (r: Row) => boolean, query: string) => {
+    const group = source.filter(inGroup);
+    const shown = makeFilter(fields, query)(group);
+    if (source.length === 0) return 'no-records';
+    if (group.length === 0) return 'empty-group';
+    if (shown.length === 0) return 'no-match';
+    return 'rows';
+  };
+  const hasPhone = (r: Row) => !!r.phone;
+  const everything = () => true;
+  const nothing = () => false;
+
+  it('an empty source is "no-records" whatever the group or the query', () => {
+    expect(state([], everything, '')).toBe('no-records');
+    expect(state([], nothing, 'anna')).toBe('no-records');
+  });
+
+  it('records that the group excludes is "empty-group", not "no-match"', () => {
+    // Telling someone to clear a search they did not type sends them looking in the wrong place.
+    expect(state(ROWS, nothing, '')).toBe('empty-group');
+    expect(state(ROWS, nothing, 'anna')).toBe('empty-group');
+  });
+
+  it('a non-empty group that the text empties is "no-match", not "empty-group"', () => {
+    expect(state(ROWS, hasPhone, 'zzz')).toBe('no-match');
+  });
+
+  it('the group and the text both matching is "rows"', () => {
+    expect(state(ROWS, hasPhone, 'anna')).toBe('rows');
+    expect(state(ROWS, everything, '')).toBe('rows');
+  });
+
+  it('the text narrowing a group to nothing is still about the text, even when the group is one row', () => {
+    const onlyBob = (r: Row) => r.name.startsWith('Bob');
+    expect(state(ROWS, onlyBob, 'anna')).toBe('no-match');
+    expect(state(ROWS, onlyBob, 'bob')).toBe('rows');
+  });
+});

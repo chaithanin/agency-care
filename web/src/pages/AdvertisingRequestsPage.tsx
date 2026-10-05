@@ -18,6 +18,7 @@ import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
+import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 
@@ -43,7 +44,13 @@ export default function AdvertisingRequestsPage() {
   const [err, setErr] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadErr, setLoadErr] = useState<string | null>(null);
-  const pg = usePagination(rows, 'advertising-requests');
+  // Filtering happens before paging, so the box looks through every request rather than only the
+  // page on screen — filtering what is already visible and calling it a search is the trap here.
+  const { query, setQuery, filter, active: searching } = useTextFilter<Req>(
+    (r) => [r.requestNo, r.agency?.name, r.agency?.code, r.campaignName, r.stageLabel, r.stage],
+  );
+  const shown = filter(rows);
+  const pg = usePagination(shown, 'advertising-requests');
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<any>(null);
   const [detail, setDetail] = useState<any>(null);
@@ -68,6 +75,14 @@ export default function AdvertisingRequestsPage() {
         <Box flexGrow={1} />
         <Button variant="contained" startIcon={<AddIcon />} onClick={() => { setEditing(null); setFormOpen(true); }}>New Request</Button>
       </Stack>
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }} flexWrap="wrap" useFlexGap>
+        <SearchField value={query} onChange={setQuery}
+          placeholder="Search request no., agency, campaign or stage" width={340} />
+        {searching && (
+          <Typography variant="caption" color="text.secondary">{shown.length} of {rows.length}</Typography>
+        )}
+      </Stack>
+
       {err && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErr('')}>{err}</Alert>}
 
       {loadErr ? <LoadError what="advertising requests" error={loadErr} onRetry={load} /> : (
@@ -86,6 +101,9 @@ export default function AdvertisingRequestsPage() {
                   message="Create a request when an agency needs budget or support for a campaign."
                   onCreate={() => { setEditing(null); setFormOpen(true); }} createLabel="New Request" />
               </TableCell></TableRow>
+            )}
+            {!loading && rows.length > 0 && shown.length === 0 && (
+              <NoMatchRow query={query} cols={6} what="request" onClear={() => setQuery('')} />
             )}
             {pg.pageRows.map((r) => (
               <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => openDetail(r.id)}>
