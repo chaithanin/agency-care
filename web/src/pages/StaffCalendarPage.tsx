@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Box, Typography, Paper, Stack, Chip, Button, IconButton, ToggleButtonGroup, ToggleButton,
   Dialog, DialogTitle, DialogContent, DialogActions, TextField, MenuItem, Tooltip, Alert, Divider,
@@ -61,7 +62,21 @@ export default function StaffCalendarPage() {
   const { user } = useAuth();
   const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? user?.role ?? '');
   const [mode, setMode] = useState<'month' | 'week'>('month');
-  const [cursor, setCursor] = useState(new Date());
+  /**
+   * Opening on a date from the link (owner, stage 2 — "all plans and activities, linked to the
+   * staff calendar"). The agency matrix links here with the twenty-day window it is showing, and
+   * landing on today instead would throw away the period the person was looking at. An absent or
+   * unreadable date simply means today, as before.
+   */
+  const [sp] = useSearchParams();
+  const [cursor, setCursor] = useState(() => {
+    const d = sp.get('date');
+    if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
+      const parsed = new Date(`${d}T00:00:00`);
+      if (!Number.isNaN(parsed.getTime())) return parsed;
+    }
+    return new Date();
+  });
   const [items, setItems] = useState<Sched[]>([]);
   const [emps, setEmps] = useState<Emp[]>([]);
   const [err, setErr] = useState('');

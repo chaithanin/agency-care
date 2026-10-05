@@ -5,6 +5,7 @@ import {
   Box, Typography, Paper, Stack, Button, Chip, Table, TableHead, TableRow, TableCell, TableBody,
   Dialog, DialogTitle, DialogContent, DialogActions, TextField, MenuItem, Grid, IconButton,
   CircularProgress, Alert, Tooltip, Autocomplete, useMediaQuery,
+  ToggleButton, ToggleButtonGroup,
 } from '@mui/material';
 import { Add, ArrowForward, ArrowBack, Cancel, Refresh, Edit } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
@@ -13,6 +14,9 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import Attachments from '../components/Attachments';
+import MonthCalendar from '../components/MonthCalendar';
+import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
+import ViewListIcon from '@mui/icons-material/ViewList';
 import { formatDate, formatMoney } from '../utils/format';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
@@ -53,6 +57,9 @@ export default function BookingPage() {
   const [summary, setSummary] = useState<Record<string, number>>({});
   const [filter, setFilter] = useState('');
   // Booking date range (owner, 2026-10-02). Both ends are optional; either one narrows the list.
+  // Calendar view (owner, stage 2) — reservation expiries by day, from the same rows as the list.
+  const [bkView, setBkView] = useState<'list' | 'calendar'>('list');
+  const [bkMonth, setBkMonth] = useState(() => new Date().toLocaleDateString('sv-SE').slice(0, 7));
   const [bkFrom, setBkFrom] = useState('');
   const [bkTo, setBkTo] = useState('');
   // stage เดียวกับหน้า Deals
@@ -266,6 +273,43 @@ export default function BookingPage() {
       </Stack>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+      {/*
+        Calendar view (owner, stage 2). The document asks for "a calendar of what is due and when".
+        What this page holds is the EXPIRY of each reservation, so that is what it plots, and the
+        toggle says so rather than implying it covers the instalment schedule — those dates live on
+        the deal's payment panel and reaching them from here is a separate piece of work. Showing
+        expiries under a label that promises payments would be worse than showing nothing.
+      */}
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
+        <ToggleButtonGroup size="small" exclusive value={bkView} onChange={(_, v) => { if (v) setBkView(v); }}>
+          <ToggleButton value="list" aria-label="List view"><ViewListIcon fontSize="small" /></ToggleButton>
+          <ToggleButton value="calendar" aria-label="Expiry calendar"><CalendarMonthIcon fontSize="small" /></ToggleButton>
+        </ToggleButtonGroup>
+        <Typography variant="caption" color="text.secondary">
+          {bkView === 'calendar' ? 'When each reservation expires' : `${rows.length} bookings`}
+        </Typography>
+      </Stack>
+
+      {bkView === 'calendar' && (
+        <Box sx={{ mb: 2 }}>
+          <MonthCalendar
+            month={bkMonth}
+            onMonthChange={setBkMonth}
+            items={rows.map((b) => {
+              const expired = !!b.expireDate && new Date(b.expireDate) < new Date();
+              return {
+                id: b.id,
+                date: b.expireDate ?? null,
+                label: b.customerName || b.bookingNo || 'Booking',
+                sub: `${b.bookingNo ?? ''}${expired ? ' · expired' : ''}`.trim(),
+                color: (expired ? 'error' : 'warning') as 'error' | 'warning',
+              };
+            })}
+            emptyHint="No reservations expire in this month. The filters above apply here too."
+          />
+        </Box>
+      )}
 
       <Paper variant="outlined" sx={{ overflowX: 'auto', borderRadius: 2 }}>
         {loading && !rows.length ? (isMobile ? <ListSkeleton rows={5} /> : (

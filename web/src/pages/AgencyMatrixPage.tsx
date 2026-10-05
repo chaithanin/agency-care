@@ -7,7 +7,7 @@ import {
 } from '@mui/material';
 import {
   Refresh, MyLocation, CameraAlt, UploadFile, Delete, SwapHoriz, Phone, Check, Close, EventRepeat as EventRepeatIcon, Lock, Search,
-  ChevronLeft, ChevronRight,
+  ChevronLeft, ChevronRight, CalendarMonth as CalendarMonthIcon,
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
@@ -286,6 +286,19 @@ export default function AgencyMatrixPage() {
           )}
           <TextField size="small" type="date" label="Start date" value={start}
             onChange={(e) => setStart(e.target.value)} InputLabelProps={{ shrink: true }} />
+          {/*
+            Into the staff calendar, on the window being looked at (owner, stage 2 — "all plans and
+            activities, linked to the staff calendar"). It carries the start date across, so the
+            calendar opens on this period rather than jumping to today.
+          */}
+          <Tooltip title="Open the staff calendar on this period">
+            <span>
+              <IconButton aria-label="Open the staff calendar"
+                onClick={() => nav(`/staff-calendar?date=${start}`)}>
+                <CalendarMonthIcon />
+              </IconButton>
+            </span>
+          </Tooltip>
           <Tooltip title="Refresh">
             <span><IconButton onClick={load} disabled={loading} aria-label="Refresh"><Refresh /></IconButton></span>
           </Tooltip>

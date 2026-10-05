@@ -25,6 +25,9 @@ import CloudSyncIcon from '@mui/icons-material/CloudSync';
 import PeopleAltIcon from '@mui/icons-material/PeopleAlt';
 import { api, errMsg } from '../api/client';
 import { leadRegistration } from '../utils/leadRegistration';
+import MonthCalendar from '../components/MonthCalendar';
+import CalendarMonthIcon from '@mui/icons-material/CalendarMonth';
+import ViewListIcon from '@mui/icons-material/ViewList';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import TablePager from '../components/TablePager';
@@ -262,6 +265,9 @@ export default function CustomerManagementPage() {
 
   const counts = data?.counts ?? {};
   const [regFilter, setRegFilter] = useState<'all' | 'incomplete'>('all');
+  // Calendar view (owner, stage 2) — follow-ups laid out by day, from the same rows as the list.
+  const [ccView, setCcView] = useState<'list' | 'calendar'>('list');
+  const [ccMonth, setCcMonth] = useState(() => new Date().toLocaleDateString('sv-SE').slice(0, 7));
   const rows = (data?.items ?? []).filter(
     (r) => regFilter === 'all' || (!isAgencyRow(r) && !leadRegistration(r).complete),
   );
@@ -411,6 +417,40 @@ export default function CustomerManagementPage() {
       </ResponsiveFilters>
       </Box>
 
+
+      {/*
+        Calendar view (owner, stage 2 — one of the seven "calendar view" asks). What a customer-care
+        calendar is actually for is seeing WHEN the follow-ups fall, so that is what it plots: the
+        next follow-up date. Rows with no follow-up set are counted in the header rather than
+        dropped, because "40 in this month · 118 with no date" is the real state of the list and
+        quietly hiding the 118 would make the calendar disagree with the table below it.
+      */}
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
+        <ToggleButtonGroup size="small" exclusive value={ccView} onChange={(_, v) => { if (v) setCcView(v); }}>
+          <ToggleButton value="list" aria-label="List view"><ViewListIcon fontSize="small" /></ToggleButton>
+          <ToggleButton value="calendar" aria-label="Follow-up calendar"><CalendarMonthIcon fontSize="small" /></ToggleButton>
+        </ToggleButtonGroup>
+        <Typography variant="caption" color="text.secondary">
+          {ccView === 'calendar' ? 'Follow-ups due, from the same rows as the list' : `${rows.length} customers`}
+        </Typography>
+      </Stack>
+
+      {ccView === 'calendar' && (
+        <Box sx={{ mb: 2 }}>
+          <MonthCalendar
+            month={ccMonth}
+            onMonthChange={setCcMonth}
+            items={rows.map((r) => ({
+              id: String(r.id),
+              date: r.nextFollowUpAt ?? null,
+              label: r.name || r.phone || 'Customer',
+              sub: r.status ?? null,
+              color: 'primary' as const,
+            }))}
+            emptyHint="No follow-ups fall in this month. The filters above apply here too."
+          />
+        </Box>
+      )}
 
       {/* Table — height-limited scroll box: horizontal/vertical scrollbars always reachable + sticky header */}
       <Paper sx={{ overflow: 'auto', maxHeight: { xs: 'none', md: 'calc(100vh - 300px)' } }}>
