@@ -158,9 +158,14 @@ function PicVisitModal({ pic, purpose, period, visits, onClose }: {
  * CRM 360° — "CRM Daily Report" executive dashboard, laid out as a business flow
  * (visitor → source → purpose → owner → result), restyled to the app's navy/blue MUI theme.
  *
- * PHASE 1 — UI ONLY. Ported 1:1 from the approved mockup, populated with SAMPLE placeholder
- * data. Filters and Export are visual placeholders here; real data wiring, working filters and
- * export are later phases — do not treat any figure below as live.
+ * EVERY FIGURE ON THIS PAGE IS LIVE. It is read from `GET /crm360` with the filters applied, and an
+ * empty period reads as a real zero or an explicit "no data" line — there is no sample fallback left
+ * anywhere on it.
+ *
+ * The comment that used to sit here said the opposite, because it was written during the port from
+ * the mockup and never updated as the panels were wired one by one. It outlived its truth by months
+ * and sent two later audits looking for sample data that no longer existed, so: if a panel here is
+ * ever fed something other than the endpoint, say which panel, not "the page".
  */
 
 // ── shared chart-series hues (theme has only blue/gold, so fix the extra series) ────────
@@ -512,9 +517,8 @@ type Crm360Data = {
 
 export default function Crm360FlowPage() {
   const h = useHues();
-  // ── Phase 2: real filter controls. Options come from live meta; the dashboard body is still
-  // sample data (Phase 3 wires body to a filtered endpoint), so selecting a filter holds state
-  // and shows in the pill but does not yet change the numbers below.
+  // Filter controls. Options come from live meta, and every one of them is sent to /crm360 below,
+  // so changing a filter changes the figures. (It did not when this block was first written.)
   const [datePreset, setDatePreset] = useState('today');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -530,7 +534,7 @@ export default function Crm360FlowPage() {
     api.get('/deals/meta').then((r) => setMeta({ owners: r.data?.owners ?? [], agencies: r.data?.agencies ?? [], projects: r.data?.projects ?? [] })).catch(() => {});
     api.get('/people/teams').then((r) => setTeams((r.data ?? []).map((t: { id: string; name: string }) => ({ id: t.id, name: t.name })))).catch(() => {});
   }, []);
-  // ── Phase 3a: live aggregate (real data where available; panels without a field stay sample) ──
+  // ── the one source of every figure below ──────────────────────────────────────────────────
   const [data, setData] = useState<Crm360Data | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -574,8 +578,8 @@ export default function Crm360FlowPage() {
   const vfb = vf.agencyBrought;
   const vfc = vf.customers;
   const pct = (n: number, tot: number) => (tot > 0 ? `${Math.round((n / tot) * 100)}%` : '0%');
-  // online-lead channel breakdown (from Lead Registration) — real when loaded, else sample matching the design
-  // Real data only — no sample fallback. Empty period → empty box (an online visit shows here only
+  // online-channel breakdown of customer visits. Real data only — no sample fallback. Empty period
+  // → empty box (an online visit shows here only
   // once it exists in range; its platform is "Not specified" until the channel is recorded).
   const channels = data?.onlineChannels ?? { total: 0, items: [] as { key: string; label: string; count: number }[] };
   const channelMax = Math.max(1, ...channels.items.map((i) => i.count));
@@ -672,9 +676,12 @@ export default function Crm360FlowPage() {
   const hrSrcTotal = Math.max(1, hrSource.agency + hrSource.walkin + hrSource.online + hrSource.call);
   const hrRows = (data?.roomStatus.hrRows ?? []).map((r) => [r.status, r.agency, r.customer, r.project, r.room, moneyScreen(r.value)]);
   const agencyVisitsRows = (data?.agencyVisits ?? []).map((a) => [a.name, <Box component="span" sx={{ color: 'primary.main' }} key="w">{a.withCustomer}</Box>, <Box component="span" sx={{ color: 'warning.main' }} key="o">{a.withoutCustomer}</Box>]);
-  const quotaCats = [
-    { n: 'Thai Quota', c: h.blue }, { n: 'Thai Company', c: h.gold }, { n: 'Sap-Ing-Sith', c: h.green }, { n: 'Lease-hold', c: h.cyan }, { n: 'Foreign Quota', c: h.purple },
-  ];
+  // Demand legend — the NAMES come from the server, which is also what indexes the bars, so the two
+  // cannot drift apart. They used to be two separate lists that happened to be in the same order.
+  // The palette is a frontend choice and is read modulo its length: a category the server adds gets
+  // a repeated colour, where `quotaCats[i].c` on a 6th bar used to throw and blank the dashboard.
+  const QUOTA_PALETTE = [h.blue, h.gold, h.green, h.cyan, h.purple, h.slate];
+  const quotaCats = (data?.demand?.categories ?? []).map((n, i) => ({ n, c: QUOTA_PALETTE[i % QUOTA_PALETTE.length] }));
   const demand = (data?.demand?.projects ?? []).map((p) => ({ name: p.name, bars: p.bars }));
   const demandMax = Math.max(4, ...demand.flatMap((d) => d.bars));
   const yTicks = [1, 0.75, 0.5, 0.25, 0].map((r) => Math.round(demandMax * r));
@@ -711,7 +718,13 @@ export default function Crm360FlowPage() {
     (data?.agencyVisits ?? []).forEach((a) => rows.push(['Agency visit', a.name, `with ${a.withCustomer} / without ${a.withoutCustomer}`]));
     rows.push(['Holding / Reservation', 'In the bucket now', `${hrTotal} (Holding ${hrHolding} · Reservation ${hrReservation}) · ${hrValueB} value`]);
     (data?.roomStatus.hrRows ?? []).forEach((r) => rows.push([`Holding / Reservation`, `${r.status} · ${r.agency} · ${r.customer}`, `${r.project} ${r.room} · ${moneyScreen(r.value)}`]));
-    (data?.demand?.projects ?? []).forEach((p) => rows.push(['Demand (project × quota)', p.name, `${p.total} interested · [${p.bars.join(', ')}]`]));
+    // Name each bar: a bare "[3, 0, 1, 0, 0, 2]" told the reader nothing, least of all that the last
+    // figure is the visits with no quota recorded.
+    (data?.demand?.projects ?? []).forEach((p) => {
+      const cats = data?.demand?.categories ?? [];
+      const detail = p.bars.map((n, i) => `${cats[i] ?? `#${i + 1}`} ${n}`).join(' · ');
+      rows.push(['Demand (project × quota)', p.name, `${p.total} interested · ${detail}`]);
+    });
     exportCsv(['Section', 'Item', 'Value'], rows, `crm360-report-${rangeLabel}`);
   };
 
@@ -1008,6 +1021,11 @@ export default function Crm360FlowPage() {
       <Card sx={{ maxWidth: 1120, mx: 'auto' }}>
         <Typography sx={{ fontSize: 13, fontWeight: 700, textAlign: 'center' }}>Interested Project vs. Quota</Typography>
         <Typography sx={{ fontSize: 11, color: 'text.secondary', textAlign: 'center', mt: 0.4 }}>Quota category interest by project</Typography>
+        {demand.length === 0 ? (
+          <Typography sx={{ fontSize: 12, color: 'text.secondary', textAlign: 'center', py: 5 }}>
+            No interested project recorded {periodShort}
+          </Typography>
+        ) : (<>
         <Box sx={{ display: 'grid', gridTemplateColumns: '34px 1fr', mt: 2.25 }}>
           <Stack justifyContent="space-between" sx={{ height: 230, pr: 1, textAlign: 'right', fontFamily: 'ui-monospace,Menlo,monospace', fontSize: 10.5, color: 'text.disabled' }}>
             {yTicks.map((n, i) => <Box key={i}>{n}</Box>)}
@@ -1031,6 +1049,7 @@ export default function Crm360FlowPage() {
             <Stack key={q.n} direction="row" alignItems="center" gap={0.9}><Box sx={{ width: 10, height: 10, bgcolor: q.c }} /><Typography sx={{ fontSize: 11.5 }}>{q.n}</Typography></Stack>
           ))}
         </Stack>
+        </>)}
       </Card>
       </>)}
 

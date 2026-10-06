@@ -7,6 +7,7 @@ import {
   DirectLane, KindTally, MEETING_MODES, ModeTally, countKind, directLaneOf, emptyKind, emptyModes,
   meetingModeOf, withAppointment,
 } from './crm360.lanes';
+import { buildDemand } from './demand';
 
 /**
  * The Purpose-of-Visit chips, as the words people picked. Stored on a visit as tokens, so every place
@@ -23,6 +24,28 @@ const PURPOSE_LABELS: Record<string, string> = {
 };
 const purposeLabel = (t: string): string => PURPOSE_LABELS[t] ?? t;
 
+/**
+ * The purpose tokens on a visit, without the entry type.
+ *
+ * `office_visits.purpose` is a comma string whose FIRST token is the entry type — `online`,
+ * `walk_in`, `agency_appointment`, `new_agency` — followed by the purposes the person picked. The
+ * entry type is read elsewhere by position (see `isNewAgencyEntry`), which is what gave it away.
+ *
+ * Counting the raw tokens therefore counted the entry type as if it were a reason for the visit, so
+ * "Top purpose" could read `agency_appointment` — a figure about how someone arrived, printed under
+ * a heading about why. Worse, EVERY visit contributes exactly one entry token, so the denominator of
+ * "% of talk" was inflated by one per visit and every purpose's share was understated.
+ *
+ * Only known purposes count. An unrecognised token is not a purpose: it is either an entry type or a
+ * value this list has not been taught, and in both cases guessing is worse than leaving it out.
+ */
+export function purposeTokens(purpose: string | null | undefined): string[] {
+  return String(purpose ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((t) => t in PURPOSE_LABELS);
+}
+
 export type Crm360Filters = {
   /** Gallery Appointments: marina_office | online_meeting | project_visit — blank counts all three */
   mode?: string;
@@ -37,11 +60,13 @@ export type Crm360Filters = {
 };
 
 /**
- * CRM 360° daily dashboard aggregation (Phase 3a — read-only, existing data only).
- * Sources: OfficeVisit (visitor flow / KPIs) + Booking (room status / lead stages / pipeline).
- * Panels with no backing field yet (discussion topics, quota category, online-vs-walkin,
- * new-vs-existing, appointment cancel/no-show) are returned as null and the UI keeps its sample
- * placeholder for those — they are wired in Phase 3b once the fields exist.
+ * CRM 360° daily dashboard aggregation — read-only.
+ *
+ * Sources: OfficeVisit (visitor flow, KPIs, purpose, demand) + Booking (holding/reservation, lead
+ * stages, pipeline). Every panel on the page is fed from here; the fields this comment once listed
+ * as "no backing field yet" all exist now (quota category, online-vs-walk-in, new-vs-existing), and
+ * the page has no sample placeholder left to fall back to. An empty period returns real zeros, and
+ * the page says "no data" rather than drawing something believable.
  */
 @Injectable()
 export class Crm360Service {
@@ -120,14 +145,15 @@ export class Crm360Service {
     const topOwner = this.topN(tally((v) => (v.saleId ? uName.get(v.saleId) : null)), 1)[0];
     const topTeam = this.topN(tally((v) => { const t = v.saleId ? userTeam.get(v.saleId) : null; return t ? tName.get(t) : null; }), 1)[0];
 
-    // purpose (free comma string) → counts + top + purpose×PIC matrix
+    // purpose → counts + top + purpose×PIC matrix. `purposeTokens` drops the entry type that leads
+    // the stored string, so "Top purpose" is a purpose and "% of talk" is a share of purposes.
     const purposeCount = new Map<string, number>();
     const picCount = new Map<string, number>();
     const purposePicMap = new Map<string, Map<string, number>>();
     for (const v of visits) {
       const pic = v.saleId ? uName.get(v.saleId) ?? '—' : '—';
       if (v.saleId) picCount.set(pic, (picCount.get(pic) ?? 0) + 1);
-      for (const raw of String(v.purpose ?? '').split(',').map((s) => s.trim()).filter(Boolean)) {
+      for (const raw of purposeTokens(v.purpose)) {
         purposeCount.set(raw, (purposeCount.get(raw) ?? 0) + 1);
         if (!purposePicMap.has(raw)) purposePicMap.set(raw, new Map());
         const inner = purposePicMap.get(raw)!;
@@ -294,30 +320,15 @@ export class Crm360Service {
 
     // demand — interested project × quota category, sourced from OFFICE VISITS (where Sales actually
     // record "Interested Project" + "Interested Quota"), not bookings whose quotaCategory is rarely set.
-    // Same 5 quota categories as the visit dialog's INTERESTED_QUOTA.
-    const QUOTA_CATS = ['Thai Quota', 'Thai Company', 'Sap-Ing-Sith', 'Lease-hold', 'Foreign Quota'];
-    const projTotal = new Map<string, number>();
-    const projQuota = new Map<string, number[]>();
-    for (const v of visits) {
-      const projs = [...new Set(v.interestedProjects ?? [])];
-      const qi = v.interestedQuota ? QUOTA_CATS.indexOf(v.interestedQuota) : -1;
-      for (const p of projs) {
-        projTotal.set(p, (projTotal.get(p) ?? 0) + 1);
-        if (!projQuota.has(p)) projQuota.set(p, [0, 0, 0, 0, 0]);
-        if (qi >= 0) projQuota.get(p)![qi] += 1;
-      }
-    }
-    const demand = {
-      categories: QUOTA_CATS,
-      projects: this.topN([...projTotal.entries()], 6).map(([name]) => ({ name, total: projTotal.get(name) ?? 0, bars: projQuota.get(name) ?? [0, 0, 0, 0, 0] })),
-    };
+    // The categories, their bar order and the "Not specified" bucket all live in ./demand now, so the
+    // legend reads the same list the bars are indexed by instead of a second copy of it.
+    const demand = buildDemand(visits);
 
     // discussion insight — the categorised Purpose-of-Visit chips actually selected (label counts)
     const purposeChipCount = new Map<string, number>();
     for (const v of visits) {
-      for (const t of String(v.purpose ?? '').split(',').map((s) => s.trim()).filter(Boolean)) {
-        const label = PURPOSE_LABELS[t];
-        if (label) purposeChipCount.set(label, (purposeChipCount.get(label) ?? 0) + 1);
+      for (const label of purposeTokens(v.purpose).map(purposeLabel)) {
+        purposeChipCount.set(label, (purposeChipCount.get(label) ?? 0) + 1);
       }
     }
     const discussion: [string, number][] | null = purposeChipCount.size ? this.topN([...purposeChipCount.entries()], 10) : null;
@@ -381,8 +392,7 @@ export class Crm360Service {
       const assignees = (v.saleIds?.length ? v.saleIds : (v.saleId ? [v.saleId] : []));
       const names = assignees.map((id) => uName.get(id)).filter(Boolean) as string[];
       const pic = names.length ? names.join(', ') : '—';
-      const labels = String(v.purpose ?? '').split(',').map((s) => s.trim())
-        .map((t) => PURPOSE_LABELS[t]).filter(Boolean);
+      const labels = purposeTokens(v.purpose).map(purposeLabel);
       // one row per visit, keyed by the whole purpose-SET (sorted) so QTYs reconcile with the donut
       const purposeList = [labels.length ? [...new Set(labels)].sort().join(', ') : '—'];
       for (const purpose of purposeList) {
@@ -410,8 +420,7 @@ export class Crm360Service {
       const assignees = (v.saleIds?.length ? v.saleIds : (v.saleId ? [v.saleId] : []));
       const names = assignees.map((id) => uName.get(id)).filter(Boolean) as string[];
       const pic = names.length ? names.join(', ') : '—';
-      const labels = String(v.purpose ?? '').split(',').map((s) => s.trim())
-        .map((t) => PURPOSE_LABELS[t]).filter(Boolean);
+      const labels = purposeTokens(v.purpose).map(purposeLabel);
       // one row per visit, keyed by the whole purpose-SET (sorted) so QTYs reconcile with the donut
       const purposeList = [labels.length ? [...new Set(labels)].sort().join(', ') : '—'];
       for (const purpose of purposeList) {
@@ -460,8 +469,7 @@ export class Crm360Service {
       const names = assignees.map((id) => uName.get(id)).filter(Boolean) as string[];
       const pic = names.length ? names.join(', ') : '—';
       const agency = (v.newAgencyName ?? '').trim() || '—';
-      const labels = String(v.purpose ?? '').split(',').map((s) => s.trim())
-        .map((t) => PURPOSE_LABELS[t]).filter(Boolean);
+      const labels = purposeTokens(v.purpose).map(purposeLabel);
       const purpose = labels.length ? [...new Set(labels)].sort().join(', ') : '—';
       const key = `${pic}|${agency}|${purpose}`;
       const row = naMap.get(key) ?? { pic, agency, purpose, count: 0, visits: [] as PicVisit[] };
