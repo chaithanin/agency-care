@@ -26,19 +26,30 @@ export default function OmnichannelOverviewPage() {
   const [preset, setPreset] = useState('30');
   const [channel, setChannel] = useState('');
   const [elapsed, setElapsed] = useState<number | null>(null);
+  /**
+   * One day picked off a chart (owner, 2026-10-06 — "make the figures clickable").
+   *
+   * A figure is drilled by RE-ASKING the same endpoint with a narrower range or channel, never by
+   * opening some other page and hoping its number agrees. The endpoint takes from/to/channel and
+   * one request fills every box, so after a drill the whole screen is about that day or that
+   * channel and cannot contradict the figure that was clicked.
+   */
+  const [day, setDay] = useState<string | null>(null);
 
   // Global filter — one request drives every box, so they can never disagree
   const load = useCallback(() => {
     setLoading(true);
     const t0 = performance.now();
     const days = Number(preset);
+    const from = day ?? isoDaysAgo(days - 1);
+    const to = day ?? isoToday();
     api.get<OmniData>('/omnichannel', {
-      params: { from: isoDaysAgo(days - 1), to: isoToday(), channel: channel || undefined },
+      params: { from, to, channel: channel || undefined },
     })
       .then((r) => { setData(r.data); setElapsed(Math.round(performance.now() - t0)); setError(''); })
       .catch((e) => setError(errMsg(e)))
       .finally(() => setLoading(false));
-  }, [preset, channel]);
+  }, [preset, channel, day]);
 
   useEffect(load, [load]);
 
@@ -131,6 +142,20 @@ export default function OmnichannelOverviewPage() {
     URL.revokeObjectURL(url);
   };
 
+  /**
+   * A click anywhere on a trend chart narrows the page to that day.
+   *
+   * Recharts hands back `activeLabel`, which is whatever `XAxis dataKey` holds — here the ISO date
+   * the endpoint itself returned, so it goes back as from/to unchanged rather than being reformatted
+   * and re-parsed. A click on empty chart space gives no label; that does nothing rather than
+   * clearing the drill, because a stray click should not throw away the view someone chose.
+   */
+  const pickDay = (e: { activeLabel?: string | number } | null) => {
+    const label = e?.activeLabel;
+    if (typeof label !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(label)) return;
+    setDay(label);
+  };
+
   if (loading && !data) return <><CardSkeleton count={8} height={80} /><CardSkeleton count={2} height={260} /></>;
   if (error && !data) return <LoadError what="the omnichannel overview" error={error} onRetry={load} />;
   if (!data) return null;
@@ -149,7 +174,9 @@ export default function OmnichannelOverviewPage() {
             {elapsed !== null && ` · loaded in ${elapsed} ms`}
           </Typography>
         </Box>
-        <TextField size="small" select label="Period" value={preset} onChange={(e) => setPreset(e.target.value)} sx={{ minWidth: 150 }}>
+        <TextField size="small" select label="Period" value={preset} disabled={!!day}
+          helperText={day ? 'Showing one day' : undefined}
+          onChange={(e) => setPreset(e.target.value)} sx={{ minWidth: 150 }}>
           {DATE_PRESETS.map((p) => <MenuItem key={p.key} value={p.key}>{p.label}</MenuItem>)}
         </TextField>
         <TextField size="small" select label="Channel" value={channel} onChange={(e) => setChannel(e.target.value)} sx={{ minWidth: 170 }}>
@@ -160,6 +187,23 @@ export default function OmnichannelOverviewPage() {
         <Button size="small" variant="outlined" onClick={exportCsv} disabled={!exportRows.length}>Export CSV</Button>
         <ExportPdfButton tableId="omni-overview" filename="omnichannel-overview" title="Omnichannel Overview" />
       </Stack>
+
+      {/* What the screen is currently about, and the way back out of it. Without this a drill is a
+          dashboard that quietly shows different numbers from the ones the reader remembers. */}
+      {(day || channel) && (
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 2 }} flexWrap="wrap" useFlexGap>
+          <Typography variant="caption" color="text.secondary">Showing only:</Typography>
+          {day && (
+            <Chip size="small" label={`${day}`} onDelete={() => setDay(null)} color="primary" variant="outlined" />
+          )}
+          {channel && (
+            <Chip size="small" color="primary" variant="outlined"
+              label={data.channels.find((c) => c.key === channel)?.label ?? channel}
+              onDelete={() => setChannel('')} />
+          )}
+          <Button size="small" onClick={() => { setDay(null); setChannel(''); }}>Clear</Button>
+        </Stack>
+      )}
 
       {error && <LoadError what="the latest figures — showing the previous result" error={error} onRetry={load} compact />}
 
@@ -251,9 +295,21 @@ export default function OmnichannelOverviewPage() {
 
         {/* ── Trend: two charts, never two y-axes on one ── */}
         <Grid item xs={12} lg={7}>
-          <Section title="Conversation Volume" subtitle="Messages in and out per day">
+          <Section title="Conversation Volume"
+            subtitle={day ? `One day — click Clear above to see the trend again` : 'Click a day to narrow every figure on this page to it'}>
+            {/* A one-day range returns one point, and a line chart of one point reads as broken
+                rather than as narrow. The figures are shown as figures instead. */}
+            {data.trend.length < 2 ? (
+              <Grid container spacing={1.5}>
+                <Grid item xs={6} sm={3}><Metric label="Incoming" value={(data.trend[0]?.messagesIn ?? 0).toLocaleString()} /></Grid>
+                <Grid item xs={6} sm={3}><Metric label="Outgoing" value={(data.trend[0]?.messagesOut ?? 0).toLocaleString()} /></Grid>
+                <Grid item xs={6} sm={3}><Metric label="Conversations started" value={(data.trend[0]?.conversations ?? 0).toLocaleString()} /></Grid>
+                <Grid item xs={6} sm={3}><Metric label="Day" value={data.trend[0]?.date ?? data.range.from} /></Grid>
+              </Grid>
+            ) : (
             <ResponsiveContainer width="100%" height={240}>
-              <LineChart data={data.trend} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
+              <LineChart data={data.trend} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}
+                style={{ cursor: 'pointer' }} onClick={pickDay}>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,.08)" />
                 <XAxis dataKey="date" tick={{ fontSize: 11 }} />
                 <YAxis tick={{ fontSize: 11 }} />
@@ -264,14 +320,21 @@ export default function OmnichannelOverviewPage() {
                 <Line type="monotone" dataKey="conversations" name="Conversations started" stroke={SERIES[2]} strokeWidth={2} dot={{ r: 4 }} activeDot={{ r: 8 }} />
               </LineChart>
             </ResponsiveContainer>
+            )}
           </Section>
         </Grid>
 
         <Grid item xs={12} lg={5}>
           {/* Separate chart because seconds and counts are different units */}
-          <Section title="First Response Time" subtitle="Seconds — kept on its own chart, never a second y-axis">
+          <Section title="First Response Time"
+            subtitle={day ? 'One day — click Clear above to see the trend again' : 'Seconds — kept on its own chart, never a second y-axis'}>
+            {data.trend.length < 2 ? (
+              <Metric label="Avg. first response"
+                value={humanSeconds(data.trend[0]?.avgFirstResponseSec ?? null)} />
+            ) : (
             <ResponsiveContainer width="100%" height={240}>
-              <LineChart data={data.trend} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
+              <LineChart data={data.trend} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}
+                style={{ cursor: 'pointer' }} onClick={pickDay}>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,.08)" />
                 <XAxis dataKey="date" tick={{ fontSize: 11 }} />
                 <YAxis tick={{ fontSize: 11 }} />
@@ -281,12 +344,13 @@ export default function OmnichannelOverviewPage() {
                   stroke={SERIES[3]} strokeWidth={2} dot={{ r: 4 }} activeDot={{ r: 8 }} connectNulls />
               </LineChart>
             </ResponsiveContainer>
+            )}
           </Section>
         </Grid>
 
         {/* ── Channels — unconnected ones say so ── */}
         <Grid item xs={12} lg={7}>
-          <Section title="Omnichannel Performance" subtitle="A channel with no connection is labelled, not shown as zero">
+          <Section title="Omnichannel Performance" subtitle="Click a connected channel to narrow the whole page to it">
             <Box sx={{ overflowX: 'auto' }}>
               <Table size="small">
                 <TableHead><TableRow sx={{ '& th': { fontWeight: 700 } }}>
@@ -296,11 +360,18 @@ export default function OmnichannelOverviewPage() {
                 </TableRow></TableHead>
                 <TableBody>
                   {data.channels.map((c) => (
-                    <TableRow key={c.key} sx={{ opacity: c.connected ? 1 : 0.55 }}>
+                    // Only a connected channel is clickable: narrowing to one that reports nothing
+                    // would replace a labelled "Not connected" row with a screen full of zeros,
+                    // which is the one thing this table was written to avoid.
+                    <TableRow key={c.key} hover={c.connected}
+                      selected={channel === c.key}
+                      onClick={c.connected ? () => setChannel(channel === c.key ? '' : c.key) : undefined}
+                      sx={{ opacity: c.connected ? 1 : 0.55, cursor: c.connected ? 'pointer' : 'default' }}>
                       <TableCell>
                         <Stack direction="row" spacing={1} alignItems="center">
                           <Typography variant="body2" fontWeight={600}>{c.label}</Typography>
                           {!c.connected && <Chip size="small" label="Not connected" sx={{ height: 18, fontSize: 10 }} />}
+                          {channel === c.key && <Chip size="small" color="primary" label="Filtered" sx={{ height: 18, fontSize: 10 }} />}
                         </Stack>
                       </TableCell>
                       <TableCell align="right">{c.connected ? c.conversations : '—'}</TableCell>
