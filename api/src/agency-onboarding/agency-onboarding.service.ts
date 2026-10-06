@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService, AuditActionType } from '../audit/audit.service';
+import { parseDayUTC } from '../common/day-range';
 import {
   AGREEMENT_STAGES, AgreementStage, BANK_ACCOUNT_TYPES, CHECKLIST_ITEMS, CHECKLIST_KEYS,
   DOC_KEYS, ONBOARDING_DOCS, ONBOARDING_PHASES, MandatorySummary, OnboardingStatus,
@@ -233,13 +234,9 @@ export class AgencyOnboardingService {
     // Date range (owner, 2026-10-02 — seller and agency could be searched, dates could not). It filters
     // on the last activity, which is what "between these dates" means for an onboarding in progress;
     // one that has never moved is excluded from a range, because it belongs to no date.
-    const day = (v?: string) => {
-      if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return undefined;
-      const d = new Date(`${v}T00:00:00.000Z`);
-      return isNaN(d.getTime()) ? undefined : d;
-    };
-    const from = day(opts.from);
-    const to = day(opts.to);
+
+    const from = parseDayUTC(opts.from);
+    const to = parseDayUTC(opts.to);
     if (from || to) {
       const until = to ? new Date(to.getTime() + 86400000) : undefined;
       items = items.filter((i) => {

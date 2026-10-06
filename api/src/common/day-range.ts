@@ -1,0 +1,65 @@
+/**
+ * Reading a `yyyy-mm-dd` out of a query string (2026-10-06).
+ *
+ * Six endpoints had written this themselves — training, expenses, bookings, scheduling, agency
+ * onboarding and the seller-performance report — in five near-identical copies that differed only
+ * in `isNaN` versus `Number.isNaN`. Five of them shared the same hole:
+ *
+ *   new Date('2026-02-30')  →  a perfectly valid Date of 2 March
+ *
+ * An isNaN check passes that, so a range asked for "to 30 Feb" silently came back two days wider
+ * than requested. Wrong, and with nothing to show it was wrong. The check here is a ROUND TRIP: a
+ * value that does not come back as the string that went in is refused.
+ *
+ * Both shapes the callers need are here, so nobody has to re-derive one from the other:
+ *   `parseDayUTC` for the services that build a Prisma `where`
+ *   `dayStringOr` for the controllers that pass a string on with a default
+ *
+ * Midnight UTC, deliberately and consistently: the callers compare against stored timestamps, and a
+ * local-time parse would move the boundary by the server's offset.
+ */
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * The day as a UTC Date, or undefined when the text is absent, malformed, or names a day that does
+ * not exist. Refusing is the right answer: a half-open range still narrows, and a guessed boundary
+ * is a wrong answer presented as a right one.
+ */
+export function parseDayUTC(value?: string | null): Date | undefined {
+  if (!value || !ISO_DAY.test(value)) return undefined;
+  const d = new Date(`${value}T00:00:00.000Z`);
+  if (Number.isNaN(d.getTime())) return undefined;
+  // The round trip. '2026-02-30' parses to 2 March, and '2026-02-29' in a non-leap year to 1 March;
+  // neither is the day that was asked for.
+  if (d.toISOString().slice(0, 10) !== value) return undefined;
+  return d;
+}
+
+/** True when the text names a real day. */
+export function isDayString(value?: string | null): boolean {
+  return parseDayUTC(value) !== undefined;
+}
+
+/**
+ * The day as the string it came in as, or `fallback` when it is not a real day.
+ *
+ * For controllers that hand a string onward. `?? ` is not enough on its own: an empty `from=` is a
+ * string, so it passes a nullish check and becomes `new Date('')` — an Invalid Date reaching the
+ * database, which is a 500 rather than a default.
+ */
+export function dayStringOr(value: string | undefined | null, fallback: string): string {
+  return isDayString(value) ? (value as string) : fallback;
+}
+
+/**
+ * The exclusive upper bound for a range that should INCLUDE its last day.
+ *
+ * `lte: <that day>` matches only timestamps at exactly midnight, so anything recorded later in the
+ * day falls out of its own range — which reads as missing data. Every caller wants `lt: the next
+ * midnight`, and every caller was writing `+ 86400000` by hand.
+ */
+export function endOfDayExclusive(value?: string | null): Date | undefined {
+  const d = parseDayUTC(value);
+  return d ? new Date(d.getTime() + 86_400_000) : undefined;
+}

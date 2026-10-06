@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import * as ExcelJS from 'exceljs';
 import { PrismaService } from '../prisma/prisma.service';
+import { parseDayUTC } from '../common/day-range';
 
 // กฎธุรกิจ (ปรับได้ผ่าน env)
 const RULES = {
@@ -86,13 +87,9 @@ export class SchedulingService {
    * the targets of the month it starts in, which is the only month it can mean.
    */
   private ym(year?: number, month?: number, from?: string, to?: string) {
-    const day = (v?: string) => {
-      if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return undefined;
-      const d = new Date(`${v}T00:00:00.000Z`);
-      return Number.isNaN(d.getTime()) ? undefined : d;
-    };
-    const f = day(from);
-    const t = day(to);
+
+    const f = parseDayUTC(from);
+    const t = parseDayUTC(to);
     if (f && t && t >= f) {
       const lt = new Date(t.getTime() + 86400000); // `to` is inclusive
       return { y: f.getUTCFullYear(), m: f.getUTCMonth() + 1, gte: f, lt };

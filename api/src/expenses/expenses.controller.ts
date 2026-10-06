@@ -11,14 +11,11 @@ import { StorageService } from '../storage/storage.service';
 import { ExpensesService, type ExpenseActor } from './expenses.service';
 import { CreateExpenseDto, ExpenseDecisionDto, UpdateExpenseDto } from './expenses.dto';
 import { isExpenseManager } from './expenses.rules';
+import { parseDayUTC } from '../common/day-range';
 
 interface ReqUser { user: { id: string; activeRole?: string; role?: string; employeeId?: string } }
 
-const day = (v?: string) => {
-  if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return undefined;
-  const d = new Date(`${v}T00:00:00.000Z`);
-  return isNaN(d.getTime()) ? undefined : d;
-};
+
 
 /**
  * The window a list is asked for: an explicit range, else the month, else the year, else everything.
@@ -27,8 +24,8 @@ const day = (v?: string) => {
  * ignored rather than returning nothing.
  */
 function dateWindow(from?: string, to?: string, month?: string, year?: string) {
-  const f = day(from);
-  const t = day(to);
+  const f = parseDayUTC(from);
+  const t = parseDayUTC(to);
   if (f || t) {
     return { date: { ...(f ? { gte: f } : {}), ...(t ? { lt: new Date(t.getTime() + 86400000) } : {}) } };
   }

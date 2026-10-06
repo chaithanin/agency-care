@@ -8,6 +8,7 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { StorageService, UploadFile } from '../storage/storage.service';
 import { CommissionService } from '../commission/commission.service';
 import { CommissionSettingsService } from '../commission/commission-settings.service';
+import { parseDayUTC } from '../common/day-range';
 
 // ลำดับ workflow: reserve → booking → deposit → contract → transfer → completed
 // Phase 1: 'reserve' merged into 'holding_reservation' (the sub status says which it is).
@@ -90,13 +91,9 @@ export class BookingService {
     if (params.status) where.status = params.status;
     // Booking date range (owner, 2026-10-02 — management asked to "search from date to date"). Filters
     // on the booking date, which is what people mean by when a booking happened; `to` counts in full.
-    const day = (v?: string) => {
-      if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return undefined;
-      const d = new Date(`${v}T00:00:00.000Z`);
-      return isNaN(d.getTime()) ? undefined : d;
-    };
-    const from = day(params.from);
-    const to = day(params.to);
+
+    const from = parseDayUTC(params.from);
+    const to = parseDayUTC(params.to);
     if (from || to) {
       where.bookingDate = {
         ...(from ? { gte: from } : {}),
