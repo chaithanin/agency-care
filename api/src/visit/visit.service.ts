@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  Logger,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -29,6 +30,7 @@ function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number):
 
 @Injectable()
 export class VisitService {
+  private readonly logger = new Logger(VisitService.name);
   constructor(
     private prisma: PrismaService,
     private config: ConfigService,
@@ -567,7 +569,23 @@ export class VisitService {
     });
     if (!plan) throw new NotFoundException('Plan not found');
     // Conversation ผ่านได้ทั้งช่องใน report หรือมี ConversationLog อย่างน้อย 1 รายการ
-    const convCount = await this.prisma.conversationLog.count({ where: { visitPlanId: planId } }).catch(() => 0);
+    /**
+     * `null` means COULD NOT TELL, which is not the same as none (2026-10-06).
+     *
+     * This count feeds the mandatory report gate below, and the gate is a hard block:
+     * assertReportComplete throws REPORT_INCOMPLETE. Swallowing a failed count as 0 made the gate
+     * assert "missing: Conversation" at someone who had logged one, and no amount of further work
+     * would clear it — the only fix was for the database to come back.
+     *
+     * So an unreadable count fails OPEN on that one item. This gate is a data-quality check, not a
+     * security control; letting one report through unlogged is a smaller harm than refusing real
+     * work over a transient error. The warning is there so it is not silent either way.
+     */
+    const convCount = await this.prisma.conversationLog.count({ where: { visitPlanId: planId } })
+      .catch((e: unknown) => {
+        this.logger.warn(`report gate: could not count conversation logs for plan ${planId} — not holding the report for it (${(e as Error).message})`);
+        return null;
+      });
     // #routine-visit-redesign — Outcome is invisible/background for this template (never shown,
     // never required); the "Conversation" concept is relabeled to match the Report stage's new
     // "Result / Next Action" field. Every other template keeps the original 4-item gate unchanged.
@@ -577,7 +595,9 @@ export class VisitService {
     // Photo (กล้อง) + GPS (โลเคชั่น) ไม่บังคับแล้ว — เหลือเฉพาะฟิลด์เนื้อหา
     const items = [
       { key: 'summary', label: 'Meeting Summary', ok: !!plan.report?.summary?.trim() },
-      { key: 'conversation', label: guided ? 'Result / Next Action' : 'Conversation', ok: !!plan.report?.conversation?.trim() || convCount > 0 },
+      // `convCount === null` is "could not tell", and the gate must not claim the requirement is
+      // unmet on the strength of a failed query.
+      { key: 'conversation', label: guided ? 'Result / Next Action' : 'Conversation', ok: !!plan.report?.conversation?.trim() || convCount === null || convCount > 0 },
       ...(guided ? [] : [{ key: 'result', label: 'Result (Outcome)', ok: !!plan.outcome }]),
       { key: 'nextAction', label: 'Next Action', ok: !!plan.nextActionType },
     ];

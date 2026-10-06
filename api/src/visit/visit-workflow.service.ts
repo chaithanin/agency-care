@@ -146,8 +146,14 @@ export class VisitWorkflowService {
   async progress(id: string) {
     const p = await this.planWithWorkflow(id);
     if (!p) throw new NotFoundException('Visit plan not found');
-    const convCount = await this.prisma.conversationLog.count({ where: { visitPlanId: id } }).catch(() => 0);
-    return this.computeProgress(p, convCount > 0);
+    // Same rule as the report gate in VisitService: a count that could not be read must not be
+    // reported as "no conversation", which would show someone their own finished work as undone.
+    const convCount = await this.prisma.conversationLog.count({ where: { visitPlanId: id } })
+      .catch((e: unknown) => {
+        this.logger.warn(`progress: could not count conversation logs for plan ${id} (${(e as Error).message})`);
+        return null;
+      });
+    return this.computeProgress(p, convCount === null || convCount > 0);
   }
 
   private computeProgress(p: any, hasConversation: boolean) {
@@ -372,7 +378,14 @@ export class VisitWorkflowService {
     if (!p) return;
     const tpl = WORKFLOW_TEMPLATES[templateFor(p)];
     if (!tpl.steps.includes('conversation')) return; // this workflow doesn't require one
-    const n = await this.prisma.conversationLog.count({ where: { visitPlanId: planId } }).catch(() => 0);
+    // The sharpest form of the same fault: a failed count became 0 and 0 threw, so a transient
+    // database error was indistinguishable from "you have not written anything" — and the person
+    // was told to do something they had already done, with no way to clear it.
+    const n = await this.prisma.conversationLog.count({ where: { visitPlanId: planId } })
+      .catch((e: unknown) => {
+        this.logger.warn(`conversation requirement: could not count logs for plan ${planId} — allowing the step (${(e as Error).message})`);
+        return null;
+      });
     if (n === 0) throw new BadRequestException('Conversation is required.');
   }
 
