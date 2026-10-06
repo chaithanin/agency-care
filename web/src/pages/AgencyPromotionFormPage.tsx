@@ -24,6 +24,7 @@ import { confirmAction } from '../components/confirm';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import { useDraft } from '../hooks/useDraft';
+import { businessToday } from '../utils/today';
 
 const LONG_DATE: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long', year: 'numeric' };
 
@@ -213,7 +214,7 @@ export default function AgencyPromotionFormPage() {
 
   const computedStatus = useMemo(() => {
     if (!form.startDate || !form.endDate) return '—';
-    const today = new Date().toISOString().slice(0, 10);
+    const today = businessToday();
     if (today < form.startDate) return 'Upcoming';
     if (today > form.endDate) return 'Expired';
     return 'Active';

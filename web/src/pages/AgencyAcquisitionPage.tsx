@@ -22,6 +22,7 @@ import { useDraft } from '../hooks/useDraft';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { formatDate, formatMoney } from '../utils/format';
 import { statusColor, statusLabel } from '../utils/status';
+import { businessToday } from '../utils/today';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTip,
   FunnelChart, Funnel, LabelList, ResponsiveContainer,
@@ -1032,7 +1033,7 @@ function StepQualification({ lead, onRefresh }: { lead: Lead; onRefresh: () => v
 
 // Step 4
 function StepContact({ lead, onRefresh }: { lead: Lead; onRefresh: () => void }) {
-  const [form, setForm] = useState({ contactDate: new Date().toISOString().slice(0, 10), result: '', contactedBy: '', notes: '' });
+  const [form, setForm] = useState({ contactDate: businessToday(), result: '', contactedBy: '', notes: '' });
   const [saving, setSaving] = useState(false);
   const save = async () => {
     if (!form.result) { toast.error('Choose the call result'); return; }
@@ -1322,7 +1323,7 @@ function StepTraining({ lead, onRefresh }: { lead: Lead; onRefresh: () => void }
 
 // Step 12
 function StepMarketing({ lead, onRefresh }: { lead: Lead; onRefresh: () => void }) {
-  const [form, setForm] = useState({ type: '', quantity: '', notes: '', deliveredAt: new Date().toISOString().slice(0, 10) });
+  const [form, setForm] = useState({ type: '', quantity: '', notes: '', deliveredAt: businessToday() });
   const [saving, setSaving] = useState(false);
   const save = async () => {
     if (!form.type) { toast.error('Choose the marketing support type'); return; }
@@ -1370,7 +1371,7 @@ function StepMarketing({ lead, onRefresh }: { lead: Lead; onRefresh: () => void 
 // Step 13
 function StepFirstSale({ lead, onRefresh }: { lead: Lead; onRefresh: () => void }) {
   const [form, setForm] = useState({
-    date: new Date().toISOString().slice(0, 10),
+    date: businessToday(),
     project: '', units: '', value: '',
   });
   const [saving, setSaving] = useState(false);

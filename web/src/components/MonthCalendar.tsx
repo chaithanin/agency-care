@@ -4,6 +4,7 @@ import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import TodayIcon from '@mui/icons-material/Today';
 import { buildMonthGrid, shiftMonth } from './monthGrid';
+import { businessToday } from '../utils/today';
 
 /**
  * A month on a page, for any list that already has dates (owner, stage 2 of the 137 requests).
@@ -39,7 +40,7 @@ const MONTH_LABEL = (ym: string) => {
   const [y, m] = ym.split('-').map(Number);
   return new Date(Date.UTC(y, (m || 1) - 1, 1)).toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
 };
-const todayYmd = () => new Date().toLocaleDateString('sv-SE');
+const todayYmd = () => businessToday();
 
 
 export default function MonthCalendar({

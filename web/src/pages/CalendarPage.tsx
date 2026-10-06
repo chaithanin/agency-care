@@ -24,6 +24,7 @@ import { exportElementToPdf } from '../utils/pdf';
 import { useAuth } from '../auth/AuthContext';
 import { useT } from '../i18n';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import { businessToday } from '../utils/today';
 
 interface DayVisit {
   agencyName: string; status: string; employeeName: string;
@@ -67,14 +68,14 @@ function buildMonthHTML(d: CalData, title: string, month: string, dow: string[],
   return `<div style="font-family:sans-serif"><h3 style="margin:0 0 6px">${title} — ${month}</h3><table style="width:100%;border-collapse:collapse;table-layout:fixed"><tr>${head}</tr>${cells}</table></div>`;
 }
 
-const todayStr2 = () => new Date().toISOString().slice(0, 10);
+const todayStr2 = () => businessToday();
 
 export default function CalendarPage() {
   const [month, setMonth] = useState(thisMonth());
   const [empId, setEmpId] = useState('');
   const [view, setView] = useState<View>('month');
   const [anchor, setAnchor] = useState(0); // index offset (day/week)
-  const [tlDate, setTlDate] = useState(() => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }); // timeline day
+  const [tlDate, setTlDate] = useState(() => businessToday()); // timeline day
   const [data, setData] = useState<CalData | null>(null);
   const [exporting, setExporting] = useState(false);
   const [rangeMode, setRangeMode] = useState(false);
@@ -334,7 +335,9 @@ export default function CalendarPage() {
   if (!data || !filteredData) return <LinearProgress />;
   const holidaySet = new Set(data.holidays);
   const empHolSet = new Set(data.empHolidays);
-  const todayStr = new Date().toISOString().slice(0, 10);
+  // The same day the Today button jumps to. These were UTC and browser-local respectively, so
+  // before 07:00 in Thailand the highlighted day and the button disagreed on the same screen.
+  const todayStr = businessToday();
   const winSize = view === 'day' ? 1 : view === 'week' ? 7 : view === 'biweek' ? 14 : daysInMonth;
 
   const renderDayCard = (d: Date) => {
@@ -630,7 +633,7 @@ function TimelineView({ date, setDate }: { date: string; setDate: (d: string) =>
         <Tooltip title="Previous day"><IconButton size="small" aria-label="Previous day" onClick={() => shiftDay(-1)}><ChevronLeftIcon /></IconButton></Tooltip>
         <TextField size="small" type="date" value={date} onChange={(e) => setDate(e.target.value)} InputLabelProps={{ shrink: true }} />
         <Tooltip title="Next day"><IconButton size="small" aria-label="Next day" onClick={() => shiftDay(1)}><ChevronRightIcon /></IconButton></Tooltip>
-        <Button size="small" onClick={() => setDate(new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10))}>Today</Button>
+        <Button size="small" onClick={() => setDate(businessToday())}>Today</Button>
         <Typography variant="body2" color="text.secondary">{label}</Typography>
         {loading && <CircularProgress size={16} />}
       </Stack>
