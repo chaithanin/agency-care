@@ -3,8 +3,9 @@ import { JwtAuthGuard, Roles } from '../auth/guards';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { OmnichannelService } from './omnichannel.service';
 import { OmnichannelRollupService } from './omnichannel-rollup.service';
+import { bangkokToday } from '../common/day-range';
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => bangkokToday();
 const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
 
 /**

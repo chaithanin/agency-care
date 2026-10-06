@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { MERGED_STAGE } from '../common/report-status-stage';
+import { businessDay } from '../common/day-range';
 
 // Outcomes where the rep went/attempted but the visit did NOT succeed (kept out of "Visited Successfully").
 const NON_SUCCESS_OUTCOMES = ['agency_closed', 'customer_not_available', 'cancelled_by_agency', 'cannot_contact'];
@@ -120,20 +121,31 @@ export class DashboardService {
     return { emps, empIds: emps.map((e) => e.id), userIds: emps.map((e) => e.userId).filter(Boolean) as string[], filtered: !!(seller || team) };
   }
 
+  /**
+   * Today, for a dashboard people read in Thailand.
+   *
+   * This method was called `bkkDay()` and its body was pure UTC, which is why nobody noticed that
+   * the dashboard showed yesterday's figures until 07:00 every morning. It also returned ONE pair
+   * of bounds and fed both date-only columns (`planDate`, `apptDate`, holiday and leave dates) and
+   * timestamp columns (`checkinAt`, `createdAt`, `visitAt`) from it — and those need different
+   * values. See businessDay() in common/day-range.ts.
+   *
+   * `dayKey` compares against a date stored at UTC midnight. `dayStart`/`dayEndExcl` are the real
+   * instants the Thai day spans.
+   */
   private bkkDay() {
-    const now = new Date();
-    const d0 = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-    const dayEnd = new Date(d0); dayEnd.setUTCHours(23, 59, 59, 999);
-    return { d0, dayEnd };
+    const d = businessDay();
+    return { dayKey: d.dateKey, dayStart: d.start, dayEndExcl: d.endExclusive, todayStr: d.ymd };
   }
 
   // ── Interactive overview — New Lead (date-range) + live snapshots (Holding / Active / Plan vs Actual) ──
   async overview(fromStr?: string, toStr?: string, team?: string, seller?: string) {
-    const { d0, dayEnd } = this.bkkDay();
-    const todayStr = d0.toISOString().slice(0, 10);
-    const from = fromStr ? new Date(fromStr) : d0;
-    const to = toStr ? new Date(new Date(toStr).setUTCHours(23, 59, 59, 999)) : dayEnd;
-    const weekStart = new Date(d0); weekStart.setUTCDate(d0.getUTCDate() - d0.getUTCDay()); // Sunday
+    const { dayKey, dayStart, dayEndExcl, todayStr } = this.bkkDay();
+    // `createdAt` is a timestamp, so an explicit `to` gets the whole of its last day and the
+    // default is the end of the Thai day, not of the UTC day.
+    const from = fromStr ? new Date(fromStr) : dayStart;
+    const to = toStr ? new Date(new Date(toStr).setUTCHours(23, 59, 59, 999)) : dayEndExcl;
+    const weekStart = new Date(dayKey); weekStart.setUTCDate(dayKey.getUTCDate() - dayKey.getUTCDay()); // Sunday
 
     const { emps, empIds, userIds, filtered } = await this.scope(team, seller);
     const scopeEmp = filtered ? { in: empIds } : undefined;
@@ -150,18 +162,18 @@ export class DashboardService {
       }),
       // after the merge a Holding deal is the merged stage + sub status 'holding'
       this.prisma.booking.count({ where: { ...HOLDING_WHERE, ...(filtered ? { saleId: scopeUser } : {}) } }),
-      this.prisma.visitCheckin.findMany({ where: { checkinAt: { gte: d0, lte: dayEnd }, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { employeeId: true } }),
-      this.prisma.callHistory.findMany({ where: { createdAt: { gte: d0, lte: dayEnd }, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { employeeId: true } }),
-      this.prisma.officeVisit.findMany({ where: { visitAt: { gte: d0, lte: dayEnd }, deletedAt: null, ...(filtered ? { OR: [{ saleId: scopeUser }, { saleIds: { hasSome: userIds } }] } : {}) }, select: { id: true } }),
-      this.prisma.visitPlan.findMany({ where: { planDate: { gte: weekStart, lte: dayEnd }, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { employeeId: true, planDate: true, status: true, outcome: true } }),
+      this.prisma.visitCheckin.findMany({ where: { checkinAt: { gte: dayStart, lt: dayEndExcl }, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { employeeId: true } }),
+      this.prisma.callHistory.findMany({ where: { createdAt: { gte: dayStart, lt: dayEndExcl }, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { employeeId: true } }),
+      this.prisma.officeVisit.findMany({ where: { visitAt: { gte: dayStart, lt: dayEndExcl }, deletedAt: null, ...(filtered ? { OR: [{ saleId: scopeUser }, { saleIds: { hasSome: userIds } }] } : {}) }, select: { id: true } }),
+      this.prisma.visitPlan.findMany({ where: { planDate: { gte: weekStart, lte: dayKey }, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { employeeId: true, planDate: true, status: true, outcome: true } }),
       this.prisma.agency.count({ where: { status: 'active' } }), // Total Active Agencies (global, status='active')
       this.prisma.agencyAssignment.groupBy({ by: ['employeeId'], where: { isActive: true, ...(filtered ? { employeeId: scopeEmp } : {}) }, _count: { _all: true } }),
       this.prisma.agencyAssignment.findMany({ where: { isActive: true, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { agencyId: true } }), // Total Assigned Agencies (distinct, scoped)
       this.prisma.visitPlan.findMany({ where: { planDate: { gte: from, lte: to }, ...(filtered ? { employeeId: scopeEmp } : {}) }, select: { employeeId: true, workflowTemplate: true, status: true, report: { select: { id: true } } } }), // Seller table (range-driven Visit/Calls)
-      this.prisma.employeeHoliday.findMany({ where: { date: d0 }, select: { employeeId: true } }),
-      this.prisma.leaveRequest.findMany({ where: { status: 'approved', startDate: { lte: d0 }, endDate: { gte: d0 } }, select: { employeeId: true, leaveType: true } }),
+      this.prisma.employeeHoliday.findMany({ where: { date: dayKey }, select: { employeeId: true } }),
+      this.prisma.leaveRequest.findMany({ where: { status: 'approved', startDate: { lte: dayKey }, endDate: { gte: dayKey } }, select: { employeeId: true, leaveType: true } }),
       this.prisma.appointment.findMany({
-        where: { apptDate: d0, status: { not: 'cancelled' }, deletedAt: null, ...(filtered ? { saleId: scopeUser } : {}) },
+        where: { apptDate: dayKey, status: { not: 'cancelled' }, deletedAt: null, ...(filtered ? { saleId: scopeUser } : {}) },
         select: { id: true, apptType: true, meetingType: true, meetingMode: true, status: true, startTime: true, contactPerson: true, customerName: true, saleId: true, agency: { select: { name: true } }, sale: { select: { name: true } } },
         orderBy: { startTime: 'asc' },
       }),
@@ -257,7 +269,9 @@ export class DashboardService {
 
     return {
       date: todayStr,
-      range: { from: from.toISOString().slice(0, 10), to: (toStr ? new Date(toStr) : dayEnd).toISOString().slice(0, 10) },
+      // The label is the Thai date, not the UTC date of an exclusive bound — those differ for the
+      // first seven hours of every day, which is the whole point of this change.
+      range: { from: from.toISOString().slice(0, 10), to: toStr ? new Date(toStr).toISOString().slice(0, 10) : todayStr },
       newLeads,
       holdings,
       activity,
@@ -280,11 +294,11 @@ export class DashboardService {
 
   // ── Plan vs Actual drill lists (this week): bucket = planned | visited | unable ──
   async planList(bucket: string, team?: string, seller?: string) {
-    const { d0, dayEnd } = this.bkkDay();
-    const weekStart = new Date(d0); weekStart.setUTCDate(d0.getUTCDate() - d0.getUTCDay());
+    const { dayKey } = this.bkkDay();
+    const weekStart = new Date(dayKey); weekStart.setUTCDate(dayKey.getUTCDate() - dayKey.getUTCDay());
     const { empIds, filtered } = await this.scope(team, seller);
     const rows = await this.prisma.visitPlan.findMany({
-      where: { planDate: { gte: weekStart, lte: dayEnd }, ...(filtered ? { employeeId: { in: empIds } } : {}) },
+      where: { planDate: { gte: weekStart, lte: dayKey }, ...(filtered ? { employeeId: { in: empIds } } : {}) },
       orderBy: { planDate: 'desc' },
       select: {
         id: true, planDate: true, status: true, outcome: true, outcomeNote: true, checkinSkippedReason: true, callNote: true,
@@ -319,9 +333,9 @@ export class DashboardService {
 
   // ── New Lead Registered drill (range-driven + scoped) — matches the overview newLeads.total count ──
   async newLeadsList(fromStr?: string, toStr?: string, team?: string, seller?: string) {
-    const { d0, dayEnd } = this.bkkDay();
-    const from = fromStr ? new Date(fromStr) : d0;
-    const to = toStr ? new Date(new Date(toStr).setUTCHours(23, 59, 59, 999)) : dayEnd;
+    const { dayStart, dayEndExcl } = this.bkkDay();
+    const from = fromStr ? new Date(fromStr) : dayStart;
+    const to = toStr ? new Date(new Date(toStr).setUTCHours(23, 59, 59, 999)) : dayEndExcl;
     const { empIds, filtered } = await this.scope(team, seller);
     const rows = await this.prisma.customerLead.findMany({
       where: { createdAt: { gte: from, lte: to }, dataScope: { not: 'legacy' }, ...(filtered ? { ownerIds: { hasSome: empIds } } : {}) },

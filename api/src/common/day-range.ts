@@ -120,3 +120,40 @@ export const BUSINESS_TIME_ZONE = 'Asia/Bangkok';
 export function bangkokToday(now: Date = new Date()): string {
   return now.toLocaleDateString('sv-SE', { timeZone: BUSINESS_TIME_ZONE });
 }
+
+/**
+ * The zone's offset from UTC at a given instant, in milliseconds.
+ *
+ * Derived from the zone rather than written down: format the instant in that zone as a naive
+ * `yyyy-mm-dd hh:mm:ss`, read it back as if it were UTC, and subtract. Asia/Bangkok has been a flat
+ * +07:00 since 1952, so a literal would work today — but a literal is also how a zone that later
+ * gains daylight saving breaks silently, and this costs nothing.
+ */
+export function zoneOffsetMs(at: Date, timeZone: string = BUSINESS_TIME_ZONE): number {
+  const naive = at.toLocaleString('sv-SE', { timeZone }).replace(' ', 'T');
+  return new Date(`${naive}Z`).getTime() - at.getTime();
+}
+
+/**
+ * A business day as the two things a query needs, which are NOT the same value.
+ *
+ * `dateKey` is UTC midnight of the business date, for DATE-ONLY columns. `planDate`, `apptDate`,
+ * `employeeHoliday.date` and the leave dates are stored at UTC midnight, so the thing to compare
+ * them with is the date itself, not an instant.
+ *
+ * `start`/`endExclusive` are the real instants the business day spans — 17:00 UTC the previous day
+ * to 17:00 UTC today — for TIMESTAMP columns: `checkinAt`, `createdAt`, `visitAt`.
+ *
+ * Using one for the other is how a dashboard ends up counting a different day from the one it is
+ * labelled with. The Dashboard service had a method called `bkkDay()` whose body was pure UTC and
+ * which fed both kinds of column from the same pair of values; the name is why nobody noticed.
+ */
+export function businessDay(now: Date = new Date()): {
+  ymd: string; dateKey: Date; start: Date; endExclusive: Date;
+} {
+  const ymd = bangkokToday(now);
+  const dateKey = new Date(`${ymd}T00:00:00.000Z`);
+  const offset = zoneOffsetMs(new Date(`${ymd}T12:00:00.000Z`));
+  const start = new Date(dateKey.getTime() - offset);
+  return { ymd, dateKey, start, endExclusive: new Date(start.getTime() + 86_400_000) };
+}
