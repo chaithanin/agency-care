@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import * as ExcelJS from 'exceljs';
 import { PrismaService } from '../prisma/prisma.service';
+import { parseDayUTC } from '../common/day-range';
 
 // กฎธุรกิจ (ปรับได้ผ่าน env)
 const RULES = {
@@ -19,6 +20,52 @@ const RULES = {
 // เลขสัปดาห์ (bucket รายสัปดาห์จาก epoch — จันทร์เป็นต้นสัปดาห์)
 function weekKey(d: Date): number {
   return Math.floor((d.getTime() / 86400000 + 3) / 7); // +3 ให้ขึ้นสัปดาห์วันจันทร์
+}
+
+/**
+ * One row per thing on the calendar (#calendar-filters, 2026-10-06).
+ *
+ * The Type, Key Activity and Status filters on /calendar were rendered, selectable, counted in the
+ * active-filter badge and shown as chips — and did nothing at all, because the rows carried only
+ * agency name, status and person. Three TODOs said "need this field in visit data"; `status` was
+ * already there, so that one had gone stale, and the other two needed these two fields.
+ *
+ * `kind` is what the row IS, which the merge already knew and threw away: a VisitPlan or a Task.
+ * `actionType` is the plan's own activity type, which is what the Key Activity list is drawn from.
+ * A task has no action type, so it reports null rather than a borrowed one.
+ *
+ * Both calendar endpoints built this identically, twice. One builder now, so a field added for one
+ * cannot be missing from the other.
+ */
+export interface CalendarDayRow {
+  agencyName: string;
+  status: string;
+  employeeName: string;
+  kind: 'plan' | 'task';
+  actionType: string | null;
+}
+
+type PlanRow = { planDate: Date; status: string; actionType?: string | null; agency: { name: string }; employee: { name: string } };
+type TaskRow = { dueDate: Date | null; status: string; title?: string | null; agency?: { name: string } | null; assignedTo: { name: string } };
+
+export function buildCalendarDays(plans: PlanRow[], tasks: TaskRow[]): Record<string, CalendarDayRow[]> {
+  const days: Record<string, CalendarDayRow[]> = {};
+  for (const p of plans) {
+    const ds = p.planDate.toISOString().slice(0, 10);
+    (days[ds] ??= []).push({
+      agencyName: p.agency.name, status: p.status, employeeName: p.employee.name,
+      kind: 'plan', actionType: p.actionType ?? null,
+    });
+  }
+  for (const t of tasks) {
+    if (!t.dueDate) continue;
+    const ds = t.dueDate.toISOString().slice(0, 10);
+    (days[ds] ??= []).push({
+      agencyName: t.agency?.name ?? t.title ?? 'Task', status: t.status, employeeName: t.assignedTo.name,
+      kind: 'task', actionType: null,
+    });
+  }
+  return days;
 }
 
 @Injectable()
@@ -40,13 +87,9 @@ export class SchedulingService {
    * the targets of the month it starts in, which is the only month it can mean.
    */
   private ym(year?: number, month?: number, from?: string, to?: string) {
-    const day = (v?: string) => {
-      if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return undefined;
-      const d = new Date(`${v}T00:00:00.000Z`);
-      return Number.isNaN(d.getTime()) ? undefined : d;
-    };
-    const f = day(from);
-    const t = day(to);
+
+    const f = parseDayUTC(from);
+    const t = parseDayUTC(to);
     if (f && t && t >= f) {
       const lt = new Date(t.getTime() + 86400000); // `to` is inclusive
       return { y: f.getUTCFullYear(), m: f.getUTCMonth() + 1, gte: f, lt };
@@ -548,16 +591,7 @@ export class SchedulingService {
       this.prisma.workCalendar.findMany({ where: { date: { gte, lt }, isHoliday: true }, select: { date: true } }),
       this.prisma.employee.findMany({ where: { position: 'sales', isActive: true }, select: { id: true, name: true }, orderBy: { code: 'asc' } }),
     ]);
-    const days: Record<string, { agencyName: string; status: string; employeeName: string }[]> = {};
-    for (const p of plans) {
-      const ds = p.planDate.toISOString().slice(0, 10);
-      (days[ds] ??= []).push({ agencyName: p.agency.name, status: p.status, employeeName: p.employee.name });
-    }
-    for (const t of tasks) {
-      if (!t.dueDate) continue;
-      const ds = t.dueDate.toISOString().slice(0, 10);
-      (days[ds] ??= []).push({ agencyName: t.agency?.name ?? t.title ?? 'Task', status: t.status, employeeName: t.assignedTo.name });
-    }
+    const days = buildCalendarDays(plans, tasks);
     // วันหยุดราย user (ถ้าเลือกเซลส์)
     const empHolidays = employeeId
       ? (await this.prisma.employeeHoliday.findMany({ where: { employeeId, date: { gte, lt } }, select: { date: true } }))
@@ -873,16 +907,7 @@ export class SchedulingService {
       this.prisma.employee.findMany({ where: { position: 'sales', isActive: true }, select: { id: true, name: true }, orderBy: { code: 'asc' } }),
     ]);
 
-    const days: Record<string, { agencyName: string; status: string; employeeName: string }[]> = {};
-    for (const p of plans) {
-      const ds = p.planDate.toISOString().slice(0, 10);
-      (days[ds] ??= []).push({ agencyName: p.agency.name, status: p.status, employeeName: p.employee.name });
-    }
-    for (const t of tasks) {
-      if (!t.dueDate) continue;
-      const ds = t.dueDate.toISOString().slice(0, 10);
-      (days[ds] ??= []).push({ agencyName: t.agency?.name ?? t.title ?? 'Task', status: t.status, employeeName: t.assignedTo.name });
-    }
+    const days = buildCalendarDays(plans, tasks);
     const empHolidays = employeeId
       ? (await this.prisma.employeeHoliday.findMany({ where: { employeeId, date: { gte, lt } }, select: { date: true } }))
           .map((h) => h.date.toISOString().slice(0, 10))

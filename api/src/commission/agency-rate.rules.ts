@@ -1,3 +1,4 @@
+import { bangkokToday } from '../common/day-range';
 /**
  * Agency commission rate (owner's rule, 2026-09-24).
  *
@@ -42,7 +43,9 @@ export function canSetDefaultRates(role?: string | null): boolean {
   return !!role && DEFAULT_RATE_ROLES.includes(role);
 }
 
-const round2 = (n: number) => Math.round(n * 100) / 100;
+// Was `Math.round(n * 100) / 100` - no EPSILON, so round2(1.005) came out as 1.00 here and
+// 1.01 in the other two copies. See src/common/money.ts.
+import { round2 } from '../common/money';
 
 /**
  * Reads a percentage typed into a form. Blank → null. Anything else must be a number above 0 and at
@@ -71,10 +74,12 @@ export function defaultFor(type: string | null | undefined, d: RateDefaults): nu
   return null;
 }
 
-/** Bangkok calendar date, YYYY-MM-DD — agreements expire at the end of their day in Thailand. */
-export function bangkokToday(now = new Date()): string {
-  return new Date(now.getTime() + 7 * 3600 * 1000).toISOString().slice(0, 10);
-}
+/**
+ * Re-exported from the shared helper so this feature and every other agree on what day it is.
+ * The old body added 7 hours by hand; the shared one uses the IANA zone, because encoding an
+ * offset is how the next copy of this ends up with an offset too.
+ */
+export { bangkokToday };
 
 export function agreementExpired(expiry: Date | string | null | undefined, today = bangkokToday()): boolean {
   if (!expiry) return false; // no expiry date recorded = nothing says it has ended

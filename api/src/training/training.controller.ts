@@ -7,6 +7,7 @@ import { memoryStorage } from 'multer';
 import { JwtAuthGuard, Roles } from '../auth/guards';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
+import { parseDayUTC } from '../common/day-range';
 
 interface ReqUser { user: { id: string; activeRole?: string; role?: string; employeeId?: string } }
 
@@ -19,11 +20,7 @@ interface TrainingDto {
   attachments?: Array<{ name: string; url: string; type?: string; size?: number }>;
 }
 
-const day = (v?: string) => {
-  if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return undefined;
-  const d = new Date(`${v}T00:00:00.000Z`);
-  return isNaN(d.getTime()) ? undefined : d;
-};
+
 
 @Controller('training')
 @UseGuards(JwtAuthGuard)
@@ -43,8 +40,8 @@ export class TrainingController {
   ) {
     // A from/to range wins over the year (owner, 2026-10-02 — the year was the only choice).
     // `to` counts in full; half a range still narrows, an unreadable date is ignored.
-    const f = day(from);
-    const t = day(to);
+    const f = parseDayUTC(from);
+    const t = parseDayUTC(to);
     const window = (f || t)
       ? { trainingDate: { ...(f ? { gte: f } : {}), ...(t ? { lt: new Date(t.getTime() + 86400000) } : {}) } }
       : (year ? { trainingDate: { gte: new Date(`${year}-01-01`), lte: new Date(`${year}-12-31`) } } : {});

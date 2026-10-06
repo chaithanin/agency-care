@@ -6,6 +6,7 @@ import {
 import UploadFileRoundedIcon from '@mui/icons-material/UploadFileRounded';
 import { formatMoney } from '../utils/format';
 import type { ScheduleRow } from '../api/payments';
+import { businessToday } from '../utils/today';
 
 // Phase 2 — the Record Payment dialog from the Payment sheet.
 // It shows what is required, what has been paid and what is left, then takes one payment against
@@ -32,7 +33,7 @@ export interface RecordPaymentDialogProps {
 
 /** Today in Bangkok as yyyy-mm-dd — the same day the server will compare against. */
 function todayInBangkok(): string {
-  return new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+  return businessToday();
 }
 
 export default function RecordPaymentDialog({ open, row, saving, onCancel, onSave }: RecordPaymentDialogProps) {

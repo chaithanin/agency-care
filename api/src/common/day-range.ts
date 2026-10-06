@@ -1,0 +1,122 @@
+/**
+ * Reading a `yyyy-mm-dd` out of a query string (2026-10-06).
+ *
+ * Six endpoints had written this themselves — training, expenses, bookings, scheduling, agency
+ * onboarding and the seller-performance report — in five near-identical copies that differed only
+ * in `isNaN` versus `Number.isNaN`. Five of them shared the same hole:
+ *
+ *   new Date('2026-02-30')  →  a perfectly valid Date of 2 March
+ *
+ * An isNaN check passes that, so a range asked for "to 30 Feb" silently came back two days wider
+ * than requested. Wrong, and with nothing to show it was wrong. The check here is a ROUND TRIP: a
+ * value that does not come back as the string that went in is refused.
+ *
+ * Both shapes the callers need are here, so nobody has to re-derive one from the other:
+ *   `parseDayUTC` for the services that build a Prisma `where`
+ *   `dayStringOr` for the controllers that pass a string on with a default
+ *
+ * Midnight UTC, deliberately and consistently: the callers compare against stored timestamps, and a
+ * local-time parse would move the boundary by the server's offset.
+ */
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * The day as a UTC Date, or undefined when the text is absent, malformed, or names a day that does
+ * not exist. Refusing is the right answer: a half-open range still narrows, and a guessed boundary
+ * is a wrong answer presented as a right one.
+ */
+export function parseDayUTC(value?: string | null): Date | undefined {
+  if (!value || !ISO_DAY.test(value)) return undefined;
+  const d = new Date(`${value}T00:00:00.000Z`);
+  if (Number.isNaN(d.getTime())) return undefined;
+  // The round trip. '2026-02-30' parses to 2 March, and '2026-02-29' in a non-leap year to 1 March;
+  // neither is the day that was asked for.
+  if (d.toISOString().slice(0, 10) !== value) return undefined;
+  return d;
+}
+
+/** True when the text names a real day. */
+export function isDayString(value?: string | null): boolean {
+  return parseDayUTC(value) !== undefined;
+}
+
+/**
+ * The day as the string it came in as, or `fallback` when it is not a real day.
+ *
+ * For controllers that hand a string onward. `?? ` is not enough on its own: an empty `from=` is a
+ * string, so it passes a nullish check and becomes `new Date('')` — an Invalid Date reaching the
+ * database, which is a 500 rather than a default.
+ */
+export function dayStringOr(value: string | undefined | null, fallback: string): string {
+  return isDayString(value) ? (value as string) : fallback;
+}
+
+/**
+ * The exclusive upper bound for a range that should INCLUDE its last day.
+ *
+ * `lte: <that day>` matches only timestamps at exactly midnight, so anything recorded later in the
+ * day falls out of its own range — which reads as missing data. Every caller wants `lt: the next
+ * midnight`, and every caller was writing `+ 86400000` by hand.
+ */
+export function endOfDayExclusive(value?: string | null): Date | undefined {
+  const d = parseDayUTC(value);
+  return d ? new Date(d.getTime() + 86_400_000) : undefined;
+}
+
+/**
+ * A yyyy-mm period as a half-open UTC range: `[start, endExclusive)`.
+ *
+ * The KPI report built this as `new Date(year, month - 1, 1)` to `new Date(year, month, 0)` and
+ * compared it with `lte`. Two things were wrong with that, in four places:
+ *
+ *   `new Date(year, month, 0)` is MIDNIGHT on the last day of the month. Against a date-only column
+ *   like `planDate` that is harmless, but against a real timestamp — `doneAt` on a task,
+ *   `createdAt` on an agency — `lte: midnight` excludes everything that happened after midnight on
+ *   the last day. A task finished at 10am on 31 October did not count towards October, and the
+ *   report simply showed a smaller number.
+ *
+ *   `new Date(year, month - 1, 1)` is LOCAL midnight. On a server east of UTC that is the previous
+ *   month, so the range would quietly start a few hours early. Cloud Run runs UTC so this has never
+ *   bitten, which is exactly why it would be missed after a move.
+ *
+ * Half-open is the shape that cannot be got wrong: `gte: start, lt: endExclusive` includes every
+ * instant of the last day whatever the column's time of day, and needs no end-of-day arithmetic at
+ * the call site.
+ */
+export function monthRangeUTC(period: string): { start: Date; endExclusive: Date } | undefined {
+  const m = /^(\d{4})-(\d{2})$/.exec(period);
+  if (!m) return undefined;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  if (month < 1 || month > 12) return undefined;
+  return {
+    start: new Date(Date.UTC(year, month - 1, 1)),
+    endExclusive: new Date(Date.UTC(year, month, 1)),
+  };
+}
+
+/** The business runs in Thailand; every "today" a person sees should be Thailand's today. */
+export const BUSINESS_TIME_ZONE = 'Asia/Bangkok';
+
+/**
+ * Today's calendar date where the business is, as yyyy-mm-dd (2026-10-06).
+ *
+ * The codebase had three different notions of today, and between 00:00 and 07:00 Bangkok time two
+ * of them returned YESTERDAY:
+ *
+ *   new Date().toISOString().slice(0, 10)                    UTC today
+ *   new Date(now.getTime() + 7 * 3600 * 1000).toISOString()  a hand-rolled +7
+ *   new Date().toLocaleDateString('sv-SE', { timeZone })     Bangkok today
+ *
+ * Two files in the commission feature disagreed with each other: an agency agreement was judged
+ * expired against Bangkok's date while a commission's overdue status was judged against UTC's. Same
+ * screen, same feature, different days, for seven hours out of every twenty-four.
+ *
+ * The IANA zone rather than a fixed offset: Thailand has no daylight saving today, so `+7` happens
+ * to work, but encoding an offset means the next person copies an offset. `sv-SE` is the locale
+ * trick for an ISO-shaped date — it formats as yyyy-mm-dd.
+ */
+export function bangkokToday(now: Date = new Date()): string {
+  return now.toLocaleDateString('sv-SE', { timeZone: BUSINESS_TIME_ZONE });
+}

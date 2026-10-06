@@ -133,7 +133,11 @@ export default function SellerPerformancePage() {
     try {
       const params: Record<string, string> = {};
       if (id) params.employeeId = id;
-      if (startDate && endDate) { params.from = startDate; params.to = endDate; }
+      // Each side goes independently, because the server defaults the other one (from ?? first of
+      // month, to ?? today). Requiring both meant picking only a start date lit the "filters
+      // active" badge and sent nothing, so the badge said one thing and the figures another.
+      if (startDate) params.from = startDate;
+      if (endDate) params.to = endDate;
       if (compareIds.length) params.employeeIds = compareIds.join(',');
       const r = await api.get('/scheduling/seller-performance', { params });
       setData(r.data);
@@ -168,15 +172,12 @@ export default function SellerPerformancePage() {
       result = result.filter((r) => r.name.toLowerCase().includes(query));
     }
 
-    // Date range filter - placeholder for future enhancement
-    // Note: leaderboard doesn't have date info currently
-    // In production, you'd filter based on actual date fields in LbRow
-    if (startDate && endDate) {
-      // TODO: Implement date-based filtering when data includes timestamps
-    }
-
+    // No date filtering here on purpose: the dates narrow the request above, so what arrives is
+    // already the chosen range. The empty block and TODO that used to sit here claimed the feature
+    // was unbuilt, which would have had the next person build it a second time — client-side, over
+    // data that had already been narrowed.
     return result;
-  }, [data?.leaderboard, searchQuery, startDate, endDate]);
+  }, [data?.leaderboard, searchQuery]);
 
   const hasActiveFilters = searchQuery.trim() !== '' || startDate !== '' || endDate !== '';
 

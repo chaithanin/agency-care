@@ -1,9 +1,25 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
+import { endOfDayExclusive } from '../common/day-range';
 import {
   physicalVisitWhere, isPhysicalVisitDone, isCallTextDone, isVisitAgencyDone, CALL_TEXT_TEMPLATE,
 } from '../common/reporting-metrics';
+
+/**
+ * The exclusive end of a yyyy-mm-dd, so the last day of a range counts in full (2026-10-06).
+ *
+ * `new Date('2026-10-31')` is MIDNIGHT. Against a date-only column like `planDate` that includes the
+ * whole day, which is why `lte` was fine there. Against a real timestamp it is not: an office visit
+ * at 14:00 on 31 October is after midnight on 31 October, so `lte: midnight` excluded it and the
+ * report showed a smaller number for its own last day. Same for a task's `doneAt` and a lead's
+ * `createdAt`.
+ *
+ * The `??` keeps TODAY's behaviour for a malformed date - an Invalid Date that Prisma rejects -
+ * rather than quietly widening the range to unbounded, which is what `lt: undefined` would do. It
+ * does not make these endpoints validate their input; that is a separate change.
+ */
+const dayAfter = (iso: string) => endOfDayExclusive(iso) ?? new Date(new Date(iso).getTime() + 86_400_000);
 
 const ACT_LABEL: Record<string, string> = {
   visit_agency: 'Visit Agency Office',
@@ -185,7 +201,7 @@ export class ReportService {
 
     // Walk-in / Office visits per employee (sale records a customer coming to the office)
     const ovis = await this.prisma.officeVisit.findMany({
-      where: { deletedAt: null, visitAt: { gte: new Date(from), lte: new Date(to) } },
+      where: { deletedAt: null, visitAt: { gte: new Date(from), lt: dayAfter(to) } },
       select: { saleId: true },
     }).catch(() => [] as any[]);
     const ovSaleIds = [...new Set((ovis as any[]).map((o) => o.saleId).filter(Boolean) as string[])];
@@ -218,7 +234,7 @@ export class ReportService {
     const tasks = await this.prisma.task.findMany({
       where: {
         status: 'done',
-        doneAt: { gte: new Date(from), lte: new Date(to) },
+        doneAt: { gte: new Date(from), lt: dayAfter(to) },
         ...(rf.employeeId ? { assignedToId: rf.employeeId } : {}),
       },
       select: { assignedToId: true, tag: true },
@@ -329,6 +345,7 @@ export class ReportService {
     const rf = await this.roleFilter(user);
     const fromD = new Date(from);
     const toD = new Date(to);
+    const toExcl = dayAfter(to);   // last day in full, for the timestamp columns below
 
     // field visits
     const plans = await this.prisma.visitPlan.findMany({
@@ -472,7 +489,7 @@ export class ReportService {
     const officeVisits = await this.prisma.officeVisit.findMany({
       where: {
         deletedAt: null,
-        visitAt: { gte: fromD, lte: toD },
+        visitAt: { gte: fromD, lt: toExcl },
         ...(rf.employeeId && user.activeRole === 'sales' ? { saleId: user.id } : {}),
       },
       orderBy: { visitAt: 'asc' },
@@ -513,7 +530,7 @@ export class ReportService {
         dataScope: { not: 'legacy' },
         OR: [
           { bookingDate: { gte: fromD, lte: toD } },
-          { AND: [{ bookingDate: null }, { createdAt: { gte: fromD, lte: toD } }] },
+          { AND: [{ bookingDate: null }, { createdAt: { gte: fromD, lt: toExcl } }] },
         ],
         ...(rf.employeeId && user.activeRole === 'sales' ? { saleId: user.id } : {}),
       },
@@ -545,7 +562,7 @@ export class ReportService {
       where: {
         OR: [
           { depositDate: { gte: fromD, lte: toD } },
-          { AND: [{ depositDate: null }, { createdAt: { gte: fromD, lte: toD } }] },
+          { AND: [{ depositDate: null }, { createdAt: { gte: fromD, lt: toExcl } }] },
         ],
       },
       include: { lead: { select: { agencyName: true } } },
@@ -663,7 +680,7 @@ export class ReportService {
 
     // POSM totals per agency
     const posmRows = await this.prisma.posmTransaction.findMany({
-      where: { createdAt: { gte: new Date(from), lte: new Date(to) } },
+      where: { createdAt: { gte: new Date(from), lt: dayAfter(to) } },
       include: {
         posmItem: { select: { name: true, unit: true } },
         visitPlan: { select: { agencyId: true } },
@@ -989,6 +1006,9 @@ export class ReportService {
   async sellerPerformanceDashboard(from: string, to: string, visitTarget = 2, ohTarget = 2, callTarget = 7) {
     const gte = new Date(from);
     const lte = new Date(to);
+    // `doneAt` is a real timestamp, so it needs the exclusive next midnight; `planDate` and
+    // `periodDate` are date-only columns stored at midnight and `lte` includes their whole day.
+    const ltExcl = dayAfter(to);
 
     // All sales employees
     const salesEmployees = await this.prisma.employee.findMany({
@@ -1011,7 +1031,7 @@ export class ReportService {
     const tasks = await this.prisma.task.findMany({
       where: {
         status: 'done',
-        doneAt: { gte, lte },
+        doneAt: { gte, lt: ltExcl },
         tag: { in: ['call', 'orientation', 'customer', 'followup_hold'] },
       },
       select: { assignedToId: true, tag: true },
