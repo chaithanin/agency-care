@@ -2168,6 +2168,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // -- Stage 2 - one shared attachments table for any record --
     await this.ensureAttachments();
     await this.ensureVisitAttendees();
+    await this.ensureNotificationRef();
   }
 
   /**
@@ -2214,6 +2215,24 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
    * Additive only: a new table, nothing touched on `visit_plans`. A visit with no row here behaves
    * exactly as every visit did before, which is what every visit recorded until today looks like.
    */
+  /**
+   * What single record an in-app notification is about (#36).
+   *
+   * Two nullable columns, nothing backfilled: notifications already sent do not know which record
+   * they referred to, and a guess would attach the wrong task to someone's reminder. They stay
+   * without the per-record action, which is the honest outcome — the action appears on notifications
+   * sent from now on.
+   */
+  private async ensureNotificationRef() {
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "in_app_notifications" ADD COLUMN IF NOT EXISTS "ref_type" TEXT`,
+    ).catch(() => undefined);
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "in_app_notifications" ADD COLUMN IF NOT EXISTS "ref_id" TEXT`,
+    ).catch(() => undefined);
+    this.logger.log('Notification record reference ready');
+  }
+
   private async ensureVisitAttendees() {
     await this.$executeRawUnsafe(
       `CREATE TABLE IF NOT EXISTS "visit_attendees" (

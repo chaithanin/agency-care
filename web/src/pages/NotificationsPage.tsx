@@ -14,6 +14,7 @@ import { formatDate } from '../utils/format';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton } from '../components/Skeletons';
+import TaskDueQuickEdit from '../components/TaskDueQuickEdit';
 
 interface Notification {
   id: string;
@@ -22,6 +23,9 @@ interface Notification {
   type: string;
   read: boolean;
   link?: string;
+  /** Set only when the notification is about exactly ONE record (#36). */
+  refType?: string | null;
+  refId?: string | null;
   createdAt: string;
 }
 
@@ -184,7 +188,10 @@ export default function NotificationsPage() {
                         <Chip size="small" label={n.type.replace('_', ' ')} color={typeColor(n.type) as any} variant="outlined" />
                       </Stack>
                       <Typography variant="body2" color="text.secondary" noWrap>{n.body}</Typography>
-                      <Typography variant="caption" color="text.disabled">{timeAgo(n.createdAt, t)}</Typography>
+                      <Typography variant="caption" color="text.disabled" display="block">{timeAgo(n.createdAt, t)}</Typography>
+                      {n.refType === 'task' && n.refId && (
+                        <TaskDueQuickEdit taskId={n.refId} onDone={load} />
+                      )}
                     </Box>
                   </Stack>
                   {i < today.length - 1 && <Divider />}
@@ -216,7 +223,10 @@ export default function NotificationsPage() {
                         <Chip size="small" label={n.type.replace('_', ' ')} color={typeColor(n.type) as any} variant="outlined" />
                       </Stack>
                       <Typography variant="body2" color="text.secondary" noWrap>{n.body}</Typography>
-                      <Typography variant="caption" color="text.disabled">{timeAgo(n.createdAt, t)}</Typography>
+                      <Typography variant="caption" color="text.disabled" display="block">{timeAgo(n.createdAt, t)}</Typography>
+                      {n.refType === 'task' && n.refId && (
+                        <TaskDueQuickEdit taskId={n.refId} onDone={load} />
+                      )}
                     </Box>
                   </Stack>
                   {i < earlier.length - 1 && <Divider />}

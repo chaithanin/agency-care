@@ -931,6 +931,12 @@ model InAppNotification {
   type      String // visit_reminder|overdue_checkin|task_due|team_summary|org_summary|ai_task
   read      Boolean  @default(false)
   link      String? // deep link เช่น /tasks หรือ /visits/plans/:id
+  /// What single record this notification is about, when it is about exactly one (#36 — act on a
+  /// notification without leaving it). `link` is a page; this is the record. A digest covering
+  /// several tasks leaves both null, and the notification then offers no per-record action — which
+  /// is correct: there is no one task for "you have 7 overdue tasks" to reschedule.
+  refType   String?  @map("ref_type") // task
+  refId     String?  @map("ref_id")
   createdAt DateTime @default(now()) @map("created_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
