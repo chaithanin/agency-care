@@ -160,7 +160,12 @@ describe('the page really sends what is pinned above', () => {
   it('reloads when the day changes', () => {
     // Without `day` in the dependency list the click would change the chip and nothing else — the
     // same fault as the Closed Deals project filter that was fixed last week.
-    expect(src).toContain('}, [preset, channel, day]);');
+    //
+    // Asserted as "day is one of the dependencies" rather than as the exact list: pinning the whole
+    // list made this test fail when `compare` was added later, which is a false alarm — the list
+    // growing is fine, `day` falling out of it is not.
+    const deps = /const load = useCallback\(\(\) => \{.*?\}, \[([^\]]*)\]\);/.exec(src)?.[1] ?? '';
+    expect(deps.split(',').map((d) => d.trim())).toContain('day');
   });
 
   it('guards the click with the same ISO-date test', () => {

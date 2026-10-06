@@ -12,12 +12,32 @@ import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { Link as RouterLink } from 'react-router-dom';
 import { api, errMsg } from '../api/client';
 import LoadError from '../components/LoadError';
+import DeltaChip from '../components/DeltaChip';
+import { comparedRange, delta, lengthInDays, type CompareMode, type GoodDirection } from '../utils/comparePeriod';
 import { CardSkeleton } from '../components/Skeletons';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import { useRegisterExport } from '../context/ExportContext';
 import {
   DATE_PRESETS, OmniData, SERIES, TONE, agoText, fmtDateTime, humanSeconds, isoDaysAgo, isoToday,
 } from '../components/omnichannel/types';
+
+/**
+ * Which direction is good news, per headline figure.
+ *
+ * The figure cannot say this itself: more conversations is good, a longer response time is not, and
+ * "Active Conversations" is neither — a busy inbox is not by itself better or worse. Anything not
+ * listed is left uncoloured rather than guessed at.
+ */
+const KPI_GOOD: Record<string, GoodDirection> = {
+  newContacts: 'up',
+  conversationsOpened: 'up',
+  newLeads: 'up',
+  reservations: 'up',
+  within15: 'up',
+  avgFirstResponse: 'down',
+  awaiting: 'down',
+  activeConversations: 'none',
+};
 
 export default function OmnichannelOverviewPage() {
   const [data, setData] = useState<OmniData | null>(null);
@@ -35,6 +55,16 @@ export default function OmnichannelOverviewPage() {
    * channel and cannot contradict the figure that was clicked.
    */
   const [day, setDay] = useState<string | null>(null);
+  /**
+   * Compare against an earlier period (owner, 2026-10-06 — month-over-month / year-over-year).
+   *
+   * The earlier figures come from THE SAME endpoint with an earlier range, for the same reason the
+   * drill does: a comparison assembled from a different source could disagree with the figure it
+   * sits beside. `comparedRange` decides which earlier period that is — a whole calendar month
+   * compares to the previous calendar month, a rolling window to the window before it.
+   */
+  const [compare, setCompare] = useState<CompareMode | ''>('');
+  const [prev, setPrev] = useState<OmniData | null>(null);
 
   // Global filter — one request drives every box, so they can never disagree
   const load = useCallback(() => {
@@ -43,13 +73,29 @@ export default function OmnichannelOverviewPage() {
     const days = Number(preset);
     const from = day ?? isoDaysAgo(days - 1);
     const to = day ?? isoToday();
-    api.get<OmniData>('/omnichannel', {
+    const current = api.get<OmniData>('/omnichannel', {
       params: { from, to, channel: channel || undefined },
-    })
-      .then((r) => { setData(r.data); setElapsed(Math.round(performance.now() - t0)); setError(''); })
+    });
+    // The compared period is fetched with the SAME channel filter, so turning compare on never
+    // silently widens one half of the comparison.
+    const earlier = compare
+      ? (() => {
+        const r = comparedRange({ from, to }, compare);
+        return api.get<OmniData>('/omnichannel', {
+          params: { from: r.from, to: r.to, channel: channel || undefined },
+        }).then((x) => x.data).catch(() => null);
+      })()
+      : Promise.resolve(null);
+    Promise.all([current, earlier])
+      .then(([r, e]) => {
+        setData(r.data);
+        setPrev(e);
+        setElapsed(Math.round(performance.now() - t0));
+        setError('');
+      })
       .catch((e) => setError(errMsg(e)))
       .finally(() => setLoading(false));
-  }, [preset, channel, day]);
+  }, [preset, channel, day, compare]);
 
   useEffect(load, [load]);
 
@@ -74,6 +120,24 @@ export default function OmnichannelOverviewPage() {
     rows.push(['Range', 'Last sync', data.meta.lastSyncAt ?? 'never']);
     rows.push(['Range', 'Last sync succeeded', data.meta.lastSyncOk === false ? 'no' : 'yes']);
     for (const k of data.kpis) rows.push(['Headline', k.label, k.value == null ? 'not available' : `${k.value}${k.unit ?? ''}`]);
+    // The comparison goes in the file too, so the file and the screen cannot say different things
+    // about the same figure. The compared range is named rather than described as "previous".
+    if (prev) {
+      const band = comparedRange({ from: data.range.from, to: data.range.to }, compare || 'previous');
+      rows.push(['Compared period', 'From', band.from]);
+      rows.push(['Compared period', 'To', band.to]);
+      rows.push(['Compared period', 'Basis', band.basis === 'calendar-month' ? 'the whole previous calendar month'
+        : band.basis === 'calendar-year' ? 'the same dates last year' : 'the window of the same length before this one']);
+      for (const k of data.kpis) {
+        const was = prev.kpis.find((x) => x.key === k.key)?.value ?? null;
+        rows.push([`Compared: ${k.label}`, 'Then', was == null ? 'not available' : `${was}${k.unit ?? ''}`]);
+        const d = delta(k.value, was);
+        rows.push([`Compared: ${k.label}`, 'Change',
+          d.change == null ? 'not comparable'
+            : d.pct == null ? `${d.change >= 0 ? '+' : ''}${d.change} (no percentage: ${d.note === 'both-zero' ? 'none either period' : 'none in the compared period'})`
+              : `${d.change >= 0 ? '+' : ''}${d.change} (${d.pct >= 0 ? '+' : ''}${d.pct}%)`]);
+      }
+    }
     rows.push(['Performance', 'Average first response', secs(data.performance.avgFirstResponseSec)]);
     rows.push(['Performance', 'Average response', secs(data.performance.avgResponseSec)]);
     rows.push(['Performance', 'Conversations with a first response', data.performance.firstResponseCount]);
@@ -122,7 +186,9 @@ export default function OmnichannelOverviewPage() {
     rows.push(['Broadcasts', 'Failed', data.broadcasts.failed]);
     rows.push(['Broadcasts', 'Pending', data.broadcasts.pending]);
     return rows;
-  }, [data]);
+    // `prev` and `compare` are in here because the export now reads them: a memo that lists only
+    // `data` would keep handing out a file with no comparison in it, or the previous one's.
+  }, [data, prev, compare]);
 
   useRegisterExport(
     exportRows.length
@@ -161,6 +227,21 @@ export default function OmnichannelOverviewPage() {
   if (!data) return null;
 
   const { meta } = data;
+  // The range the server actually used, so the comparison is described from the same facts the
+  // figures came from rather than from what the filters were set to a moment ago.
+  const comparedBand = comparedRange({ from: data.range.from, to: data.range.to }, compare || 'previous');
+  const lengthLabel = (() => {
+    const n = lengthInDays({ from: data.range.from, to: data.range.to });
+    return n === 1 ? 'day' : `${n} days`;
+  })();
+  /** The compared figure for a headline tile, by key — null when nothing was loaded to compare. */
+  const prevKpi = (key: string) => prev?.kpis.find((k) => k.key === key)?.value ?? null;
+  /**
+   * The same channel in the earlier period. A channel absent from the earlier payload returns
+   * undefined rather than zero, so a channel that did not exist then reads as "not measured" and
+   * not as a rise from nothing.
+   */
+  const prevChannel = (key: string) => prev?.channels.find((c) => c.key === key);
   const staleSync = meta.lastSyncOk === false;
 
   return (
@@ -182,6 +263,12 @@ export default function OmnichannelOverviewPage() {
         <TextField size="small" select label="Channel" value={channel} onChange={(e) => setChannel(e.target.value)} sx={{ minWidth: 170 }}>
           <MenuItem value="">All channels</MenuItem>
           {data.channels.filter((c) => c.connected).map((c) => <MenuItem key={c.key} value={c.key}>{c.label}</MenuItem>)}
+        </TextField>
+        <TextField size="small" select label="Compare with" value={compare} sx={{ minWidth: 190 }}
+          onChange={(e) => setCompare(e.target.value as CompareMode | '')}>
+          <MenuItem value="">No comparison</MenuItem>
+          <MenuItem value="previous">Previous period</MenuItem>
+          <MenuItem value="yearAgo">Same period last year</MenuItem>
         </TextField>
         <Button size="small" startIcon={<RefreshIcon />} onClick={load} disabled={loading}>Refresh</Button>
         <Button size="small" variant="outlined" onClick={exportCsv} disabled={!exportRows.length}>Export CSV</Button>
@@ -221,6 +308,19 @@ export default function OmnichannelOverviewPage() {
         </Alert>
       )}
 
+      {/* The compared period is named rather than implied: "previous period" means the previous
+          CALENDAR month for a whole month and the preceding window otherwise, and a reader cannot
+          be expected to work out which applied. */}
+      {compare && (
+        <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.5 }}>
+          Compared with {comparedBand.label}
+          {comparedBand.basis === 'calendar-month' && ' (the whole previous calendar month)'}
+          {comparedBand.basis === 'same-length' && ` (the ${lengthLabel} before this one)`}
+          {comparedBand.basis === 'calendar-year' && ' (the same dates last year)'}
+          {!prev && ' — those figures could not be loaded, so no comparison is shown'}
+        </Typography>
+      )}
+
       {/* ── KPI row — at most 8, no technical metrics ── */}
       <Grid container spacing={1.5} mb={2}>
         {data.kpis.map((k) => (
@@ -230,7 +330,13 @@ export default function OmnichannelOverviewPage() {
                 {k.value === null ? '—' : k.unit === 'seconds' ? humanSeconds(k.value) : k.value.toLocaleString()}
                 {k.unit === '%' && k.value !== null ? '%' : ''}
               </Typography>
-              <Typography variant="caption" fontWeight={600} color="text.secondary">{k.label}</Typography>
+              <Typography variant="caption" fontWeight={600} color="text.secondary" display="block">{k.label}</Typography>
+              {prev && (
+                <DeltaChip dense now={k.value} before={prevKpi(k.key)}
+                  good={KPI_GOOD[k.key] ?? 'none'}
+                  comparedLabel={comparedBand.label}
+                  format={k.unit === 'seconds' ? (n) => humanSeconds(n) : k.unit === '%' ? (n) => `${n} points` : undefined} />
+              )}
             </Paper>
           </Grid>
         ))}
@@ -269,12 +375,28 @@ export default function OmnichannelOverviewPage() {
         <Grid item xs={12} lg={7}>
           <Section title="Conversation Performance" subtitle="First response is measured from the first waiting message, not the last">
             <Grid container spacing={1.5} mb={1.5}>
-              <Grid item xs={6} sm={3}><Metric label="Avg. First Response" value={humanSeconds(data.performance.avgFirstResponseSec)} /></Grid>
-              <Grid item xs={6} sm={3}><Metric label="Avg. Response" value={humanSeconds(data.performance.avgResponseSec)} /></Grid>
-              <Grid item xs={6} sm={3}><Metric label="Replies Measured" value={data.performance.firstResponseCount.toLocaleString()} /></Grid>
+              <Grid item xs={6} sm={3}>
+                <Metric label="Avg. First Response" value={humanSeconds(data.performance.avgFirstResponseSec)} />
+                {prev && <DeltaChip now={data.performance.avgFirstResponseSec} before={prev.performance.avgFirstResponseSec}
+                  good="down" format={humanSeconds} comparedLabel={comparedBand.label} />}
+              </Grid>
+              <Grid item xs={6} sm={3}>
+                <Metric label="Avg. Response" value={humanSeconds(data.performance.avgResponseSec)} />
+                {prev && <DeltaChip now={data.performance.avgResponseSec} before={prev.performance.avgResponseSec}
+                  good="down" format={humanSeconds} comparedLabel={comparedBand.label} />}
+              </Grid>
+              <Grid item xs={6} sm={3}>
+                <Metric label="Replies Measured" value={data.performance.firstResponseCount.toLocaleString()} />
+                {/* A count of how many replies could be measured is neither good nor bad news —
+                    it rises with volume — so it is shown uncoloured. */}
+                {prev && <DeltaChip now={data.performance.firstResponseCount} before={prev.performance.firstResponseCount}
+                  good="none" comparedLabel={comparedBand.label} />}
+              </Grid>
               <Grid item xs={6} sm={3}>
                 <Metric label="Still Waiting" value={String(data.performance.awaitingReply)}
                   color={data.performance.awaitingReply > 0 ? TONE.critical : TONE.good} />
+                {prev && <DeltaChip now={data.performance.awaitingReply} before={prev.performance.awaitingReply}
+                  good="down" comparedLabel={comparedBand.label} />}
               </Grid>
             </Grid>
             {data.performance.sla.map((s) => (
@@ -374,10 +496,27 @@ export default function OmnichannelOverviewPage() {
                           {channel === c.key && <Chip size="small" color="primary" label="Filtered" sx={{ height: 18, fontSize: 10 }} />}
                         </Stack>
                       </TableCell>
-                      <TableCell align="right">{c.connected ? c.conversations : '—'}</TableCell>
-                      <TableCell align="right">{c.connected ? c.messagesIn : '—'}</TableCell>
-                      <TableCell align="right">{c.connected ? c.messagesOut : '—'}</TableCell>
-                      <TableCell align="right">{c.connected ? humanSeconds(c.avgFirstResponseSec) : '—'}</TableCell>
+                      <TableCell align="right">
+                        {c.connected ? c.conversations : '—'}
+                        {c.connected && prev && <Box><DeltaChip dense good="up" comparedLabel={comparedBand.label}
+                          now={c.conversations} before={prevChannel(c.key)?.conversations} /></Box>}
+                      </TableCell>
+                      <TableCell align="right">
+                        {c.connected ? c.messagesIn : '—'}
+                        {c.connected && prev && <Box><DeltaChip dense good="none" comparedLabel={comparedBand.label}
+                          now={c.messagesIn} before={prevChannel(c.key)?.messagesIn} /></Box>}
+                      </TableCell>
+                      <TableCell align="right">
+                        {c.connected ? c.messagesOut : '—'}
+                        {c.connected && prev && <Box><DeltaChip dense good="none" comparedLabel={comparedBand.label}
+                          now={c.messagesOut} before={prevChannel(c.key)?.messagesOut} /></Box>}
+                      </TableCell>
+                      <TableCell align="right">
+                        {c.connected ? humanSeconds(c.avgFirstResponseSec) : '—'}
+                        {c.connected && prev && <Box><DeltaChip dense good="down" format={humanSeconds}
+                          comparedLabel={comparedBand.label}
+                          now={c.avgFirstResponseSec} before={prevChannel(c.key)?.avgFirstResponseSec} /></Box>}
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
