@@ -112,9 +112,22 @@ export class ReportController {
   ) {
     const today = new Date().toISOString().slice(0, 10);
     const firstOfMonth = today.slice(0, 8) + '01';
+    // `?? ` alone is not enough: an empty or malformed `from=` is a string, so it passes the nullish
+    // check and becomes `new Date('')` — an Invalid Date handed to Prisma, which is a 500 rather
+    // than a default.
+    //
+    // The check is a ROUND TRIP, not just isNaN, because an impossible day is worse than an
+    // invalid one: `new Date('2026-02-30')` is a valid Date of 2 March, so a range asked for
+    // "to 30 Feb" would quietly come back two days wider. Anything that does not come back as the
+    // string that went in falls back like an absent value.
+    const day = (v?: string, def?: string) => {
+      if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return def!;
+      const d = new Date(`${v}T00:00:00.000Z`);
+      return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v ? v : def!;
+    };
     return this.service.sellerPerformanceDashboard(
-      from ?? firstOfMonth,
-      to ?? today,
+      day(from, firstOfMonth),
+      day(to, today),
       visitTarget ? Number(visitTarget) : 2,
       ohTarget ? Number(ohTarget) : 2,
       callTarget ? Number(callTarget) : 7,
