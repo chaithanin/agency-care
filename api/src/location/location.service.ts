@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { stripSystemFields } from '../common/sanitize';
 
 @Injectable()
 export class LocationService {
@@ -24,8 +25,9 @@ export class LocationService {
   }
 
   update(id: string, body: Record<string, unknown>) {
-    const data: Record<string, unknown> = { ...body };
-    delete data.id; delete data.createdAt; delete data.updatedAt;
+    // `isActive` is stripped too: it is the soft-delete flag that remove() below owns, and an
+    // update that could set it back to true would un-delete a location through a side door.
+    const data: Record<string, unknown> = stripSystemFields(body, ['isActive']);
     return this.prisma.location.update({ where: { id }, data: data as never });
   }
 
