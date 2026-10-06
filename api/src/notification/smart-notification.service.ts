@@ -15,6 +15,7 @@ import { notifEnabled } from './notif-enabled.util';
 import { FIVE_DAY_ALERT_ROLES, SCHEDULED_JOB_KEYS, ScheduledJobKey, fiveDayDigest, groupPendingPlans } from './scheduled-jobs';
 import { NOTIFICATION_EVENTS } from '../notification-outbox/events';
 import { applicablePref, resolveChannels } from '../notification-outbox/channels';
+import { zeroOnError } from '../common/swallow';
 
 /** Who a scheduled message goes to. userId (the login) lets the person's own choice apply. */
 interface Recipient {
@@ -177,8 +178,8 @@ export class SmartNotificationService {
     for (const e of linked) { const p = e.position || 'none'; byPositionLinked[p] = (byPositionLinked[p] || 0) + 1; }
 
     const [agencyTotal, agencyLinked] = await Promise.all([
-      this.prisma.agency.count().catch(() => 0),
-      this.prisma.agency.count({ where: { lineUserId: { not: null } } }).catch(() => 0),
+      this.prisma.agency.count().catch(zeroOnError(this.logger, 'LINE health: agencies')),
+      this.prisma.agency.count({ where: { lineUserId: { not: null } } }).catch(zeroOnError(this.logger, 'LINE health: agencies linked')),
     ]);
 
     // Friend-of-OA check: getProfile succeeds only if the user has added the OA (and the id is valid).

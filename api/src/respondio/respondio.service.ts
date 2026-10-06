@@ -4,6 +4,7 @@ import { RespondIoClient, RespondIoAuthError } from './respondio.client';
 import { phoneTail } from './respondio.constants';
 import { RESPONDIO_DEFAULTS } from './respondio.constants';
 import { ConfigService } from '@nestjs/config';
+import { zeroOnError } from '../common/swallow';
 
 const epoch = (v: unknown): Date | null => {
   if (v == null) return null;
@@ -81,8 +82,8 @@ export class RespondIoService {
   async status() {
     const last = await this.prisma.respondIoSyncRun.findFirst({ orderBy: { startedAt: 'desc' } }).catch(() => null);
     const [contacts, matched] = await Promise.all([
-      this.prisma.respondIoContact.count().catch(() => 0),
-      this.prisma.respondIoContactLink.count({ where: { customerLeadId: { not: null } } }).catch(() => 0),
+      this.prisma.respondIoContact.count().catch(zeroOnError(this.logger, 'respond.io status: contacts')),
+      this.prisma.respondIoContactLink.count({ where: { customerLeadId: { not: null } } }).catch(zeroOnError(this.logger, 'respond.io status: matched contacts')),
     ]);
     return {
       configured: this.client.configured(),

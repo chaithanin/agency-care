@@ -39,12 +39,20 @@ export class OutboxService {
 
     // claim the (event, user, ref) slot — ON CONFLICT DO NOTHING is the dedup
     const id = cuid();
+    // A FAILED insert is not a dedup. This used to be `.catch(() => 0)`, and 0 rows is exactly what
+    // ON CONFLICT DO NOTHING returns for a genuine duplicate — so a database error was reported as
+    // "already queued/sent", the notification was dropped, and nothing logged it: the error never
+    // reached emit(), which only counts rejections. Failure and duplication are now told apart.
     const claimed = await this.prisma.$executeRawUnsafe(
       `INSERT INTO "notification_outbox" ("id","event_key","target_user_id","ref_id","title","body","link")
        VALUES ($1,$2,$3,$4,$5,$6,$7)
        ON CONFLICT ("event_key","target_user_id","ref_id") DO NOTHING`,
       id, input.eventKey, input.targetUserId, input.refId, input.title, input.body, input.link ?? null,
-    ).catch(() => 0);
+    ).catch((e: unknown) => {
+      this.logger.warn(`outbox claim failed for ${input.eventKey}/${input.refId} -> ${input.targetUserId}: ${e instanceof Error ? e.message : String(e)}`);
+      return null;   // null = could not tell, distinct from 0 = already there
+    });
+    if (claimed === null) throw new Error(`could not queue ${input.eventKey} for ${input.targetUserId}`);
     if (!claimed) return { deduped: true, channels: [] }; // already queued/sent
 
     const chosen = await this.effectiveChannels(input.eventKey, input.targetUserId);
