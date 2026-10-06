@@ -12,6 +12,8 @@ import { Refresh, Download } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
 import { exportCsv } from '../utils/csvExport';
 import { ExportPdfButton } from '../components/ExportPdfButton';
+import PersonChip from '../components/PersonChip';
+import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import DateRangeFilter from '../components/DateRangeFilter';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
@@ -111,6 +113,10 @@ function CustomTooltip({ active, payload, label }: any) {
 // ── Main Component ───────────────────────────────────────────────────────────
 
 export default function SalesDashboardTab() {
+  // `s.id` is the EMPLOYEE id — the service seeds sellerMap from salesEmployees — so byEmployee is
+  // the right map. byUser here would silently produce no photo and fall back to initials, which is
+  // exactly the kind of wrong that looks fine.
+  const photos = useStaffPhotos();
   const [from, setFrom] = useState(firstOfMonth());
   const [to, setTo] = useState(todayStr());
   const [visitTarget, setVisitTarget] = useState('2');
@@ -297,7 +303,9 @@ export default function SalesDashboardTab() {
             <TableBody>
               {sellers.map((s) => (
                 <TableRow key={s.id} sx={{ bgcolor: STATUS_BG[s.status] }}>
-                  <TableCell sx={{ fontWeight: 600 }}>{s.name}</TableCell>
+                  <TableCell>
+                    <PersonChip name={s.name} photoUrl={photos.byEmployee[s.id]} bold />
+                  </TableCell>
                   <TableCell align="center">{s.visits}</TableCell>
                   <TableCell align="center">{s.ohCount}</TableCell>
                   <TableCell align="center">{s.visitTarget}</TableCell>
@@ -383,7 +391,9 @@ export default function SalesDashboardTab() {
                 <TableBody>
                   {sellers.map((s) => (
                     <TableRow key={s.id} hover>
-                      <TableCell>{s.name}</TableCell>
+                      <TableCell>
+                        <PersonChip name={s.name} photoUrl={photos.byEmployee[s.id]} />
+                      </TableCell>
                       <TableCell align="center" sx={{ color: s.visits >= s.visitTarget ? 'success.main' : 'error.main', fontWeight: 700 }}>{s.visits}</TableCell>
                       <TableCell align="center">{s.visitTarget}</TableCell>
                     </TableRow>
@@ -476,7 +486,9 @@ export default function SalesDashboardTab() {
                 <TableBody>
                   {sellers.filter((s) => s.agenciesBrought.length > 0).map((s) => (
                     <TableRow key={s.id} hover>
-                      <TableCell sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{s.name}</TableCell>
+                      <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                        <PersonChip name={s.name} photoUrl={photos.byEmployee[s.id]} bold />
+                      </TableCell>
                       <TableCell sx={{ fontSize: 12 }}>{s.agenciesBrought.join(', ')}</TableCell>
                     </TableRow>
                   ))}
@@ -514,7 +526,9 @@ export default function SalesDashboardTab() {
               <TableBody>
                 {sellers.map((s) => (
                   <TableRow key={s.id} hover>
-                    <TableCell sx={{ fontWeight: 600 }}>{s.name}</TableCell>
+                    <TableCell>
+                      <PersonChip name={s.name} photoUrl={photos.byEmployee[s.id]} bold />
+                    </TableCell>
                     <TableCell align="center">{s.customer}</TableCell>
                     <TableCell align="center">{s.orientation}</TableCell>
                     <TableCell align="center">{s.holding}</TableCell>

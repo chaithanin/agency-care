@@ -11,6 +11,8 @@ import { formatDate as fmtDate, formatDateTime as fmtDateTime } from '../utils/f
 import { ListSkeleton } from './Skeletons';
 import EmptyState from './EmptyState';
 import LoadError from './LoadError';
+import PersonChip from './PersonChip';
+import { useStaffPhotos } from '../hooks/useStaffPhotos';
 
 function StatusChip({ v }: { v: string }) {
   // office-visit reports are either completed or still pending
@@ -29,6 +31,27 @@ function Field({ label, value }: { label: string; value?: string | null }) {
   );
 }
 
+/** The same read-only row as `Field`, for people: the label, then a face per person. */
+function PeopleField({ label, people, photos }: {
+  label: string;
+  people: { name?: string | null; id?: string | null }[];
+  photos: { byUser: Record<string, string> };
+}) {
+  const list = people.filter((p) => !!p.name?.trim());
+  if (!list.length) return null;
+  return (
+    <Box>
+      <Typography variant="caption" color="text.secondary" fontWeight={700} display="block">{label}</Typography>
+      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.25 }}>
+        {list.map((p, i) => (
+          <PersonChip key={`${p.id ?? p.name}-${i}`} name={p.name}
+            photoUrl={p.id ? photos.byUser[p.id] : undefined} />
+        ))}
+      </Stack>
+    </Box>
+  );
+}
+
 /**
  * Customer 360 → "Office Visit Reports" tab. Lists every office-visit report logged for this lead
  * (matched by leadId, company-wide visibility). Click a card → read-only detail. Soft-deleted visits
@@ -40,6 +63,10 @@ export default function OfficeVisitReportsTab({ leadId }: { leadId: string }) {
   const [sel, setSel] = useState<OfficeVisit | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  // Above the early returns below — this component returns before its JSX on load, error and empty.
+  // The ids here are USER ids (the service resolves sales through `user.findMany`), so the lookup is
+  // byUser, not byEmployee.
+  const photos = useStaffPhotos();
 
   useEffect(() => {
     let alive = true;
@@ -65,7 +92,11 @@ export default function OfficeVisitReportsTab({ leadId }: { leadId: string }) {
       <Stack spacing={1.25}>
         {rows.map((r) => {
           const deleted = !!r.deletedAt;
-          const sales = (r.saleNames && r.saleNames.length ? r.saleNames : (r.saleName ? [r.saleName] : [])).join(', ');
+          // Pair each name with the id at the same position so a visit logged for two sellers shows
+          // two faces rather than one face and a comma-joined string.
+          const saleIds = r.saleIds && r.saleIds.length ? r.saleIds : (r.saleId ? [r.saleId] : []);
+          const saleNames = r.saleNames && r.saleNames.length ? r.saleNames : (r.saleName ? [r.saleName] : []);
+          const salePeople = saleNames.map((n, i) => ({ name: n, id: saleIds[i] }));
           return (
             <Card key={r.id} variant="outlined"
               onClick={() => setSel(r)}
@@ -81,7 +112,15 @@ export default function OfficeVisitReportsTab({ leadId }: { leadId: string }) {
                     <Typography variant="body2" sx={{ mt: 0.25 }}>
                       {purposeEmoji(r.purpose)} {purposeLabel(r.purpose) || '—'}
                     </Typography>
-                    {sales && <Typography variant="caption" color="text.secondary">Sales: {sales}</Typography>}
+                    {salePeople.length > 0 && (
+                      <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.25 }}>
+                        <Typography variant="caption" color="text.secondary">Sales:</Typography>
+                        {salePeople.map((pp, i) => (
+                          <PersonChip key={`${pp.id ?? pp.name}-${i}`} name={pp.name} size={20}
+                            photoUrl={pp.id ? photos.byUser[pp.id] : undefined} />
+                        ))}
+                      </Stack>
+                    )}
                   </Box>
                   <Stack alignItems="flex-end" gap={0.5}>
                     <StatusChip v={r.status} />
@@ -136,7 +175,9 @@ export default function OfficeVisitReportsTab({ leadId }: { leadId: string }) {
               <Divider />
               <Grid container spacing={1.5}>
                 <Grid item xs={6}><Field label="Customer Phone" value={sel.customerPhone} /></Grid>
-                <Grid item xs={6}><Field label="Sales" value={(sel.saleNames && sel.saleNames.length ? sel.saleNames : (sel.saleName ? [sel.saleName] : [])).join(', ')} /></Grid>
+                <Grid item xs={6}><PeopleField label="Sales" photos={photos}
+                  people={(sel.saleNames && sel.saleNames.length ? sel.saleNames : (sel.saleName ? [sel.saleName] : []))
+                    .map((n, i) => ({ name: n, id: (sel.saleIds && sel.saleIds.length ? sel.saleIds : (sel.saleId ? [sel.saleId] : []))[i] }))} /></Grid>
                 <Grid item xs={6}><Field label="Agency" value={sel.agencyName ? `${sel.agencyName}${sel.agencyCode ? ` (${sel.agencyCode})` : ''}` : (sel.newAgencyName ?? null)} /></Grid>
                 <Grid item xs={6}><Field label="Location" value={[sel.location, sel.locationDetail].filter(Boolean).join(' · ')} /></Grid>
                 <Grid item xs={12}><Field label="Purpose of Visit" value={purposeLabel(sel.purpose)} /></Grid>
@@ -147,7 +188,8 @@ export default function OfficeVisitReportsTab({ leadId }: { leadId: string }) {
                 <Grid item xs={6}><Field label="Interested Quota" value={sel.interestedQuota} /></Grid>
                 <Grid item xs={6}><Field label="Online Channel" value={channelLabel(sel.onlineChannel)} /></Grid>
                 <Grid item xs={6}><Field label="Next Appointment" value={sel.nextVisitDate ? fmtDate(sel.nextVisitDate) : null} /></Grid>
-                <Grid item xs={12}><Field label="Logged By" value={sel.createdByName} /></Grid>
+                <Grid item xs={12}><PeopleField label="Logged By" photos={photos}
+                  people={sel.createdByName ? [{ name: sel.createdByName, id: sel.createdById }] : []} /></Grid>
               </Grid>
               {sel.photos && sel.photos.length > 0 && (
                 <Box>

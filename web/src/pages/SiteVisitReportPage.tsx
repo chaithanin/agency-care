@@ -57,6 +57,8 @@ import { formatDate } from '../utils/format';
 import { TableSkeleton, ListSkeleton } from '../components/Skeletons';
 import EmptyState from '../components/EmptyState';
 import SearchField, { useTextFilter } from '../components/SearchField';
+import PersonChip from '../components/PersonChip';
+import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import LoadError from '../components/LoadError';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
@@ -574,6 +576,7 @@ export default function SiteVisitReportPage() {
   const [rows, setRows] = useState<ReportRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const photos = useStaffPhotos();
   // The filter panel narrows on the server; this narrows the loaded page by text, before paging.
   // Searchable text only - a photo count or a GPS radius is not something anyone types.
   const { query, setQuery, filter, active: searching } = useTextFilter<ReportRow>(
@@ -919,9 +922,16 @@ export default function SiteVisitReportPage() {
                   </Stack>
                   <Stack spacing={0.5} mt={1}>
                     <Typography variant="caption" color="text.secondary">{t('pl2.date')}: {formatDate(r.planDate)}</Typography>
-                    <Typography variant="caption" color="text.secondary">Sales: {r.employee.name}</Typography>
+                    <Stack direction="row" spacing={0.5} alignItems="center">
+                      <Typography variant="caption" color="text.secondary">Sales:</Typography>
+                      <PersonChip name={r.employee.name} photoUrl={photos.byEmployee[r.employee.id]} size={20} />
+                    </Stack>
                     {isManager && (
-                      <Typography variant="caption" color="text.secondary">Closer: {r.closer?.name ?? '-'}</Typography>
+                      <Stack direction="row" spacing={0.5} alignItems="center">
+                        <Typography variant="caption" color="text.secondary">Closer:</Typography>
+                        <PersonChip name={r.closer?.name} size={20}
+                          photoUrl={r.closer ? photos.byEmployee[r.closer.id] : undefined} />
+                      </Stack>
                     )}
                     {templateLabel(r.workflowTemplate) && (
                       <Chip size="small" color="primary" variant="outlined" label={templateLabel(r.workflowTemplate)} sx={{ alignSelf: 'flex-start' }} />
@@ -1021,11 +1031,11 @@ export default function SiteVisitReportPage() {
                       </Box>
                     </TableCell>
                     <TableCell>
-                      <Typography variant="body2">{r.employee.name}</Typography>
+                      <PersonChip name={r.employee.name} photoUrl={photos.byEmployee[r.employee.id]} />
                     </TableCell>
                     {isManager && (
                       <TableCell>
-                        <Typography variant="body2">{r.closer?.name ?? '-'}</Typography>
+                        <PersonChip name={r.closer?.name} photoUrl={r.closer ? photos.byEmployee[r.closer.id] : undefined} />
                       </TableCell>
                     )}
                     <TableCell>
@@ -1137,6 +1147,9 @@ function KpiDrillDialog({ kpi, date, rows, totalPhotos, onClose, onPick }: {
   onClose: () => void; onPick: (r: ReportRow) => void;
 }) {
   const { t } = useT();
+  // Before the early return: a hook after `if (!kpi) return null` would run on some renders and not
+  // others, which is the one way to break this.
+  const photos = useStaffPhotos();
   if (!kpi) return null;
   const list = rows.filter(KPI_FILTER[kpi]);
   return (
@@ -1174,7 +1187,9 @@ function KpiDrillDialog({ kpi, date, rows, totalPhotos, onClose, onPick }: {
                     <Typography variant="body2" fontWeight={600}>{r.agency.name}</Typography>
                     <Typography variant="caption" color="text.secondary">{r.agency.code}</Typography>
                   </TableCell>
-                  <TableCell><Typography variant="body2">{r.employee.name}</Typography></TableCell>
+                  <TableCell>
+                    <PersonChip name={r.employee.name} photoUrl={photos.byEmployee[r.employee.id]} />
+                  </TableCell>
                   <TableCell><Chip size="small" variant="outlined" label={activityLabel(r.actionType)} /></TableCell>
                   <TableCell><Chip size="small" label={t(STATUS_LABEL_KEY[r.status] ?? r.status)} color={statusColor(r.status, 'plan')} /></TableCell>
                   <TableCell align="center">{(r.checkin?.photos.length ?? 0) + r.workPhotos.length || '—'}</TableCell>

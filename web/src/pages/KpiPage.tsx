@@ -42,6 +42,10 @@ import { useT } from '../i18n';
 import { useAuth } from '../auth/AuthContext';
 import { ddmmyy } from '../utils/exportName';
 import EmptyState from '../components/EmptyState';
+import PersonChip from '../components/PersonChip';
+import DeltaChip from '../components/DeltaChip';
+import { shiftPeriod, type CompareMode } from '../utils/comparePeriod';
+import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import LoadError from '../components/LoadError';
 import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
 import { formatDate, formatMoney } from '../utils/format';
@@ -117,12 +121,15 @@ function MetricCard({
   target,
   pct,
   suffix = '',
+  compare,
 }: {
   label: string;
   actual: number | string;
   target?: number;
   pct?: number;
   suffix?: string;
+  /** The same figure in the compared period, and which way is better for it. */
+  compare?: { before: number | null | undefined; now: number | null | undefined; good: 'up' | 'down' | 'none'; label: string };
 }) {
   const color = pct !== undefined ? progressColor(pct) : undefined;
   return (
@@ -146,6 +153,12 @@ function MetricCard({
             </Typography>
           )}
         </Stack>
+        {compare && (
+          <Box sx={{ mb: pct !== undefined ? 1 : 0 }}>
+            <DeltaChip now={compare.now} before={compare.before} good={compare.good}
+              comparedLabel={compare.label} />
+          </Box>
+        )}
         {pct !== undefined && color && (
           <Stack spacing={0.5}>
             <LinearProgress
@@ -241,6 +254,9 @@ function TeamKpiTable({
   canSetTarget?: boolean;
   onSetTarget?: (r: TeamKpiRow) => void;
 }) {
+  // The rows already carry `employeeId`, so the photo is a lookup rather than a change to the KPI
+  // payload. The hook shares one request across every table on the page and falls back to initials.
+  const photos = useStaffPhotos();
   const { t } = useT();
   const isMobile = useMediaQuery('(max-width:600px)');
   // Drill-down modal (click a number → view the actual records)
@@ -303,10 +319,8 @@ function TeamKpiTable({
           return (
             <Paper key={r.employeeId ?? idx} variant="outlined" sx={{ p: 1.5 }}>
               <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
-                <Box>
-                  <Typography variant="body2" fontWeight={700}>{r.employee?.name ?? '—'}</Typography>
-                  <Typography variant="caption" color="text.secondary">{r.employee?.code ?? ''}</Typography>
-                </Box>
+                <PersonChip name={r.employee?.name} sub={r.employee?.code}
+                  photoUrl={photos.byEmployee[r.employeeId]} size={32} bold />
                 <Chip size="small" label={`${r.visitRate}%`} color={visitColor} />
               </Stack>
               <Stack spacing={0.5} mt={1}>
@@ -378,10 +392,8 @@ function TeamKpiTable({
             return (
               <TableRow key={r.employeeId ?? idx}>
                 <TableCell>
-                  {r.employee?.name ?? '—'}
-                  <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 0.5 }}>
-                    ({r.employee?.code ?? ''})
-                  </Typography>
+                  <PersonChip name={r.employee?.name} sub={r.employee?.code}
+                    photoUrl={photos.byEmployee[r.employeeId]} bold />
                 </TableCell>
                 <TableCell align="center">
                   <Stack spacing={0.25} alignItems="center">
@@ -488,7 +500,12 @@ function TeamKpiTable({
 
 // ─── Org summary cards ────────────────────────────────────────────────────────
 
-function OrgSummarySection({ org }: { org: OrgKpi }) {
+function OrgSummarySection({ org, prevOrg, comparedLabel }: {
+  org: OrgKpi;
+  /** The same org figures for the compared period, or null when no comparison is on. */
+  prevOrg?: OrgKpi | null;
+  comparedLabel?: string;
+}) {
   const { t } = useT();
   const totalSalesNum =
     typeof org.totalSales === 'string' ? parseFloat(org.totalSales) : org.totalSales;
@@ -505,6 +522,7 @@ function OrgSummarySection({ org }: { org: OrgKpi }) {
             actual={org.completedVisits}
             target={org.totalVisits}
             pct={org.completionRate}
+            compare={prevOrg ? { now: org.completedVisits, before: prevOrg.completedVisits, good: 'up', label: comparedLabel ?? '' } : undefined}
           />
         </Grid>
         <Grid item xs={12} sm={6} md={4}>
@@ -513,12 +531,19 @@ function OrgSummarySection({ org }: { org: OrgKpi }) {
             actual={org.activeAgencies}
             target={org.totalAgencies}
             pct={org.coverageRate}
+            compare={prevOrg ? { now: org.activeAgencies, before: prevOrg.activeAgencies, good: 'up', label: comparedLabel ?? '' } : undefined}
           />
         </Grid>
         <Grid item xs={12} sm={6} md={4}>
           <MetricCard
             label={t('kpi.sales')}
             actual={formatMoney(isNaN(totalSalesNum) ? 0 : totalSalesNum)}
+            compare={prevOrg ? {
+              now: isNaN(totalSalesNum) ? null : totalSalesNum,
+              before: (() => { const v = typeof prevOrg.totalSales === 'string' ? parseFloat(prevOrg.totalSales) : prevOrg.totalSales; return isNaN(v as number) ? null : v; })(),
+              good: 'up',
+              label: comparedLabel ?? '',
+            } : undefined}
           />
         </Grid>
       </Grid>
@@ -538,6 +563,15 @@ export default function KpiPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sellerSearch, setSellerSearch] = useState('');
+  /**
+   * Compare this month against an earlier one (owner, 2026-10-06).
+   *
+   * This report is addressed by a yyyy-mm period rather than a date range, so the earlier period is
+   * a month shift, not a range shift: the previous month is -1 and the same month last year is -12.
+   * The earlier figures come from the same /kpi/org endpoint with that period.
+   */
+  const [compare, setCompare] = useState<CompareMode | ''>('');
+  const [prevOrg, setPrevOrg] = useState<OrgKpi | null>(null);
 
   // Data states
   const [myKpi, setMyKpi] = useState<EmployeeKpi | null>(null);
@@ -559,6 +593,7 @@ export default function KpiPage() {
     setMyKpi(null);
     setTeamKpi([]);
     setOrgKpi(null);
+    setPrevOrg(null);
     try {
       if (activeRole === 'sales') {
         const res = await api.get('/kpi/me', { params: { period } });
@@ -579,12 +614,21 @@ export default function KpiPage() {
         setOrgKpi(orgRes.data);
         setTeamKpi(Array.isArray(teamRes.data) ? teamRes.data : []);
       }
+      // A failed comparison leaves the report intact and shows no deltas, rather than failing the
+      // whole screen over a secondary figure.
+      if (compare) {
+        const earlier = shiftPeriod(period, compare === 'yearAgo' ? -12 : -1);
+        const res = await api.get('/kpi/org', { params: { period: earlier } }).catch(() => null);
+        setPrevOrg(res?.data ?? null);
+      } else {
+        setPrevOrg(null);
+      }
     } catch (e: unknown) {
       setError(errMsg(e));
     } finally {
       setLoading(false);
     }
-  }, [period, activeRole, employeeId]);
+  }, [period, activeRole, employeeId, compare]);
 
   useEffect(() => {
     loadData();
@@ -616,6 +660,15 @@ export default function KpiPage() {
                   {periodLabel(p)}
                 </MenuItem>
               ))}
+            </Select>
+          </FormControl>
+          <FormControl size="small" sx={{ minWidth: 185 }}>
+            <InputLabel>Compare with</InputLabel>
+            <Select value={compare} label="Compare with"
+              onChange={(e) => setCompare(e.target.value as CompareMode | '')}>
+              <MenuItem value="">No comparison</MenuItem>
+              <MenuItem value="previous">Previous month</MenuItem>
+              <MenuItem value="yearAgo">Same month last year</MenuItem>
             </Select>
           </FormControl>
           <Button
@@ -699,7 +752,7 @@ export default function KpiPage() {
           {orgKpi && (
             <>
               <Divider />
-              <OrgSummarySection org={orgKpi} />
+              <OrgSummarySection org={orgKpi} prevOrg={prevOrg} comparedLabel={periodLabel(shiftPeriod(period, compare === 'yearAgo' ? -12 : -1))} />
             </>
           )}
         </Stack>
@@ -708,7 +761,7 @@ export default function KpiPage() {
       {/* Admin / super_admin view: org summary + full team table */}
       {(['manager', 'super_admin', 'admin'].includes(activeRole ?? '')) && !loading && (
         <Stack spacing={3}>
-          {orgKpi && <OrgSummarySection org={orgKpi} />}
+          {orgKpi && <OrgSummarySection org={orgKpi} prevOrg={prevOrg} comparedLabel={periodLabel(shiftPeriod(period, compare === 'yearAgo' ? -12 : -1))} />}
 
           {teamKpi.length > 0 && (
             <>

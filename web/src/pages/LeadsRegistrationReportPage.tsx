@@ -11,6 +11,8 @@ import { leadRegistration, REGISTRATION_FIELDS } from '../utils/leadRegistration
 import { exportTableToPdf } from '../utils/exportPdf';
 import EmptyState from '../components/EmptyState';
 import SearchField, { useTextFilter } from '../components/SearchField';
+import PersonChip from '../components/PersonChip';
+import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
@@ -21,11 +23,37 @@ interface Lead {
   primaryType?: string; createdAt?: string;
 }
 
+/**
+ * The lead's owners, with faces where they can be matched to an id with certainty.
+ *
+ * The server sends `ownerIds` (employee ids) and `ownerName` as ONE comma-joined string built from
+ * those ids — but it drops any id with no matching employee, and falls back to a legacy free-text
+ * owner when there are no ids at all. So the two are only safely paired by position when the counts
+ * agree. When they do not, the names are shown as they arrive: a face against the wrong name is
+ * worse than no face, because the reader has no way to tell it is wrong.
+ */
+function Owners({ lead, photos }: { lead: { ownerIds?: string[]; ownerName?: string }; photos: { byEmployee: Record<string, string> } }) {
+  const names = (lead.ownerName ?? '').split(',').map((n) => n.trim()).filter(Boolean);
+  const ids = lead.ownerIds ?? [];
+  if (!names.length) return null;
+  if (ids.length !== names.length) {
+    return <Typography variant="body2">{lead.ownerName}</Typography>;
+  }
+  return (
+    <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+      {names.map((n, i) => (
+        <PersonChip key={`${ids[i]}-${i}`} name={n} photoUrl={photos.byEmployee[ids[i]]} />
+      ))}
+    </Stack>
+  );
+}
+
 export default function LeadsRegistrationReportPage() {
   const navigate = useNavigate();
   const [leads, setLeads] = useState<Lead[] | null>(null);
   const [err, setErr] = useState('');
   const [filter, setFilter] = useState<'all' | 'incomplete' | 'complete'>('all');
+  const photos = useStaffPhotos();
 
   const load = () => {
     // Backend caps `limit` at 200 per page → must page through ALL rows so the report's
@@ -163,7 +191,7 @@ export default function LeadsRegistrationReportPage() {
                     <TableCell>{contact(l) || <Typography variant="caption" color="error">—</Typography>}</TableCell>
                     <TableCell>{l.leadType || <Typography variant="caption" color="error">—</Typography>}</TableCell>
                     <TableCell>{l.source || <Typography variant="caption" color="error">—</Typography>}</TableCell>
-                    <TableCell>{l.ownerName || <Typography variant="caption" color="error">—</Typography>}</TableCell>
+                    <TableCell>{l.ownerName ? <Owners lead={l} photos={photos} /> : <Typography variant="caption" color="error">—</Typography>}</TableCell>
                     <TableCell>
                       {l.reg.complete
                         ? <Chip size="small" color="success" label="Registered" />

@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { MERGED_STAGE } from '../common/report-status-stage';
 import { RequestUser } from '../common/current-user.decorator';
 import { AuditService } from '../audit/audit.service';
+import { stripSystemFields } from '../common/sanitize';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { StorageService, UploadFile } from '../storage/storage.service';
 import { CommissionService } from '../commission/commission.service';
@@ -182,9 +183,17 @@ export class BookingService {
   }
 
   async update(id: string, body: Record<string, unknown>, userId?: string) {
-    const data: Record<string, unknown> = { ...body };
-    delete data.id; delete data.bookingNo; delete data.createdAt; delete data.updatedAt; delete data.createdById;
-    delete data.agencyName; delete data.projectDisplay; delete data.saleName;
+    // The hand-written delete list this replaced covered id/bookingNo/timestamps/createdById and
+    // three display-only fields, and left the provenance columns settable: dataScope,
+    // reportEligible, importedByUserId, importBatchId, importedAt. Flipping dataScope off 'legacy'
+    // is how imported rows would start appearing in reports — the exact hazard the July hotfix was
+    // about. The shared list already covers them, so the denylist lives in one place instead of
+    // being re-remembered per endpoint.
+    const data: Record<string, unknown> = stripSystemFields(body, [
+      'bookingNo',      // issued by the server
+      'createdById',
+      'agencyName', 'projectDisplay', 'saleName', // display-only, derived on read
+    ]);
     for (const k of ['sellingPrice', 'discount', 'bookingFee', 'deposit']) if (k in data) data[k] = data[k] === '' || data[k] == null ? null : Number(data[k]);
     // "" ต้องกลายเป็น null ไม่ใช่ปล่อยเป็นสตริงว่าง (Prisma จะ error: Expected ISO-8601 DateTime)
     for (const k of ['bookingDate', 'expireDate']) {

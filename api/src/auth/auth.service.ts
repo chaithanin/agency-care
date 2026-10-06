@@ -10,6 +10,7 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import { decideIdentity, verifyLineIdToken } from './line-identity';
+import { ttlSecondsOr } from '../common/token-ttl';
 import * as argon2 from 'argon2';
 import { UserRole } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -385,9 +386,18 @@ export class AuthService {
   }
 
   private async issueTokens(payload: JwtPayload) {
-    // jsonwebtoken types expiresIn as number|StringValue; config returns a string like '15m'/'7d'.
-    // Cast keeps the build green whether or not @types/jsonwebtoken is installed (stricter CI/Docker).
-    const ttl = (key: string, def: string) => this.config.get<string>(key, def) as unknown as number;
+    // Seconds, not the configured string. `expiresIn: number` needs no cast in any version of the
+    // jsonwebtoken typings, and a TTL that cannot be parsed falls back to the documented default
+    // with a warning instead of throwing inside jsonwebtoken — where it would mean nobody can log
+    // in, found by users rather than by a check. See src/common/token-ttl.ts.
+    const ttl = (key: string, def: string) => ttlSecondsOr(
+      this.config.get<string>(key),
+      def,
+      (raw, used) => this.logger.warn(
+        `${key}="${String(raw)}" is not a duration I can read — using ${used}s (${def}). ` +
+        'Use a number of seconds or a value like 15m, 2h, 7d.',
+      ),
+    );
     const accessToken = await this.jwt.signAsync(payload, {
       secret: this.config.get<string>('JWT_ACCESS_SECRET'),
       expiresIn: ttl('JWT_ACCESS_TTL', '15m'),

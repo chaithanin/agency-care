@@ -31,6 +31,16 @@ export default function OnboardingDashboard({ onOpen }: { onOpen: (agencyId: str
   const [status, setStatus] = useState('');
   const [phase, setPhase] = useState('');
   const [q, setQ] = useState('');
+  /**
+   * Date range (owner, #21). The server half has accepted from/to since 2026-10-02 and this
+   * dashboard never sent it, so it could not be used. Nothing on the server changed.
+   *
+   * It filters on the LAST ACTIVITY, which is what "between these dates" means for an onboarding in
+   * progress — and an onboarding that has never moved belongs to no date, so a range excludes it.
+   * That is the server's rule; it is repeated in the hint below rather than left to be discovered.
+   */
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
 
   const [startOpen, setStartOpen] = useState(false);
   const [candidates, setCandidates] = useState<Startable[]>([]);
@@ -40,12 +50,17 @@ export default function OnboardingDashboard({ onOpen }: { onOpen: (agencyId: str
 
   const load = () => {
     setLoading(true); setLoadError(null);
-    api.get<OnbListResponse>('/agency-onboarding', { params: { status: status || undefined, phase: phase || undefined, q: q || undefined } })
+    api.get<OnbListResponse>('/agency-onboarding', {
+      params: {
+        status: status || undefined, phase: phase || undefined, q: q || undefined,
+        from: from || undefined, to: to || undefined,
+      },
+    })
       .then((r) => setData(r.data))
       .catch((e) => { setData(null); setLoadError(errMsg(e)); })
       .finally(() => setLoading(false));
   };
-  useEffect(load, [status, phase, q]);
+  useEffect(load, [status, phase, q, from, to]);
 
   const openStart = () => {
     setStartOpen(true); setPicked(null); setError('');
@@ -116,7 +131,19 @@ export default function OnboardingDashboard({ onOpen }: { onOpen: (agencyId: str
             <MenuItem value="">All phases</MenuItem>
             {[1, 2, 3, 4, 5, 6, 7].map((n) => <MenuItem key={n} value={String(n)}>Phase {n}</MenuItem>)}
           </TextField>
+          <TextField size="small" type="date" label="Active from" InputLabelProps={{ shrink: true }}
+            value={from} onChange={(e) => setFrom(e.target.value)} sx={{ minWidth: 155 }} />
+          <TextField size="small" type="date" label="Active to" InputLabelProps={{ shrink: true }}
+            value={to} onChange={(e) => setTo(e.target.value)} sx={{ minWidth: 155 }}
+            error={!!from && !!to && to < from}
+            helperText={!!from && !!to && to < from ? 'Ends before it starts' : undefined} />
+          {(from || to) && <Button size="small" onClick={() => { setFrom(''); setTo(''); }}>Clear dates</Button>}
         </Stack>
+        {(from || to) && (
+          <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>
+            Filtering on last activity. An onboarding that has not moved yet belongs to no date and is left out.
+          </Typography>
+        )}
       </Paper>
 
       {loading ? (
