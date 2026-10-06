@@ -63,3 +63,35 @@ export function endOfDayExclusive(value?: string | null): Date | undefined {
   const d = parseDayUTC(value);
   return d ? new Date(d.getTime() + 86_400_000) : undefined;
 }
+
+/**
+ * A yyyy-mm period as a half-open UTC range: `[start, endExclusive)`.
+ *
+ * The KPI report built this as `new Date(year, month - 1, 1)` to `new Date(year, month, 0)` and
+ * compared it with `lte`. Two things were wrong with that, in four places:
+ *
+ *   `new Date(year, month, 0)` is MIDNIGHT on the last day of the month. Against a date-only column
+ *   like `planDate` that is harmless, but against a real timestamp — `doneAt` on a task,
+ *   `createdAt` on an agency — `lte: midnight` excludes everything that happened after midnight on
+ *   the last day. A task finished at 10am on 31 October did not count towards October, and the
+ *   report simply showed a smaller number.
+ *
+ *   `new Date(year, month - 1, 1)` is LOCAL midnight. On a server east of UTC that is the previous
+ *   month, so the range would quietly start a few hours early. Cloud Run runs UTC so this has never
+ *   bitten, which is exactly why it would be missed after a move.
+ *
+ * Half-open is the shape that cannot be got wrong: `gte: start, lt: endExclusive` includes every
+ * instant of the last day whatever the column's time of day, and needs no end-of-day arithmetic at
+ * the call site.
+ */
+export function monthRangeUTC(period: string): { start: Date; endExclusive: Date } | undefined {
+  const m = /^(\d{4})-(\d{2})$/.exec(period);
+  if (!m) return undefined;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  if (month < 1 || month > 12) return undefined;
+  return {
+    start: new Date(Date.UTC(year, month - 1, 1)),
+    endExclusive: new Date(Date.UTC(year, month, 1)),
+  };
+}
