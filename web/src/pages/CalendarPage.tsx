@@ -25,7 +25,13 @@ import { useAuth } from '../auth/AuthContext';
 import { useT } from '../i18n';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 
-interface DayVisit { agencyName: string; status: string; employeeName: string }
+interface DayVisit {
+  agencyName: string; status: string; employeeName: string;
+  /** What the row is: a planned activity or a task. Sent by the server since 2026-10-06. */
+  kind?: 'plan' | 'task';
+  /** The plan's own activity type; null on a task, which has none. */
+  actionType?: string | null;
+}
 interface CalData {
   year: number; month: number;
   days: Record<string, DayVisit[]>;
@@ -82,47 +88,42 @@ export default function CalendarPage() {
   const [filterType, setFilterType] = useState<string[]>([]);
   const [filterKeyActivity, setFilterKeyActivity] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
+
+  /**
+   * The filter options come from the data that is actually on the calendar (2026-10-06).
+   *
+   * They used to be three hardcoded lists: four activity types, four statuses, and twenty-five
+   * "key activities". All three filters were rendered, selectable, counted in the badge and shown
+   * as chips, and NONE of them filtered anything — three TODOs said the fields were missing. One of
+   * those fields (`status`) had been there all along; the other two are now sent.
+   *
+   * Deriving the options instead of listing them means every option works by construction. It also
+   * removed options nothing could ever produce: 'Conversation' and 'Birthday' have no source in
+   * this feed, and 21 of the 25 key activities have no counterpart in the data model, which knows
+   * four action types. A control offering a choice that returns nothing is the problem being fixed,
+   * not a feature to preserve — but if those categories are meant to exist, they need a field to
+   * live in, and that is a question for the owner rather than a list in a component.
+   */
+  const allVisits = useMemo(
+    () => Object.values(data?.days ?? {}).flat(),
+    [data],
+  );
+  const activityTypes = useMemo(() => {
+    const kinds = new Set(allVisits.map((v) => (v.kind === 'task' ? 'Task' : 'Activity')));
+    return [...kinds].sort();
+  }, [allVisits]);
+  const statuses = useMemo(
+    () => [...new Set(allVisits.map((v) => v.status).filter(Boolean))].sort(),
+    [allVisits],
+  );
+  const keyActivities = useMemo(
+    () => [...new Set(allVisits.map((v) => v.actionType).filter((a): a is string => !!a))].sort(),
+    [allVisits],
+  );
   const [filterCustomer, setFilterCustomer] = useState('');
   const [filterOwner, setFilterOwner] = useState<string[]>([]);
 
-  const activityTypes = ['Activity', 'Conversation', 'Task', 'Birthday'];
-  const statuses = ['Active', 'Pending', 'Completed', 'Cancelled'];
-  const keyActivities = [
-    'AG Bring Customer',
-    'Agency Sign VIP',
-    'Call Agency',
-    'Call for NEW PROJECT',
-    'Come Open house',
-    'Come to Party',
-    'Customer Registration by Agency Record',
-    'Follow-up Deposit',
-    'Follow-up Holding Unit',
-    'Follow-up Reservation',
-    'Found New Agency',
-    'Impress Villa',
-    'Internal Training',
-    'Invitation to opening house',
-    'Invitation to Party',
-    'Make Photo&VDO',
-    'Managment Internal Meeting',
-    'Meet Management',
-    'Meeting for new Projects',
-    'Old Customer',
-    'Online Customer',
-    'Orientation',
-    'Orientation New Agency Only',
-    'Pick up-Drop Customer',
-    'Repeat Customer',
-    'Sale Support - Admin',
-    'Sales Team Morning Meetings Points',
-    'Show units',
-    'Sign Agency Agreement',
-    'VDO Call / Meeting',
-    'Visit Agency Office',
-    'Visit Booth',
-    'Walk In Agency',
-    'Walk In Customer',
-  ];
+
   const owners = data?.sales ?? [];
   const [agencySearch, setAgencySearch] = useState('');
 
@@ -283,20 +284,19 @@ export default function CalendarPage() {
         if (filterDateFrom && date < filterDateFrom) return false;
         if (filterDateTo && date > filterDateTo) return false;
 
-        // Type filter (not implemented in API, needs data structure)
+        // Type — a planned activity or a task, which the merge on the server knows.
         if (filterType.length > 0) {
-          // TODO: Need activityType field in visit data
+          const label = v.kind === 'task' ? 'Task' : 'Activity';
+          if (!filterType.includes(label)) return false;
         }
 
-        // Key activity filter (not implemented in API)
-        if (filterKeyActivity) {
-          // TODO: Need keyActivity field in visit data
-        }
+        // Key activity — the plan's own action type. A task has none, so a key-activity filter
+        // excludes tasks rather than letting them through unfiltered: a filtered list that still
+        // shows rows the filter cannot apply to is the thing that made these controls useless.
+        if (filterKeyActivity && v.actionType !== filterKeyActivity) return false;
 
-        // Status filter (not implemented in API)
-        if (filterStatus) {
-          // TODO: Use v.status when available
-        }
+        // Status — this field was always on the row; the TODO saying otherwise had gone stale.
+        if (filterStatus && v.status !== filterStatus) return false;
 
         // Customer filter
         if (filterCustomer && !v.agencyName.toLowerCase().includes(filterCustomer.toLowerCase())) {
