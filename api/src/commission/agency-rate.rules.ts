@@ -43,7 +43,9 @@ export function canSetDefaultRates(role?: string | null): boolean {
   return !!role && DEFAULT_RATE_ROLES.includes(role);
 }
 
-const round2 = (n: number) => Math.round(n * 100) / 100;
+// Was `Math.round(n * 100) / 100` - no EPSILON, so round2(1.005) came out as 1.00 here and
+// 1.01 in the other two copies. See src/common/money.ts.
+import { round2 } from '../common/money';
 
 /**
  * Reads a percentage typed into a form. Blank → null. Anything else must be a number above 0 and at

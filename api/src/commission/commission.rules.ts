@@ -1,3 +1,4 @@
+import { round2 } from '../common/money';
 /**
  * Phase 3 · Commission — the arithmetic and the workflow, with no database in sight.
  *
@@ -35,10 +36,12 @@ export const DEFAULT_BASIS: Record<RecipientType, BasisType> = {
   referral: 'net_price',
 };
 
-/** Money is compared and reported to 2 decimals — per entry, then summed. Never sum then round. */
-export function round2(n: number): number {
-  return Math.round(((Number(n) || 0) + Number.EPSILON) * 100) / 100;
-}
+/**
+ * Money is compared and reported to 2 decimals - per entry, then summed. Never sum then round.
+ * Re-exported from the shared helper: there were three of these and they disagreed, see
+ * src/common/money.ts.
+ */
+export { round2 };
 
 export type DealMoney = {
   sellingPrice?: number | null;
