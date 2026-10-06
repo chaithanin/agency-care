@@ -4,6 +4,7 @@ import { Cron } from '@nestjs/schedule';
 import * as ExcelJS from 'exceljs';
 import { PrismaService } from '../prisma/prisma.service';
 import { parseDayUTC } from '../common/day-range';
+import { businessDay } from '../common/day-range';
 
 // กฎธุรกิจ (ปรับได้ผ่าน env)
 const RULES = {
@@ -275,8 +276,9 @@ export class SchedulingService {
     if (!emp) return { error: 'This account is not linked to an employee' };
     // Date RANGE (From–To). Default = yesterday → tomorrow. A legacy single `date` maps to a 1-day range.
     const dayUTC = (s?: string) => { const d = new Date(s as string); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())); };
-    const now = new Date();
-    const todayUTC = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    // The centre of the default window is the THAI date, not the UTC one: before 07:00 in Thailand
+    // those are different days, and the calendar would open on yesterday.
+    const todayUTC = businessDay().dateKey;
     const DAY = 86400000;
     const rangeFrom = fromStr ? dayUTC(fromStr) : dateStr ? dayUTC(dateStr) : new Date(todayUTC.getTime() - DAY);
     const rangeToDay = toStr ? dayUTC(toStr) : dateStr ? dayUTC(dateStr) : new Date(todayUTC.getTime() + DAY);

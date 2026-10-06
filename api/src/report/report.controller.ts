@@ -2,6 +2,7 @@ import { Controller, Get, Query } from '@nestjs/common';
 import { ReportService } from './report.service';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { Roles } from '../auth/guards';
+import { bangkokToday } from '../common/day-range';
 
 @Controller('reports')
 export class ReportController {
@@ -23,7 +24,7 @@ export class ReportController {
     @Query('from') from: string,
     @Query('to') to: string,
   ) {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = bangkokToday();
     return this.service.weeklyActivity(user, from ?? today, to ?? today);
   }
 
@@ -35,7 +36,7 @@ export class ReportController {
     @Query('to') to: string,
     @Query('employeeId') employeeId?: string,
   ) {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = bangkokToday();
     return this.service.activityDetail(user, from ?? today, to ?? today, employeeId);
   }
 
@@ -61,7 +62,7 @@ export class ReportController {
     @Query('to') to: string,
     @Query('employeeId') employeeId?: string,
   ) {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = bangkokToday();
     const firstOfYear = today.slice(0, 4) + '-01-01';
     return this.service.agencyActivity(from ?? firstOfYear, to ?? today, employeeId);
   }
@@ -96,7 +97,7 @@ export class ReportController {
     @Query('from') from: string,
     @Query('to') to: string,
   ) {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = bangkokToday();
     const firstOfMonth = today.slice(0, 8) + '01';
     return this.service.agencyPerformance(user, from ?? firstOfMonth, to ?? today);
   }
@@ -110,7 +111,7 @@ export class ReportController {
     @Query('ohTarget') ohTarget?: string,
     @Query('callTarget') callTarget?: string,
   ) {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = bangkokToday();
     const firstOfMonth = today.slice(0, 8) + '01';
     // `?? ` alone is not enough: an empty or malformed `from=` is a string, so it passes the nullish
     // check and becomes `new Date('')` — an Invalid Date handed to Prisma, which is a 500 rather
