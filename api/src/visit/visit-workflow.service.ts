@@ -6,6 +6,7 @@ import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { MessagingService } from '../notification/messaging.service';
 import { RequestUser } from '../common/current-user.decorator';
+import { zeroOnError } from '../common/swallow';
 
 const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
@@ -457,11 +458,11 @@ export class VisitWorkflowService {
     const [convs, followUps, helpTotal, helpEscalated, bookings] = await Promise.all([
       ids.length ? this.prisma.conversationLog.findMany({ where: { visitPlanId: { in: ids } }, select: { visitPlanId: true } }).catch(() => []) : [],
       this.prisma.followUpTask.findMany({ where: { createdAt: { gte: start, lte: end } }, select: { status: true, dueDate: true, doneAt: true } }).catch(() => []),
-      this.prisma.helpRequest.count({ where: { createdAt: { gte: start, lte: end } } }).catch(() => 0),
-      this.prisma.helpRequest.count({ where: { createdAt: { gte: start, lte: end }, escalatedAt: { not: null } } }).catch(() => 0),
+      this.prisma.helpRequest.count({ where: { createdAt: { gte: start, lte: end } } }).catch(zeroOnError(this.logger, 'workflow KPI: help requests')),
+      this.prisma.helpRequest.count({ where: { createdAt: { gte: start, lte: end }, escalatedAt: { not: null } } }).catch(zeroOnError(this.logger, 'workflow KPI: escalated help requests')),
       this.prisma.booking.count({
         where: { createdAt: { gte: start, lte: end }, deletedAt: null, dataScope: { not: 'legacy' } },
-      }).catch(() => 0),
+      }).catch(zeroOnError(this.logger, 'workflow KPI: bookings')),
     ]);
     const convPlanIds = new Set(convs.map((c) => c.visitPlanId));
 

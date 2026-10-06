@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RequestUser } from '../common/current-user.decorator';
+import { zeroOnError } from '../common/swallow';
 
 /**
  * `ESCAPE '\'` as SQL text, built from a char code.
@@ -95,7 +96,7 @@ export class LegacyService {
              imported_at = COALESCE(imported_at, created_at), original_created_at = COALESCE(original_created_at, created_at)
            WHERE (${where}) AND (data_scope IS DISTINCT FROM 'legacy')`,
           source,
-        ).catch(() => 0);
+        ).catch(zeroOnError(this.logger, `legacy backfill: marking ${table}`));
         return Number(n) || 0;
       };
       const venio = await mark('venio_import', rule.venio);
