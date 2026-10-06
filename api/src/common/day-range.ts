@@ -95,3 +95,28 @@ export function monthRangeUTC(period: string): { start: Date; endExclusive: Date
     endExclusive: new Date(Date.UTC(year, month, 1)),
   };
 }
+
+/** The business runs in Thailand; every "today" a person sees should be Thailand's today. */
+export const BUSINESS_TIME_ZONE = 'Asia/Bangkok';
+
+/**
+ * Today's calendar date where the business is, as yyyy-mm-dd (2026-10-06).
+ *
+ * The codebase had three different notions of today, and between 00:00 and 07:00 Bangkok time two
+ * of them returned YESTERDAY:
+ *
+ *   new Date().toISOString().slice(0, 10)                    UTC today
+ *   new Date(now.getTime() + 7 * 3600 * 1000).toISOString()  a hand-rolled +7
+ *   new Date().toLocaleDateString('sv-SE', { timeZone })     Bangkok today
+ *
+ * Two files in the commission feature disagreed with each other: an agency agreement was judged
+ * expired against Bangkok's date while a commission's overdue status was judged against UTC's. Same
+ * screen, same feature, different days, for seven hours out of every twenty-four.
+ *
+ * The IANA zone rather than a fixed offset: Thailand has no daylight saving today, so `+7` happens
+ * to work, but encoding an offset means the next person copies an offset. `sv-SE` is the locale
+ * trick for an ISO-shaped date — it formats as yyyy-mm-dd.
+ */
+export function bangkokToday(now: Date = new Date()): string {
+  return now.toLocaleDateString('sv-SE', { timeZone: BUSINESS_TIME_ZONE });
+}

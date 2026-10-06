@@ -5,6 +5,7 @@ import { StorageService } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
+import { bangkokToday } from '../common/day-range';
 
 export const ACTIVITY_TYPES = ['plan', 'call', 'line', 'visit', 'visit_us', 'bring_customer', 'event', 'other'] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
@@ -26,9 +27,8 @@ function ymd(d: Date): string {
 }
 
 // "วันนี้" ตามเวลาไทย (GMT+7) — ใช้ตัดวันของล็อกแก้ไข ไม่ใช้ UTC ไม่งั้นจะล็อกตอน 7 โมงเช้าแทนเที่ยงคืน
-function bkkToday(): string {
-  return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
-}
+// The same value as everywhere else, from one place.
+const bkkToday = bangkokToday;
 
 // Appointment.apptType → ช่องใน Matrix (ตรงกับตัวเลือกในฟอร์มสร้างนัด)
 function apptTypeToMatrix(apptType?: string | null): 'visit' | 'visit_us' | 'call' | 'bring_customer' {

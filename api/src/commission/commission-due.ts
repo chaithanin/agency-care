@@ -1,3 +1,5 @@
+import { bangkokToday } from '../common/day-range';
+
 /**
  * When the agency's commission falls due (owner's rule, 2026-10-05).
  *
@@ -51,7 +53,10 @@ function daysPast(due: string, today: string): number {
 export function commissionDue(
   entry: { recipientType: string; status: string; paidAt?: Date | string | null },
   contractDate: Date | string | null | undefined,
-  today: string = new Date().toISOString().slice(0, 10),
+  // Bangkok's today, not UTC's. With UTC, a commission became overdue at 07:00 Thai time rather
+  // than at midnight, and disagreed with the agreement-expiry check sitting beside it on the same
+  // screen for those seven hours.
+  today: string = bangkokToday(),
 ): DueInfo {
   if (!AGENCY_SIDE.includes(entry.recipientType)) {
     return { dueDate: null, state: 'not_applicable', daysOverdue: null };

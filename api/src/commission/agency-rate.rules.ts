@@ -1,3 +1,4 @@
+import { bangkokToday } from '../common/day-range';
 /**
  * Agency commission rate (owner's rule, 2026-09-24).
  *
@@ -71,10 +72,12 @@ export function defaultFor(type: string | null | undefined, d: RateDefaults): nu
   return null;
 }
 
-/** Bangkok calendar date, YYYY-MM-DD — agreements expire at the end of their day in Thailand. */
-export function bangkokToday(now = new Date()): string {
-  return new Date(now.getTime() + 7 * 3600 * 1000).toISOString().slice(0, 10);
-}
+/**
+ * Re-exported from the shared helper so this feature and every other agree on what day it is.
+ * The old body added 7 hours by hand; the shared one uses the IANA zone, because encoding an
+ * offset is how the next copy of this ends up with an offset too.
+ */
+export { bangkokToday };
 
 export function agreementExpired(expiry: Date | string | null | undefined, today = bangkokToday()): boolean {
   if (!expiry) return false; // no expiry date recorded = nothing says it has ended

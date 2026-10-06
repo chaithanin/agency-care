@@ -8,6 +8,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { AuditService } from '../audit/audit.service';
 import { AgencyMatrixService } from '../agency-matrix/agency-matrix.service';
+import { bangkokToday } from '../common/day-range';
 
 // สี event ของ task ตาม priority (ตรงกับ PRIORITY_OPTIONS ฝั่ง web)
 function taskPriorityColor(priority?: string): string {
@@ -78,7 +79,7 @@ export class AppointmentController {
     // apptDate / planDate เป็น @db.Date (เก็บเที่ยงคืน UTC) — Postgres จะ cast ขอบเวลาเป็น DATE ก่อนเทียบ
     // ขอบแบบ +07:00 จึงกลายเป็น 2026-07-15 ถึง 2026-07-16 = คร่อม 2 วัน ทำให้งานเมื่อวานปนเข้ามา
     // ต้องใช้ขอบ UTC ของวันเดียวกัน และคิด "วันนี้" ตามเวลาไทย ไม่ใช่ UTC (ก่อน 07:00 ไทย วันที่ UTC ยังเป็นเมื่อวาน)
-    const bkkToday = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' });
+    const bkkToday = bangkokToday();
     const todayStart = new Date(`${bkkToday}T00:00:00.000Z`);
     const todayEnd = new Date(`${bkkToday}T23:59:59.999Z`);
 
