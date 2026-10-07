@@ -41,6 +41,16 @@ const entityOf = (v: string) => {
 export class AttachmentsController {
   constructor(private readonly svc: AttachmentsService) {}
 
+  /**
+   * Customer documents past the two-year retention period (A11). Reports only — deleting one is
+   * still `DELETE file/:id`, done by a person, with the same checks and audit trail as any other
+   * removal. Declared ABOVE `:entity/:id` so "retention" is never read as an entity name.
+   */
+  @Get('retention/overdue')
+  retentionOverdue(@Req() req: ReqUser) {
+    return this.svc.retentionOverdue(actorOf(req));
+  }
+
   @Get(':entity/:id')
   list(@Req() req: ReqUser, @Param('entity') entity: string, @Param('id') id: string) {
     return this.svc.list(actorOf(req), entityOf(entity), id);
