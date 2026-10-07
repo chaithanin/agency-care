@@ -21,7 +21,47 @@ export interface WarnLogger {
   warn(message: string): void;
 }
 
-const reason = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 200);
+/**
+ * Something printable for any thrown value — never an empty string (2026-10-07).
+ *
+ * Found in production: `[GalleryAlarmScheduler] appointment alarm run failed:` and nothing after the
+ * colon. Twice. The code was `${(e as Error).message}`, which is correct-looking and produces
+ * NOTHING when the thrown Error carries an empty message — and for a scheduled job the log line is
+ * the only record that exists. A failure that cannot be described cannot be investigated, which
+ * makes it worse than one that was never caught.
+ *
+ * The version of this helper written earlier the same day had the same hole: `e instanceof Error ?
+ * e.message : String(e)` returns '' for `new Error()`. So it falls back in order — the message, the
+ * error's name, the first line of its stack, the constructor's name, the stringified value — and
+ * ends at a literal rather than at nothing.
+ */
+export function describeError(e: unknown, max = 200): string {
+  const pick = (): string => {
+    if (e instanceof Error) {
+      if (e.message?.trim()) return e.message;
+      if (e.name?.trim() && e.name !== 'Error') return e.name;
+      const firstStackLine = String(e.stack ?? '').split('\n')[0]?.trim();
+      if (firstStackLine) return firstStackLine;
+      return e.constructor?.name || 'Error';
+    }
+    if (e === null) return 'null';
+    if (e === undefined) return 'undefined';
+    if (typeof e === 'object') {
+      const s = String((e as { message?: unknown }).message ?? '').trim();
+      if (s) return s;
+      try {
+        const json = JSON.stringify(e);
+        if (json && json !== '{}') return json;
+      } catch { /* circular — fall through to the constructor name */ }
+      return (e as object).constructor?.name || 'object';
+    }
+    const s = String(e).trim();
+    return s || typeof e;
+  };
+  return pick().slice(0, max);
+}
+
+const reason = (e: unknown) => describeError(e);
 
 /**
  * A catch handler that reports 0 and says why.

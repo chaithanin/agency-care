@@ -3,6 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import { OutboxService } from '../notification-outbox/outbox.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { GalleryAppointmentService } from './gallery-appointment.service';
+import { describeError } from '../common/swallow';
 
 /**
  * The 15-minute alarm for gallery appointments — so whoever booked it and everyone assigned can be
@@ -44,7 +45,7 @@ export class GalleryAlarmScheduler {
     try {
       await this.run();
     } catch (e) {
-      this.logger.warn(`appointment alarm run failed: ${(e as Error).message}`);
+      this.logger.warn(`appointment alarm run failed: ${describeError(e)}`);
     } finally {
       this.running = false;
     }

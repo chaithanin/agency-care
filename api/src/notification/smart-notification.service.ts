@@ -15,7 +15,7 @@ import { notifEnabled } from './notif-enabled.util';
 import { FIVE_DAY_ALERT_ROLES, SCHEDULED_JOB_KEYS, ScheduledJobKey, fiveDayDigest, groupPendingPlans } from './scheduled-jobs';
 import { NOTIFICATION_EVENTS } from '../notification-outbox/events';
 import { applicablePref, resolveChannels } from '../notification-outbox/channels';
-import { zeroOnError } from '../common/swallow';
+import { zeroOnError , describeError } from '../common/swallow';
 
 /** Who a scheduled message goes to. userId (the login) lets the person's own choice apply. */
 interface Recipient {
@@ -1000,7 +1000,7 @@ ${rows}
       for (const to of adminEmail.split(',').map((e) => e.trim()).filter(Boolean)) {
         try {
           if (await this.notif.sendEmail(to, subject, html)) sent++;
-        } catch (e) { this.logger.warn(`7-day email: ${(e as Error).message}`); }
+        } catch (e) { this.logger.warn(`7-day email: ${describeError(e)}`); }
       }
     } else {
       const adminUsers = await this.prisma.user.findMany({

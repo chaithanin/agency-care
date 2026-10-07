@@ -6,7 +6,7 @@ import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { MessagingService } from '../notification/messaging.service';
 import { RequestUser } from '../common/current-user.decorator';
-import { zeroOnError } from '../common/swallow';
+import { zeroOnError , describeError } from '../common/swallow';
 
 const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
@@ -238,7 +238,7 @@ export async function settleTerminalStatus(
      * not lose theirs. It says so in the log rather than disappearing, and the plan can be picked
      * up later by `settleStuck`.
      */
-    logger?.warn(`settleTerminalStatus: plan ${planId} not settled — ${(e as Error).message}`);
+    logger?.warn(`settleTerminalStatus: plan ${planId} not settled — ${describeError(e)}`);
     return false;
   }
 }
@@ -252,7 +252,7 @@ async function finalise(
   // conversation", which would hold a finished plan open on the strength of a failed query.
   const convCount = await db.conversationLog.count({ where: { visitPlanId: planId } })
     .catch((e: unknown) => {
-      logger?.warn(`settleTerminalStatus: could not count conversation logs for plan ${planId} — ${(e as Error).message}`);
+      logger?.warn(`settleTerminalStatus: could not count conversation logs for plan ${planId} — ${describeError(e)}`);
       return null;
     });
   if (!shouldFinalise(p as never, convCount === null || convCount > 0)) return false;
@@ -340,7 +340,7 @@ export class VisitWorkflowService {
     // reported as "no conversation", which would show someone their own finished work as undone.
     const convCount = await this.prisma.conversationLog.count({ where: { visitPlanId: id } })
       .catch((e: unknown) => {
-        this.logger.warn(`progress: could not count conversation logs for plan ${id} (${(e as Error).message})`);
+        this.logger.warn(`progress: could not count conversation logs for plan ${id} (${describeError(e)})`);
         return null;
       });
     return this.computeProgress(p, convCount === null || convCount > 0);
@@ -540,7 +540,7 @@ export class VisitWorkflowService {
     // was told to do something they had already done, with no way to clear it.
     const n = await this.prisma.conversationLog.count({ where: { visitPlanId: planId } })
       .catch((e: unknown) => {
-        this.logger.warn(`conversation requirement: could not count logs for plan ${planId} — allowing the step (${(e as Error).message})`);
+        this.logger.warn(`conversation requirement: could not count logs for plan ${planId} — allowing the step (${describeError(e)})`);
         return null;
       });
     if (n === 0) throw new BadRequestException('Conversation is required.');

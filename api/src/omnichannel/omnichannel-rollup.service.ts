@@ -2,6 +2,7 @@ import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { RETENTION_MONTHS } from './omnichannel.constants';
+import { describeError } from '../common/swallow';
 
 /**
  * ตัวคำนวณล่วงหน้า — respond.io ห้ามเรียกสดตอนผู้ใช้เปิดหน้า
@@ -43,7 +44,7 @@ export class OmnichannelRollupService implements OnApplicationBootstrap {
       // ย้อนหลังให้ครบเท่าที่เก็บ (13 เดือน) เพราะเวลาข้อความถูกเติมย้อนหลังไว้แล้ว
       await this.rollup(RETENTION_MONTHS * 31);
     } catch (e) {
-      this.logger.warn(`initial rollup skipped: ${(e as Error).message.slice(0, 160)}`);
+      this.logger.warn(`initial rollup skipped: ${describeError(e).slice(0, 160)}`);
     }
   }
 
@@ -51,7 +52,7 @@ export class OmnichannelRollupService implements OnApplicationBootstrap {
   @Cron('12 * * * *')
   async hourly() {
     if (process.env.OMNICHANNEL_ROLLUP_DISABLED === 'true') return;
-    await this.rollup(30).catch((e) => this.logger.error(`rollup failed: ${(e as Error).message}`));
+    await this.rollup(30).catch((e) => this.logger.error(`rollup failed: ${describeError(e)}`));
   }
 
   /**

@@ -7,6 +7,7 @@ import { PushService } from '../push/push.service';
 import { notifEnabled } from './notif-enabled.util';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
+import { describeError } from '../common/swallow';
 
 @Injectable()
 export class NotificationService {
@@ -154,7 +155,7 @@ export class NotificationService {
 
       if (e.lineUserId && this.token) {
         try { await this.pushMessage(e.lineUserId, text); results.push({ employee: e.name, sent: true }); }
-        catch (err) { results.push({ employee: e.name, sent: false, reason: (err as Error).message }); }
+        catch (err) { results.push({ employee: e.name, sent: false, reason: describeError(err) }); }
       } else {
         results.push({ employee: e.name, sent: false, reason: 'LINE not linked' });
       }
@@ -194,7 +195,7 @@ export class NotificationService {
       let sent = false; let reason: string | undefined;
       if (s.lineUserId && this.token) {
         try { await this.pushMessage(s.lineUserId, text); sent = true; }
-        catch (err) { reason = (err as Error).message; }
+        catch (err) { reason = describeError(err); }
       } else { reason = 'LINE not linked'; }
       if (s.userId) {
         await this.createInApp(s.userId, `Tomorrow's plan incomplete (${cnt}/${minPlans})`,
@@ -255,7 +256,7 @@ export class NotificationService {
 
       if (closer.lineUserId && this.token) {
         try { await this.pushMessage(closer.lineUserId, text); results.push({ closer: closer.name, sent: true }); }
-        catch (err) { results.push({ closer: closer.name, sent: false, reason: (err as Error).message }); }
+        catch (err) { results.push({ closer: closer.name, sent: false, reason: describeError(err) }); }
       } else {
         results.push({ closer: closer.name, sent: false, reason: 'LINE not linked' });
       }
@@ -371,7 +372,7 @@ export class NotificationService {
     const adminEmail = this.config.get<string>('ADMIN_EMAIL');
     const emails = adminEmail ? adminEmail.split(',').map(e => e.trim()) : admins.map(a => a.email);
     for (const to of emails) {
-      try { if (await this.sendEmail(to, `Daily Summary ${dateLabel}`, html)) res.email++; } catch (e) { this.logger.warn(`email: ${(e as Error).message}`); }
+      try { if (await this.sendEmail(to, `Daily Summary ${dateLabel}`, html)) res.email++; } catch (e) { this.logger.warn(`email: ${describeError(e)}`); }
     }
     return { ...res, summary: text };
   }
@@ -399,7 +400,7 @@ export class NotificationService {
       const more = e.agencies.length > 10 ? `\n…and ${e.agencies.length - 10} more agencies` : '';
       const text = `🔔 Visit Task Reminder\n${e.name}, you have ${e.agencies.length} pending agencies:\n${list}${more}`;
       try { await this.pushMessage(e.lineUserId, text); results.push({ employee: e.name, count: e.agencies.length, sent: true }); }
-      catch (err) { results.push({ employee: e.name, count: e.agencies.length, sent: false, reason: (err as Error).message }); }
+      catch (err) { results.push({ employee: e.name, count: e.agencies.length, sent: false, reason: describeError(err) }); }
     }
     return { date: today.toISOString().slice(0, 10), totalEmployees: results.length, results };
   }
@@ -426,7 +427,7 @@ export class NotificationService {
       const text = `📅 You have ${e.agencies.length} appointments today (${date.toISOString().slice(0, 10)})\n${e.name}\n${lines}\n\nDon't forget to Check-in on-site.`;
       if (e.lineUserId && this.token) {
         try { await this.pushMessage(e.lineUserId, text); results.push({ employee: e.name, sent: true }); }
-        catch (err) { results.push({ employee: e.name, sent: false, reason: (err as Error).message }); }
+        catch (err) { results.push({ employee: e.name, sent: false, reason: describeError(err) }); }
       } else { results.push({ employee: e.name, sent: false, reason: 'LINE not linked' }); }
       if (e.userId) {
         await this.createInApp(e.userId, `${e.agencies.length} appointments today`, e.agencies.slice(0, 5).join(', '), 'visit_reminder', '/my-day').catch(() => {});
@@ -447,7 +448,7 @@ export class NotificationService {
       const sched = await this.notifyDailySchedule();
       const r     = await this.notifyPendingVisits();
       this.logger.log(`08:00: scheduled ${sched.results.filter(x => x.sent).length}/${sched.total} · pending ${r.results.filter(x => x.sent).length}/${r.totalEmployees}`);
-    } catch (e) { this.logger.error(`08:00: ${(e as Error).message}`); }
+    } catch (e) { this.logger.error(`08:00: ${describeError(e)}`); }
   }
 
   @Cron('30 10 * * *', { timeZone: 'Asia/Bangkok' })
@@ -456,7 +457,7 @@ export class NotificationService {
     try {
       const r = await this.notifyTeamNoCheckin();
       this.logger.log(`10:30 no-checkin: ${r.closersNotified} closers`);
-    } catch (e) { this.logger.error(`10:30: ${(e as Error).message}`); }
+    } catch (e) { this.logger.error(`10:30: ${describeError(e)}`); }
   }
 
   // เตือน Focus agency ที่ไม่ได้ติดต่อ >30 วัน + งาน Onboarding ที่ยังไม่ปิด (09:00 ทุกวัน)
@@ -501,7 +502,7 @@ export class NotificationService {
         obSent++;
       }
       this.logger.log(`09:00 focus/onboarding: focus ${focusSent}, onboarding ${obSent}`);
-    } catch (e) { this.logger.error(`09:00 focus/onboarding: ${(e as Error).message}`); }
+    } catch (e) { this.logger.error(`09:00 focus/onboarding: ${describeError(e)}`); }
   }
 
   @Cron('0 18 * * *', { timeZone: 'Asia/Bangkok' })
@@ -510,7 +511,7 @@ export class NotificationService {
     try {
       const r = await this.dailyAdminSummary();
       this.logger.log(`18:00 summary: LINE ${r.line} · email ${r.email} · in-app ${r.inApp}`);
-    } catch (e) { this.logger.error(`18:00: ${(e as Error).message}`); }
+    } catch (e) { this.logger.error(`18:00: ${describeError(e)}`); }
   }
 
   @Cron('0 19 * * *', { timeZone: 'Asia/Bangkok' })
@@ -519,7 +520,7 @@ export class NotificationService {
     try {
       const r = await this.notifyTomorrowSchedule();
       this.logger.log(`19:00 tomorrow: ${r.results.filter(x => x.sent).length}/${r.results.length}`);
-    } catch (e) { this.logger.error(`19:00: ${(e as Error).message}`); }
+    } catch (e) { this.logger.error(`19:00: ${describeError(e)}`); }
   }
 
   // 19:30 — เตือนเซลที่พรุ่งนี้มีแผน < 3 ให้จัดตารางเพิ่ม
@@ -529,12 +530,12 @@ export class NotificationService {
     try {
       const r = await this.notifyUnderplanned();
       this.logger.log(`19:30 tomorrow plans <3: reminded ${r.notified}`);
-    } catch (e) { this.logger.error(`19:30 underplanned: ${(e as Error).message}`); }
+    } catch (e) { this.logger.error(`19:30 underplanned: ${describeError(e)}`); }
   }
 
   @Cron('0 9 2 * *', { timeZone: 'Asia/Bangkok' })
   async lowPlanCron() {
     if (!(await this.switchOn('monthly_low_plan'))) return;
-    try { await this.notifyLowPlanCount(); } catch (e) { this.logger.error(`low-plan: ${(e as Error).message}`); }
+    try { await this.notifyLowPlanCount(); } catch (e) { this.logger.error(`low-plan: ${describeError(e)}`); }
   }
 }
