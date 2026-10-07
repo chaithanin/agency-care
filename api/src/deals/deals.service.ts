@@ -16,6 +16,7 @@ import { CommissionService } from '../commission/commission.service';
 import { CommissionSettingsService } from '../commission/commission-settings.service';
 import { missingAgencyProfile } from '../agency/agency-profile.util';
 import { BUDGET_BANDS, isBudgetBand } from '../common/budget-bands';
+import { sumMoney } from '../common/money';
 
 // Google Apps Script Web App ของ CTN Booking (อ่าน/เขียน Google Sheet) — public URL, ตั้ง env override ได้
 const CTN_BOOKING_URL_DEFAULT = 'https://script.google.com/macros/s/AKfycbwkAp7rFodvPxKoQrmU6FREcxfMKU2x2hg0a_65Cr1_4IlVir86j5D1w7tpL7rQ0q6vww/exec';
@@ -1197,7 +1198,7 @@ export class DealsService {
         deals: list,
         count: list.length,                                        // จำนวน deal
         units: list.reduce((n, d) => n + (d.unitCount || 0), 0),   // จำนวน unit
-        value: list.reduce((n, d) => n + (d.value || 0), 0),       // มูลค่ารวม
+        value: sumMoney(list.map((d) => d.value || 0)),       // มูลค่ารวม
       };
     });
     // ดีลที่ stage ไม่ตรงกับ column ไหนเลย (เช่น stage ถูกปิดใช้งาน) — อย่าให้หายเงียบ
@@ -1210,7 +1211,7 @@ export class DealsService {
       totals: {
         count: kept.length,
         units: kept.reduce((n, d) => n + (d.unitCount || 0), 0),
-        value: kept.reduce((n, d) => n + ((d.sellingPrice ?? 0) - (d.discount ?? 0)), 0),
+        value: sumMoney(kept.map((d) => (d.sellingPrice ?? 0) - (d.discount ?? 0))),
       },
     };
   }
@@ -1289,7 +1290,7 @@ export class DealsService {
       total: items.length,
       won: won.length,
       lost: items.length - won.length,
-      value: won.reduce((n, i) => n + (i.value || 0), 0),
+      value: sumMoney(won.map((i) => i.value || 0)),
       units: won.reduce((n, i) => n + (i.units || 0), 0),
     };
     return { items, stats };

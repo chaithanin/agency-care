@@ -12,6 +12,7 @@ import { RequestUser } from '../common/current-user.decorator';
 import { CtnOutboxService } from '../integration/ctn-outbox.service';
 import { toCtnAgencyData, isSuspendedStatus } from '../integration/ctn-mapping';
 import { agencyRateChanges, canSetAgencyRate, readAgencyRateInput, RateChangeRow } from '../commission/agency-rate.rules';
+import { sumMoney } from '../common/money';
 
 // เลขผู้เสียภาษี/บัตรประชาชน → เก็บ/เทียบแบบไม่มีขีดหรือเว้นวรรค
 function normAgencyTaxId(v?: string | null): string {
@@ -537,7 +538,7 @@ export class AgencyService {
     ]);
 
     const unitsSold = wonDeals.reduce((n, d) => n + (d.unitCount ?? 1), 0);
-    const salesValue = wonDeals.reduce((n, d) => n + ((d.sellingPrice ?? 0) - (d.discount ?? 0)), 0);
+    const salesValue = sumMoney(wonDeals.map((d) => (d.sellingPrice ?? 0) - (d.discount ?? 0)));
     const projects = [...new Set(wonDeals.map((d) => d.projectName).filter(Boolean))] as string[];
 
     return {
