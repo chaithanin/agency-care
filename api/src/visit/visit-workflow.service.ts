@@ -109,6 +109,157 @@ export function templateFor(p: { workflowTemplate?: string | null; actionType?: 
   return 'routine_visit';
 }
 
+/** Everything `stepStates` needs. Loose on purpose: the callers pass whole Prisma rows. */
+export interface WorkflowPlanLike {
+  checklist?: Record<string, boolean> | null;
+  workflowSteps?: Record<string, boolean> | null;
+  workflowTemplate?: string | null;
+  actionType?: string | null;
+  purpose?: unknown[] | null;
+  note?: string | null;
+  outcome?: string | null;
+  nextActionType?: string | null;
+  communicationType?: string | null;
+  status?: string | null;
+  checkin?: { checkOutAt?: Date | null; photos?: { phase: string }[] } | null;
+  report?: { visitType?: string | null; summary?: string | null; conversation?: string | null; recipientName?: string | null } | null;
+}
+
+/**
+ * Which steps of this plan's template are done — the ONE definition of "done".
+ *
+ * Extracted from `computeProgress` (2026-10-07) so the stepper, the "Completed" badge and the
+ * plan's terminal STATUS all read the same answer. They used not to: the badge was derived from
+ * the data on every read, while `status` was written once, as a side effect inside the Next Action
+ * handler, under a condition that had to be true AT THAT MOMENT. A plan could therefore show
+ * Completed and still be `pending` forever — see `settleTerminalStatus` below.
+ */
+export function stepStates(p: WorkflowPlanLike & Record<string, unknown>, hasConversation: boolean) {
+  const cl = (p.checklist ?? {}) as Record<string, boolean>;
+  const manual = (p.workflowSteps ?? {}) as Record<string, boolean>;
+  const checkedCount = CHECKLIST_ITEMS.filter((i) => cl[i.key]).length;
+  const tplKey = templateFor(p);
+  const isRoutineVisit = tplKey === 'routine_visit';
+  const isCallText = tplKey === 'call_appointment'; // #call-text-redesign — user-facing "Call / Text"
+
+  // data-derived steps
+  const auto: Record<string, boolean> = {
+    // #routine-visit-redesign / #call-text-redesign — for the guided Plan-stage templates, Plan is
+    // complete only once Purpose (>=1), Planning Notes (non-empty), and the checklist (>=1 item)
+    // are all satisfied; every other template keeps the original "the plan exists" behavior.
+    plan: (isRoutineVisit || isCallText)
+      ? (p.purpose?.length ?? 0) >= 1 && !!p.note?.trim() && checkedCount >= 1
+      : true,
+    checklist: checkedCount === CHECKLIST_ITEMS.length,
+    checkin: !!p.checkin,
+    // #routine-visit-redesign — for routine_visit, Activity means "at least one watermarked
+    // confirmation photo" (VisitPhoto, phase='activity'). Unchanged for every other template
+    // ('activity' is not referenced by any other template's step list today).
+    activity: isRoutineVisit
+      ? !!p.checkin?.photos?.some((ph: { phase: string }) => ph.phase === 'activity')
+      : !!(p.report?.visitType || p.actionType),
+    conversation: hasConversation,
+    outcome: !!p.outcome,
+    next_action: !!p.nextActionType,
+    checkout: !!p.checkin?.checkOutAt,
+    // #call-text-redesign — the Call / Text activity is done once a communication method (call|text)
+    // has been recorded (platform is validated at persistence time). Only routine_visit's step list
+    // uses 'activity'; only call_appointment's uses 'call_text' — so these are mutually isolated.
+    call_text: !!p.communicationType,
+    // #routine-visit-redesign — Report done = Summary + "Result / Next Action" (stored in the
+    // existing `conversation` column). #call-text-redesign — Call/Text additionally requires the
+    // mandatory Recipient Name. Only these two templates reference the 'report' step.
+    report: isCallText
+      ? !!p.report?.summary?.trim() && !!p.report?.conversation?.trim() && !!p.report?.recipientName?.trim()
+      : !!p.report?.summary?.trim() && !!p.report?.conversation?.trim(),
+  };
+
+  return WORKFLOW_TEMPLATES[tplKey].steps.map((key) => ({
+    key,
+    label: STEP_LABELS[key] ?? key,
+    done: AUTO_STEPS.has(key) ? !!auto[key] : !!manual[key],
+    manual: !AUTO_STEPS.has(key),
+  }));
+}
+
+/** Every step of the template is done — the same thing the stepper calls "Completed". */
+export function isWorkflowComplete(p: WorkflowPlanLike & Record<string, unknown>, hasConversation: boolean): boolean {
+  return stepStates(p, hasConversation).every((s) => s.done);
+}
+
+/** A plan still running. Anything else (done, cancelled, postponed) is already settled. */
+const LIVE_STATUSES = new Set(['pending', 'in_progress', 'waiting_confirmation', 'confirmed', 'on_route']);
+
+/**
+ * Should this plan now be `done`?
+ *
+ * Only Visit Agency (`routine_visit`) is settled this way: for it, check-in deliberately no longer
+ * finalises the plan (§7B), so the whole 6-stage workflow has to finish first. Every other template
+ * is still marked done at check-in by VisitService and is left alone here.
+ */
+export function shouldFinalise(p: WorkflowPlanLike & Record<string, unknown>, hasConversation: boolean): boolean {
+  if (templateFor(p) !== 'routine_visit') return false;
+  if (!LIVE_STATUSES.has(String(p.status ?? ''))) return false;
+  return isWorkflowComplete(p, hasConversation);
+}
+
+const SETTLE_INCLUDE = {
+  checkin: { select: { id: true, checkinAt: true, checkOutAt: true, photos: { select: { phase: true } } } },
+  report: { select: { visitType: true, purposes: true, summary: true, conversation: true, recipientName: true } },
+} as const;
+
+/**
+ * Move a finished Visit Agency plan to `done`, whatever order its steps were completed in.
+ *
+ * THE BUG THIS EXISTS FOR (reported 2026-10-06, a salesperson's finished visit): the terminal
+ * status was set in ONE place — inside `setNextAction` — and only if `checkin.checkOutAt` was
+ * already present at that instant:
+ *
+ *     const completing = isRoutine && !cancelling && !!p.checkin?.checkOutAt;
+ *
+ * Complete Next Action before checking out and the condition is false; check out afterwards and
+ * nothing ever re-evaluates it. The stepper then reads the data and says **Completed** while
+ * `status` sits at `pending` for good — and `status: 'done'` is what the agency's visit count, its
+ * last-visit date, the Agency Score, the Matrix tick, Analytics and AI Insight all filter on. The
+ * work was done, recorded, and invisible everywhere.
+ *
+ * So the decision is made from the data every time any step changes, instead of once from one
+ * handler's point of view. It only ever moves a live plan to `done`; it never reopens anything.
+ */
+export async function settleTerminalStatus(
+  db: PrismaService, planId: string, logger?: { warn(m: string): void },
+): Promise<boolean> {
+  try {
+    return await finalise(db, planId, logger);
+  } catch (e: unknown) {
+    /**
+     * Reconciling must never fail the action that triggered it. Submitting a report is the
+     * salesperson's work; tidying the plan's status afterwards is ours, and ours going wrong must
+     * not lose theirs. It says so in the log rather than disappearing, and the plan can be picked
+     * up later by `settleStuck`.
+     */
+    logger?.warn(`settleTerminalStatus: plan ${planId} not settled — ${(e as Error).message}`);
+    return false;
+  }
+}
+
+async function finalise(
+  db: PrismaService, planId: string, logger?: { warn(m: string): void },
+): Promise<boolean> {
+  const p = await db.visitPlan.findUnique({ where: { id: planId }, include: SETTLE_INCLUDE });
+  if (!p) return false;
+  // Same rule as the report gate: a count that could not be read must not be reported as "no
+  // conversation", which would hold a finished plan open on the strength of a failed query.
+  const convCount = await db.conversationLog.count({ where: { visitPlanId: planId } })
+    .catch((e: unknown) => {
+      logger?.warn(`settleTerminalStatus: could not count conversation logs for plan ${planId} — ${(e as Error).message}`);
+      return null;
+    });
+  if (!shouldFinalise(p as never, convCount === null || convCount > 0)) return false;
+  await db.visitPlan.update({ where: { id: planId }, data: { status: 'done' as never } });
+  return true;
+}
+
 const STUCK_MINUTES = Number(process.env.WORKFLOW_STUCK_MINUTES ?? 30);
 
 @Injectable()
@@ -143,6 +294,44 @@ export class VisitWorkflowService {
     return Object.entries(WORKFLOW_TEMPLATES).map(([key, v]) => ({ key, label: v.label }));
   }
 
+  /**
+   * Reconcile the plan's terminal status, then report progress.
+   *
+   * Every mutating method below ends here, so a plan reaches `done` as soon as its last step is
+   * finished — whichever step that turns out to be. `progress()` itself stays a pure read: a GET
+   * must not write.
+   */
+  private async settleAndProgress(id: string) {
+    await settleTerminalStatus(this.prisma, id, this.logger);
+    return this.progress(id);
+  }
+
+  /**
+   * One-off repair for plans that finished before the status was settled from the data.
+   *
+   * The prefilter is deliberately narrow — a live plan that already has a Next Action AND a
+   * check-out is the only shape the old one-shot condition could miss — so this reads a handful of
+   * rows, not the whole table. `settleTerminalStatus` then makes the real decision, so this never
+   * gets to disagree with the stepper about what finished means.
+   */
+  async settleStuck() {
+    const candidates = await this.prisma.visitPlan.findMany({
+      where: {
+        status: { in: [...LIVE_STATUSES] as never },
+        nextActionType: { not: null },
+        checkin: { is: { checkOutAt: { not: null } } },
+      },
+      select: { id: true },
+      take: 1000,
+    });
+    const settled: string[] = [];
+    for (const { id } of candidates) {
+      if (await settleTerminalStatus(this.prisma, id, this.logger)) settled.push(id);
+    }
+    this.logger.log(`settleStuck: ${settled.length} of ${candidates.length} candidate plans moved to done`);
+    return { scanned: candidates.length, settled: settled.length, ids: settled };
+  }
+
   /** Which steps are done → currentStep + % (used by the stepper and the manager board) */
   async progress(id: string) {
     const p = await this.planWithWorkflow(id);
@@ -159,51 +348,10 @@ export class VisitWorkflowService {
 
   private computeProgress(p: any, hasConversation: boolean) {
     const cl = (p.checklist ?? {}) as Record<string, boolean>;
-    const manual = (p.workflowSteps ?? {}) as Record<string, boolean>;
     const checkedCount = CHECKLIST_ITEMS.filter((i) => cl[i.key]).length;
     const tplKey = templateFor(p);
-    const isRoutineVisit = tplKey === 'routine_visit';
-    const isCallText = tplKey === 'call_appointment'; // #call-text-redesign — user-facing "Call / Text"
-
-    // data-derived steps
-    const auto: Record<string, boolean> = {
-      // #routine-visit-redesign / #call-text-redesign — for the guided Plan-stage templates, Plan is
-      // complete only once Purpose (>=1), Planning Notes (non-empty), and the checklist (>=1 item)
-      // are all satisfied; every other template keeps the original "the plan exists" behavior.
-      plan: (isRoutineVisit || isCallText)
-        ? (p.purpose?.length ?? 0) >= 1 && !!p.note?.trim() && checkedCount >= 1
-        : true,
-      checklist: checkedCount === CHECKLIST_ITEMS.length,
-      checkin: !!p.checkin,
-      // #routine-visit-redesign — for routine_visit, Activity means "at least one watermarked
-      // confirmation photo" (VisitPhoto, phase='activity'). Unchanged for every other template
-      // ('activity' is not referenced by any other template's step list today).
-      activity: isRoutineVisit
-        ? !!p.checkin?.photos?.some((ph: { phase: string }) => ph.phase === 'activity')
-        : !!(p.report?.visitType || p.actionType),
-      conversation: hasConversation,
-      outcome: !!p.outcome,
-      next_action: !!p.nextActionType,
-      checkout: !!p.checkin?.checkOutAt,
-      // #call-text-redesign — the Call / Text activity is done once a communication method (call|text)
-      // has been recorded (platform is validated at persistence time). Only routine_visit's step list
-      // uses 'activity'; only call_appointment's uses 'call_text' — so these are mutually isolated.
-      call_text: !!p.communicationType,
-      // #routine-visit-redesign — Report done = Summary + "Result / Next Action" (stored in the
-      // existing `conversation` column). #call-text-redesign — Call/Text additionally requires the
-      // mandatory Recipient Name. Only these two templates reference the 'report' step.
-      report: isCallText
-        ? !!p.report?.summary?.trim() && !!p.report?.conversation?.trim() && !!p.report?.recipientName?.trim()
-        : !!p.report?.summary?.trim() && !!p.report?.conversation?.trim(),
-    };
-
     const tpl = WORKFLOW_TEMPLATES[tplKey];
-    const steps = tpl.steps.map((key) => ({
-      key,
-      label: STEP_LABELS[key] ?? key,
-      done: AUTO_STEPS.has(key) ? !!auto[key] : !!manual[key],
-      manual: !AUTO_STEPS.has(key),
-    }));
+    const steps = stepStates(p, hasConversation);
     const completed = steps.filter((s) => s.done).length;
     const current = steps.find((s) => !s.done); // first step not yet done
 
@@ -244,7 +392,7 @@ export class VisitWorkflowService {
     });
     void this.audit.log(user.id, 'update', 'visit_plan', id, { changes: ['checkinSkippedReason'], reason: reason.trim() });
     this.realtime.emitChange('visits', { id });
-    return this.progress(id);
+    return this.settleAndProgress(id);
   }
 
   /** เลือก template ของงานนี้ */
@@ -253,7 +401,7 @@ export class VisitWorkflowService {
     await this.prisma.visitPlan.update({ where: { id }, data: { workflowTemplate: template, stepUpdatedAt: new Date(), stuckRemindedAt: null } });
     void this.audit.log(user.id, 'update', 'visit_plan', id, { changes: ['workflowTemplate'], workflowTemplate: template });
     this.realtime.emitChange('visits', { id });
-    return this.progress(id);
+    return this.settleAndProgress(id);
   }
 
   /** ติ๊ก step ที่ไม่ได้มาจากข้อมูลอัตโนมัติ (เช่น Agreement, Unit Viewing, Certificate) */
@@ -266,7 +414,7 @@ export class VisitWorkflowService {
     await this.prisma.visitPlan.update({ where: { id }, data: { workflowSteps: next as never, stepUpdatedAt: new Date(), stuckRemindedAt: null } });
     void this.audit.log(user.id, 'update', 'visit_plan', id, { changes: ['workflowSteps'], step: stepKey, done });
     this.realtime.emitChange('visits', { id });
-    return this.progress(id);
+    return this.settleAndProgress(id);
   }
 
   private touch(id: string) {
@@ -282,7 +430,7 @@ export class VisitWorkflowService {
     await this.prisma.visitPlan.update({ where: { id }, data: { checklist: clean as never, stepUpdatedAt: new Date(), stuckRemindedAt: null } });
     void this.audit.log(user.id, 'update', 'visit_plan', id, { changes: ['checklist'], checklist: clean });
     this.realtime.emitChange('visits', { id });
-    return this.progress(id);
+    return this.settleAndProgress(id);
   }
 
   // ── Step 7: outcome ───────────────────────────────────────────────────────
@@ -300,7 +448,7 @@ export class VisitWorkflowService {
     });
     void this.audit.log(user.id, 'update', 'visit_plan', id, { changes: ['outcome'], outcome, note: note?.trim() || null });
     this.realtime.emitChange('visits', { id });
-    return this.progress(id);
+    return this.settleAndProgress(id);
   }
 
   // ── Step 8: next action (auto-creates a follow-up task) ───────────────────
@@ -319,15 +467,23 @@ export class VisitWorkflowService {
     // #routine-visit-redesign — completing Next Action on an Unable-to-Check-in plan (a reason
     // was recorded and no check-in ever happened) is what actually finalizes the cancellation.
     const cancelling = isRoutine && !!skipReason && !p.checkin;
-    // #visit-agency-redesign — for Visit Agency, Next Action is the LAST stage; completing it on a
-    // checked-out plan finalizes the whole workflow → status `done` (per §7B). Guard on checkOutAt
-    // so an out-of-order call can't finalize a plan that hasn't actually been executed.
-    const completing = isRoutine && !cancelling && !!p.checkin?.checkOutAt;
+    /**
+     * #visit-agency-redesign — for Visit Agency, Next Action is the LAST stage and finishing the
+     * whole workflow means status `done` (per §7B).
+     *
+     * That used to be decided RIGHT HERE, as `isRoutine && !cancelling && !!p.checkin?.checkOutAt`,
+     * which is only correct when Next Action happens to be the last thing done. Save it before
+     * checking out and the condition was false; check out afterwards and nothing re-evaluated it,
+     * leaving a visibly Completed plan stuck at `pending` for good. The finishing decision now
+     * belongs to `settleTerminalStatus`, which this method ends in like every other step.
+     *
+     * Cancellation stays here: it is this step's own meaning, not a consequence of the data.
+     */
     await this.prisma.visitPlan.update({
       where: { id },
       data: {
         nextActionType: type, nextActionAt: when, stepUpdatedAt: new Date(), stuckRemindedAt: null,
-        ...(cancelling ? { status: 'cancelled' as never } : completing ? { status: 'done' as never } : {}),
+        ...(cancelling ? { status: 'cancelled' as never } : {}),
       },
     });
 
@@ -352,7 +508,7 @@ export class VisitWorkflowService {
 
     void this.audit.log(user.id, 'update', 'visit_plan', id, { changes: ['nextActionType'], nextActionType: type, nextActionAt: when });
     this.realtime.emitChange('visits', { id });
-    return this.progress(id);
+    return this.settleAndProgress(id);
   }
 
   // #visit-agency-redesign — best-effort write of an Agency Matrix mark from the workflow side

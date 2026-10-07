@@ -196,12 +196,35 @@ describe('VisitWorkflowService.setNextAction() — due date required + cancellat
     expect(prisma.agencyActivityMark.upsert).not.toHaveBeenCalled();
   });
 
-  it('#visit-agency-redesign — a checked-OUT routine_visit plan completing Next Action finalizes status = done (§7B full completion)', async () => {
-    const prisma = prismaWith(plan({ checkin: { id: 'ci-1', checkOutAt: new Date('2026-08-14T05:00:00.000Z') } }));
+  /**
+   * §7B says the plan becomes Done "only when the ENTIRE 6-stage workflow completes". This test
+   * used to pass with a plan that had no Plan details, no Activity photo and no Report — because
+   * the old code finalised on `checked out && next action set` alone, which is not what §7B says
+   * and is not what the stepper shows. Both halves are asserted now, by OUTCOME rather than by
+   * which update call carried the field: the finishing decision moved out of this handler (see
+   * test/visit/terminal-status.spec.ts).
+   */
+  const fullyExecuted = {
+    checkin: { id: 'ci-1', checkOutAt: new Date('2026-08-14T05:00:00.000Z'), photos: [{ phase: 'activity' }] },
+    purpose: ['relationship_visit'], note: 'planning notes', checklist: { brochure: true },
+    report: { summary: 'what happened', conversation: 'result / next action' },
+    status: 'pending',
+  };
+  const statusWrites = (prisma: any) => prisma.visitPlan.update.mock.calls
+    .map((c: any[]) => c[0].data.status).filter(Boolean);
+
+  it('#visit-agency-redesign — a FULLY executed routine_visit plan is finalized as done (§7B full completion)', async () => {
+    const prisma = prismaWith(plan({ ...fullyExecuted, nextActionType: 'call_again' }));
     const svc = makeWorkflowService(prisma);
     await svc.setNextAction(MANAGER_USER, 'vp-1', 'call_again', '2026-09-01');
-    const data = prisma.visitPlan.update.mock.calls[0][0].data;
-    expect(data.status).toBe('done');
+    expect(statusWrites(prisma)).toContain('done');
+  });
+
+  it('a checked-OUT plan whose Report is still empty is NOT done — the badge would not say Completed either', async () => {
+    const prisma = prismaWith(plan({ ...fullyExecuted, report: null, nextActionType: 'call_again' }));
+    const svc = makeWorkflowService(prisma);
+    await svc.setNextAction(MANAGER_USER, 'vp-1', 'call_again', '2026-09-01');
+    expect(statusWrites(prisma)).not.toContain('done');
   });
 
   it('still uses the existing FollowUpTask mechanism (no duplicate task system introduced)', async () => {
