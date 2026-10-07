@@ -10,16 +10,21 @@ export class EmployeeController {
   constructor(private service: EmployeeService) {}
 
   @Get()
-  list() {
-    return this.service.list();
+  list(@Query('position') position?: string) {
+    return this.service.list(position);
   }
 
-  // Minimal id/name/code roster for name resolution + assignment pickers.
-  // @Roles() (empty) overrides the class-level admin/closer restriction → any authenticated user.
+  /**
+   * Minimal id/name/code roster for name resolution + assignment pickers.
+   *
+   * `@Roles()` (empty) overrides the class-level admin/closer restriction → any authenticated user.
+   * `position` narrows the roster ('closer', or 'sales,closer'); it adds a filter, not a field, so
+   * this still returns nothing but names and codes.
+   */
   @Get('options')
   @Roles()
-  options() {
-    return this.service.options();
+  options(@Query('position') position?: string) {
+    return this.service.options(position);
   }
 
   @Get(':id')

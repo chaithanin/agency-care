@@ -360,19 +360,46 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
   const [openMap, setOpenMap] = useState<Record<number, boolean>>({ 1: true });
   const toggleSection = (n: number) => setOpenMap((p) => ({ ...p, [n]: !p[n] }));
 
-  // ── Load closers on mount ────────────────────────────────────────────────
+  /**
+   * ── The people pickers ───────────────────────────────────────────────────
+   *
+   * Both of these used to fetch `/employees`, which is `@Roles('admin','closer')`: for a
+   * salesperson, a staff account or a read-only account it answered **403**, the `.catch` swallowed
+   * it, and the Closer and Seller dropdowns came up EMPTY with nothing on screen saying why. Nobody
+   * could assign a closer or a seller from this form unless they were an admin.
+   *
+   * They now ask `/employees/options`, which is open to any signed-in user and returns names and
+   * codes only. The `position` filter does the narrowing the client used to attempt — and `list()`
+   * never honoured the `?position=closer` it was sent, so even an admin's "Closers" list was really
+   * everyone.
+   *
+   * Two other things were wrong and are fixed here:
+   *   - both effects ran on MOUNT with `[]` deps, so a page that merely renders this dialog closed
+   *     fired three requests. They are gated on `open` now, like the rate effect below always was.
+   *   - the old failure path retried the unfiltered list, which could only 403 for the same reason.
+   *     A fallback makes sense for a 404; for a refusal it just doubles the failure.
+   */
+  const [peopleError, setPeopleError] = useState('');
   useEffect(() => {
-    api.get('/employees?position=closer')
-      .then((r) => setClosers(r.data))
-      .catch(() => {
-        // fallback: load all employees and filter client-side
-        api.get('/employees').then((r) => {
-          const all: EmpOpt[] = r.data;
-          const filtered = all.filter((e) => !e.position || e.position === 'closer');
-          setClosers(filtered.length > 0 ? filtered : all);
-        }).catch(() => {});
-      });
-  }, []);
+    if (!open) return;
+    setPeopleError('');
+    api.get<EmpOpt[]>('/employees/options', { params: { position: 'closer' } })
+      .then((r) => {
+        const rows = r.data ?? [];
+        if (rows.length) { setClosers(rows); return; }
+        /**
+         * Nobody holds the Closer position. Until now `?position=closer` was ignored by the server,
+         * so this list was really EVERYONE — narrowing it correctly could otherwise leave an admin
+         * unable to choose anyone at all. Show the full roster and say why, rather than an empty
+         * box: the data is what needs fixing, and silence is how this went unnoticed for so long.
+         */
+        return api.get<EmpOpt[]>('/employees/options').then((all) => {
+          setClosers(all.data ?? []);
+          setPeopleError('No one is recorded with the Closer position, so every employee is listed. Set the position on the Employees page to narrow this.');
+        });
+      })
+      .catch((x) => setPeopleError(errMsg(x)));
+  }, [open]);
 
   // Assigned seller (AgencyAssignment) — sales + closer
   // Commission rate defaults (8% Company / 3% Freelance) and whether this person may change the rate.
@@ -410,8 +437,12 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
   const [sellerId, setSellerId] = useState('');
   const origSellerRef = useRef('');
   useEffect(() => {
-    api.get('/employees').then((r) => setSellers((r.data as EmpOpt[]).filter((e) => !e.position || ['sales', 'closer'].includes(e.position)))).catch(() => {});
-  }, []);
+    if (!open) return;
+    // The seller picker wants both: sales people and closers can hold an agency.
+    api.get<EmpOpt[]>('/employees/options', { params: { position: 'sales,closer' } })
+      .then((r) => setSellers(r.data ?? []))
+      .catch((x) => setPeopleError(errMsg(x)));
+  }, [open]);
 
   // ── Populate form when editing ──────────────────────────────────────────
   useEffect(() => {
@@ -765,6 +796,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
               </Alert>
             )}
             {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
+            {/* The people pickers used to fail in silence and simply come up empty. */}
+            {peopleError && <Alert severity="warning" onClose={() => setPeopleError('')}>{peopleError}</Alert>}
 
             {/* Tax ID / National ID ซ้ำ — บล็อก */}
             {taxIdTaken && (
@@ -912,7 +945,8 @@ export default function AddAgencyDialog({ open, editFor, onClose, onSaved }: Pro
                   helperText="Change to assign a different seller"
                 >
                   <MenuItem value="">— None —</MenuItem>
-                  {sellers.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}{s.position === 'closer' ? ' (closer)' : ''}</MenuItem>)}
+                  {/* `options` returns no position field, so the closer tag comes from the closers list we already hold. */}
+                  {sellers.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}{closers.some((c) => c.id === s.id) ? ' (closer)' : ''}</MenuItem>)}
                 </TextField>
               </Stack>
 

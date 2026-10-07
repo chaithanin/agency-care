@@ -1,15 +1,44 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import * as argon2 from 'argon2';
+import { EmployeePosition, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { CreateEmployeeDto, UpdateEmployeeDto } from './dto/employee.dto';
+
+/**
+ * A `position` query turned into a where-clause, or nothing at all.
+ *
+ * `GET /employees?position=closer` has been sent by the Add Agency form since it was written, and
+ * `list()` took no query parameter — so it was ignored in silence and the Closer dropdown was really
+ * the whole staff list. A param an endpoint quietly drops is worse than one it rejects, because the
+ * screen looks plausible. Accepts a comma list for a picker that wants more than one.
+ *
+ * Unknown values are passed through to the filter rather than mapped: they then match nothing, which
+ * is the honest answer to "give me the people whose position is X" when there are none.
+ */
+export function positionWhere(position?: string): Prisma.EmployeeWhereInput {
+  const asked = String(position ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (!asked.length) return {};
+  const known = Object.values(EmployeePosition) as string[];
+  const values = asked.filter((v) => known.includes(v)) as EmployeePosition[];
+  /**
+   * Asked for positions, none of which exist. The honest answer is "nobody", not "everybody" —
+   * dropping the filter is how the ignored parameter behaved, and it is the reason the Closer
+   * dropdown was silently the whole staff list. The value also cannot simply be passed through:
+   * `position` is an enum column, and Prisma rejects a value outside it at RUNTIME, which would
+   * turn a harmless typo in a query string into a 500.
+   */
+  if (!values.length) return { id: { in: [] } };
+  return { position: { in: values } };
+}
 
 @Injectable()
 export class EmployeeService {
   constructor(private prisma: PrismaService, private audit: AuditService) {}
 
-  list() {
+  list(position?: string) {
     return this.prisma.employee.findMany({
+      where: positionWhere(position),
       orderBy: { code: 'asc' },
       include: {
         user: { select: { email: true, role: true, isActive: true, photoUrl: true } },
@@ -23,10 +52,18 @@ export class EmployeeService {
   /**
    * Minimal roster for name resolution + assignment pickers — id/name/code only.
    * Safe for any authenticated user (no email/role/status), unlike the full list().
+   *
+   * `position` narrows it ('closer', or 'sales,closer' for a picker that wants both). It adds a
+   * FILTER, not a field: the position itself is never returned, so this endpoint still shows an
+   * external agency login exactly what it showed before — names and codes (owner's choice (ก),
+   * 2026-10-07). Pickers that used to fetch the manager-only full list to filter client-side now ask
+   * for the slice they want instead, which is why a salesperson's Closer and Seller dropdowns were
+   * empty: the full list answers 403 to everyone but admin/closer/manager.
    */
-  options() {
+  options(position?: string) {
     return this.prisma.employee.findMany({
-      where: { isActive: true }, // exclude resigned/disabled staff (matches the Disable button)
+      // exclude resigned/disabled staff (matches the Disable button)
+      where: { isActive: true, ...positionWhere(position) },
       orderBy: { code: 'asc' },
       select: { id: true, name: true, code: true },
     });

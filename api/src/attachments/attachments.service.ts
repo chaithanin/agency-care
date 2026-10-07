@@ -33,8 +33,13 @@ export class AttachmentsService {
    * Can this person see the record the file hangs off? Each kind answers for itself; a manager sees
    * everything. A kind with no rule of its own is refused rather than waved through — a new
    * attachable record must say who may read it before it can carry files.
+   *
+   * `mode` separates looking from changing. Only `visit_plan` tells them apart so far: a visit
+   * attended by someone else is THEIR visit to read and the owner's to change.
    */
-  private async assertRecordAccess(actor: AttachActor, entity: Attachable, entityId: string) {
+  private async assertRecordAccess(
+    actor: AttachActor, entity: Attachable, entityId: string, mode: 'read' | 'write',
+  ) {
     if (isAttachManager(actor.role)) return;
     // Every rule below compares the actor against an owner column, and several of those columns are
     // nullable. Without an id of their own there is nothing to compare, so they reach nothing.
@@ -42,13 +47,31 @@ export class AttachmentsService {
 
     if (entity === 'visit_plan') {
       const plan = await this.db.visitPlan.findUnique({
-        where: { id: entityId }, select: { employeeId: true },
+        where: { id: entityId },
+        select: { employeeId: true, attendees: { select: { employeeId: true } } },
       });
       if (!plan) throw new NotFoundException('Plan not found');
-      if (!actor.employeeId || plan.employeeId !== actor.employeeId) {
-        throw new ForbiddenException('This is not your plan');
-      }
-      return;
+      const mine = !!actor.employeeId && plan.employeeId === actor.employeeId;
+      /**
+       * Whoever is recorded as having attended may READ the files (owner, 2026-10-07).
+       *
+       * `VisitService.getPlan` has admitted attendees since 2026-10-05, because a visit that appears
+       * in someone's report and refuses to open is worse than not listing it. This rule was not
+       * updated with it, so the page opened and the files panel alone answered 403 — a wall with no
+       * way round it, hit on every visit they attended rather than owned.
+       *
+       * Writing stays with the owner, matching `submitReport`: one visit has one person answerable
+       * for what it says.
+       */
+      // `?? []` because a caller that selects the plan differently must not crash the whole
+      // attachment panel; no attendees recorded simply means nobody else was there.
+      const attended = !!actor.employeeId && (plan.attendees ?? []).some((a) => a.employeeId === actor.employeeId);
+      if (mine) return;
+      if (mode === 'read' && attended) return;
+      throw new ForbiddenException(
+        attended ? 'You attended this visit, so you can see its files but not change them'
+          : 'This is not your plan',
+      );
     }
     if (entity === 'task') {
       const task = await this.db.task.findUnique({
@@ -108,7 +131,7 @@ export class AttachmentsService {
   }
 
   async list(actor: AttachActor, entity: Attachable, entityId: string): Promise<AttachmentRow[]> {
-    await this.assertRecordAccess(actor, entity, entityId);
+    await this.assertRecordAccess(actor, entity, entityId, 'read');
     const rows = await this.db.attachment.findMany({
       where: { entity, entityId },
       orderBy: { createdAt: 'asc' },
@@ -131,7 +154,7 @@ export class AttachmentsService {
     actor: AttachActor, entity: Attachable, entityId: string,
     file: { buffer: Buffer; originalname: string; mimetype: string; size?: number },
   ): Promise<AttachmentRow> {
-    await this.assertRecordAccess(actor, entity, entityId);
+    await this.assertRecordAccess(actor, entity, entityId, 'write');
     const bytes = file.size ?? file.buffer?.length ?? 0;
     const tooBig = sizeError(bytes);
     if (tooBig) throw new BadRequestException(tooBig);
@@ -161,7 +184,7 @@ export class AttachmentsService {
   async download(actor: AttachActor, id: string) {
     const row = await this.db.attachment.findUnique({ where: { id } });
     if (!row) throw new NotFoundException('File not found');
-    await this.assertRecordAccess(actor, row.entity as Attachable, row.entityId);
+    await this.assertRecordAccess(actor, row.entity as Attachable, row.entityId, 'read');
     const { buffer, contentType } = await this.storage.getPrivate(row.path);
     return { buffer, contentType: row.contentType || contentType, name: row.name };
   }
@@ -169,7 +192,7 @@ export class AttachmentsService {
   async remove(actor: AttachActor, id: string) {
     const row = await this.db.attachment.findUnique({ where: { id } });
     if (!row) throw new NotFoundException('File not found');
-    await this.assertRecordAccess(actor, row.entity as Attachable, row.entityId);
+    await this.assertRecordAccess(actor, row.entity as Attachable, row.entityId, 'write');
     const err = deleteError(actor, row.uploadedById);
     if (err) throw new ForbiddenException(err);
     // The row goes; the stored object is left in place. A file is evidence, and an accidental click
