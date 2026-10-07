@@ -4,6 +4,9 @@ import { StorageService } from '../storage/storage.service';
 import {
   type AttachActor, type Attachable, countError, deleteError, isAttachManager, safeName, sizeError,
 } from './attachments.rules';
+import {
+  CUSTOMER_DOCUMENT_ENTITIES, RETENTION_YEARS, daysUntilDue, isPastRetention, retentionDueAt,
+} from './retention.rules';
 
 export interface AttachmentRow {
   id: string;
@@ -128,6 +131,52 @@ export class AttachmentsService {
     // agency_promotion, promotion_template and notification_template are management records: they
     // belong to nobody in particular, so there is no owner rule to fall back on.
     throw new ForbiddenException('Only a manager can work with files on this record');
+  }
+
+  /**
+   * Customer documents past their retention period (owner, 2026-10-07 — A11: two years from upload,
+   * reported for a person to act on).
+   *
+   * It REPORTS. Nothing here deletes, and nothing schedules a deletion: the existing
+   * `DELETE /attachments/:id` is how a person removes one, with the same permission check and the
+   * same audit trail as any other removal. A retention sweep that deletes on a timer is one wrong
+   * date away from destroying a contract nobody can recover, and it fails silently.
+   *
+   * Manager-only, because it lists every customer's documents across every deal at once — a wider
+   * view than the per-record rules above ever grant.
+   */
+  async retentionOverdue(actor: AttachActor, now = new Date()) {
+    if (!isAttachManager(actor.role)) {
+      throw new ForbiddenException('Only a manager can review document retention');
+    }
+    /**
+     * The database filter is deliberately a day GENEROUS, and `isPastRetention` makes the real
+     * decision below. Subtracting two years from today is not the exact inverse of adding two years
+     * to the upload date across a leap day, so a single rule has to settle the boundary — and it
+     * must be the same rule the report prints a due date from, or a row could be listed as overdue
+     * beside a due date in the future.
+     */
+    const cutoff = retentionDueAt(new Date(now.getTime()), -RETENTION_YEARS);
+    cutoff.setUTCDate(cutoff.getUTCDate() + 1);
+    const candidates = await this.db.attachment.findMany({
+      where: { entity: { in: [...CUSTOMER_DOCUMENT_ENTITIES] }, createdAt: { lt: cutoff } },
+      orderBy: { createdAt: 'asc' },
+      take: 500,
+    });
+    const rows = candidates.filter((r) => isPastRetention(r.createdAt, now));
+    return {
+      policy: { years: RETENTION_YEARS, countedFrom: 'upload date', action: 'reported only — a person deletes' },
+      entities: [...CUSTOMER_DOCUMENT_ENTITIES],
+      total: rows.length,
+      // The stored path never leaves the server, here as everywhere else.
+      rows: rows.map((r) => ({
+        id: r.id, entity: r.entity, entityId: r.entityId, name: r.name,
+        size: r.size, uploadedAt: r.createdAt,
+        dueAt: retentionDueAt(r.createdAt),
+        daysOverdue: -daysUntilDue(r.createdAt, now),
+      })),
+      note: candidates.length === 500 ? 'Showing the oldest 500 candidates. Clear these and run it again.' : undefined,
+    };
   }
 
   async list(actor: AttachActor, entity: Attachable, entityId: string): Promise<AttachmentRow[]> {
