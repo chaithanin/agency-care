@@ -3,6 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { OutboxService } from '../notification-outbox/outbox.service';
 import { constructionRef, constructionReminder, recipients } from '../notification-outbox/emit.rules';
+import { describeError } from '../common/swallow';
 
 const DAY = 86_400_000;
 
@@ -58,7 +59,7 @@ export class ConstructionReminders {
         });
       }
     } catch (e) {
-      this.logger.warn(`construction reminders skipped: ${(e as Error).message.slice(0, 120)}`);
+      this.logger.warn(`construction reminders skipped: ${describeError(e, 120)}`);
     }
     return sent;
   }

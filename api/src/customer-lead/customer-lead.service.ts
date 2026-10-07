@@ -7,6 +7,7 @@ import { AuditService } from '../audit/audit.service';
 import { DealsService } from '../deals/deals.service';
 import { RS_TO_STAGE, subStatusForReportStatus } from '../common/report-status-stage';
 import { WorkflowService } from '../automation/automation.service';
+import { describeError } from '../common/swallow';
 
 const DAY = 86400000;
 
@@ -81,7 +82,7 @@ export class CustomerLeadService {
       const r = await this.importFromVenio();
       this.logger.log(`Venio auto-sync: imported/updated ${r.imported ?? 0} customers`);
     } catch (e) {
-      this.logger.warn(`Venio auto-sync failed: ${(e as Error).message}`);
+      this.logger.warn(`Venio auto-sync failed: ${describeError(e)}`);
     }
   }
 
