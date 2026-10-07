@@ -16,8 +16,9 @@ import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
 import {
-  SOURCE_TYPES, TAttemptRow, TClientQuestion, TCourse, TQuestionInput, trainingTest,
+  SOURCE_TYPES, TAttemptRow, TClientQuestion, TCourse, TOutstanding, TQuestionInput, trainingTest,
 } from '../api/trainingTest';
+import { canOwnTrainingContent } from '../utils/trainingAccess';
 
 /**
  * SOP → Training & Test (module 7). Learners read the material and take a 5-question
@@ -26,7 +27,14 @@ import {
  */
 export default function TrainingTestPage() {
   const { user } = useAuth();
-  const isManager = ['admin', 'super_admin', 'manager'].includes(user?.role ?? '');
+  /**
+   * Who may write the material: a management ROLE or a management POSITION (owner, 2026-10-07).
+   *
+   * This was `['admin','super_admin','manager'].includes(user.role)`, which hid the Create button
+   * from a department head whose role is `sales` — the same half-check the server had. The rule now
+   * lives in one place on each side, and a test compares the two lists so they cannot drift.
+   */
+  const isOwner = canOwnTrainingContent(user);
   const [tab, setTab] = useState(0);
   return (
     <Box>
@@ -37,10 +45,90 @@ export default function TrainingTestPage() {
       <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
         <Tab label="Courses" />
         <Tab label="My Results" />
+        {isOwner && <Tab label="Who still owes" />}
       </Tabs>
-      {tab === 0 && <CoursesTab isManager={isManager} />}
+      {tab === 0 && <CoursesTab isManager={isOwner} />}
       {tab === 1 && <ResultsTab />}
+      {tab === 2 && isOwner && <OutstandingTab />}
     </Box>
+  );
+}
+
+/**
+ * Who has not passed the required courses yet (A8).
+ *
+ * Driven by POSITION — Sales and Closer must pass every active course — not by who someone
+ * remembered to assign, which is precisely what cannot find the people nobody remembered.
+ */
+function OutstandingTab() {
+  const [data, setData] = useState<TOutstanding | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => {
+    setLoading(true);
+    setError(null);
+    trainingTest.outstanding()
+      .then(setData)
+      .catch((e) => setError(errMsg(e)))
+      .finally(() => setLoading(false));
+  }, []);
+  useEffect(load, [load]);
+
+  if (loading) return <TableSkeleton rows={5} />;
+  if (error) return <LoadError what="who still owes training" error={error} onRetry={load} />;
+  if (!data) return null;
+  if (!data.courses) {
+    return <EmptyState title="No active courses" message="Create a course first — then this shows who still owes it." />;
+  }
+  if (!data.rows.length) {
+    return (
+      <EmptyState
+        title="Everyone is up to date"
+        message={`All ${data.people} people in Sales and Closer have passed all ${data.courses} active courses.`}
+      />
+    );
+  }
+  return (
+    <Paper variant="outlined">
+      <Box sx={{ p: 2, pb: 1 }}>
+        <Typography fontWeight={700}>
+          {data.rows.length} of {data.people} still owe training
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          Sales and Closer must pass every active course ({data.courses}). A course counts only once it is passed.
+        </Typography>
+        {data.note && <Alert severity="info" sx={{ mt: 1 }}>{data.note}</Alert>}
+      </Box>
+      <Divider />
+      <Table size="small">
+        <TableHead>
+          <TableRow>
+            <TableCell>Code</TableCell>
+            <TableCell>Name</TableCell>
+            <TableCell>Position</TableCell>
+            <TableCell align="right">Done</TableCell>
+            <TableCell>Still to pass</TableCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {data.rows.map((r) => (
+            <TableRow key={r.employeeId} hover>
+              <TableCell sx={{ fontFamily: 'ui-monospace,Menlo,monospace' }}>{r.code}</TableCell>
+              <TableCell>{r.name}</TableCell>
+              <TableCell><Chip size="small" label={r.position} /></TableCell>
+              <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                {r.done}/{r.total}
+              </TableCell>
+              <TableCell>
+                <Stack direction="row" gap={0.5} flexWrap="wrap">
+                  {r.missing.map((m) => <Chip key={m.id} size="small" color="warning" variant="outlined" label={m.title} />)}
+                </Stack>
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </Paper>
   );
 }
 
