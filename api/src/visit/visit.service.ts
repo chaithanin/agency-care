@@ -13,7 +13,7 @@ import { isPlanExemptPosition, isSupportManagerPosition } from '../common/positi
 import { RequestUser } from '../common/current-user.decorator';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CheckinDto, CreatePlanDto, ReportDto, UpdatePlanStatusDto } from './dto/visit.dto';
-import { templateFor, NEXT_ACTIONS, platformsFor } from './visit-workflow.service';
+import { templateFor, NEXT_ACTIONS, platformsFor, settleTerminalStatus } from './visit-workflow.service';
 import { attendeeCountError, normaliseAttendees } from './visit-attendees.rules';
 
 // ระยะทาง 2 พิกัด (เมตร) — Haversine
@@ -836,10 +836,14 @@ export class VisitService {
     }
     const now = new Date();
     const minutes = Math.max(1, Math.round((now.getTime() - checkin.checkinAt.getTime()) / 60000));
-    return this.prisma.visitCheckin.update({
+    const row = await this.prisma.visitCheckin.update({
       where: { id: checkinId },
       data: { checkOutAt: now, durationMinutes: minutes },
     });
+    // Check-out can be the step that finishes a Visit Agency plan — when Next Action was saved
+    // first. Before this, that order left the plan at `pending` with nothing to move it.
+    await settleTerminalStatus(this.prisma, checkin.visitPlanId, this.logger);
+    return row;
   }
 
   async getPlanById(id: string) {
@@ -1132,6 +1136,9 @@ export class VisitService {
         });
       }
     }
+    // The Report step is the other one that can be last — a plan checked out and given a Next
+    // Action is finished the moment its summary and result are saved.
+    await settleTerminalStatus(this.prisma, plan.id, this.logger);
     return saved;
   }
 
