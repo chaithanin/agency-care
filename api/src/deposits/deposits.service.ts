@@ -3,6 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { LineService } from '../notification/line.service';
+import { sumMoney } from '../common/money';
 
 // สถานะที่ถือว่า "ยังไม่ปิด" — ต้องติดตาม
 const OPEN_STATUSES = ['pending', 'partial'];
@@ -114,9 +115,11 @@ export class DepositsService {
       include: { transactions: true },
     });
 
-    const totalDeposited = deposits
-      .filter(d => d.depositStatus === 'confirmed' || d.depositStatus === 'completed')
-      .reduce((sum, d) => sum + Number(d.depositAmount), 0);
+    const totalDeposited = sumMoney(
+      deposits
+        .filter(d => d.depositStatus === 'confirmed' || d.depositStatus === 'completed')
+        .map((d) => Number(d.depositAmount)),
+    );
 
     const pending = deposits.filter(d => d.depositStatus === 'pending').length;
     const atRisk = deposits.filter(d => (d.aiRiskScore || 0) >= 70).length;

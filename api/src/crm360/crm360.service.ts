@@ -8,6 +8,7 @@ import {
   meetingModeOf, withAppointment,
 } from './crm360.lanes';
 import { buildDemand } from './demand';
+import { sumMoney } from '../common/money';
 
 /**
  * The Purpose-of-Visit chips, as the words people picked. Stored on a visit as tokens, so every place
@@ -217,7 +218,7 @@ export class Crm360Service {
 
     // pipeline $ stays booking-based (it's a value metric); holding/reservation/online-lead-stage below
     // are LIVE SNAPSHOTS sourced from each lead's current stage (not date-filtered).
-    const pipelineValue = bookings.filter((b) => openKeys.has(b.status)).reduce((n, b) => n + value(b), 0);
+    const pipelineValue = sumMoney(bookings.filter((b) => openKeys.has(b.status)).map(value));
 
     // ── Live snapshot of leads by their CURRENT stage ──────────────────────────
     //  current stage = the lead's linked deal Booking.status if it has one (matches the Lead Status
@@ -279,14 +280,14 @@ export class Crm360Service {
       bucketForStage(stageOfLead(l), bkByLead.get(l.id)?.subStatus ?? subStatusForReportStatus(l.reportStatus));
     const holdingLeads = snapLeads.filter((l) => sideOfLead(l) === 'holding');
     const reserveLeads = snapLeads.filter((l) => sideOfLead(l) === 'reservation');
-    const reservationValue = reserveLeads.reduce((n, l) => n + rowOfLead(l).value, 0);
+    const reservationValue = sumMoney(reserveLeads.map((l) => rowOfLead(l).value));
 
     // Holding / Reservation are ONE column on the board (Phase 1), so the dashboard reports them as one
     // bucket too (owner, 2026-09-28): everything sitting in it right now, with the Holding vs Reservation
     // split, where it came from, and new vs returning. The separate figures above are kept for the older
     // dashboard page, which still reads them.
     const hrLeads = [...holdingLeads, ...reserveLeads];
-    const hrValue = hrLeads.reduce((n, l) => n + rowOfLead(l).value, 0);
+    const hrValue = sumMoney(hrLeads.map((l) => rowOfLead(l).value));
     const hrSource: Record<'agency' | 'walkin' | 'online' | 'call', number> = { agency: 0, walkin: 0, online: 0, call: 0 };
     const hrKind = { new: 0, existing: 0 };
     for (const l of hrLeads) {
