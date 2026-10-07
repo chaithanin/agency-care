@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { nextForFailure } from './sessionExpiry';
 
 const baseURL = import.meta.env.VITE_API_BASE_URL ?? '/api';
 
@@ -56,7 +57,23 @@ api.interceptors.response.use(
     // /auth/login and /auth/refresh legitimately 401 on bad credentials — never treat as session expiry.
     const isAuthEndpoint = url.includes('/auth/login') || url.includes('/auth/refresh');
 
-    if (status === 401 && !original._retry && tokenStore.refresh) {
+    /**
+     * One decision, made in `./sessionExpiry` so every combination can be tested (2026-10-07).
+     *
+     * The case that was missing: a request refreshed, retried, and refused AGAIN fell past both
+     * branches and out of the bottom, leaving the UI signed in and the pollers 401ing on their
+     * 60-second rhythm — 330 of them in one day, for a bell that silently never updated.
+     */
+    const next = nextForFailure({
+      status,
+      isAuthEndpoint,
+      retried: !!original?._retry,
+      hasAccessToken: !!tokenStore.access,
+      hasRefreshToken: !!tokenStore.refresh,
+    });
+    if (next === 'exit') exitToLogin();
+
+    if (next === 'refresh') {
       // Existing silent-refresh path — unchanged: refresh once, retry the original request once.
       original._retry = true;
       try {
@@ -78,10 +95,6 @@ api.interceptors.response.use(
         // Refresh failed → session is over. (Same behavior as before, now once-guarded.)
         exitToLogin();
       }
-    } else if (status === 401 && !isAuthEndpoint && tokenStore.access && !tokenStore.refresh) {
-      // No usable refresh token (e.g. an expired impersonation token, which stores refresh = '').
-      // Previously this fell through silently → zombie authenticated state with endless 401 polling.
-      exitToLogin();
     }
     return Promise.reject(error);
   },
