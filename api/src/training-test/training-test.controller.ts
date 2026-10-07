@@ -15,6 +15,16 @@ import { QuestionInput } from './training.rules';
 export class TrainingTestController {
   constructor(private readonly svc: TrainingTestService, private readonly storage: StorageService) {}
 
+  /**
+   * Who still owes training. Sales and Closer must hold a pass for every active course (owner,
+   * 2026-10-07); this lists the ones who do not. Guarded inside the service, by the same rule that
+   * decides who owns the content.
+   */
+  @Get('outstanding')
+  outstanding(@CurrentUser() user: RequestUser) {
+    return this.svc.outstanding(this.svc.actorOf(user));
+  }
+
   @Get('courses')
   courses() {
     return this.svc.listCourses();
