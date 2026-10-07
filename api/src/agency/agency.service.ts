@@ -3,6 +3,7 @@ import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { totalsByAgency, totalsFor } from './commission-totals';
 import { missingAgencyProfile } from './agency-profile.util';
 import { NotificationService } from '../notification/notification.service';
 import { LineService } from '../notification/line.service';
@@ -107,18 +108,28 @@ export class AgencyService {
             appointments: true,
           },
         },
-        commissions: {
-          select: { type: true, amount: true },
-        },
       },
     });
+
+    /**
+     * The two commission figures, counted by the database (2026-10-07).
+     *
+     * This used to `include` every commission row for every agency on the page and add them up in
+     * JavaScript — the reason this endpoint measured 0.73s at the 95th percentile while everything
+     * else sat under 0.07s. One grouped query returns a row per (agency, type) instead of a row per
+     * commission, so the cost stops growing with the number of commissions ever recorded.
+     */
+    const commissionGroups = agencies.length
+      ? await this.prisma.agencyCommission.groupBy({
+        by: ['agencyId', 'type'],
+        where: { agencyId: { in: agencies.map((a) => a.id) } },
+        _sum: { amount: true },
+      })
+      : [];
+    const totals = totalsByAgency(commissionGroups);
+
     return agencies.map((a) => {
-      const totalCommission = a.commissions
-        .filter((c) => c.type === 'commission')
-        .reduce((s, c) => s + Number(c.amount), 0);
-      const totalBonus = a.commissions
-        .filter((c) => c.type === 'bonus')
-        .reduce((s, c) => s + Number(c.amount), 0);
+      const { totalCommission, totalBonus } = totalsFor(totals, a.id);
       const owners = a.assignments.map((x) => x.employeeId);
       return {
         ...a,
@@ -132,7 +143,6 @@ export class AgencyService {
         totalCommission,
         totalBonus,
         visitPlans: undefined,
-        commissions: undefined,
       };
     });
   }
