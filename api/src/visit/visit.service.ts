@@ -15,6 +15,7 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CheckinDto, CreatePlanDto, ReportDto, UpdatePlanStatusDto } from './dto/visit.dto';
 import { templateFor, NEXT_ACTIONS, platformsFor, settleTerminalStatus } from './visit-workflow.service';
 import { attendeeCountError, normaliseAttendees } from './visit-attendees.rules';
+import { assertPlanRead, isExternalRole, isVisitManager } from './visit-access';
 
 // ระยะทาง 2 พิกัด (เมตร) — Haversine
 function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -51,6 +52,27 @@ export class VisitService {
     const emp = await this.prisma.employee.findUnique({ where: { userId } });
     if (!emp) throw new ForbiddenException('This account is not linked to a sales employee');
     return emp;
+  }
+
+  /**
+   * The actor an access decision is made on: the PERMANENT role, plus the employee id the scoped
+   * rules compare against.
+   *
+   * The employee id is resolved from the DATABASE rather than taken from the token. The token
+   * declares `employeeId` optional and a user whose link was created after their last sign-in has
+   * none in it, so trusting the token alone would refuse them their own visits. It is looked up only
+   * when a scoped role actually needs it: management never does, and an admin has commonly no
+   * employee record at all — which is exactly how the old `activeRole === 'sales'` path could throw
+   * for an admin viewing as sales.
+   */
+  private async visitActor(user: RequestUser): Promise<{ role: string; employeeId: string | null }> {
+    const role = user.role;
+    if (isExternalRole(role) || isVisitManager(role)) return { role, employeeId: null };
+    if (user.employeeId) return { role, employeeId: user.employeeId };
+    const emp = await this.prisma.employee
+      .findFirst({ where: { userId: user.id }, select: { id: true } })
+      .catch(() => null);
+    return { role, employeeId: emp?.id ?? null };
   }
 
   // manager/admin ทำ check-in/checkout/complete แทนได้ (role switcher เป็น UI-only ใช้ role ถาวรด้วย)
@@ -266,16 +288,19 @@ export class VisitService {
       },
     });
     if (!plan) throw new NotFoundException('Visit plan not found');
-    if (user.activeRole === 'sales') {
-      const emp = await this.requireEmployee(user.id);
-      /**
-       * Someone recorded as having attended can open it too (owner, 2026-10-05). Without this the
-       * visit would appear in their report and refuse to open, which is worse than not listing it.
-       * Reading only — who may WRITE the report is checked separately, in submitReport.
-       */
-      const attended = plan.attendees.some((a) => a.employeeId === emp.id);
-      if (plan.employeeId !== emp.id && !attended) throw new ForbiddenException('This is not your task');
-    }
+    /**
+     * One rule, in visit-access.ts, shared with the attachments panel so the two cannot drift —
+     * they already had, and the panel was answering 403 on plans this page opened.
+     *
+     * This check used to key off `activeRole`, so it applied only to someone *currently viewing as*
+     * sales. That is backwards twice over: a scoped user who switched their view stopped being
+     * scoped, and an admin viewing as sales fell into `requireEmployee`, which admins commonly have
+     * no record for. It now reads the PERMANENT role, which is this project's standing rule.
+     *
+     * Attendees are still admitted to read (owner, 2026-10-05): a visit that appears in someone's
+     * report and refuses to open is worse than not listing it. Writing is checked in submitReport.
+     */
+    assertPlanRead(await this.visitActor(user), plan);
     return plan;
   }
 

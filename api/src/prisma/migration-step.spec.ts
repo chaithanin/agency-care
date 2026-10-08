@@ -86,3 +86,74 @@ describe('runMigrations — the standalone step', () => {
     expect(f.logger.warn).toBe(warn);
   });
 });
+
+/**
+ * The slow-boot watchdog (2026-10-08) — found while sweeping production logs.
+ *
+ * What was there logged `ERROR: Migration error: Migration timeout` after 180s. Both halves of that
+ * message were wrong: nothing is cancelled (a promise cannot be), `migrationsDone` is still set by
+ * the real promise, and the migrations go on to finish. The run had not errored and had not timed
+ * out in any sense that mattered — it was simply slow.
+ *
+ * Measured across 16 production boots: median 15.9s, with two boots of the SAME revision at 216.9s
+ * and 275.7s on an identical 71 steps. So the work is not outgrowing the limit; the database is
+ * sometimes slow. And because the line was logged at ERROR — what alerts and on-call dashboards
+ * select on — it sent me hunting a broken migration for twenty minutes.
+ */
+describe('a slow boot is reported as slow, not as an error', () => {
+  const before = process.env.MIGRATIONS_ON_BOOT;
+  beforeEach(() => jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] }));
+  afterEach(() => {
+    jest.clearAllTimers();
+    jest.useRealTimers();
+    if (before === undefined) delete process.env.MIGRATIONS_ON_BOOT; else process.env.MIGRATIONS_ON_BOOT = before;
+  });
+
+  it('a normal boot logs how long it took, and warns about nothing', async () => {
+    delete process.env.MIGRATIONS_ON_BOOT;
+    const f = fake();
+    await proto.onModuleInit.call(f);
+    await settle();
+    expect(f.logs.some((l: string) => /log:Database changes finished in /.test(l))).toBe(true);
+    expect(f.logs.some((l: string) => l.startsWith('warn:'))).toBe(false);
+    expect(f.logs.some((l: string) => l.startsWith('error:'))).toBe(false);
+  });
+
+  it('the duration is always logged, so a slow boot can be told from a normal one afterwards', async () => {
+    // Without this there was no way to know; that is how the limit came to be guessed at twice.
+    delete process.env.MIGRATIONS_ON_BOOT;
+    const f = fake();
+    await proto.onModuleInit.call(f);
+    await settle();
+    expect(f.logs.find((l: string) => l.includes('Database changes finished'))).toMatch(/finished in \d+\.\d+s/);
+  });
+
+  it('still running after 3 minutes: a WARNING that says it has not failed', async () => {
+    delete process.env.MIGRATIONS_ON_BOOT;
+    let release: () => void = () => {};
+    const f = fake(() => new Promise<void>((r) => { release = r; }));
+    await proto.onModuleInit.call(f);
+    jest.advanceTimersByTime(180001);
+
+    const warned = f.logs.filter((l: string) => l.startsWith('warn:'));
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain('still running after 180s');
+    expect(warned[0]).toContain('have NOT failed');
+    // the old wording must not come back — it is what made the line misleading
+    expect(f.logs.some((l: string) => l.includes('error:Migration error'))).toBe(false);
+    expect(f.logs.some((l: string) => l.includes('Migration timeout'))).toBe(false);
+
+    release();
+    await settle();
+    expect(f.migrationsDone).toBe(true);
+  });
+
+  it('a boot that finishes just before the watchdog fires says nothing at all', async () => {
+    delete process.env.MIGRATIONS_ON_BOOT;
+    const f = fake();
+    await proto.onModuleInit.call(f);
+    await settle();                     // migrations complete, watchdog cleared
+    jest.advanceTimersByTime(600000);   // well past it
+    expect(f.logs.some((l: string) => l.startsWith('warn:'))).toBe(false);
+  });
+});
