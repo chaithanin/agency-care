@@ -64,8 +64,9 @@ export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: Ad
     void Promise.all([
       api.get<Opt[]>('/agencies', { params: { limit: 500 } }).then((r) => (Array.isArray(r.data) ? r.data : [])).catch(() => []),
       api.get<Opt[]>('/projects').then((r) => r.data ?? []).catch(() => []),
-      api.get<Opt[] | { users: Opt[] }>('/users', { params: { limit: 200, active: true } })
-        .then((r) => (Array.isArray(r.data) ? r.data : r.data?.users ?? [])).catch(() => []),
+      // names-only picker list, callable by every signed-in user (`/users` is admin-only)
+      api.get<Opt[]>('/users/options')
+        .then((r) => (Array.isArray(r.data) ? r.data : [])).catch(() => []),
     ]).then(([ags, prj, usr]) => {
       setAgencies(ags);
       setProjects(prj);

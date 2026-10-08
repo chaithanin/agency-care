@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { nextForFailure } from './sessionExpiry';
+import { endSession } from './sessionState';
 
 const baseURL = import.meta.env.VITE_API_BASE_URL ?? '/api';
 
@@ -41,8 +42,20 @@ let refreshing: Promise<string> | null = null;
 const PUBLIC_PATHS = ['/login', '/line-link', '/line'];
 let sessionExpiredRedirected = false;
 function exitToLogin() {
-  if (sessionExpiredRedirected) return;
+  // The public-path check comes FIRST: on the login page there is no session to end and no poller
+  // to stop, and ending one there would be a lie.
   if (PUBLIC_PATHS.includes(window.location.pathname)) return;
+  /**
+   * Stop the pollers before attempting the redirect, and unconditionally (2026-10-08).
+   *
+   * The redirect below used to be the only thing that stopped them, by unloading the page — and a
+   * `beforeunload` guard (`useUnsavedGuard`, the promotion form) can hold that navigation. When it
+   * did, the tokens were already cleared, so every later 401 read as "never signed in" and was
+   * ignored, `sessionExpiredRedirected` had latched, and the two 60-second intervals ran for as
+   * long as the tab stayed open: 422 refused calls from one client in 7 hours, in the logs.
+   */
+  endSession();
+  if (sessionExpiredRedirected) return;
   sessionExpiredRedirected = true;
   tokenStore.clear();
   window.location.href = '/login';

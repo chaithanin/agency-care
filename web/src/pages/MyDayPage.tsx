@@ -91,8 +91,11 @@ export default function MyDayPage() {
 
   useEffect(() => {
     if (!isManager) return;
-    api.get<UserOpt[] | { users: UserOpt[] }>('/users?limit=200&active=true')
-      .then((r) => { const d = r.data as any; setUserOpts(Array.isArray(d) ? d : d?.users ?? []); })
+    // `/users` is admin-only; this page is gated on the client's `isManager`, which includes
+    // roles that are not admin — 8 refusals in the logs. `options` is the names-only picker list
+    // every signed-in user may call (2026-10-08).
+    api.get<UserOpt[]>('/users/options')
+      .then((r) => setUserOpts(Array.isArray(r.data) ? r.data : []))
       .catch(() => {});
   }, [isManager]);
 
