@@ -8,6 +8,7 @@ import {
   meetingModeOf, withAppointment,
 } from './crm360.lanes';
 import { buildDemand } from './demand';
+import { openDeals, openStageKeys } from './opportunities';
 import { sumMoney } from '../common/money';
 
 /**
@@ -212,13 +213,19 @@ export class Crm360Service {
     void bookings; // (typed above; reassigned only if further narrowing is added)
 
     const stages = await this.prisma.dealStage.findMany({ select: { key: true, isWon: true, isLost: true } }).catch(() => [] as { key: string; isWon: boolean; isLost: boolean }[]);
-    const openKeys = new Set(stages.filter((s) => !s.isWon && !s.isLost).map((s) => s.key));
+    const openKeys = openStageKeys(stages);
 
     const value = (b: (typeof bookings)[number]) => (b.sellingPrice ?? 0) - (b.discount ?? 0);
 
     // pipeline $ stays booking-based (it's a value metric); holding/reservation/online-lead-stage below
     // are LIVE SNAPSHOTS sourced from each lead's current stage (not date-filtered).
-    const pipelineValue = sumMoney(bookings.filter((b) => openKeys.has(b.status)).map(value));
+    //
+    // `opportunities` is the COUNT of this same array and `pipelineValue` is its total — one filter,
+    // held in one variable, so the two figures on the panel cannot describe different sets. See
+    // crm360/opportunities.ts for why that was the only defensible definition.
+    const openDealRows = openDeals(bookings, openKeys);
+    const opportunities = openDealRows.length;
+    const pipelineValue = sumMoney(openDealRows.map(value));
 
     // ── Live snapshot of leads by their CURRENT stage ──────────────────────────
     //  current stage = the lead's linked deal Booking.status if it has one (matches the Lead Status
@@ -522,6 +529,8 @@ export class Crm360Service {
         topPurpose: topPurpose ? purposeLabel(topPurpose[0]) : null,
         topPurposePct: topPurpose ? Math.round((topPurpose[1] / totalPurposeHits) * 100) : 0,
         reservations: reserveLeads.length,
+        // the count and the value of the SAME open-deal array — never filtered apart
+        opportunities,
         pipelineValue,
       },
       visitorSplit: { agency: agencyVisitors, customer: Math.max(0, totalVisitors - agencyVisitors), total: totalVisitors },
@@ -534,6 +543,7 @@ export class Crm360Service {
         holdingDirect: holdingLeads.filter((l) => !l.agencyId).length,
         reservationCount: reserveLeads.length,
         reservationValue,
+        opportunities,
         pipelineValue,
         holdingSplit,
         reservationSplit,
