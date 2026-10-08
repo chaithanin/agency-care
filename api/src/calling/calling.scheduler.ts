@@ -24,6 +24,18 @@ export class CallingScheduler {
       this.logger.debug('SureMDM not connected (env not set) — skipping scheduled sync');
       return;
     }
+    /**
+     * Credentials already refused by SureMDM: skip without calling out, and without logging again.
+     *
+     * The client logged the reason and the remedy once when it latched. Repeating it hourly is what
+     * produced 120 identical lines over five days and buried every other signal — and the retry
+     * could not have succeeded, because Cloud Run keeps the rejected password until a new instance
+     * starts. The state stays visible on `GET /calling/suremdm/status`.
+     */
+    if (this.sure.credentialsRejected) {
+      this.logger.debug('SureMDM credentials were refused — paused until the next deploy');
+      return;
+    }
     try {
       const r = await this.svc.syncFromSureMdm();
       this.logger.log(
