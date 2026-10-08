@@ -144,6 +144,28 @@ export class AgencyService {
         totalCommission,
         totalBonus,
         visitPlans: undefined,
+        /**
+         * The three heaviest columns, left out of the LIST (2026-10-07).
+         *
+         * Measured, not guessed: this endpoint answers with about 5 MB — `responseSize` averaged
+         * 4,970 KB across every slow call on three different revisions, and those calls take
+         * 0.7–1.0s while the same endpoint answers a scoped 40 KB list in 0.01s. The time tracks
+         * the PAYLOAD, not the query: it was identical before and after the commission groupBy, so
+         * the row-reading I changed earlier was never the bottleneck.
+         *
+         * `Agency` has 121 columns and `include` returns all of them per row. These three are the
+         * bulk — `profileData` is the whole Agency Information Form, and the other two are file and
+         * photo lists — and nothing on the list screens reads any of them. The detail endpoints,
+         * the upload responses and `/agencies/:id` are untouched, which is where the pages that do
+         * need them actually get them.
+         *
+         * Dropped here rather than through `select` because `select` would mean naming 118 fields
+         * and would silently drop the next column someone adds; Prisma 5.20's `omit` is still a
+         * preview feature. `undefined` is how this mapper already removes `visitPlans`.
+         */
+        profileData: undefined,
+        agreementFiles: undefined,
+        photos: undefined,
       };
     });
   }
