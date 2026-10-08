@@ -11,6 +11,13 @@
  * `parseBudget` converts old free text into a range only when the meaning is clear. Anything else —
  * another currency, no unit on a small number, a range that spans two ranges, stray letters — returns
  * null with a reason, and is left exactly as typed for a person to decide.
+ *
+ * Three live values still read as typed: `5000` (no unit, so 5 thousand and 5 million are both
+ * readings and they differ by 1,000x), `$300-500K` (another currency) and `F323` (not a number at
+ * all — it looks like a unit code entered in the wrong field). The owner's decision (2026-10-08) is
+ * to LEAVE THEM: three records do not justify special conversion logic, and a rule invented for
+ * three rows would then apply to every row after them. So this is settled, not a backlog item —
+ * they are corrected by editing the record, if anyone ever cares to.
  */
 
 export const BUDGET_BANDS = [

@@ -20,13 +20,17 @@ import { round2, sumMoney } from '../common/money';
  *      be mixed. Rental value is therefore reported BESIDE sales value, never inside it, and anyone
  *      who wants the combined figure can add two numbers that are each still meaningful.
  *
- * ── Open, and deliberately not guessed ────────────────────────────────────────
+ * ── Settled: terms other than twelve months ───────────────────────────────────
  *
  * A contract that is NOT twelve months is charged 8% of its total rent like any other, so a 6-month
  * lease yields about half a month's rent and a 3-year lease about two and a half months'. That is
- * the consistent reading of "8% of the contract", and it is what `rentalCommissionBasis` does. The
- * owner may instead want the fee pinned at exactly one month's rent whatever the term — if so, it is
- * a one-line change here and nowhere else, which is the reason this file exists.
+ * the consistent reading of "8% of the contract", and it is what `rentalCommissionBasis` does.
+ *
+ * The alternative was to pin the fee at exactly one month's rent whatever the term. The owner chose
+ * 8% of the contract (2026-10-08), explicitly to avoid changing a commission rule that had already
+ * gone live earlier the same day. So this is a decision, not a default that nobody got to: do not
+ * "fix" it toward one-month without asking. If it is ever revisited it is still a one-line change
+ * here and nowhere else, which is the reason this file exists.
  */
 
 export const DEAL_TYPES = ['sale', 'rental'] as const;
