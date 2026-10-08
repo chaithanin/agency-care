@@ -48,6 +48,14 @@ export class CreatePromotionDto {
   @IsOptional() @IsString() @MaxLength(100)
   customType?: string;
 
+  /**
+   * A6 (owner, 2026-10-08) — promotions do not stack: when a deal matches two of the same kind of
+   * benefit, only the best one counts. This is the deliberate exception that lets THIS promotion add
+   * on top of another. Left out of the payload it means false, which is the rule.
+   */
+  @IsOptional() @IsBoolean()
+  stackable?: boolean;
+
   @IsDateString({}, { message: 'Invalid start date' })
   startDate!: string;
 

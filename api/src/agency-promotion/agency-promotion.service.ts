@@ -364,6 +364,8 @@ export class AgencyPromotionService {
           subtitle: dto.subtitle?.trim() || 'SPECIAL PROMOTION OFFER',
           promotionType: dto.promotionType,
           customType: dto.customType?.trim() || null,
+          // best-of is the rule; stackable is the exception, so an absent flag means false (A6)
+          stackable: dto.stackable === true,
           startDate: start,
           endDate: end,
           status: dto.submitForApproval ? 'pending_approval' : 'draft',
@@ -440,6 +442,8 @@ export class AgencyPromotionService {
     track('title', existing.title, dto.title);
     track('subtitle', existing.subtitle, nextSubtitle);
     track('promotionType', existing.promotionType, dto.promotionType);
+    // turning stacking on for a promotion changes what deals are worth, so it is audited by name
+    track('stackable', String(existing.stackable), String(dto.stackable ?? existing.stackable));
     track('startDate', existing.startDate.toISOString().slice(0, 10), start.toISOString().slice(0, 10));
     track('endDate', existing.endDate.toISOString().slice(0, 10), end.toISOString().slice(0, 10));
     track('terms', existing.terms, nextTerms);
@@ -466,6 +470,8 @@ export class AgencyPromotionService {
           subtitle: nextSubtitle,
           promotionType: dto.promotionType,
           customType: dto.customType?.trim() || null,
+          // not sent = keep what it was, matching every other optional field on this update
+          stackable: dto.stackable ?? existing.stackable,
           startDate: start,
           endDate: end,
           termsMode: dto.termsMode ?? existing.termsMode,
@@ -588,6 +594,7 @@ export class AgencyPromotionService {
         subtitle: src.subtitle ?? undefined,
         promotionType: src.promotionType,
         customType: src.customType ?? undefined,
+        stackable: src.stackable, // a copy keeps the original's stacking answer
         startDate: dto.startDate,
         endDate: dto.endDate,
         termsMode: src.termsMode,

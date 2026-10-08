@@ -3834,6 +3834,11 @@ model AgencyPromotion {
   // Phase 3 — does this promotion reduce the commission basis? Seeded from promotionType for the
   // types that settle it; marketing_support / special_unit / custom stay null until someone answers.
   reducesCommissionBasis Boolean? @map("reduces_commission_basis")
+  // A6 (owner, 2026-10-08) — promotions do NOT stack: when a deal matches two of the same kind of
+  // benefit, only the best one counts. `true` is the deliberate exception that opts this promotion
+  // out of that contest, so it is always added. Default false, because opening stacking later is a
+  // switch while closing it later would mean taking back a discount a customer already had.
+  stackable       Boolean               @default(false)
   startDate       DateTime              @map("start_date") @db.Date
   endDate         DateTime              @map("end_date") @db.Date
   status          AgencyPromotionStatus @default(draft)

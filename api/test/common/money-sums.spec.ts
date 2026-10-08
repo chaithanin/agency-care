@@ -62,14 +62,14 @@ describe('why per-entry rounding is the rule', () => {
 
 describe('the eight totals that had no rounding at all', () => {
   /**
-   * Four of the eight moved behind `deals/deal-kind.ts` when rentals arrived (A2, 2026-10-08): a
+   * Five of the eight moved behind `deals/deal-kind.ts` when rentals arrived (A2, 2026-10-08): a
    * sales total now has to exclude leases, so it goes through `splitValues` / `splitContractValues`
    * instead of summing prices inline. The guarantee this suite exists for is unchanged, because
    * those two functions round per entry with `sumMoney` — asserted directly below.
    */
   const sites: [string[], string][] = [
     [['agency', 'agency.service.ts'], 'splitValues(wonDeals)'],
-    [['crm360', 'crm360.service.ts'], 'const pipelineValue = sumMoney('],
+    [['crm360', 'crm360.service.ts'], 'const openSplit = splitValues(openDealRows);'],
     [['crm360', 'crm360.service.ts'], 'const reservationValue = sumMoney('],
     [['crm360', 'crm360.service.ts'], 'const hrValue = sumMoney('],
     [['deals', 'deals.service.ts'], 'splitContractValues(list)'],
@@ -84,7 +84,7 @@ describe('the eight totals that had no rounding at all', () => {
     });
   }
 
-  it('the splitter the four moved into still rounds per entry', () => {
+  it('the splitter the five moved into still rounds per entry', () => {
     // Without this, routing a total through deal-kind.ts would quietly drop the per-entry rounding
     // these eight sites were fixed for, and every test above would still be green.
     const src = SRC('deals', 'deal-kind.ts');

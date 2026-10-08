@@ -111,7 +111,7 @@ export class CommissionService {
     const promos = deal.agencyId
       ? await this.prisma.agencyPromotion.findMany({
           where: { agencyId: deal.agencyId, status: { in: ['published', 'approved', 'active'] as never } },
-          select: { id: true, title: true, promotionType: true, reducesCommissionBasis: true, promotionNumber: true },
+          select: { id: true, title: true, promotionType: true, reducesCommissionBasis: true, promotionNumber: true, stackable: true },
           orderBy: { startDate: 'desc' },
           take: 20,
         }).catch(() => [])
@@ -140,6 +140,8 @@ export class CommissionService {
         reducesBasis: p.reducesCommissionBasis ?? reducesBasisForType(p.promotionType),
         promotionId: p.id,
         promotionType: p.promotionType,
+        // promotions do not stack (A6) unless this promotion is the deliberate exception
+        stackable: p.stackable ?? false,
       })),
     ];
 
@@ -172,14 +174,33 @@ export class CommissionService {
     const lines = Array.isArray(body?.items) ? body.items : [];
     if (!lines.length) throw new BadRequestException('Please include at least one line, even if it is zero.');
 
-    const breakdown = buildPromotionBreakdown(lines.map((l: any) => ({
-      source: String(l?.source ?? 'manual'),
-      label: String(l?.label ?? 'Promotion'),
-      amount: round2(Number(l?.amount) || 0),
-      reducesBasis: l?.reducesBasis === true ? true : l?.reducesBasis === false ? false : null,
-      promotionId: l?.promotionId ?? null,
-      promotionType: l?.promotionType ?? null,
-    })));
+    // Promotion type and `stackable` decide which lines displace which (A6), so they are re-read
+    // from the promotion master rather than taken from the request: a payload that named the wrong
+    // type could otherwise dodge best-of and get two promotions of one kind into the basis.
+    const promotionIds = lines
+      .map((l: any) => l?.promotionId)
+      .filter((v: unknown): v is string => typeof v === 'string' && v.length > 0);
+    const ids: string[] = [...new Set<string>(promotionIds)];
+    const masters = ids.length
+      ? await this.prisma.agencyPromotion.findMany({
+          where: { id: { in: ids } },
+          select: { id: true, promotionType: true, stackable: true },
+        }).catch(() => [] as { id: string; promotionType: string; stackable: boolean }[])
+      : [];
+    const masterOf = new Map(masters.map((m) => [m.id, m]));
+
+    const breakdown = buildPromotionBreakdown(lines.map((l: any) => {
+      const master = typeof l?.promotionId === 'string' ? masterOf.get(l.promotionId) : undefined;
+      return {
+        source: String(l?.source ?? 'manual'),
+        label: String(l?.label ?? 'Promotion'),
+        amount: round2(Number(l?.amount) || 0),
+        reducesBasis: l?.reducesBasis === true ? true : l?.reducesBasis === false ? false : null,
+        promotionId: l?.promotionId ?? null,
+        promotionType: master?.promotionType ?? l?.promotionType ?? null,
+        stackable: master?.stackable ?? false,
+      };
+    }));
 
     const before = { promotionValue: deal.promotionValue, items: this.storedItems(deal) };
     await this.prisma.booking.update({
@@ -207,7 +228,12 @@ export class CommissionService {
     // the basis moved, so every entry that may still move follows it
     const recalculated = await this.recalculate(dealId, user, 'Promotion value changed');
     this.realtime.emitChange('deals', { id: dealId });
-    return { promotionValue: breakdown.total, undecided: breakdown.undecided.length, recalculated };
+    return {
+      promotionValue: breakdown.total,
+      undecided: breakdown.undecided.length,
+      displaced: breakdown.displaced.length, // beaten by a better offer — promotions do not stack
+      recalculated,
+    };
   }
 
   /** Answer the flag once, on the promotion master itself. */

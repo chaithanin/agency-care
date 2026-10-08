@@ -1,4 +1,5 @@
 import { round2 } from '../common/money';
+import { applyStacking, Displacement, displacedReason } from './promotion-stacking';
 import { rentalCommissionBasis } from '../deals/deal-kind';
 /**
  * Phase 3 · Commission — the arithmetic and the workflow, with no database in sight.
@@ -151,6 +152,13 @@ export type PromotionLine = {
   reason: string;
   promotionId?: string | null;
   promotionType?: string | null;
+  /** Set on the promotion master — a stackable promotion is a deliberate exception to best-of. */
+  stackable?: boolean | null;
+  /**
+   * The better offer that beat this line, or null. Promotions do not stack (A6, 2026-10-08), so when
+   * two lines are the same kind of benefit only the largest counts and the loser says who won.
+   */
+  displacedBy?: Displacement | null;
 };
 
 export type PromotionBreakdown = {
@@ -158,33 +166,46 @@ export type PromotionBreakdown = {
   total: number;
   /** Lines nobody has ruled on yet — the wizard must ask before the figure can be trusted. */
   undecided: PromotionLine[];
+  /** Lines a better offer displaced — shown, never silently dropped. */
+  displaced: PromotionLine[];
 };
 
 /**
  * Resolve a set of candidate lines into the breakdown stored on the deal. Each line states its own
  * answer; this function only applies it and adds the sentence explaining what happened, so the
  * stored snapshot can be read by a person six months later.
+ *
+ * Two things can keep a line out of the total, and they are kept apart on purpose: nobody has
+ * decided whether it reduces the basis (`undecided` — somebody must answer), or a better offer of
+ * the same kind displaced it (`displaced` — nothing to answer, promotions do not stack). A displaced
+ * line is NOT also reported as undecided: it is out of the total either way, so asking about it
+ * would be a question with no consequence.
  */
 export function buildPromotionBreakdown(lines: (Omit<PromotionLine, 'included' | 'reason'> & { included?: boolean; reason?: string })[]): PromotionBreakdown {
+  const beaten = applyStacking(lines);
   const items: PromotionLine[] = lines.map((l) => {
     const amount = round2(l.amount ?? 0);
     const decided = l.reducesBasis;
-    const included = decided === true && amount > 0;
+    const displacedBy = beaten.get(l.source) ?? null;
+    const included = !displacedBy && decided === true && amount > 0;
     return {
       source: l.source,
       label: l.label,
       amount,
       reducesBasis: decided ?? null,
       included,
-      reason: l.reason ?? reasonFor(decided, amount, l.promotionType ?? null),
+      reason: l.reason ?? (displacedBy ? displacedReason(displacedBy) : reasonFor(decided, amount, l.promotionType ?? null)),
       promotionId: l.promotionId ?? null,
       promotionType: l.promotionType ?? null,
+      stackable: l.stackable ?? null,
+      displacedBy,
     };
   });
   return {
     items,
     total: round2(items.filter((i) => i.included).reduce((s, i) => s + i.amount, 0)),
-    undecided: items.filter((i) => i.reducesBasis === null && i.amount > 0),
+    undecided: items.filter((i) => i.reducesBasis === null && i.amount > 0 && !i.displacedBy),
+    displaced: items.filter((i) => !!i.displacedBy),
   };
 }
 

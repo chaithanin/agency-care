@@ -200,6 +200,22 @@ describe('no sales total was left adding raw prices', () => {
     expect((src.match(/value: contractValueOf\(d\)/g) ?? []).length).toBe(2);
   });
 
+  it("CRM 360's pipeline figure is a sales figure and splits too", () => {
+    const src = SRC('crm360', 'crm360.service.ts');
+    expect(src).toContain('const openSplit = splitValues(openDealRows);');
+    expect(src).toContain('const pipelineValue = openSplit.salesValue;');
+    expect(src).toContain('const rentalPipelineValue = openSplit.rentalValue;');
+    // the inline sale arithmetic that fed it is gone, not left beside the new code
+    expect(src).not.toContain('const value = (b: (typeof bookings)[number]) => (b.sellingPrice ?? 0) - (b.discount ?? 0);');
+  });
+
+  it('the opportunity COUNT still includes rentals', () => {
+    // They are real open deals. Dropping them from the count while showing their value would be
+    // the very count-vs-total mismatch crm360/opportunities.ts exists to prevent.
+    const src = SRC('crm360', 'crm360.service.ts');
+    expect(src).toContain('const opportunities = openDealRows.length;');
+  });
+
   it('the commission service reads the lease columns it needs', () => {
     const src = SRC('commission', 'commission.service.ts');
     expect(src).toContain('dealType: true, rentMonthly: true, rentMonths: true');

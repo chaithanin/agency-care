@@ -2162,6 +2162,15 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     ).catch((e) => this.logger.warn(`deal_commissions.line_kind: ${(e as Error).message}`));
     this.logger.log('Commission line kind ready');
 
+    // ── A6 · Promotions do not stack (owner, 2026-10-08) — the per-promotion opt-out ──
+    // Default false on purpose: best-of is the rule, and `stackable` is the deliberate exception.
+    // Existing rows therefore all become non-stacking, which is the point of the change — a deal
+    // that matched two promotions of one kind was adding both to the commission basis.
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "agency_promotions" ADD COLUMN IF NOT EXISTS "stackable" BOOLEAN NOT NULL DEFAULT false`,
+    ).catch((e) => this.logger.warn(`agency_promotions.stackable: ${(e as Error).message}`));
+    this.logger.log('Promotion stacking flag ready');
+
     // ── A2 · Rental deals (owner, 2026-10-08) — three additive columns on bookings ──
     // `deal_type` defaults to 'sale' because every row that predates this change IS a sale; leaving
     // it null would create a third state each report would have to decide about. Nothing is
