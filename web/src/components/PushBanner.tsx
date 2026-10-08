@@ -9,6 +9,7 @@ import DoneAllIcon from '@mui/icons-material/DoneAll';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
+import { isSessionOver, onSessionOver } from '../api/sessionState';
 import { pushSupported, isPushEnabled, enablePush } from '../push';
 
 interface Notif { id: string; title: string; body: string; type: string; read: boolean; link?: string; createdAt: string }
@@ -46,6 +47,8 @@ export default function PushBanner() {
   const [openGroup, setOpenGroup] = useState<string | null>(null);
 
   const load = async () => {
+    // Once the session is over this can only ever be refused, so do not ask (2026-10-08).
+    if (isSessionOver()) return;
     try {
       const { data } = await api.get<Notif[]>('/notifications/my?limit=50');
       const now = Date.now();
@@ -59,7 +62,10 @@ export default function PushBanner() {
     if (pushSupported()) isPushEnabled().then(v => setPushOn(v));
     else setPushOn(true); // unsupported → don't nag
     const t = setInterval(load, 60000);
-    return () => clearInterval(t);
+    // The other half of the pair in the logs: this poller 401'd in lockstep with the bell's,
+    // because both were only ever stopped by a navigation that a guard could hold (2026-10-08).
+    const unsubSession = onSessionOver(() => clearInterval(t));
+    return () => { unsubSession(); clearInterval(t); };
   }, []);
 
   // รวมแจ้งเตือนหัวข้อเดียวกันเป็นบรรทัดเดียว — ไม่งั้น "Reports over SLA" โผล่ซ้ำ 4 บรรทัด

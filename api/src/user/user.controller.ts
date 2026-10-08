@@ -21,6 +21,25 @@ export class UserController {
     return this.service.list(active === 'true');
   }
 
+  /**
+   * Names only, for a picker — the same shape and the same reasoning as `GET /employees/options`.
+   *
+   * Found in production logs (2026-10-08): `GET /api/users?limit=200&active=true` refused 8 times
+   * from `/my-day`. The class-level `@Roles('admin')` above guards the whole controller, but the
+   * pages asking are gated on the client's own `isManager`, which includes roles that are not
+   * `admin` — so a manager or closer opening My Day was refused a list of names it only needed to
+   * label a dropdown.
+   *
+   * `@Roles()` (empty) overrides the class-level restriction → any authenticated user. That is the
+   * same exposure `/employees/options` already has, and it is deliberately the narrowest thing that
+   * answers the question: id and name of active accounts, no email, no role, no status.
+   */
+  @Get('options')
+  @Roles()
+  options() {
+    return this.service.options();
+  }
+
   // อัปโหลดรูปโปรไฟล์ → เก็บใน GCS (public) แล้วคืน url (ใช้ตอนสร้าง/แก้ user)
   @Post('photo')
   @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } }))

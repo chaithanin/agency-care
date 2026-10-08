@@ -158,10 +158,10 @@ export default function GalleryAppointmentDialog({
 
   useEffect(() => {
     if (!open) return;
-    api.get('/users', { params: { limit: 200, active: true } })
+    // names-only picker list, callable by every signed-in user (`/users` is admin-only)
+    api.get<Opt[]>('/users/options')
       .then((r) => {
-        const d = r.data as Opt[] | { users: Opt[] };
-        setUsers((Array.isArray(d) ? d : d.users ?? []).map((u) => ({ id: u.id, name: u.name })));
+        setUsers((Array.isArray(r.data) ? r.data : []).map((u) => ({ id: u.id, name: u.name })));
       })
       .catch(() => {});
     api.get<Opt[]>('/projects').then((r) => setProjects((r.data ?? []).map((p) => ({ id: p.id, name: p.name })))).catch(() => {});

@@ -45,6 +45,19 @@ export class UserService {
     return { total: emps.length, updated, skipped, noProfile, details };
   }
 
+  /**
+   * Names only, for a picker (2026-10-08). Active accounts, id and name, nothing else — no email,
+   * no role, no status — because the pages that ask only label a dropdown with it. The endpoint
+   * above it is open to any authenticated user, so this `select` IS the access control.
+   */
+  options() {
+    return this.prisma.user.findMany({
+      where: { isActive: true },
+      orderBy: { name: 'asc' },
+      select: { id: true, name: true },
+    });
+  }
+
   list(activeOnly = false) {
     return this.prisma.user.findMany({
       where: activeOnly ? { isActive: true } : undefined, // pickers pass active=true; admin page sees all
