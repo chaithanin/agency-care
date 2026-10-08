@@ -49,14 +49,45 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
         .catch((err) => this.logger.warn(`Broadcast migration deferred: ${String(err).slice(0, 200)}`))
         .finally(() => { this.migrationsDone = true; });
 
-      // Add timeout for migrations (migration ยาวขึ้นเรื่อย ๆ — 30s ไม่พอ)
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('Migration timeout')), 180000),
-      );
-
-      Promise.race([migrationPromise, timeoutPromise]).catch((err) =>
-        this.logger.error(`Migration error: ${err.message}`),
-      );
+      /**
+       * A watchdog that reports a SLOW start — it is not a failure, and it never was.
+       *
+       * What this used to do: race the migrations against a 180s timer and, on the timer, log
+       * `ERROR: Migration error: Migration timeout`. That message is wrong in both halves. Nothing
+       * is cancelled (a promise cannot be), `migrationsDone` is still set by the real promise's
+       * `finally`, and the migrations go on to finish — so the run that logged it had not errored
+       * and had not timed out in any sense that mattered. It was simply slow.
+       *
+       * Measured over 16 boots in production (2026-10-08): median **15.9s**, and two boots of the
+       * same revision at 216.9s and 275.7s with an identical 71 steps. So the work is not growing
+       * past the limit; the database occasionally is slow (this instance is an f1-micro with a
+       * one-connection pool). Both slow boots logged "Migration error" and both completed.
+       *
+       * That matters because the line is logged at ERROR, which is what an alert and an on-call
+       * dashboard select on. It sent me looking for a broken migration for twenty minutes. A
+       * warning that says what actually happened, and keeps saying it until the run ends, is worth
+       * more than an error that misnames it.
+       */
+      const SLOW_AFTER_MS = 180000;
+      const startedAt = Date.now();
+      const watchdog = setTimeout(() => {
+        if (this.migrationsDone) return; // finished in the gap before this fired
+        this.logger.warn(
+          `Database changes are still running after ${Math.round(SLOW_AFTER_MS / 1000)}s. `
+          + 'They have NOT failed and nothing is cancelled - the instance will serve normally and '
+          + 'scheduled jobs that wait for them resume when they finish. A slow boot usually means '
+          + 'the database is busy, not that there is more work to do.',
+        );
+      }, SLOW_AFTER_MS);
+      // Never let the watchdog hold the process open, and always clear it.
+      if (typeof watchdog.unref === 'function') watchdog.unref();
+      void migrationPromise.then(() => {
+        clearTimeout(watchdog);
+        const secs = (Date.now() - startedAt) / 1000;
+        // Logged every time: without a duration in the log there is no way to tell a slow boot from
+        // a normal one after the fact, which is how the 180s limit came to be guessed at twice.
+        this.logger.log(`Database changes finished in ${secs.toFixed(1)}s`);
+      });
     }
 
     // กู้คืน/รับประกันบัญชี admin+sales (gate ด้วย env ADMIN_BOOTSTRAP=1)

@@ -7,6 +7,9 @@ import {
 import {
   CUSTOMER_DOCUMENT_ENTITIES, RETENTION_YEARS, daysUntilDue, isPastRetention, retentionDueAt,
 } from './retention.rules';
+// One rule for who may read a visit plan, shared with VisitService.getPlan — see visit-access.ts
+// for why the two must not hold separate copies of it.
+import { planAccess } from '../visit/visit-access';
 
 export interface AttachmentRow {
   id: string;
@@ -54,27 +57,23 @@ export class AttachmentsService {
         select: { employeeId: true, attendees: { select: { employeeId: true } } },
       });
       if (!plan) throw new NotFoundException('Plan not found');
-      const mine = !!actor.employeeId && plan.employeeId === actor.employeeId;
       /**
-       * Whoever is recorded as having attended may READ the files (owner, 2026-10-07).
+       * The SAME rule `VisitService.getPlan` uses, from visit-access.ts.
        *
-       * `VisitService.getPlan` has admitted attendees since 2026-10-05, because a visit that appears
-       * in someone's report and refuses to open is worse than not listing it. This rule was not
-       * updated with it, so the page opened and the files panel alone answered 403 — a wall with no
-       * way round it, hit on every visit they attended rather than owned.
+       * The two drifted apart twice, and both times the symptom was identical: the page opened and
+       * the files panel alone answered 403 — a wall with no way round it. The second time is in the
+       * production logs as 29 forbidden requests in two days, on the current revision, because
+       * `getPlan` checked only `activeRole === 'sales'` while this refused every internal role
+       * except management, the owner and a recorded attendee.
        *
-       * Writing stays with the owner, matching `submitReport`: one visit has one person answerable
-       * for what it says.
+       * They now ask one function, so a future edit cannot reopen the gap. Reading follows the page
+       * (an attachment is not more sensitive than the report it is filed against, which that page
+       * already shows); WRITING is unchanged and stays with the owner, matching `submitReport`.
        */
-      // `?? []` because a caller that selects the plan differently must not crash the whole
-      // attachment panel; no attendees recorded simply means nobody else was there.
-      const attended = !!actor.employeeId && (plan.attendees ?? []).some((a) => a.employeeId === actor.employeeId);
-      if (mine) return;
-      if (mode === 'read' && attended) return;
-      throw new ForbiddenException(
-        attended ? 'You attended this visit, so you can see its files but not change them'
-          : 'This is not your plan',
-      );
+      const access = planAccess(actor, plan);
+      const allowed = mode === 'read' ? access.read : access.write;
+      if (allowed) return;
+      throw new ForbiddenException(access.refusal ?? 'This is not your plan');
     }
     if (entity === 'task') {
       const task = await this.db.task.findUnique({

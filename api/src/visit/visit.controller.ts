@@ -11,6 +11,7 @@ import {
   Post,
   Query,
   UploadedFile,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -35,11 +36,22 @@ import {
   UpdatePlanStatusDto,
 } from './dto/visit.dto';
 import { Roles } from '../auth/guards';
+import { InternalOnlyGuard, InternalSection } from '../common/internal-only.guard';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { TaskService } from '../task/task.service';
 import { LineService } from '../notification/line.service';
 import { PrismaService } from '../prisma/prisma.service';
 
+/**
+ * Visits are internal. 39 of the 44 routes below carry no `@Roles`, and `RolesGuard` returns true
+ * when a handler requires none, so until this guard an EXTERNAL `agency_user` login could reach any
+ * of them — `GET plans/:id` returns the agency, the employee, the attendees, the check-in photos,
+ * the report and the work photos by id alone. Nothing in the API is built for `agency_user` (no
+ * controller references it, there is no agency portal module), so refusing them here cannot break a
+ * feature; the guard only ever refuses external accounts and grants nothing. See visit-access.ts.
+ */
+@UseGuards(InternalOnlyGuard)
+@InternalSection('Visits')
 @Controller('visits')
 export class VisitController {
   constructor(
