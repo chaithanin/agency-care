@@ -61,14 +61,20 @@ describe('why per-entry rounding is the rule', () => {
 });
 
 describe('the eight totals that had no rounding at all', () => {
+  /**
+   * Four of the eight moved behind `deals/deal-kind.ts` when rentals arrived (A2, 2026-10-08): a
+   * sales total now has to exclude leases, so it goes through `splitValues` / `splitContractValues`
+   * instead of summing prices inline. The guarantee this suite exists for is unchanged, because
+   * those two functions round per entry with `sumMoney` — asserted directly below.
+   */
   const sites: [string[], string][] = [
-    [['agency', 'agency.service.ts'], 'sumMoney(wonDeals.map('],
+    [['agency', 'agency.service.ts'], 'splitValues(wonDeals)'],
     [['crm360', 'crm360.service.ts'], 'const pipelineValue = sumMoney('],
     [['crm360', 'crm360.service.ts'], 'const reservationValue = sumMoney('],
     [['crm360', 'crm360.service.ts'], 'const hrValue = sumMoney('],
-    [['deals', 'deals.service.ts'], 'value: sumMoney(list.map('],
-    [['deals', 'deals.service.ts'], 'value: sumMoney(kept.map('],
-    [['deals', 'deals.service.ts'], 'value: sumMoney(won.map('],
+    [['deals', 'deals.service.ts'], 'splitContractValues(list)'],
+    [['deals', 'deals.service.ts'], 'splitValues(kept)'],
+    [['deals', 'deals.service.ts'], 'splitContractValues(won)'],
     [['deposits', 'deposits.service.ts'], 'const totalDeposited = sumMoney('],
   ];
 
@@ -77,6 +83,15 @@ describe('the eight totals that had no rounding at all', () => {
       expect(SRC(...parts)).toContain(needle);
     });
   }
+
+  it('the splitter the four moved into still rounds per entry', () => {
+    // Without this, routing a total through deal-kind.ts would quietly drop the per-entry rounding
+    // these eight sites were fixed for, and every test above would still be green.
+    const src = SRC('deals', 'deal-kind.ts');
+    expect(src).toContain('salesValue: sumMoney(');
+    expect(src).toContain('rentalValue: sumMoney(');
+    expect(src).not.toMatch(/reduce\(\(\w+, \w+\) => \w+ \+/);
+  });
 
   it('none of them is left adding raw floats', () => {
     for (const f of [['agency', 'agency.service.ts'], ['crm360', 'crm360.service.ts'],

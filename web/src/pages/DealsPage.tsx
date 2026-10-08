@@ -98,9 +98,13 @@ type StaffOpt = { id: string; name: string; position?: string | null; phone?: st
 type Column = {
   id: string; key: string; label: string; color: string; sortOrder: number;
   isWon: boolean; isLost: boolean; isActive: boolean;
-  deals: Deal[]; count: number; units: number; value: number;
+  // A2 — `value` is the SALES total; leases are counted beside it, never inside it
+  deals: Deal[]; count: number; units: number; value: number; rentalValue: number; rentalDeals: number;
 };
-type Board = { columns: Column[]; orphans: Deal[]; totals: { count: number; units: number; value: number } };
+type Board = {
+  columns: Column[]; orphans: Deal[];
+  totals: { count: number; units: number; value: number; rentalValue: number; rentalDeals: number };
+};
 type DealsMeta = {
   owners: { id: string; name: string; role?: string }[];
   agencies: { id: string; name: string }[];
@@ -352,6 +356,14 @@ export default function DealsPage() {
         {totals && (
           <Chip size="small" label={`${totals.count} deals · ${totals.units} units · ${money(totals.value)}`} />
         )}
+        {/* A2 — a lease is never folded into the sales figure, so it gets its own chip. Shown only
+            when there is one, so a company with no rentals sees no change at all. */}
+        {!!totals?.rentalDeals && (
+          <Tooltip title="Rental contracts are not counted in the sales figure — a 12-month lease and an outright sale are not the same number. This is the total contract rent.">
+            <Chip size="small" variant="outlined"
+              label={`+ ${totals.rentalDeals} rental · ${money(totals.rentalValue)}`} />
+          </Tooltip>
+        )}
         <Tooltip title="Every card shows the deal's CURRENT stage, live now. The Date filter only changes which deals appear — never the stage they're shown in.">
           <Chip size="small" label="● Live status" sx={{ height: 22, fontWeight: 700, color: '#16a34a', bgcolor: 'rgba(22,163,74,.12)' }} />
         </Tooltip>
@@ -531,6 +543,7 @@ export default function DealsPage() {
                         </Stack>
                         <Typography fontSize={11} sx={{ opacity: 0.9 }}>
                           {col.count} deals · {col.units} units · {money(col.value)}
+                          {!!col.rentalDeals && ` · + ${money(col.rentalValue)} rent`}
                         </Typography>
                       </Box>
                       <Box sx={{
@@ -1230,6 +1243,9 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
         quotaCategory: d.quotaCategory ?? '',
         nextFollowUp: toLocalInput(d.nextFollowUpAt),
         commissionPct: d.commissionPct ?? '', cashback: d.cashback ?? '', cashBonus: d.cashBonus ?? '',
+        // A2 — anything not explicitly 'rental' is a sale, matching the server's own default
+        dealType: (d as any).dealType === 'rental' ? 'rental' : 'sale',
+        rentMonthly: (d as any).rentMonthly ?? '', rentMonths: (d as any).rentMonths ?? '',
         unitCount: d.unitCount ?? 1,
         saleId: d.saleId ?? '', closerId: d.closerId ?? '', agencyId: d.agencyId ?? '',
         // ASSIGN-MULTI: multi Sales/Closer come from the linked lead (Employee ids)
@@ -1364,6 +1380,11 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
         interestedProjects: form.interestedProjects ?? [],
         nextFollowUpAt: fromLocalInput(form.nextFollowUp),
         commissionPct: form.commissionPct, cashBonus: form.cashBonus,
+        // A2 — rent is sent only for a rental, so switching back to a sale does not leave a stale
+        // lease on the record that a later report could pick up
+        dealType: form.dealType,
+        rentMonthly: form.dealType === 'rental' ? form.rentMonthly : null,
+        rentMonths: form.dealType === 'rental' ? form.rentMonths : null,
         unitCount: form.unitCount,
         agencyStaffId: form.agencyStaffId || null, agentName: form.agentName || null,
         agentPhone: form.agentPhone || null,
@@ -1639,6 +1660,30 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                 />
                 <TextField sx={{ flex: 1 }} size="small" label="Agency Salesperson Contact" value={form.agentPhone} onChange={f('agentPhone')} />
               </Stack>
+
+              {/* A2 — Sale or Rental. A rental has no sale price: its value is the whole lease, and
+                  the agency's % is charged on that. It is reported beside sales value, never inside
+                  it, so a 12-month lease never lands in a sales target. */}
+              <Stack direction="row" spacing={1}>
+                <TextField select size="small" label="Deal type" value={form.dealType ?? 'sale'}
+                  onChange={f('dealType')} sx={{ flex: 1 }}>
+                  <MenuItem value="sale">Sale</MenuItem>
+                  <MenuItem value="rental">Rental</MenuItem>
+                </TextField>
+                {form.dealType === 'rental' && <>
+                  <TextField size="small" type="number" label="Rent / month" inputProps={{ min: 0 }}
+                    value={form.rentMonthly} onChange={f('rentMonthly')} sx={{ flex: 1 }} />
+                  <TextField size="small" type="number" label="Months" inputProps={{ min: 1, step: 1 }}
+                    value={form.rentMonths} onChange={f('rentMonths')} sx={{ width: 110 }} />
+                </>}
+              </Stack>
+              {form.dealType === 'rental' && (
+                <Alert severity="info" sx={{ py: 0.25 }}>
+                  Contract value {money((Number(form.rentMonthly) || 0) * Math.max(0, Math.floor(Number(form.rentMonths) || 0)))}
+                  {' '}— the agency's % is charged on this, and it is reported separately from sales.
+                  {(!(Number(form.rentMonthly) > 0) || !(Number(form.rentMonths) > 0)) && ' Enter both to give the contract a value.'}
+                </Alert>
+              )}
 
               {/* Commission % + Cash Bonus + Unit */}
               <Stack direction="row" spacing={1}>

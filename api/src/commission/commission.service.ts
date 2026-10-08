@@ -9,7 +9,6 @@ import {
   ACTION_TARGET,
   BasisType,
   CommissionAction,
-  DEFAULT_BASIS,
   FINANCE_ROLES,
   PromotionLine,
   REVIEW_ROLES,
@@ -17,6 +16,7 @@ import {
   actionError,
   basisAmount,
   buildPromotionBreakdown,
+  defaultBasisFor,
   editError,
   entryAmount,
   isRecalculable,
@@ -31,6 +31,7 @@ import {
   totals,
   summarise,
 } from './commission.rules';
+import { RENTAL_COMMISSION_PCT, isRental } from '../deals/deal-kind';
 
 /**
  * Phase 3 · Commission — per-deal entries, the approval chain and payment tracking.
@@ -72,6 +73,8 @@ export class CommissionService {
         id: true, bookingNo: true, dealName: true, customerName: true, projectName: true, projectId: true,
         sellingPrice: true, discount: true, promotionValue: true, promotionValueItems: true,
         cashback: true, cashBonus: true, promotion: true, commissionPct: true,
+        // A2 — the `rental_contract` basis is charged on monthly x months
+        dealType: true, rentMonthly: true, rentMonths: true,
         agencyId: true, agencyStaffId: true, saleId: true, closerId: true, status: true, soldAt: true,
       },
     });
@@ -79,8 +82,15 @@ export class CommissionService {
     return deal;
   }
 
-  private money(deal: { sellingPrice: number | null; discount: number | null; promotionValue: number | null }) {
-    return { sellingPrice: deal.sellingPrice, discount: deal.discount, promotionValue: deal.promotionValue };
+  private money(deal: {
+    sellingPrice: number | null; discount: number | null; promotionValue: number | null;
+    dealType?: string | null; rentMonthly?: number | null; rentMonths?: number | null;
+  }) {
+    return {
+      sellingPrice: deal.sellingPrice, discount: deal.discount, promotionValue: deal.promotionValue,
+      // carried so `basisAmount('rental_contract', …)` can reach the lease (A2)
+      dealType: deal.dealType ?? null, rentMonthly: deal.rentMonthly ?? null, rentMonths: deal.rentMonths ?? null,
+    };
   }
 
   private storedItems(deal: { promotionValueItems: unknown }): PromotionLine[] {
@@ -297,8 +307,12 @@ export class CommissionService {
     };
     const rows: Row[] = [];
     if (agency) {
-      rows.push({ recipientType: 'agency', recipientId: agency.id, recipientName: agency.name, ratePct: deal.commissionPct ?? null,
-        lineKind: 'commission', basisType: DEFAULT_BASIS.agency, fixedAmount: null });
+      // A2 — a rental has no sale price, so there is no Net Price to charge on: the basis is the
+      // whole lease. The RATE is unchanged at the agency's own percentage, because one month of a
+      // twelve-month lease is 8.33% and the agency rate is already 8% (see deals/deal-kind.ts).
+      rows.push({ recipientType: 'agency', recipientId: agency.id, recipientName: agency.name,
+        ratePct: deal.commissionPct ?? (isRental(deal) ? RENTAL_COMMISSION_PCT : null),
+        lineKind: 'commission', basisType: defaultBasisFor('agency', deal.dealType), fixedAmount: null });
       if ((deal.cashBonus ?? 0) > 0) {
         rows.push({ recipientType: 'agency', recipientId: agency.id, recipientName: agency.name, ratePct: null,
           lineKind: 'cash_bonus', basisType: 'custom', fixedAmount: round2(deal.cashBonus ?? 0) });
@@ -306,7 +320,7 @@ export class CommissionService {
     }
     if (agent) {
       rows.push({ recipientType: 'agent', recipientId: agent.id, recipientName: agent.name, ratePct: null,
-        lineKind: 'commission', basisType: DEFAULT_BASIS.agent, fixedAmount: null });
+        lineKind: 'commission', basisType: defaultBasisFor('agent', deal.dealType), fixedAmount: null });
     }
     return rows
       .filter((r) => !taken.has(`${r.recipientType}:${r.recipientId}:${r.lineKind}`))

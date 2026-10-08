@@ -2884,6 +2884,15 @@ model Booking {
   reportStatus       String?   @map("report_status")
   quotaCategory      String?   @map("quota_category") // Thai Quota|Thai Company|Sap-Ing-Sith|Lease-hold|Foreign Quota (CRM 360 Demand)
   bookingSyncedAt    DateTime? @map("booking_synced_at") // ส่งเข้า CTN Booking system แล้วเมื่อไร
+  // ── Rental deals (A2, owner 2026-10-08) ──
+  // A rental has no sale price: its value is the total contract rent (monthly x months) and the
+  // agency's 8% is charged on that. It is reported BESIDE sales value and never inside it — adding
+  // a 360,000 lease to a multi-million sale breaks every target and ranking, irreversibly, because
+  // the historical KPIs would already be mixed. See api/src/deals/deal-kind.ts, the one authority.
+  // Rows that predate this are all sales, which is why the default reads `sale` rather than null.
+  dealType           String    @default("sale") @map("deal_type") // sale | rental
+  rentMonthly        Float?    @map("rent_monthly")
+  rentMonths         Int?      @map("rent_months")
   // ── Deal fields ──
   dealName           String?   @map("deal_name") // ชื่อดีล เช่น "Rolf TWN2422"
   closerId           String?   @map("closer_id") // User — 1 ดีลมีทั้ง sale + closer
