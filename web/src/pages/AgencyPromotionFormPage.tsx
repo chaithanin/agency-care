@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Alert, Autocomplete, Box, Button, Chip, CircularProgress, Dialog, DialogActions,
   DialogContent, Divider, FormControlLabel, Grid, IconButton, MenuItem, Paper, Radio,
-  RadioGroup, Stack, TextField, Tooltip, Typography,
+  RadioGroup, Stack, Switch, TextField, Tooltip, Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
@@ -47,6 +47,8 @@ interface FormState {
   subtitle: string;
   promotionType: string;
   customType: string;
+  /** A6 — best-of is the rule; this is the per-promotion exception that lets it add on top. */
+  stackable: boolean;
   startDate: string;
   endDate: string;
   offers: PromotionOffer[];
@@ -65,7 +67,7 @@ interface FormState {
 
 const blankForm = (): FormState => ({
   agencyId: '', title: '', subtitle: 'SPECIAL PROMOTION OFFER', promotionType: 'cash_bonus',
-  customType: '', startDate: '', endDate: '',
+  customType: '', stackable: false, startDate: '', endDate: '',
   offers: [{ ...EMPTY_OFFER }], projects: [],
   termsMode: 'standard', terms: '',
   internalNote: '', careNote: '', approvalNote: '',
@@ -142,6 +144,7 @@ export default function AgencyPromotionFormPage() {
           subtitle: p.subtitle ?? '',
           promotionType: p.promotionType,
           customType: p.customType ?? '',
+          stackable: p.stackable === true,
           startDate: p.startDate.slice(0, 10),
           endDate: p.endDate.slice(0, 10),
           offers: p.offers.map((o) => ({ ...o, offerValue: o.offerValue ?? undefined, description: o.description ?? '' })),
@@ -409,6 +412,22 @@ export default function AgencyPromotionFormPage() {
                   disabled={form.promotionType !== 'custom'} required={form.promotionType === 'custom'}
                   error={touched && form.promotionType === 'custom' && !form.customType.trim()}
                   onChange={(e) => patch({ customType: e.target.value })} />
+              </Grid>
+              {/* A6 — promotions do not stack. Off is the rule, so this reads as an exception
+                  someone turns on deliberately, with the consequence spelled out next to it. */}
+              <Grid item xs={12}>
+                <FormControlLabel
+                  control={<Switch checked={form.stackable} onChange={(e) => patch({ stackable: e.target.checked })} />}
+                  label={
+                    <Box>
+                      <Typography variant="body2" fontWeight={600}>Can be stacked with another promotion</Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        Off (normal): if a deal also matches another promotion of the same kind, the customer gets the
+                        better of the two — not both. On: this one is added on top as well.
+                      </Typography>
+                    </Box>
+                  }
+                />
               </Grid>
               {!isEdit && templates.length > 0 && (
                 <Grid item xs={12}>
