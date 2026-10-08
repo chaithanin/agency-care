@@ -84,7 +84,10 @@ describe('Missing info filter', () => {
     const b: any = await make(boardDb()).board(MANAGER, { missing: 'budget' });
     expect(b.columns[0].count).toBe(3);
     expect(b.columns[0].value).toBe(12_000_000);
-    expect(b.totals).toEqual({ count: 3, units: 3, value: 12_000_000 });
+    // `value` is the SALES total (A2, 2026-10-08) and a lease is counted beside it. None of these
+    // fixtures is a rental, so both rental figures are 0 — which is also the assertion that a book
+    // with no rentals reports exactly what it reported before rentals existed.
+    expect(b.totals).toEqual({ count: 3, units: 3, value: 12_000_000, rentalValue: 0, rentalDeals: 0 });
   });
 });
 

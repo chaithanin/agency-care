@@ -469,7 +469,7 @@ function DateFilter({ preset, from, to, onChange }: { preset: string; from: stri
 type Row5 = { agency: string; customer: string; project: string; room: string; value: number };
 type Crm360Data = {
   range: { from: string; to: string; all?: boolean };
-  kpis: { totalVisitors: number; agencyVisitors: number; topAgency: string | null; topAgencyCount: number; topSalesOwner: string | null; topTeam: string | null; topTeamCount: number; topPurpose: string | null; topPurposePct: number; reservations: number; opportunities: number; pipelineValue: number };
+  kpis: { totalVisitors: number; agencyVisitors: number; topAgency: string | null; topAgencyCount: number; topSalesOwner: string | null; topTeam: string | null; topTeamCount: number; topPurpose: string | null; topPurposePct: number; reservations: number; opportunities: number; pipelineValue: number; rentalPipelineValue?: number; rentalOpportunities?: number };
   visitorSplit: { agency: number; customer: number; total: number };
   agencyVisits: { name: string; withCustomer: number; withoutCustomer: number }[];
   purposePic: { pics: string[]; rows: { name: string; values: number[] }[] } | null;
@@ -478,7 +478,7 @@ type Crm360Data = {
     hrSource: { agency: number; walkin: number; online: number; call: number };
     hrKind: { new: number; existing: number };
     hrRows: { agency: string; customer: string; project: string; room: string; value: number; status: string }[];
-    holdingTotal: number; holdingAgency: number; holdingDirect: number; reservationCount: number; reservationValue: number; opportunities: number; pipelineValue: number; holdingSplit?: { agency: { new: number; existing: number }; direct: { new: number; existing: number } }; reservationSplit?: { kind: { new: number; existing: number }; source: { agency: number; walkin: number; online: number } }; holdingRows: Row5[]; reservationRows: Row5[] };
+    holdingTotal: number; holdingAgency: number; holdingDirect: number; reservationCount: number; reservationValue: number; opportunities: number; pipelineValue: number; rentalPipelineValue?: number; rentalOpportunities?: number; holdingSplit?: { agency: { new: number; existing: number }; direct: { new: number; existing: number } }; reservationSplit?: { kind: { new: number; existing: number }; source: { agency: number; walkin: number; online: number } }; holdingRows: Row5[]; reservationRows: Row5[] };
   demand: { categories: string[]; projects: { name: string; total: number; bars: number[] }[] } | null;
   discussion: [string, number][] | null;
   visitorFlow: {
@@ -668,6 +668,10 @@ export default function Crm360FlowPage() {
   // nor lost). Shown on the same card on purpose: the count and the total describe one set, and the
   // server derives both from one array so they cannot disagree.
   const opportunities = data?.roomStatus.opportunities ?? 0;
+  // A2 — the pipeline figure is a SALES figure, so rental contracts are shown beside it, never
+  // folded in. Only rendered when there are rentals, so a company with none sees no change.
+  const rentalPipelineValue = data?.roomStatus.rentalPipelineValue ?? 0;
+  const rentalOpportunities = data?.roomStatus.rentalOpportunities ?? 0;
 
   // Holding / Reservation is one column on the board, so it is one panel here (owner, 2026-09-28).
   // "Now" = everything sitting in that bucket, not what moved in today.
@@ -1014,6 +1018,11 @@ export default function Crm360FlowPage() {
               {' '}{opportunities === 1 ? 'opportunity' : 'opportunities'}
             </Typography>
             <Typography sx={{ fontSize: 10.5, color: 'text.disabled', mt: 0.25 }}>deals still open — neither won nor lost</Typography>
+            {!!rentalOpportunities && (
+              <Typography sx={{ fontSize: 10.5, color: 'text.secondary', mt: 1 }}>
+                + {moneyScreen(rentalPipelineValue)} rental ({rentalOpportunities} of the above)
+              </Typography>
+            )}
           </Stack>
         </Card>
       </Box>

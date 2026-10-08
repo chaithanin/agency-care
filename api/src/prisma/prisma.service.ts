@@ -2171,6 +2171,22 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     ).catch((e) => this.logger.warn(`agency_promotions.stackable: ${(e as Error).message}`));
     this.logger.log('Promotion stacking flag ready');
 
+    // ── A2 · Rental deals (owner, 2026-10-08) — three additive columns on bookings ──
+    // `deal_type` defaults to 'sale' because every row that predates this change IS a sale; leaving
+    // it null would create a third state each report would have to decide about. Nothing is
+    // backfilled beyond that default, and no existing figure moves: a rental has to be entered as
+    // one before any total changes.
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "deal_type" TEXT NOT NULL DEFAULT 'sale'`,
+    ).catch((e) => this.logger.warn(`bookings.deal_type: ${(e as Error).message}`));
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "rent_monthly" DOUBLE PRECISION`,
+    ).catch((e) => this.logger.warn(`bookings.rent_monthly: ${(e as Error).message}`));
+    await this.$executeRawUnsafe(
+      `ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "rent_months" INTEGER`,
+    ).catch((e) => this.logger.warn(`bookings.rent_months: ${(e as Error).message}`));
+    this.logger.log('Rental deal columns ready');
+
     // ── Budget ranges — customers' old free-text budgets become ranges, once (owner, 2026-09-29) ──
     await this.convertBudgetsToBands();
 

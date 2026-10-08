@@ -25,7 +25,8 @@ interface ClosedDeal {
   nationality?: string | null;
   units: number; value: number; reason?: string | null; closedAt?: string | null; createdAt?: string | null;
 }
-interface Stats { total: number; won: number; lost: number; value: number; units: number }
+// A2 — `value` is the SALES total; a closed lease is counted beside it, never inside it
+interface Stats { total: number; won: number; lost: number; value: number; rentalValue: number; rentalDeals: number; units: number }
 
 const fmtMoney = (v?: number) => formatMoney(v != null ? Number(v) : 0);
 const fmtDate = (s?: string | null) => formatDate(s);
@@ -36,7 +37,7 @@ export default function ClosedDealsPage() {
   const { user } = useAuth();
   const canManage = ['admin', 'super_admin', 'manager'].includes(user?.role ?? '');
   const [items, setItems] = useState<ClosedDeal[]>([]);
-  const [stats, setStats] = useState<Stats>({ total: 0, won: 0, lost: 0, value: 0, units: 0 });
+  const [stats, setStats] = useState<Stats>({ total: 0, won: 0, lost: 0, value: 0, rentalValue: 0, rentalDeals: 0, units: 0 });
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -116,9 +117,13 @@ export default function ClosedDealsPage() {
 
       <Grid container spacing={1.5} sx={{ mb: 2 }}>
         <Stat label="Won deals" value={String(stats.won)} color="#22C55E" />
-        <Stat label="Total value (won)" value={fmtMoney(stats.value)} color="#0369A1" />
+        <Stat label="Sales value (won)" value={fmtMoney(stats.value)} color="#0369A1" />
         <Stat label="Units (won)" value={String(stats.units)} color="#7E57C2" />
         <Stat label="Lost / Cancelled" value={String(stats.lost)} color="#EF4444" />
+        {/* A2 — only appears when there are rentals, so nothing changes for a company with none */}
+        {!!stats.rentalDeals && (
+          <Stat label={`Rental value (${stats.rentalDeals} won)`} value={fmtMoney(stats.rentalValue)} color="#0891B2" />
+        )}
       </Grid>
 
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mb: 2 }} alignItems={{ sm: 'center' }}>

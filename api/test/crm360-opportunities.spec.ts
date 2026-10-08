@@ -82,8 +82,12 @@ describe('the service cannot filter them apart', () => {
   });
 
   it('takes the count and the sum from that same variable', () => {
+    // The sum went through `splitValues` when rentals arrived (A2, 2026-10-08) — a pipeline figure
+    // is a SALES figure — but it is still derived from this one array, which is the property this
+    // suite exists to protect.
     expect(SRC).toContain('const opportunities = openDealRows.length;');
-    expect(SRC).toContain('const pipelineValue = sumMoney(openDealRows.map(value));');
+    expect(SRC).toContain('const openSplit = splitValues(openDealRows);');
+    expect(SRC).toContain('const pipelineValue = openSplit.salesValue;');
   });
 
   it('no second open-status filter was left behind', () => {

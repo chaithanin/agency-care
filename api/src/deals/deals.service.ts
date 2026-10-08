@@ -17,6 +17,7 @@ import { CommissionSettingsService } from '../commission/commission-settings.ser
 import { missingAgencyProfile } from '../agency/agency-profile.util';
 import { BUDGET_BANDS, isBudgetBand } from '../common/budget-bands';
 import { sumMoney } from '../common/money';
+import { contractValueOf, dealTypeOf, splitContractValues, splitValues } from './deal-kind';
 
 // Google Apps Script Web App ของ CTN Booking (อ่าน/เขียน Google Sheet) — public URL, ตั้ง env override ได้
 const CTN_BOOKING_URL_DEFAULT = 'https://script.google.com/macros/s/AKfycbwkAp7rFodvPxKoQrmU6FREcxfMKU2x2hg0a_65Cr1_4IlVir86j5D1w7tpL7rQ0q6vww/exec';
@@ -667,6 +668,10 @@ export class DealsService {
         agentName: str(dto.agentName),
         sellingPrice: num(dto.sellingPrice),
         discount: num(dto.discount),
+        // A2 — anything not explicitly 'rental' is a sale, which is what every existing row is
+        dealType: dealTypeOf({ dealType: str(dto.dealType) }),
+        rentMonthly: num(dto.rentMonthly),
+        rentMonths: dto.rentMonths == null || dto.rentMonths === '' ? null : Math.max(1, Math.floor(Number(dto.rentMonths) || 0)) || null,
         unitCount: dto.unitCount == null ? 1 : Math.max(1, Number(dto.unitCount) || 1),
         // per-deal customer source / interest / quota + repeat marker (Customer Repeat)
         customerSource: str(dto.customerSource),
@@ -1154,7 +1159,13 @@ export class DealsService {
         return d.closerId ? [{ id: d.closerId, name: uName.get(d.closerId) ?? '—' }] : [];
       })(),
       unitCount: d.unitCount ?? 1,
-      value: (d.sellingPrice ?? 0) - (d.discount ?? 0),
+      // A2 — the card shows what THIS deal is worth in its own terms: a sale's net price, a
+      // rental's total contract rent. A rental showing a blank value would read as a data problem.
+      // Column and board totals below keep the two apart; this figure is never summed across kinds.
+      dealType: dealTypeOf(d),
+      value: contractValueOf(d),
+      rentMonthly: d.rentMonthly ?? null,
+      rentMonths: d.rentMonths ?? null,
       labels: d.labels ?? [],
       probability: d.probability,
       nextFollowUpAt: d.nextFollowUpAt,
@@ -1193,17 +1204,25 @@ export class DealsService {
 
     const columns = stages.map((s) => {
       const list = byStage.get(s.key) ?? [];
+      // A2 — `value` stays the SALES total so the board reads the same as it always has, and rental
+      // is its own figure beside it. One mixed number here would quietly misstate the pipeline.
+      const split = splitContractValues(list);
       return {
         ...s,
         deals: list,
         count: list.length,                                        // จำนวน deal
         units: list.reduce((n, d) => n + (d.unitCount || 0), 0),   // จำนวน unit
-        value: sumMoney(list.map((d) => d.value || 0)),       // มูลค่ารวม
+        value: split.salesValue,                                   // มูลค่ารวม (ขาย)
+        rentalValue: split.rentalValue,                             // มูลค่าสัญญาเช่า — แยกจากยอดขาย
+        rentalDeals: split.rentalDeals,
       };
     });
     // ดีลที่ stage ไม่ตรงกับ column ไหนเลย (เช่น stage ถูกปิดใช้งาน) — อย่าให้หายเงียบ
     const known = new Set(stages.map((s) => s.key));
     const orphans = kept.filter((d) => !known.has(d.status)).map(card);
+
+    // A2 — `value` remains the sales total; a lease is counted beside it, not inside it
+    const boardSplit = splitValues(kept);
 
     return {
       columns,
@@ -1211,7 +1230,9 @@ export class DealsService {
       totals: {
         count: kept.length,
         units: kept.reduce((n, d) => n + (d.unitCount || 0), 0),
-        value: sumMoney(kept.map((d) => (d.sellingPrice ?? 0) - (d.discount ?? 0))),
+        value: boardSplit.salesValue,
+        rentalValue: boardSplit.rentalValue,
+        rentalDeals: boardSplit.rentalDeals,
       },
     };
   }
@@ -1281,16 +1302,23 @@ export class DealsService {
       nationality: d.leadId ? leadNat.get(d.leadId) ?? null : null,
       projectName: d.projectName ?? null,
       units: d.unitCount ?? 1,
-      value: (d.sellingPrice ?? 0) - (d.discount ?? 0),
+      // A2 — this row's own worth: a sale's net price, a rental's total contract rent
+      dealType: dealTypeOf(d),
+      value: contractValueOf(d),
       reason: d.lostReason ?? null,
       closedAt: d.stageChangedAt, createdAt: d.createdAt,
     }));
     const won = items.filter((i) => i.outcome === 'won');
+    // A2 — closed sales and closed leases are two figures. `value` keeps its meaning (sales), so
+    // every saved view and export that reads it still reports what it always reported.
+    const wonSplit = splitContractValues(won);
     const stats = {
       total: items.length,
       won: won.length,
       lost: items.length - won.length,
-      value: sumMoney(won.map((i) => i.value || 0)),
+      value: wonSplit.salesValue,
+      rentalValue: wonSplit.rentalValue,
+      rentalDeals: wonSplit.rentalDeals,
       units: won.reduce((n, i) => n + (i.units || 0), 0),
     };
     return { items, stats };
@@ -1736,6 +1764,13 @@ export class DealsService {
     set('commissionPct', num(dto.commissionPct));
     set('cashback', num(dto.cashback));
     set('cashBonus', num(dto.cashBonus));
+    // A2 — switching a deal between sale and rental changes which total it lands in, so it goes
+    // through `set` like every other field and is therefore named in the audit log.
+    if (dto.dealType !== undefined) set('dealType', dealTypeOf({ dealType: str(dto.dealType) }));
+    set('rentMonthly', num(dto.rentMonthly));
+    set('rentMonths', dto.rentMonths === undefined ? undefined
+      : dto.rentMonths == null || dto.rentMonths === '' ? null
+        : Math.max(1, Math.floor(Number(dto.rentMonths) || 0)) || null);
     set('unitCount', dto.unitCount === undefined ? undefined : Math.max(1, Number(dto.unitCount) || 1));
     if (dto.labels !== undefined) set('labels', Array.isArray(dto.labels) ? dto.labels.map(String) : []);
     if (dto.interestedProjects !== undefined) set('interestedProjects', Array.isArray(dto.interestedProjects) ? dto.interestedProjects.map(String) : []);

@@ -12,6 +12,7 @@ import { RequestUser } from '../common/current-user.decorator';
 import { CtnOutboxService } from '../integration/ctn-outbox.service';
 import { toCtnAgencyData, isSuspendedStatus } from '../integration/ctn-mapping';
 import { agencyRateChanges, canSetAgencyRate, readAgencyRateInput, RateChangeRow } from '../commission/agency-rate.rules';
+import { splitValues } from '../deals/deal-kind';
 import { sumMoney } from '../common/money';
 
 // เลขผู้เสียภาษี/บัตรประชาชน → เก็บ/เทียบแบบไม่มีขีดหรือเว้นวรรค
@@ -550,7 +551,11 @@ export class AgencyService {
       wonKeys.length
         ? this.prisma.booking.findMany({
             where: { agencyId: id, deletedAt: null, status: { in: wonKeys } },
-            select: { unitCount: true, sellingPrice: true, discount: true, projectName: true },
+            select: {
+              unitCount: true, sellingPrice: true, discount: true, projectName: true,
+              // A2 — a rental is reported beside sales value, never inside it
+              dealType: true, rentMonthly: true, rentMonths: true,
+            },
           })
         : [],
       this.prisma.customerLead.count({ where: { agencyId: id } }),
@@ -560,12 +565,17 @@ export class AgencyService {
     ]);
 
     const unitsSold = wonDeals.reduce((n, d) => n + (d.unitCount ?? 1), 0);
-    const salesValue = sumMoney(wonDeals.map((d) => (d.sellingPrice ?? 0) - (d.discount ?? 0)));
+    // A2 (owner, 2026-10-08) — sales and rental are two figures, never one mixed number. A lease at
+    // 30,000 a month for a year is 360,000 against a multi-million sale; adding them would distort
+    // this agency's performance and every ranking built on it. See deals/deal-kind.ts.
+    const { salesValue, rentalValue, rentalDeals } = splitValues(wonDeals);
     const projects = [...new Set(wonDeals.map((d) => d.projectName).filter(Boolean))] as string[];
 
     return {
       unitsSold,
       salesValue,
+      rentalValue,
+      rentalDeals,
       projects,
       dealsWon: wonDeals.length,
       customersBrought: leadsBrought,

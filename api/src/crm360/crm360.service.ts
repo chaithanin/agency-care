@@ -9,6 +9,7 @@ import {
 } from './crm360.lanes';
 import { buildDemand } from './demand';
 import { openDeals, openStageKeys } from './opportunities';
+import { splitValues } from '../deals/deal-kind';
 import { sumMoney } from '../common/money';
 
 /**
@@ -203,19 +204,20 @@ export class Crm360Service {
         id: true, status: true, agencyId: true, agentName: true, customerName: true,
         projectName: true, interestedProjects: true, unit: true, sellingPrice: true, discount: true,
         saleId: true, unitCount: true, quotaCategory: true, leadId: true, customerSource: true,
+        // A2 — a lease is reported beside the pipeline figure, never inside it
+        dealType: true, rentMonthly: true, rentMonths: true,
       },
       take: 5000,
     }).catch(() => [] as {
       id: string; status: string; agencyId: string | null; agentName: string | null; customerName: string | null;
       projectName: string | null; interestedProjects: string[]; unit: string | null; sellingPrice: number | null; discount: number | null;
       saleId: string | null; unitCount: number | null; quotaCategory: string | null; leadId: string | null; customerSource: string | null;
+      dealType: string; rentMonthly: number | null; rentMonths: number | null;
     }[]);
     void bookings; // (typed above; reassigned only if further narrowing is added)
 
     const stages = await this.prisma.dealStage.findMany({ select: { key: true, isWon: true, isLost: true } }).catch(() => [] as { key: string; isWon: boolean; isLost: boolean }[]);
     const openKeys = openStageKeys(stages);
-
-    const value = (b: (typeof bookings)[number]) => (b.sellingPrice ?? 0) - (b.discount ?? 0);
 
     // pipeline $ stays booking-based (it's a value metric); holding/reservation/online-lead-stage below
     // are LIVE SNAPSHOTS sourced from each lead's current stage (not date-filtered).
@@ -223,9 +225,17 @@ export class Crm360Service {
     // `opportunities` is the COUNT of this same array and `pipelineValue` is its total — one filter,
     // held in one variable, so the two figures on the panel cannot describe different sets. See
     // crm360/opportunities.ts for why that was the only defensible definition.
+    //
+    // A2 — `pipelineValue` is a SALES figure, so a lease is counted beside it rather than inside
+    // it (deals/deal-kind.ts). The opportunity COUNT still includes rentals: they are real open
+    // deals, and leaving them out of the count while showing their value would be the same
+    // mismatch between a count and a total that opportunities.ts exists to prevent.
     const openDealRows = openDeals(bookings, openKeys);
     const opportunities = openDealRows.length;
-    const pipelineValue = sumMoney(openDealRows.map(value));
+    const openSplit = splitValues(openDealRows);
+    const pipelineValue = openSplit.salesValue;
+    const rentalPipelineValue = openSplit.rentalValue;
+    const rentalOpportunities = openSplit.rentalDeals;
 
     // ── Live snapshot of leads by their CURRENT stage ──────────────────────────
     //  current stage = the lead's linked deal Booking.status if it has one (matches the Lead Status
@@ -532,6 +542,9 @@ export class Crm360Service {
         // the count and the value of the SAME open-deal array — never filtered apart
         opportunities,
         pipelineValue,
+        // A2 — a lease sits beside the sales pipeline, not inside it
+        rentalPipelineValue,
+        rentalOpportunities,
       },
       visitorSplit: { agency: agencyVisitors, customer: Math.max(0, totalVisitors - agencyVisitors), total: totalVisitors },
       agencyVisits,
@@ -545,6 +558,8 @@ export class Crm360Service {
         reservationValue,
         opportunities,
         pipelineValue,
+        rentalPipelineValue,
+        rentalOpportunities,
         holdingSplit,
         reservationSplit,
         holdingRows: holdingLeads.slice(0, 12).map(rowOfLead),

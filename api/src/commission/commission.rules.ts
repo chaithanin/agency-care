@@ -1,5 +1,6 @@
 import { round2 } from '../common/money';
 import { applyStacking, Displacement, displacedReason } from './promotion-stacking';
+import { rentalCommissionBasis } from '../deals/deal-kind';
 /**
  * Phase 3 · Commission — the arithmetic and the workflow, with no database in sight.
  *
@@ -15,13 +16,15 @@ import { applyStacking, Displacement, displacedReason } from './promotion-stacki
 
 // ── The basis ───────────────────────────────────────────────────────────────
 
-export const BASIS_TYPES = ['sale_price', 'net_price', 'agency_commission', 'custom'] as const;
+export const BASIS_TYPES = ['sale_price', 'net_price', 'agency_commission', 'rental_contract', 'custom'] as const;
 export type BasisType = (typeof BASIS_TYPES)[number];
 
 export const BASIS_LABEL: Record<BasisType, string> = {
   sale_price: 'Sale Price',
   net_price: 'Net Price',
   agency_commission: 'Agency Commission',
+  // A2 (owner, 2026-10-08) — a rental has no sale price, so its rate is charged on the whole lease.
+  rental_contract: 'Total Contract Rent',
   custom: 'Custom amount',
 };
 
@@ -38,6 +41,16 @@ export const DEFAULT_BASIS: Record<RecipientType, BasisType> = {
 };
 
 /**
+ * The same defaults, but a rental has no sale price and therefore no Net Price: everyone paid out of
+ * the deal is paid on the total contract rent (A2, owner 2026-10-08). An `agent` is still paid out
+ * of the agency's commission, which is the one basis that does not change with the kind of deal.
+ */
+export function defaultBasisFor(recipient: RecipientType, dealType: string | null | undefined): BasisType {
+  if (String(dealType ?? '').trim() !== 'rental') return DEFAULT_BASIS[recipient];
+  return recipient === 'agent' ? 'agency_commission' : 'rental_contract';
+}
+
+/**
  * Money is compared and reported to 2 decimals - per entry, then summed. Never sum then round.
  * Re-exported from the shared helper: there were three of these and they disagreed, see
  * src/common/money.ts.
@@ -48,6 +61,10 @@ export type DealMoney = {
   sellingPrice?: number | null;
   discount?: number | null;
   promotionValue?: number | null;
+  /** A2 — set on a rental; the `rental_contract` basis is charged on monthly x months. */
+  dealType?: string | null;
+  rentMonthly?: number | null;
+  rentMonths?: number | null;
 };
 
 /**
@@ -77,6 +94,9 @@ export function basisAmount(
     case 'sale_price': return salePrice(ctx.deal);
     case 'net_price': return netPrice(ctx.deal);
     case 'agency_commission': return round2(ctx.agencyCommission ?? 0);
+    // A rental's whole lease. A missing term is 0, never an assumed twelve months — inventing a
+    // term would invent commission. See deals/deal-kind.ts.
+    case 'rental_contract': return rentalCommissionBasis(ctx.deal);
     case 'custom': return round2(ctx.customAmount ?? 0);
     default: return 0;
   }
