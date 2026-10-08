@@ -37,14 +37,18 @@ import { EXTERNAL_ROLES } from '../common/deal-visibility';
  *    check-in photos, the report, the work photos. `InternalOnlyGuard` on the controller now
  *    refuses them for all 44 routes, and this rule refuses them again here.
  *
- * ── What is deliberately NOT changed ──────────────────────────────────────────
+ * ── Settled: how wide the scoped roles see ────────────────────────────────────
  *
- * The 403s above are NOT fixed by widening who may read. They would be fixed either by letting more
- * internal roles read a plan they did not work on, or by accepting that those accounts are
- * correctly refused — and the logs do not say which, because an HTTP log carries no user id. That
- * is a policy question for the owner, not a guess for me, so this change leaves the breadth of
- * access exactly as it was for every internal role and only makes the page and the panel agree on
- * it. What it does fix is the inconsistency: whoever the page admits, the panel now admits too.
+ * The 403s above were not fixed by widening who may read. There were two ways to end them: let more
+ * internal roles read a plan they did not work on, or accept that those accounts are correctly
+ * refused. An HTTP log carries no user id, so the logs could not say which was wanted.
+ *
+ * The owner answered on 2026-10-08: **`staff` and `read_only` see only their own work, on the
+ * existing permission.** That is what the table above does, and it matches what `ROLE_IMPLIES`
+ * already said of those roles ("เห็นเท่าที่ sales เห็น"). So the refusals are intended — a
+ * `staff` account that cannot open someone else's visit is the rule working, not a bug to report.
+ *
+ * What this change fixed was the inconsistency: whoever the page admits, the panel admits too.
  */
 
 /** Sees every plan. The same four roles `attachments.rules` already treats as management. */

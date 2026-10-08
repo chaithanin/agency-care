@@ -87,10 +87,9 @@ export default function GalleryAppointmentDetail({
   // History stores ids for people and projects; resolve them for display.
   useEffect(() => {
     Promise.all([
-      api.get('/users', { params: { limit: 200, active: true } }).then((r) => {
-        const d = r.data as { id: string; name: string }[] | { users: { id: string; name: string }[] };
-        return Array.isArray(d) ? d : d.users ?? [];
-      }).catch(() => []),
+      // names-only picker list, callable by every signed-in user (`/users` is admin-only)
+      api.get<{ id: string; name: string }[]>('/users/options')
+        .then((r) => (Array.isArray(r.data) ? r.data : [])).catch(() => []),
       api.get<{ id: string; name: string }[]>('/projects').then((r) => r.data ?? []).catch(() => []),
     ]).then(([us, ps]) => setNames(new Map([...us, ...ps].map((x) => [x.id, x.name]))));
   }, []);
