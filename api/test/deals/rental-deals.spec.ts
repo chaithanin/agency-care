@@ -84,8 +84,9 @@ describe('the rate, and why it is still 8%', () => {
 
   it('a shorter or longer term is charged the same percentage of its own contract', () => {
     // The consistent reading of "8% of the contract": a 6-month lease yields about half a month's
-    // rent, a 3-year lease about two and a half months'. If the owner wants the fee pinned at one
-    // month whatever the term, it is a one-line change in deal-kind.ts and nowhere else.
+    // rent, a 3-year lease about two and a half months'. The owner CHOSE this over pinning the fee
+    // at one month's rent (2026-10-08), to avoid changing a commission rule that had gone live the
+    // same day — so these two figures are a decision, not an accident of the implementation.
     const six = rentalCommissionBasis({ dealType: 'rental', rentMonthly: 30_000, rentMonths: 6 });
     const three = rentalCommissionBasis({ dealType: 'rental', rentMonthly: 30_000, rentMonths: 36 });
     expect(entryAmount({ basisAmount: six, ratePct: RENTAL_COMMISSION_PCT })).toBe(14_400);
