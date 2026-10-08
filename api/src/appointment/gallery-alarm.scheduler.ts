@@ -4,6 +4,7 @@ import { OutboxService } from '../notification-outbox/outbox.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { GalleryAppointmentService } from './gallery-appointment.service';
 import { describeError } from '../common/swallow';
+import { CatchCron } from '../common/catch-cron';
 
 /**
  * The 15-minute alarm for gallery appointments — so whoever booked it and everyone assigned can be
@@ -35,6 +36,7 @@ export class GalleryAlarmScheduler {
   ) {}
 
   @Cron('* * * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async everyMinute() {
     if (process.env.APPOINTMENT_ALARM_DISABLED === 'true') return;
     // a fresh instance is still migrating — skip quietly, the next minute will pick it up

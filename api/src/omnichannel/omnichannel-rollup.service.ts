@@ -3,6 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { RETENTION_MONTHS } from './omnichannel.constants';
 import { describeError } from '../common/swallow';
+import { CatchCron } from '../common/catch-cron';
 
 /**
  * ตัวคำนวณล่วงหน้า — respond.io ห้ามเรียกสดตอนผู้ใช้เปิดหน้า
@@ -50,6 +51,7 @@ export class OmnichannelRollupService implements OnApplicationBootstrap {
 
   /** ทุกชั่วโมงนาทีที่ 12 — ตรงกับความถี่ที่ระบุไว้สำหรับ response time / SLA */
   @Cron('12 * * * *')
+  @CatchCron()
   async hourly() {
     if (process.env.OMNICHANNEL_ROLLUP_DISABLED === 'true') return;
     await this.rollup(30).catch((e) => this.logger.error(`rollup failed: ${describeError(e)}`));

@@ -10,6 +10,7 @@ import { LineService } from '../notification/line.service';
 import { StorageService, UploadFile } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { userGrants } from '../auth/guards';
+import { CatchCron } from '../common/catch-cron';
 
 const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
@@ -336,6 +337,7 @@ export class RegulationService {
    * remindersSent อยู่บนแถว ack จึงเป็นรายคน×รายเวอร์ชัน ไม่เตือนคนที่กดแล้ว
    */
   @Cron('0 10 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async remindPending() {
     // switched off: nothing sent or recorded - the next run after switching on sends only the current
     // round (d1 / d3 / d7), never a backlog

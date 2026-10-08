@@ -8,6 +8,7 @@ import { MessagingService } from '../notification/messaging.service';
 import { LineService } from '../notification/line.service';
 import { StorageService, UploadFile } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
+import { CatchCron } from '../common/catch-cron';
 
 const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
@@ -371,6 +372,7 @@ export class AnnouncementService {
 
   // ── scheduled publish + expiry ────────────────────────────────────────────
   @Cron('*/5 * * * *')
+  @CatchCron()
   async sweep() {
     const now = new Date();
     const due = await this.prisma.announcement.findMany({ where: { status: 'scheduled', publishAt: { lte: now } }, take: 20 });

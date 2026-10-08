@@ -4,6 +4,7 @@ import { NotificationGate } from '../notification-gate/notification-gate.service
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
 import { WorkflowService } from './automation.service';
+import { CatchCron } from '../common/catch-cron';
 
 /**
  * Time-based workflows (WF5 reminders + WF6/WF13 escalation).
@@ -48,6 +49,7 @@ export class WorkflowScheduler {
 
   // WF5 · 08:00 — today's follow-ups
   @Cron('0 8 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async remind0800() {
     if (!this.enabled || !(await this.gate.isOn('followup_reminders'))) return;
     const leads = await this.prisma.customerLead.findMany({ where: { status: 'active', nextFollowUpAt: { gte: this.day(0), lt: this.day(1) } }, select: { ownerIds: true }, take: 3000 });
@@ -56,6 +58,7 @@ export class WorkflowScheduler {
 
   // WF5 · 13:00 — pending tasks
   @Cron('0 13 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async remind1300() {
     if (!this.enabled || !(await this.gate.isOn('followup_reminders'))) return;
     const g = await this.prisma.task.groupBy({ by: ['assignedToId'], where: { status: { in: ['pending', 'in_progress'] as never }, dueDate: { lte: this.day(0) } }, _count: { _all: true } });
@@ -64,6 +67,7 @@ export class WorkflowScheduler {
 
   // WF5 · 16:00 — upcoming follow-up (tomorrow)
   @Cron('0 16 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async remind1600() {
     if (!this.enabled || !(await this.gate.isOn('followup_reminders'))) return;
     const leads = await this.prisma.customerLead.findMany({ where: { status: 'active', nextFollowUpAt: { gte: this.day(1), lt: this.day(2) } }, select: { ownerIds: true }, take: 3000 });
@@ -72,6 +76,7 @@ export class WorkflowScheduler {
 
   // WF5 · 18:00 — incomplete tasks today
   @Cron('0 18 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async remind1800() {
     if (!this.enabled || !(await this.gate.isOn('followup_reminders'))) return;
     const g = await this.prisma.task.groupBy({ by: ['assignedToId'], where: { status: { in: ['pending', 'in_progress'] as never }, dueDate: { gte: this.day(0), lt: this.day(1) } }, _count: { _all: true } });
@@ -80,6 +85,7 @@ export class WorkflowScheduler {
 
   // WF6/WF13 · 09:00 — overdue follow-up escalation (fires once per threshold day: 1/3/5/7)
   @Cron('0 9 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async escalateOverdue() {
     if (!this.enabled || !(await this.gate.isOn('followup_escalation'))) return;
     const overdue = await this.prisma.customerLead.findMany({

@@ -8,6 +8,7 @@ import { DealsService } from '../deals/deals.service';
 import { RS_TO_STAGE, subStatusForReportStatus } from '../common/report-status-stage';
 import { WorkflowService } from '../automation/automation.service';
 import { describeError } from '../common/swallow';
+import { CatchCron } from '../common/catch-cron';
 
 const DAY = 86400000;
 
@@ -77,6 +78,7 @@ export class CustomerLeadService {
 
   // Auto-sync from Venio daily at 03:00 Bangkok (deals → CustomerLead, idempotent upsert)
   @Cron('0 3 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async autoSyncVenio() {
     try {
       const r = await this.importFromVenio();

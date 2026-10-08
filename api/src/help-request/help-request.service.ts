@@ -8,6 +8,7 @@ import { NotificationService } from '../notification/notification.service';
 import { MessagingService } from '../notification/messaging.service';
 import { LineService } from '../notification/line.service';
 import { RequestUser } from '../common/current-user.decorator';
+import { CatchCron } from '../common/catch-cron';
 
 const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
@@ -330,6 +331,7 @@ export class HelpRequestService {
 
   // ── SLA: re-notify + escalate to team leader ──────────────────────────────
   @Cron('*/15 * * * *')
+  @CatchCron()
   async slaSweep() {
     const now = new Date();
     const overdue = await this.prisma.helpRequest.findMany({

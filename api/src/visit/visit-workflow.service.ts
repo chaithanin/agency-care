@@ -7,6 +7,7 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { MessagingService } from '../notification/messaging.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { zeroOnError , describeError } from '../common/swallow';
+import { CatchCron } from '../common/catch-cron';
 
 const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
@@ -657,6 +658,7 @@ export class VisitWorkflowService {
 
   // ── Smart reminder: stuck on the same step > 30 min ───────────────────────
   @Cron('*/10 * * * *')
+  @CatchCron()
   async stuckSweep() {
     const cutoff = new Date(Date.now() - STUCK_MINUTES * 60000);
     const plans = await this.prisma.visitPlan.findMany({

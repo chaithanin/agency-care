@@ -5,6 +5,7 @@ import { NotificationService } from '../notification/notification.service';
 import { LineService } from '../notification/line.service';
 import { MessagingService } from '../notification/messaging.service';
 import { notifEnabled } from '../notification/notif-enabled.util';
+import { CatchCron } from '../common/catch-cron';
 
 // Dashboard "planned today" = every plan created for today (agency visit + call/text), regardless of
 // whether it's since been done — a completed plan was still planned — EXCEPT ones cancelled or moved
@@ -184,6 +185,7 @@ export class DailyComplianceService {
 
   // ── cron dispatcher (ทุก 5 นาที) — เทียบเวลาตั้งค่า, ยิงครั้งเดียว/วัน/level ──
   @Cron('*/5 * * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async tick() {
     if (this.killed) return;
     const s = await this.getSettings();

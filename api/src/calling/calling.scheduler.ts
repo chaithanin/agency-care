@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { CallingService } from './calling.service';
 import { SureMdmClient } from './suremdm.client';
+import { CatchCron } from '../common/catch-cron';
 
 /**
  * Scheduled SureMDM call-log pull.
@@ -16,6 +17,7 @@ export class CallingScheduler {
   constructor(private readonly svc: CallingService, private readonly sure: SureMdmClient) {}
 
   @Cron('0 0 8-16 * * *', { name: 'suremdm-hourly-sync', timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async hourlySync(): Promise<void> {
     if (process.env.SUREMDM_SYNC_DISABLED === '1') return;
     if (!this.sure.connected) {

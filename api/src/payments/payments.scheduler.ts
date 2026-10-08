@@ -15,6 +15,7 @@ import {
   reminderDueToday,
   round2,
 } from './payment.rules';
+import { CatchCron } from '../common/catch-cron';
 
 /**
  * Payment reminders — 7 days before, 3 days before, on the due date, and one day overdue.
@@ -40,6 +41,7 @@ export class PaymentsScheduler {
   ) {}
 
   @Cron('30 7 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async dailyPaymentReminders() {
     if (process.env.PAYMENT_REMINDERS_DISABLED === 'true') return;
     if (!(await notifEnabled(this.prisma, 'payment_reminder'))) return;
