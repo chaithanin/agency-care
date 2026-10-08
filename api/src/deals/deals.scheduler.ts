@@ -3,6 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
 import { notifEnabled } from '../notification/notif-enabled.util';
+import { CatchCron } from '../common/catch-cron';
 
 /**
  * แจ้งเตือนดีลรายวัน — สรุป "ดีลที่ต้องดูแล" ให้เจ้าของแต่ละคน 1 ครั้ง/วัน
@@ -19,6 +20,7 @@ export class DealsScheduler {
   ) {}
 
   @Cron('5 8 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async dailyDealDigest() {
     if (!(await notifEnabled(this.prisma, 'deal_digest'))) return;
     const now = new Date();

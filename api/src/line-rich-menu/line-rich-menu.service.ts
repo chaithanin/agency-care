@@ -10,6 +10,7 @@ import {
   AUDIENCES, Audience, MENUS, audienceFor, buildRichMenuBody, gridBounds, isLineUserId, partitionLineUserIds,
   planLinks, validateDefinition,
 } from './rich-menu.definitions';
+import { CatchCron } from '../common/catch-cron';
 
 const API = 'https://api.line.me/v2/bot';
 const API_DATA = 'https://api-data.line.me/v2/bot';
@@ -167,6 +168,7 @@ export class LineRichMenuService {
    * LINE link are picked up without hooks in every screen.
    */
   @Cron('*/30 * * * *')
+  @CatchCron()
   async scheduledReconcile() {
     if (process.env.LINE_RICH_MENU_SYNC_DISABLED === 'true' || !this.token) return;
     const published = await this.published().catch(() => []);

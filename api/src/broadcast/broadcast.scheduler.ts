@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { BroadcastService } from './broadcast.service';
+import { CatchCron } from '../common/catch-cron';
 
 const TH_OFFSET_MS = 7 * 60 * 60 * 1000; // Asia/Bangkok = UTC+7 (no DST)
 
@@ -27,6 +28,7 @@ export class BroadcastScheduler {
 
   // ทุกนาที — ตรวจ broadcast ที่ถึงกำหนดส่ง (scheduled ครั้งเดียว + recurring ตามรอบ)
   @Cron('0 * * * * *')
+  @CatchCron()
   async tick() {
     // LINE switched off for everyone → leave scheduled broadcasts waiting (they go out once it is back on)
     if (!(await this.sender.lineOn())) return;

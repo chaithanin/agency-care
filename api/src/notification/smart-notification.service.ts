@@ -16,6 +16,7 @@ import { FIVE_DAY_ALERT_ROLES, SCHEDULED_JOB_KEYS, ScheduledJobKey, fiveDayDiges
 import { NOTIFICATION_EVENTS } from '../notification-outbox/events';
 import { applicablePref, resolveChannels } from '../notification-outbox/channels';
 import { zeroOnError , describeError } from '../common/swallow';
+import { CatchCron } from '../common/catch-cron';
 
 /** Who a scheduled message goes to. userId (the login) lets the person's own choice apply. */
 interface Recipient {
@@ -313,6 +314,7 @@ export class SmartNotificationService {
   // ============================================================
 
   @Cron('0 8 * * 1-6', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runDailyBrief() {
     if (!(await this.isEnabled('daily_brief'))) return;
     this.logger.log('Smart Notification: Daily Brief 08:00');
@@ -470,6 +472,7 @@ export class SmartNotificationService {
   // ============================================================
 
   @Cron('0 12 * * 1-6', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runMidday() {
     if (!(await this.isEnabled('midday'))) return;
     this.logger.log('Smart Notification: Midday 12:00');
@@ -545,6 +548,7 @@ export class SmartNotificationService {
   // ============================================================
 
   @Cron('0 16 * * 1-6', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runAfternoon() {
     if (!(await this.isEnabled('afternoon'))) return;
     this.logger.log('Smart Notification: Afternoon 16:00');
@@ -616,6 +620,7 @@ export class SmartNotificationService {
   // ============================================================
 
   @Cron('0 18 * * 1-6', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runEvening() {
     if (!(await this.isEnabled('evening'))) return;
     this.logger.log('Smart Notification: Evening 18:00');
@@ -729,6 +734,7 @@ export class SmartNotificationService {
   // ============================================================
 
   @Cron('30 8 * * 1-6', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runPrEscalation() {
     if (!(await notifEnabled(this.prisma, SCHEDULED_JOB_KEYS.prEscalation))) return;
     this.logger.log('PR Escalation: 08:30');
@@ -815,6 +821,7 @@ export class SmartNotificationService {
 
   // Due date reminder — 3 days before (run at 08:15)
   @Cron('15 8 * * 1-6', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runPrDueReminder() {
     if (!(await notifEnabled(this.prisma, SCHEDULED_JOB_KEYS.prDueSoon))) return;
     const in3days = new Date(Date.now() + 3 * 86400000);
@@ -840,6 +847,7 @@ export class SmartNotificationService {
   // ============================================================
 
   @Cron('0 9 * * 1', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runWeeklyPriceList() {
     const key = SCHEDULED_JOB_KEYS.weeklyPriceList;
     if (!(await notifEnabled(this.prisma, key))) return { sent: 0, disabled: true };
@@ -885,6 +893,7 @@ export class SmartNotificationService {
   // ============================================================
 
   @Cron('35 8 * * 1-6', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runFiveDayAlert() {
     const key = SCHEDULED_JOB_KEYS.fiveDayAlert;
     if (!(await notifEnabled(this.prisma, key))) return { alerted: 0, disabled: true };
@@ -955,6 +964,7 @@ export class SmartNotificationService {
   // ============================================================
 
   @Cron('5 9 * * 1', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runWeeklyEmailAlert() {
     const key = SCHEDULED_JOB_KEYS.weeklyEmailAlert;
     if (!(await notifEnabled(this.prisma, key))) return { emailSent: 0, disabled: true };
@@ -1021,6 +1031,7 @@ ${rows}
   // ============================================================
 
   @Cron('45 8 1,8,15,22 * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runMonthlyLineReminder() {
     const key = SCHEDULED_JOB_KEYS.monthlyLineReminder;
     if (!(await notifEnabled(this.prisma, key))) return { sent: 0, disabled: true };

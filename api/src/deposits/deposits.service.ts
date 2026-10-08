@@ -4,6 +4,7 @@ import { NotificationGate } from '../notification-gate/notification-gate.service
 import { PrismaService } from '../prisma/prisma.service';
 import { LineService } from '../notification/line.service';
 import { sumMoney } from '../common/money';
+import { CatchCron } from '../common/catch-cron';
 
 // สถานะที่ถือว่า "ยังไม่ปิด" — ต้องติดตาม
 const OPEN_STATUSES = ['pending', 'partial'];
@@ -256,6 +257,7 @@ export class DepositsService {
 
   // ─── งานประจำวัน 08:00 (Asia/Bangkok) — แจ้งเตือนติดตามเงินจองที่ยังไม่ปิด ──
   @Cron('0 8 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runDailyDepositFollowup() {
     if (!(await this.gate.isOn('deposit_followup'))) return;
     const openDeposits = await this.prisma.agencyDeposit.findMany({

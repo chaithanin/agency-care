@@ -1,0 +1,64 @@
+import { Logger } from '@nestjs/common';
+import { describeError } from './swallow';
+
+/**
+ * Make a scheduled job say what went wrong (owner's decision, 2026-10-08).
+ *
+ * Found by sweeping production logs: **`[Scheduler] PrismaClientKnownRequestError:` sixty times in
+ * fourteen days, with nothing after the colon.** An ERROR line that names no job, no reason and no
+ * record is unactionable — and it is logged at the one severity an alert selects on.
+ *
+ * It is not one bad job. 48 distinct Bangkok times across 60 events, spread over the whole day with
+ * no clustering: it is whichever cron happens to run while the database is busy (this instance is
+ * an f1-micro with a one-connection pool). So the gap is structural — **37 of 56 `@Cron` handlers
+ * had no try/catch** — and anything that throws out of one of them lands in the same blank line.
+ *
+ * The blank message comes from `@nestjs/schedule`'s own `new Logger('Scheduler')`, which logs the
+ * error object and nothing else. That cannot be improved from here, so the error has to be caught
+ * before it reaches the library.
+ *
+ * ── Why a decorator and not 37 try/catch blocks ───────────────────────────────
+ *
+ * One place holds the message, so every job reports the same way and a new job gets it by adding
+ * one line. The alternative was the same six lines written out 37 times, where the thirty-eighth
+ * would be forgotten — which is how this started. `cron-errors.spec.ts` therefore asserts that
+ * EVERY `@Cron` handler is either decorated here or has its own try/catch, so the next one cannot
+ * slip through silently.
+ *
+ * ── What it does and does not do ──────────────────────────────────────────────
+ *
+ * It logs and then STOPS the error, which is right for a scheduled run: the job's next tick will
+ * try again, and a throw would only reach the library's blank line. It is therefore for `@Cron`
+ * handlers alone — never put it on a method a controller calls, because an API caller must see its
+ * own failure rather than a silent `undefined`.
+ *
+ * The message carries the class and method names, so the log says which job failed even though the
+ * library's context says only "Scheduler". It uses the service's own `logger` when it has one, so
+ * the line keeps the context that service already logs under, and `describeError` because an error
+ * with an empty `message` is exactly the case that produced the blank lines.
+ */
+
+const fallback = new Logger('Cron');
+
+export function CatchCron(): MethodDecorator {
+  return (target: object, key: string | symbol, descriptor: PropertyDescriptor): PropertyDescriptor => {
+    const original = descriptor.value;
+    // Not a method (a getter, or a property) — leave it exactly as it was rather than break it.
+    if (typeof original !== 'function') return descriptor;
+
+    const where = `${target?.constructor?.name ?? 'Cron'}.${String(key)}`;
+
+    descriptor.value = async function wrapped(this: Record<string, unknown>, ...args: unknown[]) {
+      try {
+        return await original.apply(this, args);
+      } catch (e) {
+        // The service's own logger keeps the context it already logs under; `instanceof` rather
+        // than a duck-type check so a field that merely happens to be called `logger` is ignored.
+        const log = this?.logger instanceof Logger ? this.logger : fallback;
+        log.error(`${where} failed: ${describeError(e)}`);
+        return undefined;
+      }
+    };
+    return descriptor;
+  };
+}

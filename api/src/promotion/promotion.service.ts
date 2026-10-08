@@ -10,6 +10,7 @@ import { LineService } from '../notification/line.service';
 import { StorageService, UploadFile } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { userGrants } from '../auth/guards';
+import { CatchCron } from '../common/catch-cron';
 
 const APP_URL = process.env.APP_URL ?? 'https://agency.chaithanin.com';
 
@@ -402,6 +403,7 @@ export class PromotionService {
    * remindersSent กันเตือนซ้ำ — cron วิ่งทุก 10 นาที ถ้าไม่กันจะสแปมทั้งวัน
    */
   @Cron('*/10 * * * *')
+  @CatchCron()
   async sweep() {
     const now = new Date();
     const today = bkkToday();

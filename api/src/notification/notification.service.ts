@@ -8,6 +8,7 @@ import { notifEnabled } from './notif-enabled.util';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { describeError } from '../common/swallow';
+import { CatchCron } from '../common/catch-cron';
 
 @Injectable()
 export class NotificationService {
@@ -441,6 +442,7 @@ export class NotificationService {
   // ============================================================
 
   @Cron('0 8 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async dailyReminder() {
     if (!(await this.switchOn('notif_daily'))) return;
     if (!this.token) return;
@@ -452,6 +454,7 @@ export class NotificationService {
   }
 
   @Cron('30 10 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async teamCheckinCron() {
     if (!(await this.switchOn('team_no_checkin'))) return;
     try {
@@ -462,6 +465,7 @@ export class NotificationService {
 
   // เตือน Focus agency ที่ไม่ได้ติดต่อ >30 วัน + งาน Onboarding ที่ยังไม่ปิด (09:00 ทุกวัน)
   @Cron('0 9 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async focusAndOnboardingReminder() {
     if (!(await this.switchOn('focus_agencies'))) return;
     try {
@@ -506,6 +510,7 @@ export class NotificationService {
   }
 
   @Cron('0 18 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async dailySummaryCron() {
     if (!(await this.switchOn('notif_summary'))) return;
     try {
@@ -515,6 +520,7 @@ export class NotificationService {
   }
 
   @Cron('0 19 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async tomorrowReminderCron() {
     if (!(await this.switchOn('notif_tomorrow'))) return;
     try {
@@ -525,6 +531,7 @@ export class NotificationService {
 
   // 19:30 — เตือนเซลที่พรุ่งนี้มีแผน < 3 ให้จัดตารางเพิ่ม
   @Cron('30 19 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async underplannedCron() {
     if (!(await this.switchOn('notif_underplanned'))) return;
     try {
@@ -534,6 +541,7 @@ export class NotificationService {
   }
 
   @Cron('0 9 2 * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async lowPlanCron() {
     if (!(await this.switchOn('monthly_low_plan'))) return;
     try { await this.notifyLowPlanCount(); } catch (e) { this.logger.error(`low-plan: ${describeError(e)}`); }

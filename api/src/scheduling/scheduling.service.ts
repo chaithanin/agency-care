@@ -5,6 +5,7 @@ import * as ExcelJS from 'exceljs';
 import { PrismaService } from '../prisma/prisma.service';
 import { parseDayUTC } from '../common/day-range';
 import { businessDay } from '../common/day-range';
+import { CatchCron } from '../common/catch-cron';
 
 // กฎธุรกิจ (ปรับได้ผ่าน env)
 const RULES = {
@@ -1257,6 +1258,7 @@ export class SchedulingService {
   }
 
   @Cron('0 1 * * *', { timeZone: 'Asia/Bangkok' }) // วางแผนราย 2 สัปดาห์ (วันที่ 1 และ 16)
+  @CatchCron()
   async biweeklyAuto() {
     if (!this.enabled()) return;
     const now = new Date();
@@ -1270,6 +1272,7 @@ export class SchedulingService {
   }
 
   @Cron('0 17 * * *', { timeZone: 'Asia/Bangkok' }) // 17:00 ตรวจ GPS/รูป + ปิดงานวัน
+  @CatchCron()
   async eveningCheck() {
     if (!this.enabled()) return;
     const office = await this.officeStatus();

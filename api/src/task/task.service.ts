@@ -12,6 +12,7 @@ import { AuditService } from '../audit/audit.service';
 import { MessagingService } from '../notification/messaging.service';
 import { NotificationService } from '../notification/notification.service';
 import { taskAssignedBody, taskAssignedTitle, taskLink } from '../notification/notify-templates';
+import { CatchCron } from '../common/catch-cron';
 
 @Injectable()
 export class TaskService {
@@ -373,6 +374,7 @@ export class TaskService {
 
   // Cron: mark overdue tasks (every night 00:05)
   @Cron('5 0 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async markOverdueCron() {
     if (this.config.get('NOTIFY_ENABLED') !== 'true') return;
     const now = new Date();
@@ -404,6 +406,7 @@ export class TaskService {
    * which is five messages a day each, and the predictable answer to that is muting the system.
    */
   @Cron('0 9,14 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async dailyTaskReminderCron() {
     // the Notification Center switch replaces NOTIFY_ENABLED (owner, 2026-09-22); it starts off
     if (!(await this.gate.isOn('task_overdue_daily'))) return;
@@ -418,6 +421,7 @@ export class TaskService {
    * avoid. Its own switch, so this half can be turned off without losing the daily list.
    */
   @Cron('0 9,11,13,15,17 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async overdueEscalationCron() {
     if (!(await this.gate.isOn('task_overdue_escalation'))) return;
     await this.sendOverdueEscalation();

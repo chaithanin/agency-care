@@ -6,6 +6,7 @@ import { LineService } from '../notification/line.service';
 import { PrService } from '../pr/pr.service';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PushService } from '../push/push.service';
+import { CatchCron } from '../common/catch-cron';
 
 @Injectable()
 export class ReminderService {
@@ -31,6 +32,7 @@ export class ReminderService {
 
   // ── Agency agreement expiry reminders — notify assigned sellers at 30/15/7 days ──
   @Cron('15 8 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runAgreementReminders() {
     if (!(await notifEnabled(this.prisma, 'contract_expiry'))) return;
     const MS = 86400000;
@@ -57,6 +59,7 @@ export class ReminderService {
 
   // Run daily at 08:00 Bangkok time
   @Cron('0 8 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runDailyReminders() {
     if (!(await notifEnabled(this.prisma, 'daily_reminders'))) return;
     this.logger.log('Running daily reminders...');
@@ -223,6 +226,7 @@ export class ReminderService {
   // ─── PR Tracking morning alert ─────────────────────────────────
   // Run daily at 08:30 Bangkok time (after daily reminders at 08:00)
   @Cron('30 8 * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async runPrMorningAlert() {
     if (!(await notifEnabled(this.prisma, 'pr_morning'))) return;
     if (!this.line.enabled) return;
@@ -323,6 +327,7 @@ export class ReminderService {
 
   // 5b. Appointment reminders: 1 day / 2 hours / 30 minutes before
   @Cron('*/15 * * * *', { timeZone: 'Asia/Bangkok' })
+  @CatchCron()
   async appointmentReminders() {
     if (!(await notifEnabled(this.prisma, 'confirm_appointment'))) return;
     const now = new Date();
