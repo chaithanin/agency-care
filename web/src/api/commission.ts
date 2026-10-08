@@ -75,6 +75,10 @@ export interface PromotionLine {
   reason: string;
   promotionId?: string | null;
   promotionType?: string | null;
+  /** Promotions do not stack (A6) — true opts this one out of best-of and always adds it. */
+  stackable?: boolean | null;
+  /** The better offer of the same kind that beat this line, or null. */
+  displacedBy?: { label: string; amount: number } | null;
 }
 
 export interface CommissionEntry {
@@ -155,7 +159,7 @@ export interface CommissionSuggestion {
 export interface PromotionContext {
   deal: { id: string; bookingNo: string; customerName?: string | null; sellingPrice: number; discount: number; promotion?: string | null };
   saved: { promotionValue: number | null; items: PromotionLine[]; isStale: boolean; neverReviewed: boolean };
-  preview: { items: PromotionLine[]; total: number; undecided: PromotionLine[] };
+  preview: { items: PromotionLine[]; total: number; undecided: PromotionLine[]; displaced: PromotionLine[] };
   netPriceIfSaved: number;
 }
 
