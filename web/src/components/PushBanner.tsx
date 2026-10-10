@@ -11,6 +11,9 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import { isSessionOver, onSessionOver } from '../api/sessionState';
 import { pushSupported, isPushEnabled, enablePush } from '../push';
+import { useAuth } from '../auth/AuthContext';
+import { openBriefForToday } from '../utils/dailyBrief';
+import DailyBriefDialog from './DailyBriefDialog';
 
 interface Notif { id: string; title: string; body: string; type: string; read: boolean; link?: string; createdAt: string }
 
@@ -45,6 +48,17 @@ export default function PushBanner() {
   const [msg, setMsg] = useState('');
   const [expanded, setExpanded] = useState(false);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
+  /**
+   * First visit of the business day: the same list, once, as a popup (2026-10-10).
+   *
+   * It lives here rather than in its own component so there is ONE request and ONE idea of what is
+   * unread — a second fetch could show a popup that disagreed with the banner under it.
+   * `briefDecided` makes the decision happen once per mount: the poller refreshes `items` every 60
+   * seconds, and without it a notification arriving mid-afternoon would reopen the popup.
+   */
+  const [briefOpen, setBriefOpen] = useState(false);
+  const [briefDecided, setBriefDecided] = useState(false);
+  const { user } = useAuth();
 
   const load = async () => {
     // Once the session is over this can only ever be refused, so do not ask (2026-10-08).
@@ -82,6 +96,17 @@ export default function PushBanner() {
     return [...map.values()].sort((a, b) => rank[a.severity] - rank[b.severity] || b.items.length - a.items.length);
   }, [items]);
 
+  /**
+   * Decide once the first list has arrived. `items.length` being 0 is a real answer only AFTER a
+   * load, so this waits for the fetch to have produced something rather than deciding on the empty
+   * initial state — otherwise the brief would be suppressed for the whole day on every first paint.
+   */
+  useEffect(() => {
+    if (briefDecided || !user?.id || !items.length) return;
+    setBriefDecided(true);
+    if (openBriefForToday(user.id, true)) setBriefOpen(true);
+  }, [items, user?.id, briefDecided]);
+
   const ack = async (id: string) => {
     await api.patch(`/notifications/my/${id}/read`).catch(() => {});
     setItems(prev => prev.filter(n => n.id !== id));
@@ -106,13 +131,26 @@ export default function PushBanner() {
 
   const showPrompt = pushSupported() && !pushOn && !promptDismissed;
 
-  if (!items.length && !showPrompt && !msg) return null;
+  // The brief is rendered even when the banner itself has nothing left to show, so clearing the
+  // last item from the banner underneath cannot yank the dialog off the screen mid-read.
+  const brief = (
+    <DailyBriefDialog
+      open={briefOpen}
+      total={items.length}
+      groups={groups}
+      onClose={() => setBriefOpen(false)}
+      onOpenItem={(link) => { setBriefOpen(false); navigate(link); }}
+    />
+  );
+
+  if (!items.length && !showPrompt && !msg) return brief;
 
   const shown = expanded ? groups : groups.slice(0, MAX_COLLAPSED);
   const hiddenCount = groups.slice(MAX_COLLAPSED).reduce((s, g) => s + g.items.length, 0);
 
   return (
     <Box sx={{ mb: 2 }}>
+      {brief}
       {/* enable-push prompt */}
       <Collapse in={showPrompt}>
         <Alert
