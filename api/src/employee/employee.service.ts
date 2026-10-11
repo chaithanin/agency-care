@@ -16,6 +16,29 @@ import { CreateEmployeeDto, UpdateEmployeeDto } from './dto/employee.dto';
  * Unknown values are passed through to the filter rather than mapped: they then match nothing, which
  * is the honest answer to "give me the people whose position is X" when there are none.
  */
+/**
+ * "Not linked to LINE" is NULL, never an empty string (2026-10-11).
+ *
+ * The employee form sends `lineUserId: ''` when the field is left blank, and it was written
+ * through verbatim - `teamId` was normalised right beside it and this was not. Eight staff rows
+ * ended up holding `''`, and the rich-menu reconcile counted each of them as a malformed id,
+ * warning about the same eight every 30 minutes for days:
+ *
+ *   rich menu reconcile: skipped 8 record(s) whose LINE id is blank or malformed
+ *     - 10791, 10813, 10817, 10822, 10825, Agent Ploy, Osman, test
+ *
+ * `partitionLineUserIds` treats NULL as "nobody to link" and silently ignores it, which is the
+ * right answer for somebody who has simply not linked LINE yet. An empty string is a different
+ * thing to the database and a different thing to that function, but it means exactly the same to
+ * a person - so it is normalised here, at the one place the value is written.
+ *
+ * Trimmed as well, because "  " reaches `partitionLineUserIds` as a non-null value and would be
+ * reported as malformed for the same reason.
+ */
+export function normaliseLineUserId<T>(v: T): T | null {
+  return typeof v === 'string' && v.trim() === '' ? null : v;
+}
+
 export function positionWhere(position?: string): Prisma.EmployeeWhereInput {
   const asked = String(position ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   if (!asked.length) return {};
@@ -177,7 +200,7 @@ export class EmployeeService {
         name: dto.name,
         phone: dto.phone,
         zone: dto.zone,
-        lineUserId: dto.lineUserId,
+        lineUserId: normaliseLineUserId(dto.lineUserId),
         ...(dto.position ? { position: dto.position } : {}),
         userId,
       },
@@ -226,10 +249,11 @@ export class EmployeeService {
       await this.prisma.user.update({ where: { id: nameSyncUserId }, data: { name: rest.name } });
     }
 
-    // teamId '' -> null
+    // teamId and lineUserId: '' -> null (see normaliseLineUserId for why the second one matters)
     const data = {
       ...rest,
       teamId: dto.teamId === '' ? null : dto.teamId,
+      ...(dto.lineUserId !== undefined ? { lineUserId: normaliseLineUserId(dto.lineUserId) } : {}),
       ...(resolvedUserId !== undefined ? { userId: resolvedUserId } : {}),
     };
     return this.prisma.employee.update({ where: { id }, data });
