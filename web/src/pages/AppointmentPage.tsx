@@ -208,7 +208,8 @@ const agencySeller = (o?: AgencyOpt | string | null) => {
   const names = (o.assignments ?? []).map(a => a.employee?.name).filter(Boolean);
   return names.length ? ` — ${names.join(', ')}` : '';
 };
-interface UserOpt { id: string; name: string; role: string; }
+// `/users/options` returns id + name only; role filtering is applied server-side.
+interface UserOpt { id: string; name: string; }
 
 const blankForm = () => ({
   agencyId: '', agencyName: '', contactPerson: '', contactPhone: '',
@@ -330,6 +331,8 @@ export default function AppointmentPage() {
 
   const [agencyOpts, setAgencyOpts] = useState<AgencyOpt[]>([]);
   const [userOpts, setUserOpts] = useState<UserOpt[]>([]);
+  // sales + closers only, for the Sales filter (see loadUsers)
+  const [sellerOpts, setSellerOpts] = useState<UserOpt[]>([]);
   // Phase 2: Location master (#8) + Projects (#7)
   const [locations, setLocations] = useState<{ id: string; name: string; type: string }[]>([]);
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
@@ -463,11 +466,24 @@ export default function AppointmentPage() {
     } catch { /* ignore */ }
   }, []);
 
+  /**
+   * Two lists, on purpose.
+   *
+   * `/users` is admin-only and was refused 9 times a day here. Its replacement returns names
+   * without `role`, and this page needs both the whole roster (the Sale and Closer pickers, which
+   * must keep offering everyone they offer today) and just sales+closers (the Sales filter, which
+   * used to narrow `u.role` in the browser). Since `role` is no longer in the payload, the subset
+   * has to be asked for separately rather than derived — which is the honest trade for not
+   * handing every authenticated caller the role of every member of staff.
+   */
   const loadUsers = useCallback(async () => {
     try {
-      const r = await api.get<UserOpt[] | { users: UserOpt[] }>('/users?limit=200&active=true');
-      const data = r.data as any;
-      setUserOpts(Array.isArray(data) ? data : (data?.users ?? []));
+      const [all, sellers] = await Promise.all([
+        api.get<UserOpt[]>('/users/options'),
+        api.get<UserOpt[]>('/users/options', { params: { role: 'sales,closer' } }),
+      ]);
+      setUserOpts(all.data ?? []);
+      setSellerOpts(sellers.data ?? []);
     } catch { /* ignore */ }
   }, []);
 
@@ -883,7 +899,7 @@ export default function AppointmentPage() {
                       return picked.length + ' sellers';
                     }}
                   >
-                    {userOpts.filter(u => u.role === 'sales' || u.role === 'closer').map(u => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
+                    {sellerOpts.map(u => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
                   </Select>
                 </FormControl>
                 <FormControl size="small" sx={{ minWidth: 140 }}>

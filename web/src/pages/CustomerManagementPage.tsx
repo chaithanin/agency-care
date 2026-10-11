@@ -250,7 +250,9 @@ export default function CustomerManagementPage() {
   };
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [sp, pageSize]);
   useEffect(() => { api.get('/customer-leads/filter-options').then((r) => setOpts(r.data)).catch(() => {}); }, []);
-  useEffect(() => { api.get('/employees').then((r) => setEmployees(r.data ?? [])).catch(() => {}); }, []);
+  // `/employees` is @Roles('admin','closer'); this page is open to everyone, so a salesperson
+  // got a 403 and an empty Owner filter. `options` returns the id/name/code this page uses.
+  useEffect(() => { api.get('/employees/options').then((r) => setEmployees(r.data ?? [])).catch(() => {}); }, []);
 
   const importVenio = async () => {
     setImporting(true);

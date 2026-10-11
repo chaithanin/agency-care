@@ -29,7 +29,9 @@ describe('the picker endpoint', () => {
   it('exists, and overrides the admin-only class guard', () => {
     const opts = /@Get\('options'\)[\s\S]*?\n  }/.exec(controller)?.[0] ?? '';
     expect(opts).toContain('@Roles()');
-    expect(opts).toContain('this.service.options()');
+    // Gained a `role` FILTER on 2026-10-11 so the pages still fetching the admin-only list purely
+    // to filter `u.role` in the browser could stop. See security/picker-403s.spec.ts.
+    expect(opts).toContain('this.service.options(role)');
   });
 
   it('the class is still admin-only for everything else', () => {
@@ -41,10 +43,16 @@ describe('the picker endpoint', () => {
 
   it('returns names only — the select is the access control', () => {
     const svc = SRC('user', 'user.service.ts');
-    const opts = /options\(\) \{[\s\S]*?\n  }/.exec(svc)?.[0] ?? '';
+    const opts = /options\(role\?: string\) \{[\s\S]*?\n  }/.exec(svc)?.[0] ?? '';
     expect(opts).toContain('select: { id: true, name: true }');
-    expect(opts).toContain('where: { isActive: true }');
-    for (const leak of ['email', 'role', 'additionalRoles', 'photoUrl', 'passwordHash']) {
+    expect(opts).toContain('isActive: true');
+    // `role` is now a filter, so it legitimately appears here as `roleWhere(role)`. What must stay
+    // out is the FIELD. Pinning the select clause keeps the original guarantee without the check
+    // being satisfied by the filter's own name.
+    const select = /select: \{[^}]*}/.exec(opts)?.[0] ?? '';
+    expect(select).toBe('select: { id: true, name: true }');
+    expect(opts).not.toContain('role: true');
+    for (const leak of ['email', 'additionalRoles', 'photoUrl', 'passwordHash']) {
       expect(opts).not.toContain(leak);
     }
   });

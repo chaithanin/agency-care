@@ -72,8 +72,11 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
 
   useEffect(() => {
     if (!isAdmin) return;
-    api.get<UserOpt[] | { users: UserOpt[] }>('/users?limit=200&active=true')
-      .then((r) => { const d = r.data as any; setUserOpts(Array.isArray(d) ? d : d?.users ?? []); })
+    // names-only picker list, callable by every signed-in user (`/users` is admin-only).
+    // `isAdmin` here includes `manager`, which the admin-only list refuses — so this was asked
+    // for and refused by exactly the people the page meant to let through.
+    api.get<UserOpt[]>('/users/options')
+      .then((r) => setUserOpts(r.data ?? []))
       .catch(() => {});
   }, [isAdmin]);
 

@@ -37,8 +37,11 @@ export default function CustomerRepeatDialog({ leadId, customer, onClose, onSave
   const guard = useUnsavedGuard(!!(customerSource || projects.length || quota || note.trim() || saleId || closerId));
 
   useEffect(() => {
-    api.get<UserOpt[] | { users: UserOpt[] }>('/users?limit=200&active=true')
-      .then((r) => { const dt = r.data as any; setUsers(Array.isArray(dt) ? dt : dt?.users ?? []); })
+    // names-only picker list, callable by every signed-in user (`/users` is admin-only).
+    // Not in the refused logs only because a salesperson has to open this dialog to hit it;
+    // it is the same Sale/Closer picker as the ones that were, so it is fixed with them.
+    api.get<UserOpt[]>('/users/options')
+      .then((r) => setUsers(r.data ?? []))
       .catch(() => {});
   }, []);
 

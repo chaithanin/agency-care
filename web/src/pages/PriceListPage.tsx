@@ -41,7 +41,8 @@ interface UnitRequest {
   requestedByName?: string | null; closerName?: string | null; closerNote?: string | null;
   appointmentAt?: string | null; followUpAt?: string | null; createdAt: string;
 }
-interface UserRef { id: string; name: string; role: string; }
+// `/users/options` returns id + name only; the role filter is applied server-side.
+interface UserRef { id: string; name: string; }
 interface ProjectMeta {
   id: string; name: string; location?: string; priceRange?: string; pitch?: string;
   marketingLink?: string; photoLink?: string; brochureLink?: string; videoLink?: string;
@@ -129,7 +130,10 @@ export default function PriceListPage() {
   const [reqStats, setReqStats] = useState<Record<string, number>>({});
   const [projectsMeta, setProjectsMeta] = useState<ProjectMeta[]>([]);
   useEffect(() => {
-    api.get<UserRef[]>('/users').then((r) => setClosers((r.data ?? []).filter((u) => ['closer', 'manager', 'admin', 'super_admin'].includes(u.role)))).catch(() => {});
+    // Was the admin-only full list, fetched only to keep the four roles below — so a salesperson
+    // raising a unit request got a 403 and an empty Closer dropdown. The filter is now server-side.
+    api.get<UserRef[]>('/users/options', { params: { role: 'closer,manager,admin,super_admin' } })
+      .then((r) => setClosers(r.data ?? [])).catch(() => {});
     api.get<Record<string, number>>('/unit-requests/stats').then((r) => setReqStats(r.data ?? {})).catch(() => {});
     api.get<ProjectMeta[]>('/projects').then((r) => setProjectsMeta(r.data ?? [])).catch(() => {});
   }, []);
