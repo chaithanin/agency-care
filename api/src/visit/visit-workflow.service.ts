@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { VisitStatus } from '@prisma/client';
 import { Cron } from '@nestjs/schedule';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -188,8 +189,26 @@ export function isWorkflowComplete(p: WorkflowPlanLike & Record<string, unknown>
   return stepStates(p, hasConversation).every((s) => s.done);
 }
 
-/** A plan still running. Anything else (done, cancelled, postponed) is already settled. */
-const LIVE_STATUSES = new Set(['pending', 'in_progress', 'waiting_confirmation', 'confirmed', 'on_route']);
+/**
+ * A plan still running. Anything else is already settled.
+ *
+ * `done`, `cancelled` and `postponed` are settled for the obvious reason. `rescheduled` is settled
+ * too, and that is not an oversight: rescheduling creates a NEW plan (see `rescheduledPlanId` in
+ * VisitService), so the old row is finished. The rest of the codebase reads it the same way -
+ * `status: { notIn: ['cancelled', 'rescheduled'] }` appears in three places in VisitService.
+ *
+ * Typed as `VisitStatus[]` so the compiler checks every member against the schema. It previously
+ * held `'in_progress'`, which is a Task / HelpRequest / Onboarding status and has never been a
+ * VisitStatus - and `as never` at the call site stopped TypeScript from saying so. Prisma rejected
+ * the whole `in` array at RUNTIME instead, so `POST /visits/workflow-settle-stuck` answered 500
+ * every time it was called. It had never once worked.
+ */
+export const LIVE_STATUSES: readonly VisitStatus[] = ['pending', 'waiting_confirmation', 'confirmed', 'on_route'];
+
+/** Is this plan still running? Takes `unknown` because callers read it off a loose row. */
+export function isLiveStatus(s: unknown): boolean {
+  return (LIVE_STATUSES as readonly string[]).includes(String(s ?? ''));
+}
 
 /**
  * Should this plan now be `done`?
@@ -200,7 +219,7 @@ const LIVE_STATUSES = new Set(['pending', 'in_progress', 'waiting_confirmation',
  */
 export function shouldFinalise(p: WorkflowPlanLike & Record<string, unknown>, hasConversation: boolean): boolean {
   if (templateFor(p) !== 'routine_visit') return false;
-  if (!LIVE_STATUSES.has(String(p.status ?? ''))) return false;
+  if (!isLiveStatus(p.status)) return false;
   return isWorkflowComplete(p, hasConversation);
 }
 
@@ -318,7 +337,9 @@ export class VisitWorkflowService {
   async settleStuck() {
     const candidates = await this.prisma.visitPlan.findMany({
       where: {
-        status: { in: [...LIVE_STATUSES] as never },
+        // No cast: the compiler now checks these against the VisitStatus enum, which is the
+        // whole point - a bad value here is a 500 at runtime, not a type error at build time.
+        status: { in: [...LIVE_STATUSES] },
         nextActionType: { not: null },
         checkin: { is: { checkOutAt: { not: null } } },
       },
