@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   Box, Typography, Paper, Stack, Chip, Button, Tabs, Tab, Divider, IconButton, Grid, TableContainer,
-  CircularProgress, Tooltip, Link, Table, TableBody, TableCell, TableRow, TableHead,
+  CircularProgress, Tooltip, Link, Table, TableBody, TableCell, TableRow, TableHead, Alert,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import EditIcon from '@mui/icons-material/Edit';
@@ -13,7 +13,7 @@ import ChatBubbleIcon from '@mui/icons-material/ChatBubbleOutline';
 import StorefrontIcon from '@mui/icons-material/Storefront';
 import GridViewIcon from '@mui/icons-material/GridView';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
-import { api, errMsg } from '../api/client';
+import { api, errMsg, refusalMsg } from '../api/client';
 import AgencyTimeline from '../components/AgencyTimeline';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
@@ -268,10 +268,19 @@ function AgencyLeadsTab({ agencyId }: { agencyId: string }) {
 // ── Agency office staff ─────────────────────────────────────────────────────
 function AgencyStaffTab({ agencyId }: { agencyId: string }) {
   const [rows, setRows] = useState<any[] | null>(null);
+  /**
+   * A refusal is not an empty list. Swallowing the 403 made this tab state "No staff recorded for
+   * this agency", which is not merely unhelpful - it is untrue, and it reads as a fact about the
+   * agency rather than about the reader's own access. Say which it is.
+   */
+  const [refusal, setRefusal] = useState<string | null>(null);
   useEffect(() => {
-    api.get(`/agencies/${agencyId}/staff`).then((r) => setRows(r.data ?? [])).catch(() => setRows([]));
+    api.get(`/agencies/${agencyId}/staff`)
+      .then((r) => setRows(r.data ?? []))
+      .catch((e) => { setRefusal(refusalMsg(e)); setRows([]); });
   }, [agencyId]);
   if (!rows) return <Box sx={{ textAlign: 'center', py: 4 }}><CircularProgress size={24} /></Box>;
+  if (refusal) return <Alert severity="info" sx={{ mt: 1 }}>{refusal}</Alert>;
   if (!rows.length) return <Typography variant="body2" color="text.secondary">No staff recorded for this agency.</Typography>;
   return (
     <TableContainer sx={{ overflowX: 'auto' }}>
