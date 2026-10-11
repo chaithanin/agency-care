@@ -120,3 +120,7 @@ export function errMsg(e: unknown): string {
   if (Array.isArray(m)) return m.join(', ');
   return m ?? 'An error occurred';
 }
+
+// Re-exported so callers keep importing error helpers from one place. It lives in its own file
+// because this one cannot be imported by a test (it reads import.meta.env at module load).
+export { refusalMsg } from './refusal';

@@ -37,7 +37,7 @@ import { ToggleButton, ToggleButtonGroup, Autocomplete, Table, TableBody, TableC
 import { sortReportRows, nextSort, REPORT_COLUMN_ORDER, type ReportSort, type ReportSortKey, type ReportColumnKey } from '../utils/reportSort';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
-import { api, errMsg } from '../api/client';
+import { api, errMsg, refusalMsg } from '../api/client';
 import { exportTableToPdf } from '../utils/exportPdf';
 import { exportCsv as downloadCsv } from '../utils/csvExport';
 import { buildShortNames, shortName } from '../utils/shortNames';
@@ -1223,6 +1223,8 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
   const [empOpts, setEmpOpts] = useState<{ id: string; name: string; code?: string }[]>([]);
   useEffect(() => { api.get<{ id: string; name: string; code?: string }[]>('/employees/options').then((r) => setEmpOpts(r.data ?? [])).catch(() => {}); }, []);
   const [staffOpts, setStaffOpts] = useState<StaffOpt[]>([]);
+  // Set when the server REFUSES this agency's staff list - shown under the field.
+  const [staffRefusal, setStaffRefusal] = useState<string | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoMsg, setPhotoMsg] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
@@ -1348,11 +1350,22 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
     catch (e) { toast.error(errMsg(e)); } finally { setBusyRec(false); }
   };
 
-  // โหลดAgent (staff) ของ agency บนDeals
+  /**
+   * The agency's own salespeople, for the Agent field.
+   *
+   * A 403 here is a RULE, not a fault: `assertAgencyAccess` allows a salesperson only the agencies
+   * assigned to them, while this deal is visible because they own its lead. Both rules are
+   * deliberate and they disagree about this one list. Swallowing the refusal left an empty dropdown
+   * with nothing on screen to explain it - the same failure shape as the visit files panel, which
+   * took three days to notice. So the refusal is shown, and the field stays typeable.
+   */
   useEffect(() => {
     const aid = data?.deal.agencyId;
+    setStaffRefusal(null);
     if (!aid) { setStaffOpts([]); return; }
-    api.get<StaffOpt[]>(`/agencies/${aid}/staff`).then((r) => setStaffOpts(Array.isArray(r.data) ? r.data : [])).catch(() => setStaffOpts([]));
+    api.get<StaffOpt[]>(`/agencies/${aid}/staff`)
+      .then((r) => setStaffOpts(Array.isArray(r.data) ? r.data : []))
+      .catch((e) => { setStaffOpts([]); setStaffRefusal(refusalMsg(e)); });
   }, [data?.deal.agencyId]);
 
   const searchLeads = async (q: string) => {
@@ -1656,7 +1669,10 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                   }}
                   onInputChange={(_, v, reason) => { if (reason === 'input') setForm((s) => ({ ...s, agentName: v, agencyStaffId: '' })); }}
                   renderOption={(props, o) => <li {...props}>{o.name}{o.position ? ` · ${o.position}` : ''}</li>}
-                  renderInput={(p) => <TextField {...p} label="Agency Salesperson Name" />}
+                  renderInput={(p) => (
+                    <TextField {...p} label="Agency Salesperson Name"
+                      helperText={staffRefusal ? `${staffRefusal} You can still type the name.` : undefined} />
+                  )}
                 />
                 <TextField sx={{ flex: 1 }} size="small" label="Agency Salesperson Contact" value={form.agentPhone} onChange={f('agentPhone')} />
               </Stack>

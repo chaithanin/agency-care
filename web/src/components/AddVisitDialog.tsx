@@ -4,7 +4,7 @@ import {
   Grid, MenuItem, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
 import AddPhotoAlternateRoundedIcon from '@mui/icons-material/AddPhotoAlternateRounded';
-import { api, errMsg } from '../api/client';
+import { api, errMsg, refusalMsg } from '../api/client';
 import {
   FIELD_LABEL, TYPE_RULES, VISIT_TYPES, VISIT_TYPE_LABEL, isHidden, isRequired,
   visitsApi, type VisitField, type VisitPhoto, type VisitType,
@@ -76,11 +76,15 @@ export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: Ad
   }, [open, agencyId]);
 
   // the agents offered are this agency's — a cross-agency agent is refused on the server anyway
+  // A 403 here is the agency-assignment rule, not a fault. Shown rather than swallowed: an empty
+  // Agent list with no explanation is indistinguishable from an agency that has no staff on file.
+  const [agentRefusal, setAgentRefusal] = useState<string | null>(null);
   useEffect(() => {
+    setAgentRefusal(null);
     if (!agency?.id) { setAgents([]); setAgent(null); return; }
     api.get<Opt[]>(`/agencies/${agency.id}/staff`)
       .then((r) => setAgents(Array.isArray(r.data) ? r.data : []))
-      .catch(() => setAgents([]));
+      .catch((e) => { setAgents([]); setAgentRefusal(refusalMsg(e)); });
   }, [agency?.id]);
 
   /** Switching type does not merely hide a field — it forgets what was in it. */
@@ -199,7 +203,8 @@ export default function AddVisitDialog({ open, agencyId, onCancel, onSaved }: Ad
                 options={agents} value={agent} disabled={!agency}
                 getOptionLabel={(o) => o.name ?? ''} isOptionEqualToValue={(a, b) => a.id === b.id}
                 onChange={(_, v) => setAgent(v)}
-                renderInput={(p) => <TextField {...p} size="small" label="Agent" helperText={agency ? undefined : 'Choose the agency first'} />}
+                renderInput={(p) => <TextField {...p} size="small" label="Agent"
+                  helperText={agentRefusal ?? (agency ? undefined : 'Choose the agency first')} />}
               />
             </Grid>
           )}
