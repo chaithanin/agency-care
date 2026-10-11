@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { mergeRoster, recordedAttendees, StaffRef } from '../utils/staffRoster';
 import {
   Autocomplete,
   Box,
@@ -479,12 +480,20 @@ function CheckedInSection({
    * The visit stays ONE visit — it simply appears in each of these people's reports too.
    */
   const [attendees, setAttendees] = useState<string[]>((plan.attendees ?? []).map((a: { employeeId: string }) => a.employeeId));
-  const [staff, setStaff] = useState<{ id: string; name: string; code: string }[]>([]);
+  /**
+   * `/employees` is admin/closer-only, so every salesperson writing a report was refused it and
+   * got an empty attendee picker. `options` answers for anyone signed in, but it leaves out
+   * resigned staff -- and this list is the Autocomplete's `value`, not just its `options`. Seeding
+   * it from the attendees the report already names means somebody who has since left cannot
+   * disappear from the field and be dropped by the next save. See `mergeRoster`.
+   */
+  const alreadyNamed = useMemo(() => recordedAttendees(plan.attendees), [plan.attendees]);
+  const [staff, setStaff] = useState<StaffRef[]>(alreadyNamed);
   useEffect(() => {
-    api.get<{ id: string; name: string; code: string }[]>('/employees')
-      .then((r) => setStaff(r.data ?? []))
-      .catch(() => setStaff([]));   // a missing list must not stop a report being written
-  }, []);
+    api.get<StaffRef[]>('/employees/options')
+      .then((r) => setStaff(mergeRoster(alreadyNamed, r.data ?? [])))
+      .catch(() => setStaff(alreadyNamed));   // keep the recorded attendees; never erase them
+  }, [alreadyNamed]);
   const [newLeads, setNewLeads] = useState<string>(plan.report?.newLeads != null ? String(plan.report.newLeads) : '');
   const [summary, setSummary] = useState(plan.report?.summary ?? '');
   const [conversation, setConversation] = useState(plan.report?.conversation ?? '');

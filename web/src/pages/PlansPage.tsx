@@ -250,7 +250,9 @@ export default function PlansPage() {
 
   useEffect(() => {
     api.get('/agencies').then((r) => setAgencies(r.data)).catch(() => {});
-    if (isManager) api.get('/employees').then((r) => setEmployees(r.data)).catch(() => {});
+    // `isManager` includes roles the admin/closer-only `/employees` refuses; `options` has the
+    // id/name/code the seller pickers show.
+    if (isManager) api.get('/employees/options').then((r) => setEmployees(r.data)).catch(() => {});
   }, [isManager]);
 
   useEffect(() => { loadPlans(); }, [dateFrom, dateTo, filterEmployees, filterAction, filterStatus]);

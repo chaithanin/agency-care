@@ -119,8 +119,10 @@ export default function OfficeVisitDialog({
   useEffect(() => {
     if (!open) return;
     searchAgencies('');
-    api.get<UserOpt[] | { users: UserOpt[] }>('/users?limit=200&active=true')
-      .then((r) => { const d = r.data as any; setUserOpts(Array.isArray(d) ? d : d?.users ?? []); })
+    // names-only picker list, callable by every signed-in user (`/users` is admin-only).
+    // This dialog opens from My Day, which is where the refusals were loudest: 37 in one day.
+    api.get<UserOpt[]>('/users/options')
+      .then((r) => setUserOpts(r.data ?? []))
       .catch(() => {});
   }, [open, searchAgencies]);
 

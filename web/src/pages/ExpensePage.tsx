@@ -68,7 +68,9 @@ export default function ExpensePage() {
 
   useEffect(() => {
     load();
-    if (isManager) api.get<{id:string;name:string;code:string}[]>('/employees').then(r => setEmployees(r.data ?? [])).catch(() => {});
+    // `isManager` includes roles the admin/closer-only `/employees` refuses; `options` has the
+    // id/name/code this dropdown shows.
+    if (isManager) api.get<{id:string;name:string;code:string}[]>('/employees/options').then(r => setEmployees(r.data ?? [])).catch(() => {});
   }, [filterStatus, filterFrom, filterTo]);
 
   const submit = async () => {

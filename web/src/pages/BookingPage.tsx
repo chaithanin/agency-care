@@ -40,6 +40,8 @@ interface Booking {
   projectName?: string | null; agencyId?: string | null;
 }
 interface AgencyOpt { id: string; name: string; code: string }
+// `/users/options` returns id + name only; the role filter is applied server-side.
+interface UserRef { id: string; name: string }
 const fmtB = (n?: number | null) => (n != null ? formatMoney(n) : '-');
 
 interface Unit { id: string; project: string; building?: string | null; floor?: string | null; room: string; roomType?: string | null; size?: string | null; view?: string | null; priceFQ?: number | null; priceTC?: number | null }
@@ -79,7 +81,7 @@ export default function BookingPage() {
   const [formErr, setFormErr] = useState('');
   const [fieldErr, setFieldErr] = useState<Record<string, string>>({});
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
-  const [users, setUsers] = useState<{ id: string; name: string; role: string }[]>([]);
+  const [users, setUsers] = useState<UserRef[]>([]);
   const [agencyOpts, setAgencyOpts] = useState<AgencyOpt[]>([]);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ ...emptyForm });
@@ -120,7 +122,11 @@ export default function BookingPage() {
   useRealtime('deals', load);
   useEffect(() => {
     api.get('/projects').then((r) => setProjects(r.data)).catch(() => {});
-    api.get('/users').then((r) => setUsers(Array.isArray(r.data) ? r.data : (r.data?.users ?? []))).catch(() => {});
+    // The only use of this list is the Sales/Closer dropdown, which filtered `u.role` in the
+    // browser — so it fetched the admin-only list and was refused. The filter moved to the server
+    // (`?role=`), which is why `role` is no longer needed in the payload.
+    api.get<UserRef[]>('/users/options', { params: { role: 'sales,closer' } })
+      .then((r) => setUsers(r.data ?? [])).catch(() => {});
   }, []);
   const searchAgency = (q: string) => {
     if (!q) return;
@@ -478,7 +484,7 @@ export default function BookingPage() {
             <Grid item xs={12} sm={6}>
               <TextField select size="small" fullWidth label="Sales" value={form.saleId} onChange={(e) => setForm((f) => ({ ...f, saleId: e.target.value }))}>
                 <MenuItem value="">—</MenuItem>
-                {users.filter((u) => ['sales', 'closer'].includes(u.role)).map((u) => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
+                {users.map((u) => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
               </TextField>
             </Grid>
             <Grid item xs={6} sm={3}><TextField size="small" fullWidth type="number" label="Booking Fee" inputProps={{ min: 0 }} {...fe('bookingFee')} value={form.bookingFee} onChange={(e) => setForm((f) => ({ ...f, bookingFee: e.target.value }))} /></Grid>

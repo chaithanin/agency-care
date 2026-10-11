@@ -33,11 +33,17 @@ export class UserController {
    * `@Roles()` (empty) overrides the class-level restriction → any authenticated user. That is the
    * same exposure `/employees/options` already has, and it is deliberately the narrowest thing that
    * answers the question: id and name of active accounts, no email, no role, no status.
+   *
+   * `role` (2026-10-11) narrows the list, e.g. `?role=sales,closer`. It exists because the pages
+   * still being refused fetched the admin-only list above purely to filter it on `u.role` in the
+   * browser — Bookings, Price List and the Appointments seller filter. Moving that filter here is
+   * what lets them stop asking for the full list. It is a filter only: `role` is still not
+   * returned, so what an external agency login can see is unchanged.
    */
   @Get('options')
   @Roles()
-  options() {
-    return this.service.options();
+  options(@Query('role') role?: string) {
+    return this.service.options(role);
   }
 
   // อัปโหลดรูปโปรไฟล์ → เก็บใน GCS (public) แล้วคืน url (ใช้ตอนสร้าง/แก้ user)
