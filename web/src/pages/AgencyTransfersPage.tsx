@@ -10,6 +10,7 @@ import { confirmAction } from '../components/confirm';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import ReasonDialog from '../components/ReasonDialog';
+import NewTransferRequestDialog from '../components/NewTransferRequestDialog';
 import { TableSkeleton } from '../components/Skeletons';
 import TablePager from '../components/TablePager';
 import { usePagination } from '../hooks/usePagination';
@@ -57,6 +58,8 @@ export default function AgencyTransfersPage() {
   useRealtime('agency-transfers', load);
 
   const [rejectId, setRejectId] = useState<string | null>(null);
+  // FR04: the page had no way to RAISE a request, only to approve one.
+  const [newOpen, setNewOpen] = useState(false);
 
   const run = async (id: string, action: 'approve' | 'reject' | 'cancel', note?: string) => {
     setBusy(id); setErr('');
@@ -81,7 +84,12 @@ export default function AgencyTransfersPage() {
 
   return (
     <Box>
-      <Typography variant="h5" fontWeight={800}>Agency Transfers</Typography>
+      <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap>
+        <Typography variant="h5" fontWeight={800}>Agency Transfers</Typography>
+        <Button variant="contained" startIcon={<SwapHorizIcon />} onClick={() => setNewOpen(true)}>
+          New request
+        </Button>
+      </Stack>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         Requests to move or share an agency between sellers. A manager approves; on approval the
         agency is reassigned automatically.
@@ -177,6 +185,12 @@ export default function AgencyTransfersPage() {
           <TablePager {...pg.pager} />
         </>)}
       </Paper>
+
+      <NewTransferRequestDialog
+        open={newOpen}
+        onClose={() => setNewOpen(false)}
+        onCreated={load}
+      />
 
       <ReasonDialog
         open={!!rejectId}

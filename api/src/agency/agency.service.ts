@@ -61,6 +61,52 @@ export class AgencyService {
     void this.ctnOutbox.enqueueAgencyEvent(type, toCtnAgencyData(agency));
   }
 
+  /**
+   * Agencies for a picker (FR04). See the controller for why this is not scoped to the caller.
+   *
+   * Searches the four things a person actually knows when they are looking for an agency: its
+   * name, its code, the alias it trades under, and a phone number. `GET /agencies` searches only
+   * name and code, which is the second half of the reported complaint - "search by agency name,
+   * alias or phone" could not be done because two of those three were not searched.
+   *
+   * A blank query returns the first page rather than everything, so the picker opens with
+   * something in it instead of looking broken.
+   */
+  async options(q?: string) {
+    const term = String(q ?? '').trim();
+    const where: Prisma.AgencyWhereInput = term
+      ? {
+          OR: [
+            { name: { contains: term, mode: 'insensitive' } },
+            { code: { contains: term, mode: 'insensitive' } },
+            { customerAlias: { contains: term, mode: 'insensitive' } },
+            { phone: { contains: term, mode: 'insensitive' } },
+          ],
+        }
+      : {};
+    const rows = await this.prisma.agency.findMany({
+      where,
+      orderBy: { name: 'asc' },
+      take: 30,
+      select: {
+        id: true, code: true, name: true, customerAlias: true,
+        assignments: {
+          where: { isActive: true },
+          select: { employee: { select: { id: true, name: true } } },
+          take: 1,
+        },
+      },
+    });
+    return rows.map((a) => ({
+      id: a.id,
+      code: a.code,
+      name: a.name,
+      alias: a.customerAlias,
+      ownerId: a.assignments[0]?.employee?.id ?? null,
+      ownerName: a.assignments[0]?.employee?.name ?? null,
+    }));
+  }
+
   async list(user: RequestUser, params: { zone?: string; status?: string; q?: string; limit?: number }) {
     const where: Prisma.AgencyWhereInput = {};
     if (params.zone) where.zone = params.zone;

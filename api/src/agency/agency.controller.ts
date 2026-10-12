@@ -140,6 +140,27 @@ export class AgencyController {
     return this.service.getContractExpiryAlerts();
   }
 
+  /**
+   * Agencies for a picker, searchable, NOT scoped to the caller's own book (FR04, 2026-10-12).
+   *
+   * `GET /agencies` deliberately shows a salesperson only the agencies assigned to them. That is
+   * right for every other screen and wrong for exactly one: asking for an agency you do not have.
+   * A transfer request could therefore never be raised for somebody else's agency, because the
+   * requester could not find it. This endpoint exists so that one flow can work.
+   *
+   * It is the narrowest thing that answers "which agency do you mean": id, code, name, and who
+   * holds it now - no phone, no address, no financial field, no score. The owner's name is
+   * included because the requester is asking to take it from that person and should see who that
+   * is before sending; the transfer list already shows the same name.
+   *
+   * MUST stay above `@Get(':id')`, or Nest matches 'options' as an agency id.
+   */
+  @Get('options')
+  @Roles()
+  options(@Query('q') q?: string) {
+    return this.service.options(q);
+  }
+
   @Roles('admin', 'closer')
   @Get('score/:id')
   calcScore(@Param('id') id: string) {
