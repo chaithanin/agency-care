@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { NotificationService } from '../notification/notification.service';
 import { WorkflowService } from './automation.service';
 import { CatchCron } from '../common/catch-cron';
+import { tallyByAssignee } from './task-reminders.rules';
 
 /**
  * Time-based workflows (WF5 reminders + WF6/WF13 escalation).
@@ -61,8 +62,13 @@ export class WorkflowScheduler {
   @CatchCron()
   async remind1300() {
     if (!this.enabled || !(await this.gate.isOn('followup_reminders'))) return;
-    const g = await this.prisma.task.groupBy({ by: ['assignedToId'], where: { status: { in: ['pending', 'in_progress'] as never }, dueDate: { lte: this.day(0) } }, _count: { _all: true } });
-    await this.notifyEmp(g.map((t) => ({ empId: t.assignedToId, n: t._count._all })), (n) => ['📋 Pending tasks', `You have ${n} pending task(s)`], '/management/my-tasks');
+    // FR08 — co-assignees are reminded too, not only the primary. groupBy cannot group by an
+    // array column, so the tasks are read and tallied. See task-reminders.rules.ts.
+    const rows = await this.prisma.task.findMany({
+      where: { status: { in: ['pending', 'in_progress'] as never }, dueDate: { lte: this.day(0) } },
+      select: { assignedToId: true, assigneeIds: true }, take: 5000,
+    });
+    await this.notifyEmp(tallyByAssignee(rows), (n) => ['📋 Pending tasks', `You have ${n} pending task(s)`], '/management/my-tasks');
   }
 
   // WF5 · 16:00 — upcoming follow-up (tomorrow)
@@ -79,8 +85,12 @@ export class WorkflowScheduler {
   @CatchCron()
   async remind1800() {
     if (!this.enabled || !(await this.gate.isOn('followup_reminders'))) return;
-    const g = await this.prisma.task.groupBy({ by: ['assignedToId'], where: { status: { in: ['pending', 'in_progress'] as never }, dueDate: { gte: this.day(0), lt: this.day(1) } }, _count: { _all: true } });
-    await this.notifyEmp(g.map((t) => ({ empId: t.assignedToId, n: t._count._all })), (n) => ['🌙 Incomplete tasks today', `${n} task(s) still open today`], '/management/my-tasks');
+    // FR08 — same as 13:00: everyone responsible, not only the primary assignee.
+    const rows = await this.prisma.task.findMany({
+      where: { status: { in: ['pending', 'in_progress'] as never }, dueDate: { gte: this.day(0), lt: this.day(1) } },
+      select: { assignedToId: true, assigneeIds: true }, take: 5000,
+    });
+    await this.notifyEmp(tallyByAssignee(rows), (n) => ['🌙 Incomplete tasks today', `${n} task(s) still open today`], '/management/my-tasks');
   }
 
   // WF6/WF13 · 09:00 — overdue follow-up escalation (fires once per threshold day: 1/3/5/7)

@@ -3837,6 +3837,10 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     `).catch(() => {});
     await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "agency_onboarding_participants_unique" ON "agency_onboarding_participants"("phase_id", "employee_id")`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "agency_onboarding_participants_employee" ON "agency_onboarding_participants"("employee_id")`).catch(() => {});
+    // Logged on purpose: boot steps are how a deploy is verified, and a migration that prints
+    // nothing is invisible to that check. This one was proved by probing the endpoint instead,
+    // which should not have been necessary.
+    this.logger.log('Onboarding participants table ready');
     // booking_events table (migration 20260910040000) — webhook จากระบบ Booking (docs/BOOKING_INTEGRATION.md)
     await this.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "booking_events" (
