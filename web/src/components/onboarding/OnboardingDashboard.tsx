@@ -202,6 +202,7 @@ function AgencyCard({ row, onOpen }: { row: OnbListItem; onOpen: (id: string) =>
           <Typography variant="subtitle1" fontWeight={800} noWrap>{row.agencyName}</Typography>
           <Typography variant="caption" color="text.secondary">
             {row.agencyCode} · Assigned: {row.employeeName || '—'}
+            {!!row.participantNames?.length && ` · with ${row.participantNames.join(', ')}`}
           </Typography>
         </Box>
         <Chip size="small" color={statusColor(row.status)} label={statusLabel(row.status)} />

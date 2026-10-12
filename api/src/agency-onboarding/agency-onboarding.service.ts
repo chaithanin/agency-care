@@ -12,7 +12,7 @@ import {
   OnboardingActor, assertCan, can, capabilities, resolveOnboardingRole,
 } from './onboarding-permissions';
 import {
-  ParticipantRow, normaliseParticipants, participantCountError,
+  ParticipantRow, appearsInHistoryOf, normaliseParticipants, participantCountError,
 } from './onboarding-participants.rules';
 
 /** entity ที่ใช้ใน audit_logs — ตัวนับ Waiting Agency อ่านจากที่นี่ */
@@ -156,9 +156,21 @@ export class AgencyOnboardingService {
     actor: OnboardingActor,
     opts: { status?: string; sellerId?: string; phase?: string; q?: string; from?: string; to?: string } = {},
   ) {
-    const rows = await this.prisma.agencyOnboardingPhase.findMany({ orderBy: { updatedAt: 'desc' } });
+    const rows = await this.prisma.agencyOnboardingPhase.findMany({
+      orderBy: { updatedAt: 'desc' },
+      // FR13 — an onboarding belongs to its primary seller AND to everyone who took part, so the
+      // per-person filter below needs both. Without this a participant filtering by their own
+      // name sees an empty dashboard for a session they ran.
+      include: { participants: { select: { employeeId: true } } },
+    });
     const agencyIds = rows.map((r) => r.agencyId);
-    const empIds = rows.map((r) => r.employeeId).filter(Boolean) as string[];
+    const empIds = [
+      ...rows.map((r) => r.employeeId).filter(Boolean) as string[],
+      // `?? []` on purpose: the relation is requested by the `include` above, but several
+      // callers and test doubles hand back a bare phase row, and a missing relation must not
+      // take the whole dashboard down over a list that is empty in almost every case.
+      ...rows.flatMap((r) => (r.participants ?? []).map((p) => p.employeeId)),
+    ];
 
     const [agencies, emps, docs, banks, lastMap] = await Promise.all([
       this.prisma.agency.findMany({
@@ -203,6 +215,9 @@ export class AgencyOnboardingService {
         agencyCode: agency.code,
         employeeId: r.employeeId,
         employeeName: r.employeeId ? eMap.get(r.employeeId) ?? '' : '',
+        // FR13 — the others who took part. One onboarding, shown to each of them.
+        participantIds: (r.participants ?? []).map((p) => p.employeeId),
+        participantNames: (r.participants ?? []).map((p) => eMap.get(p.employeeId) ?? '').filter(Boolean),
         status,
         phase,
         phaseName: ONBOARDING_PHASES.find((p) => p.no === phase)?.name ?? '',
@@ -225,7 +240,15 @@ export class AgencyOnboardingService {
     };
 
     if (opts.status) items = items.filter((i) => i.status === opts.status);
-    if (opts.sellerId) items = items.filter((i) => i.employeeId === opts.sellerId);
+    // FR13 — "mine" means the ones I lead plus the ones I took part in. The rule lives in
+    // onboarding-participants.rules.ts so the dashboard and any later query cannot disagree.
+    if (opts.sellerId) {
+      const who = opts.sellerId;
+      items = items.filter((i) => appearsInHistoryOf(who, {
+        employeeId: i.employeeId,
+        participants: i.participantIds.map((employeeId) => ({ employeeId })),
+      }));
+    }
     if (opts.phase) items = items.filter((i) => String(i.phase) === opts.phase);
     if (opts.q) {
       const q = opts.q.toLowerCase();
