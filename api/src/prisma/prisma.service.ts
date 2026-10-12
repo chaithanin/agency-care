@@ -3812,6 +3812,31 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     `).catch(() => {});
     await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "social_oauth_states_state" ON "social_oauth_states"("state")`).catch(() => {});
     await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "social_oauth_states_expires" ON "social_oauth_states"("expires_at")`).catch(() => {});
+    /**
+     * agency_onboarding_participants (FR13, 2026-10-12) — the other sellers on one onboarding.
+     *
+     * Same shape as visit_attendees, because it is the same rule: an onboarding run by three
+     * people is ONE onboarding with three participants. The primary responsible seller stays on
+     * agency_onboarding_phases.employee_id and is never stored here. Attached to the 7-phase
+     * table behind /agency-onboarding, which is the one the Onboarding menu opens - not the older
+     * agency_onboardings table, which is still in the code but is not routed to any page.
+     *
+     * Additive only: no existing row is touched, and an onboarding with no participants behaves
+     * exactly as it did before.
+     */
+    await this.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "agency_onboarding_participants" (
+        "id" TEXT NOT NULL,
+        "phase_id" TEXT NOT NULL,
+        "employee_id" TEXT NOT NULL,
+        "role" TEXT,
+        "added_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "agency_onboarding_participants_pkey" PRIMARY KEY ("id")
+      )
+    `).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "agency_onboarding_participants_unique" ON "agency_onboarding_participants"("phase_id", "employee_id")`).catch(() => {});
+    await this.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "agency_onboarding_participants_employee" ON "agency_onboarding_participants"("employee_id")`).catch(() => {});
     // booking_events table (migration 20260910040000) — webhook จากระบบ Booking (docs/BOOKING_INTEGRATION.md)
     await this.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "booking_events" (
