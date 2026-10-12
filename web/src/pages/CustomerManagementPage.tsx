@@ -620,16 +620,16 @@ export default function CustomerManagementPage() {
                     </TableCell>}
                     {show('photos') && <TableCell align="center">
                       {isAgencyRow(r) ? <Typography variant="caption" color="text.disabled">—</Typography> : (r.photoCount ?? 0) > 0 ? (
-                        <Tooltip title={`${r.photoCount} photo${r.photoCount === 1 ? '' : 's'} — open Photo Evidence`}>
+                        <Tooltip title={`${r.photoCount} photo${r.photoCount === 1 ? '' : 's'} — open Photo report`}>
                           <Chip size="small" variant="outlined" icon={<PhotoCameraRoundedIcon sx={{ fontSize: 14 }} />} label={r.photoCount}
-                            aria-label={`${r.photoCount} photo${r.photoCount === 1 ? '' : 's'} for ${r.name}, open Photo Evidence`}
-                            onClick={(e) => { e.stopPropagation(); navigate(`/customers/${r.id}?tab=${encodeURIComponent('Photo Evidence')}`); }}
+                            aria-label={`${r.photoCount} photo${r.photoCount === 1 ? '' : 's'} for ${r.name}, open Photo report`}
+                            onClick={(e) => { e.stopPropagation(); navigate(`/customers/${r.id}?tab=${encodeURIComponent('Photo report')}`); }}
                             sx={{ height: 20, fontSize: 11, cursor: 'pointer' }} />
                         </Tooltip>
                       ) : (
-                        <Tooltip title="No photos yet — open Photo Evidence to add one">
+                        <Tooltip title="No photos yet — open Photo report to add one">
                           <Typography variant="caption" color="text.disabled" sx={{ cursor: 'pointer' }}
-                            onClick={(e) => { e.stopPropagation(); navigate(`/customers/${r.id}?tab=${encodeURIComponent('Photo Evidence')}`); }}>—</Typography>
+                            onClick={(e) => { e.stopPropagation(); navigate(`/customers/${r.id}?tab=${encodeURIComponent('Photo report')}`); }}>—</Typography>
                         </Tooltip>
                       )}
                     </TableCell>}
