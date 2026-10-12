@@ -253,7 +253,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/workflows', label: 'Workflow', icon: <AccountTreeRoundedIcon /> },
       { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
       { to: '/pr', label: 'PR Tracking', icon: <ReceiptLongRoundedIcon /> },
-      { to: '/docs', label: 'Documents', icon: <FolderSpecialRoundedIcon /> },
+      { to: '/docs', label: 'Signed Forms', icon: <FolderSpecialRoundedIcon /> },
       { to: '/expenses', label: 'Expenses', icon: <ReceiptLongRoundedIcon /> },
     ] },
     { key: 'reports', label: 'Reports', visible: isSupportManagerUp, items: [
@@ -341,7 +341,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/regulations', label: 'Rules & Regulations', icon: <MenuBookRoundedIcon /> },
     { to: '/help-requests', label: 'Help Requests', icon: <HelpOutlineRoundedIcon /> },
     { to: '/tasks', label: 'Task', icon: <AssignmentRoundedIcon /> },
-    { to: '/docs', label: 'Documents', icon: <FolderSpecialRoundedIcon /> },
+    { to: '/docs', label: 'Signed Forms', icon: <FolderSpecialRoundedIcon /> },
     { to: '/venio', label: 'Venio (previous data)', icon: <HandshakeRoundedIcon /> },
     { to: '/leave', label: t('nav.leave'), icon: <BeachAccessRoundedIcon /> },
     { to: '/social', label: 'Social Media', icon: <CampaignRoundedIcon sx={{ color: '#1877F2' }} /> },

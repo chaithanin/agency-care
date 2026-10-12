@@ -192,9 +192,9 @@ export default function DocDetailPage() {
       {/* Header */}
       <Box display="flex" justifyContent="space-between" alignItems="flex-start" mb={3}>
         <Box display="flex" alignItems="center" gap={1}>
-          <Tooltip title="Back to Documents"><IconButton aria-label="Back to Documents" onClick={() => navigate('/docs')}><ArrowBack /></IconButton></Tooltip>
+          <Tooltip title="Back to Signed Forms"><IconButton aria-label="Back to Signed Forms" onClick={() => navigate('/docs')}><ArrowBack /></IconButton></Tooltip>
           <Box>
-            <PageBreadcrumbs items={[{ label: 'Documents', to: '/docs' }, { label: doc.docNumber ?? doc.id.slice(0, 12) }]} />
+            <PageBreadcrumbs items={[{ label: 'Signed Forms', to: '/docs' }, { label: doc.docNumber ?? doc.id.slice(0, 12) }]} />
             <Typography variant="h5" fontWeight={700}>{doc.docNumber ?? doc.id.slice(0, 12)}</Typography>
             <Typography variant="body2" color="text.secondary">{DOC_TITLE[doc.docType]} · V{doc.version} · {MONTH_TH[doc.month]} {doc.year}</Typography>
           </Box>
