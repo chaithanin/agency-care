@@ -45,8 +45,8 @@ function sourceDisplay(c: any): string {
 const PIPELINE = ['lead', 'prospect', 'customer'];
 const PIPELINE_LABEL: Record<string, string> = { lead: 'Lead', prospect: 'Prospect', customer: 'Customer' };
 // tabs implemented now vs planned (kept visible so the structure matches the spec)
-const TABS = ['Home', 'General Note', 'Office Visit Reports', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'Photo Evidence', 'Activity', 'Quotation', 'Sales Order', 'Contract'];
-const IMPLEMENTED = new Set(['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'General Note', 'Photo Evidence', 'Activity', 'Office Visit Reports', 'Conversations', 'Quotation', 'Sales Order', 'Contract']);
+const TABS = ['Home', 'General Note', 'Office Visit Reports', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'Photo report', 'Activity', 'Quotation', 'Sales Order', 'Contract'];
+const IMPLEMENTED = new Set(['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'General Note', 'Photo report', 'Activity', 'Office Visit Reports', 'Conversations', 'Quotation', 'Sales Order', 'Contract']);
 // map tab name → generic record kind (Quotation/Sales Order use the custom QuotationTab)
 const TAB_KIND: Record<string, string> = { Contact: 'contact', Address: 'address', Deal: 'deal', Task: 'task', 'General Note': 'conversation', Contract: 'contract' };
 const QUOTE_KIND: Record<string, string> = { Quotation: 'quotation', 'Sales Order': 'sales_order' };
@@ -63,7 +63,15 @@ export default function CustomerDetailPage() {
   // respond.io Conversations tab is manager-only (matches the Communication menu + server @Roles).
   const isManager = ['admin', 'manager', 'super_admin'].includes(user?.role ?? '');
   const visibleTabs = isManager ? [...TABS, 'Conversations'] : TABS;
-  const initialTab = visibleTabs.includes(searchParams.get('tab') || '') ? (searchParams.get('tab') as string) : 'Home';
+  /**
+   * `?tab=` carries the tab's own label, so renaming one would break every link already sent
+   * (FR26, 2026-10-12: "Photo Evidence" became "Photo report"). Old names are mapped rather
+   * than dropped - a stale link lands on the right tab instead of silently falling back to Home.
+   */
+  const LEGACY_TAB: Record<string, string> = { 'Photo Evidence': 'Photo report' };
+  const askedTab = searchParams.get('tab') || '';
+  const resolvedTab = LEGACY_TAB[askedTab] ?? askedTab;
+  const initialTab = visibleTabs.includes(resolvedTab) ? resolvedTab : 'Home';
   const [tab, setTab] = useState(initialTab);
   const [editOpen, setEditOpen] = useState(false);
   const [convertOpen, setConvertOpen] = useState(false);
@@ -207,7 +215,7 @@ export default function CustomerDetailPage() {
                 <CustomerRecords customerId={c.id} kind={TAB_KIND[tab]} />
               </Box>
             )}
-            {tab === 'Photo Evidence' && <LeadPhotosTab leadId={c.id} />}
+            {tab === 'Photo report' && <LeadPhotosTab leadId={c.id} />}
             {tab === 'Office Visit Reports' && <OfficeVisitReportsTab leadId={c.id} />}
             {tab === 'Conversations' && <LeadConversationsTab leadId={c.id} />}
             {QUOTE_KIND[tab] && <QuotationTab customerId={c.id} kind={QUOTE_KIND[tab]} />}

@@ -179,6 +179,21 @@ export default function SellerPerformancePage() {
     return result;
   }, [data?.leaderboard, searchQuery]);
 
+  /**
+   * The same query narrows the seller selector at the top of the page (FR26).
+   *
+   * The selected seller's own chip is always kept, even when it does not match: their figures are
+   * what the rest of the page is showing, so removing the chip would leave the page describing
+   * somebody who is no longer on screen anywhere.
+   */
+  const visibleSellers = useMemo(() => {
+    const all = data?.sellers ?? [];
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return all;
+    const selectedId = data?.selected?.id;
+    return all.filter((s) => s.id === selectedId || s.name.toLowerCase().includes(q));
+  }, [data?.sellers, data?.selected?.id, searchQuery]);
+
   const hasActiveFilters = searchQuery.trim() !== '' || startDate !== '' || endDate !== '';
 
   const handleResetFilters = () => {
@@ -202,12 +217,28 @@ export default function SellerPerformancePage() {
           <Typography variant="h5" fontWeight={700}>{t('page.sellerPerf')}</Typography>
           <Typography variant="caption" color="text.secondary">{t('sp.sub')}</Typography>
         </Box>
-        <PdfExportButton targetRef={pdfRef} filename={`seller-${data.selected?.name ?? 'performance'}.pdf`} />
+        <Stack direction="row" spacing={1} alignItems="center">
+          {/*
+            FR26 (2026-10-12): this search used to sit roughly 200 lines down the page, below every
+            KPI card, where it filtered only the comparison table. A page whose job is "find a
+            seller" hid its own find. It now sits with the title and filters BOTH the selector
+            below and that table, from the one piece of state.
+          */}
+          <TextField
+            size="small"
+            placeholder="Search seller name…"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            inputProps={{ 'aria-label': 'Search seller name' }}
+            sx={{ minWidth: { xs: 160, sm: 240 } }}
+          />
+          <PdfExportButton targetRef={pdfRef} filename={`seller-${data.selected?.name ?? 'performance'}.pdf`} />
+        </Stack>
       </Stack>
 
       {/* seller selector */}
       <Stack direction="row" spacing={1} sx={{ overflowX: 'auto', py: 2 }}>
-        {data.sellers.map((s) => {
+        {visibleSellers.map((s) => {
           const on = s.id === data.selected!.id;
           return (
             <Chip
@@ -412,13 +443,8 @@ export default function SellerPerformancePage() {
 
           {/* Filter controls */}
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} mb={2}>
-            <TextField
-              size="small"
-              placeholder="Search seller name..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              sx={{ flex: 1, minWidth: 200 }}
-            />
+            {/* The name search moved to the page header (FR26). The date range stays here, beside
+                the table it narrows. One search box, not two. */}
             <TextField
               size="small"
               type="date"

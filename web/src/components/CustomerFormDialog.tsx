@@ -290,7 +290,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
   /** Deleting one that is already saved — anyone who can edit the customer may (owner, 2026-09-28). */
   const deleteSaved = async (photo: LeadPhoto) => {
     const ok = await confirmAction({
-      title: 'Delete this photo?', message: "It is removed from this customer's Photo Evidence. This can't be undone.",
+      title: 'Delete this photo?', message: "It is removed from this customer's Photo report. This can't be undone.",
       confirmLabel: 'Delete', destructive: true,
     });
     if (!ok) return;
@@ -528,7 +528,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
             placeholder="Add a note about this lead — shared with the team in the General Note thread…" />
 
           {/* Photo Evidence — e.g. SNS conversation screenshots. Stored privately; shown in the lead's Photo Evidence tab. */}
-          <Divider textAlign="left"><Typography variant="caption">Photo Evidence</Typography></Divider>
+          <Divider textAlign="left"><Typography variant="caption">Photo report</Typography></Divider>
           <Box>
             <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
               <Button size="small" variant="outlined" startIcon={<AddPhotoAlternateIcon />}

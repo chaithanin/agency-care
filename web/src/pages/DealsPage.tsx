@@ -1438,7 +1438,7 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
         await createLeadPhotoRecord(form.leadId, { ...up, uploadedByName: user?.name });
         n++;
       }
-      if (n) setPhotoMsg(`${n} photo${n > 1 ? 's' : ''} saved to the customer's Photo Evidence.`);
+      if (n) setPhotoMsg(`${n} photo${n > 1 ? 's' : ''} saved to the customer's Photo report.`);
     } catch (err) { setPhotoMsg(errMsg(err)); } finally { setPhotoBusy(false); }
   };
 
@@ -1735,7 +1735,7 @@ function DealDetail({ id, isManager, agencies, owners, stages, onClose, onSaved 
                   Upload evidence photo
                 </Button>
                 <Typography variant="caption" color="text.secondary" sx={{ ml: 1 }}>
-                  {!form.leadId ? 'Link a customer to attach photos' : "Saved to the customer's Photo Evidence (JPG / PNG / WEBP, up to 2 MB)"}
+                  {!form.leadId ? 'Link a customer to attach photos' : "Saved to the customer's Photo report (JPG / PNG / WEBP, up to 2 MB)"}
                 </Typography>
                 {photoMsg && <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>{photoMsg}</Typography>}
               </Box>
