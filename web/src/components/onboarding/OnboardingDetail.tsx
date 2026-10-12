@@ -16,6 +16,7 @@ import { formatDate as fmtDate, formatDateTime as fmtDateTime, formatMoney } fro
 import LoadError from '../LoadError';
 import ReasonDialog from '../ReasonDialog';
 import { errText } from './OnboardingDashboard';
+import OnboardingParticipants from './OnboardingParticipants';
 import {
   ACTIVITY_TYPES, AGREEMENT_STAGES, OnbActivity,
   OnbAuditRow, OnbChecklistItem, OnbDetail, statusBarColor, statusTextColor,
@@ -76,6 +77,14 @@ export default function OnboardingDetail({ agencyId, onBack }: { agencyId: strin
           <Typography variant="caption" color="text.secondary">
             {String(d.agency.code ?? '')} · Assigned: {d.seller?.name || '—'} · Last activity {fmtDateTime(d.lastActivityAt)}
           </Typography>
+          {/* FR13 — who else took part. Sits under the primary seller so the two read together. */}
+          <OnboardingParticipants
+            agencyId={agencyId}
+            participants={d.participants ?? []}
+            primarySellerId={d.seller?.id ?? null}
+            canEdit={!!d.can?.reassign}
+            onSaved={load}
+          />
         </Box>
         <Chip color={statusColor(d.status)} label={statusLabel(d.status)} />
       </Stack>
