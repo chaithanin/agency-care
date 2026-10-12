@@ -96,6 +96,12 @@ export interface OnbDocument {
   canVerify: boolean;
 }
 
+export interface OnbParticipant {
+  employeeId: string;
+  role: string | null;
+  employee: { id: string; name: string; code: string } | null;
+}
+
 export interface OnbDetail {
   agency: Record<string, unknown> & { id: string; code: string; name: string };
   started: boolean;
@@ -105,6 +111,8 @@ export interface OnbDetail {
   lastActivityAt: string | null;
   completedAt: string | null;
   seller: { id: string; name: string } | null;
+  /** FR13 — the other sellers who took part. One onboarding, several people. */
+  participants: OnbParticipant[];
   data: Record<string, Record<string, unknown>>;
   checklist: OnbChecklistItem[];
   documents: OnbDocument[];
