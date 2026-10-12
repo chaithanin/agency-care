@@ -239,6 +239,7 @@ model Employee {
   visitPlans          VisitPlan[]
   /// Visits this person attended that somebody else owns (owner, 2026-10-05).
   visitsAttended      VisitAttendee[]
+  onboardingsJoined   AgencyOnboardingParticipant[]
   checkins            VisitCheckin[]
   monthlyPlans        MonthlyPlan[]
   kpiTargets          KpiTarget[]
@@ -4189,8 +4190,37 @@ model AgencyOnboardingPhase {
   createdAt     DateTime  @default(now()) @map("created_at")
   updatedAt     DateTime  @updatedAt @map("updated_at")
 
+  participants AgencyOnboardingParticipant[] // FR13 — คนอื่นที่ร่วม onboarding ครั้งนี้
+
   @@index([employeeId])
   @@map("agency_onboarding_phases")
+}
+
+/// Sellers who took part in an onboarding besides the primary responsible one (FR13, 2026-10-12).
+///
+/// Deliberately the same shape as VisitAttendee, because it is the same rule: an onboarding run by
+/// three people is ONE onboarding with three participants, never three onboardings. The primary
+/// responsible seller stays on AgencyOnboardingPhase.employeeId and is never stored here.
+///
+/// Attached to AgencyOnboardingPhase, NOT AgencyOnboarding. There are two onboarding tables: the
+/// 7-phase one behind /agency-onboarding, which is what the Onboarding menu item opens, and an
+/// older checklist one behind /onboardings, which is still in the code but is not routed.
+model AgencyOnboardingParticipant {
+  id         String   @id @default(cuid())
+  phaseId    String   @map("phase_id")
+  employeeId String   @map("employee_id")
+  /// What they were there as, when it is worth saying: manager, closer, support. Free text.
+  role       String?
+  addedById  String?  @map("added_by_id")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  phase    AgencyOnboardingPhase @relation(fields: [phaseId], references: [id], onDelete: Cascade)
+  employee Employee              @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  /// One row per other person, at most once. The primary seller is never here.
+  @@unique([phaseId, employeeId])
+  @@index([employeeId])
+  @@map("agency_onboarding_participants")
 }
 
 model AgencyOnboardingDocument {

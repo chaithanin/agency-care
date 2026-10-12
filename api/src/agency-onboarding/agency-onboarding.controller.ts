@@ -79,6 +79,16 @@ export class AgencyOnboardingController {
     return this.svc.assignSeller(await this.svc.actorOf(user), agencyId, body?.employeeId ?? null);
   }
 
+  /** FR13 - the other sellers who took part. Replaces the whole list. */
+  @Patch(':agencyId/participants')
+  async participants(
+    @CurrentUser() user: RequestUser,
+    @Param('agencyId') agencyId: string,
+    @Body() body: { participants?: { employeeId: string; role?: string | null }[] },
+  ) {
+    return this.svc.setParticipants(await this.svc.actorOf(user), agencyId, body?.participants);
+  }
+
   @Patch(':agencyId/checklist')
   async checklist(
     @CurrentUser() user: RequestUser,
