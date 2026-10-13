@@ -48,6 +48,56 @@ export function eventLabel(e: TimelineEvent): { title: string; detail: string; c
   }
 }
 
+/**
+ * Where a timeline entry opens, or null when it has nowhere to go (FR14).
+ *
+ * The acceptance is "opening the same visit from calendar, feed or agency history displays the
+ * same record", and agency history was the one of the three that could not open anything at all -
+ * every entry was inert. The ids were already in the payload (`metadata.planId`,
+ * `metadata.visitId`); nothing used them.
+ *
+ * It returns a route, not a handler, so every caller reaches the SAME record by the same path:
+ * `/visits/:id` is the shared detail view the calendar, My Day, Plans, Matrix and the report list
+ * all already use.
+ *
+ * Only the two visit kinds resolve today. The rest return null on purpose and render as they
+ * always have - a link that goes nowhere is worse than no link, because it reads as a broken page
+ * rather than as an entry with no detail view.
+ */
+export function eventHref(e: TimelineEvent): string | null {
+  const m = e.metadata ?? {};
+  const id = (v: unknown) => {
+    const s = String(v ?? '').trim();
+    return s.length ? s : null;
+  };
+  switch (e.type) {
+    case 'visit': {
+      const planId = id(m.planId);
+      return planId ? `/visits/${encodeURIComponent(planId)}` : null;
+    }
+    case 'office_visit': {
+      // Office visits have no route of their own; the list page opens one from `?open=`.
+      const visitId = id(m.visitId);
+      return visitId ? `/office-visits?open=${encodeURIComponent(visitId)}` : null;
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * What the seller SAID they were going for, versus what they reported doing (FR14).
+ *
+ * `plannedPurpose` is set at the Plan stage before leaving; `purposes` comes from the report
+ * afterwards. A visit with no report yet has the first and not the second, which is exactly the
+ * case the timeline used to render as a visit with no purpose at all.
+ */
+export function plannedVsActual(e: TimelineEvent): { planned: string[]; actual: string[] } {
+  const m = e.metadata ?? {};
+  const list = (v: unknown) => (Array.isArray(v) ? v.map((x) => String(x ?? '').trim()).filter(Boolean) : []);
+  return { planned: list(m.plannedPurpose), actual: list(m.purposes) };
+}
+
 // Filter options for the Agency History view
 export const TIMELINE_TYPES: { key: string; label: string }[] = [
   { key: 'created', label: 'Created' },

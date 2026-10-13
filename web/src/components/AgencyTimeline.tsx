@@ -10,7 +10,9 @@ import { formatDateTime } from '../utils/format';
 import EmptyState from './EmptyState';
 import LoadError from './LoadError';
 import { ListSkeleton } from './Skeletons';
-import { eventLabel, TIMELINE_TYPES, type TimelineEvent } from '../utils/timelineEvents';
+import { Link as RouterLink } from 'react-router-dom';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import { eventLabel, eventHref, plannedVsActual, TIMELINE_TYPES, type TimelineEvent } from '../utils/timelineEvents';
 
 interface Emp { id: string; name: string }
 
@@ -125,14 +127,50 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
                * because a history is for scanning, not for viewing one photo at a time.
                */
               const photos = (e.metadata?.photos ?? []) as { id: string; url: string; caption?: string | null }[];
+              // FR14 - the same record, reachable from here too. Null for the entry kinds that
+              // have no detail view; those render exactly as they always have.
+              const href = eventHref(e);
+              const { planned, actual } = plannedVsActual(e);
+              const participants = (e.metadata?.participants ?? []) as string[];
               return (
                 <Box key={i} sx={{ position: 'relative', pl: 2 }}>
                   <Box sx={{ position: 'absolute', left: -1.5, top: 4, width: 11, height: 11, borderRadius: '50%', bgcolor: color, border: '2px solid', borderColor: 'background.paper' }} />
                   <Paper variant="outlined" sx={{ p: 1.25, borderLeft: `4px solid ${color}` }}>
                     <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                       <Box sx={{ minWidth: 0 }}>
-                        <Typography variant="body2" fontWeight={700}>{title}</Typography>
+                        {href ? (
+                          <Typography
+                            component={RouterLink}
+                            to={href}
+                            variant="body2"
+                            fontWeight={700}
+                            sx={{ color: 'primary.main', textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}
+                          >
+                            {title}
+                            <OpenInNewIcon sx={{ fontSize: 13, ml: 0.4, verticalAlign: 'middle' }} />
+                          </Typography>
+                        ) : (
+                          <Typography variant="body2" fontWeight={700}>{title}</Typography>
+                        )}
                         {detail && <Typography variant="caption" color="text.secondary">{detail}</Typography>}
+                        {/* FR14 - planned purpose and what was reported are different claims and
+                            are labelled as such. Planned shows even with no report yet, which is
+                            the case this timeline used to render as "no purpose". */}
+                        {planned.length > 0 && (
+                          <Typography variant="caption" color="text.secondary" display="block">
+                            Planned purpose: {planned.join(', ')}
+                          </Typography>
+                        )}
+                        {actual.length > 0 && (
+                          <Typography variant="caption" color="text.secondary" display="block">
+                            Reported: {actual.join(', ')}
+                          </Typography>
+                        )}
+                        {participants.length > 0 && (
+                          <Typography variant="caption" color="text.secondary" display="block">
+                            Participants: {participants.join(', ')}
+                          </Typography>
+                        )}
                       </Box>
                       <Box sx={{ textAlign: 'right', flexShrink: 0 }}>
                         <Typography variant="caption" color="text.secondary" display="block">{formatDateTime(e.date)}</Typography>
