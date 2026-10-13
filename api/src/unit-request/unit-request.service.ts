@@ -60,11 +60,27 @@ export class UnitRequestService {
     else if (params.scope === 'assigned') where.closerId = user.id;
     else if (!isManager) where.OR = [{ requestedById: user.id }, { closerId: user.id }];
     const rows = await this.prisma.unitRequest.findMany({ where, orderBy: { createdAt: 'desc' }, take: 300 });
-    // resolve ชื่อ sales/closer
+    // resolve the names of the sales person and the closer
     const ids = [...new Set(rows.flatMap((r) => [r.requestedById, r.closerId]).filter(Boolean) as string[])];
     const users = ids.length ? await this.prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [];
     const nameById = new Map(users.map((u) => [u.id, u.name]));
-    return rows.map((r) => ({ ...r, requestedByName: nameById.get(r.requestedById ?? '') ?? null, closerName: nameById.get(r.closerId ?? '') ?? null }));
+    /**
+     * FR02 - the agency's CURRENT name.
+     *
+     * `agencyName` is copied onto the row when the request is raised, so renaming an agency left
+     * every request already on the list showing the old name. The live name wins; the copy is kept
+     * only as a fallback for a row with no agency linked, where a name was typed in by hand and
+     * there is nothing to resolve it against.
+     */
+    const agIds = [...new Set(rows.map((r) => r.agencyId).filter(Boolean) as string[])];
+    const ags = agIds.length ? await this.prisma.agency.findMany({ where: { id: { in: agIds } }, select: { id: true, name: true } }) : [];
+    const agName = new Map(ags.map((a) => [a.id, a.name]));
+    return rows.map((r) => ({
+      ...r,
+      agencyName: (r.agencyId ? agName.get(r.agencyId) : null) || r.agencyName || null,
+      requestedByName: nameById.get(r.requestedById ?? '') ?? null,
+      closerName: nameById.get(r.closerId ?? '') ?? null,
+    }));
   }
 
   async assignCloser(id: string, closerId: string) {

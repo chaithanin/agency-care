@@ -413,8 +413,15 @@ export class CustomerLeadService {
       }).catch(() => [] as any[]),
     ]);
 
-    // ชื่อ agency ของ walk-in/booking ที่เก็บแค่ id
-    const agIds = [...new Set([...walkIns, ...bookings, ...unitReqs].map((x: any) => x.agencyId).filter(Boolean))] as string[];
+    /**
+     * FR02 — the agency's CURRENT name, resolved from its id.
+     *
+     * `leads` was missing from this set, so a CustomerLead could only ever fall back to the
+     * `agency_name` copied onto it when it was created. Renaming an agency left every one of those
+     * rows showing the old name, which is exactly what "updating an agency name changes every
+     * related page" is about.
+     */
+    const agIds = [...new Set([...leads, ...walkIns, ...bookings, ...unitReqs].map((x: any) => x.agencyId).filter(Boolean))] as string[];
     const ags = agIds.length ? await this.prisma.agency.findMany({ where: { id: { in: agIds } }, select: { id: true, name: true } }) : [];
     const agName = new Map(ags.map((a) => [a.id, a.name]));
 
@@ -439,8 +446,13 @@ export class CustomerLeadService {
       const expiresAt = claimExpiry(o.claimedAt);
       return {
         source: o.source, id: o.id, displayName: o.displayName,
-        // ไม่มี agency = ลูกค้า walk-in ของเราเอง
-        owner: o.agencyName || (o.agencyId ? agName.get(o.agencyId) ?? 'Agency' : 'Walk-in (ของเราเอง)'),
+        // No agency at all means a walk-in customer of our own.
+        // FR02 — the LIVE name wins; the stored copy is only a fallback for a row whose agency is
+        // not linked (a name typed before the agency existed). It used to be the other way round,
+        // so a stale copy beat the real name every time.
+        owner: (o.agencyId ? agName.get(o.agencyId) : null)
+          || o.agencyName
+          || (o.agencyId ? 'Agency' : 'Walk-in (ours)'),
         isWalkIn: !o.agencyId && !o.agencyName,
         agencyId: o.agencyId ?? null,
         owners: o.owners.filter(Boolean),
