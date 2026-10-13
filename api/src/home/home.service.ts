@@ -1,5 +1,9 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { RequestUser } from '../common/current-user.decorator';
+import { endOfDayExclusive, parseDayUTC } from '../common/day-range';
+import { SOLD_UNITS_DEFINITION, describePeriod } from '../agency/sold-units.rules';
+import { canViewTeamsOverview, rollUpTeams, totalsOf } from './teams-overview.rules';
 
 const DAY = 86400000;
 
@@ -356,7 +360,183 @@ export class HomeService {
   }
 
   /** Team dashboard — per-staff Lead/Prospect/Customer + ongoing activity/task/deal/chat/quotation/salesorder + overdue summary. */
-  async team(params: { teamId?: string; role?: string }) {
+  /**
+   * Per-team metrics for the Teams page (AC-08).
+   *
+   * Everything is attributed through the team's MEMBERS, because that is the only link a team has
+   * to any of this - `Team.members` is the relation, and agencies, visits, tasks and deals all hang
+   * off an employee, not off a team.
+   *
+   * `unitsSold` uses the same definition as everywhere else - won stages only, rentals excluded -
+   * and says so, through the same rules module FR16 reads. Two definitions of "units sold" is how
+   * this page and the agency page end up disagreeing, which is exactly what AC-08's acceptance
+   * measures: "displayed totals match the underlying records for the same filters/date range".
+   *
+   * The range is half-open: `gte: from` and `lt: endOfDayExclusive(to)`. A `lte: midnight` against
+   * a timestamp column drops the last day of the range, and this project has already been bitten by
+   * that - see common/day-range.ts.
+   */
+  async teamsOverview(user: RequestUser, params: { from?: string; to?: string } = {}) {
+    if (!canViewTeamsOverview(user?.role)) {
+      throw new ForbiddenException('Only an Admin can view the Teams overview');
+    }
+    const from = parseDayUTC(params.from);
+    const toExclusive = endOfDayExclusive(params.to);
+    const within = (field: string) =>
+      from || toExclusive
+        ? { [field]: { ...(from ? { gte: from } : {}), ...(toExclusive ? { lt: toExclusive } : {}) } }
+        : {};
+
+    const [teams, members, wonStages] = await Promise.all([
+      this.prisma.team.findMany({
+        where: { isActive: true },
+        select: { id: true, code: true, name: true },
+        orderBy: { name: 'asc' },
+      }),
+      this.prisma.employee.findMany({
+        where: { isActive: true },
+        select: { id: true, userId: true, teamId: true },
+      }),
+      this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })
+        .then((r) => r.map((x) => x.key))
+        .catch(() => [] as string[]),
+    ]);
+
+    const empIds = members.map((m) => m.id);
+    const userIds = members.map((m) => m.userId).filter(Boolean) as string[];
+    if (!empIds.length) {
+      const rows = rollUpTeams(teams, members, {});
+      return { rows, totals: totalsOf(rows), soldUnitsDefinition: SOLD_UNITS_DEFINITION, period: describePeriod(params.from, params.to) };
+    }
+
+    const [assignments, visits, appts, tasksPending, tasksDone, deals] = await Promise.all([
+      this.prisma.agencyAssignment.findMany({
+        where: { employeeId: { in: empIds }, isActive: true },
+        select: { employeeId: true, agencyId: true },
+      }),
+      this.prisma.visitPlan.groupBy({
+        by: ['employeeId'],
+        where: { employeeId: { in: empIds }, status: 'done', ...within('planDate') },
+        _count: { _all: true },
+      }),
+      this.prisma.appointment.groupBy({
+        by: ['saleId'],
+        where: { saleId: { in: userIds }, deletedAt: null, ...within('apptDate') },
+        _count: { _all: true },
+      }),
+      this.prisma.task.groupBy({
+        by: ['assignedToId'],
+        where: { assignedToId: { in: empIds }, status: { not: 'done' }, ...within('createdAt') },
+        _count: { _all: true },
+      }),
+      this.prisma.task.groupBy({
+        by: ['assignedToId'],
+        where: { assignedToId: { in: empIds }, status: 'done', ...within('createdAt') },
+        _count: { _all: true },
+      }),
+      // Deals are attributed by the agency's assigned seller, because a booking carries an agency,
+      // not an employee. One query, grouped in memory, rather than one per team.
+      this.prisma.booking.findMany({
+        where: { deletedAt: null, agencyId: { not: null }, ...within('createdAt') },
+        select: { agencyId: true, status: true, unitCount: true, dealType: true },
+      }),
+    ]);
+
+    const agenciesByEmployee = new Map<string, Set<string>>();
+    const employeesByAgency = new Map<string, string[]>();
+    for (const a of assignments) {
+      if (!agenciesByEmployee.has(a.employeeId)) agenciesByEmployee.set(a.employeeId, new Set());
+      agenciesByEmployee.get(a.employeeId)!.add(a.agencyId);
+      const list = employeesByAgency.get(a.agencyId) ?? [];
+      list.push(a.employeeId);
+      employeesByAgency.set(a.agencyId, list);
+    }
+
+    const unitsSoldByEmployee = new Map<string, number>();
+    const unitsHoldingByEmployee = new Map<string, number>();
+    for (const d of deals) {
+      if (!d.agencyId) continue;
+      // A2 - a rental is not a sold unit. Same rule as everywhere else.
+      if (d.dealType === 'rental') continue;
+      const owners = employeesByAgency.get(d.agencyId) ?? [];
+      if (!owners.length) continue;
+      const units = d.unitCount ?? 1;
+      const target = wonStages.includes(d.status)
+        ? unitsSoldByEmployee
+        : d.status === 'holding_reservation' ? unitsHoldingByEmployee : null;
+      if (!target) continue;
+      /**
+       * An agency with two assigned sellers would otherwise count its units twice. The deal is
+       * credited to ONE of them - the first assignment - so the team total equals the real number
+       * of units. Attributing it to both would double a figure people compare against Mango.
+       */
+      const owner = owners[0];
+      target.set(owner, (target.get(owner) ?? 0) + units);
+    }
+
+    const num = (rows: { _count: { _all: number } }[], key: string) =>
+      new Map(rows.map((r) => [String((r as unknown as Record<string, unknown>)[key] ?? ''), r._count._all]));
+
+    const rows = rollUpTeams(teams, members, {
+      agenciesByEmployee,
+      agencyVisitsByEmployee: num(visits, 'employeeId'),
+      officeVisitsByUser: num(appts, 'saleId'),
+      tasksPendingByEmployee: num(tasksPending, 'assignedToId'),
+      tasksCompletedByEmployee: num(tasksDone, 'assignedToId'),
+      unitsSoldByEmployee,
+      unitsHoldingByEmployee,
+      planByEmployee: await this.teamPlanTargets(empIds, params),
+    });
+
+    return {
+      rows,
+      totals: totalsOf(rows),
+      soldUnitsDefinition: SOLD_UNITS_DEFINITION,
+      period: describePeriod(params.from, params.to),
+    };
+  }
+
+  /** Monthly plan targets for the months the range touches. No range = the current month. */
+  private async teamPlanTargets(empIds: string[], params: { from?: string; to?: string }) {
+    const start = params.from ? new Date(params.from) : new Date();
+    const end = params.to ? new Date(params.to) : start;
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return new Map();
+    const plans = await this.prisma.monthlyPlan.findMany({
+      where: {
+        employeeId: { in: empIds },
+        OR: [{
+          year: { gte: start.getUTCFullYear(), lte: end.getUTCFullYear() },
+        }],
+      },
+      select: { employeeId: true, year: true, month: true, visitTarget: true, workDayTarget: true, newAgencyTarget: true },
+    }).catch(() => [] as { employeeId: string; year: number; month: number; visitTarget: number; workDayTarget: number; newAgencyTarget: number }[]);
+
+    const inRange = (y: number, m: number) => {
+      const d = Date.UTC(y, m - 1, 1);
+      return d >= Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), 1)
+        && d <= Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), 1);
+    };
+    const out = new Map<string, { visitTarget: number; workDayTarget: number; newAgencyTarget: number }>();
+    for (const pl of plans) {
+      if (!inRange(pl.year, pl.month)) continue;
+      const cur = out.get(pl.employeeId) ?? { visitTarget: 0, workDayTarget: 0, newAgencyTarget: 0 };
+      cur.visitTarget += pl.visitTarget;
+      cur.workDayTarget += pl.workDayTarget;
+      cur.newAgencyTarget += pl.newAgencyTarget;
+      out.set(pl.employeeId, cur);
+    }
+    return out;
+  }
+
+  async team(user: RequestUser, params: { teamId?: string; role?: string }) {
+    /**
+     * AC-08 - this had NO role requirement at all, so any signed-in account could read every
+     * employee's lead, task, activity and deal counts by calling it directly. The page gated itself
+     * in the browser only, which the change request says is not enough.
+     */
+    if (!canViewTeamsOverview(user?.role)) {
+      throw new ForbiddenException('Only an Admin can view the Teams page');
+    }
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const employees = await this.prisma.employee.findMany({
       where: { isActive: true, ...(params.teamId ? { teamId: params.teamId } : {}) },
