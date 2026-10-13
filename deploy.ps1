@@ -139,6 +139,12 @@ if ($RunMigrationJob) {
 # ===== Deploy as a 0% canary (built from the Dockerfile on Cloud Build) =====
 Write-Host ""
 Write-Host "==> deploying $SERVICE to Cloud Run ($REGION) as a 0% canary ..." -ForegroundColor Cyan
+# PowerShell 5.1 turns a native command's stderr into an ErrorRecord, and with
+# $ErrorActionPreference = "Stop" that aborts this script even when gcloud is only printing
+# progress. The exit-code check below is what actually decides whether the deploy worked, so the
+# call runs with Continue - the same window Test-SecretExists above opens for the same reason.
+$eapDeploy = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
 gcloud run deploy $SERVICE `
   --source . `
   --project $PROJECT `
@@ -152,6 +158,7 @@ gcloud run deploy $SERVICE `
   --tag $TAG `
   --set-env-vars $ENV_VARS `
   --set-secrets $SECRETS
+$ErrorActionPreference = $eapDeploy
 
 # A failed build still leaves the previous revision as the newest one, so without
 # this check the script cheerfully reports the OLD revision as a fresh canary and
