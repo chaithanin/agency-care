@@ -186,8 +186,9 @@ export class AgencyController {
     @Query('to') to?: string,
     @Query('type') type?: string,
     @Query('employeeId') employeeId?: string,
+    @Query('project') project?: string,
   ) {
-    return this.service.getTimeline(id, { from, to, type, employeeId }, user);
+    return this.service.getTimeline(id, { from, to, type, employeeId, project }, user);
   }
 
   // HR-00046 — log WhatsApp / LINE chat opened

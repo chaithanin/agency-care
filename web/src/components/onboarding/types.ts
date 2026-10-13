@@ -44,6 +44,9 @@ export interface OnbListItem {
   agencyCode: string;
   employeeId: string | null;
   employeeName: string;
+  /** FR13 — the others who took part. The row belongs to each of them too. */
+  participantIds?: string[];
+  participantNames?: string[];
   status: OnbStatus;
   phase: number;
   phaseName: string;
