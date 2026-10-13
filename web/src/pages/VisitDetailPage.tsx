@@ -155,6 +155,14 @@ export default function VisitDetailPage() {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
   const { t } = useT();
+  /**
+   * FR14 - read a stored purpose key through PURPOSES, the list the editor already uses, so the
+   * header and the Plan stage cannot end up calling the same purpose two different things.
+   */
+  const purposeLabel = (k: string) => {
+    const hit = PURPOSES.find((pp) => pp.key === k);
+    return hit ? t(hit.i18nKey) : k.replace(/_/g, ' ');
+  };
   // Who can act on this page: sales/closer (task owner) + manager/admin (acting on behalf/reviewing)
   const isSales = ['sales', 'closer', 'manager', 'admin', 'super_admin'].includes(user?.activeRole ?? user?.role ?? '');
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -322,6 +330,32 @@ export default function VisitDetailPage() {
                 <Chip size="small" color="warning" label={t('vd.noGps')} />
               )}
             </Stack>
+            {/**
+              * FR14 - the planned purpose, before the visit, for EVERY template.
+              *
+              * It used to appear only inside RoutineVisitPlanSection, which renders for
+              * `routine_visit` alone - so on the other five templates the seller's stated reason
+              * for going was stored and never shown anywhere. Read-only here on purpose: the
+              * editable Plan stage is still the one place it is set.
+              *
+              * Planned and reported are labelled separately because they are different claims,
+              * and the outcome is a third thing again.
+              */}
+            {(plan.purpose?.length ?? 0) > 0 && (
+              <Typography variant="caption" color="text.secondary" display="block" mt={1}>
+                Planned purpose: {plan.purpose!.map(purposeLabel).join(', ')}
+              </Typography>
+            )}
+            {(plan.report?.purposes?.length ?? 0) > 0 && (
+              <Typography variant="caption" color="text.secondary" display="block">
+                Reported: {plan.report!.purposes.map(purposeLabel).join(', ')}
+              </Typography>
+            )}
+            {plan.outcome && (
+              <Typography variant="caption" color="text.secondary" display="block">
+                Outcome: {plan.outcome.replace(/_/g, ' ')}
+              </Typography>
+            )}
           </Box>
           {isSales && (
             <Stack direction="row" spacing={1} flexShrink={0}>

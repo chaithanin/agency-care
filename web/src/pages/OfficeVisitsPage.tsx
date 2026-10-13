@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Box, Typography, Stack, TextField, MenuItem, Button, Paper, Chip,
+  Alert, Box, Typography, Stack, TextField, MenuItem, Button, Paper, Chip,
   Table, TableHead, TableBody, TableRow, TableCell, Dialog, DialogTitle, DialogContent,
   DialogActions, IconButton, Grid, Autocomplete, Divider, Tooltip, useMediaQuery,
 } from '@mui/material';
@@ -79,6 +79,27 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
       .then((r) => setUserOpts(r.data ?? []))
       .catch(() => {});
   }, [isAdmin]);
+
+  /**
+   * FR14 - open one office visit straight from a link (`?open=<id>`).
+   *
+   * It is fetched BY ID, not looked for in `rows`: this page defaults to the last two days, and a
+   * timeline entry from last month is not in that list. Searching the list would have failed
+   * silently - the link would simply do nothing, which is the worst of the three outcomes.
+   *
+   * A visit the user may not read, or one that has been deleted, says so instead of leaving the
+   * page looking like the link was ignored.
+   */
+  const openId = searchParams.get('open');
+  const [openErr, setOpenErr] = useState('');
+  useEffect(() => {
+    if (!openId) return;
+    let cancelled = false;
+    officeVisitsApi.get(openId)
+      .then((v) => { if (!cancelled) { setDetail(v); setOpenErr(''); } })
+      .catch((e) => { if (!cancelled) setOpenErr(errMsg(e)); });
+    return () => { cancelled = true; };
+  }, [openId]);
 
   const load = useCallback(() => {
     setRows(null); setLoadError(null);
@@ -163,6 +184,12 @@ export default function OfficeVisitsPage({ summary = false }: { summary?: boolea
         <Paper variant="outlined"><Table size="small"><TableBody><TableSkeleton cols={summary ? 9 : 10} /></TableBody></Table></Paper>
       ))}
       {loadError && <LoadError what="office visits" error={loadError} onRetry={load} />}
+      {/* FR14 - a link that cannot be opened says why. Silence would read as a dead link. */}
+      {openErr && (
+        <Alert severity="warning" sx={{ mb: 2 }} onClose={() => setOpenErr('')}>
+          That office visit could not be opened - {openErr}
+        </Alert>
+      )}
       {!loadError && rows?.length === 0 && (
         <Paper variant="outlined">
           {purpose || search.trim() || saleId

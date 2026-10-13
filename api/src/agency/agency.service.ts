@@ -789,6 +789,9 @@ export class AgencyService {
             },
           },
           workPhotos: { select: { id: true, url: true, caption: true }, orderBy: { takenAt: 'asc' } },
+          // FR14 - participants. A visit run by three sellers is ONE visit with three people on
+          // it, and the agency's own history was the place that showed only the owner.
+          attendees: { select: { employee: { select: { id: true, name: true } } } },
         },
         orderBy: { planDate: 'desc' },
         take: 100,
@@ -906,6 +909,19 @@ export class AgencyService {
           checkinAt: v.checkin?.checkinAt,
           duration: v.checkin?.durationMinutes,
           employee: v.employee.name,
+          /**
+           * FR14 - planned purpose and actual outcome are two different things, and the timeline
+           * carried only the second.
+           *
+           * `visit_plans.purpose` is what the seller SAID they were going for, set at the Plan
+           * stage before leaving. `visit_reports.purposes` (above) is what they reported doing
+           * once back. Showing only the report's version meant a plan with no report yet looked
+           * like a visit with no purpose, and there was no way to see what had been intended.
+           */
+          plannedPurpose: v.purpose ?? [],
+          participants: (v.attendees ?? [])
+            .map((a) => a.employee?.name)
+            .filter((n): n is string => !!n),
           planId: v.id,
           photos,
         },
