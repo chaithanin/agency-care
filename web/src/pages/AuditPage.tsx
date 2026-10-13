@@ -26,7 +26,7 @@ const ACTION_LABELS: Record<string, { label: string; color: string }> = {
 };
 
 interface AuditLog {
-  id: string; action: string; entity: string; entityId?: string; detail?: Record<string, unknown>;
+  id: string; action: string; entity: string; entityId?: string; detail?: Record<string, unknown>; description?: string;
   actorId?: string; actor?: { id: string; name: string; email: string }; ipAddress?: string;
   createdAt: string;
 }
@@ -79,6 +79,7 @@ export default function AuditPage() {
       l.action,
       l.entity,
       l.entityId ?? '—',
+      l.description ?? '',
       JSON.stringify(l.detail ?? {}),
       l.ipAddress ?? '—',
     ]);
@@ -197,9 +198,13 @@ export default function AuditPage() {
                       {log.entityId && <Typography variant="caption" display="block" color="text.secondary">{log.entityId.slice(0,8)}…</Typography>}
                     </TableCell>
                     <TableCell sx={{ maxWidth: 220 }}>
+                      {/* AC-12 - the sentence is what the column shows; the raw metadata stays in
+                          the tooltip for anyone who needs exactly what was recorded. The old cell
+                          showed `JSON.stringify(detail).slice(0, 60)`, or an em dash when there was
+                          no metadata - which is the "blank or incomplete description" complaint. */}
                       <Tooltip title={JSON.stringify(log.detail ?? {}, null, 2)}>
                         <Typography variant="caption" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'block', maxWidth: 200 }}>
-                          {log.detail ? JSON.stringify(log.detail).slice(0, 60) : '—'}
+                          {log.description || (log.detail ? JSON.stringify(log.detail).slice(0, 60) : '—')}
                         </Typography>
                       </Tooltip>
                     </TableCell>
