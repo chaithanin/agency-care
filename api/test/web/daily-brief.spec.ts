@@ -156,21 +156,28 @@ describe('how it is wired into the banner', () => {
 
   it('reuses the banner list — one request, one idea of what is unread', () => {
     // A second fetch could show a popup that disagreed with the banner right under it.
-    expect(banner).toContain('openBriefForToday(user.id, true)');
-    expect(banner).toContain('groups={groups}');
+    // `briefGroups` is derived from `groups` (2026-10-13) so the LINE prompt can ride along;
+    // it adds no request, which is what this test is really about.
+    expect(banner).toContain('openBriefForToday(user.id, hasSomething)');
+    expect(banner).toContain('groups={briefGroups}');
+    expect(banner).toContain('const briefGroups = useMemo<Group[]>(() => {');
     const dialog = WEB('components', 'DailyBriefDialog.tsx');
     expect(dialog).not.toContain('api.get');
   });
 
   it('decides once per mount, so an afternoon notification does not reopen it', () => {
     // `items` refreshes every 60 seconds; without this the popup would return mid-afternoon.
-    expect(banner).toContain('if (briefDecided || !user?.id || !items.length) return;');
+    expect(banner).toContain('if (briefDecided || !user?.id || !loaded) return;');
     expect(banner).toContain('setBriefDecided(true);');
   });
 
   it('waits for a loaded list before treating "empty" as an answer', () => {
     // Deciding on the initial empty state would suppress the brief for the whole day on first paint.
-    expect(banner).toContain('!items.length) return;');
+    // This used to be inferred from `items.length`, which conflated "nothing waiting" with "not
+    // fetched yet" - and the distinction started to matter once somebody with nothing waiting could
+    // still need the brief, to be told their LINE account is not linked.
+    expect(banner).toContain('const [loaded, setLoaded] = useState(false);');
+    expect(banner).toContain('setLoaded(true);');
   });
 
   it('survives the banner emptying underneath it', () => {

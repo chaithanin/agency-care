@@ -43,6 +43,9 @@ interface Group { key: string; emoji: string; text: string; severity: Severity; 
 export default function PushBanner() {
   const navigate = useNavigate();
   const [items, setItems] = useState<Notif[]>([]);
+  // Separates "not fetched yet" from "fetched, nothing waiting". The brief needs the
+  // difference, because somebody with nothing waiting may still need to link LINE.
+  const [loaded, setLoaded] = useState(false);
   const [pushOn, setPushOn] = useState(true); // assume on until checked (hide prompt)
   const [promptDismissed, setPromptDismissed] = useState(() => localStorage.getItem('pushPromptDismissed') === '1');
   const [msg, setMsg] = useState('');
@@ -68,6 +71,7 @@ export default function PushBanner() {
       const now = Date.now();
       // unacknowledged (unread) + within the last 2 days = shown at entrance
       setItems((data ?? []).filter(n => !n.read && now - new Date(n.createdAt).getTime() < TWO_DAYS));
+      setLoaded(true);
     } catch { /* ignore */ }
   };
 
@@ -97,15 +101,52 @@ export default function PushBanner() {
   }, [items]);
 
   /**
+   * Nobody is told they are missing their notifications (2026-10-13).
+   *
+   * Eight staff were found holding no LINE id at all, so every LINE message the system sends goes
+   * nowhere for them and nothing on screen ever said so. `/line-connection` has existed all along
+   * and links in one tap; what was missing was anybody being told to go there.
+   *
+   * Only shown when the person HAS an employee record - an account with none has nothing to link -
+   * and only while the id is empty, so it stops the moment they link.
+   */
+  const needsLineLink = !!user?.employee?.id && !user.employee.lineUserId;
+
+  const briefGroups = useMemo<Group[]>(() => {
+    if (!needsLineLink) return groups;
+    const prompt: Group = {
+      key: '__line_link__',
+      emoji: '🔗',
+      text: 'Connect LINE to get your notifications',
+      severity: 'warning',
+      items: [{
+        id: '__line_link__',
+        title: '',
+        body: 'Your account is not linked yet, so reminders and alerts are not reaching you on LINE. Tap to connect.',
+        type: 'reminder',
+        read: false,
+        link: '/line-connection',
+        createdAt: new Date().toISOString(),
+      }],
+    };
+    // First, because it is the reason the rest of the list may not have reached them.
+    return [prompt, ...groups];
+  }, [groups, needsLineLink]);
+
+  /**
    * Decide once the first list has arrived. `items.length` being 0 is a real answer only AFTER a
    * load, so this waits for the fetch to have produced something rather than deciding on the empty
    * initial state — otherwise the brief would be suppressed for the whole day on every first paint.
    */
   useEffect(() => {
-    if (briefDecided || !user?.id || !items.length) return;
+    if (briefDecided || !user?.id || !loaded) return;
+    // Something to show = unread notifications, OR an unlinked LINE account. Previously this
+    // required unread items, so the people most in need of the prompt - the ones whose
+    // notifications are going nowhere - were the least likely to be shown it.
+    const hasSomething = items.length > 0 || needsLineLink;
     setBriefDecided(true);
-    if (openBriefForToday(user.id, true)) setBriefOpen(true);
-  }, [items, user?.id, briefDecided]);
+    if (openBriefForToday(user.id, hasSomething)) setBriefOpen(true);
+  }, [items, user?.id, briefDecided, loaded, needsLineLink]);
 
   const ack = async (id: string) => {
     await api.patch(`/notifications/my/${id}/read`).catch(() => {});
@@ -136,8 +177,13 @@ export default function PushBanner() {
   const brief = (
     <DailyBriefDialog
       open={briefOpen}
-      total={items.length}
-      groups={groups}
+      // Counts what the dialog actually lists. Without the prompt included, somebody with no
+      // notifications but an unlinked account would be told "0 items waiting" above a row
+      // telling them to do something.
+      total={items.length + (needsLineLink ? 1 : 0)}
+      // The LINE prompt rides in the brief only. The banner below stays a list of real
+      // notifications, so nothing that is not a notification can be acknowledged or cleared there.
+      groups={briefGroups}
       onClose={() => setBriefOpen(false)}
       onOpenItem={(link) => { setBriefOpen(false); navigate(link); }}
     />
