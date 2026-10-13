@@ -4,6 +4,7 @@ import {
   Alert, Autocomplete, Box, Button, Chip, CircularProgress, Dialog, DialogActions,
   DialogContent, Divider, FormControlLabel, Grid, IconButton, MenuItem, Paper, Radio,
   RadioGroup, Stack, Switch, TextField, Tooltip, Typography,
+  ToggleButton, ToggleButtonGroup,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
@@ -94,6 +95,23 @@ export default function AgencyPromotionFormPage() {
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
   const [preview, setPreview] = useState(false);
+  /**
+   * FR15 - issue this promotion to one agency, several, or every active one.
+   *
+   * Only in create mode. Editing is always one existing record, and an audience on an edit screen
+   * would read as "change who this went to", which is not a thing that can happen: each agency has
+   * its own promotion with its own number.
+   *
+   * `all` is sent as the WORD 'all' with no ids. The server resolves it from the master list, which
+   * is the point - this page's own agency list comes from a `take: 50` endpoint, so a list built
+   * here would silently mean "the first fifty".
+   */
+  const [audience, setAudience] = useState<'one' | 'selected' | 'all'>('one');
+  const [bulkPicked, setBulkPicked] = useState<AgencyOption[]>([]);
+  const [plan, setPlan] = useState<{ count: number; summary: string; overCap: boolean; cap: number; sample: { id: string; code: string; name: string }[] } | null>(null);
+  const [planning, setPlanning] = useState(false);
+  const [planErr, setPlanErr] = useState('');
+  const isBulk = !isEdit && audience !== 'one';
   const [reloadKey, setReloadKey] = useState(0);
   const dirty = useRef(false);
   // Auto-saved draft for a NEW promotion only (UX-017). Editing an existing one is never drafted.
@@ -224,7 +242,8 @@ export default function AgencyPromotionFormPage() {
   }, [form.startDate, form.endDate]);
 
   const validate = (): string => {
-    if (!form.agencyId) return 'Select the agency this promotion is for';
+    if (!isBulk && !form.agencyId) return 'Select the agency this promotion is for';
+    if (audience === 'selected' && !bulkPicked.length) return 'Pick at least one agency, or choose every active agency';
     if (form.title.trim().length < 2) return 'Enter the promotion title (at least 2 characters)';
     if (!form.offers.length) return 'Add at least one offer';
     if (!form.projects.length) return 'Select at least one applicable project';
@@ -256,6 +275,29 @@ export default function AgencyPromotionFormPage() {
     contactEmail: form.contactEmail || undefined,
   });
 
+  /**
+   * FR15 - "Selected audience is previewed". Asks the server what Save would do.
+   *
+   * The same endpoint the create resolves from, so the number read here is the number issued. It
+   * clears on every change to the audience, because a stale count is worse than none: it is the
+   * number somebody trusts instead of checking.
+   */
+  const runPreview = async () => {
+    setPlanning(true); setPlanErr(''); setPlan(null);
+    try {
+      const { data } = await api.post('/agency-promotions/audience/preview', {
+        audience: audience === 'all' ? 'all' : 'selected',
+        agencyIds: audience === 'all' ? undefined : bulkPicked.map((a) => a.id),
+      });
+      setPlan(data);
+    } catch (e) {
+      setPlanErr(errMsg(e));
+    } finally {
+      setPlanning(false);
+    }
+  };
+  useEffect(() => { setPlan(null); setPlanErr(''); }, [audience, bulkPicked]);
+
   const save = async (submitForApproval: boolean) => {
     const problem = validate();
     setTouched(true);
@@ -264,6 +306,22 @@ export default function AgencyPromotionFormPage() {
     setErr('');
     try {
       const body = { ...payload(), submitForApproval };
+      if (isBulk) {
+        // The audience goes as a word plus, for a selection, the ids. `agencyId` is dropped: a bulk
+        // request has no single agency and sending a dummy one would be a lie the server believes.
+        const { agencyId: _unused, ...rest } = body as Record<string, unknown>;
+        const { data } = await api.post('/agency-promotions/bulk', {
+          ...rest,
+          audience: audience === 'all' ? 'all' : 'selected',
+          agencyIds: audience === 'all' ? undefined : bulkPicked.map((a) => a.id),
+        });
+        dirty.current = false;
+        draft.clear();
+        // Straight to the list: there is no single record to open, and the list is where the N new
+        // ones are. The count comes from the server's own tally, not from what was asked for.
+        navigate(`/agency-care/promotions?issued=${data.created}`);
+        return;
+      }
       const { data } = isEdit
         ? await api.put(`/agency-promotions/${id}`, body)
         : await api.post('/agency-promotions', body);
@@ -348,6 +406,83 @@ export default function AgencyPromotionFormPage() {
         {/* ── 1. Agency Information ── */}
         <Grid item xs={12} lg={8}>
           <Section title="Agency Information" subtitle="Pick from the agency register — the contact details are filled in automatically">
+            {/* FR15 — who this promotion is issued to. Create mode only. */}
+            {!isEdit && (
+              <Stack spacing={1} sx={{ mb: 2 }}>
+                <ToggleButtonGroup
+                  size="small"
+                  exclusive
+                  value={audience}
+                  onChange={(_, v) => { if (v) setAudience(v); }}
+                >
+                  <ToggleButton value="one">One agency</ToggleButton>
+                  <ToggleButton value="selected">Several agencies</ToggleButton>
+                  <ToggleButton value="all">Every active agency</ToggleButton>
+                </ToggleButtonGroup>
+                {isBulk && (
+                  <Alert severity="info" variant="outlined">
+                    Each agency gets its OWN promotion, with its own document number and contact
+                    details. There is no single promotion shared between them, so one can later be
+                    cancelled without touching the rest.
+                  </Alert>
+                )}
+              </Stack>
+            )}
+
+            {isBulk ? (
+              <Stack spacing={2} sx={{ mb: 2 }}>
+                {audience === 'selected' && (
+                  <Autocomplete
+                    multiple
+                    options={agencies}
+                    value={bulkPicked}
+                    onChange={(_, v) => setBulkPicked(v as AgencyOption[])}
+                    getOptionLabel={(o) => (o.code ? `${o.name} (${o.code})` : o.name)}
+                    isOptionEqualToValue={(o, v) => o.id === v.id}
+                    renderInput={(p) => <TextField {...p} label="Agencies" size="small"
+                      error={touched && !bulkPicked.length}
+                      helperText={touched && !bulkPicked.length
+                        ? 'Pick at least one agency, or choose every active agency'
+                        : 'Type to search the agency register'} />}
+                  />
+                )}
+                {audience === 'all' && (
+                  <Alert severity="warning" variant="outlined">
+                    Every active agency in the register, counted on the server when you save — not
+                    just the ones listed on this page.
+                  </Alert>
+                )}
+                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                  <Button size="small" variant="outlined" onClick={runPreview} disabled={planning}>
+                    {planning ? 'Checking…' : 'Check the audience'}
+                  </Button>
+                  {plan && (
+                    <Typography variant="body2" color={plan.overCap ? 'error.main' : 'text.secondary'}>
+                      {plan.summary}
+                    </Typography>
+                  )}
+                </Stack>
+                {planErr && <Alert severity="error" onClose={() => setPlanErr('')}>{planErr}</Alert>}
+                {plan?.overCap && (
+                  <Alert severity="error">
+                    That is over the limit of {plan.cap} promotions in one request. Nothing will be
+                    issued — narrow the selection first.
+                  </Alert>
+                )}
+                {plan && plan.sample.length > 0 && (
+                  <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                    {plan.sample.map((a) => (
+                      <Chip key={a.id} size="small" variant="outlined" label={a.code ? `${a.name} (${a.code})` : a.name} />
+                    ))}
+                    {plan.count > plan.sample.length && (
+                      <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center' }}>
+                        +{plan.count - plan.sample.length} more
+                      </Typography>
+                    )}
+                  </Stack>
+                )}
+              </Stack>
+            ) : (
             <Grid container spacing={2}>
               <Grid item xs={12} md={7}>
                 <Autocomplete
@@ -382,6 +517,10 @@ export default function AgencyPromotionFormPage() {
                   onChange={(e) => patch({ contactEmail: e.target.value })} />
               </Grid>
             </Grid>
+            )}
+            {/* FR15 - in bulk the contact block is deliberately absent: one typed contact person
+                cannot be right for every agency, and the server fills each promotion from that
+                agency's own record. */}
           </Section>
 
           {/* ── 2. Promotion Information ── */}
