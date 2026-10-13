@@ -132,6 +132,13 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
               const href = eventHref(e);
               const { planned, actual } = plannedVsActual(e);
               const participants = (e.metadata?.participants ?? []) as string[];
+              /**
+               * FR15 - the names of what is attached, not the files themselves. Promotion files
+               * live in private storage behind an auth proxy; naming them is enough to see what a
+               * promotion carried, and the entry opens the record where they can be opened.
+               */
+              const attachedNames = (e.metadata?.attachmentNames ?? []) as string[];
+              const attachedCount = Number(e.metadata?.attachmentCount ?? 0);
               return (
                 <Box key={i} sx={{ position: 'relative', pl: 2 }}>
                   <Box sx={{ position: 'absolute', left: -1.5, top: 4, width: 11, height: 11, borderRadius: '50%', bgcolor: color, border: '2px solid', borderColor: 'background.paper' }} />
@@ -169,6 +176,12 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
                         {participants.length > 0 && (
                           <Typography variant="caption" color="text.secondary" display="block">
                             Participants: {participants.join(', ')}
+                          </Typography>
+                        )}
+                        {attachedNames.length > 0 && (
+                          <Typography variant="caption" color="text.secondary" display="block">
+                            Files: {attachedNames.join(', ')}
+                            {attachedCount > attachedNames.length ? ` +${attachedCount - attachedNames.length} more` : ''}
                           </Typography>
                         )}
                       </Box>
