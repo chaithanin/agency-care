@@ -24,7 +24,8 @@ import { confirmAction } from './confirm';
  */
 export type AttachEntity =
   | 'visit_plan' | 'agency_promotion' | 'promotion_template' | 'task' | 'conversation_log'
-  | 'expense' | 'document' | 'notification_template' | 'booking';
+  | 'expense' | 'document' | 'notification_template' | 'booking'
+  | 'advertising_request';
 
 interface AttachmentRow {
   id: string;

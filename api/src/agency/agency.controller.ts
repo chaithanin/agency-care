@@ -173,6 +173,13 @@ export class AgencyController {
   }
 
   /** Totals for the agency's own page: units sold, customers brought, visits, calls. */
+  /** FR16 - one call, one agency id: identity, location, sellers, sold units and recent history. */
+  @Get(':id/ad-context')
+  adContext(@CurrentUser() user: RequestUser, @Param('id') id: string, @Query('limit') limit?: string) {
+    const n = Number(limit);
+    return this.service.adContext(user, id, Number.isFinite(n) && n > 0 ? Math.min(30, Math.trunc(n)) : 8);
+  }
+
   @Get(':id/relationship')
   relationship(@CurrentUser() user: RequestUser, @Param('id') id: string) {
     return this.service.relationship(user, id);

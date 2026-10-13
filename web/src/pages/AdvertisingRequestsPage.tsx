@@ -12,6 +12,7 @@ import { useAuth } from '../auth/AuthContext';
 import { statusColor } from '../utils/status';
 import { formatDate, formatMoney } from '../utils/format';
 import { confirmAction } from '../components/confirm';
+import Attachments from '../components/Attachments';
 import { toast } from '../components/toast';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
@@ -34,6 +35,20 @@ const stageColor = (stage: string) =>
   statusColor(CHAIN.includes(stage) ? 'pending_approval' : stage === 'running' ? 'in_progress' : stage);
 const fmt = (v?: number | null) => formatMoney(v);
 const fmtD = (s?: string | null) => formatDate(s);
+
+/** FR16 - what `GET /agencies/:id/ad-context` answers. */
+interface AdContext {
+  agency: { id: string; code: string; name: string; alias?: string | null; logo?: string | null; ownerName?: string | null; managerName?: string | null; phone?: string | null; address?: string | null };
+  location: { status: 'verified' | 'recorded_not_verified' | 'missing'; mapUrl: string | null; label: string; verifiedAt: string | null };
+  sellers: { id: string; name: string; code: string; photoUrl?: string | null }[];
+  soldUnits: {
+    count: number; dealsWon: number; salesValue: number; rentalValue: number; rentalDeals: number;
+    definition: string; period: { label: string }; mango: { connected: boolean; note: string };
+  };
+  projects: string[];
+  history: { type: string; date: string; description?: string }[];
+  historyTotal: number;
+}
 
 interface Req { id: string; requestNo: string; agencyId: string; campaignName?: string; stage: string; stageLabel?: string; budgetRequested?: number | null; agency?: { name: string; code?: string } | null; createdAt: string; }
 
@@ -143,6 +158,26 @@ function RequestForm({ initial, onClose, onSaved }: { initial: any; onClose: () 
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const upd = (k: string, v: any) => setF((p: any) => ({ ...p, [k]: v }));
+  /**
+   * FR16 - the agency's own context, fetched for the agency that is selected RIGHT NOW.
+   *
+   * Keyed on `f.agencyId` and cleared the moment it changes, which is the acceptance's first
+   * clause: "displayed history and sold count belong to the selected agency ID". Context left on
+   * screen from the previous choice is worse than none - it is somebody else's sales figure under
+   * this agency's name.
+   */
+  const [ctx, setCtx] = useState<AdContext | null>(null);
+  const [ctxErr, setCtxErr] = useState('');
+  useEffect(() => {
+    setCtx(null); setCtxErr('');
+    if (!f.agencyId) return;
+    let cancelled = false;
+    const want = f.agencyId;
+    api.get<AdContext>(`/agencies/${want}/ad-context`)
+      .then((r) => { if (!cancelled && want === f.agencyId) setCtx(r.data); })
+      .catch((e) => { if (!cancelled) setCtxErr(errMsg(e)); });
+    return () => { cancelled = true; };
+  }, [f.agencyId]);
   const searchAg = (q: string) => { if (q.trim().length < 2) return; api.get(`/agencies?search=${encodeURIComponent(q.trim())}&limit=20`).then((r) => setAgencyOpts((r.data ?? []).map((a: any) => ({ id: a.id, name: a.name, code: a.code })))).catch(() => {}); };
   const ch = (f.channels ?? {}) as Record<string, boolean>;
 
@@ -181,6 +216,88 @@ function RequestForm({ initial, onClose, onSaved }: { initial: any; onClose: () 
             onInputChange={(_, v) => searchAg(v)} onChange={(_, v) => { upd('agencyId', v?.id ?? ''); if (v) setAgencyMissing(false); }}
             renderInput={(p) => <TextField {...p} label="Agency" required placeholder="Type ≥2 chars"
               error={agencyMissing && !f.agencyId} helperText={agencyMissing && !f.agencyId ? 'Choose the agency this request is for' : undefined} />} />
+          {/* FR16 - the agency's context, for the id selected above and no other. */}
+          {ctxErr && <Alert severity="warning" onClose={() => setCtxErr('')}>Could not load this agency's details - {ctxErr}</Alert>}
+          {ctx && (
+            <Paper variant="outlined" sx={{ p: 1.5 }}>
+              <Stack spacing={1}>
+                <Stack direction="row" spacing={1.5} alignItems="center">
+                  {ctx.agency.logo
+                    ? <Box component="img" src={ctx.agency.logo} alt={ctx.agency.name}
+                        sx={{ width: 44, height: 44, objectFit: 'contain', borderRadius: 1, border: '1px solid', borderColor: 'divider', bgcolor: 'background.paper' }} />
+                    : <Box sx={{ width: 44, height: 44, borderRadius: 1, border: '1px dashed', borderColor: 'divider', display: 'grid', placeItems: 'center' }}>
+                        <Typography variant="caption" color="text.disabled">No logo</Typography>
+                      </Box>}
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography variant="body2" fontWeight={700}>{ctx.agency.name}</Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {[ctx.agency.code, ctx.agency.alias, ctx.agency.ownerName, ctx.agency.phone].filter(Boolean).join(' \u00b7 ')}
+                    </Typography>
+                  </Box>
+                </Stack>
+
+                {/* FR16 - an unverified pin is labelled as such; nothing is inferred from the
+                    written address, because a geocoded guess is how a campaign is aimed at the
+                    wrong shop. */}
+                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                  <Chip size="small"
+                    color={ctx.location.status === 'verified' ? 'success' : ctx.location.status === 'missing' ? 'default' : 'warning'}
+                    variant={ctx.location.status === 'missing' ? 'outlined' : 'filled'}
+                    label={ctx.location.label} />
+                  {ctx.location.mapUrl && (
+                    <Button size="small" component="a" href={ctx.location.mapUrl} target="_blank" rel="noopener noreferrer">
+                      Open the map
+                    </Button>
+                  )}
+                </Stack>
+
+                <Typography variant="caption" color="text.secondary">
+                  Assigned seller: {ctx.sellers.length
+                    ? ctx.sellers.map((x) => `${x.name} (${x.code})`).join(', ')
+                    : 'nobody assigned'}
+                </Typography>
+
+                {/* FR16 - the count never appears without its definition, its period and where it
+                    came from. A bare number here is one somebody budgets against. */}
+                <Divider />
+                <Typography variant="body2">
+                  <strong>{ctx.soldUnits.count}</strong> unit(s) sold across {ctx.soldUnits.dealsWon} won deal(s)
+                  {' \u00b7 '}sales {formatMoney(ctx.soldUnits.salesValue)}
+                  {ctx.soldUnits.rentalDeals > 0 && <> {' \u00b7 '}rental {formatMoney(ctx.soldUnits.rentalValue)} over {ctx.soldUnits.rentalDeals} contract(s)</>}
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  Period: {ctx.soldUnits.period.label}
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {ctx.soldUnits.definition}
+                </Typography>
+                <Typography variant="caption" color={ctx.soldUnits.mango.connected ? 'text.secondary' : 'warning.main'}>
+                  {ctx.soldUnits.mango.note}
+                </Typography>
+                {ctx.projects.length > 0 && (
+                  <Typography variant="caption" color="text.secondary">
+                    Projects sold: {ctx.projects.join(', ')}
+                  </Typography>
+                )}
+
+                {ctx.history.length > 0 && (
+                  <>
+                    <Divider />
+                    <Typography variant="caption" color="text.secondary">
+                      Recent history ({ctx.history.length} of {ctx.historyTotal})
+                    </Typography>
+                    <Stack spacing={0.25}>
+                      {ctx.history.map((h, i) => (
+                        <Typography key={i} variant="caption" color="text.secondary">
+                          {formatDate(h.date)} - {h.description ?? h.type}
+                        </Typography>
+                      ))}
+                    </Stack>
+                  </>
+                )}
+              </Stack>
+            </Paper>
+          )}
           <TextField size="small" label="Campaign Name" value={f.campaignName ?? ''} onChange={(e) => upd('campaignName', e.target.value)} fullWidth />
           <Stack direction="row" spacing={1}>
             <TextField select size="small" label="Campaign Type" value={f.campaignType ?? ''} onChange={(e) => upd('campaignType', e.target.value)} fullWidth>
@@ -227,6 +344,24 @@ function RequestForm({ initial, onClose, onSaved }: { initial: any; onClose: () 
             <FormControlLabel control={<Checkbox size="small" checked={f.feeInclusive !== false} onChange={(e) => upd('feeInclusive', e.target.checked)} />} label="Incl. media cost" />
           </Stack>
           <TextField size="small" label="Ad Design & Content" value={f.adDesign ?? ''} onChange={(e) => upd('adDesign', e.target.value)} fullWidth multiline minRows={2} />
+
+          {/**
+            * FR16 - "request details and attachments". The shared attachments store, the same one
+            * visits, promotions and deals already use, so there is no second way to attach a file
+            * to one record.
+            *
+            * Only on a saved request: the files are keyed by the record's id, and there is no id
+            * until it exists. Saying so beats a control that silently drops what was chosen - the
+            * same wording the promotion templates screen uses, for the same reason.
+            */}
+          <Divider textAlign="left"><Typography variant="caption">Artwork and files</Typography></Divider>
+          {initial?.id ? (
+            <Attachments entity="advertising_request" id={initial.id} label="Artwork, quotes, proof of posting" dense />
+          ) : (
+            <Typography variant="caption" color="text.disabled">
+              Create the request first, then reopen it to attach artwork and files.
+            </Typography>
+          )}
         </Stack>
       </DialogContent>
       <DialogActions>

@@ -27,6 +27,7 @@ export const ATTACHABLE = [
   'document',             // a document record (memo, agreement, letter)
   'notification_template',// the wording of an automatic reminder
   'booking',              // a deal: the reservation form, the contract, the customer's papers
+  'advertising_request',  // FR16 - the artwork, the quote, the proof of posting
 ] as const;
 export type Attachable = (typeof ATTACHABLE)[number];
 
