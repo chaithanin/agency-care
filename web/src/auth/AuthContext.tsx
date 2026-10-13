@@ -16,7 +16,9 @@ export interface AuthUser {
   isImpersonated?: boolean;
   impersonatorId?: string;
   impersonatorName?: string;
-  employee?: { id: string; code: string; zone?: string; position?: string } | null;
+  // `lineUserId` is already in the /auth/me payload; the type simply did not carry it.
+  // Null or absent means this person has not linked LINE and gets no notifications there.
+  employee?: { id: string; code: string; zone?: string; position?: string; lineUserId?: string | null } | null;
 }
 
 interface AuthCtx {
