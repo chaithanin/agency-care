@@ -27,13 +27,18 @@ import {
  * `user.role` in the service - commission/agency-rate.rules.ts and the note in
  * notification.controller.ts. This follows that precedent rather than inventing a third way.
  *
- * ── The decision this leaves with the owner ──────────────────────────────────
+ * ── The decision the owner made ──────────────────────────────────────────────
  *
- * The request says Admin-only, twice, so `manager` is NOT in the list - and managers can open this
- * page today. Section 6 of the same request asks whether other roles should get limited read-only
- * access, so it is explicitly an open question there. Adding `'manager'` to TEAMS_OVERVIEW_ROLES is
- * the entire change if the answer is yes. This test pins the current answer so the choice stays
- * visible rather than drifting.
+ * The request says Admin-only, twice, and section 6 of the same request then asks whether other
+ * roles should get limited read-only access - so the document never settled it.
+ *
+ * **The owner answered on 2026-10-13: managers keep access.** They could open this page before, and
+ * removing that would have been a regression dressed up as compliance. These tests pin the running
+ * answer, and say that it deliberately differs from the written request, so the next person reading
+ * AC-08 does not "fix" it back.
+ *
+ * What AC-08 actually closed is unaffected: sales, closer, staff, read_only and external agency
+ * accounts are refused, at the server.
  */
 
 const SRC = (...p: string[]) => readFileSync(join(__dirname, '..', '..', 'src', ...p), 'utf8');
@@ -43,16 +48,17 @@ const team = (id: string) => ({ id, code: id.toUpperCase(), name: `Team ${id}` }
 const member = (id: string, teamId: string | null, userId: string | null = `u-${id}`) => ({ id, teamId, userId });
 
 describe('who may see it', () => {
-  it('admin and super_admin, and nobody else', () => {
-    expect([...TEAMS_OVERVIEW_ROLES]).toEqual(['admin', 'super_admin']);
+  it('admin, super_admin and manager - and nobody else', () => {
+    expect([...TEAMS_OVERVIEW_ROLES]).toEqual(['admin', 'super_admin', 'manager']);
     expect(canViewTeamsOverview('admin')).toBe(true);
     expect(canViewTeamsOverview('super_admin')).toBe(true);
   });
 
-  it('manager is deliberately NOT included - the request asked for admin-only', () => {
-    // Managers can open this page today, so this is a real change. Section 6 of the request asks
-    // whether other roles get read-only access; until it is answered, the request's own words win.
-    expect(canViewTeamsOverview('manager')).toBe(false);
+  it("manager KEEPS access, by the owner decision (2026-10-13)", () => {
+    // The written request says admin-only; the owner chose otherwise on 2026-10-13 because managers
+    // already had this page. Pinned so the difference between the document and the system is on the
+    // record rather than looking like an oversight.
+    expect(canViewTeamsOverview('manager')).toBe(true);
   });
 
   it('sales, closer, staff, read_only and an external agency account are all refused', () => {
@@ -259,8 +265,11 @@ describe('the date range does not lose its last day', () => {
 describe('the page agrees with the server', () => {
   const ui = WEB('pages', 'TeamPage.tsx');
 
-  it('it gates on the real role', () => {
-    expect(ui).toContain("const isAdmin = ['admin', 'super_admin'].includes(user?.role ?? '');");
+  it('it gates on the real role, with the same list the server checks', () => {
+    // Two lists that disagree mean a page that renders and then 403s, or one that hides something
+    // the server would have served.
+    expect(ui).toContain("const canSeeOverview = ['admin', 'super_admin', 'manager'].includes(user?.role ?? '');");
+    expect([...TEAMS_OVERVIEW_ROLES].every((r) => ui.includes(`'${r}'`))).toBe(true);
   });
 
   it('and no longer on activeRole', () => {
@@ -269,7 +278,7 @@ describe('the page agrees with the server', () => {
 
   it('it does not ask for data it knows it cannot have', () => {
     // A request that is certain to 403 is noise in the logs and a visible error for nothing.
-    expect(ui).toContain('if (!isAdmin) return;');
+    expect(ui).toContain('if (!canSeeOverview) return;');
   });
 
   it('it renders the per-team metrics the request lists', () => {

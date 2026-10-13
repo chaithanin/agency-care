@@ -16,16 +16,22 @@
  * the note in notification.controller.ts. This follows that, and it is `user.role` deliberately:
  * `activeRole` is the UI's role switcher, not a permission, and the page was reading it.
  *
- * ── The consequence, stated plainly ───────────────────────────────────────────
+ * ── Who is on the list, and who decided ──────────────────────────────────────
  *
- * The request asks for Admin-only, twice, so `manager` is NOT in this list - and managers can open
- * this page today. Section 6 of the same request asks whether other roles should get limited
- * read-only access, so this is the owner's call to make, not a settled one. Adding `'manager'` to
- * TEAMS_OVERVIEW_ROLES is the whole change if they want it back.
+ * The change request says Admin-only, twice. Section 6 of the same request then asks whether other
+ * roles should get limited read-only access, so it was never settled by the document.
+ *
+ * **The owner answered on 2026-10-13: managers keep access.** They could open this page before, and
+ * taking it away would have been a regression dressed up as compliance. Recorded here because the
+ * written request and the running system now differ on purpose, and the next person reading AC-08
+ * would otherwise "fix" it back.
+ *
+ * The open hole this module exists for is unaffected: sales, closer, staff, read_only and external
+ * agency accounts are refused, at the server, which is what was actually broken.
  */
 
-/** Admin roles, as the change request words it. `manager` is deliberately absent - see above. */
-export const TEAMS_OVERVIEW_ROLES = ['admin', 'super_admin'] as const;
+/** Who may view the Teams overview. `manager` is here by the owner's decision - see above. */
+export const TEAMS_OVERVIEW_ROLES = ['admin', 'super_admin', 'manager'] as const;
 
 export function canViewTeamsOverview(role?: string | null): boolean {
   return !!role && (TEAMS_OVERVIEW_ROLES as readonly string[]).includes(role);

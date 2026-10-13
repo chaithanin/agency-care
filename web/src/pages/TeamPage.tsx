@@ -125,7 +125,13 @@ export default function TeamPage() {
    * now refuses non-admins outright, so reading the switcher here would only produce a page that
    * renders and then fails every request.
    */
-  const isAdmin = ['admin', 'super_admin'].includes(user?.role ?? '');
+  /**
+   * The same list the server checks - TEAMS_OVERVIEW_ROLES in home/teams-overview.rules.ts.
+   * Managers are included by the owner's decision (2026-10-13); the written request said
+   * admin-only, and they had access before. If these two lists ever disagree, the page either
+   * renders and then 403s, or hides something the server would have served.
+   */
+  const canSeeOverview = ['admin', 'super_admin', 'manager'].includes(user?.role ?? '');
   const isManager = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '');
   const [overview, setOverview] = useState<Overview | null>(null);
   const [ovErr, setOvErr] = useState('');
@@ -140,11 +146,11 @@ export default function TeamPage() {
   };
   useEffect(() => { load(); }, []);
   useEffect(() => {
-    if (!isAdmin) return;   // the server refuses anyway; no point asking for a 403
+    if (!canSeeOverview) return;   // the server refuses anyway; no point asking for a 403
     api.get<Overview>('/home/teams-overview')
       .then((r) => setOverview(r.data))
       .catch((e) => setOvErr(errMsg(e)));
-  }, [isAdmin]);
+  }, [canSeeOverview]);
 
   const rows = useMemo(
     () => (data?.rows ?? []).filter((r) => !search || `${r.name} ${r.position ?? ''}`.toLowerCase().includes(search.toLowerCase())),
@@ -180,12 +186,12 @@ export default function TeamPage() {
       </Stack>
 
       {/* AC-08 - per-team metrics. Admin only, and the server enforces it too. */}
-      {isAdmin && ovErr && (
+      {canSeeOverview && ovErr && (
         <Alert severity="warning" sx={{ mb: 2 }} onClose={() => setOvErr('')}>
           Could not load the team metrics - {ovErr}
         </Alert>
       )}
-      {isAdmin && overview && (
+      {canSeeOverview && overview && (
         <Paper sx={{ mb: 2, overflowX: 'auto' }}>
           <Box sx={{ px: 2, pt: 1.5 }}>
             <Typography variant="subtitle1" fontWeight={800}>Teams overview</Typography>
