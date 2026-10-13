@@ -48,13 +48,16 @@ const file = (over: Record<string, unknown> = {}) =>
 
 describe('the rules', () => {
   it('only the listed kinds of record can carry files', () => {
-    // Nine kinds. The list is the whitelist: a kind not named here is refused by name, before any
-    // lookup, so a new attachable record cannot be smuggled in by passing its table name.
+    // Ten kinds (advertising_request added for FR16, 2026-10-13). The list is the whitelist: a kind
+    // not named here is refused by name, before any lookup, so a new attachable record cannot be
+    // smuggled in by passing its table name. Spelled out in full on purpose - adding a kind should
+    // require saying so here, which is what makes this a whitelist rather than a note.
     expect([...ATTACHABLE]).toEqual([
       'visit_plan', 'agency_promotion', 'promotion_template', 'task', 'conversation_log',
-      'expense', 'document', 'notification_template', 'booking',
+      'expense', 'document', 'notification_template', 'booking', 'advertising_request',
     ]);
     expect(isAttachable('visit_plan')).toBe(true);
+    expect(isAttachable('advertising_request')).toBe(true);
     expect(isAttachable('expense')).toBe(true);
     expect(isAttachable('user')).toBe(false);
     expect(isAttachable('customer_lead')).toBe(false);

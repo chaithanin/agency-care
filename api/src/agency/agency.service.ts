@@ -4,6 +4,9 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { agencyNamesEverUsed } from './agency-names.rules';
+import {
+  describePeriod, locationView, soldUnitsSummary,
+} from './sold-units.rules';
 import { totalsByAgency, totalsFor } from './commission-totals';
 import { missingAgencyProfile } from './agency-profile.util';
 import { NotificationService } from '../notification/notification.service';
@@ -624,6 +627,23 @@ export class AgencyService {
       rentalValue,
       rentalDeals,
       projects,
+      /**
+       * FR16 - the count travels with its own explanation.
+       *
+       * `unitsSold` above is kept exactly as it was so nothing that already reads it breaks; this
+       * is the same figure with its definition, its period and where it came from attached. One
+       * builder for both, so two screens cannot describe one number two ways.
+       */
+      soldUnits: soldUnitsSummary(
+        {
+          count: unitsSold,
+          dealsWon: wonDeals.length,
+          salesValue,
+          rentalValue,
+          rentalDeals,
+        },
+        describePeriod(null, null),
+      ),
       dealsWon: wonDeals.length,
       customersBrought: leadsBrought,
       visitsWeMade,
@@ -632,6 +652,69 @@ export class AgencyService {
       commissionTotal: Number(commission?._sum?.amount ?? 0),
       agreementStart: agreementStart?.agreementStartDate ?? null,
       agreementExpiry: agreementStart?.agreementExpiry ?? null,
+    };
+  }
+
+  /**
+   * Everything an advertising request needs to know about the agency it is for (FR16).
+   *
+   * Its acceptance opens with "Displayed history and sold count belong to the selected agency ID",
+   * which is a warning about the obvious failure: a screen that picks up whatever agency context
+   * was loaded last. So this is ONE call for ONE id, and every part of the answer is read with that
+   * id - there is no second source for any of it to drift from.
+   *
+   * It composes pieces that already existed rather than recomputing them. `relationship()` has
+   * always produced the sold-unit figures (and had no caller anywhere in the product);
+   * `getTimeline()` has always produced the history. This adds the agency's own identity, the
+   * location view, and the active sellers - and trims the history, because an advertising form
+   * wants recent context, not an audit.
+   */
+  async adContext(user: RequestUser, id: string, limit = 8) {
+    await this.assertAgencyAccess(id, user);
+    const agency = await this.prisma.agency.findUnique({
+      where: { id },
+      select: {
+        id: true, code: true, name: true, logo: true, customerAlias: true,
+        ownerName: true, managerName: true, phone: true, email: true, address: true,
+        latitude: true, longitude: true, verificationStatus: true, lastVerifiedAt: true,
+      },
+    });
+    if (!agency) throw new NotFoundException('Agency not found');
+
+    const [relationship, timeline, assignments] = await Promise.all([
+      this.relationship(user, id),
+      this.getTimeline(id, undefined, user).catch(() => ({ events: [] as unknown[] })),
+      this.prisma.agencyAssignment.findMany({
+        where: { agencyId: id, isActive: true },
+        select: { assignedAt: true, employee: { select: { id: true, name: true, code: true, photoUrl: true } } },
+        orderBy: { assignedAt: 'desc' },
+      }).catch(() => [] as { assignedAt: Date; employee: { id: string; name: string; code: string; photoUrl: string | null } }[]),
+    ]);
+
+    return {
+      agency: {
+        id: agency.id,
+        code: agency.code,
+        name: agency.name,
+        alias: agency.customerAlias ?? null,
+        logo: agency.logo ?? null,
+        ownerName: agency.ownerName ?? null,
+        managerName: agency.managerName ?? null,
+        phone: agency.phone ?? null,
+        email: agency.email ?? null,
+        address: agency.address ?? null,
+      },
+      // FR16 - never a guess: see locationView for why an unchecked pin is labelled, not trusted.
+      location: locationView(agency),
+      sellers: assignments.map((a) => ({
+        id: a.employee.id, name: a.employee.name, code: a.employee.code,
+        photoUrl: a.employee.photoUrl ?? null, assignedAt: a.assignedAt,
+      })),
+      soldUnits: relationship.soldUnits,
+      projects: relationship.projects,
+      // Recent context, not the whole audit. The agency's own page is where the full history lives.
+      history: ((timeline as { events?: unknown[] }).events ?? []).slice(0, limit),
+      historyTotal: ((timeline as { events?: unknown[] }).events ?? []).length,
     };
   }
 
