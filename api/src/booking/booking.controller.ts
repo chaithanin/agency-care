@@ -73,6 +73,19 @@ export class BookingController {
     return this.service.priceListStats();
   }
 
+  /** AC-04 - units by project and building, split by ownership quota. */
+  @Get('quota-report')
+  quotaReport(
+    @Query('project') project?: string,
+    @Query('building') building?: string,
+    @Query('floor') floor?: string,
+    @Query('size') size?: string,
+    @Query('status') status?: string,
+    @Query('room') room?: string,
+  ) {
+    return this.service.quotaReport({ project, building, floor, size, status, room });
+  }
+
   @Get('units/:id/price-history')
   unitPriceHistory(@Param('id') id: string) {
     return this.service.unitPriceHistory(id);

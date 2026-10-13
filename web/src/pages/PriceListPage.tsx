@@ -56,6 +56,21 @@ interface Unit {
   priceTC?: number | null; priceFQ?: number | null; priceTQ?: number | null;
   furniture?: string | null; isPromo?: boolean; promoNote?: string | null; note?: string | null;
 }
+/** AC-04 - what `GET /bookings/quota-report` answers. */
+interface QuotaGroup {
+  project: string; building: string | null;
+  units: number; available: number; reserved: number; booked: number; sold: number;
+  offerableThaiQuota: number; offerableForeignQuota: number; offerableThaiCompany: number; unpriced: number;
+  soldUnderThaiQuota: number; soldUnderForeignQuota: number; soldUnderOther: number;
+}
+interface QuotaReport {
+  groups: QuotaGroup[];
+  totals: Omit<QuotaGroup, 'project' | 'building'> & { projects: number; buildings: number };
+  basis: string;
+  provenance: { fromMango: number; fromElsewhere: number; mangoNewestAt: string | null; note: string };
+  masterPlanView: { available: boolean; reason: string };
+}
+
 interface ProjectStat {
   project: string; total: number; available: number; booked: number; other: number;
   promo: number; minPrice: number | null; maxPrice: number | null;
@@ -101,6 +116,16 @@ export default function PriceListPage() {
   const canManage = ['admin', 'super_admin', 'manager', 'marketing'].includes(user?.role ?? '');
 
   const [stats, setStats] = useState<ProjectStat[]>([]);
+  /**
+   * AC-04 - the quota report, for whatever is filtered right now.
+   *
+   * It asks the SERVER with the same filters the unit list uses, rather than counting the rows the
+   * page happens to hold: the list is paged and the acceptance is that the report counts matching
+   * units, not visible ones.
+   */
+  const [quota, setQuota] = useState<QuotaReport | null>(null);
+  const [quotaOpen, setQuotaOpen] = useState(false);
+  const [quotaErr, setQuotaErr] = useState('');
   const [project, setProject] = useState('');
   const [units, setUnits] = useState<Unit[]>([]);
   const [loading, setLoading] = useState(false);
@@ -165,6 +190,7 @@ export default function PriceListPage() {
 
   const types = useMemo(() => [...new Set(units.map((u) => u.roomType).filter(Boolean))] as string[], [units]);
 
+
   // ── ฟิลเตอร์เพิ่มเติม (ทำฝั่ง client บนยูนิตของโครงการที่โหลดมาแล้ว) ──
   const [floorF, setFloorF] = useState('');
   const [viewF, setViewF] = useState('');
@@ -173,6 +199,29 @@ export default function PriceListPage() {
   const [priceTier, setPriceTier] = useState<'FQ' | 'TQ' | 'TC' | ''>('');
   const [minPrice, setMinPrice] = useState('');
   const [maxPrice, setMaxPrice] = useState('');
+
+  /**
+   * AC-04 - fetch the quota report with the SAME filters, from the server.
+   *
+   * Counting the rows this page holds would count visible units, and the acceptance is that the
+   * report counts matching units. It only loads while the panel is open, because it is a second
+   * query over the whole project and nobody should pay for it on every page view.
+   */
+  const loadQuota = useCallback(() => {
+    if (!quotaOpen) return;
+    setQuotaErr('');
+    api.get<QuotaReport>('/bookings/quota-report', {
+      params: {
+        project: project || undefined,
+        status: status || undefined,
+        floor: floorF || undefined,
+        size: sizeF || undefined,
+        room: roomF || undefined,
+      },
+    }).then((r) => setQuota(r.data)).catch((e) => { setQuota(null); setQuotaErr(errMsg(e)); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quotaOpen, project, status, floorF, sizeF, roomF]);
+  useEffect(() => { loadQuota(); }, [loadQuota]);
   const numSort = (a: string, b: string) => (Number(a) - Number(b)) || a.localeCompare(b);
   const floors = useMemo(() => ([...new Set(units.map((u) => u.floor).filter(Boolean))] as string[]).sort(numSort), [units]);
   const views = useMemo(() => ([...new Set(units.map((u) => u.view).filter(Boolean))] as string[]).sort(), [units]);
@@ -274,6 +323,10 @@ export default function PriceListPage() {
       {project && (
         <Paper sx={{ p: 1.5, mb: 2 }}>
           <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
+            {/* AC-04 - the quota report sits with the filters it obeys. */}
+            <Button size="small" variant={quotaOpen ? 'contained' : 'outlined'} onClick={() => setQuotaOpen((v) => !v)}>
+              {quotaOpen ? 'Hide quota report' : 'Quota report'}
+            </Button>
             <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 120 }}>
               <MenuItem value="">All</MenuItem>
               <MenuItem value="available">Available</MenuItem>
@@ -317,6 +370,92 @@ export default function PriceListPage() {
               {filteredUnits.length}{filteredUnits.length !== units.length ? ` of ${units.length}` : ''} units
             </Typography>
           </Stack>
+        </Paper>
+      )}
+
+      {/* AC-04 - units by project and building, split by ownership quota. */}
+      {quotaOpen && quotaErr && (
+        <Alert severity="warning" sx={{ mb: 1.5 }} onClose={() => setQuotaErr('')}>
+          Could not load the quota report - {quotaErr}
+        </Alert>
+      )}
+      {quotaOpen && quota && (
+        <Paper sx={{ mb: 1.5, overflowX: 'auto' }}>
+          <Box sx={{ px: 2, pt: 1.5 }}>
+            <Typography variant="subtitle1" fontWeight={800}>Quota report</Typography>
+            <Typography variant="caption" color="text.secondary" display="block">
+              {quota.totals.projects} project(s) · {quota.totals.buildings} building group(s) · {quota.totals.units} unit(s) matching the filters above
+            </Typography>
+            {/* The basis is shown with the numbers: a quota count with no stated basis is one
+                somebody reconciles against Mango and concludes the system is wrong. */}
+            <Typography variant="caption" color="text.secondary" display="block">{quota.basis}</Typography>
+            <Typography variant="caption" color={quota.provenance.fromMango ? 'text.secondary' : 'warning.main'} display="block">
+              {quota.provenance.note}
+            </Typography>
+            {!quota.masterPlanView.available && (
+              <Typography variant="caption" color="text.disabled" display="block">
+                Master-plan view: {quota.masterPlanView.reason}
+              </Typography>
+            )}
+          </Box>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell>Project</TableCell>
+                <TableCell>Building</TableCell>
+                <TableCell align="right">Units</TableCell>
+                <TableCell align="right">Available</TableCell>
+                <TableCell align="right">Reserved</TableCell>
+                <TableCell align="right">Booked</TableCell>
+                <TableCell align="right">Sold</TableCell>
+                <TableCell align="right">Offerable Thai</TableCell>
+                <TableCell align="right">Offerable Foreign</TableCell>
+                <TableCell align="right">Offerable Thai Co.</TableCell>
+                <TableCell align="right">No price</TableCell>
+                <TableCell align="right">Sold Thai</TableCell>
+                <TableCell align="right">Sold Foreign</TableCell>
+                <TableCell align="right">Sold other</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {quota.groups.map((g) => (
+                <TableRow key={`${g.project}|${g.building ?? ''}`} hover>
+                  <TableCell>{g.project}</TableCell>
+                  <TableCell>
+                    {/* A blank building is missing data, not a building called "". */}
+                    {g.building ?? <Typography variant="caption" color="text.disabled">not recorded</Typography>}
+                  </TableCell>
+                  <TableCell align="right">{g.units}</TableCell>
+                  <TableCell align="right">{g.available}</TableCell>
+                  <TableCell align="right">{g.reserved}</TableCell>
+                  <TableCell align="right">{g.booked}</TableCell>
+                  <TableCell align="right">{g.sold}</TableCell>
+                  <TableCell align="right">{g.offerableThaiQuota}</TableCell>
+                  <TableCell align="right">{g.offerableForeignQuota}</TableCell>
+                  <TableCell align="right">{g.offerableThaiCompany}</TableCell>
+                  <TableCell align="right">{g.unpriced}</TableCell>
+                  <TableCell align="right">{g.soldUnderThaiQuota}</TableCell>
+                  <TableCell align="right">{g.soldUnderForeignQuota}</TableCell>
+                  <TableCell align="right">{g.soldUnderOther}</TableCell>
+                </TableRow>
+              ))}
+              <TableRow>
+                <TableCell colSpan={2}><Typography variant="caption" fontWeight={800}>Total</Typography></TableCell>
+                <TableCell align="right">{quota.totals.units}</TableCell>
+                <TableCell align="right">{quota.totals.available}</TableCell>
+                <TableCell align="right">{quota.totals.reserved}</TableCell>
+                <TableCell align="right">{quota.totals.booked}</TableCell>
+                <TableCell align="right">{quota.totals.sold}</TableCell>
+                <TableCell align="right">{quota.totals.offerableThaiQuota}</TableCell>
+                <TableCell align="right">{quota.totals.offerableForeignQuota}</TableCell>
+                <TableCell align="right">{quota.totals.offerableThaiCompany}</TableCell>
+                <TableCell align="right">{quota.totals.unpriced}</TableCell>
+                <TableCell align="right">{quota.totals.soldUnderThaiQuota}</TableCell>
+                <TableCell align="right">{quota.totals.soldUnderForeignQuota}</TableCell>
+                <TableCell align="right">{quota.totals.soldUnderOther}</TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
         </Paper>
       )}
 
