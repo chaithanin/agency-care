@@ -83,10 +83,26 @@ describe('the order that broke it', () => {
 });
 
 describe('what may be finalised', () => {
-  it('only Visit Agency — every other template is marked done at check-in instead', () => {
-    for (const tpl of ['onboarding', 'call_appointment', 'bring_customer', 'training', 'call_followup']) {
+  /**
+   * FR07 (2026-10-13). This used to assert that every template except Visit Agency was marked done
+   * at check-in and so never settled here. Being done at check-in is the thing FR07 forbids, so
+   * the four report-gated templates are now settled on their report instead.
+   */
+  it('the report-gated templates are settled on a complete report', () => {
+    for (const tpl of ['onboarding', 'bring_customer', 'call_followup', 'training']) {
+      expect(shouldFinalise({ ...complete(), outcome: 'success', workflowTemplate: tpl } as never, true)).toBe(true);
+    }
+  });
+
+  it('an incomplete report does not finish them', () => {
+    for (const tpl of ['onboarding', 'bring_customer', 'call_followup']) {
+      // Each of these has an Outcome stage, so the report is short of one field.
       expect(shouldFinalise({ ...complete(), workflowTemplate: tpl } as never, true)).toBe(false);
     }
+  });
+
+  it('Call / Text is still finalised by its own action, not here', () => {
+    expect(shouldFinalise({ ...complete(), workflowTemplate: 'call_appointment' } as never, true)).toBe(false);
   });
 
   it('a cancelled plan is never reopened as done', () => {

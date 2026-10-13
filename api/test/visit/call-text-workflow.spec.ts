@@ -172,8 +172,39 @@ describe('VisitService.callTextNextAction() — normal completion', () => {
   it('requires the Call/Text to be recorded first (normal path)', async () => {
     await expect(makeVisitService(prismaFor(plan({ communicationType: null }))).callTextNextAction(MGR, 'vp-1', 'call_again', '2026-09-01')).rejects.toBeInstanceOf(BadRequestException);
   });
+  /**
+   * FR07 (2026-10-13) added the report to this fixture. Saving Next Action writes `status: 'done'`,
+   * and it used to do so after checking only that the Call / Text had been recorded - so a plan
+   * whose stepper lists Report as a stage could be Completed with that stage empty. The three
+   * fields are the Report step's own definition in `stepStates`.
+   */
+  const withReport = { report: { summary: 'Spoke to the owner', conversation: 'Agreed to send the price list', recipientName: 'Khun A' } };
+
+  it('refuses to finalize while the report is empty', async () => {
+    await expect(makeVisitService(prismaFor(plan())).callTextNextAction(MGR, 'vp-1', 'call_again', '2026-09-01'))
+      .rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('names the missing report fields', async () => {
+    await makeVisitService(prismaFor(plan({ report: { summary: 'Spoke to the owner' } })))
+      .callTextNextAction(MGR, 'vp-1', 'call_again', '2026-09-01').then(
+        () => { throw new Error('should have been refused'); },
+        (e: any) => {
+          expect(e.response.code).toBe('REPORT_INCOMPLETE');
+          expect(e.response.missing).toEqual(['Result / Next Action', 'Recipient Name']);
+        },
+      );
+  });
+
+  it('the unable path is exempt - it ends at cancelled, not Completed', async () => {
+    const prisma = prismaFor(plan({ checkinSkippedReason: 'No answer after three attempts' }));
+    prisma.agencyActivityMark.upsert.mockResolvedValue({}); // the unable path writes an explicit C mark
+    await makeVisitService(prisma).callTextNextAction(MGR, 'vp-1', 'call_again', '2026-09-01');
+    expect(prisma.visitPlan.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'cancelled' }) }));
+  });
+
   it('finalizes status = done and creates exactly one follow-up task (no C ✕ mark)', async () => {
-    const prisma = prismaFor(plan());
+    const prisma = prismaFor(plan(withReport));
     await makeVisitService(prisma).callTextNextAction(MGR, 'vp-1', 'call_again', '2026-09-01');
     expect(prisma.visitPlan.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'done', nextActionType: 'call_again' }) }));
     expect(prisma.followUpTask.create).toHaveBeenCalledTimes(1);
@@ -187,10 +218,30 @@ describe('VisitService.updateStatus() — blocked for Call / Text', () => {
   it('rejects any generic status change for a call_appointment plan', async () => {
     await expect(makeVisitService(prismaFor({ id: 'vp-1', workflowTemplate: 'call_appointment', actionType: null, agency: {}, employee: {}, checkin: null, report: null, workPhotos: [] })).updateStatus(MGR, 'vp-1', { status: 'done' } as any)).rejects.toBeInstanceOf(BadRequestException);
   });
-  it('J-regression: other templates keep the unrestricted behavior', async () => {
-    const prisma = prismaFor({ id: 'vp-1', workflowTemplate: 'onboarding', actionType: null, note: null, agency: {}, employee: {}, checkin: null, report: null, workPhotos: [] });
+  /**
+   * FR07 (2026-10-13). This pinned "other templates keep the unrestricted behavior"; they no longer
+   * do, and must not - unrestricted meant `done` with no report. What the J-regression was really
+   * guarding is that the Call / Text block above did not spread to other templates as a BLANKET
+   * refusal, and that still holds: an onboarding plan with a complete report goes through.
+   */
+  it('J-regression: another template is gated on its report, not blocked outright', async () => {
+    const complete = {
+      id: 'vp-1', workflowTemplate: 'onboarding', actionType: null, note: null, agency: {}, employee: {},
+      checkin: null, workPhotos: [], outcome: 'success', nextActionType: 'follow_up',
+      report: { summary: 'Met the owner', conversation: 'Agreed next steps' },
+    };
+    const prisma = prismaFor(complete);
     prisma.visitPlan.update.mockResolvedValue({});
+    prisma.conversationLog = { count: jest.fn().mockResolvedValue(0) };
     prisma.auditLog = { create: jest.fn().mockResolvedValue({}) };
     await expect(makeVisitService(prisma).updateStatus(MGR, 'vp-1', { status: 'done' } as any)).resolves.toBeDefined();
+  });
+
+  it('and the same plan with an empty report is refused', async () => {
+    const prisma = prismaFor({ id: 'vp-1', workflowTemplate: 'onboarding', actionType: null, note: null, agency: {}, employee: {}, checkin: null, report: null, workPhotos: [], outcome: null, nextActionType: null });
+    prisma.visitPlan.update.mockResolvedValue({});
+    prisma.conversationLog = { count: jest.fn().mockResolvedValue(0) };
+    prisma.auditLog = { create: jest.fn().mockResolvedValue({}) };
+    await expect(makeVisitService(prisma).updateStatus(MGR, 'vp-1', { status: 'done' } as any)).rejects.toBeInstanceOf(BadRequestException);
   });
 });

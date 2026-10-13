@@ -31,6 +31,7 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
+  Tooltip,
 } from '@mui/material';
 import EventBusyIcon from '@mui/icons-material/EventBusy';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
@@ -184,6 +185,18 @@ export default function VisitDetailPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [rsSaving, setRsSaving] = useState(false);
   const [rsErr, setRsErr] = useState('');
+  /**
+   * FR07 - the Complete button has to say what is missing BEFORE it is pressed.
+   *
+   * The server now refuses `done` for these templates until the report is in, and its refusal does
+   * name the missing fields. But a button that looks available and then fails teaches people the
+   * page is broken. The same `report-status` the checked-in view already uses answers it here too,
+   * for the templates that have no check-in at all and so never reached that view.
+   */
+  const [planRpt, setPlanRpt] = useState<RptStatus | null>(null);
+  // FR07 — only hold the button when the server told us it WILL refuse. A failed report-status
+  // read leaves `planRpt` null and the button usable; the server is the gate either way.
+  const reportBlocked = !!planRpt?.enforced && !planRpt.complete;
 
   const load = () => {
     setLoadError(null);
@@ -192,6 +205,13 @@ export default function VisitDetailPage() {
   useEffect(() => {
     load(); // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
+  useEffect(() => {
+    if (!plan) return;
+    api.get<RptStatus>(`/visits/plans/${id}/report-status`)
+      .then((r) => setPlanRpt(r.data))
+      .catch(() => setPlanRpt(null)); // the button stays usable; the server is still the gate
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, plan?.status, plan?.outcome, plan?.nextActionType, plan?.report?.summary, plan?.report?.conversation]);
 
   // ขอพิกัดแบบ Promise — คืน coords หรือ throw GeolocationPositionError
   const getPosition = (opts: PositionOptions) =>
@@ -313,8 +333,15 @@ export default function VisitDetailPage() {
                   Activity/Check-out/Report/Next Action); hidden for Routine Visit (backend also blocks
                   it — see VisitService.updateStatus()). Unaffected for every other template. */}
               {plan.status !== 'done' && !isRoutineVisit && !isCallText && (
-                <Button variant="contained" size="small" color="success" startIcon={<CheckCircleIcon />}
-                  disabled={completing} onClick={complete}>Complete</Button>
+                <Tooltip title={reportBlocked ? `Missing: ${planRpt?.missing.join(', ')}` : ''}>
+                  <span>
+                    <Button variant="contained" size="small" color={reportBlocked ? 'inherit' : 'success'}
+                      startIcon={<CheckCircleIcon />}
+                      disabled={completing || reportBlocked} onClick={complete}>
+                      {reportBlocked ? 'Report required' : 'Complete'}
+                    </Button>
+                  </span>
+                </Tooltip>
               )}
             </Stack>
           )}
@@ -322,6 +349,22 @@ export default function VisitDetailPage() {
       </Paper>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+      {/* FR07 — said on the page, not only in the button's tooltip: a tooltip does not open on a
+          phone, which is where this work is actually done. */}
+      {isSales && plan.status !== 'done' && !isRoutineVisit && !isCallText && reportBlocked && (
+        <Alert severity="warning" icon={false} sx={{ mb: 2 }}>
+          <Typography fontWeight={700} fontSize={14} sx={{ mb: 0.5 }}>Report required before Complete</Typography>
+          <Stack spacing={0.25}>
+            {(planRpt?.items ?? []).map((i) => (
+              <Stack key={i.key} direction="row" alignItems="center" spacing={1}>
+                {i.ok ? <CheckCircleIcon sx={{ fontSize: 16, color: 'success.main' }} /> : <RadioButtonUncheckedIcon sx={{ fontSize: 16, color: 'text.disabled' }} />}
+                <Typography fontSize={13} color={i.ok ? 'text.secondary' : 'text.primary'}>{i.label}{i.ok ? '' : ' *'}</Typography>
+              </Stack>
+            ))}
+          </Stack>
+        </Alert>
+      )}
 
       {/* Guided workflow: stepper + checklist + outcome + next action.
           #call-text-redesign — hidden for Call / Text, which renders its own 4-stage UI below. */}

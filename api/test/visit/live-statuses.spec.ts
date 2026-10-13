@@ -139,8 +139,35 @@ describe('what settleStuck will actually move, once it runs', () => {
     expect(shouldFinalise(plan({ status: 'cancelled' }) as never, true)).toBe(false);
   });
 
-  it('only Visit Agency is settled this way - other templates finish at check-in', () => {
+  /**
+   * FR07 changed what this test is about (2026-10-13).
+   *
+   * It used to read "only Visit Agency is settled this way - other templates finish at check-in",
+   * and finishing at check-in is exactly what FR07 forbids: the meeting was Completed before the
+   * report existed. The four report-gated templates are now settled HERE, on their report.
+   */
+  it('a report-gated template is settled once its report is in', () => {
+    expect(shouldFinalise(plan({ workflowTemplate: 'bring_customer', outcome: 'success' }) as never, true)).toBe(true);
+    expect(shouldFinalise(plan({ workflowTemplate: 'onboarding', outcome: 'success' }) as never, true)).toBe(true);
+  });
+
+  it('and is NOT settled while a required field is missing', () => {
+    // Bring Customer has an Outcome stage, so its report is not complete without one.
     expect(shouldFinalise(plan({ workflowTemplate: 'bring_customer' }) as never, true)).toBe(false);
-    expect(shouldFinalise(plan({ workflowTemplate: 'training' }) as never, true)).toBe(false);
+    expect(shouldFinalise(plan({ workflowTemplate: 'bring_customer', outcome: 'success', nextActionType: null }) as never, true)).toBe(false);
+    expect(shouldFinalise(plan({ workflowTemplate: 'bring_customer', outcome: 'success', report: null }) as never, true)).toBe(false);
+    // No conversation, from the report field or a ConversationLog row.
+    expect(shouldFinalise(plan({ workflowTemplate: 'bring_customer', outcome: 'success', report: { summary: 'Met the owner' } }) as never, false)).toBe(false);
+  });
+
+  it('Training is settled without an Outcome, because it has no Outcome stage', () => {
+    // Requiring one would demand a field the Training flow never shows, and no amount of work
+    // would clear it.
+    expect(shouldFinalise(plan({ workflowTemplate: 'training' }) as never, true)).toBe(true);
+  });
+
+  it('Call / Text is still not settled from here', () => {
+    // `callTextNextAction` is the one action that can complete it, and it finalises the plan itself.
+    expect(shouldFinalise(plan({ workflowTemplate: 'call_appointment' }) as never, true)).toBe(false);
   });
 });

@@ -210,17 +210,74 @@ export function isLiveStatus(s: unknown): boolean {
   return (LIVE_STATUSES as readonly string[]).includes(String(s ?? ''));
 }
 
+/** The two templates whose Plan stage is guided; for both, Outcome is invisible and background. */
+const GUIDED_TEMPLATES = ['routine_visit', 'call_appointment'] as const;
+
+/**
+ * Does this template's report ask for an Outcome? (FR07)
+ *
+ * The report gate used to require it of EVERY non-guided template, and `training` does not have an
+ * `outcome` step - its stages are Attendance, Training, Evaluation, Certificate. So the gate would
+ * have demanded a field the Training flow never shows, and the plan could never be completed by
+ * anyone. It never came up only because Training has no check-out either, which is where the gate
+ * used to run.
+ *
+ * Asking the template which stages it has keeps the gate and the screen in agreement by
+ * construction, instead of by a list that has to be remembered.
+ */
+export type TemplateLike = Parameters<typeof templateFor>[0];
+
+export function requiresOutcome(p: TemplateLike): boolean {
+  const tpl = templateFor(p);
+  if ((GUIDED_TEMPLATES as readonly string[]).includes(tpl)) return false;
+  return (WORKFLOW_TEMPLATES[tpl]?.steps ?? []).includes('outcome');
+}
+
+/**
+ * Is the report in? (FR07)
+ *
+ * The same four items the report gate checks in VisitService.reportStatus - Meeting Summary,
+ * Conversation, Outcome where the template has one, and Next Action - so "Completed" and "report
+ * complete" cannot drift apart. `hasConversation` is passed in because it may come from a
+ * ConversationLog row rather than the report's own field.
+ */
+export function reportComplete(p: WorkflowPlanLike & Record<string, unknown>, hasConversation: boolean): boolean {
+  if (!p.report?.summary?.trim()) return false;
+  if (!hasConversation) return false;
+  if (requiresOutcome(p) && !p.outcome) return false;
+  return !!p.nextActionType;
+}
+
+/**
+ * Templates that reach `done` when their REPORT is complete (FR07).
+ *
+ * Before this, check-in marked each of these `done` on the spot, so the meeting read as Completed
+ * before anybody had written anything about it - which is exactly what FR07 forbids: "a meeting
+ * cannot become Completed until its required report is submitted".
+ *
+ * The gate is the REPORT, not every manual tick. Requiring all of Company Profile, Agreement,
+ * Certificate and the rest would be a different and much stricter rule than the one asked for, and
+ * would strand plans whose work really was finished.
+ */
+export const REPORT_GATED_TEMPLATES = ['onboarding', 'call_followup', 'bring_customer', 'training'] as const;
+
+export function isReportGatedTemplate(p: TemplateLike): boolean {
+  return (REPORT_GATED_TEMPLATES as readonly string[]).includes(templateFor(p));
+}
+
 /**
  * Should this plan now be `done`?
  *
- * Only Visit Agency (`routine_visit`) is settled this way: for it, check-in deliberately no longer
- * finalises the plan (§7B), so the whole 6-stage workflow has to finish first. Every other template
- * is still marked done at check-in by VisitService and is left alone here.
+ * Visit Agency (`routine_visit`) is settled on its whole 6-stage workflow, because for it check-in
+ * deliberately does not finalise the plan (§7B). The four report-gated templates are settled on
+ * their report. Call / Text finalises itself in `callTextNextAction`, which is the one action that
+ * can complete it, so it is not settled from here.
  */
 export function shouldFinalise(p: WorkflowPlanLike & Record<string, unknown>, hasConversation: boolean): boolean {
-  if (templateFor(p) !== 'routine_visit') return false;
   if (!isLiveStatus(p.status)) return false;
-  return isWorkflowComplete(p, hasConversation);
+  if (templateFor(p) === 'routine_visit') return isWorkflowComplete(p, hasConversation);
+  if (isReportGatedTemplate(p)) return reportComplete(p, hasConversation);
+  return false;
 }
 
 const SETTLE_INCLUDE = {
