@@ -14,6 +14,7 @@ import { RequestUser } from '../common/current-user.decorator';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CheckinDto, CreatePlanDto, ReportDto, UpdatePlanStatusDto } from './dto/visit.dto';
 import { templateFor, NEXT_ACTIONS, platformsFor, settleTerminalStatus, isReportGatedTemplate, requiresOutcome } from './visit-workflow.service';
+import { dayKey, dayOffError, dayOffIndex, isOffOn } from '../staff-schedule/day-off.rules';
 import { attendeeCountError, normaliseAttendees } from './visit-attendees.rules';
 import { assertPlanRead, isExternalRole, isVisitManager } from './visit-access';
 
@@ -113,6 +114,40 @@ export class VisitService {
   }
 
   // ---- Visit Plans ----
+  /**
+   * Refuse to put work on somebody's day off (AC-07).
+   *
+   * One query for every date the caller asked for, so a recurring plan over three months costs the
+   * same as a single one. It throws rather than skipping the blocked dates: silently creating 11 of
+   * 12 plans would look like success and leave a gap nobody is told about.
+   */
+  private async assertNotOnDayOff(employeeId: string, dates: Date[], employeeName?: string) {
+    const keys = [...new Set(dates.map((d) => dayKey(d)).filter(Boolean))];
+    if (!keys.length) return;
+    /**
+     * The whole lookup is guarded, not just the promise: a query that rejects and a schedule table
+     * that cannot be reached at all are the same thing to a caller, and the rule is the same for
+     * both - do not block real work because the schedule could not be read. Failing closed here
+     * would stop every plan in the product the moment one table hiccuped.
+     *
+     * The refusal below is deliberately OUTSIDE this guard, so a genuine day off still throws.
+     */
+    let rows: { employeeId: string; date: Date; type: string }[] = [];
+    try {
+      rows = await this.prisma.staffSchedule.findMany({
+        where: { employeeId, type: 'day_off', date: { in: keys.map((k) => new Date(`${k}T00:00:00.000Z`)) } },
+        select: { employeeId: true, date: true, type: true },
+      });
+    } catch {
+      return;
+    }
+    if (!rows.length) return;
+    const index = dayOffIndex(rows);
+    const hit = keys.filter((k) => isOffOn(index, employeeId, k));
+    if (!hit.length) return;
+    throw new BadRequestException(dayOffError(employeeName ?? '', hit));
+  }
+
   async createPlan(dto: CreatePlanDto, user: RequestUser) {
     // Sales can only create a plan for themselves — the submitted employeeId is never trusted for
     // this role (same self-scope pattern as listPlans()/getPlan()/buildRoleFilter() below).
@@ -147,6 +182,8 @@ export class VisitService {
     };
 
     if (!dto.isRecurring || !dto.recurringFreq || !dto.recurringUntil) {
+      // AC-07 - checked before the write, so a blocked plan leaves nothing behind.
+      await this.assertNotOnDayOff(dto.employeeId, [new Date(dto.planDate)], employee.name);
       const plan = await this.prisma.visitPlan.create({
         data: { ...baseData, planDate: new Date(dto.planDate) },
       });
@@ -165,6 +202,12 @@ export class VisitService {
       else cur.setMonth(cur.getMonth() + 1); // monthly
     }
 
+    /**
+     * AC-07 - every date in the series is checked, and ONE of them being a day off refuses the whole
+     * request. Creating the other eleven would be a silent gap in a recurring plan, which is worse
+     * than being told to pick different dates.
+     */
+    await this.assertNotOnDayOff(dto.employeeId, dates, employee.name);
     await this.prisma.visitPlan.createMany({
       data: dates.map((d) => ({ ...baseData, planDate: d })),
       skipDuplicates: true,
@@ -190,6 +233,9 @@ export class VisitService {
     const dateStr = dto.planDate || (dto as { date?: string }).date;
     const planDate = dateStr ? new Date(dateStr) : new Date(NaN);
     if (isNaN(planDate.getTime())) throw new BadRequestException('Please provide a valid date');
+    // AC-07 - one date, many agencies: if the seller is off, none of them are created.
+    const who = await this.prisma.employee.findUnique({ where: { id: dto.employeeId }, select: { name: true } }).catch(() => null);
+    await this.assertNotOnDayOff(dto.employeeId, [planDate], who?.name ?? undefined);
     const result = await this.prisma.visitPlan.createMany({
       data: dto.agencyIds.map((agencyId) => ({
         agencyId,
