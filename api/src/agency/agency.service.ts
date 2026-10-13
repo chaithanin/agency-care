@@ -3,6 +3,7 @@ import { LineRichMenuService } from '../line-rich-menu/line-rich-menu.service';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { agencyNamesEverUsed } from './agency-names.rules';
 import { totalsByAgency, totalsFor } from './commission-totals';
 import { missingAgencyProfile } from './agency-profile.util';
 import { NotificationService } from '../notification/notification.service';
@@ -813,9 +814,25 @@ export class AgencyService {
 
     if (!agency) throw new NotFoundException('Agency not found');
 
-    // เงินจอง (Deposit) — link ผ่าน AgencyLead.agencyName = ชื่อ agency (ไม่มี FK ตรง)
+    /**
+     * Deposits (FR02). `AgencyLead` has no agencyId, so the ONLY link between an agency and its
+     * deposits is the lead's agency name as text. Renaming an agency therefore did not merely
+     * leave an old label behind - it silently dropped every deposit off this timeline, because
+     * nothing matched the new name any more.
+     *
+     * `agencyNamesEverUsed` works out which names to match - see agency-names.rules.ts for why the
+     * old ones are recoverable without a column or a backfill.
+     *
+     * This has its own query on purpose: the timeline's audit list is capped at 50 rows, and a
+     * rename old enough to fall off the end of that list is exactly the one that needs matching.
+     */
+    const renames = await this.prisma.auditLog.findMany({
+      where: { entity: 'agency', entityId: agencyId, action: 'update' },
+      select: { metadata: true },
+    }).catch(() => [] as { metadata: unknown }[]);
+    const agencyNames = agencyNamesEverUsed(agency.name, renames);
     const deposits = await this.prisma.agencyDeposit.findMany({
-      where: { lead: { agencyName: agency.name } },
+      where: { lead: { agencyName: { in: agencyNames } } },
       orderBy: { createdAt: 'desc' }, take: 50,
     }).catch(() => [] as never[]);
 
