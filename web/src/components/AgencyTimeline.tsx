@@ -24,8 +24,13 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
   const [types, setTypes] = useState<string[]>(initialTypes ?? []);
   const [employeeId, setEmployeeId] = useState('');
   const [employees, setEmployees] = useState<Emp[]>([]);
+  // FR03 — narrow to one project. See the note beside the picker for what it can apply to.
+  const [project, setProject] = useState('');
+  const [projects, setProjects] = useState<string[]>([]);
+  const [totalBeforeProject, setTotalBeforeProject] = useState(0);
 
-  useEffect(() => { api.get<Emp[]>('/employees').then((r) => setEmployees(r.data ?? [])).catch(() => {}); }, []);
+  // names-only picker, callable by every signed-in user (`/employees` is admin/closer only)
+  useEffect(() => { api.get<Emp[]>('/employees/options').then((r) => setEmployees(r.data ?? [])).catch(() => {}); }, []);
 
   const load = useCallback(() => {
     if (!agencyId) return;
@@ -35,16 +40,21 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
     if (to) params.to = to;
     if (types.length) params.type = types.join(',');
     if (employeeId) params.employeeId = employeeId;
-    api.get<{ events: TimelineEvent[] }>(`/agencies/${agencyId}/timeline`, { params })
-      .then((r) => setEvents(r.data?.events ?? []))
+    if (project) params.project = project;
+    api.get<{ events: TimelineEvent[]; projects?: string[]; totalBeforeProject?: number }>(`/agencies/${agencyId}/timeline`, { params })
+      .then((r) => {
+        setEvents(r.data?.events ?? []);
+        setProjects(r.data?.projects ?? []);
+        setTotalBeforeProject(r.data?.totalBeforeProject ?? (r.data?.events?.length ?? 0));
+      })
       .catch((e) => setErr(errMsg(e)))
       .finally(() => setLoading(false));
-  }, [agencyId, from, to, types, employeeId]);
+  }, [agencyId, from, to, types, employeeId, project]);
   useEffect(() => { load(); }, [load]);
 
   const toggleType = (k: string) => setTypes((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
-  const reset = () => { setFrom(''); setTo(''); setTypes([]); setEmployeeId(''); };
-  const filtered = !!(from || to || types.length || employeeId);
+  const reset = () => { setFrom(''); setTo(''); setTypes([]); setEmployeeId(''); setProject(''); };
+  const filtered = !!(from || to || types.length || employeeId || project);
 
   return (
     <Paper sx={{ p: 2 }}>
@@ -68,8 +78,26 @@ export default function AgencyTimeline({ agencyId, initialTypes }: { agencyId: s
             {employees.map((e) => <MenuItem key={e.id} value={e.id}>{e.name}</MenuItem>)}
           </Select>
         </FormControl>
-        <Button size="small" onClick={reset} disabled={!from && !to && !types.length && !employeeId}>Clear</Button>
+        <FormControl size="small" sx={{ minWidth: 170 }} disabled={!projects.length}>
+          <InputLabel>Project</InputLabel>
+          <Select label="Project" value={project} onChange={(e) => setProject(e.target.value)}>
+            <MenuItem value="">All</MenuItem>
+            {projects.map((p) => <MenuItem key={p} value={p}>{p}</MenuItem>)}
+          </Select>
+        </FormControl>
+        <Button size="small" onClick={reset} disabled={!from && !to && !types.length && !employeeId && !project}>Clear</Button>
       </Stack>
+      {!!project && (
+        /*
+          Said out loud because it is surprising: only bookings, appointments and office visits
+          carry a project. Visits, tasks, assignments and the rest have no project in the data, so
+          choosing one legitimately removes them. Without this line the page looks broken.
+        */
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
+          Showing {events.length} of {totalBeforeProject} events. Project applies to bookings,
+          appointments and office visits; other entries have no project recorded.
+        </Typography>
+      )}
       <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap mb={2}>
         {TIMELINE_TYPES.map((t) => (
           <Chip key={t.key} size="small" label={t.label} variant={types.includes(t.key) ? 'filled' : 'outlined'}

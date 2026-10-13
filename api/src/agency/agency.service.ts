@@ -770,7 +770,7 @@ export class AgencyService {
   }
 
   // ── Agency Timeline ────────────────────────────────────────────────────────
-  async getTimeline(agencyId: string, filters?: { from?: string; to?: string; type?: string; employeeId?: string }, user?: RequestUser) {
+  async getTimeline(agencyId: string, filters?: { from?: string; to?: string; type?: string; employeeId?: string; project?: string }, user?: RequestUser) {
     await this.assertAgencyAccess(agencyId, user);
     const [agency, visits, auditEntries, assignments, bookings, officeVisits] = await Promise.all([
       this.prisma.agency.findUnique({ where: { id: agencyId }, select: { name: true, createdAt: true } }),
@@ -824,6 +824,14 @@ export class AgencyService {
       icon?: string; description: string; metadata?: any;
     };
 
+    // FR03 — office visits store a projectId, not a name; the timeline shows names.
+    const ovProjectIds = [...new Set((officeVisits as any[]).map((o) => o.projectId).filter(Boolean))] as string[];
+    const ovProjectMap = new Map<string, string>(
+      ovProjectIds.length
+        ? (await this.prisma.project.findMany({ where: { id: { in: ovProjectIds } }, select: { id: true, name: true } })
+            .catch(() => [] as { id: string; name: string }[])).map((pr) => [pr.id, pr.name])
+        : [],
+    );
     const events: TimelineEvent[] = [];
 
     // Audit events (create/update)
@@ -923,6 +931,7 @@ export class AgencyService {
           actor: o.saleId ? ovSaleMap.get(o.saleId) : undefined, icon: 'office_visit',
           description: `🏢 Customer office visit · ${purposeLabel[o.purpose] ?? o.purpose} · ${o.customerName}${photoCount ? ` · 📷 ${photoCount} photos` : ''}${o.status === 'completed' ? ' ✅' : ''}`,
           metadata: {
+            project: o.projectId ? ovProjectMap.get(o.projectId) ?? null : null,
             visitId: o.id, purpose: o.purpose, customerName: o.customerName,
             note: o.note, result: o.result, status: o.status, photoCount, photos: o.photos,
           },
@@ -963,7 +972,7 @@ export class AgencyService {
       events.push({
         type: 'appointment', date: new Date(a.apptDate).toISOString(), actor: a.sale?.name, icon: 'appointment',
         description: `📅 Appointment [${a.status}]${a.apptType ? ' · ' + a.apptType : ''}${a.meetingRoom ? ' @' + a.meetingRoom : ''}`,
-        metadata: { status: a.status, apptType: a.apptType, purpose: a.purpose, customerName: a.customerName },
+        metadata: { status: a.status, apptType: a.apptType, purpose: a.purpose, customerName: a.customerName, project: a.projectName ?? null },
       });
     }
     for (const f of followUps as any[]) {
@@ -1006,9 +1015,40 @@ export class AgencyService {
       if (name) out = out.filter((e) => e.actor === name);
     }
 
+    /**
+     * FR03 — narrow to one project.
+     *
+     * Only four of the twelve event kinds have a project at all: booking, appointment,
+     * office_visit and lead. The other eight - created, updated, assigned, visit, deposit,
+     * followup, task, conversation - have no project dimension in the data, so asking for a
+     * project legitimately removes them. That is not a bug, but it IS surprising: pick a project
+     * and most of the timeline disappears.
+     *
+     * So the response says how many events there were before the project narrowed them, and the
+     * screen says which kinds it can apply to. A filter that silently empties a page teaches
+     * people the page is broken.
+     */
+    const beforeProject = out.length;
+    // Built BEFORE the filter runs, or choosing a project would empty the picker that chose it.
+    const projectsOnTimeline = [...new Set(
+      out.map((e) => String(e.metadata?.project ?? '').trim()).filter(Boolean),
+    )].sort();
+    if (filters?.project) {
+      const want = filters.project.trim().toLowerCase();
+      out = out.filter((e) => String(e.metadata?.project ?? '').trim().toLowerCase() === want);
+    }
+
     out.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
-    return { agencyId, agencyName: agency.name, events: out };
+    return {
+      agencyId,
+      agencyName: agency.name,
+      events: out,
+      /** Events before the project filter, so the screen can say "N of M". */
+      totalBeforeProject: beforeProject,
+      /** Every project on this agency's timeline, for the picker. Unaffected by the filter. */
+      projects: projectsOnTimeline,
+    };
   }
 
   // ── Bulk Import (Venio CRM / Excel) ──────────────────────────────────────
