@@ -1,5 +1,8 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  QUOTA_BASIS, provenanceOf, quotaTotals, rollUpQuota,
+} from './quota-report.rules';
 import { MERGED_STAGE } from '../common/report-status-stage';
 import { RequestUser } from '../common/current-user.decorator';
 import { AuditService } from '../audit/audit.service';
@@ -314,6 +317,85 @@ export class BookingService {
       else p.other += n;
     }
     return Object.values(byProject).sort((a, b) => b.total - a.total);
+  }
+
+  /**
+   * Units by project and building, split by ownership quota (AC-04).
+   *
+   * Filters apply to the UNITS, which is what the acceptance measures - "a user can filter the
+   * report by each specified field and see matching units only". The same filtered set produces the
+   * table, the totals and the provenance, so the three cannot disagree.
+   *
+   * The sold-under half is read from closed bookings, never from the unit rows: a unit's prices say
+   * what it CAN be sold under, and only the booking says what it WAS sold under. See
+   * quota-report.rules.ts for why the two are kept apart.
+   */
+  async quotaReport(q: {
+    project?: string; building?: string; floor?: string; size?: string; status?: string; room?: string;
+  } = {}) {
+    const like = (v?: string) => (v && v.trim() ? { contains: v.trim(), mode: 'insensitive' as const } : undefined);
+    const where: Record<string, unknown> = {};
+    if (q.project?.trim()) where.project = q.project.trim();
+    if (q.building?.trim()) where.building = q.building.trim();
+    if (q.floor?.trim()) where.floor = q.floor.trim();
+    if (q.size?.trim()) where.size = q.size.trim();
+    if (q.status?.trim()) where.status = q.status.trim();
+    const room = like(q.room);
+    if (room) where.room = room;
+
+    const units = await this.prisma.unit.findMany({
+      where,
+      select: {
+        id: true, project: true, building: true, floor: true, room: true, size: true, status: true,
+        priceTQ: true, priceFQ: true, priceTC: true, source: true, externalId: true, updatedAt: true,
+      },
+      orderBy: [{ project: 'asc' }, { building: 'asc' }, { room: 'asc' }],
+      take: 5000,
+    });
+
+    /**
+     * Closed bookings for the same projects. Only the won stages count as sold, read from the
+     * database rather than a hardcoded list - the same definition the agency pages use.
+     */
+    const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } })
+      .catch(() => [] as { key: string }[])).map((k) => k.key);
+    const projects = [...new Set(units.map((u) => u.project))];
+    const sold = wonKeys.length && projects.length
+      ? await this.prisma.booking.findMany({
+          where: {
+            deletedAt: null,
+            status: { in: wonKeys },
+            projectName: q.project?.trim() ? q.project.trim() : { in: projects },
+            // A rental is not a sale under a quota.
+            dealType: { not: 'rental' },
+          },
+          select: { projectName: true, quotaCategory: true, unitCount: true },
+        }).catch(() => [] as { projectName: string | null; quotaCategory: string | null; unitCount: number | null }[])
+      : [];
+
+    const groups = rollUpQuota(
+      units as never,
+      sold.map((b) => ({ project: b.projectName, building: null, quotaCategory: b.quotaCategory, unitCount: b.unitCount })),
+    );
+
+    return {
+      groups,
+      totals: quotaTotals(groups),
+      basis: QUOTA_BASIS,
+      provenance: provenanceOf(units as never),
+      /**
+       * The filter options come from the rows themselves, so a filter can never offer a value that
+       * matches nothing. The master-plan view AC-04 also asks for needs the plan images from AC-01,
+       * which are not in the system yet - saying so beats an empty tab.
+       */
+      options: {
+        projects: [...new Set(units.map((u) => u.project))].sort(),
+        buildings: [...new Set(units.map((u) => u.building).filter(Boolean) as string[])].sort(),
+        floors: [...new Set(units.map((u) => u.floor).filter(Boolean) as string[])].sort(),
+        sizes: [...new Set(units.map((u) => u.size).filter(Boolean) as string[])].sort(),
+      },
+      masterPlanView: { available: false, reason: 'Floor and master plans are not stored for units yet (AC-01).' },
+    };
   }
 
   // ตั้ง/ยกเลิก promo (hot deal) ให้ยูนิต
