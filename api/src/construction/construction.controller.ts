@@ -24,6 +24,12 @@ export class ConstructionController {
     return this.svc.updateSchedule(this.svc.actorOf(user), id, dto);
   }
 
+  /** AC-05 - a project's updates grouped by month, newest first. */
+  @Get('projects/:project/history')
+  history(@Param('project') project: string) {
+    return this.svc.history(project);
+  }
+
   @Get('schedules/:id/rounds')
   rounds(@Param('id') id: string) {
     return this.svc.rounds(id);
