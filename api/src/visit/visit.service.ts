@@ -13,7 +13,7 @@ import { isPlanExemptPosition, isSupportManagerPosition } from '../common/positi
 import { RequestUser } from '../common/current-user.decorator';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CheckinDto, CreatePlanDto, ReportDto, UpdatePlanStatusDto } from './dto/visit.dto';
-import { templateFor, NEXT_ACTIONS, platformsFor, settleTerminalStatus } from './visit-workflow.service';
+import { templateFor, NEXT_ACTIONS, platformsFor, settleTerminalStatus, isReportGatedTemplate, requiresOutcome } from './visit-workflow.service';
 import { attendeeCountError, normaliseAttendees } from './visit-attendees.rules';
 import { assertPlanRead, isExternalRole, isVisitManager } from './visit-access';
 
@@ -428,6 +428,31 @@ export class VisitService {
     if (plan.status === 'cancelled' || plan.status === 'done') throw new BadRequestException('This plan is already finalized');
     const unable = !!plan.checkinSkippedReason;
     if (!unable && !plan.communicationType) throw new BadRequestException('Record the Call / Text activity first');
+    /**
+     * FR07 - the same hole, in the one action that can complete a Call / Text plan.
+     *
+     * Saving Next Action wrote `status: 'done'` after checking only that the activity had been
+     * recorded, so a Call / Text could be Completed with an empty report even though its stepper
+     * lists Report as a stage. The three fields are the Report step's own definition in
+     * `stepStates`, so the stage and the gate say the same thing.
+     *
+     * The unable path is exempt: it ends at `cancelled`, not Completed, and it carries its own
+     * recorded reason.
+     */
+    if (!unable) {
+      const missingReport = [
+        ...(plan.report?.summary?.trim() ? [] : ['Meeting Summary']),
+        ...(plan.report?.conversation?.trim() ? [] : ['Result / Next Action']),
+        ...(plan.report?.recipientName?.trim() ? [] : ['Recipient Name']),
+      ];
+      if (VisitService.REPORT_GATE_ON && missingReport.length) {
+        throw new BadRequestException({
+          code: 'REPORT_INCOMPLETE',
+          message: `Please complete the report first — missing: ${missingReport.join(', ')}`,
+          missing: missingReport,
+        });
+      }
+    }
 
     const updated = await this.prisma.visitPlan.update({
       where: { id: plan.id },
@@ -458,7 +483,20 @@ export class VisitService {
     if (templateFor(plan) === 'call_appointment') {
       throw new BadRequestException('Call / Text can only progress through the guided workflow (record the Call / Text, report, next action, Cancel Plan, or Unable to Call / Text) — use those actions instead.');
     }
-    // (ยกเลิกเงื่อนไข check-in + photo — ปิดงานได้เลย)
+    /**
+     * FR07 - the generic status endpoint was the way round the report.
+     *
+     * The two guided templates are blocked above because it skips their whole workflow. For the
+     * other four it accepted `done` outright, which meant a meeting could be marked Completed with
+     * nothing written about it at all - the plainest possible breach of "a meeting cannot become
+     * Completed until its required report is submitted".
+     *
+     * Only `done` is gated. Cancelling, postponing and rescheduling are not completions, they carry
+     * their own reasons, and holding them for a report would trap work that is not going to happen.
+     */
+    if (dto.status === 'done' && isReportGatedTemplate(plan)) {
+      await this.assertReportComplete(plan.id);
+    }
     const updated = await this.prisma.visitPlan.update({
       where: { id: plan.id },
       data: { status: dto.status, note: dto.note ?? plan.note },
@@ -567,7 +605,15 @@ export class VisitService {
     // completes — see setNextAction()). Its status stays `pending` through the workflow; the
     // check-in row's existence is what marks "checked in / on site". Every other template keeps
     // the original behavior (check-in = done).
-    if (templateFor(plan) !== 'routine_visit') {
+    /**
+     * FR07 - check-in is not the end of a meeting.
+     *
+     * It used to mark every template except Visit Agency `done` right here, so the plan read as
+     * Completed the moment somebody arrived, before a word of the report existed. The four
+     * report-gated templates now stay live and are settled by `settleTerminalStatus` once their
+     * report is in; Call / Text is finalised by its own Next Action action.
+     */
+    if (!isReportGatedTemplate(plan) && templateFor(plan) !== 'routine_visit') {
       await this.prisma.visitPlan.update({ where: { id: plan.id }, data: { status: 'done' } });
     }
     await this.auditPlan(user.id, 'update', plan.id, { changes: ['checkin'], gpsStatus, distanceMeters: dist, agencyId: plan.agencyId });
@@ -623,7 +669,9 @@ export class VisitService {
       // `convCount === null` is "could not tell", and the gate must not claim the requirement is
       // unmet on the strength of a failed query.
       { key: 'conversation', label: guided ? 'Result / Next Action' : 'Conversation', ok: !!plan.report?.conversation?.trim() || convCount === null || convCount > 0 },
-      ...(guided ? [] : [{ key: 'result', label: 'Result (Outcome)', ok: !!plan.outcome }]),
+      // FR07 - only templates that HAVE an Outcome stage are asked for one. Training does not, and
+      // demanding a field its flow never shows would make a Training plan impossible to complete.
+      ...(requiresOutcome(plan) ? [{ key: 'result', label: 'Result (Outcome)', ok: !!plan.outcome }] : []),
       { key: 'nextAction', label: 'Next Action', ok: !!plan.nextActionType },
     ];
     const missing = items.filter((i) => !i.ok).map((i) => i.label);
@@ -678,8 +726,9 @@ export class VisitService {
       const guided = ['routine_visit', 'call_appointment'].includes(templateFor(p));
       if (!p.report?.summary?.trim()) missing.push('Meeting Summary');
       if (!p.report?.conversation?.trim() && !(convMap.get(p.id) ?? 0)) missing.push(guided ? 'Result / Next Action' : 'Conversation');
-      // #routine-visit-redesign / #call-text-redesign — Outcome is invisible/background for the guided templates; never flagged.
-      if (!guided && !p.outcome) missing.push('Result');
+      // #routine-visit-redesign / #call-text-redesign — Outcome is invisible/background for the guided
+      // templates; never flagged. FR07 — nor for Training, which has no Outcome stage at all.
+      if (requiresOutcome(p) && !p.outcome) missing.push('Result');
       if (!p.nextActionType) missing.push('Next Action');
       // Photo/GPS ไม่บังคับแล้ว
       if (missing.length) pending.push({ planId: p.id, agency: p.agency.name, planDate: p.planDate, missing });
