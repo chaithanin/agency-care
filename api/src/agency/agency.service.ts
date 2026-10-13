@@ -773,7 +773,7 @@ export class AgencyService {
   // ── Agency Timeline ────────────────────────────────────────────────────────
   async getTimeline(agencyId: string, filters?: { from?: string; to?: string; type?: string; employeeId?: string; project?: string }, user?: RequestUser) {
     await this.assertAgencyAccess(agencyId, user);
-    const [agency, visits, auditEntries, assignments, bookings, officeVisits] = await Promise.all([
+    const [agency, visits, auditEntries, assignments, bookings, officeVisits, promotions] = await Promise.all([
       this.prisma.agency.findUnique({ where: { id: agencyId }, select: { name: true, createdAt: true } }),
       this.prisma.visitPlan.findMany({
         where: { agencyId },
@@ -812,6 +812,25 @@ export class AgencyService {
       }),
       this.prisma.officeVisit.findMany({
         where: { deletedAt: null, agencyId }, orderBy: { visitAt: 'desc' }, take: 50,
+      }).catch(() => [] as any[]),
+      /**
+       * FR15 - promotions belong in the agency's own history.
+       *
+       * They were missing entirely: a promotion issued to this agency left no trace on the one
+       * page that is supposed to show everything that happened with it. `.catch` because a
+       * timeline must still render if this one table is unreadable - the rest of the history is
+       * more use than an error page.
+       */
+      this.prisma.agencyPromotion.findMany({
+        where: { agencyId },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+        select: {
+          id: true, promotionNumber: true, title: true, promotionType: true, status: true,
+          startDate: true, endDate: true, createdAt: true, publishedAt: true,
+          createdBy: { select: { name: true } },
+          offers: { select: { offerType: true, offerValue: true, offerUnit: true, currency: true, description: true }, orderBy: { sortOrder: 'asc' } },
+        },
       }).catch(() => [] as any[]),
     ]);
 
@@ -924,6 +943,63 @@ export class AgencyService {
             .filter((n): n is string => !!n),
           planId: v.id,
           photos,
+        },
+      });
+    }
+
+    /**
+     * Promotion events (FR15).
+     *
+     * Dated by `publishedAt` where there is one, else `createdAt`: a promotion's place in the
+     * history is when it reached the agency, not when somebody started typing it. A draft has no
+     * publish date and sits at its creation, which is correct - it is in the history as a draft.
+     *
+     * `attachmentCount` comes from the shared attachments table, which is where FR15's
+     * "show executed activity attachments in ... agency history" is satisfied: the count says
+     * there is something, and the entry opens the record where the files already work.
+     */
+    const promoIds = (promotions as any[]).map((x) => x.id);
+    const attachCounts = new Map<string, number>();
+    const attachNames = new Map<string, string[]>();
+    if (promoIds.length) {
+      const files = await this.prisma.attachment.findMany({
+        where: { entity: 'agency_promotion', entityId: { in: promoIds } },
+        select: { entityId: true, name: true },
+        orderBy: { createdAt: 'asc' },
+      }).catch(() => [] as { entityId: string; name: string }[]);
+      for (const f of files) {
+        attachCounts.set(f.entityId, (attachCounts.get(f.entityId) ?? 0) + 1);
+        const names = attachNames.get(f.entityId) ?? [];
+        if (names.length < 5) names.push(f.name);
+        attachNames.set(f.entityId, names);
+      }
+    }
+    for (const pr of promotions as any[]) {
+      const offerBits = (pr.offers ?? []).map((o: any) => {
+        if (o.offerValue != null) {
+          const unit = o.offerUnit === '%' ? '%' : ` ${o.offerUnit ?? o.currency ?? ''}`.trimEnd();
+          return `${Number(o.offerValue).toLocaleString()}${unit}`;
+        }
+        return o.description ?? null;
+      }).filter(Boolean);
+      events.push({
+        type: 'promotion',
+        date: new Date(pr.publishedAt ?? pr.createdAt).toISOString(),
+        actor: pr.createdBy?.name ?? undefined,
+        icon: 'promotion',
+        description: `${pr.promotionNumber} · ${pr.title}`,
+        metadata: {
+          promotionId: pr.id,
+          promotionNumber: pr.promotionNumber,
+          title: pr.title,
+          promotionType: pr.promotionType,
+          status: pr.status,
+          startDate: pr.startDate,
+          endDate: pr.endDate,
+          published: !!pr.publishedAt,
+          offers: offerBits,
+          attachmentCount: attachCounts.get(pr.id) ?? 0,
+          attachmentNames: attachNames.get(pr.id) ?? [],
         },
       });
     }
