@@ -10,6 +10,8 @@ import EditIcon from '@mui/icons-material/Edit';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import AddIcon from '@mui/icons-material/Add';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
+import AddTaskIcon from '@mui/icons-material/AddTask';
+import AddTaskDialog from '../components/AddTaskDialog';
 import {
   depositsApi, DEPOSIT_STATUSES, riskLevel,
   type Deposit, type DepositDashboard, type RiskAnalysis, type DepositAttachment,
@@ -46,6 +48,7 @@ export default function DepositTrackingPage() {
   const [dash, setDash] = useState<DepositDashboard | null>(null);
   const [rows, setRows] = useState<Deposit[]>([]);
   const [loading, setLoading] = useState(false);
+  const [followUpFor, setFollowUpFor] = useState<{ id: string; label: string } | null>(null);
   const [err, setErr] = useState('');
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [dialogErr, setDialogErr] = useState('');
@@ -339,6 +342,15 @@ export default function DepositTrackingPage() {
                               <EditIcon fontSize="small" />
                             </Button>
                           </Tooltip>
+                          {/* FR10 "add task from Deposits" - on the ROW, which already knows which
+                              deposit it is, rather than a header button needing a selection. */}
+                          <Tooltip title="Add a follow-up task for this deposit">
+                            <Button size="small" variant="outlined" aria-label="Add a follow-up task for this deposit"
+                              onClick={() => setFollowUpFor({ id: d.id, label: d.lead?.agencyName ?? 'Deposit' })}
+                              sx={{ minWidth: 0, px: 1 }}>
+                              <AddTaskIcon fontSize="small" />
+                            </Button>
+                          </Tooltip>
                         </Stack>
                       </TableCell>
                     </TableRow>
@@ -458,6 +470,14 @@ export default function DepositTrackingPage() {
           </Button>
         </DialogActions>
       </Dialog>
+      <AddTaskDialog
+        open={!!followUpFor}
+        onClose={() => setFollowUpFor(null)}
+        onCreated={load}
+        depositId={followUpFor?.id}
+        originLabel={followUpFor?.label}
+        defaultTitle={followUpFor ? `Follow up deposit: ${followUpFor.label}` : ''}
+      />
     </Box>
   );
 }

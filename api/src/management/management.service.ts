@@ -4,6 +4,7 @@ import { NotificationService } from '../notification/notification.service';
 import { taskAssignedBody, taskAssignedTitle, taskLink } from '../notification/notify-templates';
 import { StorageService, UploadFile } from '../storage/storage.service';
 import { RequestUser } from '../common/current-user.decorator';
+import { originOf } from '../task/task-origin.rules';
 import { TaskStatus } from '@prisma/client';
 
 /** ประเภทงาน + หัวข้อ/checklist อัตโนมัติ (สเปกขั้นตอนที่ 1) */
@@ -243,6 +244,10 @@ export class ManagementService {
       assigneePosition: t.assignedTo?.jobPosition?.name ?? this.posLabel(t.assignedTo?.position),
       rejectReason: t.rejectReason, startedAt: t.startedAt, approvedAt: t.approvedAt,
       createdAt: t.createdAt, tag: t.tag,
+      // FR10: "the task links back to the originating customer/record". Computed on the server
+      // from the one ranking in task-origin.rules, so the page does not re-decide which of the
+      // links a task carries is the one it came from.
+      origin: originOf(t),
     };
   }
 

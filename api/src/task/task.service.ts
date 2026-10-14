@@ -6,6 +6,7 @@ import { NotificationGate } from '../notification-gate/notification-gate.service
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { CreateTaskDto, UpdateTaskDto } from './dto/task.dto';
+import { pickClientOrigins } from './task-origin.rules';
 import {
   dueChangeBody, dueChangeRecipients, dueChangeTitle, dueDateChanged,
 } from './due-change.rules';
@@ -123,6 +124,9 @@ export class TaskService {
       createdById: callerEmp.id,
       tag: dto.tag,
       customerName: dto.customerName,
+      // FR10 - the record this task was raised from. Only these three come from the client;
+      // deal, visit, workflow and agency links are set by the flows that own them.
+      ...pickClientOrigins(dto),
       isRecurring: dto.isRecurring ?? false,
       recurringFreq: dto.recurringFreq,
       recurringUntil: dto.recurringUntil ? new Date(dto.recurringUntil) : undefined,
