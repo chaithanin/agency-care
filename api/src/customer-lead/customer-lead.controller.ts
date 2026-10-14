@@ -107,6 +107,12 @@ export class CustomerLeadController {
     return this.svc.decideOverride(req.user.id, id, !!body?.approve, body?.note);
   }
 
+  /** FR09 - which projects this customer was presented or taken to, from their appointments. */
+  @Get(':id/projects-shown')
+  projectsShown(@Req() req: ReqUser, @Param('id') id: string) {
+    return this.svc.projectsShown(id, req.user);
+  }
+
   @Patch(':id')
   update(@Req() req: ReqUser, @Param('id') id: string, @Body() dto: any) {
     return this.svc.update(id, dto, req.user);
