@@ -117,6 +117,8 @@ export const NOTIFICATIONS: NotificationDef[] = [
 
   // ── Tasks & Approvals ───────────────────────────────────────────────────────
   auto({ key: 'task_assigned', section: 'Tasks & Approvals', label: 'Task Assigned to Me', when: 'When a task is created or assigned', to: 'Assignees', channels: ['In-app'], description: 'Includes tasks created by a workflow step' }),
+  // FR08: the rescheduling itself. In-app only - a moved deadline is news, not an interruption.
+  auto({ key: 'task_due_changed', section: 'Tasks & Approvals', label: 'Task Due Date Changed', when: 'When somebody moves a task’s due date', to: 'Everybody responsible, except whoever moved it', channels: ['In-app'], description: 'Says both dates, and whether it got sooner' }),
   auto({ key: 'task_overdue_daily', section: 'Tasks & Approvals', label: 'Overdue Tasks', when: '09:00 and 14:00', to: 'Assignees', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'One list per person of tasks past their due date, on the first day they are late', defaultOn: false }),
   // The second half of the owner's 5 October rule: once something has been ignored for more than a
   // day the pace steps up. Its own switch, so the nagging half can be turned off without losing the
@@ -133,6 +135,8 @@ export const NOTIFICATIONS: NotificationDef[] = [
   auto({ key: 'pr_due_soon', section: 'Inventory & PR', label: 'PR Due in 3 Days', when: '08:15 Mon–Sat', to: 'PR owner', channels: ['LINE'], description: 'A PR is due in 3 days' }),
   auto({ key: 'pr_escalation', section: 'Inventory & PR', label: 'PR Escalation', when: '08:30 Mon–Sat', to: 'PR owner · Closer (7d) · Admin (14d)', channels: ['LINE'], description: 'Open PRs; team closers after 7 days, admins after 14' }),
   auto({ key: 'pr_submitted', section: 'Inventory & PR', label: 'PR Submitted', when: 'When a PR is submitted', to: 'Approvers', channels: ['In-app', 'LINE'], description: 'A purchase request needs approval' }),
+  // FR08 "notify on replies": before this a PR comment reached nobody at all.
+  auto({ key: 'pr_comment', section: 'Inventory & PR', label: 'New PR Comment', when: 'When somebody comments on a PR', to: 'Requester, responsible person and approver, except the commenter', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'Carries the first 200 characters of the comment' }),
   auto({ key: 'pr_approved', section: 'Inventory & PR', label: 'PR Approved', when: 'When a PR is approved', to: 'PR owner', channels: ['In-app', 'LINE'], description: 'Your purchase request was approved' }),
   auto({ key: 'pr_rejected', section: 'Inventory & PR', label: 'PR Rejected', when: 'When a PR is rejected', to: 'PR owner', channels: ['In-app', 'LINE'], description: 'Your purchase request was rejected' }),
   auto({ key: 'stock_received', section: 'Inventory & PR', label: 'Stock Received', when: 'When stock is received', to: 'PR owner', channels: ['In-app'], description: 'Items on a PR were received' }),
