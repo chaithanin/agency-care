@@ -28,11 +28,25 @@ import { businessToday } from '../utils/today';
 
 interface DayVisit {
   agencyName: string; status: string; employeeName: string;
-  /** What the row is: a planned activity or a task. Sent by the server since 2026-10-06. */
-  kind?: 'plan' | 'task';
+  /**
+   * What the row is. Appointments joined the merge on 2026-10-14 (FR11): before that a booked
+   * appointment did not appear on this calendar at all, so the month showed an afternoon free
+   * that was not.
+   */
+  kind?: 'plan' | 'task' | 'appointment';
   /** The plan's own activity type; null on a task, which has none. */
   actionType?: string | null;
+  /** Appointments only - a plan and a task are day-level, so these stay undefined. */
+  startTime?: string | null;
+  endTime?: string | null;
+  rescheduled?: boolean;
+  /** This appointment's time intersects another of the same person's, on this day. */
+  overlaps?: boolean;
+  id?: string;
 }
+
+/** The Type filter's three labels. Appointment is its own kind, not an "Activity". */
+const kindLabel = (k?: string) => (k === 'task' ? 'Task' : k === 'appointment' ? 'Appointment' : 'Activity');
 interface CalData {
   year: number; month: number;
   days: Record<string, DayVisit[]>;
@@ -110,7 +124,7 @@ export default function CalendarPage() {
     [data],
   );
   const activityTypes = useMemo(() => {
-    const kinds = new Set(allVisits.map((v) => (v.kind === 'task' ? 'Task' : 'Activity')));
+    const kinds = new Set(allVisits.map((v) => kindLabel(v.kind)));
     return [...kinds].sort();
   }, [allVisits]);
   const statuses = useMemo(
@@ -287,8 +301,7 @@ export default function CalendarPage() {
 
         // Type — a planned activity or a task, which the merge on the server knows.
         if (filterType.length > 0) {
-          const label = v.kind === 'task' ? 'Task' : 'Activity';
-          if (!filterType.includes(label)) return false;
+          if (!filterType.includes(kindLabel(v.kind))) return false;
         }
 
         // Key activity — the plan's own action type. A task has none, so a key-activity filter
@@ -365,14 +378,22 @@ export default function CalendarPage() {
         {visits.slice(0, view === 'month' ? 3 : 8).map((v, j) => {
           const sc = statusColor(v.status, 'plan');
           return (
-          <Tooltip key={j} title={`${v.agencyName}${empId ? '' : ' · ' + v.employeeName} (${v.status})`}>
+          <Tooltip key={j} title={[
+            v.startTime ? `${v.startTime}–${v.endTime ?? ''}` : '',
+            v.agencyName,
+            empId ? '' : v.employeeName,
+            `(${v.status})`,
+            v.rescheduled ? '· rescheduled' : '',
+            v.overlaps ? '· overlaps another appointment' : '',
+          ].filter(Boolean).join(' · ')}>
             <Box sx={{
               fontSize: 9.5, lineHeight: 1.25, px: 0.4, borderRadius: 0.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
               bgcolor: sc === 'default' ? 'action.hover' : `${sc}.50`,
               color: sc === 'success' ? 'success.dark' : 'text.secondary',
               border: '1px solid', borderColor: sc === 'default' ? 'divider' : `${sc}.200`,
             }}>
-              {statusIcon(v.status, 'plan')} {empId ? v.agencyName : `${v.employeeName}: ${v.agencyName}`}
+              {v.overlaps ? '⚠ ' : ''}{v.rescheduled ? '↻ ' : ''}{statusIcon(v.status, 'plan')}{' '}
+              {v.startTime ? `${v.startTime} ` : ''}{empId ? v.agencyName : `${v.employeeName}: ${v.agencyName}`}
             </Box>
           </Tooltip>
           );

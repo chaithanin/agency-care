@@ -128,7 +128,9 @@ describe('the three filters that used to do nothing', () => {
 
 describe('the page really filters, and offers only options it can honour', () => {
   it('applies all three, with no empty TODO blocks left', () => {
-    expect(PAGE).toContain('if (!filterType.includes(label)) return false;');
+    // The Type check moved to the shared `kindLabel` when appointments joined the merge
+    // (FR11, 2026-10-14). Same control, three kinds instead of two.
+    expect(PAGE).toContain('if (!filterType.includes(kindLabel(v.kind))) return false;');
     expect(PAGE).toContain('if (filterKeyActivity && v.actionType !== filterKeyActivity) return false;');
     expect(PAGE).toContain('if (filterStatus && v.status !== filterStatus) return false;');
     expect(PAGE).not.toContain('TODO: Need activityType field');
@@ -138,7 +140,7 @@ describe('the page really filters, and offers only options it can honour', () =>
 
   it('derives every option list from the loaded rows', () => {
     // Hardcoded lists are how a filter comes to offer 25 choices the data cannot answer.
-    expect(PAGE).toContain("const kinds = new Set(allVisits.map((v) => (v.kind === 'task' ? 'Task' : 'Activity')));");
+    expect(PAGE).toContain('const kinds = new Set(allVisits.map((v) => kindLabel(v.kind)));');
     expect(PAGE).toContain('const statuses = useMemo(');
     expect(PAGE).toContain('const keyActivities = useMemo(');
   });
