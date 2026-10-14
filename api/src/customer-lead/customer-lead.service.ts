@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { Cron } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { projectsShownEmptyText, projectsShownTo } from './projects-shown.rules';
 import { VenioService } from '../venio/venio.service';
 import { AuditService } from '../audit/audit.service';
 import { DealsService } from '../deals/deals.service';
@@ -997,6 +998,36 @@ export class CustomerLeadService {
       by: ['kind'], where: { customerLeadId }, _count: { _all: true },
     });
     return Object.fromEntries(grouped.map((g) => [g.kind, g._count._all]));
+  }
+
+  /**
+   * FR09: "show report history and which projects were presented or visited".
+   *
+   * Derived from the customer's own appointments rather than stored on the lead: the appointments
+   * already record the projects, and a second copy would disagree with them the first time one was
+   * edited. Project names come from the master, and an id with no name still appears - a renamed
+   * or removed project should be visible, not silently dropped.
+   */
+  async projectsShown(customerLeadId: string, user?: EditUser) {
+    await this.assertLeadAccess(customerLeadId, user);
+    const appts = await this.prisma.appointment.findMany({
+      where: { leadId: customerLeadId, deletedAt: null },
+      select: {
+        id: true, apptDate: true, status: true, purposes: true,
+        projectId: true, projectIds: true, projectName: true,
+      },
+      orderBy: { apptDate: 'desc' },
+    });
+    const ids = [...new Set(appts.flatMap((a) => [a.projectId, ...(a.projectIds ?? [])]).filter(Boolean) as string[])];
+    const projects = ids.length
+      ? await this.prisma.project.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }).catch(() => [])
+      : [];
+    const names = Object.fromEntries(projects.map((p) => [p.id, p.name]));
+    return {
+      appointments: appts.length,
+      projects: projectsShownTo(appts, names),
+      emptyText: projectsShownEmptyText(appts.length),
+    };
   }
 
   // quick "log contact" — bumps lastContactedAt and optionally sets next follow-up
