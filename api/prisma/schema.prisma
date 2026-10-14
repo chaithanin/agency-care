@@ -896,6 +896,13 @@ model Task {
   workflowInstanceId String?      @map("workflow_instance_id")
   workflowStep       Int?         @map("workflow_step")
   dealId             String?      @map("deal_id") // งานที่เกิดจาก Next Follow-up ของดีล
+  // ── Where a follow-up task came from (FR10/FR13) ──
+  // Plain id columns, like dealId above: a task points back at the record it was raised from, and
+  // deleting that record must never delete the work it created. A task can carry an agency AND a
+  // lead, so these are additive rather than one "origin" column.
+  customerLeadId     String?      @map("customer_lead_id")
+  depositId          String?      @map("deposit_id")
+  onboardingId       String?      @map("onboarding_id") // the agency whose onboarding it is: an onboarding is addressed by agency id everywhere
   // ── Management flow (มอบหมาย → ทำ → ส่งตรวจ → อนุมัติ) ──
   checklist          Json?        @default("[]") // [{text, done}]
   report             Json? // Sales execution report {discussionSummary, customerFeedback, visitResult, nextFollowUpDate, tags, photos, managerComment}
@@ -918,6 +925,9 @@ model Task {
   @@index([agencyId])
   @@index([tag])
   @@index([dealId])
+  @@index([customerLeadId])
+  @@index([depositId])
+  @@index([onboardingId])
   @@map("tasks")
 }
 

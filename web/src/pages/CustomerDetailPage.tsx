@@ -18,6 +18,7 @@ import HandshakeIcon from '@mui/icons-material/Handshake';
 import { api, errMsg } from '../api/client';
 import CustomerFormDialog from '../components/CustomerFormDialog';
 import CreateWorkflowDialog from '../components/CreateWorkflowDialog';
+import AddTaskDialog from '../components/AddTaskDialog';
 import CustomerRecords from '../components/CustomerRecords';
 import QuotationTab from '../components/QuotationTab';
 import DealTimeline from '../components/DealTimeline';
@@ -54,6 +55,7 @@ const QUOTE_KIND: Record<string, string> = { Quotation: 'quotation', 'Sales Orde
 export default function CustomerDetailPage() {
   const [taskOpen, setTaskOpen] = useState(false);
   const { id } = useParams();
+  const [followUpOpen, setFollowUpOpen] = useState(false);
   const navigate = useNavigate();
   const [c, setC] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -125,6 +127,11 @@ export default function CustomerDetailPage() {
         <Button variant="outlined" startIcon={<AddTaskIcon />} onClick={() => setTaskOpen(true)}>
           Create Task / Workflow
         </Button>
+        {/* FR10 - a plain follow-up task linked back to THIS lead. The button above starts a
+            multi-step workflow, which is a different thing and keeps its own entry point. */}
+        <Button variant="outlined" startIcon={<AddTaskIcon />} onClick={() => setFollowUpOpen(true)}>
+          Follow-up task
+        </Button>
         {/* Stage-aware: a Lead/Prospect starts a fresh deal; an existing Customer (has a prior won deal) uses "Customer Repeat" */}
         {(c.primaryType === 'customer' || c.hasWonDeal) ? (
           <Button variant="contained" color="secondary" startIcon={<HandshakeIcon />} onClick={() => setRepeatOpen(true)}>Customer Repeat</Button>
@@ -137,6 +144,16 @@ export default function CustomerDetailPage() {
         </Button>
         <Button variant="outlined" startIcon={<EditIcon />} onClick={() => setEditOpen(true)}>Edit</Button>
       </Stack>
+
+      {/* FR10 - a plain follow-up task linked back to this lead. Its own dialog, outside the
+          workflow one: a workflow is a multi-step thing and keeps its own entry point. */}
+      <AddTaskDialog
+        open={followUpOpen}
+        onClose={() => setFollowUpOpen(false)}
+        customerLeadId={id}
+        originLabel={c.name}
+        defaultTitle={`Follow up: ${c.name}`}
+      />
 
       {taskOpen && (
         <CreateWorkflowDialog

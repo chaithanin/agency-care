@@ -2225,6 +2225,36 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.ensureAttachments();
     await this.ensureVisitAttendees();
     await this.ensureNotificationRef();
+    await this.ensureTaskOrigins();
+  }
+
+  /**
+   * Where a follow-up task came from (FR10/FR13, 2026-10-14).
+   *
+   * FR10 asks for "Add task from Leads, Deposits, Onboarding, Activities and Management" with the
+   * originating record preserved. Tasks already remembered an agency, a visit plan, a deal and a
+   * workflow step; a task raised from a lead or a deposit remembered only `customer_name` as free
+   * text, so it could not be listed on that record or opened from it.
+   *
+   * Plain nullable columns with an index each - like `deal_id` - and no foreign key: deleting the
+   * record a task came from must never delete the work it created, and an id that no longer
+   * resolves is shown as "(removed)" rather than taking the task with it.
+   */
+  private async ensureTaskOrigins() {
+    for (const sql of [
+      `ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "customer_lead_id" TEXT`,
+      `ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "deposit_id" TEXT`,
+      // an onboarding is addressed by AGENCY id everywhere (/agency-onboarding/:agencyId), so
+      // that is what this holds; `originOf` ranks onboarding above agency, so a task raised from
+      // the onboarding screen reads as "Onboarding" rather than as the agency it belongs to.
+      `ALTER TABLE "tasks" ADD COLUMN IF NOT EXISTS "onboarding_id" TEXT`,
+      `CREATE INDEX IF NOT EXISTS "tasks_customer_lead_id_idx" ON "tasks"("customer_lead_id")`,
+      `CREATE INDEX IF NOT EXISTS "tasks_deposit_id_idx" ON "tasks"("deposit_id")`,
+      `CREATE INDEX IF NOT EXISTS "tasks_onboarding_id_idx" ON "tasks"("onboarding_id")`,
+    ]) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`task origins: ${(e as Error).message}`));
+    }
+    this.logger.log('Task origin links ready');
   }
 
   /**
