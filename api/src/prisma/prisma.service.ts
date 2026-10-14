@@ -2226,6 +2226,73 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.ensureVisitAttendees();
     await this.ensureNotificationRef();
     await this.ensureTaskOrigins();
+    await this.clearManagerNotificationPrefs();
+  }
+
+  /**
+   * Clear managers' dormant notification opt-outs, ONCE (owner, 2026-10-14).
+   *
+   * Context. Until 2026-09-22 a manager could save per-event notification choices. From that date
+   * only admins and super admins could, and `applicablePref` stopped applying everybody else's -
+   * so a manager's saved rows stayed in the table, ignored. On 2026-10-14 the owner asked for
+   * managers to control the switches again, which revived those rows: a manager who had opted out
+   * of an alert a month ago would silently stop receiving it, with nothing to tell them why. The
+   * owner's decision is to clear them, so every manager starts from the company default and opts
+   * out again deliberately if they want to.
+   *
+   * Only rows belonging to a user whose role is `manager` are touched. A closer's or a
+   * salesperson's rows are left exactly as they are: they were never applied before this change
+   * and are not applied now, so deleting them would be a change nobody asked for.
+   *
+   * Reversible. Every deleted row is copied to `notification_user_pref_clears` first. To undo:
+   *   INSERT INTO "notification_user_prefs" ("id","user_id","event_key","system","line","email")
+   *   SELECT "id","user_id","event_key","system","line","email" FROM "notification_user_pref_clears"
+   *     ON CONFLICT ("user_id","event_key") DO NOTHING;
+   *
+   * Runs once, marked in `data_fixups`. Nothing is marked on failure, so the next start retries.
+   */
+  private async clearManagerNotificationPrefs() {
+    const KEY = 'manager-notification-prefs-cleared-v1';
+    try {
+      await this.$executeRawUnsafe(
+        `CREATE TABLE IF NOT EXISTS "data_fixups" ("key" TEXT PRIMARY KEY, "ran_at" TIMESTAMPTZ NOT NULL DEFAULT now(), "note" TEXT)`,
+      );
+      const done = await this.$queryRawUnsafe<{ key: string }[]>(`SELECT "key" FROM "data_fixups" WHERE "key" = $1`, KEY);
+      if (done.length) { this.logger.log('Manager notification prefs ready (cleared earlier)'); return; }
+
+      await this.$executeRawUnsafe(
+        `CREATE TABLE IF NOT EXISTS "notification_user_pref_clears" (
+           "id" TEXT PRIMARY KEY, "user_id" TEXT NOT NULL, "event_key" TEXT NOT NULL,
+           "system" BOOLEAN NOT NULL, "line" BOOLEAN NOT NULL, "email" BOOLEAN NOT NULL,
+           "cleared_at" TIMESTAMPTZ NOT NULL DEFAULT now())`,
+      );
+      // Copy first, then delete, in one transaction: a crash between the two must not lose a row.
+      await this.$transaction([
+        this.$executeRawUnsafe(
+          `INSERT INTO "notification_user_pref_clears" ("id","user_id","event_key","system","line","email")
+             SELECT p."id", p."user_id", p."event_key", p."system", p."line", p."email"
+               FROM "notification_user_prefs" p
+               JOIN "users" u ON u."id" = p."user_id"
+              WHERE u."role" = 'manager'
+             ON CONFLICT ("id") DO NOTHING`,
+        ),
+        this.$executeRawUnsafe(
+          `DELETE FROM "notification_user_prefs" p
+             USING "users" u
+            WHERE u."id" = p."user_id" AND u."role" = 'manager'`,
+        ),
+      ]);
+      const kept = await this.$queryRawUnsafe<{ n: bigint }[]>(
+        `SELECT count(*) AS n FROM "notification_user_pref_clears"`,
+      );
+      const note = `cleared ${String(kept[0]?.n ?? 0)} manager rows, copies kept in notification_user_pref_clears`;
+      await this.$executeRawUnsafe(
+        `INSERT INTO "data_fixups" ("key", "note") VALUES ($1, $2) ON CONFLICT ("key") DO NOTHING`, KEY, note,
+      );
+      this.logger.log(`Manager notification prefs ready (${note})`);
+    } catch (e) {
+      this.logger.warn(`manager notification prefs: ${(e as Error).message}`);
+    }
   }
 
   /**
