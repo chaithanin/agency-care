@@ -55,8 +55,8 @@ export class PosmController {
 
   @Roles('admin', 'closer')
   @Post('items/:id/adjust')
-  adjust(@Param('id') id: string, @Body() dto: AdjustStockDto) {
-    return this.service.adjustStock(id, dto.delta);
+  adjust(@CurrentUser() user: RequestUser, @Param('id') id: string, @Body() dto: AdjustStockDto) {
+    return this.service.adjustStock(user, id, dto.delta);
   }
 
   @Roles('admin', 'closer')
