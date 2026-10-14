@@ -183,7 +183,7 @@ export class NotificationController {
   @Roles('admin', 'super_admin')
   @Patch('smart/settings/:notifType')
   updateSetting(@CurrentUser() user: RequestUser, @Param('notifType') notifType: string, @Body() dto: SettingPatchDto) {
-    if (!canManageNotifications(user.role)) throw new ForbiddenException('Only an administrator can switch notifications on or off.');
+    if (!canManageNotifications(user.role)) throw new ForbiddenException('Only an administrator, super admin or manager can switch notifications on or off.');
     return this.smart.updateSetting(notifType, dto);
   }
 

@@ -34,12 +34,26 @@ export function resolveChannels(input: ResolveInput): ChannelSet {
 }
 
 /**
- * Who controls notifications (owner's rule, 2026-09-22): only administrators and super admins (IT)
- * may switch notifications on or off — the company-wide switches, the per-role defaults, and their
- * own personal choices. Everyone else, managers included, receives what the company switches decide;
- * any personal choice they saved earlier is kept in the table but no longer applied.
+ * Who controls notifications.
+ *
+ * TWO owner decisions, and they differ on purpose:
+ *   · 2026-09-22 - administrators and super admins (IT) only. Managers received what the company
+ *     switches decided, and a personal choice they had saved earlier stayed in the table unapplied.
+ *   · 2026-10-14 - MANAGERS TOO, on the owner's instruction. He was looking at the Notification
+ *     Center, saw the read-only warning on his own account and asked for it.
+ *
+ * The older comment is kept above rather than rewritten, because somebody reading this later will
+ * find the 2026-09-22 rule written down elsewhere and needs to know it was superseded, not missed.
+ * Same shape as TEAMS_OVERVIEW_ROLES, which the owner widened to manager on 2026-10-13.
+ *
+ * What widening this carries, beyond the switches themselves: `applicablePref` below only applies a
+ * saved personal choice for somebody allowed to manage, so a manager's own per-event choices -
+ * saved before 2026-09-22 and dormant since - start counting again.
+ *
+ * It does NOT widen "send now" (`POST smart/send/:type`): that is guarded separately, and a manager
+ * already passed it, because RolesGuard lets manager and super_admin through every @Roles list.
  */
-export const NOTIFICATION_ADMIN_ROLES = ['admin', 'super_admin'];
+export const NOTIFICATION_ADMIN_ROLES = ['admin', 'super_admin', 'manager'];
 
 export function canManageNotifications(role?: string | null): boolean {
   return !!role && NOTIFICATION_ADMIN_ROLES.includes(role);
