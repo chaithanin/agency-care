@@ -270,10 +270,13 @@ export default function Layout({ children }: { children: ReactNode }) {
     { key: 'master', label: 'Master Data', items: [
       { to: '/projects', label: 'Projects', icon: <ApartmentRoundedIcon /> },
       { to: '/price-list', label: 'Price List', icon: <SellRoundedIcon /> },
-      { to: '/inventory', label: 'Units', icon: <Inventory2RoundedIcon /> },
       { to: '/payment-plans', label: 'Payment Plans', icon: <ReceiptLongRoundedIcon /> },
       { to: '/promotions', label: 'Promotions', icon: <LocalOfferRoundedIcon /> },
       { to: '/promotion-messages', label: 'Promotion Messages', icon: <ForumRoundedIcon /> },
+      // AC-02: this is the marketing-material stock, not property units. It was
+      // labelled "Units" and sat under Price List, where people looking for a unit
+      // found a leaflet cupboard and the marketing team found nothing at all.
+      { to: '/inventory', label: 'Marketing Materials', icon: <Inventory2RoundedIcon /> },
       { to: '/selling-quota', label: 'Selling Quota', icon: <SellRoundedIcon /> },
       { to: '/construction', label: 'Construction', icon: <EngineeringRoundedIcon /> },
       { to: '/master-data', label: 'Master Data', icon: <StorageRoundedIcon /> },
@@ -337,6 +340,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/news', label: 'Company News', icon: <CampaignRoundedIcon /> },
       { to: '/promotions', label: 'Promotion', icon: <LocalOfferRoundedIcon /> },
       { to: '/promotion-messages', label: 'Promotion Messages', icon: <ForumRoundedIcon /> },
+      { to: '/inventory', label: 'Marketing Materials', icon: <Inventory2RoundedIcon /> },
       { to: '/selling-quota', label: 'Selling Quota', icon: <SellRoundedIcon /> },
       { to: '/regulations', label: 'Rules & Regulations', icon: <MenuBookRoundedIcon /> },
     { to: '/help-requests', label: 'Help Requests', icon: <HelpOutlineRoundedIcon /> },

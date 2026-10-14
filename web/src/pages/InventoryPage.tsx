@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
 import {
   Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   Grid, IconButton, InputAdornment, MenuItem, Paper, Stack, Tab, Table, TableBody, TableCell,
@@ -19,6 +20,15 @@ import LoadError from '../components/LoadError';
 import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
+import { useAuth } from '../auth/AuthContext';
+
+/**
+ * AC-02 - the media list, its 30-day usage and the distribution log live on /posm.
+ * They are part of the same cupboard, so this page links to them instead of leaving
+ * that screen reachable only by typing the URL. The link is shown only to the roles
+ * those endpoints accept, so nobody is sent into a refusal.
+ */
+const MEDIA_LIST_ROLES = ['admin', 'super_admin', 'manager', 'closer'];
 
 /**
  * Multi-Location Inventory. Read the overview grid (item x total, with the
@@ -28,11 +38,23 @@ import TablePager from '../components/TablePager';
  */
 export default function InventoryPage() {
   const [tab, setTab] = useState(0);
+  const { user } = useAuth();
   return (
     <Box>
-      <Stack direction="row" alignItems="center" spacing={1} mb={2}>
+      <Stack direction="row" alignItems="center" spacing={1} mb={2} flexWrap="wrap" useFlexGap>
         <Inventory2Icon color="primary" />
-        <Typography variant="h5" fontWeight={800}>Inventory</Typography>
+        <Box>
+          <Typography variant="h5" fontWeight={800}>Marketing Materials</Typography>
+          <Typography variant="body2" color="text.secondary">
+            Leaflets, gifts and other marketing stock - not property units.
+          </Typography>
+        </Box>
+        <Box flexGrow={1} />
+        {MEDIA_LIST_ROLES.includes(user?.role ?? '') && (
+          <Button size="small" variant="outlined" component={RouterLink} to="/posm">
+            Media list &amp; distribution log
+          </Button>
+        )}
       </Stack>
       <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
         <Tab label="Stock" />
