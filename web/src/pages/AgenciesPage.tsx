@@ -809,7 +809,10 @@ export default function AgenciesPage() {
   const retryLoad = () => { setLoading(true); load(); };
   useEffect(() => {
     load();
-    api.get('/employees').then((r) => setEmployees(r.data)).catch(() => {});
+    // Agency List is a sales screen, and `/employees` is admin/closer - the three seller
+    // pickers on this page (assign, transfer, filter) were empty for every salesperson.
+    // `/employees/options` returns the id/name/code they use, to any signed-in user.
+    api.get('/employees/options').then((r) => setEmployees(r.data)).catch(() => {});
   }, []);
 
   const openCreate = () => {

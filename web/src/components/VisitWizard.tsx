@@ -60,7 +60,9 @@ export default function VisitWizard({ onClose, onSaved }: { onClose: () => void;
     setApptDate(d.apptDate ?? ''); setApptTime(d.apptTime ?? ''); setFollowUp(d.followUp ?? ''); setTags(d.tags ?? []);
   };
 
-  useEffect(() => { api.get<Emp[]>('/employees').then((r) => setEmployees(r.data ?? [])).catch(() => {}); }, []);
+  // `/employees` is admin/closer; this wizard only needs id/name/code to label an owner
+  // dropdown, which is exactly what `/employees/options` returns to any signed-in user.
+  useEffect(() => { api.get<Emp[]>('/employees/options').then((r) => setEmployees(r.data ?? [])).catch(() => {}); }, []);
   // prefill Sales Owner = ผู้ใช้ปัจจุบัน (ถ้าผูก employee)
   useEffect(() => { const eid = user?.employee?.id; if (eid) setOwnerId((o) => o || eid); }, [user]);
 
