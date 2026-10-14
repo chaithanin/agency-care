@@ -412,6 +412,14 @@ export class SchedulingService {
     return { ok: true };
   }
 
+  /** id + name only - what a picker needs. See the note on the controller route. */
+  teamOptions() {
+    return this.prisma.team.findMany({
+      orderBy: { code: 'asc' },
+      select: { id: true, name: true },
+    });
+  }
+
   async teams() {
     return this.prisma.team.findMany({
       include: {

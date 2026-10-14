@@ -41,7 +41,7 @@ const CATEGORY_LABEL: Record<string, string> = {
 };
 const PRIORITY_SLA: Record<string, string> = { low: '24 hours', normal: '8 hours', high: '2 hours', urgent: '30 minutes' };
 
-interface Emp { id: string; name: string; userId?: string; position?: string }
+interface Person { id: string; name: string }
 interface Team { id: string; name: string }
 
 export interface RequestHelpContext {
@@ -60,7 +60,8 @@ export default function RequestHelpDialog({
   const [recipientUserId, setRecipientUserId] = useState('');
   const [subject, setSubject] = useState('');
   const [description, setDescription] = useState('');
-  const [employees, setEmployees] = useState<Emp[]>([]);
+  const [people, setPeople] = useState<Person[]>([]);
+  const [pickerError, setPickerError] = useState('');
   const [teams, setTeams] = useState<Team[]>([]);
   const [categories, setCategories] = useState<string[]>(Object.keys(CATEGORY_LABEL));
   const [saving, setSaving] = useState(false);
@@ -105,8 +106,13 @@ export default function RequestHelpDialog({
   useEffect(() => {
     if (!open) return;
     api.get<{ categories: string[] }>('/help-requests/options').then((r) => setCategories(r.data.categories ?? [])).catch(() => {});
-    api.get<Emp[]>('/employees').then((r) => setEmployees((r.data ?? []).filter((e) => e.userId))).catch(() => {});
-    api.get<Team[]>('/scheduling/teams').then((r) => setTeams(r.data ?? [])).catch(() => {});
+    // Both pickers used to ask for admin-only lists and swallow the refusal, so a salesperson
+    // saw two empty dropdowns and no reason why. These are the picker endpoints, open to any
+    // signed-in user, and a failure now says so instead of looking like an empty company.
+    api.get<Person[]>('/users/options').then((r) => { setPeople(r.data ?? []); setPickerError(''); })
+      .catch((e) => setPickerError(errMsg(e)));
+    api.get<Team[]>('/scheduling/teams/options').then((r) => { setTeams(r.data ?? []); setPickerError(''); })
+      .catch((e) => setPickerError(errMsg(e)));
   }, [open]);
 
   const reset = () => {
@@ -149,6 +155,11 @@ export default function RequestHelpDialog({
       </DialogTitle>
       <DialogContent dividers onPaste={onPaste}>
         {err && <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErr('')}>{err}</Alert>}
+        {pickerError && (
+          <Alert severity="warning" sx={{ mb: 1.5 }}>
+            Could not load the people and team lists: {pickerError}. You can still send to a role.
+          </Alert>
+        )}
         <Stack spacing={2} sx={{ mt: 0.5 }}>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
             <TextField select fullWidth size="small" label="Help Category" value={category} onChange={(e) => setCategory(e.target.value)}>
@@ -185,7 +196,7 @@ export default function RequestHelpDialog({
           )}
           {recipientType === 'user' && (
             <TextField select fullWidth size="small" label="Recipient" value={recipientUserId} onChange={(e) => setRecipientUserId(e.target.value)}>
-              {employees.map((e) => <MenuItem key={e.id} value={e.userId!}>{e.name}{e.position ? ` — ${e.position.replace(/_/g, ' ')}` : ''}</MenuItem>)}
+              {people.map((p) => <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>)}
             </TextField>
           )}
 
