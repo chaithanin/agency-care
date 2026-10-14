@@ -13,7 +13,7 @@
  * says nothing is indistinguishable from a company with no teams, which is why this survived
  * two rounds of looking.
  */
-import { readFileSync } from 'fs';
+import { readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
 
 const API = (...p: string[]) => readFileSync(join(__dirname, '..', '..', 'src', ...p), 'utf8');
@@ -121,5 +121,45 @@ describe('the admin-only lists still have their admin callers', () => {
   it('Employees and Teams pages still read the full teams list', () => {
     expect(stripComments(WEB('pages', 'EmployeesPage.tsx'))).toContain("'/scheduling/teams'");
     expect(stripComments(WEB('pages', 'TeamPage.tsx'))).toContain("'/scheduling/teams'");
+  });
+});
+
+/**
+ * The canary that should make a round 4 unnecessary.
+ *
+ * `/employees` is admin/closer for the whole controller. Every web file that fetches it is
+ * listed below with the reason it is allowed to. The list is the point: when somebody adds a
+ * fetch from a new screen, this test fails and they have to decide which it is - a manager-only
+ * screen (add it here) or a screen a salesperson can open (use `/employees/options`).
+ *
+ * It does NOT claim the listed screens are safe for sales. Three of them only fetch behind an
+ * `isManager` check; the others sit in menu groups gated to support-manager-and-up. If one of
+ * those gates is ever relaxed, its picker is the next empty dropdown.
+ */
+describe('nothing new asks for the admin-only roster', () => {
+  const ALLOWED: Record<string, string> = {
+    'pages/TasksPage.tsx': 'fetches only when isManager',
+    'pages/BroadcastPage.tsx': 'fetches only when isManager',
+    'pages/SiteVisitReportPage.tsx': 'fetches only when isManager, and needs `position` to split sales from closers - the options endpoint filters BY position but does not return it',
+    'pages/EmployeesPage.tsx': 'the admin Employees page itself: it needs the full records, not a picker',
+    'pages/EvaluationPage.tsx': 'Reports group, support-manager and up',
+    'pages/StaffCalendarPage.tsx': 'Team group, support-manager and up',
+    'pages/VisitSummaryReportPage.tsx': 'Reports group, support-manager and up',
+    'pages/TrainingPage.tsx': 'System group, support-manager and up',
+    'pages/WorkflowsPage.tsx': 'Requests & Documents group, manager menu only',
+  };
+
+  const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true })
+    .flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)]));
+
+  it('only the screens named here, and each for a stated reason', () => {
+    const webSrc = join(__dirname, '..', '..', '..', 'web', 'src');
+    const callers = walk(webSrc)
+      .filter((f) => f.endsWith('.tsx') || f.endsWith('.ts'))
+      .filter((f) => /api\.get(<[^>]*>)?\('\/employees'\)/.test(stripComments(readFileSync(f, 'utf8'))))
+      .map((f) => f.slice(webSrc.length + 1).split('\\').join('/'))
+      .sort();
+
+    expect(callers).toEqual(Object.keys(ALLOWED).sort());
   });
 });
