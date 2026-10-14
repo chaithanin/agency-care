@@ -38,7 +38,10 @@ export default function CreateWorkflowDialog({
   useEffect(() => {
     Promise.all([
       api.get<Template[]>('/workflows/templates'),
-      api.get<Emp[]>('/employees'),
+      // `/employees` is admin/closer; `/employees/options` is the same roster trimmed to
+      // id/name/code and open to any signed-in user. Promise.all meant the 403 on the full list
+      // also emptied the template dropdown, so the whole dialog was unusable for a salesperson.
+      api.get<Emp[]>('/employees/options'),
     ]).then(([t, e]) => { setTemplates(t.data ?? []); setEmployees(e.data ?? []); }).catch(err => setError(errMsg(err)));
   }, []);
 

@@ -6,6 +6,14 @@ import { PrismaService } from '../prisma/prisma.service';
 import { parseDayUTC } from '../common/day-range';
 import { businessDay } from '../common/day-range';
 import { CatchCron } from '../common/catch-cron';
+import {
+  appointmentIsFor, buildCalendarDays, type AppointmentRow, type CalendarDayRow,
+} from './calendar-merge.rules';
+
+// Re-exported: these moved to calendar-merge.rules.ts when appointments joined the merge (FR11),
+// and the old import path is what the existing calendar tests and callers use.
+export { buildCalendarDays };
+export type { CalendarDayRow };
 
 // กฎธุรกิจ (ปรับได้ผ่าน env)
 const RULES = {
@@ -22,52 +30,6 @@ const RULES = {
 // เลขสัปดาห์ (bucket รายสัปดาห์จาก epoch — จันทร์เป็นต้นสัปดาห์)
 function weekKey(d: Date): number {
   return Math.floor((d.getTime() / 86400000 + 3) / 7); // +3 ให้ขึ้นสัปดาห์วันจันทร์
-}
-
-/**
- * One row per thing on the calendar (#calendar-filters, 2026-10-06).
- *
- * The Type, Key Activity and Status filters on /calendar were rendered, selectable, counted in the
- * active-filter badge and shown as chips — and did nothing at all, because the rows carried only
- * agency name, status and person. Three TODOs said "need this field in visit data"; `status` was
- * already there, so that one had gone stale, and the other two needed these two fields.
- *
- * `kind` is what the row IS, which the merge already knew and threw away: a VisitPlan or a Task.
- * `actionType` is the plan's own activity type, which is what the Key Activity list is drawn from.
- * A task has no action type, so it reports null rather than a borrowed one.
- *
- * Both calendar endpoints built this identically, twice. One builder now, so a field added for one
- * cannot be missing from the other.
- */
-export interface CalendarDayRow {
-  agencyName: string;
-  status: string;
-  employeeName: string;
-  kind: 'plan' | 'task';
-  actionType: string | null;
-}
-
-type PlanRow = { planDate: Date; status: string; actionType?: string | null; agency: { name: string }; employee: { name: string } };
-type TaskRow = { dueDate: Date | null; status: string; title?: string | null; agency?: { name: string } | null; assignedTo: { name: string } };
-
-export function buildCalendarDays(plans: PlanRow[], tasks: TaskRow[]): Record<string, CalendarDayRow[]> {
-  const days: Record<string, CalendarDayRow[]> = {};
-  for (const p of plans) {
-    const ds = p.planDate.toISOString().slice(0, 10);
-    (days[ds] ??= []).push({
-      agencyName: p.agency.name, status: p.status, employeeName: p.employee.name,
-      kind: 'plan', actionType: p.actionType ?? null,
-    });
-  }
-  for (const t of tasks) {
-    if (!t.dueDate) continue;
-    const ds = t.dueDate.toISOString().slice(0, 10);
-    (days[ds] ??= []).push({
-      agencyName: t.agency?.name ?? t.title ?? 'Task', status: t.status, employeeName: t.assignedTo.name,
-      kind: 'task', actionType: null,
-    });
-  }
-  return days;
 }
 
 @Injectable()
@@ -412,6 +374,14 @@ export class SchedulingService {
     return { ok: true };
   }
 
+  /** id + name only - what a picker needs. See the note on the controller route. */
+  teamOptions() {
+    return this.prisma.team.findMany({
+      orderBy: { code: 'asc' },
+      select: { id: true, name: true },
+    });
+  }
+
   async teams() {
     return this.prisma.team.findMany({
       include: {
@@ -578,9 +548,45 @@ export class SchedulingService {
   }
 
   // ===== ปฏิทินรายเดือน — VisitPlan ต่อวัน (ดูตารางงานทั้งเดือน) =====
+  /**
+   * The appointments a calendar window shows (FR11).
+   *
+   * The seller filter is an EMPLOYEE id while an appointment points at USERS, so the employee's
+   * `userId` is resolved first; an employee with no user account can hold no appointment, and gets
+   * an empty list rather than everybody's.
+   *
+   * Membership is decided by `appointmentIsFor` in JS rather than by an OR in the query. The window
+   * is a month at most and appointments are meetings, so the row count is small - and the rule that
+   * says who an appointment belongs to then lives in exactly one place, where a test can reach it,
+   * instead of being written once in SQL and once again for the tests to check.
+   */
+  private async appointmentsForCalendar(gte: Date, lt: Date, employeeId?: string): Promise<AppointmentRow[]> {
+    let userId = '';
+    if (employeeId) {
+      const emp = await this.prisma.employee
+        .findUnique({ where: { id: employeeId }, select: { userId: true } })
+        .catch(() => null);
+      userId = emp?.userId ?? '';
+      if (!userId) return [];
+    }
+    const rows = await this.prisma.appointment.findMany({
+      where: { apptDate: { gte, lt }, deletedAt: null },
+      select: {
+        id: true, apptDate: true, startTime: true, endTime: true, status: true, apptType: true,
+        postponeCount: true, originalDate: true, customerName: true,
+        saleId: true, closerId: true, coSaleIds: true, participantIds: true,
+        agency: { select: { name: true } },
+        sale: { select: { name: true } },
+        closer: { select: { name: true } },
+      },
+      orderBy: [{ apptDate: 'asc' }, { startTime: 'asc' }],
+    });
+    return userId ? rows.filter((r) => appointmentIsFor(r, userId)) : rows;
+  }
+
   async calendar(year?: number, month?: number, employeeId?: string) {
     const { y, m, gte, lt } = this.ym(year, month);
-    const [plans, tasks, holidays, sales] = await Promise.all([
+    const [plans, tasks, holidays, sales, appts] = await Promise.all([
       this.prisma.visitPlan.findMany({
         where: { planDate: { gte, lt }, ...(employeeId ? { employeeId } : {}) },
         include: { agency: { select: { name: true } }, employee: { select: { name: true } } },
@@ -593,8 +599,9 @@ export class SchedulingService {
       }),
       this.prisma.workCalendar.findMany({ where: { date: { gte, lt }, isHoliday: true }, select: { date: true } }),
       this.prisma.employee.findMany({ where: { position: 'sales', isActive: true }, select: { id: true, name: true }, orderBy: { code: 'asc' } }),
+      this.appointmentsForCalendar(gte, lt, employeeId),
     ]);
-    const days = buildCalendarDays(plans, tasks);
+    const days = buildCalendarDays(plans, tasks, appts);
     // วันหยุดราย user (ถ้าเลือกเซลส์)
     const empHolidays = employeeId
       ? (await this.prisma.employeeHoliday.findMany({ where: { employeeId, date: { gte, lt } }, select: { date: true } }))
@@ -895,7 +902,7 @@ export class SchedulingService {
     const gte = new Date(Date.UTC(f.getUTCFullYear(), f.getUTCMonth(), f.getUTCDate()));
     const lt = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate() + 1));
 
-    const [plans, tasks, holidays, sales] = await Promise.all([
+    const [plans, tasks, holidays, sales, appts] = await Promise.all([
       this.prisma.visitPlan.findMany({
         where: { planDate: { gte, lt }, ...(employeeId ? { employeeId } : {}) },
         include: { agency: { select: { name: true } }, employee: { select: { name: true } } },
@@ -908,9 +915,10 @@ export class SchedulingService {
       }),
       this.prisma.workCalendar.findMany({ where: { date: { gte, lt }, isHoliday: true }, select: { date: true } }),
       this.prisma.employee.findMany({ where: { position: 'sales', isActive: true }, select: { id: true, name: true }, orderBy: { code: 'asc' } }),
+      this.appointmentsForCalendar(gte, lt, employeeId),
     ]);
 
-    const days = buildCalendarDays(plans, tasks);
+    const days = buildCalendarDays(plans, tasks, appts);
     const empHolidays = employeeId
       ? (await this.prisma.employeeHoliday.findMany({ where: { employeeId, date: { gte, lt } }, select: { date: true } }))
           .map((h) => h.date.toISOString().slice(0, 10))

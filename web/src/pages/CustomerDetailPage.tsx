@@ -46,6 +46,11 @@ function sourceDisplay(c: any): string {
 const PIPELINE = ['lead', 'prospect', 'customer'];
 const PIPELINE_LABEL: Record<string, string> = { lead: 'Lead', prospect: 'Prospect', customer: 'Customer' };
 // tabs implemented now vs planned (kept visible so the structure matches the spec)
+interface ProjectShown {
+  projectId: string | null; name: string; how: 'visited' | 'presented';
+  lastAt: string | null; times: number; lastApptId: string | null;
+}
+
 const TABS = ['Home', 'General Note', 'Office Visit Reports', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'Photo report', 'Activity', 'Quotation', 'Sales Order', 'Contract'];
 const IMPLEMENTED = new Set(['Home', 'Business Information', 'Contact', 'Address', 'Deal', 'Task', 'General Note', 'Photo report', 'Activity', 'Office Visit Reports', 'Conversations', 'Quotation', 'Sales Order', 'Contract']);
 // map tab name → generic record kind (Quotation/Sales Order use the custom QuotationTab)
@@ -79,12 +84,16 @@ export default function CustomerDetailPage() {
   const [convertOpen, setConvertOpen] = useState(false);
   const [repeatOpen, setRepeatOpen] = useState(false);
   const [counts, setCounts] = useState<Record<string, number>>({});
+  // FR09 - which projects this customer was presented or taken to. Derived on the server from
+  // their appointments, so it cannot disagree with the appointments themselves.
+  const [shown, setShown] = useState<{ appointments: number; projects: ProjectShown[]; emptyText: string } | null>(null);
   const [convertingDeal, setConvertingDeal] = useState(false);
 
   const load = () => {
     setLoading(true); setError('');
     api.get(`/customer-leads/${id}`).then((r) => setC(r.data)).catch((e) => setError(errMsg(e))).finally(() => setLoading(false));
     api.get(`/customer-leads/${id}/record-counts`).then((r) => setCounts(r.data ?? {})).catch(() => {});
+    api.get(`/customer-leads/${id}/projects-shown`).then((r) => setShown(r.data ?? null)).catch(() => setShown(null));
   };
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [id]);
 
@@ -206,6 +215,24 @@ export default function CustomerDetailPage() {
                       <Grid item xs={6}><InfoRow label="Purchase Purpose" value={c.qualPurpose?.replace(/_/g, ' ')} /></Grid>
                     </Grid>
                   </>
+                )}
+                {/* FR09 - "show ... which projects were presented or visited". Taken to a project
+                    and shown one at the office are different things, so the chip says which. */}
+                <Divider sx={{ my: 1.5 }} />
+                <Typography variant="subtitle2" fontWeight={700} gutterBottom>Projects presented or visited</Typography>
+                {shown && shown.projects.length > 0 ? (
+                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                    {shown.projects.map((p) => (
+                      <Chip key={p.projectId ?? p.name} size="small"
+                        color={p.how === 'visited' ? 'success' : 'default'}
+                        variant={p.how === 'visited' ? 'filled' : 'outlined'}
+                        label={`${p.name} · ${p.how}${p.lastAt ? ` · ${formatDate(p.lastAt)}` : ''}${p.times > 1 ? ` · ×${p.times}` : ''}`} />
+                    ))}
+                  </Stack>
+                ) : (
+                  <Typography variant="body2" color="text.secondary">
+                    {shown?.emptyText ?? '—'}
+                  </Typography>
                 )}
               </Box>
             )}

@@ -7,6 +7,9 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { CreateTaskDto, UpdateTaskDto } from './dto/task.dto';
 import { pickClientOrigins } from './task-origin.rules';
+import {
+  dueChangeBody, dueChangeRecipients, dueChangeTitle, dueDateChanged,
+} from './due-change.rules';
 import { daysOverdue } from './task-overdue.rules';
 import { WorkflowService } from '../workflow/workflow.service';
 import { AuditService } from '../audit/audit.service';
@@ -33,6 +36,37 @@ export class TaskService {
    * the assignment date and the due date. Never notifies the person who did the assigning, and
    * never fails the task write.
    */
+  /**
+   * Tell everybody responsible that the deadline moved - except whoever moved it.
+   *
+   * In-app only and keyed, so it carries the admin switch like every other notification and does
+   * not put a LINE message on somebody's phone for an edit they can see next time they open the
+   * task.
+   */
+  private async notifyDueChange(
+    before: { id: string; title: string; dueDate: Date | null; assignedToId: string | null; assigneeIds?: string[] | null },
+    after: { dueDate: Date | null },
+    user: RequestUser,
+  ) {
+    const actorEmp = await this.prisma.employee
+      .findFirst({ where: { userId: user.id }, select: { id: true, name: true } })
+      .catch(() => null);
+    const ids = dueChangeRecipients(before, actorEmp?.id ?? null);
+    if (!ids.length) return;
+    const emps = await this.prisma.employee
+      .findMany({ where: { id: { in: ids } }, select: { id: true, userId: true } })
+      .catch(() => []);
+    const body = dueChangeBody({
+      title: before.title, before: before.dueDate, after: after.dueDate, byName: actorEmp?.name ?? null,
+    });
+    for (const e of emps) {
+      if (!e.userId) continue;
+      await this.notif
+        .createInAppFor('task_due_changed', e.userId, dueChangeTitle, body, 'task_due_changed', taskLink(before.id))
+        .catch(() => {});
+    }
+  }
+
   private async notifyAssignment(
     task: { id: string; title: string; description?: string | null; dueDate?: Date | null; createdAt?: Date },
     assigneeIds: string[],
@@ -215,6 +249,12 @@ export class TaskService {
     if (added.length) {
       const actorEmp = await this.prisma.employee.findFirst({ where: { userId: user.id }, select: { id: true } }).catch(() => null);
       await this.notifyAssignment(updated, added, actorEmp?.id ?? '');
+    }
+    // FR08 - the rescheduling itself. The overdue jobs already read dueDate at run time, so
+    // future reminders followed a moved deadline; the person who has to do the work was the one
+    // nobody told. Compared by day, because re-saving an unchanged form re-parses the same date.
+    if (dto.dueDate !== undefined && dueDateChanged(task.dueDate, updated.dueDate)) {
+      await this.notifyDueChange(task, updated, user).catch(() => {});
     }
     const changes: Record<string, unknown> = {};
     if (dto.title !== undefined) changes.title = dto.title;
