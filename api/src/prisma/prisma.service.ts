@@ -2227,6 +2227,88 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.ensureNotificationRef();
     await this.ensureTaskOrigins();
     await this.clearManagerNotificationPrefs();
+    await this.ensureHoldingUnits();
+  }
+
+  /**
+   * Holding Unit Management, phase 1 (spec 2026-10-14).
+   *
+   * Two additive tables and nothing touched: a holding is its own record, pointing at a unit, a
+   * booking and a lead by plain id. No foreign keys to those three on purpose - a holding is a
+   * historical fact about a period of time, and deleting the deal it came from must not delete the
+   * record that the company held a unit for somebody and took money for it.
+   *
+   * The extension rows DO cascade from their holding: an extension of a holding that no longer
+   * exists is not a fact about anything.
+   */
+  private async ensureHoldingUnits() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "holding_units" (
+        "id" TEXT PRIMARY KEY,
+        "holding_no" TEXT NOT NULL UNIQUE,
+        "unit_id" TEXT,
+        "project" TEXT NOT NULL,
+        "building" TEXT,
+        "room" TEXT NOT NULL,
+        "unit_size" TEXT,
+        "selling_price" DOUBLE PRECISION,
+        "booking_id" TEXT,
+        "customer_lead_id" TEXT,
+        "buyer_name" TEXT NOT NULL,
+        "buyer_phone" TEXT,
+        "buyer_email" TEXT,
+        "buyer_note" TEXT,
+        "quotation_no" TEXT,
+        "quotation_date" DATE,
+        "quotation_amount" DOUBLE PRECISION,
+        "agency_id" TEXT,
+        "agency_contact" TEXT,
+        "agent_name" TEXT,
+        "agent_phone" TEXT,
+        "agent_email" TEXT,
+        "seller_id" TEXT,
+        "closer_id" TEXT,
+        "manager_id" TEXT,
+        "created_by_id" TEXT,
+        "start_date" DATE NOT NULL,
+        "hold_days" INTEGER NOT NULL,
+        "expires_at" TIMESTAMP(3) NOT NULL,
+        "duration_reason" TEXT,
+        "status" TEXT NOT NULL DEFAULT 'active',
+        "final_decision_at" TIMESTAMP(3),
+        "holding_amount" DOUBLE PRECISION,
+        "paid_at" DATE,
+        "payment_method" TEXT,
+        "payment_ref" TEXT,
+        "refundable" BOOLEAN NOT NULL DEFAULT true,
+        "refund_terms" TEXT,
+        "refund_status" TEXT NOT NULL DEFAULT 'not_requested',
+        "refund_amount" DOUBLE PRECISION,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "holding_units_status_idx" ON "holding_units"("status")`,
+      `CREATE INDEX IF NOT EXISTS "holding_units_expires_at_idx" ON "holding_units"("expires_at")`,
+      `CREATE INDEX IF NOT EXISTS "holding_units_seller_id_idx" ON "holding_units"("seller_id")`,
+      `CREATE INDEX IF NOT EXISTS "holding_units_closer_id_idx" ON "holding_units"("closer_id")`,
+      `CREATE INDEX IF NOT EXISTS "holding_units_agency_id_idx" ON "holding_units"("agency_id")`,
+      `CREATE INDEX IF NOT EXISTS "holding_units_unit_id_idx" ON "holding_units"("unit_id")`,
+      `CREATE INDEX IF NOT EXISTS "holding_units_refund_status_idx" ON "holding_units"("refund_status")`,
+      `CREATE TABLE IF NOT EXISTS "holding_extensions" (
+        "id" TEXT PRIMARY KEY,
+        "holding_id" TEXT NOT NULL REFERENCES "holding_units"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+        "from_expiry" TIMESTAMP(3) NOT NULL,
+        "to_expiry" TIMESTAMP(3) NOT NULL,
+        "reason" TEXT NOT NULL,
+        "approved_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "holding_extensions_holding_id_idx" ON "holding_extensions"("holding_id")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`holding units: ${(e as Error).message}`));
+    }
+    this.logger.log('Holding unit tables ready');
   }
 
   /**

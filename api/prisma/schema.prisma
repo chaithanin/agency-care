@@ -5071,3 +5071,91 @@ model Attachment {
   @@index([entity, entityId])
   @@map("attachments")
 }
+
+/// Holding Unit Management (spec 2026-10-14, phase 1).
+///
+/// Its own record rather than a Booking state: a booking already carries `subStatus = 'holding'`
+/// but cannot carry a start date, an expiry, an extension history with an approver, three
+/// scheduled follow-ups or a refund that needs a manager meeting. This points AT a booking and a
+/// unit; nothing about Booking changes, so undoing this means dropping a table nothing depends on.
+///
+/// `Unit.status` stays the authority on whether a unit is free. This record says who is holding it
+/// and until when - it never answers "is this unit available" on its own.
+model HoldingUnit {
+  id              String    @id @default(cuid())
+  holdingNo       String    @unique @map("holding_no")
+  // ── what is held ──
+  unitId          String?   @map("unit_id") // Unit master, when the unit is in it
+  project         String
+  building        String?
+  room            String
+  unitSize        String?   @map("unit_size")
+  sellingPrice    Float?    @map("selling_price")
+  // ── the deal this came from, when it came from one ──
+  bookingId       String?   @map("booking_id")
+  customerLeadId  String?   @map("customer_lead_id")
+  // ── the buyer ──
+  buyerName       String    @map("buyer_name")
+  buyerPhone      String?   @map("buyer_phone")
+  buyerEmail      String?   @map("buyer_email")
+  buyerNote       String?   @map("buyer_note")
+  quotationNo     String?   @map("quotation_no")
+  quotationDate   DateTime? @map("quotation_date") @db.Date
+  quotationAmount Float?    @map("quotation_amount")
+  // ── the agency side ──
+  agencyId        String?   @map("agency_id")
+  agencyContact   String?   @map("agency_contact")
+  agentName       String?   @map("agent_name")
+  agentPhone      String?   @map("agent_phone")
+  agentEmail      String?   @map("agent_email")
+  // ── our side ──
+  sellerId        String?   @map("seller_id")  // Employee
+  closerId        String?   @map("closer_id")  // Employee
+  managerId       String?   @map("manager_id") // Employee
+  createdById     String?   @map("created_by_id")
+  // ── the period ──
+  startDate       DateTime  @map("start_date") @db.Date
+  holdDays        Int       @map("hold_days")
+  expiresAt       DateTime  @map("expires_at")
+  durationReason  String?   @map("duration_reason") // why a custom duration was authorised
+  status          String    @default("active")
+  finalDecisionAt DateTime? @map("final_decision_at")
+  // ── the money ──
+  holdingAmount   Float?    @map("holding_amount") // its own field; prefilled from Booking.bookingFee
+  paidAt          DateTime? @map("paid_at") @db.Date
+  paymentMethod   String?   @map("payment_method")
+  paymentRef      String?   @map("payment_ref")
+  refundable      Boolean   @default(true)
+  refundTerms     String?   @map("refund_terms")
+  refundStatus    String    @default("not_requested") @map("refund_status")
+  refundAmount    Float?    @map("refund_amount")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  extensions      HoldingExtension[]
+
+  @@index([status])
+  @@index([expiresAt])
+  @@index([sellerId])
+  @@index([closerId])
+  @@index([agencyId])
+  @@index([unitId])
+  @@index([refundStatus])
+  @@map("holding_units")
+}
+
+/// Every change of deadline, kept rather than overwritten: section 6 asks for the reason, the new
+/// date, the approver and the change history.
+model HoldingExtension {
+  id           String      @id @default(cuid())
+  holdingId    String      @map("holding_id")
+  holding      HoldingUnit @relation(fields: [holdingId], references: [id], onDelete: Cascade)
+  fromExpiry   DateTime    @map("from_expiry")
+  toExpiry     DateTime    @map("to_expiry")
+  reason       String
+  approvedById String?     @map("approved_by_id")
+  createdAt    DateTime    @default(now()) @map("created_at")
+
+  @@index([holdingId])
+  @@map("holding_extensions")
+}

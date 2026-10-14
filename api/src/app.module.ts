@@ -57,6 +57,7 @@ import { AiForecastModule } from './ai-forecast/ai-forecast.module';
 import { AiHealthModule } from './ai-health/ai-health.module';
 import { OnboardingModule } from './onboarding/onboarding.module';
 import { AgencyOnboardingModule } from './agency-onboarding/agency-onboarding.module';
+import { HoldingModule } from './holding/holding.module';
 import { OmnichannelModule } from './omnichannel/omnichannel.module';
 import { NotificationOutboxModule } from './notification-outbox/outbox.module';
 import { LineRichMenuModule } from './line-rich-menu/line-rich-menu.module';
@@ -178,6 +179,7 @@ import { BookingIntegrationModule } from './integrations/booking/booking-integra
     AiHealthModule,
     OnboardingModule,
     AgencyOnboardingModule,
+    HoldingModule,
     OmnichannelModule,
     NotificationOutboxModule,
     LineRichMenuModule,
