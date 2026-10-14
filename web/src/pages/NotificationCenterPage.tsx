@@ -98,10 +98,12 @@ function fmtDate(d: string) {
 export default function NotificationCenterPage() {
   const { t } = useT();
   const navigate = useNavigate();
-  // Only administrators and super admins (IT) switch notifications on or off — for everyone.
-  // Managers see this page read-only; the server refuses a change from them as well.
+  // Administrators, super admins and - since 2026-10-14, on the owner's instruction - managers
+  // switch notifications on or off for EVERYONE in the company. The server decides the same way in
+  // `canManageNotifications`; this list only decides whether the controls are offered, and it is a
+  // second copy of that rule because the web app cannot import from the API.
   const { user } = useAuth();
-  const canControl = ['admin', 'super_admin'].includes(user?.role ?? '');
+  const canControl = ['admin', 'super_admin', 'manager'].includes(user?.role ?? '');
   const [tab, setTab] = useState(0);
   const [settings, setSettings] = useState<NotifSetting[]>([]);
   const [logs, setLogs] = useState<NotifLog[]>([]);

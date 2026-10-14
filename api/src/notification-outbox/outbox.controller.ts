@@ -34,7 +34,7 @@ export class OutboxController {
   @Roles('admin', 'super_admin')
   @Post('role-defaults/:role/:eventKey')
   setRoleDefault(@CurrentUser() user: RequestUser, @Param('role') role: string, @Param('eventKey') eventKey: string, @Body() body: ChannelSet) {
-    if (!canManageNotifications(user.role)) throw new ForbiddenException('Only an administrator can change notification defaults.');
+    if (!canManageNotifications(user.role)) throw new ForbiddenException('Only an administrator, super admin or manager can change notification defaults.');
     return this.svc.setRoleDefault(role, eventKey, body);
   }
 }
