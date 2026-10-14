@@ -79,6 +79,7 @@ import FolderSpecialRoundedIcon from '@mui/icons-material/FolderSpecialRounded';
 import HubRoundedIcon from '@mui/icons-material/HubRounded';
 import GridViewRoundedIcon from '@mui/icons-material/GridViewRounded';
 import SellRoundedIcon from '@mui/icons-material/SellRounded';
+import EventBusyRoundedIcon from '@mui/icons-material/EventBusyRounded';
 import HowToVoteRoundedIcon from '@mui/icons-material/HowToVoteRounded';
 import ManageSearchRoundedIcon from '@mui/icons-material/ManageSearchRounded';
 import StorageRoundedIcon from '@mui/icons-material/StorageRounded';
@@ -223,6 +224,9 @@ export default function Layout({ children }: { children: ReactNode }) {
       // renamed: the board is the lead funnel, and a closed deal is a sold deal
       { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
       { to: '/closed-deals', label: 'Sold Deals', icon: <SellRoundedIcon /> },
+      // Holding Unit Information (spec 2026-10-14): units held for a customer, with the deadline
+      // and the holding payment. Under Sales, which is where the spec asks for it.
+      { to: '/holdings', label: 'Holding Unit Information', icon: <EventBusyRoundedIcon /> },
       { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
       { to: '/payments', label: 'Payments', icon: <PaymentsRoundedIcon /> },
       { to: '/commissions', label: 'Commission', icon: <PercentRoundedIcon />, adminOnly: true },
@@ -327,6 +331,8 @@ export default function Layout({ children }: { children: ReactNode }) {
     { to: '/appointments', label: 'Activity Calendar', icon: <CalendarMonthRoundedIcon /> },
     { to: '/deals', label: 'Leads', icon: <ViewKanbanRoundedIcon /> },
     { to: '/closed-deals', label: 'Sold Deals', icon: <SellRoundedIcon /> },
+    // A seller sees the holdings they are the seller or closer on; the server decides that.
+    { to: '/holdings', label: 'Holding Units', icon: <EventBusyRoundedIcon /> },
     { to: '/visits', label: 'Visits', icon: <PlaceRoundedIcon /> },
     { to: '/bookings', label: 'Booking', icon: <SellRoundedIcon /> },
     { to: '/price-list', label: 'Price List', icon: <ApartmentRoundedIcon /> },
