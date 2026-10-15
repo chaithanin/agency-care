@@ -2354,6 +2354,60 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`holding follow-ups: ${(e as Error).message}`));
     }
     this.logger.log('Holding follow-up tables ready');
+    await this.ensureHoldingRefunds();
+  }
+
+  /**
+   * The refund workflow (spec section 7), phase 4.
+   *
+   * `refundable_at_request` and `terms_at_request` are a SNAPSHOT: section 3.5 asks for the
+   * original payment and refund terms to be preserved, so a holding edited later cannot change what
+   * the customer was promised when they asked for their money back. Nothing reads the holding's
+   * current `refundable` flag once a request exists.
+   */
+  private async ensureHoldingRefunds() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "holding_refunds" (
+        "id" TEXT PRIMARY KEY,
+        "holding_id" TEXT NOT NULL REFERENCES "holding_units"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+        "status" TEXT NOT NULL DEFAULT 'requested',
+        "requested_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "requested_by_id" TEXT,
+        "customer_reason" TEXT NOT NULL,
+        "requested_amount" DOUBLE PRECISION,
+        "refundable_at_request" BOOLEAN NOT NULL,
+        "terms_at_request" TEXT,
+        "evidence_note" TEXT,
+        "reviewed_at" TIMESTAMP(3),
+        "reviewed_by_id" TEXT,
+        "review_comment" TEXT,
+        "met_at" TIMESTAMP(3),
+        "met_by_id" TEXT,
+        "alternatives_offered" TEXT,
+        "customer_feedback" TEXT,
+        "exception_by" TEXT,
+        "exception_reason" TEXT,
+        "resolution" TEXT,
+        "resolved_at" TIMESTAMP(3),
+        "decision_reason" TEXT,
+        "approved_amount" DOUBLE PRECISION,
+        "approved_at" TIMESTAMP(3),
+        "approved_by_id" TEXT,
+        "paid_at" DATE,
+        "pay_method" TEXT,
+        "pay_reference" TEXT,
+        "proof_url" TEXT,
+        "review_nudged_at" TIMESTAMP(3),
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "holding_refunds_holding_id_idx" ON "holding_refunds"("holding_id")`,
+      `CREATE INDEX IF NOT EXISTS "holding_refunds_status_idx" ON "holding_refunds"("status")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`holding refunds: ${(e as Error).message}`));
+    }
+    this.logger.log('Holding refund tables ready');
   }
 
   /**

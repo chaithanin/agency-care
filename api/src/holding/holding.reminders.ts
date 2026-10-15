@@ -7,6 +7,7 @@ import { bangkokToday } from '../common/day-range';
 import { HoldingService } from './holding.service';
 import { daysRemaining, isLive } from './holding.rules';
 import { escalationReason, isComplete, recurringDays, shouldWarnExpiry } from './follow-up.rules';
+import { reviewOverdueDays } from './refund.rules';
 
 /**
  * Holding reminders (spec sections 5, 6 and 13), phase 3.
@@ -159,7 +160,27 @@ export class HoldingReminders {
       });
     }
 
-    this.logger.log(`holding evening: ${overdue.length} overdue, ${sent} notified`);
+    // A refund request nobody has decided on. The spec asks for "refund decision pending" to be
+    // notified; with no limit it becomes wallpaper, so it starts after three days and names the
+    // number of days, which is the fact that matters to the customer waiting for their money.
+    const waiting = await this.prisma.holdingRefund.findMany({
+      where: { status: { in: ['requested', 'under_review'] } },
+      include: { holding: true },
+    });
+    for (const r of waiting) {
+      const days = reviewOverdueDays(r.requestedAt, now);
+      if (days === null) continue;
+      const to = await this.outbox.userIdsForEmployees([r.holding.managerId]);
+      sent += await this.outbox.emit('holding_refund_overdue_review', to, {
+        refId: `holding-refund-waiting:${r.id}:${today}`,
+        link: '/holdings',
+        title: `Refund undecided for ${days} days: ${r.holding.holdingNo}`,
+        body: `${r.holding.project} ${r.holding.room} · ${r.holding.buyerName}`
+          + (r.refundableAtRequest ? '\nThis holding is REFUNDABLE by its terms.' : ''),
+      });
+    }
+
+    this.logger.log(`holding evening: ${overdue.length} overdue, ${waiting.length} refunds waiting, ${sent} notified`);
     return sent;
   }
 }

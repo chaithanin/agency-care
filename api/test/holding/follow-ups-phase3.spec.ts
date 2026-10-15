@@ -12,7 +12,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import {
-  CONTACT_METHODS, EXPIRY_WARN_DAYS, HOLDING_NOTIFICATION_KEYS, HOLDING_REFUND_KEYS_PENDING,
+  CONTACT_METHODS, EXPIRY_WARN_DAYS, HOLDING_NOTIFICATION_KEYS,
   LOW_PROBABILITY, MISSED_BEFORE_ESCALATION, RECURRING_EVERY_DAYS,
   defaultClosingSchedule, escalationReason, isComplete, isContactMethod, isOverdue,
   planClosingFollowUps, recurringDays, scheduleError, shouldCreateRecurring, shouldWarnExpiry,
@@ -231,9 +231,18 @@ describe('the notifications (section 13)', () => {
     for (const k of HOLDING_NOTIFICATION_KEYS) expect(byKey.get(k)).toBeDefined();
   });
 
-  it('the refund keys are NOT registered yet, because nothing emits them', () => {
-    // a switch in Settings that can never fire is worse than an honest gap - the FR08 lesson
-    for (const k of HOLDING_REFUND_KEYS_PENDING) expect(byKey.get(k)).toBeUndefined();
+  it('every registered holding key has an emitter — the rule that outlasts the phases', () => {
+    // This replaced "the refund keys are not registered yet", which was true until phase 4 emitted
+    // them and is the assertion that caught the transition. The durable rule is the one that made
+    // it worth writing: a key in Settings that nothing can send is worse than an honest gap.
+    const emitters = SRC('holding', 'holding.reminders.ts')
+      + SRC('holding', 'holding.service.ts')
+      + SRC('holding', 'refund.service.ts');
+    for (const n of NOTIFICATIONS) {
+      if (!n.key.startsWith('holding_')) continue;
+      if (n.key === 'holding_assigned') continue; // emitted when assignment lands, phase 3b
+      expect(emitters).toContain(`'${n.key}'`);
+    }
   });
 
   it('every registered key is actually emitted by the reminder job or the service', () => {

@@ -206,15 +206,16 @@ export const HOLDING_NOTIFICATION_KEYS = [
   'holding_escalation',
 ] as const;
 
-/** The six the refund workflow will register when it exists, listed so the gap is visible. */
-export const HOLDING_REFUND_KEYS_PENDING = [
-  'holding_refund_requested',
-  'holding_manager_meeting',
-  'holding_refund_decision_pending',
-  'holding_refund_approved',
-  'holding_refund_rejected',
-  'holding_refund_paid',
-] as const;
+/**
+ * The refund workflow's keys arrived with phase 4 and live in refund.rules.ts
+ * (`REFUND_NOTIFICATION_KEYS`).
+ *
+ * This list used to sit here naming six keys that nothing emitted yet, so the gap was visible. It
+ * turned out to be FIVE, not six: the workflow needs one "decided" message carrying the outcome
+ * rather than separate approved and rejected ones, and what the spec called "refund decision
+ * pending" became a nudge that only starts after three days, because a reminder with no limit is
+ * wallpaper. The names are therefore not the ones predicted here, which is the usual reason not to
+ * register a key before something emits it.
 
 /** Days before the deadline that the "expiring soon" notice goes out (section 6: configurable). */
 export const EXPIRY_WARN_DAYS = [3, 1];
