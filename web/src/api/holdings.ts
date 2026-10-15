@@ -100,6 +100,40 @@ export interface HoldingFollowUp {
 
 export const CONTACT_METHODS = ['phone', 'line', 'email', 'in_person', 'other'];
 
+export interface HoldingRefund {
+  id: string;
+  status: 'requested' | 'under_review' | 'approved' | 'rejected' | 'refunded';
+  requestedAt: string;
+  customerReason: string;
+  requestedAmount: number | null;
+  /** What the holding's terms said at the moment of the request — never re-read from the holding. */
+  refundableAtRequest: boolean;
+  termsAtRequest: string | null;
+  evidenceNote: string | null;
+  reviewedAt: string | null;
+  reviewComment: string | null;
+  metAt: string | null;
+  alternativesOffered: string | null;
+  customerFeedback: string | null;
+  exceptionBy: string | null;
+  exceptionReason: string | null;
+  resolution: string | null;
+  decisionReason: string | null;
+  approvedAmount: number | null;
+  paidAt: string | null;
+  payMethod: string | null;
+  payReference: string | null;
+  proofUrl: string | null;
+}
+
+export const RESOLUTIONS = [
+  'customer_keeps_holding', 'deadline_extended', 'alternative_offered',
+  'refund_approved', 'refund_rejected', 'escalated',
+];
+
+export const REPORT_NAMES = ['overview', 'seller', 'closer', 'agency', 'refund', 'expiry'] as const;
+export type ReportName = (typeof REPORT_NAMES)[number];
+
 export const holdings = {
   list: (q: HoldingQuery = {}) =>
     api.get<Holding[]>('/holdings', { params: q }).then((r) => r.data ?? []),
@@ -117,4 +151,24 @@ export const holdings = {
     result: string; method?: string; customerFeedback?: string; probability?: number;
     nextAction?: string; nextActionDue?: string; note?: string;
   }) => api.patch<HoldingFollowUp>(`/holdings/follow-ups/${followUpId}`, body).then((r) => r.data),
+
+  // ── the refund workflow (section 7) ──
+  refunds: (holdingId: string) =>
+    api.get<HoldingRefund[]>(`/holdings/${holdingId}/refunds`).then((r) => r.data ?? []),
+  requestRefund: (holdingId: string, body: { customerReason: string; requestedAmount?: number; evidenceNote?: string }) =>
+    api.post<HoldingRefund>(`/holdings/${holdingId}/refunds`, body).then((r) => r.data),
+  reviewRefund: (refundId: string, body: { comment: string }) =>
+    api.patch<HoldingRefund>(`/holdings/refunds/${refundId}/review`, body).then((r) => r.data),
+  refundMeeting: (refundId: string, body: { alternativesOffered?: string; customerFeedback?: string; exceptionReason?: string }) =>
+    api.patch<HoldingRefund>(`/holdings/refunds/${refundId}/meeting`, body).then((r) => r.data),
+  resolveRefund: (refundId: string, body: { resolution: string; reason?: string; approvedAmount?: number }) =>
+    api.patch<HoldingRefund>(`/holdings/refunds/${refundId}/resolve`, body).then((r) => r.data),
+  completeRefund: (refundId: string, body: { paidAt: string; method: string; reference: string; proofUrl: string }) =>
+    api.patch<HoldingRefund>(`/holdings/refunds/${refundId}/complete`, body).then((r) => r.data),
+
+  // ── the six reports (section 11) ──
+  report: (name: ReportName, q: { project?: string; from?: string; to?: string; groupBy?: string } = {}) =>
+    api.get<{ report: string; groupBy?: string; holdings: number; rows?: Record<string, unknown>[]; totals?: Record<string, number | null> }>(
+      `/holdings/reports/${name}`, { params: q },
+    ).then((r) => r.data),
 };

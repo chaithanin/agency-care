@@ -23,6 +23,19 @@ export class HoldingController {
     return this.svc.summary(await this.svc.actorOf(user), { project });
   }
 
+  /**
+   * The six reports (section 11). Above `@Get(':id')`, like `summary`, or Nest reads the report
+   * name as a holding id.
+   */
+  @Get('reports/:name')
+  async report(
+    @CurrentUser() user: RequestUser,
+    @Param('name') name: string,
+    @Query() q: Record<string, string>,
+  ) {
+    return this.svc.report(await this.svc.actorOf(user), name, q);
+  }
+
   @Get()
   async list(@CurrentUser() user: RequestUser, @Query() q: Record<string, string>) {
     return this.svc.list(await this.svc.actorOf(user), q);

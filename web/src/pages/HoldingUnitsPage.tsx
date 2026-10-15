@@ -8,12 +8,15 @@ import SearchIcon from '@mui/icons-material/Search';
 import DownloadIcon from '@mui/icons-material/Download';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import EventBusyIcon from '@mui/icons-material/EventBusy';
+import AssessmentIcon from '@mui/icons-material/Assessment';
 import { errMsg } from '../api/client';
 import { Holding, HoldingQuery, HoldingSummary, holdings } from '../api/holdings';
 import { useAuth } from '../auth/AuthContext';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import HoldingFollowUps from '../components/HoldingFollowUps';
+import HoldingRefundPanel from '../components/HoldingRefundPanel';
+import HoldingReports from '../components/HoldingReports';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import ResponsiveFilters from '../components/ResponsiveFilters';
 import TablePager from '../components/TablePager';
@@ -103,6 +106,7 @@ export default function HoldingUnitsPage() {
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
+  const [reportsOpen, setReportsOpen] = useState(false);
 
   const load = useCallback(() => {
     setLoading(true); setLoadError('');
@@ -177,6 +181,9 @@ export default function HoldingUnitsPage() {
         <Box flexGrow={1} />
         <Button size="small" variant="outlined" startIcon={<RefreshIcon />} onClick={load} disabled={loading}>
           Refresh
+        </Button>
+        <Button size="small" variant="outlined" startIcon={<AssessmentIcon />} onClick={() => setReportsOpen(true)}>
+          Reports
         </Button>
         <Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={download} disabled={!rows.length}>
           Export CSV
@@ -328,6 +335,12 @@ export default function HoldingUnitsPage() {
                 <HoldingFollowUps holdingId={open.id} onChanged={load} />
               </Box>
 
+              {/* Section 7: the refund steps. Shown on every holding, not only on one with a
+                  request, because recording the request is itself one of the steps. */}
+              <Box sx={{ mt: 3 }}>
+                <HoldingRefundPanel holdingId={open.id} isManager={isManager} onChanged={load} />
+              </Box>
+
               <Typography variant="subtitle2" fontWeight={800} sx={{ mt: 3, mb: 1 }}>
                 Deadline history
               </Typography>
@@ -401,6 +414,10 @@ export default function HoldingUnitsPage() {
           </Button>
         </DialogActions>
       </Dialog>
+
+      {/* ── the six reports (section 11) — opened with the list's project filter, so a report
+             and the list behind it are never answering different questions. ── */}
+      <HoldingReports open={reportsOpen} onClose={() => setReportsOpen(false)} project={q.project} />
     </Box>
   );
 }

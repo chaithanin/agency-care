@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RequestUser } from '../common/current-user.decorator';
-import { endOfDayExclusive, parseDayUTC } from '../common/day-range';
+import { bangkokToday, endOfDayExclusive, parseDayUTC } from '../common/day-range';
 import {
   HoldingActor, daysRemaining, effectiveStatus, expiryOf, extensionError, holdDurationError,
   isHoldingManager, isLive, lastDayOf, summarise, visibilityFilter,
@@ -11,6 +11,10 @@ import {
   ClosingSchedule, isComplete, isContactMethod, isOverdue, planClosingFollowUps, scheduleError,
   shouldCreateRecurring,
 } from './follow-up.rules';
+import {
+  ReportHolding, agencyReport, closerPerformance, expiryReport, isReportName, overview,
+  refundReport, sellerPerformance,
+} from './reports.rules';
 
 /**
  * Holding Unit Management — phase 1: the record, the period, the list and the dashboard.
@@ -326,6 +330,69 @@ export class HoldingService {
       if (row.sellerId !== mine && row.closerId !== mine) throw new ForbiddenException('This is not your holding');
     }
     return this.shape(row as never, new Date());
+  }
+
+  /**
+   * The six reports of section 11, over the rows the caller may see.
+   *
+   * One query, six aggregations: a report that fetched its own rows could disagree with the list
+   * and with the other reports, which is the way a set of figures loses its audience. The
+   * aggregation itself is in reports.rules.ts, where the definitions are written down.
+   */
+  async report(actor: HoldingActor, name: string, q: { project?: string; from?: string; to?: string; groupBy?: string } = {}) {
+    if (!isReportName(name)) throw new BadRequestException('There is no such report');
+    const scope = visibilityFilter(actor);
+    if (scope === 'none') throw new ForbiddenException('Holdings are not available to agency accounts');
+
+    const where: Record<string, unknown> = {};
+    if (scope === 'own') {
+      const mine = actor.employeeId ?? '__none__';
+      where.OR = [{ sellerId: mine }, { closerId: mine }];
+    }
+    if (q.project) where.project = q.project;
+    const from = parseDayUTC(q.from);
+    const to = endOfDayExclusive(q.to);
+    if (from || to) where.startDate = { ...(from ? { gte: from } : {}), ...(to ? { lt: to } : {}) };
+
+    const rows = await this.prisma.holdingUnit.findMany({
+      where,
+      include: { followUps: true, refunds: true },
+      orderBy: { startDate: 'desc' },
+    });
+    const now = new Date();
+    const today = bangkokToday(now);
+    const shaped: ReportHolding[] = rows.map((h) => ({
+      id: h.id, holdingNo: h.holdingNo, project: h.project, building: h.building, room: h.room,
+      status: h.status, expiresAt: h.expiresAt, holdingAmount: h.holdingAmount, refundable: h.refundable,
+      sellerId: h.sellerId, closerId: h.closerId, managerId: h.managerId,
+      agencyId: h.agencyId, agentName: h.agentName,
+      followUps: h.followUps.map((f) => ({
+        kind: f.kind, dueDay: f.dueDay.toISOString().slice(0, 10), result: f.result, probability: f.probability,
+      })),
+      refunds: h.refunds.map((r) => ({
+        status: r.status, requestedAt: r.requestedAt, requestedAmount: r.requestedAmount,
+        approvedAmount: r.approvedAmount, paidAt: r.paidAt, resolution: r.resolution,
+        refundableAtRequest: r.refundableAtRequest,
+      })),
+    }));
+
+    switch (name) {
+      case 'overview': {
+        const by = (['project', 'room', 'seller', 'closer', 'agency'] as const)
+          .find((g) => g === q.groupBy) ?? 'project';
+        return { report: name, groupBy: by, rows: overview(shaped, by, now), holdings: shaped.length };
+      }
+      case 'seller':
+        return { report: name, rows: sellerPerformance(shaped, now, today), holdings: shaped.length };
+      case 'closer':
+        return { report: name, rows: closerPerformance(shaped, now, today), holdings: shaped.length };
+      case 'agency':
+        return { report: name, rows: agencyReport(shaped, now), holdings: shaped.length };
+      case 'refund':
+        return { report: name, totals: refundReport(shaped, now), holdings: shaped.length };
+      default:
+        return { report: name, rows: expiryReport(shaped, now, today), holdings: shaped.length };
+    }
   }
 
   /** The dashboard cards (section 8), counted from the rows the caller may see. */
