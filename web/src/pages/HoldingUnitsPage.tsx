@@ -13,6 +13,7 @@ import { Holding, HoldingQuery, HoldingSummary, holdings } from '../api/holdings
 import { useAuth } from '../auth/AuthContext';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
+import HoldingFollowUps from '../components/HoldingFollowUps';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import ResponsiveFilters from '../components/ResponsiveFilters';
 import TablePager from '../components/TablePager';
@@ -320,6 +321,12 @@ export default function HoldingUnitsPage() {
               {open.buyerNote && (
                 <Alert severity="info" sx={{ mt: 2 }}>{open.buyerNote}</Alert>
               )}
+
+              {/* Sections 4 and 5: the three closing follow-ups and the every-two-days call,
+                  in one list because to a seller they are the same conversation. */}
+              <Box sx={{ mt: 3 }}>
+                <HoldingFollowUps holdingId={open.id} onChanged={load} />
+              </Box>
 
               <Typography variant="subtitle2" fontWeight={800} sx={{ mt: 3, mb: 1 }}>
                 Deadline history

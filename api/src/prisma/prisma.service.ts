@@ -2309,6 +2309,51 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`holding units: ${(e as Error).message}`));
     }
     this.logger.log('Holding unit tables ready');
+    await this.ensureHoldingFollowUps();
+  }
+
+  /**
+   * Holding follow-ups (spec sections 4 and 5), phase 3.
+   *
+   * One table for both schedules - the three closing follow-ups and the every-two-days seller
+   * call - because they are the same event to a seller. The unique index on
+   * (holding, kind, due day) is what makes "no duplicate tasks" true even if the scheduler runs
+   * twice: a second insert for the same day is refused by the database, not merely avoided by the
+   * code that happens to check first.
+   */
+  private async ensureHoldingFollowUps() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "holding_follow_ups" (
+        "id" TEXT PRIMARY KEY,
+        "holding_id" TEXT NOT NULL REFERENCES "holding_units"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+        "kind" TEXT NOT NULL DEFAULT 'closing',
+        "no" INTEGER,
+        "due_day" DATE NOT NULL,
+        "seller_id" TEXT,
+        "task_id" TEXT,
+        "method" TEXT,
+        "result" TEXT,
+        "customer_feedback" TEXT,
+        "probability" INTEGER,
+        "next_action" TEXT,
+        "next_action_due" DATE,
+        "note" TEXT,
+        "completed_at" TIMESTAMP(3),
+        "completed_by_id" TEXT,
+        "reminder_sent_at" TIMESTAMP(3),
+        "overdue_sent_at" TIMESTAMP(3),
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "holding_follow_ups_holding_kind_day_key" ON "holding_follow_ups"("holding_id","kind","due_day")`,
+      `CREATE INDEX IF NOT EXISTS "holding_follow_ups_holding_id_idx" ON "holding_follow_ups"("holding_id")`,
+      `CREATE INDEX IF NOT EXISTS "holding_follow_ups_due_day_idx" ON "holding_follow_ups"("due_day")`,
+      `CREATE INDEX IF NOT EXISTS "holding_follow_ups_seller_id_idx" ON "holding_follow_ups"("seller_id")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`holding follow-ups: ${(e as Error).message}`));
+    }
+    this.logger.log('Holding follow-up tables ready');
   }
 
   /**

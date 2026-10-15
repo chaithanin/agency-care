@@ -118,6 +118,15 @@ export const NOTIFICATIONS: NotificationDef[] = [
   // ── Tasks & Approvals ───────────────────────────────────────────────────────
   auto({ key: 'task_assigned', section: 'Tasks & Approvals', label: 'Task Assigned to Me', when: 'When a task is created or assigned', to: 'Assignees', channels: ['In-app'], description: 'Includes tasks created by a workflow step' }),
   // FR08: the rescheduling itself. In-app only - a moved deadline is news, not an interruption.
+  // ── Holding units (spec 2026-10-14, phase 3) ──
+  // Only the six this phase actually emits. The refund workflow's five keys are registered with
+  // the workflow in phase 4: a switch that can never fire is worse than an honest gap.
+  auto({ key: 'holding_assigned', section: 'Sales & Leads', label: 'Holding Assigned to Me', when: 'When a holding is created for you', to: 'Seller · Closer', channels: ['In-app'], description: 'A unit is being held for your customer' }),
+  auto({ key: 'holding_followup_due', section: 'Sales & Leads', label: 'Holding Follow-up Due', when: '08:20 on the day', to: 'The seller on the follow-up', channels: ['In-app', 'LINE'], description: 'Says that recording the outcome is what completes it' }),
+  auto({ key: 'holding_followup_overdue', section: 'Sales & Leads', label: 'Holding Follow-up Not Recorded', when: '17:00, while no outcome is recorded', to: 'Seller · Manager', channels: ['In-app', 'LINE'], description: 'A follow-up whose day has passed with nothing written' }),
+  auto({ key: 'holding_expiring', section: 'Sales & Leads', label: 'Holding Expiring Soon', when: '3 days and 1 day before the deadline', to: 'Seller · Closer · Manager', channels: ['In-app', 'LINE'], description: 'Counts today as a day, because today is the last chance' }),
+  auto({ key: 'holding_expired', section: 'Sales & Leads', label: 'Holding Expired', when: 'The morning after it runs out', to: 'Seller · Closer · Manager', channels: ['In-app', 'LINE'], description: 'The unit is no longer being held' }),
+  auto({ key: 'holding_escalation', section: 'Sales & Leads', label: 'Holding Needs Attention', when: '17:00, on two missed follow-ups or a low probability', to: 'Manager · Closer', channels: ['In-app'], description: 'Goes to a manager rather than nagging the seller again' }),
   auto({ key: 'task_due_changed', section: 'Tasks & Approvals', label: 'Task Due Date Changed', when: 'When somebody moves a task’s due date', to: 'Everybody responsible, except whoever moved it', channels: ['In-app'], description: 'Says both dates, and whether it got sooner' }),
   auto({ key: 'task_overdue_daily', section: 'Tasks & Approvals', label: 'Overdue Tasks', when: '09:00 and 14:00', to: 'Assignees', channels: ['In-app', 'LINE', 'Telegram/WhatsApp/WeCom'], description: 'One list per person of tasks past their due date, on the first day they are late', defaultOn: false }),
   // The second half of the owner's 5 October rule: once something has been ignored for more than a

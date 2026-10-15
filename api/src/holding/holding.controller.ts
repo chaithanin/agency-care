@@ -37,6 +37,26 @@ export class HoldingController {
     return this.svc.create(await this.svc.actorOf(user), dto);
   }
 
+  @Get(':id/follow-ups')
+  async followUps(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    // the access check lives in get(), so asking for the holding first is the check
+    await this.svc.get(await this.svc.actorOf(user), id);
+    return this.svc.listFollowUps(id);
+  }
+
+  /**
+   * Record what happened — which is what completes a follow-up (section 4). The id here is the
+   * FOLLOW-UP's, not the holding's, so it sits under its own path.
+   */
+  @Patch('follow-ups/:id')
+  async recordFollowUp(
+    @CurrentUser() user: RequestUser,
+    @Param('id') id: string,
+    @Body() dto: { result: string; method?: string; customerFeedback?: string; probability?: number; nextAction?: string; nextActionDue?: string; note?: string },
+  ) {
+    return this.svc.recordFollowUp(await this.svc.actorOf(user), id, dto);
+  }
+
   @Patch(':id/extend')
   async extend(
     @CurrentUser() user: RequestUser,

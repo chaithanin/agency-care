@@ -81,6 +81,25 @@ export type HoldingQuery = Partial<Record<
   string
 >>;
 
+export interface HoldingFollowUp {
+  id: string;
+  kind: 'closing' | 'recurring';
+  no: number | null;
+  dueDay: string;
+  sellerId: string | null;
+  method: string | null;
+  /** Writing this is what completes the follow-up (spec section 4). */
+  result: string | null;
+  customerFeedback: string | null;
+  probability: number | null;
+  nextAction: string | null;
+  nextActionDue: string | null;
+  note: string | null;
+  completedAt: string | null;
+}
+
+export const CONTACT_METHODS = ['phone', 'line', 'email', 'in_person', 'other'];
+
 export const holdings = {
   list: (q: HoldingQuery = {}) =>
     api.get<Holding[]>('/holdings', { params: q }).then((r) => r.data ?? []),
@@ -92,4 +111,10 @@ export const holdings = {
     api.patch<Holding>(`/holdings/${id}/extend`, body).then((r) => r.data),
   decide: (id: string, body: { decision: string; note?: string }) =>
     api.patch<Holding>(`/holdings/${id}/decision`, body).then((r) => r.data),
+  followUps: (id: string) =>
+    api.get<HoldingFollowUp[]>(`/holdings/${id}/follow-ups`).then((r) => r.data ?? []),
+  recordFollowUp: (followUpId: string, body: {
+    result: string; method?: string; customerFeedback?: string; probability?: number;
+    nextAction?: string; nextActionDue?: string; note?: string;
+  }) => api.patch<HoldingFollowUp>(`/holdings/follow-ups/${followUpId}`, body).then((r) => r.data),
 };
