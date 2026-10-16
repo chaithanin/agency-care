@@ -61,6 +61,14 @@ export interface Holding {
   effectiveStatus: 'active' | 'closed' | 'extended' | 'cancelled' | 'refund_requested' | 'expired';
   daysRemaining: number | null;
   lastDay: string | null;
+  /**
+   * Resolved on the server beside the ids, never instead of them: `null` means no employee or
+   * agency carries that id any more, and the page then shows the id so the row stays findable.
+   */
+  sellerName: string | null;
+  closerName: string | null;
+  managerName: string | null;
+  agencyName: string | null;
 }
 
 export interface HoldingSummary {
