@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Box, Button, Grid, Paper, Stack, TextField, Typography,
+  Box, Button, Grid, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow,
+  TextField, Typography,
 } from '@mui/material';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, Legend,
@@ -12,8 +13,8 @@ import { ExportPdfButton } from '../components/ExportPdfButton';
 import DateRangeFilter from '../components/DateRangeFilter';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
-import { CardSkeleton } from '../components/Skeletons';
-import { formatDate, formatMoneyShort } from '../utils/format';
+import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
+import { formatDate, formatMoney, formatMoneyShort } from '../utils/format';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -36,6 +37,39 @@ interface DashData {
     totalAgencies: number; totalDeals: number; totalDealValue: number;
     grandVisits: number; grandOh: number; grandCalls: number;
   };
+}
+
+/** The sales list (owner, 2026-10-16): one row per deal closed in the period. */
+interface SaleRow {
+  id: string;
+  bookingNo: string | null;
+  closedAt: string | null;
+  project: string | null;
+  unit: string | null;
+  roomType: string | null;
+  units: number;
+  customerName: string | null;
+  sellerId: string | null; sellerName: string | null;
+  closerName: string | null;
+  agencyName: string | null;
+  dealType: 'sale' | 'rental';
+  value: number;
+}
+
+interface SellerSubtotal {
+  sellerId: string | null; sellerName: string;
+  deals: number; units: number; salesValue: number; rentalValue: number;
+}
+
+interface SalesListData {
+  from: string; to: string;
+  rows: SaleRow[];
+  bySeller: SellerSubtotal[];
+  totals: {
+    deals: number; units: number; salesValue: number; rentalValue: number;
+    rentalDeals: number; sellers: number; projects: number;
+  };
+  basis: string;
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
@@ -104,6 +138,8 @@ export default function OneReportTab() {
   const [ohTarget, setOhTarget] = useState('2');
   const [callTarget, setCallTarget] = useState('7');
   const [data, setData] = useState<DashData | null>(null);
+  const [sales, setSales] = useState<SalesListData | null>(null);
+  const [salesError, setSalesError] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -115,6 +151,12 @@ export default function OneReportTab() {
       .then((r) => setData(r.data))
       .catch((e) => setError(errMsg(e)))
       .finally(() => setLoading(false));
+    // The sales list is its own request: it answers a different question from the charts, and a
+    // failure on either must not blank the other.
+    setSalesError('');
+    api.get<SalesListData>('/reports/sales-list', { params: { from, to } })
+      .then((r) => setSales(r.data))
+      .catch((e) => { setSales(null); setSalesError(errMsg(e)); });
   }, [from, to, visitTarget, ohTarget, callTarget]);
 
   useEffect(() => { load(); }, [load]);
@@ -325,6 +367,113 @@ export default function OneReportTab() {
           </Paper>
         </>
       )}
+
+      {/* ── Sales this period (owner, 2026-10-16) ──────────────────────────────
+          Who sold which project, which room, for how much. Inside the export box, so it is in the
+          PDF with the charts: this is the part of the page somebody reads out at a meeting. */}
+      <Paper sx={{ p: 2, borderRadius: 2, mb: 2 }}>
+        <Stack direction="row" alignItems="baseline" spacing={1} mb={1.5} flexWrap="wrap" useFlexGap>
+          <Typography fontWeight={700} fontSize={13}>
+            Sales — deals closed in {monthLabel(from)}
+          </Typography>
+          <Box flexGrow={1} />
+          {sales && (
+            <Typography variant="caption" color="text.secondary">
+              {sales.totals.deals} deals · {sales.totals.units} units · {sales.totals.sellers} sellers
+              {' · '}{formatMoneyShort(sales.totals.salesValue)} sales
+              {sales.totals.rentalDeals > 0 && ` · ${formatMoneyShort(sales.totals.rentalValue)} rent (${sales.totals.rentalDeals})`}
+            </Typography>
+          )}
+        </Stack>
+
+        {salesError ? (
+          <LoadError what="the sales list" error={salesError} onRetry={load} compact />
+        ) : !sales ? (
+          <TableSkeleton rows={4} cols={8} />
+        ) : sales.rows.length === 0 ? (
+          <Typography variant="body2" color="text.secondary">
+            No deal closed in this period.
+          </Typography>
+        ) : (
+          <>
+            <Box sx={{ overflowX: 'auto' }}>
+              <Table size="small">
+                <TableHead>
+                  <TableRow>
+                    {['Closed', 'Seller', 'Closer', 'Project', 'Unit', 'Room type', 'Customer', 'Agency', 'Type', 'Value']
+                      .map((h) => <TableCell key={h} sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{h}</TableCell>)}
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {sales.rows.map((r) => (
+                    <TableRow key={r.id} hover>
+                      <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.closedAt ? formatDate(r.closedAt) : '—'}</TableCell>
+                      {/* The name when we have one, the id when the seller has left, a dash when
+                          nobody was recorded — money taken with no name on it is the row a manager
+                          most needs to see. */}
+                      <TableCell>{r.sellerName ?? r.sellerId ?? '—'}</TableCell>
+                      <TableCell>{r.closerName ?? '—'}</TableCell>
+                      <TableCell>{r.project ?? '—'}</TableCell>
+                      <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.unit ?? '—'}</TableCell>
+                      <TableCell>{r.roomType ?? '—'}</TableCell>
+                      <TableCell>{r.customerName ?? '—'}</TableCell>
+                      <TableCell>{r.agencyName ?? '—'}</TableCell>
+                      <TableCell>{r.dealType === 'rental' ? 'Rent' : 'Sale'}</TableCell>
+                      <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontWeight: 600 }}>
+                        {formatMoney(r.value)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                  <TableRow>
+                    <TableCell colSpan={9} sx={{ fontWeight: 800 }}>
+                      Total — {sales.totals.deals} deals, {sales.totals.units} units
+                    </TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 800, whiteSpace: 'nowrap' }}>
+                      {formatMoney(sales.totals.salesValue)}
+                      {sales.totals.rentalDeals > 0 && (
+                        <Typography variant="caption" display="block" color="text.secondary">
+                          + {formatMoney(sales.totals.rentalValue)} rent
+                        </Typography>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                </TableBody>
+              </Table>
+            </Box>
+
+            {/* Per seller, biggest first — the summary a manager asks for after reading the list. */}
+            {sales.bySeller.length > 1 && (
+              <Box sx={{ mt: 2, overflowX: 'auto' }}>
+                <Typography fontWeight={700} fontSize={12} mb={0.5}>By seller</Typography>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      {['Seller', 'Deals', 'Units', 'Sales value', 'Rent value']
+                        .map((h) => <TableCell key={h} sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{h}</TableCell>)}
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {sales.bySeller.map((s) => (
+                      <TableRow key={s.sellerId ?? s.sellerName}>
+                        <TableCell>{s.sellerName}</TableCell>
+                        <TableCell align="right">{s.deals}</TableCell>
+                        <TableCell align="right">{s.units}</TableCell>
+                        <TableCell align="right">{formatMoney(s.salesValue)}</TableCell>
+                        <TableCell align="right">{s.rentalValue ? formatMoney(s.rentalValue) : '—'}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </Box>
+            )}
+
+            {/* Two figures on one page that count different things get a sentence, not a shrug. */}
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
+              {sales.basis}
+            </Typography>
+          </>
+        )}
+      </Paper>
 
       {!loading && !error && sellers.length === 0 && (
         <Paper sx={{ borderRadius: 2 }}>
