@@ -37,6 +37,8 @@ export interface SalesListBooking {
   saleId?: string | null;
   closerId?: string | null;
   agencyId?: string | null;
+  /** The seller's name as an import received it — shown when nobody is attributed yet. */
+  importedSellerName?: string | null;
   // valued through deal-kind, never re-implemented here
   dealType?: string | null;
   sellingPrice?: number | null;
@@ -57,6 +59,12 @@ export interface SalesListRow {
   customerName: string | null;
   sellerId: string | null;
   sellerName: string | null;
+  /**
+   * The name an import carried, when no account is attributed. It is shown instead of a dash so a
+   * sale nobody is credited with says WHOSE name was on it — that is the row an administrator maps
+   * in Settings, and an empty cell hides the work.
+   */
+  importedSellerName: string | null;
   closerId: string | null;
   closerName: string | null;
   agencyId: string | null;
@@ -88,6 +96,7 @@ export function salesListRow(b: SalesListBooking, names: Names): SalesListRow {
     customerName: b.customerName ?? null,
     sellerId: b.saleId ?? null,
     sellerName: name(b.saleId),
+    importedSellerName: b.saleId ? null : (b.importedSellerName ?? null),
     closerId: b.closerId ?? null,
     closerName: name(b.closerId),
     agencyId: b.agencyId ?? null,
@@ -152,10 +161,14 @@ export interface SellerSubtotal {
 export function bySeller(rows: SalesListRow[]): SellerSubtotal[] {
   const map = new Map<string, SellerSubtotal>();
   for (const r of rows) {
-    const key = r.sellerId ?? r.sellerName ?? '__none__';
+    const key = r.sellerId ?? r.sellerName ?? r.importedSellerName ?? '__none__';
     const entry = map.get(key) ?? {
       sellerId: r.sellerId ?? null,
-      sellerName: r.sellerName ?? r.sellerId ?? 'Unassigned',
+      // An imported name with nobody mapped to it reads as that name, marked, rather than as
+      // "Unassigned" — the subtotal then tells an administrator which mapping is worth making.
+      sellerName: r.sellerName
+        ?? r.sellerId
+        ?? (r.importedSellerName ? `${r.importedSellerName} (not mapped)` : 'Unassigned'),
       deals: 0, units: 0, salesValue: 0, rentalValue: 0,
     };
     entry.deals += 1;

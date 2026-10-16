@@ -1,11 +1,43 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { DealsService } from './deals.service';
+import { SellerLinkService } from './seller-link.service';
 import { CurrentUser, RequestUser } from '../common/current-user.decorator';
 import { Roles } from '../auth/guards';
 
 @Controller('deals')
 export class DealsController {
-  constructor(private service: DealsService) {}
+  constructor(
+    private service: DealsService,
+    private sellerLinks: SellerLinkService,
+  ) {}
+
+  /**
+   * Imported seller names waiting to be mapped, and the mappings already made (owner, 2026-10-16).
+   *
+   * `@Roles('admin')` is not enough on its own — RolesGuard lets a manager and a super admin
+   * through every list — so the service checks the permanent role as well. Attribution decides
+   * whose sales figure a deal lands in, which is the number people are paid on.
+   */
+  @Roles('admin', 'super_admin')
+  @Get('seller-links')
+  sellerLinks_board(@CurrentUser() user: RequestUser) {
+    return this.sellerLinks.board(user);
+  }
+
+  @Roles('admin', 'super_admin')
+  @Post('seller-links')
+  linkSeller(
+    @CurrentUser() user: RequestUser,
+    @Body() body: { name: string; userId?: string | null; ignored?: boolean; note?: string },
+  ) {
+    return this.sellerLinks.link(user, body);
+  }
+
+  @Roles('admin', 'super_admin')
+  @Delete('seller-links/:id')
+  unlinkSeller(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.sellerLinks.unlink(user, id);
+  }
 
   @Get('board')
   board(

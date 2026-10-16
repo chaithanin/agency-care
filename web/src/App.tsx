@@ -69,6 +69,7 @@ const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const NotificationSettingsPage = lazy(() => import('./pages/NotificationSettingsPage'));
 const ConversationsPage = lazy(() => import('./pages/ConversationsPage'));
 const RespondIoSettingsPage = lazy(() => import('./pages/RespondIoSettingsPage'));
+const SellerMappingPage = lazy(() => import('./pages/SellerMappingPage'));
 const DailyComplianceSettingsPage = lazy(() => import('./pages/DailyComplianceSettingsPage'));
 const ManagementDashboard = lazy(() => import('./pages/management/ManagementDashboard'));
 const ManagementTasks = lazy(() => import('./pages/management/ManagementTasks'));
@@ -245,6 +246,7 @@ export default function App() {
             <Route path="/notification-settings" element={<NotificationSettingsPage />} />
             <Route path="/conversations" element={<ConversationsPage />} />
             <Route path="/settings/respondio" element={<RespondIoSettingsPage />} />
+            <Route path="/settings/seller-mapping" element={<SellerMappingPage />} />
             <Route path="/daily-compliance-settings" element={<DailyComplianceSettingsPage />} />
             <Route path="/management" element={<ManagementDashboard />} />
             <Route path="/management/tasks" element={<ManagementTasks />} />

@@ -18,6 +18,9 @@ import { missingAgencyProfile } from '../agency/agency-profile.util';
 import { BUDGET_BANDS, isBudgetBand } from '../common/budget-bands';
 import { sumMoney } from '../common/money';
 import { contractValueOf, dealTypeOf, splitContractValues, splitValues } from './deal-kind';
+import {
+  CandidateIndex, SellerLink, buildCandidateIndex, resolveSeller,
+} from './seller-link.rules';
 
 // Google Apps Script Web App ของ CTN Booking (อ่าน/เขียน Google Sheet) — public URL, ตั้ง env override ได้
 const CTN_BOOKING_URL_DEFAULT = 'https://script.google.com/macros/s/AKfycbwkAp7rFodvPxKoQrmU6FREcxfMKU2x2hg0a_65Cr1_4IlVir86j5D1w7tpL7rQ0q6vww/exec';
@@ -690,19 +693,28 @@ export class DealsService {
     return created;
   }
 
-  // ── resolve ชื่อพนักงาน → User (จับด้วย first-token เช่น "Anna Sale" → "Anna") ──
-  private async userFirstTokenMap(): Promise<Map<string, string>> {
-    const users = await this.prisma.user.findMany({ select: { id: true, name: true } });
-    const m = new Map<string, string>();
-    for (const u of users) {
-      const k = (u.name ?? '').trim().split(/\s+/)[0]?.toLowerCase() ?? '';
-      if (k && !m.has(k)) m.set(k, u.id);
-    }
-    return m;
+  /**
+   * resolve ชื่อพนักงาน → User (2026-10-16).
+   *
+   * This was a map of first-name → the FIRST user holding that first name, so two people called
+   * Anna meant one of them silently took the other's imported sales, and any name that matched
+   * nobody was dropped with no record. The rule now lives in `seller-link.rules.ts`: an
+   * administrator's mapping first, then an exact full name, then a UNIQUE first name — and two
+   * candidates for one name is reported, never guessed.
+   */
+  private async sellerResolver() {
+    const [users, links] = await Promise.all([
+      this.prisma.user.findMany({ where: { isActive: true }, select: { id: true, name: true } }),
+      this.prisma.sellerNameLink.findMany().catch(() => []),
+    ]);
+    return {
+      index: buildCandidateIndex(users),
+      links: new Map(links.map((l) => [l.key, { key: l.key, userId: l.userId, ignored: l.ignored }])),
+    };
   }
-  private resolveUserId(map: Map<string, string>, name?: string): string | null {
-    const k = (name ?? '').trim().split(/\s+/)[0]?.toLowerCase() ?? '';
-    return k ? map.get(k) ?? null : null;
+
+  private resolveSellerId(r: { index: CandidateIndex; links: Map<string, SellerLink> }, name?: string | null): string | null {
+    return resolveSeller(name, r.index, r.links).userId;
   }
 
   // ── Imported deals from Venio (จาก VenioDeal ที่ sync ไว้แล้ว → Booking) ──────────
@@ -734,7 +746,7 @@ export class DealsService {
     if (!venioDeals.length) {
       throw new BadRequestException('No Venio data yet — sync from the Venio menu first (import-deals)');
     }
-    const userMap = await this.userFirstTokenMap(); // seller = พนักงานเรา → saleId
+    const resolver = await this.sellerResolver(); // seller = พนักงานเรา → saleId (ผ่าน link ของแอดมิน)
 
     // ดีลที่เคย import แล้ว (กันซ้ำ)
     const existing = await this.prisma.booking.findMany({
@@ -771,7 +783,9 @@ export class DealsService {
           where: { id: prev.id },
           data: {
             dealName: v.name, customerName: v.name, sellingPrice: v.value, probability: v.probability,
-            agencyId: v.agencyId ?? undefined, saleId: this.resolveUserId(userMap, v.seller ?? undefined),
+            agencyId: v.agencyId ?? undefined, saleId: this.resolveSellerId(resolver, v.seller),
+            // The name as Venio sent it, so an admin can map it later without a re-import
+            importedSellerName: v.seller ?? null,
             agentName: null, // ล้างชื่อพนักงานที่เคยตั้งผิดใน agentName (สงวนไว้ให้เอเจนต์ค่าคอม)
             status, stageChangedAt: prev.status !== status ? now : undefined,
           },
@@ -782,7 +796,8 @@ export class DealsService {
           bookingNo: `VEN-${v.dealNo}`, venioDealNo: v.dealNo, source: 'venio',
           status, stageChangedAt: now,
           dealName: v.name, customerName: v.name, sellingPrice: v.value, probability: v.probability,
-          agencyId: v.agencyId, saleId: this.resolveUserId(userMap, v.seller ?? undefined),
+          agencyId: v.agencyId, saleId: this.resolveSellerId(resolver, v.seller),
+          importedSellerName: v.seller ?? null,
           note: `Imported from Venio — stage: ${v.stage ?? '-'}, seller: ${v.seller ?? '-'}`,
           createdById: user.id,
           ...legacyTag,
@@ -816,8 +831,8 @@ export class DealsService {
       : [];
     const codeToAgency = new Map(agencies.map((a) => [a.code!, a.id]));
 
-    const userMap = await this.userFirstTokenMap();
-    const resolveUser = (name?: string) => this.resolveUserId(userMap, name);
+    const resolver = await this.sellerResolver();
+    const resolveUser = (name?: string | null) => this.resolveSellerId(resolver, name);
 
     const dealNos = rows.map((r) => (r.dealNo ?? '').trim()).filter(Boolean);
     const existing = await this.prisma.booking.findMany({
@@ -875,6 +890,8 @@ export class DealsService {
         unitCount: r.quantity != null && Number(r.quantity) > 0 ? Number(r.quantity) : 1,
         // saleId = พนักงานของเรา (Venio employee); resolve ไม่ได้ = null (ไม่โยนให้ importer)
         saleId: saleId ?? null,
+        // ชื่อตามไฟล์ เก็บไว้เป็นคอลัมน์ (2026-10-16) — เดิมอยู่ใน note เท่านั้น จึง map ย้อนหลังไม่ได้
+        importedSellerName: clean(r.employeeName),
         closerId: closerId ?? null,
         // agentName = เอเจนต์ของ agency (จ่ายค่าคอม) — ไฟล์นี้ไม่มี จึงไม่ตั้ง; ชื่อพนักงานอยู่ใน note แล้ว
         agentName: null,

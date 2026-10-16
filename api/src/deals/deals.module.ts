@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { DealsController } from './deals.controller';
 import { DealsService } from './deals.service';
 import { DealsScheduler } from './deals.scheduler';
+import { SellerLinkService } from './seller-link.service';
 import { PrismaModule } from '../prisma/prisma.module';
 import { NotificationModule } from '../notification/notification.module';
 import { CommissionModule } from '../commission/commission.module';
@@ -11,7 +12,7 @@ import { CommissionModule } from '../commission/commission.module';
 @Module({
   imports: [PrismaModule, NotificationModule, CommissionModule],
   controllers: [DealsController],
-  providers: [DealsService, DealsScheduler],
-  exports: [DealsService], // ให้ customer-lead สร้าง deal อัตโนมัติตอนสร้าง lead
+  providers: [DealsService, DealsScheduler, SellerLinkService],
+  exports: [DealsService, SellerLinkService], // ให้ customer-lead สร้าง deal อัตโนมัติตอนสร้าง lead
 })
 export class DealsModule {}

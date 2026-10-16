@@ -2404,6 +2404,49 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`expense fr25: ${(e as Error).message}`));
     }
     this.logger.log('Expense FR25 columns ready');
+    await this.ensureSellerLinks();
+  }
+
+  /**
+   * Imported seller names → our own people (owner, 2026-10-16).
+   *
+   * The import matched a seller by the first token of their name and dropped whatever did not
+   * match: the deal landed with no seller, and the name survived only inside its note. So the name
+   * now has a column of its own, and an administrator can map the leftovers by hand.
+   *
+   * The backfill is the point of doing it this way. Every booking that came from the Venio
+   * DealSummary import carries `Venio DealSummary — emp: <name>` in its note, so the name can be
+   * recovered for rows imported months ago instead of asking for a re-import. It only fills rows
+   * that have none, so running it twice changes nothing.
+   */
+  private async ensureSellerLinks() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "seller_name_links" (
+        "id" TEXT PRIMARY KEY,
+        "key" TEXT NOT NULL,
+        "source_name" TEXT NOT NULL,
+        "user_id" TEXT,
+        "ignored" BOOLEAN NOT NULL DEFAULT false,
+        "note" TEXT,
+        "linked_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "seller_name_links_key_key" ON "seller_name_links"("key")`,
+      `ALTER TABLE "bookings" ADD COLUMN IF NOT EXISTS "imported_seller_name" TEXT`,
+      `CREATE INDEX IF NOT EXISTS "bookings_imported_seller_name_idx" ON "bookings"("imported_seller_name")`,
+      // The name as the import wrote it into the note: everything after "emp: " up to the next
+      // separator, trimmed. A row whose note never had one is left alone.
+      `UPDATE "bookings"
+         SET "imported_seller_name" = NULLIF(btrim(split_part(substring("note" FROM 'emp: (.*)$'), '·', 1)), '')
+       WHERE "imported_seller_name" IS NULL
+         AND "note" LIKE '%emp: %'`,
+      `UPDATE "bookings" SET "imported_seller_name" = NULL WHERE "imported_seller_name" = '-'`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`seller links: ${(e as Error).message}`));
+    }
+    this.logger.log('Seller name links ready');
   }
 
   /**
