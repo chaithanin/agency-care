@@ -7,6 +7,8 @@ import {
 } from '@mui/material';
 import { Add, Refresh, CheckCircle, Cancel, Receipt, Clear } from '@mui/icons-material';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
+import HistoryIcon from '@mui/icons-material/History';
+import SendIcon from '@mui/icons-material/Send';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, Cell } from 'recharts';
 import { api, errMsg } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
@@ -27,15 +29,43 @@ interface Expense {
   status: string; employee: { name: string; code: string }; approvedBy?: { name: string }; approvedAt?: string;
   // Stored privately; read back through the auth-gated proxy, never as a public link.
   receiptUrl?: string | null; note?: string | null;
+  // FR25 — which agency, what for, whose cost, in what currency, who decides. The names are
+  // resolved on the server and arrive beside the ids; `null` means nothing carries that id any
+  // more, and the row then shows the id so it stays findable.
+  agencyId?: string | null; agencyName?: string | null;
+  purpose?: string | null;
+  departmentId?: string | null; departmentName?: string | null;
+  currency?: string | null;
+  approverId?: string | null; approverName?: string | null;
+  submittedAt?: string | null;
 }
 
-const EMPTY_FORM = { employeeId: '', date: '', category: 'fuel', amount: '', description: '' };
+interface Decision {
+  id: string; action: string; byId?: string | null; note?: string | null;
+  amountAt?: number | null; statusAfter: string; createdAt: string;
+}
+
+const EMPTY_FORM = {
+  employeeId: '', date: '', category: 'fuel', amount: '', description: '',
+  agencyId: '', purpose: '', departmentId: '', currency: 'THB', approverId: '',
+};
 const RECEIPT_MAX_MB = 10;
+const CURRENCIES = ['THB', 'USD', 'EUR', 'GBP', 'SGD', 'CNY', 'JPY', 'AUD', 'HKD', 'RUB'];
+
+/** ฿ for baht, the code for anything else — never the wrong symbol on a real amount. */
+const money = (amount: number, currency?: string | null) =>
+  (!currency || currency === 'THB' ? formatMoney(Number(amount)) : `${Number(amount).toLocaleString()} ${currency}`);
+
+const ACTION_LABEL: Record<string, string> = {
+  submit: 'Submitted', approve: 'Approved', reject: 'Rejected', revise: 'Changed after the decision',
+};
 
 export default function ExpensePage() {
   const { user } = useAuth();
   const isMobile = useMediaQuery('(max-width:600px)');
-  const isManager = (user?.activeRole ?? user?.role) !== 'sales';
+  // The permanent role, like the server (FR25): the switcher is a view, and offering an Approve
+  // button the server will refuse teaches people the screen is lying to them.
+  const isManager = (user?.role ?? 'sales') !== 'sales';
   const [items, setItems] = useState<Expense[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -52,6 +82,13 @@ export default function ExpensePage() {
   const [filterTo, setFilterTo] = useState('');
   const [filterSearch, setFilterSearch] = useState('');
   const [employees, setEmployees] = useState<{ id: string; name: string; code: string }[]>([]);
+  // FR25 pickers — the endpoints that already exist, not new ones.
+  const [agencies, setAgencies] = useState<{ id: string; name: string }[]>([]);
+  const [departments, setDepartments] = useState<{ id: string; name: string }[]>([]);
+  const [approvers, setApprovers] = useState<{ id: string; name: string }[]>([]);
+  const [filterAgency, setFilterAgency] = useState('');
+  const [historyFor, setHistoryFor] = useState<Expense | null>(null);
+  const [history, setHistory] = useState<Decision[] | null>(null);
 
   const load = async () => {
     setLoading(true); setLoadErr(null);
@@ -60,6 +97,7 @@ export default function ExpensePage() {
       if (filterStatus) params.set('status', filterStatus);
       if (filterFrom) params.set('from', filterFrom);
       if (filterTo) params.set('to', filterTo);
+      if (filterAgency) params.set('agencyId', filterAgency);
       const expRes = await api.get<Expense[]>(`/expenses?${params}`);
       setItems(expRes.data ?? []);
     } catch (e) { setLoadErr(errMsg(e)); }
@@ -71,21 +109,46 @@ export default function ExpensePage() {
     // `isManager` includes roles the admin/closer-only `/employees` refuses; `options` has the
     // id/name/code this dropdown shows.
     if (isManager) api.get<{id:string;name:string;code:string}[]>('/employees/options').then(r => setEmployees(r.data ?? [])).catch(() => {});
-  }, [filterStatus, filterFrom, filterTo]);
+  }, [filterStatus, filterFrom, filterTo, filterAgency]);
 
-  const submit = async () => {
+  // FR25 pickers, loaded once. A failure leaves the dropdown empty and the rest of the page
+  // working: an expense without an agency is still a valid expense.
+  useEffect(() => {
+    api.get<{ id: string; name: string }[]>('/agencies/options').then(r => setAgencies(r.data ?? [])).catch(() => {});
+    api.get<{ id: string; name: string }[]>('/people/departments').then(r => setDepartments(r.data ?? [])).catch(() => {});
+    api.get<{ id: string; name: string }[]>('/users/options', { params: { role: 'manager' } })
+      .then(r => setApprovers(r.data ?? [])).catch(() => {});
+  }, []);
+
+  const openHistory = async (e: Expense) => {
+    setHistoryFor(e); setHistory(null);
+    try { setHistory((await api.get<Decision[]>(`/expenses/${e.id}/history`)).data ?? []); }
+    catch (err) { toast.error(errMsg(err)); setHistory([]); }
+  };
+
+  const doSubmit = async (id: string) => {
+    try {
+      await api.patch(`/expenses/${id}/submit`);
+      toast.success('Sent for approval');
+      load();
+    } catch (e) { toast.error(errMsg(e)); }
+  };
+
+  const submit = async (draft = false) => {
     if (saving) return;
     if (!form.date) { setError('Enter the expense date'); return; }
     if (!form.amount || Number(form.amount) <= 0) { setError('Enter an amount greater than 0'); return; }
     setError(''); setSaving(true);
     try {
       // The receipt is uploaded against the saved expense, so it needs an id first.
-      const { data } = await api.post<{ id: string }>('/expenses', { ...form, amount: Number(form.amount) });
+      const { data } = await api.post<{ id: string }>('/expenses', {
+        ...form, amount: Number(form.amount), ...(draft ? { draft: true } : {}),
+      });
       if (receipt && data?.id) {
         const fd = new FormData(); fd.append('file', receipt);
         await api.post(`/expenses/${data.id}/receipt`, fd);
       }
-      setSuccess('Expense saved successfully');
+      setSuccess(draft ? 'Saved as a draft — it has not been sent for approval' : 'Expense saved successfully');
       setShowForm(false);
       setForm(EMPTY_FORM);
       setReceipt(null);
@@ -205,12 +268,13 @@ export default function ExpensePage() {
   const totalAmount = filteredItems.reduce((s, e) => s + Number(e.amount), 0);
   const pending = filteredItems.filter(e => e.status === 'pending').length;
 
-  const hasActiveFilters = filterStatus !== '' || filterSearch !== '' || filterFrom !== '' || filterTo !== '';
+  const hasActiveFilters = filterStatus !== '' || filterSearch !== '' || filterFrom !== '' || filterTo !== '' || filterAgency !== '';
   const resetFilters = () => {
     setFilterStatus('');
     setFilterSearch('');
     setFilterFrom('');
     setFilterTo('');
+    setFilterAgency('');
   };
 
   const emptyState = hasActiveFilters ? (
@@ -309,7 +373,16 @@ export default function ExpensePage() {
             <InputLabel>Status</InputLabel>
             <Select value={filterStatus} label="Status" onChange={e => setFilterStatus(e.target.value)}>
               <MenuItem value="">All</MenuItem>
-              {['pending','approved','rejected'].map(s=><MenuItem key={s} value={s}>{statusLabel(s)}</MenuItem>)}
+              {['draft','pending','approved','rejected'].map(s=><MenuItem key={s} value={s}>{statusLabel(s)}</MenuItem>)}
+            </Select>
+          </FormControl>
+          {/* FR25 — "what did we spend on this agency?" is the question the requirement was
+              written for, so it is a filter rather than something to scan a table for. */}
+          <FormControl size="small" sx={{ minWidth:180 }}>
+            <InputLabel>Agency</InputLabel>
+            <Select value={filterAgency} label="Agency" onChange={e => setFilterAgency(e.target.value)}>
+              <MenuItem value="">All agencies</MenuItem>
+              {agencies.map(a => <MenuItem key={a.id} value={a.id}>{a.name}</MenuItem>)}
             </Select>
           </FormControl>
           {hasActiveFilters && (
@@ -380,37 +453,58 @@ export default function ExpensePage() {
         {loadErr && !loading ? null : (
           <Table size="small" id="expenses-table">
             <TableHead><TableRow sx={{ bgcolor: 'action.hover' }}>
-              {['Date','Employee','Type','Amount','Details','Receipt','Status',isManager?'Actions':''].filter(Boolean).map(h=><TableCell key={h} sx={{ fontWeight:700 }}>{h}</TableCell>)}
+              {['Date','Employee','Agency','Purpose','Department','Type','Amount','Receipt','Status','Approver','History',isManager?'Actions':''].filter(Boolean).map(h=><TableCell key={h} sx={{ fontWeight:700, whiteSpace:'nowrap' }}>{h}</TableCell>)}
             </TableRow></TableHead>
             <TableBody>
-              {loading ? <TableSkeleton cols={isManager ? 7 : 6} /> : filteredItems.length === 0 ? (
-                <TableRow><TableCell colSpan={8} sx={{ p: 0 }}>{emptyState}</TableCell></TableRow>
+              {loading ? <TableSkeleton cols={isManager ? 12 : 11} /> : filteredItems.length === 0 ? (
+                <TableRow><TableCell colSpan={12} sx={{ p: 0 }}>{emptyState}</TableCell></TableRow>
               ) : filteredItems.map(e => (
                 <TableRow key={e.id} hover>
-                  <TableCell>{formatDate(e.date)}</TableCell>
+                  <TableCell sx={{ whiteSpace:'nowrap' }}>{formatDate(e.date)}</TableCell>
                   <TableCell>
                     <Typography variant="body2">{e.employee?.name}</Typography>
                     <Typography variant="caption" color="text.secondary">{e.employee?.code}</Typography>
                   </TableCell>
+                  {/* FR25 — the name the server resolved, the id when it could not (that agency or
+                      department is gone), a dash when the field was never filled. */}
+                  <TableCell>{e.agencyName ?? e.agencyId ?? '—'}</TableCell>
+                  <TableCell>{e.purpose ?? e.description ?? '—'}</TableCell>
+                  <TableCell>{e.departmentName ?? e.departmentId ?? '—'}</TableCell>
                   <TableCell><Chip label={CAT_LABELS[e.category]??e.category} size="small" /></TableCell>
-                  <TableCell><Typography fontWeight={600}>{formatMoney(Number(e.amount))}</Typography></TableCell>
-                  <TableCell>{e.description??'—'}</TableCell>
+                  <TableCell sx={{ whiteSpace:'nowrap' }}><Typography fontWeight={600}>{money(Number(e.amount), e.currency)}</Typography></TableCell>
                   <TableCell>{receiptCell(e)}</TableCell>
                   <TableCell>
                     <Chip label={statusLabel(e.status)} size="small" color={statusColor(e.status)} />
                   </TableCell>
+                  <TableCell>{e.approverName ?? e.approvedBy?.name ?? '—'}</TableCell>
+                  <TableCell>
+                    <Tooltip title="Approval history">
+                      <IconButton size="small" aria-label={`Approval history of the expense of ${money(Number(e.amount), e.currency)}`} onClick={() => openHistory(e)}>
+                        <HistoryIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                  </TableCell>
                   {isManager && (
                     <TableCell>
-                      {e.status === 'pending' && (
-                        <Box display="flex" gap={0.5}>
-                          <Tooltip title="Approve">
-                            <IconButton size="small" color="success" aria-label="Approve expense" onClick={() => doApprove(e.id,'approve')}><CheckCircle fontSize="small" /></IconButton>
+                      <Box display="flex" gap={0.5}>
+                        {/* A draft is sent by the person who owns it; a manager sees the button on
+                            a draft they are looking at because they may file for somebody. */}
+                        {e.status === 'draft' && (
+                          <Tooltip title="Send for approval">
+                            <IconButton size="small" color="primary" aria-label="Send expense for approval" onClick={() => doSubmit(e.id)}><SendIcon fontSize="small" /></IconButton>
                           </Tooltip>
-                          <Tooltip title="Reject">
-                            <IconButton size="small" color="error" aria-label="Reject expense" onClick={() => doApprove(e.id,'reject')}><Cancel fontSize="small" /></IconButton>
-                          </Tooltip>
-                        </Box>
-                      )}
+                        )}
+                        {e.status === 'pending' && (
+                          <>
+                            <Tooltip title="Approve">
+                              <IconButton size="small" color="success" aria-label="Approve expense" onClick={() => doApprove(e.id,'approve')}><CheckCircle fontSize="small" /></IconButton>
+                            </Tooltip>
+                            <Tooltip title="Reject">
+                              <IconButton size="small" color="error" aria-label="Reject expense" onClick={() => doApprove(e.id,'reject')}><Cancel fontSize="small" /></IconButton>
+                            </Tooltip>
+                          </>
+                        )}
+                      </Box>
                     </TableCell>
                   )}
                 </TableRow>
@@ -448,8 +542,51 @@ export default function ExpensePage() {
                 </Select>
               </FormControl>
             </Grid>
+            <Grid item xs={8} sm={4}>
+              <TextField label="Amount" type="number" required inputProps={{ min: 0 }} fullWidth size="small" value={form.amount} onChange={e => setForm(f=>({...f, amount:e.target.value}))} />
+            </Grid>
+            <Grid item xs={4} sm={2}>
+              {/* FR25 — the currency is beside the amount, because an amount without one is a
+                  number nobody can read twice. THB unless somebody says otherwise. */}
+              <FormControl fullWidth size="small">
+                <InputLabel>Currency</InputLabel>
+                <Select value={form.currency} label="Currency" onChange={e => setForm(f=>({...f, currency:e.target.value}))}>
+                  {CURRENCIES.map(c => <MenuItem key={c} value={c}>{c}</MenuItem>)}
+                </Select>
+              </FormControl>
+            </Grid>
+            {/* ── FR25: which agency, what for, whose cost, who decides ── */}
             <Grid item xs={12} sm={6}>
-              <TextField label="Amount (THB)" type="number" required inputProps={{ min: 0 }} fullWidth size="small" value={form.amount} onChange={e => setForm(f=>({...f, amount:e.target.value}))} />
+              <FormControl fullWidth size="small">
+                <InputLabel>Agency</InputLabel>
+                <Select value={form.agencyId} label="Agency" onChange={e => setForm(f=>({...f, agencyId:e.target.value}))}>
+                  <MenuItem value="">No agency — internal cost</MenuItem>
+                  {agencies.map(a => <MenuItem key={a.id} value={a.id}>{a.name}</MenuItem>)}
+                </Select>
+              </FormControl>
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <FormControl fullWidth size="small">
+                <InputLabel>Department</InputLabel>
+                <Select value={form.departmentId} label="Department" onChange={e => setForm(f=>({...f, departmentId:e.target.value}))}>
+                  <MenuItem value="">Not set</MenuItem>
+                  {departments.map(d => <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>)}
+                </Select>
+              </FormControl>
+            </Grid>
+            <Grid item xs={12}>
+              <TextField label="Purpose" fullWidth size="small" value={form.purpose}
+                onChange={e => setForm(f=>({...f, purpose:e.target.value}))}
+                helperText="Why the money was spent — an approver reads this first" />
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <FormControl fullWidth size="small">
+                <InputLabel>Approver</InputLabel>
+                <Select value={form.approverId} label="Approver" onChange={e => setForm(f=>({...f, approverId:e.target.value}))}>
+                  <MenuItem value="">Any manager</MenuItem>
+                  {approvers.map(u => <MenuItem key={u.id} value={u.id}>{u.name}</MenuItem>)}
+                </Select>
+              </FormControl>
             </Grid>
             <Grid item xs={12}>
               <TextField label="Details" multiline rows={2} fullWidth size="small" value={form.description} onChange={e => setForm(f=>({...f, description:e.target.value}))} />
@@ -475,7 +612,14 @@ export default function ExpensePage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setShowForm(false)}>Cancel</Button>
-          <Button variant="contained" onClick={submit} disabled={saving || !form.date || !form.amount}>Save</Button>
+          {/* FR25 — a draft tells nobody. The receipt is only required when it is submitted,
+              because the figure usually exists before the photo does. */}
+          <Button onClick={() => submit(true)} disabled={saving || !form.date || !form.amount}>
+            Save as draft
+          </Button>
+          <Button variant="contained" onClick={() => submit(false)} disabled={saving || !form.date || !form.amount}>
+            Save and send for approval
+          </Button>
         </DialogActions>
       </Dialog>
 
@@ -501,6 +645,51 @@ export default function ExpensePage() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setFilesFor(null)}>Close</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* FR25 — the approval history. Its own table on the server, so an edit after approval cannot
+          rewrite what was approved: the revision arrives as its own line with the new amount. */}
+      <Dialog open={!!historyFor} onClose={() => setHistoryFor(null)} maxWidth="sm" fullWidth>
+        <DialogTitle>
+          Approval history
+          {historyFor && (
+            <Typography variant="caption" display="block" color="text.secondary">
+              {money(Number(historyFor.amount), historyFor.currency)} · {formatDate(historyFor.date)}
+              {historyFor.agencyName ? ` · ${historyFor.agencyName}` : ''}
+            </Typography>
+          )}
+        </DialogTitle>
+        <DialogContent dividers>
+          {history === null ? (
+            <ListSkeleton rows={3} />
+          ) : history.length === 0 ? (
+            <Typography variant="body2" color="text.secondary">
+              Nothing recorded yet. Claims decided before 16 October show their decision on the row
+              rather than here.
+            </Typography>
+          ) : (
+            <Table size="small">
+              <TableBody>
+                {history.map(h => (
+                  <TableRow key={h.id}>
+                    <TableCell sx={{ whiteSpace:'nowrap' }}>{formatDate(h.createdAt)}</TableCell>
+                    <TableCell>
+                      <Chip size="small" label={ACTION_LABEL[h.action] ?? h.action}
+                        color={h.action === 'approve' ? 'success' : h.action === 'reject' ? 'error' : 'default'} />
+                    </TableCell>
+                    <TableCell sx={{ whiteSpace:'nowrap' }}>
+                      {h.amountAt != null ? money(Number(h.amountAt), historyFor?.currency) : '—'}
+                    </TableCell>
+                    <TableCell>{h.note ?? '—'}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setHistoryFor(null)}>Close</Button>
         </DialogActions>
       </Dialog>
     </Box>

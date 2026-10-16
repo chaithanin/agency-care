@@ -2355,6 +2355,55 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     }
     this.logger.log('Holding follow-up tables ready');
     await this.ensureHoldingRefunds();
+    await this.ensureExpenseFr25();
+  }
+
+  /**
+   * FR25 — agency-related expenses.
+   *
+   * The claim already carried who, when, how much, a receipt and a decision. What it could not say
+   * was WHICH AGENCY the money was spent on, what it was for, which department owns the cost, in
+   * what currency, and who was supposed to decide it. Those five are the requirement.
+   *
+   * `currency` defaults to THB because every existing row is baht - the page prints ฿ - so the
+   * default makes the old rows truthful rather than leaving them blank and guessable.
+   *
+   * `submitted_at` is backfilled from `created_at` for every existing row: they were all submitted
+   * the moment they were created, because until now there was no draft to sit in. Leaving it null
+   * would make the history read as if none of them was ever submitted.
+   *
+   * `expense_decisions` is the approval history. It is a separate table on purpose: the decision
+   * fields on the claim get overwritten by the next decision, and the requirement asks that the
+   * history survive edits.
+   */
+  private async ensureExpenseFr25() {
+    const stmts = [
+      `ALTER TABLE "expense_reports" ADD COLUMN IF NOT EXISTS "agency_id" TEXT`,
+      `ALTER TABLE "expense_reports" ADD COLUMN IF NOT EXISTS "purpose" TEXT`,
+      `ALTER TABLE "expense_reports" ADD COLUMN IF NOT EXISTS "department_id" TEXT`,
+      `ALTER TABLE "expense_reports" ADD COLUMN IF NOT EXISTS "currency" TEXT NOT NULL DEFAULT 'THB'`,
+      `ALTER TABLE "expense_reports" ADD COLUMN IF NOT EXISTS "approver_id" TEXT`,
+      `ALTER TABLE "expense_reports" ADD COLUMN IF NOT EXISTS "submitted_at" TIMESTAMP(3)`,
+      `UPDATE "expense_reports" SET "submitted_at" = "created_at" WHERE "submitted_at" IS NULL AND "status" <> 'draft'`,
+      `CREATE INDEX IF NOT EXISTS "expense_reports_agency_id_idx" ON "expense_reports"("agency_id")`,
+      `CREATE INDEX IF NOT EXISTS "expense_reports_department_id_idx" ON "expense_reports"("department_id")`,
+      `CREATE INDEX IF NOT EXISTS "expense_reports_approver_id_idx" ON "expense_reports"("approver_id")`,
+      `CREATE TABLE IF NOT EXISTS "expense_decisions" (
+        "id" TEXT PRIMARY KEY,
+        "expense_id" TEXT NOT NULL REFERENCES "expense_reports"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+        "action" TEXT NOT NULL,
+        "by_id" TEXT,
+        "note" TEXT,
+        "amount_at" DECIMAL(10,2),
+        "status_after" TEXT NOT NULL,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE INDEX IF NOT EXISTS "expense_decisions_expense_id_idx" ON "expense_decisions"("expense_id")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`expense fr25: ${(e as Error).message}`));
+    }
+    this.logger.log('Expense FR25 columns ready');
   }
 
   /**

@@ -1673,7 +1673,7 @@ model ExpenseReport {
   amount       Decimal   @db.Decimal(10, 2)
   description  String?
   receiptUrl   String?   @map("receipt_url")
-  status       String    @default("pending") // pending | approved | rejected
+  status       String    @default("pending") // draft | pending | approved | rejected
   approvedById String?   @map("approved_by_id")
   approvedBy   User?     @relation("ExpenseApprover", fields: [approvedById], references: [id])
   approvedAt   DateTime? @map("approved_at")
@@ -1681,10 +1681,49 @@ model ExpenseReport {
   createdAt    DateTime  @default(now()) @map("created_at")
   updatedAt    DateTime  @updatedAt @map("updated_at")
 
+  // ── FR25 (2026-10-16) — what the claim could not say before ──────────────
+  // Which agency the money was spent on, what it was for, whose cost it is, in what currency, and
+  // who is supposed to decide it. Plain columns, no foreign keys: an agency or a department that is
+  // later removed must not take a financial record with it.
+  agencyId     String?   @map("agency_id")
+  purpose      String? // why the money was spent — `description` stays as the free note
+  departmentId String?   @map("department_id")
+  currency     String    @default("THB")
+  /// Who is expected to decide. `approvedById` is who DID — the two are different questions.
+  approverId   String?   @map("approver_id")
+  submittedAt  DateTime? @map("submitted_at")
+
+  decisions ExpenseDecision[]
+
   @@index([employeeId])
   @@index([status])
   @@index([date])
+  @@index([agencyId])
+  @@index([departmentId])
+  @@index([approverId])
   @@map("expense_reports")
+}
+
+/// FR25 — the approval history of one expense claim.
+///
+/// Its own table because the decision fields on the claim are overwritten by the next decision, and
+/// the requirement asks that the history survive edits. Every submit, approval, rejection and
+/// post-approval revision is one row here, with the amount as it stood at that moment: a claim
+/// edited after approval must not make the earlier approval read as if it approved the new figure.
+model ExpenseDecision {
+  id          String        @id @default(cuid())
+  expenseId   String        @map("expense_id")
+  expense     ExpenseReport @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  action      String // submit | approve | reject | revise
+  byId        String?       @map("by_id")
+  note        String?
+  /// The amount at the moment of the decision, so an edit cannot rewrite what was decided.
+  amountAt    Decimal?      @map("amount_at") @db.Decimal(10, 2)
+  statusAfter String        @map("status_after")
+  createdAt   DateTime      @default(now()) @map("created_at")
+
+  @@index([expenseId])
+  @@map("expense_decisions")
 }
 
 model TrainingRecord {

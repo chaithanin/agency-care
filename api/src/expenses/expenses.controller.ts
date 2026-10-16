@@ -36,9 +36,17 @@ function dateWindow(from?: string, to?: string, month?: string, year?: string) {
   return {};
 }
 
+/**
+ * The permanent role, never the role switcher.
+ *
+ * This read `activeRole ?? role`, so who may approve an expense depended on a dropdown in the
+ * profile menu. The switcher is a VIEW — every other guard in this project decides from
+ * `user.role` — and FR25 asks for approver permissions, which cannot rest on a setting the person
+ * being checked can change.
+ */
 const actorOf = (req: ReqUser): ExpenseActor => ({
   userId: req.user.id,
-  role: req.user.activeRole ?? req.user.role ?? 'sales',
+  role: req.user.role ?? 'sales',
   employeeId: req.user.employeeId,
 });
 
@@ -60,21 +68,15 @@ export class ExpensesController {
     @Query('year') year?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
+    @Query('agencyId') agencyId?: string,
+    @Query('departmentId') departmentId?: string,
+    @Query('approverId') approverId?: string,
   ) {
-    const actor = actorOf(req);
-    // Sales see their own; everyone else may ask for one person or all.
-    const empId = isExpenseManager(actor.role) ? qEmp : actor.employeeId;
-    return this.db.expenseReport.findMany({
-      where: {
-        ...(empId ? { employeeId: empId } : {}),
-        ...(status ? { status } : {}),
-        ...dateWindow(from, to, month, year),
-      },
-      include: {
-        employee: { select: { id: true, name: true, code: true } },
-        approvedBy: { select: { id: true, name: true } },
-      },
-      orderBy: { date: 'desc' },
+    // The query lives in the service so the FR25 names come back with the rows; the window stays
+    // here because it is about reading the request.
+    return this.svc.list(actorOf(req), {
+      employeeId: qEmp, status, agencyId, departmentId, approverId,
+      where: dateWindow(from, to, month, year),
     });
   }
 
@@ -105,6 +107,18 @@ export class ExpensesController {
     res.setHeader('Content-Type', contentType);
     res.setHeader('Content-Disposition', `inline; filename="receipt-${id}"`);
     res.send(buffer);
+  }
+
+  /** Draft → waiting for a decision (FR25). The attachment rule is checked here, not on save. */
+  @Patch(':id/submit')
+  submit(@Req() req: ReqUser, @Param('id') id: string) {
+    return this.svc.submit(actorOf(req), id);
+  }
+
+  /** The approval history — every submit, decision and post-approval revision (FR25). */
+  @Get(':id/history')
+  history(@Req() req: ReqUser, @Param('id') id: string) {
+    return this.svc.history(actorOf(req), id);
   }
 
   @Patch(':id/approve')
