@@ -2975,6 +2975,10 @@ model Booking {
   agentPhone         String?   @map("agent_phone") // Agency Salesperson contact (from staff phone or typed)
   // นำเข้าจาก Venio — venioDealNo กันซ้ำตอน re-import, source แยกดีลที่มาจาก Venio
   venioDealNo        String?   @unique @map("venio_deal_no")
+  /// The seller's name exactly as the import received it (2026-10-16). Kept beside `saleId`, not
+  /// instead of it: when the name matches nobody, this is what an administrator maps by hand, and
+  /// it is the only way a deal imported months ago can be attributed without a re-import.
+  importedSellerName String?   @map("imported_seller_name")
   source             String?   @default("manual") // manual | venio (data origin — NOT the customer source)
   // Per-deal customer source for THIS cycle (agency|online|walk_in|other) — set on Customer Repeat so a
   // returning customer's new source never overwrites the original lead's registration source.
@@ -5290,4 +5294,29 @@ model HoldingRefund {
   @@index([holdingId])
   @@index([status])
   @@map("holding_refunds")
+}
+
+/// An imported seller name mapped to one of our own accounts (owner, 2026-10-16).
+///
+/// Sales arrive from Venio and from spreadsheets with the seller as free text. The import matches
+/// what it can; this table is where an administrator decides the rest, and a decision made here
+/// outranks every later guess — an import never overwrites it.
+///
+/// `userId` null with `ignored` true means "this is not one of our sellers" (Walk-in, Admin, an
+/// agency's own staff). That is a decision too, and it is what lets the unmatched list reach zero
+/// rather than being scrolled past.
+model SellerNameLink {
+  id         String   @id @default(cuid())
+  /// The normalized name — one row per real name. See `normalizeSellerName`.
+  key        String   @unique
+  /// The name as it arrived, for the admin to recognise.
+  sourceName String   @map("source_name")
+  userId     String?  @map("user_id")
+  ignored    Boolean  @default(false)
+  note       String?
+  linkedById String?  @map("linked_by_id")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@map("seller_name_links")
 }

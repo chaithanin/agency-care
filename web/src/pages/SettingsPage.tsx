@@ -13,6 +13,7 @@ import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import ManageAccountsRoundedIcon from '@mui/icons-material/ManageAccountsRounded';
 import Inventory2RoundedIcon from '@mui/icons-material/Inventory2Rounded';
 import CampaignRoundedIcon from '@mui/icons-material/CampaignRounded';
+import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
 import DevicesOtherRoundedIcon from '@mui/icons-material/DevicesOtherRounded';
 import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
 import ScheduleRoundedIcon from '@mui/icons-material/ScheduleRounded';
@@ -138,6 +139,17 @@ export default function SettingsPage() {
                 title="Social Media Connections"
                 desc="Connect Facebook, Instagram, TikTok & X accounts for publishing"
                 href="/settings/integrations/social"
+              />
+            </Grid>
+            {/* Imported sales carry the seller as text. When the name matches nobody, the money
+                sits in the sales report under nobody until an administrator maps it here. */}
+            <Grid item xs={12} sm={6} md={4}>
+              <SettingCard
+                icon={<SwapHorizRoundedIcon />}
+                iconBg="#00897b"
+                title="Imported seller names"
+                desc="Map seller names from Venio or a spreadsheet to our own people"
+                href="/settings/seller-mapping"
               />
             </Grid>
           </Grid>

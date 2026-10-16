@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Box, Button, Grid, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow,
-  TextField, Typography,
+  TextField, Tooltip, Typography,
 } from '@mui/material';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, Legend,
@@ -50,6 +50,8 @@ interface SaleRow {
   units: number;
   customerName: string | null;
   sellerId: string | null; sellerName: string | null;
+  /** The name an import carried when no account is attributed — mapped in Settings. */
+  importedSellerName: string | null;
   closerName: string | null;
   agencyName: string | null;
   dealType: 'sale' | 'rental';
@@ -408,10 +410,19 @@ export default function OneReportTab() {
                   {sales.rows.map((r) => (
                     <TableRow key={r.id} hover>
                       <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.closedAt ? formatDate(r.closedAt) : '—'}</TableCell>
-                      {/* The name when we have one, the id when the seller has left, a dash when
-                          nobody was recorded — money taken with no name on it is the row a manager
-                          most needs to see. */}
-                      <TableCell>{r.sellerName ?? r.sellerId ?? '—'}</TableCell>
+                      {/* The name when we have one, the id when the seller has left, and the name
+                          the IMPORT carried when nobody is attributed yet — marked, because that is
+                          the row an administrator maps in Settings. A dash would hide the work. */}
+                      <TableCell>
+                        {r.sellerName ?? r.sellerId ?? (r.importedSellerName ? (
+                          <Tooltip title="Imported name, not yet mapped to one of our people — Settings › Imported seller names">
+                            <Box component="span">
+                              {r.importedSellerName}{' '}
+                              <Typography component="span" variant="caption" color="warning.main">(not mapped)</Typography>
+                            </Box>
+                          </Tooltip>
+                        ) : '—')}
+                      </TableCell>
                       <TableCell>{r.closerName ?? '—'}</TableCell>
                       <TableCell>{r.project ?? '—'}</TableCell>
                       <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.unit ?? '—'}</TableCell>
