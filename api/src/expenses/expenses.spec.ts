@@ -82,10 +82,15 @@ describe('raising an expense', () => {
 
   it('status and approver cannot be set when raising one', async () => {
     const d = db();
-    await new ExpensesService(d, outbox()).create(SALES, { amount: '10', date: '2026-10-01' } as never);
+    // FR25 gave create a status of its own (draft or pending), so "undefined" is no longer the
+    // check. What matters is unchanged: the status comes from the SERVICE, never from the caller.
+    await new ExpensesService(d, outbox()).create(SALES, {
+      amount: '10', date: '2026-10-01', status: 'approved', approvedById: 'u-anna',
+    } as never);
     const data = d.expenseReport.create.mock.calls[0][0].data;
-    expect(data.status).toBeUndefined();
+    expect(data.status).toBe('pending');
     expect(data.approvedById).toBeUndefined();
+    expect(data.approvedAt).toBeUndefined();
     expect(data.employeeId).toBe('e-anna'); // their own, not whatever was sent
   });
 
