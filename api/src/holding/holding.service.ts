@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { OutboxService } from '../notification-outbox/outbox.service';
 import { RequestUser } from '../common/current-user.decorator';
 import { bangkokToday, endOfDayExclusive, parseDayUTC } from '../common/day-range';
 import {
@@ -30,7 +31,11 @@ import {
  */
 @Injectable()
 export class HoldingService {
-  constructor(private prisma: PrismaService, private audit: AuditService) {}
+  constructor(
+    private prisma: PrismaService,
+    private audit: AuditService,
+    private outbox: OutboxService,
+  ) {}
 
   async actorOf(user: RequestUser): Promise<HoldingActor> {
     const emp = await this.prisma.employee
@@ -45,6 +50,53 @@ export class HoldingService {
     const prefix = `HU-${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}`;
     const count = await this.prisma.holdingUnit.count({ where: { holdingNo: { startsWith: prefix } } });
     return `${prefix}-${p(count + 1)}`;
+  }
+
+  /**
+   * Names for the ids on a set of holdings — two queries, whatever the number of rows.
+   *
+   * Phase 1 showed `sellerId` in the Seller column, which was visibly unfinished rather than
+   * quietly wrong, and that was the right trade at the time. This is the finish: the name travels
+   * WITH the row, and `null` when no employee carries that id any more, so the page can fall back
+   * to the id instead of printing an empty cell for a holding whose seller has left.
+   */
+  private async nameMaps(rows: Record<string, unknown>[]) {
+    const id = (row: Record<string, unknown>, field: string) => {
+      const v = row[field];
+      return typeof v === 'string' && v ? v : null;
+    };
+    const employeeIds = [...new Set(rows.flatMap((r) => [id(r, 'sellerId'), id(r, 'closerId'), id(r, 'managerId')]).filter(Boolean) as string[])];
+    const agencyIds = [...new Set(rows.map((r) => id(r, 'agencyId')).filter(Boolean) as string[])];
+    const [emps, ags] = await Promise.all([
+      employeeIds.length
+        ? this.prisma.employee.findMany({ where: { id: { in: employeeIds } }, select: { id: true, name: true } }).catch(() => [])
+        : Promise.resolve([] as { id: string; name: string }[]),
+      agencyIds.length
+        ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } }).catch(() => [])
+        : Promise.resolve([] as { id: string; name: string }[]),
+    ]);
+    return {
+      employee: new Map(emps.map((e) => [e.id, e.name])),
+      agency: new Map(ags.map((a) => [a.id, a.name])),
+    };
+  }
+
+  /** The four names a holding row carries, added beside the ids rather than replacing them. */
+  private named<T extends Record<string, unknown>>(
+    row: T,
+    maps: { employee: Map<string, string>; agency: Map<string, string> },
+  ) {
+    const look = (kind: 'employee' | 'agency', field: string) => {
+      const v = row[field];
+      return typeof v === 'string' && v ? maps[kind].get(v) ?? null : null;
+    };
+    return {
+      ...row,
+      sellerName: look('employee', 'sellerId'),
+      closerName: look('employee', 'closerId'),
+      managerName: look('employee', 'managerId'),
+      agencyName: look('agency', 'agencyId'),
+    };
   }
 
   /** The shape every list and detail returns: the stored row plus what the dates mean today. */
@@ -124,11 +176,41 @@ export class HoldingService {
     // moment the holding exists - and so the recurring schedule has something to yield to.
     await this.planFollowUps(created.id, created.startDate, created.holdDays, dto.sellerId ?? actor.employeeId ?? null)
       .catch(() => {});
+    // `holding_assigned` (section 13). The switch for this has existed since phase 3 with nothing
+    // sending it, which is worse than no switch: somebody turns it off and believes they changed
+    // something. The seller and the Closer are told, never the person who just typed it in - they
+    // know, and a notification about your own click is noise that teaches people to ignore the rest.
+    await this.notifyAssigned(actor, created).catch(() => {});
     await this.audit.log(actor.userId, 'create', 'holding_unit', created.id, {
       holdingNo: created.holdingNo, project: created.project, room: created.room,
       holdDays: created.holdDays, expiresAt: created.expiresAt,
     }).catch(() => {});
-    return this.shape(created as never, new Date());
+    const shaped = this.shape(created as never, new Date());
+    return this.named(shaped, await this.nameMaps([shaped]));
+  }
+
+  /**
+   * Tell the seller and the Closer that a unit is being held for their customer.
+   *
+   * In-app only, as the registry says: this fires the moment a holding is typed in, usually with
+   * the seller in the room, so it is a record to come back to rather than something to interrupt a
+   * phone with. The refId is the holding, so a retried create cannot send it twice.
+   */
+  private async notifyAssigned(actor: HoldingActor, h: {
+    id: string; holdingNo: string; project: string; room: string; buyerName: string;
+    sellerId: string | null; closerId: string | null; startDate: Date; holdDays: number;
+  }): Promise<number> {
+    const to = await this.outbox.userIdsForEmployees([h.sellerId, h.closerId]);
+    const recipients = to.filter((userId) => userId !== actor.userId);
+    if (!recipients.length) return 0;
+    // The same `lastDayOf` the list and the reminders use, so "held until" is the same day there.
+    const lastDay = lastDayOf(h.startDate, h.holdDays);
+    return this.outbox.emit('holding_assigned', recipients, {
+      refId: `holding-assigned:${h.id}`,
+      link: '/holdings',
+      title: `${h.project} ${h.room} is on hold for ${h.buyerName}`,
+      body: `${h.holdingNo} · held until ${lastDay ?? ''}\nThe follow-ups are already planned — recording what happens is what completes each one.`,
+    });
   }
 
   /**
@@ -315,7 +397,10 @@ export class HoldingService {
     if (Number.isFinite(within) && within >= 0) {
       shaped = shaped.filter((r) => r.effectiveStatus === 'active' && r.daysRemaining !== null && r.daysRemaining <= within);
     }
-    return shaped;
+    // Names last, over the rows that survived the filter - no point resolving a name for a row
+    // nobody is going to see.
+    const maps = await this.nameMaps(shaped);
+    return shaped.map((r) => this.named(r, maps));
   }
 
   async get(actor: HoldingActor, id: string) {
@@ -329,7 +414,8 @@ export class HoldingService {
       const mine = actor.employeeId ?? '__none__';
       if (row.sellerId !== mine && row.closerId !== mine) throw new ForbiddenException('This is not your holding');
     }
-    return this.shape(row as never, new Date());
+    const shaped = this.shape(row as never, new Date());
+    return this.named(shaped, await this.nameMaps([shaped]));
   }
 
   /**
@@ -376,18 +462,43 @@ export class HoldingService {
       })),
     }));
 
+    // Names for the reports that group BY a person or an agency. The aggregation stays pure and
+    // keyed on ids - two sellers can share a first name, and an id is what joins back to the list -
+    // so the name is decoration added here, after the arithmetic.
+    const maps = await this.nameMaps(shaped.map((h) => ({ ...h })));
+    // One rule for the whole report set: `name` is the name when we have one and the id when we do
+    // not, never blank. A row for a seller who has left still has to be findable, and an empty
+    // first column would hide a figure instead of explaining it.
+    const label = (kind: 'employee' | 'agency', id?: string | null) =>
+      (id ? maps[kind].get(id) ?? id : '');
+
     switch (name) {
       case 'overview': {
         const by = (['project', 'room', 'seller', 'closer', 'agency'] as const)
           .find((g) => g === q.groupBy) ?? 'project';
-        return { report: name, groupBy: by, rows: overview(shaped, by, now), holdings: shaped.length };
+        const person = by === 'seller' || by === 'closer';
+        const grouped = overview(shaped, by, now).map((r) => (
+          person || by === 'agency'
+            ? { ...r, label: label(by === 'agency' ? 'agency' : 'employee', r.key) || r.label }
+            : r
+        ));
+        return { report: name, groupBy: by, rows: grouped, holdings: shaped.length };
       }
       case 'seller':
-        return { report: name, rows: sellerPerformance(shaped, now, today), holdings: shaped.length };
+        return {
+          report: name, holdings: shaped.length,
+          rows: sellerPerformance(shaped, now, today).map((r) => ({ ...r, name: label('employee', r.employeeId) })),
+        };
       case 'closer':
-        return { report: name, rows: closerPerformance(shaped, now, today), holdings: shaped.length };
+        return {
+          report: name, holdings: shaped.length,
+          rows: closerPerformance(shaped, now, today).map((r) => ({ ...r, name: label('employee', r.employeeId) })),
+        };
       case 'agency':
-        return { report: name, rows: agencyReport(shaped, now), holdings: shaped.length };
+        return {
+          report: name, holdings: shaped.length,
+          rows: agencyReport(shaped, now).map((r) => ({ ...r, name: label('agency', r.agencyId) })),
+        };
       case 'refund':
         return { report: name, totals: refundReport(shaped, now), holdings: shaped.length };
       default:

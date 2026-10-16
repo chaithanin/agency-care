@@ -41,18 +41,20 @@ const COLUMNS: Record<ReportName, [string, string, 'text' | 'num' | 'money' | 'r
     ['expired', 'Expired', 'num'], ['refundRequests', 'Refund requests', 'num'],
   ],
   seller: [
-    ['employeeId', 'Seller', 'text'], ['holdings', 'Holdings', 'num'], ['live', 'On hold', 'num'],
+    // `name` is the name when the server has one and the id when it does not, never blank - a row
+    // for a seller who has left still has to be findable.
+    ['name', 'Seller', 'text'], ['holdings', 'Holdings', 'num'], ['live', 'On hold', 'num'],
     ['followUpsCompleted', 'Follow-ups done', 'num'], ['followUpsOverdue', 'Overdue', 'num'],
     ['customerResponses', 'Customer responses', 'num'], ['closed', 'Closed', 'num'],
     ['cancelled', 'Cancelled', 'num'], ['expired', 'Expired', 'num'],
     ['refundRequests', 'Refunds', 'num'], ['conversionRate', 'Conversion', 'rate'],
   ],
   closer: [
-    ['employeeId', 'Closer', 'text'], ['holdings', 'Assigned', 'num'], ['live', 'On hold', 'num'],
+    ['name', 'Closer', 'text'], ['holdings', 'Assigned', 'num'], ['live', 'On hold', 'num'],
     ['closed', 'Closed', 'num'], ['expired', 'Expired', 'num'], ['conversionRate', 'Conversion', 'rate'],
   ],
   agency: [
-    ['agencyId', 'Agency', 'text'], ['agentName', 'Agent', 'text'], ['holdings', 'Holdings', 'num'],
+    ['name', 'Agency', 'text'], ['agentName', 'Agent', 'text'], ['holdings', 'Holdings', 'num'],
     ['amount', 'Amount', 'money'], ['closed', 'Closed', 'num'], ['cancelled', 'Cancelled', 'num'],
     ['refundRequests', 'Refund requests', 'num'], ['refundsApproved', 'Approved', 'num'],
     ['refundsRejected', 'Rejected', 'num'], ['conversionRate', 'Conversion', 'rate'],

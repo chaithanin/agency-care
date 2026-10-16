@@ -157,11 +157,12 @@ export default function HoldingUnitsPage() {
         'Status', 'Refund status', 'Manager', 'Last updated'],
       rows.map((r) => [
         r.holdingNo, r.project, r.building ?? '', r.room, r.unitSize ?? '', r.buyerName,
-        r.buyerPhone ?? '', r.sellerId ?? '', r.closerId ?? '', r.agencyId ?? '', r.agentName ?? '',
+        r.buyerPhone ?? '', r.sellerName ?? r.sellerId ?? '', r.closerName ?? r.closerId ?? '',
+        r.agencyName ?? r.agencyId ?? '', r.agentName ?? '',
         r.holdingAmount ?? 0, r.refundable ? 'Refundable' : 'Non-refundable',
         r.startDate?.slice(0, 10) ?? '', r.lastDay ?? '',
         r.effectiveStatus === 'active' && r.daysRemaining !== null ? r.daysRemaining : '',
-        r.effectiveStatus, r.refundStatus, r.managerId ?? '', r.updatedAt?.slice(0, 10) ?? '',
+        r.effectiveStatus, r.refundStatus, r.managerName ?? r.managerId ?? '', r.updatedAt?.slice(0, 10) ?? '',
       ]),
       `holding-units-${ddmmyy()}.csv`,
     );
@@ -267,9 +268,12 @@ export default function HoldingUnitsPage() {
                   <TableCell>{r.unitSize ?? '—'}</TableCell>
                   <TableCell>{r.buyerName}</TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.buyerPhone ?? '—'}</TableCell>
-                  <TableCell>{r.sellerId ?? '—'}</TableCell>
-                  <TableCell>{r.closerId ?? '—'}</TableCell>
-                  <TableCell>{r.agencyId ?? '—'}</TableCell>
+                  {/* Name when the server resolved one, the id when it could not (the employee or
+                      agency is gone), a dash when the field was never filled. Falling back to the
+                      id keeps a row findable instead of showing an empty cell. */}
+                  <TableCell>{r.sellerName ?? r.sellerId ?? '—'}</TableCell>
+                  <TableCell>{r.closerName ?? r.closerId ?? '—'}</TableCell>
+                  <TableCell>{r.agencyName ?? r.agencyId ?? '—'}</TableCell>
                   <TableCell>{r.agentName ?? '—'}</TableCell>
                   <TableCell align="right">{r.holdingAmount != null ? formatMoney(r.holdingAmount) : '—'}</TableCell>
                   <TableCell>
@@ -283,7 +287,7 @@ export default function HoldingUnitsPage() {
                       label={r.effectiveStatus.replace(/_/g, ' ')} />
                   </TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.refundStatus.replace(/_/g, ' ')}</TableCell>
-                  <TableCell>{r.managerId ?? '—'}</TableCell>
+                  <TableCell>{r.managerName ?? r.managerId ?? '—'}</TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(r.updatedAt)}</TableCell>
                 </TableRow>
               ))}
@@ -309,7 +313,11 @@ export default function HoldingUnitsPage() {
                   ['Phone', open.buyerPhone ?? '—'],
                   ['Email', open.buyerEmail ?? '—'],
                   ['Quotation', open.quotationNo ? `${open.quotationNo} · ${open.quotationAmount != null ? formatMoney(open.quotationAmount) : ''}` : '—'],
+                  ['Agency', open.agencyName ?? open.agencyId ?? '—'],
                   ['Agency contact', open.agencyContact ?? '—'],
+                  ['Seller', open.sellerName ?? open.sellerId ?? '—'],
+                  ['Closer', open.closerName ?? open.closerId ?? '—'],
+                  ['Manager', open.managerName ?? open.managerId ?? '—'],
                   ['Agent', [open.agentName, open.agentPhone, open.agentEmail].filter(Boolean).join(' · ') || '—'],
                   ['Holding amount', open.holdingAmount != null ? formatMoney(open.holdingAmount) : '—'],
                   ['Paid', open.paidAt ? `${formatDate(open.paidAt)} · ${open.paymentMethod ?? ''} ${open.paymentRef ?? ''}` : '—'],
