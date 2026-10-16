@@ -349,9 +349,12 @@ export default function NotificationCenterPage() {
 
           {/* Who may switch — these switches apply to EVERYONE in the company */}
           <Alert severity={canControl ? 'info' : 'warning'} sx={{ mb: 2 }}>
+            {/* The role list is the server's: `canManageNotifications` admits admin, super_admin
+                and manager. A manager reading "only administrators can change them" while the
+                switches work under their hand learns to distrust the sentence, not the screen. */}
             {canControl
-              ? 'These switches turn a notification on or off for everyone in the company. Only administrators and super admins can change them.'
-              : 'These switches turn notifications on or off for everyone. Only an administrator or super admin can change them.'}
+              ? 'These switches turn a notification on or off for everyone in the company. An administrator, super admin or manager can change them.'
+              : 'These switches turn notifications on or off for everyone in the company. Only an administrator, super admin or manager can change them.'}
           </Alert>
 
           {/* Settings cards */}

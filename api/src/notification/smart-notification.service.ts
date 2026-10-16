@@ -127,7 +127,8 @@ export class SmartNotificationService {
         this.prisma.notificationUserPref.findUnique({ where: { userId_eventKey: { userId: to.userId, eventKey } } }).catch(() => null),
         this.prisma.user.findUnique({ where: { id: to.userId }, select: { role: true } }).catch(() => null),
       ]);
-      // only administrators and super admins choose for themselves; for everyone else the company switch decides
+      // `canManageNotifications` (admin, super_admin, manager) choose for themselves; for everyone
+    // else the company switch decides
       const own = applicablePref(pref, user?.role);
       if (own) userPref = { system: own.system, line: own.line, email: own.email };
       if (user?.role) {

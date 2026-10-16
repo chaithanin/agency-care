@@ -16,7 +16,7 @@ export class OutboxController {
     return this.svc.userSettings(user.id);
   }
 
-  /** Only administrators and super admins may choose their own — everyone else is refused. */
+  /** `canManageNotifications` — admin, super_admin and manager may choose their own; the rest are refused. */
   @Post('settings/:eventKey')
   setPref(@CurrentUser() user: RequestUser, @Param('eventKey') eventKey: string, @Body() body: ChannelSet) {
     return this.svc.setUserPref(user.id, user.role, eventKey, body);

@@ -10,13 +10,15 @@ import { TableSkeleton } from '../components/Skeletons';
 
 interface ChannelSet { system: boolean; line: boolean; email: boolean }
 interface EventRow { key: string; group: string; label: string; source: 'user' | 'role' | 'default'; channels: ChannelSet; unavailable: string[] }
-// canEdit — only administrators and super admins choose their own; everyone else sees what they receive
+// canEdit — the server's `canManageNotifications`: admin, super_admin and manager choose their own;
+// everyone else sees what they receive
 interface Settings { canLine: boolean; canEmail: boolean; canEdit?: boolean; groups: Record<string, string>; events: EventRow[] }
 
 /**
- * Notification settings (module 8). Administrators and super admins pick which channels each event
- * uses for themselves (their choice beats the role default). Everyone else — managers included —
- * sees what they receive, read-only: the company switches on the Notification Center page decide.
+ * Notification settings (module 8). Administrators, super admins and - since 2026-10-14, on the
+ * owner's instruction - managers pick which channels each event uses for themselves (their choice
+ * beats the role default). Everyone else sees what they receive, read-only: the company switches on
+ * the Notification Center page decide.
  * LINE is only offered to accounts that have linked their LINE — never a dead tick.
  */
 export default function NotificationSettingsPage() {
@@ -53,7 +55,7 @@ export default function NotificationSettingsPage() {
 
       {!canEdit && (
         <Alert severity="info" sx={{ mb: 2 }}>
-          These are the notifications you receive. They are set for everyone by the company — ask an administrator if one should change.
+          These are the notifications you receive. They are set for everyone by the company — ask an administrator, super admin or manager if one should change.
         </Alert>
       )}
       {!data.canLine && (
