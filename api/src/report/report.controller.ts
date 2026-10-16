@@ -134,4 +134,22 @@ export class ReportController {
       callTarget ? Number(callTarget) : 7,
     );
   }
+
+  /**
+   * The sales list on One Report: who sold which project, which room, for how much (owner,
+   * 2026-10-16). Same roles as the dashboard it sits on, and the same date handling — an empty or
+   * impossible date falls back to the month rather than becoming an Invalid Date Prisma rejects.
+   */
+  @Roles('admin', 'closer')
+  @Get('sales-list')
+  salesList(@Query('from') from?: string, @Query('to') to?: string) {
+    const today = bangkokToday();
+    const firstOfMonth = today.slice(0, 8) + '01';
+    const day = (v?: string, def?: string) => {
+      if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return def!;
+      const d = new Date(`${v}T00:00:00.000Z`);
+      return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v ? v : def!;
+    };
+    return this.service.salesList(day(from, firstOfMonth), day(to, today));
+  }
 }

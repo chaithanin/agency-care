@@ -5,6 +5,9 @@ import { endOfDayExclusive } from '../common/day-range';
 import {
   physicalVisitWhere, isPhysicalVisitDone, isCallTextDone, isVisitAgencyDone, CALL_TEXT_TEMPLATE,
 } from '../common/reporting-metrics';
+import {
+  SALES_LIST_BASIS, bySeller, salesListRow, salesListTotals, sortSalesList,
+} from './sales-list.rules';
 
 /**
  * The exclusive end of a yyyy-mm-dd, so the last day of a range counts in full (2026-10-06).
@@ -1116,6 +1119,57 @@ export class ReportService {
       from, to,
       sellers: sellers.sort((a, b) => b.perfScore - a.perfScore),
       totals: { totalAgencies, totalDeals, totalDealValue, grandVisits, grandOh, grandCalls, grandCallText },
+    };
+  }
+
+  /**
+   * The sales list for One Report (owner, 2026-10-16): who sold which project, which room, for how
+   * much, in this period.
+   *
+   * Read from the SAME rows and the same won stages as Closed Deals, and valued through the same
+   * `contractValueOf`, so the two screens cannot disagree about a sale. The shaping and the totals
+   * are in `sales-list.rules.ts`, where the basis is also written down for the page to print.
+   *
+   * `stageChangedAt` is the closing date, and it is a real timestamp — so the range ends at the
+   * exclusive next midnight through `dayAfter`, not at `lte: midnight`, which would drop everything
+   * closed during the last day of the range.
+   */
+  async salesList(from: string, to: string) {
+    const wonKeys = (await this.prisma.dealStage.findMany({ where: { isWon: true }, select: { key: true } }))
+      .map((s) => s.key);
+
+    const bookings = await this.prisma.booking.findMany({
+      where: {
+        deletedAt: null,
+        status: { in: wonKeys.length ? wonKeys : ['completed'] },
+        stageChangedAt: { gte: new Date(from), lt: dayAfter(to) },
+      },
+      orderBy: { stageChangedAt: 'desc' },
+      take: 3000,
+    });
+
+    const userIds = [...new Set(bookings.flatMap((b) => [b.saleId, b.closerId]).filter(Boolean))] as string[];
+    const agencyIds = [...new Set(bookings.map((b) => b.agencyId).filter(Boolean))] as string[];
+    const [users, agencies] = await Promise.all([
+      userIds.length
+        ? this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } })
+        : Promise.resolve([] as { id: string; name: string }[]),
+      agencyIds.length
+        ? this.prisma.agency.findMany({ where: { id: { in: agencyIds } }, select: { id: true, name: true } })
+        : Promise.resolve([] as { id: string; name: string }[]),
+    ]);
+    const names = {
+      user: new Map(users.map((u) => [u.id, u.name])),
+      agency: new Map(agencies.map((a) => [a.id, a.name])),
+    };
+
+    const rows = sortSalesList(bookings.map((b) => salesListRow(b as never, names)));
+    return {
+      from, to,
+      rows,
+      bySeller: bySeller(rows),
+      totals: salesListTotals(rows),
+      basis: SALES_LIST_BASIS,
     };
   }
 }
