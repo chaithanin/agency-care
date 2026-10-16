@@ -9,6 +9,8 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { NotificationGate } from '../notification-gate/notification-gate.service';
 import { describeError } from '../common/swallow';
 import { CatchCron } from '../common/catch-cron';
+import { AgencyOnboardingService } from '../agency-onboarding/agency-onboarding.service';
+import { reminders, remindable, unassigned } from './onboarding-reminder.rules';
 
 @Injectable()
 export class NotificationService {
@@ -21,6 +23,10 @@ export class NotificationService {
     private push: PushService,
     private realtime: RealtimeGateway,
     @Optional() private gate?: NotificationGate, // optional only for bare unit tests
+    // The 09:00 onboarding reminder reads the Onboarding page's own list, so the figures in the
+    // reminder are the figures on the screen. Optional for the same reason as the gate: a bare
+    // unit test constructs this service with neither.
+    @Optional() private onboarding?: AgencyOnboardingService,
   ) {}
 
   private get token(): string | undefined {
@@ -493,19 +499,40 @@ export class NotificationService {
         await this.createInApp(userId, `⭐ ${names.length} focus agencies need contact`, names.slice(0, 8).join(', '), 'focus_reminder', '/agencies?section=focus').catch(() => {});
         focusSent++;
       }
-      const obs = await this.prisma.agencyOnboarding.findMany({ where: { status: 'open' } });
+      // ── the onboarding half ──────────────────────────────────────────────
+      //
+      // This read the OLD `agency_onboardings` table, which nothing has written to since the
+      // 7-phase module took over: the reminder has been finding zero rows and sending nothing,
+      // silently, for weeks. It now reads what the Onboarding page reads.
+      //
+      // Through the page's own `list()` rather than a second query of the same table, so the
+      // progress in the reminder is the progress on the screen. A reminder that says 3/12 while
+      // the page says 5/14 is worse than no reminder - the recipient has to open the page to find
+      // out which is true, which is what the reminder was supposed to save them.
+      //
+      // To the primary responsible seller only. Participants (FR13) see the onboarding on their
+      // dashboard, but one checklist nagging four people every morning is how a team learns to
+      // ignore the bell.
+      const board = this.onboarding
+        // `system_admin` so no row is filtered out: the job then sends each one only to its own
+        // seller, which is narrower than what any human with this actor could read.
+        ? await this.onboarding.list({ userId: 'cron', role: 'system_admin', employeeId: null }).catch(() => null)
+        : null;
+      const open = remindable(board?.items ?? []);
+      const empIds = [...new Set(open.map((i) => i.employeeId).filter(Boolean) as string[])];
+      const users = empIds.length
+        ? await this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, userId: true } }).catch(() => [])
+        : [];
+      const userOf = new Map(users.map((e) => [e.id, e.userId]));
+
       let obSent = 0;
-      for (const ob of obs) {
-        if (!ob.employeeId) continue;
-        const emp = await this.prisma.employee.findUnique({ where: { id: ob.employeeId }, select: { userId: true } });
-        if (!emp?.userId) continue;
-        const items = ob.items as unknown as { done: boolean }[];
-        const done = items.filter((i) => i.done).length;
-        const ag = await this.prisma.agency.findUnique({ where: { id: ob.agencyId }, select: { name: true } });
-        await this.createInApp(emp.userId, `📋 Onboarding: ${ag?.name ?? ''} (${done}/${items.length})`, 'Complete the remaining onboarding checklist items.', 'onboarding_reminder', '/onboarding').catch(() => {});
+      for (const msg of reminders(open, userOf)) {
+        await this.createInApp(msg.userId, msg.title, msg.body, 'onboarding_reminder', '/onboarding').catch(() => {});
         obSent++;
       }
-      this.logger.log(`09:00 focus/onboarding: focus ${focusSent}, onboarding ${obSent}`);
+      // Counted, not hidden: an onboarding with no seller has nobody to remind, and the only way
+      // anyone finds out is this number.
+      this.logger.log(`09:00 focus/onboarding: focus ${focusSent}, onboarding ${obSent} of ${open.length} open (${unassigned(open)} with no seller)`);
     } catch (e) { this.logger.error(`09:00 focus/onboarding: ${describeError(e)}`); }
   }
 
