@@ -5133,6 +5133,8 @@ model HoldingUnit {
   updatedAt       DateTime  @updatedAt @map("updated_at")
 
   extensions      HoldingExtension[]
+  followUps       HoldingFollowUp[]
+  refunds         HoldingRefund[]
 
   @@index([status])
   @@index([expiresAt])
@@ -5158,4 +5160,95 @@ model HoldingExtension {
 
   @@index([holdingId])
   @@map("holding_extensions")
+}
+
+/// A follow-up on a holding (spec sections 4 and 5).
+///
+/// Two schedules share this table: `kind = 'closing'` for the three the spec ties to the holding
+/// period, numbered 1-3, and `kind = 'recurring'` for the every-two-days seller call. They share a
+/// table because they are the same event to a seller - a conversation with the customer - and the
+/// rule that stops them colliding lives in follow-up.rules.ts.
+///
+/// `result` is what completion means (section 4: not complete until the seller records the
+/// outcome), so it is the field everything else reads.
+model HoldingFollowUp {
+  id              String      @id @default(cuid())
+  holdingId       String      @map("holding_id")
+  holding         HoldingUnit @relation(fields: [holdingId], references: [id], onDelete: Cascade)
+  kind            String      @default("closing")
+  no              Int?        // 1, 2 or 3 for a closing follow-up; null for a recurring one
+  dueDay          DateTime    @map("due_day") @db.Date
+  sellerId        String?     @map("seller_id")
+  taskId          String?     @map("task_id") // the Task raised for it, so neither is duplicated
+  method          String?
+  result          String?     // writing this is what completes it
+  customerFeedback String?    @map("customer_feedback")
+  probability     Int?        // closing probability, 0-100
+  nextAction      String?     @map("next_action")
+  nextActionDue   DateTime?   @map("next_action_due") @db.Date
+  note            String?
+  completedAt     DateTime?   @map("completed_at")
+  completedById   String?     @map("completed_by_id")
+  reminderSentAt  DateTime?   @map("reminder_sent_at")
+  overdueSentAt   DateTime?   @map("overdue_sent_at")
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+
+  @@unique([holdingId, kind, dueDay])
+  @@index([holdingId])
+  @@index([dueDay])
+  @@index([sellerId])
+  @@map("holding_follow_ups")
+}
+
+/// One refund request on a holding (spec section 7).
+///
+/// Its own record, not fields on the holding, for two reasons the spec asks for: the refund TERMS
+/// are snapshotted at the moment of the request ("preserve the original holding payment and refund
+/// terms in the record history"), so editing the holding later cannot change what the customer was
+/// promised; and a rejected request may be made again, which a single set of columns could not hold.
+model HoldingRefund {
+  id              String      @id @default(cuid())
+  holdingId       String      @map("holding_id")
+  holding         HoldingUnit @relation(fields: [holdingId], references: [id], onDelete: Cascade)
+  status          String      @default("requested")
+  // ── step 1: the seller records the request ──
+  requestedAt     DateTime    @default(now()) @map("requested_at")
+  requestedById   String?     @map("requested_by_id")
+  customerReason  String      @map("customer_reason")
+  requestedAmount Float?      @map("requested_amount")
+  /// Snapshot of the holding's terms at request time, never read back from the holding.
+  refundableAtRequest Boolean  @map("refundable_at_request")
+  termsAtRequest  String?     @map("terms_at_request")
+  evidenceNote    String?     @map("evidence_note")
+  // ── step 2: the manager reviews ──
+  reviewedAt      DateTime?   @map("reviewed_at")
+  reviewedById    String?     @map("reviewed_by_id")
+  reviewComment   String?     @map("review_comment")
+  // ── step 3: the customer meeting, or an authorised exception ──
+  metAt           DateTime?   @map("met_at")
+  metById         String?     @map("met_by_id")
+  alternativesOffered String? @map("alternatives_offered")
+  customerFeedback String?    @map("customer_feedback")
+  exceptionBy     String?     @map("exception_by")
+  exceptionReason String?     @map("exception_reason")
+  // ── step 4: the outcome ──
+  resolution      String?
+  resolvedAt      DateTime?   @map("resolved_at")
+  decisionReason  String?     @map("decision_reason")
+  // ── step 5: the money going back ──
+  approvedAmount  Float?      @map("approved_amount")
+  approvedAt      DateTime?   @map("approved_at")
+  approvedById    String?     @map("approved_by_id")
+  paidAt          DateTime?   @map("paid_at") @db.Date
+  payMethod       String?     @map("pay_method")
+  payReference    String?     @map("pay_reference")
+  proofUrl        String?     @map("proof_url")
+  reviewNudgedAt  DateTime?   @map("review_nudged_at")
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+
+  @@index([holdingId])
+  @@index([status])
+  @@map("holding_refunds")
 }

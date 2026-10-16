@@ -2,11 +2,19 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RequestUser } from '../common/current-user.decorator';
-import { endOfDayExclusive, parseDayUTC } from '../common/day-range';
+import { bangkokToday, endOfDayExclusive, parseDayUTC } from '../common/day-range';
 import {
   HoldingActor, daysRemaining, effectiveStatus, expiryOf, extensionError, holdDurationError,
-  isHoldingManager, lastDayOf, summarise, visibilityFilter,
+  isHoldingManager, isLive, lastDayOf, summarise, visibilityFilter,
 } from './holding.rules';
+import {
+  ClosingSchedule, isComplete, isContactMethod, isOverdue, planClosingFollowUps, scheduleError,
+  shouldCreateRecurring,
+} from './follow-up.rules';
+import {
+  ReportHolding, agencyReport, closerPerformance, expiryReport, isReportName, overview,
+  refundReport, sellerPerformance,
+} from './reports.rules';
 
 /**
  * Holding Unit Management — phase 1: the record, the period, the list and the dashboard.
@@ -111,11 +119,139 @@ export class HoldingService {
         refundable: dto.refundable ?? true, refundTerms: dto.refundTerms ?? null,
       },
     });
+    // Section 4's three closing follow-ups, planned from the period the holding was given. They
+    // are rows from the start rather than created later by a job, so a seller can see the plan the
+    // moment the holding exists - and so the recurring schedule has something to yield to.
+    await this.planFollowUps(created.id, created.startDate, created.holdDays, dto.sellerId ?? actor.employeeId ?? null)
+      .catch(() => {});
     await this.audit.log(actor.userId, 'create', 'holding_unit', created.id, {
       holdingNo: created.holdingNo, project: created.project, room: created.room,
       holdDays: created.holdDays, expiresAt: created.expiresAt,
     }).catch(() => {});
     return this.shape(created as never, new Date());
+  }
+
+  /**
+   * Plan the three closing follow-ups for a holding (section 4).
+   *
+   * Idempotent on purpose: the unique index on (holding, kind, due day) means a second call cannot
+   * create a second row for the same day, so this can be re-run after a schedule change without
+   * checking first. A schedule the rules refuse plans nothing rather than planning something odd.
+   */
+  async planFollowUps(
+    holdingId: string,
+    startDate: Date,
+    holdDays: number,
+    sellerId: string | null,
+    schedule?: ClosingSchedule,
+  ) {
+    const startDay = startDate.toISOString().slice(0, 10);
+    if (schedule && scheduleError(schedule, holdDays)) {
+      throw new BadRequestException(scheduleError(schedule, holdDays) as string);
+    }
+    const planned = planClosingFollowUps(startDay, holdDays, schedule);
+    for (const f of planned) {
+      await this.prisma.holdingFollowUp.create({
+        data: {
+          holdingId, kind: 'closing', no: f.no,
+          dueDay: new Date(`${f.dueDay}T00:00:00.000Z`), sellerId,
+        },
+      }).catch(() => undefined); // the unique index is the guard; a repeat is not an error
+    }
+    return this.listFollowUps(holdingId);
+  }
+
+  listFollowUps(holdingId: string) {
+    return this.prisma.holdingFollowUp.findMany({
+      where: { holdingId }, orderBy: [{ dueDay: 'asc' }],
+    });
+  }
+
+  /**
+   * Record what happened on a follow-up — which is what completes it (section 4: "must not mark a
+   * follow-up as completed until the seller records the outcome").
+   *
+   * So `result` is required here. Everything else is optional, because a seller who rang and got
+   * no answer still has an outcome to record, and refusing the save for a missing probability would
+   * teach them to type anything into it.
+   */
+  async recordFollowUp(actor: HoldingActor, id: string, dto: {
+    result: string; method?: string; customerFeedback?: string; probability?: number;
+    nextAction?: string; nextActionDue?: string; note?: string;
+  }) {
+    if (visibilityFilter(actor) === 'none') throw new ForbiddenException('Holdings are not available to agency accounts');
+    if (!dto.result?.trim()) throw new BadRequestException('Record what happened before completing a follow-up');
+    if (dto.method && !isContactMethod(dto.method)) throw new BadRequestException('That is not a contact method');
+    if (dto.probability !== undefined && dto.probability !== null
+      && (!Number.isInteger(dto.probability) || dto.probability < 0 || dto.probability > 100)) {
+      throw new BadRequestException('The closing probability is a whole number between 0 and 100');
+    }
+    const row = await this.prisma.holdingFollowUp.findUnique({ where: { id }, include: { holding: true } });
+    if (!row) throw new NotFoundException('Follow-up not found');
+    if (visibilityFilter(actor) === 'own') {
+      const mine = actor.employeeId ?? '__none__';
+      if (row.holding.sellerId !== mine && row.holding.closerId !== mine) {
+        throw new ForbiddenException('This is not your holding');
+      }
+    }
+    const updated = await this.prisma.holdingFollowUp.update({
+      where: { id },
+      data: {
+        result: dto.result.trim(), method: dto.method ?? row.method,
+        customerFeedback: dto.customerFeedback ?? row.customerFeedback,
+        probability: dto.probability ?? row.probability,
+        nextAction: dto.nextAction ?? row.nextAction,
+        nextActionDue: dto.nextActionDue ? parseDayUTC(dto.nextActionDue) ?? null : row.nextActionDue,
+        note: dto.note ?? row.note,
+        completedAt: new Date(), completedById: actor.employeeId ?? null,
+      },
+    });
+    await this.audit.log(actor.userId, 'update', 'holding_follow_up', id, {
+      holdingId: row.holdingId, kind: row.kind, no: row.no, probability: updated.probability,
+    }).catch(() => {});
+    return updated;
+  }
+
+  /**
+   * Create today's recurring follow-up for a holding, if one is due and nothing else covers it.
+   *
+   * The decision is `shouldCreateRecurring` in the rules; this only supplies the facts. Returns the
+   * row it made, or null - and null is the normal answer on most days.
+   */
+  async ensureRecurringFollowUp(holdingId: string, day: string, now = new Date()) {
+    const holding = await this.prisma.holdingUnit.findUnique({
+      where: { id: holdingId },
+      include: { followUps: true },
+    });
+    if (!holding) return null;
+    const existing = holding.followUps.map((f) => ({
+      kind: f.kind as 'closing' | 'recurring',
+      dueDay: f.dueDay.toISOString().slice(0, 10),
+      result: f.result,
+      completedAt: f.completedAt,
+    }));
+    if (!shouldCreateRecurring({ day, live: isLive(holding.status, holding.expiresAt, now), existing })) {
+      return null;
+    }
+    return this.prisma.holdingFollowUp.create({
+      data: {
+        holdingId, kind: 'recurring', dueDay: new Date(`${day}T00:00:00.000Z`),
+        sellerId: holding.sellerId,
+      },
+    }).catch(() => null); // the unique index settles a race between two runs
+  }
+
+  /** Follow-ups that are late, for the reminder job and for a manager's list. */
+  async overdueFollowUps(today: string) {
+    const rows = await this.prisma.holdingFollowUp.findMany({
+      where: { result: null, dueDay: { lt: new Date(`${today}T00:00:00.000Z`) } },
+      include: { holding: true },
+      orderBy: { dueDay: 'asc' },
+    });
+    return rows.filter((r) => isOverdue(
+      { kind: r.kind as 'closing' | 'recurring', dueDay: r.dueDay.toISOString().slice(0, 10), result: r.result },
+      today,
+    ));
   }
 
   /**
@@ -194,6 +330,69 @@ export class HoldingService {
       if (row.sellerId !== mine && row.closerId !== mine) throw new ForbiddenException('This is not your holding');
     }
     return this.shape(row as never, new Date());
+  }
+
+  /**
+   * The six reports of section 11, over the rows the caller may see.
+   *
+   * One query, six aggregations: a report that fetched its own rows could disagree with the list
+   * and with the other reports, which is the way a set of figures loses its audience. The
+   * aggregation itself is in reports.rules.ts, where the definitions are written down.
+   */
+  async report(actor: HoldingActor, name: string, q: { project?: string; from?: string; to?: string; groupBy?: string } = {}) {
+    if (!isReportName(name)) throw new BadRequestException('There is no such report');
+    const scope = visibilityFilter(actor);
+    if (scope === 'none') throw new ForbiddenException('Holdings are not available to agency accounts');
+
+    const where: Record<string, unknown> = {};
+    if (scope === 'own') {
+      const mine = actor.employeeId ?? '__none__';
+      where.OR = [{ sellerId: mine }, { closerId: mine }];
+    }
+    if (q.project) where.project = q.project;
+    const from = parseDayUTC(q.from);
+    const to = endOfDayExclusive(q.to);
+    if (from || to) where.startDate = { ...(from ? { gte: from } : {}), ...(to ? { lt: to } : {}) };
+
+    const rows = await this.prisma.holdingUnit.findMany({
+      where,
+      include: { followUps: true, refunds: true },
+      orderBy: { startDate: 'desc' },
+    });
+    const now = new Date();
+    const today = bangkokToday(now);
+    const shaped: ReportHolding[] = rows.map((h) => ({
+      id: h.id, holdingNo: h.holdingNo, project: h.project, building: h.building, room: h.room,
+      status: h.status, expiresAt: h.expiresAt, holdingAmount: h.holdingAmount, refundable: h.refundable,
+      sellerId: h.sellerId, closerId: h.closerId, managerId: h.managerId,
+      agencyId: h.agencyId, agentName: h.agentName,
+      followUps: h.followUps.map((f) => ({
+        kind: f.kind, dueDay: f.dueDay.toISOString().slice(0, 10), result: f.result, probability: f.probability,
+      })),
+      refunds: h.refunds.map((r) => ({
+        status: r.status, requestedAt: r.requestedAt, requestedAmount: r.requestedAmount,
+        approvedAmount: r.approvedAmount, paidAt: r.paidAt, resolution: r.resolution,
+        refundableAtRequest: r.refundableAtRequest,
+      })),
+    }));
+
+    switch (name) {
+      case 'overview': {
+        const by = (['project', 'room', 'seller', 'closer', 'agency'] as const)
+          .find((g) => g === q.groupBy) ?? 'project';
+        return { report: name, groupBy: by, rows: overview(shaped, by, now), holdings: shaped.length };
+      }
+      case 'seller':
+        return { report: name, rows: sellerPerformance(shaped, now, today), holdings: shaped.length };
+      case 'closer':
+        return { report: name, rows: closerPerformance(shaped, now, today), holdings: shaped.length };
+      case 'agency':
+        return { report: name, rows: agencyReport(shaped, now), holdings: shaped.length };
+      case 'refund':
+        return { report: name, totals: refundReport(shaped, now), holdings: shaped.length };
+      default:
+        return { report: name, rows: expiryReport(shaped, now, today), holdings: shaped.length };
+    }
   }
 
   /** The dashboard cards (section 8), counted from the rows the caller may see. */
