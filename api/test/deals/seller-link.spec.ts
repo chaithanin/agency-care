@@ -372,3 +372,41 @@ describe('the Mango by-seller table', () => {
     expect(MANGO_RULES).not.toContain('...resolve(r.saleName)');
   });
 });
+
+/**
+ * The owner mapped "Chu GTG" to an account on 17 October (35 deals, 122.5M baht). Mango holds the
+ * same person as "MS  CHUTIMA  SOMBOON (CHU)", which still read "not mapped": the link was keyed
+ * on `chu`, the Mango name keys on `chutima somboon`, and the bracket was only ever compared
+ * against ACCOUNT names, never against a mapping a person had already made.
+ */
+describe('a mapping somebody made applies to the bracketed spelling too', () => {
+  const index = buildCandidateIndex([{ id: 'u-chu', name: 'ChuNaKaa' }]);
+  const links = new Map([['chu', { key: 'chu', userId: 'u-chu' }]]);
+
+  it('the Mango spelling follows the link made on the nickname', () => {
+    expect(resolveSeller('MS  CHUTIMA  SOMBOON (CHU)', index, links))
+      .toEqual({ userId: 'u-chu', how: 'link' });
+  });
+
+  it('and so does the name the link was made on', () => {
+    expect(resolveSeller('Chu GTG', index, links)).toEqual({ userId: 'u-chu', how: 'link' });
+  });
+
+  it('"not a seller" on a nickname is obeyed, not fallen through', () => {
+    const ignored = new Map([['walk', { key: 'walk', userId: null, ignored: true }]]);
+    expect(resolveSeller('MR  SOMEBODY  SOMEBODY (WALK)', index, ignored))
+      .toEqual({ userId: null, how: 'ignored' });
+  });
+
+  it('a link on the WHOLE name still outranks the nickname', () => {
+    const both = new Map([
+      ['chutima somboon', { key: 'chutima somboon', userId: 'u-full' }],
+      ['chu', { key: 'chu', userId: 'u-chu' }],
+    ]);
+    expect(resolveSeller('MS  CHUTIMA  SOMBOON (CHU)', index, both).userId).toBe('u-full');
+  });
+
+  it('with no link at all the account name still does the matching', () => {
+    expect(resolveSeller('MS  CHUTIMA  SOMBOON (CHUNAKAA)', index).userId).toBe('u-chu');
+  });
+});
