@@ -1415,6 +1415,19 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     }
     // remap deals จาก stage เก่า → 7 stage ใหม่ (idempotent: หลังรันครั้งแรก key เก่าไม่มีแล้ว)
     await this.$executeRawUnsafe(`UPDATE "bookings" SET "status"='holding' WHERE "status"='register_only'`).catch(() => {});
+
+    /*
+     * FR22 (owner, 2026-10-17): a check-in with no coordinates is no longer "inside the radius".
+     *
+     * The stored flag is corrected as well as the write path, because the figure is read from the
+     * column: leaving history alone would mean the same number meant two different things either
+     * side of today. `gps_status` identifies exactly which rows this touched, so it is reversible.
+     * The owner was told the historical check-in figure drops and chose this.
+     */
+    await this.$executeRawUnsafe(
+      `UPDATE "visit_checkins" SET "within_radius"=false WHERE "gps_status"='no_gps' AND "within_radius"=true`,
+    ).catch(() => {});
+    this.logger.log('FR22: check-ins with no GPS no longer count as inside the radius');
     await this.$executeRawUnsafe(`UPDATE "bookings" SET "status"='open' WHERE "status" IN ('sent_quotation','meet_closer')`).catch(() => {});
     await this.$executeRawUnsafe(`UPDATE "bookings" SET "status"='first_follow_up' WHERE "status"='not_meet_closer'`).catch(() => {});
     await this.$executeRawUnsafe(`UPDATE "bookings" SET "status"='second_follow_up' WHERE "status"='negotiation'`).catch(() => {});

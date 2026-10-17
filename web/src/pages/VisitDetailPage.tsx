@@ -149,8 +149,12 @@ async function watermark(file: File, lines: string[]): Promise<Blob> {
 
 const gpsChipColor = (s: string) =>
   s === 'in_area' ? ('success' as const) : s === 'near' ? ('warning' as const) : s === 'no_gps' ? ('default' as const) : ('error' as const);
+/**
+ * FR22: `no_gps` used to borrow the "in area" label, so a check-in nobody could place read as one
+ * that had been placed. It says what it is now, and the banner above it stops being green.
+ */
 const gpsChipI18nKey = (s: string) =>
-  s === 'in_area' ? 'vd.gpsInArea' : s === 'near' ? 'vd.gpsNear' : s === 'no_gps' ? 'vd.gpsInArea' : 'vd.gpsOut';
+  s === 'in_area' ? 'vd.gpsInArea' : s === 'near' ? 'vd.gpsNear' : s === 'no_gps' ? 'vd.gpsNoGps' : 'vd.gpsOut';
 
 export default function VisitDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -686,9 +690,9 @@ function CheckedInSection({
 
   return (
     <Box>
-      <Alert severity={checkin.gpsStatus === 'in_area' || checkin.gpsStatus === 'no_gps' ? 'success' : 'warning'} sx={{ mb: 2 }}>
+      <Alert severity={checkin.gpsStatus === 'in_area' ? 'success' : checkin.gpsStatus === 'no_gps' ? 'info' : 'warning'} sx={{ mb: 2 }}>
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-          <Chip size="small" color={gpsChipColor(checkin.gpsStatus)} label={checkin.gpsStatus === 'no_gps' ? 'No GPS' : t(gpsChipI18nKey(checkin.gpsStatus))} />
+          <Chip size="small" color={gpsChipColor(checkin.gpsStatus)} label={t(gpsChipI18nKey(checkin.gpsStatus))} />
           <span>{checkin.distanceMeters != null ? `${t('vd.distanceAway')} ${checkin.distanceMeters} ${t('vd.meters')} · ` : ''}{t('vd.checkinTime')} {fmtClock(checkin.checkinAt)}</span>
           {checkin.checkOutAt && <span>· {t('vd.checkoutTime')} {fmtClock(checkin.checkOutAt)}</span>}
           {dur != null && <Chip size="small" label={`${t('vd.totalDur')} ${Math.floor(dur / 60)} ${t('vd.hours')} ${dur % 60} ${t('vd.minutes')}`} />}
@@ -1199,9 +1203,9 @@ function RoutineVisitCheckedInSection({
 
   return (
     <Box>
-      <Alert severity={checkin.gpsStatus === 'in_area' || checkin.gpsStatus === 'no_gps' ? 'success' : 'warning'} sx={{ mb: 2 }}>
+      <Alert severity={checkin.gpsStatus === 'in_area' ? 'success' : checkin.gpsStatus === 'no_gps' ? 'info' : 'warning'} sx={{ mb: 2 }}>
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-          <Chip size="small" color={gpsChipColor(checkin.gpsStatus)} label={checkin.gpsStatus === 'no_gps' ? 'No GPS' : t(gpsChipI18nKey(checkin.gpsStatus))} />
+          <Chip size="small" color={gpsChipColor(checkin.gpsStatus)} label={t(gpsChipI18nKey(checkin.gpsStatus))} />
           <span>{t('vd.checkinTime')} {fmtClock(checkin.checkinAt)}</span>
           {checkin.checkOutAt && <span>· {t('vd.checkoutTime')} {fmtClock(checkin.checkOutAt)}</span>}
         </Stack>
