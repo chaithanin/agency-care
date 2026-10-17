@@ -19,7 +19,7 @@
  *   1. A LINK an administrator made. A human's decision outranks every guess, for ever, and is
  *      never overwritten by a later import.
  *   2. An exact match on the whole normalized name.
- *   3. A unique match on the NICKNAME in brackets. Mango writes a seller as
+ *   3. A LINK on the nickname in brackets, then a unique match on it. Mango writes a seller as
  *      "MR  THANT SYNN AUNG (HARRY)", and our own people are recorded under exactly that nickname,
  *      so for a Mango name the bracket is usually the only part that can match anything.
  *   4. A unique first-token match — today's behaviour, kept, because it is right most of the time.
@@ -154,6 +154,14 @@ export function resolveSeller(
   // name her account is under, while "Taisiia" — her first token in Mango — matches nobody.
   const nick = nicknameOf(raw);
   if (nick) {
+    // A LINK on the nickname counts here too. Somebody who maps "Chu GTG" to an account has
+    // decided who Chu is; Mango's "MS  CHUTIMA  SOMBOON (CHU)" is the same person, and making
+    // them map the same person twice is how a mapping page stops being believed.
+    const nickLink = links.get(nick);
+    if (nickLink) {
+      if (nickLink.ignored || !nickLink.userId) return { userId: null, how: 'ignored' };
+      return { userId: nickLink.userId, how: 'link' };
+    }
     const byFull = index.byFull.get(nick) ?? [];
     if (byFull.length === 1) return { userId: byFull[0], how: 'nickname' };
     if (byFull.length > 1) return { userId: null, how: 'ambiguous', candidates: byFull };
