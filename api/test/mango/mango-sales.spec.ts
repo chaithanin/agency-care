@@ -18,6 +18,7 @@ import {
   dateOf, isBuildingRow, isSoldBasis, num, saleRow, soldIn, totals,
 } from '../../src/integrations/mango-re/mango-sales.rules';
 import { mangoConnected, mangoCredentials, mangoMaincodes } from '../../src/integrations/mango-re/mango-re.client';
+import { MANGO_SYNC_ROLES } from '../../src/integrations/mango-re/mango-sales.service';
 
 const SRC = (...p: string[]) => readFileSync(join(__dirname, '..', '..', 'src', ...p), 'utf8');
 const WEB = (...p: string[]) => readFileSync(join(__dirname, '..', '..', '..', 'web', 'src', ...p), 'utf8');
@@ -273,11 +274,44 @@ describe('what it does to our own data', () => {
     expect(MODULE).toContain('DealsModule');
   });
 
-  it('syncing is an administrator’s action, checked on the permanent role', () => {
-    expect(SERVICE).toContain("export const MANGO_SYNC_ROLES = ['admin', 'super_admin']");
+  it('syncing is checked on the permanent role, and a manager may ask for it', () => {
+    expect(SERVICE).toContain("export const MANGO_SYNC_ROLES = ['admin', 'super_admin', 'manager']");
     expect(SERVICE).toContain("MANGO_SYNC_ROLES.includes(String(user.role ?? ''))");
-    expect(SERVICE).not.toContain('activeRole');
-    expect(CONTROLLER).toContain("@Roles('admin', 'super_admin')");
+    // `activeRole` appears only in the comment saying it is NOT what the gate reads.
+    expect(SERVICE).not.toContain("user.activeRole");
+    expect(CONTROLLER).toContain("@Roles('admin', 'super_admin', 'manager')");
+  });
+
+  it('a sales account still cannot ask for it', () => {
+    for (const role of ['sales', 'closer', 'support', 'agency_user', 'read_only', '']) {
+      expect(MANGO_SYNC_ROLES.includes(role)).toBe(false);
+    }
+  });
+
+  it('the roles the owner actually signs in with are all covered', () => {
+    // The business account holds the permanent role `manager` with an elevated activeRole; an
+    // admin-only gate made this endpoint unreachable for the person who needs it (2026-10-17).
+    for (const role of ['admin', 'super_admin', 'manager']) {
+      expect(MANGO_SYNC_ROLES.includes(role)).toBe(true);
+    }
+  });
+
+  it('the refusal names every role that may do it, so nobody is sent to the wrong person', () => {
+    expect(SERVICE).toContain('Only an administrator, super admin or manager can sync from Mango');
+  });
+
+  it('the page offers the read instead of hiding it behind an API call', () => {
+    expect(TAB).toContain("const MANGO_SYNC_ROLES = ['admin', 'super_admin', 'manager']");
+    expect(TAB).toContain("MANGO_SYNC_ROLES.includes(user?.role ?? '')");
+    expect(TAB).toContain("api.post");
+    expect(TAB).toContain("'/mango-sales/sync'");
+    expect(TAB).toContain('Sync now');
+  });
+
+  it('and says what it read, per company, rather than just "done"', () => {
+    expect(TAB).toContain('setSyncNote');
+    expect(TAB).toContain('c.maincode');
+    expect(TAB).toContain('Mango has not been read yet');
   });
 
   it('and the nightly read has a kill switch and runs after CollectPro’s', () => {
