@@ -6,9 +6,9 @@ import { MangoSalesService } from './mango-sales.service';
 /**
  * Mango RE sales, read only (owner, 2026-10-17).
  *
- * Reading is open to the roles that already read reports; SYNCING is an administrator's action and
- * is checked again in the service against the permanent role, because RolesGuard lets a manager and
- * a super admin through every `@Roles` list.
+ * Reading is open to the roles that already read reports; SYNCING is checked again in the service
+ * against the PERMANENT role (`MANGO_SYNC_ROLES`), because RolesGuard lets a manager and a super
+ * admin through every `@Roles` list and an elevated activeRole must not become a permission.
  */
 @Controller('mango-sales')
 @UseGuards(JwtAuthGuard)
@@ -33,7 +33,7 @@ export class MangoSalesController {
     return this.svc.sales(user, { from, to, basis, maincode });
   }
 
-  @Roles('admin', 'super_admin')
+  @Roles('admin', 'super_admin', 'manager')
   @Post('sync')
   sync(@CurrentUser() user: RequestUser) {
     return this.svc.sync(user);

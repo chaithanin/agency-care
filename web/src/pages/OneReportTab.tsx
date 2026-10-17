@@ -7,8 +7,9 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, Legend,
   ComposedChart, Line, ResponsiveContainer, Cell, LabelList,
 } from 'recharts';
-import { Assessment, Refresh } from '@mui/icons-material';
+import { Assessment, CloudSync, Refresh } from '@mui/icons-material';
 import { api, errMsg } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
 import { ExportPdfButton } from '../components/ExportPdfButton';
 import DateRangeFilter from '../components/DateRangeFilter';
 import EmptyState from '../components/EmptyState';
@@ -62,6 +63,12 @@ interface SellerSubtotal {
   sellerId: string | null; sellerName: string;
   deals: number; units: number; salesValue: number; rentalValue: number;
 }
+
+/**
+ * Who may press "Sync now". The same list as the api's `MANGO_SYNC_ROLES` and checked there too:
+ * this only hides a button, it never grants anything.
+ */
+const MANGO_SYNC_ROLES = ['admin', 'super_admin', 'manager'];
 
 /** Mango RE (MG1–MG4): the sales as the ERP has them (owner, 2026-10-17). */
 interface MangoRow {
@@ -171,6 +178,12 @@ export default function OneReportTab() {
   const [mangoBasis, setMangoBasis] = useState<'book' | 'contract' | 'transfer'>('book');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  // Reading Mango is a cache refresh, so it gets its own busy flag: the rest of the page stays
+  // readable while it runs, and it can take the better part of a minute across four companies.
+  const [syncing, setSyncing] = useState(false);
+  const [syncNote, setSyncNote] = useState('');
+  const { user } = useAuth();
+  const maySync = MANGO_SYNC_ROLES.includes(user?.role ?? '');
 
   const load = useCallback(() => {
     setLoading(true); setError('');
@@ -195,6 +208,27 @@ export default function OneReportTab() {
   }, [from, to, visitTarget, ohTarget, callTarget, mangoBasis]);
 
   useEffect(() => { load(); }, [load]);
+
+  /**
+   * Ask the server to re-read Mango, then reload. The summary is shown as it comes back, per
+   * company, because "sync failed" tells nobody which books are stale.
+   */
+  const syncMango = useCallback(() => {
+    setSyncing(true); setSyncNote(''); setMangoError('');
+    api.post<{ written: number; perCompany: { maincode: string; rows: number; error?: string }[]; seconds: number }>(
+      '/mango-sales/sync',
+    )
+      .then((r) => {
+        const d = r.data;
+        setSyncNote(
+          `Read ${d.written} row${d.written === 1 ? '' : 's'} in ${d.seconds}s · `
+          + d.perCompany.map((c) => `${c.maincode}: ${c.error ? c.error : `${c.rows} rows`}`).join(' · ')
+        );
+        load();
+      })
+      .catch((e) => setMangoError(errMsg(e)))
+      .finally(() => setSyncing(false));
+  }, [load]);
 
   const sellers = data?.sellers ?? [];
   const totals = data?.totals;
@@ -534,6 +568,12 @@ export default function OneReportTab() {
             <MenuItem value="contract">Counted when contracted</MenuItem>
             <MenuItem value="transfer">Counted when transferred</MenuItem>
           </TextField>
+          {maySync && (
+            <Button size="small" variant="outlined" startIcon={<CloudSync />} disabled={syncing}
+              onClick={syncMango}>
+              {syncing ? 'Reading Mango…' : 'Sync now'}
+            </Button>
+          )}
           <Box flexGrow={1} />
           {mango && (
             <Typography variant="caption" color="text.secondary">
@@ -560,6 +600,13 @@ export default function OneReportTab() {
                 Read from Mango {formatDate(mango.status.lastSyncedAt)} · {mango.status.rows.toLocaleString()} rows cached
               </Typography>
             )}
+            {!mango.status.lastSyncedAt && (
+              <Typography variant="caption" color="text.secondary" display="block" mb={1}>
+                Mango has not been read yet. It is read by itself at 06:00 Bangkok time
+                {maySync ? ', or press Sync now.' : '.'}
+              </Typography>
+            )}
+            {syncNote && <Alert severity="success" sx={{ mb: 1 }}>{syncNote}</Alert>}
 
             {mango.totals.rooms === 0 ? (
               <Typography variant="body2" color="text.secondary">

@@ -11,8 +11,13 @@ import {
   byProject, isSoldBasis, saleRow, soldIn, totals,
 } from './mango-sales.rules';
 
-/** Reading Mango is an administrator's action; the figures it writes feed everyone's report. */
-export const MANGO_SYNC_ROLES = ['admin', 'super_admin'];
+/**
+ * Who may ask for a read of Mango. A manager is included deliberately: the figures feed everyone's
+ * report, and the account the business actually runs on holds the permanent role `manager` (an
+ * elevated activeRole is a view, never a permission), so an admin-only gate made this unreachable
+ * for the person who needs it. The action itself only refreshes a cache and never writes to Mango.
+ */
+export const MANGO_SYNC_ROLES = ['admin', 'super_admin', 'manager'];
 
 /**
  * Mango RE → Agency Care, read only (owner, 2026-10-17: "ต่อ Mango เข้า Agency Care ทำวิธีเดียวกับ
@@ -40,9 +45,13 @@ export class MangoSalesService {
     private readonly sellerLinks: SellerLinkService,
   ) {}
 
-  private assertAdmin(user: RequestUser) {
+  /**
+   * Checked against the PERMANENT role, not `activeRole`: RolesGuard lets a manager and a super
+   * admin through every `@Roles` list, and the role switcher is a view.
+   */
+  private assertMaySync(user: RequestUser) {
     if (!MANGO_SYNC_ROLES.includes(String(user.role ?? ''))) {
-      throw new ForbiddenException('Only an administrator can sync from Mango');
+      throw new ForbiddenException('Only an administrator, super admin or manager can sync from Mango');
     }
   }
 
@@ -69,7 +78,7 @@ export class MangoSalesService {
    * session is bound to the company you logged in as.
    */
   async sync(user: RequestUser) {
-    this.assertAdmin(user);
+    this.assertMaySync(user);
     if (this.running) throw new ServiceUnavailableException('A Mango sync is already running');
     if (!mangoConnected()) {
       throw new ServiceUnavailableException(
