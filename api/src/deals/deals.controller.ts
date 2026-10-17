@@ -14,17 +14,17 @@ export class DealsController {
   /**
    * Imported seller names waiting to be mapped, and the mappings already made (owner, 2026-10-16).
    *
-   * `@Roles('admin')` is not enough on its own — RolesGuard lets a manager and a super admin
-   * through every list — so the service checks the permanent role as well. Attribution decides
-   * whose sales figure a deal lands in, which is the number people are paid on.
+   * `@Roles` is not enough on its own — RolesGuard lets a manager and a super admin through every
+   * list — so the service checks the PERMANENT role as well (`SELLER_LINK_ROLES`). Attribution
+   * decides whose sales figure a deal lands in, which is the number people are paid on.
    */
-  @Roles('admin', 'super_admin')
+  @Roles('admin', 'super_admin', 'manager')
   @Get('seller-links')
   sellerLinks_board(@CurrentUser() user: RequestUser) {
     return this.sellerLinks.board(user);
   }
 
-  @Roles('admin', 'super_admin')
+  @Roles('admin', 'super_admin', 'manager')
   @Post('seller-links')
   linkSeller(
     @CurrentUser() user: RequestUser,
@@ -33,7 +33,7 @@ export class DealsController {
     return this.sellerLinks.link(user, body);
   }
 
-  @Roles('admin', 'super_admin')
+  @Roles('admin', 'super_admin', 'manager')
   @Delete('seller-links/:id')
   unlinkSeller(@CurrentUser() user: RequestUser, @Param('id') id: string) {
     return this.sellerLinks.unlink(user, id);

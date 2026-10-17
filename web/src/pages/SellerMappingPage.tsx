@@ -62,7 +62,9 @@ export default function SellerMappingPage() {
   const { user } = useAuth();
   // The permanent role, like the server: RolesGuard lets a manager through every @Roles list, so
   // the page must not offer a control the server will refuse.
-  const isAdmin = ['admin', 'super_admin'].includes(user?.role ?? '');
+  // The same list as the api's SELLER_LINK_ROLES, and checked there too: this only decides what
+  // the page offers. A manager is included because the Settings card is already shown to one.
+  const isAdmin = ['admin', 'super_admin', 'manager'].includes(user?.role ?? '');
 
   const [board, setBoard] = useState<Board | null>(null);
   const [loadErr, setLoadErr] = useState('');
@@ -102,8 +104,8 @@ export default function SellerMappingPage() {
       <Box>
         <PageBreadcrumbs items={[{ label: 'Settings', to: '/settings' }, { label: 'Imported seller names' }]} />
         <Alert severity="warning">
-          Only an administrator can map an imported seller name. Attribution decides whose sales
-          figure a deal lands in.
+          Only an administrator, super admin or manager can map an imported seller name.
+          Attribution decides whose sales figure a deal lands in.
         </Alert>
       </Box>
     );

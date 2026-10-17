@@ -14,7 +14,13 @@ import {
  * is made here against the permanent role. Attribution decides whose sales figure a deal lands in,
  * which is the number people are paid and judged on.
  */
-export const SELLER_LINK_ROLES = ['admin', 'super_admin'];
+/**
+ * Who may map an imported seller name. A manager is included deliberately: the Settings card is
+ * already shown to a manager (it is gated on activeRole there), so an admin-only API turned that
+ * card into a link to a dead page — and the account the business runs on holds the permanent role
+ * `manager`. Mapping a name only decides whose column a sale is counted in; it moves no money.
+ */
+export const SELLER_LINK_ROLES = ['admin', 'super_admin', 'manager'];
 
 @Injectable()
 export class SellerLinkService {
@@ -25,7 +31,7 @@ export class SellerLinkService {
 
   private assertAdmin(user: RequestUser) {
     if (!SELLER_LINK_ROLES.includes(String(user.role ?? ''))) {
-      throw new ForbiddenException('Only an administrator can map an imported seller name');
+      throw new ForbiddenException('Only an administrator, super admin or manager can map an imported seller name');
     }
   }
 

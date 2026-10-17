@@ -19,15 +19,18 @@
  *   1. A LINK an administrator made. A human's decision outranks every guess, for ever, and is
  *      never overwritten by a later import.
  *   2. An exact match on the whole normalized name.
- *   3. A unique first-token match — today's behaviour, kept, because it is right most of the time.
- *   4. Nothing. Two candidates for one first name is NOT a match: it is reported as ambiguous and
- *      waits for a person, because guessing here moves somebody's sales onto somebody else.
+ *   3. A unique match on the NICKNAME in brackets. Mango writes a seller as
+ *      "MR  THANT SYNN AUNG (HARRY)", and our own people are recorded under exactly that nickname,
+ *      so for a Mango name the bracket is usually the only part that can match anything.
+ *   4. A unique first-token match — today's behaviour, kept, because it is right most of the time.
+ *   5. Nothing. Two candidates for one name is NOT a match: it is reported as ambiguous and waits
+ *      for a person, because guessing here moves somebody's sales onto somebody else.
  *
  * A name can also be marked "not a seller" (Walk-in, Admin, an agency's own staff), which is what
  * lets the unmatched list reach zero instead of being ignored.
  */
 
-export type SellerMatchHow = 'link' | 'full_name' | 'first_token' | 'ignored' | 'ambiguous' | 'unknown';
+export type SellerMatchHow = 'link' | 'full_name' | 'nickname' | 'first_token' | 'ignored' | 'ambiguous' | 'unknown';
 
 export interface SellerMatch {
   userId: string | null;
@@ -60,6 +63,25 @@ const TITLES = /^(?:(?:k|kh|khun|mr|mrs|ms|miss|dr)\.\s*|(?:khun|mr|mrs|ms|miss|
 const COMPANY_TAIL = /\s+(gtg|ctn|chaithanin|sale|sales)$/i;
 
 /**
+ * A nickname in brackets, which is how Mango writes a seller: "MR  THANT SYNN AUNG (HARRY)".
+ *
+ * It matters twice. It comes OUT of the key, so "MR THOMAS ROTHERHAM (THOMAS)" and "MR THOMAS
+ * ROTHERHAM" are one person rather than two rows splitting his sales; and it is tried as a name of
+ * its own, because our own people are recorded by exactly that nickname — Anna, Lennie, Taisa —
+ * so the bracket is usually the only part of a Mango name that can match anything at all.
+ */
+const NICKNAME = /\(([^)]+)\)/g;
+
+/** The nickname Mango put in brackets, normalized; '' when there is none. */
+export function nicknameOf(raw: string | null | undefined): string {
+  const hits = [...String(raw ?? '').matchAll(NICKNAME)].map((m) => m[1]);
+  if (!hits.length) return '';
+  // the LAST bracket: "MRS  ANNA  POTAPOVA (ANNA)" has one, and a stray bracket earlier in a
+  // pasted name should not win over the one at the end
+  return normalizeSellerName(hits[hits.length - 1]);
+}
+
+/**
  * The comparable form of a name: no title, no company tail, single spaces, lower case.
  *
  * Deliberately NOT fuzzy. A near-match ("Anna" vs "Anan") is exactly the case a person should
@@ -69,6 +91,7 @@ export function normalizeSellerName(raw: string | null | undefined): string {
   let s = String(raw ?? '').replace(/[​-‍﻿]/g, '').trim();
   if (!s) return '';
   s = s.replace(TITLES, '');
+  s = s.replace(NICKNAME, ' ');
   // the tail is stripped repeatedly: "Som Sale GTG" is one person, not a company called Sale
   let before = '';
   while (before !== s) { before = s; s = s.replace(COMPANY_TAIL, '').trim(); }
@@ -127,6 +150,18 @@ export function resolveSeller(
   if (full.length === 1) return { userId: full[0], how: 'full_name' };
   if (full.length > 1) return { userId: null, how: 'ambiguous', candidates: full };
 
+  // The nickname is tried BEFORE the first token, and it is a stronger signal: "(TAISA)" is the
+  // name her account is under, while "Taisiia" — her first token in Mango — matches nobody.
+  const nick = nicknameOf(raw);
+  if (nick) {
+    const byFull = index.byFull.get(nick) ?? [];
+    if (byFull.length === 1) return { userId: byFull[0], how: 'nickname' };
+    if (byFull.length > 1) return { userId: null, how: 'ambiguous', candidates: byFull };
+    const byFirst = index.byFirst.get(nick.split(' ')[0]) ?? [];
+    if (byFirst.length === 1) return { userId: byFirst[0], how: 'nickname' };
+    if (byFirst.length > 1) return { userId: null, how: 'ambiguous', candidates: byFirst };
+  }
+
   const first = index.byFirst.get(key.split(' ')[0]) ?? [];
   if (first.length === 1) return { userId: first[0], how: 'first_token' };
   if (first.length > 1) return { userId: null, how: 'ambiguous', candidates: first };
@@ -143,6 +178,7 @@ export function isMatched(m: SellerMatch): boolean {
 export const MATCH_REASON: Record<SellerMatchHow, string> = {
   link: 'Mapped by an administrator',
   full_name: 'Matched on the full name',
+  nickname: 'Matched on the nickname in brackets',
   first_token: 'Matched on the first name',
   ignored: 'Marked as not a seller',
   ambiguous: 'More than one of our people share this name — pick the right one',
