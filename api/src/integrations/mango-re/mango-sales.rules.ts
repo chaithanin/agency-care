@@ -220,13 +220,24 @@ export interface MangoSalesTotals {
   noDate: number;
 }
 
+/**
+ * The one thing that decides "same seller", used by the count in the caption AND by the by-seller
+ * table. They were two expressions and drifted: the caption said 12 sellers over a table of 8 rows,
+ * because the table merged Mango's spellings of one person and the count still saw each spelling
+ * (2026-10-17).
+ */
+export function sellerKeyOf(r: MangoSaleRow): string {
+  const shown = r.saleName || r.saleCode || '';
+  return shown ? (normalizeSellerName(shown) || shown) : '';
+}
+
 export function totals(all: MangoSaleRow[], basis: SoldBasis, from: Date, to: Date): MangoSalesTotals {
   const sold = soldIn(all, basis, from, to);
   const cancels = cancelledIn(all, from, to);
   return {
     rooms: sold.length,
     value: Math.round(sold.reduce((n, r) => n + r.netAmount, 0) * 100) / 100,
-    sellers: new Set(sold.map((r) => r.saleName || r.saleCode).filter(Boolean)).size,
+    sellers: new Set(sold.map(sellerKeyOf).filter(Boolean)).size,
     projects: new Set(sold.map((r) => r.projectName || r.projectCode).filter(Boolean)).size,
     companies: new Set(sold.map((r) => r.maincode)).size,
     cancelled: cancels.length,
@@ -269,7 +280,7 @@ export function bySeller(
   const map = new Map<string, { saleCode: string | null; saleName: string; rooms: number; value: number; projects: string[] }>();
   for (const r of sold) {
     const shown = r.saleName || r.saleCode || '(no seller on the record)';
-    const key = normalizeSellerName(shown) || shown;
+    const key = sellerKeyOf(r) || shown;
     const entry = map.get(key) ?? { saleCode: r.saleCode, saleName: shown, rooms: 0, value: 0, projects: [] };
     if (shown.length > entry.saleName.length) entry.saleName = shown;
     entry.rooms += 1;

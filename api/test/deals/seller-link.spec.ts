@@ -353,7 +353,10 @@ describe('who may map a name', () => {
 /** One person, one row: Mango's two spellings of Thomas were two rows of one room each. */
 describe('the Mango by-seller table', () => {
   it('groups on the normalized name, not the spelling', () => {
-    expect(MANGO_RULES).toContain('const key = normalizeSellerName(shown) || shown');
+    // the grouping key now comes from one shared helper, so the caption's count cannot drift
+    // from the table's rows again
+    expect(MANGO_RULES).toContain('const key = sellerKeyOf(r) || shown');
+    expect(MANGO_RULES).toContain('return shown ? (normalizeSellerName(shown) || shown)');
   });
 
   it('and shows the longest spelling, the one carrying the nickname', () => {

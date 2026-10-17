@@ -15,8 +15,9 @@ import { join } from 'path';
 
 import {
   BASIS_LABEL, SOLD_BASES, basisNote, buildRegistry, bySeller, byProject, cancelledIn, clean,
-  dateOf, isBuildingRow, isSoldBasis, num, saleRow, soldIn, totals,
+  dateOf, isBuildingRow, isSoldBasis, num, saleRow, sellerKeyOf, soldIn, totals,
 } from '../../src/integrations/mango-re/mango-sales.rules';
+import type { MangoSaleRow } from '../../src/integrations/mango-re/mango-sales.rules';
 import { mangoConnected, mangoCredentials, mangoMaincodes } from '../../src/integrations/mango-re/mango-re.client';
 import { MANGO_SYNC_ROLES } from '../../src/integrations/mango-re/mango-sales.service';
 
@@ -31,6 +32,7 @@ const APP = SRC('app.module.ts');
 const MIGRATION = SRC('prisma', 'prisma.service.ts');
 const SCHEMA = readFileSync(join(__dirname, '..', '..', 'prisma', 'schema.prisma'), 'utf8');
 const TAB = WEB('pages', 'OneReportTab.tsx');
+const RULES = SRC('integrations', 'mango-re', 'mango-sales.rules.ts');
 
 // A real row, as Mango sends it (CollectPro probe, MG1)
 const TX = {
@@ -340,5 +342,49 @@ describe('the page tells the truth when Mango is not connected', () => {
   it('an unmapped Mango seller is marked on screen', () => {
     expect(TAB).toContain('not mapped');
     expect(TAB).toContain('Imported seller names');
+  });
+});
+
+/**
+ * The caption said "12 sellers" over a table of 8 rows: the table merged Mango's spellings of one
+ * person, the count did not. One key expression now feeds both (2026-10-17).
+ */
+describe('the seller count and the seller table agree', () => {
+  const row = (saleName: string, docno: string): MangoSaleRow => ({
+    maincode: 'MG1', docno, projectCode: 'P1', projectName: 'Project One', unit: docno,
+    roomType: null, customer: null, saleCode: 'S1', saleName, netAmount: 1_000_000,
+    bookDate: new Date('2026-09-10'), contractDate: null, transferDate: null,
+    cancelled: false, cancelDate: null,
+  } as MangoSaleRow);
+
+  const sold = [
+    row('MR  THANT SYNN AUNG (HARRY)', 'A1'),
+    row('MR  THANT SYNN AUNG', 'A2'),
+    row('MRS  ANNA  POTAPOVA (ANNA)', 'A3'),
+  ];
+  const from = new Date('2026-09-01');
+  const to = new Date('2026-10-01');
+
+  it('counts one person once, however Mango spelled the name', () => {
+    expect(totals(sold, 'book', from, to).sellers).toBe(2);
+  });
+
+  it('and the table has exactly that many rows', () => {
+    const rows = bySeller(sold, () => ({ userId: null, userName: null }));
+    expect(rows).toHaveLength(totals(sold, 'book', from, to).sellers);
+  });
+
+  it('the rooms still add up to every row sold', () => {
+    const rows = bySeller(sold, () => ({ userId: null, userName: null }));
+    expect(rows.reduce((n, r) => n + r.rooms, 0)).toBe(totals(sold, 'book', from, to).rooms);
+  });
+
+  it('a record with no seller at all is not counted as a seller', () => {
+    expect(sellerKeyOf({ saleName: null, saleCode: null } as MangoSaleRow)).toBe('');
+  });
+
+  it('and the key is the same one the table groups on', () => {
+    expect(RULES).toContain('sellers: new Set(sold.map(sellerKeyOf).filter(Boolean)).size');
+    expect(RULES).toContain('const key = sellerKeyOf(r) || shown');
   });
 });
