@@ -2447,6 +2447,56 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`seller links: ${(e as Error).message}`));
     }
     this.logger.log('Seller name links ready');
+    await this.ensureMangoSales();
+  }
+
+  /**
+   * Mango RE sales cache (owner, 2026-10-17).
+   *
+   * Agency Care's own report could only show what somebody typed into it — 10 rooms in September
+   * against the 69 the sales team sold — because the sales live in Mango. This table holds Mango's
+   * own rows, read the way CollectPro reads them, keyed on (maincode, docno) so a re-sync upserts
+   * instead of duplicating.
+   */
+  private async ensureMangoSales() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "mango_sales" (
+        "id" TEXT PRIMARY KEY,
+        "maincode" TEXT NOT NULL,
+        "doc_no" TEXT NOT NULL,
+        "book_number" TEXT,
+        "contract_number" TEXT,
+        "project_code" TEXT,
+        "project_name" TEXT,
+        "unit_code" TEXT,
+        "room" TEXT,
+        "building" TEXT,
+        "room_type" TEXT,
+        "customer_code" TEXT,
+        "customer_name" TEXT,
+        "sale_code" TEXT,
+        "sale_name" TEXT,
+        "book_date" TIMESTAMP(3),
+        "contract_date" TIMESTAMP(3),
+        "transfer_date" TIMESTAMP(3),
+        "cancel_date" TIMESTAMP(3),
+        "cancelled" BOOLEAN NOT NULL DEFAULT false,
+        "amount" DOUBLE PRECISION NOT NULL DEFAULT 0,
+        "discount" DOUBLE PRECISION NOT NULL DEFAULT 0,
+        "net_amount" DOUBLE PRECISION NOT NULL DEFAULT 0,
+        "synced_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "mango_sales_maincode_doc_no_key" ON "mango_sales"("maincode","doc_no")`,
+      `CREATE INDEX IF NOT EXISTS "mango_sales_book_date_idx" ON "mango_sales"("book_date")`,
+      `CREATE INDEX IF NOT EXISTS "mango_sales_contract_date_idx" ON "mango_sales"("contract_date")`,
+      `CREATE INDEX IF NOT EXISTS "mango_sales_transfer_date_idx" ON "mango_sales"("transfer_date")`,
+      `CREATE INDEX IF NOT EXISTS "mango_sales_sale_name_idx" ON "mango_sales"("sale_name")`,
+      `CREATE INDEX IF NOT EXISTS "mango_sales_project_name_idx" ON "mango_sales"("project_name")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`mango sales: ${(e as Error).message}`));
+    }
+    this.logger.log('Mango sales table ready');
   }
 
   /**
