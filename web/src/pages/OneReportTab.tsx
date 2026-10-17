@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Box, Button, Grid, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow,
-  TextField, Tooltip, Typography,
+  Alert, Box, Button, Grid, MenuItem, Paper, Stack, Table, TableBody, TableCell, TableHead,
+  TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip, Legend,
@@ -61,6 +61,30 @@ interface SaleRow {
 interface SellerSubtotal {
   sellerId: string | null; sellerName: string;
   deals: number; units: number; salesValue: number; rentalValue: number;
+}
+
+/** Mango RE (MG1–MG4): the sales as the ERP has them (owner, 2026-10-17). */
+interface MangoRow {
+  maincode: string; docno: string;
+  projectName: string | null; room: string | null; building: string | null; roomType: string | null;
+  customerName: string | null;
+  saleName: string | null; userName: string | null;
+  bookDate: string | null; contractDate: string | null; transferDate: string | null;
+  netAmount: number;
+}
+
+interface MangoData {
+  basis: 'book' | 'contract' | 'transfer';
+  from: string; to: string;
+  status: { connected: boolean; companies: string[]; rows: number; lastSyncedAt: string | null; note: string };
+  totals: {
+    rooms: number; value: number; sellers: number; projects: number; companies: number;
+    cancelled: number; cancelledValue: number; noDate: number;
+  };
+  note: string;
+  bySeller: { saleName: string; userName: string | null; rooms: number; value: number; projects: string[] }[];
+  byProject: { projectName: string; maincode: string; rooms: number; value: number }[];
+  rows: MangoRow[];
 }
 
 interface SalesListData {
@@ -142,6 +166,9 @@ export default function OneReportTab() {
   const [data, setData] = useState<DashData | null>(null);
   const [sales, setSales] = useState<SalesListData | null>(null);
   const [salesError, setSalesError] = useState('');
+  const [mango, setMango] = useState<MangoData | null>(null);
+  const [mangoError, setMangoError] = useState('');
+  const [mangoBasis, setMangoBasis] = useState<'book' | 'contract' | 'transfer'>('book');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -159,7 +186,13 @@ export default function OneReportTab() {
     api.get<SalesListData>('/reports/sales-list', { params: { from, to } })
       .then((r) => setSales(r.data))
       .catch((e) => { setSales(null); setSalesError(errMsg(e)); });
-  }, [from, to, visitTarget, ohTarget, callTarget]);
+    // Mango is its own request for its own reason: it answers "what did the ERP sell" where the
+    // rest of this page answers "what did our own system record". Two sources, never one total.
+    setMangoError('');
+    api.get<MangoData>('/mango-sales', { params: { from, to, basis: mangoBasis } })
+      .then((r) => setMango(r.data))
+      .catch((e) => { setMango(null); setMangoError(errMsg(e)); });
+  }, [from, to, visitTarget, ohTarget, callTarget, mangoBasis]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -481,6 +514,120 @@ export default function OneReportTab() {
             {/* Two figures on one page that count different things get a sentence, not a shrug. */}
             <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
               {sales.basis}
+            </Typography>
+          </>
+        )}
+      </Paper>
+
+      {/* ── Mango RE (MG1–MG4) ─────────────────────────────────────────────────
+          The ERP's own sales. Kept as its own section with its own total, because this answers a
+          different question from the section above it: what Mango sold, not what our own system
+          was told about. Adding the two together would double-count every sale that is in both. */}
+      <Paper sx={{ p: 2, borderRadius: 2, mb: 2 }}>
+        <Stack direction="row" alignItems="center" spacing={1} mb={1.5} flexWrap="wrap" useFlexGap>
+          <Typography fontWeight={700} fontSize={13}>
+            Sales in Mango — {mango?.status.companies.join(', ') ?? 'MG1–MG4'}
+          </Typography>
+          <TextField select size="small" value={mangoBasis} sx={{ minWidth: 190 }}
+            onChange={(e) => setMangoBasis(e.target.value as 'book' | 'contract' | 'transfer')}>
+            <MenuItem value="book">Counted when booked</MenuItem>
+            <MenuItem value="contract">Counted when contracted</MenuItem>
+            <MenuItem value="transfer">Counted when transferred</MenuItem>
+          </TextField>
+          <Box flexGrow={1} />
+          {mango && (
+            <Typography variant="caption" color="text.secondary">
+              {mango.totals.rooms} rooms · {formatMoneyShort(mango.totals.value)} ·{' '}
+              {mango.totals.sellers} sellers · {mango.totals.projects} projects
+              {mango.totals.cancelled > 0 && ` · ${mango.totals.cancelled} cancelled`}
+            </Typography>
+          )}
+        </Stack>
+
+        {mangoError ? (
+          <LoadError what="Mango sales" error={mangoError} onRetry={load} compact />
+        ) : !mango ? (
+          <TableSkeleton rows={3} cols={6} />
+        ) : !mango.status.connected ? (
+          // The honest state, named: this is exactly why our own number was 10 and theirs was 69.
+          <Alert severity="warning">
+            {mango.status.note}
+          </Alert>
+        ) : (
+          <>
+            {mango.status.lastSyncedAt && (
+              <Typography variant="caption" color="text.secondary" display="block" mb={1}>
+                Read from Mango {formatDate(mango.status.lastSyncedAt)} · {mango.status.rows.toLocaleString()} rows cached
+              </Typography>
+            )}
+
+            {mango.totals.rooms === 0 ? (
+              <Typography variant="body2" color="text.secondary">
+                Mango has no sale on this basis in this period.
+                {mango.totals.noDate > 0 && ` ${mango.totals.noDate} rows carry no date on this basis, so they fall in no month at all.`}
+              </Typography>
+            ) : (
+              <Grid container spacing={2}>
+                <Grid item xs={12} md={6}>
+                  <Typography fontWeight={700} fontSize={12} mb={0.5}>By seller (Mango name → our person)</Typography>
+                  <Box sx={{ overflowX: 'auto' }}>
+                    <Table size="small">
+                      <TableHead>
+                        <TableRow>
+                          {['Seller in Mango', 'Our person', 'Rooms', 'Value'].map((h) => (
+                            <TableCell key={h} sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{h}</TableCell>
+                          ))}
+                        </TableRow>
+                      </TableHead>
+                      <TableBody>
+                        {mango.bySeller.map((s) => (
+                          <TableRow key={s.saleName} hover>
+                            <TableCell>{s.saleName}</TableCell>
+                            <TableCell>
+                              {s.userName ?? (
+                                <Tooltip title="This Mango name is not mapped to one of our people — Settings › Imported seller names">
+                                  <Typography component="span" variant="caption" color="warning.main">not mapped</Typography>
+                                </Tooltip>
+                              )}
+                            </TableCell>
+                            <TableCell align="right">{s.rooms}</TableCell>
+                            <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{formatMoney(s.value)}</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </Box>
+                </Grid>
+
+                <Grid item xs={12} md={6}>
+                  <Typography fontWeight={700} fontSize={12} mb={0.5}>By project</Typography>
+                  <Box sx={{ overflowX: 'auto' }}>
+                    <Table size="small">
+                      <TableHead>
+                        <TableRow>
+                          {['Project', 'Company', 'Rooms', 'Value'].map((h) => (
+                            <TableCell key={h} sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{h}</TableCell>
+                          ))}
+                        </TableRow>
+                      </TableHead>
+                      <TableBody>
+                        {mango.byProject.map((p) => (
+                          <TableRow key={`${p.maincode}-${p.projectName}`} hover>
+                            <TableCell>{p.projectName}</TableCell>
+                            <TableCell>{p.maincode}</TableCell>
+                            <TableCell align="right">{p.rooms}</TableCell>
+                            <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{formatMoney(p.value)}</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </Box>
+                </Grid>
+              </Grid>
+            )}
+
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
+              {mango.note}
             </Typography>
           </>
         )}

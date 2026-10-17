@@ -81,6 +81,12 @@ $OPTIONAL_SECRETS = [ordered]@{
   "GEMINI_API_KEY"      = @("agency-gemini-key")
   # Booking integration: without it /api/integrations/booking answers 503 (closed)
   "BOOKING_WEBHOOK_SECRET" = @("agency-booking-webhook-secret")
+  # Mango RE, read only (2026-10-17). The SAME two secrets CollectPro logs in with - there is one
+  # Mango account and one password, and a second copy would be a second thing to rotate.
+  # Optional on purpose: without them the Mango section says "not connected" instead of failing the
+  # deploy, which is how this service has run until now.
+  "MANGO_USER" = @("mango-user")
+  "MANGO_PASS" = @("mango-pass")
 }
 
 function Test-SecretExists([string]$name) {

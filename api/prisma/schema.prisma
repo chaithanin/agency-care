@@ -5320,3 +5320,58 @@ model SellerNameLink {
 
   @@map("seller_name_links")
 }
+
+/// A sale as Mango RE has it (owner, 2026-10-17) — a cache, never a source of truth.
+///
+/// Sales told the owner they sold 69 rooms in September; Agency Care showed 10, because the 10 was
+/// all anybody had typed into it and the sales themselves live in Mango across the four companies
+/// MG1–MG4. These rows are read from Mango the same way CollectPro reads it, and nothing is ever
+/// written back.
+///
+/// Keyed on (maincode, docno): a re-sync upserts, so running it twice changes nothing. A row that
+/// disappears from Mango is kept — a sale vanishing from a report because an ERP query changed
+/// shape is worse than a stale row carrying its own `syncedAt`.
+model MangoSale {
+  id       String @id @default(cuid())
+  maincode String // MG1 | MG2 | MG3 | MG4 — the company it was sold under
+  docno    String @map("doc_no")
+
+  bookNumber     String? @map("book_number")
+  contractNumber String? @map("contract_number")
+
+  projectCode String? @map("project_code")
+  projectName String? @map("project_name")
+  unitCode    String? @map("unit_code")
+  /// The room number — null when Mango's registry row is a building rather than a room.
+  room        String?
+  building    String?
+  roomType    String? @map("room_type")
+
+  customerCode String? @map("customer_code")
+  customerName String? @map("customer_name")
+
+  /// The seller as Mango spells them. Mapped to one of our people through SellerNameLink.
+  saleCode String? @map("sale_code")
+  saleName String? @map("sale_name")
+
+  /// Three dates, months apart. Which one means "sold" is a stated choice — see mango-sales.rules.
+  bookDate     DateTime? @map("book_date")
+  contractDate DateTime? @map("contract_date")
+  transferDate DateTime? @map("transfer_date")
+  cancelDate   DateTime? @map("cancel_date")
+  cancelled    Boolean   @default(false)
+
+  amount    Float @default(0)
+  discount  Float @default(0)
+  netAmount Float @default(0) @map("net_amount")
+
+  syncedAt DateTime @default(now()) @map("synced_at")
+
+  @@unique([maincode, docno], name: "maincode_docno")
+  @@index([bookDate])
+  @@index([contractDate])
+  @@index([transferDate])
+  @@index([saleName])
+  @@index([projectName])
+  @@map("mango_sales")
+}

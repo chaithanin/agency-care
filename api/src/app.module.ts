@@ -95,6 +95,7 @@ import { CustomerLeadModule } from './customer-lead/customer-lead.module';
 import { HomeModule } from './home/home.module';
 import { OfficeVisitModule } from './office-visit/office-visit.module';
 import { MangoModule } from './integrations/mango/mango.module';
+import { MangoReModule } from './integrations/mango-re/mango-re.module';
 import { CallingModule } from './calling/calling.module';
 import { SearchModule } from './search/search.module';
 import { SocialModule } from './social/social.module';
@@ -214,6 +215,7 @@ import { BookingIntegrationModule } from './integrations/booking/booking-integra
     HomeModule,
     OfficeVisitModule,
     MangoModule,
+    MangoReModule,
     CallingModule,
     SearchModule,
     SocialModule,
