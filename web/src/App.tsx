@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { CircularProgress, Box } from '@mui/material';
 import { useAuth } from './auth/AuthContext';
+import { isAboveSales } from './auth/roleAccess';
 import { AppThemeProvider } from './theme/ThemeContext';
 import { ExportProvider } from './context/ExportContext';
 import Layout from './components/Layout';
@@ -157,7 +158,9 @@ export default function App() {
     );
   }
 
-  const isManager = user.activeRole !== 'sales';
+  // Either role decides which route tree mounts: a switcher left at `sales` is a view, not a
+  // withdrawal of privileges (see auth/roleAccess).
+  const isManager = isAboveSales(user);
 
   return (
     <AppThemeProvider>

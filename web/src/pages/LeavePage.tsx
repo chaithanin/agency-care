@@ -24,6 +24,7 @@ import { confirmAction } from '../components/confirm';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
 import { toast } from '../components/toast';
+import { ADMIN_OR_CLOSER_ROLES, can } from '../auth/roleAccess';
 
 interface LeaveRequest {
   id: string;
@@ -54,7 +55,7 @@ export default function LeavePage() {
   const { t } = useT();
   const { user } = useAuth();
   const isMobile = useMediaQuery('(max-width:600px)');
-  const isManager = ['manager', 'super_admin', 'admin', 'closer'].includes(user?.activeRole ?? '');
+  const isManager = can(user, ADMIN_OR_CLOSER_ROLES);
 
   const LEAVE_TYPES = [
     { value: 'sick', label: t('leave.typeSick') },

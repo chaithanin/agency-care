@@ -78,6 +78,7 @@ import ReceiptLongRoundedIcon from '@mui/icons-material/ReceiptLongRounded';
 import FolderSpecialRoundedIcon from '@mui/icons-material/FolderSpecialRounded';
 import HubRoundedIcon from '@mui/icons-material/HubRounded';
 import GridViewRoundedIcon from '@mui/icons-material/GridViewRounded';
+import { can } from '../auth/roleAccess';
 import SellRoundedIcon from '@mui/icons-material/SellRounded';
 import EventBusyRoundedIcon from '@mui/icons-material/EventBusyRounded';
 import HowToVoteRoundedIcon from '@mui/icons-material/HowToVoteRounded';
@@ -149,7 +150,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   // admin หลายคน default activeRole=sales จึงต้อง fallback ไป role ไม่งั้นเมนูหาย)
   const ADMIN_ROLES = ['manager', 'super_admin', 'admin'];
   const isAdmin = ADMIN_ROLES.includes(user?.activeRole ?? '') || ADMIN_ROLES.includes(user?.role ?? '');
-  const isCloser = user?.activeRole === 'closer';
+  const isCloser = can(user, ['closer']);
   const isManager = isAdmin || isCloser;
   // Management = Businessman หรือผู้บริหาร (admin/manager) — sales ทั่วไปไม่เห็น
   const isBusinessman = user?.employee?.position === 'businessman' || isAdmin;
@@ -157,7 +158,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   const isSupportManagerUp = isAdmin
     || ['agency_support_manager', 'businessman'].includes(user?.employee?.position ?? '');
   // HR / Marketing get their own focused menu (not the field/sales tools)
-  const isStaff = ['hr', 'marketing'].includes(user?.activeRole ?? '');
+  const isStaff = can(user, ['hr', 'marketing']);
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [roleMenuAnchor, setRoleMenuAnchor] = useState<null | HTMLElement>(null);

@@ -33,6 +33,7 @@ import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
+import { ADMIN_ROLES, can } from '../auth/roleAccess';
 
 interface Task {
   id: string;
@@ -88,8 +89,8 @@ export default function TasksPage() {
   const { user } = useAuth();
   const { t } = useT();
   const isMobile = useMediaQuery('(max-width:600px)');
-  const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? '');
-  const isCloser = user?.activeRole === 'closer';
+  const isAdmin = can(user, ADMIN_ROLES);
+  const isCloser = can(user, ['closer']);
   const isManager = isAdmin || isCloser;
 
   const [tab, setTab] = useState(0);

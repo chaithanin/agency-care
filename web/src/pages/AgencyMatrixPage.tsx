@@ -24,6 +24,7 @@ import { ListSkeleton } from '../components/Skeletons';
 import { OFFICE_PURPOSES } from '../constants/purposes';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { formatDate, formatDateTime } from '../utils/format';
+import { can } from '../auth/roleAccess';
 
 type ActType = 'plan' | 'call' | 'line' | 'visit' | 'visit_us' | 'bring_customer' | 'event' | 'other';
 const TYPES: ActType[] = ['plan', 'call', 'line', 'visit', 'visit_us', 'bring_customer', 'event', 'other'];
@@ -161,7 +162,7 @@ function getGps(): Promise<{ latitude: number; longitude: number } | null> {
 export default function AgencyMatrixPage() {
   const { user } = useAuth();
   const mgrRoles = ['manager', 'super_admin', 'admin', 'closer'];
-  const isManager = mgrRoles.includes(user?.role ?? '') || mgrRoles.includes(user?.activeRole ?? '');
+  const isManager = can(user, mgrRoles);
 
   const [employees, setEmployees] = useState<Emp[]>([]);
   const [employeeId, setEmployeeId] = useState('');

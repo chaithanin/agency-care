@@ -28,6 +28,7 @@ import { ListSkeleton } from '../components/Skeletons';
 import { formatDate } from '../utils/format';
 import QuickAccess from '../components/QuickAccess';
 import { useAuth } from '../auth/AuthContext';
+import { ADMIN_OR_CLOSER_ROLES, can } from '../auth/roleAccess';
 
 function relTime(d?: string) {
   if (!d) return '';
@@ -80,7 +81,7 @@ export default function HomePage() {
   const { user } = useAuth();
   const navigate = useNavigate();
   // RBAC: quick actions by role — manager/closer see every module, sales see only their own
-  const isManager = ['manager', 'super_admin', 'admin', 'closer'].includes(user?.activeRole ?? user?.role ?? '');
+  const isManager = can(user, ADMIN_OR_CLOSER_ROLES);
   const QUICK = isManager ? QUICK_MANAGER : QUICK_SALES;
   const [perf, setPerf] = useState<any>(null);
   const [overdue, setOverdue] = useState<any[]>([]);

@@ -65,6 +65,7 @@ import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import Attachments from '../components/Attachments';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { can } from '../auth/roleAccess';
 
 const fmtClock = (d: string) => new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
@@ -164,7 +165,7 @@ export default function VisitDetailPage() {
     return hit ? t(hit.i18nKey) : k.replace(/_/g, ' ');
   };
   // Who can act on this page: sales/closer (task owner) + manager/admin (acting on behalf/reviewing)
-  const isSales = ['sales', 'closer', 'manager', 'admin', 'super_admin'].includes(user?.activeRole ?? user?.role ?? '');
+  const isSales = can(user, ['sales', 'closer', 'manager', 'admin', 'super_admin']);
   const [plan, setPlan] = useState<Plan | null>(null);
   // #routine-visit-redesign — lifted from VisitWorkflowPanel so this page can branch on template.
   const [wf, setWf] = useState<WorkflowProgress | null>(null);

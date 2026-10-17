@@ -50,6 +50,7 @@ import LoadError from '../components/LoadError';
 import { CardSkeleton, TableSkeleton } from '../components/Skeletons';
 import { formatDate, formatMoney } from '../utils/format';
 import { toast } from '../components/toast';
+import { ADMIN_OR_CLOSER_ROLES, ADMIN_ROLES, can } from '../auth/roleAccess';
 
 /** "Sep 2026" for a YYYY-MM period. */
 const periodLabel = (p: string) => formatDate(`${p}-01T00:00:00`, { month: 'short', year: 'numeric' });
@@ -583,7 +584,7 @@ export default function KpiPage() {
   const [dateRangeEnd, setDateRangeEnd] = useState<string>('');
 
   const activeRole = user?.activeRole;
-  const canSetTarget = ['admin', 'super_admin', 'manager', 'closer'].includes(activeRole ?? '');
+  const canSetTarget = can(user, ADMIN_OR_CLOSER_ROLES);
   const [targetFor, setTargetFor] = useState<TeamKpiRow | null>(null);
   const employeeId = user?.employee?.id ?? '';
 
@@ -759,7 +760,7 @@ export default function KpiPage() {
       )}
 
       {/* Admin / super_admin view: org summary + full team table */}
-      {(['manager', 'super_admin', 'admin'].includes(activeRole ?? '')) && !loading && (
+      {can(user, ADMIN_ROLES) && !loading && (
         <Stack spacing={3}>
           {orgKpi && <OrgSummarySection org={orgKpi} prevOrg={prevOrg} comparedLabel={periodLabel(shiftPeriod(period, compare === 'yearAgo' ? -12 : -1))} />}
 

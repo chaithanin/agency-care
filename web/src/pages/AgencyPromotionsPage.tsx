@@ -30,6 +30,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import ResponsiveFilters from '../components/ResponsiveFilters';
+import { effectiveRole } from '../auth/roleAccess';
 
 interface AgencyOption { id: string; code?: string; name: string }
 interface ProjectOption { id: string; name: string }
@@ -66,7 +67,7 @@ export function StatusChip({ status, daysLeft }: { status: PromotionStatus; days
 export default function AgencyPromotionsPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const role = user?.activeRole ?? user?.role ?? 'sales';
+  const role = effectiveRole(user);
 
   const [params, setParams] = useSearchParams();
   const [rows, setRows] = useState<AgencyPromotion[]>([]);

@@ -15,6 +15,7 @@ import { useAuth } from '../auth/AuthContext';
 import { formatDate } from '../utils/format';
 import { confirmAction } from '../components/confirm';
 import LoadError from '../components/LoadError';
+import { ADMIN_ROLES, can } from '../auth/roleAccess';
 
 interface Sched {
   id: string; employeeId: string; employeeName: string; date: string;
@@ -60,7 +61,7 @@ const emptyForm = { id: '', employeeId: '', type: 'working' as string, startTime
 
 export default function StaffCalendarPage() {
   const { user } = useAuth();
-  const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? user?.role ?? '');
+  const isAdmin = can(user, ADMIN_ROLES);
   const [mode, setMode] = useState<'month' | 'week'>('month');
   /**
    * Opening on a date from the link (owner, stage 2 — "all plans and activities, linked to the

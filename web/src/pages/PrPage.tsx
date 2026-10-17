@@ -23,6 +23,7 @@ import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import { toast } from '../components/toast';
+import { ADMIN_OR_CLOSER_ROLES, can } from '../auth/roleAccess';
 
 interface PrSummary {
   id: string;
@@ -80,7 +81,7 @@ export default function PrPage() {
   const { t } = useT();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const isManager = ['manager', 'super_admin', 'admin', 'closer'].includes(user?.activeRole ?? user?.role ?? '');
+  const isManager = can(user, ADMIN_OR_CLOSER_ROLES);
 
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [items, setItems] = useState<PrSummary[]>([]);

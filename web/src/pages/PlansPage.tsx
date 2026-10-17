@@ -36,6 +36,7 @@ import TablePager from '../components/TablePager';
 import ResponsiveFilters from '../components/ResponsiveFilters';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
+import { isAboveSales } from '../auth/roleAccess';
 
 const blankPlanForm = () => ({
   agencyId: '', employeeId: '', date: todayStr(), note: '',
@@ -74,7 +75,7 @@ export default function PlansPage() {
   const [cardFor, setCardFor] = useState<string | null>(null);
   const { t } = useT();
   const { user } = useAuth();
-  const isManager = user?.activeRole !== 'sales';
+  const isManager = isAboveSales(user);
   // ลบแผนได้เฉพาะ manager/super_admin/admin หรือ Agency Support Manager (position)
   const canDeletePlan = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '')
     || ['agency_support_manager', 'businessman'].includes(user?.employee?.position ?? '');

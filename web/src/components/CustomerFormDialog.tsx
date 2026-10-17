@@ -21,6 +21,7 @@ import {
 import { AuthPhoto } from './LeadPhotosTab';
 import { confirmAction } from './confirm';
 import { channelOptions, ONLINE_CHANNEL_KEYS } from '../constants/channels';
+import { effectiveRole } from '../auth/roleAccess';
 
 interface Emp { id: string; name: string; code: string }
 interface DupMatch {
@@ -127,7 +128,7 @@ export default function CustomerFormDialog({ id, presetLeadType, onClose, onSave
   const photoRoom = Math.max(0, PHOTO_MAX - photoTotal);
   // Agency Support กรอกแค่ Lead Source / Contact / Assignment — ที่เหลือให้ Sales/Closer ที่ถูก assign ทำต่อ
   const { user } = useAuth();
-  const _role = user?.activeRole ?? user?.role ?? '';
+  const _role = effectiveRole(user, '');
   // An Admin always gets the full form (owner, 2026-09-29), even when their staff record's position is
   // Agency Support Manager — the owner's own account is. Switching the view to an Agency Support role
   // on purpose still shows the short form, so an Admin can see what Agency Support sees.

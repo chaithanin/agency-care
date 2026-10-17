@@ -20,6 +20,7 @@ import ScheduleRoundedIcon from '@mui/icons-material/ScheduleRounded';
 import LeaderboardRoundedIcon from '@mui/icons-material/LeaderboardRounded';
 import AccountTreeRoundedIcon from '@mui/icons-material/AccountTreeRounded';
 import RouteRoundedIcon from '@mui/icons-material/RouteRounded';
+import { ADMIN_ROLES, can } from '../auth/roleAccess';
 
 interface SettingsCard {
   icon: React.ReactNode;
@@ -79,8 +80,8 @@ function SettingCard({ icon, iconBg, title, desc, href }: SettingsCard) {
 
 export default function SettingsPage() {
   const { user } = useAuth();
-  const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? '');
-  const isCloser = user?.activeRole === 'closer';
+  const isAdmin = can(user, ADMIN_ROLES);
+  const isCloser = can(user, ['closer']);
 
   return (
     <Box>
@@ -110,7 +111,7 @@ export default function SettingsPage() {
                 href="/employees"
               />
             </Grid>
-            {(['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? '')) && (
+            {can(user, ADMIN_ROLES) && (
               <Grid item xs={12} sm={6} md={4}>
                 <SettingCard
                   icon={<ManageAccountsRoundedIcon />}

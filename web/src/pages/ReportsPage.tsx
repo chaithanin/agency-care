@@ -64,6 +64,7 @@ import { CardSkeleton, ListSkeleton, TableSkeleton } from '../components/Skeleto
 import PersonChip from '../components/PersonChip';
 import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import { formatDate } from '../utils/format';
+import { ADMIN_OR_CLOSER_ROLES, can } from '../auth/roleAccess';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface AgActivityRow {
@@ -610,7 +611,7 @@ function MonthlyTab() {
 function AgencyPerfTab() {
   const { t } = useT();
   const { user } = useAuth();
-  const isAdmin = ['manager', 'super_admin', 'admin', 'closer'].includes(user?.activeRole ?? '');
+  const isAdmin = can(user, ADMIN_OR_CLOSER_ROLES);
   const [from, setFrom] = useState(firstOfMonth());
   const [to, setTo] = useState(todayStr());
   const [data, setData] = useState<AgPerfData | null>(null);

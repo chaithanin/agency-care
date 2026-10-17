@@ -62,6 +62,7 @@ import { useStaffPhotos } from '../hooks/useStaffPhotos';
 import LoadError from '../components/LoadError';
 import { usePagination } from '../hooks/usePagination';
 import TablePager from '../components/TablePager';
+import { ADMIN_ROLES, can, isAboveSales } from '../auth/roleAccess';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface DashboardSummary {
@@ -554,9 +555,9 @@ function InfoItem({ label, value }: { label: string; value: React.ReactNode }) {
 export default function SiteVisitReportPage() {
   const { t } = useT();
   const { user } = useAuth();
-  const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? '');
-  const isCloser = user?.activeRole === 'closer';
-  const isManager = user?.activeRole !== 'sales';
+  const isAdmin = can(user, ADMIN_ROLES);
+  const isCloser = can(user, ['closer']);
+  const isManager = isAboveSales(user);
   const isMobile = useMediaQuery('(max-width:600px)');
 
   // Dashboard summary

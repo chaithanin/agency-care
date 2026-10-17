@@ -22,6 +22,7 @@ import TablePager from '../components/TablePager';
 import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchField';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
+import { ADMIN_ROLES, can } from '../auth/roleAccess';
 
 const CAMPAIGN_TYPES = ['Facebook Ads', 'Google Ads', 'TikTok', 'YouTube', 'Instagram', 'Booth Event', 'Roadshow', 'Offline Event', 'Billboard', 'Flyer', 'Other'];
 const OBJECTIVES = ['Lead Generation', 'Awareness', 'Traffic', 'Conversion', 'Branding', 'Retention', 'Grand Opening', 'Promotion', 'Inventory Clearance'];
@@ -54,7 +55,7 @@ interface Req { id: string; requestNo: string; agencyId: string; campaignName?: 
 
 export default function AdvertisingRequestsPage() {
   const { user } = useAuth();
-  const isMgr = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? user?.role ?? '');
+  const isMgr = can(user, ADMIN_ROLES);
   const [rows, setRows] = useState<Req[]>([]);
   const [err, setErr] = useState('');
   const [loading, setLoading] = useState(true);
