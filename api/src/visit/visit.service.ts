@@ -635,7 +635,11 @@ export class VisitService {
         latitude: dto.latitude ?? null,
         longitude: dto.longitude ?? null,
         distanceMeters: dist,
-        withinRadius: gpsStatus === 'in_area' || gpsStatus === 'no_gps',
+        // FR22 (owner, 2026-10-17: "แยกเป็น รอตรวจ"): only a check-in whose distance was
+        // actually measured counts as inside the radius. A check-in with no coordinates — on
+        // either side — was never verified, and counting it as verified made the figure claim
+        // something nobody had checked.
+        withinRadius: gpsStatus === 'in_area',
         gpsStatus,
         accuracyMeters: dto.accuracy,
         isMockGps: dto.isMock ?? false,
@@ -665,7 +669,10 @@ export class VisitService {
     await this.auditPlan(user.id, 'update', plan.id, { changes: ['checkin'], gpsStatus, distanceMeters: dist, agencyId: plan.agencyId });
     this.realtime.emitChange('visits', { planId: plan.id, agencyId: plan.agencyId });
     const warn = gpsStatus === 'near' ? ' (⚠️ nearby, outside the accurate radius)'
-      : gpsStatus === 'out' ? ` (⚠️ over ${this.warnRadius} m away — flagged for manager review)` : '';
+      : gpsStatus === 'out' ? ` (⚠️ over ${this.warnRadius} m away — flagged for manager review)`
+      // FR22: say it at the moment it happens, so nobody is surprised later by a visit that did
+      // not count towards the check-in figure.
+      : gpsStatus === 'no_gps' ? ' (⚠️ no GPS — the position could not be checked, flagged for manager review)' : '';
     const mockWarn = dto.isMock ? ' ⚠️ Fake GPS signal detected' : '';
     const where = dist != null ? ` (${dist} m away)` : ' (no GPS)';
     return { ...checkin, message: `Check-in successful${where}${warn}${mockWarn}` };
@@ -1272,7 +1279,7 @@ export class VisitService {
     const plans = await this.prisma.visitPlan.findMany({
       where: { planDate, ...roleFilter },
       include: {
-        checkin: { select: { withinRadius: true, photos: { select: { id: true } } } },
+        checkin: { select: { withinRadius: true, gpsStatus: true, photos: { select: { id: true } } } },
       },
     });
 
@@ -1284,6 +1291,9 @@ export class VisitService {
       overdue: plans.filter((p) => ACTIVE.includes(p.status) && p.status !== 'confirmed').length,
       cancelled: plans.filter((p) => p.status === 'cancelled').length,
       checkinSuccess: plans.filter((p) => p.checkin?.withinRadius).length,
+      // FR22: counted separately rather than folded into either side. These are real visits whose
+      // position nobody can confirm, which is a thing for a manager to look at, not a failure.
+      checkinNeedsReview: plans.filter((p) => p.checkin && p.checkin.gpsStatus === 'no_gps').length,
       photosUploaded: plans.reduce((s, p) => s + (p.checkin?.photos.length ?? 0), 0),
     };
   }
@@ -1362,7 +1372,7 @@ export class VisitService {
         checkin: {
           select: {
             id: true, checkinAt: true, checkOutAt: true, durationMinutes: true,
-            withinRadius: true, distanceMeters: true, latitude: true, longitude: true,
+            withinRadius: true, gpsStatus: true, distanceMeters: true, latitude: true, longitude: true,
             contactName: true, contactPosition: true, contactPhone: true,
             photos: { select: { id: true, url: true, phase: true, takenAt: true } },
           },

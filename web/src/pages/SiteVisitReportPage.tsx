@@ -67,7 +67,7 @@ import { ADMIN_ROLES, can, isAboveSales } from '../auth/roleAccess';
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface DashboardSummary {
   scheduled: number; completed: number; confirmed: number;
-  overdue: number; cancelled: number; checkinSuccess: number; photosUploaded: number;
+  overdue: number; cancelled: number; checkinSuccess: number; checkinNeedsReview: number; photosUploaded: number;
 }
 
 interface ReportRow {
@@ -254,7 +254,7 @@ function exportCsv(rows: ReportRow[]) {
  * ไม่งั้นเลขในการ์ดกับจำนวนแถวใน popup จะไม่ตรงกัน
  * หมายเหตุ: dashboard นับเฉพาะ VisitPlan → ต้องตัดแถว appointment ออกก่อน
  */
-type KpiKey = 'scheduled' | 'completed' | 'confirmed' | 'overdue' | 'cancelled' | 'checkinSuccess' | 'photosUploaded';
+type KpiKey = 'scheduled' | 'completed' | 'confirmed' | 'overdue' | 'cancelled' | 'checkinSuccess' | 'checkinNeedsReview' | 'photosUploaded';
 const KPI_FILTER: Record<KpiKey, (r: ReportRow) => boolean> = {
   scheduled: () => true,
   completed: (r) => r.status === 'done',
@@ -262,12 +262,16 @@ const KPI_FILTER: Record<KpiKey, (r: ReportRow) => boolean> = {
   overdue: (r) => ['pending', 'waiting_confirmation', 'on_route'].includes(r.status),
   cancelled: (r) => r.status === 'cancelled',
   checkinSuccess: (r) => r.checkin?.withinRadius === true,
+  // FR22: the visit happened, the position could not be checked. Its own row rather than folded
+  // into the success figure, which used to claim a position nobody had verified.
+  checkinNeedsReview: (r) => !!r.checkin && r.checkin.gpsStatus === 'no_gps',
   photosUploaded: (r) => (r.checkin?.photos.length ?? 0) > 0,
 };
 const KPI_TITLE: Record<KpiKey, string> = {
   scheduled: 'Scheduled visits', completed: 'Completed visits', confirmed: 'Confirmed visits',
   overdue: 'Overdue visits', cancelled: 'Cancelled visits',
-  checkinSuccess: 'Successful check-ins', photosUploaded: 'Visits with photos',
+  checkinSuccess: 'Successful check-ins', checkinNeedsReview: 'Check-ins with no GPS — position unverified',
+  photosUploaded: 'Visits with photos',
 };
 
 function KpiCard({ icon, label, value, color, onClick }: {
@@ -762,6 +766,7 @@ export default function SiteVisitReportPage() {
           <KpiCard icon={<Warning />} label="Overdue" value={summary?.overdue ?? 0} color="warning.main" onClick={() => setKpiOpen('overdue')} />
           <KpiCard icon={<Close sx={{ fontSize: 20 }} />} label="Cancelled" value={summary?.cancelled ?? 0} color="error.main" onClick={() => setKpiOpen('cancelled')} />
           <KpiCard icon={<Place />} label={t('svr.checkinSuccess')} value={summary?.checkinSuccess ?? 0} color="success.dark" onClick={() => setKpiOpen('checkinSuccess')} />
+          <KpiCard icon={<Warning />} label="No GPS" value={summary?.checkinNeedsReview ?? 0} color="text.secondary" onClick={() => setKpiOpen('checkinNeedsReview')} />
           <KpiCard icon={<PhotoCamera />} label="Photos" value={summary?.photosUploaded ?? 0} color="secondary.main" onClick={() => setKpiOpen('photosUploaded')} />
         </Stack>
       </Paper>
