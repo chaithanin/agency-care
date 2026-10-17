@@ -29,6 +29,8 @@
  * No I/O here: the service hands these the rows it fetched.
  */
 
+import { normalizeSellerName } from '../../deals/seller-link.rules';
+
 export type SoldBasis = 'book' | 'contract' | 'transfer';
 export const SOLD_BASES: SoldBasis[] = ['book', 'contract', 'transfer'];
 
@@ -254,19 +256,31 @@ export function bySeller(
   sold: MangoSaleRow[],
   resolve: (name: string | null) => { userId: string | null; userName: string | null },
 ): MangoSellerRow[] {
-  const map = new Map<string, MangoSellerRow>();
+  /*
+   * Grouped on the NORMALIZED name, not the spelling. Mango holds one person under several
+   * spellings - "MR  THOMAS ROTHERHAM (THOMAS)" and "MR  THOMAS ROTHERHAM" - and two rows of one
+   * room each reads as two sellers who each sold one.
+   *
+   * Attribution is resolved ONCE AT THE END, from the longest spelling, and that order is the
+   * point: only the longest spelling carries the nickname in brackets, which is the part that
+   * matches one of our people. Resolving as the rows arrive would attribute the group from
+   * whichever spelling Mango happened to return first.
+   */
+  const map = new Map<string, { saleCode: string | null; saleName: string; rooms: number; value: number; projects: string[] }>();
   for (const r of sold) {
-    const key = r.saleName || r.saleCode || '(no seller on the record)';
-    const entry = map.get(key) ?? {
-      saleCode: r.saleCode, saleName: key, ...resolve(r.saleName), rooms: 0, value: 0, projects: [],
-    };
+    const shown = r.saleName || r.saleCode || '(no seller on the record)';
+    const key = normalizeSellerName(shown) || shown;
+    const entry = map.get(key) ?? { saleCode: r.saleCode, saleName: shown, rooms: 0, value: 0, projects: [] };
+    if (shown.length > entry.saleName.length) entry.saleName = shown;
     entry.rooms += 1;
     entry.value = Math.round((entry.value + r.netAmount) * 100) / 100;
     const p = r.projectName || r.projectCode;
     if (p && !entry.projects.includes(p)) entry.projects.push(p);
     map.set(key, entry);
   }
-  return [...map.values()].sort((a, b) => b.value - a.value || b.rooms - a.rooms);
+  return [...map.values()]
+    .map((e) => ({ ...e, ...resolve(e.saleName) }))
+    .sort((a, b) => b.value - a.value || b.rooms - a.rooms);
 }
 
 export interface MangoProjectRow {

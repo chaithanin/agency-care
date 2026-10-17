@@ -16,9 +16,10 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 
 import {
-  MATCH_REASON, buildCandidateIndex, firstTokenOf, linkKeyOf, normalizeSellerName, resolveSeller,
-  unmatchedNames,
+  MATCH_REASON, buildCandidateIndex, firstTokenOf, linkKeyOf, nicknameOf, normalizeSellerName,
+  resolveSeller, unmatchedNames,
 } from '../../src/deals/seller-link.rules';
+import { SELLER_LINK_ROLES } from '../../src/deals/seller-link.service';
 
 const SRC = (...p: string[]) => readFileSync(join(__dirname, '..', '..', 'src', ...p), 'utf8');
 const WEB = (...p: string[]) => readFileSync(join(__dirname, '..', '..', '..', 'web', 'src', ...p), 'utf8');
@@ -32,6 +33,7 @@ const PAGE = WEB('pages', 'SellerMappingPage.tsx');
 const SETTINGS = WEB('pages', 'SettingsPage.tsx');
 const APP = WEB('App.tsx');
 const ONEREPORT = WEB('pages', 'OneReportTab.tsx');
+const MANGO_RULES = SRC('integrations', 'mango-re', 'mango-sales.rules.ts');
 
 const PEOPLE = [
   { id: 'u-anna', name: 'Anna Wong' },
@@ -205,21 +207,22 @@ describe('the name is kept where it can be mapped later', () => {
   });
 });
 
-describe('mapping is an administrator’s job', () => {
+describe('mapping is a manager’s job or above', () => {
   it('checked against the permanent role, not the switcher', () => {
-    expect(SERVICE).toContain("export const SELLER_LINK_ROLES = ['admin', 'super_admin']");
+    expect(SERVICE).toContain("export const SELLER_LINK_ROLES = ['admin', 'super_admin', 'manager']");
     expect(SERVICE).toContain("SELLER_LINK_ROLES.includes(String(user.role ?? ''))");
-    expect(SERVICE).not.toContain('activeRole');
+    // `activeRole` appears only in the comment saying it is NOT what the gate reads
+    expect(SERVICE).not.toContain('user.activeRole');
   });
 
-  it('because RolesGuard alone would let a manager through', () => {
+  it('and the guard list matches it, so the service is the one that decides', () => {
     const i = CONTROLLER.indexOf("@Get('seller-links')");
-    expect(CONTROLLER.slice(Math.max(0, i - 400), i)).toContain("@Roles('admin', 'super_admin')");
+    expect(CONTROLLER.slice(Math.max(0, i - 400), i)).toContain("@Roles('admin', 'super_admin', 'manager')");
     expect(SERVICE).toContain('assertAdmin');
   });
 
   it('and the page refuses to offer the controls to anybody else', () => {
-    expect(PAGE).toContain("isAdmin = ['admin', 'super_admin'].includes(user?.role ?? '')");
+    expect(PAGE).toContain("isAdmin = ['admin', 'super_admin', 'manager'].includes(user?.role ?? '')");
     expect(PAGE).not.toContain('activeRole');
   });
 });
@@ -260,5 +263,109 @@ describe('it is reachable, and the unmapped money is visible', () => {
   it('and the page leads with how much money is sitting under nobody', () => {
     expect(PAGE).toContain('of sales sitting under nobody');
     expect(SERVICE).toContain('value: unmatched.reduce(');
+  });
+});
+
+/**
+ * Mango writes a seller as "MR  THANT SYNN AUNG (HARRY)" — a title with no dot, double spaces, the
+ * legal name, and the nickname in brackets. Our own people are recorded under the nickname, so
+ * before this the bracket was thrown away and almost every Mango name read as "not mapped"
+ * (owner, 2026-10-17: the first real Mango read showed 12 sellers in September, 6 unmatched).
+ */
+describe('a Mango seller name', () => {
+  const people = [
+    { id: 'u-anna', name: 'Anna' },
+    { id: 'u-taisa', name: 'Taisa' },
+    { id: 'u-thomas', name: 'Thomas' },
+    { id: 'u-ice', name: 'Ice' },
+    { id: 'u-ken', name: 'Ken' },
+  ];
+  const index = buildCandidateIndex(people);
+  const of = (raw: string) => resolveSeller(raw, index);
+
+  it('matches on the nickname in brackets when the legal name matches nobody', () => {
+    expect(of('MS  TAISIIA  OSAULENKO (TAISA)')).toEqual({ userId: 'u-taisa', how: 'nickname' });
+    expect(of('MS  PAIRIN  SUPROMIN (ICE)')).toEqual({ userId: 'u-ice', how: 'nickname' });
+  });
+
+  it('and still prefers a full-name match over the bracket', () => {
+    expect(of('Anna (ICE)').how).toBe('full_name');
+    expect(of('Anna (ICE)').userId).toBe('u-anna');
+  });
+
+  it('counts the two spellings Mango holds as ONE person', () => {
+    expect(normalizeSellerName('MR  THOMAS ROTHERHAM (THOMAS)'))
+      .toBe(normalizeSellerName('MR  THOMAS ROTHERHAM'));
+    expect(linkKeyOf('MRS  LENNIE MURILLO ZERRUDO (LENNIE)'))
+      .toBe(linkKeyOf('LENNIE MURILLO ZERRUDO (LENNIE)'));
+  });
+
+  it('leaves a name with no bracket exactly as it was', () => {
+    expect(of('MR  THANT SYNN AUNG').how).toBe('unknown');
+    expect(nicknameOf('MR  THANT SYNN AUNG')).toBe('');
+  });
+
+  it('reports a nickname two of our people answer to, instead of guessing', () => {
+    // two accounts whose whole name normalizes to "anna" — the case that used to hand the first
+    // one somebody else's sales
+    const twoAnnas = buildCandidateIndex([
+      { id: 'u-a1', name: 'Anna' },
+      { id: 'u-a2', name: 'K.Anna' },
+    ]);
+    const m = resolveSeller('MS  SOMEBODY ELSE (ANNA)', twoAnnas);
+    expect(m.userId).toBeNull();
+    expect(m.how).toBe('ambiguous');
+    expect(m.candidates).toEqual(['u-a1', 'u-a2']);
+  });
+
+  it('still does not eat the first letter of a real name', () => {
+    expect(of('Ken')).toEqual({ userId: 'u-ken', how: 'full_name' });
+    expect(normalizeSellerName('Ken')).toBe('ken');
+  });
+
+  it('takes the LAST bracket, so a stray one earlier cannot win', () => {
+    expect(nicknameOf('MR  (DO NOT USE) THANT SYNN AUNG (HARRY)')).toBe('harry');
+  });
+
+  it('the reason shown beside the name says why it matched', () => {
+    expect(MATCH_REASON.nickname).toBe('Matched on the nickname in brackets');
+  });
+});
+
+/** The page the owner actually opens had an admin-only API behind a card a manager can see. */
+describe('who may map a name', () => {
+  it('a manager may, because the Settings card is already shown to a manager', () => {
+    expect(SELLER_LINK_ROLES).toEqual(['admin', 'super_admin', 'manager']);
+  });
+
+  it('a seller may not', () => {
+    for (const role of ['sales', 'closer', 'support', 'agency_user', 'read_only', '']) {
+      expect(SELLER_LINK_ROLES.includes(role)).toBe(false);
+    }
+  });
+
+  it('and the refusal names everybody who may, so nobody is sent to the wrong person', () => {
+    expect(SERVICE).toContain('Only an administrator, super admin or manager can map an imported seller name');
+    expect(CONTROLLER).toContain("@Roles('admin', 'super_admin', 'manager')");
+  });
+});
+
+/** One person, one row: Mango's two spellings of Thomas were two rows of one room each. */
+describe('the Mango by-seller table', () => {
+  it('groups on the normalized name, not the spelling', () => {
+    expect(MANGO_RULES).toContain('const key = normalizeSellerName(shown) || shown');
+  });
+
+  it('and shows the longest spelling, the one carrying the nickname', () => {
+    expect(MANGO_RULES).toContain('if (shown.length > entry.saleName.length) entry.saleName = shown');
+  });
+
+  it('attributes the merged row from that longest spelling, not from whichever arrived first', () => {
+    // Mango holds Harry as "MR  THANT SYNN AUNG (HARRY)" and "MR  THANT SYNN AUNG". Both land in
+    // one group; only the first carries the nickname, so resolving per row would leave the group
+    // unattributed whenever the plain spelling came back first.
+    expect(MANGO_RULES).toContain('.map((e) => ({ ...e, ...resolve(e.saleName) }))');
+    // the per-row form is gone from the file entirely
+    expect(MANGO_RULES).not.toContain('...resolve(r.saleName)');
   });
 });
