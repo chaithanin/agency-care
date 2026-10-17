@@ -11,6 +11,7 @@ import { BIG, PRIORITY, dueText, shownStatus } from './mgmt';
 import { formatDate, formatDateTime } from '../../utils/format';
 import LoadError from '../../components/LoadError';
 import PageBreadcrumbs from '../../components/PageBreadcrumbs';
+import { ADMIN_ROLES, can } from '../../auth/roleAccess';
 
 interface Detail {
   id: string; title: string; status: string; priority: string; assignee?: string | null;
@@ -39,7 +40,7 @@ export default function TaskDetailPage() {
   const { id } = useParams();
   const nav = useNavigate();
   const { user } = useAuth();
-  const isManager = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? user?.role ?? '');
+  const isManager = can(user, ADMIN_ROLES);
   const [t, setT] = useState<Detail | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');

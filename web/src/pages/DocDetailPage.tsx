@@ -18,6 +18,7 @@ import { formatDate } from '../utils/format';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import Attachments from '../components/Attachments';
+import { ADMIN_OR_CLOSER_ROLES, ADMIN_ROLES, can } from '../auth/roleAccess';
 
 // 'pending_review' and 'signing' are not in utils/status.ts yet: review is moving along (like
 // under_review), a document waiting for signatures needs someone's attention (like pending).
@@ -89,8 +90,8 @@ export default function DocDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? user?.role ?? '');
-  const isManager = ['manager', 'super_admin', 'admin', 'closer'].includes(user?.activeRole ?? user?.role ?? '');
+  const isAdmin = can(user, ADMIN_ROLES);
+  const isManager = can(user, ADMIN_OR_CLOSER_ROLES);
 
   const [doc, setDoc] = useState<DocDetail | null>(null);
   const [loading, setLoading] = useState(true);

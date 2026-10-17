@@ -23,6 +23,7 @@ import { TableSkeleton } from '../components/Skeletons';
 import Attachments from '../components/Attachments';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
+import { effectiveRole } from '../auth/roleAccess';
 
 interface Template {
   id: string;
@@ -47,7 +48,7 @@ const blank = (): Omit<Template, 'id' | 'updatedAt' | 'isActive'> => ({
 export default function AgencyPromotionTemplatesPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const role = user?.activeRole ?? user?.role ?? 'sales';
+  const role = effectiveRole(user);
   const admin = isPromotionAdmin(role);
 
   const [rows, setRows] = useState<Template[]>([]);

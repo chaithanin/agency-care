@@ -19,6 +19,7 @@ import { useAuth } from '../auth/AuthContext';
 import { useRealtime } from '../realtime/realtime';
 import { statusColor, statusLabel } from '../utils/status';
 import { formatDateTime } from '../utils/format';
+import { ADMIN_ROLES, can } from '../auth/roleAccess';
 
 interface Req {
   id: string; status: string; kind: string; reason: string | null; createdAt: string;
@@ -35,7 +36,7 @@ const fmt = (d?: string | null) => formatDateTime(d);
  */
 export default function AgencyTransfersPage() {
   const { user } = useAuth();
-  const isManager = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? user?.role ?? '');
+  const isManager = can(user, ADMIN_ROLES);
   const [status, setStatus] = useState('pending');
   const [rows, setRows] = useState<Req[] | null>(null);
   const [err, setErr] = useState('');

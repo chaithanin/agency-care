@@ -26,6 +26,7 @@ import { formatDate, formatDateTime } from '../utils/format';
 import Attachments from '../components/Attachments';
 import LoadError from '../components/LoadError';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import { effectiveRole } from '../auth/roleAccess';
 
 const LONG_DATE: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long', year: 'numeric' };
 
@@ -40,7 +41,7 @@ export default function AgencyPromotionDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const role = user?.activeRole ?? user?.role ?? 'sales';
+  const role = effectiveRole(user);
 
   const [promo, setPromo] = useState<AgencyPromotion | null>(null);
   const [branding, setBranding] = useState<DocumentBranding | null>(null);

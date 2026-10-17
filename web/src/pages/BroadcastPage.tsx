@@ -28,6 +28,7 @@ import SearchField, { NoMatchRow, useTextFilter } from '../components/SearchFiel
 import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { ADMIN_ROLES, can, isAboveSales } from '../auth/roleAccess';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -126,8 +127,8 @@ function LinePreview({ title, content, priority, buttons }: {
 
 export default function BroadcastPage() {
   const { user } = useAuth();
-  const isManager = !['sales'].includes(user?.activeRole ?? '');
-  const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? '');
+  const isManager = isAboveSales(user);
+  const isAdmin = can(user, ADMIN_ROLES);
 
   const [tab, setTab] = useState(0);
   const [stats, setStats] = useState<Stats | null>(null);

@@ -39,6 +39,7 @@ import { useDraft } from '../hooks/useDraft';
 import GalleryAppointmentDialog from '../components/GalleryAppointmentDialog';
 import GalleryAppointmentDetail, { GalleryStatusChip } from '../components/GalleryAppointmentDetail';
 import { meetingModeColor, meetingModeLabel } from '../api/galleryAppointments';
+import { ADMIN_OR_CLOSER_ROLES, ADMIN_ROLES, can } from '../auth/roleAccess';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -224,11 +225,11 @@ const blankForm = () => ({
 
 export default function AppointmentPage() {
   const { user } = useAuth();
-  const isAdmin = ['manager', 'super_admin', 'admin'].includes(user?.activeRole ?? '');
+  const isAdmin = can(user, ADMIN_ROLES);
   // ลบงานได้เฉพาะ Agency Support Manager ขึ้นไป — เช็คจาก role ถาวร (ไม่ใช่ activeRole) เหมือนฝั่ง API
   const canDeleteAppt = ['manager', 'super_admin', 'admin'].includes(user?.role ?? '')
     || ['agency_support_manager', 'businessman'].includes(user?.employee?.position ?? '');
-  const isCloser = ['manager', 'super_admin', 'admin', 'closer'].includes(user?.activeRole ?? '');
+  const isCloser = can(user, ADMIN_OR_CLOSER_ROLES);
 
   const [searchParams, setSearchParams] = useSearchParams();
   const initialView = (['dashboard', 'calendar', 'list', 'saleplan', 'meetinglog'].includes(searchParams.get('view') ?? '')

@@ -21,6 +21,7 @@ import LoadError from '../components/LoadError';
 import { TableSkeleton } from '../components/Skeletons';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { useDraft } from '../hooks/useDraft';
+import { isAboveSales } from '../auth/roleAccess';
 
 interface Attachment { name: string; url: string; type?: string; size?: number }
 interface Training {
@@ -47,7 +48,7 @@ type FormT = typeof EMPTY & { id?: string };
 
 export default function TrainingPage() {
   const { user } = useAuth();
-  const isManager = (user?.activeRole ?? user?.role) !== 'sales';
+  const isManager = isAboveSales(user);
   const [items, setItems] = useState<Training[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
