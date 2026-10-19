@@ -208,10 +208,14 @@ export class HelpRequestService {
   }
 
   // ── list (role scoped) ────────────────────────────────────────────────────
-  async list(user: RequestUser, q: { status?: string; mine?: string; agencyId?: string; limit?: string }) {
+  async list(user: RequestUser, q: { status?: string; mine?: string; agencyId?: string; limit?: string; category?: string }) {
     const where: any = {};
     if (q.status) where.status = { in: q.status.split(',') };
     if (q.agencyId) where.agencyId = q.agencyId;
+    // Complaint Management is this page filtered to one category (FRS 2026-10-19 §2). The page was
+    // already sending it and the list was ignoring it, so the counters said 0 complaints above a
+    // table of every help request — a page disagreeing with itself.
+    if (q.category && HELP_CATEGORIES.includes(q.category as never)) where.category = q.category;
 
     // Sales see only their own; handlers/managers see all
     if (!this.isHandler(user)) where.requesterId = user.id;
