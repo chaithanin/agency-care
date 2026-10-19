@@ -18,10 +18,11 @@ export class VenioController {
   }
 
   // ดึงลูกค้าจาก Venio แล้ว upsert เข้า Agency
+  /** `?dryRun=1` reports what it would change and writes nothing. */
   @Roles('admin', 'super_admin', 'manager')
   @Post('import-customers')
-  importCustomers() {
-    return this.svc.importCustomers();
+  importCustomers(@Query('dryRun') dryRun?: string) {
+    return this.svc.importCustomers(dryRun === '1' || dryRun === 'true');
   }
 
   // รายการค่าใช้จ่ายจาก Venio (live)
