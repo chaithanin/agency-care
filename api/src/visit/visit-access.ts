@@ -76,6 +76,23 @@ export function isVisitManager(role?: string | null): boolean {
   return !!role && VISIT_MANAGER_ROLES.includes(role);
 }
 
+/**
+ * Whether this account may only work on its own visits.
+ *
+ * Four places in `visit.service` asked this as `user.activeRole === 'sales'`, which is the bug
+ * this file already describes one paragraph up, in the places it had not been fixed yet. The
+ * role switcher is a VIEW, not a grant, so a manager or closer who had switched their view to
+ * "sales" was forced to create plans for themselves, saw only their own in the list, and was
+ * refused the report of a visit that was not theirs. The owner asked for the opposite: a manager
+ * or a closer may bring in somebody from another team to do a visit report.
+ *
+ * So the question is asked of the PERMANENT role, and answered by the same four roles that read
+ * and write every plan — manager, super_admin, admin and closer.
+ */
+export function isSelfScoped(actor: VisitActor): boolean {
+  return !isVisitManager(actor.role);
+}
+
 /** The plan's own owner. `employeeId` is nullable on both sides, so both must be present. */
 export function ownsPlan(actor: VisitActor, plan: PlanForAccess): boolean {
   return !!actor.employeeId && plan.employeeId === actor.employeeId;

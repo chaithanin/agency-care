@@ -1286,11 +1286,16 @@ function RoutineVisitReportSection({
   const [summary, setSummary] = useState(plan.report?.summary ?? '');
   const [result, setResult] = useState(plan.report?.conversation ?? '');
   const [problems, setProblems] = useState(plan.report?.problems ?? '');
+  // The plan for next time, kept apart from "Result / Next Action" — that one records what came
+  // of today, this one is what the salesperson intends to do, and reading them as one field lost
+  // the second half of every report.
+  const [actionPlan, setActionPlan] = useState(plan.report?.actionPlan ?? '');
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
   const [reportSavedOpen, setReportSavedOpen] = useState(false);
-  const reportDirty = JSON.stringify([purposes, summary, result, problems]) !== JSON.stringify([
-    plan.report?.purposes ?? [], plan.report?.summary ?? '', plan.report?.conversation ?? '', plan.report?.problems ?? '',
+  const reportDirty = JSON.stringify([purposes, summary, result, problems, actionPlan]) !== JSON.stringify([
+    plan.report?.purposes ?? [], plan.report?.summary ?? '', plan.report?.conversation ?? '',
+    plan.report?.problems ?? '', plan.report?.actionPlan ?? '',
   ]);
   useUnsavedGuard(isSales && reportDirty, { page: true });
 
@@ -1300,7 +1305,8 @@ function RoutineVisitReportSection({
     setSaving(true); setErr('');
     try {
       await api.post(`/visits/plans/${plan.id}/report`, {
-        purposes, summary: summary || undefined, conversation: result || undefined, problems: problems || undefined,
+        purposes, summary: summary || undefined, conversation: result || undefined,
+        problems: problems || undefined, actionPlan: actionPlan || undefined,
       });
       await reload(); bumpWf();
       // #report-saved-dialog — confirm only after successful persistence + refresh (never on failure).
@@ -1331,7 +1337,10 @@ function RoutineVisitReportSection({
       <Stack spacing={2}>
         <TextField label="Discussion / Summary *" multiline minRows={2} value={summary} onChange={(e) => setSummary(e.target.value)} disabled={!isSales} />
         <TextField label="Result / Next Action *" placeholder="The result of today's visit / general conclusion" multiline minRows={2} value={result} onChange={(e) => setResult(e.target.value)} disabled={!isSales} />
-        <TextField label="Issue Found" multiline minRows={2} value={problems} onChange={(e) => setProblems(e.target.value)} disabled={!isSales} />
+        <TextField label={t('vd.problems')} placeholder="What went wrong, or what you need help with"
+          multiline minRows={2} value={problems} onChange={(e) => setProblems(e.target.value)} disabled={!isSales} />
+        <TextField label={t('vd.nextPlan')} placeholder="What you plan to do with this agency next"
+          multiline minRows={2} value={actionPlan} onChange={(e) => setActionPlan(e.target.value)} disabled={!isSales} />
         {isSales && <Button variant="contained" onClick={saveReport} disabled={saving}>{saving ? t('vd.savingReport') : t('vd.saveReport')}</Button>}
       </Stack>
 
@@ -1499,10 +1508,12 @@ function CallTextStage({
 function CallTextReport({
   plan, isSales, reload, bumpWf,
 }: { plan: Plan; isSales: boolean; reload: () => Promise<void>; bumpWf: () => void }) {
+  const { t } = useT();
   const [recipientName, setRecipientName] = useState(plan.report?.recipientName ?? '');
   const [summary, setSummary] = useState(plan.report?.summary ?? '');
   const [result, setResult] = useState(plan.report?.conversation ?? '');
   const [problems, setProblems] = useState(plan.report?.problems ?? '');
+  const [actionPlan, setActionPlan] = useState(plan.report?.actionPlan ?? '');
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
   const [reportSavedOpen, setReportSavedOpen] = useState(false);
@@ -1515,6 +1526,7 @@ function CallTextReport({
         purposes: plan.report?.purposes ?? [],
         recipientName: recipientName || undefined, summary: summary || undefined,
         conversation: result || undefined, problems: problems || undefined,
+        actionPlan: actionPlan || undefined,
       });
       await reload(); bumpWf();
       // #report-saved-dialog — confirm only after successful persistence + refresh (never on failure).
@@ -1534,7 +1546,10 @@ function CallTextReport({
         <TextField label="Recipient Name *" value={recipientName} onChange={(e) => setRecipientName(e.target.value)} disabled={!isSales} />
         <TextField label="Discussion / Summary *" placeholder="What happened during the communication" multiline minRows={2} value={summary} onChange={(e) => setSummary(e.target.value)} disabled={!isSales} />
         <TextField label="Result / Next Action *" placeholder="The result of today's communication / general conclusion" multiline minRows={2} value={result} onChange={(e) => setResult(e.target.value)} disabled={!isSales} />
-        <TextField label="Issue Found" multiline minRows={2} value={problems} onChange={(e) => setProblems(e.target.value)} disabled={!isSales} />
+        <TextField label={t('vd.problems')} placeholder="What went wrong, or what you need help with"
+          multiline minRows={2} value={problems} onChange={(e) => setProblems(e.target.value)} disabled={!isSales} />
+        <TextField label={t('vd.nextPlan')} placeholder="What you plan to do with this agency next"
+          multiline minRows={2} value={actionPlan} onChange={(e) => setActionPlan(e.target.value)} disabled={!isSales} />
         {isSales && <Button variant="contained" onClick={saveReport} disabled={!ready || saving}>{saving ? 'Saving...' : 'Save Report'}</Button>}
       </Stack>
     </Paper>
