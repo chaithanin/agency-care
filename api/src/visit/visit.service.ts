@@ -16,7 +16,7 @@ import { CheckinDto, CreatePlanDto, ReportDto, UpdatePlanStatusDto } from './dto
 import { templateFor, NEXT_ACTIONS, platformsFor, settleTerminalStatus, isReportGatedTemplate, requiresOutcome } from './visit-workflow.service';
 import { dayKey, dayOffError, dayOffIndex, isOffOn } from '../staff-schedule/day-off.rules';
 import { attendeeCountError, normaliseAttendees } from './visit-attendees.rules';
-import { assertPlanRead, isExternalRole, isVisitManager } from './visit-access';
+import { assertPlanRead, isExternalRole, isSelfScoped, isVisitManager } from './visit-access';
 
 // ระยะทาง 2 พิกัด (เมตร) — Haversine
 function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -149,9 +149,10 @@ export class VisitService {
   }
 
   async createPlan(dto: CreatePlanDto, user: RequestUser) {
-    // Sales can only create a plan for themselves — the submitted employeeId is never trusted for
-    // this role (same self-scope pattern as listPlans()/getPlan()/buildRoleFilter() below).
-    if (user.activeRole === 'sales') {
+    // Someone scoped to their own work can only create a plan for themselves — the submitted
+    // employeeId is never trusted for them. A manager or closer may create one for anybody,
+    // including somebody on another team, whatever their role switcher currently says.
+    if (isSelfScoped({ role: user.role, employeeId: user.employeeId })) {
       const emp = await this.requireEmployee(user.id);
       dto.employeeId = emp.id;
     }
@@ -271,7 +272,7 @@ export class VisitService {
      * leak being closed. This widens what a closer sees; it is deliberate.
      */
     const manyIds = (params.employeeIds ?? []).filter(Boolean);
-    const seesEveryone = user.activeRole !== 'sales';
+    const seesEveryone = !isSelfScoped({ role: user.role, employeeId: user.employeeId });
 
     /**
      * "This person's visits" means the ones they own AND the ones they attended (owner, 2026-10-05).
@@ -1196,9 +1197,13 @@ export class VisitService {
     /**
      * Attending a visit lets you read it, not write its report (owner, 2026-10-05). getPlan now
      * admits attendees so the visit opens from their own report; the write stays with the
-     * salesperson whose visit it is, and with management, who were never scoped here.
+     * salesperson whose visit it is, and with management.
+     *
+     * Decided on the PERMANENT role: a manager or closer who had switched their view to "sales"
+     * used to be refused the report of a visit that was not theirs, which is the opposite of what
+     * the owner asked for — they may bring in somebody from another team to do the report.
      */
-    if (user.activeRole === 'sales') {
+    if (isSelfScoped({ role: user.role, employeeId: user.employeeId })) {
       const emp = await this.requireEmployee(user.id);
       if (plan.employeeId !== emp.id) {
         throw new ForbiddenException('You attended this visit, but its report belongs to the salesperson who made it');
@@ -1563,7 +1568,7 @@ export class VisitService {
   }
 
   private async buildRoleFilter(user: RequestUser): Promise<Prisma.VisitPlanWhereInput> {
-    if (user.activeRole === 'sales') {
+    if (isSelfScoped({ role: user.role, employeeId: user.employeeId })) {
       const emp = await this.requireEmployee(user.id);
       return { employeeId: emp.id };
     }
