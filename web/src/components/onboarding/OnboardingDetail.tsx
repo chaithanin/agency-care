@@ -15,6 +15,7 @@ import { api, errMsg } from '../../api/client';
 import { toast } from '../toast';
 import { statusColor, statusLabel } from '../../utils/status';
 import { formatDate as fmtDate, formatDateTime as fmtDateTime, formatMoney } from '../../utils/format';
+import { openAuthedFile } from '../../utils/download';
 import LoadError from '../LoadError';
 import ReasonDialog from '../ReasonDialog';
 import { errText } from './OnboardingDashboard';
@@ -291,7 +292,7 @@ function DocumentsPanel({ d, busy, act, agencyId }: {
                 <TableCell>
                   {doc.hasFile ? (
                     <Button size="small" startIcon={<VisibilityIcon />}
-                      href={`/api/agency-onboarding/${agencyId}/documents/${doc.key}/download`} target="_blank" rel="noreferrer">
+                      onClick={() => openAuthedFile(`/agency-onboarding/${agencyId}/documents/${doc.key}/download`)}>
                       View
                     </Button>
                   ) : <Typography variant="caption" color="text.secondary">—</Typography>}
@@ -535,7 +536,7 @@ function AgreementPanel({ d, busy, act, agencyId }: {
       <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
         {d.agreement?.fileName && (
           <Button size="small" startIcon={<VisibilityIcon />}
-            href={`/api/agency-onboarding/${agencyId}/documents/signed_agreement/download`} target="_blank" rel="noreferrer">
+            onClick={() => openAuthedFile(`/agency-onboarding/${agencyId}/documents/signed_agreement/download`)}>
             {d.agreement.fileName}
           </Button>
         )}
