@@ -271,7 +271,9 @@ describe('it reuses what the system already has', () => {
 
   it('evidence goes in the governed attachment table, which records the uploader', () => {
     expect(ATTACH).toContain("'sale_assessment'");
-    expect(ATTACH).toContain("'help_request'");
+    // a help request keeps its OWN uploader (reversed in phase 2): it already had one with an
+    // auth-checked download, and two ways to attach a file to one record is worse than one
+    expect(ATTACH).not.toContain("'help_request',");
   });
 
   it('the audit trail keeps the old value as well as the new (FR-06)', () => {

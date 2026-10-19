@@ -29,9 +29,9 @@ export const ATTACHABLE = [
   'booking',              // a deal: the reservation form, the contract, the customer's papers
   'advertising_request',  // FR16 - the artwork, the quote, the proof of posting
   'sale_assessment',      // FRS 2026-10-19 FR-05 - the evidence behind a rating
-  'help_request',         // the same, for a complaint: the governed table records who
-                          // uploaded each file and when, which the JSON blob on the
-                          // request itself never did
+  // NOT help_request: it already has its own uploader with an auth-checked download, and two ways
+  // to attach a file to one record is worse than one. What it was missing - WHO attached the file
+  // and WHEN (FR-05) - is now stamped on its own attachment entries instead.
 ] as const;
 export type Attachable = (typeof ATTACHABLE)[number];
 

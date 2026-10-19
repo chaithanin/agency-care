@@ -2462,6 +2462,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     this.logger.log('Seller name links ready');
     await this.ensureMangoSales();
     await this.ensureSaleAssessments();
+    await this.ensureComplaintFields();
   }
 
   /**
@@ -2572,6 +2573,37 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`sale assessments: ${(e as Error).message}`));
     }
     this.logger.log('Sale assessment tables ready');
+  }
+
+  /**
+   * Complaints, on the help request that already carries them (FRS 2026-10-19, FR-04/FR-07).
+   *
+   * Six columns on `help_requests` and no new table: the request already has the category, the
+   * priority, the SLA, the assignment and the event trail, and the owner chose to MAP the FRS's
+   * five statuses onto the existing seven rather than add statuses, which would have changed the
+   * meaning of tickets open right now.
+   *
+   * `outcome` is the field the FRS cares most about: what a seller reported and what a manager
+   * found are different facts, so the finding is its own column, absent until somebody decides.
+   */
+  private async ensureComplaintFields() {
+    const stmts = [
+      `ALTER TABLE "help_requests" ADD COLUMN IF NOT EXISTS "complaint_subject" TEXT`,
+      `ALTER TABLE "help_requests" ADD COLUMN IF NOT EXISTS "incident_date" TIMESTAMP(3)`,
+      `ALTER TABLE "help_requests" ADD COLUMN IF NOT EXISTS "outcome" TEXT`,
+      `ALTER TABLE "help_requests" ADD COLUMN IF NOT EXISTS "outcome_note" TEXT`,
+      `ALTER TABLE "help_requests" ADD COLUMN IF NOT EXISTS "outcome_by_id" TEXT`,
+      `ALTER TABLE "help_requests" ADD COLUMN IF NOT EXISTS "outcome_at" TIMESTAMP(3)`,
+      // the finding is one of three words or nothing at all - never free text, because a report
+      // that reads "probably true" is not a finding
+      `ALTER TABLE "help_requests" DROP CONSTRAINT IF EXISTS "help_requests_outcome_check"`,
+      `ALTER TABLE "help_requests" ADD CONSTRAINT "help_requests_outcome_check" CHECK ("outcome" IS NULL OR "outcome" IN ('substantiated','unsubstantiated','inconclusive'))`,
+      `CREATE INDEX IF NOT EXISTS "help_requests_complaint_idx" ON "help_requests"("category","outcome")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`complaint fields: ${(e as Error).message}`));
+    }
+    this.logger.log('Complaint fields on help requests ready');
   }
 
   /**

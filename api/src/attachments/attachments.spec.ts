@@ -48,21 +48,23 @@ const file = (over: Record<string, unknown> = {}) =>
 
 describe('the rules', () => {
   it('only the listed kinds of record can carry files', () => {
-    // Twelve kinds (advertising_request for FR16 2026-10-13; sale_assessment and help_request for
-    // the assessment FRS 2026-10-19). The list is the whitelist: a kind not named here is refused
-    // by name, before any lookup, so a new attachable record cannot be smuggled in by passing its
-    // table name. Spelled out in full on purpose - adding a kind should require saying so here,
-    // which is what makes this a whitelist rather than a note.
+    // Eleven kinds (advertising_request for FR16 2026-10-13; sale_assessment for the assessment
+    // FRS 2026-10-19). A help request is NOT one of them: it has its own uploader with an
+    // auth-checked download, and two ways to attach a file to one record is worse than one. The
+    // list is the whitelist: a kind not named here is refused by name, before any lookup, so a new
+    // attachable record cannot be smuggled in by passing its table name. Spelled out in full on
+    // purpose - adding a kind should require saying so here, which is what makes this a whitelist
+    // rather than a note.
     expect([...ATTACHABLE]).toEqual([
       'visit_plan', 'agency_promotion', 'promotion_template', 'task', 'conversation_log',
       'expense', 'document', 'notification_template', 'booking', 'advertising_request',
-      'sale_assessment', 'help_request',
+      'sale_assessment',
     ]);
     expect(isAttachable('visit_plan')).toBe(true);
     expect(isAttachable('advertising_request')).toBe(true);
     expect(isAttachable('expense')).toBe(true);
     expect(isAttachable('sale_assessment')).toBe(true);
-    expect(isAttachable('help_request')).toBe(true);
+    expect(isAttachable('help_request')).toBe(false);
     expect(isAttachable('user')).toBe(false);
     expect(isAttachable('customer_lead')).toBe(false);
     expect(isAttachable('')).toBe(false);

@@ -3290,6 +3290,19 @@ model HelpRequest {
   completedAt     DateTime? @map("completed_at")
   rejectReason    String?   @map("reject_reason")
   // SLA
+  // ── complaint only (FRS 2026-10-19 FR-04/FR-07) ──────────────────────────
+  // Which of the ids above is the party complained about: 'customer' | 'agency'. Said this way so
+  // there is no second id to keep in step with agencyId / customerLeadId.
+  complaintSubject String?   @map("complaint_subject")
+  /// When it happened, which is not when it was reported.
+  incidentDate     DateTime? @map("incident_date")
+  /// A manager's finding: substantiated | unsubstantiated | inconclusive. Absent until decided —
+  /// what a seller reported and what a manager found are different facts.
+  outcome          String?
+  outcomeNote      String?   @map("outcome_note")
+  outcomeById      String?   @map("outcome_by_id")
+  outcomeAt        DateTime? @map("outcome_at")
+
   slaDueAt        DateTime? @map("sla_due_at")
   remindedAt      DateTime? @map("reminded_at")
   escalatedAt     DateTime? @map("escalated_at")
