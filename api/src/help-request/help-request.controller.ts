@@ -54,8 +54,8 @@ export class HelpRequestController {
 
   /** widget: pending / in progress / completed / urgent */
   @Get('dashboard')
-  dashboard(@CurrentUser() user: RequestUser) {
-    return this.svc.dashboard(user);
+  dashboard(@CurrentUser() user: RequestUser, @Query('category') category?: string) {
+    return this.svc.dashboard(user, category);
   }
 
   @Get()

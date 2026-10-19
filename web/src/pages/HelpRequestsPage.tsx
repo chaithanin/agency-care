@@ -80,7 +80,7 @@ export default function HelpRequestsPage() {
   const isHandler = ['closer', 'manager', 'admin', 'super_admin'].includes(user?.role ?? '');
   const [sp, setSp] = useSearchParams();
   const [rows, setRows] = useState<HelpRequest[]>([]);
-  const [counts, setCounts] = useState({ pending: 0, inProgress: 0, completed: 0, urgent: 0 });
+  const [counts, setCounts] = useState({ pending: 0, inProgress: 0, completed: 0, urgent: 0, overdue: 0, undecided: 0 });
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [err, setErr] = useState('');
@@ -116,7 +116,8 @@ export default function HelpRequestsPage() {
     // Management is this page with ?category=complaint.
     if (categoryFilter) params.category = categoryFilter;
     // dashboard counters are secondary — a failure there must not blank the list
-    api.get('/help-requests/dashboard').then((r) => setCounts(r.data)).catch(() => {});
+    api.get('/help-requests/dashboard', { params: categoryFilter ? { category: categoryFilter } : {} })
+      .then((r) => setCounts(r.data)).catch(() => {});
     api.get<HelpRequest[]>('/help-requests', { params })
       .then((r) => setRows(r.data ?? []))
       .catch((e) => setLoadError(errMsg(e)))
@@ -216,7 +217,18 @@ export default function HelpRequestsPage() {
         <Widget label="In Progress" value={counts.inProgress} color="#0369A1" />
         <Widget label="Completed" value={counts.completed} color="#22C55E" />
         <Widget label="Urgent" value={counts.urgent} color="#EF4444" />
+        {/* FRS §5, placed here rather than on the Assessment Dashboard (owner, 2026-10-19): an
+            overdue complaint read next to a star average would put back together the two things
+            the spec asks to keep apart. */}
+        {isComplaintView && <Widget label="Over SLA" value={counts.overdue} color="#B91C1C" />}
+        {isComplaintView && <Widget label="No finding yet" value={counts.undecided} color="#7C3AED" />}
       </Grid>
+      {isComplaintView && (
+        <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: -1.5, mb: 2 }}>
+          Over SLA counts open complaints past their deadline, measured in clock time — not working
+          hours. "No finding yet" is the queue a manager owes a decision on.
+        </Typography>
+      )}
 
       {/* Status filter */}
       <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap mb={2}>

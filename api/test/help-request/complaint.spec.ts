@@ -272,3 +272,48 @@ describe('the route is fenced', () => {
     expect(SERVICE).toContain('before: { outcome: req.outcome ?? null }');
   });
 });
+
+/**
+ * Over SLA, on the complaint page (FRS §5; owner, 2026-10-19: "เอาไปไว้หน้า Complaint Management").
+ *
+ * Placed there rather than on the Assessment Dashboard on purpose: an overdue complaint shown next
+ * to a star average would put back together the two things the whole spec asks to keep apart.
+ */
+describe('the over-SLA count lives on the complaint page', () => {
+  it('the counters can be scoped to one category', () => {
+    expect(SERVICE).toContain('async dashboard(user: RequestUser, category?: string)');
+    expect(SERVICE).toContain('if (category && HELP_CATEGORIES.includes(category as never)) scope.category = category');
+    expect(CONTROLLER).toContain("@Query('category') category?: string");
+  });
+
+  it('an unknown category is ignored rather than returning nothing', () => {
+    // the guard is the category list itself, so a typo cannot silently zero every tile
+    expect(SERVICE).toContain('HELP_CATEGORIES.includes(category as never)');
+  });
+
+  it('over SLA means open AND past the deadline, not merely past it', () => {
+    expect(SERVICE).toContain("status: { in: OPEN }, slaDueAt: { lt: new Date() }");
+  });
+
+  it('and there is a count of complaints still owed a finding', () => {
+    expect(SERVICE).toContain("category: 'complaint', status: { in: OPEN }, outcome: null");
+  });
+
+  it('both tiles show only on the complaint view', () => {
+    expect(PAGE).toContain('{isComplaintView && <Widget label="Over SLA"');
+    expect(PAGE).toContain('{isComplaintView && <Widget label="No finding yet"');
+  });
+
+  it('and NOT on the rating dashboard, which is the point', () => {
+    const DASH = readFileSync(join(__dirname, '..', '..', '..', 'web', 'src', 'pages', 'AssessmentDashboardPage.tsx'), 'utf8');
+    expect(DASH).not.toContain('Over SLA');
+  });
+
+  it('the page says which kind of time the deadline is measured in', () => {
+    expect(PAGE).toContain('clock time');
+  });
+
+  it('the counters follow the view, so Complaint Management counts complaints', () => {
+    expect(PAGE).toContain("params: categoryFilter ? { category: categoryFilter } : {}");
+  });
+});
