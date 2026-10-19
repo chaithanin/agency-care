@@ -20,6 +20,11 @@ import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import AgencyPromotionsTab from '../components/promotion/AgencyPromotionsTab';
 import AgencyVisitsTab from '../components/AgencyVisitsTab';
 import AgencyLastVisitCard from '../components/AgencyLastVisitCard';
+import AgencyAssessmentsTab from '../components/agency/AgencyAssessmentsTab';
+import AgencyContactsCard from '../components/agency/AgencyContactsCard';
+import AgencyDocumentsTab from '../components/agency/AgencyDocumentsTab';
+import AgencyExpensesTab from '../components/agency/AgencyExpensesTab';
+import AgencyTasksTab from '../components/agency/AgencyTasksTab';
 import AgencyRateCard from '../components/AgencyRateCard';
 import { formatDate as fmtDate, formatMoney } from '../utils/format';
 import { statusColor, statusLabel } from '../utils/status';
@@ -85,7 +90,8 @@ function RelationshipCard({ agencyId }: { agencyId: string }) {
   );
 }
 
-const TABS = ['Overview', 'Visits', 'Activity', 'Leads & Deals', 'Staff', 'Commission', 'Promotions', 'Documents'] as const;
+const TABS = ['Overview', 'Visits', 'Activity', 'Leads & Deals', 'Staff', 'Tasks', 'Expenses',
+  'Assessments', 'Commission', 'Promotions', 'Documents'] as const;
 type TabName = typeof TABS[number];
 
 export default function AgencyDetailPage() {
@@ -186,16 +192,22 @@ export default function AgencyDetailPage() {
             {tab === 'Activity' && <AgencyTimeline agencyId={String(id)} />}
             {tab === 'Leads & Deals' && <AgencyLeadsTab agencyId={String(id)} />}
             {tab === 'Staff' && <AgencyStaffTab agencyId={String(id)} />}
+            {tab === 'Tasks' && <AgencyTasksTab agencyId={String(id)} />}
+            {tab === 'Expenses' && <AgencyExpensesTab agencyId={String(id)} />}
+            {tab === 'Assessments' && <AgencyAssessmentsTab agencyId={String(id)} />}
             {tab === 'Commission' && <AgencyCommissionTab agencyId={String(id)} />}
             {tab === 'Promotions' && <AgencyPromotionsTab agencyId={String(id)} />}
             {tab === 'Documents' && <AgencyDocumentsTab agency={a} />}
           </Paper>
         </Grid>
 
-        {/* Right — Last Visit (computed) then the contact panel */}
+        {/* Right — Last Visit (computed), then the people, then the agency's own details */}
         <Grid item xs={12} md={4}>
           <Box sx={{ mb: 2 }}>
             <AgencyLastVisitCard agencyId={String(id)} />
+          </Box>
+          <Box sx={{ mb: 2 }}>
+            <AgencyContactsCard agencyId={String(id)} onSeeAll={() => setTab('Staff')} />
           </Box>
           <Paper sx={{ p: 2 }}>
             <Typography variant="subtitle2" fontWeight={700} gutterBottom>Agency Details</Typography>
@@ -341,18 +353,3 @@ function AgencyCommissionTab({ agencyId }: { agencyId: string }) {
 }
 
 // ── Documents (agreement file) ──────────────────────────────────────────────
-function AgencyDocumentsTab({ agency }: { agency: any }) {
-  const files: { name: string; path: string }[] = Array.isArray(agency.agreementFiles) ? agency.agreementFiles : [];
-  if (!files.length) return <Typography variant="body2" color="text.secondary">No documents uploaded. Add agreement files from the Edit form.</Typography>;
-  return (
-    <Stack spacing={1}>
-      {files.map((f) => (
-        <Paper key={f.path} variant="outlined" sx={{ p: 1.2, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <Typography variant="body2">{f.name}</Typography>
-          <Button size="small" startIcon={<OpenInNewIcon />} component="a" target="_blank" rel="noreferrer"
-            href={`/api/agencies/${agency.id}/agreement-file/download?path=${encodeURIComponent(f.path)}`}>Open</Button>
-        </Paper>
-      ))}
-    </Stack>
-  );
-}
