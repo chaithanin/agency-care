@@ -65,8 +65,9 @@ export class HelpRequestController {
     @Query('mine') mine?: string,
     @Query('agencyId') agencyId?: string,
     @Query('limit') limit?: string,
+    @Query('category') category?: string,
   ) {
-    return this.svc.list(user, { status, mine, agencyId, limit });
+    return this.svc.list(user, { status, mine, agencyId, limit, category });
   }
 
   @Get(':id')

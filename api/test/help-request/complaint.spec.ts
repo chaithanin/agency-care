@@ -317,3 +317,35 @@ describe('the over-SLA count lives on the complaint page', () => {
     expect(PAGE).toContain("params: categoryFilter ? { category: categoryFilter } : {}");
   });
 });
+
+/**
+ * The list obeys the filter too, not just the counters.
+ *
+ * Shipped broken on 2026-10-19 and caught on the live page straight after the cutover: the page
+ * sent `?category=complaint`, the DASHBOARD honoured it and the LIST did not, so Complaint
+ * Management showed "0 complaints" above a table of every help request in the system. A page that
+ * disagrees with itself is worse than one that shows too much, because the reader cannot tell
+ * which half to believe.
+ */
+describe('Complaint Management lists complaints, not everything', () => {
+  it('the list takes a category', () => {
+    expect(SERVICE).toContain('limit?: string; category?: string }');
+    expect(SERVICE).toContain("if (q.category && HELP_CATEGORIES.includes(q.category as never)) where.category = q.category");
+  });
+
+  it('the route passes it through', () => {
+    expect(CONTROLLER).toContain("@Query('category') category?: string,");
+    expect(CONTROLLER).toContain('return this.svc.list(user, { status, mine, agencyId, limit, category });');
+  });
+
+  it('an unknown category is ignored rather than returning an empty page', () => {
+    // same guard as the counters: a typo must not look like "there are no complaints"
+    const i = SERVICE.indexOf('where.category = q.category');
+    expect(SERVICE.slice(Math.max(0, i - 160), i)).toContain('HELP_CATEGORIES.includes');
+  });
+
+  it('and the counters use the same guard, so the two halves cannot disagree again', () => {
+    const uses = SERVICE.split('HELP_CATEGORIES.includes(').length - 1;
+    expect(uses).toBeGreaterThanOrEqual(3); // create's validation, the counters, the list
+  });
+});
