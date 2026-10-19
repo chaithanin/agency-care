@@ -8,6 +8,15 @@ import { Roles } from '../auth/guards';
 export class VenioController {
   constructor(private svc: VenioService) {}
 
+  /**
+   * Whether the server has Venio's API credentials. The pages ask this first so they can say
+   * "not connected" plainly instead of each one failing on its own with an error box.
+   */
+  @Get('status')
+  status() {
+    return this.svc.status();
+  }
+
   // ดึงลูกค้าจาก Venio แล้ว upsert เข้า Agency
   @Roles('admin', 'super_admin', 'manager')
   @Post('import-customers')

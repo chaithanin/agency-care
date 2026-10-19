@@ -87,6 +87,13 @@ $OPTIONAL_SECRETS = [ordered]@{
   # deploy, which is how this service has run until now.
   "MANGO_USER" = @("mango-user")
   "MANGO_PASS" = @("mango-pass")
+  # Venio CRM (2026-10-19). These three were NEVER on the service, so every Venio page has
+  # been answering an error since the integration was written - we asked Venio for a token
+  # with an empty client id and it refused us as "invalid_client". Optional, like Mango:
+  # without them the Venio pages say "not connected" instead of failing the deploy.
+  "VENIO_CLIENT_ID"         = @("venio-client-id")
+  "VENIO_CLIENT_SECRET"     = @("venio-client-secret")
+  "VENIO_SUBSCRIPTION_KEY"  = @("venio-subscription-key")
 }
 
 function Test-SecretExists([string]$name) {
