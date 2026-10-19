@@ -21,7 +21,8 @@ import { useRealtime } from '../realtime/realtime';
 import RequestHelpDialog from '../components/RequestHelpDialog';
 import AuthImg from '../components/AuthImg';
 import { statusColor } from '../utils/status';
-import { formatDateTime } from '../utils/format';
+import { ADMIN_ROLES, can } from '../auth/roleAccess';
+import { formatDate, formatDateTime } from '../utils/format';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton, TableSkeleton } from '../components/Skeletons';
@@ -40,7 +41,33 @@ interface HelpRequest {
   slaDueAt?: string | null; createdAt: string; overdue?: boolean;
   attachments?: HelpAttachment[];
   events?: HelpEvent[];
+  // complaint only (FRS 2026-10-19)
+  complaintSubject?: string | null; incidentDate?: string | null;
+  outcome?: string | null; outcomeNote?: string | null;
+  outcomeByName?: string | null; outcomeAt?: string | null;
 }
+
+/**
+ * What a complaint's stage is called, in the FRS's words, from the status we actually store
+ * (the owner chose to map rather than add statuses, 2026-10-19). "Reviewed" is not a status: it is
+ * an outcome having been recorded, because deciding what happened and finishing the work that
+ * follows are two different events.
+ */
+const complaintStage = (status: string, outcome?: string | null) => {
+  if (status === 'cancelled') return 'Cancelled';
+  if (status === 'rejected') return 'Rejected';
+  if (status === 'completed') return outcome ? 'Reviewed · Closed' : 'Closed';
+  if (outcome) return 'Reviewed · action in progress';
+  if (status === 'waiting') return 'Need More Information';
+  if (status === 'accepted' || status === 'in_progress') return 'Under Review';
+  return 'Submitted';
+};
+
+const OUTCOME_LABEL: Record<string, string> = {
+  substantiated: 'Substantiated — the facts bear it out',
+  unsubstantiated: 'Unsubstantiated — the facts do not bear it out',
+  inconclusive: 'Inconclusive — not provable either way',
+};
 const isImg = (t?: string | null) => /^image\//.test(t ?? '');
 const isPdf = (t?: string | null, name?: string) => (t ?? '') === 'application/pdf' || /\.pdf$/i.test(name ?? '');
 
@@ -57,6 +84,12 @@ export default function HelpRequestsPage() {
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [err, setErr] = useState('');
+  const categoryFilter = sp.get('category') ?? '';
+  const isComplaintView = categoryFilter === 'complaint';
+  const isOutcomeManager = can(user, ADMIN_ROLES);
+  const [outcomeFor, setOutcomeFor] = useState<HelpRequest | null>(null);
+  const [outcomeChoice, setOutcomeChoice] = useState('');
+  const [outcomeNote, setOutcomeNote] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [detail, setDetail] = useState<HelpRequest | null>(null);
   const [comment, setComment] = useState('');
@@ -79,13 +112,16 @@ export default function HelpRequestsPage() {
     setLoading(true); setLoadError('');
     const params: Record<string, string> = {};
     if (statusFilter) params.status = statusFilter;
+    // FRS 2026-10-19 §2: the three menu entries may share one page, filtered by type. Complaint
+    // Management is this page with ?category=complaint.
+    if (categoryFilter) params.category = categoryFilter;
     // dashboard counters are secondary — a failure there must not blank the list
     api.get('/help-requests/dashboard').then((r) => setCounts(r.data)).catch(() => {});
     api.get<HelpRequest[]>('/help-requests', { params })
       .then((r) => setRows(r.data ?? []))
       .catch((e) => setLoadError(errMsg(e)))
       .finally(() => setLoading(false));
-  }, [statusFilter]);
+  }, [statusFilter, categoryFilter]);
   useEffect(() => { load(); }, [load]);
   useRealtime(['help_requests'], () => load());
   // The status chips narrow by status; this narrows by text, and it runs before paging so it looks
@@ -164,7 +200,7 @@ export default function HelpRequestsPage() {
       <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
         <Stack direction="row" spacing={1} alignItems="center">
           <HelpOutlineIcon color="primary" />
-          <Typography variant="h5" fontWeight={800} sx={{ fontSize: { xs: '1.05rem', md: '1.5rem' } }}>Help Requests</Typography>
+          <Typography variant="h5" fontWeight={800} sx={{ fontSize: { xs: '1.05rem', md: '1.5rem' } }}>{isComplaintView ? 'Complaint Management' : 'Help Requests'}</Typography>
         </Stack>
         <Stack direction="row" spacing={1}>
           <Button size="small" startIcon={<RefreshIcon />} onClick={load}>Refresh</Button>
@@ -298,6 +334,39 @@ export default function HelpRequestsPage() {
               </Typography>
             </DialogTitle>
             <DialogContent dividers>
+              {detail.category === 'complaint' && (
+                <Box sx={{ mb: 2 }}>
+                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center" mb={1}>
+                    <Chip size="small" color="warning" label={complaintStage(detail.status, detail.outcome)} />
+                    {detail.incidentDate && (
+                      <Typography variant="caption" color="text.secondary">
+                        Happened {formatDate(detail.incidentDate)} · reported {formatDate(detail.createdAt)}
+                      </Typography>
+                    )}
+                    {detail.complaintSubject && (
+                      <Chip size="small" variant="outlined" label={`about ${detail.complaintSubject === 'agency' ? 'an agency' : 'a customer'}`} />
+                    )}
+                  </Stack>
+
+                  {/* The reported account and the finding are shown as two separate things, which is
+                      the point the FRS makes hardest: an allegation must not read as a fact. */}
+                  {detail.outcome ? (
+                    <Alert severity={detail.outcome === 'substantiated' ? 'error' : detail.outcome === 'unsubstantiated' ? 'success' : 'info'}>
+                      <b>{OUTCOME_LABEL[detail.outcome] ?? detail.outcome}</b>
+                      {detail.outcomeNote && <Box sx={{ mt: 0.5, whiteSpace: 'pre-wrap' }}>{detail.outcomeNote}</Box>}
+                      <Typography variant="caption" display="block" sx={{ mt: 0.5 }}>
+                        Recorded by {detail.outcomeByName ?? 'a manager'}
+                        {detail.outcomeAt ? ` · ${formatDate(detail.outcomeAt)}` : ''}
+                      </Typography>
+                    </Alert>
+                  ) : (
+                    <Alert severity="info">
+                      No finding recorded yet. What follows is what was reported, not what has been
+                      established.
+                    </Alert>
+                  )}
+                </Box>
+              )}
               {detail.description && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', mb: 2 }}>{detail.description}</Typography>}
 
               {(detail.attachments?.length ?? 0) > 0 && (
@@ -375,6 +444,15 @@ export default function HelpRequestsPage() {
               </Stack>
             </DialogContent>
             <DialogActions>
+              {detail.category === 'complaint' && isOutcomeManager
+                && detail.status !== 'cancelled' && detail.status !== 'rejected' && (
+                <Button
+                  variant="contained" color="warning"
+                  onClick={() => { setOutcomeFor(detail); setOutcomeChoice(detail.outcome ?? ''); setOutcomeNote(detail.outcomeNote ?? ''); }}
+                >
+                  {detail.outcome ? 'Change the finding' : 'Record the finding'}
+                </Button>
+              )}
               {detail.status !== 'completed' && detail.status !== 'cancelled' && detail.requesterName === user?.name && (
                 <Button color="warning" onClick={() => setStatus(detail, 'cancelled')}>Cancel Request</Button>
               )}
@@ -394,6 +472,47 @@ export default function HelpRequestsPage() {
         <DialogActions>
           <Button onClick={() => setRejectFor(null)}>Cancel</Button>
           <Button variant="contained" color="error" onClick={doReject} disabled={!rejectReason.trim()}>Reject</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Record the finding (FRS FR-07) */}
+      <Dialog open={!!outcomeFor} onClose={() => setOutcomeFor(null)} maxWidth="sm" fullWidth>
+        <DialogTitle>Record the finding</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            This is what you found, which is kept apart from what was reported. The report itself is
+            never rewritten.
+          </Typography>
+          <TextField
+            select fullWidth size="small" label="Outcome" value={outcomeChoice}
+            onChange={(e) => setOutcomeChoice(e.target.value)}
+          >
+            {Object.entries(OUTCOME_LABEL).map(([k, v]) => <MenuItem key={k} value={k}>{v}</MenuItem>)}
+          </TextField>
+          <TextField
+            fullWidth size="small" multiline minRows={3} label="Note" sx={{ mt: 2 }}
+            value={outcomeNote} onChange={(e) => setOutcomeNote(e.target.value)}
+          />
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+            Recording a finding does not close the complaint — close it separately when the action
+            it calls for is done.
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setOutcomeFor(null)}>Cancel</Button>
+          <Button
+            variant="contained" disabled={!outcomeChoice}
+            onClick={async () => {
+              if (!outcomeFor) return;
+              try {
+                await api.patch(`/help-requests/${outcomeFor.id}/outcome`, { outcome: outcomeChoice, outcomeNote });
+                toast.success('Finding recorded');
+                setOutcomeFor(null); closeDetail(); load();
+              } catch (e) { toast.error(errMsg(e)); }
+            }}
+          >
+            Save the finding
+          </Button>
         </DialogActions>
       </Dialog>
 

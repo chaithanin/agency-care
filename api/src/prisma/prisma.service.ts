@@ -2461,6 +2461,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     }
     this.logger.log('Seller name links ready');
     await this.ensureMangoSales();
+    await this.ensureSaleAssessments();
+    await this.ensureComplaintFields();
   }
 
   /**
@@ -2510,6 +2512,98 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`mango sales: ${(e as Error).message}`));
     }
     this.logger.log('Mango sales table ready');
+  }
+
+  /**
+   * Sale Assessment (FRS 2026-10-19, FR-02/FR-03).
+   *
+   * A rating of a Customer or an AGENCY — not of a person at an agency, because the database holds
+   * none: an Agency row has one free-text contact name and a count of agents, so there was no id
+   * for a rating to hang on (the owner chose the agency on 2026-10-19).
+   *
+   * Complaints are NOT created here. They live on `help_requests`, which already carries category,
+   * priority, SLA, assignment and an event trail; a second complaint table would have split one
+   * story across two places.
+   */
+  private async ensureSaleAssessments() {
+    const stmts = [
+      `CREATE TABLE IF NOT EXISTS "sale_assessments" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "subject_type" TEXT NOT NULL,
+        "subject_id" TEXT NOT NULL,
+        "subject_name" TEXT,
+        "sale_owner_id" TEXT NOT NULL,
+        "assessed_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "category" TEXT NOT NULL,
+        "rating" INTEGER NOT NULL,
+        "comments" TEXT,
+        "project_id" TEXT,
+        "booking_id" TEXT,
+        "lead_id" TEXT,
+        "status" TEXT NOT NULL DEFAULT 'draft',
+        "reviewed_by_id" TEXT,
+        "reviewed_at" TIMESTAMP(3),
+        "review_note" TEXT,
+        "created_by_id" TEXT,
+        "updated_by_id" TEXT,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      // the rating is checked in the rules too; the column refuses it as well, because a figure
+      // people are judged on should not depend on one layer being correct
+      `ALTER TABLE "sale_assessments" DROP CONSTRAINT IF EXISTS "sale_assessments_rating_check"`,
+      `ALTER TABLE "sale_assessments" ADD CONSTRAINT "sale_assessments_rating_check" CHECK ("rating" BETWEEN 1 AND 5)`,
+      `CREATE INDEX IF NOT EXISTS "sale_assessments_subject_idx" ON "sale_assessments"("subject_type","subject_id")`,
+      `CREATE INDEX IF NOT EXISTS "sale_assessments_sale_owner_idx" ON "sale_assessments"("sale_owner_id")`,
+      `CREATE INDEX IF NOT EXISTS "sale_assessments_status_idx" ON "sale_assessments"("status","assessed_at")`,
+
+      `CREATE TABLE IF NOT EXISTS "assessment_categories" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "key" TEXT NOT NULL,
+        "label" TEXT NOT NULL,
+        "applies_to" TEXT NOT NULL DEFAULT 'both',
+        "sort_order" INTEGER NOT NULL DEFAULT 100,
+        "is_active" BOOLEAN NOT NULL DEFAULT true,
+        "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "assessment_categories_key_key" ON "assessment_categories"("key")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`sale assessments: ${(e as Error).message}`));
+    }
+    this.logger.log('Sale assessment tables ready');
+  }
+
+  /**
+   * Complaints, on the help request that already carries them (FRS 2026-10-19, FR-04/FR-07).
+   *
+   * Six columns on `help_requests` and no new table: the request already has the category, the
+   * priority, the SLA, the assignment and the event trail, and the owner chose to MAP the FRS's
+   * five statuses onto the existing seven rather than add statuses, which would have changed the
+   * meaning of tickets open right now.
+   *
+   * `outcome` is the field the FRS cares most about: what a seller reported and what a manager
+   * found are different facts, so the finding is its own column, absent until somebody decides.
+   */
+  private async ensureComplaintFields() {
+    const stmts = [
+      `ALTER TABLE "help_requests" ADD COLUMN IF NOT EXISTS "complaint_subject" TEXT`,
+      `ALTER TABLE "help_requests" ADD COLUMN IF NOT EXISTS "incident_date" TIMESTAMP(3)`,
+      `ALTER TABLE "help_requests" ADD COLUMN IF NOT EXISTS "outcome" TEXT`,
+      `ALTER TABLE "help_requests" ADD COLUMN IF NOT EXISTS "outcome_note" TEXT`,
+      `ALTER TABLE "help_requests" ADD COLUMN IF NOT EXISTS "outcome_by_id" TEXT`,
+      `ALTER TABLE "help_requests" ADD COLUMN IF NOT EXISTS "outcome_at" TIMESTAMP(3)`,
+      // the finding is one of three words or nothing at all - never free text, because a report
+      // that reads "probably true" is not a finding
+      `ALTER TABLE "help_requests" DROP CONSTRAINT IF EXISTS "help_requests_outcome_check"`,
+      `ALTER TABLE "help_requests" ADD CONSTRAINT "help_requests_outcome_check" CHECK ("outcome" IS NULL OR "outcome" IN ('substantiated','unsubstantiated','inconclusive'))`,
+      `CREATE INDEX IF NOT EXISTS "help_requests_complaint_idx" ON "help_requests"("category","outcome")`,
+    ];
+    for (const sql of stmts) {
+      await this.$executeRawUnsafe(sql).catch((e) => this.logger.warn(`complaint fields: ${(e as Error).message}`));
+    }
+    this.logger.log('Complaint fields on help requests ready');
   }
 
   /**

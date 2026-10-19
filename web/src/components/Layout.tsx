@@ -86,6 +86,8 @@ import ManageSearchRoundedIcon from '@mui/icons-material/ManageSearchRounded';
 import StorageRoundedIcon from '@mui/icons-material/StorageRounded';
 import AccountCircleRoundedIcon from '@mui/icons-material/AccountCircleRounded';
 import AccountBalanceWalletRoundedIcon from '@mui/icons-material/AccountBalanceWalletRounded';
+import StarRateRoundedIcon from '@mui/icons-material/StarRateRounded';
+import ReportProblemRoundedIcon from '@mui/icons-material/ReportProblemRounded';
 import PaymentsRoundedIcon from '@mui/icons-material/PaymentsRounded';
 import PercentRoundedIcon from '@mui/icons-material/PercentRounded';
 import HandshakeRoundedIcon from '@mui/icons-material/HandshakeRounded';
@@ -232,6 +234,9 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/payments', label: 'Payments', icon: <PaymentsRoundedIcon /> },
       { to: '/commissions', label: 'Commission', icon: <PercentRoundedIcon />, adminOnly: true },
       { to: '/deposits', label: 'Deposit Tracking', icon: <AccountBalanceWalletRoundedIcon /> },
+      { to: '/sale-assessments', label: 'Sale Assessment', icon: <StarRateRoundedIcon /> },
+      // FRS 2026-10-19 §2: one page, filtered by type — not a second module for the same records
+      { to: '/help-requests?category=complaint', label: 'Complaint Management', icon: <ReportProblemRoundedIcon /> },
     ] },
     { key: 'agencies', label: 'Agency', items: [
       { to: '/agencies', label: 'Agencies', icon: <StorefrontRoundedIcon /> },

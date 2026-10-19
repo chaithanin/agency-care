@@ -25,7 +25,9 @@ import { confirmAction } from './confirm';
 export type AttachEntity =
   | 'visit_plan' | 'agency_promotion' | 'promotion_template' | 'task' | 'conversation_log'
   | 'expense' | 'document' | 'notification_template' | 'booking'
-  | 'advertising_request';
+  | 'advertising_request'
+  // FRS 2026-10-19 FR-05: the evidence behind a rating. A help request keeps its own uploader.
+  | 'sale_assessment';
 
 interface AttachmentRow {
   id: string;

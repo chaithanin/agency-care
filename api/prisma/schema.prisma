@@ -3290,6 +3290,19 @@ model HelpRequest {
   completedAt     DateTime? @map("completed_at")
   rejectReason    String?   @map("reject_reason")
   // SLA
+  // ── complaint only (FRS 2026-10-19 FR-04/FR-07) ──────────────────────────
+  // Which of the ids above is the party complained about: 'customer' | 'agency'. Said this way so
+  // there is no second id to keep in step with agencyId / customerLeadId.
+  complaintSubject String?   @map("complaint_subject")
+  /// When it happened, which is not when it was reported.
+  incidentDate     DateTime? @map("incident_date")
+  /// A manager's finding: substantiated | unsubstantiated | inconclusive. Absent until decided —
+  /// what a seller reported and what a manager found are different facts.
+  outcome          String?
+  outcomeNote      String?   @map("outcome_note")
+  outcomeById      String?   @map("outcome_by_id")
+  outcomeAt        DateTime? @map("outcome_at")
+
   slaDueAt        DateTime? @map("sla_due_at")
   remindedAt      DateTime? @map("reminded_at")
   escalatedAt     DateTime? @map("escalated_at")
@@ -5374,4 +5387,70 @@ model MangoSale {
   @@index([saleName])
   @@index([projectName])
   @@map("mango_sales")
+}
+
+// ── Sale Assessment (FRS 2026-10-19 "Sale Assessment & Complaint Management") ──
+//
+// A seller's rating of a Customer or an AGENCY, not of a person at an agency: the owner chose the
+// agency on 2026-10-19 because the database holds no agent as a person — an Agency row carries one
+// free-text contact name and a count of sales agents, so there was no id for a rating to hang on,
+// and rating free text is what produced twelve unmatched seller names in the Mango import.
+//
+// A rating and a COMPLAINT are deliberately separate records. 4 out of 5 is an opinion; a complaint
+// is an event somebody must look into. A complaint therefore lives on HelpRequest, which already
+// carries category, priority, SLA, assignment and an event trail.
+model SaleAssessment {
+  id           String    @id @default(uuid())
+  /// 'customer' | 'agency' — which table subjectId points at.
+  subjectType  String    @map("subject_type")
+  subjectId    String    @map("subject_id")
+  /// Denormalized, so history still reads correctly after a subject is renamed.
+  subjectName  String?   @map("subject_name")
+
+  /// Always the signed-in user, never the request body (FRS §8.3).
+  saleOwnerId  String    @map("sale_owner_id")
+  assessedAt   DateTime  @default(now()) @map("assessed_at")
+
+  category     String
+  /// 1–5, whole stars. Checked in the rules AND by a column constraint.
+  rating       Int
+  comments     String?
+
+  projectId    String?   @map("project_id")
+  bookingId    String?   @map("booking_id")
+  leadId       String?   @map("lead_id")
+
+  /// draft | submitted | under_review | reviewed — a draft never counts towards an average.
+  status       String    @default("draft")
+  reviewedById String?   @map("reviewed_by_id")
+  reviewedAt   DateTime? @map("reviewed_at")
+  reviewNote   String?   @map("review_note")
+
+  createdById  String?   @map("created_by_id")
+  updatedById  String?   @map("updated_by_id")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  @@index([subjectType, subjectId])
+  @@index([saleOwnerId])
+  @@index([status, assessedAt])
+  @@map("sale_assessments")
+}
+
+// The assessment headings, which an administrator manages (FR-03).
+//
+// appliesTo keeps a heading off the form where it cannot mean anything: "Payment / Commission" is
+// an agency matter, and offering it while rating a customer invites a rating nobody can act on.
+model AssessmentCategory {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  label     String
+  /// 'customer' | 'agency' | 'both'
+  appliesTo String   @default("both") @map("applies_to")
+  sortOrder Int      @default(100) @map("sort_order")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("assessment_categories")
 }
