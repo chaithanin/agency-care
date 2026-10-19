@@ -11,6 +11,29 @@
 /** Every prefix `feed()` puts in a post id. A new feed kind must be added here AND given a loader. */
 export const FEED_DETAIL_PREFIXES = ['au', 'task', 'ann', 'ov', 'ci', 'vr', 'bk', 'dep'] as const;
 
+/** At most this many photos travel with one feed row — the feed is a summary, not an album. */
+export const FEED_PHOTO_LIMIT = 6;
+
+/**
+ * The photo urls on a feed item, from the two shapes the database holds:
+ * an office visit keeps `[{ url, name, ... }]` as JSON, a check-in has `VisitPhoto` rows.
+ * Both are public storage urls, so the browser can load them directly.
+ */
+export function photoUrls(value: unknown, limit = FEED_PHOTO_LIMIT): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const item of value) {
+    const url = typeof item === 'string' ? item : (item as { url?: unknown } | null)?.url;
+    if (typeof url !== 'string') continue;
+    const trimmed = url.trim();
+    // a blank entry is a half-finished upload, and the same photo twice is noise
+    if (!trimmed || out.includes(trimmed)) continue;
+    out.push(trimmed);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
 /** How the customer arrived (ENTRY_TYPES in web/src/api/officeVisits.ts). */
 const ENTRY_LABELS: Record<string, string> = {
   old_customer: 'Walk-in Customer',

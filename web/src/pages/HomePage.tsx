@@ -22,6 +22,7 @@ import TodayIcon from '@mui/icons-material/Today';
 import CampaignIcon from '@mui/icons-material/Campaign';
 import { api, errMsg } from '../api/client';
 import FeedDetailDialog from '../components/FeedDetailDialog';
+import PhotoStrip from '../components/PhotoStrip';
 import EmptyState from '../components/EmptyState';
 import LoadError from '../components/LoadError';
 import { ListSkeleton } from '../components/Skeletons';
@@ -330,6 +331,7 @@ export default function HomePage() {
                               {p.customerName && <Typography variant="caption" color="text.secondary">🏢 {p.customerName}</Typography>}
                               {p.status && <Chip size="small" label={p.status} sx={{ ml: 0.5, height: 16, fontSize: 9 }} />}
                               {p.description && <Typography variant="caption" color="text.secondary" sx={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{p.description}</Typography>}
+                              <PhotoStrip photos={p.photos} label={p.title} />
                             </Paper>
                           </Box>
                         </Stack>
