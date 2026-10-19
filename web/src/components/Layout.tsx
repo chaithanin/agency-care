@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import {
   Box,
   Typography,
@@ -20,7 +20,11 @@ import {
   Button,
   Chip,
   Collapse,
+  TextField,
+  InputAdornment,
 } from '@mui/material';
+import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
+import { searchFlatMenu, searchMenu, searchWords } from '../utils/menuSearch';
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
 import NotificationsActiveRoundedIcon from '@mui/icons-material/NotificationsActiveRounded';
 import SchoolRoundedIcon from '@mui/icons-material/SchoolRounded';
@@ -163,6 +167,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   const isStaff = can(user, ['hr', 'marketing']);
 
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [menuQuery, setMenuQuery] = useState('');
   const [roleMenuAnchor, setRoleMenuAnchor] = useState<null | HTMLElement>(null);
   const [switchingRole, setSwitchingRole] = useState(false);
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
@@ -400,6 +405,29 @@ export default function Layout({ children }: { children: ReactNode }) {
     weekday: 'long', day: 'numeric', month: 'long',
   });
 
+  /**
+   * Clear the filter once they have gone somewhere. A query left behind turns the sidebar into
+   * a three-item menu the next time they look at it, which reads as the menu having broken.
+   */
+  useEffect(() => { setMenuQuery(''); }, [loc.pathname]);
+
+  /**
+   * The hits for the current menu search, or null when there is no query — null means "show
+   * the menu as it is", which is not the same as an empty list, which means "nothing matched".
+   */
+  const menuHits = useMemo(() => {
+    if (!searchWords(menuQuery).length) return null;
+    if (!isManager) return searchFlatMenu(navItems, menuQuery);
+    const visible = managerGroups
+      .filter((g) => (g as { visible?: boolean }).visible !== false)
+      .map((g) => ({
+        ...g,
+        // the same adminOnly rule the groups below use, so search cannot reveal a hidden page
+        items: g.items.filter((it) => !(it as { adminOnly?: boolean }).adminOnly || isAdmin),
+      }));
+    return searchMenu(visible, menuQuery);
+  }, [menuQuery, isManager, isAdmin, managerGroups, navItems]);
+
   const renderNavItem = (n: { to: string; label: string; icon: ReactNode }) => {
     // UX-008: match by path (ignoring query) + detail-route prefix, and by full path+query for ?tab= items,
     // so query-string routes and detail pages highlight their nav entry.
@@ -441,10 +469,63 @@ export default function Layout({ children }: { children: ReactNode }) {
         <Box component="img" src="/logo.png" alt="Agency Care" sx={{ width: '100%', maxWidth: 180, height: 'auto', display: 'block', mx: 'auto', borderRadius: 2 }} />
       </Box>
 
+      {/*
+        Search the menu. Eleven collapsed groups means a page somebody opens twice a month is a
+        page they hunt for; typing filters every group at once and says which group each hit
+        lives in, so the next time they know where to look.
+      */}
+      <Box sx={{ px: 0.5, mb: 1 }}>
+        <TextField
+          size="small" fullWidth value={menuQuery}
+          onChange={(e) => setMenuQuery(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Escape') setMenuQuery(''); }}
+          placeholder={t('nav.searchMenu')}
+          inputProps={{ 'aria-label': t('nav.searchMenu') }}
+          InputProps={{
+            startAdornment: (
+              <InputAdornment position="start">
+                <SearchRoundedIcon fontSize="small" sx={{ color: 'text.disabled' }} />
+              </InputAdornment>
+            ),
+            endAdornment: menuQuery ? (
+              <InputAdornment position="end">
+                <IconButton size="small" aria-label="Clear menu search" onClick={() => setMenuQuery('')}>
+                  <CloseRoundedIcon fontSize="small" />
+                </IconButton>
+              </InputAdornment>
+            ) : undefined,
+            sx: { borderRadius: 2, fontSize: 14 },
+          }}
+        />
+      </Box>
+
       {/* Nav */}
       <List sx={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', px: 0.5, py: 0,
         '&::-webkit-scrollbar': { width: 5 } }}>
-        {isManager
+        {menuHits !== null
+          ? (menuHits.length === 0
+            ? (
+              <Box sx={{ px: 1.5, py: 2 }}>
+                <Typography variant="body2" color="text.secondary">
+                  {t('nav.searchNone')}
+                </Typography>
+              </Box>
+            )
+            : menuHits.map((h) => (
+              <Box key={h.item.to}>
+                {h.groupLabel && (
+                  <Typography variant="caption" sx={{
+                    display: 'block', px: 1.5, pt: 0.5,
+                    color: 'text.disabled', fontWeight: 700, letterSpacing: 0.4,
+                    textTransform: 'uppercase', fontSize: 10,
+                  }}>
+                    {h.groupLabel}
+                  </Typography>
+                )}
+                {renderNavItem(h.item)}
+              </Box>
+            )))
+          : isManager
           ? managerGroups.filter((g) => (g as { visible?: boolean }).visible !== false).map((g) => {
               const open = openGroups.has(g.key);
               // Hide adminOnly menus (e.g. Audit) from closer — visible only to admin/manager/super_admin
