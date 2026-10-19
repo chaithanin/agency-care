@@ -4,6 +4,7 @@ import { RequestUser } from '../common/current-user.decorator';
 import { endOfDayExclusive, parseDayUTC } from '../common/day-range';
 import { SOLD_UNITS_DEFINITION, describePeriod } from '../agency/sold-units.rules';
 import { canViewTeamsOverview, rollUpTeams, totalsOf } from './teams-overview.rules';
+import { checkinGpsLabel, officeVisitPurposeLabel } from './feed.rules';
 
 const DAY = 86400000;
 
@@ -177,17 +178,13 @@ export class HomeService {
       const agMap = new Map(ags.map((a) => [a.id, a.name]));
       const saleMap = new Map(sales.map((s) => [s.id, s.name]));
       const salePhoto = new Map(sales.map((s) => [s.id, s.photoUrl]));
-      const purposeLabel: Record<string, string> = {
-        walk_in: 'Walk-in', appointment: 'Appointment', payment: 'Payment',
-        document: 'Document', inspection: 'Follow-up', other: 'Other',
-      };
       for (const o of ovs as any[]) {
         const photoCount = Array.isArray(o.photos) ? o.photos.length : 0;
         posts.push({
           id: `ov-${o.id}`, type: 'office_visit', occurredAt: o.visitAt,
           actor: o.saleId ? saleMap.get(o.saleId) : undefined,
           actorPhoto: o.saleId ? salePhoto.get(o.saleId) ?? null : null,
-          title: `Office visit · ${purposeLabel[o.purpose] ?? o.purpose}`,
+          title: `Office visit · ${officeVisitPurposeLabel(o.purpose) || '—'}`,
           customerName: o.customerName ?? (o.agencyId ? agMap.get(o.agencyId) : '') ?? '',
           description: [o.agencyId ? agMap.get(o.agencyId) : null, o.note, photoCount ? `📷 ${photoCount} photos` : null].filter(Boolean).join(' · '),
           status: o.status,
@@ -704,6 +701,211 @@ export class HomeService {
         });
         return n && { kind: 'announcement', title: n.title, occurredAt: n.createdAt, link: '/news',
           context: { Priority: n.priority ?? '—', ...((n.summary || n.content) ? { Message: (n.summary || n.content) as string } : {}) } };
+      },
+      ov: async () => {
+        const o = await this.prisma.officeVisit.findUnique({
+          where: { id },
+          select: { visitNo: true, visitAt: true, purpose: true, customerName: true, customerPhone: true,
+            location: true, locationDetail: true, note: true, result: true, nextAction: true, nextVisitDate: true,
+            status: true, photos: true, customerKind: true, broughtCustomer: true, meetingMode: true,
+            agencyId: true, saleId: true },
+        });
+        if (!o) return null;
+        // OfficeVisit keeps ids, not relations — resolve the names the same way the feed does
+        const [ovAgency, ovSale] = await Promise.all([
+          o.agencyId ? this.prisma.agency.findUnique({ where: { id: o.agencyId }, select: { name: true, code: true } }).catch(() => null) : null,
+          o.saleId ? this.prisma.user.findUnique({ where: { id: o.saleId }, select: { name: true, photoUrl: true } }).catch(() => null) : null,
+        ]);
+        const photoCount = Array.isArray(o.photos) ? o.photos.length : 0;
+        return {
+          kind: 'office_visit',
+          title: `Office visit · ${officeVisitPurposeLabel(o.purpose) || '—'}`,
+          actor: ovSale?.name,
+          actorPhoto: ovSale?.photoUrl ?? null,
+          occurredAt: o.visitAt,
+          link: '/office-visits',
+          context: {
+            ...(o.visitNo ? { 'Visit no.': o.visitNo } : {}),
+            Customer: o.customerName ?? '—',
+            ...(o.customerPhone ? { Phone: o.customerPhone } : {}),
+            Agency: ovAgency?.name ?? '—',
+            ...(ovAgency?.code ? { 'Agency code': ovAgency.code } : {}),
+            Sales: ovSale?.name ?? '—',
+            Status: o.status ?? '—',
+            Where: [o.location, o.locationDetail].filter(Boolean).join(' · ') || '—',
+            ...(o.meetingMode ? { 'Meeting mode': o.meetingMode } : {}),
+            ...(o.customerKind ? { 'Customer kind': o.customerKind } : {}),
+            ...(o.broughtCustomer ? { 'Brought customer': o.broughtCustomer } : {}),
+            ...(o.note ? { Note: o.note } : {}),
+            ...(o.result ? { Result: o.result } : {}),
+            ...(o.nextAction ? { 'Next action': o.nextAction } : {}),
+            ...(o.nextVisitDate ? { 'Next visit': o.nextVisitDate.toISOString().slice(0, 10) } : {}),
+            Photos: String(photoCount),
+          },
+        };
+      },
+      ci: async () => {
+        const c = await this.prisma.visitCheckin.findUnique({
+          where: { id },
+          select: { checkinAt: true, checkOutAt: true, durationMinutes: true, distanceMeters: true,
+            withinRadius: true, gpsStatus: true, isMockGps: true,
+            contactName: true, contactPosition: true, contactPhone: true,
+            employee: { select: { name: true, user: { select: { photoUrl: true } } } },
+            visitPlan: { select: { planDate: true, status: true, actionType: true,
+              agency: { select: { name: true, code: true } } } } },
+        });
+        if (!c) return null;
+        return {
+          kind: 'checkin',
+          title: 'Site Visit check-in',
+          actor: c.employee?.name,
+          actorPhoto: c.employee?.user?.photoUrl ?? null,
+          occurredAt: c.checkinAt,
+          link: '/plans',
+          context: {
+            Agency: c.visitPlan?.agency?.name ?? '—',
+            ...(c.visitPlan?.agency?.code ? { 'Agency code': c.visitPlan.agency.code } : {}),
+            'Checked in by': c.employee?.name ?? '—',
+            GPS: checkinGpsLabel(c.gpsStatus, c.withinRadius),
+            Distance: c.distanceMeters == null ? '—' : `${c.distanceMeters} m`,
+            ...(c.isMockGps ? { Warning: 'Mock GPS was detected on this check-in' } : {}),
+            ...(c.checkOutAt ? { 'Checked out': c.checkOutAt.toISOString() } : {}),
+            ...(c.durationMinutes == null ? {} : { Duration: `${c.durationMinutes} min` }),
+            ...(c.contactName ? { 'Met with': [c.contactName, c.contactPosition].filter(Boolean).join(' · ') } : {}),
+            ...(c.contactPhone ? { 'Contact phone': c.contactPhone } : {}),
+            ...(c.visitPlan?.planDate ? { 'Plan date': c.visitPlan.planDate.toISOString().slice(0, 10) } : {}),
+            ...(c.visitPlan?.status ? { 'Plan status': c.visitPlan.status } : {}),
+            ...(c.visitPlan?.actionType ? { Type: c.visitPlan.actionType } : {}),
+          },
+        };
+      },
+      vr: async () => {
+        const r = await this.prisma.visitReport.findUnique({
+          where: { id },
+          select: { createdAt: true, summary: true, conversation: true, problems: true, actionPlan: true,
+            recipientName: true, interestLevel: true, newLeads: true, nextVisitDate: true,
+            purposes: true, visitType: true,
+            visitPlan: { select: { planDate: true, status: true,
+              agency: { select: { name: true, code: true } },
+              employee: { select: { name: true, user: { select: { photoUrl: true } } } } } } },
+        });
+        if (!r) return null;
+        const purposes = Array.isArray(r.purposes) ? r.purposes.filter(Boolean).join(' · ') : '';
+        return {
+          kind: 'visit_report',
+          title: 'Site Visit report',
+          actor: r.visitPlan?.employee?.name,
+          actorPhoto: r.visitPlan?.employee?.user?.photoUrl ?? null,
+          occurredAt: r.createdAt,
+          link: '/plans',
+          context: {
+            Agency: r.visitPlan?.agency?.name ?? '—',
+            ...(r.visitPlan?.agency?.code ? { 'Agency code': r.visitPlan.agency.code } : {}),
+            Reported: r.visitPlan?.employee?.name ?? '—',
+            ...(r.visitPlan?.planDate ? { 'Plan date': r.visitPlan.planDate.toISOString().slice(0, 10) } : {}),
+            ...(r.visitType ? { Type: r.visitType } : {}),
+            ...(purposes ? { Purposes: purposes } : {}),
+            ...(r.recipientName ? { 'Met with': r.recipientName } : {}),
+            ...(r.interestLevel ? { 'Interest level': r.interestLevel } : {}),
+            ...(r.summary ? { Summary: r.summary } : {}),
+            ...(r.conversation ? { Conversation: r.conversation } : {}),
+            ...(r.problems ? { Problems: r.problems } : {}),
+            ...(r.actionPlan ? { 'Action plan': r.actionPlan } : {}),
+            ...(r.newLeads ? { 'New leads': String(r.newLeads) } : {}),
+            ...(r.nextVisitDate ? { 'Next visit': r.nextVisitDate.toISOString().slice(0, 10) } : {}),
+          },
+        };
+      },
+      bk: async () => {
+        const b = await this.prisma.booking.findUnique({
+          where: { id },
+          select: { bookingNo: true, status: true, funnelStage: true, createdAt: true, bookingDate: true,
+            projectName: true, building: true, floor: true, unit: true, roomType: true,
+            sellingPrice: true, bookingFee: true, deposit: true, paymentMethod: true,
+            customerName: true, customerPhone: true, dealType: true, dealName: true, note: true,
+            lostReason: true, nextFollowUpAt: true, contractNo: true, contractDate: true,
+            agencyId: true, saleId: true, closerId: true },
+        });
+        if (!b) return null;
+        // Booking keeps ids, not relations — same resolve-by-id the feed does
+        const bkUserIds = [b.saleId, b.closerId].filter(Boolean) as string[];
+        const [bkAgency, bkUsers] = await Promise.all([
+          b.agencyId ? this.prisma.agency.findUnique({ where: { id: b.agencyId }, select: { name: true, code: true } }).catch(() => null) : null,
+          bkUserIds.length ? this.prisma.user.findMany({ where: { id: { in: bkUserIds } }, select: { id: true, name: true, photoUrl: true } }).catch(() => []) : [],
+        ]);
+        const bkUserList = bkUsers as { id: string; name: string; photoUrl: string | null }[];
+        const bkName = new Map(bkUserList.map((u) => [u.id, u.name]));
+        const bkSale = b.saleId ? bkUserList.find((u) => u.id === b.saleId) : undefined;
+        const money = (v: unknown) => (v == null ? null : `THB ${Number(v).toLocaleString()}`);
+        return {
+          kind: 'booking',
+          title: `Booking · ${b.status}`,
+          actor: bkSale?.name,
+          actorPhoto: bkSale?.photoUrl ?? null,
+          occurredAt: b.createdAt,
+          link: '/deals',
+          context: {
+            ...(b.bookingNo ? { 'Booking no.': b.bookingNo } : {}),
+            ...(b.dealName ? { Deal: b.dealName } : {}),
+            Status: b.status ?? '—',
+            ...(b.funnelStage ? { Stage: b.funnelStage } : {}),
+            ...(b.dealType ? { 'Deal type': b.dealType } : {}),
+            Agency: bkAgency?.name ?? '—',
+            ...(bkAgency?.code ? { 'Agency code': bkAgency.code } : {}),
+            Sales: (b.saleId ? bkName.get(b.saleId) : null) ?? '—',
+            ...(b.closerId && bkName.get(b.closerId) ? { Closer: bkName.get(b.closerId) as string } : {}),
+            Customer: b.customerName ?? '—',
+            ...(b.customerPhone ? { Phone: b.customerPhone } : {}),
+            Unit: [b.projectName, b.building, b.floor, b.unit, b.roomType].filter(Boolean).join(' · ') || '—',
+            ...(money(b.sellingPrice) ? { 'Selling price': money(b.sellingPrice) as string } : {}),
+            ...(money(b.bookingFee) ? { 'Booking fee': money(b.bookingFee) as string } : {}),
+            ...(money(b.deposit) ? { Deposit: money(b.deposit) as string } : {}),
+            ...(b.paymentMethod ? { 'Payment method': b.paymentMethod } : {}),
+            ...(b.bookingDate ? { 'Booking date': b.bookingDate.toISOString().slice(0, 10) } : {}),
+            ...(b.contractNo ? { 'Contract no.': b.contractNo } : {}),
+            ...(b.contractDate ? { 'Contract date': b.contractDate.toISOString().slice(0, 10) } : {}),
+            ...(b.nextFollowUpAt ? { 'Next follow-up': b.nextFollowUpAt.toISOString().slice(0, 10) } : {}),
+            ...(b.lostReason ? { 'Lost reason': b.lostReason } : {}),
+            ...(b.note ? { Note: b.note } : {}),
+          },
+        };
+      },
+      dep: async () => {
+        const d = await this.prisma.agencyDeposit.findUnique({
+          where: { id },
+          select: { createdAt: true, depositAmount: true, depositCurrency: true, depositDate: true,
+            depositStatus: true, paymentMethod: true, bankAccount: true, transferReference: true,
+            refundAmount: true, refundDate: true, refundReason: true, agreementNo: true, releasedAt: true,
+            lastFollowupDate: true, attachments: true,
+            lead: { select: { agencyName: true, contactPerson: true, phone: true } } },
+        });
+        if (!d) return null;
+        const cur = d.depositCurrency ?? 'THB';
+        const files = Array.isArray(d.attachments) ? d.attachments.length : 0;
+        return {
+          kind: 'deposit',
+          title: `Deposit · ${d.depositStatus}`,
+          occurredAt: d.createdAt,
+          link: '/deposits',
+          context: {
+            Agency: d.lead?.agencyName ?? '—',
+            ...(d.lead?.contactPerson ? { Contact: d.lead.contactPerson } : {}),
+            ...(d.lead?.phone ? { Phone: d.lead.phone } : {}),
+            Status: d.depositStatus ?? '—',
+            Amount: `${cur} ${Number(d.depositAmount).toLocaleString()}`,
+            ...(d.depositDate ? { 'Deposit date': d.depositDate.toISOString().slice(0, 10) } : {}),
+            ...(d.paymentMethod ? { 'Payment method': d.paymentMethod } : {}),
+            ...(d.bankAccount ? { 'Bank account': d.bankAccount } : {}),
+            ...(d.transferReference ? { Reference: d.transferReference } : {}),
+            ...(d.agreementNo ? { 'Agreement no.': d.agreementNo } : {}),
+            ...(d.refundAmount == null ? {} : { Refunded: `${cur} ${Number(d.refundAmount).toLocaleString()}` }),
+            ...(d.refundDate ? { 'Refund date': d.refundDate.toISOString().slice(0, 10) } : {}),
+            ...(d.refundReason ? { 'Refund reason': d.refundReason } : {}),
+            ...(d.releasedAt ? { Released: d.releasedAt.toISOString().slice(0, 10) } : {}),
+            ...(d.lastFollowupDate ? { 'Last follow-up': d.lastFollowupDate.toISOString().slice(0, 10) } : {}),
+            Attachments: String(files),
+          },
+        };
       },
     };
     const found = await loaders[prefix]?.().catch(() => null);
