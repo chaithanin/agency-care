@@ -237,6 +237,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       { to: '/sale-assessments', label: 'Sale Assessment', icon: <StarRateRoundedIcon /> },
       // FRS 2026-10-19 §2: one page, filtered by type — not a second module for the same records
       { to: '/help-requests?category=complaint', label: 'Complaint Management', icon: <ReportProblemRoundedIcon /> },
+      { to: '/assessment-dashboard', label: 'Assessment Dashboard', icon: <InsightsRoundedIcon /> },
     ] },
     { key: 'agencies', label: 'Agency', items: [
       { to: '/agencies', label: 'Agencies', icon: <StorefrontRoundedIcon /> },

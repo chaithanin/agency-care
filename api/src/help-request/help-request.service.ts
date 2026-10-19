@@ -385,15 +385,33 @@ export class HelpRequestService {
   }
 
   // ── dashboard widget ──────────────────────────────────────────────────────
-  async dashboard(user: RequestUser) {
+  /**
+   * The counters above the list.
+   *
+   * `category` scopes them to one kind, which is how Complaint Management shows figures about
+   * complaints rather than about every request — the owner put the over-SLA count there on
+   * 2026-10-19, deliberately NOT on the rating dashboard, so an overdue complaint is never read
+   * next to a star average.
+   */
+  async dashboard(user: RequestUser, category?: string) {
     const scope: any = this.isHandler(user) ? {} : { requesterId: user.id };
-    const [pending, inProgress, completed, urgent] = await Promise.all([
+    if (category && HELP_CATEGORIES.includes(category as never)) scope.category = category;
+    const OPEN = ['pending', 'accepted', 'in_progress', 'waiting'];
+    const [pending, inProgress, completed, urgent, overdue, undecided] = await Promise.all([
       this.prisma.helpRequest.count({ where: { ...scope, status: 'pending' } }),
       this.prisma.helpRequest.count({ where: { ...scope, status: { in: ['accepted', 'in_progress', 'waiting'] } } }),
       this.prisma.helpRequest.count({ where: { ...scope, status: 'completed' } }),
       this.prisma.helpRequest.count({ where: { ...scope, status: { in: ['pending', 'accepted', 'in_progress'] }, priority: 'urgent' } }),
+      // FRS §5: past its SLA and still open. The deadline is wall-clock, as the owner kept it.
+      this.prisma.helpRequest.count({
+        where: { ...scope, status: { in: OPEN }, slaDueAt: { lt: new Date() } },
+      }),
+      // open complaints with no finding yet - the queue FR-07 is actually about
+      this.prisma.helpRequest.count({
+        where: { ...scope, category: 'complaint', status: { in: OPEN }, outcome: null },
+      }),
     ]);
-    return { pending, inProgress, completed, urgent };
+    return { pending, inProgress, completed, urgent, overdue, undecided };
   }
 
   // ── SLA: re-notify + escalate to team leader ──────────────────────────────

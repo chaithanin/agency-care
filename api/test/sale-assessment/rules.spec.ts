@@ -315,3 +315,60 @@ describe('the API surface', () => {
     expect(CONTROLLER.slice(Math.max(0, i - 200), i)).toContain("@Roles('admin', 'super_admin', 'manager')");
   });
 });
+
+/**
+ * The dashboard page (FRS §5), and the SLA decision.
+ *
+ * The owner kept the existing SLA on 2026-10-19 — "ใช้ของเดิม urgent 30 นาที" — so §6's
+ * business-hours SLA and admin-configurable thresholds were NOT built. What was worth doing was
+ * making the screen say which kind of time it means, since §6 raised the question.
+ */
+describe('the dashboard shows no average without its denominator', () => {
+  const DASH = readFileSync(join(__dirname, '..', '..', '..', 'web', 'src', 'pages', 'AssessmentDashboardPage.tsx'), 'utf8');
+
+  it('the Score component refuses to print a number on its own', () => {
+    expect(DASH).toContain('from {count} rating');
+    expect(DASH).toContain("No ratings yet");
+  });
+
+  it('every one of the four tiles is there (§5)', () => {
+    for (const tile of ['Total assessments', 'Waiting for review', 'Average rating', 'Open complaints']) {
+      expect(DASH).toContain(tile);
+    }
+  });
+
+  it('the tiles say which of them counts drafts and which does not', () => {
+    expect(DASH).toContain('drafts included');
+    expect(DASH).toContain('drafts excluded');
+  });
+
+  it('open complaints are labelled as not a rating', () => {
+    expect(DASH).toContain('not a rating');
+  });
+
+  it('the filters §5 asks for are there', () => {
+    for (const f of ['From', 'To', 'Subject', 'Heading']) expect(DASH).toContain(`label="${f}"`);
+  });
+
+  it('and the CSV carries the count, not averages alone', () => {
+    expect(DASH).toContain("['Type', 'Subject', 'Average', 'Ratings']");
+  });
+});
+
+describe('the SLA was left exactly as it was (owner, 2026-10-19)', () => {
+  const HELP = SRC('help-request', 'help-request.service.ts');
+  const DIALOG = readFileSync(join(__dirname, '..', '..', '..', 'web', 'src', 'components', 'RequestHelpDialog.tsx'), 'utf8');
+
+  it('the live thresholds are untouched', () => {
+    expect(HELP).toContain("{ low: 24 * 60, normal: 8 * 60, high: 2 * 60, urgent: 30 }");
+  });
+
+  it('nothing was built for working hours or holidays', () => {
+    expect(HELP).not.toContain('businessHours');
+    expect(HELP).not.toContain('workingHour');
+  });
+
+  it('but the screen now says what kind of time it is', () => {
+    expect(DIALOG).toContain('clock time, not working hours');
+  });
+});
