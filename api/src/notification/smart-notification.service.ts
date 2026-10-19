@@ -147,7 +147,7 @@ export class SmartNotificationService {
       const ok = await this.line.pushSmart(to.lineUserId, msg.text).catch(() => false);
       delivered = delivered || ok;
       if (to.employeeId) {
-        await this.log({ notifType: eventKey, channel: 'line', recipientId: to.employeeId, role: to.role ?? '', taskCount: 0, overdueCount: 0, messageBody: msg.text, status: ok ? 'sent' : 'failed' }).catch(() => {});
+        await this.log({ notifType: eventKey, channel: 'line', recipientId: to.employeeId, role: to.role ?? '', taskCount: 0, overdueCount: 0, messageBody: msg.text, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(to.lineUserId) }).catch(() => {});
       }
     }
     // in-app only for someone who has a login (and only if they — or their role — asked for it)
@@ -375,7 +375,7 @@ export class SmartNotificationService {
           appUrl: `${APP_URL}/my-day`,
         });
         const ok = await this.line.pushFlex(emp.lineUserId, `Daily Brief — ${emp.name}`, { type: 'carousel', contents: [bubble] });
-        await this.log({ notifType: 'daily_brief', channel: 'line', recipientId: emp.id, role: 'sales', taskCount: todayPlans, overdueCount: overduePlans, messageBody: `${todayPlans} tasks, ${overduePlans} overdue`, status: ok ? 'sent' : 'failed' });
+        await this.log({ notifType: 'daily_brief', channel: 'line', recipientId: emp.id, role: 'sales', taskCount: todayPlans, overdueCount: overduePlans, messageBody: `${todayPlans} tasks, ${overduePlans} overdue`, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(emp.lineUserId) });
         if (ok) results.sales++;
       }
       // Telegram (text) — ส่งควบคู่ถ้าผูก Telegram ไว้
@@ -433,7 +433,7 @@ export class SmartNotificationService {
       if (closer.lineUserId && this.line.enabled) {
         const bubble = this.line.buildTeamBubble({ teamName, totalTasks, overdueTotal, members: memberData, appUrl: `${APP_URL}/team-dashboard` });
         const ok = await this.line.pushFlex(closer.lineUserId, `Team Daily Brief — ${teamName}`, { type: 'carousel', contents: [bubble] });
-        await this.log({ notifType: 'daily_brief', channel: 'line', recipientId: closer.id, role: 'closer', taskCount: totalTasks, overdueCount: overdueTotal, messageBody: `Team ${teamName}: ${totalTasks} tasks, ${overdueTotal} overdue`, status: ok ? 'sent' : 'failed' });
+        await this.log({ notifType: 'daily_brief', channel: 'line', recipientId: closer.id, role: 'closer', taskCount: totalTasks, overdueCount: overdueTotal, messageBody: `Team ${teamName}: ${totalTasks} tasks, ${overdueTotal} overdue`, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(closer.lineUserId) });
         if (ok) results.closer++;
       }
     }
@@ -459,7 +459,7 @@ export class SmartNotificationService {
       const bubble = this.line.buildExecutiveBubble({ totalTasks, completed, overdue: overduePlans, overdueEmployees: overdueEmployees.length, teams: teamStats.sort((a, b) => b.overdue - a.overdue), appUrl: `${APP_URL}/` });
       const ok = await this.line.pushFlex(exec.employee.lineUserId, 'Executive Daily Brief', { type: 'carousel', contents: [bubble] });
       if (exec.employee.id) {
-        await this.log({ notifType: 'daily_brief', channel: 'line', recipientId: exec.employee.id, role: 'admin', taskCount: totalTasks, overdueCount: overduePlans, messageBody: `Org: ${totalTasks} tasks, ${overduePlans} overdue`, status: ok ? 'sent' : 'failed' });
+        await this.log({ notifType: 'daily_brief', channel: 'line', recipientId: exec.employee.id, role: 'admin', taskCount: totalTasks, overdueCount: overduePlans, messageBody: `Org: ${totalTasks} tasks, ${overduePlans} overdue`, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(exec.employee.lineUserId) });
       }
       if (ok) results.exec++;
     }
@@ -497,7 +497,7 @@ export class SmartNotificationService {
       if (emp.lineUserId && this.line.enabled) {
         const text = `⏰ Midday Reminder\n${emp.name}\nUnfinished tasks: ${pending}\nPlease complete before end of day\n👉 ${APP_URL}/my-day`;
         const ok = await this.line.pushSmart(emp.lineUserId, text);
-        await this.log({ notifType: 'midday', channel: 'line', recipientId: emp.id, role: 'sales', taskCount: pending, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed' });
+        await this.log({ notifType: 'midday', channel: 'line', recipientId: emp.id, role: 'sales', taskCount: pending, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(emp.lineUserId) });
         if (ok) sent++;
       }
     }
@@ -520,7 +520,7 @@ export class SmartNotificationService {
       const text = `📢 Team Midday Reminder\nTotal pending tasks in team: ${totalPending}\n${lines}\n👉 ${APP_URL}/team-dashboard`;
       if (closer.lineUserId && this.line.enabled) {
         const ok = await this.line.pushSmart(closer.lineUserId, text);
-        await this.log({ notifType: 'midday', channel: 'line', recipientId: closer.id, role: 'closer', taskCount: totalPending, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed' });
+        await this.log({ notifType: 'midday', channel: 'line', recipientId: closer.id, role: 'closer', taskCount: totalPending, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(closer.lineUserId) });
       }
     }
 
@@ -537,7 +537,7 @@ export class SmartNotificationService {
       const text = `⏰ Midday Org Summary\nOrg-wide pending tasks: ${orgPending}\n👉 ${APP_URL}/`;
       const ok = await this.line.pushSmart(exec.employee.lineUserId, text);
       if (exec.employee.id) {
-        await this.log({ notifType: 'midday', channel: 'line', recipientId: exec.employee.id, role: 'admin', taskCount: orgPending, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed' });
+        await this.log({ notifType: 'midday', channel: 'line', recipientId: exec.employee.id, role: 'admin', taskCount: orgPending, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(exec.employee.lineUserId) });
       }
     }
 
@@ -575,7 +575,7 @@ export class SmartNotificationService {
       if (emp.lineUserId && this.line.enabled) {
         const text = `🔔 End-of-Day Reminder\n${emp.name}\nUnfinished tasks: ${pending}\n⚠️ Please take action or report progress\n👉 ${APP_URL}/my-day`;
         const ok = await this.line.pushSmart(emp.lineUserId, text);
-        await this.log({ notifType: 'afternoon', channel: 'line', recipientId: emp.id, role: 'sales', taskCount: pending, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed' });
+        await this.log({ notifType: 'afternoon', channel: 'line', recipientId: emp.id, role: 'sales', taskCount: pending, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(emp.lineUserId) });
       }
     }
 
@@ -594,7 +594,7 @@ export class SmartNotificationService {
       const text = `⚠️ Afternoon Escalation\nTeam still has ${total} pending tasks:\n${lines}\n👉 ${APP_URL}/team-dashboard`;
       if (closer.lineUserId && this.line.enabled) {
         const ok = await this.line.pushSmart(closer.lineUserId, text);
-        await this.log({ notifType: 'afternoon', channel: 'line', recipientId: closer.id, role: 'closer', taskCount: total, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed' });
+        await this.log({ notifType: 'afternoon', channel: 'line', recipientId: closer.id, role: 'closer', taskCount: total, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(closer.lineUserId) });
       }
     }
 
@@ -609,7 +609,7 @@ export class SmartNotificationService {
       const text = `🔔 Afternoon Org Summary\n${escalatedSales.length} employees have pending tasks (${orgAfternoonPending} total)\n👉 ${APP_URL}/`;
       const ok = await this.line.pushSmart(exec.employee.lineUserId, text);
       if (exec.employee.id) {
-        await this.log({ notifType: 'afternoon', channel: 'line', recipientId: exec.employee.id, role: 'admin', taskCount: orgAfternoonPending, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed' });
+        await this.log({ notifType: 'afternoon', channel: 'line', recipientId: exec.employee.id, role: 'admin', taskCount: orgAfternoonPending, overdueCount: 0, messageBody: text, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(exec.employee.lineUserId) });
       }
     }
 
@@ -648,7 +648,7 @@ export class SmartNotificationService {
       if (emp.lineUserId && this.line.enabled) {
         const text = `🚨 Overdue Tasks\n${emp.name}\nTasks not actioned today: ${overdue}\nPlease update the status or contact your supervisor\n👉 ${APP_URL}/my-day`;
         const ok = await this.line.pushSmart(emp.lineUserId, text);
-        await this.log({ notifType: 'evening', channel: 'line', recipientId: emp.id, role: 'sales', taskCount: overdue, overdueCount: overdue, messageBody: text, status: ok ? 'sent' : 'failed' });
+        await this.log({ notifType: 'evening', channel: 'line', recipientId: emp.id, role: 'sales', taskCount: overdue, overdueCount: overdue, messageBody: text, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(emp.lineUserId) });
       }
     }
 
@@ -667,7 +667,7 @@ export class SmartNotificationService {
       if (closer.lineUserId && this.line.enabled) {
         const bubble = this.line.buildTeamBubble({ teamName, totalTasks: total, overdueTotal: total, members: teamOverdue.map((m) => ({ name: m.name, overdue: m.count })), appUrl: `${APP_URL}/team-dashboard`, isEvening: true });
         const ok = await this.line.pushFlex(closer.lineUserId, `🚨 Evening Escalation — ${teamName}`, { type: 'carousel', contents: [bubble] });
-        await this.log({ notifType: 'evening', channel: 'line', recipientId: closer.id, role: 'closer', taskCount: total, overdueCount: total, messageBody: `Team evening: ${total} overdue`, status: ok ? 'sent' : 'failed' });
+        await this.log({ notifType: 'evening', channel: 'line', recipientId: closer.id, role: 'closer', taskCount: total, overdueCount: total, messageBody: `Team evening: ${total} overdue`, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(closer.lineUserId) });
       }
     }
 
@@ -688,7 +688,7 @@ export class SmartNotificationService {
       const bubble = this.line.buildExecutiveBubble({ totalTasks: totalOverdue, completed: 0, overdue: totalOverdue, overdueEmployees: overdueByMember.length, teams: teamStats.sort((a, b) => b.overdue - a.overdue), appUrl: `${APP_URL}/`, isEvening: true });
       const ok = await this.line.pushFlex(exec.employee.lineUserId, '🚨 Evening Executive Escalation', { type: 'carousel', contents: [bubble] });
       if (exec.employee.id) {
-        await this.log({ notifType: 'evening', channel: 'line', recipientId: exec.employee.id, role: 'admin', taskCount: totalOverdue, overdueCount: totalOverdue, messageBody: `Org evening: ${totalOverdue} overdue, ${overdueByMember.length} employees`, status: ok ? 'sent' : 'failed' });
+        await this.log({ notifType: 'evening', channel: 'line', recipientId: exec.employee.id, role: 'admin', taskCount: totalOverdue, overdueCount: totalOverdue, messageBody: `Org evening: ${totalOverdue} overdue, ${overdueByMember.length} employees`, status: ok ? 'sent' : 'failed', errorMsg: ok ? undefined : this.line.takeLastError(exec.employee.lineUserId) });
       }
     }
 
