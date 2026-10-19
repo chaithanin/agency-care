@@ -1115,16 +1115,30 @@ export default function AgenciesPage() {
                     <Checkbox size="small" checked={isSelected} onChange={() => toggleSelect(a.id)} />
                   </TableCell>
                   <TableCell>
-                    <Typography variant="body2" sx={{ cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
-                      onClick={() => setTimelineFor(a)}>
-                      {a.code}
-                    </Typography>
+                    <Tooltip title={`History of ${a.name}`}>
+                      <Typography variant="body2" sx={{ cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
+                        onClick={() => setTimelineFor(a)}>
+                        {a.code}
+                      </Typography>
+                    </Tooltip>
                   </TableCell>
                   <TableCell>
-                    <Typography variant="body2" sx={{ cursor: 'pointer', color: 'primary.main', fontWeight: 600, '&:hover': { textDecoration: 'underline' } }}
-                      onClick={() => setTimelineFor(a)}>
-                      {a.name}
-                    </Typography>
+                    {/*
+                      The name opens the agency's own page. It used to open the history dialog, the
+                      same thing the code beside it and the History button at the end of the row
+                      both do - which left the agency page reachable only from the phone layout.
+                    */}
+                    <Tooltip title={`Open ${a.name}`}>
+                      <Typography variant="body2" role="link" tabIndex={0}
+                        aria-label={`Open ${a.name}`}
+                        sx={{ cursor: 'pointer', color: 'primary.main', fontWeight: 600, '&:hover': { textDecoration: 'underline' } }}
+                        onClick={() => navigate(`/agencies/${a.id}`)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(`/agencies/${a.id}`); }
+                        }}>
+                        {a.name}
+                      </Typography>
+                    </Tooltip>
                     <Stack direction="row" spacing={0.3} flexWrap="wrap" useFlexGap sx={{ mt: 0.3 }}>
                       {(() => {
                         const cd = agreementCountdown(a.agreementExpiry, a.agreementActive);

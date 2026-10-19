@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Box, Paper, Typography, Stack, Chip, TextField, MenuItem, InputAdornment,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TableSortLabel,
-  Button, useMediaQuery, useTheme,
+  Button, IconButton, Tooltip, useMediaQuery, useTheme,
 } from '@mui/material';
+import { useNavigate } from 'react-router-dom';
+import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import StorefrontRoundedIcon from '@mui/icons-material/StorefrontRounded';
 import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded';
@@ -59,6 +61,7 @@ const officeChipColor = (v?: string): 'success' | 'warning' | 'default' =>
   v === 'physical_office' ? 'success' : v === 'booth' ? 'warning' : 'default';
 
 export default function SalesAgencyListPage() {
+  const navigate = useNavigate();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
 
@@ -223,7 +226,15 @@ export default function SalesAgencyListPage() {
                   <Typography fontWeight={700} noWrap sx={{ cursor: 'pointer', color: 'primary.main' }} onClick={() => setEditFor(a)}>{a.name}</Typography>
                   <Typography variant="caption" color="text.secondary">{a.code}{a.province ? ` · ${a.province}` : ''}</Typography>
                 </Box>
-                <StatusChip s={a.status} />
+                <Stack direction="row" gap={0.5} alignItems="center">
+                  <StatusChip s={a.status} />
+                  <Tooltip title={`Open ${a.name}`}>
+                    <IconButton size="small" aria-label={`Open ${a.name}`}
+                      onClick={() => navigate(`/agencies/${a.id}`)}>
+                      <OpenInNewRoundedIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
+                </Stack>
               </Stack>
               <Stack direction="row" gap={1} flexWrap="wrap" mt={0.75}>
                 {a.officeType && <Chip size="small" color={officeChipColor(a.officeType)} label={OFFICE_LABEL[a.officeType] ?? a.officeType} />}
@@ -262,6 +273,7 @@ export default function SalesAgencyListPage() {
                 <TableCell>Email</TableCell>
                 <TableCell>Contact Person</TableCell>
                 <TableCell>Office</TableCell>
+                <TableCell align="right" sx={{ width: 1, whiteSpace: 'nowrap' }} />
               </TableRow>
             </TableHead>
             <TableBody>
@@ -282,6 +294,19 @@ export default function SalesAgencyListPage() {
                     {a.officeType
                       ? <Chip size="small" color={officeChipColor(a.officeType)} label={OFFICE_LABEL[a.officeType] ?? a.officeType} />
                       : '—'}
+                  </TableCell>
+                  {/*
+                    Added rather than put on the name: the name opens the edit dialog, which is
+                    this page's working tool, and taking that away to make room for a link would
+                    cost more than it gives.
+                  */}
+                  <TableCell align="right">
+                    <Tooltip title={`Open ${a.name}`}>
+                      <IconButton size="small" aria-label={`Open ${a.name}`}
+                        onClick={() => navigate(`/agencies/${a.id}`)}>
+                        <OpenInNewRoundedIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
                   </TableCell>
                 </TableRow>
               ))}
