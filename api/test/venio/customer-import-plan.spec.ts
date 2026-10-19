@@ -15,12 +15,20 @@ describe('which Venio customers are agencies at all', () => {
     expect(isAgencyCustomer('Pearl Property Co.,Ltd.')).toBe(true);
   });
 
-  it('leaves out the walk-in and online placeholders Venio keeps per salesperson', () => {
-    // 15 of the 1,000 production deals point at rows like these
-    for (const n of ['Walk In - Max', 'Walk in - Nelly', 'WalkIn - Bew', 'Online Customer - Bew',
-      'Direct Customer - Apple']) {
+  it('leaves out the placeholders Venio keeps per salesperson', () => {
+    // all three kinds were in the dry run against production: 26 of 1,550
+    for (const n of ['Walk In - Max', 'Walk in - Nelly', 'WalkIn - Bew', 'Walk In -Chu', 'Walk In',
+      'Walk-in From Rental', 'Online Customer - Bew', 'Direct Customer - Apple',
+      'Old Customer - Alex', 'Old Customer - Ice']) {
       expect(isAgencyCustomer(n)).toBe(false);
     }
+  });
+
+  it('keeps Oldi Global, which is a real agency that begins with those letters', () => {
+    // the dry run had "Oldi Global Co., Ltd." one line below "Old Customer - Osman";
+    // a rule written as "starts with old" would have thrown the company away
+    expect(isAgencyCustomer('Oldi Global Co., Ltd.')).toBe(true);
+    expect(isAgencyCustomer('Oldfield Realty')).toBe(true);
   });
 
   it('leaves out a name that is only punctuation', () => {
