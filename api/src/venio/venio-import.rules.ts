@@ -29,11 +29,15 @@ export interface AgencyRow {
 }
 
 /**
- * Venio keeps a "customer" for every walk-in and online enquiry, named after the salesperson
- * who took it - "Walk In - Max", "Online Customer - Bew". They are not agencies, and importing
- * them would put a row in the agency list for each one. 15 of the 1,000 deals point at these.
+ * Venio keeps a "customer" for every enquiry that did not come through an agency, named after
+ * the salesperson who took it: "Walk In - Max", "Online Customer - Bew", "Old Customer - Ice".
+ * They are not agencies, and importing them would put a row in the agency list for each one.
+ *
+ * The dry run against production found all three kinds - 26 of 1,550 - and "Old Customer" only
+ * because it ran first. The word boundary matters: `Oldi Global Co., Ltd.` is a real agency, and
+ * a rule written as "starts with old" would have thrown it away.
  */
-const NOT_AN_AGENCY = /^\s*(walk\s*[- ]?in|online\s+customer|direct\s+customer)\b/i;
+const NOT_AN_AGENCY = /^\s*(walk\s*[- ]?in|online\s+customer|direct\s+customer|old\s+customer)\b/i;
 
 export function isAgencyCustomer(name?: string | null): boolean {
   const n = String(name ?? '').trim();
